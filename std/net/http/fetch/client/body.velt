@@ -19,6 +19,8 @@ import {
   BODY_NONE,
   malformed,
 } from "velt/net/http/fetch/client/head";
+import { areExtensions } from "velt/net/http/fetch/client/chunk_extensions";
+import { plainText } from "velt/net/http/fetch/client/head_chars";
 import { setBytes } from "velt/lang/bytes/copy";
 
 /** The most a `content-length` sizes the buffer of `all` for before any of the body arrived. */
@@ -27,6 +29,8 @@ const MAX_RESERVE: i64 = 4194304;
 const MAX_DIRECT: i64 = 262144;
 /** The most a chunked body's trailer may hold (as a response head). */
 const MAX_TRAILER: i64 = 409600;
+/** How many bytes of size lines, beyond what the chunks' data accounts for, a body may have. */
+const MAX_EXCESS: i64 = 16384;
 /** Below this many bytes still to come, `next` copies out of the connection's buffer. */
 const DIRECT: i64 = 16384;
 
@@ -49,6 +53,8 @@ export class BodyReader {
   private phase: i64 = SIZE;
   /** The bytes of the trailer read so far. */
   private trailer: i64 = 0;
+  /** The bytes of its size lines beyond what its data accounts for. */
+  private excess: i64 = 0;
   private keep: bool;
   /** The body is complete (and the connection given back or closed). */
   done: bool = false;
@@ -262,17 +268,25 @@ export class BodyReader {
       const line = c.pos;
       c.pos = lf + 1;
       if (this.phase == DATA_END) {
-        if (lf - line > 1 || (lf - line == 1 && c.buf[line] != 13)) {
+        if (lf - line != 1 || c.buf[line] != 13) {
           throw this.bad("chunk end");
         }
         this.phase = SIZE;
         return;
       }
+      const end = lf - 1;
+      if (end < line || c.buf[end] != 13) {
+        throw this.bad(this.phase == TRAILER ? "trailer" : "chunk size");
+      }
       if (this.phase == TRAILER) {
         // The trailer's fields are ignored; it ends with an empty line.
-        if (lf == line || (lf - line == 1 && c.buf[line] == 13)) {
+        if (end == line) {
           this.end();
         } else {
+          const colon = c.buf.indexOf(58, line);
+          if (colon <= line || colon > end || !plainText(c.buf, line, end)) {
+            throw this.bad("trailer");
+          }
           this.trailer += lf + 1 - line;
           if (this.trailer > MAX_TRAILER) {
             throw this.bad("trailer too large");
@@ -280,9 +294,15 @@ export class BodyReader {
         }
         return;
       }
-      const size = chunkSize(c.buf, line, lf);
+      const size = chunkSize(c.buf, line, end);
       if (size < 0) {
         throw this.bad("chunk size");
+      }
+      // As the server counts (Go's rule): 16 bytes of a line are free, two for each of its data.
+      const extra = this.excess + end - line - 16 - 2 * (size < MAX_EXCESS ? size : MAX_EXCESS);
+      this.excess = extra > 0 ? extra : 0;
+      if (extra > MAX_EXCESS) {
+        throw this.bad("chunk extensions too large");
       }
       if (size == 0) {
         this.phase = TRAILER;
@@ -301,12 +321,12 @@ export class BodyReader {
   }
 }
 
-/** The hex size of a chunk-size line `buf[s..lf]` (extensions after `;` ignored), or -1. */
-function chunkSize(buf: u8[], s: i64, lf: i64): i64 {
+/** The hex size of a chunk-size line `buf[s..e]` (extensions ignored), or -1. */
+function chunkSize(buf: u8[], s: i64, e: i64): i64 {
   let n: i64 = 0;
   let digits: i64 = 0;
   let i = s;
-  while (i < lf) {
+  while (i < e) {
     const c = buf[i] as i64;
     let d: i64 = -1;
     if (c >= 48 && c <= 57) {
@@ -326,16 +346,5 @@ function chunkSize(buf: u8[], s: i64, lf: i64): i64 {
   if (digits == 0) {
     return -1;
   }
-  // What may follow the digits: whitespace, extensions, the CR.
-  while (i < lf) {
-    const c = buf[i];
-    if (c == 59) {
-      break;
-    }
-    if (c != 32 && c != 9 && c != 13) {
-      return -1;
-    }
-    i += 1;
-  }
-  return n;
+  return i == e || areExtensions(buf, i, e) ? n : -1;
 }

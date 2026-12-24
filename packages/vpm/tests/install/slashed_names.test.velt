@@ -1,0 +1,121 @@
+// Packages whose names have segments (`acme/auth`), published, locked and installed.
+
+import { existsSync, readFileSync, rmSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { Installed, InstallOptions } from "../../src/install/installed";
+import { libraryFiles } from "../../src/native/native_meta";
+import { searchDirectory } from "../../src/registry/client";
+import { Locations } from "../../src/registry/locations";
+import { publish } from "../../src/registry/publish";
+import { packageNames } from "../../src/registry/registry_dir";
+import { bundle, LINUX, MAC, placed } from "../native/_bundles";
+import { fails, makePackage, plainEnv } from "../registry/_packages";
+import { RegistryServer } from "../registry/_server";
+import { LOCKED, packageOf, PLAIN, World } from "./_world";
+
+const FIELDS: string = `native: { targets: ["${LINUX}", "${MAC}"], c: { db: { sources: ["native/db.c"], unchecked: true } } }`;
+const FOR_LINUX: InstallOptions = { ...PLAIN, target: LINUX };
+
+/** Each package of `installed` with what it depends on. */
+function graph(installed: Installed): string[] {
+  return installed.packages.map(
+    (p): string => `${p.name}: ${[...p.dependencies.keys()].join(" ")}`.trim(),
+  );
+}
+
+/** A registry with `acme`, `acme/auth`, which needs `acme/auth/keys`, and an app that uses two. */
+async function world(): Promise<World, Error> {
+  const w = new World();
+  await w.publish("acme", "2.0.0");
+  await w.publish("acme/auth/keys", "0.3.0");
+  await w.publish("acme/auth", "1.2.0", `dependencies: { "acme/auth/keys": "0.3" }`);
+  w.depends(`acme: "2", "acme/auth": "^1.2"`);
+  return w;
+}
+
+describe("packages with segments in their names", () => {
+  it("are installed, each in a cache directory of its own", async () => {
+    const w = await world();
+    const installed = await w.install();
+    expect(graph(installed)).toEqual([
+      "app: acme acme/auth",
+      "acme:",
+      "acme/auth: acme/auth/keys",
+      "acme/auth/keys:",
+    ]);
+    expect(packageOf(installed, "acme/auth").root).toBe(join(w.loc.cache, "acme.auth-1.2.0"));
+    expect(existsSync(join(w.loc.cache, "acme.auth.keys-0.3.0/src/lib.velt"))).toBe(true);
+    expect(w.lock.packages.map((p) => `${p.name} ${p.version}`)).toEqual([
+      "acme 2.0.0",
+      "acme/auth 1.2.0",
+      "acme/auth/keys 0.3.0",
+    ]);
+    // Written again as it is, and used without the registry.
+    rmSync(w.loc.registry, { recursive: true });
+    expect((await w.install(LOCKED)).lockChanged).toBe(false);
+  });
+
+  it("are beside each other in a registry's directory", async () => {
+    const w = await world();
+    for (const file of ["acme/index.json", "acme/2.0.0/package.velt", "acme/auth/index.json"]) {
+      expect(existsSync(join(w.loc.registry, file))).toBe(true);
+    }
+    const names = packageNames(w.loc.registry);
+    names.sort();
+    expect(names).toEqual(["acme", "acme/auth", "acme/auth/keys"]);
+    const found = searchDirectory(w.loc.registry, "keys").map((e) => e.name);
+    expect(found).toEqual(["acme/auth/keys"]);
+  });
+
+  it("differ in more than - and _", async () => {
+    const w = await world();
+    await w.publish("my-app/ui", "1.0.0");
+    expect(await fails(() => w.publish("my_app/ui", "1.0.0"))).toContain(
+      "the registry has `my-app/ui`",
+    );
+  });
+
+  it("have C libraries, whose bundles no other name's package meets", async () => {
+    const w = new World();
+    const bundles = new Map([
+      [LINUX, placed(bundle(LINUX, "linux", "velt/db/sqlite"))],
+      [MAC, placed(bundle(MAC, "mac", "velt/db/sqlite"))],
+    ]);
+    await w.publish("velt/db/sqlite", "1.0.0", FIELDS, "export {};\n", bundles);
+    // Its directory in the cache would be `native/velt/…`, among the bundles.
+    await w.publish("native/velt", "1.0.0");
+    w.depends(`"velt/db/sqlite": "1", "native/velt": "1"`);
+    expect(await w.error(FOR_LINUX)).toContain("`velt/db/sqlite`");
+    w.depends(`"velt/db/sqlite": "1", "native/velt": "1"`, `allowNative: ["velt/db/sqlite"]`);
+    const installed = await w.install(FOR_LINUX);
+    const dir = packageOf(installed, "velt/db/sqlite").prebuilt ?? "";
+    expect(dir).toBe(join(w.loc.cache, `native/velt.db.sqlite-1.0.0/${LINUX}`));
+    const files = libraryFiles("velt/db/sqlite", "db", LINUX);
+    expect(files.shared).toBe("shared/libvelt_c_velt.db.sqlite__db.so");
+    expect(readFileSync(join(dir, files.shared))).toBe("linux");
+    expect(packageOf(installed, "native/velt").root).toBe(join(w.loc.cache, "native.velt-1.0.0"));
+  });
+
+  it("come from a registry server", async () => {
+    plainEnv();
+    const server = await RegistryServer.start();
+    const w = new World();
+    const loc: Locations = w.loc.withRegistry(server.url);
+    await publish(makePackage("acme/auth/keys", "0.3.0"), loc);
+    await publish(
+      makePackage("acme/auth", "1.2.0", `dependencies: { "acme/auth/keys": "0.3" }`),
+      loc,
+    );
+    w.depends(`"acme/auth": "1"`, `registry: "${server.url}"`);
+    const installed = await w.install();
+    server.close();
+    expect(graph(installed)).toEqual([
+      "app: acme/auth",
+      "acme/auth: acme/auth/keys",
+      "acme/auth/keys:",
+    ]);
+    expect(server.log.includes("GET /api/v1/acme/auth/index")).toBe(true);
+    expect(server.log.includes("GET /api/v1/acme/auth/1.2.0")).toBe(true);
+  });
+});

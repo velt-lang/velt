@@ -13,6 +13,7 @@ import { ManifestError } from "./manifest_error";
 import { parseData } from "./parser";
 import { workspaceShape } from "./shape";
 import { Problems } from "./problems";
+import { decodeRegistries } from "./registries";
 
 /** File name of the workspace file, at the workspace's root. */
 export const WORKSPACE_FILE = "velt.workspace.velt";
@@ -23,6 +24,8 @@ export type WorkspaceFile = {
   members: string[];
   toolchain: string | null;
   registry: string | null;
+  /** The registry of every package under a root, by root, for every member. */
+  registries: Map<string, string>;
   /** What members get for `"workspace"`. */
   dependencies: Map<string, Dependency>;
 };
@@ -92,6 +95,7 @@ function decode(p: Problems, value: Data): WorkspaceFile {
     members: [],
     toolchain: null,
     registry: null,
+    registries: new Map<string, string>(),
     dependencies: new Map<string, Dependency>(),
   };
   if (!p.object(value, "the workspace")) {
@@ -110,6 +114,8 @@ function decode(p: Problems, value: Data): WorkspaceFile {
       ws.registry = p.string(v, "registry");
       const registry = ws.registry;
       p.check(registry != null ? checkRegistry(registry) : null);
+    } else if (key == "registries") {
+      ws.registries = decodeRegistries(p, v);
     } else if (key == "dependencies") {
       ws.dependencies = decodeDependencies(p, v);
       for (const [name, dep] of ws.dependencies) {

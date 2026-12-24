@@ -78,7 +78,7 @@ impl FnLower<'_, '_> {
             let slow = self.view_get_own(&src, &kp, &got, have);
             self.switch_to(slow);
             let (s, k) = (
-                ty::RecordViewSource::arg(src),
+                ty::RecordViewSource::arg(src.clone()),
                 ty::Str::arg(self.addr(kp.clone())),
             );
             hooks::record_view_get_one(self, s, k).emit_end_to(self, got.clone());
@@ -87,7 +87,7 @@ impl FnLower<'_, '_> {
             if owned_key {
                 self.drop_glue(kp, str_ty);
             }
-            let v = self.view_value(got, ret);
+            let v = self.view_value(got, ret, src);
             if let Operand::Copy(p) = &v {
                 self.take_temp(&p.clone());
             }

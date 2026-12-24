@@ -1,0 +1,127 @@
+// velt/net (tests): `TcpStream.drainedWithin`: `drained` unless the peer takes nothing for the time given.
+// timing: how long a peer takes nothing is the subject
+import { setsockopt } from "#net-calls";
+import { SOL_SOCKET } from "#net-sys";
+import { connect, listen, TcpStream } from "velt/net";
+import { platform } from "velt/os";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
+
+/// What is written at a time, and the most pieces before a test gives up filling a connection.
+const PIECE = 1024 * 1024;
+const PIECES = 256;
+
+/** Sets the size of `s`'s socket's buffer for what it sends (`SO_SNDBUF`) or gets (`SO_RCVBUF`). */
+function setBuffer(s: TcpStream, sends: boolean, size: u32) {
+  const linux = platform() == "linux";
+  const name: i32 = sends ? (linux ? 7 : 0x1001) : linux ? 8 : 0x1002;
+  const word = m.zeroed(8);
+  m.st32(word, size);
+  const fd = m.ld(tb.lookup(s.handle) + io.S_FD) as i32;
+  // SAFETY: the stream's socket, open; the option's value is the 4 bytes at `word`.
+  const rc = unsafe { setsockopt(fd, SOL_SOCKET, name, m.ptr(word), 4) };
+  m.release(word, 8);
+  expect(rc).toBe(0);
+}
+
+/**
+ * A client and the server's end of its connection. The buffers between them have a set size, so the
+ * system doesn't let them grow: Windows' own, left to itself, took 32 MB nobody read.
+ */
+async function pair(): Promise<[TcpStream, TcpStream]> {
+  const l = await listen("127.0.0.1:0");
+  const c = await connect(`127.0.0.1:${l.port}`);
+  const s = await l.accept();
+  l.close();
+  setBuffer(c, false, 65536);
+  setBuffer(s, true, 65536);
+  return [c, s];
+}
+
+/**
+ * Writes to `s`, whose peer reads nothing, until the system takes no more: how many bytes were
+ * written. (Windows takes a send of any size while its buffer has room, so how many differs.)
+ */
+async function fill(s: TcpStream): Promise<number> {
+  const piece = new Array<u8>(PIECE).fill(1);
+  for (let i = 1; i <= PIECES; i++) {
+    s.writeBytesLater(piece);
+    // What was queued is sent when the task waits.
+    await yieldNow();
+    if (s.writeLater("") > 0) {
+      return i * PIECE;
+    }
+  }
+  throw new Error(`the system took ${PIECES} MiB nobody read`);
+}
+
+/** Reads `c` until `n` bytes have come. */
+async function take(c: TcpStream, n: number) {
+  const buf = new Array<u8>(65536).fill(0);
+  let got = 0;
+  while (got < n) {
+    const k = c.tryRead(buf);
+    if (k == null) {
+      break;
+    }
+    got += k;
+    if (k == 0) {
+      await c.readable();
+    }
+  }
+}
+
+describe("drainedWithin", () => {
+  it("is false when the peer takes nothing, and true once it has taken all", async () => {
+    const [c, s] = await pair();
+    const size = await fill(s);
+    const start = Date.now();
+    expect(await timeout(s.drainedWithin(0, 50), 10000)).toBe(false);
+    // After about that long, not when some later look found it out.
+    expect(Date.now() - start).toBeLessThan(5000);
+    // Nothing was dropped: it can be waited for again.
+    const all = s.drainedWithin(0, 10000);
+    await take(c, size);
+    expect(await timeout(all, 10000)).toBe(true);
+    c.close();
+    s.close();
+  });
+
+  it("is true at once when no more than `max` bytes are waiting", async () => {
+    const [c, s] = await pair();
+    expect(await s.drainedWithin(0, 50)).toBe(true);
+    const size = await fill(s);
+    expect(await s.drainedWithin(size, 10000)).toBe(true);
+    s.abort();
+    c.close();
+  });
+
+  it("has no limit for a time too long to be one", async () => {
+    const [c, s] = await pair();
+    const size = await fill(s);
+    for (const ms of [Infinity, 1e300, 18446744073709.55, NaN]) {
+      expect(await timeout(s.drainedWithin(size, ms), 5000)).toBe(true);
+    }
+    const all = s.drainedWithin(0, Infinity);
+    await take(c, size);
+    expect(await timeout(all, 10000)).toBe(true);
+    c.close();
+    s.close();
+  });
+
+  it("throws when the stream is aborted meanwhile", async () => {
+    const [c, s] = await pair();
+    await fill(s);
+    const all = spawn(s.drainedWithin(0, 10000));
+    for (let i = 0; m.ld(tb.lookup(s.handle) + io.S_WAITERS) === 0; i++) {
+      expect(i).toBeLessThan(1000000);
+      await yieldNow();
+    }
+    s.abort();
+    await expect(timeout(all, 5000)).rejects.toThrow();
+    c.close();
+  });
+});
