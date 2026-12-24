@@ -209,6 +209,9 @@ pub(crate) struct Ctx<'m> {
     /// Whether a value of each type holds a function with properties whose call can't be made
     /// (`never_call`), as the walks so far found: a cache, not saved with a unit.
     pub never_call_memo: FxHashMap<TyId, bool>,
+    /// The `toJSON` methods that may throw among the first so many definitions
+    /// (`body/expr/json_errors.rs`): a cache, not saved with a unit.
+    pub throwing_to_json: (usize, Vec<DefId>),
     /// The prelude classes asked for at every method call or type check, once found
     /// (`crate::known::PreludeClass`): a cache, not saved with a unit.
     pub prelude_classes: crate::known::PreludeClasses,
