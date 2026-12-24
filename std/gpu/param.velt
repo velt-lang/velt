@@ -34,7 +34,7 @@ export struct GpuParam {
    * The function asks for the `length` of the buffer (`arrayLength` in the text), which only a storage
    * buffer gives: `gpuUniformArray` refuses it. With checked indices, that of every buffer.
    */
-  measured: bool;
+  measured: bool = false;
   /**
    * It has to be the same for every pixel of a draw, being part of a condition under which the function
    * reads a texture with `sample`: a struct, a number or a `bool`. The compiler can't see where a
