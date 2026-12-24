@@ -582,6 +582,8 @@ with_outside_hooks! {
     /// At a conversion to a view type whose `TypeError` a `catch` takes: the elements not in the
     /// mirror yet converted; `undefined`, or the first failure's message.
     array_view_check => lang_hooks_array_view, "arrayViewCheck", sig(<A>(&mut ArrayView(A)) -> any), lowered;
+    /// The view stops at a number its integer type can't hold from here on (`velt_vir` `any_kept.rs`).
+    array_view_kept => lang_hooks_array_view, "arrayViewKept", sig(<A>(&mut ArrayView(A)) -> void), lowered;
     /// Before a change of a view's length (`push`, `pop`): the mirror of the original's length.
     array_view_sync_len => lang_hooks_array_view, "arrayViewSyncLen", sig(<A>(&mut ArrayView(A), bool) -> void), lowered;
     /// After a write of element `i` of a view: that element written back to the original.

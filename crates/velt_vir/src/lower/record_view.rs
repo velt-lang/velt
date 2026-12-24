@@ -235,7 +235,7 @@ impl FnLower<'_, '_> {
                         hooks::record_view_get_one(self, src, key).emit_end_to(self, got.clone());
                         self.goto(join);
                         self.switch_to(join);
-                        self.view_value(got, ty)
+                        self.view_value(got, ty, (&r, rty))
                     }
                     Intrinsic::RecordViewHas => {
                         let out = Place::local(self.temp(Ty::Bool));
@@ -389,7 +389,7 @@ impl FnLower<'_, '_> {
             super::ice("the `Proxy` class without the method of a symbol key");
         }
         match i {
-            Intrinsic::RecordViewGet => self.view_value(got, ty),
+            Intrinsic::RecordViewGet => self.view_value(got, ty, (r, rty)),
             Intrinsic::RecordViewHas => {
                 let b = self.cx.intern(TyKind::Bool);
                 self.any_unbox(&got, any, b)
@@ -414,9 +414,9 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The `any` at `got` (owned) a view's source gave, as the `V | undefined` of type `ty`
+    /// The `any` at `got` (owned) the source of the view at `r` (of type `rty`) gave, as the `V | undefined` of type `ty`
     /// (unsubstituted) a read is, registered as a call's result is (else it leaked, #5303).
-    fn view_value(&mut self, got: Place, ty: TyId) -> Operand {
+    fn view_value(&mut self, got: Place, ty: TyId, (r, rty): (&Place, TyId)) -> Operand {
         // At `V = any`, an option holding the `any` (one holding `undefined` reads as it too).
         let st = self.sub(ty);
         let any = self.cx.any_ty();
@@ -424,7 +424,14 @@ impl FnLower<'_, '_> {
             return self.own_value(Operand::Copy(got), any);
         }
         if !matches!(self.cx.kind(st), TyKind::Option(v, _) if v == any) {
-            let v = self.any_unbox(&got, any, st);
+            let v = self.any_unbox_kept_if(&got, st, |lw| {
+                let word = Operand::Copy(lw.field_place(r, rty, VIEW_FIELD));
+                let src = lw.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr));
+                match lw.record_view_kept(src) {
+                    Some(kept) => Operand::Copy(kept),
+                    None => Operand::Const(Const::Bool(false), Ty::Bool),
+                }
+            });
             return self.own_value(v, st);
         }
         let some = Operand::Const(Const::Bool(true), Ty::Bool);

@@ -266,7 +266,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The type `TupleView`.
-    fn tuple_view_class(&mut self) -> TyId {
+    pub(super) fn tuple_view_class(&mut self) -> TyId {
         let d = self.cx.std_hook(VIEW_CLASS);
         self.cx.intern(TyKind::Adt(d, vec![]))
     }
@@ -278,7 +278,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The view word of the inline value `hdr` of the view type `t`: `(is_view, untagged)`.
-    fn tuple_view_word(&mut self, hdr: &Place) -> (Operand, Operand) {
+    pub(super) fn tuple_view_word(&mut self, hdr: &Place) -> (Operand, Operand) {
         let w = self.rvalue_temp(
             Ty::Ptr,
             Rvalue::Use(Operand::Copy(proj(hdr, Proj::Field(0)))),
@@ -288,7 +288,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The element types of the tuple type `t`.
-    fn tuple_elems(&mut self, t: TyId) -> Vec<TyId> {
+    pub(super) fn tuple_elems(&mut self, t: TyId) -> Vec<TyId> {
         match self.cx.kind(t) {
             TyKind::Tuple(es) => es,
             k => ice(format_args!("tuple view of {k:?}")),
@@ -465,7 +465,10 @@ impl FnLower<'_, '_> {
         self.drop_glue(cur.clone(), any);
         self.goto(join);
         self.switch_to(take);
-        let x = self.any_unbox(&cur, any, e);
+        let x = self.any_unbox_kept_if(&cur, e, |lw| {
+            let kept = lw.tuple_view_kept(v);
+            Operand::Copy(kept)
+        });
         let et = self.cx.ty(e);
         let x = Place::local(self.copy_to_temp(x, et));
         self.drop_glue(fp.clone(), e);
