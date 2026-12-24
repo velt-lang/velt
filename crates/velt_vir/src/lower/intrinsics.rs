@@ -128,13 +128,7 @@ impl FnLower<'_, '_> {
             (I::ContextFrame | I::ContextEnter | I::ContextLeave, _) => {
                 self.context_intrinsic(i, args, ty)
             }
-            (I::GeneratorResumeWith, [g, v]) => self.gen_resume_with(g, v),
-            (I::GeneratorThrow, [g, e]) => self.gen_throw(g, e),
-            (I::YieldDelegate, [g]) => self.yield_delegate(g),
-            (I::GeneratorValue, [g]) => self.gen_value(g),
-            (I::GeneratorReturn, [g]) => self.gen_return(g),
-            (I::AsyncGeneratorValue, [g]) => self.gen_value(g),
-            (I::AsyncGeneratorDispose, [g]) => self.gen_dispose(g),
+            _ if Self::steps_generator(i) => self.generator_intrinsic(i, args),
             (I::AsyncGeneratorResume | I::AsyncGeneratorReturn, _) => {
                 crate::lower::ice("async generator resume/return outside `await`")
             }
@@ -561,8 +555,8 @@ impl FnLower<'_, '_> {
             (I::AnyApplyThis, [f, this, text, rest @ ..]) => {
                 self.any_call(f, None, Some(this), text, rest, ty)
             }
-            (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false),
-            (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true),
+            (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false, ty),
+            (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true, ty),
             (I::AnyHas, [o, k]) => self.any_has(o, k, None),
             (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
             (I::AnyDelete, [o, k]) => self.any_delete(o, k),

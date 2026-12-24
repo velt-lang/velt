@@ -9,6 +9,8 @@ use std::path::Path;
 const ALLOWED: &[&str] = &[
     // The HIR contract (velt_vir reads these maps).
     "hir/mod.rs",
+    // Builds a `HashSet` field of the HIR.
+    "ownership/kept_closures.rs",
     // `erase` returns the names for the HIR's map.
     "readonly.rs",
     // Builds a `HashMap` field of the HIR.

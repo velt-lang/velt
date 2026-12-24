@@ -10,28 +10,57 @@ use rustc_hash::FxHashMap;
 
 use velt_syntax::ast;
 
-/// Per variable name: the source offset after which the function no longer assigns it.
+/// What the function's own code assigns a variable.
+#[derive(Clone)]
+pub(crate) struct Assigns {
+    /// The source offset after which it no longer assigns it.
+    pub end: u32,
+    /// What every value assigned is an element of, by name (`s` when all are `c = s[k]`,
+    /// `expr/str_index.rs`); `None` when one is anything else, or where the function declares
+    /// that name after the variable, so that an assignment may mean another `s`.
+    pub indexed: Option<String>,
+}
+
+/// The assignments of each variable, by name.
 pub(crate) fn assignment_ends<'a>(
     stmts: &'a [ast::Stmt],
     exprs: impl IntoIterator<Item = &'a ast::Expr>,
-) -> FxHashMap<String, u32> {
+) -> FxHashMap<String, Assigns> {
     let mut w = Walk {
         out: FxHashMap::default(),
         loop_hi: None,
+        value: None,
+        declared: vec![],
     };
     exprs.into_iter().for_each(|e| w.expr(e));
     stmts.iter().for_each(|s| w.stmt(s));
+    for (name, a) in &mut w.out {
+        let Some(path) = &a.indexed else { continue };
+        let root = path.split('.').next().unwrap_or(path);
+        let at = |n: &str| -> Vec<u32> {
+            let named = w.declared.iter().filter(|(d, _)| *d == n);
+            named.map(|(_, at)| *at).collect()
+        };
+        let first = at(name).into_iter().min().unwrap_or(0);
+        if at(root).into_iter().any(|at| at > first) {
+            a.indexed = None;
+        }
+    }
     w.out
 }
 
-struct Walk {
-    out: FxHashMap<String, u32>,
+struct Walk<'a> {
+    out: FxHashMap<String, Assigns>,
     /// The end of the outermost loop being walked.
     loop_hi: Option<u32>,
+    /// What the value being assigned is an element of ([`Assigns::indexed`]).
+    value: Option<String>,
+    /// The names declared, and where.
+    declared: Vec<(&'a str, u32)>,
 }
 
-impl Walk {
-    fn stmt(&mut self, s: &ast::Stmt) {
+impl<'a> Walk<'a> {
+    fn stmt(&mut self, s: &'a ast::Stmt) {
         use ast::StmtKind as S;
         match &s.kind {
             S::Var(v) => {
@@ -96,25 +125,35 @@ impl Walk {
                 }
                 finally.iter().for_each(|b| self.block(b));
             }
-            S::Return(None) | S::Break(_) | S::Continue(_) | S::Item(_) | S::Empty => {}
+            S::Item(i) => {
+                let name = match &i.kind {
+                    ast::ItemKind::Function(f) => &f.sig.name.name,
+                    ast::ItemKind::Class(t) | ast::ItemKind::Struct(t) => &t.name.name,
+                    ast::ItemKind::Enum(e) => &e.name.name,
+                    _ => return,
+                };
+                self.declared.push((name, s.span.lo));
+            }
+            S::Return(None) | S::Break(_) | S::Continue(_) | S::Empty => {}
         }
     }
 
-    fn in_loop(&mut self, s: &ast::Stmt, f: impl FnOnce(&mut Self)) {
+    fn in_loop(&mut self, s: &'a ast::Stmt, f: impl FnOnce(&mut Self)) {
         let outer = self.loop_hi;
         self.loop_hi = Some(outer.unwrap_or(s.span.hi));
         f(self);
         self.loop_hi = outer;
     }
 
-    fn block(&mut self, b: &ast::Block) {
+    fn block(&mut self, b: &'a ast::Block) {
         b.stmts.iter().for_each(|s| self.stmt(s));
     }
 
-    fn pattern(&mut self, p: &ast::Pattern) {
+    fn pattern(&mut self, p: &'a ast::Pattern) {
         use ast::PatternKind as P;
         match &p.kind {
-            P::Ident(_) | P::Wildcard => {}
+            P::Ident(id) => self.declared.push((&id.name, p.span.lo)),
+            P::Wildcard => {}
             P::Object { fields, .. } => fields.iter().for_each(|(_, p)| self.pattern(p)),
             P::Array { elems, .. } => elems.iter().for_each(|p| self.pattern(p)),
             P::Default { pattern, value } => {
@@ -124,7 +163,7 @@ impl Walk {
         }
     }
 
-    fn expr(&mut self, e: &ast::Expr) {
+    fn expr(&mut self, e: &'a ast::Expr) {
         use ast::ExprKind as E;
         match &e.kind {
             // A closure's own assignments are `closure_assigned`'s.
@@ -136,6 +175,15 @@ impl Walk {
                     }
                 }
                 return;
+            }
+            E::Assign {
+                op: None,
+                target,
+                value,
+            } if matches!(target.kind, E::Ident(_)) => {
+                self.value = super::expr::str_index::indexed_path(value);
+                self.target(target, e.span.lo);
+                self.value = None;
             }
             E::Assign { target, .. } | E::Update { target, .. } => self.target(target, e.span.lo),
             _ => {}
@@ -169,7 +217,53 @@ impl Walk {
 
     fn assigned(&mut self, name: &str, at: u32) {
         let end = self.loop_hi.unwrap_or(at);
-        let e = self.out.entry(name.to_string()).or_insert(end);
-        *e = (*e).max(end);
+        let indexed = self.value.clone();
+        match self.out.get_mut(name) {
+            Some(a) => {
+                a.end = a.end.max(end);
+                if a.indexed != indexed {
+                    a.indexed = None;
+                }
+            }
+            None => {
+                self.out.insert(name.to_string(), Assigns { end, indexed });
+            }
+        }
+    }
+}
+
+impl super::FnCx<'_, '_> {
+    /// Does a closure assign local `l` of enclosing frame `outer[j]` (or the variable it
+    /// captures)?
+    pub(super) fn assigned_by_closure_in(&self, j: usize, l: crate::hir::LocalId) -> bool {
+        let mut l = l;
+        for f in self.outer[..=j].iter().rev() {
+            match f.captures.iter().find(|c| c.inner == l) {
+                Some(c) => l = c.outer,
+                None => {
+                    let name = &f.locals[l.0 as usize].name;
+                    return f.closure_assigned.contains_key(name);
+                }
+            }
+        }
+        false
+    }
+
+    /// Does the function declaring local `l` of enclosing frame `outer[j]` (or the variable it
+    /// captures) assign it after source offset `at` (`Frame::assign_ends`)? A closure created
+    /// at `at` may run after that assignment, so the narrowing where it is created may not
+    /// hold when it runs (TS keeps it only when nothing assigns the variable later).
+    pub(super) fn assigned_after(&self, j: usize, l: crate::hir::LocalId, at: u32) -> bool {
+        let mut l = l;
+        for f in self.outer[..=j].iter().rev() {
+            match f.captures.iter().find(|c| c.inner == l) {
+                Some(c) => l = c.outer,
+                None => {
+                    let name = &f.locals[l.0 as usize].name;
+                    return f.assign_ends.get(name).is_some_and(|a| a.end > at);
+                }
+            }
+        }
+        false
     }
 }

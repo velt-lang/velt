@@ -1,0 +1,113 @@
+// Fields without a type: accessed members, casts, std classes, private names and an error class (#1495).
+interface Shape {
+  area(): number;
+  name: string;
+}
+
+class Sq implements Shape {
+  side = [2][0];
+  n = [4][0];
+  area() {
+    return this.n;
+  }
+  name = ["sq"].join("");
+}
+
+const xs: Shape[] = [new Sq()];
+for (const x of xs) {
+  console.log(x.name, x.area());
+}
+
+class Tree {
+  kids = [] as Tree[];
+  parent = null as Tree | null;
+  meta = { self: null as Tree | null, n: 0 };
+}
+
+const t = new Tree();
+t.kids.push(new Tree());
+t.meta.self = t.kids[0];
+t.parent = t.kids[0];
+console.log(t.kids.length, t.meta.self === t.parent);
+type J = string | number | J[];
+
+function j(): J {
+  return [1, ["a"]];
+}
+
+class R {
+  v = j();
+  d = new Date(0);
+  u = new URL("https://a.b/c?d=1");
+  re = /(\d+)/.exec("ab12");
+  iso = new Date(5).toISOString();
+  err = new Error("x");
+}
+
+const r = new R();
+console.log(r.v, r.d.getTime(), r.u.pathname, r.re?.[1], r.iso, r.err.message);
+
+class U {
+  a = undefined as (string | undefined);
+  b = true && "x";
+  c = (null as string | null) ?? "d";
+  e = typeof 3;
+  f: string = (1, "z");
+  g = [[1, 2], [3]];
+  h = [{ a: 1 }, { a: 2, b: 3 }];
+  neg = -(1 + 2);
+}
+
+const u = new U();
+u.a = "q";
+console.log(u.a, u.b, u.c, u.e, u.f, u.g, u.h, u.neg);
+
+class S1 {
+  #priv = { n: 1 };
+  private p = Object.keys({ a: 1, b: 2 });
+  get() {
+    this.#priv.n += this.p.length;
+    return this.#priv;
+  }
+}
+
+console.log(new S1().get());
+
+class Emitter {
+  private handlers = new Map<string, Set<(n: number) => void>>();
+  on = (k: string, f: (n: number) => void) => {
+    let s = new Set<(n: number) => void>();
+    s.add(f);
+    s.forEach((g) => g(k.length));
+  };
+}
+
+new Emitter().on("four", (n) => console.log("got", n));
+
+class P {
+  opts = JSON.parse('{"a":1}') as { a: number };
+  ent = Object.entries({ a: 1, b: 2 });
+  fr = Object.freeze({ k: 1 });
+  pr = Promise.resolve(4);
+  gen = [..."abc"];
+  it = [1, 2, 3].filter((x) => x > 1).reduce((a, b) => a + b, 0);
+}
+
+const p = new P();
+console.log(p.opts.a, p.ent, p.fr, await p.pr, p.gen, p.it);
+
+class Err2 extends Error {
+  code = Number("42");
+  info = { path: ["a"] };
+  constructor(m: string) {
+    super(m);
+  }
+}
+
+try {
+  throw new Err2("m");
+} catch (e) {
+  if (e instanceof Err2) {
+    console.log(e.message, e.code + 1, e.info);
+  }
+}

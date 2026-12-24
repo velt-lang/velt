@@ -1,1 +1,1 @@
-TypeError: the value is not a string (it is a boolean)
+TypeError: the value of 'a' is not a string | undefined (it is a boolean): the object is a Record<string, string | undefined>

@@ -1,0 +1,211 @@
+// The result of a method that implements or overrides another converts to that one's as a
+// call's result converts where it is used (#5885): to a union, `unknown`, `any`, `object`, an
+// object type with fewer fields, a wider literal type, a function type, `void`.
+class An {
+  name = "an";
+}
+class Dog extends An {
+  bark = 1;
+}
+type Shape = { kind: "circle"; r: number } | { kind: "square"; side: number };
+
+interface Wide {
+  num(q: boolean): number | string;
+  three(q: boolean): string | number | boolean;
+  animal(): An | string;
+  text(): string;
+  shape(): Shape;
+  some(): unknown;
+  any(): any;
+  obj(): object;
+  nothing(n: number): void;
+  fields(): { a: number };
+  opt(): { a?: number; c?: string };
+  fn(): () => number | string;
+  pair(): [number, string | null];
+  rec(): Record<string, number | string>;
+  maybe(): number | string | null;
+  never(): string;
+  made(): An[];
+}
+class Narrow implements Wide {
+  calls = 0;
+  num(q: boolean): number {
+    return q ? 1 : 2;
+  }
+  three(q: boolean): string | number {
+    return q ? "s" : 3;
+  }
+  animal(): Dog {
+    return new Dog();
+  }
+  text(): "a" | "b" {
+    return this.calls > 0 ? "a" : "b";
+  }
+  shape(): { kind: "circle"; r: number } {
+    return { kind: "circle", r: 4 };
+  }
+  some(): number {
+    return 5;
+  }
+  any(): string {
+    return "any";
+  }
+  obj(): Dog {
+    return new Dog();
+  }
+  nothing(n: number): number {
+    this.calls += n;
+    return this.calls;
+  }
+  fields(): { a: number; b: string } {
+    return { a: 6, b: "b" };
+  }
+  opt(): { a: number } {
+    return { a: 7 };
+  }
+  fn(): () => number {
+    const k = this.calls;
+    return () => k + 8;
+  }
+  pair(): [number, string] {
+    return [9, "pair"];
+  }
+  rec(): Record<string, number> {
+    return { x: 10 };
+  }
+  maybe(): string {
+    return "maybe" + this.calls;
+  }
+  never(): never {
+    throw new Error("never");
+  }
+  // A new array, which nothing else holds.
+  made(): Dog[] {
+    return [new Dog()];
+  }
+}
+function use(w: Wide): void {
+  const n = w.num(true);
+  console.log(typeof n === "number" ? n + 1 : n.length, w.three(true), w.three(false));
+  const a = w.animal();
+  console.log(typeof a === "string" ? a : a.name, a instanceof Dog);
+  w.nothing(2);
+  w.nothing(1);
+  console.log(w.text().toUpperCase());
+  const s = w.shape();
+  console.log(s.kind === "circle" ? s.r : s.side);
+  const made = w.made();
+  made.push(new An());
+  console.log(made.length, made[0] instanceof Dog);
+  console.log(w.some(), w.any().length, typeof w.obj());
+  console.log(w.fields().a, w.opt().a, w.opt().c, w.fn()(), w.pair(), w.rec()["x"], w.maybe());
+  try {
+    w.never();
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+const narrow = new Narrow();
+use(narrow);
+// The class's own type keeps the narrower results.
+console.log(narrow.num(false) + 1, narrow.nothing(1) + 1, narrow.fields().b, narrow.maybe().length);
+
+abstract class Base<T> {
+  constructor(public t: T) {}
+  abstract value(): T | string;
+  abstract done(): void;
+  num(): number | string {
+    return "base";
+  }
+  get size(): number | string {
+    return "none";
+  }
+  get it(): unknown {
+    return null;
+  }
+  show(): string {
+    this.done();
+    return `${this.value()} ${this.num()} ${this.size} ${typeof this.it}`;
+  }
+}
+class Sub extends Base<number> {
+  n = 0;
+  value(): number {
+    return this.t * 2;
+  }
+  done(): number {
+    return ++this.n;
+  }
+  override num(): number {
+    return this.n;
+  }
+  override get size(): number {
+    return 11;
+  }
+  override get it(): Dog {
+    return new Dog();
+  }
+}
+class Lower extends Sub {
+  override num(): 100 {
+    return 100;
+  }
+  override value(): number {
+    return super.value() + 1;
+  }
+}
+class Own<T> extends Base<T> {
+  value(): T {
+    return this.t;
+  }
+  done(): void {}
+}
+const bases: Base<number>[] = [new Sub(3), new Lower(4), new Own(5)];
+for (const b of bases) console.log(b.show());
+const sub: Sub = new Lower(1);
+console.log(sub.num() + 1, sub.size * 2, sub.it.bark);
+// A read-only array of a wider element type is the array the method gives, which may be kept.
+interface Lists {
+  list(): readonly (number | string)[];
+  names(): readonly string[];
+  maybe(): readonly unknown[] | null;
+}
+class Kept implements Lists {
+  l: number[] = [1];
+  list(): number[] {
+    return this.l;
+  }
+  names(): ("a" | "b")[] {
+    return ["a", "b"];
+  }
+  maybe(): number[] | null {
+    return this.l;
+  }
+}
+const kept = new Kept();
+const lists: Lists = kept;
+const seen = lists.list();
+console.log(seen, lists.names(), lists.maybe());
+kept.l.push(2);
+console.log(seen, lists.list(), lists.maybe());
+// So is a record: what is written to it, or to the one the method's object keeps, shows in both.
+interface Counts {
+  counts(): Record<string, number | string>;
+  all(): Record<string, unknown> | null;
+}
+class Tally implements Counts {
+  r: Record<string, number> = { a: 1 };
+  counts(): Record<string, number> {
+    return this.r;
+  }
+  all(): Record<string, number> {
+    return this.r;
+  }
+}
+const tally = new Tally();
+const counts: Counts = tally;
+const counted = counts.counts();
+counted.a = 9;
+tally.r.b = 2;
+console.log(tally.r, counted, counts.all());
