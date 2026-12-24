@@ -88,7 +88,15 @@ pub(crate) enum Handle {
     Texture2d,
     /// An image of `F32` colours that is only written.
     Writable2d,
+    /// An image of depths, an `F32` for each pixel, that is only read.
+    Depth2d,
+    /// The same with several for each pixel.
+    DepthSamples2d,
+    /// Several of one size.
+    Depth2dArray,
     Sampler,
+    /// One that compares.
+    CompareSampler,
 }
 
 /// What is read of a texture.
@@ -104,6 +112,16 @@ pub(crate) enum TextureOp {
     /// Of a level (`I32`), or of a texture that is written, which has one: the width and height, an
     /// `Ints(2)`.
     Size,
+    /// Of depths, at a place (`Vec(2)`), a layer (`I32`) of an array, and a depth (`F32`), through a
+    /// sampler: how much passes, an `F32`.
+    Compare,
+    /// Of a pixel (`Ints(2)`) and a level or a sample, both `I32`, with the layer of an array before
+    /// it: the depth, an `F32`.
+    LoadDepth,
+    /// The number of layers of an array, an `I32`.
+    Layers,
+    /// The number of samples of a pixel, an `I32`.
+    Samples,
 }
 
 /// What an array expression stands for: known where it is used, as arrays are only passed on.
