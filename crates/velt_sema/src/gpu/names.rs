@@ -1,11 +1,13 @@
-//! What things are called in a printed text. A function or constant is its name in Velt and a tag:
+//! What things are called in a printed text. A function, struct or constant is its name in Velt and a tag:
 //! a hash of its text and of all the text it uses (docs/internals/design/gpu.md "Names"). So one
 //! function has one name and text in every program, whatever else is in it, and two that differ
 //! never meet, which lets a library put several texts into one.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::ir::{self, Array, Buffer, Expr, Func, FuncId, Item, Place, Program, StmtKind};
+use super::ir::{
+    self, Array, Buffer, Expr, Func, FuncId, Item, Place, Program, StmtKind, Struct, StructId, Ty,
+};
 use super::target::{Names, Target, Text};
 use crate::hir::DefId;
 
@@ -20,6 +22,12 @@ const TAG_LEN: usize = 6;
 pub(crate) struct ProgramNames {
     items: FxHashMap<Item, String>,
     roots: FxHashMap<DefId, (FuncId, Vec<String>)>,
+    /// The fields of each struct.
+    fields: Vec<Vec<String>>,
+}
+
+fn field(fields: &[Vec<String>], s: StructId, k: u32) -> String {
+    (fields.get(s.0)).map_or(String::new(), |f| f[k as usize].clone())
 }
 
 impl Names for ProgramNames {
@@ -34,17 +42,23 @@ impl Names for ProgramNames {
         let param = params.get(b.param as usize).map_or("", String::as_str);
         format!("{}_{param}", self.item(Item::Func(*f)))
     }
+
+    fn field(&self, s: StructId, k: u32) -> String {
+        field(&self.fields, s, k)
+    }
 }
 
 /// The names without tags, for the texts the tags are made of.
 struct Plain<'p> {
     program: &'p Program,
     roots: &'p FxHashMap<DefId, (FuncId, Vec<String>)>,
+    fields: &'p [Vec<String>],
 }
 
 impl Names for Plain<'_> {
     fn item(&self, i: Item) -> String {
         word(match i {
+            Item::Struct(s) => &self.program.structs[s.0].name,
             Item::Const(c) => &self.program.consts[c.0].name,
             Item::Func(f) => &self.program.funcs[f.0].name,
         })
@@ -58,6 +72,10 @@ impl Names for Plain<'_> {
                 format!("{}.{param}", self.item(Item::Func(*f)))
             })
     }
+
+    fn field(&self, s: StructId, k: u32) -> String {
+        field(self.fields, s, k)
+    }
 }
 
 /// Names everything `roots` reach: each a marked function, its checked form and the names of its
@@ -70,13 +88,18 @@ pub(crate) fn name_all(
     let roots: FxHashMap<DefId, (FuncId, Vec<String>)> = (roots.iter())
         .map(|(d, f, params)| (*d, (*f, params.iter().map(|p| word(p)).collect())))
         .collect();
+    let fields: Vec<Vec<String>> = (program.structs.iter())
+        .map(|s| field_names(s, target))
+        .collect();
     let plain = Plain {
         program,
         roots: &roots,
+        fields: &fields,
     };
+    let structs = (0..program.structs.len()).map(|s| Item::Struct(StructId(s)));
     let consts = (0..program.consts.len()).map(|c| Item::Const(ir::ConstId(c)));
     let funcs = (0..program.funcs.len()).map(|f| Item::Func(FuncId(f)));
-    let items: Vec<Item> = consts.chain(funcs).collect();
+    let items: Vec<Item> = structs.chain(consts).chain(funcs).collect();
     let mut hashes = Hashes::default();
     for &i in &items {
         hashes.add(program, target, i, &plain);
@@ -106,7 +129,11 @@ pub(crate) fn name_all(
             items.insert(*i, tagged);
         }
         if !meet || len >= 2 * TAG_LEN {
-            return ProgramNames { items, roots };
+            return ProgramNames {
+                items,
+                roots,
+                fields,
+            };
         }
         len += 1;
     }
@@ -120,19 +147,18 @@ struct Hashes {
 }
 
 impl Hashes {
-    /// Adds `i`, after all it uses: a function is checked, and so numbered, after those it calls.
+    /// Adds `i`, after all it uses: a function is checked, and so numbered, after those it calls,
+    /// and a struct after those it holds.
     fn add(&mut self, program: &Program, target: &dyn Target, i: Item, plain: &Plain) {
         let text = print(program, target, i, plain).text;
         let mut h = hash(text.as_bytes(), FNV_START);
         let mut root = None;
-        if let Item::Func(f) = i {
-            let uses = uses(&program.funcs[f.0]);
-            root = uses.buffer.map(|b| b.root);
-            for u in uses.items {
-                if let Some((of, r)) = self.done.get(&u) {
-                    h = hash(&of.to_le_bytes(), h);
-                    root = root.or(*r);
-                }
+        let uses = uses(program, i);
+        root = root.or(uses.buffer.map(|b| b.root));
+        for u in uses.items {
+            if let Some((of, r)) = self.done.get(&u) {
+                h = hash(&of.to_le_bytes(), h);
+                root = root.or(*r);
             }
         }
         self.done.insert(i, (h, root));
@@ -160,6 +186,10 @@ fn tag(h: u64, len: usize) -> String {
 /// Prints item `i` with `names`.
 pub(crate) fn print(program: &Program, target: &dyn Target, i: Item, names: &dyn Names) -> Text {
     match i {
+        Item::Struct(s) => {
+            let s = &program.structs[s.0];
+            target.structure(s, &names.item(i), &field_names(s, target), names)
+        }
         Item::Const(c) => target.constant(&program.consts[c.0], &names.item(i)),
         Item::Func(f) => {
             let f = &program.funcs[f.0];
@@ -175,10 +205,8 @@ pub(crate) fn used(program: &Program, i: Item) -> Vec<Item> {
         if !seen.insert(i) {
             return;
         }
-        if let Item::Func(f) = i {
-            for u in uses(&program.funcs[f.0]).items {
-                walk(program, u, seen, out);
-            }
+        for u in uses(program, i).items {
+            walk(program, u, seen, out);
         }
         out.push(i);
     }
@@ -190,11 +218,7 @@ pub(crate) fn used(program: &Program, i: Item) -> Vec<Item> {
 /// The buffers `i`, or a function it uses, writes.
 pub(crate) fn written(program: &Program, i: Item) -> FxHashSet<Buffer> {
     (used(program, i).into_iter())
-        .filter_map(|u| match u {
-            Item::Func(f) => Some(uses(&program.funcs[f.0]).written),
-            Item::Const(_) => None,
-        })
-        .flatten()
+        .flat_map(|u| uses(program, u).written)
         .collect()
 }
 
@@ -206,9 +230,18 @@ struct Uses {
     buffer: Option<Buffer>,
 }
 
+impl Uses {
+    fn ty(&mut self, t: Ty) {
+        if let Ty::Struct(s) = t {
+            self.items.push(Item::Struct(s));
+        }
+    }
+}
+
 impl ir::Visit for Uses {
     fn expr(&mut self, e: &Expr) {
         match e {
+            Expr::Make(s, _) => self.items.push(Item::Struct(*s)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
             Expr::Call(f, _) => self.items.push(Item::Func(*f)),
             Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) => self.buffer = Some(*b),
@@ -228,9 +261,17 @@ impl ir::Visit for Uses {
     }
 }
 
-fn uses(f: &Func) -> Uses {
+fn uses(program: &Program, i: Item) -> Uses {
     let mut u = Uses::default();
-    ir::visit_stmts(&f.body, &mut u);
+    match i {
+        Item::Struct(s) => (program.structs[s.0].fields.iter()).for_each(|(_, t)| u.ty(*t)),
+        Item::Const(_) => {}
+        Item::Func(f) => {
+            let f = &program.funcs[f.0];
+            (f.vars.iter().map(|v| v.ty).chain(f.ret)).for_each(|t| u.ty(t));
+            ir::visit_stmts(&f.body, &mut u);
+        }
+    }
     u
 }
 
@@ -277,6 +318,25 @@ pub(crate) fn var_names(f: &Func, target: &dyn Target) -> Vec<String> {
         if is_param {
             taken.insert(param_symbol(&name));
         }
+        taken.insert(name.clone());
+        out.push(name);
+    }
+    out
+}
+
+/// The names of the fields of `s`, no two the same.
+fn field_names(s: &Struct, target: &dyn Target) -> Vec<String> {
+    let mut taken: FxHashSet<String> = FxHashSet::default();
+    let mut out = vec![];
+    for (name, _) in &s.fields {
+        let mut base = word(name);
+        if target.reserved(&base) {
+            base.push('_');
+        }
+        let name = std::iter::once(base.clone())
+            .chain((1..).map(|n| format!("{base}_{n}")))
+            .find(|n| !taken.contains(n))
+            .expect("ICE: there are more numbers than fields");
         taken.insert(name.clone());
         out.push(name);
     }

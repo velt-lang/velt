@@ -160,6 +160,9 @@ impl Builder<'_, '_> {
             return v.map(Made::Value);
         }
         let type_args: Vec<TyId> = type_args.iter().map(|t| self.sub(*t)).collect();
+        if let Some(k) = (params.iter()).position(|t| self.cx.ty.nothing_of(*t).is_some()) {
+            return Err(self.left_out(d, k, &name, e));
+        }
         // The arrays are part of which copy of the function is called; the rest is passed.
         let (mut arrays, mut rest) = (vec![], vec![]);
         for (a, ty) in args.iter().zip(&params) {
@@ -200,6 +203,21 @@ impl Builder<'_, '_> {
                 self.f.writes |= writes;
                 Made::Effect(func, args)
             }
+        })
+    }
+
+    /// `d`, called `name` and called by `e`, fills in its parameter `k` itself where it is left out.
+    fn left_out(&mut self, d: DefId, k: usize, name: &str, e: &hir::Expr) -> Reported {
+        if self.called_std(d) {
+            return self.refuse_value(e);
+        }
+        let param = self.cx.fn_info(d).params.get(k).map(|p| p.name.clone());
+        let does = format!(
+            "calls `{name}`, whose parameter `{}` may be left out",
+            param.unwrap_or_default()
+        );
+        self.refuse_with(&does, e.span, |d| {
+            d.with_note("nothing there is `undefined`: give it a type without `?` and `null`, and a default that uses no other parameter, or none")
         })
     }
 
