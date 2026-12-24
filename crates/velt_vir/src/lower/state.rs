@@ -27,7 +27,7 @@ pub(super) struct LInfo {
     pub(super) moved_fields: Vec<u32>,
     /// Parts moved out of this local are replaced by their all-zero ("nothing to drop") value
     /// instead of being recorded in `moved_fields`: set when the static record would be wrong
-    /// on some path (drop flags, a field move in a conditional region).
+    /// on some path (drop flags, a field move or a later assignment in a conditional region).
     pub(super) zero_parts: bool,
     /// The body gives it another value after its declaration (`l = …`).
     pub(super) assigned: bool,
