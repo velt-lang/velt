@@ -399,6 +399,32 @@ describe("the cycle collector", () => {
     expect(n - trackedCount(set)).toBe(2);
   });
 
+  it("keeps an object in no set with more references than a slot counts", () => {
+    setUp();
+    // One reference is the garbage's, the others the program's: 2^32 of them, and 2^32 - 1, whose
+    // low 32 bits are a count of 0 and a mark.
+    for (const refs of [0x1_0000_0001, 0x1_0000_0000] as u64[]) {
+      const before = live();
+      const child = newObj(0, 0, 0);
+      const grandchild = newObj(0, 0, 0);
+      setField(child, 0, grandchild);
+      const [a, b] = pair();
+      setField(a, 1, child);
+      st64(child - 8, refs);
+      release(a);
+      release(b);
+      expect(isTracked(child)).toBe(false);
+      cycleCollect();
+      expect(live() - before).toBe(2);
+      expect(count(child)).toBe(refs - 1);
+      expect(count(grandchild)).toBe(1);
+      cycleUntrack(child);
+      st64(child - 8, 1);
+      release(child);
+      expect(live() - before).toBe(0);
+    }
+  });
+
   it("runs a collection at a safe point once enough objects joined the set", () => {
     setUp();
     const before = live();

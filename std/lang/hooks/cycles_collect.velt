@@ -86,7 +86,7 @@ function visit(ctx: u64, child: u64, t: u64): void {
       if (joined !== 0) {
         st(c + C_ADDED, ld(c + C_ADDED) + 1);
         const k = ts.countOf(o);
-        ts.setSlotRefs(joined, k === 0 ? 0 : k - 1);
+        ts.fillCounted(joined, o, d, k === 0 ? 0 : k - 1);
       }
     }
     return;
