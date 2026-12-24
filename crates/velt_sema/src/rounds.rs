@@ -89,6 +89,12 @@ pub(crate) fn run<'m>(
                 (cx, entry) = new_cx("round: field types", held, &seeds, last, &views);
                 continue;
             }
+            // A literal with accessors where data is expected: checked again as a view.
+            if cx.literal_views_asked(&mut assumed.borrow_mut()) {
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: literals with accessors", held, &seeds, last, &views);
+                continue;
+            }
             // Views of new families (`union_views`) are checked again together with the growth of
             // the throws sets, in one round.
             let grown_views = cx.union_views_grown().filter(|_| view_rounds < VIEW_ROUNDS);
@@ -100,7 +106,9 @@ pub(crate) fn run<'m>(
             let object_views =
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
             if object_views && assumed.borrow().no_views {
+                let literal_views = assumed.borrow().literal_views;
                 *assumed.borrow_mut() = Assumed::without_views();
+                assumed.borrow_mut().literal_views = literal_views;
                 (seeds, views) = Default::default();
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);

@@ -407,6 +407,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
+    /// The `any` being converted is an object literal with accessors, which its object type views
+    /// (`object_view_cast.rs`): no copy of it is made, so a `Partial<I>` takes it too.
+    pub literal_view: bool,
     /// The keys the spread being checked leaves out, those an object pattern took before its
     /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
     pub rest_taken: Vec<String>,
@@ -711,6 +714,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
+            literal_view: false,
             rest_taken: vec![],
             unsafe_depth: 0,
             explicit_type_spans: None,

@@ -14,4 +14,7 @@ pub struct ObjectViews {
     /// By the span of the value converted.
     pub casts: Vec<Span>,
     pub getters: Vec<DefId>,
+    /// Any conversion of any object may make one, as in a program that makes proxies: an object
+    /// literal with accessors is a view at a type known only per instantiation.
+    pub anywhere: bool,
 }
