@@ -554,9 +554,7 @@ mod tests {
         reaches(&program)
     }
 
-    /// Calls on a descriptor are covered by what produced it: a program that only uses sockets or
-    /// child processes doesn't reach the file system, one that opens a file does, and a lone
-    /// `close` of a number is outside as itself.
+    /// A map may draw a secret (std/lang/map/spread.velt), which nothing a program computes shows.
     #[test]
     fn the_secret_of_a_map_is_no_input() {
         let program = |value: &str, target: &str| {
@@ -566,7 +564,7 @@ mod tests {
             );
             let opts = crate::driver::BuildOptions {
                 input: "main.velt".into(),
-                root_source: Some(source.into()),
+                root_source: Some(source),
                 target: Some(target.into()),
                 ..Default::default()
             };
@@ -592,6 +590,9 @@ mod tests {
         }
     }
 
+    /// Calls on a descriptor are covered by what produced it: a program that only uses sockets or
+    /// child processes doesn't reach the file system, one that opens a file does, and a lone
+    /// `close` of a number is outside as itself.
     #[test]
     fn a_descriptor_is_named_by_what_produced_it() {
         let network = reaching(&[
