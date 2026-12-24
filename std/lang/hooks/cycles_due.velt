@@ -9,7 +9,7 @@ import { hookCall, inline } from "velt/lang/intrinsics";
  * This thread's collector state: `DUE` when a set reached its threshold, and `HELD` for each piece
  * of the program's code a drop is running. A collection starts only at exactly `DUE`, one compare
  * at each safe point. The bit is a hint, checked against the running owner's set: set for a task
- * that moved to another thread, that thread's next join sets it again.
+ * that moved to another thread, a later join there sets it again (at the end of a chunk).
  */
 export const STATE = new ThreadLocal<u64>(0);
 export const DUE: u64 = 1;

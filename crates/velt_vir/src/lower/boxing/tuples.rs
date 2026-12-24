@@ -107,7 +107,8 @@ impl Cx<'_> {
     /// callees may write in place while it holds them (module docs).
     fn close_read_params(&mut self) {
         let mut fns: Vec<(FuncId, Vec<TyId>)> = std::mem::take(&mut self.facts.fn_read_params)
-            .into_iter()
+            .iter()
+            .map(|(f, ts)| (*f, ts.clone()))
             .collect();
         fns.sort_by_key(|f| f.0 .0);
         let panic_exits = self.panic_exits();
