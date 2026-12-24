@@ -4,15 +4,18 @@ import { expect } from "velt/test";
 import {
   ArchiveEntry,
   contentChecksum,
+  isRoot,
   MemoryBlobStore,
   MemoryMetadataDb,
   MemoryNameReservations,
+  normalizedName,
   PackageChange,
   packArchive,
   RecordingCachePurge,
   Registry,
   RegistryLimits,
   RegistryStores,
+  RootChange,
   TokenAuth,
   tokenHash,
 } from "../src/lib";
@@ -52,6 +55,12 @@ export class TestRegistry {
 
   /** Makes `owners` package `name`'s owners, as an administrator does. */
   async setOwners(name: string, owners: string[]): Promise<void> {
+    if (isRoot(name)) {
+      const root = await this.db.root(normalizedName(name));
+      const change = new RootChange(name, root?.revision ?? 0, owners);
+      expect(await this.db.commitRoot(change)).toBe(true);
+      return;
+    }
     const record = await this.db.record(name);
     if (record == null) {
       throw new Error(`no package ${name}`);
@@ -107,6 +116,24 @@ export class TestRegistry {
   ): Promise<Answer> {
     const files = packageFiles(name, version, fields);
     return await this.upload(name, version, packArchive(files), contentChecksum(files), token);
+  }
+
+  /** Publishes `name` `version` with the files `more` beside its own; resolves to the status. */
+  async publishFiles(
+    name: string,
+    version: string,
+    token: string,
+    more: ArchiveEntry[],
+  ): Promise<i64> {
+    const files = [...packageFiles(name, version), ...more];
+    files.sort((a: ArchiveEntry, b: ArchiveEntry): i32 => (a.path < b.path ? -1 : 1));
+    return (await this.upload(
+      name,
+      version,
+      packArchive(files),
+      contentChecksum(files),
+      token,
+    )).status;
   }
 
   /** Sends a request for `path` (from `/`). */

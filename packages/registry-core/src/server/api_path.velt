@@ -19,7 +19,8 @@ function nameLength(method: string, parts: string[]): i64 {
   if (n >= 3 && (method == "PUT" || method == "DELETE") && parts[n - 2] == "owners") {
     return n - 2;
   }
-  return 1;
+  // The last part is where a version belongs, and the 400 says it is none.
+  return n > 2 && (method == "GET" || method == "PUT") ? n - 1 : 1;
 }
 
 /**
@@ -32,11 +33,6 @@ export function joinName(method: string, parts: string[]): string[] {
     return parts;
   }
   const rest = parts.slice(PREFIX);
-  // A scope's owners: `scopes/<scope>/owners[/<user>]`.
-  const n = rest.length;
-  if (rest[0] == "scopes" && (n == 3 || n == 4) && rest[2] == "owners") {
-    return parts;
-  }
   // npm's `@scope/name` is two parts, whatever they hold.
   const length = rest[0].startsWith("@") ? 2 : nameLength(method, rest);
   if (length < 2) {
