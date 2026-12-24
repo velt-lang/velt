@@ -1,0 +1,17 @@
+// A class of std held as `unknown`: what is read and called by a name known only when the program
+// runs doesn't find its private readonly fields, and compiles.
+import { Texture2D, vec4f } from "velt/gpu";
+
+function read(value: any, key: string): unknown {
+  return value[key];
+}
+
+const held: unknown = Texture2D.of(2, 1, [vec4f(0), vec4f(1)]);
+const value = held as any;
+console.log(typeof held, read(value, "width"), read(value, "nothing"), read({ width: 3 }, "width"));
+console.log(value.size(0));
+try {
+  value.width();
+} catch (e) {
+  console.log(`${e}`);
+}

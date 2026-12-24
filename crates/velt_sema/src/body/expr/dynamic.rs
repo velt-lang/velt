@@ -136,6 +136,10 @@ impl FnCx<'_, '_> {
             Ok(kept) => return kept,
             Err(h) => h,
         };
+        // `reject(e)` of a promise without a written error type: checked again with what it takes,
+        // which drops this report (`throws::promise_sites`).
+        let never = self.cx.ty.never;
+        (self.cx).storing_at(h.span, |cx| cx.seed_reject(h.ty, never));
         let f = self.cx.display(h.ty);
         let mut d = Diagnostic::error(format!("an `{f}` value cannot be a `never`"), h.span)
             .with_note("no value has type `never`");
@@ -545,6 +549,10 @@ impl FnCx<'_, '_> {
             None if self.cx.lit_value(exp).is_some() => Some(vec![exp]),
             None => None,
         };
+        // The promises it holds may reject with anything (#5937): before a union is taken apart.
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.seed_held_promises(exp, false);
+        }
         if let Some(members) = members {
             // Not in a union with a float member, which holds the number.
             let keep = self.f.keep_ints && (self.integer_or_null(exp) || self.one_list(&members));
