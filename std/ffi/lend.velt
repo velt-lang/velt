@@ -26,6 +26,7 @@ const EMPTY: usize = 16;
  * address after `use` returned, and `use` may not change `xs`.
  */
 @noInline
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
 export unsafe function lendArrayReadonly<T, R, E>(
   xs: readonly T[],
   use: (at: Ptr<void>, bytes: usize) => R throws E,
@@ -43,6 +44,7 @@ export unsafe function lendArrayReadonly<T, R, E>(
  * after `use` returned, and `use` may not change `xs` itself.
  */
 @noInline
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
 export unsafe function lendArray<T, R, E>(
   xs: T[],
   use: (at: Ptr<void>, bytes: usize) => R throws E,
