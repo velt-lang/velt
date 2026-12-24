@@ -12,7 +12,14 @@ export struct GpuLoop {
   symbol: string;
   /**
    * The place in `GpuCode.params` of what counts the runs: a buffer gives its number of elements, a
-   * value itself. That value may be an `i32` below 0, which is no run at all, as in the loop.
+   * value itself. That value may be an `i32` below 0, which is no run at all, as in the loop. A
+   * `WritableTexture2D` gives its pixels, a run for each.
    */
   count: u32;
+  /**
+   * For a loop over the pixels of a texture, `for (let y …) { for (let x …) { … } }`: the name in the
+   * text of one more parameter, a `u32` behind `symbol`. That one is the pixel's column then, and this
+   * its row. `null` for any other loop.
+   */
+  row: string | null;
 }

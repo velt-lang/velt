@@ -17,6 +17,8 @@ enum Made {
     Value(Val),
     /// A call of a function that writes to a buffer or gives nothing.
     Effect(FuncId, Vec<Expr>),
+    /// What it does is a statement, which is made.
+    Done,
 }
 
 impl Builder<'_, '_> {
@@ -24,6 +26,7 @@ impl Builder<'_, '_> {
     pub(super) fn call(&mut self, callee: &Callee, args: &[hir::Expr], e: &hir::Expr) -> R<Val> {
         match self.make_call(callee, args, e)? {
             Made::Value(v) => Ok(v),
+            Made::Done => Err(Reported),
             Made::Effect(f, args) => {
                 let Some(ty) = self.program.funcs[f.0].ret else {
                     return Err(Reported);
@@ -147,6 +150,9 @@ impl Builder<'_, '_> {
         args: &[hir::Expr],
         e: &hir::Expr,
     ) -> R<Made> {
+        if let Some(done) = self.store_texel(d, args, e.span) {
+            return done.map(|()| Made::Done);
+        }
         if let Some(v) = self.texture_call(d, args) {
             return v.map(Made::Value);
         }

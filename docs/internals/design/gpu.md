@@ -113,8 +113,10 @@ export struct GpuLoop {
   /** The loop variable's name in Velt, and the parameter's in the text, a `u32`. */
   name: string;
   symbol: string;
-  /** The place in `params` of what counts them: a buffer its elements, a value itself. */
+  /** The place in `params` of what counts them: a buffer its elements, a value itself, a texture its pixels. */
   count: u32;
+  /** For pixels the parameter behind it, for the row; else `null`. */
+  row: string | null;
 }
 
 export struct GpuParam {
@@ -629,6 +631,44 @@ has to work beside it.
 | `load` outside the texture, or of a level it hasn't | stops the program | some pixel of the texture, or zeros |
 | `size` of a level it hasn't | stops the program | not defined |
 
+**Writing one.** A `WritableTexture2D` has `store(at, color)` and `size()`, and nothing that reads:
+WebGPU lets a texture be written or sampled in one pass. A function that takes one has a loop over
+its pixels, which is split as a loop over an array is, a run for each pixel:
+
+```ts
+import { gpu, vec2i } from "velt/gpu";
+import type { Texture2D, WritableTexture2D } from "velt/gpu";
+
+@gpu
+function darker(out: WritableTexture2D, from: Texture2D, by: f32): void {
+  for (let y: i32 = 0; y < out.size().y; y++) {
+    for (let x: i32 = 0; x < out.size().x; x++) {
+      out.store(vec2i(x, y), from.load(vec2i(x, y), 0) * by);
+    }
+  }
+}
+```
+
+```wgsl
+fn darker_nsq793(by: f32, x: u32, y: u32) {
+  let y_1: i32 = i32(y);
+  let x_1: i32 = i32(x);
+  textureStore(darker_nsq793_out, vec2<i32>(x_1, y_1), textureLoad(darker_nsq793_from, vec2<i32>(x_1, y_1), 0i) * by);
+}
+```
+
+- **A store's place is `vec2i(x, y)`**, of the two loops' variables, by itself, as a constant, or in a
+  helper that is passed the place or the numbers. So no two turns write one pixel, and nobody can tell
+  in which order they ran. Any other place is an error, as is an array that is written there, but for
+  one that all turns only add to (`counts[k] += 1`, "A loop" above).
+- Between the two loops, and before them, only constants are declared, which each run works out.
+- `GpuCode.loop` has the texture's place in `params` as `count`, and `row`, the symbol of the second of
+  the two last parameters: the library runs width times height and passes `gpu_id.x` and `gpu_id.y`.
+- **The format is the library's:** `type.name` is `texture_storage_2d<{format}, write>`, and the text
+  of a store is the same for every format of floats. The graphics card keeps the nearest colour the
+  format has, `WritableTexture2D.of(width, height)` on the processor the `f32`s.
+- A `store` outside the texture stops the program on the processor, and does nothing there.
+
 There is no `sample` without a level yet: the graphics card takes the level from the pixels beside
 it, only in a function for pixels, and the processor has none beside it.
 
@@ -913,7 +953,7 @@ These extend the design without changing it:
   choice by one.
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
-- **Writing a texture**, `sample` without a level, cube maps, layers and depth, and what a pixel
+- **An array written pixel by pixel** in a loop over a texture, `sample` without a level, cube maps, layers and depth, and what a pixel
   function returns besides a vector.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small

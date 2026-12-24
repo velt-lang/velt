@@ -14,10 +14,14 @@ export struct GpuParam {
   /**
    * `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number, `bool` or struct, passed in the
    * call. `"texture"` and `"sampler"`: a `Texture2D` and a `Sampler`, variables of the text as a
-   * buffer is, declared as `type.name`.
+   * buffer is, declared as `type.name`: `texture_2d<f32>`, `sampler`, and for a `WritableTexture2D`
+   * `texture_storage_2d<{format}, write>`, where the library puts its format for `{format}`.
    */
   kind: "buffer" | "value" | "texture" | "sampler";
-  /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
+  /**
+   * The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. Always for a
+   * `WritableTexture2D`.
+   */
   written: bool;
   /**
    * The elements of a buffer that belong to each run: 1 where the function reads or writes it at the

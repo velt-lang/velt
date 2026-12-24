@@ -419,7 +419,7 @@ impl Printer<'_> {
             Expr::Texture(op, texture, sampler, xs) => {
                 let named = std::iter::once(texture).chain(sampler);
                 let mut args: Vec<String> = named.map(|b| self.names.buffer(*b)).collect();
-                args.push(self.list(xs));
+                args.extend((!xs.is_empty()).then(|| self.list(xs)));
                 let args = args.join(", ");
                 match op {
                     TextureOp::SampleLevel => format!("textureSampleLevel({args})"),
@@ -523,7 +523,10 @@ impl Printer<'_> {
                 let line = format!("return {};", self.expr(e));
                 self.out.line(depth, &line, s.span);
             }
-            StmtKind::Let(..) | StmtKind::Assign(..) | StmtKind::Call(..) => {
+            StmtKind::Let(..)
+            | StmtKind::Assign(..)
+            | StmtKind::StoreTexel(..)
+            | StmtKind::Call(..) => {
                 let line = format!("{};", self.simple(s));
                 self.out.line(depth, &line, s.span);
             }
@@ -560,6 +563,10 @@ impl Printer<'_> {
                 };
                 let op = op.map_or("", op_text);
                 format!("{place} {op}= {}", self.expr(e))
+            }
+            StmtKind::StoreTexel(texture, at, color) => {
+                let texture = self.names.buffer(*texture);
+                format!("textureStore({texture}, {})", self.list([at, color]))
             }
             StmtKind::Call(f, xs) => {
                 format!("{}({})", self.names.item(Item::Func(*f)), self.list(xs))
