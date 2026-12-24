@@ -43,6 +43,8 @@
 
 mod assign;
 mod codec;
+mod copy;
+pub(crate) use copy::Copy;
 
 use std::cell::RefCell;
 
@@ -58,6 +60,7 @@ use crate::object_views::Why;
 
 mod built;
 mod call_local;
+mod call_results;
 mod sees;
 mod verdict;
 mod view_spreads;
@@ -68,40 +71,13 @@ pub(crate) use view_spreads::ViewCast;
 mod added_hidden;
 mod alike;
 mod derived;
+pub(crate) mod holders;
+pub(crate) mod left_out;
 pub(crate) mod record_views;
 mod record_widen;
 mod report;
 pub(crate) mod units_reached;
 use report::{look_words, report_seen, report_write, with_notes};
-
-/// One conversion that copied the fields `fields` of a `from` value into a new `to`.
-#[derive(Clone)]
-pub(crate) struct Copy {
-    pub from: TyId,
-    pub to: TyId,
-    pub fields: Vec<String>,
-    /// The optional fields of `to` the source doesn't have: the copy leaves them absent.
-    pub absent: Vec<String>,
-    pub span: Span,
-    /// The source as written (`ab`, `p.owner`), for the fix.
-    pub source: Option<String>,
-    /// The source is a literal nothing else refers to: only the copy's shape can show.
-    pub fresh: bool,
-    /// The copy has the source's fields in the source's order, of the same types: of a fresh
-    /// source, printing, serializing, listing the keys of or spreading the copy shows what the
-    /// original would (an optional field the source lacks is absent in the copy).
-    pub in_order: bool,
-    /// Made per instantiation of a generic body (`T & { tag }` as `T`, lowered from an
-    /// `Upcast`): [`CopyFlow`] does not follow it, so any value converted to a dynamic type
-    /// whose type holds `to` may be it.
-    pub generic: bool,
-    /// `x as Record<K, V>` of an object with fields: the record holds a copy of the fields, and
-    /// has no view (`FnCx::comparable_cast`).
-    pub record: bool,
-    /// Made by a generic `Object.assign` (`Ctx::reduce_assign`): the copy has the sources'
-    /// fields too, which Node's target has as well (`assign::source_seen`).
-    pub assign: bool,
-}
 
 /// An assignment to field `name` of a value of type `ty` (`None`: a type parameter's, which may
 /// be any object type, or one written through `any`; an empty `name`: a key known only at run
@@ -219,6 +195,8 @@ pub(crate) struct Copies {
     pub spread_after: FxHashMap<Span, Vec<String>>,
     /// The record copies that are views of the record instead (`record_views`).
     pub record_views: record_views::RecordViews,
+    /// The object literals that lost a field of a spread (`left_out`).
+    pub left_out: left_out::LeftOut,
 }
 
 /// A symbol brand defined on a local (`Copies::defines`): the key's span, where the local is
@@ -243,7 +221,7 @@ pub(crate) struct Frozen {
 
 impl Copies {
     /// How many of each there are now (`body::recheck::Lens`).
-    pub(crate) fn mark(&self) -> [usize; 9] {
+    pub(crate) fn mark(&self) -> [usize; 10] {
         [
             self.copies.len(),
             self.writes.len(),
@@ -254,11 +232,12 @@ impl Copies {
             self.view_casts.len(),
             self.frozen.len(),
             self.defines.len(),
+            self.left_out.made.len(),
         ]
     }
 
     /// Drop what was added since `mark`.
-    pub(crate) fn rollback(&mut self, mark: [usize; 9]) {
+    pub(crate) fn rollback(&mut self, mark: [usize; 10]) {
         self.copies.truncate(mark[0]);
         self.writes.truncate(mark[1]);
         self.seen.truncate(mark[2]);
@@ -268,6 +247,7 @@ impl Copies {
         self.view_casts.truncate(mark[6]);
         self.frozen.truncate(mark[7]);
         self.defines.truncate(mark[8]);
+        self.left_out.made.truncate(mark[9]);
     }
 
     /// The index of key `k` in `in_keys` (for `Seen::In`).
@@ -328,6 +308,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         spread_after,
         dynamic_records,
         mut record_views,
+        mut left_out,
         ..
     } = {
         let mut c = taken(cx);
@@ -343,6 +324,9 @@ pub(crate) fn check(cx: &mut Ctx) {
             .filter(|w| !std.contains(&w.span.file))
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
+        let mut looked = cx.object_impls.views.members.clone();
+        looked.retain(|&t| cx.looked_at(t, &seen));
+        cx.object_impls.views.looked = looked;
         if !cx.object_impls.views.elements.is_empty() {
             cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
         }
@@ -356,7 +340,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         .collect();
     let frozen_writes = crate::fresh_returns::reaching_writes(cx, frozen_writes);
     let writes: Vec<Write> = writes.into_iter().filter(|w| !w.view).collect();
-    let mut copies = copies;
+    let mut copies = call_results::held(cx, copies);
     let mut seen = seen;
     seen.extend(
         (type_spreads.iter()).map(|&(part, at, into, _)| (part, at, Seen::Spread(Some(into)))),
@@ -403,6 +387,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic: Default::default(),
         generic: Default::default(),
     };
+    left_out::find_shown(cx, &mut left_out, (&seen, &in_keys), (&spreads, &looks));
+    cx.object_copies.left_out = left_out;
     moved_copies(cx, &mut copies, (&writes, &record_writes, &in_keys), &looks);
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
@@ -435,6 +421,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             if let Some(b) = call_local::during(cx, &mut call_local, &copies, c.span) {
                 found = verdict::verdict(cx, (c, ci), &facts, Some(&b));
             }
+        }
+        if found.is_some() && !c.callees.is_empty() {
+            call_results::found(cx, (c, ci), &facts, &mut record_views);
+            continue;
         }
         if found.is_some() && record_views.takes(cx, c) {
             match record_views::misfit(cx, c, &record_writes) {
@@ -650,7 +640,7 @@ struct Dynamic<'a> {
     /// [`holds`] of a type and a copy's type, whether a type can hold a dynamic value, and
     /// [`dynamic_holds`] of a generic copy, which depends only on its type.
     held: RefCell<FxHashMap<(TyId, TyId), bool>>,
-    dynamic: RefCell<FxHashMap<TyId, bool>>,
+    dynamic: RefCell<holders::Holders>,
     generic: RefCell<FxHashMap<TyId, bool>>,
 }
 
@@ -674,13 +664,8 @@ impl Dynamic<'_> {
 
     /// Can a value of type `t` hold a dynamic value (`any`, `unknown`, `object`)? Remembered.
     fn holds_dynamic(&self, cx: &mut Ctx, t: TyId) -> bool {
-        if let Some(&h) = self.dynamic.borrow().get(&t) {
-            return h;
-        }
         let is = &mut |cx: &mut Ctx, x| cx.dynamic(x).is_some();
-        let h = holds_by(cx, t, is, &mut FxHashSet::default());
-        self.dynamic.borrow_mut().insert(t, h);
-        h
+        self.dynamic.borrow_mut().holds(cx, t, is)
     }
 }
 
@@ -758,9 +743,17 @@ pub(crate) fn holds_by(
     if is(cx, t) {
         return true;
     }
+    held_parts(cx, t)
+        .into_iter()
+        .any(|p| holds_by(cx, p, is, seen))
+}
+
+/// The types of what a value of type `t` holds itself: its elements, members or fields.
+fn held_parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+    crate::check_work::add_held_type();
     // A brand (a record view, `crate::index_signatures`) holds what its base holds.
     if let Some(base) = cx.brand_base(t) {
-        return holds_by(cx, base, is, seen);
+        return vec![base];
     }
     let kind = cx.ty.kind(t).clone();
     let mut parts = crate::types::contents(&kind);
@@ -774,7 +767,7 @@ pub(crate) fn holds_by(
             .unwrap_or_default();
         parts.extend(fields.into_iter().map(|f| cx.subst(f, &args)));
     }
-    parts.into_iter().any(|p| holds_by(cx, p, is, seen))
+    parts
 }
 
 /// Is `t` an anonymous object type?

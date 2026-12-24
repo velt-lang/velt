@@ -15,7 +15,6 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use crate::lower::job::Job;
 use crate::lower::operand::proj;
 use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
 use crate::vir::{BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -67,14 +66,7 @@ impl FnLower<'_, '_> {
             _ if matches!(self.kind(ty), TyKind::Promise(..)) => v,
             _ => return v,
         };
-        let drop = self.unclaimed_drop_fn(t);
-        // A promise that can reject is watched for a rejection its owner has not claimed by the
-        // next microtask checkpoint, reported then as in Node.
-        let start = match self.cx.promise_error(t) {
-            Some(_) => Job::FutStartRejecting,
-            None => Job::FutStart,
-        };
-        self.sched_job(start, vec![v.clone(), drop], None);
+        self.start_kept(v.clone(), t);
         v
     }
 

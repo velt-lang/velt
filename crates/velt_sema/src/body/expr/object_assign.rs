@@ -663,11 +663,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<Vec<(String, bool)>> {
         if self.class_subclasses(t).is_some() || matches!(self.cx.ty.kind(t), TyKind::Dyn(..)) {
-            let tn = self.cx.display(t);
-            self.cx.err(
-                format!("`Object.assign` from a `{tn}`, which may hold an instance of another class, is not supported yet"),
-                span,
-            );
+            self.cx.other_class_source(t, span);
             return None;
         }
         let keys = self.object_key_names(t, span)?;

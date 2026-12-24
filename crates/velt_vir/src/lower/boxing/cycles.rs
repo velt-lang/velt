@@ -160,7 +160,9 @@ impl Cx<'_> {
         match self.kind(ty) {
             TyKind::Adt(d, _) if self.is_class(ty) => {
                 let root = self.class_root(d);
-                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+                crate::lower::record::answer("cycle_class", root, || {
+                    (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+                })
             }
             _ => false,
         }

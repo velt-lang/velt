@@ -27,18 +27,12 @@ pub(super) fn list_dependencies(graph: Option<&PackageGraph>, file: &Path) -> Ve
     let Some(package) = graph.and_then(|g| g.enclosing_package(file)) else {
         return vec![];
     };
-    let dir = file.parent().unwrap_or(Path::new(""));
     let mut out = vec![];
     for (name, root) in &package.dependencies {
         out.extend(
             velt_lsp::package_module_entries(name, root)
                 .into_iter()
-                .filter(|e| {
-                    matches!(
-                        loader::resolve_spec(&e.spec, dir),
-                        Ok(loader::ModuleRef::Package { .. })
-                    )
-                }),
+                .filter(|e| loader::package_module(name, &e.spec).is_ok()),
         );
     }
     out
