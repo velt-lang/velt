@@ -2,6 +2,7 @@
 
 use velt_syntax::ast;
 
+use super::chain_eq_facts::without_optional;
 use super::narrow::Fact;
 use super::FnCx;
 
@@ -87,7 +88,8 @@ impl FnCx<'_, '_> {
                 _ => break,
             };
             if optional {
-                facts.extend(self.truthy_facts(object));
+                // Of `a?.b?.c`: `a.b` and `a`.
+                facts.extend(self.truthy_facts(&without_optional(object)));
             }
             cur = object;
         }
