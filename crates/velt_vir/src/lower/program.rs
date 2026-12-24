@@ -497,7 +497,6 @@ impl<'h> Cx<'h> {
             Rt::Alloc => velt_common::std_hook!(heap_alloc),
             Rt::Realloc => velt_common::std_hook!(heap_realloc),
             Rt::Free => velt_common::std_hook!(heap_free),
-            _ => return,
         };
         self.lower_heap_hook(name);
     }

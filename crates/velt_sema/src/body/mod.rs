@@ -91,6 +91,7 @@ pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
 mod lock_copy;
+pub(crate) mod number_reads;
 mod type_guards;
 mod weak_copy;
 mod weak_globals;
@@ -346,6 +347,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
     pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
+    /// What a `throw e` of such a `catch`, at its span, counts as thrown (`keep_rethrown`), and
+    /// the spans of those found.
+    pub rethrow_types: FxHashMap<Span, TyId>,
+    pub rethrow_spans: rustc_hash::FxHashSet<Span>,
     /// The spans of the typed proxy field reads and writes counted as throwing their trap's
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
@@ -516,6 +521,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
+    /// What gives a method's receiver, and the values before this one, their `f32`s (`number_reads`).
+    pub f32_receiver: Vec<Span>,
+    pub f32_beside: Vec<Span>,
     /// The uses of an `any` that remembers a type (`any_fallback`).
     pub any_uses: any_fallback::AnyUses,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
@@ -650,6 +658,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             concat_trials: 0,
             concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
+            rethrow_types: FxHashMap::default(),
+            rethrow_spans: Default::default(),
             proxy_field_spans: Default::default(),
             differing: Default::default(),
             arrow_scans: Default::default(),
@@ -692,6 +702,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_retag: false,
             view_receiver: false,
             literal: Default::default(),
+            f32_receiver: vec![],
+            f32_beside: vec![],
             any_uses,
             jsx_list_fold: None,
             jsx_list_folded: false,

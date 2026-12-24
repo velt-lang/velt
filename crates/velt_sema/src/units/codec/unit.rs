@@ -132,6 +132,8 @@ unit_fields! {
         gpu,
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
+        // Read only by the check of the bodies of the same unit's generators.
+        slot_errors,
         // Found again over every function by each check's `ownership::exclusive` pass.
         runs_code, reaches_writes, hooked_classes,
     ],
@@ -154,7 +156,7 @@ unit_fields! {
         in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
-        literal_found, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
+        literal_found, number_joins, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
         jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
     ],
