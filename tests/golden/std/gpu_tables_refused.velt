@@ -59,3 +59,35 @@ function whole(k: u32): f32 {
   const taps = TAPS;
   return taps[k].weight;
 }
+
+const FILLED: Tap[] = [{ at: vec2f(1), weight: 1 }];
+FILLED[0] = { at: vec2f(9), weight: 9 };
+const GROWN: f32[] = [1, 2];
+GROWN.push(3);
+const PASSED: f32[] = [1, 2];
+
+function first(xs: f32[]): f32 {
+  xs[0] = 5;
+  return xs[0];
+}
+
+first(PASSED);
+
+@gpu
+function filled(k: u32): f32 {
+  return FILLED[k].weight;
+}
+
+@gpu
+function grown(k: u32): f32 {
+  return GROWN[k];
+}
+
+@gpu
+function passed(k: u32): f32 {
+  let sum: f32 = 0;
+  for (const x of PASSED) {
+    sum += x;
+  }
+  return sum;
+}
