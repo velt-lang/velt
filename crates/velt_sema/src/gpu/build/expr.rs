@@ -6,6 +6,7 @@ use velt_common::{Diagnostic, Span};
 
 use super::constant::{plain_op, un_op, Value};
 use super::shared::Does;
+use super::vectors::loaded;
 use super::written::with_note;
 use super::{Builder, Reported, Slot, Val, R};
 use crate::ctx::{Ctx, Item};
@@ -21,7 +22,7 @@ impl Builder<'_, '_> {
                 _ => Err(self.refuse_value(e)),
             },
             H::Local(l, _) => self.local(*l, e),
-            H::Global(d) if matches!(self.plain_ty(e.ty), Some(Ty::Struct(_))) => {
+            H::Global(d) if matches!(self.plain_ty(e.ty), Some(Ty::Struct(_) | Ty::Vec(_))) => {
                 self.constant_struct(*d, span)
             }
             H::Global(d) => {
@@ -68,7 +69,7 @@ impl Builder<'_, '_> {
                     _ => None,
                 };
                 Ok(Val {
-                    e: Expr::Elem(array, Box::new(index.e)),
+                    e: loaded(ty, Expr::Elem(array, Box::new(index.e))),
                     ty,
                     known,
                 })
@@ -82,6 +83,9 @@ impl Builder<'_, '_> {
     }
 
     fn local(&mut self, l: hir::LocalId, e: &hir::Expr) -> R<Val> {
+        if let Some(v) = self.f.held.get(&l) {
+            return Ok(v.clone());
+        }
         match self.f.slots.get(&l) {
             Some(Slot::Var(_)) if self.wide_var(l).is_some() => Err(self.refuse_value(e)),
             Some(Slot::Var(v)) => {

@@ -179,6 +179,17 @@ pub(crate) fn builtin(f: Builtin, args: &[f32]) -> Option<Folded> {
         Builtin::Max => x.max(y?),
         Builtin::Min => x.min(y?),
         Builtin::Pow => x.powf(y?),
+        // What a vector is made of isn't followed.
+        Builtin::Cross
+        | Builtin::Distance
+        | Builtin::Dot
+        | Builtin::Equal
+        | Builtin::Fract
+        | Builtin::Length
+        | Builtin::Mix
+        | Builtin::Normalize
+        | Builtin::Reflect
+        | Builtin::Step => return None,
     } as f32;
     Some(Folded {
         value: Lit::F32(value),

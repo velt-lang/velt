@@ -5,7 +5,7 @@ use velt_common::{Diagnostic, Span};
 use super::constant::plain_op;
 use super::{Builder, Val, R};
 use crate::gpu::fold::{self, Folded, NoValue};
-use crate::gpu::ir::{BinOp, Expr, Lit, Ty, UnOp};
+use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, Ty, UnOp};
 use crate::hir;
 
 impl Builder<'_, '_> {
@@ -180,15 +180,25 @@ impl Builder<'_, '_> {
             Expr::Elem(Array::Buffer(b), _) => self.program.buffers[b],
             Expr::Len(_) => Ty::U32,
             Expr::Unary(_, x) => self.expr_ty(x),
-            Expr::Binary(op, a, _) => match op.compares() {
-                true => Ty::Bool,
-                false => self.expr_ty(a),
+            Expr::Binary(op, a, b) => match (op.compares(), self.expr_ty(a)) {
+                (true, _) => Ty::Bool,
+                // A number times a vector is one.
+                (_, Ty::F32) => self.expr_ty(b),
+                (_, ty) => ty,
             },
             Expr::Convert(ty, _) | Expr::Bits(ty, _) => *ty,
             Expr::Make(s, _) => Ty::Struct(*s),
             Expr::Field(_, s, k) => self.program.structs[s.0].fields[*k as usize].1,
             Expr::Select(xs) => self.expr_ty(&xs[1]),
-            Expr::Builtin(..) => Ty::F32,
+            Expr::Builtin(f, xs) => match f {
+                Builtin::Equal => Ty::Bool,
+                Builtin::Dot | Builtin::Length | Builtin::Distance => Ty::F32,
+                // `mix(a, b, t)` and `max(a, b)` give what they take.
+                _ => self.expr_ty(&xs[0]),
+            },
+            Expr::Vec(n, _) | Expr::Load(n, _) | Expr::Store(n, _) => Ty::Vec(*n),
+            Expr::Part(_, _, 1) => Ty::F32,
+            Expr::Part(_, _, n) => Ty::Vec(*n),
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),
         }
     }

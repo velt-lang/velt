@@ -34,15 +34,15 @@ pub(crate) fn code_role(cx: &Ctx) -> Option<DefId> {
     }
 }
 
-/// velt/gpu's vectors, when the program loads them.
-pub(crate) fn vector_roles(cx: &Ctx) -> Vec<DefId> {
+/// velt/gpu's vectors and their numbers of parts, when the program loads them.
+pub(crate) fn vector_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
     let types = [
-        std_item!(gpu_vec2f, "Vec2f"),
-        std_item!(gpu_vec3f, "Vec3f"),
-        std_item!(gpu_vec4f, "Vec4f"),
+        (std_item!(gpu_vec2f, "Vec2f"), 2),
+        (std_item!(gpu_vec3f, "Vec3f"), 3),
+        (std_item!(gpu_vec4f, "Vec4f"), 4),
     ];
-    let defs = types.into_iter().filter_map(|t| match cx.std_def(t) {
-        Some(Item::Def(d)) => Some(d),
+    let defs = types.into_iter().filter_map(|(t, n)| match cx.std_def(t) {
+        Some(Item::Def(d)) => Some((d, n)),
         _ => None,
     });
     defs.collect()

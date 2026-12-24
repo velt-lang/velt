@@ -56,7 +56,7 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         "wgsl".into(),
         f.name.clone(),
         names.item(item),
-        f.ret.map_or("", ty_name).into(),
+        f.ret.map_or(String::new(), |t| ty_text(t, program, names)),
         params.len().to_string(),
     ];
     // The loop the runs are made of: its variable, and the parameter that counts them.
@@ -102,6 +102,8 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
     for i in names::used_by_root(program, item, &buffers) {
         let text = names::print(program, &Wgsl, i, names);
         let name = match i {
+            // The name in the text is the only one there is.
+            Item::Memory(_) | Item::Load(_) | Item::Store(_) => &names.item(i),
             Item::Struct(s) => &program.structs[s.0].name,
             Item::Const(c) => &program.consts[c.0].name,
             Item::Func(f) => &program.funcs[f.0].name,
@@ -123,19 +125,31 @@ fn ty_name(t: Ty) -> &'static str {
         Ty::Bool => "bool",
         // `gpuCode` takes no function that returns one ([`super::site`]).
         Ty::Struct(_) => "",
+        Ty::Vec(2) => "vec2<f32>",
+        Ty::Vec(3) => "vec3<f32>",
+        Ty::Vec(_) => "vec4<f32>",
     }
 }
 
-/// Between the words of a type: a number's name, or for a struct its name in the text, the number of
-/// its fields, and for each its name in Velt and its type.
+/// Between the words of a type: a number's name, or for a struct its name in the text and the one in
+/// memory, the number of its fields, and for each its name in Velt and its type.
 const WORD: char = '\u{2}';
 
 fn ty_text(t: Ty, program: &Program, names: &ProgramNames) -> String {
-    let Ty::Struct(s) = t else {
-        return ty_name(t).into();
+    let s = match t {
+        Ty::Struct(s) => s,
+        // As a struct, with the name it has in memory before the number of its fields.
+        Ty::Vec(n) => {
+            let fields = ["x", "y", "z", "w"].iter().take(n.into());
+            let fields: String = fields.map(|f| format!("{WORD}{f}{WORD}f32")).collect();
+            let memory = names.item(Item::Memory(n));
+            return format!("{}{WORD}{memory}{WORD}{n}{fields}", ty_name(t));
+        }
+        _ => return ty_name(t).into(),
     };
     let fields = &program.structs[s.0].fields;
-    let mut out = format!("{}{WORD}{}", names.item(Item::Struct(s)), fields.len());
+    let name = names.item(Item::Struct(s));
+    let mut out = format!("{name}{WORD}{name}{WORD}{}", fields.len());
     for (name, t) in fields {
         out.push(WORD);
         out.push_str(name);
