@@ -93,7 +93,8 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
         .map(|(k, m)| SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
-            is_dependency: m.is_dependency,
+            package: m.package.clone(),
+            worker_class: m.worker_class,
             extra: m.extra,
             file: m.file,
             ast: ast::Module {
@@ -278,7 +279,8 @@ mod tests {
         let m = SourceModule {
             path: "main".into(),
             is_std: false,
-            is_dependency: false,
+            package: None,
+            worker_class: Default::default(),
             extra: false,
             file: FileId(0),
             ast,
@@ -339,7 +341,8 @@ mod tests {
             let m = SourceModule {
                 path: "main".into(),
                 is_std: false,
-                is_dependency: false,
+                package: None,
+                worker_class: Default::default(),
                 extra: false,
                 file: FileId(0),
                 ast,

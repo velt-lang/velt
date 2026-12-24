@@ -1,0 +1,6 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "kit/parts",
+  version: "0.1.0",
+};

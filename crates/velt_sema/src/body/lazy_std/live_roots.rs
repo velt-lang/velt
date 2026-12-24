@@ -23,7 +23,7 @@ pub(super) fn seed(cx: &mut Ctx) {
     cx.lazy.live.methods = None;
     // The root module is the program's even in std (a source generator's).
     let program: Vec<bool> = (cx.modules.iter().enumerate())
-        .map(|(m, sm)| (!sm.is_std && !sm.is_dependency) || m == cx.root)
+        .map(|(m, sm)| (!sm.is_std && !sm.is_dependency()) || m == cx.root)
         .collect();
     let exported: FxHashSet<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
     let any_live_type = !cx.lazy.live.adts.is_empty();
@@ -46,6 +46,37 @@ pub(super) fn seed(cx: &mut Ctx) {
     }
     if lowers {
         seed_std(cx, from);
+    }
+}
+
+/// The roots that wait for what live code has.
+pub(super) fn of_live_types(cx: &mut Ctx) {
+    super::dynamic::bigint_root(cx);
+    super::collections::collections_root(cx);
+    fn_views(cx);
+}
+
+/// The conversions of an `any` to a function type that lowering makes inside another one, where
+/// live code has that type (`dynamic_fn_views`, `Ctx::library_fn_views`).
+fn fn_views(cx: &mut Ctx) {
+    let mut found: Vec<DefId> = (cx.library_fn_views())
+        .filter(|(t, d)| cx.lazy.live.types.contains(t) && !cx.lazy.live.live.contains(d))
+        .map(|(_, d)| d)
+        .collect();
+    found.sort_unstable_by_key(|d| d.0);
+    for d in found {
+        mark(cx, d);
+    }
+}
+
+/// The rest entry of closure `d`, which no code names: lowering puts it in the closure's
+/// environment (`body::expr::hidden_entry`).
+pub(super) fn rest_entry(cx: &Ctx, d: DefId) -> Option<DefId> {
+    match cx.generic_fns.wrappers.get(&d)? {
+        hir::FnWrapped::Hidden(e)
+        | hir::FnWrapped::HiddenLocal(_, e)
+        | hir::FnWrapped::HiddenFn(_, _, e) => Some(*e),
+        _ => None,
     }
 }
 
@@ -101,7 +132,7 @@ pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
         // declarations, there because std's unit holds all of std: an instance's body is live
         // once its generated function is (`live_units::mark_generated`).
         let for_std = m.path.starts_with(GENERATED_STD);
-        if (!m.is_std && !m.is_dependency && !for_std)
+        if (!m.is_std && !m.is_dependency() && !for_std)
             || module == cx.root
             || cx.c_exports.iter().any(|e| e.def == d)
         {

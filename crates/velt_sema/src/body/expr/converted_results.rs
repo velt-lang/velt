@@ -5,22 +5,41 @@
 //! returns the call of the implementing one, and compares only what it can tell without the
 //! checker; the conversion is the checker's own, made here.
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
+use velt_syntax::ast;
 
-use crate::body::{FnCx, Frame};
+use super::setters::synth;
+use crate::body::{FnCx, Frame, Want};
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
 use crate::hir::{self, Def, ExprKind, StmtKind as S, TyId, TyKind, UseMode};
 use crate::resolve::TyEnv;
 
+/// An entry whose result converts to its own type, as the call of `method` it returns would, and
+/// the error if it doesn't.
+#[derive(Clone)]
+pub(crate) struct ConvertedResult {
+    pub entry: hir::DefId,
+    pub method: hir::DefId,
+    /// Where the entry's type is written: a promise in it takes the errors of `method`'s.
+    pub site: Option<Span>,
+    pub unless: Diagnostic,
+}
+
 /// Converts the results of the entries that wait for it (`Ctx::converted_results`), or reports
 /// the signature that doesn't fit.
 pub(crate) fn build(cx: &mut Ctx) {
-    for (entry, unless) in std::mem::take(&mut cx.converted_results) {
+    for r in std::mem::take(&mut cx.converted_results) {
+        let ConvertedResult {
+            entry,
+            method,
+            site,
+            unless,
+        } = r;
         let (before, checks) = (cx.diags.len(), cx.fresh_checks.len());
         // At the method's name, where the signature is wrong or a conversion is refused.
         let at = unless.labels.first().map(|l| l.span);
-        let converts = convert(cx, entry, at);
+        let converts = convert(cx, (entry, method), site, at);
         // What a conversion reports of itself speaks of the entry's call: the signature is wrong.
         if !converts || cx.diags[before..].iter().any(|d| d.is_error()) {
             cx.diags.truncate(before);
@@ -51,8 +70,17 @@ fn held(cx: &Ctx, since: usize) -> Option<TyId> {
 }
 
 /// Converts what entry `def` returns to its result type; false when it doesn't convert.
-fn convert(cx: &mut Ctx, def: hir::DefId, at: Option<Span>) -> bool {
+fn convert(
+    cx: &mut Ctx,
+    (def, method): (hir::DefId, hir::DefId),
+    site: Option<Span>,
+    at: Option<Span>,
+) -> bool {
     let want = cx.fn_info(def).ret;
+    let given = cx.fn_info(method).ret;
+    if cx.ty.promise_payload(given).is_some() {
+        return convert_promise(cx, (def, method), (want, site), at);
+    }
     in_entry(cx, def, |g, stmts| {
         // A method that returns something for one that returns nothing: as it is.
         let Some(hir::Stmt {
@@ -80,6 +108,74 @@ fn convert(cx: &mut Ctx, def: hir::DefId, at: Option<Span>) -> bool {
         };
         *result = Some(value);
         stmts.splice(stmts.len() - 1..stmts.len() - 1, lets);
+        converts
+    })
+}
+
+/// The same where `method` gives a promise: its call is checked as one in a body, `this.m(p…)`,
+/// for what the promise rejects with. For a method that returns nothing it is only started, as
+/// an async function given for a `() => void` is.
+fn convert_promise(
+    cx: &mut Ctx,
+    (def, method): (hir::DefId, hir::DefId),
+    (want, site): (TyId, Option<Span>),
+    at: Option<Span>,
+) -> bool {
+    let name = cx.fn_info(method).name.clone();
+    let name = name.rsplit('.').next().unwrap_or_default().to_string();
+    // The checked call says what is thrown, which for an async method is nothing.
+    cx.fn_info_mut(def).throw_srcs = vec![];
+    in_entry(cx, def, |g, stmts| {
+        let last = stmts
+            .pop()
+            .expect("ICE: a synthesized method returns its call");
+        let (S::Return(Some(old)) | S::Expr(old)) = &last.kind else {
+            panic!("ICE: a synthesized method returns its call");
+        };
+        let span = at.unwrap_or(last.span);
+        let ExprKind::Call { args, .. } = &old.kind else {
+            panic!("ICE: a synthesized method returns its call");
+        };
+        let ident = |name: String| ast::Ident { name, span };
+        g.push_scope();
+        let this = "this".to_string();
+        g.innermost_scope().names.insert(this, hir::LocalId(0));
+        let mut passed = vec![];
+        for (i, a) in args.iter().enumerate().skip(1) {
+            let ExprKind::Local(l, _) = a.kind else {
+                panic!("ICE: a synthesized method passes its parameters on");
+            };
+            let p = format!("<p{i}>");
+            g.innermost_scope().names.insert(p.clone(), l);
+            passed.push(synth(ast::ExprKind::Ident(ident(p)), span));
+        }
+        let member = ast::ExprKind::Member {
+            object: Box::new(synth(ast::ExprKind::This, span)),
+            prop: ident(name),
+            optional: false,
+        };
+        let call = ast::ExprKind::Call {
+            callee: Box::new(synth(member, span)),
+            type_args: vec![],
+            args: passed,
+            optional: false,
+        };
+        let value = g.expr(&synth(call, span), None, Want::Move);
+        g.pop_scope();
+        let (kind, converts) = if want == g.cx.ty.unit {
+            let mut lets = vec![];
+            g.let_temp("<result>", value, false, &mut lets);
+            (lets.remove(0).kind, true)
+        } else {
+            let outer = g.set_target(site);
+            let value = g.try_coerce(value, want);
+            g.set_target(outer);
+            match value {
+                Ok(v) => (S::Return(Some(v)), true),
+                Err(v) => (S::Return(Some(v)), false),
+            }
+        };
+        stmts.push(hir::Stmt { kind, span });
         converts
     })
 }

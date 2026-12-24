@@ -68,6 +68,13 @@ fn a_default_gives_a_type_from_what_comes_before_it() {
         "{ digits = 2, unit = \"\" } = {}",
         "{digits: (number | undefined); unit: (string | undefined)}",
     );
+    // A constant's: the checker reads it (`typeof`, widened).
+    of("n = LIMIT", "typeof LIMIT");
+    of("n = (LIMIT)", "typeof LIMIT");
+    of("l = Level.High", "typeof Level.High");
+    of("a: number, b = a - LIMIT", "number");
+    of("n = Infinity", "number");
+    of("[a = 1, b = 2] = []", "number[]");
     of(
         "{ a, b = 1 } = { a: \"s\" }",
         "{a: string; b: (number | undefined)}",
@@ -80,6 +87,9 @@ fn a_default_gives_a_type_from_what_comes_before_it() {
         "a: i64, b = a * 2",
         "{ x = 1, y } = {}",
         "{ x = g() } = {}",
+        "[a = 1, b = \"s\"] = []",
+        "{ p }: P, q = p.x",
+        "n = undefined",
         "b = this.base",
     ] {
         let errs = errors(&format!("function f({params}) {{}}"));

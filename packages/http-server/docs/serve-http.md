@@ -53,7 +53,7 @@ async function main() {
 serveHttp<E>(opts: HttpServeOptions,
              handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E)
   : Promise<HttpServer>
-HttpServeOptions { port: number; host?; maxHeadSize?; maxHeaders?; maxBodySize?; idleTimeout?;
+HttpServeOptions { port: number; host?; maxHeadSize?; maxHeaders?; maxBodySize?; maxConnections?; idleTimeout?;
                    tls?; headersTimeout?; requestTimeout?; writeTimeout?; http2?; maxConcurrentStreams?;
                    webSocketPingInterval?; webSocketIdleTimeout? }
 ```
@@ -99,6 +99,8 @@ serves each connection; requests on one connection are answered in order.
   for each byte of data; more gets 413.
 - The handler runs once a request's head has arrived; a body it does not read is skipped before
   the connection's next request (one larger than `maxBodySize` closes the connection instead).
+- With `maxConnections` connections open, idle ones and WebSockets too, one more is closed as it is
+  accepted (Node's `server.maxConnections`; 0 lets none in). The default sets no limit.
 - A connection that waits more than `idleTimeout` milliseconds (5000, Node's `keepAliveTimeout`)
   for its next request is closed.
 - A handler that throws gets a 500 (the error is printed to stderr); one that returns without
