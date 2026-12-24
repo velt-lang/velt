@@ -168,7 +168,7 @@ unit_fields! {
         unless_converts, converted_results, converted_params,
         in_shared, texts_written, crossing_callbacks, matching_context, match_walk, checking, ret_checks,
         overridden,
-        moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
+        moved_consts, borrow_pass_errors, throws_errors, fresh_checks, fn_hiding, param_field_writes,
         any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_returns, late_consts, group_defs, readonly_widening,

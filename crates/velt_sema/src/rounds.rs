@@ -75,6 +75,9 @@ pub(crate) fn run<'m>(
     let mut missed = None;
     // Where the inference hit its limit with the errors of proxies' traps, which are off since.
     let mut at_limit = None;
+    // The error sets of a check without errors in which calls through `any` throw nothing. When
+    // the ones after it, in which some throw, all have errors, it is made again: from these.
+    let mut settled = None;
     let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
@@ -101,7 +104,7 @@ pub(crate) fn run<'m>(
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
             if object_views && assumed.borrow().no_views {
                 *assumed.borrow_mut() = Assumed::without_views();
-                (seeds, views) = Default::default();
+                (seeds, views, settled) = Default::default();
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
                 (cx, entry) = new_cx("round: no views", held, &seeds, false, &views);
@@ -175,7 +178,7 @@ pub(crate) fn run<'m>(
         // and turning them off keeps calls through `any` throwing what they throw, which a
         // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
         // without them turn those calls off.
-        let off = give_up(&mut cx, &mut missed, &mut at_limit);
+        let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled);
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -186,7 +189,7 @@ pub(crate) fn run<'m>(
         // is refused where it converts (`union_views`), and the program compiles.
         if error_count(&cx) > 0 {
             if let Some(v) = cx.without_views_from_any() {
-                (seeds, views) = (Default::default(), v);
+                (seeds, views, settled) = (Default::default(), v, None);
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
                 (cx, entry) = new_cx("round: no views from any", held, &seeds, false, &views);
@@ -195,7 +198,7 @@ pub(crate) fn run<'m>(
         }
         // With the types of their own of literals that lost a field, or without them again.
         if left_out::retry(&mut cx, &mut assumed.borrow_mut().left_out) {
-            (seeds, views) = Default::default();
+            (seeds, views, settled) = Default::default();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: left out fields", held, &seeds, false, &views);
@@ -253,7 +256,7 @@ pub(crate) fn run<'m>(
                 )))
             }
         };
-        let off = give_up(&mut cx, &mut missed, &mut at_limit);
+        let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled);
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -284,11 +287,13 @@ pub(crate) fn run<'m>(
 
 /// The seeds to start over with when this check followed errors that are never a compile error (a
 /// proxy's traps', then those of calls through `any`) and has errors; first noting which `catch`
-/// misses them from then on.
+/// misses them from then on. `settled`: the sets of the check with calls through `any` off
+/// everywhere, once there was one.
 fn give_up(
     cx: &mut Ctx,
     missed: &mut Option<throws::any_missed::Missed>,
     at_limit: &mut Option<velt_common::Diagnostic>,
+    settled: &mut Option<throws::FnTypeSeeds>,
 ) -> Option<throws::FnTypeSeeds> {
     if let Some(s) = cx.without_proxy_fields() {
         *at_limit = at_limit.take().or_else(|| cx.missed_at_limit());
@@ -296,7 +301,12 @@ fn give_up(
     }
     let s = cx.without_any_calls()?;
     *missed = missed.take().or_else(|| cx.missed_catch());
-    Some(s)
+    let now = &cx.fn_sites.seeds;
+    if now.any_calls_off_everywhere() {
+        *settled = Some(now.clone());
+    }
+    let again = (settled.as_ref()).filter(|_| !now.any_calls_off_everywhere());
+    Some(again.and_then(|sets| s.settled_as(sets)).unwrap_or(s))
 }
 
 /// The round that takes views of objects found too late (`Ctx::views_changed`): one per check,

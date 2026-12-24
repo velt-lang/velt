@@ -48,6 +48,25 @@ impl FnTypeSeeds {
         }
     }
 
+    /// Do calls through `any` throw nothing anywhere?
+    pub(crate) fn any_calls_off_everywhere(&self) -> bool {
+        self.any_calls_off
+    }
+
+    /// For the seeds of a check from the start in which calls through `any` throw nothing
+    /// anywhere, those of the last round of an earlier one, `sets`, when the two turn the same off.
+    pub(crate) fn settled_as(&self, sets: &Self) -> Option<Self> {
+        let same = self.any_calls_off
+            && sets.any_calls_off
+            && self.any_loose_off == sets.any_loose_off
+            && self.proxy_fields_off == sets.proxy_fields_off
+            && self.proxy_fields_off_in == sets.proxy_fields_off_in;
+        same.then(|| FnTypeSeeds {
+            any_calls_from: self.any_calls_from.clone(),
+            ..sets.clone()
+        })
+    }
+
     /// The seeds of a check that starts over without what sites took by their type alone.
     pub(in crate::throws) fn without_any_loose(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
