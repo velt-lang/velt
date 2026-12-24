@@ -33,29 +33,24 @@ use crate::vir::{
 };
 
 impl Cx<'_> {
-    /// The function type of the method `def<targs>` read as a value (its parameters after
-    /// `this`), or `None` when no such value is made (generic, a generator). Of one that throws
-    /// too: the value only tells which method it is, and its code never calls it (module docs).
+    /// The function type of the method `def<targs>` read as a value, or `None` when no such value is
+    /// made (generic, a generator). The value only tells which method it is, and its code never calls it
+    /// (module docs), so it doesn't have the method's own type: that one's parameters and result would
+    /// all get the glue of what an `any` holds, for every method of every class an `any` may reach.
+    /// It is `() => void` for all.
     pub(super) fn method_value_ty(&mut self, def: DefId, targs: &[TyId]) -> Option<TyId> {
         let f = self.fn_def(def);
         if f.generics as usize > targs.len() || f.is_generator || f.params.is_empty() {
             return None;
         }
         let (ret, _) = self.call_sig(f);
-        let params: Vec<TyId> = f.params[1..]
-            .iter()
-            .map(|p| p.ty)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|t| self.subst(t, targs))
-            .collect();
         let ret = self.subst(ret, targs);
         if !self.any_boxable(ret) {
             return None;
         }
-        let throws = self.intern(TyKind::Never);
+        let (ret, throws) = (self.intern(TyKind::Unit), self.intern(TyKind::Never));
         Some(self.intern(TyKind::FnPtr {
-            params,
+            params: vec![],
             ret,
             throws,
             rest: false,
