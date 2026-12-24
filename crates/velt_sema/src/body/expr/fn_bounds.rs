@@ -5,6 +5,7 @@
 use velt_common::Span;
 use velt_syntax::ast::{self, TypeExprKind as K};
 
+use super::args::Callable;
 use crate::body::FnCx;
 use crate::callables::CALL_FIELD;
 use crate::ctx::Item;
@@ -127,6 +128,18 @@ impl FnCx<'_, '_> {
                 }
             }
             _ => None,
+        }
+    }
+
+    /// Notes those of `args`, the checked arguments of a call of `c`, that are functions with
+    /// defaults, for the check of its type bounds, which comes next (`FnCx::open_fns`).
+    pub(super) fn note_open_fns(&mut self, c: &Callable, args: &[hir::Expr]) {
+        self.open_fns.clear();
+        if c.constraints.iter().any(Option::is_some) {
+            for h in args {
+                let open = self.with_defaults_open(h).map(|t| (h.span, t));
+                self.open_fns.extend(open);
+            }
         }
     }
 
