@@ -4,6 +4,8 @@
 // promise of its own or in two places (#4163): with nothing left to wake it, the receiving task
 // is found parked for ever and dropped, and the promise goes back to its own task, which gives it
 // up. Beside them the same with an input that settles, before or after the lost one is found.
+// timing: the promises sleep before they settle or are lost, so that they are handed over while
+// they wait, and main waits for the ones that settle and for the lost ones to be found.
 type Item = { id: number; tags: string[] };
 
 function never(): Promise<number> {
