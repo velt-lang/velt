@@ -35,7 +35,7 @@ const SAME: &[(&str, Builtin)] = &[
     ("tanh", Builtin::Tanh),
 ];
 
-fn float(x: f32) -> Expr {
+pub(super) fn float(x: f32) -> Expr {
     Expr::Lit(Lit::F32(x))
 }
 
@@ -320,16 +320,18 @@ impl Builder<'_, '_> {
         let vals = self.values(args.iter())?;
         if let [low, high, _] = &vals[..] {
             if low.known.is_some() && low.known == high.known {
-                return Err(self.refuse_with(
-                    "calls `smoothstep` with a `low` that is its `high`",
-                    span,
-                    |d| {
-                        d.with_note("it rises between the two: for a jump write `x < edge ? 0 : 1`")
-                    },
-                ));
+                return Err(self.no_step(span));
             }
         }
         self.builtin(Builtin::Smoothstep, vals, span)
+    }
+
+    /// WGSL has no `smoothstep` for the same two constants.
+    pub(super) fn no_step(&mut self, span: Span) -> Reported {
+        let does = "calls `smoothstep` with a `low` that is its `high`";
+        self.refuse_with(does, span, |d| {
+            d.with_note("it rises between the two: for a jump write `x < edge ? 0 : 1`")
+        })
     }
 
     /// The operations of the compiler on an `f32`.
