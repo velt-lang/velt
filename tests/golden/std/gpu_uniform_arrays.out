@@ -27,7 +27,7 @@ var<uniform> lit_ehc43y_planes: array<vec4<f32>, 6>;
 var<uniform> lit_ehc43y_turns: array<mat4x4<f32>, 2>;
 var<uniform> lit_ehc43y_lamps: array<Lamp_gpn0wq, 1365>;
 TypeError: written can't lie in uniform memory: the function writes it, and uniform memory is only read
-TypeError: measured can't lie in uniform memory: the function asks for its length, which only a storage buffer knows: pass the length as a parameter, or write it as a constant
+TypeError: measured can't lie in uniform memory: its length is asked for, which only a storage buffer knows: pass the length as a parameter, or write it as a constant. A code with checked indices asks for all
 TypeError: narrow can't lie in uniform memory: each element has to begin at a multiple of 16 bytes there, and one has 4: make it a Vec4f, or a struct whose size is a multiple of 16
 var<uniform> refused_krqndz_padded: array<Padded_xfnzkw, 4>;
 TypeError: late can't lie in uniform memory: its field inner lies where it can't there: a Vec2f begins at a multiple of 8 bytes, a Vec3f or a struct at one of 16, and a struct takes a multiple of 16. Move it, or write numbers
