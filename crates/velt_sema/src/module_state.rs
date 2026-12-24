@@ -20,6 +20,8 @@ mod always;
 mod facts;
 #[path = "locked_props.rs"]
 mod locked_props;
+#[path = "module_state_order.rs"]
+mod order;
 #[path = "module_state_reach.rs"]
 mod reach;
 
@@ -83,7 +85,22 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
         .into_iter()
         .map(|(m, start, d)| (m, if class_values.contains(&d) { 0 } else { start }, d))
         .collect();
-    let (modules, evaluated, reached) = module_order(cx);
+    // The modules whose slots module `m`'s initializers always read.
+    let reads_of = |m: usize| {
+        let mut read = Vec::new();
+        for (_, _, d) in lets.iter().filter(|(of, ..)| *of == m) {
+            let Some(init) = cx.global(*d).and_then(|g| g.init.as_ref()) else {
+                continue;
+            };
+            always::reads(init, &mut |r, _| {
+                if let Some(g) = cx.global(r).filter(|g| g.stored) {
+                    read.push(g.module);
+                }
+            });
+        }
+        read
+    };
+    let (modules, evaluated, reached) = order::module_order(cx, &reads_of);
     let rank: FxHashMap<usize, usize> = modules.iter().enumerate().map(|(i, m)| (*m, i)).collect();
     // A module no value import reaches is never evaluated: its top-level statements don't run,
     // and neither do the initializers of a module imported only for its types. (A module no
@@ -146,61 +163,6 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
         }
     }
     order
-}
-
-/// Module indices in evaluation order: those reachable from the root by a post-order walk over
-/// value imports, then any others (which have no code that runs first); per module, whether
-/// the walk reached it (whether Node evaluates it); and whether any import reaches it.
-fn module_order(cx: &Ctx) -> (Vec<usize>, Vec<bool>, Vec<bool>) {
-    let by_path: FxHashMap<&str, usize> = cx
-        .modules
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (m.path.as_str(), i))
-        .collect();
-    let mut seen = vec![false; cx.modules.len()];
-    let mut out = Vec::new();
-    // Iterative post-order: (module, next import to visit).
-    let mut stack = vec![(cx.root, 0usize)];
-    seen[cx.root] = true;
-    // Each visited module's imports, found once ([`module_imports`]).
-    let mut imports: Vec<Option<Imports>> = vec![None; cx.modules.len()];
-    while let Some((m, next)) = stack.pop() {
-        let of_m = imports[m].get_or_insert_with(|| module_imports(cx, m));
-        if let Some(&(_, path, evaluates)) = of_m.get(next) {
-            stack.push((m, next + 1));
-            if let Some(&dep) = by_path.get(path) {
-                if !seen[dep] && evaluates {
-                    seen[dep] = true;
-                    stack.push((dep, 0));
-                }
-            }
-        } else {
-            out.push(m);
-        }
-    }
-    let root = out.pop();
-    for (m, s) in seen.iter().enumerate() {
-        if !s {
-            out.push(m);
-        }
-    }
-    out.extend(root);
-    let mut reached = vec![false; cx.modules.len()];
-    reached[cx.root] = true;
-    let mut todo = vec![cx.root];
-    while let Some(m) = todo.pop() {
-        let of_m = imports[m].get_or_insert_with(|| module_imports(cx, m));
-        for &(_, path, _) in of_m.iter() {
-            if let Some(&dep) = by_path.get(path) {
-                if !reached[dep] {
-                    reached[dep] = true;
-                    todo.push(dep);
-                }
-            }
-        }
-    }
-    (out, seen, reached)
 }
 
 /// The slots of `skipped` that no code that may run reads: none of another module's code,
