@@ -180,6 +180,13 @@ impl Builder<'_, '_> {
         if let Some(k) = (params.iter()).position(|t| self.cx.ty.nothing_of(*t).is_some()) {
             return Err(self.left_out(d, k, &name, e));
         }
+        // A marked function that is called has `null` to give, too ([`super::discard`]).
+        let gives_null = |f: &hir::FnDef| self.cx.ty.nothing_of(f.ret).is_some();
+        if self.cx.gpu.marked.contains(&d)
+            && matches!(&self.cx.defs[d.0 as usize], Some(Def::Fn(f)) if gives_null(f))
+        {
+            return Err(self.refuse_value(e));
+        }
         // The arrays are part of which copy of the function is called; the rest is passed.
         let (mut arrays, mut rest) = (vec![], vec![]);
         for (a, ty) in args.iter().zip(&params) {
