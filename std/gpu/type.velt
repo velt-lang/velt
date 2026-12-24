@@ -11,8 +11,9 @@ export struct GpuType {
    */
   name: string;
   /**
-   * The type it has in a buffer or a struct: `"u32"` for a `bool`, for a vector or matrix the struct
-   * of its numbers, `"velt_vec3f"`, where its own would lie otherwise than in Velt's memory,
+   * The type it has in a buffer: `"u32"` for a `bool`, for a vector or matrix the struct of its
+   * numbers, `"velt_vec3f"`, where its own would lie otherwise than in Velt's memory, for a struct
+   * with such a one another struct, `"Body_numbers_…"` or `"Body_placed_…"`,
    * `"atomic<u32>"` or `"atomic<i32>"` for the elements of an array that several runs add to, else
    * `name`.
    */

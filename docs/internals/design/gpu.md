@@ -173,9 +173,9 @@ export struct GpuType {
   /** The type in the text: `"f32"`, `"i32"`, `"u32"`, `"bool"`, `"vec3<f32>"` or a struct's name. */
   name: string;
   /**
-   * The type it has in a buffer or a struct: `"u32"` for a `bool`, `"velt_vec3f"` for a `Vec3f`,
-   * `"atomic<u32>"` or `"atomic<i32>"` for the elements of an array that several runs add to, else
-   * `name`.
+   * The type it has in a buffer: `"u32"` for a `bool`, `"velt_vec3f"` for a `Vec3f`, `"Body_numbers_…"`
+   * for a struct whose vectors WGSL would lay somewhere else, `"atomic<u32>"` or `"atomic<i32>"` for
+   * the elements of an array that several runs add to, else `name`.
    */
   stored: string;
   /** Of `stored`, in bytes; `stride` from one element of an array to the next. */
@@ -546,7 +546,8 @@ sides (`sameInMemory`), and a library copies it as it is. WGSL's own layout agre
 32-bit numbers is aligned to 4, and `array<Body>` has no gaps. A `bool`, which is a byte in Velt and
 has no place in a buffer there, is an error that names the field. `GpuType.name` and `stored` are the
 struct's name in the text, `items` holds it whether or not the function uses the array, and `fields`
-says where each field lies, by its name in Velt.
+says where each field lies, by its name in Velt. A struct with a vector may have a `stored` of its own
+("Vectors and matrices" below).
 
 **As a plain parameter** of the marked function a struct lies in the uniform block ("Values" above).
 
@@ -597,8 +598,9 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
 - **`clamp` with `low` above `high`** gives `high`.
 
 **In the text** a vector is the graphics card's own type, and its operators and methods are its
-operators and functions. In a buffer and in a field of a struct it is its numbers, so `Body[]` and
-`Vec3f[]` have the same bytes on both sides without a gap:
+operators and functions, also in a struct that is a value: a parameter, a result, a `const`. In a
+buffer it is its numbers, so `Body[]` and `Vec3f[]` have the same bytes on both sides without a gap. An
+element is changed over once, where it is read or written, and only the field that is read of `b[i].at`:
 
 ```ts ignore
 struct Body { at: Vec3f; speed: Vec3f; kind: u32 }
@@ -620,9 +622,15 @@ struct velt_vec3f {
   z: f32,
 }
 
-struct Body_fe2vhv {
+struct Body_numbers_q4hcx3 {
   at: velt_vec3f,
   speed: velt_vec3f,
+  kind: u32,
+}
+
+struct Body_7w3ts5 {
+  at: vec3<f32>,
+  speed: vec3<f32>,
   kind: u32,
 }
 
@@ -630,14 +638,22 @@ fn velt_load3(v: velt_vec3f) -> vec3<f32> {
   return vec3<f32>(v.x, v.y, v.z);
 }
 
+fn load_Body_numbers_k12nk0(v: Body_numbers_q4hcx3) -> Body_7w3ts5 {
+  return Body_7w3ts5(velt_load3(v.at), velt_load3(v.speed), v.kind);
+}
+
 fn velt_store3(v: vec3<f32>) -> velt_vec3f {
   return velt_vec3f(v.x, v.y, v.z);
 }
 
+fn store_Body_numbers_t3rb3r(v: Body_7w3ts5) -> Body_numbers_q4hcx3 {
+  return Body_numbers_q4hcx3(velt_store3(v.at), velt_store3(v.speed), v.kind);
+}
+
 fn step_zk092m(wind: vec3<f32>, dt: f32, i: u32) {
-  let b: Body_fe2vhv = step_zk092m_bodies[i];
-  let speed: vec3<f32> = velt_load3(b.speed) + wind * dt;
-  step_zk092m_bodies[i] = Body_fe2vhv(velt_store3(velt_load3(b.at) + speed * dt), velt_store3(speed), b.kind);
+  let b: Body_7w3ts5 = load_Body_numbers_k12nk0(step_zk092m_bodies[i]);
+  let speed: vec3<f32> = b.speed + wind * dt;
+  step_zk092m_bodies[i] = store_Body_numbers_t3rb3r(Body_7w3ts5(b.at + speed * dt, speed, b.kind));
 }
 ```
 
@@ -645,10 +661,16 @@ fn step_zk092m(wind: vec3<f32>, dt: f32, i: u32) {
 8, one of three or four and a `Mat4f` at a multiple of 16, in a struct whose size is a multiple of the
 same, or as an element of an array by itself, but for a `Vec3f`, whose elements have 12 bytes. There it
 is a `vec3<f32>` or `mat4x4<f32>`, read at once; with the numbers of a matrix, each vertex of an object
-would read 16. A struct that holds one so begins at such a multiple itself: where a larger one has it
-at another place, it is a struct of its numbers there (`Item_numbers_…`, `load_Item_…`). The bytes are
-Velt's in every case, which `velt_gpu_check` holds against naga's layout, and nothing of it shows in
-the program.
+would read 16. So a struct has up to three forms in the text:
+
+- `Item_…`, the value, with WGSL's own vectors only. An array holds it as well where all of them lie as
+  Velt's do, and nothing is changed over.
+- `Item_placed_…`, where some do: WGSL's own there, and the numbers of the others. It begins at such a
+  multiple itself.
+- `Item_numbers_…`, where none do, or where a larger struct has it at another place.
+
+`load_Item_…` and `store_Item_…` make one of the other. The bytes in memory are Velt's in every
+case, which `velt_gpu_check` holds against naga's layout, and nothing of it shows in the program.
 
 For a struct that is read often: matrices and `Vec4f`s first, and a size that is a multiple of 16. A
 loop that read a matrix 16.8 million times took 2.7 to 4.7 times as long with the 16 numbers on an

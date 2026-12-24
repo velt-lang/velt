@@ -5,7 +5,7 @@ use velt_common::Span;
 
 use super::ir::TextureOp;
 use super::ir::{
-    Array, BinOp, Buffer, Builtin, Const, Expr, Func, Item, Lit, Loop, Place, Program, Stmt,
+    Array, BinOp, Buffer, Builtin, Const, Expr, Form, Func, Item, Lit, Loop, Place, Program, Stmt,
     StmtKind, Struct, Ty, UnOp, VarId,
 };
 use super::names::param_symbol;
@@ -100,25 +100,24 @@ impl Target for Wgsl {
     fn structure(&self, s: &Struct, name: &str, fields: &[String], names: &dyn Names) -> Text {
         let mut out = Text::default();
         out.line(0, &format!("struct {name} {{"), s.span);
-        for (((_, t), numbers), field) in s.fields.iter().zip(&s.numbers).zip(fields) {
-            let t = lying(*t, *numbers, names);
-            out.line(1, &format!("{field}: {t},"), s.span);
+        for ((_, t), field) in s.fields.iter().zip(fields) {
+            out.line(1, &format!("{field}: {},", ty(*t, names)), s.span);
         }
         out.line(0, "}", s.span);
         out
     }
 
     fn memory(&self, i: Item, program: &Program, names: &dyn Names) -> Text {
-        let (Item::Memory(t) | Item::Load(t) | Item::Store(t)) = i else {
+        let (Item::Memory(t, form) | Item::Load(t, form) | Item::Store(t, form)) = i else {
             unreachable!("ICE: no form in memory")
         };
-        // Each field: its name, its type, and whether the value itself holds it as its numbers.
-        let part = |f: &str, t| (f.to_string(), t, false);
-        let (span, fields): (Option<Span>, Vec<(String, Ty, bool)>) = match t {
+        // Each field: its name and its type.
+        let part = |f: &str, t| (f.to_string(), t);
+        let (span, fields): (Option<Span>, Vec<(String, Ty)>) = match t {
             Ty::Struct(s) => {
                 let def = &program.structs[s.0];
-                let fields = def.fields.iter().zip(&def.numbers).zip(0u32..);
-                let fields = fields.map(|(((_, t), own), k)| (names.field(s, k), *t, *own));
+                let fields = def.fields.iter().zip(0u32..);
+                let fields = fields.map(|((_, t), k)| (names.field(s, k), *t));
                 (Some(def.span), fields.collect())
             }
             Ty::Mat(n) => {
@@ -140,36 +139,37 @@ impl Target for Wgsl {
         let span = span.unwrap_or(Span::DUMMY);
         let mut out = Text::default();
         let (name, own) = (names.item(i), ty(t, names));
-        let numbers = names.item(Item::Memory(t));
-        let values = |change: fn(Ty) -> Item, v: &dyn Fn(usize, &str) -> String| -> String {
-            let one = |(k, (f, t, held)): (usize, &(String, Ty, bool))| {
+        let (lies, t_of) = (names.item(Item::Memory(t, form)), t);
+        let within = |k, t| program.field_form(t_of, k, t, form);
+        let values = |change: fn(Ty, Form) -> Item, v: &dyn Fn(usize, &str) -> String| -> String {
+            let one = |(k, (f, t)): (usize, &(String, Ty))| {
                 let text = v(k, f);
-                match program.has_numbers(*t) && !held {
-                    true => format!("{}({text})", names.item(change(*t))),
-                    false => text,
+                match within(k, *t) {
+                    Some(form) => format!("{}({text})", names.item(change(*t, form))),
+                    None => text,
                 }
             };
             let all: Vec<String> = fields.iter().enumerate().map(one).collect();
             all.join(", ")
         };
         match i {
-            Item::Load(_) => {
-                out.line(0, &format!("fn {name}(v: {numbers}) -> {own} {{"), span);
+            Item::Load(..) => {
+                out.line(0, &format!("fn {name}(v: {lies}) -> {own} {{"), span);
                 let values = values(Item::Load, &|_, f| format!("v.{f}"));
                 out.line(1, &format!("return {own}({values});"), span);
             }
-            Item::Store(_) => {
-                out.line(0, &format!("fn {name}(v: {own}) -> {numbers} {{"), span);
+            Item::Store(..) => {
+                out.line(0, &format!("fn {name}(v: {own}) -> {lies} {{"), span);
                 let values = values(Item::Store, &|k, f| match t {
                     Ty::Mat(_) => format!("v[{k}]"),
                     _ => format!("v.{f}"),
                 });
-                out.line(1, &format!("return {numbers}({values});"), span);
+                out.line(1, &format!("return {lies}({values});"), span);
             }
             _ => {
                 out.line(0, &format!("struct {name} {{"), span);
-                for (f, t, _) in &fields {
-                    let t = lying(*t, program.has_numbers(*t), names);
+                for (k, (f, t)) in fields.iter().enumerate() {
+                    let t = lying(*t, within(k, *t), names);
                     out.line(1, &format!("{f}: {t},"), span);
                 }
             }
@@ -272,11 +272,11 @@ fn array_ty(t: Ty, len: u32, names: &dyn Names) -> String {
     format!("array<{}, {len}>", ty(t, names))
 }
 
-/// The type a `t` has in memory: that of its `numbers`, or its own.
-fn lying(t: Ty, numbers: bool, names: &dyn Names) -> String {
-    match numbers {
-        true => names.item(Item::Memory(t)),
-        false => ty(t, names),
+/// The type a `t` has in memory: that of its `form`, or its own.
+fn lying(t: Ty, form: Option<Form>, names: &dyn Names) -> String {
+    match form {
+        Some(form) => names.item(Item::Memory(t, form)),
+        None => ty(t, names),
     }
 }
 
@@ -472,9 +472,6 @@ impl Printer<'_> {
             }
             Expr::Convert(t, x) => format!("{}({})", number(*t), self.expr(x)),
             Expr::Bits(t, x) => format!("bitcast<{}>({})", number(*t), self.expr(x)),
-            Expr::Held(t, xs) => {
-                format!("{}({})", self.names.item(Item::Memory(*t)), self.list(xs))
-            }
             Expr::Make(s, xs) => {
                 format!("{}({})", self.names.item(Item::Struct(*s)), self.list(xs))
             }
@@ -508,8 +505,20 @@ impl Printer<'_> {
                 format!("{}.{}", self.bracketed(x), &"xyzw"[first..first + count])
             }
             Expr::Nth(xs) => format!("{}[{}]", self.bracketed(&xs[0]), self.expr(&xs[1])),
-            Expr::Load(n, x) => format!("{}({})", self.names.item(Item::Load(*n)), self.expr(x)),
-            Expr::Store(n, x) => format!("{}({})", self.names.item(Item::Store(*n)), self.expr(x)),
+            Expr::Load(t, form, x) => {
+                format!(
+                    "{}({})",
+                    self.names.item(Item::Load(*t, *form)),
+                    self.expr(x)
+                )
+            }
+            Expr::Store(t, form, x) => {
+                format!(
+                    "{}({})",
+                    self.names.item(Item::Store(*t, *form)),
+                    self.expr(x)
+                )
+            }
             Expr::Field(x, s, k) => format!("{}.{}", self.expr(x), self.names.field(*s, *k)),
             Expr::Select(xs) => {
                 let [cond, then, els] = &**xs;

@@ -598,8 +598,8 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Bits(_, x)
             | Expr::Part(x, ..)
             | Expr::Column(x, _)
-            | Expr::Load(_, x)
-            | Expr::Store(_, x) => self.stays(x),
+            | Expr::Load(.., x)
+            | Expr::Store(.., x) => self.stays(x),
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
             Expr::Field(x, ..) => self.stays(x),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
@@ -609,7 +609,6 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
-            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
