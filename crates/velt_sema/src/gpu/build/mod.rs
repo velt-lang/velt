@@ -10,6 +10,7 @@ mod loops;
 mod math;
 mod ops;
 mod own;
+mod pixels;
 mod shared;
 mod split;
 mod stmt;
@@ -40,8 +41,9 @@ pub(crate) struct Root {
     pub def: DefId,
     pub func: FuncId,
     /// Split at its loop: the parameter for the number of the run, the name of the loop's variable
-    /// in Velt being the parameter's, and which parameter of `def` gives how many there are.
-    pub split: Option<(VarId, u32)>,
+    /// in Velt being the parameter's, for a loop over pixels the parameter for their row beside that
+    /// for their column, and which parameter of `def` gives how many there are.
+    pub split: Option<(VarId, Option<VarId>, u32)>,
     /// The elements for each run in the arrays that have some, by their place in `def`.
     pub per_run: FxHashMap<u32, u32>,
 }
@@ -117,6 +119,8 @@ struct Body {
     places: FxHashMap<LocalId, bool>,
     touched: own::Touched,
     split: Option<split::Split>,
+    /// The constants that are the place of a pixel.
+    spots: FxHashMap<VarId, pixels::Spot>,
 }
 
 /// The most copies of one function: three arrays passed in any order down a chain of helpers make 6,
@@ -190,14 +194,15 @@ impl<'c, 'm> Builder<'c, 'm> {
                     told_at_call: false,
                 };
                 let name = split.as_ref().map(|s| s.name.clone());
-                self.own(root, func, run, name).ok()?
+                let row = split.as_ref().and_then(|s| s.row.as_ref()).map(|r| r.run);
+                self.own(root, func, (run, row), name).ok()?
             }
             None => FxHashMap::default(),
         };
         Some(Root {
             def: d,
             func,
-            split: split.map(|s| (s.run, s.count)),
+            split: split.map(|s| (s.run, s.row.map(|r| r.run), s.count)),
             per_run,
         })
     }
@@ -275,21 +280,24 @@ impl<'c, 'm> Builder<'c, 'm> {
             };
             bad = bad.or(made.err());
         }
-        let run = self.is_split(def).then(|| self.run_param(def));
+        let pixels = self.is_split(def) && self.writes_texture(def);
+        let run = (self.is_split(def) && !pixels).then(|| self.run_param(def));
+        let pixels = pixels.then(|| self.pixel_params(def));
         let params = self.f.vars.len();
         let ret = match self.sub(def.ret) {
             t if matches!(self.cx.ty.kind(t), TyKind::Unit | TyKind::Never) => Ok(None),
             t => self.ty(t, "returns something that", def.span).map(Some),
         };
-        let body = match run {
-            Some(run) => self.split_body(def, run),
-            None => self.block(&def.body.block),
+        let body = match (run, pixels) {
+            (Some(run), _) => self.split_body(def, run),
+            (None, Some((x, y))) => self.pixels_body(def, x, y),
+            (None, None) => self.block(&def.body.block),
         };
         let (ret, body) = (ret?, body?);
         if let Some(bad) = bad {
             return Err(bad);
         }
-        if run.is_some() {
+        if run.is_some() || pixels.is_some() {
             self.split = self.f.split.take();
         }
         self.touched.push(std::mem::take(&mut self.f.touched));
