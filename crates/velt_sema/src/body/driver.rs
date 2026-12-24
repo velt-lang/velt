@@ -499,10 +499,16 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
             break;
         }
         mark.rollback_own(cx);
-        if inferred && !recursive {
+        // A `catch` that takes an error may give the result another type (`late_returns`), which
+        // a call of the function in its own body has too.
+        let result = inferred && (late || !recursive);
+        if result {
             cx.fn_info_mut(def).ret_source = RetSource::Body;
         }
         fndef = check_body(cx, def, src);
+        if result && recursive && recursion::needs_second_pass(cx, def, &mark) {
+            fndef = check_body(cx, def, src);
+        }
     }
     literal_locals::finish(cx, def, mark.lens().diags());
     if copy_of.is_some() {
