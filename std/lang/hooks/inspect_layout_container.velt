@@ -175,10 +175,10 @@ export class Layout {
 
 /**
  * Decides the layout of container `index` of `l`, closed at `closeEnd`: its prefix and brace at
- * `open..openEnd` (`openLen` as Node counts it, `openUnits` / `openWidth` its length), its one-line
- * length `lineUnits` / `lineWidth`, in an entry at indentation `indent`; its entries are on
- * `l.pend` from `base` (`PEND_WORDS` each). `nested`: how many levels below it the last container
- * opened inside it is (0 if none), which keeps it off one line from Node's `compact` (3) on.
+ * `open..openEnd` (`openLen` as Node counts it, `openUnits` / `openWidth` its length), in an entry
+ * at indentation `indent`; its entries are on `l.pend` from `base` (`PEND_WORDS` each). `nested`:
+ * how many levels below it the last container opened inside it is (0 if none), which keeps it off
+ * one line from Node's `compact` (3) on.
  */
 export function closeContainer(
   l: Layout,
@@ -191,8 +191,6 @@ export function closeContainer(
   openLen: u64,
   openUnits: u64,
   openWidth: u64,
-  lineUnits: u64,
-  lineWidth: u64,
   isArray: bool,
   nested: u64,
 ): void {
@@ -265,10 +263,11 @@ export function closeContainer(
   const start = count + indent + openLen + 10;
   const fits = 2 * count + start <= BREAK_LENGTH && count + start + sumUnits <= BREAK_LENGTH;
   if (!anyLines && nested < COMPACT && fits) {
-    // On one line it is its text as printed.
+    // On one line it is its text as printed: `open entry, entry close`.
+    const between = 1 + 2 * (count - 1) + 2;
     node[r + N_MODE] = ONE_LINE;
-    node[r + N_UNITS] = lineUnits;
-    node[r + N_WIDTH] = lineWidth;
+    node[r + N_UNITS] = openUnits + sumUnits + between;
+    node[r + N_WIDTH] = openWidth + sumWidth + between;
     return;
   }
   node[r + N_MODE] = BROKEN;

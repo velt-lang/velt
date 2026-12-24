@@ -113,6 +113,17 @@ function atomEndAt(l: Layout, k: u64): u64 {
   return 0;
 }
 
+/** Is the text at `k` a custom inspect's that returned ""? */
+function emptyAtomAt(l: Layout, k: u64): bool {
+  const a = l.atoms;
+  for (let j: u64 = 0; j + 1 < (a.length as u64); j += 2) {
+    if (a[j] == k && a[j + 1] == k) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function units(l: Layout, a: u64, b: u64): u64 {
   return l.exact ? utf16Units(l.src, a, b) : b - a;
 }
@@ -146,9 +157,11 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
   let value = l.i;
   let parens: u64 = 0;
   let how = END_FAIL;
-  // What the containers and split strings in it add to its one-line length.
-  let addUnits: u64 = 0;
-  let addWidth: u64 = 0;
+  // Its length laid out up to `from`: the containers and split strings in it have their own, and
+  // only the text between them is measured here.
+  let from = start;
+  let sumUnits: u64 = 0;
+  let sumWidth: u64 = 0;
   let lines = false;
   let onlyText = true;
   let innerBreaks: u64 = 0;
@@ -206,8 +219,9 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
           const s = splitString(l.src, i, b, indent);
           const n = strByteLen(s) as u64;
           if (n != 0) {
-            addUnits += utf16Units(s, 0, n) - units(l, i, b);
-            addWidth += displayWidth(s, 0, n) - width(l, i, b);
+            sumUnits += units(l, from, i) + utf16Units(s, 0, n);
+            sumWidth += width(l, from, i) + displayWidth(s, 0, n);
+            from = b;
             lines = true;
             l.splitAt.push(i);
             l.splitAt.push(b);
@@ -227,9 +241,9 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
       const node = l.node;
       const a = node[r + N_OPEN];
       const b = node[r + N_CLOSE_END];
-      // A nested container laid out is at least as long as on one line.
-      addUnits += node[r + N_UNITS] - units(l, a, b);
-      addWidth += node[r + N_WIDTH] - width(l, a, b);
+      sumUnits += units(l, from, a) + node[r + N_UNITS];
+      sumWidth += width(l, from, a) + node[r + N_WIDTH];
+      from = b;
       lines = lines || node[r + N_MODE] != ONE_LINE;
       innerBreaks += l.nodeBreaks;
       value = l.i;
@@ -251,11 +265,11 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
     }
   }
   const end = how == END_EOF ? l.i : l.i - 2;
-  if (end <= start) {
+  if (end < start || (end == start && !emptyAtomAt(l, start))) {
     return END_FAIL;
   }
-  let allUnits = units(l, start, end) + addUnits;
-  let allWidth = width(l, start, end) + addWidth;
+  let allUnits = sumUnits + units(l, from, end);
+  let allWidth = sumWidth + width(l, from, end);
   // Only a custom inspect's text (an atom) holds a raw line break: Node indents its lines after
   // the first by the value's indentation.
   const own = breaks(l, start, end) - innerBreaks;
@@ -343,8 +357,6 @@ function container(l: Layout, open: u64, indent: u64): i64 {
     openLen(l, open, openEnd),
     units(l, open, openEnd),
     width(l, open, openEnd),
-    units(l, open, closeEnd),
-    width(l, open, closeEnd),
     close == 0x5d,
     l.lastLevel - level,
   );
