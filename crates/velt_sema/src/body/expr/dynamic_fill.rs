@@ -10,7 +10,6 @@ use velt_common::Span;
 
 use crate::body::places::set_place_mode;
 use crate::body::FnCx;
-use crate::ctx::Ctx;
 use crate::hir::{self, Intrinsic, TyId, TyKind, UseMode};
 
 impl FnCx<'_, '_> {
@@ -32,10 +31,11 @@ impl FnCx<'_, '_> {
                 || self.cx.dynamic(f.ty).is_some()
                 || self.cx.ty.opt_payload(f.ty).is_some()
                 || self.cx.union_def(f.ty).is_some()
-                || self.array_of_wider(f.ty)
         });
         if fill {
             self.cx.note_dyn_members(self.body_def);
+        } else if fields.iter().any(|f| self.array_of_wider(f.ty)) {
+            self.note_wider_fill(vec![exp]);
         }
     }
 
@@ -49,13 +49,23 @@ impl FnCx<'_, '_> {
         let core = self.cx.ty.opt_payload(exp).unwrap_or(exp);
         let mut types = self.cx.union_members(core).unwrap_or_default();
         types.push(core);
-        let fields = |cx: &Ctx, t: TyId| match cx.ty.kind(t) {
-            TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| !a.fields.is_empty()),
+        types.retain(|&t| match self.cx.ty.kind(t) {
+            TyKind::Adt(d, _) => {
+                self.cx.is_object_type(t) && self.cx.adt(*d).is_some_and(|a| !a.fields.is_empty())
+            }
             _ => false,
-        };
-        if (types.into_iter()).any(|t| self.cx.is_object_type(t) && fields(self.cx, t)) {
-            self.cx.note_dyn_members(self.body_def);
+        });
+        self.note_wider_fill(types);
+    }
+
+    /// Notes that an object with other fields may be converted to `types`: not where the program
+    /// could tell the copy from an object that can't be a view (`Ctx::fills_stopped`).
+    fn note_wider_fill(&mut self, types: Vec<TyId>) {
+        if self.cx.object_impls.views.no_fills || types.is_empty() {
+            return;
         }
+        self.cx.object_impls.views.fills.extend(types);
+        self.cx.note_dyn_members(self.body_def);
     }
 
     /// Is `t` a tuple, or an array whose elements an array literal's own may differ from: an

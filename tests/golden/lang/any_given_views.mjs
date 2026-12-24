@@ -126,3 +126,19 @@ function change(i) {
 }
 change(item);
 console.log(item, list);
+const open = {
+    list: [
+        1,
+        2
+    ],
+    mixed: [
+        1,
+        "x"
+    ],
+    n: 1
+};
+const typed = open;
+typed.n = 9;
+typed.list.push(3);
+typed.mixed[0] = "y";
+console.log(JSON.stringify(open));

@@ -140,6 +140,16 @@ impl Ctx<'_> {
         false
     }
 
+    /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
+    /// the member slots only [`Views::fills`] gave it?
+    ///
+    /// [`Views::fills`]: crate::object_view_demand::Views::fills
+    pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
+        let stopped = self.object_impls.views.stopped && !assumed.no_fills;
+        assumed.no_fills |= stopped;
+        stopped
+    }
+
     /// The pairs (object type, view type) a cast may make a view of: those of the types cast to
     /// and the object types converted to `any`, those the getters read, and those of their
     /// object fields. And whether every pair a getter reads is one.
@@ -203,6 +213,9 @@ impl Ctx<'_> {
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
+                if self.object_impls.views.fills.contains(&t) && self.may_be(s, t) {
+                    self.object_impls.views.stopped |= self.cast_told(s, t, &mut known);
+                }
             }
         }
         (out, all)
@@ -321,6 +334,7 @@ impl Ctx<'_> {
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
                         None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w)?),
+                        None if wide => Fit::Wide(self.present_fit(h, w)?),
                         None => return None,
                     };
                     let fit = match fit {
@@ -478,6 +492,10 @@ impl Ctx<'_> {
             return true;
         }
         let (h, v) = (self.view_core(have), self.view_core(value));
+        // An optional field takes what its type without `undefined` does.
+        if h != have && v == value && self.undefined_option(have) && self.one_type(h, value) {
+            return true;
+        }
         let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
         nothing && self.holds_literals_of(h, v)
     }

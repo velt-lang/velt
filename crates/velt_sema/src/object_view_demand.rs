@@ -37,6 +37,12 @@ pub(crate) struct Views {
     /// argument), each with the value's span: a view only where the program could tell the copy, and
     /// does nothing with the object that a view can't (`Ctx::given_pairs`, #5908).
     pub given: Vec<(TyId, Span)>,
+    /// The types that are the only reason for member slots (`FnCx::note_wider_fill`): one whose copy
+    /// the program could tell, and that can't be a view, is `stopped`, and the next round, with
+    /// `no_fills`, gives none for them, so that its conversion stops ([`Ctx::fills_stopped`]).
+    pub fills: Vec<TyId>,
+    pub stopped: bool,
+    pub no_fills: bool,
     /// The program's own code deletes a key through an `any` (`delete a.k`).
     pub deletes: bool,
     /// Those of `members` and the `targets` with fields of wider types that the program looks at
@@ -127,7 +133,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, given, deletes, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, given, fills, stopped, no_fills, deletes, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -182,6 +188,7 @@ impl Ctx<'_> {
     /// (`Ctx::views_changed`).
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
+        self.object_impls.views.no_fills = assumed.no_fills;
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;
