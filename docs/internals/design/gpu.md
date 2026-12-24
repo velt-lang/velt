@@ -184,6 +184,8 @@ export struct GpuType {
   stride: i64;
   /** An array of it has the same bytes in Velt's memory, so it can be copied as it is. */
   sameInMemory: bool;
+  /** What a struct lacks at its end so that an array holds it as it is ("Vectors and matrices"). */
+  missingBytes: i64;
   /** The fields of a struct or vector; empty for a number. */
   fields: GpuField[];
 }
@@ -672,7 +674,8 @@ would read 16. So a struct has up to three forms in the text:
 `load_Item_…` and `store_Item_…` make one of the other. The bytes in memory are Velt's in every
 case, which `velt_gpu_check` holds against naga's layout, and nothing of it shows in the program.
 
-For a struct that is read often: matrices and `Vec4f`s first, and a size that is a multiple of 16. A
+For a struct that is read often: matrices and `Vec4f`s first, and a size that is a multiple of 16.
+`GpuType.missingBytes` says how many bytes that is short of where nothing else is wrong. A
 loop that read a matrix 16.8 million times took 2.7 to 4.7 times as long with the 16 numbers on an
 NVIDIA card, and the same on an Intel one.
 

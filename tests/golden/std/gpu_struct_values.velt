@@ -1,6 +1,6 @@
 // A struct that is only a value has the graphics card's own vectors, whatever its size. The one an
 // array holds has the bytes of Velt's memory, and is changed over once, where it is read or written.
-import { gpu, gpuBlock, gpuCode, Vec2f, vec2f, Vec3f, vec3f, Vec4f, vec4f } from "velt/gpu";
+import { gpu, gpuBlock, gpuCode, index, Vec2f, vec2f, Vec3f, vec3f, Vec4f, vec4f } from "velt/gpu";
 import type { GpuCode } from "velt/gpu";
 import { show } from "./_gpu_shown";
 
@@ -70,6 +70,29 @@ function shown<F>(code: GpuCode<F>): void {
   );
 }
 
+/** `Sea` with the 12 bytes it lacks: an array holds it as it is, so nothing is changed over. */
+struct Full {
+  deep: Vec4f;
+  way: Vec3f;
+  height: f32;
+  more: f32;
+  a: f32;
+  b: f32;
+  c: f32;
+}
+
+@gpu
+function sizes(
+  seas: Sea[],
+  drops: Drop[],
+  shores: Shore[],
+  full: Full[],
+  k: Vec3f,
+  @index i: u32,
+): void {
+  seas[i] = { ...seas[i], more: drops[i].at.x + shores[i].edge.x + full[i].a + k.x };
+}
+
 const sea: Sea = { deep: vec4f(1, 2, 3, 4), way: vec3f(5, 6, 7), height: 2, more: 0.5 };
 const other: Sea = { ...sea, height: 3 };
 console.log(passed(sea, 1), read([sea, other], 1, 1));
@@ -89,3 +112,7 @@ shown(gpuCode(passed));
 shown(gpuCode(read));
 shown(gpuCode(field));
 shown(gpuCode(rain));
+for (const { name, type } of gpuCode(sizes).params) {
+  // Is it changed over? What would it take that it isn't?
+  console.log(name, type.size, type.stored != type.name, type.missingBytes);
+}
