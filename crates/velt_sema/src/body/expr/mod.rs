@@ -34,7 +34,7 @@ mod async_defaults;
 mod atomic;
 mod bigint_call;
 mod bound_values;
-mod catch_any;
+pub(crate) mod catch_any;
 pub(crate) mod catch_kept;
 pub(super) mod concat_hint;
 mod left_out_slots;
@@ -46,6 +46,7 @@ mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
 mod record_widen;
+mod rethrow;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
 mod attempt;
@@ -62,11 +63,13 @@ mod callback_sig;
 mod callback_wrap;
 mod cast_errors;
 mod cast_member;
+mod cast_member_held;
 mod cast_null;
 mod chain;
 mod class_bound;
 pub(super) mod closure;
 mod closure_captures;
+mod closure_finish;
 mod closure_members;
 mod closure_sig;
 mod coerce;
@@ -87,6 +90,7 @@ mod ctor_name;
 mod ctor_objects;
 mod ctor_values;
 pub(super) mod default_args;
+mod differing_objects;
 mod discriminated;
 mod discriminated_cast;
 mod dispose_call;
@@ -109,6 +113,7 @@ mod dynamic_narrow;
 mod dynamic_optional;
 mod dynamic_relational;
 mod dynamic_rmw;
+mod dynamic_same_fn;
 mod dynamic_whole;
 mod dynamic_write;
 mod dynamic_write_views;
@@ -123,12 +128,14 @@ mod native_callback;
 mod native_handle_args;
 mod overload_set_casts;
 mod overload_sets;
+mod plain_try;
 mod proxy_getters;
 mod static_call;
 mod storage_floats;
 mod to_primitive_text;
 pub(crate) use dynamic_arith::TAG_NUMBER;
 pub(crate) use env_globals::NODE_GLOBALS;
+pub(crate) use overload_any::OverloadAny;
 pub(crate) use primitive_statics::primitive_this;
 pub(crate) use printable::note_printable;
 mod array_view_cast;
@@ -145,6 +152,7 @@ mod eval_effects;
 mod fn_array;
 mod fn_bind;
 mod fn_casts;
+mod fn_refs;
 mod fn_shape;
 mod fn_union_call;
 mod fn_widen;
@@ -218,6 +226,7 @@ mod literal_union_compare;
 mod logical_stmt;
 mod logical_write;
 mod matching;
+mod math_f32;
 mod math_minmax;
 mod maybe_undefined;
 pub(crate) mod member;
@@ -264,8 +273,10 @@ mod ops;
 mod optional_chain;
 mod optional_fn_call;
 mod ordering;
+mod overload_any;
 mod overload_arg;
 mod overload_call;
+mod overload_parts;
 mod param_member;
 mod per_use;
 mod primitive_statics;
@@ -320,6 +331,7 @@ mod spread_cond;
 mod spread_optional;
 mod spread_param;
 mod spread_posts;
+mod spread_proxy;
 mod spread_reads;
 pub(crate) mod static_copy;
 mod struct_lit_removed;
@@ -340,6 +352,7 @@ mod this_type;
 mod three_state;
 mod throws_mismatch;
 mod top_level_await;
+pub(crate) mod trial_frames;
 pub(super) mod trial_memo;
 mod truthiness;
 mod truthiness_errors;
@@ -402,6 +415,18 @@ impl FnCx<'_, '_> {
         self.coerce(h, exp)
     }
 
+    /// [`Self::expr_coerce`] of the first value of a variable of type `exp`, which narrows it.
+    pub(crate) fn initial_value(&mut self, e: &ast::Expr, exp: TyId) -> hir::Expr {
+        // (`adapted_fn_value` and `or_cast_null` have no call of an overloaded function.)
+        let call = matches!(e.kind, ast::ExprKind::Call { .. } | ast::ExprKind::Await(_));
+        if !call || !self.narrows_when_stored(exp) {
+            return self.expr_coerce(e, exp, Want::Move);
+        }
+        let h = self.expr(e, Some(exp), Want::Move);
+        let h = self.stored_overload(h, exp);
+        self.coerce(h, exp)
+    }
+
     fn unsupported_expr(&mut self, what: &str, span: Span) -> hir::Expr {
         self.cx.err(format!("{what} are not supported yet"), span);
         self.error_expr(span)
@@ -429,6 +454,8 @@ impl FnCx<'_, '_> {
         let h = self.with_lets(temps, h);
         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
         let h = self.hand_back_want(h, want);
+        // An `f32` that the body joins with a number (`number_reads`).
+        let h = self.read_as_number(h, e.span);
         // An integer from the standard library is a number in user code (`numbers`).
         let h = self.std_number(h);
         // An `any | null` (a generic `T | undefined` with `T = any`: `Map.get`, `find`, an

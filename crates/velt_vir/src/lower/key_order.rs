@@ -3,20 +3,21 @@
 //! (`velt_sema::key_order`, which also orders the fields `JSON.stringify`'s generated writers
 //! list).
 
+use super::whole::Whole;
 use velt_sema::hir::{self, DefId};
 pub(super) use velt_sema::key_order::KeyOrders;
 
 /// The key orders of the program's types: one walk over every body, once.
-pub(super) fn key_orders(hir: &hir::Program) -> KeyOrders {
+pub(super) fn key_orders(hir: Whole<'_>) -> KeyOrders {
     let adt = |d: DefId| match hir.def(d) {
         hir::Def::Adt(a) => Some(a),
         _ => None,
     };
     velt_sema::key_order::key_orders_with(
-        &hir.key_orders,
+        hir.key_orders().all(),
         |d| adt(d).map_or(0, |a| a.fields.len()),
         |d| adt(d).is_some_and(velt_sema::key_order::may_carry_order),
-        &velt_sema::key_order::ordered_classes(hir),
+        &velt_sema::key_order::ordered_classes(hir.program()),
     )
 }
 
@@ -44,7 +45,7 @@ impl super::Cx<'_> {
 
     /// The entry of `hir::Program::literal_orders` for the literal at `at`.
     fn literal_entry(&self, at: velt_common::Span) -> Option<Vec<u32>> {
-        let l = &self.hir.literal_orders;
+        let l = self.hir.literal_orders().all();
         let key = |s: &velt_common::Span| (s.file.0, s.lo, s.hi);
         let i = l.binary_search_by_key(&key(&at), |(s, _)| key(s)).ok()?;
         Some(l[i].1.clone())
@@ -62,7 +63,7 @@ impl super::Cx<'_> {
         let Some(at) = self.cur_def.and_then(file) else {
             return false;
         };
-        hir.generated.values().any(|&g| file(g) == Some(at))
+        hir.generated().all().any(|(_, &g)| file(g) == Some(at))
     }
 
     /// Does each object of `d` carry its own key order, in a word after its presence flags
