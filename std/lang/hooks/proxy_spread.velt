@@ -4,8 +4,10 @@
 // (velt_sema's `spread_proxy.rs`). The entries are an array: each key, then its value. All are calls
 // (`@cold`), so that the code that spreads a plain object stays small.
 
+import { stdUsed } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
-import { accessorUncaught } from "velt/lang/record/symbols";
+import { accessorUncaught } from "velt/lang/record/uncaught";
+import { Proxy } from "velt/lang/proxy";
 import { PROXY_GET, PROXY_GET_OWN_PROPERTY_DESCRIPTOR, PROXY_OWN_KEYS } from "velt/lang/hooks/keys";
 
 // The keys in `list`, each with its length before it (`2:id5:title`): one constant in the
@@ -31,7 +33,7 @@ export function proxySpread(o: any, left: string): any[] {
   const taken = keyList(left);
   const out: any[] = [];
   const recv: any = o;
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     for (const k of o[PROXY_OWN_KEYS]()) {
       if (typeof k !== "string" || taken.includes(k as string)) {
         continue;

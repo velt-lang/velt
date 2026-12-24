@@ -28,7 +28,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/symbol_in\";\nimport \"velt/lang/record/defined_any\";\nimport \"velt/lang/record/spread\";\n\
     import \"velt/lang/record/spread_takes\";\nimport \"velt/lang/record/spread_defined\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
-    import \"velt/lang/hooks/proxy_record\";\n\
+    import \"velt/lang/hooks/proxy_equal\";\nimport \"velt/lang/hooks/proxy_record\";\n\
     import \"velt/lang/hooks/proxy_json\";\n\
     import \"velt/lang/hooks/number_float\";\nimport \"velt/host\";\n\
     import \"velt/lang/hooks/tuple_elements\";\n\

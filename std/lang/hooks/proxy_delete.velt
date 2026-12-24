@@ -14,6 +14,7 @@ import {
   anyHasOwn,
 } from "velt/lang/hooks/any_object";
 import { PROXY_DELETE, PROXY_DELETE_PROPERTY, PROXY_TARGET } from "velt/lang/hooks/keys";
+import { stdUsed } from "velt/lang/intrinsics";
 import { Reflect } from "velt/lang/proxy/reflect";
 import { arrayIndexKey } from "velt/lang/hooks/proxy";
 
@@ -22,10 +23,10 @@ import { arrayIndexKey } from "velt/lang/hooks/proxy";
  * (`proxyDeleteRefused`), or one of the value itself (`anyDeleteRefused`).
  */
 export function anyDeleteCheckedProxy(o: any, k: any): string {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_DELETE_PROPERTY](k) ? "" : proxyDeleteRefused(o, k);
   }
-  if (arrayIndexKey(o, k)) {
+  if (stdUsed("proxy") && arrayIndexKey(o, k)) {
     // An element, which an array method on a proxy may delete (velt/lang/proxy/array).
     return Reflect.deleteProperty(o, k) ? "" : anyDeleteRefused(o, k);
   }
@@ -38,11 +39,11 @@ export function anyDeleteCheckedProxy(o: any, k: any): string {
  * (`of #<Object>`).
  */
 export function proxyDeleteRefused(p: Proxy, k: any): string {
-  if (p.handlerOf().deleteProperty != null) {
+  if (stdUsed("proxy") && p.handlerOf().deleteProperty != null) {
     return `'deleteProperty' on proxy: trap returned falsish for property '${proxyKeyText(proxyKey(k))}'`;
   }
   const target = p[PROXY_TARGET]();
-  if (target instanceof Proxy) {
+  if (stdUsed("proxy") && target instanceof Proxy) {
     return proxyDeleteRefused(target, k);
   }
   return anyDeleteRefused(target, k);
@@ -54,10 +55,10 @@ export function proxyDeleteRefused(p: Proxy, k: any): string {
  * `TypeError` too, a runtime fault (`anyDeleteFault`).
  */
 export function anyDeleteProxy(o: any, k: any): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_DELETE](k);
   }
-  if (arrayIndexKey(o, k)) {
+  if (stdUsed("proxy") && arrayIndexKey(o, k)) {
     // An element, which an array method on a proxy may delete (velt/lang/proxy/array).
     return Reflect.deleteProperty(o, k);
   }
@@ -70,11 +71,11 @@ export function anyDeleteProxy(o: any, k: any): boolean {
  * `TypeError` instead of stopping.
  */
 export function anyDeleteProxyOrThrow(o: any, k: any): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     deleteOrThrow(o, k);
     return true;
   }
-  if (arrayIndexKey(o, k)) {
+  if (stdUsed("proxy") && arrayIndexKey(o, k)) {
     return Reflect.deleteProperty(o, k);
   }
   if (!anyDeleteMember(o, k)) {
@@ -96,7 +97,7 @@ export function deleteOrThrow(p: Proxy, k: any): void {
  */
 export function proxySetRefused(p: any, k: any): string {
   if (p instanceof Proxy) {
-    if (p.handlerOf().set != null) {
+    if (stdUsed("proxy") && p.handlerOf().set != null) {
       return `'set' on proxy: trap returned falsish for property '${proxyKeyText(proxyKey(k))}'`;
     }
     return proxySetRefused(p[PROXY_TARGET](), k);
