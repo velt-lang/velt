@@ -155,10 +155,10 @@ two packages.
 
 ### A package std has taken over
 A program never has half of a package from each side, so only whole packages move. When std has a
-module at a dependency's name (`packages/vpm/src/resolve/std_modules.velt`; `velt` asks the compiler
-where std is):
+module at a dependency's name (an `index.velt`, as its other files are internal;
+`packages/vpm/src/resolve/std_modules.velt`; `velt` asks the compiler where std is):
 - a **registry** dependency, direct or transitive, is dropped by the resolver, and `velt install` says
-  so: "`velt/x` is part of std in velt <version>: the dependency isn't used and can be removed". It
+  so for the package's own and its workspace members': "`velt/x` is part of std in velt <version>: the dependency isn't used and can be removed". It
   leaves the lockfile; under `--locked` a lock that still has it needs to be updated, and that error
   gives this reason. The entry may stay in `package.velt` for older toolchains;
 - a `path`, `git` or `url` dependency is an error, since dropping a source someone chose would hide

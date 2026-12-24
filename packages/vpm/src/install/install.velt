@@ -156,7 +156,7 @@ async function finish(
   }
   const native = job.checkNative(dirs);
   const notes = [
-    ...resolution.inStd.map(
+    ...resolution.unused.map(
       (
         name: string,
       ): string => `\`${name}\` is part of std in velt ${options.toolchain}: the dependency isn't used and can be removed`,

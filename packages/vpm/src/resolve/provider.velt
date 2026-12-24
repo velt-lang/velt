@@ -62,7 +62,7 @@ export class Provider {
    * `prefer` is the lockfile whose versions go first. `manifests` are the manifests to use instead of
    * reading them, by directory: a workspace's members', with `"workspace"` replaced. `target` is the
    * build's triple: a locked package with prebuilt libraries but none for it asks the index, which
-   * may have one added since. `std` is the toolchain's standard library.
+   * may have one added since. `std` is what the toolchain's standard library has.
    */
   constructor(
     loc: Locations,
@@ -70,9 +70,9 @@ export class Provider {
     prefer: Lockfile | null,
     manifests: Map<string, Manifest>,
     target: string | null,
-    std: string | null,
+    std: StdModules,
   ) {
-    this.std = new StdModules(std);
+    this.std = std;
     this.#loc = loc;
     this.#rootDir = rootDir;
     this.#prefer = prefer;

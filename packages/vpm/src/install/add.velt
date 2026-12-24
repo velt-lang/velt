@@ -56,7 +56,7 @@ export async function addDependency(
   options: InstallOptions,
   format: Format,
 ): Promise<Installed> throws VpmError {
-  if (new StdModules(options.std ?? null).has(name)) {
+  if (new StdModules(options.std ?? null, []).has(name)) {
     throw new VpmError(
       `\`${name}\` is part of the standard library: import it without adding a dependency`,
     );

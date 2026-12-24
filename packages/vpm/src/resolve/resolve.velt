@@ -165,7 +165,8 @@ async function resolution(asked: Asked[], provider: Provider): Promise<Resolutio
   const rootDependencies = asked.map((r: Asked): string => r.name);
   const inStd = [...provider.std.dropped];
   inStd.sort(compareUtf8);
-  return { rootDependencies, packages, yanked, warnings, overrides, inStd };
+  const unused = inStd.filter((name: string): bool => provider.std.unused.has(name));
+  return { rootDependencies, packages, yanked, warnings, overrides, inStd, unused };
 }
 
 /** Whether `a` and `b` are one directory. */
@@ -227,7 +228,14 @@ export async function resolve(
   std: string | null = null,
 ): Promise<Resolution> throws VpmError {
   const chain = [`${manifest.name} ${manifest.version}`];
-  const provider = new Provider(loc, rootDir, prefer, new Map(), target, std);
+  const provider = new Provider(
+    loc,
+    rootDir,
+    prefer,
+    new Map(),
+    target,
+    new StdModules(std, [manifest.name]),
+  );
   const asked = provider.std
     .without(wantsOf(manifest, rootDir, true), manifest.name)
     .map(
@@ -261,5 +269,7 @@ export async function resolveMembers(
       root: true,
     });
   }
-  return await resolution(asked, new Provider(loc, rootDir, prefer, members, target, std));
+  const own = asked.map((a: Asked): string => a.name);
+  const provider = new Provider(loc, rootDir, prefer, members, target, new StdModules(std, own));
+  return await resolution(asked, provider);
 }
