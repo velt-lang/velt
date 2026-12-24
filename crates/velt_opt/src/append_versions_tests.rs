@@ -233,6 +233,43 @@ fn a_loop_too_large_to_copy_runs_the_rest_of_an_iteration_in_a_copy() {
     assert!(!optimize(&mut p));
 }
 
+#[test]
+fn an_append_in_the_head_of_a_large_loop_is_no_rest_of_an_iteration() {
+    // `do { append(i); if second { append(s) } s += 1 (many times); i += 1 } while (i < n)`: the
+    // loop's head is the block of the first append.
+    for second in [true, false] {
+        let mut pb = ProgramBuilder::new();
+        let append = append_fn(&mut pb);
+        let u = Ty::U64;
+        let mut fb = FuncBuilder::export("main", &[u, u, u], u);
+        let (n, s) = (fb.param(0), fb.param(1));
+        let (i, c) = (fb.local(u), fb.local(Ty::Bool));
+        let add = |a: Local| bin(BinOp::Add, copy_local(a), int(1, u));
+        let [b0, head, exit] = [(); 3].map(|_| fb.block());
+        fb.assign(b0, i, Rvalue::Use(int(0, u)));
+        fb.goto(b0, head);
+        let mut b = fb.call(head, Callee::Func(append), vec![copy_local(i)], None);
+        if second {
+            b = fb.call(b, Callee::Func(append), vec![copy_local(s)], None);
+        }
+        for _ in 0..MAX_COPIED * 3 / 4 {
+            fb.assign(b, s, add(s));
+        }
+        fb.assign(b, i, add(i));
+        fb.assign(b, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+        fb.branch(b, c, head, exit);
+        fb.ret(exit, copy_local(s));
+        pb.add(fb.finish());
+        let mut p = pb.finish();
+        let before: Vec<_> = [1, 3].map(|n| run_main(&p, [n, 5, 0])).into();
+        // Alone it starts its iteration over in a copy of the whole loop, which fits then.
+        assert!(optimize(&mut p));
+        for (n, before) in [1, 3].into_iter().zip(before) {
+            assert_eq!(run_main(&p, [n, 5, 0]), before, "n = {n}");
+        }
+    }
+}
+
 /// `main(a, b, c)`: `if a == 0 { append(b) } if b == 0 { append(c) } c = c + 1 (`pad` times);
 /// return c`, in no loop.
 fn straight(pad: usize) -> Program {

@@ -273,10 +273,12 @@ pub(crate) fn run(
             plans.push((lp, after, sites, true));
             continue;
         }
-        // Too large: only the rest of an iteration, which goes on at the loop's own head.
+        // Too large: only the rest of an iteration, which goes on at the loop's own head. An append
+        // in the head has no rest (that is the whole loop) and stays as it is.
+        let sites: Vec<usize> = sites.into_iter().filter(|&s| s != lp.head).collect();
         let after = rest(func, lp, &sites);
         let cost = weight(&after);
-        if cost <= budget.min(MAX_REST) {
+        if !sites.is_empty() && cost <= budget.min(MAX_REST) {
             budget -= cost;
             plans.push((lp, after, sites, false));
         }
