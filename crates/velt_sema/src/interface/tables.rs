@@ -76,6 +76,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         extra_sources,          // "type tables"
         any_rejecting,          // "type tables"
         source_members,         // "type tables"
+        symbol_members,         // "type tables"
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
     // Which object types have a field assigned: a flag of each declaration until it became a table
@@ -181,7 +182,10 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|&(d, this)| (h.name(d), this))
         .collect();
     members.sort_unstable();
-    let extra = (extra, sources, members, rejecting);
+    let symbols: Vec<(&str, &str)> = (symbol_members.iter())
+        .map(|(n, d)| (n.as_str(), h.name(*d)))
+        .collect();
+    let extra = (extra, sources, members, rejecting, symbols);
     let type_tables = finish((unordered(anon), unordered(unions), ops, keys, extra));
 
     let mut counted = h.tys(counted_objects);

@@ -119,6 +119,10 @@ fn flagged_in_one_round_when_converted_first() {
     let load = "async function load(x: number): Promise<number> {\n  return check(x);\n}\n";
     let chains = [2, 8, 30].map(|n| rounds(&format!("{load}{}", promise_chain(n, "load(1)"))).0);
     assert_eq!(chains, [2; 3]);
+    // Also from a check whose error-set variables hand their sets to the next one: that starts
+    // from what the promises of the async calls bring as well.
+    let overloaded = "const n: any = 4;\nasync function pr(x: string): Promise<string>;\nasync function pr(x: number): Promise<number>;\nasync function pr(x: any): Promise<any> {\n  return x;\n}\npr(n).then((v) => console.log(v));\n";
+    assert_eq!(rounds(overloaded), (2, true));
 }
 
 /// `n` async functions, each awaiting the promise in one class's field and stored in the next

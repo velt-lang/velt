@@ -1,0 +1,78 @@
+// `JSON.stringify` and `console.log` write the keys an object converted from `any` has that its
+// type lacks, in the source's order, as Node's object has them (#5360): of the typed value, in what
+// holds it, through a generic, indented, with a list of keys and with a replacer.
+interface Slots {
+  d?: number;
+}
+
+type Outer = { slots: Slots; list: Slots[] };
+
+const make = (): any => {
+  const s: any = {} as Record<string, any>;
+  s.d = 1;
+  s.head = "h";
+  s.more = { z: [1, 2] };
+  return s;
+};
+
+const slots: Slots = make();
+const outer: Outer = { slots, list: [make(), { d: 2 }] };
+const generic = <T>(x: T): string => JSON.stringify(x);
+
+console.log(JSON.stringify(slots), generic(slots));
+console.log(JSON.stringify(outer));
+console.log(JSON.stringify([slots], null, 2));
+console.log(JSON.stringify(slots, ["head", "d", "z"]));
+console.log(JSON.stringify(slots, (k: string, v: JsonValue) => (k === "head" ? undefined : v)));
+console.log(slots);
+console.log("in", [slots], { slots }, new Map([["k", slots]]));
+console.log({ a: { b: { slots } } });
+console.log(outer);
+
+// What is left out, a member with a `toJSON`, and a class instance's fields.
+class Own {
+  toJSON(key: string): any {
+    return { key, own: true };
+  }
+}
+
+class Source {
+  d: number = 1;
+  plain: string = "p";
+  get twice(): number {
+    return 2;
+  }
+}
+
+const odd: any = {} as Record<string, any>;
+odd.own = new Own();
+odd.f = () => 1;
+odd.u = undefined;
+odd["3"] = "three";
+odd["a b"] = null;
+const oddSlots: Slots = odd;
+console.log(JSON.stringify(oddSlots));
+console.log(JSON.stringify(new Source() as any as Slots));
+
+// Keys written and deleted through the object.
+const w: any = slots;
+w.added = [1];
+w.head = "changed";
+delete w.more;
+console.log(JSON.stringify(slots), slots);
+const fresh: Slots = {};
+const f: any = fresh;
+f.only = true;
+console.log(JSON.stringify(fresh), fresh);
+delete f.only;
+console.log(JSON.stringify(fresh), fresh);
+
+const ring: any = {} as Record<string, any>;
+ring.d = 1;
+const ringSlots: Slots = ring;
+ring.self = ringSlots;
+try {
+  console.log(JSON.stringify(ringSlots));
+} catch (e) {
+  console.log((e as Error).message.split("\n")[0]);
+}

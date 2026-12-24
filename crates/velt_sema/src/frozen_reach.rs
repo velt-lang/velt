@@ -12,11 +12,12 @@
 
 use std::collections::hash_map::Entry;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
-use crate::object_copies::{holds_by, related};
+use crate::object_copies::holders::Holders;
+use crate::object_copies::related;
 
 /// The interfaces an object of each type may be seen as.
 #[derive(Default)]
@@ -43,6 +44,7 @@ impl Reach {
 fn ifaces_of(cx: &mut Ctx, ft: TyId) -> Vec<DefId> {
     let mut found: Vec<DefId> = vec![];
     let impls: Vec<(TyId, DefId)> = cx.impls.iter().map(|i| (i.ty, i.iface)).collect();
+    let mut holders = Holders::default();
     for (t, i) in impls {
         if found.contains(&i) {
             continue;
@@ -51,7 +53,7 @@ fn ifaces_of(cx: &mut Ctx, ft: TyId) -> Vec<DefId> {
         // one's, which may be instantiated with `ft`) may write it.
         let mut is =
             |cx: &mut Ctx, x: TyId| matches!(cx.ty.kind(x), TyKind::Param(_)) || related(cx, x, ft);
-        if holds_by(cx, t, &mut is, &mut FxHashSet::default()) {
+        if holders.holds(cx, t, &mut is) {
             found.push(i);
         }
     }

@@ -152,6 +152,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         extra_sources,
         any_rejecting,
         source_members,
+        symbol_members,
     } = p;
     let n = types.len() as u32;
     let kinds: Vec<_> = (0..n).map(|t| types.kind(hir::TyId(t))).collect();
@@ -219,6 +220,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("extra_sources", one(extra_sources)),
         ("any_rejecting", one(any_rejecting)),
         ("source_members", one(source_members)),
+        ("symbol_members", one(symbol_members)),
     ]
 }
 
@@ -266,6 +268,10 @@ fn build(
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],
+    };
+    let symbol_members = match cx.objects.record_fills {
+        true => cx.symbol_members().to_vec(),
+        false => vec![],
     };
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
@@ -377,6 +383,7 @@ fn build(
         extra_sources,
         any_rejecting,
         source_members,
+        symbol_members,
         added_keys: {
             let mut k = cx.added_hidden.clone();
             k.sort_unstable();

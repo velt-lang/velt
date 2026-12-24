@@ -6,6 +6,7 @@ import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
 import { H2Response } from "../src/h2/response";
 import { IoError } from "velt/io";
 import { connect, connectTls, TcpStream } from "velt/net";
+import { platform } from "velt/os";
 import { channel } from "velt/sync";
 import { timeout } from "velt/task";
 import { describe, expect, it } from "velt/test";
@@ -46,9 +47,10 @@ describe("a client that never reads its response", () => {
   it("is closed after writeTimeout, and shutdown() doesn't wait for it", async () => {
     const server = await serveHttp({ port: 0, writeTimeout: 100 }, whole);
     const c = await connect(`127.0.0.1:${server.port}`);
-    await c.write(GET);
+    await c.write(GET.repeat(4));
     await timeout(server.shutdown(), 10000);
-    expect(await rest(c)).toBeLessThan(BIG);
+    // Windows takes a send of any size while its buffer has room: two responses, but no third.
+    expect(await rest(c)).toBeLessThan(platform() == "win32" ? 3 * BIG : BIG);
     c.close();
   });
 

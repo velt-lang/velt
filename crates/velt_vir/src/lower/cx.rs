@@ -10,6 +10,8 @@ pub(super) struct Cx<'h> {
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
     pub(super) view_fn: Option<Option<DefId>>,
+    /// `Cx::nothing_carrier`, once asked.
+    pub(super) nothing_carrier: Option<Option<TyId>>,
     /// The conversion function per function type (any_generic_fn.rs), once looked up.
     pub(super) fn_views: Option<rustc_hash::FxHashMap<TyId, DefId>>,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
@@ -265,9 +267,7 @@ pub(super) struct Cx<'h> {
     /// One type per anonymous object shape (types.rs `canon`).
     pub(super) anon: types::AnonShapes,
     /// The value types whose promises all reject with `any` (promise_payloads.rs).
-    pub(super) rejecting: rustc_hash::FxHashSet<TyId>,
-    /// Every value type is one of `rejecting` (a cast in a generic function).
-    pub(super) all_rejecting: bool,
+    pub(super) rejecting: super::promise_payloads::Rejecting,
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).

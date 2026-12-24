@@ -1,0 +1,2 @@
+catch_other_type_caller.velt:22:17: error: no field `status` on type `string | { status: f64 }`
+catch_other_type_caller.velt:23:21: error: mismatched types

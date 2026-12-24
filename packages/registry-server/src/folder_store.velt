@@ -15,20 +15,20 @@ import {
   BlobStore,
   Caller,
   compareUtf8,
-  guardedScope,
   indexKey,
   MetadataDb,
   normalizedName,
   PackageChange,
   PackageRecord,
   Refusal,
-  ScopeChange,
-  ScopeRecord,
+  RootChange,
+  rootOf,
+  RootRecord,
   SearchEntry,
   StoredFile,
 } from "registry-core";
 import { utf8Encode } from "velt/encoding";
-import { mkdirSync, readFileBytesSync } from "velt/fs";
+import { readFileBytesSync } from "velt/fs";
 import { join } from "velt/path";
 import {
   FileLock,
@@ -45,9 +45,10 @@ import {
 } from "vpm";
 import { callerNow } from "./folder_auth";
 import { README_FILE, readmeDir, versionDir } from "./layout";
-import { ownersText, parseOwners, scopesIn, writeOwners } from "./owners";
+import { writeOwners } from "./owners";
 import { shownError } from "./shown_error";
-import { indexText, revisionOf, storedPackage } from "./stored_package";
+import { indexText, storedPackage } from "./stored_package";
+import { rootNow } from "./stored_root";
 import { loadUsers } from "./users";
 import { writePackage } from "./write_package";
 
@@ -102,22 +103,22 @@ export class FolderStore implements BlobStore, MetadataDb {
         throw new VpmError(legacy);
       }
       const current = storedPackage(this.#root, name);
+      const claim = change.claim;
+      const added = [...(change.owners ?? []), ...(claim == null ? [] : [claim.user])];
       if ((current?.revision ?? 0) != change.base) {
         return false;
       }
-      if (!this.#mayStill(current?.owners ?? [], change.owners ?? [])) {
+      if (!this.#mayStill(current?.owners ?? [], added)) {
         return false;
       }
-      const scopeRevision = change.scopeRevision;
-      if (current == null) {
-        if (
-          this.#spelling(normalizedName(name)) != null ||
-          (scopeRevision != null && this.#scopeRevision(guardedScope(name)) != scopeRevision)
-        ) {
-          return false;
-        }
+      if (current == null && this.#spelling(normalizedName(name)) != null) {
+        return false;
       }
-      writePackage(this.#root, change, current, this.#pending);
+      const root = rootNow(this.#root, normalizedName(rootOf(name)));
+      if (change.rootRevision != null && (root?.revision ?? 0) != change.rootRevision) {
+        return false;
+      }
+      writePackage(this.#root, change, current, root == null, this.#pending);
       return true;
     });
   }
@@ -136,62 +137,39 @@ export class FolderStore implements BlobStore, MetadataDb {
     return packageNames(this.#root);
   }
 
+  async namesUnder(name: string): Promise<string[]> {
+    return packageNames(this.#root).filter((n: string): bool => n.startsWith(`${name}/`));
+  }
+
   async searchCandidates(terms: string[]): Promise<SearchEntry[]> {
     return searchEntries(this.#root);
   }
 
-  async scope(normalized: string): Promise<ScopeRecord | null> {
+  async root(normalized: string): Promise<RootRecord | null> {
     try {
-      return this.#scope(normalized);
+      return rootNow(this.#root, normalized);
     } catch (e) {
       throw shownError(this.#root, e);
     }
   }
 
-  // A scope is claimed once its directory says who owns it: packages published while the registry
-  // was open have a directory too.
-  #scope(normalized: string): ScopeRecord | null throws VpmError {
-    for (const scope of scopesIn(this.#root)) {
-      if (normalizedName(scope.slice(1)) != normalized) {
-        continue;
-      }
-      const text = ownersText(this.#root, scope);
-      if (text != null) {
-        const owners = parseOwners(this.#root, scope, text);
-        return new ScopeRecord(scope.slice(1), owners, revisionOf([text]));
-      }
-    }
-    return null;
-  }
-
-  #scopeRevision(normalized: string): i64 throws VpmError {
-    return this.#scope(normalized)?.revision ?? 0;
-  }
-
-  async commitScope(change: ScopeChange): Promise<bool> {
+  async commitRoot(change: RootChange): Promise<bool> {
     return await this.#locked((): bool => {
-      const normalized = normalizedName(change.scope);
-      const current = this.#scope(normalized);
-      if ((current?.revision ?? 0) != change.base) {
+      const current = rootNow(this.#root, normalizedName(change.root));
+      if (current == null || current.root != change.root || current.revision != change.base) {
         return false;
       }
-      if (!this.#mayStill(current?.owners ?? [], change.owners)) {
+      if (!this.#mayStill(current.owners, change.owners)) {
         return false;
       }
-      const packageRevision = change.packageRevision;
-      if (packageRevision != null) {
-        const spelled = this.#spelling(normalized);
-        const found = spelled == null ? null : storedPackage(this.#root, spelled);
-        if ((found?.revision ?? 0) != packageRevision) {
-          return false;
-        }
-      }
-      // A claimed scope keeps its first spelling.
-      const name = `@${current?.scope ?? change.scope}`;
-      mkdirSync(join(this.#root, name), { recursive: true });
-      writeOwners(this.#root, name, change.owners);
+      writeOwners(this.#root, change.root, change.owners);
       return true;
     });
+  }
+
+  /** The directory doesn't say who claimed a root, and no user is held to a number (`FolderAuth`). */
+  async rootsClaimedBy(user: string): Promise<i64> {
+    return 0;
   }
 
   /** What `f` returns, run while holding the directory's lock. */

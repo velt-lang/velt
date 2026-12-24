@@ -76,7 +76,7 @@ impl Ctx<'_> {
             return;
         }
         let module = self.modules.iter().find(|m| m.file == at.file);
-        if module.is_none_or(|m| m.is_std || m.is_dependency) {
+        if module.is_none_or(|m| m.is_std || m.is_dependency()) {
             return;
         }
         let any = self.any_type();

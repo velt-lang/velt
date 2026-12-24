@@ -3,8 +3,12 @@
 // operations on `any` that sema calls instead of the hooks of velt/lang/hooks/any_object once a
 // program has loaded `Proxy`, so a program that never names it neither checks nor runs a test
 // for a proxy.
+//
+// A program whose casts make views (velt_sema `object_view_demand.rs`) demands this module in the
+// middle of its check. What only a program with a `new Proxy` runs comes with ./proxy_record
+// instead: one that can't be added there (velt_loader `std_index/rule.rs`) would start the check
+// over, with more to check in every round.
 export { PropertyDescriptor, Proxy, ProxyHandler, Reflect } from "velt/lang/proxy";
 import "velt/lang/hooks/proxy";
 import "velt/lang/hooks/proxy_delete";
-import "velt/lang/hooks/proxy_equal";
 import "velt/lang/hooks/proxy_spread";

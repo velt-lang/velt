@@ -177,7 +177,7 @@ impl FnCx<'_, '_> {
             None => self.spread_anon(entries, span, &mut lets),
         };
         let sources = self.note_spread_plan(lit.ty, &plan, span);
-        set_sources(&mut lit, &mut lets, sources);
+        self.set_sources(&mut lit, &mut lets, sources);
         self.cx.object_copies.spread_into(&looks, lit.ty);
         self.cx.object_copies.written_after(&writes);
         self.with_lets(lets, lit)
@@ -454,7 +454,7 @@ impl FnCx<'_, '_> {
             .collect();
         let mut part = self.spread_anon(entries, span, lets);
         let sources = self.note_spread_plan(part.ty, &plan, span);
-        set_sources(&mut part, lets, sources);
+        self.set_sources(&mut part, lets, sources);
         Ok(part)
     }
 
@@ -772,27 +772,5 @@ fn last_read_ty(v: &Value) -> Option<TyId> {
     match v {
         Value::Read(h, _) | Value::Over(h, _, _) => Some(h.ty),
         Value::Prop(..) | Value::Held(..) => None,
-    }
-}
-
-/// Gives the spread literal `lit` (or the one in the last of `lets`, when fields are set after
-/// it) the variables its plan reads (`SpreadLit::sources`).
-fn set_sources(lit: &mut hir::Expr, lets: &mut [hir::Stmt], of_plan: Vec<hir::LocalId>) {
-    if of_plan.is_empty() {
-        return;
-    }
-    let span = lit.span;
-    let made = lets.iter_mut().rev().filter_map(|s| match &mut s.kind {
-        hir::StmtKind::Let { init, .. } => init.as_mut(),
-        _ => None,
-    });
-    let literal = std::iter::once(lit)
-        .chain(made)
-        .find_map(|e| match &mut e.kind {
-            H::AdtLit { spread, .. } if e.span == span => Some(spread),
-            _ => None,
-        });
-    if let Some(spread) = literal {
-        spread.get_or_insert_default().sources = of_plan;
     }
 }

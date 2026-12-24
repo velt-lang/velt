@@ -4,13 +4,14 @@
 // TLS reverse proxy, so that no token travels where others can read it.
 
 import { HttpServer, serve } from "http-server";
-import { Registry, RegistryLimits } from "registry-core";
+import { joinName, Registry, RegistryLimits } from "registry-core";
 import { absolute, VpmError } from "vpm";
 import { FolderAuth } from "./folder_auth";
 import { FolderStore } from "./folder_store";
 import { registryRoot } from "./layout";
 import { answerNative, NativeId } from "./native";
 import { NoCachePurge } from "./no_cache_purge";
+import { ProjectRoots } from "./project_roots";
 import { RegistryServer } from "./registry_server";
 
 /** How long a client may take for the next part of its request, in milliseconds. */
@@ -18,8 +19,8 @@ const IDLE_MS: number = 30_000;
 /** How long an upload may take as a whole: the largest one over a slow line. */
 const UPLOAD_MS: number = 30 * 60_000;
 
-/** What the path of `url` says when it is a native library's, or null. The path is read as sent. */
-function nativeId(url: string): NativeId | null {
+/** What a `method` request for `url` is about when it is a native library, or null. The path is read as sent. */
+function nativeId(method: string, url: string): NativeId | null {
   const scheme = url.indexOf("://");
   const slash = url.indexOf("/", scheme < 0 ? 0 : scheme + 3);
   if (slash < 0) {
@@ -33,10 +34,7 @@ function nativeId(url: string): NativeId | null {
   while (parts.length > 0 && parts[parts.length - 1] == "") {
     parts.pop();
   }
-  if (parts.length > 4 && parts[2].startsWith("@")) {
-    // A scoped name is two parts.
-    parts = [parts[0], parts[1], `${parts[2]}/${parts[3]}`, ...parts.slice(4)];
-  }
+  parts = joinName(method, parts);
   if (parts.length != 6 || parts[0] != "api" || parts[1] != "v1" || parts[4] != "native") {
     return null;
   }
@@ -53,13 +51,19 @@ export function registryHandler(
 ): (req: Request) => Promise<Response> throws VpmError {
   const root = absolute(registryRoot(given));
   return async (req: Request): Promise<Response> => {
-    const id = req.method == "GET" || req.method == "PUT" ? nativeId(req.url) : null;
+    const id = req.method == "GET" || req.method == "PUT" ? nativeId(req.method, req.url) : null;
     if (id != null) {
       return await answerNative(root, limits, req, id);
     }
     const store = new FolderStore(root, req.headers.get("authorization"));
     const registry = new Registry(
-      { blobs: store, db: store, purge: new NoCachePurge(), auth: new FolderAuth(root) },
+      {
+        blobs: store,
+        db: store,
+        purge: new NoCachePurge(),
+        auth: new FolderAuth(root),
+        reserved: new ProjectRoots(root),
+      },
       limits,
     );
     return await registry.handle(req);

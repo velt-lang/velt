@@ -13,6 +13,7 @@ import {
   RECORD_SYM_HAS,
   RECORD_SYM_SET,
 } from "velt/lang/hooks/keys";
+import { anyTrySet } from "velt/lang/intrinsics";
 
 /** `o[KEY]`: a record's entry for the symbol, else the member `name`. */
 export function anyGetSymPlain(o: any, name: string, key: symbol): any {
@@ -29,6 +30,20 @@ export function anySetSymPlain(o: any, name: string, key: symbol, v: any): void 
     return;
   }
   o[name] = v;
+}
+
+/**
+ * `anySetSymPlain` in a program where a write may be refused, a frozen object's or one of a key with
+ * only a getter: Node's `TypeError`, a runtime fault (velt_common `std_hooks/text_faults.rs`).
+ */
+export function anySetSymFault(o: any, name: string, key: symbol, v: any): void {
+  if (o instanceof Record) {
+    o[RECORD_SYM_SET](key, v);
+    return;
+  }
+  if (!anyTrySet<bool, string>(o, name, v)) {
+    throw new TypeError(anyTrySet<string, string>(o, name, undefined));
+  }
 }
 
 /** `KEY in o`: whether a record has an entry for the symbol, else whether `o` has `name`. */

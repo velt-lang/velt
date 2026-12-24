@@ -1,0 +1,73 @@
+// check: no leaks
+// A record literal built inside an `if` from the fields of another record, whose last operand is
+// that record's last use (#5435). The string part was given back twice: a few rounds were enough
+// for the program to stop, far from the cause. Also with the record from `JSON.parse`, with a copy
+// of the array, and in an `async` function with an `await` between the push and the reset.
+type Img = { mediaType: string; data: string };
+type Cmd = { kind: string; text: string; images: Img[] };
+type Msg = { text: string; images: Img[] };
+
+function made(i: number): Cmd {
+  return { kind: "say", text: `a string long enough to live on the heap ${i}`, images: [] };
+}
+
+function literal(rounds: number): string {
+  let pending: Msg[] = [];
+  let last = "";
+  for (let i = 0; i < rounds; i++) {
+    const cmd: Cmd = {
+      kind: "say",
+      text: `a string long enough to live on the heap ${i}`,
+      images: [],
+    };
+    if (cmd.kind === "say") {
+      pending.push({ text: cmd.text, images: cmd.images });
+    }
+    last = pending[pending.length - 1].text;
+    if (pending.length > 1) {
+      pending = [];
+    }
+  }
+  return last;
+}
+
+function parsed(rounds: number): string {
+  let pending: Msg[] = [];
+  let last = "";
+  for (let i = 0; i < rounds; i++) {
+    const cmd = JSON.parse(JSON.stringify(made(i))) as Cmd;
+    if (cmd.kind === "say") {
+      pending.push({ text: cmd.text, images: cmd.images.slice() });
+    }
+    last = pending[pending.length - 1].text;
+    if (pending.length > 1) {
+      pending = [];
+    }
+  }
+  return last;
+}
+
+async function awaited(rounds: number): Promise<string> {
+  let pending: Msg[] = [];
+  let last = "";
+  for (let i = 0; i < rounds; i++) {
+    const cmd = made(i);
+    if (cmd.kind === "say") {
+      pending.push({ text: cmd.text, images: cmd.images });
+    }
+    await Promise.resolve(0);
+    last = pending[pending.length - 1].text;
+    if (pending.length > 1) {
+      pending = [];
+    }
+  }
+  return last;
+}
+
+async function main(): Promise<void> {
+  console.log(literal(50));
+  console.log(parsed(50));
+  console.log(await awaited(50));
+}
+
+await main();

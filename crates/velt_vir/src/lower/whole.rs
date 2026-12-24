@@ -133,6 +133,7 @@ questions! {
         extra_sources: TyId,
         any_rejecting: TyId,
         source_members: (DefId, ThisUse),
+        symbol_members: (String, DefId),
         any_fn_views: DefId,
         c_exports: CExport,
         key_orders: (DefId, Vec<u32>),

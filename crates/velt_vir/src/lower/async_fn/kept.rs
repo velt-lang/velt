@@ -38,6 +38,17 @@ impl Cx<'_> {
     }
 }
 
+/// Is `p` a call of `Promise.race` (or of the race under `Promise.any`)?
+pub(super) fn is_race(p: &hir::Expr) -> bool {
+    matches!(
+        &p.kind,
+        hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(Intrinsic::PromiseRace | Intrinsic::PromiseAny),
+            ..
+        }
+    )
+}
+
 impl<'c, 'h> FnLower<'c, 'h> {
     /// The combinator promise `v` of concrete type `t` (built by intrinsic `i`) is kept as a
     /// value: the startable heap future to start in its place, or `None` when there is nothing
@@ -64,24 +75,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// it (#160, #2854). The runtime's executor hands the transfer to the race's children instead,
     /// which it can do with its own nodes only. Anything else is `fut` as it is.
     pub(super) fn spawned_race(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {
-        let race = matches!(
-            &p.kind,
-            hir::ExprKind::Call {
-                callee: hir::Callee::Intrinsic(Intrinsic::PromiseRace | Intrinsic::PromiseAny),
-                ..
-            }
-        );
-        if !race || self.dead() {
+        if !is_race(p) || self.dead() {
             return fut;
         }
         let v = Operand::Copy(Place::local(self.box_race_future(fut, t)));
+        self.start_kept(v.clone(), t);
+        v
+    }
+
+    /// Starts the promise `v` of type `t`, kept as a value. One that can reject is watched for a
+    /// rejection its owner has not claimed by the next microtask checkpoint, reported then as in Node.
+    pub(super) fn start_kept(&mut self, v: Operand, t: TyId) {
         let drop = self.unclaimed_drop_fn(t);
         let start = match self.cx.promise_error(t) {
             Some(_) => Job::FutStartRejecting,
             None => Job::FutStart,
         };
-        self.sched_job(start, vec![v.clone(), drop], None);
-        v
+        self.sched_job(start, vec![v, drop], None);
     }
 
     /// Box the race future `v` (an owned temporary of promise type `t`) in the wrapper.

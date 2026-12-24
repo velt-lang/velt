@@ -20,6 +20,20 @@ use super::Cx;
 /// How often [`Cx::find_rejecting`] names the types again: once more for a promise of a promise.
 const ROUNDS: usize = 3;
 
+/// The value types whose promises all reject with `any`.
+#[derive(Default)]
+pub(super) struct Rejecting {
+    types: rustc_hash::FxHashSet<TyId>,
+    /// Every value type is one (a cast in a generic function).
+    all: bool,
+}
+
+impl Rejecting {
+    pub(super) fn is_empty(&self) -> bool {
+        self.types.is_empty()
+    }
+}
+
 impl Cx<'_> {
     /// Finds the value types (module docs), before any type is asked for: their canonical forms
     /// depend on which they are.
@@ -28,7 +42,7 @@ impl Cx<'_> {
         if hir.any_rejecting().all().is_empty() {
             return;
         }
-        self.all_rejecting = (hir.any_rejecting().all().iter()).any(|&t| self.mentions_params(t));
+        self.rejecting.all = (hir.any_rejecting().all().iter()).any(|&t| self.mentions_params(t));
         for _ in 0..ROUNDS {
             let found = (hir.any_rejecting().all().iter())
                 .map(|&t| {
@@ -36,8 +50,8 @@ impl Cx<'_> {
                     self.held_in_the_end(t)
                 })
                 .collect();
-            let same = self.rejecting == found;
-            self.rejecting = found;
+            let same = self.rejecting.types == found;
+            self.rejecting.types = found;
             // Without the answers so far: promise types have others now.
             self.anon = Default::default();
             if same {
@@ -57,8 +71,9 @@ impl Cx<'_> {
     /// `any`, when a promise of the canonical type `value` rejects with it whatever its own error
     /// type is (module docs).
     fn rejects_with(&mut self, value: TyId) -> Option<TyId> {
-        let one = self.all_rejecting
-            || !self.rejecting.is_empty() && self.rejecting.contains(&self.held_in_the_end(value));
+        let one = self.rejecting.all
+            || !self.rejecting.is_empty()
+                && (self.rejecting.types).contains(&self.held_in_the_end(value));
         one.then(|| self.any_ty())
     }
 

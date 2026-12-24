@@ -590,6 +590,7 @@ impl PB {
             extra_sources: Default::default(),
             any_rejecting: Default::default(),
             source_members: Default::default(),
+            symbol_members: Default::default(),
         }
     }
 }

@@ -1,0 +1,25 @@
+// check: no leaks
+// A cycle captured by a function in `shared(...)`, made anew by each call, as a route handler makes
+// it: every one is given back, so a server doesn't grow by one per request (#2438).
+class N {
+  next: N | null = null;
+  v: number = 1;
+}
+
+async function route(i: number): Promise<number> {
+  const n = new N();
+  n.v = i;
+  n.next = n;
+  const f = shared(async () => n.next!.v);
+  return await f();
+}
+
+async function main(): Promise<void> {
+  let sum = 0;
+  for (let i = 0; i < 1000; i++) {
+    sum += await route(i);
+  }
+  console.log(sum);
+}
+
+await main();

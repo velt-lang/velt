@@ -26,8 +26,8 @@
 use velt_sema::hir::{LitValue, TyId, TyKind};
 
 use super::any::{
-    SLOT_NUMBER, TAG_ARRAY_BIT, TAG_BOOLEAN, TAG_FUNCTION, TAG_NULL, TAG_NUMBER, TAG_OBJECT,
-    TAG_STRING, TAG_UNDEFINED,
+    SLOT_NUMBER, TAG_ARRAY_BIT, TAG_BOOLEAN, TAG_FUNCTION, TAG_MASK, TAG_NULL, TAG_NUMBER,
+    TAG_OBJECT, TAG_STRING, TAG_UNDEFINED,
 };
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -142,7 +142,11 @@ impl FnLower<'_, '_> {
         match items {
             Some((e, want)) => {
                 if self.converts_when_read(e) {
+                    // Without the bits of the symbol keys (any_symbol_fields.rs).
                     let word = self.any_tag_word(desc);
+                    let kind = cint((TAG_MASK | TAG_ARRAY_BIT) as i128, Ty::U64);
+                    let word = Rvalue::Binary(BinOp::BitAnd, word, kind);
+                    let word = self.rvalue_temp(Ty::U64, word);
                     let want = cint(want as i128, Ty::U64);
                     let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, want));
                     let look = self.new_block();

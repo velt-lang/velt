@@ -380,6 +380,7 @@ impl FnLower<'_, '_> {
         self.any_nothing_part(p, ty, out, done);
         let views = self.cx.proxiable(ty) && self.cx.boxing.proxies_anywhere.get();
         if views {
+            self.note_viewed(from);
             // A proxy converted to a type that may hold one: the tagged `Proxy` object.
             let err = self.new_block();
             let data = Operand::Copy(proj(p, Proj::Field(0)));

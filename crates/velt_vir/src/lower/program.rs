@@ -21,11 +21,11 @@ impl<'h> Cx<'h> {
     pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
             rejecting: Default::default(),
-            all_rejecting: false,
             numbered: Default::default(),
             hir,
             prelude_proxy: None,
             view_fn: None,
+            nothing_carrier: None,
             fn_views: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),

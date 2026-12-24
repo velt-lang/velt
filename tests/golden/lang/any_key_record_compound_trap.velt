@@ -1,0 +1,31 @@
+// Compound assignments under keys typed `any` where a proxy's traps change the array and the
+// fields the keys and the record are read from (#5449).
+// check: no leaks
+let ks: any[] = ["al" + "pha", "be" + "ta"];
+const back: Record<string, number> = { alpha: 1, beta: 2 };
+const o: { r: Record<string, number>; k: any } = { r: back, k: "al" + "pha" };
+const p = new Proxy(back, {
+  get(t, key) {
+    ks.length = 0;
+    ks.push("z" + key.toString());
+    o.k = "gone" + 1;
+    return t[key as string];
+  },
+  set(t, key, v) {
+    ks = ["al" + "pha", "be" + "ta"];
+    console.log("set", String(key), v);
+    t[key as string] = v;
+    return true;
+  },
+});
+p[ks[0]] += 1;
+p[ks[1]]! += 1;
+p[ks[0]]!++;
+o.r = p;
+o.r[o.k] += 1;
+const k: any = "be" + "ta";
+o.r[k]! += 1;
+p[k] += 2;
+p[k]++;
+console.log(back, ks);
+o.r = back;

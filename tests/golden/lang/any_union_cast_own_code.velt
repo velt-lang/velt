@@ -1,0 +1,191 @@
+// check: no leaks
+// An object with code of its own, cast from `any` to a union of object types: what its methods write
+// through `this` and what its accessors answer show in the value cast, also in a program that writes
+// no field of it by name. The object is the one, as in Node.
+type E = { t: "a"; x: number } | { t: "b"; y: string };
+
+function y(e: E): string {
+  return e.t === "b" ? e.y : "no";
+}
+
+class Store {
+  t = "b";
+  y = "0";
+  subs: (() => void)[] = [];
+  set(v: string): void {
+    this.y = v;
+  }
+  chain(v: string): Store {
+    this.y = v;
+    return this;
+  }
+  set next(v: string) {
+    this.y = v;
+  }
+  update(v: string): void {
+    this.y = v;
+    for (const s of this.subs) {
+      s();
+    }
+  }
+}
+
+const g = new Store();
+const s: any = g;
+const e = s as E;
+g.set("method");
+console.log(y(e));
+s.set("through any");
+console.log(y(e));
+g.chain("one").chain("two");
+console.log(y(e));
+g.next = "accessor";
+console.log(y(e));
+["cb1", "cb2"].forEach((v) => g.set(v));
+console.log(y(e));
+g.subs.push(() => console.log("seen " + y(e)));
+g.update("stored");
+// Its closure holds the object it is in.
+g.subs = [];
+
+class Child extends Store {
+  more = 1;
+}
+const child = new Child();
+const inherited = child as any as E;
+child.set("inherited");
+console.log(y(inherited));
+
+// An object within.
+class Inner {
+  q = 1;
+  up(): void {
+    this.q++;
+  }
+}
+class Outer {
+  t = "in";
+  p = new Inner();
+}
+type P = { t: "in"; p: { q: number } } | { t: "out" };
+const outer = new Outer();
+const within = outer as any as P;
+outer.p.up();
+console.log(within.t === "in" ? within.p.q : 0);
+
+// Getters: over a variable, a private field, another field, one that counts, one not asked for.
+let n = "g0";
+class Live {
+  t = "b";
+  get y(): string {
+    return n;
+  }
+}
+const live = new Live() as any as E;
+n = "g1";
+console.log(y(live));
+class Hidden {
+  t = "b";
+  #v = "h0";
+  get y(): string {
+    return this.#v;
+  }
+  bump(): void {
+    this.#v = "h1";
+  }
+}
+const hidden = new Hidden();
+const h = hidden as any as E;
+hidden.bump();
+console.log(y(h));
+class Text {
+  t = "b";
+  n = 0;
+  get y(): string {
+    return "c" + this.n;
+  }
+  bump(): void {
+    this.n++;
+  }
+}
+const text = new Text();
+const c = text as any as E;
+text.bump();
+console.log(y(c), y(c));
+let reads = 0;
+class Counted {
+  t = "b";
+  get y(): string {
+    reads++;
+    return "r" + reads;
+  }
+}
+const counted = new Counted() as any as E;
+console.log(reads, y(counted), y(counted), reads);
+class Asked {
+  t = "b";
+  y = "y";
+  get other(): string {
+    console.log("not asked for");
+    return "";
+  }
+}
+console.log(y(new Asked() as any as E));
+
+// A text of its own.
+class Shown {
+  t = "b";
+  y = "s";
+  toString(): string {
+    return "<" + this.y + ">";
+  }
+}
+const shown = new Shown() as any as E;
+console.log(String(shown), `${shown}`);
+const literal = {
+  t: "b",
+  y: "l",
+  get z(): string {
+    return "z";
+  },
+};
+console.log(y(literal as any as E));
+
+// A literal with an accessor within the object: of the literal, of a variable of its own, in a typed
+// object, and one whose method changes what it reads.
+type N = { t: "a"; p: { q: number } } | { t: "c"; x: string };
+function q(e: N): number {
+  return e.t === "a" ? e.p.q : 0;
+}
+let at = 1;
+const nested: any = {
+  t: "a",
+  p: {
+    get q(): number {
+      return at;
+    },
+  },
+};
+const n1 = nested as N;
+const part = {
+  get q(): number {
+    return at * 10;
+  },
+};
+const n2 = { t: "a", p: part } as any as N;
+const typed = { t: "a", p: part, more: 1 };
+const n3 = typed as any as N;
+at = 5;
+console.log(q(n1), q(n2), q(n3));
+const inner = {
+  v: 1,
+  get q(): number {
+    return this.v;
+  },
+  up(): void {
+    this.v++;
+  },
+};
+const n4 = { t: "a", p: inner } as any as N;
+inner.up();
+console.log(q(n4));
