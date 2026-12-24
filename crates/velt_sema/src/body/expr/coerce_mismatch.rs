@@ -184,6 +184,7 @@ impl FnCx<'_, '_> {
             }
         }
         d = self.gpu_number_note(expected, found, d);
+        d = self.gpu_struct_note(expected, found, d);
         if self.numbers_for_bytes(expected, found.ty) {
             d = d.with_note(
                 "a `number[]` is not a byte array (`u8[]`): `Uint8Array.from(xs)` converts its numbers to bytes as JavaScript does (256 is 0, -1 is 255), or declare the array `u8[]`",

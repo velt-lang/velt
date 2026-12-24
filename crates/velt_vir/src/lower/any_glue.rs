@@ -155,7 +155,9 @@ impl FnLower<'_, '_> {
         // What the function throws leaves the slot with `ST_THREW` in a program whose calls
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
+        self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
         let slots = self.any_method_params(None, rest, (argv, argc), &params);
+        self.any_fn_code = None;
         let held = field.then(|| {
             let v = self.share_value(Operand::Copy(fp.clone()), fty);
             let vt = self.cx.ty(fty);
