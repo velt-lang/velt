@@ -16,7 +16,7 @@ export struct GpuParam {
    * The elements of a buffer that belong to each run: 1 where the function reads or writes it at the
    * number of the run, `xs[i]`; `N` for `xs[i * N + c]` with whole numbers `c < N`. It needs as many
    * for every run, or it would be read past its end. 0 for a value, and for a buffer that is only
-   * used at other places, a table.
+   * used at other places: a table, or one that the runs add to together.
    */
   perRun: u32;
   /** Marked `@index`: the graphics card gives it, not the caller. */
