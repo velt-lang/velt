@@ -13,16 +13,23 @@ use crate::ctx::Ctx;
 use crate::hir::{Block, Callee, Def, DefId, Expr, ExprKind as E, LocalId, Stmt, StmtKind as S};
 use crate::ownership::local_closures::walk::{self, Visit};
 
+use super::gives::parts;
 use super::graph::{Boundary, Graph, Node, To};
+use super::holds::captured;
 use super::why::Why;
-use super::{Crossing, Propagation, CROSSES};
+use super::{Crossing, Propagation, ValueInstall, CROSSES};
 
-/// The program's functions installed so.
-pub(super) fn named_installs(cx: &Ctx, g: &Graph, p: &Propagation) -> Vec<Crossing> {
+/// The program's functions installed so, and the calls that install a value.
+pub(super) fn named_installs(
+    cx: &Ctx,
+    g: &Graph,
+    p: &Propagation,
+) -> (Vec<Crossing>, Vec<ValueInstall>) {
     let install = |w: &Option<Why>| w.is_some_and(|w| w.boundary == Boundary::Install);
     if !p.why.iter().any(install) {
-        return vec![];
+        return (vec![], vec![]);
     }
+    let mut calls: Vec<ValueInstall> = vec![];
     let mut out: Vec<Crossing> = vec![];
     let mut add = |closure: DefId, at: Span| {
         let mut known = cx.crossing_callbacks.iter().chain(&out);
@@ -33,6 +40,7 @@ pub(super) fn named_installs(cx: &Ctx, g: &Graph, p: &Propagation) -> Vec<Crossi
                 label: "is installed on the workers here".to_string(),
                 made_dyn: None,
                 installed: true,
+                held: None,
             });
         }
     };
@@ -60,19 +68,46 @@ pub(super) fn named_installs(cx: &Ctx, g: &Graph, p: &Propagation) -> Vec<Crossi
         let Some(init) = initializer(cx, d) else {
             continue;
         };
-        installs(cx, g, p, |v| walk::expr(init, v), None, &mut add);
+        let at = installs(cx, g, p, |v| walk::expr(init, v), None, &mut add);
+        calls.extend(at);
     }
     for d in cx.unit_fns() {
         if let (false, Some(Def::Fn(f))) = (library(d), &cx.defs[d.0 as usize]) {
             let b = &f.body.block;
-            installs(cx, g, p, |v| walk::block(b, v), Some(b), &mut add);
+            let at = installs(cx, g, p, |v| walk::block(b, v), Some(b), &mut add);
+            calls.extend(at);
         }
     }
-    out
+    let known: FxHashSet<Span> = (cx.crossing_callbacks.iter().chain(&out))
+        .filter(|x| x.installed)
+        .map(|x| x.at)
+        .collect();
+    calls
+        .iter_mut()
+        .for_each(|c| c.object = !known.contains(&c.at));
+    // What a package installs itself may hold what the program gave the package.
+    for (n, node) in g.nodes.iter().enumerate() {
+        let (Node::Lit(c), Some(w)) = (node, p.why[n]) else {
+            continue;
+        };
+        let std = (cx.try_fn(*c)).is_none_or(|i| cx.modules[i.module].is_std);
+        let crosses = p.flags[n] & CROSSES != 0 && w.boundary == Boundary::Install;
+        if let (true, false, Some(Def::Fn(f))) =
+            (crosses && library(*c), std, &cx.defs[c.0 as usize])
+        {
+            calls.push(ValueInstall {
+                at: f.span,
+                types: captured(f).collect(),
+                object: true,
+                package: Some(*c),
+            });
+        }
+    }
+    (out, calls)
 }
 
 /// Adds the functions given to the installing calls that `code` walks over, in function body `body`
-/// (none: in an initializer), with where they are installed.
+/// (none: in an initializer), with where they are installed; the calls.
 fn installs(
     cx: &Ctx,
     g: &Graph,
@@ -80,7 +115,7 @@ fn installs(
     code: impl FnOnce(&mut Calls),
     body: Option<&Block>,
     add: &mut impl FnMut(DefId, Span),
-) {
+) -> Vec<ValueInstall> {
     let mut calls = Calls {
         cx,
         g,
@@ -88,6 +123,27 @@ fn installs(
         at: vec![],
     };
     code(&mut calls);
+    let value = |(at, args): &(Span, Vec<Expr>)| {
+        let mut types = vec![];
+        let mut lets = Lets::default();
+        if let Some(b) = body {
+            walk::block(b, &mut lets);
+        }
+        for a in args {
+            parts(a, &mut |x| {
+                if !lets.names_fn(cx, x) {
+                    types.push(x.ty);
+                }
+            });
+        }
+        ValueInstall {
+            at: *at,
+            types,
+            object: true,
+            package: None,
+        }
+    };
+    let made = calls.at.iter().map(value).collect();
     for (at, args) in calls.at {
         let mut fns = Fns {
             cx,
@@ -97,6 +153,7 @@ fn installs(
         fns.values(&args, body);
         fns.out.into_iter().for_each(|f| add(f, at));
     }
+    made
 }
 
 /// The initializer of module variable or constant `d`.
@@ -153,7 +210,7 @@ struct Fns<'a, 'm> {
 impl Fns<'_, '_> {
     /// Those of `values`, expressions of function body `body` (none: of an initializer).
     fn values(&mut self, values: &[Expr], body: Option<&Block>) {
-        let mut lets = Lets(vec![]);
+        let mut lets = Lets::default();
         if let Some(b) = body {
             walk::block(b, &mut lets);
         }
@@ -170,8 +227,8 @@ impl Fns<'_, '_> {
                 }
             }
             E::Local(l, _) => {
-                while let Some(k) = lets.0.iter().position(|(x, _)| x == l) {
-                    let (_, init) = lets.0.swap_remove(k);
+                while let Some(k) = lets.made.iter().position(|(x, _)| x == l) {
+                    let (_, init) = lets.made.swap_remove(k);
                     self.value(&init, lets);
                 }
             }
@@ -211,8 +268,37 @@ impl Visit for Returned {
     }
 }
 
-/// What the variables of a function body are declared with.
-struct Lets(Vec<(LocalId, Expr)>);
+/// What the variables of a function body are declared with, and those assigned later.
+#[derive(Default)]
+struct Lets {
+    made: Vec<(LocalId, Expr)>,
+    assigned: Vec<LocalId>,
+}
+
+impl Lets {
+    /// Is `e` a function known by where it is written: a literal, a declared function, or a
+    /// variable or constant that only ever holds one?
+    fn names_fn(&self, cx: &Ctx, e: &Expr) -> bool {
+        match &e.kind {
+            E::Closure(_) | E::FnRef(..) => true,
+            E::Local(l, _) => {
+                let mut made = self.made.iter().filter(|(x, _)| x == l);
+                match (made.next(), made.next()) {
+                    (Some((_, init)), None) => {
+                        !self.assigned.contains(l)
+                            && !matches!(&init.kind, E::Local(x, _) if x == l)
+                            && self.names_fn(cx, init)
+                    }
+                    _ => false,
+                }
+            }
+            E::Global(d) if cx.global(*d).is_some_and(|g| !g.mutable) => {
+                initializer(cx, *d).is_some_and(|x| matches!(x.kind, E::Closure(_) | E::FnRef(..)))
+            }
+            _ => false,
+        }
+    }
+}
 
 impl Visit for Lets {
     fn stmt(&mut self, s: &Stmt) {
@@ -222,7 +308,15 @@ impl Visit for Lets {
             ..
         } = &s.kind
         {
-            self.0.push((*local, e.clone()));
+            self.made.push((*local, e.clone()));
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        if let E::Assign { place, .. } = &e.kind {
+            if let E::Local(l, _) = place.kind {
+                self.assigned.push(l);
+            }
         }
     }
 }

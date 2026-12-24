@@ -27,13 +27,17 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
+use crate::WorkerClass;
 
 use super::changes::{changes, in_library, Memo};
+use super::gives::{gives, Given, To};
+use super::holds::{library_fn, Holds};
 use super::module_installs::initializer;
 use super::reach::constructor;
 use super::targets::{self, Literals, Read};
 use super::worker_implicit::{
-    any_member, any_targets, classes_in, hook_methods, initializers, with_bases, Member,
+    any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
+    Member,
 };
 use super::worker_roots::{app_fn, app_slot, rooted, Returns};
 use super::worker_uses::{made, Uses};
@@ -51,16 +55,36 @@ pub(super) struct Site {
 }
 
 /// Report E1 for the values installed on the workers among `list` (module docs).
-pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
-    let installed: Vec<&Crossing> = list.iter().filter(|x| x.installed).collect();
-    let Some(&first) = installed.first() else {
+/// Of the closures kept where that code may find them, those it may run stay in `list`
+/// (`super::worker_held`).
+pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
+    let known: Vec<Crossing> = list.iter().filter(|x| x.held.is_none()).cloned().collect();
+    let installed: Vec<&Crossing> = known.iter().filter(|x| x.installed).collect();
+    let values = std::mem::take(&mut cx.value_installs);
+    let objects = values.iter().filter(|x| x.object).map(|x| x.at);
+    let spans: Vec<Span> = (installed.iter().map(|x| x.at)).chain(objects).collect();
+    let Some(&first) = spans.first() else {
         return;
     };
     let lits = std::rc::Rc::new(Literals::scan(cx));
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
-    roots.extend(spawn_on_runs(cx));
+    // A library's own calls run what it installed: the methods of an object it was given.
+    roots.extend(spawn_on_runs(cx, values.iter().any(|x| x.object)));
+    roots.extend(values.iter().filter_map(|x| x.package));
     let uses = Uses::scan(cx, &lits);
-    let isolate = isolate_code(cx, &lits, &uses, roots.into_iter());
+    let mut holds = Holds::new(cx, &lits);
+    for x in values {
+        for t in x.types {
+            match x.package {
+                Some(_) => holds.add_global(cx, t, false),
+                None => holds.add_installed(cx, t),
+            }
+        }
+    }
+    roots.iter().for_each(|&f| holds.add_captures(cx, f));
+    let from = roots.iter().copied();
+    let isolate = isolate_from(cx, &lits, &uses, from, &FxHashSet::default(), Some(holds));
+    super::worker_held::check_held(cx, list, (&isolate, roots), (&lits, &uses));
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
@@ -98,7 +122,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
         report(cx, slot, &found[&slot], first);
     }
     let e1: FxHashSet<DefId> = order.into_iter().collect();
-    super::worker_late::check_late_writes(cx, &isolate, (&lits, uses), &mut rets, &e1, &installed);
+    super::worker_late::check_late_writes(cx, &isolate, (&lits, uses), &mut rets, &e1, &spans);
 }
 
 /// The code the installed values may run.
@@ -119,8 +143,21 @@ pub(super) fn isolate_code(
     uses: &Uses,
     roots: impl Iterator<Item = DefId>,
 ) -> Isolate {
+    isolate_from(cx, lits, uses, roots, &FxHashSet::default(), None)
+}
+
+/// [`isolate_code`], not going into the functions of `stop`. `holds`: for the workers' code, a call
+/// through a function value runs only those of the program's functions it says (`super::holds`).
+pub(super) fn isolate_from(
+    cx: &mut Ctx,
+    lits: &Literals,
+    uses: &Uses,
+    roots: impl Iterator<Item = DefId>,
+    stop: &FxHashSet<DefId>,
+    mut holds: Option<Holds>,
+) -> Isolate {
     let is_std = |cx: &Ctx, m: usize| cx.modules[m].is_std;
-    let mut seen: FxHashSet<DefId> = FxHashSet::default();
+    let mut seen: FxHashSet<DefId> = stop.clone();
     let mut types: FxHashSet<TyId> = FxHashSet::default();
     let mut out = Isolate {
         fns: vec![],
@@ -128,7 +165,22 @@ pub(super) fn isolate_code(
     };
     let mut todo: Vec<DefId> = roots.collect();
     todo.reverse();
-    while let Some(d) = todo.pop() {
+    // Function values a call may run if they get to the workers, and whether a library calls.
+    let mut waiting: Vec<(DefId, bool)> = vec![];
+    loop {
+        let Some(d) = todo.pop() else {
+            // What the workers hold is known once the code found so far was read.
+            let Some(h) = &mut holds else { break };
+            h.follow_captures(cx);
+            waiting.retain(|(g, _)| !seen.contains(g));
+            let (got, rest): (Vec<_>, _) =
+                (waiting.into_iter()).partition(|&(g, library)| h.may_run(cx, g, library));
+            if got.is_empty() {
+                break;
+            }
+            (todo, waiting) = (got.into_iter().map(|(g, _)| g).collect(), rest);
+            continue;
+        };
         if !seen.insert(d) || out.fns.len() >= MAX_FNS {
             continue;
         }
@@ -153,25 +205,30 @@ pub(super) fn isolate_code(
                 }
             }
         }
+        let library = library_fn(cx, d);
+        if let Some(h) = &mut holds {
+            held_by(cx, lits, (d, library), &calls, h);
+        }
         let mut next: Vec<DefId> = calls.direct;
         next.extend(calls.globals.iter().filter_map(|&g| uses.held_by(g)));
         for (callee, args) in calls.slots {
-            if let Some(t) = targets::method_targets(cx, lits, &callee, &args) {
-                next.extend(t.into_iter().map(|(g, _)| g));
-            }
+            let recv = args.first().map(|a| a.ty);
+            let t = targets::method_targets(cx, lits, &callee, &args)
+                .or_else(|| targets::targets_by_name(cx, lits, &callee, recv));
+            next.extend(t.into_iter().flatten().map(|(g, _)| g));
         }
         for (fv, args) in calls.values {
             let (want, read) = match cx.ty.kind(fv) {
                 TyKind::FnPtr { params, .. } => (params.clone(), Read::Typed),
                 _ => (args, Read::Untyped),
             };
-            if let Some(t) = targets::value_targets(cx, lits, &want, read, 0) {
-                next.extend(
-                    t.into_iter()
-                        .map(|(g, _)| g)
-                        .filter(|&g| !uses.only_named(g)),
-                );
-            }
+            // Those the program makes, whatever one made outside it does.
+            let t = targets::program_values(cx, lits, &want, read);
+            let t = t.into_iter().filter(|&g| !uses.only_named(g));
+            let (ours, theirs): (Vec<_>, Vec<_>) =
+                t.partition(|&g| holds.is_some() && !library_fn(cx, g));
+            next.extend(theirs);
+            waiting.extend(ours.into_iter().map(|g| (g, library)));
         }
         for member in calls.members {
             next.extend(any_targets(cx, lits, &member));
@@ -188,6 +245,11 @@ pub(super) fn isolate_code(
                 for c in classes_in(cx, lits, t, &mut types) {
                     if cx.adt(c).is_some_and(|a| !is_std(cx, a.module)) {
                         next.extend(hook_methods(cx, c));
+                        let fields = hook_fields(cx, lits, c);
+                        let (ours, theirs): (Vec<_>, Vec<_>) = (fields.into_iter())
+                            .partition(|&g| holds.is_some() && !library_fn(cx, g));
+                        next.extend(theirs);
+                        waiting.extend(ours.into_iter().map(|g| (g, false)));
                     }
                 }
             }
@@ -197,6 +259,42 @@ pub(super) fn isolate_code(
         todo.extend(next);
     }
     out
+}
+
+/// Adds to `holds` what function `d` of the workers' code (`library`: a library's) finds in the
+/// module variables it reads, and what it lets a library find: what the program's code gives one
+/// or returns.
+fn held_by(
+    cx: &mut Ctx,
+    lits: &Literals,
+    (d, library): (DefId, bool),
+    calls: &Calls,
+    holds: &mut Holds,
+) {
+    let mut found: Vec<TyId> = vec![];
+    for &g in &calls.globals {
+        let Some((ty, module)) = (cx.global(g).filter(|v| v.stored)).map(|v| (v.ty, v.module))
+        else {
+            continue;
+        };
+        let app = cx.modules[module].worker_class == WorkerClass::App;
+        match cx.scopes[module].is_library && !app {
+            true => holds.add_global(cx, ty, cx.scopes[module].is_std),
+            false => holds.add_variable(cx, ty),
+        }
+    }
+    if !library {
+        found.extend(cx.try_fn(d).map(|i| i.ret));
+        for (to, x) in &calls.gives {
+            if let To::Thrown = to {
+                x.types.iter().for_each(|&t| holds.add_thrown(cx, t));
+            }
+            if to.library(cx, lits) {
+                found.extend(&x.types);
+            }
+        }
+    }
+    found.into_iter().for_each(|t| holds.add(cx, t));
 }
 
 /// The calls of a body, by kind (see [`isolate_code`]).
@@ -215,10 +313,13 @@ struct Calls {
     made: Vec<TyId>,
     /// The types of the arguments of a direct call (its callee) or an intrinsic.
     given: Vec<(Option<DefId>, Vec<TyId>)>,
+    /// What it gives away, by whom to (`super::holds`).
+    gives: Vec<(To, Given)>,
 }
 
 impl Visit for Calls {
     fn expr(&mut self, e: &Expr) {
+        self.gives.extend(gives(e));
         match &e.kind {
             E::Call { callee, args } => {
                 self.made.push(e.ty);
@@ -255,11 +356,11 @@ impl Visit for Calls {
 }
 
 /// The functions the program gives `Installed.spawnOn` (velt/task) to run: each runs in a
-/// worker's isolate, with its copy of module state.
-fn spawn_on_runs(cx: &mut Ctx) -> Vec<DefId> {
+/// worker's isolate, with its copy of module state. `libraries`: those a library gives it too.
+fn spawn_on_runs(cx: &mut Ctx, libraries: bool) -> Vec<DefId> {
     let mut out = vec![];
     for d in cx.unit_fns() {
-        if in_library(cx, d) {
+        if !libraries && in_library(cx, d) {
             continue;
         }
         let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
@@ -321,7 +422,10 @@ pub(super) fn slot_changes(
     }
     // The roots' reads carry no use mode (a module-level variable's read has none).
     memo.modeless = r.roots.keys().copied().collect();
-    let held = |&(d, l): &(DefId, _)| Some((l, made(initializer(cx, d)?)?));
+    let held = |&(d, l): &(DefId, _)| match cx.try_fn(d) {
+        Some(_) => Some((l, d)),
+        None => Some((l, made(initializer(cx, d)?)?)),
+    };
     memo.fns = r.slots.iter().filter_map(held).collect();
     let mut found = vec![];
     changes(
@@ -371,23 +475,20 @@ impl Visit for Assigned<'_, '_> {
     }
 }
 
-/// The package of dependency module path `path` (`pkg/sub`, `@scope/pkg/sub`).
-fn package_of(path: &str) -> String {
-    let n = if path.starts_with('@') { 2 } else { 1 };
-    path.split('/').take(n).collect::<Vec<_>>().join("/")
-}
-
 pub(super) fn slot_name(cx: &Ctx, d: DefId) -> String {
-    let name = cx.global(d).map(|g| g.name.as_str()).unwrap_or("?");
+    let name = (cx.global(d).map(|g| g.name.as_str()))
+        .or_else(|| cx.try_fn(d).map(|i| i.name.as_str()))
+        .unwrap_or("?");
     name.rsplit("::").next().unwrap_or(name).to_string()
 }
 
 /// The error for variable `slot` and the changes found (`at`: an install of the values).
-fn report(cx: &mut Ctx, slot: DefId, sites: &[Site], at: &Crossing) {
+fn report(cx: &mut Ctx, slot: DefId, sites: &[Site], at: Span) {
     let name = slot_name(cx, slot);
-    let declared = cx.global(slot).map(|g| g.src.span);
+    let declared = declared(cx, slot);
+    let what = changed(cx, slot, &name);
     let mut d = Diagnostic::error(
-        format!("request handlers change `{name}`, but each worker would have its own copy of it"),
+        format!("request handlers change {what}, but each worker would have its own copy of it"),
         sites[0].span,
     );
     if let Some(span) = declared {
@@ -400,19 +501,43 @@ fn report(cx: &mut Ctx, slot: DefId, sites: &[Site], at: &Crossing) {
         );
     }
     d = d
-        .with_label(at.at, "the handler is installed on the workers here")
+        .with_label(at, "the handler is installed on the workers here")
         .with_note("Node keeps one copy for the whole process: a change made on one worker would not be seen on the others");
     let d = help_notes(cx, slot, &name, d);
     cx.error(d);
+}
+
+/// Where variable or function `slot` is declared.
+pub(super) fn declared(cx: &Ctx, slot: DefId) -> Option<Span> {
+    match cx.try_fn(slot) {
+        Some(i) => Some(i.name_span),
+        None => cx.global(slot).map(|g| g.src.span),
+    }
+}
+
+/// What changes of `slot`, named `name`: of a function, a property.
+pub(super) fn changed(cx: &Ctx, slot: DefId, name: &str) -> String {
+    match cx.try_fn(slot) {
+        Some(_) => format!("a property of the function `{name}`"),
+        None => format!("`{name}`"),
+    }
 }
 
 /// E1's and E2's ways out for variable `slot`, named `name`, added to `d`.
 pub(super) fn help_notes(cx: &Ctx, slot: DefId, name: &str, d: Diagnostic) -> Diagnostic {
     // A dependency `workers.checked` names: `process` and `perWorker` take the package's own
     // modules.
-    let package = (cx.global(slot).and_then(|g| cx.modules.get(g.module)))
-        .filter(|m| m.is_dependency())
-        .map(|m| package_of(&m.path));
+    let function = cx.try_fn(slot);
+    let module = (function.map(|i| i.module)).or_else(|| cx.global(slot).map(|g| g.module));
+    let package = (module.and_then(|m| cx.modules.get(m))).and_then(|m| m.package.clone());
+    // A function's properties have no process-wide copy (`workers.process` is for variables).
+    if function.is_some() {
+        let d = d.with_note("help: keep it in a module variable instead of on the function, in a file that `workers.process` in package.velt lists, or in a `shared(new Mutex(...))`");
+        return match package {
+            Some(p) => d.with_note(format!("help: or, if each worker may keep its own, leave `{p}` out of `workers.checked` in package.velt")),
+            None => d.with_note("help: or, if each worker may keep its own (a cache), list the function's file in `workers.perWorker` in package.velt"),
+        };
+    }
     match package {
         Some(p) => d
             .with_note(format!("help: hold it in a value made for threads: `shared(new Mutex(...))` around what `{name}` holds"))

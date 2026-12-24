@@ -48,26 +48,26 @@ use super::worker_callbacks::named_fn;
 use super::worker_caught::{holds_promise, Caught};
 use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
 use super::worker_places::{in_loop, place, statement_start};
-use super::worker_roots::{app_fn, app_slot, call_targets, Returns};
-use super::worker_uses::{callback_way, program_classes, Code, Use, Uses, Way};
-use super::worker_writes::{help_notes, isolate_code, slot_changes, slot_name, Isolate, Site};
-use super::Crossing;
+use super::worker_roots::{app_fn, app_props, app_slot, call_targets, Returns};
+use super::worker_uses::{callback_way, program_classes, shared, Code, Use, Uses, Way};
+use super::worker_writes::{
+    changed, declared, help_notes, isolate_code, slot_changes, slot_name, Isolate, Site,
+};
 
 /// Functions above this many in a chain from the entry to the install are not followed.
 const MAX_CHAIN: usize = 16;
 
 /// Report E2 for the variables `isolate`'s code reads (module docs). `e1`: the variables E1
-/// reported, not reported again; `at`: an install of the values.
+/// reported, not reported again; `spans`: the installs of the values.
 pub(super) fn check_late_writes(
     cx: &mut Ctx,
     isolate: &Isolate,
     (lits, uses): (&Rc<Literals>, Uses),
     rets: &mut Returns,
     e1: &FxHashSet<DefId>,
-    installed: &[&Crossing],
+    spans: &[Span],
 ) {
-    let at = installed[0];
-    let spans: Vec<Span> = installed.iter().map(|x| x.at).collect();
+    let at = spans[0];
     let mut read = reads(cx, isolate);
     read.retain(|s| !e1.contains(s));
     if read.is_empty() {
@@ -84,7 +84,7 @@ pub(super) fn check_late_writes(
         shown: FxHashSet::default(),
         reached: FxHashMap::default(),
     };
-    before.cuts = before.line(cx, &spans);
+    before.cuts = before.line(cx, spans);
     let in_isolate: FxHashSet<DefId> = (isolate.fns.iter().chain(&isolate.classes))
         .copied()
         .collect();
@@ -681,7 +681,8 @@ fn entry(cx: &Ctx) -> Option<DefId> {
     }
 }
 
-/// The app's variables a body reads.
+/// The app's variables a body reads, and the functions whose properties it may read: those it
+/// takes as a dynamic value.
 struct Reads<'a, 'm> {
     cx: &'a Ctx<'m>,
     out: &'a mut FxHashSet<DefId>,
@@ -689,21 +690,30 @@ struct Reads<'a, 'm> {
 
 impl Visit for Reads<'_, '_> {
     fn expr(&mut self, e: &Expr) {
-        if let E::Global(d) = e.kind {
-            if app_slot(self.cx, d) {
-                self.out.insert(d);
+        match &e.kind {
+            E::Global(d) if app_slot(self.cx, *d) => {
+                self.out.insert(*d);
             }
+            E::ToDyn { expr, .. } => {
+                if let E::FnRef(d, _) = shared(expr).kind {
+                    if app_props(self.cx, d) {
+                        self.out.insert(d);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
 
 /// The error for variable `slot` and the changes found after the install `at`.
 /// Each change comes with the place that is not shown to run before the install.
-fn report(cx: &mut Ctx, slot: DefId, sites: &[(Site, Option<Why>)], at: &Crossing) {
+fn report(cx: &mut Ctx, slot: DefId, sites: &[(Site, Option<Why>)], at: Span) {
     let name = slot_name(cx, slot);
-    let declared = cx.global(slot).map(|g| g.src.span);
+    let declared = declared(cx, slot);
+    let what = changed(cx, slot, &name);
     let mut d = Diagnostic::error(
-        format!("`{name}` changes after the handler is installed on the workers, but each worker copied it at the install"),
+        format!("{what} changes after the handler is installed on the workers, but each worker copied it at the install"),
         sites[0].0.span,
     );
     if let Some(span) = declared {
@@ -718,7 +728,7 @@ fn report(cx: &mut Ctx, slot: DefId, sites: &[(Site, Option<Why>)], at: &Crossin
         }
     }
     d = d
-        .with_label(at.at, format!("the handler is installed on the workers here, and reads `{name}`"))
+        .with_label(at, format!("the handler is installed on the workers here, and reads `{name}`"))
         .with_note("Node keeps one copy for the whole process: the code on the workers would see the change");
     let d = help_notes(cx, slot, &name, d);
     cx.error(d);

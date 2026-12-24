@@ -53,7 +53,7 @@ structs! {
     DynMember { name, kind, def, owner, rest }
     ImplBound { param, iface, args }
     // `process` (#5224) came without a new `FORMAT`: std's unit holds no program's module state.
-    ModuleState { ty, slots, deferred, process }
+    ModuleState { ty, slots, deferred, process, fns }
     Decorator { def, args, span }
     CExport { def, name, params, ret, span }
 }

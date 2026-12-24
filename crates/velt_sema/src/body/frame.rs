@@ -196,6 +196,17 @@ pub(crate) struct Frame {
     /// undefined` to every rule that takes one, and a `T` where nothing else would do
     /// (`lazy_value_as`).
     pub lazy_reads: FxHashMap<velt_common::Span, TyId>,
+    /// The reads by a key asserted from a string that may be none (`o[s as keyof T]`) which keep
+    /// their `undefined`, and the reads of the locals declared from one (`key_locals`), with the
+    /// key's type as it is shown: `record_reads` whose missing value throws a `TypeError`
+    /// (`expr/key_casts.rs`).
+    pub key_reads: FxHashMap<velt_common::Span, std::rc::Rc<str>>,
+    pub key_locals: FxHashMap<LocalId, std::rc::Rc<str>>,
+    /// The `throw`s of a check of Velt's own (`expr/key_casts.rs`), which no program writes.
+    pub fault_throws: rustc_hash::FxHashSet<velt_common::Span>,
+    /// The `const`s declared from an asserted key that hold the string, with the type it is
+    /// asserted to where it is used as a key (`expr/key_consts.rs`).
+    pub key_consts: FxHashMap<LocalId, std::rc::Rc<velt_syntax::ast::TypeExpr>>,
     /// Checking a compound assignment or an update (`x.a += 1`, `x.a++`), which reads its
     /// target before it writes it (`field_access`).
     pub update_target: bool,
@@ -493,6 +504,10 @@ impl Frame {
             record_reads: Default::default(),
             trusted_locals: Default::default(),
             lazy_reads: Default::default(),
+            key_reads: Default::default(),
+            key_locals: Default::default(),
+            fault_throws: Default::default(),
+            key_consts: Default::default(),
             update_target: false,
             write_target: false,
             readonly_exempt: None,
