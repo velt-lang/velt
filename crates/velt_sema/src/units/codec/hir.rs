@@ -17,7 +17,7 @@ structs! {
         shares_captures, body, throws, span,
     }
     Param { local, ty, mode }
-    Capture { outer, inner, mode, share }
+    Capture { outer, inner, mode, share, counted }
     SpreadLit { sources, finished_later, copied, kept, quiet }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
@@ -666,6 +666,7 @@ enums! {
         274 => HashBySecret,
         275 => HoldsString,
         276 => WorkerInstall,
+        277 => Uncaught,
         // The next new one is 277 (a tag is a `u16`, #4702).
     }
 }

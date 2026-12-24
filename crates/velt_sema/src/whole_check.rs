@@ -139,7 +139,7 @@ fn check_renaming(
     let (brands, branded) =
         timings::pass("rewrite: defined_props", || defined_props::rewrite(modules));
     let modules = branded.as_deref().unwrap_or(modules);
-    let inits = timings::pass("rewrite: init_this", || init_this::rewrite(modules));
+    let inits = timings::pass("rewrite: init_this", || enum_keys::rewrite(modules));
     let modules = inits.as_deref().unwrap_or(modules);
     let copied = timings::pass("rewrite: param_copies", || param_copies::rewrite(modules));
     if let Some(c) = &copied {

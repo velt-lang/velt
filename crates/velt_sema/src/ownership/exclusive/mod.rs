@@ -118,7 +118,8 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let mut closures: Option<Closures> = None;
     let stores = stores::param_stores(cx);
     let again = reentrant::captures(cx, &stores, &fns);
-    super::cells::box_captures(cx, again);
+    super::cells::box_captures(cx, again.cells);
+    super::cells::count_captures(cx, &again.counted);
     let replaced = overlap::Replaced::of(cx, &stores);
     let disposes = Disposes::default();
     let written = runs_code::borrowed_code_written(cx);

@@ -11,13 +11,13 @@ pub enum Intrinsic {
     PrintErr,
     /// 1 int/float/bool/Str arg → owned `Str` (JS float formatting: `1`, `1.5`, `NaN`).
     ToString,
-    /// `(e: borrow T) -> string` (`errorText`): what the report of `e` thrown and not caught writes
-    /// after `Uncaught ` and before the location: Node's header for an `Error` (`ParseError: bad`),
-    /// any other value as `console.log` prints it. `velt/test` reports a failed test with it.
+    /// `(e: borrow T) -> string` (`errorText`): what an uncaught report writes for `e`: Node's header
+    /// for an `Error` (`ParseError: bad`), else what `console.log` prints. For `velt/test`.
     ErrorText,
-    /// `() -> string` (`throwLoc`): ` at <path>:<line>:<col>` of the last `throw` on this thread,
-    /// as an uncaught report ends, or `""` when not known (read it first thing in the `catch`).
+    /// `() -> string` (`throwLoc`): ` at <path>:<line>:<col>` of this thread's last `throw`, or `""`.
     ThrowLoc,
+    /// `(e: T) -> never` (`uncaught`): the report of `e` thrown and not caught, then exit 1.
+    Uncaught,
     /// `(x: borrow T) -> string` (`inspect`): Node's `util.inspect(x)` (`'a'`, `[ 1, 2 ]`, `{ a: 1
     /// }`: as `console.log` prints it in an array), for messages with values (a failed `assertEq`).
     Inspect,
@@ -586,7 +586,7 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorDispose<T, E>(g (modified))`: `AsyncGeneratorReturn` for its drop,
     /// which awaits nothing: cleanup that would `await` is cancelled (hir_encodings.md).
     AsyncGeneratorDispose,
-    /// std only: `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)?
+    /// `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)? `(true)`: or a drop.
     GeneratorClosing,
     /// std only: `generatorDispose<T, E, N>(g (modified)): u32`: `GeneratorReturn` for its drop.
     GeneratorDispose,

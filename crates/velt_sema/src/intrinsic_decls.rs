@@ -128,6 +128,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("inspect", Op(I::Inspect)),
     ("inspectNested", Op(I::InspectNested)),
     ("throwLoc", Op(I::ThrowLoc)),
+    ("uncaught", Op(I::Uncaught)),
     // native.velt
     ("nativeThreads", Op(I::NativeThreads)),
     // simd.velt
