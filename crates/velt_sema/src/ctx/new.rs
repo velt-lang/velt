@@ -214,6 +214,7 @@ impl<'m> Ctx<'m> {
             iface_generators: vec![],
             unless_converts: None,
             converted_results: vec![],
+            converted_params: vec![],
             promise_forwarders: vec![],
             nested: vec![],
             nested_locals: FxHashMap::default(),
