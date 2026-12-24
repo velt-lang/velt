@@ -274,7 +274,7 @@ impl super::FnCx<'_, '_> {
             scope.names.insert(name.name.clone(), local);
             self.rec_local_decl(local);
             if let Some(v) = trusted {
-                self.f.trusted_locals.insert(local, v);
+                self.f.trusted_locals.insert(local, (v, false));
             }
             out.push(crate::hir::Stmt {
                 kind: crate::hir::StmtKind::Let {
