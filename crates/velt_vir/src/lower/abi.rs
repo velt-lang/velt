@@ -53,6 +53,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             unset_deref: None,
             unset_exempt: None,
             changed: None,
+            scope_stores: None,
             known_fns: FxHashMap::default(),
             frozen_binds: false,
             read_target: false,
@@ -131,6 +132,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             finally_left: vec![],
             carrying_exits: 0,
             held_targets: vec![],
+            for_heads: vec![],
             pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
@@ -219,6 +221,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::ModuleDrop => Self::build_module_drop(cx),
             Work::StaticsDrop => Self::build_statics_drop(cx),
             Work::ModuleAccess(a) => Self::build_module_access(cx, *a),
+            Work::ModuleCopy => Self::build_module_copy(cx),
             Work::CExport(i) => Self::build_c_export(cx, *i),
             Work::CThunk(d, f) => Self::build_c_thunk(cx, *d, *f),
             Work::CTrampoline(c, k) => Self::build_c_trampoline(cx, *c, *k),
@@ -563,6 +566,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn declare_drop_flags(&mut self, f: &FnDef, scan: &super::flags::Scan) {
         for (i, &zero) in scan.zero_parts.iter().enumerate() {
             self.info[i].zero_parts = zero;
+            self.info[i].fate = scan.fate[i];
             self.info[i].assigned = scan.assigned[i];
         }
         for (i, &needs_flag) in scan.flagged.iter().enumerate() {
@@ -766,6 +770,8 @@ impl LInfo {
             fixed: false,
             weak: None,
             cursor: None,
+            fate: super::flags::GOES,
+            held: false,
         }
     }
 }

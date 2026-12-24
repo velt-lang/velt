@@ -153,7 +153,9 @@ mod foreign;
 mod frame_envs;
 mod keep_pretest;
 mod known_calls;
+mod lent_read;
 mod lent_variant;
+mod loop_cells;
 mod loop_element;
 mod lower_profile;
 mod moved_args;
@@ -163,6 +165,7 @@ mod never_receiver;
 mod ptr_memory;
 mod raw_memory;
 mod sched;
+mod scope_stores;
 mod slot;
 mod state;
 use state::{DropEntry, LInfo, LState, Scope, ScopeKind};
@@ -242,6 +245,7 @@ mod ret_abi;
 mod rt;
 mod rw_calls;
 mod same;
+mod saturated_int;
 mod scalar_ty;
 mod sequence;
 mod set_identity;
@@ -394,6 +398,8 @@ struct FnLower<'c, 'h> {
     unset_exempt: Option<velt_common::Span>,
     /// The locals this function's code may change (frozen.rs `changed_locals`), once asked.
     changed: Option<FxHashSet<LocalId>>,
+    /// What the scopes of the variables that read a field write (scope_stores.rs), once asked.
+    scope_stores: Option<scope_stores::ScopeStores>,
     /// Function params of a `Work::Frozen` instance given closure literals: their code
     /// (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
@@ -602,6 +608,8 @@ struct FnLower<'c, 'h> {
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
+    /// The `for (let …)` loops around the code (loop_cells.rs).
+    for_heads: Vec<velt_sema::for_head::ForHead>,
     /// The object the target being formed again lies in, read before the right-hand side, by the
     /// address of its HIR expression (assign_target.rs `place_after`).
     pinned_base: Option<(usize, Place)>,

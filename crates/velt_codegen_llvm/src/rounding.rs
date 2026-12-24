@@ -78,6 +78,97 @@ const ROUND: &str = "define internal double @velt.round(double %x) alwaysinline 
   ret double %s
 }";
 
+/// The same roundings of an `f32` (`MathOp::FloorF32` and the others), computed in `f32`: by
+/// conversion through an `i32` below 2^23, which LLVM vectorizes on SSE2 (`cvttps2dq`). The bits
+/// are the double's result rounded, for every `f32` (bench/math_f32/exhaustive.velt):
+/// `x - floor(x)` can round only for `x` in (-0.5, 0), where it stays above 0.5.
+const FABS_F32: &str = "declare float @llvm.fabs.f32(float)";
+const COPYSIGN_F32: &str = "declare float @llvm.copysign.f32(float, float)";
+const FLOOR_F32_INTRINSIC: &str = "declare float @llvm.floor.f32(float)";
+const CEIL_F32_INTRINSIC: &str = "declare float @llvm.ceil.f32(float)";
+const TRUNC_F32_INTRINSIC: &str = "declare float @llvm.trunc.f32(float)";
+
+const FLOOR_F32: &str = "define internal float @velt.floor_f32(float %x) alwaysinline nounwind {
+  %a = call float @llvm.fabs.f32(float %x)
+  %small = fcmp olt float %a, 8388608.0
+  %i = fptosi float %x to i32
+  %t = sitofp i32 %i to float
+  %over = fcmp ogt float %t, %x
+  %adj = select i1 %over, float 1.0, float 0.0
+  %f = fsub float %t, %adj
+  %s = call float @llvm.copysign.f32(float %f, float %x)
+  %r = select i1 %small, float %s, float %x
+  ret float %r
+}";
+const FLOOR_F32_ONE: &str =
+    "define internal float @velt.floor_f32(float %x) alwaysinline nounwind {
+  %r = call float @llvm.floor.f32(float %x)
+  ret float %r
+}";
+const CEIL_F32: &str = "define internal float @velt.ceil_f32(float %x) alwaysinline nounwind {
+  %a = call float @llvm.fabs.f32(float %x)
+  %small = fcmp olt float %a, 8388608.0
+  %i = fptosi float %x to i32
+  %t = sitofp i32 %i to float
+  %under = fcmp olt float %t, %x
+  %adj = select i1 %under, float 1.0, float 0.0
+  %f = fadd float %t, %adj
+  %s = call float @llvm.copysign.f32(float %f, float %x)
+  %r = select i1 %small, float %s, float %x
+  ret float %r
+}";
+const CEIL_F32_ONE: &str = "define internal float @velt.ceil_f32(float %x) alwaysinline nounwind {
+  %r = call float @llvm.ceil.f32(float %x)
+  ret float %r
+}";
+const TRUNC_F32: &str = "define internal float @velt.trunc_f32(float %x) alwaysinline nounwind {
+  %a = call float @llvm.fabs.f32(float %x)
+  %small = fcmp olt float %a, 8388608.0
+  %i = fptosi float %x to i32
+  %t = sitofp i32 %i to float
+  %s = call float @llvm.copysign.f32(float %t, float %x)
+  %r = select i1 %small, float %s, float %x
+  ret float %r
+}";
+const TRUNC_F32_ONE: &str =
+    "define internal float @velt.trunc_f32(float %x) alwaysinline nounwind {
+  %r = call float @llvm.trunc.f32(float %x)
+  ret float %r
+}";
+const ROUND_F32: &str = "define internal float @velt.round_f32(float %x) alwaysinline nounwind {
+  %f = call float @velt.floor_f32(float %x)
+  %d = fsub float %x, %f
+  %up = fcmp oge float %d, 0.5
+  %f1 = fadd float %f, 1.0
+  %r = select i1 %up, float %f1, float %f
+  %s = call float @llvm.copysign.f32(float %r, float %x)
+  ret float %s
+}";
+
+/// The helper that rounds an `f32` as `how`, with the definitions it needs (as [`helper`]; one
+/// on every target).
+pub(crate) fn helper_f32(
+    how: Rounding,
+    by_conversion: bool,
+) -> (&'static str, &'static [&'static str]) {
+    match (how, by_conversion) {
+        (Rounding::Floor, true) => ("@velt.floor_f32", &[FABS_F32, COPYSIGN_F32, FLOOR_F32]),
+        (Rounding::Floor, false) => ("@velt.floor_f32", &[FLOOR_F32_INTRINSIC, FLOOR_F32_ONE]),
+        (Rounding::Ceil, true) => ("@velt.ceil_f32", &[FABS_F32, COPYSIGN_F32, CEIL_F32]),
+        (Rounding::Ceil, false) => ("@velt.ceil_f32", &[CEIL_F32_INTRINSIC, CEIL_F32_ONE]),
+        (Rounding::Trunc, true) => ("@velt.trunc_f32", &[FABS_F32, COPYSIGN_F32, TRUNC_F32]),
+        (Rounding::Trunc, false) => ("@velt.trunc_f32", &[TRUNC_F32_INTRINSIC, TRUNC_F32_ONE]),
+        (Rounding::Round, true) => (
+            "@velt.round_f32",
+            &[FABS_F32, COPYSIGN_F32, FLOOR_F32, ROUND_F32],
+        ),
+        (Rounding::Round, false) => (
+            "@velt.round_f32",
+            &[FLOOR_F32_INTRINSIC, COPYSIGN_F32, FLOOR_F32_ONE, ROUND_F32],
+        ),
+    }
+}
+
 /// The helper that computes the rounding `how` inline, with
 /// the definitions it needs: `Math.round` on every target, `floor`/`ceil`/`trunc` where they
 /// round by conversion (`by_conversion`, x86-64; elsewhere they are LLVM intrinsics,
