@@ -1,0 +1,77 @@
+// The error types of these methods take several rounds to find, and the sets found on the way are
+// definitions of their own, so the methods' numbers move from round to round: what a round found
+// `Slow.get` throws is still known in the next (#6326). It takes all of these classes.
+class Animal {
+  constructor(readonly name: string) {}
+}
+class Dog extends Animal {
+  readonly legs: number = 4;
+}
+class Lost extends Error {
+  constructor(readonly code: number) {
+    super("lost " + code);
+  }
+}
+abstract class Counter {
+  abstract get(x: number): Promise<number | undefined>;
+}
+async function make(x: number): Promise<Dog> {
+  if (x > 1) {
+    throw new Error("make");
+  }
+  await null;
+  return new Dog("made");
+}
+class Shelter {
+  get(x: number): Promise<Animal | null> {
+    return Promise.resolve(new Dog("rex"));
+  }
+}
+class Closed extends Shelter {
+  override get(): Promise<Animal | null> {
+    return Promise.reject(new TypeError("closed"));
+  }
+}
+class Making extends Shelter {
+  override async get(x: number): Promise<Dog> {
+    await null;
+    return make(x);
+  }
+}
+class Slow extends Making {
+  override async get(x: number): Promise<Dog> {
+    if (x > 2) {
+      throw new TypeError("slow");
+    }
+    return super.get(x);
+  }
+}
+class Full extends Shelter {
+  override get(): Promise<Dog> {
+    return Promise.reject(new RangeError("full"));
+  }
+}
+interface Named {
+  get(x: number): Promise<Animal | string>;
+}
+class Gone {
+  get(x: number): Promise<Animal | null> {
+    return Promise.reject(new Lost(3));
+  }
+}
+interface Plain {
+  get(x: number): Promise<Animal>;
+}
+
+async function main(): Promise<void> {
+  for (const s of [new Shelter(), new Closed(), new Making(), new Slow(), new Full()] as Shelter[]) {
+    for (const x of [0, 2, 3]) {
+      try {
+        console.log((await s.get(x))?.name);
+      } catch (e) {
+        console.log((e as Error).name, (e as Error).message);
+      }
+    }
+  }
+}
+main();
