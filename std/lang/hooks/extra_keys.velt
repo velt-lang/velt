@@ -14,7 +14,7 @@
 import { hookCall, inspectNested, share } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
-import { noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
+import { namesSymbol, noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
 
 /**
  * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
@@ -41,8 +41,11 @@ export class ExtraKeys {
   values: any[] = [];
   /** The source's own keys that were deleted. */
   gone: string[] = [];
-  /** The keys of an object a spread made, its type's too, in the order the spread added them. */
-  order: string[] = [];
+  /**
+   * The keys of an object a spread made, its type's too, in the order the spread added them; `null`
+   * for any other object: each conversion from an `any` makes one of these.
+   */
+  order: string[] | null = null;
 
   constructor(src: any) {
     this.src = src;
@@ -131,7 +134,7 @@ export function extraDelete(e: ExtraKeys, key: string) {
   }
   if (e.src !== undefined && indexIn(e.gone, key) < 0) {
     // `Object.keys` lists no symbol key, whose name starts with U+FFFF.
-    if (key.charCodeAt(0) === 0xffff || indexIn(Object.keys(e.src), key) >= 0) {
+    if (namesSymbol(key) || indexIn(Object.keys(e.src), key) >= 0) {
       e.gone.push(key);
     }
   }
@@ -152,9 +155,12 @@ export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): stri
       }
     }
   }
-  for (const k of e.order) {
-    if (indexIn(have, k) >= 0 || (indexIn(own, k) < 0 && indexIn(e.names, k) >= 0)) {
-      out.push(k);
+  const order = e.order;
+  if (order !== null) {
+    for (const k of order) {
+      if (indexIn(have, k) >= 0 || (indexIn(own, k) < 0 && indexIn(e.names, k) >= 0)) {
+        out.push(k);
+      }
     }
   }
   for (const k of have) {
@@ -208,6 +214,16 @@ function arrayIndex(key: string): f64 {
   return n >= 0 && n < 4294967295 && `${n}` === key && n % 1 === 0 ? n : -1;
 }
 
+/** Adds the key `k` to those the spread that made the object of `e` added, once. */
+@cold
+function ordered(e: ExtraKeys, k: string) {
+  const order = e.order ?? [];
+  if (indexIn(order, k) < 0) {
+    order.push(k);
+    e.order = order;
+  }
+}
+
 /** The keys an object a spread makes has that its type lacks: none yet. */
 @cold
 export function extraSpread(): ExtraKeys {
@@ -245,9 +261,7 @@ export function extraPlaced(e: ExtraKeys, keys: string[]) {
       e.gone[i as usize] = e.gone[e.gone.length - 1];
       e.gone.pop();
     }
-    if (indexIn(e.order, k) < 0) {
-      e.order.push(k);
-    }
+    ordered(e, k);
   }
 }
 
@@ -273,9 +287,7 @@ export function extraTaken(
       e.gone.push(k);
     }
     extraPut(e, k, extraGet(from, k));
-    if (indexIn(e.order, k) < 0) {
-      e.order.push(k);
-    }
+    ordered(e, k);
   }
 }
 
