@@ -25,7 +25,7 @@ impl Cx<'_> {
 
     /// Record that `object` is a weak key or a `WeakRef` target (issue #926).
     pub(in crate::lower) fn note_weak_object(&mut self) {
-        self.facts.weak_object = true;
+        self.facts.weak_object.set();
     }
 
     /// Record that dynamic values hold values of the concrete type `t` (an `any` table).
@@ -40,7 +40,7 @@ impl Cx<'_> {
             Some(t) => {
                 self.facts.object_types.insert(t);
             }
-            None => self.facts.object_from_dyn = true,
+            None => self.facts.object_from_dyn.set(),
         }
     }
 

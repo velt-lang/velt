@@ -321,6 +321,7 @@ impl FnCx<'_, '_> {
             let l = self.declare_local_mut(&name, *ty, LocalKind::Param, false);
             declared.push(l);
         }
+        self.closure_never_prologue(params, &ptys, &mut locals);
         self.default_prologue(
             params
                 .iter()
@@ -436,7 +437,7 @@ impl FnCx<'_, '_> {
         if entry.is_some() {
             return self.mk(H::Closure(def), fn_ty, span);
         }
-        crate::body::defaults::arrow_defaults(self.cx, self.module, def, params, true);
+        self.closure_defaults(def, params);
         if hidden {
             let with_entry = entry_ok && self.hidden_entry(e, (def, fn_ty), &full, escaping);
             if !with_entry {

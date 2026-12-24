@@ -220,7 +220,7 @@ impl Flow<'_, '_> {
     /// The call `v`, of a dynamic type, puts what it gives in the containers of group `k`.
     pub fn put_call(&mut self, k: usize, v: &Expr, callee: &Callee, args: &[Expr]) {
         use Intrinsic as I;
-        if let (Callee::Intrinsic(I::Share | I::Clone | I::AnyTo | I::AnyToExact), [x]) =
+        if let (Callee::Intrinsic(I::Share | I::Clone | I::AnyTo | I::AnyToExact), [x, ..]) =
             (callee, args)
         {
             if types::is_dynamic(self.cx, x.ty) {

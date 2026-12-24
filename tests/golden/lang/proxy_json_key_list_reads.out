@@ -1,0 +1,14 @@
+{"a":1,"b":2} | get toJSON, get a, get b
+{"c":3,"a":1} | get toJSON, get c, get a
+{"b":2} | get toJSON, get x, get b
+{} | get toJSON
+{"a":1,"b":2,"c":3} | get toJSON, ownKeys, desc a, desc b, desc c, get a, get b, get c
+{"b":5,"a":{"b":1}} | get toJSON, get b, get a
+{"d":[{"a":1}],"a":{"a":1}} | get toJSON, get d, get a, get toJSON, get d, get a
+[{"b":2},4] | get toJSON, get length, get 0, get toJSON, get b, get 1
+{"b":2} | get toJSON, get b
+{"a":1}
+keys
+{"b":2} | {"z":1,"a":2}, {"z":1,"a":2}
+{"b":2} | {"z":1,"a":2}, {"z":1,"a":2}
+{"r":{"a":1}} | get toJSON, get r, get a
