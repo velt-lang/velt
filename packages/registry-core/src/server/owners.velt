@@ -3,7 +3,7 @@
 // root's owners too), only to users that exist, and the last owner stays. The owners of a name that
 // is a root alone (`acme`) are the root's, whether or not a package of that name is published.
 
-import { checkUserName, isRoot, isValidDependencyName } from "../names";
+import { checkUserName } from "../names";
 import { PackageChange } from "../stores/package_change";
 import { PackageRecord } from "../stores/package_record";
 import { RootChange } from "../stores/root_change";
@@ -14,6 +14,7 @@ import { Caller } from "./caller";
 import { backoff, commitChange, MAX_ATTEMPTS } from "./commit";
 import { purgeAfterWrite } from "./purge_after_write";
 import { Refusal } from "./refusal";
+import { isRegistryName, isRegistryRoot } from "./registry_name";
 import { RegistryStores } from "./registry_stores";
 import { holdRoot, rootRecord } from "./roots";
 
@@ -33,9 +34,9 @@ async function claimedRoot(stores: RegistryStores, name: string): Promise<RootRe
 /** `GET /api/v1/<name>/owners`: one owner per line. */
 export async function listOwners(stores: RegistryStores, name: string): Promise<Response> {
   let owners: string[] = [];
-  if (isRoot(name)) {
+  if (isRegistryRoot(name)) {
     owners = (await claimedRoot(stores, name)).owners;
-  } else if (!isValidDependencyName(name)) {
+  } else if (!isRegistryName(name)) {
     return text(400, "invalid package name");
   } else {
     const record = await stores.db.record(name);
@@ -143,8 +144,8 @@ export async function changeOwners(
   user: string,
   add: bool,
 ): Promise<Response> {
-  const root = isRoot(name);
-  if (!root && !isValidDependencyName(name)) {
+  const root = isRegistryRoot(name);
+  if (!root && !isRegistryName(name)) {
     return text(400, "invalid package name");
   }
   const bad = checkUserName(user);
