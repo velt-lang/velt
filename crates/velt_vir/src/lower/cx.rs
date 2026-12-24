@@ -35,6 +35,8 @@ pub(super) struct Cx<'h> {
     /// The generic unions a method called through `any` by name returns, built on first use
     /// (any_generator.rs `generic_union_boxed`).
     pub(super) any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// Does a function of the program take kept `never` arguments (never_args.rs)?
+    pub(super) never_taken: std::cell::OnceCell<bool>,
     /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
     pub(super) cell_checks: bool,
     /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).

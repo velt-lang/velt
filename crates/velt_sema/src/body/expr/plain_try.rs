@@ -1,6 +1,7 @@
 //! Which `try` bodies leave the code after them as it was, so that their `catch` may take an error
 //! nothing they throw has (catch_any.rs module docs).
 
+use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, TyId, UseMode};
 use crate::visit::VisitMut;
 
@@ -8,9 +9,9 @@ use super::catch_any::{root, Root};
 
 /// Does the `try` body `b` (whose locals from `outer` on are its own) leave every fact the code
 /// after the `try` is checked against as it was before it: no assignment to a variable declared
-/// outside it without a value (`late`), no move of one, no closure that moves or assigns one
-/// (the closures it returns, `None` otherwise, are for [`FnCx::keeps_outer`]), and no `throw` or
-/// expression of type `never` but a block, `if` or `match` whose paths end in a `return`,
+/// outside it without a value (`late`), no move for good of one, no closure that moves or assigns
+/// one (what it returns, `None` otherwise, is for [`FnCx::keeps_moved`] and
+/// [`FnCx::keeps_outer`]), and no `throw` or expression of type `never` but a block, `if` or `match` whose paths end in a `return`,
 /// `break` or `continue`? Those leave on a path that the `catch`'s doesn't meet, and what the
 /// paths that reach the `try`'s end narrow differently is the narrowing `try_stmt` compares.
 ///
@@ -37,7 +38,7 @@ pub(crate) fn plain_try(
     moves: bool,
     late: &dyn Fn(hir::LocalId) -> bool,
     rethrows: &dyn Fn(&hir::Expr) -> bool,
-) -> Option<Vec<hir::DefId>> {
+) -> Option<Left> {
     struct Plain<'f> {
         outer: usize,
         never: TyId,
@@ -48,7 +49,7 @@ pub(crate) fn plain_try(
         rethrows: &'f dyn Fn(&hir::Expr) -> bool,
         /// The `panic`s of the checks (`!`) met so far whose arms are still to visit.
         checks: usize,
-        closures: Vec<hir::DefId>,
+        left: Left,
     }
     impl VisitMut for Plain<'_> {
         fn expr(&mut self, e: &mut hir::Expr) {
@@ -80,15 +81,18 @@ pub(crate) fn plain_try(
                     // the `try`'s narrowing, which must be what it was before (`try_stmt`).
                     let assigned = match root(place) {
                         Root::Local(l) => outer(l) && (self.late)(l),
-                        Root::Global => false,
-                        Root::Other => true,
+                        // A field of an object a call gave or a `!` tested (`n.next!.v = 1`): no
+                        // variable is assigned, and what the operand reads is met by this visit.
+                        Root::Global | Root::Other => false,
                     };
                     if assigned && !projected {
                         self.ok = false;
                     }
                 }
-                H::Local(l, UseMode::Move) if outer(*l) && !self.moves => self.ok = false,
-                H::Closure(d) => self.closures.push(*d),
+                H::Local(l, UseMode::Move) if outer(*l) && !self.moves => {
+                    self.left.moved.push((*l, e.ty));
+                }
+                H::Closure(d) => self.left.closures.push(*d),
                 H::Throw(_) if !rethrow => self.ok = false,
                 _ => {}
             }
@@ -103,10 +107,30 @@ pub(crate) fn plain_try(
         late,
         rethrows,
         checks: 0,
-        closures: vec![],
+        left: Left::default(),
     };
     crate::visit::block(&mut b.clone(), &mut v);
-    v.ok.then_some(v.closures)
+    v.ok.then_some(v.left)
+}
+
+/// What a plain `try` body has done to the variables declared outside it, as far as its caller
+/// must judge.
+#[derive(Default)]
+pub(crate) struct Left {
+    /// Those it moves, with the type moved.
+    pub moved: Vec<(hir::LocalId, TyId)>,
+    /// The closures it makes.
+    pub closures: Vec<hir::DefId>,
+}
+
+impl FnCx<'_, '_> {
+    /// Does a move of outer variable `l` (its value, or the part narrowed to `ty`) leave it with
+    /// its value for a path that uses it later? Such a move is a share wherever the place is used
+    /// again (`ownership::shares`), and the `catch` is one more path that may. Not of a `using`
+    /// variable or of what holds a promise, which may be moved for good.
+    pub(crate) fn keeps_moved(&mut self, l: hir::LocalId, ty: TyId) -> bool {
+        !matches!(self.f.kinds.get(l.0 as usize), Some(LocalKind::Using)) && !self.holds_promise(ty)
+    }
 }
 
 /// Is `e` a `panic`?

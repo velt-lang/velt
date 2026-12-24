@@ -31,8 +31,10 @@
 //!   leave the function's inferred result type as it was ([`FnCx::leaves_as`]); and
 //! - the path through it reaches the code after the `try` with the facts the path through the
 //!   `try` body brings: the `try` body leaves everything as it was (`plain_try`: it assigns
-//!   no variable declared outside it without a value, moves none, makes no closure that moves
-//!   one or changes one without a value, establishes no narrowing, throws nothing), or the
+//!   no variable declared outside it without a value, moves none for good (a promise, a
+//!   `using` variable: any other move is a share where the variable is used again), makes no
+//!   closure that does or changes one without a value, establishes no narrowing, throws nothing),
+//!   or the
 //!   `catch` only leaves the function (`return`, `throw`). A throw or `return` out of it leaves
 //!   with the state its start has, which the moves check already passes on to the enclosing
 //!   `catch` and `finally` blocks for every `catch` (`moves::tries`). A variable with a value
@@ -629,7 +631,11 @@ impl FnCx<'_, '_> {
         caps.into_iter().all(|(c, ty)| match c.mode {
             P::Copy | P::Borrow => true,
             P::BorrowMut => !self.late_local(c.outer),
-            P::Owned => c.share || (self.cx.is_copy(ty) && !self.late_local(c.outer)),
+            P::Owned => {
+                c.share
+                    || !self.late_local(c.outer)
+                        && (self.cx.is_copy(ty) || self.keeps_moved(c.outer, ty))
+            }
         })
     }
 }
