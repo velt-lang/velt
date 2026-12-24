@@ -112,7 +112,7 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
         let mut throws = vec![];
         let default = match &ast_field.default {
             Some(e) => {
-                let init = (e, f.ty, f.span);
+                let init = (e, f.ty, f.span, ast_field.name.span);
                 let h;
                 (h, throws) = field_init(cx, d, module, format!("{qual}.{}", f.name), init);
                 Some(h)
@@ -136,16 +136,13 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
     // An inherited field given an initializer here (an error class's `name = "AppError"`).
     let redefined = cx.adt(d).expect("ICE: adt").redefined.clone();
     for (k, r) in redefined.iter().enumerate() {
-        let Some(e) = decl
-            .fields
-            .iter()
-            .find(|af| !af.is_static && af.name.name == r.name)
-            .and_then(|af| af.default.as_ref())
-        else {
+        let mut own = decl.fields.iter();
+        let own = own.find(|af| !af.is_static && af.name.name == r.name);
+        let Some((ast_field, e)) = own.and_then(|af| Some((af, af.default.as_ref()?))) else {
             continue;
         };
         let inherited = &cx.adt(d).expect("ICE: adt").fields[r.field];
-        let init = (e, inherited.ty, inherited.span);
+        let init = (e, inherited.ty, inherited.span, ast_field.name.span);
         let (h, throws) = field_init(cx, d, module, format!("{qual}.{}", r.name), init);
         let r = &mut cx.adt_mut(d).redefined[k];
         r.init = Some(h);
@@ -154,7 +151,8 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
     cx.display_params = saved;
 }
 
-/// The initializer `e` of a field of class `d`, of type `ty` written at `at`, and what it throws.
+/// The initializer `e` of a field of class `d` named at `own`, of type `ty` written at `at`, and
+/// what it throws.
 /// Stored into the field as an assignment is: a promise's or a function's error type there takes
 /// what the initializer brings.
 fn field_init(
@@ -162,14 +160,14 @@ fn field_init(
     d: DefId,
     module: usize,
     fn_name: String,
-    (e, ty, at): (&ast::Expr, TyId, velt_common::Span),
+    (e, ty, at, own): (&ast::Expr, TyId, velt_common::Span, velt_common::Span),
 ) -> (hir::Expr, Vec<crate::defs::ThrowSrc>) {
     let names = cx.display_params.clone();
     let mut fcx = detached(cx, module, &names);
     fcx.owner = Some(d);
     fcx.fn_name = fn_name;
     let site = fcx.cx.decl_site(at, ty);
-    let h = fcx.stored_into(site, |fx| fx.expr_coerce(e, ty, Want::Move));
+    let h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
     (h, std::mem::take(&mut fcx.f.uncaught))
 }
 
