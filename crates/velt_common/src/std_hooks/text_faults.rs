@@ -13,7 +13,7 @@
 
 /// The functions that throw the error to one another (each calls another or throws it), by full
 /// name.
-pub const TEXT_FAULTS: [&str; 36] = [
+pub const TEXT_FAULTS: [&str; 37] = [
     "std/lang/hooks/any_text::anyString",
     "std/lang/hooks/any_text::anyConcatText",
     "std/lang/hooks/any_text::anyConcatPlain",
@@ -55,6 +55,8 @@ pub const TEXT_FAULTS: [&str; 36] = [
     // A refused `delete` through `any` (strict code) outside a program that defines properties
     // (velt_sema `proxy.rs` `dynamic_delete`, std/lang/hooks/proxy.velt `anyDeleteProxy`).
     "std/lang/hooks/any_object::anyDeleteFault",
+    // Its symbol-key form (std/lang/hooks/any_sym.velt), calling it for a value that is no record.
+    "std/lang/hooks/any_sym::anyDeleteSymFault",
 ];
 
 /// Is the function named `name`, one of [`TEXT_FAULTS`], one of `JSON.stringify`'s, whose error may

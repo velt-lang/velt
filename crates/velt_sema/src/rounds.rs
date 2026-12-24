@@ -247,7 +247,8 @@ pub(crate) fn run<'m>(
         }
         break generated;
     };
-    if let Some(w) = missed.and_then(|m| cx.still_missed(m)) {
+    let missed = missed.and_then(|m| cx.still_missed(m));
+    if let Some(w) = missed.or_else(|| cx.missed_by_clause()) {
         cx.diags.push(w);
     }
     Ok((cx, entry, generated))
