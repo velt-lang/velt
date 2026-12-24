@@ -72,7 +72,7 @@ impl FnCx<'_, '_> {
         if plain || self.f.catch_depth > 0 {
             return;
         }
-        self.to_json_src(targs, span);
+        self.json_method_src(targs, span);
         let traps = ["get", "ownKeys", "getOwnPropertyDescriptor"];
         if !self.trap_errors_count(&traps, span) {
             return;

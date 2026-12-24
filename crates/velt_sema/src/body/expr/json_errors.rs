@@ -33,7 +33,7 @@ impl FnCx<'_, '_> {
     /// A call at `span` that writes a value of `targs`' type as JSON, outside a `try` with a
     /// `catch` in its function: the body throws what a `toJSON` of the program's classes throws,
     /// where the value may hold an object with one.
-    pub(super) fn to_json_src(&mut self, targs: &[TyId], span: Span) {
+    pub(super) fn json_method_src(&mut self, targs: &[TyId], span: Span) {
         if !self.proxy_errors_count() {
             return;
         }
