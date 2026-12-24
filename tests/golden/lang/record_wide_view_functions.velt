@@ -1,0 +1,28 @@
+// check: no leaks
+// A record of functions given as a record of a wider type is the one record, also where its
+// function type is written out at each place (#5518): each spelling is a type of its own to the
+// checker, and a write to one was not seen to be to the other.
+function add(r: Record<string, (n: number) => string>, k: string): void {
+  r[k] = (n) => k + n;
+}
+function call(
+  r: Record<string, ((n: number) => string) | null>,
+  m: Record<string, (n: number) => string>,
+): string {
+  m["c"] = (n) => "c" + n;
+  let s = "";
+  for (const k in r) {
+    const f = r[k];
+    if (f) s += f(2);
+  }
+  return s;
+}
+
+const table: Record<string, (n: number) => string> = { a: (n) => "a" + n };
+const wide: Record<string, ((n: number) => string) | null> = table;
+add(table, "b");
+console.log(Object.keys(wide).join());
+console.log(call(wide, table), call(table, table));
+delete table["a"];
+wide["d"] = (n) => "wide" + n;
+console.log("a" in wide, Object.keys(table).join(), call(table, table));

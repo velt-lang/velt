@@ -2009,7 +2009,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   traps throw Node's `TypeError`, one per nothing. `IsNull`, `IsNullish` and `Truthy` of a class
   or object type, which sema makes where it would otherwise give a constant (`x === null`,
   `x ?? d`, `if (x)`, `typeof x`), test for one; a pattern on a `T | null` holding one sees the
-  nothing (`None`), and `String(x)` writes `null`. Elsewhere `AnyTo` of a nothing to a
+  nothing (`None`), and `String(x)` writes `null`. `x || d` of such a type is `IsNullish(x) ? d :
+  x`, and `x && y` the `AnyTo` of a `null` where `x` is one. An interface or a union holding a
+  view is tested the same way, and becomes the nothing of a `T | null` it is stored in; where a
+  narrowing reads the payload of such an option that has none, lowering makes the view again
+  (`lower/view_options.rs`). Elsewhere `AnyTo` of a nothing to a
   type that can't hold one (`string`, numbers, a `struct`) stays the `TypeError`.
 - Proxy and Reflect (#823): the `Proxy` class (std/lang/proxy/index.velt; `#target: any`, `#handler:
   ProxyHandler<any>`) and `Reflect` (static methods), globals that a program loads when a module

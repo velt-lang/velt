@@ -108,7 +108,7 @@ impl FnCx<'_, '_> {
     /// Union value `h` → union `exp` (`targets`): every member `h` can hold is a member of
     /// `exp` or converts to one (a literal to its base, a subclass to its base class, ...).
     fn retag(&mut self, h: hir::Expr, exp: TyId, targets: &[TyId]) -> Result<hir::Expr, hir::Expr> {
-        let live = self.narrowed_variants(&h);
+        let live = self.typed_variants(&h);
         self.retag_in(h, exp, targets, live)
     }
 
@@ -214,7 +214,7 @@ impl FnCx<'_, '_> {
         exp: TyId,
         f: &mut dyn FnMut(&mut Self, hir::Expr) -> Option<hir::Expr>,
     ) -> Result<hir::Expr, hir::Expr> {
-        let live = self.narrowed_variants(&h);
+        let live = self.typed_variants(&h);
         self.map_members_in(h, exp, live, f)
     }
 
