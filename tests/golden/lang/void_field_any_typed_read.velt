@@ -1,0 +1,13 @@
+// A field that is `void` after substitution keeps no value (#1411): reading it where an `any` was
+// stored into one stops with a TypeError, where Node gives the `null` written to it. (Expected
+// output: up to the TypeError.)
+class Factory<R> {
+  ref: R;
+  constructor(public name: string) {
+    this.ref = null as any;
+  }
+}
+
+const card = new Factory<void>("card");
+console.log(card.name);
+console.log(card.ref === undefined);

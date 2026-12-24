@@ -318,15 +318,8 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         if what == "undefined" && t == self.cx.ty.unit {
-            // TypeScript accepts `undefined` as a `void` value.
-            self.cx.error(
-                Diagnostic::error(
-                    "`undefined` as a `void` value here is not supported yet (#930)",
-                    span,
-                )
-                .with_note("leave the value out: `return;`, or the statement `e;` for `void e`"),
-            );
-            return self.error_expr(span);
+            // What a `void` holds, as in TypeScript.
+            return self.mk(H::Lit(hir::Lit::Unit), t, span);
         }
         let tn = self.cx.display(t);
         let core = self.cx.ty.core(t).unwrap_or(t);

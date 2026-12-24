@@ -1,0 +1,45 @@
+// An options object whose handler takes no input (sigx's `serverFn`, #5216): `S` is `void` by
+// default, and a handler without parameters or a written result gives `R`.
+interface HandlerArgs<S> {
+  input: S;
+}
+
+interface FnOptions<S, R> {
+  id?: string;
+  handler(args: HandlerArgs<S>): R | Promise<R>;
+}
+
+function serverFn<S = void, R = unknown>(options: FnOptions<S, R>): (input: S) => Promise<R> {
+  return async (input: S) => await options.handler({ input });
+}
+
+const list = serverFn({ handler: async (): Promise<string[]> => ["a", "b"] });
+const one = serverFn({
+  handler: async ({ input }: { input: number }): Promise<string> => `#${input}`,
+});
+const five = serverFn({ handler: async () => 5 });
+const plain = serverFn({ handler: () => "now" });
+const shows = serverFn({ handler: async (args: HandlerArgs<void>) => typeof args.input });
+
+interface Get<R> {
+  get(): R;
+}
+
+function pick<R>(o: Get<R>): R {
+  return o.get();
+}
+
+function pickOr<R = unknown>(o: Get<R>): R {
+  return o.get();
+}
+
+const n: i32 = pick({ get: () => 1 });
+const m = pick({ get: () => 1.5 });
+const k = pickOr({ get: () => "k" });
+
+async function main() {
+  console.log(await list(undefined), await one(7), (await five()) + 1, await plain());
+  console.log(await shows(), n, m, k.length);
+}
+
+main();

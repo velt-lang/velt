@@ -183,13 +183,17 @@ fn moves_into_call_arguments_happen_at_the_call() {
 }
 
 #[test]
-fn generic_structs_cannot_hold_void() {
-    let r = err_src(
+fn void_fields_hold_undefined_only() {
+    ok_src(
         "struct B<T> { v: T; }
          function f() {}
-         function main() { const b: B<void> = { v: f() }; }",
+         function main() { const b: B<void> = { v: f() }; const c: B<void> = { v: undefined }; }",
     );
-    assert!(r.contains("would have a field `v` of type `void`"), "{r}");
+    let r = err_src(
+        "struct B<T> { v: T; }
+         function main() { const b: B<void> = { v: 5 }; }",
+    );
+    assert!(r.contains("expected void, found"), "{r}");
 }
 
 #[test]

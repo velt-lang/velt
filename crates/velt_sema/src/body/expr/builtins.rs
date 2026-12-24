@@ -390,27 +390,8 @@ impl FnCx<'_, '_> {
         let h = self.literal_iface_as_any(h);
         // An interface value prints as the object it holds (`object_text`).
         let h = self.printed_iface_as_any(h);
-        // A `void` variable (`then((v) => console.log(v))` on a `Promise<void>`) holds
-        // `undefined`. A call returning nothing stays an error: Velt's `reverse()` returns
-        // nothing where TypeScript's returns the array.
-        let h = match h.ty == self.cx.ty.unit && matches!(h.kind, hir::ExprKind::Local(..)) {
-            true => {
-                let at = h.span;
-                let undefined = super::setters::synth(ast::ExprKind::Lit(ast::Lit::Undefined), at);
-                let u = self.expr(&undefined, None, Want::Move);
-                let ty = u.ty;
-                let block = hir::Block {
-                    stmts: vec![hir::Stmt {
-                        kind: hir::StmtKind::Expr(h),
-                        span: at,
-                    }],
-                    value: Some(Box::new(u)),
-                    span: at,
-                };
-                self.mk(hir::ExprKind::Block(block), ty, at)
-            }
-            false => h,
-        };
+        // A call returning nothing stays an error (a variable or field is an `undefined`,
+        // void_local.rs).
         if !self.printable(h.ty) {
             let tn = self.cx.display(h.ty);
             let mut d = Diagnostic::error(format!("cannot print a value of type `{tn}`"), h.span);

@@ -18,12 +18,13 @@ use crate::hir::{TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Candidates for `slots` from object literal `arg` where `pat` (an interface over the call's
-    /// type parameters, or one or nothing) is expected.
+    /// type parameters, or one or nothing) is expected. `context`: the slots the call's expected
+    /// result gives.
     pub(super) fn infer_from_object_members(
         &mut self,
         arg: &ast::Expr,
         pat: TyId,
-        slots: &mut [Option<TyId>],
+        (slots, context): (&mut [Option<TyId>], &[Option<TyId>]),
     ) {
         let ast::ExprKind::Object(props) = &arg.kind else {
             return;
@@ -64,12 +65,10 @@ impl FnCx<'_, '_> {
                 continue;
             };
             // An arrow without parameters or a written result says nothing by what it takes, and
-            // its result is better typed by the call's context (`const n: i32 = pick({ get: () =>
-            // 1 })`).
-            if !type_params.is_empty()
-                || (params.is_empty() && written_ret.is_none())
-                || params.iter().any(|p| p.ty.is_none() || p.rest)
-            {
+            // its result is better typed by the call's context where that gives the slot
+            // (`const n: i32 = pick({ get: () => 1 })`).
+            let bare = params.is_empty() && written_ret.is_none();
+            if !type_params.is_empty() || params.iter().any(|p| p.ty.is_none() || p.rest) {
                 continue;
             }
             let Some((_, ps, ret)) = methods.iter().find(|(n, ..)| *n == key.name) else {
@@ -97,6 +96,16 @@ impl FnCx<'_, '_> {
             let Some(have) = self.remembered_type(value) else {
                 continue;
             };
+            if bare {
+                let mut found = slots.to_vec();
+                self.cx.match_ty(want, have, &mut found);
+                for ((s, c), f) in slots.iter_mut().zip(context).zip(found) {
+                    if c.is_none() {
+                        *s = f;
+                    }
+                }
+                continue;
+            }
             self.cx.match_ty(want, have, slots);
             // A parameter of an interface or object type written as another object type: its
             // fields, by name.

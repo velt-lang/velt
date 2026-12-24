@@ -13,7 +13,7 @@
 //!    borrowed places.
 //! 4. [`throws`]: infer each function's thrown type (fixpoint over the call graph); then
 //!    [`record_keys`] (every `Record` key type, per instantiation), [`json`] (what JSON glue is
-//!    generated for) and [`void_fields`] (no `void` fields).
+//!    generated for).
 //! 5. [`moves`]: flow-sensitive use-after-move / use-before-init analysis over the HIR; soft moves
 //!    (async-call arguments, strings) used again become clones (`ownership::clone_reused`); then exclusive
 //!    access per call (`ownership::check_exclusive`), thread boundaries, and what `Mutex.with`
@@ -231,7 +231,6 @@ mod view_generic_casts;
 mod view_refusal;
 mod visit;
 mod visit_ref;
-mod void_fields;
 mod weak_threads;
 mod weak_types;
 mod written_types;

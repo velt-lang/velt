@@ -1,0 +1,114 @@
+// A `void` parameter, field or element holds `undefined` (#930), in a declared type and where a
+// type parameter is `void`: printed, compared, tested, listed and written as JSON as Node does.
+type Args<S> = { input: S; n: number };
+
+function call<S>(f: (a: Args<S>) => string, input: S): string {
+  return f({ input, n: 1 });
+}
+
+console.log(
+  call<void>(
+    ({ input }) => `${input} ${typeof input} ${input === undefined} ${input == null}`,
+    undefined,
+  ),
+);
+console.log(call<void>((a) => (a.input ? "yes" : "no"), undefined));
+console.log(call<void>((a) => String(a.input ?? "none"), undefined));
+
+function keep<T>(x: T): T {
+  return x;
+}
+
+const u = undefined;
+console.log(keep<void>(u));
+
+class Cell<T> {
+  private v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  get(): T {
+    return this.v;
+  }
+  set(v: T): void {
+    this.v = v;
+  }
+}
+
+const cell = new Cell<void>(undefined);
+cell.set(undefined);
+console.log(cell.get() === undefined, cell);
+const o: { a: void; b: number } = { a: undefined, b: 2 };
+o.a = undefined;
+for (const k in o) {
+  console.log(k);
+}
+console.log(Object.keys(o), JSON.stringify([o, o.a]), { ...o, c: 1 });
+const { a, b } = o;
+console.log(a, b, JSON.stringify(o, null, 2));
+const x: any = o;
+console.log(x.a, x, "a" in x);
+const t: [void, number] = [undefined, 1];
+console.log(t, t[0], t.length);
+
+function opt(n: number, x: void) {
+  return n;
+}
+
+console.log(opt(1), opt(2, undefined));
+
+async function done(x: void): Promise<void> {
+  return x;
+}
+
+done().then((v) => console.log(v, v === undefined));
+
+interface Ev<P> {
+  payload: P;
+  type: string;
+}
+
+function emit<P = void>(type: string, payload: P): Ev<P> {
+  return { type, payload };
+}
+
+console.log(emit<void>("a", undefined));
+const seen = new Set<void>([undefined, undefined]);
+console.log(seen.size, seen);
+const w: void[] = [undefined];
+w.push(undefined);
+console.log(w.indexOf(undefined), w.map((v) => typeof v), w);
+type Box1<T> = { v: T; n: number };
+
+function mk<T>(v: T): Box1<T> {
+  return { v, n: 1 };
+}
+
+const boxed = mk<void>(undefined);
+console.log(boxed, boxed.v, boxed.v === undefined, typeof boxed.v, JSON.stringify(boxed));
+
+class C<T> {
+  constructor(public x: T) {}
+  get(): T {
+    return this.x;
+  }
+}
+
+const c = new C<void>(undefined);
+console.log(c.get(), c);
+const xs: void[] = [undefined, undefined];
+console.log(xs.length, xs);
+const m = new Map<string, void>();
+m.set("a", undefined);
+console.log(m.has("a"), m.get("a"), m.size);
+type A = { input: void; n: number };
+const held: A = { input: undefined, n: 1 };
+console.log(held.n, held);
+
+function f(x: void): number {
+  return 1;
+}
+
+console.log(f(undefined), f());
+const g: (input: void) => number = (i) => 2;
+console.log(g(undefined), g());

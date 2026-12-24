@@ -1,15 +1,22 @@
-// velt/encoding/json (internal): the types whose values `JSON.stringify` doesn't write, functions and
-// symbols, for its generators (write.velt, replace.velt, check.velt).
+// velt/encoding/json (internal): the types whose values `JSON.stringify` doesn't write, functions,
+// symbols and `void`, for its generators (write.velt, replace.velt, check.velt).
 
 import { Model, Output, Type } from "velt/generate";
 
 /**
  * Is a value of type `t` what JavaScript's `JSON.stringify` doesn't write: a function (one with
- * properties, a class used as a value, a set of call signatures) or a symbol? As an object's member
- * it is left out, as an array's element it is `null`.
+ * properties, a class used as a value, a set of call signatures), a symbol or a `void` (the
+ * `undefined` a member typed by a `T = void` holds)? As an object's member it is left out, as an
+ * array's element it is `null`.
  */
 export function unwritten(t: Type): bool {
-  return t.kind == "function" || t.kind == "symbol" || t.classValue || callSignatureSet(t);
+  return (
+    t.kind == "function" ||
+    t.kind == "symbol" ||
+    t.kind == "void" ||
+    t.classValue ||
+    callSignatureSet(t)
+  );
 }
 
 /**
