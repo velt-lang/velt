@@ -217,6 +217,15 @@ impl Cx<'_> {
     /// One function's own scan; `None` when it runs code the scan can't see.
     fn scan_callee(&mut self, callee: CalleeId) -> Option<Node> {
         let (def, targs) = self.callees[callee.0 as usize].clone();
+        // The types made are of that function's code: what may hold both nothings depends on it
+        // (`Cx::keeps_nothings_apart`).
+        let caller = self.cur_def.replace(def);
+        let node = self.scan_def(def, targs);
+        self.cur_def = caller;
+        node
+    }
+
+    fn scan_def(&mut self, def: hir::DefId, targs: Vec<TyId>) -> Option<Node> {
         // Asked by `drops_dispose` for the subclasses.
         if self.field_writes.is_none() {
             self.field_writes = Some(Rc::new(self.scan_field_writes()));

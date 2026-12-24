@@ -215,6 +215,13 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | interface value | the data's share entry in the vtable (`SLOT_SHARE`): count + 1 of a counted object, or of the heap box holding a primitive or a value that is never changed in place (`lower/any_borrowed.rs`) | — |
 | `shared<T>` | its own atomic count | — |
 
+A share is only recorded where a value is seen to have an owner, so lowering follows the owner of
+every value with an object in it that the program changes (`Cx::tracked`), also one of numbers,
+which owns nothing and frees nothing (`Cx::needs_drop`). Whatever keeps a value then takes it over
+from a temporary made for it or from a variable that is done with it, and anything else is a share:
+a form of expression nobody thought of counts the type instead of copying the object. Code that
+releases values asks `needs_drop`, so an object type nobody shares costs nothing.
+
 Hashing an object type or an array as a `Map` key counts it, so its pointer is the object
 wherever the map moves it. Granularity is per type: one share of `T[]` anywhere counts every
 `T[]` of the program.
@@ -382,6 +389,14 @@ reaches it through one of the places above, never through a runtime hook of its 
   from its first access on (`std/lang/hooks/sched_module.velt`), so those uses never overlap;
   the debug cell check (`std/lang/hooks/sched_cells.velt`) aborts on a use of a guarded cell
   without the lock.
+- **Isolates** (#5224). `installOnWorkers(value)` (velt/task) takes a snapshot of module state,
+  the value included (it is kept in velt/task's module state), as a clone in one transfer, so
+  what the value captures and what module state holds stay one object. Each worker gets its own
+  copy of that snapshot, made on the first access of a task in its *isolate*: one started with
+  `Installed.spawnOn`, or spawned by such a task. Those tasks stay on their worker and reach its
+  copy without the module lock (`std/lang/hooks/sched_isolate.velt`); `main` and the tasks it
+  spawns keep the program's own block, behind the lock. Module code runs once, before the
+  snapshot, as in one Node process; the debug cell check counts a worker's isolate as one owner.
 - **Which closures cross.** A closure passed to an unknown callee (a function value, an interface
   method, an overridden method) crosses when a value that crosses holds its function type
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call
