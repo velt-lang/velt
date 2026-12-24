@@ -1,0 +1,14 @@
+v1 v3
+the value is not an object { v: number } (it is a number) v2 the value is not an object { v: number } (it is a number)
+v9
+4 the value is not an object { v: number } (it is a string) the value is not an object { v: number } (it is a string)
+6
+12
+-1
+12
+[ 1, 2, 3, 4 ] 20
+1:2,3,4
+c
+1:2,7,4
+20,7,4,2|20,7,4,2
+async true

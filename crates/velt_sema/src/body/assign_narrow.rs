@@ -143,6 +143,7 @@ impl FnCx<'_, '_> {
             self.narrow(&Fact::NonNull(token));
             return;
         }
+        self.narrow_to_enum(token, v);
         let mut inner = v;
         if let H::WrapSome(x) = &v.kind {
             // On a `T | null | undefined` a `WrapSome` of a `T | null` only rules out
@@ -184,7 +185,7 @@ impl FnCx<'_, '_> {
             // in the round that first makes one, before its family is assumed.
             if self
                 .cx
-                .union_view_new(union)
+                .view_at(union)
                 .is_some_and(|(_, v, _)| v == *variant)
             {
                 return;

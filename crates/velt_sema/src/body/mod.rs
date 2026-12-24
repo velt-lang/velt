@@ -107,6 +107,7 @@ pub(crate) use lock_copy::{
 pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_as, Held};
 mod chain_facts;
 mod literal_patterns;
+pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
@@ -177,7 +178,7 @@ pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
 pub(crate) use local_kind::LocalKind;
-pub(crate) use once_errors::field_defaults;
+pub(crate) use once_errors::{field_defaults, field_init_type};
 pub(crate) use pattern_defaults::UNDEFINED_OR;
 pub(crate) use scopes::{Adopted, CaptureCx, Scope, ADOPT_LABEL};
 
@@ -344,9 +345,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
     pub proxy_field_spans: rustc_hash::FxHashSet<Span>,
-    /// The array literals of object literals that the first element's type did not fit
-    /// (`expr::differing_objects`).
-    pub differing: rustc_hash::FxHashSet<Span>,
+    pub object_elems: expr::ObjectElems,
     /// What scans of each arrow's syntax found (`arrow_scans`).
     pub arrow_scans: arrow_scans::ArrowScans,
     /// Checking an expression outside any body (a field initializer, a parameter default, a
@@ -654,7 +653,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             rethrow_types: FxHashMap::default(),
             rethrow_spans: Default::default(),
             proxy_field_spans: Default::default(),
-            differing: Default::default(),
+            object_elems: Default::default(),
             arrow_scans: Default::default(),
             detached: false,
             immediate_hint: None,

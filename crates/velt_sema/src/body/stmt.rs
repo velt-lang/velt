@@ -700,6 +700,7 @@ impl FnCx<'_, '_> {
         if v.kind == ast::VarKind::Using {
             self.check_disposable(ty, false, v.span);
         }
+        self.note_enum_local(local, v.ty.as_ref(), ty);
         if let (Some(_), Some(from), Some(h)) = (ann, &v.init, &init) {
             self.narrow_declared(local, ty, from, h);
         }

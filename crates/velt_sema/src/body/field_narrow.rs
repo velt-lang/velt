@@ -478,6 +478,7 @@ impl FnCx<'_, '_> {
         }
         match self.narrowed_class(l) {
             Some(c) if self.downcast_applies(t, c) => c,
+            Some(c) if self.cx.enum_base(c) == Some(t) && self.reads_enum(l, c) => c,
             _ => t,
         }
     }
@@ -669,6 +670,15 @@ impl FnCx<'_, '_> {
         tokens
             .find(|t| t.token == token)
             .map(|t| (t.root, t.path.as_slice()))
+    }
+
+    /// The local or the token of the field path `e` names, when a test made one.
+    pub(crate) fn known_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        if let Some(l) = self.named_local(e) {
+            return Some(l);
+        }
+        let (root, path) = self.field_path(e, false)?;
+        self.find_token(root, &path)
     }
 
     pub(super) fn find_token(&self, root: LocalId, path: &[String]) -> Option<LocalId> {
