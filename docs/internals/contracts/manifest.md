@@ -813,7 +813,8 @@ Contract: [native_abi.md](native_abi.md).
 - Index entries gain `"native_abi": 0` and `"native": { "<triple>": "sha256:…" }` (an ABI above
   0 was a Rust crate's library, refused before download). A published
   target is never replaced; a target may be **added** to a published version
-  (`velt publish --native-only`). `velt publish` requires a bundle for every listed target.
+  (`velt publish --native-only`). `velt publish` requires a bundle for every listed target; a
+  package that lists none is published as sources, which are built with `VELT_NATIVE_FROM_SOURCE=1`.
 - Local registry: `<registry>/<name>/<version>.native/<triple>/`. Remote:
   `GET`/`PUT <url>/api/v1/<name>/<version>/native/<triple>` (bundle archive, same checksum header
   and token); `PUT` answers 409 for a target already published, 404 for an unpublished version.

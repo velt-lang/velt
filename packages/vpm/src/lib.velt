@@ -97,6 +97,7 @@ export {
   RootPackage,
 } from "./install/installed";
 export { install, installWorkspace } from "./install/install";
+export { FROM_SOURCE_VAR } from "./install/native_libraries";
 export { recordFile, writeRecord } from "./install/record";
 export { signInWithBrowser } from "./login/browser";
 export { signInWithDevice } from "./login/device";

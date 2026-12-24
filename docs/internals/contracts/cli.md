@@ -986,7 +986,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   package's C declarations against their headers on every target and records the result in
   `c-headers.json`; `--std` checks the standard library's own and records nothing. `publish` adds
   a bundle for every `native.targets` entry, from `--native-artifacts <dir>/<triple>/` or
-  `target/velt-native/<triple>/` (built with zig when missing), and fails if one is missing;
+  `target/velt-native/<triple>/` (built with zig when missing), and fails if one is missing; without targets it publishes the
+  sources only, which whoever installs the package builds with `VELT_NATIVE_FROM_SOURCE=1`;
   `--native-only` adds bundles for targets not yet published to the published version.
 - `fmt` formats in place (no paths: the package's `package.velt` and the `.velt`/`.ts`/`.tsx`
   files of `src/`, or all `.velt` under cwd outside a package; a directory path: its `.velt`

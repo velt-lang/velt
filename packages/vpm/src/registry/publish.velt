@@ -92,9 +92,10 @@ function checkComplete(manifest: Manifest, bundles: Bundles): void throws VpmErr
     return;
   }
   const name = manifest.name;
-  if (targets.length == 0) {
+  // Without targets the package goes out as sources, which whoever installs it builds.
+  if (targets.length == 0 && bundles.size > 0) {
     throw new VpmError(
-      `cannot publish \`${name}\`: \`native.targets\` is empty (list the targets to publish prebuilt libraries for)`,
+      `cannot publish \`${name}\` with native libraries: package.velt has no \`native.targets\` (list the targets they are for)`,
     );
   }
   const missing = targets.filter((t: string): bool => !bundles.has(t));
