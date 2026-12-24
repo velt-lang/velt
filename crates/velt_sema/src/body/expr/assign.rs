@@ -208,7 +208,7 @@ impl FnCx<'_, '_> {
         wanted: bool,
         span: Span,
     ) -> hir::Expr {
-        if let Some(h) = self.super_assign(op, target, value, wanted, span) {
+        if let Some(h) = self.class_accessor_assign(op, target, value, wanted, span) {
             return h;
         }
         if wanted && self.not_read_back(target, value) {
@@ -270,7 +270,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.write_never_param(op.is_none(), target, value) {
             return (h, false);
         }
-        if let Some(h) = self.super_assign(op, target, value, as_value, span) {
+        if let Some(h) = self.class_accessor_assign(op, target, value, as_value, span) {
             return (h, as_value);
         }
         if let Some(r) = self.logical_prelude(op, target, value, as_value, span) {
@@ -639,7 +639,8 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> hir::Expr {
-        if let Some(h) = self.super_update(op, target, as_value && !prefix, as_value, span) {
+        if let Some(h) = self.class_accessor_update(op, target, as_value && !prefix, as_value, span)
+        {
             return h;
         }
         let (h, temps) = self.with_asserted(true, span, |cx| {

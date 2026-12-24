@@ -11,8 +11,8 @@ use super::shapes::{resolve_bounds, self_type};
 use super::ItemDefs;
 use crate::ctx::Ctx;
 use crate::defs::{
-    is_setter_key, static_key, Bound, DeclaredThrows, DefInfo, FnKind, FnSource, Generics,
-    IfaceMethod, MethodRef, ParamSig, RetSource, ThisSig,
+    is_setter_key, member_key, static_key, Bound, DeclaredThrows, DefInfo, FnKind, FnSource,
+    Generics, IfaceMethod, MethodRef, ParamSig, RetSource, ThisSig,
 };
 use crate::hir::{DefId, PassMode, TyId, TyKind};
 use crate::resolve::TyEnv;
@@ -447,10 +447,13 @@ fn adt_methods(cx: &mut Ctx, d: DefId) {
         // A static method is a property of the class, apart from the instances' field or method of
         // that name, as in JavaScript.
         let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name.name);
-        let beside_instance =
-            instance.contains(&name.name.as_str()) || cx.adt(d).is_some_and(field);
+        let beside_instance = match m.is_setter {
+            true => (decl.methods.iter())
+                .any(|x| x.is_setter && !x.is_static && x.decl.sig.name.name == name.name),
+            false => instance.contains(&name.name.as_str()) || cx.adt(d).is_some_and(field),
+        };
         let key = if m.is_static && beside_instance {
-            static_key(&name.name)
+            static_key(&member_key(&name.name, m.is_setter))
         } else {
             cx.check_method_key(module, name);
             cx.method_key(module, name, m.is_setter)

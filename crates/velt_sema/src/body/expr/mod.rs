@@ -356,6 +356,7 @@ mod spread_posts;
 mod spread_proxy;
 mod spread_reads;
 mod spread_symbols;
+mod static_accessor;
 pub(crate) mod static_copy;
 pub(super) mod str_index;
 mod struct_lit_removed;
