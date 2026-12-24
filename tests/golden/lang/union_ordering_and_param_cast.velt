@@ -1,0 +1,69 @@
+// check: no leaks
+// Two `string | number` are ordered as JavaScript orders them, and a value of a union is
+// asserted to be the type parameter the union bounds (#6080).
+type Key = string | number;
+
+const keys: Key[] = [3, "b", 10, "a", 2, "10"];
+console.log(keys.map((k) => keys.filter((o) => k < o).length));
+const less = (a: Key, b: Key) => [a < b, a <= b, a > b, a >= b].map(Number).join("");
+console.log(less(1, 2), less("b", "a"), less("10", 9), less("x", 1), less(2, 2), less("a", "a"));
+
+const by =
+  <T>(...parts: ((x: T) => Key)[]) =>
+  (a: T, b: T): number => {
+    for (const part of parts) {
+      const x = part(a);
+      const y = part(b);
+      if (x < y) {
+        return -1;
+      }
+      if (x > y) {
+        return 1;
+      }
+    }
+    return 0;
+  };
+const people = [
+  { name: "Bo", age: 30 },
+  { name: "Al", age: 25 },
+  { name: "Cy", age: 30 },
+];
+console.log(people.sort(by((p) => -p.age, (p) => p.name)).map((p) => p.name).join());
+
+type Level = "low" | "high" | 3;
+const above = (a: Level, b: Key) => a > b;
+console.log(above("low", "high"), above(3, 2));
+
+function max<T extends string | number>(first: T, ...rest: T[]): T {
+  let best = first;
+  for (const x of rest) {
+    if (x > best) {
+      best = x;
+    }
+  }
+  return best;
+}
+console.log(max<number>(3, 10, 2), max<string>("3", "10", "2"), max<string | number>("3", 10));
+
+type Value = string | number | boolean | string[] | undefined;
+const flags: Record<string, Value> = { port: 80, host: "h", tags: ["a", "b"], quiet: false };
+function flag<T extends Value>(name: string, fallback: T): T {
+  const v = flags[name];
+  return v === undefined ? fallback : (v as T);
+}
+console.log(flag("port", 1) + 1, flag<string>("host", "").length, flag("tags", ["x"]).join("+"));
+console.log(flag("quiet", true), flag("missing", 5), flag<string[]>("none", []).length);
+
+// One side text: compared as text where the other holds one, else as numbers.
+const than = (u: string | number, s: string) => [u < s, s < u, u >= "m", "10" <= u];
+console.log(than("a", "b"), than(9, "10"), than(9, "x"), than("n", "m"));
+const after = <T extends string | number>(t: T, u: string | number) => (t > u ? "after" : "not");
+console.log(after("b", "a"), after(2, "10"), after("b", 1), after(3, 2));
+let reads = 0;
+const read = (v: string | number): string | number => (reads++, v);
+console.log(read("10") < read("9"), read(10) < read("9"), reads);
+{
+  // A name of the program's own is not what compares them.
+  const Number = (x: unknown): number => (x === undefined ? 0 : -1);
+  console.log(read("5") > read(3), Number(1));
+}

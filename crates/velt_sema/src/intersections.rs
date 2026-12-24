@@ -572,7 +572,7 @@ impl Ctx<'_> {
     }
 
     /// Where the field `name` of the object type `t` is written, if it is.
-    fn written_field(&self, t: TyId, name: &str) -> Option<Span> {
+    pub(super) fn written_field(&self, t: TyId, name: &str) -> Option<Span> {
         let TyKind::Adt(d, _) = self.ty.kind(t) else {
             return None;
         };

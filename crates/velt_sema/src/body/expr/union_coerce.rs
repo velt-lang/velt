@@ -109,7 +109,40 @@ impl FnCx<'_, '_> {
     /// `exp` or converts to one (a literal to its base, a subclass to its base class, ...).
     fn retag(&mut self, h: hir::Expr, exp: TyId, targets: &[TyId]) -> Result<hir::Expr, hir::Expr> {
         let live = self.typed_variants(&h);
-        self.retag_in(h, exp, targets, live)
+        let h = match self.retag_in(h, exp, targets, live.clone()) {
+            Ok(r) => return Ok(r),
+            Err(h) => h,
+        };
+        match self.without_valueless(h.ty, live) {
+            Some(rest) => self.retag_in(h, exp, targets, Some(rest)),
+            None => Err(h),
+        }
+    }
+
+    /// The variants of the union `ty` (of `live`, `None`: all) that can hold a value, where
+    /// some can't: `{ ok: true; value: never }` of a `Result<never, string>`, which TypeScript
+    /// assigns to every `Result<T, string>`.
+    fn without_valueless(&mut self, ty: TyId, live: Option<Vec<u32>>) -> Option<Vec<u32>> {
+        let members = self.cx.union_members(ty).unwrap_or_default();
+        let live = live.unwrap_or_else(|| (0..members.len() as u32).collect());
+        let mut rest = live.clone();
+        rest.retain(|&v| !self.valueless(members[v as usize]));
+        (rest.len() < live.len() && !rest.is_empty()).then_some(rest)
+    }
+
+    /// Is `t` an object type with a member of type `never`, so that no value has it?
+    fn valueless(&mut self, t: TyId) -> bool {
+        let hir::TyKind::Adt(d, args) = self.cx.ty.kind(t).clone() else {
+            return false;
+        };
+        if !self.cx.is_object_type(t) {
+            return false;
+        }
+        let fields: Vec<TyId> = (self.cx.adt(d).into_iter())
+            .flat_map(|a| a.fields.iter().filter(|f| !f.optional).map(|f| f.ty))
+            .collect();
+        let never = self.cx.ty.never;
+        (fields.into_iter()).any(|f| self.cx.subst(f, &args) == never)
     }
 
     /// Union value `h` that holds one of its variants `live` (`None`: any) → union `exp`, as
