@@ -125,7 +125,7 @@ unit_fields! {
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
         unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
-        has_overloads, gen_throw, overloaded_methods, ns_private, global_namespaces, recovered,
+        has_overloads, gen_throw, void_members_kept, in_keys, overloaded_methods, ns_private, global_namespaces, recovered,
         // Set again by the app's collection (`collect::collect_app`).
         shapes_done, bodies_ok, collected_defs,
         // std's own: read or taken only by std's bodies' check and std's passes after the
@@ -145,17 +145,17 @@ unit_fields! {
     ],
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
-        canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
+        canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
-        bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
+        bad_key_sites, fn_key_tests, any_to_fn, closure_constraints, adapter_uses, in_blanket, impl_scope,
         narrowed_fields, narrowed_methods, query_locals, checking_unused_aliases, shaping,
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
-        fn_value_depth,
+        fn_value_depth, types_shown,
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
@@ -210,6 +210,12 @@ mod fresh {
     impl<T> Fresh for Option<T> {
         fn shape(&self) -> String {
             format!("some: {}", self.is_some())
+        }
+    }
+
+    impl<T: Copy + Fresh> Fresh for std::cell::Cell<T> {
+        fn shape(&self) -> String {
+            self.get().shape()
         }
     }
 
@@ -281,6 +287,7 @@ mod special {
                 deferring: _,
                 stuck: _,
                 callable_params: _,
+                mentioned: _,
                 op_sites,
                 failed_sites,
                 op_modules,
