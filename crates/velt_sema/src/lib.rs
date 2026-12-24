@@ -83,6 +83,7 @@ mod error_message;
 mod expansive_types;
 mod extra_keys;
 mod ffi_ptr;
+mod field_inference;
 mod finalize;
 mod flow;
 mod fn_hiding;
@@ -254,6 +255,7 @@ pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoa
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use units::at::{units_auto, units_on_disk, units_say};
+pub use units::codec::content::{Aside, Contents};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::rebase_detached_locals;
 
@@ -673,9 +675,6 @@ fn check_renaming(
             }
         }
         // A round of the app's stage starts from std's unit, not fresh: it takes them too.
-        cx.assume_views(&assumed.borrow());
-        freezable::assume(&mut cx, &assumed.borrow().frozen);
-        object_copies::record_views::assume(&mut cx, &assumed.borrow().record_views);
         rounds::assume(&mut cx, &assumed.borrow());
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
