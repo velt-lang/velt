@@ -117,6 +117,7 @@ pub mod value_params;
 pub use hook_calls::hook_args;
 pub use hooks::NAMES as HOOK_NAMES;
 mod canon_key;
+mod detached_methods;
 mod glue_reach;
 pub mod ide;
 mod iface_method_checks;
