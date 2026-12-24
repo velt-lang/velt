@@ -285,15 +285,7 @@ impl FnCx<'_, '_> {
             // A proxy's `get` trap sees the symbol itself (`anyGetSym`), and so does a record's
             // table of symbol keys (`anyGetSymPlain`, #5353).
             let sym = self.expr(index, None, Want::Borrow);
-            let (o, k, sym) = (ty::Any::of(obj), ty::Str::of(key), ty::Symbol::of(sym));
-            let call = match self.uses_proxy() {
-                true => hooks::any_get_sym(o, k, sym),
-                false => {
-                    self.demand_any_sym();
-                    hooks::any_get_sym_plain(o, k, sym)
-                }
-            };
-            return Ok(call.emit(self, any, span));
+            return Ok(self.any_symbol_get((obj, key, sym), any, span));
         }
         let k = self.expr(index, None, Want::Borrow);
         let Some(any) = any else {

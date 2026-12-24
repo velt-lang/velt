@@ -107,10 +107,14 @@ impl FnCx<'_, '_> {
     /// moves a variable declared outside it keeps its `catch` from taking the `TypeError` that
     /// lowering throws there (`plain_try`): `ToString`'s of a value put in an array, an object or
     /// a call's arguments (#4376), as for an argument of a call through `any` (dynamic_member.rs).
+    /// So is a record viewed with named members (`{ n: number } & Record<string, unknown>`), each
+    /// read of which is checked, and a record such a view is made of (`r as O`, #5594).
     pub(crate) fn shares_in_catch(&self, ty: TyId) -> bool {
         self.f.catch_depth > 0
             && !self.cx.scopes[self.module].is_std
-            && (self.cx.dynamic(ty).is_some() || !self.cx.objects.frozen_keys.is_empty())
+            && (self.cx.dynamic(ty).is_some()
+                || (self.record_args(ty)).is_some_and(|(_, v)| self.cx.dynamic(v).is_some())
+                || !self.cx.objects.frozen_keys.is_empty())
     }
 
     /// A write of a frozen value's type was made here (`hook_calls::Call::emit_fault`): counted
@@ -212,9 +216,9 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The type of a `catch` whose `try` throws `ety` (not `never`) and calls through `any` or
-    /// makes a runtime fault (`widens`; a member read alone doesn't): `ety | TypeError` when `ety` doesn't hold a `TypeError` and the
-    /// body checks the same with either type (it throws the same and leaves the same narrowing,
+    /// The type of a `catch` whose `try` throws `ety` (not `never`) and calls through `any`, reads
+    /// or writes a member of one, or makes a runtime fault (`widens`): `ety | TypeError` when
+    /// `ety` doesn't hold a `TypeError` and the body checks the same with either type (it throws the same and leaves the same narrowing,
     /// a `throw e` being the usual difference), else `ety` (#4690). Unlike a `never` variable's,
     /// the body is reached with either, so nothing else changes.
     fn widened_catch_type(

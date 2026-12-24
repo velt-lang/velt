@@ -47,6 +47,10 @@ pub(crate) struct FnTypeSeeds {
     /// declaration span: a call through the slot counts them from the start
     /// ([`Ctx::slot_hint`]).
     pub(super) slots: FxHashMap<(DefId, u32), (Span, Vec<Portable>)>,
+    /// The same for the interfaces made of intersections' object parts while bodies are checked
+    /// (`P & { extra: string }`, `crate::intersection_members`), which each check makes anew: by
+    /// the part as written.
+    pub(super) part_slots: FxHashMap<(String, u32), Vec<Portable>>,
     /// The sites closures were created for, by the closures' spans, found through the
     /// variable of the function type each was checked against: a check without variables
     /// knows them only from here. Closures made at one span (a signature's adapters) each pick

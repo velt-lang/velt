@@ -354,6 +354,22 @@ impl FnCx<'_, '_> {
             .demand_std(velt_common::std_module!(lang_hooks_any_sym));
     }
 
+    /// The read `obj[sym]`, an `any`, of a symbol whose member's name is `key`: by `anyGetSym` for a
+    /// proxy's `get` trap, else by `anyGetSymPlain`, which looks in a record's table of symbol keys.
+    pub(super) fn any_symbol_get(
+        &mut self,
+        (obj, key, sym): (hir::Expr, hir::Expr, hir::Expr),
+        any: hir::TyId,
+        span: Span,
+    ) -> hir::Expr {
+        let (o, k, s) = (ty::Any::of(obj), ty::Str::of(key), ty::Symbol::of(sym));
+        if self.uses_proxy() {
+            return hooks::any_get_sym(o, k, s).emit(self, any, span);
+        }
+        self.demand_any_sym();
+        hooks::any_get_sym_plain(o, k, s).emit(self, any, span)
+    }
+
     /// The write `obj[key] = v` (`v` boxed).
     pub(super) fn dynamic_set(
         &mut self,
