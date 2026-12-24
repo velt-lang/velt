@@ -629,6 +629,7 @@ impl FnCx<'_, '_> {
     /// operands adapt as for `===` (a `T` next to a `T | null`, an integer next to a number,
     /// literal types as their base), and a mismatch is reported once.
     fn eq_values(&mut self, l: hir::Expr, r: hir::Expr, span: Span) -> hir::Expr {
+        let (l, r) = self.enum_operands(l, r, true);
         let (l, r) = self.nullable_operands(l, r);
         let (l, r) = if l.ty != r.ty {
             (self.widen_value(l), self.widen_value(r))
