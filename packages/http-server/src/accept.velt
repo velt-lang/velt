@@ -38,7 +38,8 @@ export async function acceptAll<E>(
         try {
           const conn = await listener.accept();
           backoff = 0;
-          if (!admitted(conn, limits)) {
+          const limit = limits.connections;
+          if (limit != null && !admitted(conn, limit)) {
             continue;
           }
           // The scope waits for it: nothing awaits the handle.
@@ -53,9 +54,7 @@ export async function acceptAll<E>(
             h2,
             secure,
           );
-          const task = scope.spawn(
-            guarded(limits.maxOpen == 0 ? served : counted(served, limits.open)),
-          );
+          const task = scope.spawn(guarded(limit == null ? served : counted(served, limit)));
         } catch (e) {
           if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
             break;
@@ -248,7 +247,8 @@ export async function acceptOn<E>(
         try {
           const conn = await listener.accept();
           backoff = 0;
-          if (!admitted(conn, limits)) {
+          const limit = limits.connections;
+          if (limit != null && !admitted(conn, limit)) {
             continue;
           }
           // In turn with `worker` -1, and on worker 0 of `acceptEach` with `later` until the other
@@ -265,7 +265,7 @@ export async function acceptOn<E>(
           }
           // A task from the call; the scope waits for its handle: nothing else awaits it.
           const served =
-            limits.maxOpen == 0
+            limit == null
               ? spawn(
                 connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
                 { worker: to },
@@ -273,7 +273,7 @@ export async function acceptOn<E>(
               : spawn(
                 counted(
                   connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
-                  limits.open,
+                  limit,
                 ),
                 { worker: to },
               );
