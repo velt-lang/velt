@@ -23,6 +23,10 @@ use crate::hir::{self, ExprKind as H, LocalId, Nothing, TyId};
 pub(crate) struct IndexReads {
     /// Those checked so far.
     reads: FxHashSet<Span>,
+    /// The `JSON.stringify(s[i])` that are `""` where `s[i]` is missing, which no text of one is.
+    pub(super) json: FxHashSet<Span>,
+    /// The `"abc".indexOf(s[i])` that are `-1` where `s[i]` is missing, integers of std.
+    pub(super) found: FxHashSet<Span>,
     /// The one being converted is known to be in range.
     present: bool,
     /// The values of the literals being printed or given to `JSON.stringify`.
@@ -31,6 +35,9 @@ pub(crate) struct IndexReads {
     there: Vec<(Span, LocalId)>,
     /// The optional chain being checked may give `undefined` where its object is missing.
     pub(super) chain: bool,
+    /// A case of the `switch` whose value is checked tells `undefined` from `""`
+    /// (`str_index_uses.rs`).
+    pub(crate) switch: bool,
 }
 
 impl FnCx<'_, '_> {
@@ -41,7 +48,13 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Notes a variable `local` declared as `v` from `init` whose every value is an `s[i]`.
+    /// Has the function being checked an `s[i]` so far?
+    pub(super) fn any_index_read(&self) -> bool {
+        !self.index_reads.reads.is_empty()
+    }
+
+    /// Notes a variable `local` declared as `v` from `init` whose every value is an `s[i]`, or is one
+    /// until the function assigns it something else (`Assigns::first_other`).
     pub(crate) fn note_index_local(
         &mut self,
         local: LocalId,
@@ -49,7 +62,7 @@ impl FnCx<'_, '_> {
         init: Option<&hir::Expr>,
     ) {
         let str_ = self.cx.ty.str_;
-        let Some(read) = init.filter(|h| self.maybe_missing(h)) else {
+        let Some(read) = init.filter(|h| self.only_missing(h)) else {
             return;
         };
         if self.f.locals[local.0 as usize].ty != str_ {
@@ -58,23 +71,18 @@ impl FnCx<'_, '_> {
         let (ast::PatternKind::Ident(name), Some(e)) = (&v.pattern.kind, &v.init) else {
             return;
         };
-        let only_reads = match v.kind {
-            ast::VarKind::Const => true,
+        let until = match v.kind {
+            ast::VarKind::Const => u32::MAX,
+            ast::VarKind::Let if self.f.closure_assigned.contains_key(&name.name) => 0,
             ast::VarKind::Let => {
-                !self.f.closure_assigned.contains_key(&name.name)
-                    && match self.f.assign_ends.get(&name.name) {
-                        Some(a) => {
-                            a.indexed.is_some()
-                                && a.indexed == indexed_path(e)
-                                && self.reads_plain_string(read)
-                        }
-                        None => true,
-                    }
+                let path = indexed_path(e).filter(|_| self.reads_plain_string(read));
+                let assigns = self.f.assign_ends.get(&name.name);
+                assigns.map_or(u32::MAX, |a| a.first_other(name.span.lo, path.as_deref()))
             }
-            _ => false,
+            _ => 0,
         };
-        if only_reads {
-            self.f.index_reads.insert(local);
+        if until > 0 {
+            self.f.index_reads.insert(local, until);
         }
     }
 
@@ -135,8 +143,8 @@ impl FnCx<'_, '_> {
         r
     }
 
-    /// May `h` be an `s[i]` past the end, which `""` stands for? A choice may (`c ? s[i] : "x"`)
-    /// when neither branch can be a real `""`.
+    /// May `h` be an `s[i]` past the end, which `""` stands for? A choice may (`c ? s[i] : x`,
+    /// `s[i] && x`) when one of its values may.
     pub(crate) fn maybe_missing(&self, h: &hir::Expr) -> bool {
         if self.index_reads.present || h.ty != self.cx.ty.str_ {
             return false;
@@ -144,19 +152,63 @@ impl FnCx<'_, '_> {
         match &h.kind {
             H::Local(l, _) => {
                 let at = h.span;
-                self.f.index_reads.contains(l)
+                self.f
+                    .index_reads
+                    .get(l)
+                    .is_some_and(|&until| at.lo < until)
                     && !(self.index_reads.there.iter())
                         .any(|(s, x)| x == l && s.file == at.file && s.lo <= at.lo && at.hi <= s.hi)
             }
             H::Call { .. } => self.index_reads.reads.contains(&h.span),
             H::If { then, els, .. } => {
-                let text =
-                    |e: &hir::Expr| matches!(&e.kind, H::Lit(hir::Lit::Str(s)) if !s.is_empty());
-                let (a, b) = (self.maybe_missing(then), self.maybe_missing(els));
-                (a || b) && (a || text(then)) && (b || text(els))
+                self.index_reads.json.contains(&h.span)
+                    || self.maybe_missing(then)
+                    || self.maybe_missing(els)
             }
+            H::Block(b) => b.value.as_ref().is_some_and(|v| self.maybe_missing(v)),
             _ => false,
         }
+    }
+
+    /// Is `h` [`maybe_missing`](Self::maybe_missing), and missing wherever it is `""`? A choice
+    /// is not when a value of it can be a real `""`.
+    pub(super) fn only_missing(&self, h: &hir::Expr) -> bool {
+        self.maybe_missing(h)
+            && match &h.kind {
+                H::If { .. } if self.index_reads.json.contains(&h.span) => true,
+                H::If { then, els, .. } => {
+                    (shows_text(then) || self.only_missing(then))
+                        && (shows_text(els) || self.only_missing(els))
+                }
+                H::Block(b) => b.value.as_ref().is_some_and(|v| self.only_missing(v)),
+                _ => true,
+            }
+    }
+
+    /// `h`, a choice where `""` may be real ([`only_missing`](Self::only_missing)), with `f` of
+    /// each of its values, which gives a `ty`.
+    fn each_value(
+        &mut self,
+        h: hir::Expr,
+        ty: TyId,
+        f: &mut dyn FnMut(&mut Self, hir::Expr) -> Result<hir::Expr, hir::Expr>,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let kind = match h.kind {
+            H::If { cond, then, els } => H::If {
+                cond,
+                then: Box::new(f(self, *then)?),
+                els: Box::new(f(self, *els)?),
+            },
+            H::Block(mut b) => {
+                b.value = match b.value.take() {
+                    Some(v) => Some(Box::new(f(self, *v)?)),
+                    None => None,
+                };
+                H::Block(b)
+            }
+            kind => return f(self, hir::Expr { kind, ..h }),
+        };
+        Ok(self.mk(kind, ty, h.span))
     }
 
     /// May `h`, checked from `e`, be missing, where `e` is not an `s[i]` whose test is made of its
@@ -167,8 +219,9 @@ impl FnCx<'_, '_> {
             &index.kind,
             ast::ExprKind::Index {
                 optional: false,
+                index,
                 ..
-            }
+            } if !self.may_be_fraction(index)
         );
         self.maybe_missing(h) && !tested
     }
@@ -185,6 +238,9 @@ impl FnCx<'_, '_> {
 
     /// `h` ([`maybe_missing`](Self::maybe_missing)) as an `exp`, `undefined` where it is missing.
     pub(super) fn missing_as(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        if !self.only_missing(&h) {
+            return self.each_value(h, exp, &mut |s, v| s.try_coerce(v, exp));
+        }
         let span = h.span;
         let (stmts, test, value) = self.missing_test(h);
         // Not missing: converted as any string.
@@ -215,10 +271,21 @@ impl FnCx<'_, '_> {
 
     /// `h` as JavaScript writes it in text: `undefined` where it is missing.
     pub(crate) fn missing_text(&mut self, h: hir::Expr) -> hir::Expr {
+        self.missing_word(h, "undefined")
+    }
+
+    /// `h`, `word` where it is missing.
+    pub(super) fn missing_word(&mut self, h: hir::Expr, word: &str) -> hir::Expr {
         if !self.maybe_missing(&h) {
             return h;
         }
-        let word = self.str_lit("undefined", h.span);
+        if !self.only_missing(&h) {
+            let str_ = h.ty;
+            return self
+                .each_value(h, str_, &mut |s, v| Ok(s.missing_word(v, word)))
+                .unwrap_or_else(|h| h);
+        }
+        let word = self.str_lit(word, h.span);
         let (stmts, test, value) = self.missing_test(h);
         let e = self.if_shown(test, word, value);
         self.with_temps_value(stmts, e)
@@ -226,13 +293,18 @@ impl FnCx<'_, '_> {
 
     /// `h === undefined` (`is_eq`) or `h !== undefined` of a variable that may be missing.
     pub(super) fn missing_compare(&mut self, h: hir::Expr, is_eq: bool, span: Span) -> hir::Expr {
+        if !self.only_missing(&h) {
+            let (h, b) = (self.missing_option(h), self.cx.ty.bool_);
+            let e = self.intrinsic(hir::Intrinsic::IsNullish, vec![h], b, span);
+            return self.negated(e, !is_eq, span);
+        }
         let (stmts, test, _) = self.missing_test(h);
         let e = self.negated(test, !is_eq, span);
         self.with_temps_value(stmts, e)
     }
 
     /// `l op r` where `""` would compare otherwise than the `undefined` it stands for: `s[i] < x`
-    /// and `x > s[i]` (`undefined` is before nothing), `s[i] >= ""` and `s[i] === ""`.
+    /// and `x > s[i]` (`undefined` is before nothing), `s[i] >= ""`, `s[i] === ""` and `s[i] === x`.
     pub(super) fn missing_order(
         &mut self,
         op: ast::BinaryOp,
@@ -247,21 +319,27 @@ impl FnCx<'_, '_> {
             B::LtEq => hir::BinOp::LtEq,
             B::Gt => hir::BinOp::Gt,
             B::GtEq => hir::BinOp::GtEq,
-            B::Eq | B::NotEq if self.maybe_missing(&l) && empty(&r) => {
+            B::Eq | B::NotEq if self.only_missing(&l) && empty(&r) => {
                 return Ok(self.constant_test(l, op == B::NotEq, span));
             }
-            B::Eq | B::NotEq if self.maybe_missing(&r) && empty(&l) => {
+            B::Eq | B::NotEq if self.only_missing(&r) && empty(&l) => {
                 return Ok(self.constant_test(r, op == B::NotEq, span));
             }
+            // Two that are both missing are equal.
+            B::Eq | B::NotEq if self.maybe_missing(&l) != self.maybe_missing(&r) => hir::BinOp::Eq,
             _ => return Err(Box::new((l, r))),
         };
         // `""` is before every other string and equal to itself.
         let left = match op {
+            B::Eq | B::NotEq => self.maybe_missing(&l),
             B::Lt | B::LtEq => !(op == B::LtEq && empty(&l)),
             _ => op == B::GtEq && empty(&r),
         };
-        let moves = left && crate::effects::may_change_memory(&r);
-        if !self.maybe_missing(if left { &l } else { &r }) || moves {
+        // (A read bound first stays what it was; a variable may change.)
+        let moves = left && matches!(l.kind, H::Local(..)) && crate::effects::may_change_memory(&r);
+        let (read, other) = if left { (&l, &r) } else { (&r, &l) };
+        let shown = bop == hir::BinOp::Eq && shows_text(other);
+        if !self.only_missing(read) || moves || shown {
             return Err(Box::new((l, r)));
         }
         let b = self.cx.ty.bool_;
@@ -303,6 +381,7 @@ impl FnCx<'_, '_> {
         let there = self.negated(test, true, span);
         let no = self.bool_lit(false, span);
         let e = self.if_shown(compared, there, no);
+        let e = self.negated(e, op == B::NotEq, span);
         Ok(self.with_temps_value(stmts, e))
     }
 
@@ -375,7 +454,7 @@ impl FnCx<'_, '_> {
             let unassigned = !self.f.assign_ends.contains_key(&name.name)
                 && !self.f.closure_assigned.contains_key(&name.name);
             if let Some(l) = self.declared_local(&name.name).filter(|_| unassigned) {
-                self.f.index_reads.insert(l);
+                self.f.index_reads.insert(l, u32::MAX);
             }
         }
         Ok(())
@@ -383,7 +462,7 @@ impl FnCx<'_, '_> {
 
     /// The test for a missing `h`, and `h` itself once it is not: a variable is read twice, any
     /// other read is bound to a temporary (by the statements).
-    fn missing_test(&mut self, h: hir::Expr) -> (Vec<hir::Stmt>, hir::Expr, hir::Expr) {
+    pub(super) fn missing_test(&mut self, h: hir::Expr) -> (Vec<hir::Stmt>, hir::Expr, hir::Expr) {
         let (str_, b, span) = (h.ty, self.cx.ty.bool_, h.span);
         let mut stmts = vec![];
         let value = match h.kind {
@@ -440,8 +519,8 @@ impl FnCx<'_, '_> {
             H::Call { args, .. } => !args.iter().any(crate::effects::may_change_memory),
             _ => true,
         };
-        if !matches!(place.kind, H::Local(..)) || !self.maybe_missing(&h) || !quiet {
-            return Err(h);
+        if !matches!(place.kind, H::Local(..)) || !self.only_missing(&h) || !quiet {
+            return Err(self.missing_text(h));
         }
         let unit = self.cx.ty.unit;
         let word = self.str_lit("undefined", span);
@@ -460,7 +539,12 @@ impl FnCx<'_, '_> {
     }
 
     /// `test ? then : els`, of `els`'s type.
-    fn if_shown(&mut self, test: hir::Expr, then: hir::Expr, els: hir::Expr) -> hir::Expr {
+    pub(super) fn if_shown(
+        &mut self,
+        test: hir::Expr,
+        then: hir::Expr,
+        els: hir::Expr,
+    ) -> hir::Expr {
         let (ty, span) = (els.ty, els.span);
         let kind = H::If {
             cond: Box::new(test),
@@ -506,6 +590,11 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// Is `h` a string literal other than `""`?
+fn shows_text(h: &hir::Expr) -> bool {
+    matches!(&h.kind, H::Lit(hir::Lit::Str(s)) if !s.is_empty())
+}
+
 /// The names `e` shows to hold a character when it is true: `c === "a"`, `c >= "0"`, `"0" <= c`,
 /// `c !== undefined`, or `c` itself, also of the sides of `&&`.
 fn shown_there<'a>(e: &'a ast::Expr, out: &mut Vec<&'a ast::Ident>) {
@@ -531,7 +620,7 @@ fn shown_there<'a>(e: &'a ast::Expr, out: &mut Vec<&'a ast::Ident>) {
 }
 
 /// The value of `JSON.stringify(value, …)`, by its spelling.
-fn json_value(e: &ast::Expr) -> Option<&ast::Expr> {
+pub(super) fn json_value(e: &ast::Expr) -> Option<&ast::Expr> {
     let ast::ExprKind::Call { callee, args, .. } = &e.kind else {
         return None;
     };

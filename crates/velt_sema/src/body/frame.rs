@@ -345,9 +345,9 @@ pub(crate) struct Frame {
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, super::assign_ends::Assigns>,
-    /// The variables whose every value is an `s[i]` of a string, `""` where it is past the end
-    /// (`expr/str_index.rs`).
-    pub index_reads: rustc_hash::FxHashSet<LocalId>,
+    /// The variables whose every value up to a source offset is an `s[i]` of a string, `""` where
+    /// it is past the end (`expr/str_index.rs`), and that offset.
+    pub index_reads: FxHashMap<LocalId, u32>,
     /// In a method returning `this`, the names its body assigns something other than `this`
     /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
     pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,

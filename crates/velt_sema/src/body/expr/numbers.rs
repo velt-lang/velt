@@ -89,6 +89,8 @@ impl FnCx<'_, '_> {
             }
             // A call after the temporaries it needs (`t.indexOf(x)` of a tuple).
             H::Block(hir::Block { value: Some(v), .. }) => self.is_std_api_value(v),
+            // `"abc".indexOf(s[i])`, `-1` where `s[i]` is missing (str_index_uses.rs).
+            H::If { .. } => self.index_reads.found.contains(&h.span),
             _ => false,
         }
     }

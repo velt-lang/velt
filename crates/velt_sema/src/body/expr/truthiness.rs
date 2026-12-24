@@ -505,7 +505,11 @@ impl FnCx<'_, '_> {
         } else {
             let mut l = l;
             self.force_move(&mut l);
+            let missing = self.only_missing(&l);
             let t = self.new_local("<operand>", lty, false, lspan, LocalKind::Temp);
+            if missing {
+                self.f.index_reads.insert(t, u32::MAX);
+            }
             stmts.push(hir::Stmt {
                 kind: hir::StmtKind::Let {
                     local: t,

@@ -294,6 +294,10 @@ impl FnCx<'_, '_> {
         if !self.cx.ty.is_numeric(key) || !self.reads_past_end(bounded) {
             return None;
         }
+        // The value tells of `s[1.5]`, not the bounds (`missing_untested`).
+        if bounded == self.cx.ty.str_ && self.may_be_fraction(index) {
+            return None;
+        }
         let mut stmts = vec![];
         let arr = if is_path(&base) {
             (**object).clone()

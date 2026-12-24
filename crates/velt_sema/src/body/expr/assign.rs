@@ -507,9 +507,14 @@ impl FnCx<'_, '_> {
             // `s += n`: the number is appended as `String(n)` writes it (#740), a narrowed value
             // as it is (`checked_copies`); `n` typed as in `s + n` (`concat_side`, #4506).
             let v = self.as_is_concat_side(value);
-            let v = match self.append_missing(&place, v, span) {
-                Ok(h) => return self.with_temps(stmts, h),
-                Err(v) => v,
+            // (A `c = s[i]` past the end is `undefined` in the text, `str_index.rs`.)
+            let unset = self.maybe_missing(&place);
+            let v = match unset {
+                true => self.missing_text(v),
+                false => match self.append_missing(&place, v, span) {
+                    Ok(h) => return self.with_temps(stmts, h),
+                    Err(v) => v,
+                },
             };
             // `s += a` with an `any` `a` appends `String(a)`, as `s + a` does (not a checked
             // conversion to `string`).
@@ -524,6 +529,9 @@ impl FnCx<'_, '_> {
             let v = self.held_rechecked(v);
             self.hoist_checked_object(&mut place, &v, &mut stmts);
             let mut cur = self.place_read(&place, Want::Borrow);
+            if unset {
+                cur = self.missing_text(cur);
+            }
             if crate::effects::may_change_memory(&v) && Self::through_element(&place) {
                 // The right-hand side may change or move what holds the string (`rows[0].out +=
                 // grow(rows)`): take the current value first, as JS reads it before `v` (#580).

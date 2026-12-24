@@ -59,6 +59,7 @@ impl FnCx<'_, '_> {
     /// Check the `switch` discriminant; statements storing a temporary go to `pre`.
     pub(super) fn scrutinee(&mut self, disc: &ast::Expr, pre: &mut Vec<hir::Stmt>) -> Scrut {
         let what = source_text(disc);
+        let tells = std::mem::take(&mut self.index_reads.switch);
         match &strip_parens(disc).kind {
             ast::ExprKind::Member {
                 object,
@@ -93,6 +94,11 @@ impl FnCx<'_, '_> {
             }
             _ => {
                 let h = self.expr(disc, None, Want::Borrow);
+                // An `s[i]` that may be `undefined`, in a `switch` that can tell (#5927).
+                if tells && self.maybe_missing(&h) {
+                    let h = self.missing_option(h);
+                    return self.value_scrut(h, None, what, pre);
+                }
                 // A value of a type parameter bounded by a primitive is compared as that
                 // primitive (`case 1:` with `T extends number`, #4025), or by a union of its
                 // literals as that union, whose cases can cover it; its variable keeps its type.
