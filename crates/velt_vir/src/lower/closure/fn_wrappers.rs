@@ -671,6 +671,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
         cur
     }
 
+    /// Is function value `e` a declared function, or a closure made here (or by the `let` of the
+    /// variable it is) that is no wrapper? It needs no test, and without one LLVM may still see
+    /// that nothing keeps the environment.
+    pub(in crate::lower) fn wraps_nothing(&mut self, e: &velt_sema::hir::Expr) -> bool {
+        use velt_sema::hir::ExprKind;
+        let made = match e.kind {
+            ExprKind::FnRef(..) => return true,
+            ExprKind::Closure(d) => Some(d),
+            ExprKind::Local(l, _) => self.let_closure(l),
+            _ => None,
+        };
+        made.is_some_and(|d| self.cx.marked_wrapper(d).is_none())
+    }
+
     /// The owned function value `v` of type `cty` as an `any` `ty` (through `impl_index`): the
     /// `any` it wraps where that holds a function with properties, else the function.
     pub(in crate::lower) fn fn_to_any(

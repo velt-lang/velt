@@ -521,8 +521,9 @@ impl Cx<'_> {
                 .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)));
         let callables = self.holds_callables();
         next.callable_anys |= callables;
-        next.fn_identity |= self.facts.fn_compared || fn_props || callables;
-        next.fn_wrappers |= next.fn_identity.get() && self.facts.fn_wrapper;
+        next.fn_identity |= self.facts.fn_compared || fn_props;
+        // Wrappers of an `any` lead back to it without an identity of every other function.
+        next.fn_wrappers |= (next.fn_identity.get() || callables) && self.facts.fn_wrapper;
         next.rest_wrappers |= self.facts.rest_wrapper && self.facts.rest_unwrap;
         next.fn_props |= fn_props;
         next.generic_any |= self.facts.generic_any;

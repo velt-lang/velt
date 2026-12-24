@@ -462,6 +462,9 @@ impl FnLower<'_, '_> {
         if self.cx.is_any_impl(impl_index) && self.cx.is_overload_set(cty) {
             return self.set_as_any(v, cty);
         }
+        if self.cx.unwraps_to_any(cty) && self.wraps_nothing(e) {
+            return self.value_to_dyn_boxed(v, cty, ty, impl_index);
+        }
         self.value_to_dyn(v, cty, ty, impl_index)
     }
 

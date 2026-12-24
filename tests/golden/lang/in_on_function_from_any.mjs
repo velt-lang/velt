@@ -49,3 +49,20 @@ const server = Object.assign(load, { __stamp: true });
 const call = server;
 console.log("__stamp" in call);
 call().then((v) => console.log(v));
+function job(n) {
+    return { run: () => n, name: "job" + n };
+}
+function nested(n) {
+    const o = { inner: { job: job(n) } };
+    return "__stamp" in o.inner.job.run;
+}
+function named(n) {
+    const o = job(n);
+    const has = "__stamp" in o.run;
+    return o.name + has;
+}
+function first(n) {
+    const pair = [() => n, "s" + n];
+    return "__stamp" in pair[0];
+}
+console.log(nested(1), named(2), first(3));
