@@ -1,0 +1,19 @@
+// As hook_set, the function being the type argument's value of a generic object the package
+// holds as an interface, which says nothing of it (#5423).
+import { installOnWorkers } from "velt/task";
+import { keep, Keeps, runKept } from "hooks";
+
+async function main() {
+  let count = 0;
+  const hook: () => void = () => {
+    count++;
+  };
+  keep(new Keeps<() => void>(hook, (f) => f()));
+  const inst = installOnWorkers((): void => {
+    runKept();
+  });
+  await inst.spawnOn(0, async (f: () => void): Promise<void> => f());
+  console.log(count);
+}
+
+await main();

@@ -183,9 +183,19 @@ impl Literals {
         out
     }
 
+    /// The types the program and its packages convert to a dynamic value.
+    pub(super) fn to_any(&self) -> &[TyId] {
+        &self.to_any
+    }
+
     /// The function values the program and its packages make.
     pub(super) fn values(&self) -> &[DefId] {
         &self.values
+    }
+
+    /// The function values, each with a type it is made as.
+    pub(super) fn made(&self) -> &[(DefId, TyId)] {
+        &self.made
     }
 
     /// Is `g` a function value the program or a package makes?
@@ -491,6 +501,28 @@ pub(super) fn value_targets(
     if lits.outside {
         return None;
     }
+    known_targets(cx, lits, want, read, skip)
+}
+
+/// [`value_targets`] among the functions the program and its packages make, whatever a call of one
+/// made outside them runs.
+pub(super) fn program_values(
+    cx: &mut Ctx,
+    lits: &Literals,
+    want: &[TyId],
+    read: Read,
+) -> Vec<DefId> {
+    let t = known_targets(cx, lits, want, read, 1).unwrap_or_default();
+    t.into_iter().map(|(g, _)| g).collect()
+}
+
+fn known_targets(
+    cx: &mut Ctx,
+    lits: &Literals,
+    want: &[TyId],
+    read: Read,
+    skip: usize,
+) -> Option<Vec<Target>> {
     let key = (want.to_vec(), read);
     if let Some(t) = lits.by_shape.borrow().get(&key) {
         return Some(t.clone()?.into_iter().map(|(g, s)| (g, skip - s)).collect());

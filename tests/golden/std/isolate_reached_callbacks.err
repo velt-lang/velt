@@ -1,0 +1,4 @@
+isolate_reached_callbacks.velt:29:5: error: this closure changes captured `flags`, but each worker runs its own copy of it
+isolate_reached_callbacks.velt:31:16: but it is installed on the workers here, and each worker runs its own copy
+isolate_reached_callbacks.velt:22:5: error: this closure changes captured `count`, but each worker runs its own copy of it
+isolate_reached_callbacks.velt:31:16: what the workers run is installed here, and may call it

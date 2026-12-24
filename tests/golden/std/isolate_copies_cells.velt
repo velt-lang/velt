@@ -1,10 +1,7 @@
-// check: no leaks
-// check: also with VELT_THREADS=4
-// check: also with VELT_THREADS=1
-// The workers' copies of module state (#5224) are made from the snapshot as a transfer makes them:
-// two closures module state holds that share a variable they captured (a cell) share a variable
-// of their own in each worker's copy, not `main`'s, nor another worker's. Each worker counts from
-// the value the variable had at the install, and `main` keeps counting its own.
+// Two closures module state holds share a variable they captured. Each worker has a copy of both and
+// of the variable (#5224), so one that code on the workers calls would count in that copy, where
+// Node counts in `main`'s: an error (#5423). `workers/copies_cells.velt` lets each worker keep its
+// own.
 import { installOnWorkers, workerCount } from "velt/task";
 
 const bumps: (() => number)[] = [];

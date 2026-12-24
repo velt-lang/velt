@@ -38,6 +38,7 @@ impl FnLower<'_, '_> {
             .filter(|&(i, d)| lw.cx.weak_global(d).is_none() && !lw.cx.process_slot(i))
             .collect();
         lw.drop_copied(dst.clone(), src.clone(), n.clone(), &copied);
+        lw.own_fn_values();
         for (i, d) in copied {
             let hir::Def::Global(g) = lw.cx.hir.def(d) else {
                 super::ice("module state slot is not a global")

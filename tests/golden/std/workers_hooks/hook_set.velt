@@ -1,0 +1,18 @@
+// A function a package keeps in its module state is copied to each worker with it (#5423): one
+// that changes a variable of the program's changes a copy when the package calls it there.
+import { installOnWorkers } from "velt/task";
+import { setHook, runHook } from "hooks";
+
+async function main() {
+  let count = 0;
+  setHook(() => {
+    count++;
+  });
+  const inst = installOnWorkers((): void => {
+    runHook();
+  });
+  await inst.spawnOn(0, async (f: () => void): Promise<void> => f());
+  console.log(count);
+}
+
+await main();
