@@ -74,6 +74,7 @@ pub(super) fn keep_pixels(program: &mut Program, root: FuncId) {
             name: "gone".into(),
             ty: Ty::Bool,
             mutable: true,
+            len: None,
         });
         let gone = VarId(f.vars.len() - 1);
         let mut at = f.span;
