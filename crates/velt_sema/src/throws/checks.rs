@@ -335,7 +335,8 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         .with_note(format!("it is used as `{used_as}`"));
         if matched && cx.fn_sites.is_last() {
             diag = diag.with_note(format!(
-                "the error types of function types written without `throws` are inferred from what is stored into them; that inference hit its limit ({} checks of the program) here",
+                "the error types of function types written without `throws` are inferred from what is stored into them; {} ({} checks of the program) here",
+                super::proxy_fields::HIT_LIMIT,
                 crate::FN_SITE_ROUNDS + 1
             ));
             // Methods written as properties are sites of that inference
