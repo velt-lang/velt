@@ -544,6 +544,7 @@ fn model_json(m: &velt_sema::generated::model::Model) -> Value {
                     })).collect::<Vec<_>>(),
                     "literal": t.literal,
                     "mayBeProxy": t.may_be_proxy,
+                    "keepsKeys": t.keeps_keys,
                     "hasProperties": t.has_properties,
                     "classValue": t.class_value,
                     "dynamic": t.dynamic,

@@ -42,6 +42,8 @@ macro_rules! unit_fields {
         pub(crate) fn clear_memos(cx: &mut Ctx) {
             $(cx.$m = Default::default();)*
             cx.iface_writes.forget_names();
+            // The keys `defineProperty` hides: the program's brands are not std's.
+            cx.objects.hidden = None;
         }
 
         /// Encode the saved fields of `cx`, with the bytes each took.
@@ -119,11 +121,11 @@ unit_fields! {
         field_inference,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
-        never_call_memo,
+        never_call_memo, open_unions, symbol_members,
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
-        kept_demand,
+        kept_demand, write_refusals,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
         arrow_defaults,
         // What the source rewrites found, installed again by every check.
@@ -151,7 +153,7 @@ unit_fields! {
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes, to_primitive_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins,
+        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins, without_readonly,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
     ],
     empty: [
@@ -163,15 +165,16 @@ unit_fields! {
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
-        unless_converts, converted_results,
+        unless_converts, converted_results, converted_params,
         in_shared, texts_written, crossing_callbacks, matching_context, match_walk, checking, ret_checks,
         overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
-        literal_found, number_joins, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
+        literal_found, number_joins, any_uses, any_uses_found, late_returns, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
         jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
+        shared_shapes,
     ],
 }
 
