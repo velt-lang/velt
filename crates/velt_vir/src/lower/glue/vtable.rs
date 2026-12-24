@@ -16,6 +16,7 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 use super::{
     Glue, SLOT_CLONE, SLOT_DROP, SLOT_FORMAT, SLOT_NAME, SLOT_SHARE, SLOT_TO_STRING, SLOT_TRANSFER,
 };
+use crate::lower::record::{self, Say as _};
 use crate::lower::weak_object::WeakSlot;
 use crate::lower::{cint, ice, Cx, FnLower, Work};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty};
@@ -94,9 +95,11 @@ impl Cx<'_> {
 
     /// The table for `key` (built once).
     pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
+        record::named("table", || key.say());
         if let Some(&s) = self.lay.vtables.get(&key) {
             return s;
         }
+        let _apart = record::apart();
         if let VtableKey::ClosureAny(index, inst) = key {
             return self.closure_any_table(index, inst);
         }
@@ -364,7 +367,7 @@ impl Cx<'_> {
     /// with the id of the interface value type in `SLOT_GENERIC_TYPE` (the closure's own table
     /// goes into `SLOT_GENERIC_TABLE` once it is registered: `vtable`).
     fn closure_any_table(&mut self, index: u32, inst: TyId) -> StaticId {
-        self.facts.generic_any = true;
+        self.facts.generic_any.set();
         let imp = self.hir.imp(index);
         let (ty, iface, iargs) = (imp.ty, imp.iface, imp.iface_args.clone());
         let any = self.hir.any_impl().unwrap_or(0);

@@ -12,9 +12,15 @@
 //!
 //! A type is written in another in full up to [`LONG`] bytes: of a longer one its start and a
 //! hash, and it is spelled once, or types that mention each other several times would double the
-//! text at each step (#5605, #5657).
+//! text at each step (#5605, #5657). One that reaches a union around it is spelled for its place
+//! only, and union aliases that name each other have no other parts (#5837): a type of more than
+//! [`FULL`] parts, counted as if all were written in full, is spelled with the number of the first
+//! mention where a part of it is met again.
 
+use std::collections::hash_map::Entry;
 use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -22,6 +28,9 @@ use crate::hir::{DefId, FloatTy, IntTy, LitValue, Nothing, TyId, TyKind};
 
 /// The longest spelling of a part written in full, in bytes.
 const LONG: usize = 200;
+
+/// The most parts a type has whose parts are each spelled where they are mentioned.
+const FULL: u32 = 2_000;
 
 /// The unions being spelled, so one that reaches itself is `^` inside itself.
 #[derive(Default)]
@@ -32,6 +41,19 @@ struct Around {
     /// A union without its members yet was met (an alias still being resolved): what holds it is
     /// spelled again later.
     unfinished: bool,
+    /// The parts met so far. One spelled before counts as many as it has, so the spelling
+    /// doesn't depend on what was spelled first.
+    parts: u32,
+    /// The parts of several parts met so far, by the order they came in, when one met again is
+    /// written as its number.
+    met: Option<FxHashMap<TyId, usize>>,
+}
+
+impl Around {
+    /// Has the type too many parts, so what is written of it is not used?
+    fn too_long(&self) -> bool {
+        self.met.is_none() && self.parts > FULL
+    }
 }
 
 impl Ctx<'_> {
@@ -42,7 +64,19 @@ impl Ctx<'_> {
             return k.clone();
         }
         let mut out = String::new();
-        self.canon_into(t, &mut out, &mut Around::default());
+        let mut around = Around::default();
+        self.canon_into(t, &mut out, &mut around);
+        let mut work = around.parts.min(FULL);
+        if around.too_long() {
+            out.clear();
+            let mut around = Around {
+                met: Some(FxHashMap::default()),
+                ..Around::default()
+            };
+            self.canon_into(t, &mut out, &mut around);
+            work += around.parts;
+        }
+        crate::check_work::add_type_spelling(work.into());
         let k: Rc<str> = out.into();
         self.canon_keys.insert(t, k.clone());
         k
@@ -50,6 +84,10 @@ impl Ctx<'_> {
 
     /// Appends the spelling of `t` as a part of another type: a long one is shortened.
     fn canon_into(&self, t: TyId, out: &mut String, around: &mut Around) {
+        around.parts = around.parts.saturating_add(1);
+        if around.too_long() {
+            return;
+        }
         let structural = match self.ty.kind(t) {
             TyKind::Adt(d, _) => match self.info.get(d.0 as usize) {
                 Some(DefInfo::Adt(a)) => a.kind == crate::hir::AdtKind::Anon,
@@ -66,9 +104,19 @@ impl Ctx<'_> {
             // One part at most, which is short itself.
             _ => return self.canon_whole(t, out, around),
         };
-        if let Some(k) = self.canon_parts.borrow().get(&t) {
+        if let Some(met) = &mut around.met {
+            let next = met.len();
+            match met.entry(t) {
+                Entry::Occupied(n) => return out.push_str(&format!("~{}", n.get())),
+                Entry::Vacant(v) => v.insert(next),
+            };
+            return self.canon_whole(t, out, around);
+        }
+        if let Some((k, parts)) = self.canon_parts.borrow().get(&t) {
+            around.parts = around.parts.saturating_add(*parts);
             return out.push_str(k);
         }
+        let before = around.parts;
         let outer = around.reached.take();
         let at = out.len();
         self.canon_whole(t, out, around);
@@ -78,7 +126,7 @@ impl Ctx<'_> {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        if open.is_some() || around.unfinished {
+        if open.is_some() || around.unfinished || around.too_long() {
             return;
         }
         let long = out.len() - at > LONG;
@@ -90,7 +138,8 @@ impl Ctx<'_> {
         }
         // A short one is as quickly spelled again, but for an object type's or a union's lookups.
         if long || structural {
-            self.canon_parts.borrow_mut().insert(t, out[at..].into());
+            let part = (out[at..].into(), around.parts - before);
+            self.canon_parts.borrow_mut().insert(t, part);
         }
     }
 

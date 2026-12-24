@@ -1,0 +1,23 @@
+// check: no leaks
+// A symbol key with only a getter refuses a write through `any` in a program without `Proxy`
+// (#6177): the `TypeError` reaches the `catch` of the function that writes.
+const tag = Symbol("tag");
+
+class Tagged {
+  get [tag](): number {
+    return 1;
+  }
+}
+
+function change(o: any): void {
+  try {
+    o[tag] = 2;
+    console.log("written", o[tag]);
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message);
+  }
+}
+
+change(new Tagged());
+const record: Record<string, any> = {};
+change(record);
