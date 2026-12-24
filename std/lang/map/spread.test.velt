@@ -6,7 +6,7 @@ import { FIB } from "velt/lang/map/layout";
 import { hash, hashBySecret } from "velt/lang/intrinsics";
 import { strHashBySecret } from "velt/lang/hooks/str_key";
 import { utf8KeyHashBySecret } from "velt/lang/map/utf8_key";
-import { SPREAD } from "velt/lang/map/spread";
+import { SPREAD, stepsSpread } from "velt/lang/map/spread";
 import { utf8Encode } from "velt/encoding";
 
 /** An empty map that places its keys by the secret 1. */
@@ -37,7 +37,7 @@ describe("a map whose keys pile up", () => {
     }
     expect(m.secret == 1).toBe(false);
     expect(m.secret & 1).toBe(1);
-    // All of one home: 10,000. Placed at random: about 1.5 at the most.
+    // All of one home: 10,000. By a secret the map takes: 2.3 at the most, of 100,000 tried.
     expect(displacement(m)).toBeLessThan(20);
     let next: i64 = 0;
     for (const [k, v] of m) {
@@ -48,6 +48,18 @@ describe("a map whose keys pile up", () => {
     }
     expect(next).toBe(20000);
     expect(m.has(20000)).toBe(false);
+  });
+
+  it("draws one by which its keys' steps spread", () => {
+    // Of any secrets, a third would do: not twenty in a row.
+    for (let r: u64 = 1; r <= 20; r++) {
+      const step = r * 0x10000000001;
+      const m = piling<u64, u64>();
+      for (let i: u64 = 0; i < 1000; i++) {
+        m.set(i * step, i);
+      }
+      expect(m.secret == 1 || stepsSpread(m.secret * step)).toBe(true);
+    }
   });
 
   it("does so with string keys, looked up by their bytes too", () => {
@@ -169,6 +181,50 @@ describe("a map whose keys pile up", () => {
     // Cleared, it keeps the secret it had.
     expect([m.get(3), m.has(4)]).toEqual([4, false]);
     expect(m.shift >= SPREAD && m.secret == secret).toBe(true);
+  });
+});
+
+describe("stepsSpread", () => {
+  it("takes the steps that spread and no others", () => {
+    expect(stepsSpread(FIB)).toBe(true);
+    // Close to a half, a third and two sevenths of the circle: two, three and seven heaps.
+    const heaps: u64[] = [0x8000000000000001, 0x5555555555555555, 0x4924924924924925];
+    // No step at all, one that hardly moves, and one that hardly misses a whole turn.
+    for (const step of [...heaps, 0, 1, 0x100000001, 0xffffffffffff0001]) {
+      expect(stepsSpread(step)).toBe(false);
+    }
+    // One 65,536th of the circle: every home once before the first comes again.
+    expect(stepsSpread(0x9e37000000000000)).toBe(true);
+  });
+
+  it("keeps keys in a row near their homes, whatever the secret", () => {
+    // 400 secrets from all over the circle, those a map may take.
+    let worst = 0.0;
+    let taken = 0;
+    for (let i: u64 = 1; i <= 400; i++) {
+      const secret = (i * 0xd1342543de82ef95) | 1;
+      if (stepsSpread(secret)) {
+        taken++;
+        const slots: i64[] = [];
+        for (let s = 0; s < 4096; s++) {
+          slots.push(0);
+        }
+        for (let k: u64 = 0; k < 3000; k++) {
+          slots[((k * secret) >> 52) as i64]++;
+        }
+        // What each home can't hold moves on to the next ones.
+        let waiting: i64 = 0;
+        let moved: i64 = 0;
+        for (let s = 0; s < 8192; s++) {
+          waiting += s < 4096 ? slots[s] : 0;
+          waiting -= waiting > 0 ? 1 : 0;
+          moved += waiting;
+        }
+        worst = Math.max(worst, (moved as f64) / 3000);
+      }
+    }
+    expect(taken).toBeGreaterThan(100);
+    expect(worst).toBeLessThan(10);
   });
 });
 
