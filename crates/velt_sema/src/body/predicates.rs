@@ -72,6 +72,9 @@ impl FnCx<'_, '_> {
         if let Some(facts) = self.dynamic_predicate_facts(arg, target) {
             return facts;
         }
+        if let Some(facts) = self.enum_predicate_facts((Some(target), index), args) {
+            return facts;
+        }
         let Some(found) = self.predicate_facts_of(callee, arg, target) else {
             return self.field_predicate_facts(arg, target).unwrap_or_default();
         };
