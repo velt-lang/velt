@@ -1,0 +1,144 @@
+// check: no leaks
+// Object types with the same fields are one type, also when they hold themselves: the value stays the
+// same object, in arrays, maps and unions too.
+interface N1 {
+  v: number;
+  next: N1 | null;
+}
+
+interface N2 {
+  v: number;
+  next: N2 | null;
+}
+
+const x: N1 = { v: 1, next: { v: 2, next: null } };
+const y: N2 = x;
+console.log(y);
+y.next!.v = 7;
+console.log(x.next === y.next, x);
+type M1 = { v: number; next: M1 | null };
+const m: M1 = y;
+console.log(m === x as unknown as M1, m.next?.v);
+const xs: N1[] = [x, { v: 5, next: null }];
+const ys: N2[] = xs;
+ys.push({ v: 6, next: y });
+console.log(xs.length, xs[2].next?.v);
+const r: Record<string, N2> = { a: x };
+const mp: Map<string, N1> = new Map([["k", x]]);
+const mq: Map<string, N2> = mp;
+console.log(r.a.v, mq.get("k")?.next?.v);
+
+function sum(n: N2 | null): number {
+  return n ? n.v + sum(n.next) : 0;
+}
+
+console.log(sum(x), sum(xs[2]), [x, y].map((n) => n.v));
+
+interface A1 {
+  b: B1;
+  n: number;
+}
+
+interface B1 {
+  a?: A1;
+  s: string;
+}
+
+interface A2 {
+  b: B2;
+  n: number;
+}
+
+interface B2 {
+  a?: A2;
+  s: string;
+}
+
+const a1: A1 = { b: { s: "in" }, n: 1 };
+a1.b.a = a1;
+const a2: A2 = a1;
+console.log(a2.b.a?.b.s, a2.b.a === a1 as unknown as A2);
+// No cycle is left.
+a1.b.a = undefined;
+
+interface T1 {
+  kids: T1[];
+  id: string;
+}
+
+interface T2 {
+  kids: readonly T2[];
+  readonly id: string;
+}
+
+const t1: T1 = { kids: [{ kids: [], id: "c" }], id: "p" };
+const t2: T2 = t1;
+console.log(t2, t2.kids[0].id);
+type U1 = string | { v: number; next: U1 | null };
+type U2 = string | { v: number; next: U2 | null };
+const u: U1 = { v: 1, next: "end" };
+const w: U2 = u;
+console.log(w);
+
+function show(t: U2): string {
+  return typeof t === "string" ? t : t.v + ">" + (t.next === null ? "nil" : show(t.next));
+}
+
+console.log(show(u), show(w));
+const us: U1[] = [u, "s"];
+const ws: U2[] = us;
+console.log(ws.map(show));
+ws.push({ v: 9, next: null });
+console.log(us.length, show(us[2]));
+const um: Map<string, U1> = new Map([["k", u]]);
+const wm: Map<string, U2> = um;
+const k = wm.get("k");
+if (k !== undefined && typeof k !== "string") {
+  k.v = 42;
+}
+console.log(typeof u !== "string" && u.v, um);
+
+interface W1 {
+  tag: "w";
+  of: (W1 | number)[];
+}
+
+interface W2 {
+  tag: "w";
+  of: (W2 | number)[];
+}
+
+const w1: W1 = { tag: "w", of: [1, { tag: "w", of: [] }] };
+const w2: W2 = w1;
+w2.of.push(2);
+console.log(w1.of.length, w2);
+
+/** Generic interfaces of one shape: one type at the same arguments, two at others. */
+interface Get<T> {
+  held: T;
+}
+
+interface Has<T> {
+  held: T;
+}
+
+interface Num1 {
+  of: Get<number>;
+  up: Num1 | null;
+}
+
+interface Num2 {
+  of: Has<number>;
+  up: Num2 | null;
+}
+
+interface Str {
+  of: Has<string>;
+  up: Str | null;
+}
+
+const n1: Num1 = { of: { held: 7 }, up: null };
+const n2: Num2 = { of: { held: 8 }, up: n1 };
+const s1: Str = { of: { held: "seven" }, up: null };
+n1.of.held += 1;
+console.log(n2, s1, n2.up === n1, s1.of.held.length);

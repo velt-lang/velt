@@ -1,0 +1,150 @@
+// check: no leaks
+// A function in an object literal with a parameter written with only a default: its callers may
+// leave the parameter out, and it goes where a function without the default goes: into an
+// interface whose method always passes it, never does or may, beside other functions in an array,
+// and into a variable or a field that another function is assigned to. The Node twin is
+// object_fn_defaults.mjs.
+interface Log {
+  info(m: string, level: number): void;
+}
+
+interface Short {
+  info(m: string): void;
+}
+
+interface Loose {
+  info(m: string, level?: number): void;
+}
+
+const logger = {
+  info(m: string, level = 1) {
+    console.log(m, level);
+  },
+};
+
+function run(l: Log): void {
+  l.info("run", 2);
+}
+
+class Holder {
+  constructor(private l: Log) {}
+  go(): void {
+    this.l.info("held", 3);
+  }
+}
+
+// Nothing leaves this one's parameter out.
+const plain = {
+  info(m: string, level = 1) {
+    console.log("plain", m, level);
+  },
+};
+run(plain);
+new Holder(plain).go();
+
+run(logger);
+new Holder(logger).go();
+logger.info("direct");
+const short: Short = logger;
+short.info("short");
+const loose: Loose = logger;
+loose.info("loose");
+loose.info("loose", 7);
+const logs: Log[] = [logger, plain];
+logs.forEach((l, i) => l.info("list", i));
+
+// Beside other functions, and replaced by one.
+const math = {
+  inc(x = 1) {
+    return x + 1;
+  },
+};
+const fns = [math.inc, (x: number) => x];
+console.log(fns.map((f) => f(4)).join());
+let held = math.inc;
+held = (x: number) => 2 * x;
+console.log(held(3));
+const swapped = {
+  f(x = 1) {
+    return x;
+  },
+};
+swapped.f = (x: number) => x * 5;
+console.log(swapped.f(2));
+
+// Wider parameters than the interface's: a written default, an optional one, a union, an object.
+interface Show {
+  show(x: number): string;
+}
+
+interface Named {
+  of(p: Point): string;
+}
+
+class Point {
+  constructor(public x: number) {}
+}
+
+const written = {
+  show(x: number = 7) {
+    return `w${x}`;
+  },
+};
+const either = {
+  show(x: number | string) {
+    return `e${x}`;
+  },
+};
+const more = {
+  show(x: number, y?: string, z: Point | null | undefined = undefined) {
+    return `m${x}${y ?? "-"}${z === undefined ? "none" : "z"}`;
+  },
+};
+const shows: Show[] = [written, either, more];
+console.log(shows.map((s) => s.show(5)).join(), written.show(), more.show(1, "y"));
+const same: Point[] = [];
+const named = {
+  of(p: Point | undefined) {
+    if (p !== undefined) {
+      same.push(p);
+      p.x++;
+    }
+    return p === undefined ? "none" : `${p.x}`;
+  },
+};
+const n: Named = named;
+const point = new Point(8);
+console.log(n.of(point), point.x, same[0] === point, named.of(undefined));
+
+// A default of a declared literal type keeps it, a literal's own type is widened.
+const mode: "a" | "b" = "a";
+const kept = "k" as const;
+const text = "t";
+
+function pick(m = mode): "a" | "b" {
+  return m;
+}
+
+function only(k = kept): "k" {
+  return k;
+}
+
+function any(t = text): string {
+  return t;
+}
+
+console.log(pick(), pick("b"), only(), any(), any("other"));
+
+// An arrow's default may use the variables around it.
+function around(): string {
+  const step = 3;
+  const side = "l" as ("l" | "r");
+  const next = (n: number, by = step) => n + by;
+  const at = (s = side): "l" | "r" => s;
+  const both = (by = step * 2, tag = text) => tag + by;
+  return [next(1), next(1, 1), at(), at("r"), both(), both(1, "u")].join();
+}
+
+const off = Math.random() > 2 ? 1 : -2;
+const twice = (x = off) => x * 2;
+console.log(around(), twice(), twice(4));
