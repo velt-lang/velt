@@ -204,7 +204,7 @@ impl FnCx<'_, '_> {
             };
             let types: Option<Vec<TyId>> = passed.filter(|_| open(p)).and_then(|args| {
                 (args.iter())
-                    .map(|a| self.trial_type(a).map(|t| self.cx.widened(t)))
+                    .map(|a| self.remembered_type(a).map(|t| self.cx.widened(t)))
                     .collect()
             });
             own.push(match types {

@@ -27,3 +27,14 @@ console.log(same.map((s) => s.n).join());
 // The entries of a Map.
 const m = new Map([["a", 1] as const, ["b", 2] as const]);
 console.log(m.get("b"));
+
+// Tuples in an array and in an object, and one that holds `null`.
+const ks = [["a", 1], ["b", 2]] as const;
+for (const [k, v] of ks) console.log(k.toUpperCase(), v + 1);
+console.log(ks.length, ks[1][0].length);
+const o = { a: ["x", 1], deep: { b: [true, { c: ["y", 2] }] } } as const;
+console.log(o.a[1].toFixed(1), o.deep.b[1].c[0].length);
+const nil = ["a", 1, null, undefined] as const;
+console.log(nil[0].length, nil[2], nil[3], nil.length);
+const single = [["z", 3]] as const;
+console.log(single[0][1] + 1);
