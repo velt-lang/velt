@@ -162,6 +162,8 @@ pub(super) fn fill(cx: &mut Ctx, from: u32) {
         };
         cx.readonly_twins.insert(adt, (twin, Some(template)));
     }
+    let new: Vec<DefId> = pairs.iter().map(|p| p.1).collect();
+    super::same_shape::unify(cx, &new);
     super::extended_layouts::families(cx, &pairs);
 }
 

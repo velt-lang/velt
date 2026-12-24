@@ -12,7 +12,7 @@ export struct GpuParam {
    */
   symbol: string;
   /**
-   * `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number, `bool` or struct, passed in the
+   * `"buffer"`: a `T[]`, in a storage buffer, or a uniform one (`gpuUniformArray`). `"value"`: a number, `bool` or struct, passed in the
    * call. `"texture"` and `"sampler"`: a `Texture2D` and a `Sampler`, variables of the text as a
    * buffer is, declared as `type.name`: `texture_2d<f32>`, `sampler`, and for a `WritableTexture2D`
    * `texture_storage_2d<{format}, write>`, where the library puts its format for `{format}`.
@@ -30,6 +30,11 @@ export struct GpuParam {
    * used at other places: a table, or one that the runs add to together.
    */
   perRun: u32;
+  /**
+   * The function asks for the `length` of the buffer (`arrayLength` in the text), which only a storage
+   * buffer gives: `gpuUniformArray` refuses it.
+   */
+  measured: bool = false;
   /**
    * It has to be the same for every pixel of a draw, being part of a condition under which the function
    * reads a texture with `sample`: a struct, a number or a `bool`. The compiler can't see where a

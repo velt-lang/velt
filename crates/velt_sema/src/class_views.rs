@@ -188,6 +188,7 @@ fn with_views(modules: &[SourceModule], classes: &[Wider]) -> Option<Vec<SourceM
                 is_std: m.is_std,
                 package: m.package.clone(),
                 extra: m.extra,
+                worker_class: m.worker_class,
                 file: m.file,
                 ast: ast::Module {
                     items,
