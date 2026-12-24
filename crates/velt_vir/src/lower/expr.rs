@@ -254,7 +254,10 @@ impl FnLower<'_, '_> {
             K::ConstArray(c) => self.array_lit(&c.exprs(e.span.file), e.ty),
             K::Tuple(es) => self.tuple(es, e.ty),
             K::Closure(d) => self.closure(*d, e.ty),
-            K::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, e.ty),
+            K::Match { scrutinee, arms } => match self.instance_folded(scrutinee, arms) {
+                Some(is) => Operand::Const(vir::Const::Bool(is), Ty::Bool),
+                None => self.match_expr(scrutinee, arms, e.ty),
+            },
             K::WrapSome(inner) => self.wrap_some(inner, e.ty),
             K::UnwrapSome(inner, mode) => self.unwrap_some(inner, *mode, e.ty),
             K::UnwrapVariant {
@@ -447,6 +450,11 @@ impl FnLower<'_, '_> {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic(t))
             }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),
+                args,
+            } => self.promise_folded(args.first()?),
+            hir::ExprKind::Match { scrutinee, arms } => self.instance_folded(scrutinee, arms),
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsDynamicOrClass),
                 args,

@@ -79,6 +79,24 @@ impl FnCx<'_, '_> {
             return self.three_state_without_null(base, want == Want::Move);
         }
         let mut member = self.narrowed_member(l, payload.unwrap_or(ty), payload.is_some());
+        if self.open_held(l, payload.unwrap_or(ty)).is_some()
+            && (payload.is_some() || self.cx.ty.opt_payload(ty).is_none())
+        {
+            self.view_receiver = false;
+            let read = if want == Want::BorrowMut {
+                Want::Borrow
+            } else {
+                want
+            };
+            let mode = self.use_mode(ty, read);
+            let mut e = self.mk(H::Local(l, mode), ty, span);
+            if let Some(p) = payload {
+                let base = self.mk(H::Local(l, UseMode::Borrow), ty, span);
+                let mode = self.use_mode(p, read);
+                e = self.unwrap_present(base, mode, span);
+            }
+            return self.open_held_view(l, e).unwrap_or_else(|e| e);
+        }
         // The object of a member read: a union that may hold a view stays the union (narrowed),
         // whose reads give the view an arm of its own (`union_view`).
         if std::mem::take(&mut self.view_receiver)
@@ -193,6 +211,10 @@ impl FnCx<'_, '_> {
             // `Array.isArray(x)` on a value of a type parameter: the value, as an `any`.
             return self.generic_as_any(e).unwrap_or_else(|e| e);
         }
+        let e = match self.open_instance_view(l, e, target) {
+            Ok(h) => return h,
+            Err(e) => e,
+        };
         if self.cx.dynamic(target) == Some(crate::any::Dynamic::Any)
             && self.cx.union_def(e.ty).is_some()
         {

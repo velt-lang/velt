@@ -205,6 +205,10 @@ impl FnCx<'_, '_> {
             }
             None => h,
         };
+        let h = match self.open_held_view(t, h) {
+            Ok(v) => return v,
+            Err(h) => h,
+        };
         if let (None, Some((ms, vs))) = (member, some) {
             if exp != Some(h.ty) {
                 return self.narrowed_union_read(h, &ms, vs, span);
@@ -471,6 +475,9 @@ impl FnCx<'_, '_> {
                 return t;
             }
             t = p;
+        }
+        if let Some(view) = self.open_instance_ty(l, t) {
+            return view;
         }
         if let Some(members) = self.cx.union_members(t) {
             match self.allowed_members(l).as_deref() {
