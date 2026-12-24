@@ -209,6 +209,7 @@ impl FnLower<'_, '_> {
                 self.push_throw_loc(&buf);
                 self.finish_text(buf, ty)
             }
+            (I::Uncaught, [e]) => self.uncaught_value(e),
             (I::TemplateToString, [a]) => self.stringify(a, ty, Fmt::Template),
             (I::StrConcat, [a, b]) => self.str_concat(a, b, ty),
             (I::StrLen, [a]) => {
