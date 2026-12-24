@@ -143,7 +143,7 @@ fn check_impl(
         iname,
         span,
     };
-    let (getters, setters) = field_getters(cx, &pair, cache);
+    let (getters, setters) = field_getters(cx, &pair, (&mut *cache, &mut *pending));
     let mut methods = vec![];
     for m in &imethods {
         methods.push(impl_method(cx, &pair, m, pending)?);
@@ -166,7 +166,7 @@ fn check_impl(
 fn field_getters(
     cx: &mut Ctx,
     p: &Pair,
-    cache: &mut Getters,
+    (cache, pending): State,
 ) -> (Vec<DefId>, Option<Vec<SetterSrc>>) {
     let ifields = cx
         .iface(p.bound.iface)
@@ -262,7 +262,31 @@ fn field_getters(
                     f.name
                 ));
             }
-            cx.error(d);
+            // Only read through the interface, a `readonly` field may be narrower in the class.
+            let entry = match f.readonly {
+                true => super::readonly_props::entry(
+                    cx,
+                    (p.d, p.self_ty),
+                    (iname, &f.name),
+                    want,
+                    &d,
+                    pending,
+                ),
+                false => None,
+            };
+            let Some(g) = entry else {
+                cx.error(d);
+                continue;
+            };
+            getters.push(g);
+            if let Some(setters) = setters.as_mut() {
+                setters.push(SetterSrc::GetterOnly {
+                    d: p.d,
+                    self_ty: p.self_ty,
+                    name: f.name.clone(),
+                    ty: want,
+                });
+            }
         }
     }
     (getters, setters)
@@ -315,7 +339,14 @@ pub(crate) fn accessor_slots(
 
 /// The impl entry of accessor `f` (method-table key `key`): virtual through a trampoline when
 /// it has a vtable slot.
-fn accessor_slot(cx: &mut Ctx, d: DefId, self_ty: TyId, f: &Found, key: &str, want: TyId) -> DefId {
+pub(super) fn accessor_slot(
+    cx: &mut Ctx,
+    d: DefId,
+    self_ty: TyId,
+    f: &Found,
+    key: &str,
+    want: TyId,
+) -> DefId {
     let def = f.def();
     cx.fn_info_mut(def).fixed_modes = true;
     match cx.vslot(d, key) {
