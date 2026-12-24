@@ -76,7 +76,17 @@ impl FnLower<'_, '_> {
         };
         let svt = self.cx.ty(sty);
         let sp = self.place_of(v, sty);
-        let moved_local = matches!(&scrutinee.kind,
+        // What the scrutinee reads: a variable seen as another type (`T[] | undefined` as
+        // `readonly T[] | undefined`) is the same value (#6150).
+        let mut read = scrutinee;
+        while let hir::ExprKind::Upcast(x) = &read.kind {
+            let (from, to) = (self.sub(x.ty), self.sub(read.ty));
+            if self.part_copy_upcast(read) || self.upcast_slot(from, to).is_some() {
+                break;
+            }
+            read = x;
+        }
+        let moved_local = matches!(&read.kind,
             hir::ExprKind::Local(id, UseMode::Move) if self.info[id.0 as usize].droppable);
         // A part moved out of a variable that owns it (`v!` of a narrowed `T[] | U[] |
         // undefined` parameter on its last use) is the match's, as `consume` takes it: its
@@ -85,7 +95,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Local(id, _) => self.info[id.0 as usize].droppable,
             _ => false,
         };
-        let moved_part = match &scrutinee.kind {
+        let moved_part = match &read.kind {
             hir::ExprKind::UnwrapSome(x, UseMode::Move) => payload_of(x),
             hir::ExprKind::UnwrapVariant {
                 expr,
