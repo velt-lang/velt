@@ -59,7 +59,21 @@ impl super::Cx<'_> {
         let views = &self.hir.object_views();
         !views.pairs.is_empty()
             && (views.casts.contains(&span)
-                || self.cur_def.is_some_and(|d| views.getters.contains(&d)))
+                || self.cur_def.is_some_and(|d| views.getters.contains(&d))
+                || self.in_element_view())
+    }
+
+    /// Is the function being lowered one of std's that convert the elements of an array view or a
+    /// record view (std/lang/hooks/array_view.velt, any_record.velt): objects converted to objects
+    /// of another type, views as one converted by itself (#5879)?
+    fn in_element_view(&self) -> bool {
+        const MODULES: [&str; 2] = [
+            concat!(velt_common::std_module!(lang_hooks_array_view), "::"),
+            concat!(velt_common::std_module!(lang_hooks_any_record), "::"),
+        ];
+        let of = |f: &hir::FnDef| MODULES.iter().any(|m| f.name.starts_with(m));
+        self.cur_def
+            .is_some_and(|d| matches!(self.hir.def(d), hir::Def::Fn(f) if of(f)))
     }
 }
 

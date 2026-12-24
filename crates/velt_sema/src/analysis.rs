@@ -248,7 +248,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("atomic_copies::check", || atomic_copies::check(cx));
     timings::pass("thread_locals::check", || thread_locals::check(cx));
     timings::pass("ownership::box_cells", || {
-        ownership::box_cells(cx, &moved.boxed, &moved.per_iteration)
+        ownership::box_cells(cx, &moved.boxed)
     });
     timings::pass("ownership::check_exclusive", || {
         ownership::check_exclusive(cx)

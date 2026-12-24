@@ -99,23 +99,41 @@ fn a_closure_that_went_out_of_scope_does_not_pin_its_captures() {
 }
 
 #[test]
-fn per_iteration_errors_come_in_declaration_order() {
-    // Each `for (let …)` head variable a closure created inside a stored closure assigns is an
-    // error; they are reported in the order the variables are declared, not in the order of a
-    // hash set.
-    let loop_ = |v: &str| {
+fn a_for_head_variable_a_nested_closure_assigns_lives_in_a_cell() {
+    // Each iteration has its own cell (velt_vir `loop_cells.rs`); the counter no closure sees has
+    // none.
+    let p = ok_src(
+        "function main() { const fs: (() => number)[] = [];
+           for (let a = 0, n = 0; n < 3; n++) {
+             fs.push(() => { const g = () => { a += 10; }; g(); return a; }); }
+           for (let [b, m] = [0, 0]; m < 3; m++) {
+             fs.push(() => { const g = () => { b += 10; }; g(); return b; }); }
+           console.log(fs.length); }",
+    );
+    assert!(boxed(&p, "main", "a") && boxed(&p, "main", "b"));
+    assert!(!boxed(&p, "main", "n") && !boxed(&p, "main", "m"));
+}
+
+#[test]
+fn errors_of_unshareable_captures_come_in_declaration_order() {
+    // Each variable that a spawned closure copies and a closure created inside a stored closure
+    // assigns is an error; they are reported in the order the variables are declared, not in the
+    // order of a hash set.
+    let one = |v: &str| {
         format!(
-            "for (let {v} = 0, n = 0; n < 3; n++) {{
-               fs.push(() => {{ const g = () => {{ {v} += 10; }}; g(); return {v}; }}); }}"
+            "let {v}: i64 = 0;
+             fs.push(() => {{ const g = () => {{ {v} = 2; }}; g(); }});
+             const f_{v} = async (): Promise<i64> => {v};
+             console.log(await spawn(f_{v}()));"
         )
     };
     let src = format!(
-        "function main() {{ const fs: (() => number)[] = []; {} {} {} {}
+        "async function main() {{ const fs: (() => void)[] = []; {} {} {} {}
            console.log(fs.length); }}",
-        loop_("a"),
-        loop_("b"),
-        loop_("c"),
-        loop_("d")
+        one("a"),
+        one("b"),
+        one("c"),
+        one("d")
     );
     let r = err_src(&src);
     let at = |v: &str| {
