@@ -509,7 +509,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
 
 /// The body of `d`, a function of module `m`: decoded the first time when the loader kept it
 /// encoded (`crate::lazy_bodies`).
-fn decl_body<'a>(m: &'a crate::SourceModule, d: &'a ast::FnDecl) -> &'a ast::Block {
+pub(super) fn decl_body<'a>(m: &'a crate::SourceModule, d: &'a ast::FnDecl) -> &'a ast::Block {
     match m.lazy_bodies.at(d.body.span.lo) {
         Some(lazy) if d.body.stmts.is_empty() => lazy.block(m.file),
         _ => &d.body,

@@ -35,6 +35,19 @@ pub(crate) enum Fact {
     Literals(LocalId, std::rc::Rc<[String]>),
 }
 
+impl Fact {
+    /// The local or token it is about.
+    pub(crate) fn local(&self) -> LocalId {
+        match self {
+            Fact::NonNull(l)
+            | Fact::Excludes(l, _)
+            | Fact::Members(l, _)
+            | Fact::Class(l, _)
+            | Fact::Literals(l, _) => *l,
+        }
+    }
+}
+
 impl FnCx<'_, '_> {
     /// Facts that hold when `cond` is true / when it is false.
     pub fn narrowing(&mut self, cond: &ast::Expr) -> (Vec<Fact>, Vec<Fact>) {
@@ -62,6 +75,7 @@ impl FnCx<'_, '_> {
                 rhs,
             } => {
                 let (mut t, lhs_f) = self.narrowing(lhs);
+                self.soften_moved(&mut t, rhs);
                 // `n instanceof Add && n.left instanceof Num`: the right side is read as narrowed
                 // by the left one. A variable the right side assigns no longer holds what the
                 // left side tested (`x instanceof D && (x = b) && …`).
