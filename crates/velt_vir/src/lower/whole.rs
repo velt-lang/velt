@@ -87,6 +87,7 @@ questions! {
         proxy_field_errors: bool,
         any_generators: bool,
         c_callbacks: bool,
+        void_members_kept: bool,
     }
     sets {
         assigned_objects: DefId,
