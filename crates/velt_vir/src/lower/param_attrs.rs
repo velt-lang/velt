@@ -164,6 +164,12 @@ impl Cx<'_> {
     /// Answers are kept by type, depth and `atomic` (`Cx::mutex_memo`): a type made of the same
     /// part many times (`[X, X, X]` of `[X, X, X]`…) would ask again per path (#4906).
     pub(super) fn holds_mutex(&mut self, ty: TyId, depth: u32, atomic: bool) -> bool {
+        super::record::answer("holds_mutex", (ty, depth, atomic), || {
+            self.find_holds_mutex(ty, depth, atomic)
+        })
+    }
+
+    fn find_holds_mutex(&mut self, ty: TyId, depth: u32, atomic: bool) -> bool {
         if let Some(&held) = self.mutex_memo.get(&(ty, depth, atomic)) {
             return held;
         }
@@ -231,6 +237,10 @@ impl Cx<'_> {
     /// in its type. A function value held in an object captured no object it is held in, or that
     /// one's class would be counted.
     pub(super) fn fn_replaceable_in(&mut self, ty: TyId) -> bool {
+        crate::lower::record::answer("fn_replaceable", ty, || self.find_fn_replaceable_in(ty))
+    }
+
+    fn find_fn_replaceable_in(&mut self, ty: TyId) -> bool {
         if self.holds_code_inline(ty, 0) {
             return true;
         }

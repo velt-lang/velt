@@ -61,6 +61,10 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` by name (`Program::dyn_members`).
     pub(super) fn dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
+        crate::lower::record::answer("dyn_members_of", d, || self.find_dyn_members_of(d))
+    }
+
+    fn find_dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
         self.cx
             .hir
             .dyn_members()

@@ -97,7 +97,8 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let std = self.cx.scopes[self.module].is_std;
-        if matches!(i, hir::Intrinsic::AnyGet | hir::Intrinsic::AnyIndex) {
+        use hir::Intrinsic as I;
+        if matches!(i, I::AnyGet | I::AnyIndex | I::AnySet | I::AnySetIndex) {
             self.f.any_reads += 1;
         }
         if i == hir::Intrinsic::AnyIndex && !std {
