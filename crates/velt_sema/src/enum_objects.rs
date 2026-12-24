@@ -22,7 +22,7 @@ use velt_syntax::visit::{self, Visit};
 
 use crate::ast_walk_mut::{walk_expr, MutWalk};
 use crate::body::FnCx;
-use crate::collect::shapes::{const_int, const_str};
+use crate::collect::enum_values::{enum_values, is_string_enum};
 use crate::ctx::{Ctx, Item};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::SourceModule;
@@ -161,14 +161,9 @@ fn constants(e: &ast::EnumDecl, span: Span) -> Vec<ast::Item> {
     };
     let ident = |name: String| ast::Ident { name, span: at };
     let text = |s: &str| mk(E::Lit(ast::Lit::Str(s.to_string())));
-    let strings = (e.variants.iter()).any(|v| {
-        v.discriminant
-            .as_ref()
-            .is_some_and(|d| const_str(d).is_some())
-    });
+    let strings = is_string_enum(e);
     let (mut object, mut names) = (vec![], vec![]);
-    let mut next = 0i64;
-    for v in &e.variants {
+    for (v, value) in e.variants.iter().zip(enum_values(e)) {
         let name = &v.name.name;
         let member = mk(E::Member {
             object: Box::new(mk(E::Ident(e.name.clone()))),
@@ -179,14 +174,7 @@ fn constants(e: &ast::EnumDecl, span: Span) -> Vec<ast::Item> {
         if strings {
             continue;
         }
-        let value = match &v.discriminant {
-            Some(d) => match const_int(d) {
-                Some(n) => n,
-                None => return vec![],
-            },
-            None => next,
-        };
-        next = value.wrapping_add(1);
+        let Some(value) = value else { return vec![] };
         let key = || ident(value.to_string());
         object.push(ast::ObjectProp::KeyValue(key(), text(name)));
         names.push(ast::ObjectProp::KeyValue(key(), text(name)));

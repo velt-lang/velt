@@ -1,0 +1,13 @@
+export enum Level {
+  Low = 1,
+  High = 10,
+}
+
+export enum Tone {
+  Soft = "soft",
+  Loud = "loud",
+}
+
+export function levels() {
+  return Object.keys(Level).length;
+}
