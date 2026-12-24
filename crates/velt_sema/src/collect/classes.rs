@@ -95,6 +95,10 @@ fn overridden_methods(cx: &mut Ctx, adts: &[DefId]) -> (Overridden, Overrides) {
             let name = &m.decl.sig.name;
             let module = cx.adt(d).expect("ICE: adt").module;
             let key = cx.method_key(module, name, m.is_setter);
+            if m.is_static && m.is_override && base_static(cx, d, &key) {
+                // `static override make()`: a static is found by the class it is called on.
+                continue;
+            }
             let implements = !m.is_static && implements_abstract(cx, d, &key);
             if !m.is_override && !implements && (m.is_static || !std_override(cx, d, &key)) {
                 continue;
@@ -140,6 +144,25 @@ fn overridden_methods(cx: &mut Ctx, adts: &[DefId]) -> (Overridden, Overrides) {
 /// without it.
 fn std_override(cx: &Ctx, d: DefId, key: &str) -> bool {
     introducer(cx, d, key).is_some_and(|o| cx.declared_in_std(o))
+}
+
+/// Does an ancestor of `d` declare the static method `name`?
+fn base_static(cx: &Ctx, d: DefId, name: &str) -> bool {
+    let mut cur = base_of_def(cx, d);
+    // A class that extends itself is reported elsewhere.
+    for _ in 0..64 {
+        let Some(c) = cur else { break };
+        let own = cx.adt(c).is_some_and(|a| {
+            let key = crate::defs::static_key(name);
+            let m = a.methods.get(&key).or_else(|| a.methods.get(name));
+            m.is_some_and(|m| m.is_static)
+        });
+        if own {
+            return true;
+        }
+        cur = base_of_def(cx, c);
+    }
+    false
 }
 
 /// The ancestor of `d` (excluding `d`) that first declares the instance method `name` without

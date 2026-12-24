@@ -29,7 +29,7 @@ fn an_any_converted_to_an_array_is_an_array_view() {
     lowers(src);
     let p = std_src::check_src(src);
     assert!(is_live(&p, "std/lang/hooks/array_view::arrayViewNew"));
-    assert!(is_live(&p, "std/prelude/array_edit::T[].truncate"));
+    assert!(is_live(&p, "std/lang/hooks/array_view::mirrorCut"));
 }
 
 /// `gate` kept lowering's helpers for function values closed here: this program has no `any`.

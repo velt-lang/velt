@@ -293,7 +293,7 @@ impl FnCx<'_, '_> {
         }
         let seen = crate::object_copies::Seen::Spread(None);
         self.cx.object_copies.observe(h.ty, e.span, seen);
-        self.cx.note_copied_keys(h.ty);
+        self.cx.note_spread(h.ty);
         let h = match self.optional_source(h, e.span, lets) {
             Ok(fields) => return fields,
             Err(h) => h,
@@ -401,6 +401,9 @@ impl FnCx<'_, '_> {
         }
         if let Some(p) = &proxy {
             self.note_proxy_order(p, &mut out, e.span, lets);
+        }
+        if fields.is_empty() && crate::extra_keys::keeps(self.cx, d) {
+            self.fieldless_source = Some(base);
         }
         if let (Some(f), Some(_)) = (out.first_mut(), &order) {
             f.2.proxy = order;

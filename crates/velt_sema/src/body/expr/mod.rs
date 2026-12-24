@@ -46,6 +46,7 @@ mod lit_members;
 mod literal_canon;
 mod never_call;
 mod never_write;
+mod range_faults;
 mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
@@ -80,6 +81,7 @@ mod closure_finish;
 mod closure_members;
 mod closure_sig;
 mod coerce;
+mod coerce_fns;
 mod coerce_generic;
 mod coerce_mismatch;
 mod coerce_vars;
@@ -195,6 +197,7 @@ mod hook_call;
 pub(crate) mod iface_adapt;
 pub(crate) mod iface_adapt_dynamic;
 mod iface_adapt_fns;
+mod iface_adapt_never;
 mod iface_adapt_promise;
 pub(crate) mod iface_adapt_slots;
 mod iface_call;
@@ -223,6 +226,7 @@ mod joined_nothings;
 mod js_list;
 mod json_callbacks;
 mod json_layout;
+mod json_value;
 pub(crate) mod jsx;
 mod kept_casts;
 mod key_casts;
@@ -238,10 +242,12 @@ mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
 mod species;
+mod timer_task;
 mod tuple_to_array;
 mod tuple_view_cast;
 pub(crate) use literal_this::{is_arrow, stored_method_error, StoredWhy};
 mod hidden_entry;
+mod json_errors;
 mod literal_types;
 mod literal_union_cast;
 mod literal_union_compare;
@@ -259,6 +265,7 @@ mod member_fields;
 mod member_keys;
 mod method;
 mod method_call;
+mod method_default;
 mod method_optional_call;
 mod method_value;
 mod mixed_array;
@@ -412,6 +419,8 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 mod unset_tests;
+mod value_of;
+mod viewed_elements;
 pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
@@ -586,7 +595,7 @@ impl FnCx<'_, '_> {
             A::This => self.this_expr(want, span),
             A::Super => {
                 self.cx.err(
-                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)` or `super[Symbol.split](...)`",
+                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)`, `super.x` of an accessor or `super[Symbol.split](...)`",
                     span,
                 );
                 self.error_expr(span)
@@ -644,6 +653,9 @@ impl FnCx<'_, '_> {
             {
                 self.undefined_or(&args[0], &args[1], exp, span)
             }
+            A::Call { callee, args, .. } if matches!(&callee.kind, A::Ident(i) if i.name == super::REST_SYMBOLS) => {
+                self.rest_symbols((&args[0], &args[1]), &args[2..], span)
+            }
             // `Object.assign` onto a variable or field path gives that place itself, used as
             // the consumer wants it (`const r = Object.assign(t, s)` names `t`'s object).
             A::Call {
@@ -681,7 +693,10 @@ impl FnCx<'_, '_> {
             }
             A::New { class, args } => {
                 let outer = self.note_never_args(args);
+                let written = self.cx.fn_sites.value_args.len();
+                self.note_written_args(class, args);
                 let h = self.new_expr(class, args, exp, span);
+                self.cx.fn_sites.value_args.truncate(written);
                 self.f.never_args = outer;
                 // Keys holding an overload set would compare by identity (`overload_sets.rs`).
                 match self.reject_set_keys(h.ty, span) {
@@ -709,7 +724,7 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => match self
                     .ctor_name_read(object, prop, span)
-                    .or_else(|| self.ctor_value_read(object, prop, span))
+                    .or_else(|| self.ctor_value_read(object, prop, *optional, span))
                 {
                     Some(h) => h,
                     None if prop.name.starts_with("[Symbol.") => {
@@ -727,7 +742,11 @@ impl FnCx<'_, '_> {
                 more,
                 optional,
             } => match more.is_empty() {
-                true => self.index_expr(object, index, *optional, exp, want, span),
+                true => {
+                    let h = self.index_expr(object, index, *optional, exp, want, span);
+                    self.note_keyed_read(object, index, &h);
+                    h
+                }
                 false => self.multi_index_expr(object, index, more, *optional, span),
             },
             A::Arrow { .. } => self.closure(e, exp, true),

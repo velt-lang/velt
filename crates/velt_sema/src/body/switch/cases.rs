@@ -59,6 +59,55 @@ pub(super) struct Scrut {
 }
 
 impl FnCx<'_, '_> {
+    /// [`Self::scrutinee`], where a value that a test narrowed may have changed since
+    /// (`checked_copies`): the value as it is, which goes to `default`, or past the `switch`, when
+    /// no case takes it (#6099). The bodies still read it as what the test left. Two take the checked
+    /// value: a `switch` without `default` that covers it, as nothing says what comes after another,
+    /// and one on the `typeof` of one member of a union, as the cases of the others' tags match none.
+    pub(super) fn scrutinee_as_is(
+        &mut self,
+        disc: &ast::Expr,
+        has_default: bool,
+        pre: &mut Vec<hir::Stmt>,
+    ) -> Scrut {
+        let read = match &strip_parens(disc).kind {
+            ast::ExprKind::Unary {
+                op: ast::UnaryOp::TypeOf,
+                expr,
+            } => Some(&**expr).filter(|x| !self.one_member(x)),
+            // `switch (j.kind)` of a copy `j`, which JavaScript reads of any object.
+            ast::ExprKind::Member {
+                object,
+                optional: false,
+                ..
+            } if self.one_member(object) => Some(&**object),
+            _ => Some(disc),
+        };
+        let Some(read) = read.filter(|_| self.has_breakable_narrowing()) else {
+            return self.scrutinee(disc, pre);
+        };
+        if !self.may_read_cleared(read) || !(has_default || self.is_open_value(read)) {
+            return self.scrutinee(disc, pre);
+        }
+        self.used_as_is(read, |s| s.scrutinee(disc, pre))
+    }
+
+    /// Is `e` a variable of a union that isn't nullable, narrowed to some of its members?
+    fn one_member(&mut self, e: &ast::Expr) -> bool {
+        self.named_local(e).is_some_and(|l| {
+            let ty = self.local_ty(l);
+            self.cx.union_def(ty).is_some() && self.allowed_members(l).is_some()
+        })
+    }
+
+    /// Is `e` a string or a number, whose values no cases cover?
+    fn is_open_value(&mut self, e: &ast::Expr) -> bool {
+        self.peek_ty(e).is_some_and(|t| {
+            let t = self.cx.ty.core(t).unwrap_or(t);
+            t == self.cx.ty.str_ || self.cx.lit_value(t).is_none() && self.cx.ty.is_numeric(t)
+        })
+    }
+
     /// Check the `switch` discriminant; statements storing a temporary go to `pre`.
     pub(super) fn scrutinee(&mut self, disc: &ast::Expr, pre: &mut Vec<hir::Stmt>) -> Scrut {
         let what = source_text(disc);
@@ -99,6 +148,10 @@ impl FnCx<'_, '_> {
                     return self.value_scrut(tag, None, what, pre);
                 }
                 let x = self.expr(expr, None, Want::Borrow);
+                if self.json_valued(x.ty) {
+                    let x = self.json_value_as_any(x);
+                    return self.scrut(x, ScrutKind::TypeOf, None, what, pre);
+                }
                 let local = self.switched(expr);
                 self.scrut(x, ScrutKind::TypeOf, local, what, pre)
             }
@@ -391,7 +444,7 @@ impl FnCx<'_, '_> {
     }
 }
 
-pub(in crate::body) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
+pub(crate) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
     match &e.kind {
         ast::ExprKind::Paren(inner) => strip_parens(inner),
         _ => e,
