@@ -138,6 +138,9 @@ pub(crate) enum Glue {
     QueuedDrop,
     /// `(b)`: the `any[]` box `b`, its last reference, dropped in a loop (any_array_drop.rs).
     AnyArrayLoop,
+    /// `(p)`: the keys an object keeps that its type lacks (extra_keys.rs), not null, dropped:
+    /// out of the code that drops an object without any (drop.rs).
+    ExtrasDrop,
     ObjClone,
     ObjFormat,
     /// `(buf, obj, default) -> wrote`: `String(obj)` of a class with a `toString()` or a
@@ -301,6 +304,7 @@ impl Glue {
             Glue::CycleFree => "cyclefree",
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",
+            Glue::ExtrasDrop => "extrasdrop",
             Glue::ObjClone => "objclone",
             Glue::ObjFormat => "objformat",
             Glue::ObjToString => "objtostring",
@@ -386,6 +390,7 @@ impl Glue {
             | Glue::ObjDropDisposed
             | Glue::QueuedDrop
             | Glue::AnyArrayLoop
+            | Glue::ExtrasDrop
             | Glue::DynDrop
             | Glue::Transfer
             | Glue::TransferRoot
@@ -491,6 +496,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
+            Glue::ExtrasDrop => lw.extras_drop_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
             Glue::ObjFormat => lw.obj_format_body(a(0), args[1], a(2), ty),
             Glue::ObjToString => lw.obj_to_string_body(a(0), args[1], a(2), ty),
@@ -613,8 +619,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if matches!(g, Glue::AnyUnboxTry | Glue::AnyUnboxTryKept) {
             f.inline = vir::Inline::Never;
         }
-        // Runs for a proxy alone, out of the code that spreads a plain object (#5711).
-        if matches!(g, Glue::SpreadCopy) {
+        // Run for a proxy alone, out of the code that spreads a plain object (#5711), and for an
+        // object with kept keys alone (#5360).
+        if matches!(g, Glue::SpreadCopy | Glue::ExtrasDrop) {
             f.inline = vir::Inline::Never;
             f.rare = true;
         }

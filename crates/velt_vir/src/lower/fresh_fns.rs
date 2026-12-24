@@ -136,7 +136,7 @@ impl Cx<'_> {
                     .any(|t| self.fn_key(*t).as_ref() == Some(k))
                     || self.facts.generic_any_keys.contains(k)
             };
-            let dynamic = self.facts.any_identity && keys.iter().any(held);
+            let dynamic = self.facts.any_identity.get() && keys.iter().any(held);
             if !typed && !dynamic {
                 continue;
             }

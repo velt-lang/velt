@@ -1,0 +1,212 @@
+// velt/net (tests): damaged input for the readers of HPACK header blocks, WebSocket frames and
+// multipart forms, run by `velt test std/`. Each reads the same bytes the same wherever they lie or
+// however they arrive, within its limits. More rounds, or others: `VELT_FUZZ_ROUNDS` and
+// `VELT_FUZZ_SEED` (fuzz/README.md).
+import { utf8Encode } from "velt/encoding";
+import { FormData, parseForm } from "velt/net/http/fetch/form";
+import { FieldList } from "velt/net/http/h2/field_list";
+import { FrameWriter } from "velt/net/http/h2/frame_writer";
+import { HpackDecoder } from "velt/net/http/h2/hpack_decoder";
+import { HpackEncoder } from "velt/net/http/h2/hpack_encoder";
+import { OP_BINARY, OP_CLOSE, OP_CONT, OP_PING, OP_TEXT } from "velt/net/websocket/frame";
+import { Reader } from "velt/net/websocket/reader";
+import { BINARY, CLOSE, CLOSED, FAIL, PING, READ, TEXT } from "velt/net/websocket/step";
+import { describe, expect, it } from "velt/test";
+
+function rounds(): number {
+  return Number(process.env["VELT_FUZZ_ROUNDS"] ?? "3000");
+}
+
+/** A small deterministic generator (xorshift), so that a failure reproduces. */
+class Rng {
+  private state: u64 = Number(process.env["VELT_FUZZ_SEED"] ?? "619219") as u64;
+
+  below(n: usize): i64 {
+    this.state ^= this.state << 13;
+    this.state ^= this.state >> 7;
+    this.state ^= this.state << 17;
+    return (this.state % ((n == 0 ? 1 : n) as u64)) as i64;
+  }
+}
+
+/** `bytes` with one to three changes: a bit flipped, a byte put in, a stretch cut or doubled. */
+function damaged(rng: Rng, bytes: u8[]): u8[] {
+  let out = bytes.slice(0);
+  for (let changes = rng.below(3); changes >= 0; changes--) {
+    const at = rng.below(out.length);
+    const to = at + rng.below(9);
+    const kind = rng.below(5);
+    if (kind <= 1 && out.length > 0) {
+      out[at] ^= (1 << rng.below(8)) as u8;
+    } else if (kind == 2) {
+      const some: u8[] = [0, 0x20, 0x7f, 0x80, 0xff, 0x0d, 0x0a, 0x3b];
+      out = [...out.slice(0, at), some[rng.below(some.length)], ...out.slice(at)];
+    } else if (kind == 3) {
+      out = out.slice(0, at).concat(out.slice(to));
+    } else {
+      out = out.slice(0, to).concat(out.slice(at));
+    }
+  }
+  return out;
+}
+
+/** What the header blocks decode to, each behind and before the byte `beside`, in one table. */
+function fields(blocks: u8[][], beside: u8): string {
+  const decoder = new HpackDecoder();
+  const list = new FieldList();
+  let all = "";
+  for (const block of blocks) {
+    const n = block.length as i64;
+    const around = new Array<u8>(16).fill(beside);
+    const src = [...around, ...block, ...around];
+    list.clear();
+    if (!decoder.decode(src, 16, 16 + n, list)) {
+      return `${all}|invalid`;
+    }
+    all += `|${JSON.stringify(list.pairs())}${list.overflow}`;
+    expect(list.size <= decoder.maxListSize).toBe(true);
+    expect(decoder.table.size <= 4096).toBe(true);
+  }
+  return all;
+}
+
+describe("damaged HPACK blocks", () => {
+  it("decode the same whatever lies beside them, within the limits", () => {
+    const encoder = new HpackEncoder();
+    const blocks: u8[][] = [];
+    for (const path of ["/", "/a?b=c", `/${"long".repeat(60)}`]) {
+      const out = new FrameWriter();
+      encoder.begin(out);
+      encoder.request(out, "GET", "https", "example.com", path);
+      encoder.field(out, "x-first", "one value");
+      encoder.field(out, "cookie", "a=b; c=\u{e9}");
+      encoder.field(out, "x-first", "one value");
+      blocks.push(out.buf.slice(0, out.length));
+    }
+    expect(fields(blocks, 0)).not.toContain("invalid");
+    const rng = new Rng();
+    let valid = 0;
+    for (let i = 0; i < rounds(); i++) {
+      const some = blocks.slice(0);
+      const which = rng.below(some.length);
+      some[which] = damaged(rng, some[which]);
+      const got = fields(some, 0);
+      if (got != fields(some, 0xff)) {
+        expect(`${JSON.stringify(some)}: ${fields(some, 0xff)}`).toBe(got);
+      }
+      valid += got.includes("invalid") ? 0 : 1;
+    }
+    // Neither all refused nor all taken.
+    expect(valid).toBeGreaterThan(rounds() / 20);
+    expect(valid).toBeLessThan(rounds());
+  });
+});
+
+/** A masked frame, as a client sends it. */
+function frame(op: i64, fin: bool, payload: u8[]): u8[] {
+  const n = payload.length;
+  const out: u8[] = [((fin ? 0x80 as i64 : 0) | op) as u8];
+  if (n < 126) {
+    out.push((0x80 | n) as u8);
+  } else {
+    out.push(0xfe, (n >> 8) as u8, n as u8);
+  }
+  const mask: u8[] = [1, 2, 3, 4];
+  out.push(...mask);
+  for (let i: usize = 0; i < n; i++) {
+    out.push(payload[i] ^ mask[i & 3]);
+  }
+  return out;
+}
+
+/** Everything a server's reader makes of `bytes`, which arrive in pieces that end at `cuts`. */
+function messages(bytes: u8[], cuts: i64[]): string {
+  const reader = new Reader(true, []);
+  let from: i64 = 0;
+  let next: usize = 0;
+  let all = "";
+  while (true) {
+    const step = reader.next(false);
+    if (step.kind == READ) {
+      const to = next < cuts.length ? cuts[next] : (bytes.length as i64);
+      next++;
+      if (to > from || next > cuts.length) {
+        // No more bytes: the stream's end.
+        reader.feed(bytes.slice(from, to));
+        from = to;
+      } else {
+        reader.abandon();
+      }
+      continue;
+    }
+    if (step.kind == CLOSED) {
+      return all;
+    }
+    expect([BINARY, TEXT, PING, CLOSE, FAIL].includes(step.kind)).toBe(true);
+    all += `|${step.kind} ${step.code} ${step.text} ${step.data.join(",")}`;
+  }
+}
+
+describe("damaged WebSocket frames", () => {
+  it("give the same messages at once and in pieces", () => {
+    const text = utf8Encode("héllo wörld ".repeat(3));
+    const streams: u8[][] = [
+      [
+        ...frame(OP_TEXT, true, text),
+        ...frame(OP_PING, true, [1, 2]),
+        ...frame(OP_CLOSE, true, [3, 232]),
+      ],
+      [
+        ...frame(OP_TEXT, false, text.slice(0, 2)),
+        ...frame(OP_PING, true, []),
+        ...frame(OP_CONT, false, text.slice(2, 9)),
+        ...frame(OP_CONT, true, text.slice(9)),
+        ...frame(OP_CLOSE, true, []),
+      ],
+      [...frame(OP_BINARY, true, new Array<u8>(200).fill(7)), ...frame(OP_TEXT, true, text)],
+    ];
+    const rng = new Rng();
+    let failed = 0;
+    for (let i = 0; i < rounds(); i++) {
+      const bytes = damaged(rng, streams[rng.below(streams.length)]);
+      const cuts = [rng.below(bytes.length), rng.below(bytes.length), rng.below(bytes.length)];
+      cuts.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      const whole = messages(bytes, []);
+      const pieces = messages(bytes, cuts);
+      if (whole != pieces) {
+        expect(`${JSON.stringify(bytes)} cut at ${cuts}: ${pieces}`).toBe(whole);
+      }
+      failed += whole.includes(`|${FAIL} `) ? 1 : 0;
+    }
+    expect(failed).toBeGreaterThan(rounds() / 20);
+    expect(failed).toBeLessThan(rounds());
+  });
+});
+
+describe("damaged multipart forms", () => {
+  it("are refused, or give parts no longer than the body", () => {
+    const body = utf8Encode(
+      "--b0\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\none\r\n" +
+        "--b0\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x.txt\"\r\n" +
+        "Content-Type: text/plain\r\n\r\ntwo\r\n--b0\r\n" +
+        "Content-Disposition: form-data; name=\"a\"\r\n\r\n\r\n--b0--\r\n",
+    );
+    const rng = new Rng();
+    let refused = 0;
+    for (let i = 0; i < rounds(); i++) {
+      const bytes = damaged(rng, body);
+      try {
+        const form: FormData = parseForm(bytes, "multipart/form-data; boundary=b0");
+        let size: usize = 0;
+        for (const [name, value] of form.entries()) {
+          size += name.length + (typeof value == "string" ? value.length : value.size as usize);
+        }
+        expect(size).toBeLessThanOrEqual(bytes.length);
+      } catch (e) {
+        refused++;
+      }
+    }
+    expect(refused).toBeGreaterThan(rounds() / 20);
+    expect(refused).toBeLessThan(rounds());
+  });
+});
