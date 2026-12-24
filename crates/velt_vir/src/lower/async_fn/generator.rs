@@ -718,7 +718,8 @@ impl FnLower<'_, '_> {
         }
         let f = self.cx.func(Work::AsyncDrop(gen.def, gen.targs.clone()));
         let a = self.addr(place);
-        self.call(vir::Callee::Func(f), vec![a], None, false);
+        // Its `finally` blocks are code of the program, and the frame may be one a drop drops.
+        self.held_from_collecting(|lw| lw.call(vir::Callee::Func(f), vec![a], None, false));
     }
 
     /// Where a loop over a direct call of the sync generator `def` is left, what its generator is
