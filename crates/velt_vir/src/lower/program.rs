@@ -24,6 +24,7 @@ impl<'h> Cx<'h> {
             hir,
             prelude_proxy: None,
             view_fn: None,
+            nothing_carrier: None,
             fn_views: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),

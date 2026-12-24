@@ -101,6 +101,12 @@ impl FnCx<'_, '_> {
         if matches!(i, I::AnyGet | I::AnyIndex | I::AnySet | I::AnySetIndex) {
             self.f.any_reads += 1;
         }
+        if i == hir::Intrinsic::AnyIndex && !std {
+            // What `o[i]` is where `o` holds a string (velt_vir `any_index_body`).
+            let hook = &velt_common::std_hooks::HOOKS
+                [velt_common::std_hooks::hook_index::any_string_index];
+            self.cx.hook_fn(hook, span);
+        }
         if i == hir::Intrinsic::AnyGet {
             match args.get(1).map(|k| &k.kind) {
                 Some(H::Lit(hir::Lit::Str(name))) => self.note_named_read(&name.clone()),
@@ -342,6 +348,10 @@ impl FnCx<'_, '_> {
         let Some(impl_index) = self.cx.any_impl() else {
             return h;
         };
+        // What names a refused write through it, where the target may have a getter alone.
+        if self.program_getter_only() {
+            self.cx.set_refusal(span);
+        }
         // No write is noted here: every write that reaches the target through a proxy starts
         // at a write the program's own code makes (`p.k = v`, `Reflect.set`), noted there.
         self.cx.note_dyn_members(self.body_def);

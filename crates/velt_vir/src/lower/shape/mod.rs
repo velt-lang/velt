@@ -49,6 +49,7 @@ const PSEUDO_BASE: u32 = 0xC000_0000;
 const SHARED: &[&str] = &[
     velt_common::std_hook!(array_view_sync),
     velt_common::std_hook!(array_view_sync_at),
+    velt_common::std_hook!(array_view_sync_set),
     velt_common::std_hook!(array_view_sync_len),
     velt_common::std_hook!(array_view_flush),
     velt_common::std_hook!(array_view_flush_from),

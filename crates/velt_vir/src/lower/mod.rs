@@ -48,6 +48,7 @@ mod any_has_builtin;
 mod any_iface;
 mod any_index_key;
 mod any_index_match;
+mod any_kept;
 mod any_keys;
 mod any_known_source;
 mod any_length;
@@ -68,6 +69,7 @@ mod any_rest;
 mod any_set;
 mod any_set_site;
 mod any_subclass;
+mod any_symbol_fields;
 mod any_threw;
 mod any_to_record;
 mod any_try_set;
@@ -158,6 +160,7 @@ mod for_of_shared;
 mod foreign;
 mod frame_envs;
 mod keep_pretest;
+mod known_branch;
 mod known_calls;
 mod lent_read;
 mod lent_variant;
@@ -180,7 +183,9 @@ mod arg_moves;
 mod compound_assign;
 mod extern_args;
 mod extra_keys;
+mod extra_lists;
 mod extra_members;
+mod extra_spread;
 mod extra_tags;
 mod fn_rest_tuple;
 mod fn_shapes;
@@ -571,6 +576,8 @@ struct FnLower<'c, 'h> {
     /// from this index on (`consume_detached`). Those locals (the temporaries of a `Record`
     /// literal, ...) belong to no function body: declared at their `let` (`declare_init_local`).
     init_locals: Option<u32>,
+    /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
+    init_flagged: Vec<bool>,
     /// While lowering a class's constructor: the (concrete) class type, whose field
     /// initializers the constructor runs (ctor_init.rs).
     ctor_self: Option<TyId>,
@@ -620,6 +627,13 @@ struct FnLower<'c, 'h> {
     held_orders: Vec<held_order::HeldOrder>,
     /// How the spread source the next statement declares is read (spread_source.rs).
     spread_reads: Option<velt_sema::spread_sources::Reads>,
+    /// The spread literals whose kept keys an `Intrinsic::SpreadClaims` of the same span takes
+    /// (extra_spread.rs), each with its sources' hidden fields or-ed where those were read before.
+    spreads_late: Vec<(
+        velt_common::Span,
+        velt_sema::hir::spread_lit::SpreadLit,
+        Option<Operand>,
+    )>,
     /// The spreads' source variables declared so far.
     spread_vars: Vec<spread_source::SourceVar>,
     /// The body of a function of a user module or of a standard library module that calls
