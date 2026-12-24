@@ -233,7 +233,7 @@ impl FnCx<'_, '_> {
         if iface.is_none() && class.as_ref().is_some_and(|(_, args)| !args.is_empty()) {
             return false;
         }
-        if self.converts_to(x, m) || self.converts_to(m, x) {
+        if self.converts_to(x, m) || self.converts_to(m, x) || self.cx.never_call_view(x, m) {
             return true;
         }
         match (iface, class) {
@@ -261,7 +261,13 @@ impl FnCx<'_, '_> {
                 None => array,
             },
             TyKind::Dyn(..) => iface.is_some(),
-            _ => !array && self.cx.is_object_ty(x) && self.record_args(m).is_some(),
+            // A function with properties is a function in the `any`, which no record takes.
+            _ => {
+                !array
+                    && self.cx.is_object_ty(x)
+                    && !self.cx.is_callable_object(x)
+                    && self.record_args(m).is_some()
+            }
         }
     }
 
@@ -302,50 +308,6 @@ impl FnCx<'_, '_> {
         self.with_lets(lets, lit)
     }
 
-    /// The first of the elements `xs` that doesn't fit its position's type in `want` only for
-    /// being a function with properties that a member of that type sees as one whose call
-    /// can't be made (`never_call_view`): `(k, x, member)`. An assignment converts it, the same
-    /// function; a view doesn't read it back as that member yet (#5373).
-    pub(super) fn never_call_element(
-        &mut self,
-        xs: &[TyId],
-        want: &[TyId],
-    ) -> Option<(usize, TyId, TyId)> {
-        for (k, (&x, &w)) in xs.iter().zip(want).enumerate() {
-            if self.tuple_element_fits(x, w) {
-                continue;
-            }
-            let core = self.cx.ty.core(w).unwrap_or(w);
-            let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
-            if let Some(&m) = members.iter().find(|&&m| self.cx.never_call_view(x, m)) {
-                return Some((k, x, m));
-            }
-        }
-        None
-    }
-
-    /// Reports the tuple `found` as the view `expected` with element `k` of type `x` a
-    /// function with properties that `m` sees as one whose call can't be made (#5373). A new
-    /// array written in a literal converts the elements one by one.
-    pub(super) fn never_call_element_error(
-        &mut self,
-        expected: TyId,
-        found: &hir::Expr,
-        (k, x, m): (usize, TyId, TyId),
-    ) {
-        let what = self.value_name(found);
-        let (f, e) = (self.cx.display(found.ty), self.cx.display(expected));
-        let (x, m) = (self.cx.display(x), self.cx.display(m));
-        self.cx.error(
-            Diagnostic::error(
-                format!("using {what} (the tuple `{f}`) as `{e}` is not supported yet with a function with properties at other type arguments (#5373)"),
-                found.span,
-            )
-            .with_note(format!("element {k} is `{x}`, which converts to `{m}` as the same function, whose call can't be made; a read through the view doesn't give it back as one yet"))
-            .with_note("write its elements in a literal (`[t[0], t[1]]`), which converts each one"),
-        );
-    }
-
     /// Reports an existing tuple where a mutable array is expected (module docs), or a
     /// read-only one there is no view for (in generic code, [`Self::unread_elements`]), when its
     /// elements convert: `false` for any other mismatch.
@@ -353,16 +315,6 @@ impl FnCx<'_, '_> {
         let Some(arr) = self.array_member(expected) else {
             return false;
         };
-        if let (TyKind::Tuple(xs), TyKind::Array(elem)) = (
-            self.cx.ty.kind(found.ty).clone(),
-            self.cx.ty.kind(arr).clone(),
-        ) {
-            let want = vec![elem; xs.len()];
-            if let Some(off) = self.never_call_element(&xs, &want) {
-                self.never_call_element_error(expected, found, off);
-                return true;
-            }
-        }
         // Its type was reported already.
         if matches!(self.cx.ty.kind(found.ty), TyKind::Tuple(_)) && self.cx.ty.has_error(found.ty) {
             return true;
