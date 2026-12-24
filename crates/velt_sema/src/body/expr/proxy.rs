@@ -342,6 +342,10 @@ impl FnCx<'_, '_> {
         let Some(impl_index) = self.cx.any_impl() else {
             return h;
         };
+        // What names a refused write through it, where the target may have a getter alone.
+        if self.program_getter_only() {
+            self.cx.set_refusal(span);
+        }
         // No write is noted here: every write that reaches the target through a proxy starts
         // at a write the program's own code makes (`p.k = v`, `Reflect.set`), noted there.
         self.cx.note_dyn_members(self.body_def);
