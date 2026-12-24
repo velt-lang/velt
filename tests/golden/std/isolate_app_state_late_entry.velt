@@ -1,0 +1,18 @@
+// error: E2 (#5224): `main` called again runs what is written before its install after it.
+import { installOnWorkers } from "velt/task";
+
+let config = "a";
+let runs = 0;
+
+async function again(): Promise<void> { await main(); }
+
+async function main(): Promise<void> {
+  if (runs > 0) {
+    config = "b";
+    return;
+  }
+  runs = 1;
+  const inst = installOnWorkers((k: string): string => `${config} ${k}`);
+  await again();
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")), config);
+}

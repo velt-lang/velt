@@ -374,6 +374,7 @@ type Props = {
             path: "main".into(),
             is_std: false,
             package: None,
+            worker_class: Default::default(),
             extra: false,
             file,
             ast,

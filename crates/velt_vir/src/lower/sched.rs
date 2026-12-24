@@ -360,7 +360,7 @@ impl FnLower<'_, '_> {
         if let Some(s) = observer_of(r) {
             self.cx.sched_does(s);
         }
-        if r == Job::AwaitTick {
+        if matches!(r, Job::AwaitTick | Job::AllTick) {
             self.cx.sched_does(STEPS);
         }
         let v = match (r, <[Operand; 5]>::try_from(args.clone())) {
@@ -455,6 +455,16 @@ impl FnLower<'_, '_> {
                             .op(),
                     )
                 }
+                (Job::AllTick, [cx, place, settled]) => {
+                    let cx = self.as_usize(cx.clone());
+                    let c = hooks::sched_all_tick(
+                        self,
+                        ty::USize::arg(cx),
+                        ty::U64::arg(place.clone()),
+                        ty::Bool::arg(settled.clone()),
+                    );
+                    Some(c.emit(self).op())
+                }
                 // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `Job::All` has no
                 // result drop.
                 (
@@ -541,6 +551,7 @@ impl FnLower<'_, '_> {
         args: &[velt_sema::hir::Expr],
         ret: velt_sema::hir::TyId,
     ) -> Operand {
+        let raw = std::mem::take(&mut self.raw_leaf);
         let ops: Vec<Operand> = args.iter().map(|a| self.expr(a)).collect();
         // `queueMicrotask` / a `then` callback's turn, and a `resolve` called later, observe
         // `await` steps (await_order.rs `OBSERVERS`, #3081).
@@ -608,8 +619,15 @@ impl FnLower<'_, '_> {
         };
         let d = self.temp(Ty::Ptr);
         self.assign(Place::local(d), Rvalue::Cast(fut, Ty::Ptr));
-        let rt = self.sub(ret);
-        self.owned_result(Some(d), rt)
+        self.leaf_promise(d, ret, raw)
+    }
+}
+
+impl super::Cx<'_> {
+    /// Is `d` one of the runtime's declarations [`FnLower::sched_extern`] calls?
+    pub(super) fn executor_extern(&self, d: velt_sema::hir::DefId) -> bool {
+        matches!(self.hir.def(d), velt_sema::hir::Def::ExternFn(x)
+            if EXTERNS.contains(&x.symbol.as_str()) && x.c.is_none())
     }
 }
 

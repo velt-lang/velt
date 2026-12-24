@@ -13,6 +13,7 @@ export const pkg: Package = {
   description: "Says hello",    // optional: one line, shown by `velt search`
   keywords: ["greeting"],       // optional: search words
   entry: "src/main.velt",       // optional: the default, inside the package
+  private: true,                // optional: `velt publish` refuses the package
   registry: "https://registry.example.com",  // optional: the root package's registry
   registries: { acme: "https://packages.acme.example" },  // optional: a root's own registry
   dependencies: {
@@ -155,9 +156,10 @@ two packages.
 
 ### A package std has taken over
 A program never has half of a package from each side, so only whole packages move. When std has a
-module at a dependency's name:
+module at a dependency's name (an `index.velt`, as its other files are internal;
+`packages/vpm/src/resolve/std_modules.velt`; `velt` asks the compiler where std is):
 - a **registry** dependency, direct or transitive, is dropped by the resolver, and `velt install` says
-  so: "`velt/x` is part of std in velt <version>: the dependency isn't used and can be removed". It
+  so for the package's own and its workspace members': "`velt/x` is part of std in velt <version>: the dependency isn't used and can be removed". It
   leaves the lockfile; under `--locked` a lock that still has it needs to be updated, and that error
   gives this reason. The entry may stay in `package.velt` for older toolchains;
 - a `path`, `git` or `url` dependency is an error, since dropping a source someone chose would hide
@@ -626,6 +628,9 @@ shows that as a warning. `velt registry serve` and `velt registry user|owner` wo
 ```ts ignore
 registry: "https://registry.example.com",
 ```
+- `private: true`: `velt publish` refuses the package before it builds or reads anything of it,
+  `--native-only` too, whichever registry it would go to. A package with it can still be a `path` or
+  `git` dependency. The client checks it, not the registry.
 - A root package's `registry` URL (or `$VELT_REGISTRY` set to an `http(s)://` URL, which takes
   precedence) replaces the default registry (and a `$VELT_REGISTRY` directory) for resolution, `velt
   add`, `velt install` and `velt publish`. Protocol (`velt registry serve`,
@@ -636,7 +641,7 @@ registry: "https://registry.example.com",
 - Users: `<dir>/.auth/users.json` maps user names to the `sha256:` of their tokens.
   While the file exists (even listing no users), every write without `Authorization: Bearer <a
   user's token>` (scheme case-insensitive) is 401; clients send the token `velt login` stored
-  for that registry, or `$VELT_REGISTRY_TOKEN` (`cli.md`), only to an `https://` registry or an
+  for that registry, or `$VELT_REGISTRY_TOKEN` when `$VELT_REGISTRY` names it (`cli.md`), only to an `https://` registry or an
   `http://` one on a loopback host (`localhost`, `127.0.0.0/8`, `[::1]`), and fail otherwise.
   Only a registry without the file is open: every write is allowed. The registry's files are
   replaced atomically (temporary file, synced, then renamed); on Unix `.auth/` is mode 0700.
@@ -651,12 +656,17 @@ registry: "https://registry.example.com",
   add/remove one (400 for an invalid package name, or a user name that isn't `[a-z0-9][a-z0-9_-]*`, 404
   for an unknown user or a user who isn't an owner, 409 for the last owner, 400 on a server without
   users).
-- Scopes ([packages/registry-core](../../../packages/registry-core/README.md) servers):
-  `@scope/name` packages at
-  `<url>/api/v1/@scope/name/…`. The first user to publish a package in a scope claims it; only its
-  owners add packages to it (`GET <url>/api/v1/scopes/<scope>/owners`, `PUT`/`DELETE
-  …/owners/<user>`, with the rules above). A registry directory keeps them at
-  `<dir>/@scope/name/`. `velt registry serve` (the Rust server) doesn't serve them.
+- Roots ("Who owns a name" above; `packages/registry-core/src/server/roots.velt`): the first user to
+  publish a package under a free root claims it, in the commit that publishes the package, so a
+  publish that fails claims nothing. 403 for a new package under a root the user doesn't own, for a
+  reserved root (`NameReservations`), and for one root more than the registry lets an account claim
+  (`AuthProvider.rootLimit`; `velt registry serve` has no limit). A root has one spelling (400 for
+  another). On a server without users roots have no owners.
+- Clashes ("Clashes" above; `server/clashes.velt`): a publish that would give one path to a package
+  and to a module of another is a 409, and so is bringing back a yanked version that would. Yanking is
+  never refused.
+- `velt registry serve` reserves `velt` and `velvet` once it has users: an administrator gives one out
+  with `velt registry owner add velt <user>`, before any package is published under it.
 - Yank: index entries gain `"yanked": true` (absent when false). `PUT`/`DELETE
   <url>/api/v1/<name>/<version>/yank` set/clear it (owners). Resolution never selects a yanked
   version unless the lockfile pins it; yanked versions stay downloadable.

@@ -27,7 +27,23 @@ function divided(at: Vec2i): Vec2i {
   return at / vec2i(2, 0);
 }
 
+@gpu
+function which(x: Vec3f): Vec3b {
+  return x.gt(0);
+}
+
+struct Told {
+  all: Marked;
+}
+
+@gpu
+function told(x: Vec3f): Told {
+  return { all: { at: x, on: x.gt(0) } };
+}
+
 function main() {
+  gpuCode(which);
+  gpuCode(told);
   gpuCode(passed);
   const small = vec3f(1, 2, 3).lt(vec2f(1, 2));
   const mixed = vec2i(1, 2) + vec2f(1, 2);
