@@ -70,13 +70,16 @@ pub(crate) struct Retries {
     places: Vec<Span>,
     /// The mixed array literals `as const` that are tuples.
     tuples: Vec<Span>,
+    /// With those that errors are still about (`Step::FewerTuples`), if there are any.
+    all_tuples: Vec<Span>,
     /// A check with tags has been made.
     tagged: bool,
 }
 
 /// Did the check that ended in `cx` note anything that a check after it could read otherwise?
 pub(crate) fn may_ask(cx: &Ctx) -> bool {
-    let tags = !cx.tag_tests.found().is_empty();
+    // Tags are asked for only among literals that could keep their types.
+    let tags = !cx.tag_tests.found().is_empty() && cx.objects.kept_literals.has_candidates();
     tags || cx.objects.kept_literals.may_ask() || number_reads::noted(cx)
 }
 
@@ -164,6 +167,10 @@ impl Retries {
                 }
                 Step::TagsAndTuples => {
                     self.step = Step::Done;
+                    // An error that a tag causes may be about a tuple too, which was left out for it.
+                    if !self.all_tuples.is_empty() {
+                        self.tuples = std::mem::take(&mut self.all_tuples);
+                    }
                     if self.tagged && !self.tuples.is_empty() {
                         return Some(self.with_tuples());
                     }
@@ -195,6 +202,7 @@ impl Retries {
                     self.step = Step::Tags(0);
                     let not = sources(cx, &errors(cx), &self.tuples, Reach::Variables);
                     if !not.is_empty() {
+                        self.all_tuples = self.tuples.clone();
                         self.tuples.retain(|s| !not.contains(s));
                         return Some(self.with_tuples());
                     }

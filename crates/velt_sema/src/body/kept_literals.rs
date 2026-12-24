@@ -255,6 +255,11 @@ impl KeptLiterals {
         !self.asked.is_empty() || self.guards.any() || !self.mixed.is_empty()
     }
 
+    /// Is there a literal or an array literal that could keep its literal types?
+    fn has_candidates(&self) -> bool {
+        !self.candidates.is_empty()
+    }
+
     fn at(&self, span: Span) -> Option<&Vec<LitValue>> {
         self.narrowed
             .iter()
