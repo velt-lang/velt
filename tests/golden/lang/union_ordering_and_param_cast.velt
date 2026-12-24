@@ -53,3 +53,12 @@ function flag<T extends Value>(name: string, fallback: T): T {
 }
 console.log(flag("port", 1) + 1, flag<string>("host", "").length, flag("tags", ["x"]).join("+"));
 console.log(flag("quiet", true), flag("missing", 5), flag<string[]>("none", []).length);
+
+// One side text: compared as text where the other holds one, else as numbers.
+const than = (u: string | number, s: string) => [u < s, s < u, u >= "m", "10" <= u];
+console.log(than("a", "b"), than(9, "10"), than(9, "x"), than("n", "m"));
+const after = <T extends string | number>(t: T, u: string | number) => (t > u ? "after" : "not");
+console.log(after("b", "a"), after(2, "10"), after("b", 1), after(3, 2));
+let reads = 0;
+const read = (v: string | number): string | number => (reads++, v);
+console.log(read("10") < read("9"), read(10) < read("9"), reads);
