@@ -23,7 +23,7 @@ pub(super) fn seed(cx: &mut Ctx) {
     cx.lazy.live.methods = None;
     // The root module is the program's even in std (a source generator's).
     let program: Vec<bool> = (cx.modules.iter().enumerate())
-        .map(|(m, sm)| (!sm.is_std && !sm.is_dependency) || m == cx.root)
+        .map(|(m, sm)| (!sm.is_std && !sm.is_dependency()) || m == cx.root)
         .collect();
     let exported: FxHashSet<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
     let any_live_type = !cx.lazy.live.adts.is_empty();
@@ -101,7 +101,7 @@ pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
         // declarations, there because std's unit holds all of std: an instance's body is live
         // once its generated function is (`live_units::mark_generated`).
         let for_std = m.path.starts_with(GENERATED_STD);
-        if (!m.is_std && !m.is_dependency && !for_std)
+        if (!m.is_std && !m.is_dependency() && !for_std)
             || module == cx.root
             || cx.c_exports.iter().any(|e| e.def == d)
         {

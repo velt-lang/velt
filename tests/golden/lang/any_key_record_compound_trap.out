@@ -1,0 +1,8 @@
+set alpha 2
+set beta 3
+set alpha 3
+set gone1 NaN
+set beta 4
+set beta 6
+set beta 7
+{ alpha: 3, beta: 7, gone1: NaN } [ 'alpha', 'beta' ]

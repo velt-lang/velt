@@ -1,0 +1,139 @@
+// `return null` in a `@gpu` function is a pixel without a colour: `discard` in the text. What a
+// library learns of it, and where the pixel goes on for those beside it, which take the level of a
+// texture from it.
+import { fract, gpu, gpuBlock, gpuCode, Texture2D, vec2f, vec4f } from "velt/gpu";
+import type { GpuCode, Sampler, Vec2f, Vec4f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Material {
+  tint: Vec4f;
+  cut: f32;
+  layers: u32;
+}
+
+struct Lamp {
+  power: f32;
+}
+
+/** Nothing is read behind it: the function ends there. */
+@gpu
+function holes(at: Vec2f): Vec4f | null {
+  if (fract(at.x * 2) > 0.5) {
+    return null;
+  }
+  return vec4f(at.x, at.y, 0, 1);
+}
+
+/** Either way ends the function, in a `?:` as well. */
+@gpu
+function round(at: Vec2f, power: f32): f32 | null {
+  const d = at.dot(at);
+  return d < 1 ? power * (1 - d) : null;
+}
+
+/** The second texture is read behind the first `null`; the loop is for pixels with a colour. */
+@gpu
+function leaf(
+  albedo: Texture2D,
+  detail: Texture2D,
+  smooth: Sampler,
+  material: Material,
+  lamps: readonly Lamp[],
+  at: Vec2f,
+): Vec4f | null {
+  const color = albedo.sample(smooth, at) * material.tint;
+  if (color.w < material.cut) {
+    return null;
+  }
+  const fine = detail.sample(smooth, at * 8);
+  let light: f32 = 0;
+  for (let k: u32 = 0; k < lamps.length; k++) {
+    light += lamps[k].power;
+  }
+  if (light == 0) {
+    return null;
+  }
+  return color * fine * light;
+}
+
+/** No loop behind the last read: nothing has to be left out. */
+@gpu
+function decal(a: Texture2D, b: Texture2D, smooth: Sampler, on: bool, at: Vec2f): Vec4f | null {
+  let color = vec4f(1, 1, 1, 1);
+  if (on) {
+    if (at.x < 0) {
+      return null;
+    }
+    color = a.sample(smooth, at);
+  }
+  return color * b.sample(smooth, at);
+}
+
+/** Under what is the same for every pixel all of them end, and a loop may follow. */
+@gpu
+function layered(a: Texture2D, smooth: Sampler, material: Material, at: Vec2f): Vec4f | null {
+  if (material.layers == 0) {
+    return null;
+  }
+  let color = material.tint;
+  for (let k: u32 = 0; k < material.layers; k++) {
+    color *= a.sample(smooth, at * (k as f32));
+  }
+  return color;
+}
+
+struct Images {
+  color: Vec4f;
+  glow: Vec4f;
+}
+
+/** Of several images none gets a colour. */
+@gpu
+function images(at: Vec2f): Images | null {
+  for (let k: u32 = 0; k < 4; k++) {
+    if (at.x == k as f32) {
+      return null;
+    }
+  }
+  return { color: vec4f(at.x, 0, 0, 1), glow: vec4f(0, at.y, 0, 1) };
+}
+
+function uses<F>(code: GpuCode<F>): void {
+  show(code);
+  const uniform = code.params.filter((p) => p.uniform).map((p) => p.name);
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value"));
+  const values = fields.map((f) => f.value);
+  const { name, pixelOnly, discards } = code;
+  const about = {
+    block: name,
+    variable: "gpu_block",
+    pixelOnly,
+    discards,
+    uniform,
+    ...block,
+    fields: values,
+  };
+  console.log(JSON.stringify(about));
+}
+
+const image = Texture2D.of(2, 1, [vec4f(0.5, 0.25, 1, 1), vec4f(1, 1, 1, 0.25)], []);
+const material: Material = { tint: vec4f(1, 1, 1, 1), cut: 0.5, layers: 1 };
+const lamps: Lamp[] = [{ power: 2 }, { power: 1 }];
+const nearest: Sampler = { filter: "nearest" };
+console.log(holes(vec2f(0.1, 0.5)), holes(vec2f(0.3, 0.5)));
+console.log(round(vec2f(0.5, 0.5), 2), round(vec2f(1, 1), 2));
+console.log(leaf(image, image, nearest, material, lamps, vec2f(0.25, 0)));
+console.log(leaf(image, image, nearest, material, lamps, vec2f(0.75, 0)));
+console.log(leaf(image, image, nearest, material, [], vec2f(0.25, 0)));
+console.log(decal(image, image, nearest, true, vec2f(0.25, 0)));
+console.log(decal(image, image, nearest, true, vec2f(-0.75, 0)));
+console.log(decal(image, image, nearest, false, vec2f(-0.75, 0)));
+console.log(layered(image, nearest, material, vec2f(0.25, 0)));
+console.log(layered(image, nearest, { ...material, layers: 0 }, vec2f(0.25, 0)));
+console.log(images(vec2f(0.5, 1)), images(vec2f(2, 1)));
+uses(gpuCode(holes));
+uses(gpuCode(round));
+uses(gpuCode(leaf));
+uses(gpuCode(decal));
+uses(gpuCode(layered));
+uses(gpuCode(images));

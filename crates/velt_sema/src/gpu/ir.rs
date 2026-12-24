@@ -354,6 +354,10 @@ pub(crate) enum StmtKind {
     /// Goes on with the innermost loop.
     Continue,
     Return(Option<Expr>),
+    /// The pixel gets no colour. It `leaves` the function, or goes on for those beside it.
+    Discard {
+        leaves: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -578,7 +582,7 @@ pub(crate) fn visit_stmts(stmts: &[Stmt], v: &mut dyn Visit) {
                 cases.iter().for_each(|c| visit_stmts(&c.body, v));
                 visit_stmts(other, v);
             }
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break | StmtKind::Continue | StmtKind::Discard { .. } => {}
         }
     }
 }

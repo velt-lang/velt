@@ -67,7 +67,7 @@ function checkListed(
     declared = e.message;
   }
   throw new VpmError(
-    `the registry \`${loc.describe()}\` lists other dependencies for \`${pkg.name}\` ${pkg.version.toString()} than its package.velt declares: the index has ${shownRequirements(listed)}, the package has ${declared}. The checksum covers the package, not the index, so it was not installed; report this to the registry's operators`,
+    `the registry \`${loc.forName(pkg.name).describe()}\` lists other dependencies for \`${pkg.name}\` ${pkg.version.toString()} than its package.velt declares: the index has ${shownRequirements(listed)}, the package has ${declared}. The checksum covers the package, not the index, so it was not installed; report this to the registry's operators`,
   );
 }
 
@@ -147,7 +147,7 @@ async function finish(
   const { loc, lockRoot, resolution, root, packages } = job;
   // A workspace's lock has no `allowNative`: each member has its own list.
   const allowed = job.members.length == 0 ? (root?.manifest.allowNative ?? []) : [];
-  const lockfile = lockfileOf(resolution, lockRoot, job.members, allowed);
+  const lockfile = lockfileOf(resolution, lockRoot, job.members, allowed, loc);
   const lockChanged = settleLock(existing, lockfile, job.pin, options);
   const dirs = await directories(loc, packages);
   if (root != null && job.members.length > 0) {
@@ -227,7 +227,7 @@ export async function installWorkspace(
   options: InstallOptions,
 ): Promise<Installed> throws VpmError {
   checkNoMemberLocks(workspace);
-  const loc = registry.withRegistry(workspace.file.registry);
+  const loc = registry.withRegistry(workspace.file.registry, workspace.file.registries);
   const existing = Lockfile.read(workspace.root);
   const manifests = new Map<string, Manifest>();
   for (const m of workspace.members) {
@@ -304,7 +304,7 @@ export async function install(
     );
   }
   const manifest = manifestAt(root);
-  const loc = registry.withRegistry(manifest.registry);
+  const loc = registry.withRegistry(manifest.registry, manifest.registries);
   const existing = Lockfile.read(root);
   const prefer = options.update ? null : existing;
   const resolution = await resolve(root, manifest, loc, prefer, options.target);

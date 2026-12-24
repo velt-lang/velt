@@ -363,12 +363,29 @@ fn an_accessor_of_an_object_literal_needs_a_key_the_compiler_knows() {
         })
         .collect();
     assert_eq!(names, ["b", "[KEY]", "[E.A]"]);
-    let run_time = "a getter or setter in an object literal needs a key the compiler knows";
-    assert_eq!(
-        errors("const o = { get [a + b]() { return 1; }, c: 1 };"),
-        vec![run_time]
-    );
-    assert_eq!(errors("const o = { set [f()](v) {} };"), vec![run_time]);
+    // A key that is an expression: a spread of `computedKey(key, objectGet(…))`.
+    let m = parse_ok("const o = { get [a + b]() { return 1; }, set [f()](v) {}, c: 1 };");
+    let ItemKind::Var(v) = &m.items[0].kind else {
+        panic!("not a constant");
+    };
+    let Some(ExprKind::Object(props)) = v.init.as_ref().map(|e| &e.kind) else {
+        panic!("not an object literal");
+    };
+    let called = |e: &Expr| match &e.kind {
+        ExprKind::Call { callee, args, .. } => match &callee.kind {
+            ExprKind::Ident(f) => (f.name.clone(), args.clone()),
+            _ => panic!("not a call by name"),
+        },
+        _ => panic!("not a call"),
+    };
+    for (p, f) in props.iter().zip([OBJECT_GET_FN, OBJECT_SET_FN]) {
+        let ObjectProp::Spread(e) = p else {
+            panic!("not a spread: {p:?}");
+        };
+        let (name, args) = called(e);
+        assert_eq!((name.as_str(), args.len()), (COMPUTED_KEY_FN, 2));
+        assert_eq!(called(&args[1]).0, f);
+    }
     assert_eq!(
         errors("const o = { get [Symbol.toStringTag]() { return \"x\"; } };"),
         vec!["a getter or setter named by a well-known symbol is not supported in an object literal yet: declare a class with it"]

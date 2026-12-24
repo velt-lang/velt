@@ -1,0 +1,152 @@
+// Roots under writes that race (src/server/roots.velt): of two claims only one user's commits, and a
+// change of a root's owners, another claim, a clashing package and a reservation made while a
+// publish is on its way are all seen by its commit.
+import { describe, expect, it } from "velt/test";
+import {
+  MemoryBlobStore,
+  MemoryMetadataDb,
+  MemoryNameReservations,
+  PackageChange,
+  RecordingCachePurge,
+  RegistryLimits,
+} from "../src/lib";
+import { file, TestRegistry } from "./_registry";
+
+// A database where another write can run first: `beforeCommit` once before the next commit.
+class RacingDb extends MemoryMetadataDb {
+  beforeCommit: (() => Promise<void>) | null = null;
+
+  override async commit(change: PackageChange): Promise<bool> {
+    const race = this.beforeCommit;
+    if (race != null) {
+      this.beforeCommit = null;
+      await race();
+    }
+    return await super.commit(change);
+  }
+}
+
+// A registry over `db`, keeping back what `reserved` holds.
+function over(db: RacingDb, reserved: MemoryNameReservations | null = null): TestRegistry {
+  return new TestRegistry(
+    new RegistryLimits(),
+    db,
+    new MemoryBlobStore(),
+    new RecordingCachePurge(),
+    reserved,
+  );
+}
+
+describe("roots under racing writes", () => {
+  it("claimed by two users at once go to one of them", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    const bob = r.user("bob");
+    const answers = await Promise.all([
+      r.publish("acme/x", "1.0.0", alice),
+      r.publish("acme/y", "1.0.0", bob),
+    ]);
+    const statuses = answers.map((a): i64 => a.status);
+    statuses.sort();
+    expect(statuses).toEqual([201, 403]);
+    const owners = (await r.db.root("acme"))?.owners ?? [];
+    expect(owners.length).toBe(1);
+    const winner = owners[0] == "alice" ? "acme/x" : "acme/y";
+    const loser = owners[0] == "alice" ? "acme/y" : "acme/x";
+    expect(await r.owners(winner)).toEqual(owners);
+    expect(await r.db.record(loser)).toBeNull();
+  });
+
+  it("refuse a claim when another user's commits first, spelled either way", async () => {
+    for (const other of ["my-org/y", "my_org/y", "my-org"]) {
+      const db = new RacingDb();
+      const r = over(db);
+      const alice = r.user("alice");
+      const bob = r.user("bob");
+      db.beforeCommit = async (): Promise<void> => {
+        expect((await r.publish(other, "1.0.0", alice)).status).toBe(201);
+      };
+      expect((await r.publish("my-org/x", "1.0.0", bob)).status >= 400).toBe(true);
+      expect(await r.db.record("my-org/x")).toBeNull();
+      expect((await r.db.root("my_org"))?.owners).toEqual(["alice"]);
+    }
+  });
+
+  it("refuse a new package of an owner removed while it was on its way", async () => {
+    const db = new RacingDb();
+    const r = over(db);
+    const alice = r.user("alice");
+    const bob = r.user("bob");
+    expect((await r.publish("acme/x", "1.0.0", alice)).status).toBe(201);
+    expect((await r.call("PUT", "acme/owners/bob", alice)).status).toBe(200);
+    db.beforeCommit = async (): Promise<void> => {
+      expect((await r.call("DELETE", "acme/owners/bob", alice)).status).toBe(200);
+    };
+    expect((await r.publish("acme/y", "1.0.0", bob)).status).toBe(403);
+    expect(await r.db.record("acme/y")).toBeNull();
+    // Nor does a new version by the root's right alone.
+    expect((await r.call("PUT", "acme/owners/bob", alice)).status).toBe(200);
+    db.beforeCommit = async (): Promise<void> => {
+      expect((await r.call("DELETE", "acme/owners/bob", alice)).status).toBe(200);
+    };
+    expect((await r.publish("acme/x", "1.1.0", bob)).status).toBe(403);
+  });
+
+  it("keep a new package when the owners only grew meanwhile", async () => {
+    const db = new RacingDb();
+    const r = over(db);
+    const alice = r.user("alice");
+    r.user("carol");
+    expect((await r.publish("acme/x", "1.0.0", alice)).status).toBe(201);
+    db.beforeCommit = async (): Promise<void> => {
+      expect((await r.call("PUT", "acme/owners/carol", alice)).status).toBe(200);
+    };
+    expect((await r.publish("acme/y", "1.0.0", alice)).status).toBe(201);
+  });
+
+  it("hold an account to its limit when it claims several at once", async () => {
+    const r = new TestRegistry();
+    r.auth.maxRoots = 2;
+    const alice = r.user("alice");
+    const names = ["one", "two", "three", "four"];
+    const answers = await Promise.all(
+      names.map((name: string) => r.publish(`${name}/x`, "1.0.0", alice)),
+    );
+    const statuses = answers.map((a): i64 => a.status);
+    statuses.sort();
+    expect(statuses).toEqual([201, 201, 403, 403]);
+    expect(await r.db.rootsClaimedBy("alice")).toBe(2);
+  });
+
+  it("refuse a claim reserved after the publish's checks", async () => {
+    const reserved = new MemoryNameReservations("https://example.test/ask");
+    const db = new RacingDb();
+    const r = over(db, reserved);
+    // Reserved, and claimed by whom it is for, before the commit.
+    db.beforeCommit = async (): Promise<void> => {
+      reserved.reserve("fresh", "reserved meanwhile", "carol");
+      expect((await r.publish("fresh/x", "1.0.0", r.user("carol"))).status).toBe(201);
+    };
+    expect((await r.publish("fresh/y", "1.0.0", r.user("mallory"))).status).toBe(403);
+    expect((await r.db.root("fresh"))?.owners).toEqual(["carol"]);
+  });
+
+  it("refuse a module and a package of one path published at once", async () => {
+    // Whichever of the two commits first, the other is refused.
+    for (const moduleFirst of [true, false]) {
+      const db = new RacingDb();
+      const r = over(db);
+      const alice = r.user("alice");
+      expect((await r.publish("acme", "1.0.0", alice)).status).toBe(201);
+      const withModule = (): Promise<i64> => r.publishFiles("acme", "2.0.0", alice, [
+        file("src/auth.velt", "export const A: i64 = 1;\n"),
+      ]);
+      const asPackage = async (): Promise<i64> =>
+        (await r.publish("acme/auth", "1.0.0", alice)).status;
+      db.beforeCommit = async (): Promise<void> => {
+        expect(await (moduleFirst ? withModule() : asPackage())).toBe(201);
+      };
+      expect(await (moduleFirst ? asPackage() : withModule())).toBe(409);
+    }
+  });
+});

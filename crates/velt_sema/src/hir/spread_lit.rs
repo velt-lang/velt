@@ -16,6 +16,15 @@ pub struct SpreadLit {
     /// type (an object conversion, a fresh object widened): the fields read from that variable
     /// to the object, each `(type, field index)`. It lists its keys as that object does.
     pub copied: Option<Vec<(DefId, u32)>>,
+    /// The parts of a spread literal, in `key_order::SPREAD_PLAN`'s form (without the marker),
+    /// each source among them: where one's type may keep keys it lacks (`crate::extra_keys`),
+    /// the new object takes those an object of it has (#5360). In an object made of another one
+    /// (`copied`), that one. Empty in any other literal.
+    pub kept: Vec<u32>,
+    /// Nothing between the reads of the sources and the end of the object (its fields' values, and
+    /// those set after it) runs code of the program: the kept keys may be looked for last, in one
+    /// test, as no write can come before it.
+    pub quiet: bool,
 }
 
 impl Expr {

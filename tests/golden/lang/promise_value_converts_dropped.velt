@@ -1,0 +1,87 @@
+// check: no leaks
+// Handlers of a converted promise run also where a combinator that waited for it first settled
+// through another input, and in their place among those of the promise it comes from (#6158).
+const log: string[] = [];
+
+async function num(steps: number, value: number): Promise<number> {
+  for (let i = 0; i < steps; i++) {
+    await null;
+  }
+  return value;
+}
+
+async function bad(steps: number): Promise<number> {
+  for (let i = 0; i < steps; i++) {
+    await null;
+  }
+  throw new Error("bad");
+}
+
+function add(what: string): () => void {
+  return () => {
+    log.push(what);
+  };
+}
+
+async function turns(name: string): Promise<void> {
+  for (let i = 0; i < 6; i++) {
+    await null;
+    log.push(String(i));
+  }
+  console.log(name + ": " + log.join(" "));
+  log.length = 0;
+}
+
+async function main(): Promise<void> {
+  {
+    const p: Promise<number | string> = num(3, 6);
+    const q: Promise<number | string> = num(2, 7);
+    Promise.race([p, q]).then((v) => log.push("race" + v));
+    log.push("p" + (await p));
+    await turns("race");
+  }
+  {
+    const p: Promise<number | string> = num(4, 1);
+    Promise.all([p, bad(1)]).catch(add("all"));
+    p.then(add("p1"));
+    p.finally(add("p2"));
+    await turns("all");
+  }
+  {
+    const p: Promise<number | string> = num(2, 1);
+    const q: Promise<number | string> = num(2, 2);
+    Promise.any([p, q]).then((v) => log.push("any" + v));
+    q.then(add("q1"));
+    q.then(add("q2"));
+    await turns("same turn");
+  }
+  {
+    const p: Promise<number | string> = num(2, 1);
+    Promise.race([p, p]).then((v) => log.push("race" + v));
+    p.then(add("p1"));
+    await turns("twice");
+  }
+  {
+    const own = num(2, 1);
+    const p: Promise<number | string> = own;
+    const w: Promise<number | string | null> = p;
+    own.then(add("own1"));
+    p.then(add("p1"));
+    p.then(add("p2"));
+    w.then(add("w1"));
+    w.then(add("w2"));
+    own.then(add("own2"));
+    await turns("both held");
+  }
+  {
+    const own = bad(1);
+    const p: Promise<number | null> = own;
+    own.catch(add("own1"));
+    p.catch(add("p1"));
+    p.catch(add("p2"));
+    own.catch(add("own2"));
+    await turns("rejected");
+  }
+}
+
+main();

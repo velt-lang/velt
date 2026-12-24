@@ -8,7 +8,6 @@
 
 use velt_syntax::ast;
 
-use super::eval_effects::Effects;
 use super::key_order_sites::{source_base, PlanItem, SourceAt};
 use super::written_order::Part;
 use crate::body::assigned::{assigned_in_expr, Assigned};
@@ -65,7 +64,7 @@ impl FnCx<'_, '_> {
         plan: &mut [PlanItem],
         lets: &mut Vec<hir::Stmt>,
     ) {
-        let Some(last) = parts.iter().rposition(|p| p.effects == Effects::Writes) else {
+        let Some(last) = parts.iter().rposition(|p| p.changes) else {
             return;
         };
         for s in sources.into_iter().filter(|s| s.part < last) {

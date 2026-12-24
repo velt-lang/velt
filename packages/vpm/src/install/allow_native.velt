@@ -15,10 +15,10 @@ import {
   Manifest,
   prefixMatches,
 } from "registry-core";
+import { sameDirectory } from "../files/real";
 import { manifestAt } from "../manifest/manifest_at";
 import { stringLiteral } from "../manifest/edit";
 import { ResolvedPackage, Source } from "../resolve/resolution";
-import { sameDirectory } from "../resolve/resolve";
 import { VpmError } from "../vpm_error";
 import { RootPackage } from "./installed";
 

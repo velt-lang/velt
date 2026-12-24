@@ -24,10 +24,10 @@ function by_place(a: Texture2D, by: Sampler, at: Vec2f): f32 {
   return 0;
 }
 
-// The same through a helper, and by a number that may come from the vertices.
+// The same through a helper, with a number beside it that could be the same for every pixel.
 @gpu
-function by_number(a: Texture2D, by: Sampler, at: Vec2f, k: u32): f32 {
-  return read_when(a, by, at, k == 1);
+function by_both(a: Texture2D, by: Sampler, at: Vec2f, k: f32): f32 {
+  return read_when(a, by, at, at.y > k);
 }
 
 @gpu

@@ -166,7 +166,7 @@ impl PackageResolver for MapResolver {
         self.0
             .get(name)
             .cloned()
-            .ok_or_else(|| vpm::graph::not_a_dependency(name))
+            .ok_or_else(|| vpm::graph::not_provided(name))
     }
 }
 
@@ -197,7 +197,7 @@ fn package_imports() {
     );
     assert_eq!(
         messages(&diags),
-        ["package `yaml` is not a dependency (add it with `velt add yaml`)"]
+        ["package `yaml` is not a dependency, and no npm package of that name was found (add it with `velt add yaml`, or install it into `node_modules`)"]
     );
 }
 
@@ -289,7 +289,7 @@ pub(super) struct AliasResolver(pub(super) PathBuf);
 
 impl PackageResolver for AliasResolver {
     fn dependency_root(&self, _importer: &Path, name: &str) -> Result<PathBuf, String> {
-        Err(vpm::graph::not_a_dependency(name))
+        Err(vpm::graph::not_provided(name))
     }
 
     fn path_alias(&self, _importer: &Path, spec: &str) -> Option<PathBuf> {
@@ -353,7 +353,7 @@ pub(super) struct JsxResolver(pub(super) String);
 
 impl PackageResolver for JsxResolver {
     fn dependency_root(&self, _importer: &Path, name: &str) -> Result<PathBuf, String> {
-        Err(vpm::graph::not_a_dependency(name))
+        Err(vpm::graph::not_provided(name))
     }
 
     fn jsx_import_source(&self, _importer: &Path) -> Option<String> {

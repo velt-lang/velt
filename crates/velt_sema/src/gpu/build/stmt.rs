@@ -71,6 +71,10 @@ impl Builder<'_, '_> {
             S::Return(_) if self.f.targets.iter().any(|t| t.split) => {
                 Err(self.leaves_split("return", s.span))
             }
+            S::Return(Some(e)) if self.f.colors => {
+                self.f.returns += 1;
+                self.return_color(e)
+            }
             S::Return(e) => {
                 let e = match e {
                     Some(e) => Some(self.expr(e)?.e),
