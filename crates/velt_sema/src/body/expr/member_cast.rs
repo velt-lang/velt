@@ -217,7 +217,7 @@ impl FnCx<'_, '_> {
     /// takes the asserted shape (`[["a", 1]] as [string, u8][]`), and must then be a `T`. A
     /// literal type (or a union with one, `"c" as "a" | "c" | null`) takes a value that converts
     /// to it as it is; a wider value (a `string` as `"a" | "b"`) would need a test.
-    fn type_assertion(
+    pub(super) fn type_assertion(
         &mut self,
         expr: &ast::Expr,
         (target, written): (TyId, &ast::TypeExpr),
@@ -229,7 +229,7 @@ impl FnCx<'_, '_> {
         if self.reject_flags_cast(expr, target, span) {
             return self.error_expr(span);
         }
-        if let Some(h) = self.fn_through_top(expr, target, want) {
+        if let Some(h) = self.fn_through_top(expr, (target, written), want, span) {
             return h;
         }
         if let Some(h) = self.empty_as_deferred(expr, target, span) {
