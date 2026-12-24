@@ -551,6 +551,10 @@ struct FnLower<'c, 'h> {
     ref_binds: pattern::RefBinds,
     /// While binding a pattern: does some code write a step on the way to the part?
     part_written: bool,
+    /// While binding a pattern to a copy nothing else reaches (matching.rs `let_pat`): 2 for the
+    /// copy itself, 1 for its parts, which no code can replace while their names live, and 0
+    /// further in, where another name of the pattern may lead (`{ a, a: { b } }`).
+    part_private: u8,
     /// While binding a pattern: what the code that runs while its names live writes (`None`:
     /// anything, replaceable.rs).
     part_stores: Option<std::rc::Rc<callee_stores::Stores>>,

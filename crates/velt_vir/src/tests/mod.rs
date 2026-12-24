@@ -59,6 +59,7 @@ mod module_append;
 mod mutex_held;
 mod numeric;
 mod param_attrs;
+mod pattern_parts;
 mod proxy_field_routes;
 mod rc_inline;
 mod read_own_called;

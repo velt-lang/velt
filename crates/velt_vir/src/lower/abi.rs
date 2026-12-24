@@ -101,6 +101,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             binds_copy: false,
             ref_binds: Default::default(),
             part_written: false,
+            part_private: 0,
             part_stores: None,
             instance: None,
             transfer_args: false,
