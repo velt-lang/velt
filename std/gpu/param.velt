@@ -8,7 +8,10 @@ export struct GpuParam {
   name: string;
   /** Its name in the text: a buffer's variable, which the library declares, or a parameter. */
   symbol: string;
-  /** `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number or `bool`, passed in the call. */
+  /**
+   * `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number, `bool` or struct, passed in the
+   * call.
+   */
   kind: "buffer" | "value";
   /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
   written: bool;
