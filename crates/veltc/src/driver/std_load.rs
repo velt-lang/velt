@@ -44,6 +44,7 @@ pub(super) fn load_options<'a>(
         // A check by units keeps std's declarations, bodies included, in std's unit, which a
         // later check by units checks again (its glue): they must be whole there.
         full_std_bodies: scope.units,
+        edit_room: None,
     }
 }
 

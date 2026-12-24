@@ -18,6 +18,7 @@ use velt_syntax::visit::{self, Visit};
 
 use super::object_builtins::strip_parens;
 use crate::body::FnCx;
+use crate::ctx::Ctx;
 use crate::hir::TyId;
 
 /// The array methods that put a value in.
@@ -31,13 +32,35 @@ impl FnCx<'_, '_> {
             return false;
         }
         if !self.cx.written_literals.contains_key(&m) {
-            let mut found = Found::default();
-            visit::walk_module(&self.cx.modules[m].ast, &mut found);
-            let spans = found.literals();
+            let spans = of_module(&self.cx.modules[m].ast);
             self.cx.written_literals.insert(m, spans);
         }
         self.cx.written_literals[&m].contains(&span)
     }
+}
+
+/// These array literals of module `ast`.
+fn of_module(ast: &ast::Module) -> FxHashSet<Span> {
+    let mut found = Found::default();
+    visit::walk_module(ast, &mut found);
+    found.literals()
+}
+
+/// The bodies at `edited` of module `m` changed (a kept check's reload, `crate::kept`): the
+/// literals are found again. Whether those of the module's other code are the same, whose checks
+/// read them.
+pub(crate) fn edited(cx: &mut Ctx, m: usize, edited: &[Span]) -> bool {
+    let Some(before) = cx.written_literals.get(&m) else {
+        return true;
+    };
+    let now = of_module(&cx.modules[m].ast);
+    let outside = |s: &&Span| !edited.iter().any(|e| e.lo <= s.lo && s.hi <= e.hi);
+    let others = |set: &FxHashSet<Span>| -> FxHashSet<Span> {
+        set.iter().filter(outside).copied().collect()
+    };
+    let same = others(before) == others(&now);
+    cx.written_literals.insert(m, now);
+    same
 }
 
 /// What holds an array: the variable or the member of that name.

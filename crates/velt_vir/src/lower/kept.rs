@@ -201,6 +201,7 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
     let own: FxHashSet<&str> = (new.defs.iter())
         .filter_map(|d| match d {
             hir::Def::Fn(f) if files.contains(&f.span.file) => Some(f.name.as_str()),
+            hir::Def::Global(g) if files.contains(&g.span.file) => Some(g.name.as_str()),
             _ => None,
         })
         .collect();

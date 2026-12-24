@@ -435,6 +435,7 @@ pub(crate) use key_tests::decide as key_reads_decide;
 pub use key_tests::{KeyBodies, KeyBody, KeyUse};
 pub(crate) use native_handle_args::CCall;
 pub(crate) use optional_chain::in_optional_chain;
+pub(crate) use written_literals::edited as written_literals_edited;
 
 impl FnCx<'_, '_> {
     /// Check `e` against `exp`, converting (`WrapSome`/`Upcast`/`ToDyn`) or reporting a mismatch.

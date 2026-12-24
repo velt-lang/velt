@@ -99,7 +99,10 @@ fn warm_inner(
                 return Ok(None);
             }
             // Loaded again below, from a session without the files read here.
-            Fast::Load => sess.sm = velt_common::SourceMap::new(),
+            Fast::Load => {
+                sess.sm = velt_common::SourceMap::new();
+                sess.edit_room = Some(velt_loader::EditRoom::of(cold_files));
+            }
         }
         let loaded = load_stage(sess, opts, &scope)?;
         // The modules the cold check loaded after the program's load (the std modules it
@@ -334,6 +337,7 @@ fn reparsed(
         }
     }
     let mut sm = velt_common::SourceMap::new();
+    let room = velt_loader::EditRoom::of(cold_files);
     let mut changed = vec![];
     for (id, f) in cold_files.files() {
         // Only the program's own modules are read again; the others are kept as they were.
@@ -344,10 +348,13 @@ fn reparsed(
         let Ok(now) = std::fs::read_to_string(&f.path) else {
             return Fast::Load;
         };
-        if now != f.text() {
-            changed.push(id);
+        if f.is_written(&now) {
+            sm.add_file(f);
+            continue;
         }
-        sm.add(f.path.clone(), now);
+        changed.push(id);
+        // A body that outgrew its room moves what follows it, which the kept check refuses.
+        room.add(&mut sm, &f.path, now);
     }
     sess.sm = sm;
     sess.std_files = (files.iter())

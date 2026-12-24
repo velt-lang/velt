@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::dev::edits::{located, located_since, Snapshot};
 use crate::driver::{self, BuildOptions, Session};
 
-use super::warm_harness::{by_content, mutate, Rng};
+use super::warm_harness::{by_content, lines, mutate, Rng};
 
 mod lazy_return;
 
@@ -31,6 +31,10 @@ struct Differential {
     /// The running version's sources (`Carried::own`): a body edited back to the kept check's
     /// text is still lowered again (`edits::located_since`).
     last_own: Option<Snapshot>,
+    /// The cold builds compared with have no room for edits (`velt_common::Room`): the program is
+    /// then the one of the text as written. Otherwise they have the kept build's, as names the
+    /// compiler makes (`<generator@1704>`) hold the offsets the room changes.
+    roomless: bool,
 }
 
 /// What one reload did.
@@ -104,6 +108,7 @@ impl Differential {
             spliced: 0,
             whole: None,
             last_own: None,
+            roomless: false,
         })
     }
 
@@ -145,7 +150,8 @@ impl Differential {
                 .map(|(p, t)| (p.as_str(), t.as_str()))
                 .collect();
             if let Some(next) = Differential::start(&now) {
-                *self = next;
+                let roomless = self.roomless;
+                *self = Differential { roomless, ..next };
             }
             return Reload::Refused(why);
         };
@@ -158,6 +164,9 @@ impl Differential {
         self.last_own = Some(Snapshot::of_build(&warm, &self.opts.input));
         let mut cold = Session::new();
         cold.counted_seed = Some(velt_vir::CountedSeed::default());
+        if !self.roomless {
+            cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
+        }
         let built = driver::compile_for_jit(&mut cold, &self.opts);
         let diags = cold.render_diagnostics();
         let built = built.unwrap_or_else(|e| panic!("warm, but cold fails: {e:?}\n{diags}"));
@@ -170,9 +179,9 @@ impl Differential {
         // lowering's), and numbers new static data after the kept data: compared without them.
         let comparable = |mut p: velt_vir::vir::Program| {
             velt_opt::remove_unused_functions(&mut p);
-            by_content(&p.to_string())
+            (by_content(&p.to_string()), lines(&p))
         };
-        let (warm, cold) = (comparable(program), comparable(built));
+        let ((warm, warm_lines), (cold, cold_lines)) = (comparable(program), comparable(built));
         if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
                 let dir = std::path::PathBuf::from(dir);
@@ -181,6 +190,13 @@ impl Differential {
             }
             let first = (warm.lines().zip(cold.lines())).find(|(w, c)| w != c);
             panic!("{files:?}: the warm program is not the cold one: {first:?}");
+        }
+        for (name, places) in &cold_lines {
+            let now = warm_lines.get(name).unwrap_or(places);
+            assert_eq!(
+                now, places,
+                "{files:?}: the line table of {name}, warm and cold"
+            );
         }
         Reload::Warm
     }
@@ -290,11 +306,7 @@ class T {
     let out = edit(setter, "this._v = x;", "this._v = x * 100;");
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
     let getter = edit(setter, "return this._v;", "return this._v + 1;");
-    // The getter is followed by the setter, which the longer edit moves.
-    assert!(
-        matches!(&getter[0], Reload::Refused(why) if why.contains("moves")),
-        "{getter:?}"
-    );
+    assert!(matches!(getter[0], Reload::Warm), "{getter:?}");
     let methods = "function main() { console.log(K.make(), new K().make()); }
 class K {
   static make(): number { return 1; }
@@ -328,10 +340,12 @@ fn two_bodies_edited_at_once_leave_the_others_alone() {
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
-/// An edit that changes a body's length moves what follows it in the file, whose kept code
-/// holds the old positions: refused. The last definition of a file moves nothing.
+/// An edit that changes a body's length takes it from the body's room: what follows in the file
+/// keeps its code, with the lines and columns it has now (in panics' texts and line tables,
+/// compared with the cold build's), whether the lines after it move or, on its own line, only
+/// columns. Longer and shorter, one after the other.
 #[test]
-fn a_length_changing_edit_refuses_unless_nothing_follows() {
+fn a_length_changing_edit_reloads_warm() {
     let src = "function a(): string {
   return \"x\";
 }
@@ -344,30 +358,160 @@ function main() {
   try { console.log(b([1, 2, 3, 4])); } catch (e) { console.log(String(e)); }
 }
 ";
-    refused(
-        &edit(
-            src,
-            "return \"x\";",
-            "const pad = 1;\n  return \"x\" + pad;",
-        ),
-        "moves",
-    );
-    // Even on its line: the next function's column moves.
-    let callback = "const handlers: Array<(n: number) => number> = [];
-function register(): void { handlers.push((n) => n + 1); } function f(): number { return 1; }
-function main() { register(); console.log(handlers[0](1), f()); }
+    let longer = src.replace("return \"x\";", "const pad = \"y\";\n\n  return pad;");
+    let shorter = src.replace("\n  return \"x\";\n", "return \"\";");
+    let as_written = |before: &str, edits: &[String]| {
+        let mut d = Differential::start(&[("main.velt", before)]).expect("the program builds");
+        d.roomless = true;
+        for e in edits {
+            let out = d.reload(&[("main.velt", e)]);
+            assert!(matches!(out, Reload::Warm), "{out:?}");
+        }
+    };
+    as_written(src, &[longer.clone(), shorter, longer, src.to_string()]);
+    let one_line = "const handlers: Array<(n: number) => number> = [];
+function register(): void { handlers.push((n) => n + 1); } function f(xs: number[]): number { return xs[0]; }
+function main() { register(); console.log(handlers[0](1), f([1])); }
 ";
-    let out = edit(
-        callback,
+    let edited = one_line.replace(
         "handlers.push((n) => n + 1);",
         "let k = 5; handlers.push((n) => n + k); k = 6;",
     );
-    refused(&out, "moves");
-    let last = "function main() { console.log(twice(2)); }
-function twice(n: number): number { return n * 2; }
+    as_written(one_line, &[edited, one_line.to_string()]);
+}
+
+/// A body that outgrows the room it has moves what follows it: refused, and the cold build that
+/// follows makes new room.
+#[test]
+fn an_edit_that_outgrows_its_room_refuses() {
+    let src = "function a(): number {
+  return 1;
+}
+function main() { console.log(a()); }
 ";
-    let out = edit(last, "return n * 2;", "const k = 2;\n  return n * k + 0;");
+    let grown = src.replace(
+        "return 1;",
+        &format!("/* {} */\n  return 2;", "x".repeat(5000)),
+    );
+    let more = grown.replace("return 2;", "const n = 2;\n  return n + 1;");
+    let out = reloads(src, &[grown, more]);
+    refused(&out, "moves");
+    assert!(matches!(out[1], Reload::Warm), "{out:?}");
+}
+
+/// An edit in a function literal of a variable's or static field's initializer checks that
+/// initializer again: a render function or a handler kept at module level, in the edited file
+/// or used from another.
+#[test]
+fn an_edit_in_an_initializers_function_literal_reloads_warm() {
+    let main = "import { App, on, T, add } from \"./app\";
+function main() {
+  console.log(App.draw(2), on.a(1), on.b(2), T.make(3), add(1, 2));
+}
+";
+    let app = "export class View {
+  f: (n: number) => string;
+  constructor(f: (n: number) => string) { this.f = f; }
+  draw(n: number): string { return this.f(n); }
+}
+export function view(f: (n: number) => string): View { return new View(f); }
+export const App = view((n) => {
+  const twice = [n].map((x) => x * 2);
+  return `<p>${twice[0]}</p>`;
+});
+export const on = { a: (n: number) => n + 1, b: (n: number) => { return n + 2; } };
+export class T { static make = (n: number): number => { return n * 3; }; }
+export const add = (a: number, b: number): number => a + b;
+export function last(xs: number[]): number { return xs[7]; }
+";
+    let edits = [
+        (
+            "  return `<p>",
+            "  const more = [1, 2].map((x) => x + n);\n  return `<b>${more[1]}</b><p>",
+        ),
+        ("n + 1,", "(n + 10) * 2,"),
+        ("return n + 2;", "const k = 4; return n + k;"),
+        ("return n * 3;", "return n * 30;"),
+        ("=> a + b;", "=> a - b - 1;"),
+    ];
+    let mut d = Differential::start(&[("main.velt", main), ("app.velt", app)]).expect("builds");
+    let mut now = app.to_string();
+    for (from, to) in edits {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("app.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
+        // (One more function passed to `map` is one more its parameter may be: lowered whole.)
+        let whole = d.whole.clone().unwrap_or_default();
+        assert_eq!(
+            whole.contains("may reach a function value"),
+            to.contains("map"),
+            "{from}: {whole}"
+        );
+    }
+    assert!(matches!(d.reload(&[("app.velt", app)]), Reload::Warm));
+}
+
+/// A module the source rewrites change (a generic arrow made a function, a parameter that is
+/// assigned): the edited code is checked as they leave it, here and in the functions beside it.
+#[test]
+fn an_edit_in_a_module_the_rewrites_change_reloads_warm() {
+    let src = "const id = <T>(x: T): T => x;
+function count(n: number): number {
+  n = n + 1;
+  const twice = () => { n = n * 2; };
+  twice();
+  return n;
+}
+function other(xs: number[]): number { return xs[1]; }
+function main() { console.log(id(\"a\"), count(1), other([1, 2])); }
+";
+    let out = edit(src, "return n;", "const more = 3;\n  return n + more;");
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
+    let out = edit(src, "return xs[1];", "return xs[0] + xs[1];");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
+}
+
+/// Which array literals hold any value is told by a whole module's code: an edit that first
+/// writes another function's array through `any` changes how that function is checked.
+#[test]
+fn an_edit_writing_anothers_array_through_any_refuses() {
+    let src = "function make(): any {
+  const d: any = [1, 2];
+  return d;
+}
+function main() {
+  const d: any = make();
+  console.log(d.length);
+}
+";
+    let out = edit(
+        src,
+        "console.log(d.length);",
+        "d[0] = \"s\"; console.log(d.length);",
+    );
+    refused(&out, "array literals");
+}
+
+/// What other code sees of a variable that holds a function literal: the type of what it gives,
+/// and what it throws. An edit that changes either refuses.
+#[test]
+fn an_edit_changing_what_a_function_literal_gives_or_throws_refuses() {
+    let src = "const f = (n: number) => { return n; };
+const g = (n: number) => { return n; };
+function main() {
+  console.log(f(1));
+  try { console.log(g(1)); } catch (e) { console.log(\"caught\"); }
+}
+";
+    let given = src.replacen("return n;", "return \"n\" + n;", 1);
+    refused(&reloads(src, &[given]), "sees of");
+    let thrown = src.replacen(
+        "g = (n: number) => { return n; }",
+        "g = (n: number) => { if (n > 0) throw new Error(\"x\"); return n; }",
+        1,
+    );
+    refused(&reloads(src, &[thrown]), "sees of");
 }
 
 /// What the source scans find of the whole program follows the edit: a generator's `throw`
