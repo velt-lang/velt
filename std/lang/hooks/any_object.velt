@@ -4,7 +4,7 @@
 // program that loads `Proxy` calls the versions in proxy_ops.velt instead, which ask a proxy's
 // traps (velt_sema `body/expr/proxy.rs`).
 
-import { anyDelete, anyIsPromise, anyReflectInfo } from "velt/lang/intrinsics";
+import { anyDelete, anyIsPromise, anyReflectInfo, share } from "velt/lang/intrinsics";
 import { arrayIndex } from "./record";
 import { RECORD_SET } from "velt/lang/hooks/keys";
 
@@ -76,7 +76,7 @@ export function restAny(o: any, taken: any): any {
 
 /**
  * `Object.hasOwn(o, k)` of an `any` (or `object`) `o`: one of its own enumerable keys, a
- * function's `length` and `name`, or an array's or string's `length` (a proxy's
+ * function's `length` and `name`, an error's `stack` and `message`, or an array's or string's `length` (a proxy's
  * `getOwnPropertyDescriptor` trap: velt/lang/hooks/proxy). A function asked for `"prototype"`
  * stops the program: not supported yet.
  */
@@ -87,6 +87,11 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
   }
   const k = key as string;
   if ((Array.isArray(o) || typeof o === "string") && k === "length") {
+    return true;
+  }
+  // An error's own `stack` and `message`, which are not enumerable. (One made without a message has
+  // none in Node; `new Error("")` is taken for one.)
+  if ((k === "stack" || k === "message") && errorHas(share(o), k)) {
     return true;
   }
   if (typeof o === "function") {
@@ -101,6 +106,14 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
     }
   }
   return Object.keys(o).includes(k);
+}
+
+/** Is `k` (`"stack"` or `"message"`) an own property of the error `o` holds, if it holds one? */
+function errorHas(o: any, k: string): boolean {
+  if (o instanceof Error) {
+    return k === "stack" || o.message !== "";
+  }
+  return false;
 }
 
 /**
