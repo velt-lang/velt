@@ -54,7 +54,9 @@ enum Run {
     /// Its number; in a loop over pixels ([`super::pixels`]) the column of its pixel.
     Number,
     Row,
-    /// The place of its pixel, both together.
+    /// The layer of its pixel in an array of textures.
+    Layer,
+    /// The place of its pixel, column and row together.
     Pixel,
 }
 
@@ -98,7 +100,17 @@ pub(super) struct Touched {
     /// The functions it calls: with what, and where.
     calls: Vec<(FuncId, Vec<Option<Passed>>, Span)>,
     /// The textures it writes, and where.
-    pub(super) texels: Vec<(Buffer, Option<Spot>, Span)>,
+    pub(super) texels: Vec<Texel>,
+}
+
+/// A pixel that is written.
+#[derive(Clone, Debug)]
+pub(super) struct Texel {
+    pub texture: Buffer,
+    pub at: Option<Spot>,
+    /// The layer, of an array of textures, and what is known of it.
+    pub layer: Option<Option<Line>>,
+    pub span: Span,
 }
 
 /// What is known of an argument.
@@ -127,6 +139,8 @@ struct Walk {
     tell: Option<String>,
     /// That of the rows in a loop over pixels.
     row: Option<String>,
+    /// That of the layers in one over an array of textures.
+    layer: Option<String>,
     bad: bool,
 }
 
@@ -249,18 +263,20 @@ impl Builder<'_, '_> {
         &mut self,
         root: Frame,
         func: FuncId,
-        (run, row): (VarId, Option<VarId>),
+        (run, row, layer): (VarId, Option<VarId>, Option<VarId>),
         name: Option<String>,
     ) -> R<FxHashMap<u32, u32>> {
         let f = &self.program.funcs[func.0];
         let step = |k: usize| match k {
             k if k == run.0 => Some(Run::Number.itself()),
             k if row.is_some_and(|r| r.0 == k) => Some(Run::Row.itself()),
+            k if layer.is_some_and(|l| l.0 == k) => Some(Run::Layer.itself()),
             _ => None,
         };
         let args: Vec<Option<Step>> = (0..f.params).map(step).collect();
         let mut w = Walk {
             row: row.map(|r| f.vars[r.0].name.clone()),
+            layer: layer.map(|l| f.vars[l.0].name.clone()),
             ..Walk::default()
         };
         let def = root.def;
@@ -336,9 +352,15 @@ impl Builder<'_, '_> {
             }
         };
         if let Some(name) = &w.tell {
-            for (texture, at, span) in &touched.texels {
-                if at.and_then(spot).is_none() {
-                    self.not_its_pixel(*texture, *span, name, w.row.as_deref());
+            for t in &touched.texels {
+                // In a loop over layers each turn has a layer, so a texture without is written twice.
+                let layer = match t.layer {
+                    Some(l) => step(l) == Some(Run::Layer.itself()),
+                    None => w.layer.is_none(),
+                };
+                if t.at.and_then(spot).is_none() || !layer {
+                    let names = (name.as_str(), w.row.as_deref(), w.layer.as_deref());
+                    self.not_its_pixel(t, names);
                     w.bad = true;
                 }
             }
