@@ -34,7 +34,7 @@ export function viewSet(target: any, key: string, value: any): boolean {
     target[i] = value;
     return true;
   }
-  return anyTrySet(target, key, value);
+  return anyTrySet<bool, any>(target, key, value);
 }
 
 /** `key in view`. */
