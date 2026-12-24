@@ -127,9 +127,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// `Promise.all(ps)` (see module docs): its wrapper state, boxed as a heap future.
     fn promise_all(&mut self, ps: &hir::Expr, ty: TyId) -> Operand {
-        let Some((w, slot)) = self.all_join(ps) else {
-            return unit();
-        };
+        match self.all_join(ps) {
+            Some((w, slot)) => self.all_boxed(w, slot, ty),
+            None => unit(),
+        }
+    }
+
+    /// The wrapper state `w` of a `Promise.all` (`all_join`) of type `ty`, boxed.
+    pub(super) fn all_boxed(&mut self, w: crate::vir::Local, slot: TyId, ty: TyId) -> Operand {
         let wa = self.cx.all_state_agg(slot);
         let (size, align) = self.cx.size_align(Ty::Agg(wa));
         let poll = cfunc(self.cx.func(Work::AllPoll(slot)));

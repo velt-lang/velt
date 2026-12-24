@@ -4,8 +4,8 @@
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, TyId};
 
-use super::program::work_target;
 use super::record::{self, Say};
+use super::work_defs::work_target;
 use super::{ice, Cx, Work};
 
 impl Cx<'_> {

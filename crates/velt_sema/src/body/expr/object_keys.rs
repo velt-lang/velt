@@ -374,7 +374,9 @@ impl FnCx<'_, '_> {
             _ => return names,
         };
         let ordered = (self.cx.adt(d)).is_some_and(|a| a.kind != AdtKind::Class && !a.c_struct);
-        if !ordered || keys == 0 {
+        // A type without fields has keys only where its objects keep some.
+        let some = |d| crate::extra_keys::keeps(self.cx, d);
+        if !ordered || (keys == 0 && !some(d)) {
             return names;
         }
         let x = self.mk(H::Local(l, hir::UseMode::Borrow), ty, span);

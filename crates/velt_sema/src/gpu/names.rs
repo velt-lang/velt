@@ -24,6 +24,8 @@ pub(crate) struct ProgramNames {
     roots: FxHashMap<DefId, (FuncId, Vec<String>)>,
     /// The fields of each struct.
     fields: Vec<Vec<String>>,
+    /// The number of elements of each constant.
+    tables: Vec<usize>,
 }
 
 fn field(fields: &[Vec<String>], s: StructId, k: u32) -> String {
@@ -57,6 +59,10 @@ impl Names for ProgramNames {
         };
         let param = params.get(b.param as usize).map_or("", String::as_str);
         format!("{}_{param}", self.item(Item::Func(*f)))
+    }
+
+    fn table(&self, c: ir::ConstId) -> Option<usize> {
+        self.tables.get(c.0).copied()
     }
 
     fn field(&self, s: StructId, k: u32) -> String {
@@ -102,6 +108,10 @@ impl Names for Plain<'_> {
                 let param = params.get(b.param as usize).map_or("", String::as_str);
                 format!("{}.{param}", self.item(Item::Func(*f)))
             })
+    }
+
+    fn table(&self, c: ir::ConstId) -> Option<usize> {
+        Some(self.program.consts[c.0].len())
     }
 
     fn field(&self, s: StructId, k: u32) -> String {
@@ -169,6 +179,7 @@ pub(crate) fn name_all(
                 items,
                 roots,
                 fields,
+                tables: program.consts.iter().map(|c| c.len()).collect(),
             };
         }
         len += 1;
@@ -350,6 +361,10 @@ impl ir::Visit for Uses<'_> {
             Expr::Store(n, _) => self.items.push(Item::Store(*n)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
             Expr::Call(f, _) => self.items.push(Item::Func(*f)),
+            Expr::AtomicAdd(b, _) => {
+                self.written.push(*b);
+                self.buffer(*b);
+            }
             Expr::Len(b) => {
                 self.measured.push(*b);
                 self.buffer(*b);

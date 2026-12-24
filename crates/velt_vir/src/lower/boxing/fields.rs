@@ -59,15 +59,19 @@ fields! {
     any_applies
     set_fns
     any_promise_types
+    any_never_calls
     any_call_keys
     any_write_keys
     recursive
     transferred
     weak_roots
+    weak_graph_roots
     weak
     cycles
     weak_object
+    weak_graph
     dyn_types
+    direct_fns
     env_traced
     built_classes
     iface_traced
