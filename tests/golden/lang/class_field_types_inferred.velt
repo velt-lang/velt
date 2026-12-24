@@ -1,0 +1,95 @@
+// Fields without a type whose initializers the checker types: objects, arrows, calls, enums (#1495).
+enum Color {
+  Red,
+  Green,
+}
+
+enum Dir {
+  Up = "up",
+  Down = "down",
+}
+
+interface Opt {
+  a: number;
+  b?: string;
+}
+
+function limit(n: number) {
+  return n * 2;
+}
+
+function make() {
+  return { id: 1, tags: ["x"] };
+}
+
+const LIMIT = 10;
+const NAME = "nm";
+
+class Stats {
+  stats = { done: 0, failed: 0, names: ["a"] };
+  fn = (x: number) => x + 1;
+  max = Math.max(1, 2);
+  lim = limit(4);
+  data = make();
+  color = Color.Red;
+  dir = Dir.Up;
+  c = LIMIT;
+  n = NAME;
+  readonly rn = NAME;
+  t = LIMIT > 5 ? "big" : "small";
+  words = "a,b,c".split(",");
+  sq = [1, 2, 3].map((x) => x * x);
+  opt = { a: 1, b: "s" } as Opt;
+  m = new Map([
+    ["a", 1],
+    ["b", 2],
+  ]);
+  s = new Set([1, 2, 3]);
+  re = /ab+/g;
+  not = !LIMIT;
+  sum = LIMIT + 1;
+  str = "n" + LIMIT;
+  date = Date.now() > 0;
+  log = (...xs: string[]) => {
+    console.log(xs.length, xs);
+  };
+  mix = [1, "a", true];
+  nested = { a: { b: { c: 1 } }, f: (s: string) => s.length };
+  u = LIMIT > 5 ? 1 : "one";
+  arr = Array.from({ length: 3 }, (_, i) => i * 2);
+  nul = limit(1) > 1 ? "x" : null;
+}
+
+const s = new Stats();
+s.stats.done++;
+s.stats.names.push("b");
+s.fn = (y) => y * 100;
+s.color = Color.Green;
+s.dir = Dir.Down;
+s.c = 11;
+s.n = "other";
+s.t = "mid";
+s.data.tags.push("y");
+s.u = 5;
+s.nul = null;
+s.log("p", "q");
+console.log(s.stats, s.fn(2), s.max, s.lim, s.data, s.color, s.dir, s.c, s.n, s.rn, s.t);
+console.log(
+  s.words,
+  s.sq,
+  s.opt,
+  s.m,
+  s.s,
+  s.re.test("abb"),
+  s.not,
+  s.sum,
+  s.str,
+  s.date,
+  s.mix,
+  s.nested.a,
+  s.nested.f("four"),
+  s.u,
+  s.arr,
+  s.nul,
+);
+console.log(new Stats().stats, new Stats().fn(2));

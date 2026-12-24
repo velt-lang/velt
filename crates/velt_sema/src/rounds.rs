@@ -79,6 +79,13 @@ pub(crate) fn run<'m>(
             if cx.load_refused() {
                 return Err(Box::new(((None, cx.diags), Default::default())));
             }
+            // The check stopped once it was collected: it knows the types of fields without one now.
+            if let Some(found) = crate::field_inference::next(&mut cx) {
+                assumed.borrow_mut().field_types = found;
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: field types", held, &seeds, last, &views);
+                continue;
+            }
             // Views of new families (`union_views`) are checked again together with the growth of
             // the throws sets, in one round.
             let grown_views = cx.union_views_grown().filter(|_| view_rounds < VIEW_ROUNDS);
@@ -278,11 +285,15 @@ fn late_views_round(taken: bool) -> bool {
     true
 }
 
-/// Starts a round with what the rounds before found of interfaces and literals.
+/// Starts a round with what the rounds before found.
 pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
+    cx.assume_views(a);
+    crate::freezable::assume(cx, &a.frozen);
+    crate::object_copies::record_views::assume(cx, &a.record_views);
     crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
+    crate::field_inference::assume(cx, &a.field_types);
 }
 
 /// [`crate::never_made::grown`] with the rounds' record of it.
