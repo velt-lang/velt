@@ -10,7 +10,7 @@
 
 use velt_common::Span;
 
-use crate::body::places::is_place;
+use crate::body::places::seen_place;
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, DefId, ExprKind as H, Intrinsic, PatKind as P, TyId, UseMode};
 
@@ -108,7 +108,7 @@ impl FnCx<'_, '_> {
     /// Union value `h` → union `exp` (`targets`): every member `h` can hold is a member of
     /// `exp` or converts to one (a literal to its base, a subclass to its base class, ...).
     fn retag(&mut self, h: hir::Expr, exp: TyId, targets: &[TyId]) -> Result<hir::Expr, hir::Expr> {
-        let live = self.narrowed_variants(&h);
+        let live = self.typed_variants(&h);
         self.retag_in(h, exp, targets, live)
     }
 
@@ -214,7 +214,7 @@ impl FnCx<'_, '_> {
         exp: TyId,
         f: &mut dyn FnMut(&mut Self, hir::Expr) -> Option<hir::Expr>,
     ) -> Result<hir::Expr, hir::Expr> {
-        let live = self.narrowed_variants(&h);
+        let live = self.typed_variants(&h);
         self.map_members_in(h, exp, live, f)
     }
 
@@ -235,7 +235,7 @@ impl FnCx<'_, '_> {
         let src = self.cx.union_members(h.ty).unwrap_or_default();
         let live = live.unwrap_or_else(|| (0..src.len() as u32).collect());
         let span = h.span;
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mut arms = vec![];
         for v in &live {
             let m = src[*v as usize];
@@ -319,7 +319,7 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let span = h.span;
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mode = if self.cx.is_copy(hp) {
             UseMode::Copy
         } else if consume {
@@ -406,9 +406,11 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The variants a (narrowed) union local read `h` can hold, if narrowed.
+    /// The variants a (narrowed) union local read `h` can hold, if narrowed. A checked copy read as
+    /// it is may hold any: what it was copied from may have changed since the test.
     pub(super) fn narrowed_variants(&self, h: &hir::Expr) -> Option<Vec<u32>> {
         match &h.kind {
+            H::Local(l, _) if self.is_checked_copy(*l) => None,
             H::Local(l, _) => self.allowed_members(*l),
             H::UnwrapSome(base, _) => self.narrowed_variants(base),
             _ => None,
@@ -423,7 +425,7 @@ pub(super) fn outer_mode(e: &hir::Expr) -> Option<UseMode> {
         | H::Index { mode: m, .. }
         | H::UnwrapSome(_, m)
         | H::UnwrapVariant { mode: m, .. } => Some(m),
-        H::Downcast(ref x) => outer_mode(x),
+        H::Downcast(ref x) | H::Upcast(ref x) => outer_mode(x),
         _ => None,
     }
 }

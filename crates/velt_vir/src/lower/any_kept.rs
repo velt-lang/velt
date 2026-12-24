@@ -50,7 +50,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The element at `p` a view converts to its type `t`: [`Self::any_unbox_kept`] where `kept`
-    /// says so (asked only for a type that may hold an integer), else a cast's `any_unbox`.
+    /// says so (asked only for a type that may hold an integer), else a cast's `any_unbox_view`.
     pub(super) fn any_unbox_kept_if(
         &mut self,
         p: &Place,
@@ -59,7 +59,7 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let any = self.cx.any_ty();
         if !self.holds_integers(t) {
-            return self.any_unbox(p, any, t);
+            return self.any_unbox_view(p, any, t);
         }
         let kept = kept(self);
         let vt = self.cx.ty(t);
@@ -71,7 +71,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);
-        let v = self.any_unbox(p, any, t);
+        let v = self.any_unbox_view(p, any, t);
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(done);

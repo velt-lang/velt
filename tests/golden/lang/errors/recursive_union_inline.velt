@@ -1,8 +1,18 @@
-// A union alias may name itself only behind an indirection (an array, an index signature, a
-// `Map` or a function type): a value of `L` or `U` would contain itself.
-type L = number | { next: L };
+// A union alias may name itself in a field of an object type, or behind an array, an index
+// signature, a `Map` or a function type: a value of `U` would contain itself. Beside other types
+// (`N | number`) its members would have to be known while it is defined.
 type U = string | [U, U];
+type N = string | (N | number)[];
+// Nothing but itself.
+type Only = Only | null;
+type Both = null | Both | undefined;
+type Twice = Twice | Twice;
+type Of<T> = Of<T> | null;
 
-const a: L = 1;
 const c: U = "x";
-console.log(a, c);
+const n: N = ["a", 1];
+const only: Only = null;
+const both: Both = null;
+const of: Of<number> = null;
+let twice: Twice;
+console.log(c, n, only, both, of);

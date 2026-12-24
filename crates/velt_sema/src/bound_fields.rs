@@ -205,6 +205,13 @@ impl Ctx<'_> {
             let number = self.ty.is_numeric(base) && want == self.ty.f64;
             return base != have && (number || self.same_ty(base, want));
         }
+        // The conversion makes a wrapper around the function; `===` leads through it where the
+        // bound's takes any arguments, and otherwise each read is another function (#4991).
+        if matches!(self.ty.kind(want), TyKind::FnPtr { .. })
+            && matches!(self.ty.kind(have), TyKind::FnPtr { .. })
+        {
+            return self.satisfies_constraint(have, want);
+        }
         self.class_of(want).is_some() && self.is_base_class(want, have)
     }
 
