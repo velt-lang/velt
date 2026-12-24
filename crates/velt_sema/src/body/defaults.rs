@@ -333,7 +333,8 @@ impl super::FnCx<'_, '_> {
                 Some(inner) => {
                     // Checked against the parameter's own type (`c ? [] : undefined` is one),
                     // then narrowed only when the value has no `undefined`.
-                    let d = self.expr(e, Some(ty), Want::Move);
+                    let own = self.present_choice(e).then_some(inner);
+                    let d = self.expr(e, Some(own.unwrap_or(ty)), Want::Move);
                     let may_be_undefined = self
                         .cx
                         .ty
@@ -382,6 +383,25 @@ impl super::FnCx<'_, '_> {
                 span,
             });
         }
+    }
+}
+
+impl super::FnCx<'_, '_> {
+    /// Is default `e` a choice (`a ? 1 : 2`) whose value is never `undefined`? Checked against a
+    /// `T | undefined` it has that type whatever its branches are.
+    fn present_choice(&mut self, e: &ast::Expr) -> bool {
+        let mut choice = e;
+        while let ast::ExprKind::Paren(x) = &choice.kind {
+            choice = x;
+        }
+        if !matches!(choice.kind, ast::ExprKind::Cond { .. }) {
+            return false;
+        }
+        let own = self.trial_type(e);
+        own.is_some_and(|t| {
+            let undefined = (self.cx.ty.nothing_of(t)).is_some_and(|n| n.has_undefined());
+            !undefined && self.cx.dynamic(t).is_none() && !self.cx.ty.has_error(t)
+        })
     }
 }
 
