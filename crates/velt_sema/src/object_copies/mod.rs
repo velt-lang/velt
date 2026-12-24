@@ -324,9 +324,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             .filter(|w| !std.contains(&w.span.file))
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
-        let mut looked = cx.object_impls.views.members.clone();
-        looked.retain(|&t| cx.looked_at(t, &seen));
-        cx.object_impls.views.looked = looked;
+        cx.note_looked(&seen);
         if !cx.object_impls.views.elements.is_empty() {
             cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
         }
