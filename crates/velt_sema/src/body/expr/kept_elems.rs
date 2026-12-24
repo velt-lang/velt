@@ -95,6 +95,10 @@ impl FnCx<'_, '_> {
     /// `et`: their union when they differ only in literal types (`("ltr" | "rtl")[]` and
     /// `string[]` spread into a `string[]`), else `cur`.
     pub(super) fn join_literal_sources(&mut self, cur: TyId, et: TyId, span: Span) -> TyId {
+        // An `f32[]` and a `number[]`: numbers.
+        if self.is_f32(cur) && et == self.cx.ty.f64 {
+            return et;
+        }
         let wide = self.cx.widened(cur);
         if cur == et || cur == wide || wide != self.cx.widened(et) {
             return cur;
