@@ -5,7 +5,8 @@
 //! Such types are common in tests and in code for "anything with a length", most often read at once
 //! (`(x as { length: number }).length`), where a copy says the same. A program with views loads
 //! `Proxy` and is checked again, so a type makes views of arrays only where a value converted to it
-//! is kept: held by a variable, passed on, or written.
+//! is kept: held by a variable, passed on, or written. The copy reads the members by name, so the
+//! program's `any` tables need them for it ([`FnCx::note_list_view`]).
 
 use rustc_hash::FxHashSet;
 
@@ -50,6 +51,24 @@ impl Ctx<'_> {
         let length = fields.iter().any(|f| f.name == LENGTH && !f.optional);
         let fits = length && fields.iter().all(|f| f.name == LENGTH || f.optional);
         (fits && self.view_object(core)).then_some(core)
+    }
+
+    /// Is `t`, or a part of it, a type an array has the fields of? `false` without a look in a
+    /// program that has the members by name already.
+    fn holds_list_view_type(&mut self, t: TyId) -> bool {
+        if self.any.as_ref().is_none_or(|a| a.members) {
+            return false;
+        }
+        let mut is = |cx: &mut Ctx, t: TyId| cx.list_view_type(t).is_some();
+        holds_by(self, t, &mut is, &mut FxHashSet::default())
+    }
+
+    /// Does the program hold an array or a tuple as `any`, by itself or within another value?
+    pub(crate) fn holds_lists_as_any(&mut self) -> bool {
+        let (mut is, mut seen) = (|cx: &mut Ctx, t| cx.is_list(t), FxHashSet::default());
+        held_types(self)
+            .into_iter()
+            .any(|t| holds_by(self, t, &mut is, &mut seen))
     }
 
     /// The pairs of the arrays the program converts to `any` and the types that view them
@@ -156,12 +175,16 @@ fn converted(e: &Expr) -> &Expr {
 }
 
 impl FnCx<'_, '_> {
-    /// `h`, a dynamic value converted without a cast (an argument, a name a test narrowed): to a
-    /// type an array has the fields of, a place a view may be made as at a cast.
+    /// `h`, a dynamic value converted, with a cast or without (an argument, a name a test
+    /// narrowed): to a type an array has the fields of, a place a view may be made. Where none is,
+    /// the value is built from the array's members by name, also as a part of `h`'s type.
     pub(crate) fn note_list_view(&mut self, h: &hir::Expr) {
         let E::Call { args, .. } = &h.kind else {
             return;
         };
+        if !self.cx.scopes[self.module].is_std && self.cx.holds_list_view_type(h.ty) {
+            self.note_dyn_members();
+        }
         let Some(span) = args.first().map(|a| a.span).filter(|&s| s != Span::DUMMY) else {
             return;
         };
