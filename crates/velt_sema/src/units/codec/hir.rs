@@ -17,7 +17,7 @@ structs! {
         shares_captures, body, throws, span,
     }
     Param { local, ty, mode }
-    Capture { outer, inner, mode, share }
+    Capture { outer, inner, mode, share, counted }
     SpreadLit { sources, finished_later, copied }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
