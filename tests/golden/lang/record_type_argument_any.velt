@@ -1,6 +1,7 @@
 // A record with string keys as what a type parameter stands for, where generic code converts it to and
 // from an `any`: given in a call, a function value, a class that extends one, an interface's method, a
-// generator and an async function, and inside another type.
+// generator and an async function, and inside another type; and one that only a class extending the
+// type argument has, or one implementing it, or one extending the class whose `this` is the `any`.
 function un<T>(a: any): T {
   return a as T;
 }
@@ -93,3 +94,60 @@ async function later<T>(x: any): Promise<T> {
 console.log((await later<Record<string, number>>({ z: 4 })).z);
 const other = <T = Record<string, number>>(a: any): T => a as T;
 console.log(other({ k: 2 }).k);
+
+// A record of a class that extends the type argument, and of one that implements it.
+class Animal {
+  name = "x";
+}
+class Dog extends Animal {
+  env: Record<string, string> = { a: "1" };
+}
+const dog = new Dog();
+const pet: Animal = dog;
+box(pet).env = { b: "2" };
+console.log(dog.env.b, Object.keys(dog.env));
+interface Named {
+  title(): string;
+}
+class Page implements Named {
+  meta: Record<string, number> = {};
+  title(): string {
+    return "page";
+  }
+}
+const page = new Page();
+const named: Named = page;
+box(named).meta = { n: 7 };
+console.log(page.meta.n, named.title());
+
+// `this` of a class, generic or not, whose subclass has the record; an error's subclass.
+class Base<T> {
+  constructor(public v: T) {}
+  raw(): any {
+    return this;
+  }
+}
+class Conf extends Base<number> {
+  env: Record<string, string> = { a: "1" };
+}
+const conf = new Conf(3);
+conf.raw().env = { b: "4" };
+console.log(conf.v, conf.env.b);
+class Node0 {
+  raw(): any {
+    return this;
+  }
+}
+class Leaf0 extends Node0 {
+  attrs: Record<string, string> = {};
+}
+const leaf = new Leaf0();
+leaf.raw().attrs = { id: "l" };
+console.log(leaf.attrs.id);
+class Failure extends Error {
+  info: Record<string, number> = { a: 1 };
+}
+const failure = new Failure("f");
+const error: Error = failure;
+box(error).info = { b: 5 };
+console.log(failure.info.b, failure.message);

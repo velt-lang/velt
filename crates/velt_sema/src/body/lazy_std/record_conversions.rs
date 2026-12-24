@@ -16,37 +16,32 @@ pub(super) fn note_user_conversions(
     to: &[TyId],
     into: &[(TyId, TyId)],
 ) {
-    if !cx.lazy.user_record {
-        cx.lazy.user_record = gives_record(cx, types, targs, asked);
-    }
     let held: Vec<TyId> = (into.iter())
         .filter(|(_, d)| cx.dynamic(*d).is_some())
         .map(|(v, _)| *v)
         .collect();
+    if !cx.lazy.user_record {
+        cx.lazy.user_record = gives_record(cx, types, targs, asked);
+    }
     if !cx.lazy.generic_any {
         cx.lazy.generic_any = to.iter().chain(&held).any(|&t| cx.ty.mentions_param(t));
     }
     if !cx.lazy.record_conversion {
         // An `any` converted to a record with string keys (a copy, or a view of the object:
         // velt_vir record_view.rs) needs the hooks too.
-        let mut seen = FxHashSet::default();
-        cx.lazy.record_conversion = held.iter().any(|&t| holds_record_inside(cx, t))
-            || (held.iter()).any(|&t| method_takes_record(cx, t, &mut seen))
+        cx.lazy.record_conversion = held.iter().any(|&t| holds_record_inside(cx, t, asked))
             || to
                 .iter()
                 .any(|&t| matches!(record_args(cx, t), Some((k, _)) if k == cx.ty.str_));
     }
 }
 
-/// May a type parameter of the program's own code be a type holding a record with string keys:
-/// does this code give one as a type argument (`targs`), or have a value of a class that extends
-/// one given it (`class Rows extends Table<Record<string, number>>`)? Only the program's own code
-/// gives its generic functions and classes their types. `asked`: the types found to be none.
+/// May a type parameter of the program's own code be a type whose values reach a record with
+/// string keys ([`reaches_record`]): does this code give one as a type argument (`targs`), or have
+/// a value of a class that extends one given it (`class Rows extends Table<Record<string,
+/// number>>`)? Only the program's own code gives its generic functions and classes their types.
 fn gives_record(cx: &mut Ctx, types: &[TyId], targs: &[TyId], asked: &mut FxHashSet<TyId>) -> bool {
-    let mut holds = |cx: &mut Ctx, t: TyId| {
-        holds_string_record_once(cx, t) || method_takes_record(cx, t, asked)
-    };
-    if targs.iter().any(|&t| holds(cx, t)) {
+    if targs.iter().any(|&t| reaches_record(cx, t, asked)) {
         return true;
     }
     for &t in types {
@@ -57,7 +52,7 @@ fn gives_record(cx: &mut Ctx, types: &[TyId], targs: &[TyId], asked: &mut FxHash
             };
             let base = a.base;
             let given = base.map(|b| crate::types::children(cx.ty.kind(b)));
-            if given.into_iter().flatten().any(|g| holds(cx, g)) {
+            if (given.into_iter().flatten()).any(|g| reaches_record(cx, g, asked)) {
                 return true;
             }
             class = base.and_then(|b| cx.class_of(b)).map(|(d, _)| d);
@@ -66,22 +61,33 @@ fn gives_record(cx: &mut Ctx, types: &[TyId], targs: &[TyId], asked: &mut FxHash
     false
 }
 
-/// Does a value of type `t` held in an `any` have a member, element or value of a type holding a
-/// record with string keys, which a write through the `any` converts to? (A record of numbers
-/// put into an `any` does not.)
-fn holds_record_inside(cx: &Ctx, t: TyId) -> bool {
-    let mut seen = FxHashSet::default();
+/// Does a value of type `t` held in an `any` reach a record with string keys, which a write or a
+/// call through the `any` converts to? (A record of numbers put into an `any` does not.)
+fn holds_record_inside(cx: &mut Ctx, t: TyId, asked: &mut FxHashSet<TyId>) -> bool {
     match record_args(cx, t) {
-        Some((k, v)) if k == cx.ty.str_ => holds_string_record(cx, v, &mut seen),
-        _ => holds_string_record(cx, t, &mut seen),
+        Some((k, v)) if k == cx.ty.str_ => reaches_record(cx, v, asked),
+        _ => reaches_record(cx, t, asked),
     }
 }
 
-/// Does a method of a class of the program's take a record with string keys, where a value of type
-/// `t` held in an `any` is, or holds, an instance of it: a call of the method through the `any`
-/// converts its argument to one? An instance is one of a subclass too, and of any class
-/// implementing an interface of the program's.
-fn method_takes_record(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+/// Is a value of type `t` a record with string keys, or does it hold one, or an object with a method
+/// of the program's that takes one? An object of a class may be of any class that extends it, one of
+/// an interface of any class that implements it. `asked`: the types found to be none, in this walk of
+/// the program's code.
+fn reaches_record(cx: &mut Ctx, t: TyId, asked: &mut FxHashSet<TyId>) -> bool {
+    let mut new = vec![];
+    let reaches = find_record(cx, t, asked, &mut new);
+    if reaches {
+        // Not every type looked at is one that holds none.
+        for t in new {
+            asked.remove(&t);
+        }
+    }
+    reaches
+}
+
+/// [`reaches_record`], with the types it adds to `asked` in `new`.
+fn find_record(cx: &mut Ctx, t: TyId, asked: &mut FxHashSet<TyId>, new: &mut Vec<TyId>) -> bool {
     let (mut types, mut classes) = (vec![t], vec![]);
     let mut seen_classes = FxHashSet::default();
     loop {
@@ -89,21 +95,25 @@ fn method_takes_record(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
             let Some(a) = cx.adt(d).filter(|_| seen_classes.insert(d)) else {
                 continue;
             };
-            if cx.modules[a.module].is_std {
-                continue;
+            // What a std class declares was asked with its type.
+            if !cx.modules[a.module].is_std {
+                if a.kind == AdtKind::Class && a.methods.values().any(|m| takes_record(cx, m.def)) {
+                    return true;
+                }
+                types.extend(a.fields.iter().map(|f| f.ty).chain(a.base));
             }
-            if a.kind == AdtKind::Class && a.methods.values().any(|m| takes_record(cx, m.def)) {
-                return true;
-            }
-            types.extend(a.fields.iter().map(|f| f.ty).chain(a.base));
             classes.extend(cx.lazy.subclasses.get(&d).into_iter().flatten());
             continue;
         }
         let Some(t) = types.pop() else {
             return false;
         };
-        if !seen.insert(t) {
+        if !asked.insert(t) {
             continue;
+        }
+        new.push(t);
+        if holds_string_record_once(cx, t) {
+            return true;
         }
         let kind = cx.ty.kind(t);
         types.extend(crate::types::contents(kind));
@@ -113,11 +123,13 @@ fn method_takes_record(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
                 let variants = cx.enum_info(*d).into_iter().flat_map(|e| &e.variants);
                 types.extend(variants.flat_map(|v| v.payload.iter().copied()));
             }
-            TyKind::Dyn(d, _)
-                if cx.dynamic(t).is_none()
-                    && cx.iface(*d).is_some_and(|i| !cx.modules[i.module].is_std) =>
-            {
-                types.extend(cx.impls.iter().filter(|i| i.iface == *d).map(|i| i.ty));
+            TyKind::Dyn(d, _) if cx.dynamic(t).is_none() => {
+                let mine = |t: TyId| {
+                    let a = cx.class_of(t).and_then(|(d, _)| cx.adt(d));
+                    a.is_none_or(|a| !cx.modules[a.module].is_std)
+                };
+                let all = cx.impls.iter().filter(|i| i.iface == *d);
+                types.extend(all.map(|i| i.ty).filter(|&t| mine(t)));
             }
             _ => {}
         }

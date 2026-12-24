@@ -136,3 +136,72 @@ console.log(
     k: 2,
   }).k,
 );
+class Animal {
+  name = "x";
+}
+class Dog extends Animal {
+  env = {
+    a: "1",
+  };
+}
+const dog = new Dog();
+const pet = dog;
+box(pet).env = {
+  b: "2",
+};
+console.log(dog.env.b, Object.keys(dog.env));
+class Page {
+  meta = {};
+  title() {
+    return "page";
+  }
+}
+const page = new Page();
+const named = page;
+box(named).meta = {
+  n: 7,
+};
+console.log(page.meta.n, named.title());
+class Base {
+  v;
+  constructor(v) {
+    this.v = v;
+  }
+  raw() {
+    return this;
+  }
+}
+class Conf extends Base {
+  env = {
+    a: "1",
+  };
+}
+const conf = new Conf(3);
+conf.raw().env = {
+  b: "4",
+};
+console.log(conf.v, conf.env.b);
+class Node0 {
+  raw() {
+    return this;
+  }
+}
+class Leaf0 extends Node0 {
+  attrs = {};
+}
+const leaf = new Leaf0();
+leaf.raw().attrs = {
+  id: "l",
+};
+console.log(leaf.attrs.id);
+class Failure extends Error {
+  info = {
+    a: 1,
+  };
+}
+const failure = new Failure("f");
+const error = failure;
+box(error).info = {
+  b: 5,
+};
+console.log(failure.info.b, failure.message);
