@@ -1,0 +1,85 @@
+// Function values that take no parameters as the handlers of a promise, which are called with its
+// value or its error: `then`, `catch` and `finally` take them as any callback is taken.
+const log: string[] = [];
+
+function add(what: string): () => void {
+  return () => {
+    log.push(what);
+  };
+}
+
+function give(value: number): () => number {
+  return () => value;
+}
+
+function later(what: string): () => Promise<string> {
+  return async () => {
+    await null;
+    return what;
+  };
+}
+
+function stop(what: string): () => never {
+  return () => {
+    throw new TypeError(what);
+  };
+}
+
+interface Counter {
+  n: number;
+  bump: () => void;
+}
+
+function counter(): Counter {
+  const c: Counter = { n: 0, bump: () => {} };
+  c.bump = () => {
+    c.n++;
+  };
+  return c;
+}
+
+async function ok(value: number): Promise<number> {
+  return value;
+}
+
+async function bad(what: string): Promise<number> {
+  throw new Error(what);
+}
+
+async function nothing(): Promise<void> {}
+
+async function main(): Promise<void> {
+  await ok(1).then(add("then"));
+  await bad("a").catch(add("catch"));
+  await ok(2).finally(add("finally"));
+  await nothing().then(add("nothing"));
+  await bad("b").then(add("skipped"), add("rejected"));
+  console.log(log.join(" "));
+
+  console.log(
+    await ok(1).then(give(5)),
+    await bad("c").catch(give(6)),
+    await bad("d").then(give(7), give(8)),
+  );
+  console.log(await ok(1).then(later("later")), await bad("e").catch(later("caught")));
+  try {
+    await ok(1).then(stop("stopped"));
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message);
+  }
+
+  const c = counter();
+  await ok(3).then(c.bump);
+  const handlers: (() => void)[] = [c.bump, c.bump];
+  for (const h of handlers) {
+    await bad("f").catch(h);
+  }
+  console.log(c.n);
+
+  const text: Promise<number | string> = ok(9);
+  text.then(add("wide"));
+  await text.finally(add("last"));
+  console.log(log.slice(5).join(" "));
+}
+
+main();
