@@ -486,6 +486,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "ffi_callback_publish",
             // A thunk's wait for output (`Construct::CFunction`, `NativeCallback`).
             "await_output",
+            // A refused write through `any` (`Construct::Refusals`).
+            "write_refused",
             // The keys an object has that its type lacks (extra_keys.velt): the program converts
             // no `any` to an object type (`Construct::ExtraKeys`, #5360).
             "extra_from",
