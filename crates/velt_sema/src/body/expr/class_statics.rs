@@ -13,7 +13,9 @@
 //!
 //! `op` 0 reads, 1 asks whether the class has the member, 2 writes it. The class itself stays the
 //! one place of each value. A base class's statics are the class's own members too, as in
-//! JavaScript, but not among its own names. One that can't be an `any` (a generic method) or that
+//! JavaScript, but not among its own names: read and called on the class itself, which is the
+//! `this` of the method. A write of a base class's field would give the class one of its own,
+//! which it has no room for, and is refused, as `C.name = v` is. One that can't be an `any` (a generic method) or that
 //! only the class may name (`private`) stops the program where it is asked for.
 
 use velt_common::Span;
@@ -32,8 +34,11 @@ struct Static {
     field: bool,
     /// Of the class itself, not of a base class.
     own: bool,
-    /// The class that declares it, by its name in its module.
+    /// The class itself, by its name in its module: a method's `this`, also of one a base class
+    /// declares.
     class: String,
+    /// The class that declares it, for messages.
+    of: String,
     /// A method's parameters: whether each is a rest parameter.
     params: Vec<bool>,
     /// How its value is read.
@@ -66,7 +71,7 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[module].is_std {
             return None;
         }
-        let mut members = self.static_members(d, module);
+        let mut members = self.static_members(d);
         if members.is_empty() && !always {
             return None;
         }
@@ -100,16 +105,20 @@ impl FnCx<'_, '_> {
         ok
     }
 
-    /// The public and private static members of class `d` and of the base classes in its module.
-    fn static_members(&mut self, d: DefId, module: usize) -> Vec<Static> {
+    /// The public and private static members of class `d` and of the program's classes it extends.
+    fn static_members(&mut self, d: DefId) -> Vec<Static> {
         let mut out: Vec<Static> = vec![];
+        let class = self.cx.adt(d).map_or(String::new(), |a| a.name.clone());
         let mut at = Some(d);
         while let Some(c) = at {
-            let Some(a) = self.cx.adt(c).filter(|a| a.kind == AdtKind::Class) else {
+            let program = |a: &&crate::defs::AdtInfo<'_>| {
+                a.kind == AdtKind::Class && !self.cx.scopes[a.module].is_std
+            };
+            let Some(a) = self.cx.adt(c).filter(program) else {
                 break;
             };
             let base = a.base;
-            let (class, here) = (a.name.clone(), a.module == module);
+            let of = a.name.clone();
             if let Some(t) = a.decl.get() {
                 let fields = (t.fields.iter().filter(|f| f.is_static))
                     .map(|f| (f.name.name.clone(), None, !f.is_private));
@@ -131,7 +140,8 @@ impl FnCx<'_, '_> {
                         params: params.unwrap_or_default(),
                         own: c == d,
                         class: class.clone(),
-                        read: match public && here && !class.contains('.') {
+                        of: of.clone(),
+                        read: match public && !class.contains('.') {
                             true => Read::Value,
                             false => Read::Refused,
                         },
@@ -164,7 +174,7 @@ fn answer(members: &[Static], span: Span) -> ast::Expr {
         span,
     );
     for m in members.iter().rev() {
-        let what = format!("{}.{}", m.class, m.name);
+        let what = format!("{}.{}", m.of, m.name);
         let refused = || hooks::class_static_refused(ty::Str::of(text(&what))).ast(span);
         let read = match m.read {
             Read::Refused => refused(),

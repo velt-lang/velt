@@ -123,7 +123,8 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
-    /// In the `AnyHas` slot body: a static member of a class is there (`yes`).
+    /// In the `AnyHas` slot body: a static member of a class is there (`yes`); in `AnyDelete`'s, it
+    /// can't be deleted.
     pub(super) fn class_static_in(
         &mut self,
         data: vir::Local,

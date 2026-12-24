@@ -1,0 +1,15 @@
+// A write of a base class's static field through a class held as `any` would give the class a field
+// of its own in JavaScript, and leave the base class's: it stops (#5478).
+class Shape {
+  static area = 0;
+}
+
+class Square extends Shape {
+  static own = 1;
+}
+
+const q: any = Square;
+q.own = 2;
+console.log(Square.own, q.area, Shape.area);
+q.area = 9;
+console.log("not reached");

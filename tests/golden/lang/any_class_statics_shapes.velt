@@ -88,3 +88,33 @@ function call(x: any, m: string, ...args: any[]): any {
 }
 
 console.log(call(Disk, "each", (n: number) => n), call(Disk, "add", "c", 3), d.missing?.());
+
+// `this` in a static method is the class it is called on, also one a base class declares.
+class Named {
+  static label = "named";
+  static hi(n: number): string {
+    return this.label + n;
+  }
+  static via(): string {
+    return this.hi(2);
+  }
+  static who(): string {
+    return "who";
+  }
+}
+
+class Relabelled extends Named {
+  static label = "relabelled";
+}
+
+class Overriding extends Named {
+  static hi(n: number): string {
+    return "over" + n;
+  }
+}
+
+const re: any = Relabelled;
+const ov: any = Overriding;
+const na: any = Named;
+console.log(re.hi(1), re.via(), ov.via(), na.via(), re.label, ov.label, ov.who());
+console.log((new Relabelled() as any).constructor.hi(3), re.who === na.who);
