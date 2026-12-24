@@ -517,6 +517,7 @@ impl FnCx<'_, '_> {
     /// A dynamic value as `exp`: checked at run time (`Intrinsic::AnyTo`).
     pub(super) fn unbox_dynamic(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         let span = h.span;
+        self.overload_any.unboxed.push(span);
         // `Partial<I>` of an interface with methods: the value would be copied into a new
         // object, where JavaScript keeps the one value (`utility_partial.rs`).
         if let Some(iface) = self.cx.partial_target(exp) {
@@ -568,6 +569,10 @@ impl FnCx<'_, '_> {
                 Ok(g) => return g,
                 Err(back) => h = back,
             }
+            // One that differs in what it throws alone is taken (dynamic_same_fn.rs).
+            if !self.cx.has_type_params(exp) {
+                self.cx.note_fn_view(exp, self.module, span);
+            }
         }
         // A generator a function held as `any` returned (dynamic_generator.rs).
         let h = match self.dynamic_generator(h, exp) {
@@ -587,7 +592,7 @@ impl FnCx<'_, '_> {
 
     /// `AnyTo` the type `t` of the owned `h`: where a number is kept or stops (`Frame::keep_ints`)
     /// and `t` is an integer type, with the literal `true`.
-    fn any_to_kept(&mut self, h: hir::Expr, t: TyId, span: Span) -> hir::Expr {
+    pub(super) fn any_to_kept(&mut self, h: hir::Expr, t: TyId, span: Span) -> hir::Expr {
         let mut args = vec![h];
         if self.f.keep_ints && self.integer_or_null(t) {
             let b = self.cx.ty.bool_;

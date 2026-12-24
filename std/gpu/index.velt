@@ -27,6 +27,8 @@ export type { GpuTarget } from "velt/gpu/code";
 export type { GpuItem } from "velt/gpu/item";
 /** The items of several codes as one module, each once. */
 export { gpuText } from "velt/gpu/item";
+/** The loop of a `@gpu` function whose turns are the runs. */
+export type { GpuLoop } from "velt/gpu/loop";
 /** A parameter of a `@gpu` function, as the library binds or passes it. */
 export type { GpuParam } from "velt/gpu/param";
 /** A type in the graphics card's memory. */

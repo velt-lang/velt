@@ -1,0 +1,18 @@
+// 200,000 spreads `{ ...x, tag: "x" }` of a type the program never views, from an array
+// (#5018's rows): the spread's key word is the source's own.
+type T = { n: number; tag?: string };
+
+function main(): void {
+  const arr: T[] = [];
+  for (let i = 0; i < 64; i++) {
+    arr.push(i % 2 == 0 ? { n: i } : { n: i, tag: "t" });
+  }
+  let sum = 0;
+  for (let i = 0; i < 200000; i++) {
+    const s = { ...arr[i & 63], tag: "x" };
+    sum += s.n + (s.tag === undefined ? 0 : s.tag.length);
+  }
+  console.log(sum);
+}
+
+main();
