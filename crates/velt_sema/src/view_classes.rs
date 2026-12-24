@@ -54,23 +54,14 @@ impl Ctx<'_> {
         if ifaces.is_empty() {
             return vec![];
         }
-        // A literal in a generic function: each instantiation of its struct the program makes.
-        let (mut out, mut generic): (Vec<TyId>, _) = (vec![], FxHashSet::default());
+        let mut out: Vec<TyId> = vec![];
         for m in &self.impls {
-            let TyKind::Adt(d, _) = *self.ty.kind(m.ty) else {
-                continue;
-            };
-            let object = self.literal_structs.contains(&d) || self.is_object_type(m.ty);
-            if !object || !(ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0)) {
-                continue;
-            }
-            if m.generics != 0 {
-                generic.insert(d);
-            } else if !out.contains(&m.ty) {
+            let object = |t: TyId| self.literal_struct(t) || self.is_object_type(t);
+            let known = m.generics == 0 && !out.contains(&m.ty) && object(m.ty);
+            if known && (ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0)) {
                 out.push(m.ty);
             }
         }
-        out.extend(crate::any_iface_sites::made_instances(self, &generic));
         out
     }
 

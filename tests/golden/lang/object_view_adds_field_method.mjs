@@ -77,25 +77,6 @@ var Mode = /*#__PURE__*/ function(Mode) {
     Mode[Mode["B"] = 1] = "B";
     return Mode;
 }(Mode || {});
-function box(value) {
-    return {
-        value,
-        get () {
-            return this.value;
-        }
-    };
-}
-function cache(b, v) {
-    b.cached = v;
-}
-function cached(b) {
-    return b.cached;
-}
-const num = box(1);
-const str = box("s");
-cache(num, 5);
-cache(str, "five");
-console.log(cached(num), cached(str), cached(box(2)), num.get(), str.get());
 const marks = one;
 marks.kind = "y";
 marks.id = 4;
