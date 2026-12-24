@@ -1,0 +1,85 @@
+// Which part of a request's path is a package's name (src/server/api_path.velt).
+import { describe, expect, it } from "velt/test";
+import { joinName } from "../src/server/api_path";
+import { TestRegistry } from "./_registry";
+
+// The name of the package a request is about, and what follows it.
+function read(method: string, path: string): string {
+  const [_api, _v1, name, ...rest] = joinName(method, `api/v1/${path}`.split("/"));
+  return rest.length == 0 ? name : `${name} | ${rest.join(" ")}`;
+}
+
+describe("a package's name in a path", () => {
+  it("ends before the version, the part with a dot", () => {
+    expect(read("GET", "json/1.0.0")).toBe("json | 1.0.0");
+    expect(read("GET", "acme/auth/1.2.0")).toBe("acme/auth | 1.2.0");
+    expect(read("PUT", "velt/net/http/server/1.0.0-rc.1")).toBe(
+      "velt/net/http/server | 1.0.0-rc.1",
+    );
+    expect(read("PUT", "acme/auth/1.2.0/yank")).toBe("acme/auth | 1.2.0 yank");
+    expect(read("GET", "acme/auth/1.2.0/native/x86_64-apple-darwin")).toBe(
+      "acme/auth | 1.2.0 native x86_64-apple-darwin",
+    );
+  });
+
+  it("ends before `index` and `owners` at the end", () => {
+    expect(read("GET", "acme/auth/index")).toBe("acme/auth | index");
+    expect(read("GET", "acme/index/index")).toBe("acme/index | index");
+    expect(read("GET", "acme/owners")).toBe("acme | owners");
+    expect(read("GET", "acme/owners/owners")).toBe("acme/owners | owners");
+  });
+
+  it("tells a user from a version and from a segment", () => {
+    // A GitHub login may start with a digit.
+    expect(read("PUT", "acme/owners/4bob")).toBe("acme | owners 4bob");
+    expect(read("DELETE", "acme/auth/owners/bob")).toBe("acme/auth | owners bob");
+    expect(read("PUT", "acme/owners/1.2.0")).toBe("acme/owners | 1.2.0");
+    expect(read("PUT", "acme/owners/owners/4bob")).toBe("acme/owners | owners 4bob");
+    expect(read("PUT", "acme/owners/index")).toBe("acme | owners index");
+  });
+
+  it("leaves other paths and npm's scopes as they were", () => {
+    expect(read("GET", "search")).toBe("search");
+    expect(read("POST", "login/device/token")).toBe("login | device token");
+    expect(read("GET", "scopes/acme/owners")).toBe("scopes | acme owners");
+    expect(read("GET", "scopes/index")).toBe("scopes | index");
+    expect(read("GET", "@acme/1st/index")).toBe("@acme/1st | index");
+    expect(read("GET", "json/latest")).toBe("json | latest");
+  });
+});
+
+describe("a registry with slashed names", () => {
+  it("publishes, lists and serves them", async () => {
+    const r = new TestRegistry();
+    for (const name of ["acme", "acme/auth", "acme/owners", "velt/net/http/server"]) {
+      expect((await r.publish(name, "1.2.0")).status).toBe(201);
+      const index = await r.call("GET", `${name}/index`);
+      expect(index.status).toBe(200);
+      expect(index.text).toContain(`"version": "1.2.0"`);
+      expect((await r.call("GET", `${name}/1.2.0`)).status).toBe(200);
+    }
+    expect((await r.call("GET", "acme/auth/session/index")).status).toBe(404);
+  });
+
+  it("refuses what isn't a name, a version or a plain path", async () => {
+    const r = new TestRegistry();
+    for (const path of [
+      "acme%2Fauth/index",
+      "acme//auth/index",
+      "acme/con/index",
+      "acme/../index",
+    ]) {
+      expect((await r.call("GET", path)).status).toBe(path == "acme/../index" ? 404 : 400);
+    }
+    expect((await r.call("GET", "acme/latest")).status).toBe(400);
+  });
+
+  it("takes no new one from a user, who can't own its root yet", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    const answer = await r.publish("acme/auth", "1.0.0", alice);
+    expect(answer.status).toBe(403);
+    expect(answer.text).toContain("doesn't take names with a `/`");
+    expect((await r.publish("acme", "1.0.0", alice)).status).toBe(201);
+  });
+});

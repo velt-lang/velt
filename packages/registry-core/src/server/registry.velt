@@ -1,6 +1,7 @@
 // registry-core: the registry's HTTP API, `/api/v1/…` as `velt` speaks it, over a host's stores. A web-standard handler: natively under
 // http-server's `serve`, on Cloudflare under the Worker's.
 
+import { joinName } from "./api_path";
 import { listOwners, changeOwners } from "./owners";
 import { publish } from "./publish";
 import { getReadme, putReadme } from "./readme";
@@ -43,17 +44,6 @@ function trimSlashes(path: string): string {
   return path.slice(a, b);
 }
 
-/**
- * The path's parts with a scoped name's two (`@scope`, `name`) after `/api/v1/` joined into one,
- * so every route sees a package name in one part.
- */
-function joinScoped(p: string[]): string[] {
-  if (p.length >= 4 && p[0] == "api" && p[1] == "v1" && p[2].startsWith("@")) {
-    return [p[0], p[1], `${p[2]}/${p[3]}`, ...p.slice(4)];
-  }
-  return p;
-}
-
 // Whether the path's parts start `/api/v1/<name>`.
 function isApi(p: string[]): bool {
   return p.length >= 3 && p[0] == "api" && p[1] == "v1";
@@ -89,7 +79,7 @@ export class Registry {
 
   private async answer(req: Request): Promise<Response> {
     const [path, query] = target(req.url);
-    const parts = joinScoped(trimSlashes(path).split("/"));
+    const parts = joinName(req.method, trimSlashes(path).split("/"));
     try {
       return await this.route(req, parts, query);
     } catch (e) {

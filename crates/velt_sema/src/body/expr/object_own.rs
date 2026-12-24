@@ -52,6 +52,9 @@ impl FnCx<'_, '_> {
             return self.object_to_string_call(args, span);
         }
         match m {
+            "hasOwnProperty" if self.any_key_of_record(args) => {
+                self.has_own(args, "Object.prototype.hasOwnProperty.call", span)
+            }
             _ if self
                 .reject_dynamic_args(&format!("Object.prototype.{m}.call"), args, span)
                 .is_some() =>
@@ -95,16 +98,27 @@ impl FnCx<'_, '_> {
             self.cx.ty.kind(ot),
             TyKind::FnPtr { .. } | TyKind::Closure(_)
         ) || self.cx.is_callable_object(ot);
-        if !self.spreads_dynamic(ot) && !function {
+        // A key typed `any` of an object, class instance or interface value too: what it names is
+        // known only at run time.
+        let kt = self.trial_type(k)?;
+        let any_key = self.any_key_type(kt);
+        let object = match self.cx.ty.kind(ot) {
+            TyKind::Adt(d, _) if self.record_args(ot).is_none() => self
+                .cx
+                .adt(*d)
+                .is_some_and(|a| !self.cx.scopes[a.module].is_std || a.kind == AdtKind::Anon),
+            TyKind::Dyn(..) => self.cx.dynamic(ot).is_none(),
+            _ => false,
+        };
+        if !self.spreads_dynamic(ot) && !function && !(any_key && object) {
             return None;
         }
-        let kt = self.trial_type(k)?;
-        // A `string | symbol` key (a proxy trap's) or an `any` one is checked when it arrives.
+        // A `string | symbol` key (a proxy trap's) is checked when it arrives.
         let wk = self.cx.widened(kt);
         let keyed = wk == self.cx.ty.str_
             || self.string_or_symbol(kt)
             || matches!(self.cx.ty.kind(wk), TyKind::Symbol)
-            || self.cx.dynamic(kt) == Some(crate::any::Dynamic::Any);
+            || any_key;
         if !keyed {
             return None;
         }
@@ -126,6 +140,25 @@ impl FnCx<'_, '_> {
         }
         // The keys are listed through the value's descriptor (a record's by its methods).
         self.note_dyn_members();
+        if any_key {
+            // Both arguments first, then the key's conversion.
+            let any = self.cx.any_type()?;
+            let obj = self.expr(o, None, Want::Borrow);
+            let obj = self.share_if_place(obj);
+            let obj = self.coerce(obj, any);
+            return Some(self.with_temp("<object>", obj, o.span, span, |cx, o| {
+                let key = cx.expr(k, None, Want::Borrow);
+                let key = cx.any_property_key(key);
+                cx.with_temp("<name>", key, k.span, span, |cx, k| {
+                    let (o, k) = (ty::Any::of(o.clone()), ty::Union::of(k.clone()));
+                    let call = match cx.uses_proxy() {
+                        true => hooks::any_has_own_proxy(o, k),
+                        false => hooks::any_has_own(o, k),
+                    };
+                    call.check(cx, span)
+                })
+            }));
+        }
         // A symbol constant names the member it keys, as in `KEY in o`; a proxy's trap sees the
         // symbol itself.
         if let Some(name) = self.symbol_key_of(k).filter(|_| self.uses_proxy()) {
@@ -140,6 +173,38 @@ impl FnCx<'_, '_> {
             false => hooks::any_has_own(o, k),
         };
         Some(call.check(self, span))
+    }
+
+    /// Are `args` a `Record<string, V>` and a key typed `any`?
+    pub(super) fn any_key_of_record(&mut self, args: &[ast::Expr]) -> bool {
+        let [o, k] = args else {
+            return false;
+        };
+        let str_ = self.cx.ty.str_;
+        let (ot, kt) = (self.trial_type(o), self.trial_type(k));
+        ot.and_then(|t| self.record_args(t))
+            .is_some_and(|r| r.0 == str_)
+            && kt.is_some_and(|t| self.any_key_type(t))
+    }
+
+    /// `Object.hasOwn(r, k)` of a record and a key typed `any`: both arguments, then the key's
+    /// conversion (`in_any_key.rs`).
+    fn any_key_own(&mut self, o: &ast::Expr, k: &ast::Expr, span: Span) -> hir::Expr {
+        let obj = self.expr(o, None, Want::Borrow);
+        let obj = self.unview(obj);
+        let obj = self.share_if_place(obj);
+        self.with_temp("<record>", obj, o.span, span, |cx, r| {
+            let kh = cx.expr(k, None, Want::Borrow);
+            let name = cx.any_property_key(kh);
+            cx.with_temp("<name>", name, k.span, span, |cx, key| {
+                let method = match cx.has_record_method(velt_common::std_key!(record_has_keyed)) {
+                    true => velt_common::std_key!(record_has_keyed),
+                    false => velt_common::std_key!(record_has),
+                };
+                let obj = cx.expr(r, None, Want::Borrow);
+                cx.record_call(obj, method, std::slice::from_ref(key), span)
+            })
+        })
     }
 
     /// `Object.hasOwn(o, k)` / `Object.prototype.hasOwnProperty.call(o, k)` (`what`).
@@ -160,8 +225,11 @@ impl FnCx<'_, '_> {
         };
         if let Some((key, _)) = self.record_args(ot) {
             if key == self.cx.ty.str_ {
-                // A symbol or `string | symbol` key: the symbol table too.
                 let kt = self.trial_type(k);
+                if kt.is_some_and(|t| self.any_key_type(t)) {
+                    return self.any_key_own(o, k, span);
+                }
+                // A symbol or `string | symbol` key: the symbol table too.
                 let symbolic = kt.is_some_and(|t| self.symbolic_key_type(t));
                 // `PropertyKey` (`string | number | symbol`): through `__propertyKey(k)`.
                 let numbered = !symbolic && kt.is_some_and(|t| self.number_property_key(t));
