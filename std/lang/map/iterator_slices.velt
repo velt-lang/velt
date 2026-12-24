@@ -5,6 +5,7 @@
 
 import { IteratorHelper } from "velt/lang/map/iterator_helper";
 import { MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT } from "velt/lang/hooks/keys";
+import { generatorResume, generatorValue } from "velt/lang/intrinsics";
 
 /**
  * A count of `take` or `drop` as JavaScript reads it (ToIntegerOrInfinity): truncated toward
@@ -125,6 +126,34 @@ export function joinOpen<T>(src: MapIterator<T>): IteratorHelper<T> {
 export function joinOpenSet<T>(src: SetIterator<T>): IteratorHelper<T> {
   const c = src[MAP_CURSOR]();
   return new IteratorHelper<T>(() => src[MAP_ADVANCE](c), () => src[MAP_KEY_AT](c), null);
+}
+
+/**
+ * A generator as a helper: each step runs its body to the next `yield`, which evaluates to
+ * `undefined`, and closing the helper closes the generator (`return()`). The step takes the value
+ * out of the generator, which gives it once: `filter` reads it twice, `drop` never.
+ */
+export function openGenerator<T, E, N>(g: Generator<T, E, N>): IteratorHelper<T, E> {
+  let gen = g;
+  const slot: T[] = [];
+  return new IteratorHelper<T, E>(
+    () => {
+      if (!generatorResume(gen)) {
+        return false;
+      }
+      const v = generatorValue(gen);
+      if (slot.length == 0) {
+        slot.push(v);
+      } else {
+        slot[0] = v;
+      }
+      return true;
+    },
+    () => slot[0],
+    () => {
+      gen.return();
+    },
+  );
 }
 
 /** The helper `src` (one that throws) as a join's arm: closing it closes `src`. */
