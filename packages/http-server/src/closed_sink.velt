@@ -1,7 +1,7 @@
 // http-server (internal): `ClosedSink`, what a streamed body is written to once it is over.
 
 import { clientGone } from "velt/net/http";
-import { BodySink } from "../http_stream";
+import { BodySink } from "./http_stream";
 
 /// Refuses every piece: the client left (`gone`), or the handler returned.
 export class ClosedSink implements BodySink {
@@ -11,7 +11,7 @@ export class ClosedSink implements BodySink {
     this.gone = gone;
   }
 
-  here(): BodySink {
+  here(no: i64): BodySink {
     return this;
   }
 

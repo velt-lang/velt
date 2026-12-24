@@ -10,7 +10,7 @@ import { BodySink } from "../http_stream";
 import { FarDoor } from "./door";
 import { H2Connection } from "./connection";
 import { readFor } from "./far_reader";
-import { ClosedSink } from "./closed_sink";
+import { ClosedSink } from "../closed_sink";
 import { ENDED, FarBody, FarQueue, GONE, WRITING } from "./far_body";
 import { endBody, sendBytes } from "./outbound";
 import { H2Response } from "./response";
@@ -42,7 +42,7 @@ export class H2BodySink implements BodySink {
   }
 
   /// The stream's response in the connection's task, this queue in any other.
-  here(): BodySink {
+  here(no: i64): BodySink {
     const res = this.home.get();
     if (res != null) {
       if (this.rung.load("acquire")) {
@@ -201,11 +201,13 @@ export function answerBell(c: H2Connection): bool {
       close(q, c.done || c.closed.wasReset(ids[i]), c.stopped.aborted);
       continue;
     }
+    if (s.localEnded || s.endAfter) {
+      // Ended by another writer: what this one queued comes too late.
+      close(q, false, false, true);
+      continue;
+    }
     if (!s.far.some((f) => f === q)) {
       s.far.push(q);
-    }
-    if (s.localEnded || s.endAfter) {
-      close(q, false, false);
     }
     takeFar(c, s, false);
   }
@@ -241,11 +243,16 @@ export function takeFar(c: H2Connection, s: H2Stream, all: bool) {
     if (size > 0) {
       sendBytes(c, s, bytes, 0, size, false);
     }
-    if (ended) {
-      endBody(c, s);
-    }
     for (const w of woken) {
       w.abort();
+    }
+    if (ended) {
+      endBody(c, s);
+      // The other writers' too: nothing follows the end.
+      for (const f of s.far) {
+        close(f, false, false, true);
+      }
+      return;
     }
   }
 }
@@ -258,12 +265,15 @@ export function closeFar(s: H2Stream, gone: bool, closing: bool = false) {
   }
 }
 
-function close(far: FarQueue, gone: bool, closing: bool) {
+/// `far`'s body is over (`closeFar`); with `drop`, so is what it holds.
+function close(far: FarQueue, gone: bool, closing: bool, drop: bool = false) {
   const woken = far.with((q) => {
-    if (gone) {
-      q.state = GONE;
+    if (gone || drop) {
       q.size = 0;
       q.bytes = [];
+    }
+    if (gone) {
+      q.state = GONE;
     } else if (q.state == WRITING) {
       q.state = ENDED;
       q.closing = closing;
