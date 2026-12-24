@@ -131,7 +131,11 @@ impl Builder<'_, '_> {
     pub(super) fn fn_name(&self, d: DefId, full: &str) -> String {
         match self.arrows.get(&d) {
             Some(name) => name.clone(),
-            None => hir::declared_fn_name(full).to_string(),
+            // `Vec2.[Symbol.add]`.
+            None => match full.rfind(".[") {
+                Some(at) if full.ends_with(']') => full[at + 1..].to_string(),
+                _ => hir::declared_fn_name(full).to_string(),
+            },
         }
     }
 

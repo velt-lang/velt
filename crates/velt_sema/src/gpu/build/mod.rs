@@ -302,11 +302,18 @@ impl<'c, 'm> Builder<'c, 'm> {
                 .with_note("a `bool` is a byte in Velt's memory and has no place in a buffer there: write `u32[]`, with 0 and 1");
             return Err(self.tell(d));
         }
-        if let Ty::Struct(_) = self.ty(elem, "takes an array whose element", local.span)? {
-            let does = format!("takes an array of `{}`, a struct", self.cx.display(elem));
-            return Err(self.refuse_with(&does, local.span, |d| {
-                d.with_note("that has no description for a library yet: take an array of numbers and make the struct of its elements, or an array for each field")
-            }));
+        let ty = self.ty(elem, "takes an array whose element", local.span)?;
+        if let Array::Buffer(b) = a {
+            if let Some(field) = self.bool_field(ty) {
+                let does = format!(
+                    "takes an array of `{}`, whose field `{field}` is a `bool`",
+                    self.cx.display(elem)
+                );
+                return Err(self.refuse_with(&does, local.span, |d| {
+                    d.with_note("a `bool` is a byte in Velt's memory and has no place in a buffer there: make it a `u32`, with 0 and 1")
+                }));
+            }
+            self.program.buffers.insert(b, ty);
         }
         self.f.slots.insert(p.local, Slot::Array(a));
         Ok(())
@@ -500,19 +507,5 @@ fn way(frames: &[Frame]) -> String {
             names.push(format!("called from `{}`, marked `@gpu`", marked.name));
             names.join(", ")
         }
-    }
-}
-
-/// The type of `b`'s elements, which the check of the marked function found to be one of these.
-pub(in crate::gpu) fn buffer_ty(cx: &Ctx, b: Buffer) -> Ty {
-    let param = cx.fn_info(b.root).params.get(b.param as usize);
-    let elem = param.and_then(|p| match cx.ty.kind(p.ty) {
-        TyKind::Array(e) => Some(cx.ty.kind(*e)),
-        _ => None,
-    });
-    match elem {
-        Some(TyKind::Int(IntTy::I32)) => Ty::I32,
-        Some(TyKind::Float(FloatTy::F32)) => Ty::F32,
-        _ => Ty::U32,
     }
 }

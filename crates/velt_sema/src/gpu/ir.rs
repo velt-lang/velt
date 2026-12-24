@@ -3,6 +3,7 @@
 //! that writes to a buffer, or a part evaluated only sometimes that holds a call, is a statement
 //! before them ([`super::build`]), so a printer never has to think of the order of evaluation.
 
+use rustc_hash::FxHashMap;
 use velt_common::Span;
 
 use crate::hir::DefId;
@@ -293,6 +294,8 @@ pub(crate) struct Func {
 /// Everything the marked functions of a program reach.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Program {
+    /// The type of each buffer's elements.
+    pub buffers: FxHashMap<Buffer, Ty>,
     /// Each after those it holds.
     pub structs: Vec<Struct>,
     pub consts: Vec<Const>,
