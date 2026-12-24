@@ -71,10 +71,10 @@ pub(crate) use units_defs::{
 };
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
-    has_keyed_types, live_defs, live_keepers, mark_hook, methods_by_owner, prepare_walk,
-    program_walk, reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws,
-    walks, Assumed, UnitsWalked,
+    adopt_walk, assume, demanded as hooks_demanded, finish as finish_live, first_loaded,
+    forget_walk, has_keyed_types, live_defs, live_keepers, mark_hook, methods_by_owner,
+    prepare_walk, program_walk, reach_again, reach_edited, std_then_program, too_late,
+    units_live_set, walk_base, walk_throws, walks, Assumed, UnitsWalked,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a

@@ -525,10 +525,28 @@ impl KeptCheck {
                 .collect();
             if std::env::var_os("VELT_WARM_UNIT").is_some() {
                 crate::timings::start();
-                let whole = crate::timings::pass("unit: clone", || final_cx.clone());
-                let r = crate::kept_unit::try_unit(whole, kept, &decls);
-                eprintln!("unit: {r:?}");
+                let mut unit = final_cx.clone();
+                crate::timings::pass("unit: finish", || crate::kept_unit::finish(&mut unit));
+                for &m in &edited_modules {
+                    // SAFETY: as above.
+                    unit.modules[m] = unsafe { &*(&modules[m] as *const SourceModule) };
+                }
+                let from = unit.diags.len();
+                let r = crate::kept_unit::check(&mut unit, kept, &decls).and_then(|()| {
+                    unit.thaw_defs();
+                    crate::units::raised::apply(&mut unit);
+                    crate::timings::pass("unit: complete", || {
+                        crate::kept_reload::complete(unit, opts, from)
+                    })
+                });
                 crate::timings::finish();
+                match r {
+                    Ok((p, d)) => {
+                        eprintln!("unit: served");
+                        return Ok((Box::new(p), d));
+                    }
+                    Err(why) => eprintln!("unit: refused: {why}"),
+                }
             }
             let from = check_again(&mut cx, &ids, |cx, def| {
                 if let Some(&(_, decl)) = decls.iter().find(|(d, _)| *d == def) {

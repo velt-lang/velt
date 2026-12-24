@@ -228,7 +228,6 @@ pub(crate) fn reanalyze(
     opts: crate::CheckOptions,
     before: usize,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
-    let root = cx.root;
     // The kept context checked the generated code for the instances the code demanded then.
     if let Some(kept) = cx.kept_demand.take() {
         if kept != crate::demanded(&mut cx) {
@@ -236,6 +235,16 @@ pub(crate) fn reanalyze(
         }
     }
     crate::analyze_after_phase(&mut cx);
+    complete(cx, opts, before)
+}
+
+/// The rest of [`reanalyze`], once the passes after the bodies ran.
+pub(crate) fn complete(
+    mut cx: Ctx,
+    opts: crate::CheckOptions,
+    before: usize,
+) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
+    let root = cx.root;
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
     crate::alias_expand::check_unused_aliases(&mut cx);

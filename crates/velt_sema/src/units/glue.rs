@@ -104,6 +104,12 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
         eprintln!("velt-units: glue checked again: {name}");
     }
+    edit(cx, d, |cx| cx.fn_info_mut(d).state = BodyState::Unchecked);
+}
+
+/// Check the body of the finished function `d` again as the later unit's, its record made ready
+/// by `reset`: its closures are made again in the definitions they had ([`check_again`]).
+pub(crate) fn edit<'m>(cx: &mut Ctx<'m>, d: DefId, reset: impl FnOnce(&mut Ctx<'m>)) {
     cx.thaw_def(d);
     cx.unit_glue.insert(d);
     let old = closures_of(cx, d);
@@ -117,7 +123,7 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         cx.fn_defs.retain(|f| !set.contains(f));
         crate::body::recheck::reuse_closures(cx, &old);
     }
-    cx.fn_info_mut(d).state = BodyState::Unchecked;
+    reset(cx);
     crate::body::ensure_body(cx, d);
     if !old.is_empty() {
         let made = crate::body::recheck::drop_unmade_closures(cx, &old);

@@ -768,7 +768,7 @@ mod dynamic;
 mod extra_keys;
 #[path = "live_impls.rs"]
 mod impls;
-pub(crate) use again::reach_again;
+pub(crate) use again::{reach_again, reach_edited};
 pub(crate) use class_methods::by_owner as methods_by_owner;
 #[path = "live_methods.rs"]
 mod class_methods;
@@ -787,8 +787,8 @@ mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
 pub(crate) use units_walk::{
-    first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
-    walk_base, walk_throws, walks, UnitsWalked,
+    adopt_walk, first_loaded, forget_walk, prepare_walk, program_walk, std_then_program,
+    units_live_set, walk_base, walk_throws, walks, UnitsWalked,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]
