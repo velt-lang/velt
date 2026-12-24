@@ -13,6 +13,9 @@
 //! known. A read of an integer whose value is known becomes that constant; for a copy of a whole
 //! struct (`old`), the reads of its fields that follow in the same block do. `constfold` then
 //! folds the test and its branch, and `dce` removes the copy nothing reads any more.
+//!
+//! Only the objects whose strings are copied out first, those of counted classes, are seen: where a
+//! class isn't counted the string is released in place, through its address, which ends the walk.
 
 use velt_vir::vir::{
     AggLayout, Callee, Const, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
