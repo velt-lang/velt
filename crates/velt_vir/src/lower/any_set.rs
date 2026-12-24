@@ -109,10 +109,7 @@ impl FnLower<'_, '_> {
         let vp = self.any_out(v);
         let avt = self.cx.ty(any);
         let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp), avt));
-        self.any_write = self.integer_number(t);
-        let val = self.any_unbox(&tmp, any, t);
-        self.any_write = false;
-        val
+        self.any_unbox_written(&tmp, t)
     }
 
     /// [`Self::any_set_value`] of a type any_fits.rs takes out of the `any` (`fit_only`); a value

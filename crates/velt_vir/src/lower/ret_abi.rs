@@ -25,8 +25,9 @@ pub(super) struct RetAbi {
 /// (#641): the callee writes the result into a 16-byte slot (`slot`, whose first field is the
 /// `V128`) viewed as the struct (`value`) and returns the slot's `V128`; the caller does the
 /// reverse. A `Vec2` so comes back in one vector register instead of through memory. LLVM keeps
-/// both slots in registers; Cranelift writes and reads them. Once the callee is inlined, velt_opt
-/// `struct_slots` makes the slots the struct again.
+/// both slots in registers, and so does Cranelift's side for a struct of up to four numbers
+/// (velt_codegen_cl `function/fields.rs`). Once the callee is inlined, velt_opt `struct_slots`
+/// makes the slots the struct again.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RegRet {
     pub value: crate::vir::AggId,

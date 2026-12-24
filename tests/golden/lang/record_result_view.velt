@@ -1,0 +1,69 @@
+// A record that a call returns, used as a record of a wider value type, is the record the call
+// returned (#5945): a write by one name shows by the other, unless the call made a new one.
+type S = Record<string, string>;
+type W = Record<string, string | number | undefined>;
+
+class K {
+  s: S = { c: "old" };
+  get(): S {
+    return this.s;
+  }
+  get now(): S {
+    return this.s;
+  }
+  copy(): S {
+    return { ...this.s };
+  }
+}
+
+const shared: S = { c: "old" };
+function r(): S {
+  return shared;
+}
+function deep(): S {
+  return r();
+}
+async function g(): Promise<S> {
+  return shared;
+}
+function id<T>(x: T): T {
+  return x;
+}
+function pick(o: W | null): string {
+  shared["c"] = "in the call";
+  return `${o === null ? "none" : o["c"]}`;
+}
+function made(): S {
+  const out: S = {};
+  out["c"] = "made";
+  return out;
+}
+
+async function main() {
+  const k = new K();
+  const w: W = k.get();
+  const n: W = k.now;
+  const own: W = k.copy();
+  k.s["c"] = "new";
+  console.log(w["c"], n["c"], own["c"]);
+  w["d"] = "by the wide name";
+  console.log(k.s["d"], Object.keys(k.s).join(), Object.keys(own).join());
+
+  const a: W = r();
+  const b: W = deep();
+  const c: W = await g();
+  const m: S = { c: "old" };
+  const d: W = id(m);
+  shared["c"] = "new";
+  m["c"] = "new";
+  console.log(a["c"], b["c"], c["c"], d["c"]);
+  console.log(pick(r()), pick(made()));
+
+  const held: Record<string, any> = k.get();
+  k.s["c"] = "newer";
+  console.log(held["c"], w["c"]);
+
+  delete w["d"];
+  console.log(Object.keys(k.s).join());
+}
+main();
