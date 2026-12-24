@@ -39,6 +39,14 @@ export function strCompare(a: string, b: string): i32 {
     }
     return na < nb ? -1 : na > nb ? 1 : 0;
   }
+  // Most strings that differ do so in their first eight bytes: that word before the loop, which
+  // works out where each of its words starts.
+  // SAFETY: bytes 0 to 7 of both, which have at least 8 bytes.
+  const first = unsafe { wordAt(pa) } ^ unsafe { wordAt(pb) };
+  if (first != 0) {
+    return orderAt(pa, na, pb, nb, (ctz64(first) as usize) >> 3);
+  }
+  i = 8;
   while (i < n) {
     // The last word overlaps the one before.
     const at = i + 8 <= n ? i : n - 8;

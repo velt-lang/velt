@@ -110,6 +110,8 @@ pub(crate) struct Builder<'c, 'm> {
     frames: Vec<Frame>,
     f: Body,
     touched: Vec<own::Touched>,
+    /// The names of the arrow functions that constants hold.
+    arrows: FxHashMap<DefId, String>,
     /// What `root` splits, once it is checked.
     split: Option<split::Split>,
     /// What an error in std's code says, for the call that led there.
@@ -126,6 +128,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             frames: vec![],
             f: Body::default(),
             touched: vec![],
+            arrows: FxHashMap::default(),
             split: None,
             in_std: None,
         }
@@ -193,7 +196,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         if self.instances.keys().filter(|k| k.0 == d).count() >= MOST_COPIES {
             let does = format!(
                 "calls `{}` with more than {MOST_COPIES} combinations of arrays or types",
-                hir::declared_fn_name(&def.name)
+                self.fn_name(d, &def.name)
             );
             return Err(self.refuse_with(&does, call, |d| {
                 d.with_note("each is printed as a function of its own")
@@ -201,7 +204,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         }
         self.frames.push(Frame {
             def: d,
-            name: hir::declared_fn_name(&def.name).to_string(),
+            name: self.fn_name(d, &def.name),
             call,
             is_std,
         });

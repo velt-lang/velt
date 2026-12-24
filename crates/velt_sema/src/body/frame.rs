@@ -95,6 +95,8 @@ pub(crate) struct Frame {
     /// The innermost `try` with a `catch` is one whose calls through `any` throw nothing
     /// (`throws::any_call_fns`).
     pub any_try_off: bool,
+    /// A call in that `try` throws nothing for that (`throws::any_missed`).
+    pub any_off_seen: bool,
     /// Body of a closure whose error type is written or expected (not inferred): a proxy's
     /// errors from a call `o.m(args)` through `any` in it are not what it throws (`proxy.rs`,
     /// `proxy_errors_carried`).
@@ -259,7 +261,7 @@ pub(crate) struct Frame {
     /// Conversions out of a dynamic value that may fail with a `TypeError` (`AnyTo`), in user
     /// modules: a runtime fault a `catch` of the same function takes (#4712), as `frozen_faults`.
     pub cast_faults: u32,
-    /// How many members and elements were read through `any` (`catch_any`).
+    /// How many members and elements were read or written through `any` (`catch_any`).
     pub any_reads: u32,
     pub uncaught: Vec<ThrowSrc>,
     /// An `any` converted to an integer type here keeps its number or stops, as a write through
@@ -412,6 +414,7 @@ impl Frame {
             try_kept: vec![],
             any_calls_kept: false,
             any_try_off: false,
+            any_off_seen: false,
             err_fixed: false,
             proxy_call_srcs: vec![],
             proxy_kept: false,

@@ -90,6 +90,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
     }
     super::slot_generators::check(cx, groups, solved);
     let mut checks = std::mem::take(&mut cx.throw_checks);
+    cx.own_catches.clear();
     checks.append(&mut cx.object_impls.throw_checks);
     for c in checks {
         observed(cx, &c, &mut late);
@@ -238,7 +239,9 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         return;
     }
     // The `any` calls through `any` add (`any_calls::any_call_report`).
-    if kind != FnKind::Closure && cx.any_call_report(span, m, allowed) {
+    if kind == FnKind::Closure {
+        cx.note_clause_any(span, m, allowed);
+    } else if cx.any_call_report(span, m, allowed) {
         return;
     }
     // A `ReferenceError` of a `const` read before its declaration: checked again with those
@@ -483,7 +486,7 @@ fn seed_sites(cx: &mut Ctx, d: DefId, used_as: TyId, own: TyId, sites: &[Span]) 
 }
 
 /// The function type closure `d` has (with the errors it may throw).
-fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
+pub(super) fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
     let f = cx.fn_info(d);
     let (params, ret, is_async) = (
         f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
@@ -595,6 +598,7 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
         let plain_obs = obs.map(|t| cx.plain_type(t));
         obs = cx.canon_error(plain_obs);
     }
+    cx.note_catch(c, fin);
     let ok = if c.exact {
         fin == obs
     } else {
