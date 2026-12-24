@@ -1,0 +1,287 @@
+// Requests that are not framed as RFC 9112 says, or whose target has none of its forms: each gets
+// one error response and the connection closes, so a request sent behind it is never answered.
+// Both handler styles, as `serve` reads a body through a `Request`. Node 22's server refuses the
+// same ones unless a comment says otherwise. (framing.test.velt has the rest of the framing.)
+import { HttpRequest, HttpResponse, serve, serveHttp } from "../src/lib";
+import { connect } from "velt/net";
+import { afterAll, beforeAll, describe, expect, it } from "velt/test";
+
+const NEXT = "GET /next HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+
+/// The answers to `raw` and a second request behind it: status and body of each.
+async function answers(port: number, raw: string): Promise<string> {
+  const c = await connect(`127.0.0.1:${port}`);
+  await c.write(raw + NEXT);
+  c.shutdown();
+  let all = "";
+  while (true) {
+    const more = await c.readString();
+    if (more == "") {
+      break;
+    }
+    all += more;
+  }
+  c.close();
+  return all
+    .split("HTTP/1.1 ")
+    .slice(1)
+    .map((r: string): string => `${r.slice(0, 3)} ${r.slice(r.indexOf("\r\n\r\n") + 4)}`)
+    .join(" | ");
+}
+
+/// A POST with the header lines `fields` and `body`.
+function post(fields: string, body: string): string {
+  return `POST /a HTTP/1.1\r\nHost: x\r\n${fields}\r\n${body}`;
+}
+
+/// A chunked POST whose body is written `body`.
+function chunked(body: string): string {
+  return post("Transfer-Encoding: chunked\r\n", body);
+}
+
+const BAD = "400 Bad Request";
+const END = "\r\n0\r\n\r\n";
+
+describe("malformed requests", () => {
+  let ports: [string, number][] = [];
+  let close = () => {};
+  beforeAll(async () => {
+    const plain = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      res.send(`${req.path()} ${await req.bodyText()}`);
+    });
+    const web = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      return new Response(`${new URL(req.url).pathname} ${await req.text()}`);
+    });
+    ports = [
+      ["serveHttp", plain.port],
+      ["serve", web.port],
+    ];
+    close = () => {
+      plain.close();
+      web.close();
+    };
+  });
+  afterAll(() => close());
+
+  function each(cases: [string, string, string][]) {
+    for (const [name, raw, expected] of cases) {
+      it(name, async () => {
+        for (const [style, port] of ports) {
+          expect(`${style}: ${await answers(port, raw)}`).toBe(`${style}: ${expected}`);
+        }
+      });
+    }
+  }
+
+  describe("Content-Length", () => {
+    const refused: string[] = [
+      "5, 5",
+      "5,5",
+      "5 5",
+      "-5",
+      "0x5",
+      "5.0",
+      "1_0",
+      "5;",
+      "\"5\"",
+      "",
+      "５",
+      "5\u00a0",
+    ];
+    each(
+      refused.map(
+        (v): [string, string, string] => [
+          `is not '${v}'`,
+          post(`Content-Length: ${v}\r\n`, "hello"),
+          BAD,
+        ],
+      ),
+    );
+    each([
+      // 2^64 + 5 and 2^63 + 5, which are 5 and negative in 64 bits. (Node: 400.)
+      [
+        "past 64 bits is a body too large",
+        post("Content-Length: 18446744073709551621\r\n", "hello"),
+        "413 Payload Too Large",
+      ],
+      [
+        "past 63 bits is a body too large",
+        post("Content-Length: 9223372036854775813\r\n", "hello"),
+        "413 Payload Too Large",
+      ],
+      [
+        "may have leading zeros",
+        post("Content-Length: 0000000000000000000000005\r\n", "hello"),
+        "200 /a hello | 200 /next ",
+      ],
+      [
+        "frames a GET's body too",
+        `GET /a HTTP/1.1\r\nHost: x\r\nContent-Length: ${NEXT.length}\r\n\r\n${NEXT}`,
+        `200 /a ${NEXT} | 200 /next `,
+      ],
+    ]);
+  });
+
+  describe("Transfer-Encoding", () => {
+    const refused: [string, string][] = [
+      ["a vertical tab before it", "\u000bchunked"],
+      ["a vertical tab after it", "chunked\u000b"],
+      ["a form feed before it", "\u000cchunked"],
+      ["a no-break space before it", "\u00a0chunked"],
+      ["a letter before it", "xchunked"],
+      ["a letter after it", "chunkedx"],
+      ["quotes", "\"chunked\""],
+      ["a parameter", "chunked;q=1"],
+      ["a comma after it", "chunked,"],
+      ["a second, empty header", "chunked\r\nTransfer-Encoding: "],
+      ["an empty header before it", "\r\nTransfer-Encoding: chunked"],
+      ["a header of spaces before it", " \t \r\nTransfer-Encoding: chunked"],
+      ["nothing", ""],
+      ["a bare CR", "chunked\rX: y"],
+      ["another coding", "identity"],
+    ];
+    each(
+      refused.map(
+        ([name, v]): [string, string, string] => [
+          `is not chunked with ${name}`,
+          post(`Transfer-Encoding: ${v}\r\n`, `3\r\nabc${END}`),
+          BAD,
+        ],
+      ),
+    );
+    each([
+      [
+        "may have a tab before chunked",
+        post("Transfer-Encoding:\tchunked\r\n", `3\r\nabc${END}`),
+        "200 /a abc | 200 /next ",
+      ],
+      [
+        "is not Transfer_Encoding",
+        post("Transfer_Encoding: chunked\r\nContent-Length: 3\r\n", "abc"),
+        "200 /a abc | 200 /next ",
+      ],
+    ]);
+  });
+
+  describe("a chunk", () => {
+    const refused: [string, string][] = [
+      ["a size with 0x", `0x3\r\nabc${END}`],
+      ["a size with a plus", `+3\r\nabc${END}`],
+      ["a negative size", `-3\r\nabc${END}`],
+      ["a size with an underscore", `0_3\r\nabc${END}`],
+      ["a size past 64 bits", `10000000000000003\r\nabc${END}`],
+      ["a size of 2^64 - 1", `ffffffffffffffff\r\nabc${END}`],
+      ["a space before the size", ` 3\r\nabc${END}`],
+      ["a space after the size", `3 \r\nabc${END}`],
+      ["a tab after the size", `3\t\r\nabc${END}`],
+      ["a space after an extension", `3;a=b \r\nabc${END}`],
+      ["a space before an extension", `3 ;a\r\nabc${END}`],
+      ["a space before an extension's name", `3; a\r\nabc${END}`],
+      ["a tab before an extension's name", `3;\ta\r\nabc${END}`],
+      ["a space before the =", `3;a =b\r\nabc${END}`],
+      ["a space after the =", `3;a= b\r\nabc${END}`],
+      ["a space after a quoted value", `3;a="b" ;c\r\nabc${END}`],
+      ["no size", `\r\nabc${END}`],
+      ["data longer than its size", `3\r\nabcd${END}`],
+      ["data shorter than its size", `4\r\nabc${END}`],
+      ["a bare LF after the size", `3\nabc${END}`],
+      ["a bare LF after the data", "3\r\nabc\n0\r\n\r\n"],
+      ["a bare CR in an extension", `3;a\rb\r\nabc${END}`],
+      ["a bare LF in an extension", `3;a\nb\r\nabc${END}`],
+      ["a control in an extension", `3;a=\u0001\r\nabc${END}`],
+      ["an extension without a name", `3;\r\nabc${END}`],
+      // Node takes this one.
+      ["two semicolons", `3;;a\r\nabc${END}`],
+      ["a quoted value open at the line's end", `3;a="\r\nabc${END}`],
+      ["a line end inside a quoted value", `3;a="\r\nabc\r\n0\r\n\r\n"\r\nabc${END}`],
+      ["a backslash before the closing quote", `3;a="b\\"\r\nabc${END}`],
+      ["text after a quoted value", `3;a="b"c\r\nabc${END}`],
+    ];
+    each(
+      refused.map(
+        ([name, body]): [string, string, string] => [`is refused with ${name}`, chunked(body), BAD],
+      ),
+    );
+    each([
+      [
+        "may have extensions, quoted ones too",
+        chunked(`3;a;b=c;g=;d="e;\\"f\\\\"\r\nabc\r\n0;last\r\n\r\n`),
+        "200 /a abc | 200 /next ",
+      ],
+      [
+        "may have leading zeros in its size, and capitals",
+        chunked(`00000000000000000003\r\nabc\r\n0A\r\n0123456789\r\n000\r\n\r\n`),
+        "200 /a abc0123456789 | 200 /next ",
+      ],
+    ]);
+  });
+
+  describe("after the last chunk", () => {
+    each([
+      ["a request line is no trailer", chunked("3\r\nabc\r\n0\r\n"), BAD],
+      ["a trailer has a name", chunked("3\r\nabc\r\n0\r\n: b\r\n\r\n"), BAD],
+      ["a trailer has no space before its colon", chunked("3\r\nabc\r\n0\r\nA : b\r\n\r\n"), BAD],
+      ["a trailer is not folded", chunked("3\r\nabc\r\n0\r\nA: b\r\n c\r\n\r\n"), BAD],
+      ["a trailer has no controls", chunked("3\r\nabc\r\n0\r\nA: \u0001\r\n\r\n"), BAD],
+      ["a trailer does not end in a bare LF", chunked("3\r\nabc\r\n0\r\nA: b\n\r\n"), BAD],
+      // Node refuses a Content-Length there.
+      [
+        "trailers frame nothing",
+        chunked("3\r\nabc\r\n0\r\nA: b\r\nContent-Length: 70\r\n\r\n"),
+        "200 /a abc | 200 /next ",
+      ],
+    ]);
+  });
+
+  // What Go's server allows: 16 KiB of lines beyond what a chunk's data accounts for.
+  describe("extensions and trailers", () => {
+    const big = "413 Payload Too Large";
+    const line = (n: number) => `;${"e".repeat(n - 2)}`;
+    each([
+      [
+        "of 16 KiB in all pass",
+        chunked(`${`1${line(1042)}\r\nx\r\n`.repeat(15)}0\r\n\r\n`),
+        `200 /a ${"x".repeat(15)} | 200 /next `,
+      ],
+      [
+        "of more in all are refused",
+        chunked(`${`1${line(1042)}\r\nx\r\n`.repeat(17)}0\r\n\r\n`),
+        big,
+      ],
+      [
+        "of more in all pass with data to match",
+        chunked(`${`3e8${line(1000)}\r\n${"x".repeat(1000)}\r\n`.repeat(40)}0\r\n\r\n`),
+        `200 /a ${"x".repeat(40000)} | 200 /next `,
+      ],
+      [
+        "with zeros before the size are counted",
+        chunked(`${`${"0".repeat(1041)}1\r\nx\r\n`.repeat(17)}0\r\n\r\n`),
+        big,
+      ],
+      [
+        "as many small trailers pass",
+        chunked(`1\r\nx\r\n0\r\n${"a: b\r\n".repeat(2700)}\r\n`),
+        "200 /a x | 200 /next ",
+      ],
+      [
+        "as too many small trailers are refused",
+        chunked(`1\r\nx\r\n0\r\n${"a: b\r\n".repeat(2800)}\r\n`),
+        big,
+      ],
+    ]);
+  });
+
+  describe("the head", () => {
+    each([
+      ["a tab in the request line", "GET\t/a\tHTTP/1.1\r\nHost: x\r\n\r\n", BAD],
+      ["no version", "GET /a\r\n\r\n", BAD],
+      // Node takes the next two.
+      ["two spaces in the request line", "GET  /a HTTP/1.1\r\nHost: x\r\n\r\n", BAD],
+      ["a bare LF before the request line", "\nGET /a HTTP/1.1\r\nHost: x\r\n\r\n", BAD],
+      ["a bare CR after the request line", "GET /a HTTP/1.1\rHost: x\r\n\r\n", BAD],
+      ["a space before the first header", "GET /a HTTP/1.1\r\n A: b\r\nHost: x\r\n\r\n", BAD],
+      ["a header without a name", "GET /a HTTP/1.1\r\n: b\r\nHost: x\r\n\r\n", BAD],
+      ["a lowercase version", "GET /a http/1.1\r\nHost: x\r\n\r\n", BAD],
+    ]);
+  });
+});

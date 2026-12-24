@@ -535,7 +535,7 @@ const MUTATING: [&str; 9] = [
 ];
 
 /// The methods of TypeScript's `ReadonlyArray<T>` (ES2023), the ones a `readonly T[]` has.
-const READONLY_ARRAY_METHODS: [&str; 34] = [
+const READONLY_ARRAY_METHODS: [&str; 35] = [
     "at",
     "concat",
     "entries",
@@ -567,7 +567,9 @@ const READONLY_ARRAY_METHODS: [&str; 34] = [
     "with",
     "length",
     "valueOf",
-    // What sema calls for `xs[i]` and `xs.reduce(f)` (std hooks), which only read.
+    // What sema calls for `xs[i]`, `xs.reduce(f)` and a loop over `xs.entries()` (std hooks),
+    // which only read.
+    velt_common::std_key!(array_entry_at),
     velt_common::std_key!(array_get),
     velt_common::std_key!(array_reduce_first),
     velt_common::std_key!(array_reduce_right_first),

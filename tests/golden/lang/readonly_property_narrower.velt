@@ -1,0 +1,93 @@
+// A class's field or getter of a narrower type for an interface's `readonly` property, as in
+// TypeScript (#5885): the interface reads it converted, the class keeps its own type.
+class An {
+  name = "an";
+}
+class Dog extends An {
+  bark = 1;
+}
+interface Item<T> {
+  readonly size: number | string;
+  readonly owner: An | null;
+  readonly tag: string;
+  readonly raw: unknown;
+  readonly value: T | undefined;
+  readonly list: readonly (T | string)[];
+  readonly make: () => An;
+  readonly note?: string | number;
+  id(): number;
+}
+class Fields implements Item<number> {
+  size: number = 1;
+  readonly owner: Dog = new Dog();
+  tag: "a" | "b" = "a";
+  raw: number[] = [1, 2];
+  value: number = 5;
+  list: number[] = [6];
+  make: () => Dog = () => new Dog();
+  note: number = 7;
+  id(): number {
+    return 1;
+  }
+}
+class Getters<T> implements Item<T> {
+  reads = 0;
+  constructor(public v: T) {}
+  get size(): string {
+    this.reads++;
+    return "s" + this.reads;
+  }
+  get owner(): Dog {
+    return new Dog();
+  }
+  get tag(): "b" {
+    return "b";
+  }
+  get raw(): Dog {
+    return this.owner;
+  }
+  get value(): T {
+    return this.v;
+  }
+  get list(): T[] {
+    return [this.v];
+  }
+  get make(): () => Dog {
+    return () => this.owner;
+  }
+  get note(): string {
+    return "note";
+  }
+  id(): number {
+    return 2;
+  }
+}
+class Below extends Getters<number> {
+  override get size(): string {
+    return "below" + this.v;
+  }
+  override get tag(): "b" {
+    return "b";
+  }
+}
+function show(x: Item<number>): void {
+  const s = x.size;
+  console.log(typeof s === "number" ? s + 1 : s.length, x.owner?.name, x.owner instanceof Dog);
+  console.log(x.tag.toUpperCase(), typeof x.raw, x.value, x.list, x.make().name, x.note);
+}
+const f = new Fields();
+show(f);
+f.size = 10;
+f.tag = "b";
+f.value += 1;
+show(f);
+const read: Item<number> = f;
+const kept = read.list;
+f.list.push(8);
+console.log(kept, read.id());
+const g = new Getters(3);
+show(g);
+show(new Below(4));
+console.log(f.size + 1, f.owner.bark, f.value + 1, g.reads, g.size.length, g.make().bark);
+const items: Item<number>[] = [f, g];
+console.log(items.map((i) => i.tag).join(), items[0]!.owner === f.owner);
