@@ -18,6 +18,7 @@ mod shared;
 mod split;
 mod stmt;
 mod structs;
+mod taken;
 mod textures;
 mod vectors;
 mod written;
@@ -172,6 +173,8 @@ pub(crate) struct Builder<'c, 'm> {
     split: Option<split::Split>,
     /// `root` returns `null` somewhere.
     discards: bool,
+    /// Where `root` calls `atomicAdd` first.
+    takes: Option<Span>,
     /// What an error in std's code says, for the call that led there.
     in_std: Option<String>,
 }
@@ -191,6 +194,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             arrows: FxHashMap::default(),
             split: None,
             discards: false,
+            takes: None,
             in_std: None,
         }
     }
@@ -208,6 +212,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         let span = self.cx.fn_info(d).name_span;
         self.split = None;
         self.discards = false;
+        self.takes = None;
         let func = self.instance((d, vec![], arrays), span).ok()?;
         let split = self.split.take();
         self.no_bool_in_block(d, func).ok()?;
@@ -252,6 +257,10 @@ impl<'c, 'm> Builder<'c, 'm> {
                 let row = split.as_ref().and_then(|s| s.row.as_ref()).map(|r| r.run);
                 let layer = split.as_ref().and_then(|s| s.layer.as_ref()).map(|r| r.run);
                 self.own(root, func, (run, row, layer), name).ok()?
+            }
+            None if self.takes.is_some() => {
+                self.takes_without_runs(frame(self));
+                return None;
             }
             None => FxHashMap::default(),
         };
@@ -615,7 +624,8 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Texture(.., xs)
             | Expr::Mat(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),
-            Expr::Elem(Array::Buffer(_) | Array::Local(_), _) | Expr::Call(..) => false,
+            Expr::Elem(Array::Buffer(_) | Array::Local(_), _) => false,
+            Expr::Call(..) | Expr::AtomicAdd(..) => false,
         }
     }
 }

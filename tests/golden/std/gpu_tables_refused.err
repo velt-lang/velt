@@ -23,16 +23,16 @@ gpu_tables_refused.velt:59:16: error: `whole` calls something only the processor
   = note: `whole` is marked `@gpu`
 
 gpu_tables_refused.velt:78:10: error: `filled` reads `FILLED`, an array that may change: this can't run on the graphics card
-  gpu_tables_refused.velt:63:7: the program writes to it, or passes or keeps it as a whole
+  gpu_tables_refused.velt:63:7: it isn't `readonly`, so the program may write to it
   = note: the graphics card has the elements that are written out here: declare it `readonly T[]`, or pass the array as a parameter
   = note: `filled` is marked `@gpu`
 
 gpu_tables_refused.velt:83:10: error: `grown` reads `GROWN`, an array that may change: this can't run on the graphics card
-  gpu_tables_refused.velt:65:7: the program writes to it, or passes or keeps it as a whole
+  gpu_tables_refused.velt:65:7: it isn't `readonly`, so the program may write to it
   = note: the graphics card has the elements that are written out here: declare it `readonly T[]`, or pass the array as a parameter
   = note: `grown` is marked `@gpu`
 
 gpu_tables_refused.velt:89:19: error: `passed` reads `PASSED`, an array that may change: this can't run on the graphics card
-  gpu_tables_refused.velt:67:7: the program writes to it, or passes or keeps it as a whole
+  gpu_tables_refused.velt:67:7: it isn't `readonly`, so the program may write to it
   = note: the graphics card has the elements that are written out here: declare it `readonly T[]`, or pass the array as a parameter
   = note: `passed` is marked `@gpu`
