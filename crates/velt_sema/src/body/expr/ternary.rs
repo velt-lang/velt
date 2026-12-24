@@ -124,6 +124,7 @@ impl FnCx<'_, '_> {
             None => self.number_branches(t, f, then, els),
             Some(_) => (t, f),
         };
+        let lazy = self.lazy_arms([(&t, then), (&f, els)]);
         let (t, f, ty) = match (kept, self.any_arms(t, f, (then, els))) {
             (_, (t, f, Some(any))) => (t, f, any),
             (true, (t, f, None)) if t.ty != f.ty => {
@@ -132,6 +133,10 @@ impl FnCx<'_, '_> {
             }
             (_, (t, f, None)) => self.unify_branches(t, f, exp),
         };
+        // `const name = short ? shorts[key] : key`: a `string` where one is needed.
+        if lazy {
+            self.note_lazy_read(span, ty);
+        }
         let kind = H::If {
             cond: Box::new(c),
             then: Box::new(t),
@@ -382,6 +387,11 @@ impl FnCx<'_, '_> {
                 let f = self.coerce(f, j);
                 return (t, f, j);
             }
+        }
+        // `c ? r[k] : null`: the caller converts it to the expected type (`lazy_value_as`).
+        if let Some(both) = self.lazy_or_null(&t, &f) {
+            let (t, f) = (self.coerce(t, both), self.coerce(f, both));
+            return (t, f, both);
         }
         if let Some(e) = exp.filter(|e| *e != error) {
             let t = self.coerce(t, e);
