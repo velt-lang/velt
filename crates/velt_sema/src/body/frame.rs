@@ -184,7 +184,13 @@ pub(crate) struct Frame {
     /// Locals TypeScript types `V` that may hold `undefined`: one declared without a type from
     /// an open record's read (`const e = r[k]`), and a parameter whose `any` default may be
     /// `undefined` (#2666). Each read is a record read (`record_reads`) of this `V`.
-    pub trusted_locals: FxHashMap<LocalId, TyId>,
+    /// With `true`, one declared from a conditional (`lazy_reads`).
+    pub trusted_locals: FxHashMap<LocalId, (TyId, bool)>,
+    /// Conditionals with an arm that reads an open record (`c ? r[k] : d`), with the type
+    /// TypeScript gives them, and each read of a local declared from one. They are a `T |
+    /// undefined` to every rule that takes one, and a `T` where nothing else would do
+    /// (`lazy_value_as`).
+    pub lazy_reads: FxHashMap<velt_common::Span, TyId>,
     /// Checking a compound assignment or an update (`x.a += 1`, `x.a++`), which reads its
     /// target before it writes it (`field_access`).
     pub update_target: bool,
@@ -336,7 +342,10 @@ pub(crate) struct Frame {
     pub null_kept: rustc_hash::FxHashSet<LocalId>,
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
-    pub assign_ends: FxHashMap<String, u32>,
+    pub assign_ends: FxHashMap<String, super::assign_ends::Assigns>,
+    /// The variables whose every value is an `s[i]` of a string, `""` where it is past the end
+    /// (`expr/str_index.rs`).
+    pub index_reads: rustc_hash::FxHashSet<LocalId>,
     /// In a method returning `this`, the names its body assigns something other than `this`
     /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
     pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
@@ -397,8 +406,8 @@ pub(crate) struct Frame {
     /// and `false`. The call checks them at run time (`predicates::predicate_checked`).
     pub checked_predicates: FxHashMap<(u32, u32), predicates::CheckedPredicate>,
     /// `const isFile = (e: Entry): e is File => …`: the type and the parameter of each such
-    /// local's predicate (`guard_consts`).
-    pub guard_consts: FxHashMap<LocalId, (TyId, usize)>,
+    /// local's predicate, and of those an object holds, by property (`guard_consts`).
+    pub guard_consts: FxHashMap<(LocalId, String), (TyId, usize)>,
     /// Recursive closure groups declared in this frame, or the one whose member it checks
     /// (`closure_group`).
     pub groups: closure_group::GroupFrame,
@@ -473,6 +482,7 @@ impl Frame {
             assign_hint: None,
             record_reads: Default::default(),
             trusted_locals: Default::default(),
+            lazy_reads: Default::default(),
             update_target: false,
             write_target: false,
             readonly_exempt: None,
@@ -529,6 +539,7 @@ impl Frame {
             element_copies: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
+            index_reads: Default::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
             this_arrays: FxHashMap::default(),

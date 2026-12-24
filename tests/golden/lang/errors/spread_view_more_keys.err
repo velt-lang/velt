@@ -1,1 +1,1 @@
-spread_view_more_keys.velt:8:18: error: a spread of a `{ a?: f64 }`, which a cast in this program makes a view of another object, is not supported yet
+spread_view_more_keys.velt:6:11: error: a value of type `Cx` is used as a `{ a?: f64 }`, it is spread into a `{ a?: f64 | undefined }`, and this program prints a `{ a?: f64 | undefined }`: Node's spread copies all the object's fields, so that object would show `b`, `hello` too

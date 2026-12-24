@@ -5,6 +5,7 @@
 use velt_common::{Diagnostic, Span};
 
 use super::constant::{plain_op, un_op, Value};
+use super::written::with_note;
 use super::{Builder, Reported, Slot, Val, R};
 use crate::ctx::{Ctx, Item};
 use crate::gpu::ir::{Array, BinOp, Expr, Lit, Place, StmtKind, Ty, UnOp};
@@ -19,6 +20,9 @@ impl Builder<'_, '_> {
                 _ => Err(self.refuse_value(e)),
             },
             H::Local(l, _) => self.local(*l, e),
+            H::Global(d) if matches!(self.plain_ty(e.ty), Some(Ty::Struct(_))) => {
+                self.constant_struct(*d, span)
+            }
             H::Global(d) => {
                 if self.plain_ty(e.ty).is_none() && self.is_array(e.ty) {
                     return Err(self.whole_array(span));
@@ -68,6 +72,9 @@ impl Builder<'_, '_> {
                     known,
                 })
             }
+            // `{ ...p, x: 1 }` reads the other fields from a variable that holds `p`.
+            H::AdtLit { fields, .. } if !e.finished_later() => self.make_struct(fields, e),
+            H::Field { base, index, .. } => self.field(base, *index, e),
             H::Call { callee, args } => self.call(callee, args, e),
             _ => Err(self.refuse_value(e)),
         }
@@ -75,7 +82,7 @@ impl Builder<'_, '_> {
 
     fn local(&mut self, l: hir::LocalId, e: &hir::Expr) -> R<Val> {
         match self.f.slots.get(&l) {
-            Some(Slot::Var(_)) if self.is_wide_run(l) => Err(self.refuse_value(e)),
+            Some(Slot::Var(_)) if self.wide_var(l).is_some() => Err(self.refuse_value(e)),
             Some(Slot::Var(v)) => {
                 let var = &self.f.vars[v.0];
                 Ok(Val {
@@ -263,8 +270,11 @@ impl Builder<'_, '_> {
             // As an `i32` a `number` from 2^31 on is the largest one, and a `u32` below 0. No buffer
             // has 2^30 elements of 4 bytes, so `i + 2^30` stays under it.
             let run = self.wide_run(x);
-            let fits =
-                |n: &Val| ty != Ty::I32 || self.line(&n.e).is_some_and(|l| l.plus <= 1 << 30);
+            let small = |e: &Expr| {
+                let line = self.line(e).map(|l| l.plus);
+                line.or_else(|| self.most(e)).is_some_and(|n| n <= 1 << 30)
+            };
+            let fits = |n: &Val| ty != Ty::I32 || small(&n.e);
             if let Some(n) = run.filter(fits) {
                 return self.convert(ty, n, e.span);
             }
@@ -330,7 +340,9 @@ impl Builder<'_, '_> {
         let cond = self.expr(cond)?;
         let (made_a, a) = self.apart(|s| s.expr(then))?;
         let (made_b, b) = self.apart(|s| s.expr(els))?;
-        if made_a.is_empty() && made_b.is_empty() && !a.e.has_call() && !b.e.has_call() {
+        // `select` is for numbers and `bool`s.
+        let plain = !matches!(ty, Ty::Struct(_)) && !a.e.has_call() && !b.e.has_call();
+        if plain && made_a.is_empty() && made_b.is_empty() {
             let known = match cond.known {
                 Some(Lit::Bool(c)) => (a.known.zip(b.known)).map(|(a, b)| if c { a } else { b }),
                 _ => None,
@@ -482,9 +494,19 @@ impl Builder<'_, '_> {
                 })
             }
             H::Tuple(_) => "makes a tuple",
-            H::AdtLit { .. } | H::New { .. } => "makes an object",
-            H::Field { .. } => "reads a property of an object",
-            H::Match { .. } => "uses a `match` as a value",
+            H::AdtLit { .. } | H::New { .. } => {
+                if let (H::New { .. }, Some(told)) = (&e.kind, self.refuse_written(e)) {
+                    return told;
+                }
+                let note = self.type_note(t);
+                return self.refuse_with("makes an object", e.span, |d| with_note(d, note));
+            }
+            H::Field { base, .. } => {
+                let note = self.type_note(base.ty);
+                return self.refuse_with("reads a property of an object", e.span, |d| {
+                    with_note(d, note)
+                });
+            }
             H::If { .. } if self.is_array(t) => {
                 return self.refuse_with("chooses between arrays", e.span, |d| {
                     d.with_note("which array a line reads must be known while compiling: choose between the elements")
@@ -498,10 +520,19 @@ impl Builder<'_, '_> {
             }
             H::Call { callee, .. } => match callee {
                 _ if matches!(self.cx.ty.kind(t), TyKind::Str) => "makes a string",
-                _ if is_f64 => "uses an `f64`",
-                _ => "calls something only the processor has",
+                _ => match self.refuse_written(e) {
+                    Some(told) => return told,
+                    None if is_f64 => "uses an `f64`",
+                    None => "calls something only the processor has",
+                },
             },
             _ if is_f64 => {
+                // `xs.indexOf(x)` is a call of std's, converted.
+                if let (H::Cast(_), true) = (&e.kind, self.gives_number(e)) {
+                    if let Some(told) = self.refuse_written(e) {
+                        return told;
+                    }
+                }
                 return self.refuse_with("uses an `f64`", e.span, |d| {
                     d.with_note(
                         "a graphics card has `f32`: a `number` is an `f64`, `x as f32` converts it",
@@ -509,11 +540,17 @@ impl Builder<'_, '_> {
                 })
             }
             _ => {
+                // What std or the check of types made of a call: `x.at(0)` is no call any more.
+                if let Some(told) = self.refuse_written(e) {
+                    return told;
+                }
+                if matches!(e.kind, H::Match { .. }) {
+                    return self.refuse("uses a `match` as a value", e.span);
+                }
                 let what = self.type_text(t).replacen("is ", "uses ", 1);
-                return self.refuse(
-                    &what.replace("uses of type", "uses a value of type"),
-                    e.span,
-                );
+                let what = what.replace("uses of type", "uses a value of type");
+                let note = self.type_note(t);
+                return self.refuse_with(&what, e.span, |d| with_note(d, note));
             }
         };
         self.refuse(does, e.span)

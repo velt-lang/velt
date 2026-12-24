@@ -30,10 +30,9 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::dispatch::{add_work, instantiate, Converted, Dispatch, Pass, Rounds};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId};
 use crate::inst_sites::{carry_guard, constructed, guards_of, ParamCall};
 use crate::object_copies::Seen;
-use crate::types::children;
 
 pub(crate) mod handles;
 mod identity;
@@ -171,7 +170,7 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
         while k < reqs.len() {
             let (t, span, parse, guard) = reqs[k];
             k += 1;
-            if has_param(cx, t) {
+            if cx.ty.mentions_param(t) {
                 let n = needs.entry(*f).or_default();
                 if !n.contains(&(t, parse, guard)) {
                     n.push((t, parse, guard));
@@ -330,7 +329,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         .iter()
         .copied()
         .filter(|d| match &cx.info[d.0 as usize] {
-            DefInfo::Fn(f) => f.params.iter().any(|p| has_param(cx, p.ty)),
+            DefInfo::Fn(f) => f.params.iter().any(|p| cx.ty.mentions_param(p.ty)),
             _ => false,
         })
         .collect();
@@ -581,21 +580,6 @@ fn pointees(tys: &crate::types::Types, u: &mut Uses, t: TyId, span: Span) {
     Ctx::generic_pointees(tys, t, &mut out);
     for p in out {
         u.direct.push((p, span, Need::NoPtr(PtrUse::Pointee)));
-    }
-}
-
-/// [`has_param`] with the types at hand.
-fn param_in(tys: &crate::types::Types, t: TyId) -> bool {
-    match tys.kind(t) {
-        TyKind::Param(_) => true,
-        k => children(k).into_iter().any(|c| param_in(tys, c)),
-    }
-}
-
-fn has_param(cx: &Ctx, t: TyId) -> bool {
-    match cx.ty.kind(t) {
-        TyKind::Param(_) => true,
-        k => children(k).into_iter().any(|c| has_param(cx, c)),
     }
 }
 
