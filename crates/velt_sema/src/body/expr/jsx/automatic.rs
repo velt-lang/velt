@@ -527,7 +527,12 @@ impl FnCx<'_, '_> {
                 return None;
             }
             let decl = self.open_props();
-            return Some((ElementType::Fragment, decl, TypeParams::default(), "<>".to_string()));
+            return Some((
+                ElementType::Fragment,
+                decl,
+                TypeParams::default(),
+                "<>".to_string(),
+            ));
         };
         if let Some(tag) = super::intrinsic_tag(name) {
             self.void_children(p, el, &tag);
@@ -549,7 +554,8 @@ impl FnCx<'_, '_> {
         if !self.component_result_fits(a, c.ret, &tag, name.span()) {
             return None;
         }
-        let decl = self.component_props_decl(a, c.props, &c.type_params.names, &tag, name.span())?;
+        let decl =
+            self.component_props_decl(a, c.props, &c.type_params.names, &tag, name.span())?;
         let ty = ElementType::Component(Box::new(c.func), name.span());
         Some((ty, decl, c.type_params, tag))
     }
