@@ -100,20 +100,27 @@ works! {
     CDrain { 0 a: TyId, 1 b: u32 }
 }
 
-/// Enums without fields, by name.
+/// Enums by name, each variant without a field, or with a number.
 macro_rules! named {
-    ($($of:ident { $($name:ident)* })*) => {$(
+    ($($of:ident { $($name:ident)* $(; $($numbered:ident)*)? })*) => {$(
         impl Say for $of {
             fn say(&self) -> Said {
                 match self {
                     $($of::$name => stringify!($name).say(),)*
+                    $($($of::$numbered(n) => (stringify!($numbered), *n).say(),)*)?
                 }
             }
         }
 
         impl Unsay for $of {
             fn unsay(s: &Said) -> Option<$of> {
-                let Said::Text(name) = s else { return None };
+                let Said::Text(name) = s else {
+                    let (_name, _n) = <(String, u32)>::unsay(s)?;
+                    $($(if _name == stringify!($numbered) {
+                        return Some($of::$numbered(_n));
+                    })*)?
+                    return None;
+                };
                 match &**name {
                     $(stringify!($name) => Some($of::$name),)*
                     _ => None,
@@ -135,7 +142,8 @@ named! {
         AnyReflect ProxyGet ProxySet AnyIface AnyNumeric AnyNumericOrError AnyNumberError Uncaught
         AnyNumericExact AnyNumericArg AnyNumericFits AnyUnbox AnyUnboxTry AnyItemsFit JsText ViewDrop
         MirrorDrop ToAny ToAnyParam FromAny FromAnyView SpreadCopy CellRelease
-        CycleDispose CycleFields CycleFree AnyIfaceMember
+        CycleDispose CycleFields CycleFree AnyIfaceMember ExtrasDrop AnyNumbersKept FromAnyKept
+        ; ArrowDefault ArrowCode
     }
 }
 

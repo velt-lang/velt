@@ -2,6 +2,8 @@
 //! asked and told, and the functions. One buffer of words, read where it lies: a program looks at
 //! few of the functions a book has.
 
+use std::hash::{Hash as _, Hasher as _};
+
 use rustc_hash::FxHashMap;
 
 /// Counts of the parts, in their order.
@@ -136,11 +138,16 @@ impl Book {
         self.counts.iter().for_each(|n| put(*n));
         self.words.iter().for_each(|n| put(*n as usize));
         out.extend(self.text.as_bytes());
+        out.extend(check_of(&out).to_le_bytes());
         out
     }
 
-    /// [`Self::to_bytes`] read back; `None` when they are no book.
+    /// [`Self::to_bytes`] read back; `None` when they are no book, or not all of one.
     pub(in crate::lower) fn from_bytes(bytes: &[u8]) -> Option<Book> {
+        let (bytes, check) = bytes.split_last_chunk::<8>()?;
+        if check_of(bytes) != u64::from_le_bytes(*check) {
+            return None;
+        }
         let word = |i: usize| -> Option<usize> {
             let b = bytes.get(i * 4..i * 4 + 4)?;
             Some(u32::from_le_bytes(b.try_into().ok()?) as usize)
@@ -166,6 +173,13 @@ impl Book {
             counts,
         })
     }
+}
+
+/// Tells bytes a disk damaged from those that were written.
+fn check_of(bytes: &[u8]) -> u64 {
+    let mut h = rustc_hash::FxHasher::default();
+    bytes.hash(&mut h);
+    h.finish()
 }
 
 /// Numbers of different things, each once.
@@ -265,6 +279,53 @@ impl Maker {
             text: self.text,
             parts,
             counts,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Asked, Book, Maker};
+
+    fn book() -> Book {
+        let mut m = Maker::default();
+        let (what, symbol) = (m.text("needs_drop"), m.text("_V1a"));
+        let of = m.row(vec![20, 1]);
+        let work = m.row(vec![25, of, of]);
+        let q = m.asked(Asked {
+            what,
+            of,
+            is: 1 << 40,
+        });
+        let t = m.told(what, work);
+        m.function((work, 7 << 33), symbol, &[q], &[t]);
+        m.done()
+    }
+
+    #[test]
+    fn a_book_comes_back() {
+        let b = Book::from_bytes(&book().to_bytes()).unwrap();
+        let f = b.function(0).unwrap();
+        assert_eq!((b.len(), b.symbol(0), f.print), (1, "_V1a", 7 << 33));
+        let q = b.asked(b.asked_by(f).unwrap()[0]).unwrap();
+        assert_eq!(
+            (b.text(q.what), b.row(q.of)),
+            (Some("needs_drop"), Some(&[20, 1][..]))
+        );
+        assert_eq!(q.is, 1 << 40);
+        assert_eq!(b.told(b.told_by(f).unwrap()[0]), Some((q.what, f.work)));
+        assert!(b.function(1).is_none() && b.text(9).is_none() && b.row(9).is_none());
+    }
+
+    /// A file cut short or with a byte changed is no book.
+    #[test]
+    fn damaged_bytes_are_no_book() {
+        let good = book().to_bytes();
+        for n in 0..good.len() {
+            assert!(Book::from_bytes(&good[..n]).is_none(), "cut at {n}");
+            let mut bad = good.clone();
+            bad[n] ^= 0x10;
+            assert!(Book::from_bytes(&bad).is_none(), "changed at {n}");
         }
     }
 }
