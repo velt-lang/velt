@@ -20,6 +20,7 @@ impl<'h> Cx<'h> {
     /// interned) and the counted types `boxing`.
     pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
+            rejecting: Default::default(),
             numbered: Default::default(),
             hir,
             prelude_proxy: None,

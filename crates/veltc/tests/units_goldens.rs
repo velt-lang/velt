@@ -279,6 +279,15 @@ fn a_check_in_one_context_reports_the_program_s_crossing_closures() {
     assert!(failed.is_empty(), "{failed}");
 }
 
+/// An object type std's code has too (`{ name?: string }`), in a module the program doesn't load,
+/// is the program's own where it writes one: what is asked of every type is asked of it
+/// (`lazy_std::defs_of`), and it has no name of std's (`units::own_names`).
+#[test]
+fn a_shape_std_has_too_is_the_program_s() {
+    run_by_units(&["lang/frozen_view_other_fields"]);
+    errors_by_units(&["lang/errors/bound_narrower_fields.velt"]);
+}
+
 /// What std's own code reads of an `any` gives a program no member slots unless it has that
 /// code, whose absence a conversion's shape check tells.
 #[test]

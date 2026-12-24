@@ -158,10 +158,10 @@ unit_fields! {
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
-        bad_key_sites, fn_key_tests, any_to_fn, closure_constraints, adapter_uses, in_blanket, impl_scope,
+        bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
         narrowed_fields, narrowed_methods, query_locals, checking_unused_aliases, shaping,
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
-        fn_value_depth, types_shown,
+        fn_value_depth, types_shown, cast_range,
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
