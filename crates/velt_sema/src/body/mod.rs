@@ -119,6 +119,7 @@ mod narrow_falsy;
 mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
+pub(crate) mod never_params;
 mod object_rest;
 mod once_errors;
 mod param_patterns;
