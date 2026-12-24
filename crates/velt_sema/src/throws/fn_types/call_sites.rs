@@ -48,6 +48,13 @@ impl Ctx<'_> {
     /// checks after the first, whose sets can still grow: in the last one a report of an `any`
     /// its set lacks would have nowhere to go.
     pub(crate) fn infers_any_error(&self, t: TyId) -> bool {
+        self.sites_may_grow() && self.infers_its_errors(t)
+    }
+
+    /// Is the function type `t` (or `t | null`) one whose errors are inferred, also in the last
+    /// check, where its set takes no more: there a closure that throws an error the set lacks is
+    /// refused, with a note that the inference hit its limit (`throws::checks`).
+    pub(crate) fn infers_its_errors(&self, t: TyId) -> bool {
         // (An optional member's type, `f?: F`, is an option.)
         let f = self.ty.core(t).unwrap_or(t);
         // `() => T` of a generic function whose `T` this closure's result decides, or an instance
@@ -61,7 +68,7 @@ impl Ctx<'_> {
                 && (cx.fn_sites.generic_sites.iter())
                     .any(|&g| throws(g) == throws(f) && cx.site_matches_open(g, f))
         };
-        self.sites_may_grow() && (self.takes_any_error(f) || generic(self))
+        self.takes_any_error(f) || generic(self)
     }
 
     /// May the sets of the program's sites still grow: is this not its last check?
