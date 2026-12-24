@@ -96,6 +96,8 @@ fn check_definitions(cx: &mut ctx::Ctx) {
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
 fn analyze_after_bodies(cx: &mut ctx::Ctx) {
     crate::any_defaults::method_calls::generic_entries(cx);
+    // Before generated code reads the key orders.
+    key_order_writes::note_dynamic_writes(cx);
     generated_phase(cx);
     analyze_after_phase(cx);
 }
