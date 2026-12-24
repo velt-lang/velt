@@ -64,6 +64,16 @@ pub fn is_windows_device_name(name: &str) -> bool {
     }
 }
 
+/// Whether `name` is a root, the first segment of names: `velt` too, which is no package.
+pub fn is_root(name: &str) -> bool {
+    name != "std" && is_valid_segment(name)
+}
+
+/// The root of the package `name`: its first segment (`acme/auth` → `acme`).
+pub fn root_of(name: &str) -> &str {
+    name.split('/').next().unwrap_or(name)
+}
+
 /// The last segment of the package `name`, which what it builds is called (`acme/auth` → `auth`).
 pub fn last_segment(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
@@ -194,6 +204,10 @@ mod tests {
         assert_eq!(file_name("velt/db/sqlite"), "velt.db.sqlite");
         assert_eq!(file_name("@acme/db"), "@acme/db");
         assert_eq!(last_segment("velt/db/sqlite"), "sqlite");
+        assert_eq!(root_of("velt/db/sqlite"), "velt");
+        assert_eq!(root_of("sqlite"), "sqlite");
+        assert!(is_root("acme") && is_root("velt"));
+        assert!(!is_root("std") && !is_root("a/b") && !is_root("@a"));
         assert_eq!(last_segment("sqlite"), "sqlite");
         assert_eq!(last_segment("@acme/db"), "db");
     }
