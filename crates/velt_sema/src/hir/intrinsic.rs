@@ -558,13 +558,11 @@ pub enum Intrinsic {
     /// std only: `generatorValue<T, E>(g: Generator<T, E> (modified)): T` — move the value of the
     /// last `yield` out of the slot (once, after `GeneratorResume` returned true).
     GeneratorValue,
-    /// std only: `generatorReturn<T, E>(g: Generator<T, E> (modified)): u32` — close it: a
-    /// suspended body runs its `finally` blocks and `using` disposals as if the `yield` were a
-    /// `return`. 0: closed; 1: closed by a `return` in a `finally`; 2: running, not closed.
+    /// std only: `generatorReturn<T, E, N>(g (modified)): u32`: close it, as if its paused `yield`
+    /// were a `return`. 0: closed; 1: closed by a `return` in a `finally`; 2: running, not closed.
     GeneratorReturn,
-    /// std only: `generatorResumeWith<T, E, N>(g: Generator<T, E, N> (modified), value: N
-    /// (borrowed)): bool`, throws `E` — `next(value)`: like `GeneratorResume`, and the paused
-    /// `yield` evaluates to (a copy of) `value`; a generator that has not started ignores it.
+    /// std only: `generatorResumeWith<T, E, N>(g (modified), value: N (borrowed)): bool`, throws
+    /// `E`: `next(value)`, the paused `yield`'s value (details: hir_encodings.md).
     GeneratorResumeWith,
     /// std only: `generatorThrow<T, E, N>(g (modified), error: any (borrowed)): u32`, throws `E`:
     /// resumes the body with `error` thrown at the paused `yield` (details: hir_encodings.md).
@@ -572,9 +570,8 @@ pub enum Intrinsic {
     /// Compiler-internal: `(g: Generator<T, E, N> (modified)): bool`, throws `E`: one step of
     /// `yield* g` that passes `next(value)` and `throw(e)` on to `g` (details: hir_encodings.md).
     YieldDelegate,
-    /// Compiler-internal: `(call: owned) -> Generator<T, E>`, the initializer of the hidden local
-    /// of a `for...of` over a direct generator call (`for (x of gen(a))`): lowering keeps the
-    /// generator's state inline in that local instead of a heap object.
+    /// Compiler-internal: `(call: owned) -> Generator<T, E>`, the hidden local of a `for...of` over
+    /// a direct generator call (`for (x of gen(a))`), which holds the generator's state inline.
     GeneratorEmbed,
     // Async generators (hir_encodings.md "Async generators")
     /// std only: `asyncGeneratorResume<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<bool,
@@ -586,10 +583,13 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorReturn<T, E>(g (modified)): Promise<bool>`, only under `await`:
     /// closes `g` as if its paused `yield` were a `return` (details: hir_encodings.md).
     AsyncGeneratorReturn,
-    /// std only: `asyncGeneratorDispose<T, E>(g: AsyncGenerator<T, E> (modified))`: close it
-    /// without awaiting (its drop): as `AsyncGeneratorReturn`, except a body whose cleanup at that
-    /// `yield` would `await` is cancelled (drops only, like a cancelled async function).
+    /// std only: `asyncGeneratorDispose<T, E>(g (modified))`: `AsyncGeneratorReturn` for its drop,
+    /// which awaits nothing: cleanup that would `await` is cancelled (hir_encodings.md).
     AsyncGeneratorDispose,
+    /// std only: `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)?
+    GeneratorClosing,
+    /// std only: `generatorDispose<T, E, N>(g (modified)): u32`: `GeneratorReturn` for its drop.
+    GeneratorDispose,
     // Weak references (std/prelude/weak.velt; rt_abi.md "Weak references")
     /// std only: `weakMapSet<K, V>(m: u32, key: borrow K, value: owned V): u32` — store `value`
     /// for the object `key` in weak map `m`, creating the map first when `m` is 0 (with `K`'s and
@@ -605,8 +605,7 @@ pub enum Intrinsic {
     WeakMapDelete,
     /// std only: `weakMapValue<V>(w: u64): V`: a `WeakMapGet` word's value, taking its reference.
     WeakMapValue,
-    /// std only: `weakRefNew<T>(target: borrow T): u32` — a `WeakRef` slot of the object
-    /// `target`, which is counted and weak-capable.
+    /// std only: `weakRefNew<T>(target: borrow T): u32`: a `WeakRef` slot of a counted object.
     WeakRefNew,
     /// std only: `weakRefDeref<T>(r: u32): T | null`: the target (counted), or null once freed.
     WeakRefDeref,
