@@ -96,3 +96,9 @@ if (r.ok) {
   r.v.n = 4;
 }
 console.log(JSON.stringify(res), JSON.stringify(r));
+
+// A type nothing writes: a comparison and the whole object's text tell a copy from it too.
+type Shown = { s: 1; p: string } | { s: 2; q: string };
+const shown: any = { s: 1, p: "p", more: true };
+const one = shown as Shown;
+console.log(one === (shown as Shown), JSON.stringify(one));

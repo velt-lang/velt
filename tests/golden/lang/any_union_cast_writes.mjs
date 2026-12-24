@@ -115,3 +115,10 @@ if (r.ok) {
     r.v.n = 4;
 }
 console.log(JSON.stringify(res), JSON.stringify(r));
+const shown = {
+    s: 1,
+    p: "p",
+    more: true
+};
+const one = shown;
+console.log(one === shown, JSON.stringify(one));
