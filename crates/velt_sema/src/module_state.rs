@@ -341,11 +341,16 @@ pub(crate) fn build(cx: &mut Ctx, entry: Option<DefId>) -> Option<hir::ModuleSta
         })
         .map(|(i, _)| i as u32)
         .collect();
+    let mut fns: Vec<DefId> = (cx.unit_fns().into_iter())
+        .filter(|&d| crate::ownership::app_props(cx, d))
+        .collect();
+    fns.sort_unstable_by_key(|d| d.0);
     Some(hir::ModuleState {
         ty,
         slots,
         deferred,
         process,
+        fns,
     })
 }
 

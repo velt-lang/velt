@@ -148,6 +148,9 @@ impl FnCx<'_, '_> {
             Some(_) => (t, f),
         };
         let lazy = self.lazy_arms([(&t, then), (&f, els)]);
+        if lazy {
+            self.note_lazy_key([&t, &f], span);
+        }
         let (t, f, ty) = match (kept, self.any_arms(t, f, (then, els))) {
             (_, (t, f, Some(any))) => (t, f, any),
             (true, (t, f, None)) if t.ty != f.ty => {

@@ -38,7 +38,7 @@ mod wire;
 use super::call_sites::{Held, Indirect};
 pub(super) use super::why::{Boundary, Why};
 pub(super) use dynamic::untraced_input;
-pub(super) use dynamic::DynConv;
+pub(super) use dynamic::{inspects_only, DynConv};
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
 pub(super) use fn_fields::{finish as finish_fn_fields, fn_field_key, FnFields};
 pub(super) use untyped::UntypedCall;

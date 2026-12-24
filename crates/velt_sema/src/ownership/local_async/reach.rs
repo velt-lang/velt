@@ -280,13 +280,24 @@ fn bindings(p: &Pat) -> Vec<LocalId> {
 /// object literal, `list.slice()`, a call of a function returning new values). `None` for a value
 /// that holds no reference, one behind a `shared`, `Atomic`, `Mutex` or resource, and a closure
 /// that returns nothing it captured.
-/// A part of a new value (`ctx.app`, `copy[0]`) may be the captured value.
+/// A part of a new value (`ctx.app`, `copy[0]`) may be the captured value; an array or an
+/// object is no function, and only holds one that was captured (`app.routes` of `new App(f)`).
 pub(super) fn reaches(
     cx: &mut Ctx,
     e: &Expr,
     taint: &Roots,
     memo: &mut Memo,
 ) -> Option<(Root, bool)> {
+    let (r, direct) = reached(cx, e, taint, memo)?;
+    let holder = matches!(
+        cx.ty.kind(e.ty),
+        TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Adt(..)
+    );
+    Some((r, direct && !(holder && super::types::fn_like(cx, r.ty))))
+}
+
+/// [`reaches`], a function captured like any other value.
+fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Root, bool)> {
     if plain(cx, e.ty) || sharing(cx, e.ty) {
         return None;
     }
@@ -538,13 +549,13 @@ pub(super) fn can_hold(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) ->
 }
 
 /// May a value of `t` be of any type (a type parameter, `any`, `unknown`, `object`)?
-fn open(cx: &Ctx, t: TyId) -> bool {
+pub(super) fn open(cx: &Ctx, t: TyId) -> bool {
     matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.dynamic(t).is_some()
 }
 
 /// The types a value of type `t` may be or hold, through fields (also of subclasses), elements,
 /// entries, union members and interface implementations (memoized).
-fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> FxHashSet<TyId> {
+pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> FxHashSet<TyId> {
     if let Some(s) = memo.holds.get(&t) {
         return s.clone();
     }
