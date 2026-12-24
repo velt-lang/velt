@@ -317,6 +317,18 @@ pub(super) fn may_keep_args(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
         )
 }
 
+/// `hir::Program::kept_closures`: the closures that escape though they may be passed to a
+/// borrowed parameter, in a program where a callee with fixed modes keeps one.
+pub(crate) fn kept_closures(cx: &Ctx) -> std::collections::HashSet<DefId> {
+    if !cx.kept_fns.on {
+        return Default::default();
+    }
+    let closures = cx.fn_defs.iter().copied();
+    closures
+        .filter(|&d| cx.try_fn(d).is_some_and(|f| f.escaping))
+        .collect()
+}
+
 /// Bit `k`: argument `k` of a direct call is a function value lent to the callee
 /// (`FnInfo::lent_fn_params`), which never keeps it, whatever its modes.
 pub(super) fn lent_args(cx: &Ctx, callee: &Callee) -> u64 {

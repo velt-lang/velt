@@ -168,6 +168,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.note_closure_made(def);
         self.note_wrapper_made(def);
         self.note_closure_env(def, ty);
+        // The callee may keep it, more than once (`hs.push(h); return () => h;`): where functions
+        // are compared, all it keeps shares one environment. A frame one is cloned each time.
+        let kept = borrowed && self.cx.fn_identity() && self.cx.hir.kept_closures().contains(&def);
+        let borrowed = borrowed && !kept;
         let f = self.cx.fn_def(def);
         let targs = self.targs.clone();
         let ca = self.cx.closure_agg();
@@ -312,8 +316,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `{ code, env }` of a closure without captures in a program that compares function
     /// values: the env holds nothing but is this evaluation's identity, as in JS, where each
     /// evaluation of an arrow is a new function. A closure only borrowed by a call gets a frame
-    /// env (no allocation; a kept copy is cloned to the heap and so is another function, as a
-    /// borrowed closure with captures is); any other one a counted heap env.
+    /// env (no allocation), unless the callee may keep it; any other one a counted heap env.
     fn identity_closure(&mut self, def: DefId, ty: TyId, code: Operand, borrowed: bool) -> Operand {
         let targs = self.targs.clone();
         let ea = self.cx.env_agg(def, &targs);

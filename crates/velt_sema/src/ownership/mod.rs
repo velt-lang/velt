@@ -44,7 +44,7 @@ pub(crate) use cells::{
 pub(crate) use exclusive::check_exclusive;
 pub(crate) use hidden_entries::sync_hidden_entries;
 pub(crate) use infer::infer_modes;
-pub(crate) use kept_fns::KeptFns;
+pub(crate) use kept_fns::{kept_closures, KeptFns};
 pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
 pub(crate) use local_async::{
