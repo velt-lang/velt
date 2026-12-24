@@ -194,6 +194,7 @@ impl FnCx<'_, '_> {
                         let h = self.lit(l, Some(elem), e.span, false);
                         self.coerce(h, elem)
                     }
+                    _ if self.may_return_promise(elem) => self.fn_element(e, elem),
                     _ => self.element_lit_coerce(e, elem),
                 },
             };
