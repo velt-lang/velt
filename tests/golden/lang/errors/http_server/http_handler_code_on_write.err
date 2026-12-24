@@ -1,6 +1,6 @@
-http_handler_code_on_write.velt:95:5: error: this async closure modifies captured `a2`, so it must stay on the task that created it
-http_handler_code_on_write.velt:89:17: error: this async closure changes `plugins` of captured `a1` (`adder(…)` changes `a1.plugins`), so it must stay on the task that created it
-http_handler_code_on_write.velt:101:5: error: this async closure changes `count` of a value reached from captured `h3`, so it must stay on the task that created it
-http_handler_code_on_write.velt:110:9: error: this async closure changes `plugins` of a value reached from captured `a4` (through `…(ctx)`), so it must stay on the task that created it
-http_handler_code_on_write.velt:119:5: error: this async closure changes captured `a5` (`…(a5)` changes `a5`), so it must stay on the task that created it
-http_handler_code_on_write.velt:126:5: error: this async closure changes `plugins` of captured `a6` (`…(a6)` changes `a6.plugins`), so it must stay on the task that created it
+http_handler_code_on_write.velt:95:5: error: this async closure changes captured `a2`, but each worker runs its own copy of it
+http_handler_code_on_write.velt:89:17: error: this async closure changes `plugins` of captured `a1` (`adder(…)` changes `a1.plugins`), but each worker runs its own copy of it
+http_handler_code_on_write.velt:101:5: error: this async closure changes `count` of a value reached from captured `h3`, but each worker runs its own copy of it
+http_handler_code_on_write.velt:110:9: error: this async closure changes `plugins` of a value reached from captured `a4` (through `…(ctx)`), but each worker runs its own copy of it
+http_handler_code_on_write.velt:119:5: error: this async closure changes captured `a5` (`…(a5)` changes `a5`), but each worker runs its own copy of it
+http_handler_code_on_write.velt:126:5: error: this async closure changes `plugins` of captured `a6` (`…(a6)` changes `a6.plugins`), but each worker runs its own copy of it

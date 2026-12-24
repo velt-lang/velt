@@ -1,4 +1,3 @@
-http_sync_handler_mutates.velt:8:5: error: this function can be called on another thread, and it changes `count`
-http_sync_handler_mutates.velt:7:24: but it is passed here to a function that runs it on other threads
-  = note: fix: const count = shared(new Mutex(0))  // one value every thread shares, as in Node
-  = note: then read it with `count.with((v) => v)` and change it with `count.with((v) => { v = … })`
+http_sync_handler_mutates.velt:8:5: error: this closure changes captured `count`, but each worker runs its own copy of it
+http_sync_handler_mutates.velt:7:24: but it is installed on the workers here, and each worker runs its own copy
+= note: a change one worker makes would not be seen on the others: share it with `shared`: `const count = shared(...)` and `count.add(1)` / `count.set(v)`
