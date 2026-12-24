@@ -11,6 +11,8 @@
 //! a tuple, or the union itself) the value would contain itself, and the alias stays the error
 //! `resolve::expand_alias` reports.
 
+pub(crate) mod open_unions;
+
 use velt_common::Span;
 use velt_syntax::ast;
 
