@@ -1,21 +1,8 @@
 // velt/gpu (internal): what a struct needs to go from the corners of a triangle to its pixels, or
 // from a pixel to the images it colours.
 
+import type { GpuPassRules } from "velt/gpu/pass_rules";
 import type { GpuType } from "velt/gpu/type";
-
-/** What a library knows of a struct's fields that the compiler doesn't, by their names in Velt. */
-export struct GpuPassRules {
-  /** The fields that are no `@location`: `{ place: "position" }`, or `"sample_mask"`, `"frag_depth"`. */
-  builtins: Record<string, string> = {};
-  /** How a field is mixed between corners, where not as usual: `{ normal: "perspective, centroid" }`. */
-  mix: Record<string, string> = {};
-  /** The name of the struct the library declares with `members`. */
-  output: string = "gpu_Passed";
-  /** What the function's result is called where `give` stands. */
-  result: string = "gpu_result";
-  /** What the entry point's parameter is called where `take` stands. */
-  input: string = "gpu_in";
-}
 
 /** The texts that pass a struct on. */
 export struct GpuPassed {
