@@ -98,3 +98,35 @@ A struct of at most 16 bytes without padding between its numbers, passed to a na
 four numbers or booleans (a `Vec2` in two float registers, as Rust passes it), otherwise as one
 128-bit vector; results come back as one 128-bit vector (not from a throwing function). Not on
 WebAssembly (`crates/velt_vir/src/lower/reg_args.rs`, `lower/abi.rs`).
+
+### `backends/`: debug builds and Cranelift
+
+`bench/structs/backends/run.sh --velt PATH` counts the instructions of the same program with a
+`struct` (or a tuple) and with a variable for each number, built three ways:
+
+- **step**: a particle step with `Vec3 { x: f32; y: f32; z: f32 }` and small helpers, over arrays with
+  a `u32` index; **step_number** indexes them with a `number`, up to a count known only at run time.
+- **tuple**: functions that return `[number, number]`.
+- **vecmath** and **particles** from this folder, and **calls** from `ab/`, whose calls stay calls.
+
+Instructions executed (millions), measured on 2026-12-24 at 4126b91845 on x86-64 Linux, valgrind
+3.22, `VELT_THREADS=1`:
+
+| program | debug | release, Cranelift | release, LLVM |
+|---|---:|---:|---:|
+| step_flat | 1771.9 | 429.0 | 358.1 |
+| step_struct | 3184.1 | 429.0 | 358.1 |
+| step_number_flat | 5111.9 | 979.1 | 205.8 |
+| step_number_struct | 6334.1 | 979.1 | 205.8 |
+| tuple_flat | 346.0 | 256.0 | 166.0 |
+| tuple_struct | 596.0 | 226.0 | 171.0 |
+| vecmath_flat | 2487.0 | 1531.0 | 717.0 |
+| vecmath_struct | 4257.0 | 1190.0 | 599.0 |
+| particles_flat | 447.9 | 127.2 | 66.6 |
+| particles_struct | 742.7 | 147.6 | 97.2 |
+| calls | 452.0 | 301.7 | 211.4 |
+
+- With `--release` a struct in **step** costs what the separate numbers do, with either backend.
+  In **particles**, whose arrays hold structs, it costs 1.16× them with Cranelift and 1.46× with LLVM;
+  in **vecmath** it is the cheaper form.
+- In a debug build a struct costs 1.2–1.8× the separate numbers: helpers stay calls there.

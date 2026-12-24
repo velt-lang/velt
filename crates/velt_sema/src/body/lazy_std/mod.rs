@@ -71,10 +71,10 @@ pub(crate) use units_defs::{
 };
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, forget_walk, has_keyed_types,
-    live_defs, mark_hook, methods_by_owner, prepare_walk, program_walk, reach_again,
-    std_then_program, too_late, units_live_set, walk_base, walk_throws, walks, Assumed,
-    UnitsWalked,
+    assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
+    has_keyed_types, live_defs, live_keepers, mark_hook, methods_by_owner, prepare_walk,
+    program_walk, reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws,
+    walks, Assumed, UnitsWalked,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -96,11 +96,10 @@ pub(crate) fn lowers(cx: &Ctx) -> bool {
 }
 
 /// Std modules (path prefixes) whose free functions lowering looks up by name (`velt_vir`
-/// `STABLE_SORT`, the proxy and typed-array glue, the epoch sections' `pin`, `unpin` and `retire`,
+/// `STABLE_SORT`, the typed-array glue, the epoch sections' `pin`, `unpin` and `retire`,
 /// `this_fn`'s glue, the `HostRef` hooks of host function calls) and calls: roots of the live set.
 const BY_NAME: &[&str] = &[
     velt_common::std_module!(lang_sort),
-    velt_common::std_module!(lang_proxy),
     velt_common::std_module!(lang_typed_array),
     velt_common::std_module!(sync_epoch),
     velt_common::std_module!(lang_this_fn),
@@ -114,6 +113,7 @@ const BY_NAME: &[&str] = &[
 const HELPERS: &[&str] = &[
     velt_common::std_dir!(prelude),
     velt_common::std_dir!(lang_hooks),
+    velt_common::std_module!(lang_proxy),
     velt_common::std_module!(lang_record),
     velt_common::std_module!(collections),
     // The hooks lowering calls for C functions' pointers and strings.
@@ -513,7 +513,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         found.extend(
             (cx.c_exports.iter())
                 .map(|e| e.def)
-                .filter(|&d| live::loaded_for(cx, d, None)),
+                .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d)),
         );
         if lowers {
             sched_hooks(cx, &mut found);

@@ -1,0 +1,509 @@
+//! The keys of the objects a spread literal is made of (`{ ...t, k: v }`, `const { k, ...rest } =
+//! t`) that their types lack (#5360, extra_keys.rs): the new object has them too, as Node's does,
+//! in the order the literal adds them. Its type keeps such keys where a source's does (velt_sema
+//! `extra_keys::with_spreads`), so nothing is asked of any other spread, and one of objects that
+//! have none only tests their fields. The sources are read before the literal's fields move them.
+//!
+//! A key the new type declares that comes from such an object (`{ x: 0, ...t }`, `t` with an `x`
+//! its type lacks) gives the field its value, converted as `v as X` converts an `any`: one that
+//! doesn't fit is that conversion's `TypeError`.
+
+use velt_sema::hir::{self, spread_lit::SpreadLit, TyId, TyKind};
+use velt_sema::key_order::{claimable, plan_parts, PlanPart, STEP_INDEX, STEP_SOME};
+
+use super::hook_calls::{self as hooks, ty, Construct, HookTy};
+use super::{cint, FnLower, ScopeKind};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
+
+/// A part of a spread literal, and its source's place and type.
+type Part<'s> = (PlanPart<'s>, Option<(hir::Expr, TyId)>);
+
+/// The fields, of the `n` of the literal with `s`, that a kept key may be the value of: none of an
+/// object made of another one, whose type has no other fields.
+fn claims(s: &SpreadLit, n: usize) -> Vec<u32> {
+    match s.copied {
+        Some(_) => vec![],
+        None => claimable(&s.kept, n as u32),
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// The parts of the literal with `s`, each with its source's place and type (`None` for a key);
+    /// `None` when no source's type keeps keys.
+    fn kept_parts<'s>(&mut self, s: &'s SpreadLit) -> Option<Vec<Part<'s>>> {
+        let mut parts: Vec<Part> = vec![];
+        for p in plan_parts(&s.kept) {
+            let source = match &p {
+                PlanPart::Source { local, path, .. } => {
+                    let e = self.source_local(&s.sources, *local, path)?;
+                    let t = self.sub(e.ty);
+                    Some((e, t))
+                }
+                _ => None,
+            };
+            parts.push((p, source));
+        }
+        let keeps = |t: &(hir::Expr, TyId), lw: &mut Self| lw.cx.extras_slot(t.1).is_some();
+        (parts.iter())
+            .any(|p| p.1.as_ref().is_some_and(|t| keeps(t, self)))
+            .then_some(parts)
+    }
+
+    /// The hidden fields of the sources of the quiet literal with `s` or-ed, read before its fields'
+    /// values: where one is an element, found once for all its reads. `None` where they are read
+    /// last ([`Self::spread_tests`]).
+    pub(super) fn spread_kept_word(&mut self, s: &SpreadLit, ty: TyId) -> Option<Operand> {
+        self.cx.extras_slot(ty)?;
+        let parts = self.kept_parts(s)?;
+        let mut elements = false;
+        for (p, source) in &parts {
+            let (PlanPart::Source { path, .. }, Some((_, t))) = (p, source) else {
+                continue;
+            };
+            let missing = path.iter().any(|s| s[0] == STEP_SOME);
+            if missing || self.cx.proxiable(*t) && self.cx.ty(*t) == Ty::Ptr {
+                return None;
+            }
+            elements |= path.iter().any(|s| s[0] == STEP_INDEX);
+        }
+        if !elements {
+            return None;
+        }
+        let mut any: Option<Operand> = None;
+        for (p, source) in &parts {
+            let (PlanPart::Source { local, .. }, Some((e, t))) = (p, source) else {
+                continue;
+            };
+            if let Some(copy) = self.kept_now(&s.sources, *local) {
+                any = Some(self.or_word(any, Operand::Copy(copy)));
+                continue;
+            }
+            let at = self.place_expr(e);
+            if self.dead() {
+                return None;
+            }
+            any = self.or_extras(any, &at, *t);
+        }
+        any
+    }
+
+    /// `any` or-ed with the hidden field of the object of type `t` at `at`, where it has one.
+    fn or_extras(&mut self, any: Option<Operand>, at: &Place, t: TyId) -> Option<Operand> {
+        let Some(slot) = self.extras_place(at, t) else {
+            return any;
+        };
+        Some(self.or_word(any, Operand::Copy(slot)))
+    }
+
+    /// `any` or-ed with the pointer `v`.
+    fn or_word(&mut self, any: Option<Operand>, v: Operand) -> Operand {
+        let w = self.rvalue_temp(Ty::U64, Rvalue::Cast(v, Ty::U64));
+        match any {
+            Some(a) => self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, a, w)),
+            None => w,
+        }
+    }
+
+    /// On to `take` where a source of `parts` has kept keys: one test for those that are always
+    /// there. Goes on in the current block where none has.
+    fn spread_tests(&mut self, s: &SpreadLit, parts: &[Part], take: vir::BlockId) {
+        let mut any: Option<Operand> = None;
+        for (p, source) in parts {
+            let (PlanPart::Source { local, path, .. }, Some((e, t))) = (p, source) else {
+                continue;
+            };
+            if self.cx.extras_slot(*t).is_none() {
+                continue;
+            }
+            if let Some(copy) = self.kept_now(&s.sources, *local) {
+                any = Some(self.or_word(any, Operand::Copy(copy)));
+                continue;
+            }
+            let missing = self.source_missing(&s.sources, *local, path);
+            let at = self.place_expr(e);
+            if self.dead() {
+                return;
+            }
+            if missing.is_none() && !(self.cx.proxiable(*t) && self.cx.ty(*t) == Ty::Ptr) {
+                any = self.or_extras(any, &at, *t);
+                continue;
+            }
+            let next = missing.unwrap_or_else(|| self.new_block());
+            if let Some(tagged) = self.stands_for(&at, *t) {
+                let plain = self.new_block();
+                self.branch(tagged, next, plain);
+                self.switch_to(plain);
+            }
+            match self.has_extras(&at, *t) {
+                Some(has) => self.branch(has, take, next),
+                None => self.goto(next),
+            }
+            self.switch_to(next);
+        }
+        if let Some(a) = any {
+            self.when_kept(a, take);
+        }
+    }
+
+    /// On to `take` where `word`, hidden fields or-ed, is not 0, else in the current block.
+    fn when_kept(&mut self, word: Operand, take: vir::BlockId) {
+        let has = Rvalue::Binary(BinOp::Ne, word, cint(0, Ty::U64));
+        let has = self.rvalue_temp(Ty::Bool, has);
+        let next = self.new_block();
+        self.branch(has, take, next);
+        self.switch_to(next);
+    }
+
+    /// The `ExtraKeys` of the new object of type `ty` made of `parts`.
+    fn spread_made(&mut self, s: &SpreadLit, parts: &[Part], ty: TyId) -> Place {
+        // As in glue: what is made here is dropped here.
+        self.push_scope(ScopeKind::Block);
+        let e = hooks::extra_spread(self, Construct::ExtraKeys)
+            .emit(self)
+            .op();
+        let e = Place::local(self.copy_to_temp(e, Ty::Ptr));
+        let mut keys: Vec<u32> = vec![];
+        for (p, source) in parts {
+            match (p, source) {
+                (PlanPart::Key(i), _) => keys.push(*i),
+                (PlanPart::Source { local, path, .. }, Some((x, t))) => {
+                    self.spread_fields(&e, &std::mem::take(&mut keys), ty);
+                    let now = self.kept_now(&s.sources, *local);
+                    let after = now.map(|copy| {
+                        let (none, after) = (self.new_block(), self.new_block());
+                        let some = self.non_null(Operand::Copy(copy.clone()));
+                        self.when(some, none);
+                        self.spread_taken(&e, (&copy, *t), ty);
+                        // Nothing to drop later: elsewhere there is no copy.
+                        if self.take_temp(&copy) {
+                            self.drop_glue(copy, *t);
+                        }
+                        self.goto(after);
+                        self.switch_to(none);
+                        after
+                    });
+                    let missing = self.source_missing(&s.sources, *local, path);
+                    let at = self.place_expr(x);
+                    match after {
+                        // The literal's only source: here, it has some.
+                        Some(_) if self.held_order(&at).is_some() => {
+                            self.terminate(vir::Terminator::Unreachable);
+                            self.switch_to(after.expect("ICE: matched"));
+                            continue;
+                        }
+                        Some(_) => self.spread_own(&e, &at, *t),
+                        None => self.spread_taken(&e, (&at, *t), ty),
+                    }
+                    for next in missing.into_iter().chain(after) {
+                        self.goto(next);
+                        self.switch_to(next);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.spread_fields(&e, &keys, ty);
+        self.scopes.pop();
+        e
+    }
+
+    /// The hidden field (extra_keys.rs) of the object of `ty` the literal with `spread` makes, or
+    /// `None` when it keeps no keys, or none of its sources does. Made before the fields' values,
+    /// which may write to a source (`SpreadLit::quiet`).
+    pub(super) fn spread_extras(
+        &mut self,
+        spread: Option<&SpreadLit>,
+        ty: TyId,
+    ) -> Option<Operand> {
+        self.cx.extras_slot(ty)?;
+        let s = spread?;
+        let parts = self.kept_parts(s)?;
+        let out = Place::local(self.temp(Ty::Ptr));
+        self.assign(out.clone(), Rvalue::Use(cint(0, Ty::Ptr)));
+        let (take, done) = (self.new_block(), self.new_block());
+        self.spread_tests(s, &parts, take);
+        self.goto(done);
+        self.switch_to(take);
+        let e = self.spread_made(s, &parts, ty);
+        self.assign(out.clone(), Rvalue::Use(Operand::Copy(e)));
+        self.goto(done);
+        self.switch_to(done);
+        Some(Operand::Copy(out))
+    }
+
+    /// The object of type `ty` at `at`, made by the literal with `s` as one without kept keys, given
+    /// those its sources have, and each field of `claimed` that one is the value of: one test in all
+    /// for an object that gets none.
+    fn spread_late(
+        &mut self,
+        at: &Place,
+        (s, word): (&SpreadLit, Option<Operand>),
+        claimed: Vec<u32>,
+        ty: TyId,
+    ) {
+        if self.dead() || self.cx.extras_slot(ty).is_none() {
+            return;
+        }
+        let Some(parts) = self.kept_parts(s) else {
+            return;
+        };
+        let (take, done) = (self.new_block(), self.new_block());
+        match word {
+            Some(w) => self.when_kept(w, take),
+            None => self.spread_tests(s, &parts, take),
+        }
+        self.goto(done);
+        self.switch_to(take);
+        let e = self.spread_made(s, &parts, ty);
+        if let Some(slot) = self.extras_place(at, ty) {
+            self.assign(slot, Rvalue::Use(Operand::Copy(e)));
+        }
+        self.claim_fields(at, ty, claimed);
+        if !self.dead() {
+            self.goto(done);
+        }
+        self.switch_to(done);
+    }
+
+    /// [`Self::spread_late`] of the new object `v`, no field of which is set after it. `n`: its
+    /// fields.
+    pub(super) fn spread_finish(
+        &mut self,
+        v: &Operand,
+        (s, word): (&SpreadLit, Option<Operand>),
+        n: usize,
+        ty: TyId,
+    ) {
+        if !self.dead() {
+            let at = self.place_of(v.clone(), ty);
+            self.spread_late(&at, (s, word), claims(s, n), ty);
+        }
+    }
+
+    /// The fields of the new object `v` of type `ty`, which [`Self::spread_extras`] gave kept keys,
+    /// that one of those is the value of (module docs). `n`: its fields.
+    pub(super) fn spread_claims(&mut self, v: &Operand, s: &SpreadLit, n: usize, ty: TyId) {
+        if !self.dead() {
+            let at = self.place_of(v.clone(), ty);
+            self.claim_fields(&at, ty, claims(s, n));
+        }
+    }
+
+    /// `SpreadClaims(x, fields...)`.
+    pub(super) fn spread_claims_after(&mut self, x: &hir::Expr, fields: &[hir::Expr]) -> Operand {
+        let ty = self.sub(x.ty);
+        let late = self.spreads_late.iter().rposition(|(at, ..)| *at == x.span);
+        let late = late.map(|i| self.spreads_late.swap_remove(i));
+        let at = self.place_expr(x);
+        let claimed: Vec<u32> = (fields.iter())
+            .filter_map(|f| match f.kind {
+                hir::ExprKind::Lit(hir::Lit::Int(i)) => u32::try_from(i).ok(),
+                _ => None,
+            })
+            .collect();
+        match late {
+            Some((_, s, word)) => self.spread_late(&at, (&s, word), claimed, ty),
+            None if !self.dead() => self.claim_fields(&at, ty, claimed),
+            None => {}
+        }
+        super::unit()
+    }
+
+    /// Each field of `claimed` of the object of type `ty` at `at` that a kept key gives its value.
+    fn claim_fields(&mut self, at: &Place, ty: TyId, claimed: Vec<u32>) {
+        if claimed.is_empty() {
+            return;
+        }
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return;
+        };
+        let names: Vec<String> = (self.cx.adt_def(d).fields.iter())
+            .map(|f| f.name.clone())
+            .collect();
+        let Some(slot) = self.extras_place(at, ty) else {
+            return;
+        };
+        let e = Operand::Copy(Place::local(
+            self.copy_to_temp(Operand::Copy(slot), Ty::Ptr),
+        ));
+        let some = Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr));
+        let some = self.rvalue_temp(Ty::Bool, some);
+        let (ask, done) = (self.new_block(), self.new_block());
+        self.branch(some, ask, done);
+        self.switch_to(ask);
+        for i in claimed {
+            let Some(name) = names.get(i as usize) else {
+                continue;
+            };
+            let k = self.str_lit(name);
+            let k = ty::Str::arg(self.operand_addr(k, Ty::Agg(STR_AGG)));
+            let claims =
+                hooks::extra_claims(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e.clone()), k)
+                    .emit(self)
+                    .op();
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(claims, yes, no);
+            self.switch_to(yes);
+            self.spread_claim(&e, name, (at, ty), i);
+            if !self.dead() {
+                self.goto(no);
+            }
+            self.switch_to(no);
+        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// Field `i` of the object at `at` of type `ty` given the value of the kept key `key`.
+    fn spread_claim(&mut self, e: &Operand, key: &str, (at, ty): (&Place, TyId), i: u32) {
+        let any = self.cx.any_ty();
+        let k = self.str_lit(key);
+        let k = ty::Str::moved(self.operand_addr(k, Ty::Agg(STR_AGG)));
+        self.push_scope(ScopeKind::Block);
+        let v = hooks::extra_claim(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e.clone()), k)
+            .emit_std(self);
+        self.pop_scope();
+        let avt = self.cx.ty(any);
+        let held = Place::local(self.copy_to_temp(v, avt));
+        let field = self.cx.member_ty(ty, i);
+        let new = self.any_unbox(&held, any, field);
+        if self.dead() {
+            return;
+        }
+        let vt = self.cx.ty(field);
+        let new = Operand::Copy(Place::local(self.copy_to_temp(new, vt)));
+        let p = self.field_place(at, ty, i);
+        self.drop_glue(p.clone(), field);
+        self.store(p.clone(), new);
+        if let Some(flag) = self.cx.presence_slot(ty, i) {
+            let mut present = p;
+            if let Some(Proj::Field(f)) = present.proj.last_mut() {
+                *f = flag;
+            }
+            let yes = Operand::Const(Const::Bool(true), Ty::Bool);
+            self.assign(present, Rvalue::Use(yes));
+        }
+    }
+
+    /// The fields `keys` of the new object's type `ty`, given values next.
+    fn spread_fields(&mut self, e: &Place, keys: &[u32], ty: TyId) {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return;
+        };
+        let fields = &self.cx.adt_def(d).fields;
+        let names: Vec<String> = (keys.iter())
+            .filter_map(|&i| fields.get(i as usize).map(|f| f.name.clone()))
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let list = self.with_capacity(cint(names.len() as i128, Ty::U64), sa);
+        let vt = self.cx.ty(sa);
+        let list = Place::local(self.copy_to_temp(list, vt));
+        let arr = self.content(&list, sa);
+        for n in names {
+            let n = self.str_lit(&n);
+            self.push_value(&arr, str_, n);
+        }
+        self.spread_placed(e, &list, sa);
+    }
+
+    /// `extraPlaced(e, list)`; the array at `list`, of type `sa`, is dropped.
+    fn spread_placed(&mut self, e: &Place, list: &Place, sa: TyId) {
+        let keys = self.array_arg(list, sa);
+        self.push_scope(ScopeKind::Block);
+        let e = ty::ExtraKeys::arg(Operand::Copy(e.clone()));
+        let keys = ty::Array::<ty::Str>::arg(keys);
+        hooks::extra_placed(self, Construct::ExtraKeys, e, keys).emit(self);
+        self.pop_scope();
+        self.drop_glue(list.clone(), sa);
+    }
+
+    /// The array at `p`, of type `sa`, as a hook's argument.
+    fn array_arg(&mut self, p: &Place, sa: TyId) -> Operand {
+        match self.cx.ty(sa) {
+            Ty::Ptr => Operand::Copy(p.clone()),
+            _ => self.addr(p.clone()),
+        }
+    }
+
+    /// Is the pointer at `at`, of type `t`, a typed proxy or a view of another object, which has no
+    /// hidden field? `None` for a type that has neither.
+    pub(super) fn stands_for(&mut self, at: &Place, t: TyId) -> Option<Operand> {
+        if !self.cx.proxiable(t) || self.cx.ty(t) != Ty::Ptr {
+            return None;
+        }
+        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(at.clone())));
+        Some(self.proxy_tagged(p))
+    }
+
+    /// The object at `at` of type `t` is spread next, the keys of its type alone.
+    fn spread_own(&mut self, e: &Place, at: &Place, t: TyId) {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return;
+        };
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let keys = self.field_keys(None, at, t, d, 0);
+        self.spread_placed(e, &keys, sa);
+    }
+
+    /// The object at `at` of type `t` is spread next into the one of type `into`.
+    pub(super) fn spread_taken(&mut self, e: &Place, (at, t): (&Place, TyId), into: TyId) {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return;
+        };
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let done = self.new_block();
+        if let Some(tagged) = self.stands_for(at, t) {
+            let (proxy, plain) = (self.new_block(), self.new_block());
+            self.branch(tagged, proxy, plain);
+            self.switch_to(proxy);
+            let fields = self.own_names(t);
+            self.spread_placed(e, &fields, sa);
+            self.goto(done);
+            self.switch_to(plain);
+        }
+        let keys = self.field_keys(None, at, t, d, 0);
+        let Some(slot) = self.extras_place(at, t) else {
+            self.spread_placed(e, &keys, sa);
+            self.goto(done);
+            return self.switch_to(done);
+        };
+        self.extras_list(at, t, &keys);
+        self.extras_boxed(&slot);
+        let from = Operand::Copy(Place::local(
+            self.copy_to_temp(Operand::Copy(slot), Ty::Ptr),
+        ));
+        let some = Rvalue::Binary(BinOp::Ne, from.clone(), cint(0, Ty::Ptr));
+        let some = self.rvalue_temp(Ty::Bool, some);
+        let (take, none) = (self.new_block(), self.new_block());
+        self.branch(some, take, none);
+        self.switch_to(none);
+        self.spread_placed(e, &keys, sa);
+        self.goto(done);
+        self.switch_to(take);
+        let (own, fields) = (self.own_names(t), self.own_names(into));
+        let [k, o, f] = [&keys, &own, &fields].map(|p| self.array_arg(p, sa));
+        self.push_scope(ScopeKind::Block);
+        hooks::extra_taken(
+            self,
+            Construct::ExtraKeys,
+            ty::ExtraKeys::arg(Operand::Copy(e.clone())),
+            ty::Array::<ty::Str>::arg(k),
+            ty::Array::<ty::Str>::arg(o),
+            ty::Array::<ty::Str>::arg(f),
+            ty::ExtraKeys::arg(from),
+        )
+        .emit(self);
+        self.pop_scope();
+        for p in [keys, own, fields] {
+            self.drop_glue(p, sa);
+        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+}

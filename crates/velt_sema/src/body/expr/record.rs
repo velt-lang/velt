@@ -174,8 +174,12 @@ impl FnCx<'_, '_> {
             self.check_args_loose(std::slice::from_ref(value));
             return self.error_expr(span);
         }
+        let string;
         let value = match op {
-            None => value.clone(),
+            None => {
+                string = self.string_key_count(&obj, object, &key, value, span);
+                value.clone()
+            }
             Some(op) => {
                 if let Some(h) = self.record_compound_once(op, target, value, span) {
                     return h;
@@ -188,6 +192,16 @@ impl FnCx<'_, '_> {
                     self.check_args_loose(std::slice::from_ref(value));
                     return self.error_expr(span);
                 }
+                string = self.string_key_set(&obj, &key, Some(value), span, |cx, name| {
+                    let index = ast::ExprKind::Index {
+                        object: Box::new(object.clone()),
+                        index: Box::new(name.clone()),
+                        more: vec![],
+                        optional: false,
+                    };
+                    let (at, name) = (synth(index, span), RecordKey::Index(name));
+                    cx.record_assign(obj.clone(), object, name, Some(op), &at, value, span)
+                });
                 let kind = ast::ExprKind::Binary {
                     op,
                     lhs: Box::new(target.clone()),
@@ -229,7 +243,10 @@ impl FnCx<'_, '_> {
                 self.narrow(&crate::body::narrow::Fact::NonNull(t));
             }
         }
-        set
+        match string {
+            Some(string) => self.pick_string_key(string, set),
+            None => set,
+        }
     }
 
     /// `r[k]++` / `--r.name` (not used as a value): `r[RECORD_SET](k, r[k] + 1)`.
