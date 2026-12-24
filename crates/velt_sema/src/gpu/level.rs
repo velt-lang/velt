@@ -225,6 +225,7 @@ impl Look<'_> {
                 a.with(&b)
             }
             Expr::Select(xs) => self.list(&xs[..], cond),
+            Expr::Nth(xs) => self.list(&xs[..], cond),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
