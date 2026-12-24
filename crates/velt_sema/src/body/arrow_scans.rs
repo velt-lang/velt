@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::assign_ends::assignment_ends;
+use super::assign_ends::{assignment_ends, Assigns};
 use super::assigned::assigned_by_closures;
 
 /// An expression the parser made, by span and node.
@@ -38,7 +38,7 @@ pub(crate) struct ArrowScans {
     /// The variables closures created in an arrow assign (`Frame::closure_assigned`).
     assigned: FxHashMap<Key, FxHashMap<String, Span>>,
     /// Where each variable an arrow assigns is last assigned (`Frame::assign_ends`).
-    ends: FxHashMap<Key, FxHashMap<String, u32>>,
+    ends: FxHashMap<Key, FxHashMap<String, Assigns>>,
     /// Whether a closure in the initializer of a `const` names the constant
     /// (`late_consts::closure_uses`), per initializer and name.
     late: FxHashMap<(Key, String), bool>,
@@ -68,7 +68,7 @@ impl ArrowScans {
     }
 
     /// Where each variable arrow `e` assigns is last assigned.
-    pub(crate) fn assignment_ends(&mut self, e: &ast::Expr) -> FxHashMap<String, u32> {
+    pub(crate) fn assignment_ends(&mut self, e: &ast::Expr) -> FxHashMap<String, Assigns> {
         kept(&mut self.ends, e, || {
             let (stmts, exprs) = arrow_parts(e);
             assignment_ends(stmts, exprs)

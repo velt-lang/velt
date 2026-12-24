@@ -84,9 +84,12 @@ impl FnCx<'_, '_> {
             }
             // TS accepts a test of a value that is never nullish (a defensive check). An array
             // may be the `undefined` box of an unset field (maybe_undefined.rs).
-            let held = s.clone();
-            let fold = self.never_null_compare(other, s, is_eq, span);
             let holds = !(strict && word == "null");
+            if holds && self.missing_untested(&s, other) {
+                return self.missing_compare(s, is_eq, span);
+            }
+            let held = s.clone();
+            let fold = self.never_null_compare(other, s, (holds, is_eq), span);
             return self.bool_if_undefined(&held, holds == is_eq, fold);
         }
         // An option of a type parameter that allows `undefined` (`x?: T`): which nothings the
@@ -191,7 +194,7 @@ impl FnCx<'_, '_> {
 
     /// Is `t` an option whose value type is a type parameter, or a union with one among its
     /// members (`T | undefined`, `T | string | undefined`)?
-    fn param_payload(&self, t: TyId) -> bool {
+    pub(super) fn param_payload(&self, t: TyId) -> bool {
         let Some(core) = self.cx.ty.core(t) else {
             return false;
         };
@@ -526,6 +529,11 @@ impl FnCx<'_, '_> {
             if self.parts_may_hold_nothing(s.ty) {
                 return self.nothing_nullish(lhs, s, rhs, exp, span);
             }
+            // A variable holding `s[i]` (str_index.rs); `s[i]` itself is tested by its index.
+            if self.missing_untested(&s, lhs) {
+                let s = self.missing_option(s);
+                return self.nullish_checked(s, rhs, exp, span);
+            }
             // TS accepts `??` on a value that is never nullish: the value itself.
             return self.never_null_nullish(lhs, s, rhs, exp, span);
         }
@@ -749,31 +757,6 @@ impl FnCx<'_, '_> {
         let v = self.coerce(v, union);
         let d = self.coerce(d, union);
         (v, d, union)
-    }
-
-    /// The guard on the present arm of a match on `sty` (payload `payload` bound to `l`), and
-    /// the pattern of the other arm. An option of a type parameter that allows `undefined`
-    /// (`x?: T`), or a union with one (`T | Mod<T> | undefined`): at `T = X | null` or
-    /// `T = unknown` the present value may be a nothing, which `??` and `?.` take as one, as
-    /// in JavaScript. The payload is tested at run time (`Intrinsic::IsNullish`).
-    pub(super) fn present_guard(
-        &mut self,
-        sty: TyId,
-        l: hir::LocalId,
-        payload: TyId,
-        span: Span,
-    ) -> (Option<hir::Expr>, hir::Pat) {
-        let generic = self.param_payload(sty)
-            && (self.param_union(sty)
-                || (self.cx.ty.nothing_of(sty)).is_some_and(|n| n.has_undefined()));
-        if !generic {
-            return (None, self.nothing_pat(sty, span));
-        }
-        let b = self.cx.ty.bool_;
-        let bound = self.mk(H::Local(l, UseMode::Borrow), payload, span);
-        let test = self.intrinsic(hir::Intrinsic::IsNullish, vec![bound], b, span);
-        let guard = self.negated(test, true, span);
-        (Some(guard), self.pat(P::Wildcard, sty, span))
     }
 }
 

@@ -286,6 +286,7 @@ mod takes_out;
 mod template;
 mod this_fn;
 mod thread_local;
+mod too_large;
 mod track_caller;
 mod tracked;
 mod transfer;
@@ -317,6 +318,7 @@ mod whole;
 mod widen;
 mod work;
 mod write_effects;
+mod zero;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;

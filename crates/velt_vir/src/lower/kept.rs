@@ -302,6 +302,7 @@ impl Cx<'_> {
         self.version_deferred();
         let diags = [
             self.nothing_clash_diagnostics(),
+            self.too_large_diagnostics(),
             self.fresh_fn_diagnostics(),
             self.counted_atomic_diagnostics(),
             self.counted_lock_diagnostics(),

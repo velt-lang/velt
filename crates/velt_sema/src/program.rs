@@ -95,6 +95,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         counted_objects,
         assigned_objects,
         unset_fields,
+        kept_closures,
         freezable,
         disposed_explicitly,
         changes_held,
@@ -163,6 +164,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("counted_objects", one(counted_objects)),
         ("assigned_objects", set(assigned_objects)),
         ("unset_fields", set(unset_fields)),
+        ("kept_closures", set(kept_closures)),
         ("freezable", set(freezable)),
         ("disposed_explicitly", set(disposed_explicitly)),
         ("changes_held", set(changes_held)),
@@ -268,6 +270,7 @@ fn build(
         _ => None,
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
+    let kept_closures = crate::ownership::kept_closures(&cx);
     let ctx::Ctx {
         ty,
         defs,
@@ -310,6 +313,7 @@ fn build(
         counted_objects,
         assigned_objects: assigned_objects.into_iter().collect(),
         unset_fields: unset_fields.into_iter().collect(),
+        kept_closures,
         freezable: objects.freezable.iter().copied().collect(),
         disposed_explicitly: disposed_explicitly.into_iter().collect(),
         changes_held: changes_held.into_iter().collect(),

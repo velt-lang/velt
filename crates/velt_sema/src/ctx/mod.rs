@@ -366,6 +366,11 @@ pub(crate) struct Ctx<'m> {
     /// Functions whose parameter defaults are checked (or being checked): they are checked on
     /// first use, since a field default or constant may call with fewer arguments.
     pub defaults_checked: FxHashSet<DefId>,
+    /// The functions whose parameter defaults are being checked, each with [`Self::adding`] then.
+    pub defaults_open: Vec<(DefId, u32)>,
+    /// How many batches of std modules are being added, one inside the other
+    /// (`body::added_bodies::check_added`).
+    pub adding: u32,
     /// Per class and vtable slot: the classes below it, deepest first, with the method each
     /// one's vtable calls there (`body::expr::virtual_defaults`).
     pub classes_below: FxHashMap<(DefId, u32), ClassesBelow>,
@@ -373,6 +378,9 @@ pub(crate) struct Ctx<'m> {
     pub fills: FxHashMap<DefId, crate::collect::fill_defaults::Fill>,
     /// What each parameter default that may throw throws, by its span (`defaults::check_default`).
     pub default_throws: FxHashMap<Span, Vec<crate::defs::ThrowSrc>>,
+    /// The parameter defaults of generic functions that hold a closure, by the span of the
+    /// checked default (`defaults::GenericDefault`).
+    pub generic_defaults: FxHashMap<Span, crate::body::defaults::GenericDefault<'m>>,
     /// Implementations of accessor interfaces for object types (`body::expr::iface_from_object`).
     pub object_impls: crate::body::expr::iface_from_object::ObjectImpls,
     /// The adapter of each `toString` / `toJSON` method glue calls through one (`crate::hooks`).
@@ -607,6 +615,8 @@ pub(crate) struct Ctx<'m> {
     pub symbol_keys: crate::symbols::KeyNames,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).
     pub matching_context: bool,
+    /// The [`Ctx::match_ty`] being run (`crate::infer`).
+    pub(crate) match_walk: crate::infer::MatchWalk,
     /// Bodies being checked, outermost first (inferring one on it is recursion: `body::returns`).
     pub checking: Vec<DefId>,
     /// Signature comparisons waiting for inferred result types (`body::returns`).
