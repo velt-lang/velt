@@ -227,7 +227,7 @@ pub(crate) fn print(program: &Program, target: &dyn Target, i: Item, names: &dyn
             let s = &program.structs[s.0];
             target.structure(s, &names.item(i), &field_names(s, target), names)
         }
-        Item::Const(c) => target.constant(&program.consts[c.0], &names.item(i)),
+        Item::Const(c) => target.constant(&program.consts[c.0], &names.item(i), names),
         Item::Func(f) => {
             let f = &program.funcs[f.0];
             let vars = var_names(f, target);
@@ -345,6 +345,7 @@ impl ir::Visit for Uses<'_> {
     fn expr(&mut self, e: &Expr) {
         match e {
             Expr::Make(s, _) => self.items.push(Item::Struct(*s)),
+            Expr::Held(t, _) => self.items.push(Item::Memory(*t)),
             Expr::Load(n, _) => self.items.push(Item::Load(*n)),
             Expr::Store(n, _) => self.items.push(Item::Store(*n)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
@@ -382,7 +383,11 @@ fn uses(program: &Program, i: Item) -> Uses<'_> {
         ..Uses::default()
     };
     match i {
-        Item::Const(_) => {}
+        Item::Const(c) => {
+            let c = &program.consts[c.0];
+            u.ty(c.ty);
+            c.made.iter().for_each(|e| ir::visit_expr(e, &mut u));
+        }
         Item::Memory(t) => u.numbers(t, None),
         Item::Load(t) => u.numbers(t, Some(Item::Load)),
         Item::Store(t) => u.numbers(t, Some(Item::Store)),
