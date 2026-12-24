@@ -691,6 +691,8 @@ pub(crate) struct Ctx<'m> {
     pub std_missed: bool,
     /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
     pub missing_hooks: Vec<&'static str>,
+    /// A write through `any` may be refused: live code has `Construct::Refusals`.
+    pub write_refusals: bool,
     /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
     /// `Construct::AddedProps`.
     pub added_props: bool,

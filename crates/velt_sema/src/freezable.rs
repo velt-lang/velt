@@ -84,10 +84,18 @@ impl Ctx<'_> {
     /// it, and the one that names what refused a write through a proxy.
     pub(crate) fn frozen_through_proxy(&mut self, span: velt_common::Span) {
         use velt_common::std_hooks::{hook_index, HOOKS};
+        self.write_refusals = true;
         if self.program_constructs_proxies() {
             self.hook_fn(&HOOKS[hook_index::proxy_innermost], span);
-            self.hook_fn(&HOOKS[hook_index::proxy_set_refused], span);
+            self.set_refusal(span);
         }
+    }
+
+    /// Demands the hook that gives the message of a refused write through a proxy.
+    pub(crate) fn set_refusal(&mut self, span: velt_common::Span) {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        self.hook_fn(&HOOKS[hook_index::proxy_set_refused], span);
+        self.hook_fn(&HOOKS[hook_index::proxy_write_innermost], span);
     }
 
     /// Does the freezable type `t` keep the mark only for proxies and views (module docs)?

@@ -113,7 +113,16 @@ impl FnLower<'_, '_> {
                     continue;
                 }
                 let next = self.on_key(key, name);
-                self.unless_frozen(&frozen, |s| s.ret_status(DEL_FALSE));
+                self.unless_frozen(&frozen, |s| {
+                    if let Some(there) = s.optional_there(&vp, ty, i as u32) {
+                        let absent = s.new_block();
+                        s.when(there, absent);
+                        s.ret_status(DEL_FALSE);
+                        s.switch_to(absent);
+                        return s.ret_status(DEL_TRUE);
+                    }
+                    s.ret_status(DEL_FALSE)
+                });
                 let fty = self.cx.member_ty(ty, i as u32);
                 // A class's fields are its own properties even when optional (`undefined`), so
                 // removing one would leave a key Velt still lists.

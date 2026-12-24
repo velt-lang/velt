@@ -28,7 +28,7 @@ import {
   spreadSource,
 } from "velt/lang/hooks/proxy_spread_any";
 import { arrayIndex } from "velt/lang/hooks/record";
-import { noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
+import { anyTrySet, noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
 import {
   PROXY_DELETE,
   PROXY_GET,
@@ -256,7 +256,13 @@ export function anySetSymOrThrow(o: any, name: string, key: symbol, v: any): voi
     }
     return;
   }
-  anySetSym(o, name, key, v);
+  if (o instanceof Record) {
+    o[RECORD_SYM_SET](key, v);
+    return;
+  }
+  if (!anyTrySet<bool, string>(o, name, v)) {
+    throw new TypeError(anyTrySet<string, string>(o, name, undefined));
+  }
 }
 
 /** `KEY in o` of an `any` `o` with a symbol constant `KEY` naming the member `name`. */
