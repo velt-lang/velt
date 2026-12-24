@@ -79,10 +79,10 @@ function registry(): shared<Registry> {
   return made;
 }
 
-/** Subscribes the connection (`stream`, queue `tx`) to `topic`; false if its handle was released. */
-export function subscribe(stream: TcpStream, tx: Tx, topic: string): bool {
+/** Subscribes the connection (`stream`, queue `tx`) to `topic`, if it is open. */
+export function subscribe(stream: TcpStream, tx: Tx, topic: string) {
   const open = tx.with((q) => {
-    if (q.released) {
+    if (!q.isOpen()) {
       return false;
     }
     if (!q.topics.includes(topic)) {
@@ -91,7 +91,7 @@ export function subscribe(stream: TcpStream, tx: Tx, topic: string): bool {
     return true;
   });
   if (!open) {
-    return false;
+    return;
   }
   // The registry stays locked while joining: a `leave` that empties the topic removes it under
   // the same lock, so it cannot remove the list this connection is joining.
@@ -108,9 +108,7 @@ export function subscribe(stream: TcpStream, tx: Tx, topic: string): bool {
   // Closed meanwhile: `close()` may have left the topics before this joined.
   if (tx.with((q) => q.released)) {
     leave(tx, topic);
-    return false;
   }
-  return true;
 }
 
 /** Removes the connection with queue `tx` from `topic`; an emptied topic goes away. */

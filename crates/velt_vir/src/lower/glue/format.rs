@@ -30,7 +30,7 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Node's `util.inspect` default `depth` (std's `openPlain` and `inspectArray` cut at it too): a
 /// container at a greater depth prints as `[Name]`.
-const DEPTH: i128 = 2;
+pub(super) const DEPTH: i128 = 2;
 
 /// The mark of `%o`'s depth (Node's `showHidden: true, depth: 4`): a depth operand with this bit
 /// set counts from it, its containers show their hidden entries (an array's `[length]`) and are
@@ -368,12 +368,7 @@ impl FnLower<'_, '_> {
                 let literal = def.kind == AdtKind::Struct && def.name.ends_with(" literal");
                 let anon = def.kind == AdtKind::Anon || literal || self.has_accessor_fields(d);
                 let name = (!anon).then(|| self.cx.type_name(ty));
-                // A recursive object is a box (its pointer is the value) and may be part of a
-                // cycle.
-                let p = self
-                    .cx
-                    .recursive_object(d)
-                    .then(|| Operand::Copy(place.clone()));
+                let p = self.cycle_identity(place, ty);
                 self.format_object(buf, name, place, ty, p, depth);
             }
             TyKind::Tuple(tys) => self.format_tuple(buf, place, ty, &tys, depth),
@@ -395,15 +390,7 @@ impl FnLower<'_, '_> {
                 // The `undefined` of an unset array field (undefined_array.rs, #4320).
                 let after = (self.cx.may_be_undefined_array(ty))
                     .then(|| self.when_slot_empty(place, ty, |lw| lw.push_text(buf, "undefined")));
-                let a = self.value_arg(place, ty);
-                let args = (ty::Str::arg(buf.clone()), ty::Array::<ty::Gen>::arg(a));
-                match hooks::inspect_array(self, [e], args.0, args.1, ty::U32::arg(depth.clone())) {
-                    Some(call) => _ = call.emit(self),
-                    None => {
-                        let arr = self.content(place, ty);
-                        self.format_array(buf, &arr, e, depth)
-                    }
-                }
+                self.format_array_once(buf, place, ty, e, depth);
                 self.unset_join(after);
             }
             TyKind::Shared(e) => {
@@ -430,6 +417,12 @@ impl FnLower<'_, '_> {
             }
             _ => self.format_nested(buf, place, ty, depth),
         }
+    }
+
+    /// The address of the object or array at `place` when it is a counted box (its pointer is the
+    /// value) that may hold itself, as what an `any` holds may: what cycles are found by.
+    pub(super) fn cycle_identity(&mut self, place: &Place, ty: TyId) -> Option<Operand> {
+        (self.cx.boxed(ty) && self.cx.may_cycle(ty)).then(|| Operand::Copy(place.clone()))
     }
 
     /// The value at `place` (of type `ty`) as a borrowed argument of a hook: a scalar or a pointer
@@ -577,6 +570,8 @@ impl FnLower<'_, '_> {
         }
         if let Some(m) = self.hook(ty, Hook::Inspect) {
             self.format_inspect(&buf, p, ty, m, &depth);
+        } else if let Some(kind) = self.cx.weak_class(ty).filter(|k| *k != "WeakRef") {
+            self.format_weak(&buf, &place, ty, kind, &depth);
         } else if !self.format_collection(&buf, &place, ty, &depth) {
             // An object literal's struct made a class (a method using `this`) prints as the
             // literal it is too: `Ctx::hidden_struct_def`'s `<interface> literal` name.

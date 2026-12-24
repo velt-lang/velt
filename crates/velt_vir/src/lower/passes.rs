@@ -124,6 +124,10 @@ pub(super) fn lower_program_kept<'h>(
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = false;
     let mut entry_no_steps = false;
+    // Whether `no_await_steps` was told by a pass that found more counted types, before the
+    // program was complete (`Cx::steps_unobserved`): the last pass has to agree.
+    let mut steps_guessed = false;
+    let mut may_guess_steps = true;
     let mut handed = Handed::default();
     let mut may_sketch = true;
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
@@ -133,6 +137,12 @@ pub(super) fn lower_program_kept<'h>(
     // A pass that only finds more names called through `any` doesn't count (a finite set: the
     // string literals of the program).
     let mut next_pass = 0;
+    // Says why a complete program is lowered again.
+    let again = |pass: usize, why: &str| {
+        if profile {
+            eprintln!("velt-lower: pass {pass} again: {why}");
+        }
+    };
     let mut counted_passes = 0;
     let mut seeded = false;
     // What each function of the passes so far asked and told (`LowerOptions::asked`).
@@ -175,6 +185,17 @@ pub(super) fn lower_program_kept<'h>(
             counted = cx.with_seed(counted, seed);
             cx.boxing = counted.clone();
         }
+        // Not where the pass computes which types can form cycles: what a record's glue shares while
+        // that isn't known would be counted, and is not once it is.
+        let from_literals = pass == 0 && opts.counted_seed.is_none() && !cx.cycle_facts;
+        let shaped = match from_literals {
+            true => cx.shaped_literals(),
+            false => vec![],
+        };
+        if !shaped.is_empty() {
+            counted.record_shaped.extend(shaped.iter().copied());
+            cx.boxing = counted.clone();
+        }
         if opts.asked.is_some() {
             record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields()));
         }
@@ -192,6 +213,15 @@ pub(super) fn lower_program_kept<'h>(
         cx.build_fn_tables();
         lower_profile::end_pass(pass, pass_start.elapsed());
         cx.shapes_close();
+        if !cx.shaped_found(&shaped) {
+            // Nothing the pass found of the types it started from is the program's.
+            again(pass, "a record type taken for a shaped one is none");
+            record::stop();
+            counted = boxing::Boxing::initial(Whole::new(hir));
+            handed = Handed::take(&mut cx);
+            types = cx.types;
+            continue;
+        }
         let next = cx.close_boxing();
         if next == counted && seeded && next.locks_may_follow_seed() {
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
@@ -202,6 +232,7 @@ pub(super) fn lower_program_kept<'h>(
         if next == counted && cx.sketches() {
             // Only a lock shared by value, an error, is never counted: the pass again, whole.
             may_sketch = false;
+            again(pass, "a lock shared by value is never counted");
             handed = Handed::take(&mut cx);
             types = cx.types;
             continue;
@@ -231,6 +262,10 @@ pub(super) fn lower_program_kept<'h>(
         }
         if profile && next != counted {
             eprintln!("velt-lower: pass {pass} grew: {}", counted.changes(&next));
+            if pass > 0 {
+                let late = cx.found_names(&counted, &next).join(", ");
+                eprintln!("velt-lower: pass {pass} found: {late}");
+            }
         }
         if profile {
             // Only a build that asks for the set pays for its analysis (`ClosedCycles`).
@@ -281,6 +316,9 @@ pub(super) fn lower_program_kept<'h>(
             let seed = want_seed.then(|| cx.seed(&next));
             let types_now = cx.types.clone();
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
+            // A pass that left the steps out for what an earlier one had found of the program,
+            // and that finds something observing them: lowered again with them.
+            let wrong_guess = steps_guessed && cx.observes_steps();
             let only_inline_all = (cx.sched_observers.iter())
                 .all(|s| *s == async_fn::await_order::INLINE_ALL)
                 && !cx.sched_observers.is_empty();
@@ -290,8 +328,16 @@ pub(super) fn lower_program_kept<'h>(
                 true => (cx.finish_copy(), Some(cx)),
                 false => (cx.finish(), None),
             };
+            if wrong_guess {
+                again(pass, "something observes the await steps left out");
+                (no_await_steps, steps_guessed, may_guess_steps) = (false, false, false);
+                types = types_now;
+                counted_passes += 1;
+                continue;
+            }
             if !no_await_steps && async_fn::await_order::unobservable(&program, sched) {
                 // Lower again without the steps: the program then has no step code at all.
+                again(pass, "nothing observes its await steps");
                 no_await_steps = true;
                 types = types_now;
                 counted_passes += 1;
@@ -304,12 +350,21 @@ pub(super) fn lower_program_kept<'h>(
                 && async_fn::await_order::entry_takes_no_steps(&program, sched.0, entry_poll)
             {
                 // Lower again without the entry's steps.
+                again(pass, "nothing observes the entry's await steps");
                 entry_no_steps = true;
                 types = types_now;
                 counted_passes += 1;
                 continue;
             }
             return (program, diags, seed, cx);
+        }
+        // The program is lowered again anyway: without the `await` steps when nothing of it so far
+        // observes them, which saves the pass that would leave them out at the end.
+        // Until something does, which more counted types may bring: the steps are back for good.
+        if steps_guessed && cx.observes_steps() {
+            (no_await_steps, steps_guessed, may_guess_steps) = (false, false, false);
+        } else if may_guess_steps && !no_await_steps && cx.steps_unobserved() {
+            (no_await_steps, steps_guessed) = (true, true);
         }
         handed = Handed::take(&mut cx);
         types = cx.types;

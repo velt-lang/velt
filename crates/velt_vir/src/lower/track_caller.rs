@@ -138,7 +138,7 @@ const UNTRACKED: [&str; 14] = [
 /// where no call site of the program's is at hand, so their stops report none rather than a line
 /// of std's.
 const SITELESS: [&str; 2] = [
-    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_set_rest),
     velt_common::std_hook!(record_view_delete_one),
 ];
 
@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn record_view_stops_report_no_site() {
         for hook in [
-            velt_common::std_hook!(record_view_try_set_one),
+            velt_common::std_hook!(record_view_set_rest),
             velt_common::std_hook!(record_view_delete_one),
         ] {
             assert!(

@@ -69,6 +69,7 @@ pub mod ty {
         CString,
         ClassMarker,
         CommandSpec,
+        Date,
         EndingAsyncGenerator,
         EndingGenerator,
         Error,
