@@ -16,6 +16,7 @@ import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 import { HttpServeOptions, MAX_BODY } from "./serve_options";
 import { HttpServer } from "./server";
+import { WRITE_MS } from "./unsent";
 
 const DEFAULT_HOST = "127.0.0.1";
 /// A request head (request line and headers) larger than this is refused (431), as Node's
@@ -123,6 +124,7 @@ async function serveOn<E>(
       (opts.requestTimeout ?? REQUEST_MS) as i64,
     );
     o.maxConcurrentStreams = (opts.maxConcurrentStreams ?? 128) as i64;
+    o.writeTimeout = opts.writeTimeout ?? WRITE_MS;
     h2 = o;
   }
   const stop = new AbortController();
@@ -146,6 +148,7 @@ async function serveOn<E>(
     ({
       headMs: (opts.headersTimeout ?? HEADERS_MS) as i64,
       requestMs: (opts.requestTimeout ?? REQUEST_MS) as i64,
+      writeMs: opts.writeTimeout ?? WRITE_MS,
       maxHeaders: maxHeaders,
       webSockets: webSockets,
       parts: shared(new HeadParts()),

@@ -5,6 +5,7 @@
 // wait as Node per kind of close (`waitOut`). The source's lock is held while it is touched,
 // never across an `await`.
 
+import { IoResult } from "velt/native/result";
 import { IoStatus } from "velt/native/status";
 import { promiseAt } from "velt/lang/intrinsics";
 import { utf8Encode } from "velt/encoding/utf8";
@@ -14,7 +15,7 @@ import * as tb from "velt/lang/hooks/sched_io_table";
 import * as wt from "velt/lang/hooks/sched_io_wait";
 import * as wa from "velt/lang/hooks/sched_io_waiter";
 import * as wr from "velt/lang/hooks/sched_io_write";
-import { aborted, closed, ok, osError } from "velt/net/fd_socket";
+import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
 import { addressOf, check, checkNow, handOff } from "velt/net/fd_io";
 
 /**
@@ -74,6 +75,51 @@ export async function writeRange(h: u64, data: u8[], start: u64, end: u64): Prom
 export async function writeText(h: u64, data: string): Promise<IoStatus> {
   const bytes = utf8Encode(data);
   return await writeRange(h, bytes, 0, bytes.length as u64);
+}
+
+/**
+ * `drained` unless the peer takes nothing for `ms` milliseconds: 1 once at most `max` buffered
+ * bytes are still to send, 0 when none of them went out for that long. Each time some did, the
+ * time starts again.
+ */
+export async function drainedWithin(h: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  while (true) {
+    const s = tb.enter(h);
+    const st = check(s);
+    if (st.code !== 0) {
+      if (s !== 0) {
+        tb.leave(s);
+      }
+      return failed(st, 0);
+    }
+    if (wt.satisfied(s, io.K_DRAINED, max as usize)) {
+      tb.leave(s);
+      return value(1);
+    }
+    const sent = m.ld(s + io.S_WRITTEN);
+    const f = wt.waitLinked(s, h, io.K_DRAINED, max, wt.now() + (ms as u64) * 1000000);
+    tb.leave(s);
+    // SAFETY: `waitLinked` makes a heap future, given up to the promise; its result is an i64.
+    const end = await unsafe { promiseAt<i64>(f) };
+    if (end !== wa.NOT_OUT) {
+      const after = end === wa.OUT ? ok() : end === wa.ABORTED ? aborted() : osError(end as i32);
+      return after.code === 0 ? value(1) : failed(after, 0);
+    }
+    const again = tb.enter(h);
+    if (again === 0) {
+      return failed(closed(), 0);
+    }
+    // A peer that reads slowly may have made room without the socket being writable yet.
+    const moved = m.ld(again + io.S_WRITTEN) !== sent || wr.flushNow(again);
+    const after = check(again);
+    tb.leave(again);
+    if (after.code !== 0) {
+      return failed(after, 0);
+    }
+    if (!moved) {
+      return value(0);
+    }
+  }
 }
 
 /** Resolves once at most `max` buffered bytes are still to send. */
