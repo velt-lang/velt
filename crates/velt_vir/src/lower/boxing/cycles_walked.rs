@@ -28,7 +28,7 @@ impl Cx<'_> {
                 }
             }
         }
-        let links = self.ref_links(starts, Self::walks);
+        let links = self.ref_links(starts, Self::walks, false);
         let mut nodes: Vec<RefNode> = vec![];
         let mut index: FxHashMap<RefNode, usize> = FxHashMap::default();
         let mut edges: Vec<Vec<usize>> = vec![];
