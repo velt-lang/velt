@@ -258,23 +258,20 @@ fn json_of_plain_data_is_checked_without_its_code() {
         )
     };
     let main = t.dir.path().join("main.velt");
-    let run = |file: &str, args: &[&str], known: &str| {
-        let mut c = t.velt(args);
-        let o = c
-            .env("VELT_STD_KNOWN", known)
-            .arg(t.dir.path().join(file))
-            .output()
-            .unwrap();
-        let said = text(&o.stderr);
+    let run = |c: &mut Command| {
+        let said = text(&c.output().unwrap().stderr);
         let lines = |start: &str| said.lines().filter(|l| l.starts_with(start)).count();
         (lines("velt: generate") > 0, lines("velt: sema"), said)
     };
     let plain = "enum Kind { A, B }\ninterface Part { n: number; next: Part[]; }\n\
                  type Item = { id: i64; kind: Kind; tags: string[]; part?: Part; at: Record<string, [bool, f64 | null]> };";
     t.write("main.velt", &program(plain));
-    let (generated, _, said) = run("main.velt", &["check", "-v"], "on");
+    let (generated, _, said) = run(t.velt(&["check", "-v"]).arg(&main));
     assert!(!generated, "{said}");
-    let (generated, _, said) = run("main.velt", &["check", "-v"], "off");
+    let (generated, _, said) = run(t
+        .velt(&["check", "-v"])
+        .arg(&main)
+        .env("VELT_STD_KNOWN", "off"));
     assert!(generated, "{said}");
     for (why, decl) in [
         (
@@ -300,25 +297,32 @@ fn json_of_plain_data_is_checked_without_its_code() {
         ),
     ] {
         t.write("main.velt", &program(decl));
-        let (generated, _, said) = run("main.velt", &["check", "-v"], "on");
+        let (generated, _, said) = run(t.velt(&["check", "-v"]).arg(&main));
         assert!(generated, "{why}: {said}");
         t.same(&main);
     }
-    let out = t.dir.path().join("out");
-    let build = ["build", "-v", "-o", out.to_str().unwrap()];
-    // A type of each sort: the check keeps the class's code, which is not all a build needs.
+    // A package, whose check and build are of the same modules. A type of each sort: the check
+    // keeps the class's code, which is not all a build needs.
+    t.write(
+        "package.velt",
+        "import type { Package } from \"velt/package\";\n\
+         export const pkg: Package = { name: \"app\", version: \"0.1.0\" };\n",
+    );
+    std::fs::create_dir(t.dir.path().join("src")).unwrap();
     let both = format!(
         "class Own {{ id = 0; }}\n{}const own = JSON.parse<Own>('{{\"id\":1}}');\n",
         program(plain)
     );
-    for (edit, args) in [&["check", "-v"][..], &build, &["check", "-v"], &build]
+    for (edit, args) in [["check", "-v"], ["build", "-v"]]
         .iter()
+        .cycle()
+        .take(4)
         .enumerate()
     {
         // An edit, so that a build doesn't find its own output.
-        t.write("both.velt", &format!("{both}// {edit}\n"));
-        let (_, checks, said) = run("both.velt", args, "on");
-        assert_eq!(checks, 1, "{args:?}: {said}");
+        t.write("src/main.velt", &format!("{both}// {edit}\n"));
+        let (_, checks, said) = run(t.velt(args).current_dir(t.dir.path()));
+        assert!(checks == 1 && !said.contains("error"), "{args:?}: {said}");
     }
 }
 
