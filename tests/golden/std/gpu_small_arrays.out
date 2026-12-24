@@ -1,0 +1,80 @@
+[
+  344.609375,
+  326.7421875,
+  426.4921875,
+  475.8828125,
+  405.0703125,
+  442.421875
+] [ 3, 4, 5, 6, 7, 8 ]
+12
+struct velt_vec3f {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct Tap_3zzxag {
+  at: velt_vec3f,
+  weight: f32,
+}
+
+fn next_8p33n4(i: u32) -> f32 {
+  let x: f32 = arrays_p5jqcx_xs[i];
+  arrays_p5jqcx_xs[i] = x + 1.0f;
+  return x;
+}
+
+fn cubic_89h27v(t: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
+  let s: f32 = 1.0f - t;
+  var weights: array<f32, 4> = array<f32, 4>(s * s * s, 3.0f * s * s * t, 3.0f * s * t * t, t * t * t);
+  var values: array<f32, 4> = array<f32, 4>(a, b, c, d);
+  var sum: f32 = 0.0f;
+  for (var k: u32 = 0u; k < 4u; k += 1u) {
+    sum += weights[k] * values[k];
+  }
+  return sum;
+}
+
+fn velt_store3(v: vec3<f32>) -> velt_vec3f {
+  return velt_vec3f(v.x, v.y, v.z);
+}
+
+fn velt_load3(v: velt_vec3f) -> vec3<f32> {
+  return vec3<f32>(v.x, v.y, v.z);
+}
+
+fn arrays_p5jqcx(v: vec3<f32>, i: u32) {
+  let t: f32 = next_8p33n4(i);
+  let t_1: f32 = next_8p33n4(i);
+  var w: array<f32, 3> = array<f32, 3>(t, t_1 * 10.0f, arrays_p5jqcx_xs[i]);
+  w[i % 3u] = w[(i + 1u) % 3u] + 0.5f;
+  w[1u] += 2.0f;
+  w[2u] *= w[0u];
+  var sum: f32 = cubic_89h27v(0.25f, w[0u], w[1u], w[2u], v.y);
+  var taps: array<Tap_3zzxag, 2> = array<Tap_3zzxag, 2>(Tap_3zzxag(velt_store3(v), 2.0f), Tap_3zzxag(velt_store3(v * 2.0f), 0.5f));
+  for (var k: u32 = 0u; k < 2u; k += 1u) {
+    let tap: Tap_3zzxag = taps[k];
+    sum += dot(velt_load3(tap.at), vec3<f32>(1.0f)) * tap.weight;
+  }
+  var corners: array<vec2<f32>, 3> = array<vec2<f32>, 3>(vec2<f32>(0.0f, 0.0f), vec2<f32>(1.0f, 0.0f), v.xy);
+  let t_2: vec2<f32> = corners[2u];
+  let t_3: vec2<f32> = corners[1u];
+  corners[2u] = t_2 + t_3 * 3.0f;
+  sum += corners[2u].x * corners[i % 3u].x;
+  var counts: array<u32, 5> = array<u32, 5>(1u, 2u, 4u, 8u, 16u);
+  counts[2u] = u32(i32(counts[2u]) << 1u);
+  counts[i % 5u] |= 1u;
+  var on: array<bool, 3> = array<bool, 3>(i > 1u, sum > 0.0f, false);
+  on[2u] = on[0u] && on[1u];
+  var total: u32 = 0u;
+  for (var k_1: u32 = 0u; k_1 < 5u; k_1 += 1u) {
+    let n: u32 = counts[k_1];
+    var turn: array<u32, 2> = array<u32, 2>(n, 0u);
+    turn[1u] += turn[0u] * 2u;
+    total += turn[1u];
+  }
+  arrays_p5jqcx_out[i] = sum + select(0.0f, f32(total), on[2u]) + 3.0f * 100.0f;
+}
+
+{"target":"wgsl","name":"arrays","symbol":"arrays_p5jqcx","params":[{"name":"out","symbol":"arrays_p5jqcx_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"xs","symbol":"arrays_p5jqcx_xs","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"v","symbol":"v","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"velt_vec3f","symbol":"velt_vec3f","text":"struct velt_vec3f {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"vec3f.velt","lines":[]},{"name":"Tap","symbol":"Tap_3zzxag","text":"struct Tap_3zzxag {\n  at: velt_vec3f,\n  weight: f32,\n}\n","file":"gpu_small_arrays.velt","lines":[7,7,7,7]},{"name":"next","symbol":"next_8p33n4","text":"fn next_8p33n4(i: u32) -> f32 {\n  let x: f32 = arrays_p5jqcx_xs[i];\n  arrays_p5jqcx_xs[i] = x + 1.0f;\n  return x;\n}\n","file":"gpu_small_arrays.velt","lines":[13,14,15,16,13]},{"name":"cubic","symbol":"cubic_89h27v","text":"fn cubic_89h27v(t: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {\n  let s: f32 = 1.0f - t;\n  var weights: array<f32, 4> = array<f32, 4>(s * s * s, 3.0f * s * s * t, 3.0f * s * t * t, t * t * t);\n  var values: array<f32, 4> = array<f32, 4>(a, b, c, d);\n  var sum: f32 = 0.0f;\n  for (var k: u32 = 0u; k < 4u; k += 1u) {\n    sum += weights[k] * values[k];\n  }\n  return sum;\n}\n","file":"gpu_small_arrays.velt","lines":[20,21,22,23,24,25,26,25,28,20]},{"name":"velt_store3","symbol":"velt_store3","text":"fn velt_store3(v: vec3<f32>) -> velt_vec3f {\n  return velt_vec3f(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[]},{"name":"velt_load3","symbol":"velt_load3","text":"fn velt_load3(v: velt_vec3f) -> vec3<f32> {\n  return vec3<f32>(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[]},{"name":"arrays","symbol":"arrays_p5jqcx","text":"fn arrays_p5jqcx(v: vec3<f32>, i: u32) {\n  let t: f32 = next_8p33n4(i);\n  let t_1: f32 = next_8p33n4(i);\n  var w: array<f32, 3> = array<f32, 3>(t, t_1 * 10.0f, arrays_p5jqcx_xs[i]);\n  w[i % 3u] = w[(i + 1u) % 3u] + 0.5f;\n  w[1u] += 2.0f;\n  w[2u] *= w[0u];\n  var sum: f32 = cubic_89h27v(0.25f, w[0u], w[1u], w[2u], v.y);\n  var taps: array<Tap_3zzxag, 2> = array<Tap_3zzxag, 2>(Tap_3zzxag(velt_store3(v), 2.0f), Tap_3zzxag(velt_store3(v * 2.0f), 0.5f));\n  for (var k: u32 = 0u; k < 2u; k += 1u) {\n    let tap: Tap_3zzxag = taps[k];\n    sum += dot(velt_load3(tap.at), vec3<f32>(1.0f)) * tap.weight;\n  }\n  var corners: array<vec2<f32>, 3> = array<vec2<f32>, 3>(vec2<f32>(0.0f, 0.0f), vec2<f32>(1.0f, 0.0f), v.xy);\n  let t_2: vec2<f32> = corners[2u];\n  let t_3: vec2<f32> = corners[1u];\n  corners[2u] = t_2 + t_3 * 3.0f;\n  sum += corners[2u].x * corners[i % 3u].x;\n  var counts: array<u32, 5> = array<u32, 5>(1u, 2u, 4u, 8u, 16u);\n  counts[2u] = u32(i32(counts[2u]) << 1u);\n  counts[i % 5u] |= 1u;\n  var on: array<bool, 3> = array<bool, 3>(i > 1u, sum > 0.0f, false);\n  on[2u] = on[0u] && on[1u];\n  var total: u32 = 0u;\n  for (var k_1: u32 = 0u; k_1 < 5u; k_1 += 1u) {\n    let n: u32 = counts[k_1];\n    var turn: array<u32, 2> = array<u32, 2>(n, 0u);\n    turn[1u] += turn[0u] * 2u;\n    total += turn[1u];\n  }\n  arrays_p5jqcx_out[i] = sum + select(0.0f, f32(total), on[2u]) + 3.0f * 100.0f;\n}\n","file":"gpu_small_arrays.velt","lines":[31,34,34,34,35,36,37,38,42,44,44,45,44,47,48,48,48,49,50,51,52,53,54,55,56,56,58,59,60,56,62,31]}]}
+{"block":"arrays","variable":"gpu_block","size":12,"members":"  gpu_v_0: f32,\n  gpu_v_1: f32,\n  gpu_v_2: f32,\n","fields":["vec3<f32>(gpu_block.gpu_v_0, gpu_block.gpu_v_1, gpu_block.gpu_v_2)"]}

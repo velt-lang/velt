@@ -203,6 +203,7 @@ impl Look<'_> {
                 let at = self.expr(x, cond);
                 match array {
                     super::ir::Array::Const(_) => at,
+                    super::ir::Array::Local(v) => at.with(&self.vars[v.0]),
                     super::ir::Array::Buffer(_) => Depends::differs(),
                 }
             }
@@ -229,6 +230,7 @@ impl Look<'_> {
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
+            | Expr::List(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => self.list(xs, cond),
@@ -296,6 +298,11 @@ impl Look<'_> {
                 let value = self.expr(e, cond);
                 match place {
                     Place::Var(v) => self.assign(*v, &value, cond),
+                    // One of its elements, and which may differ.
+                    Place::Item(v, i) => {
+                        let which = self.expr(i, cond);
+                        self.assign(*v, &value.with(&which), cond);
+                    }
                     Place::Elem(_, i) => {
                         self.expr(i, cond);
                     }

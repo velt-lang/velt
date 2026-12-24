@@ -3,6 +3,7 @@
 //! followed to the parameters of the marked function. Whatever a graphics card lacks is an error
 //! where it is written, naming the way from the marked function; what is left has a printed form.
 
+mod arrays;
 mod call;
 mod constant;
 mod discard;
@@ -414,6 +415,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             name: if made { "t".into() } else { name.into() },
             ty,
             mutable,
+            len: None,
         });
         self.f.known.push(known.filter(|_| !mutable));
         let var = VarId(self.f.vars.len() - 1);
@@ -580,12 +582,13 @@ impl<'c, 'm> Builder<'c, 'm> {
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
+            | Expr::List(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
             | Expr::Mat(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),
-            Expr::Elem(Array::Buffer(_), _) | Expr::Call(..) => false,
+            Expr::Elem(Array::Buffer(_) | Array::Local(_), _) | Expr::Call(..) => false,
         }
     }
 }

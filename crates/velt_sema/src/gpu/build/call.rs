@@ -8,7 +8,7 @@ use super::{Builder, Reported, Val, R};
 use crate::ctx::Item;
 use crate::defs::DefInfo;
 use crate::gpu::fold;
-use crate::gpu::ir::{BinOp, Builtin, Expr, FuncId, Lit, StmtKind, Ty};
+use crate::gpu::ir::{Array, BinOp, Builtin, Expr, FuncId, Lit, StmtKind, Ty};
 use crate::hir::{self, Callee, Def, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
 /// A call that is checked and not yet made.
@@ -191,7 +191,10 @@ impl Builder<'_, '_> {
         let (mut arrays, mut rest) = (vec![], vec![]);
         for (a, ty) in args.iter().zip(&params) {
             match self.is_bound(*ty) {
-                true => arrays.push(self.array(a)?),
+                true => match self.array(a)? {
+                    Array::Local(v) => return Err(self.passes_array(v, d, &name, a.span)),
+                    array => arrays.push(array),
+                },
                 false => rest.push(a),
             }
         }

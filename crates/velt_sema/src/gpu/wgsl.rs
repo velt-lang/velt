@@ -217,6 +217,11 @@ impl Target for Wgsl {
     }
 }
 
+/// An array of so many `t`s that a function makes.
+fn array_ty(t: Ty, len: u32, names: &dyn Names) -> String {
+    format!("array<{}, {len}>", ty(t, names))
+}
+
 /// The type a `t` has in memory: that of its `numbers`, or its own.
 fn lying(t: Ty, numbers: bool, names: &dyn Names) -> String {
     match numbers {
@@ -367,6 +372,7 @@ impl Printer<'_> {
         match a {
             Array::Buffer(b) => self.names.buffer(b),
             Array::Const(c) => self.names.item(Item::Const(c)),
+            Array::Local(v) => self.var(v).to_string(),
         }
     }
 
@@ -419,6 +425,10 @@ impl Printer<'_> {
                 format!("{}({})", self.names.item(Item::Struct(*s)), self.list(xs))
             }
             Expr::Vec(n, xs) => format!("vec{n}<f32>({})", self.list(xs)),
+            Expr::List(t, xs) => {
+                let ty = array_ty(*t, xs.len() as u32, self.names);
+                format!("{ty}({})", self.list(xs))
+            }
             Expr::Bools(n, xs) => format!("vec{n}<bool>({})", self.list(xs)),
             Expr::Ints(n, xs) => format!("vec{n}<i32>({})", self.list(xs)),
             Expr::Texture(op, texture, sampler, xs) => {
@@ -567,7 +577,11 @@ impl Printer<'_> {
                 let word = if var.mutable { "var" } else { "let" };
                 let init = init.as_ref().map(|e| format!(" = {}", self.expr(e)));
                 let init = init.unwrap_or_default();
-                format!("{word} {}: {}{init}", self.var(*v), ty(var.ty, self.names))
+                let ty = match var.len {
+                    Some(n) => array_ty(var.ty, n, self.names),
+                    None => ty(var.ty, self.names),
+                };
+                format!("{word} {}: {ty}{init}", self.var(*v))
             }
             StmtKind::Assign(Place::Elem(b, i), Some(op), e) if self.atomic.contains(b) => {
                 let place = format!("&{}[{}]", self.names.buffer(*b), self.expr(i));
@@ -577,6 +591,7 @@ impl Printer<'_> {
                 let place = match place {
                     Place::Var(v) => self.var(*v).to_string(),
                     Place::Elem(b, i) => format!("{}[{}]", self.names.buffer(*b), self.expr(i)),
+                    Place::Item(v, i) => format!("{}[{}]", self.var(*v), self.expr(i)),
                 };
                 let op = op.map_or("", op_text);
                 format!("{place} {op}= {}", self.expr(e))

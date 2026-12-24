@@ -100,6 +100,10 @@ impl Builder<'_, '_> {
                 e.span,
                 |d| d.with_note("there a texture is read (`t.load(at, 0)`) and either is passed to a function, nothing else"),
             )),
+            Some(Slot::Array(Array::Local(v))) => {
+                let v = *v;
+                Err(self.own_array_used(v, "uses", " as a whole", e.span))
+            }
             Some(Slot::Array(_)) => Err(self.whole_array(e.span)),
             Some(Slot::Bad) => Err(Reported),
             // Captured by a nested function, whose making was told.
@@ -259,6 +263,7 @@ impl Builder<'_, '_> {
                 let n = self.program.consts[c.0].values.len();
                 self.lit(Lit::U32(n as u32), span)
             }
+            Array::Local(v) => self.lit(Lit::U32(self.f.vars[v.0].len.unwrap_or(0)), span),
         }
     }
 
@@ -463,14 +468,16 @@ impl Builder<'_, '_> {
     fn known_index(&mut self, array: Array, n: i128, span: Span) -> R<Val> {
         let len = match array {
             Array::Const(c) => self.program.consts[c.0].values.len() as i128,
+            Array::Local(v) => self.f.vars[v.0].len.unwrap_or(0).into(),
             // An index of 32 bits reaches no further.
             Array::Buffer(_) => 1 << 32,
         };
         if n < 0 || n >= len {
-            let Array::Const(c) = array else {
-                return Err(self.no_index(n, span));
+            let name = match array {
+                Array::Const(c) => &self.program.consts[c.0].name,
+                Array::Local(v) => &self.f.vars[v.0].name,
+                Array::Buffer(_) => return Err(self.no_index(n, span)),
             };
-            let name = &self.program.consts[c.0].name;
             let msg = format!("index {n} is outside `{name}`, which has {len} elements");
             return Err(self.tell(Diagnostic::error(msg, span)));
         }
@@ -496,13 +503,7 @@ impl Builder<'_, '_> {
             }
             H::Await(_) => "waits for a promise",
             H::Closure(_) | H::FnRef(..) => "makes a function value",
-            H::ArrayLit(_) | H::ConstArray(_) => {
-                return self.refuse_with("makes an array", e.span, |d| {
-                    d.with_note(
-                        "there is no memory to make one in: write its elements as variables",
-                    )
-                })
-            }
+            H::ArrayLit(_) | H::ConstArray(_) => return self.array_made(e),
             H::Tuple(_) => "makes a tuple",
             H::AdtLit { .. } | H::New { .. } => {
                 if let (H::New { .. }, Some(told)) = (&e.kind, self.refuse_written(e)) {

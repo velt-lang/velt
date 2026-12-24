@@ -12,7 +12,7 @@ use super::constant::Value;
 use super::ops::number_of;
 use super::{Builder, Reported, Val, R};
 use crate::defs::DefInfo;
-use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, Place, Ty, UnOp};
+use crate::gpu::ir::{Array, BinOp, Builtin, Expr, Lit, Place, Ty, UnOp};
 use crate::hir::{self, DefId, TyId, TyKind};
 
 /// `e`, read from memory where it lies as its `numbers` or as it is, as a value of type `ty`.
@@ -45,9 +45,10 @@ pub(super) fn column(base: Expr, n: u8, k: u32) -> Val {
 }
 
 impl Builder<'_, '_> {
-    /// `e`, an element of a buffer, as a value of type `ty`.
+    /// `e`, an element of an array, as a value of type `ty`.
     pub(super) fn element(&self, ty: Ty, e: Expr) -> Expr {
-        loaded(ty, self.program.in_buffer(ty), e)
+        let numbers = !is_own(&e) && self.program.in_buffer(ty);
+        loaded(ty, numbers, e)
     }
 
     /// `v` as `place` holds it.
@@ -57,7 +58,7 @@ impl Builder<'_, '_> {
                 let numbers = self.program.in_buffer(v.ty);
                 lying(v, numbers)
             }
-            Place::Var(_) => v.e,
+            Place::Var(_) | Place::Item(..) => v.e,
         }
     }
 
@@ -463,6 +464,11 @@ impl Builder<'_, '_> {
         };
         matches!(e, Expr::Ints(_, xs) if xs.iter().any(zero))
     }
+}
+
+/// Is it an element of an array the function made, which lies in no memory of Velt's?
+fn is_own(e: &Expr) -> bool {
+    matches!(e, Expr::Elem(Array::Local(_), _))
 }
 
 fn first_of(vals: &[Val]) -> &Expr {

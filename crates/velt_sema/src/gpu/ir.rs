@@ -112,6 +112,8 @@ pub(crate) enum Array {
     Buffer(Buffer),
     /// A table of the module.
     Const(ConstId),
+    /// A small one the function makes, a variable of it ([`Var::len`]).
+    Local(VarId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,6 +226,8 @@ pub(crate) enum Expr {
     Part(Box<Expr>, u8, u8),
     /// The part of a vector with this number, which it has.
     Nth(Box<[Expr; 2]>),
+    /// An array with these elements, of this type: what a variable with a [`Var::len`] begins as.
+    List(Ty, Vec<Expr>),
     /// [`Expr::Vec`] of `I32`s.
     Ints(u8, Vec<Expr>),
     /// The same of `Bool`s.
@@ -267,6 +271,7 @@ impl Expr {
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
+            | Expr::List(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
@@ -309,6 +314,7 @@ impl Expr {
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
+            | Expr::List(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => xs.iter().all(Expr::is_constant),
@@ -320,6 +326,8 @@ impl Expr {
 pub(crate) enum Place {
     Var(VarId),
     Elem(Buffer, Expr),
+    /// An element of an array the function made.
+    Item(VarId, Expr),
 }
 
 impl Place {
@@ -328,6 +336,7 @@ impl Place {
         match self {
             Place::Var(v) => Expr::Var(*v),
             Place::Elem(b, i) => Expr::Elem(Array::Buffer(*b), Box::new(i.clone())),
+            Place::Item(v, i) => Expr::Elem(Array::Local(*v), Box::new(i.clone())),
         }
     }
 }
@@ -393,6 +402,8 @@ pub(crate) struct Var {
     pub ty: Ty,
     /// Assigned after it is declared (for a parameter: at all).
     pub mutable: bool,
+    /// So many elements of `ty`: a small array, known only by its variable ([`Array::Local`]).
+    pub len: Option<u32>,
 }
 
 /// A `struct` of the program with its type arguments put in.
@@ -543,6 +554,7 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
         Expr::Builtin(_, xs)
         | Expr::Make(_, xs)
         | Expr::Vec(_, xs)
+        | Expr::List(_, xs)
         | Expr::Ints(_, xs)
         | Expr::Bools(_, xs)
         | Expr::Texture(.., xs)
@@ -559,7 +571,7 @@ pub(crate) fn visit_stmts(stmts: &[Stmt], v: &mut dyn Visit) {
                 e.iter().for_each(|e| visit_expr(e, v));
             }
             StmtKind::Assign(p, _, e) => {
-                if let Place::Elem(_, i) = p {
+                if let Place::Elem(_, i) | Place::Item(_, i) = p {
                     visit_expr(i, v);
                 }
                 visit_expr(e, v);

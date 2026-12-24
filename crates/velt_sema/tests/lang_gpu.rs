@@ -38,11 +38,9 @@ fn one_mistake_is_one_error() {
 
 #[test]
 fn an_error_in_a_helper_names_the_way() {
-    let got = err(
-        "function deepest(a: f32): f32 { const xs: f32[] = [a]; return xs[0]; }\n\
+    let got = err("function deepest(a: f32): f32 { return [a][0]; }\n\
          function deeper(a: f32): f32 { return deepest(a); }\n\
-         @g.gpu\nfunction top(x: f32[]): void { x[0] = deeper(1.0); }",
-    );
+         @g.gpu\nfunction top(x: f32[]): void { x[0] = deeper(1.0); }");
     assert!(got.contains("error: `deepest` makes an array"), "{got}");
     let way = "= note: called from `deeper`, called from `top`, marked `@gpu`";
     assert!(got.contains(way), "{got}");

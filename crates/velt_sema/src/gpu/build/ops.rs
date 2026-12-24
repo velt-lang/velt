@@ -178,6 +178,7 @@ impl Builder<'_, '_> {
             Expr::Var(v) => self.f.vars[v.0].ty,
             Expr::Elem(Array::Const(c), _) => self.program.consts[c.0].ty,
             Expr::Elem(Array::Buffer(b), _) => self.program.buffers[b],
+            Expr::Elem(Array::Local(v), _) => self.f.vars[v.0].ty,
             Expr::Len(_) => Ty::U32,
             Expr::Unary(_, x) => self.expr_ty(x),
             Expr::Binary(op, a, b) => match (op.compares(), self.expr_ty(a)) {
@@ -203,6 +204,7 @@ impl Builder<'_, '_> {
                 _ => self.expr_ty(&xs[0]),
             },
             Expr::Vec(n, _) => Ty::Vec(*n),
+            Expr::List(t, _) => *t,
             Expr::Mat(n, _) => Ty::Mat(*n),
             Expr::Column(x, _) => match self.expr_ty(x) {
                 Ty::Mat(n) => Ty::Vec(n),

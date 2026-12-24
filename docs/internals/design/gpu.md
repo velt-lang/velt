@@ -610,6 +610,37 @@ work them out while it makes the program, and refuses one that overflows.
 The compiler knows them by where they are defined, never by a name or by their fields: a program's
 own `struct Vec3` is a struct like any other, on both sides.
 
+### Small arrays
+
+```ts
+import { gpu } from "velt/gpu";
+
+/** Four values, mixed along a cubic curve. */
+@gpu
+function cubic(t: f32, a: f32, b: f32, c: f32, d: f32): f32 {
+  const s = 1 - t;
+  const weights = [s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t];
+  const values: f32[] = [a, b, c, d];
+  let sum: f32 = 0;
+  for (let k: u32 = 0; k < weights.length; k++) {
+    sum += weights[k] * values[k];
+  }
+  return sum;
+}
+```
+
+An array that a function writes out for a variable of its own is a variable there, too (`arrays.rs`):
+`var weights: array<f32, 4> = array<f32, 4>(…);`. Its elements may be numbers, `bool`s, vectors,
+matrices and structs, and are read and written; `length` is a number in the text.
+
+- **The length is that of the literal.** Such an array never grows, and one without elements is an error.
+- **It stays with the function.** Velt passes and keeps the array itself, WGSL a copy, so passing it on,
+  returning it or giving it a second name is an error. A helper takes the elements, or makes the
+  array itself.
+- **An index outside** is an error where it is known. Otherwise it is as in every array: the program
+  stops on the processor, and there some element is read or written.
+- A table that never changes is better a `const` of the module, which isn't made anew in each call.
+
 ### Textures and samplers
 
 ```ts
@@ -840,7 +871,7 @@ A pixel that is discarded has to go on where one beside it still needs it for th
 A marked function is top-level, not generic, and not `async` or a generator. Its parameters have no
 default values, which whoever runs it there wouldn't know, and one at most is the `@index`.
 Everything else is an error at its line: a string, a class, a closure or a captured variable,
-`await`, `throw`, recursion, an allocation (an array made in the function, `push`), `f64`, 64-bit
+`await`, `throw`, recursion, an allocation (`push`, an array that is no variable's own), `f64`, 64-bit
 and small integers, a `let` of the module, an extern function. A call of something only the
 processor has is named as it is written (`performance.now`). In a helper the error names the path
 from the marked function.

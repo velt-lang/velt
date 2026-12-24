@@ -1,0 +1,47 @@
+gpu_small_arrays_refused.velt:17:18: error: `passes` passes `two`, an array it makes, to `total`: this can't run on the graphics card
+  = note: an array made there is a variable: it has the length it is written with and never grows; read and write its elements, ask for its `length`, and nothing else
+  = note: `passes` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:22:18: error: `passes_new` makes an array: this can't run on the graphics card
+  = note: give it a variable of its own, `const xs = [a, b]`, and use its elements: it is neither passed on nor returned there
+  = note: `passes_new` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:28:3: error: `grows` changes an array's length: this can't run on the graphics card
+  = note: an array has the length there that it came with
+  = note: `grows` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:35:12: error: `sorts` uses `two`, an array it makes, with `reduce`: this can't run on the graphics card
+  = note: an array made there is a variable: it has the length it is written with and never grows; read and write its elements, ask for its `length`, and nothing else
+  = note: `sorts` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:40:12: error: `returned` calls `pair`, whose result is an array: this can't run on the graphics card
+  = note: `returned` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:46:9: error: `twice` keeps an array in a variable: this can't run on the graphics card
+  = note: `twice` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:53:3: error: `another` gives `two`, an array it makes, another value: this can't run on the graphics card
+  = note: an array made there is a variable: it has the length it is written with and never grows; read and write its elements, ask for its `length`, and nothing else
+  = note: `another` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:60:16: error: index 2 is outside `two`, which has 2 elements
+  = note: `outside` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:65:3: error: `empty` makes an array without elements: this can't run on the graphics card
+  = note: an array made there is a variable: it has the length it is written with and never grows; read and write its elements, ask for its `length`, and nothing else
+  = note: `empty` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:71:3: error: `nested` makes an array whose element is an array: this can't run on the graphics card
+  = note: `nested` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:80:3: error: `wide` makes an array of `number`s, each an `f64`: this can't run on the graphics card
+  = note: write what its elements are: `numbers: f32[] = …`, or `u32[]`
+  = note: `wide` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:91:5: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of the structs, numbers and `bool`s the marked function takes is the same for every pixel
+  = note: `under_an_element` is marked `@gpu`
+
+gpu_small_arrays_refused.velt:101:5: error: `before_the_loop` changes `two`, declared outside its loop: this can't run on the graphics card
+  = note: the loop's turns run there at once, so none can go on with what another left in `two`: declare it in the loop
+  = note: `before_the_loop` is marked `@gpu`
