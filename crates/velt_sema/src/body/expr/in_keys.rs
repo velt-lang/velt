@@ -176,6 +176,11 @@ impl FnCx<'_, '_> {
         let Some(key) = self.in_key_of(lhs) else {
             return (vec![], vec![]);
         };
+        if let InKey::Str(k) = &key {
+            if let Some(fact) = self.object_key_fact(k, rhs) {
+                return (vec![fact], vec![]);
+            }
+        }
         // A `U | null` local too, once a test proved it not null (`if (x === null) return;`).
         let Some((l, nullable, u)) = self.local_with_members(rhs) else {
             return (vec![], vec![]);

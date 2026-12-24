@@ -391,6 +391,9 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> Option<hir::Expr> {
+        if let Some(h) = self.known_key_member(object, prop, want, span) {
+            return Some(h);
+        }
         // Most reads are in scopes no test narrowed to a type.
         if want == Want::BorrowMut || self.f.scopes.iter().all(|s| s.classes.is_empty()) {
             return None;
@@ -429,5 +432,90 @@ impl FnCx<'_, '_> {
             Ok(read) => Some(self.cast_dynamic(read, fty)),
             Err(_) => Some(self.error_expr(span)),
         }
+    }
+
+    /// The fact `"key" in x` gives where it holds and `x`, a variable or a field path, is an
+    /// `object` here: `x.key` is an `unknown` then, as TypeScript's `object & Record<"key",
+    /// unknown>` has it.
+    pub(super) fn object_key_fact(&mut self, key: &str, x: &ast::Expr) -> Option<Fact> {
+        let t = self.peek_ty(x)?;
+        if self.cx.dynamic(t) != Some(Dynamic::Object) {
+            return None;
+        }
+        let l = match self.named_local(x) {
+            Some(l) => l,
+            None => self.field_token(x)?,
+        };
+        let known = self.known_keys.iter().position(|k| k == key);
+        let k = known.unwrap_or_else(|| {
+            self.known_keys.push(key.to_string());
+            self.known_keys.len() - 1
+        });
+        Some(Fact::HasKey(l, k as u32))
+    }
+
+    /// The type of the last field of `path` from local `root` where a test found it in the
+    /// `object` before it ([`Self::object_key_fact`]).
+    pub(crate) fn known_key_ty(&mut self, root: hir::LocalId, path: &[String]) -> Option<TyId> {
+        let (key, before) = path.split_last()?;
+        let k = self.known_keys.iter().position(|k| k == key)? as u32;
+        let l = match before.is_empty() {
+            true => root,
+            false => self.find_token(root, before)?,
+        };
+        let defs = self.cx.any.filter(|_| self.knows_key(l, k))?;
+        Some(self.cx.ty.intern(hir::TyKind::Dyn(defs.unknown, vec![])))
+    }
+
+    /// Did a test find `key` in the `object` that `x`, a variable or a field path, holds?
+    fn key_known(&mut self, x: &ast::Expr, key: &str) -> bool {
+        let Some(k) = self.known_keys.iter().position(|k| k == key) else {
+            return false;
+        };
+        let l = self.key_local(x);
+        l.is_some_and(|l| self.knows_key(l, k as u32))
+    }
+
+    fn key_local(&mut self, x: &ast::Expr) -> Option<hir::LocalId> {
+        match self.named_local(x) {
+            Some(l) => Some(l),
+            None => self.existing_field_token(x),
+        }
+    }
+
+    /// The keys tests found in the `object` that `x` holds, as facts of local `to`, given it.
+    pub(crate) fn key_facts(&mut self, x: &ast::Expr, to: hir::LocalId) -> Vec<Fact> {
+        if self.known_keys.is_empty() {
+            return vec![];
+        }
+        let Some(l) = self.key_local(x) else {
+            return vec![];
+        };
+        let all = 0..self.known_keys.len() as u32;
+        let known: Vec<u32> = all.filter(|&k| self.knows_key(l, k)).collect();
+        known.into_iter().map(|k| Fact::HasKey(to, k)).collect()
+    }
+
+    /// `x.key` where `"key" in x` holds ([`Self::object_key_fact`]): the member read as an `any`
+    /// reads it, an `unknown`.
+    pub(super) fn known_key_member(
+        &mut self,
+        object: &ast::Expr,
+        prop: &ast::Ident,
+        want: Want,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if want == Want::BorrowMut || !self.key_known(object, &prop.name) {
+            return None;
+        }
+        let defs = self.cx.any?;
+        let unknown = self.cx.ty.intern(hir::TyKind::Dyn(defs.unknown, vec![]));
+        let any = self.any_ty()?;
+        let obj = self.expr(object, None, Want::Borrow);
+        let (Ok(boxed) | Err(boxed)) = self.coerce_dynamic(obj, any, true);
+        let (Ok(read) | Err(read)) = self.dynamic_get(boxed, &prop.name, want, span);
+        let h = self.cast_dynamic(read, unknown);
+        let h = self.narrowed_field(object, prop, h, want, None);
+        Some(self.downcast_field(object, prop, h))
     }
 }

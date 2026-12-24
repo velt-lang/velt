@@ -104,6 +104,7 @@ impl FnCx<'_, '_> {
                 (self.is_narrowed(*l) || self.excludes(*l, *n)).then(|| f.clone())
             }
             Fact::NotBool(l, b) => self.not_bool(*l, *b).then(|| f.clone()),
+            Fact::HasKey(l, k) => self.knows_key(*l, *k).then(|| f.clone()),
             Fact::Members(l, _) => (self.allowed_members(*l)).map(|vs| Fact::Members(*l, vs)),
             Fact::Class(l, _) => self.narrowed_class(*l).map(|t| Fact::Class(*l, t)),
             Fact::Literals(l, _) => match scope_known(&self.f.scopes, *l) {

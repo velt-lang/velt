@@ -13,6 +13,8 @@ use crate::hir::{self, LocalId};
 pub(crate) enum Excluded {
     Nothing(crate::hir::Nothing),
     Bool(bool),
+    /// An object without this key (`FnCx::known_keys`): `"k" in x` held.
+    Lacks(u32),
 }
 
 impl Excluded {
@@ -26,6 +28,7 @@ impl Excluded {
         match self {
             Excluded::Nothing(n) => super::narrow::Fact::Excludes(l, n),
             Excluded::Bool(b) => super::narrow::Fact::NotBool(l, b),
+            Excluded::Lacks(k) => super::narrow::Fact::HasKey(l, k),
         }
     }
 }
@@ -57,6 +60,12 @@ impl super::FnCx<'_, '_> {
     pub fn excludes(&self, l: LocalId, n: crate::hir::Nothing) -> bool {
         let n = (l, Excluded::Nothing(n));
         self.f.scopes.iter().any(|s| s.excluded.contains(&n))
+    }
+
+    /// Is the object `l` holds known to have key `k` here?
+    pub fn knows_key(&self, l: LocalId, k: u32) -> bool {
+        let k = (l, Excluded::Lacks(k));
+        self.f.scopes.iter().any(|s| s.excluded.contains(&k))
     }
 
     /// Is union local `l` known not to be `b` here?
@@ -100,6 +109,8 @@ pub(crate) struct CaptureCx {
     /// That narrowing: it holds in the whole body, also past branches that started before the
     /// capture was made (`FnCx::restore_narrowing`).
     pub start: super::locals::Narrowing,
+    /// The keys the `object` it holds is known to have there (`Excluded::Lacks`).
+    pub keys: Vec<Excluded>,
 }
 
 /// A promise an async function returns (`expr::tasks`, `async_returned`): the `return` stores
@@ -114,3 +125,32 @@ pub(crate) struct Adopted {
 
 /// The label of the loop around the body of an async function that returns a promise.
 pub(crate) const ADOPT_LABEL: &str = "<adopt>";
+
+/// The keys the `object` local `l` holds is known to have (`Excluded::Lacks`).
+pub(super) fn known_keys(scopes: &[Scope], l: LocalId) -> Vec<Excluded> {
+    let known = |(x, e): &&(LocalId, Excluded)| *x == l && matches!(e, Excluded::Lacks(_));
+    let all = scopes.iter().flat_map(|s| s.excluded.iter());
+    all.filter(known).map(|x| x.1).collect()
+}
+
+/// Capture `inner`, the last of closure frame `f`, has these keys (`CaptureCx::keys`).
+pub(super) fn add_known_keys(f: &mut super::Frame, inner: LocalId, keys: &[Excluded]) {
+    if keys.is_empty() {
+        return;
+    }
+    (f.scopes[0].excluded).extend(keys.iter().map(|k| (inner, *k)));
+    if let Some(c) = f.captures.last_mut() {
+        c.keys = keys.to_vec();
+    }
+}
+
+/// Those of the captures again, in the closure's outermost scope (`FnCx::restore_narrowing`).
+pub(super) fn keep_known_keys(root: &mut Scope, captures: &[CaptureCx]) {
+    for c in captures {
+        for k in &c.keys {
+            if !root.excluded.contains(&(c.inner, *k)) {
+                root.excluded.push((c.inner, *k));
+            }
+        }
+    }
+}

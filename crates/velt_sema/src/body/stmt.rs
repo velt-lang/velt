@@ -467,7 +467,11 @@ impl FnCx<'_, '_> {
                 name: format!("#d{}", self.f.locals.len()),
                 span,
             };
-            self.hidden_local(name.clone(), init, false, out);
+            let held = self.hidden_local(name.clone(), init, false, out);
+            // The keys `e` is known to have, the temporary has.
+            for fact in self.key_facts(e, held) {
+                self.narrow(&fact);
+            }
             let tmp = super::pattern_defaults::mk(ast::ExprKind::Ident(name), span);
             if array_rest {
                 return self.decl_with_defaults(v.kind, &v.pattern, tmp, out);

@@ -562,7 +562,7 @@ impl FnCx<'_, '_> {
                 None if k + 1 == path.len() && self.cx.union_def(step).is_some() => {
                     self.trial_with(|s| s.unnarrowed(e).ty)?
                 }
-                None => return None,
+                None => self.known_key_ty(root, &path[..=k])?,
             };
         }
         let core = self.cx.ty.core(t).unwrap_or(t);

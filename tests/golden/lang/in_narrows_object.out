@@ -1,0 +1,26 @@
+true false false false
+Q 2.0 other object none none
+boom
+[object Object] s own
+no a 1 [ 1 ] null
+3
+true false false
+1
+5
+true false true
+object object 2
+{ n: 1 }
+1 none none
+x bad bad
+closure
+deep 1 no no no
+number string early
+6 none
+{ k: 1, other: 'kept' } true true
+true [ 'k', 'other' ]
+1
+{ z: 2 } false
+2
+one one neither
+7 undefined true
+5
