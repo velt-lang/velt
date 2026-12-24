@@ -89,10 +89,7 @@ impl Cx<'_> {
             let Some((mut d, thunk)) = value_def(work) else {
                 continue;
             };
-            loop {
-                let hir::Def::Fn(f) = self.hir.def(d) else {
-                    break;
-                };
+            while let hir::Def::Fn(f) = self.hir.def(d) {
                 // Without a thunk, only a closure with captures has its code as a value.
                 if !thunk && f.captures.is_empty() {
                     break;
