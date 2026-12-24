@@ -227,6 +227,7 @@ pub(crate) fn reanalyze(
     mut cx: Ctx,
     opts: crate::CheckOptions,
     before: usize,
+    mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     // The kept context checked the generated code for the instances the code demanded then.
     if let Some(kept) = cx.kept_demand.take() {
@@ -235,15 +236,6 @@ pub(crate) fn reanalyze(
         }
     }
     crate::analyze_after_phase(&mut cx);
-    complete(cx, opts, before)
-}
-
-/// The rest of [`reanalyze`], once the passes after the bodies ran.
-pub(crate) fn complete(
-    mut cx: Ctx,
-    opts: crate::CheckOptions,
-    before: usize,
-) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
@@ -255,15 +247,8 @@ pub(crate) fn complete(
             d.map_or("", |d| &d.message)
         ));
     }
-    if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
-        return Err("another round".into());
-    }
-    if cx.held_borrows && crate::retry_sharing(&cx) {
-        return Err("the sharing retry".into());
-    }
-    let mut assumed = crate::body::lazy_std::Assumed::default();
-    if crate::body::lazy_std::too_late(&mut cx, &mut assumed) {
-        return Err("std it now needs".into());
+    if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
+        return Err(why.into());
     }
     crate::union_views::finish(&mut cx);
     cx.upcast_writes();

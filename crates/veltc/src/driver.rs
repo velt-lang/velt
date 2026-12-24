@@ -241,6 +241,9 @@ pub struct Session {
     pub diagnostics: Diagnostics,
     /// Per-stage wall-clock times.
     pub timings: Vec<(&'static str, Duration)>,
+    /// What the process had used when this session started, for the timings of a `velt dev` reload
+    /// ([`Session::of_reload`]); nothing for a process's first session.
+    pub(crate) before: memory::Before,
     /// The compiler's memory at the end of each stage, printed with `--timings`.
     pub memory: Vec<(&'static str, memory::Reading)>,
     /// When each stage ended and when its data was freed.
@@ -255,6 +258,8 @@ pub struct Session {
     /// `velt dev`: `Some` asks for the checked program's interface summary, which replaces it
     /// (`velt_sema::interface`). `None`: none is made.
     pub interfaces: Option<velt_sema::interface::Summary>,
+    /// The running version's, which a warm reload may change by the edited functions alone.
+    pub running: Option<velt_sema::interface::Summary>,
     /// `velt dev`: keep the check of the program (`velt_sema::KeptCheck`, in [`Session::kept`]),
     /// when it can be kept (dev-warm-front-end.md step 3, "C2").
     pub keep_check: bool,
@@ -523,11 +528,7 @@ fn lower_checked(
     checked: hir::Program,
     refused: Option<&mut Option<String>>,
 ) -> Result<vir::Program, BuildError> {
-    if sess.interfaces.is_some() {
-        let t = Instant::now();
-        sess.interfaces = Some(velt_sema::interface::Summary::of(&checked));
-        sess.record("interfaces", t);
-    }
+    warm::summarize(sess, &checked);
     let mut hir = memory::Noted::new(Some(Box::new(checked)), "hir freed", &sess.lifetimes);
 
     let t = Instant::now();

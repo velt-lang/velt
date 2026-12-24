@@ -277,9 +277,48 @@ pub(crate) fn run<'m>(
     let missed = missed.and_then(|m| cx.still_missed(m));
     let missed = missed.or_else(|| cx.missed_by_clause());
     if let Some(w) = missed.or(at_limit) {
+        cx.rounds_warned = true;
         cx.diags.push(w);
     }
     Ok((cx, entry, generated))
+}
+
+/// What [`run`] would make another round for after the check of `cx`, which has no error and began
+/// with `a`, or a warning it would add: a reload from a kept check makes one round alone
+/// (`crate::kept_reload`). The questions of [`run`]'s loop, each of which also leaves in `cx` what
+/// the program is built from ([`Ctx::views_changed`] the views it may make).
+pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> {
+    if cx.views_changed(a) {
+        return Some("other views of objects");
+    }
+    if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
+        return Some("another round");
+    }
+    if cx.held_borrows && retry_sharing(cx) {
+        return Some("the sharing retry");
+    }
+    if crate::freezable::grown(cx, &mut a.frozen) {
+        return Some("freezable types");
+    }
+    if crate::object_copies::record_views::grown(cx, &mut a.record_views) {
+        return Some("record views");
+    }
+    if left_out::grown(cx, &mut a.left_out) {
+        return Some("left out fields");
+    }
+    if never_made_grown(cx, a) {
+        return Some("made interfaces");
+    }
+    if body::literal_unions::grown(cx, &mut a.literal_unions) {
+        return Some("returned objects");
+    }
+    if body::lazy_std::too_late(cx, a) {
+        return Some("std it now needs");
+    }
+    if cx.without_proxy_fields().is_some() || cx.without_any_calls().is_some() {
+        return Some("errors to follow no more");
+    }
+    cx.missed_by_clause().map(|_| "a warning of its rounds")
 }
 
 /// The seeds to start over with when this check followed errors that are never a compile error (a

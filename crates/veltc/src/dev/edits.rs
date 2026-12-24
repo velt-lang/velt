@@ -296,13 +296,9 @@ pub fn cutoff(edit: &Edit, changes: &[Change]) -> Option<String> {
     let Edit::Bodies(edited) = edit else {
         return None;
     };
-    let names = |n: &str, e: &str| n == e || n.strip_suffix(e).is_some_and(|m| m.ends_with("::"));
-    let own_closure = |name: &str| {
-        name.find("::{closure#")
-            .is_some_and(|at| edited.iter().any(|e| names(&name[..at], e)))
-    };
+    let edited: Vec<&str> = edited.iter().map(String::as_str).collect();
     let left: Vec<String> = (changes.iter())
-        .filter(|c| !matches!(c, Change::Fn(name) if own_closure(name)))
+        .filter(|c| !c.is_in_closure_of(&edited))
         .map(|c| c.to_string())
         .collect();
     const SHOWN: usize = 6;
