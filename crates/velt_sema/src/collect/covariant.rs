@@ -57,7 +57,8 @@ pub(super) enum Conv {
         inner: Box<Conv>,
         whole: TyId,
     },
-    /// `null` (or `undefined`) alone for nullable `whole`: the call, then `whole`'s nothing.
+    /// `null` (or `undefined`) alone, or `void`, for nullable `whole`: the call, then `whole`'s
+    /// nothing.
     Nothing(TyId),
 }
 
@@ -190,6 +191,10 @@ fn converts(cx: &mut Ctx, have: TyId, want: TyId) -> Option<Conv> {
             wrapped(cx, have, want)
         }
         (TyKind::Option(..), TyKind::Option(..)) => None,
+        // Nothing for `void | Promise<void>`: `undefined`, as a call of it gives in JavaScript.
+        (TyKind::Unit, TyKind::Option(..)) if cx.ty.is_void_union(want) => {
+            Some(Conv::Nothing(want))
+        }
         // `D` for `Fluent | null`: never a nothing.
         (_, TyKind::Option(..)) => wrapped(cx, have, want),
         _ => None,

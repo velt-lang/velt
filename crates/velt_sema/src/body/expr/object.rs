@@ -743,7 +743,10 @@ impl FnCx<'_, '_> {
             let kind = self.cx.adt(d).map_or(AdtKind::Struct, |a| a.kind);
             let watched = crate::anon::absent_is_null(&self.cx.ty, kind, &fields[i]);
             // Stored into the field's site (`throws::fn_flows`).
-            let site = self.cx.decl_site(fields[i].span, fields[i].declared);
+            let site = (self.cx.decl_site(fields[i].span, fields[i].declared)).or_else(|| {
+                let object = self.cx.fn_sites.target?;
+                self.cx.object_field_range(object, &pname.name)
+            });
             let h = self.stored_into(site, |s| {
                 s.field_value(pname, *value, Some(expected), watched)
             });

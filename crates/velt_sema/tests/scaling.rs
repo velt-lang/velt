@@ -14,6 +14,8 @@ mod accessor_chains;
 mod alias_mentions;
 #[path = "scaling/asked_guards.rs"]
 mod asked_guards;
+#[path = "scaling/catch_missed.rs"]
+mod catch_missed;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;
@@ -23,6 +25,8 @@ mod keyed_stores;
 mod locked_generators;
 #[path = "scaling/many_loops.rs"]
 mod many_loops;
+#[path = "scaling/nested_loops.rs"]
+mod nested_loops;
 #[path = "scaling/or_any.rs"]
 mod or_any;
 #[path = "scaling/part_access.rs"]
