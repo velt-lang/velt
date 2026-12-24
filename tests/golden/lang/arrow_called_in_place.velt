@@ -1,0 +1,36 @@
+// An arrow called where it is written takes the types of its parameters from the arguments, as
+// in TypeScript (#6287).
+function make<T>(v: T): { value: T } { return { value: v }; }
+const a = ((x) => make(x))(0);
+console.log(a.value + 1);
+console.log(((x, y) => x + y.length)("a", "bcd"));
+console.log((function (n) { return n * 2; })(4));
+console.log((([p, q]) => p + q)([1, 2]), (({ k }) => k)({ k: "v" }));
+console.log(((x = 5) => x)(), ((...r) => r.length)(1, 2, 3), ((x, ...r) => x + r.join("-"))("r", 1, 2));
+
+// A parameter with a type keeps it, and the others take theirs.
+console.log(((x: number | string, y) => typeof x + y.toFixed(1))(1, 2));
+
+// A literal's type is widened: the parameter can be assigned.
+console.log(((n) => { n += 1; return n; })(1), ((s) => { s = s + "!"; return s; })("s"));
+
+// In a function, with its locals and what it throws.
+function local(items: string[]): string {
+  const found = ((list) => list.map((i) => i.toUpperCase()))(items);
+  try {
+    ((m) => { if (m.length > 1) throw new Error("many " + m[0]); })(found);
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return "few";
+}
+console.log(local(["a", "b"]), local(["c"]));
+
+// The argument runs once.
+let runs = 0;
+const next = (): number => ++runs;
+console.log(((v) => v * 10)(next()), runs);
+
+// One in another, and an async one.
+console.log(((x) => ((y) => x + y)(x * 2))(3));
+(async (s) => { console.log((await Promise.resolve(s)).toUpperCase()); })("hi");

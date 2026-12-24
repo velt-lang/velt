@@ -167,16 +167,61 @@ impl FnCx<'_, '_> {
     }
 
     /// The arrow `e` called where it is written; one an adapter calls in place
-    /// (`callback::immediate_wrapper`) is typed by it.
-    pub(super) fn immediate_closure(&mut self, e: &ast::Expr) -> hir::Expr {
+    /// (`callback::immediate_wrapper`) is typed by it, and a parameter without a type or a
+    /// default by the argument `args` passes for it, as TypeScript types it (#6287).
+    pub(super) fn immediate_closure(&mut self, e: &ast::Expr, args: &[ast::Expr]) -> hir::Expr {
         let exp = match self.immediate_hint {
             Some((span, t)) if span == e.span => {
                 self.immediate_hint = None;
                 Some(t)
             }
-            _ => None,
+            _ => self.called_with(e, args),
         };
         self.closure(e, exp, false)
+    }
+
+    /// The function type the arrow `e` has from the arguments `args` of its call: the types of
+    /// those passed for parameters written without one, the rest left open. `None` when every
+    /// parameter has a type or a default.
+    fn called_with(&mut self, e: &ast::Expr, args: &[ast::Expr]) -> Option<TyId> {
+        let ast::ExprKind::Arrow { params, .. } = &e.kind else {
+            return None;
+        };
+        let open = |p: &ast::ArrowParam| p.ty.is_none() && p.default.is_none();
+        if !params.iter().any(open) {
+            return None;
+        }
+        let error = self.cx.ty.error;
+        // What a spread passes is not told apart by parameter.
+        let plain = (args.iter())
+            .position(|a| matches!(a.kind, ast::ExprKind::Spread(_)))
+            .unwrap_or(args.len());
+        let mut own = vec![];
+        for (i, p) in params.iter().enumerate() {
+            let passed = match p.rest {
+                true => args.get(i..).filter(|_| plain == args.len()),
+                false => args[..plain].get(i..i + 1),
+            };
+            let types: Option<Vec<TyId>> = passed.filter(|_| open(p)).and_then(|args| {
+                (args.iter())
+                    .map(|a| self.trial_type(a).map(|t| self.cx.widened(t)))
+                    .collect()
+            });
+            own.push(match types {
+                Some(ts) if p.rest && !ts.is_empty() => {
+                    let elem = self.cx.union_of(&ts, false, p.name.span);
+                    self.cx.ty.intern(TyKind::Array(elem))
+                }
+                Some(ts) if !p.rest => ts[0],
+                _ => error,
+            });
+        }
+        Some(self.cx.ty.intern(TyKind::FnPtr {
+            params: own,
+            ret: error,
+            throws: error,
+            rest: params.last().is_some_and(|p| p.rest),
+        }))
     }
 
     /// The closure's error type: written or expected (`declared`), else what its body is known
