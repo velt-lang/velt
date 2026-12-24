@@ -32,6 +32,7 @@ mod constants;
 pub(crate) mod covariant;
 mod declare;
 mod default_snapshots;
+pub(crate) mod enum_values;
 mod export_walk;
 pub(crate) mod exports;
 pub(crate) mod ext_fn_errors;

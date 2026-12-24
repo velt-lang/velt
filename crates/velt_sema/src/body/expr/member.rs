@@ -418,6 +418,9 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        if let Some((o, i)) = self.enum_index(object, index) {
+            return self.index_expr(&o, &i, optional, exp, want, span);
+        }
         if optional {
             if let Some(h) = self.any_as_record_index(object, (index, true), exp, want, span) {
                 return h;
