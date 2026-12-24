@@ -293,6 +293,20 @@ impl Manifest {
     /// [`Manifest::from_path`] with every message naming the file `shown` instead of `path`: the
     /// registry server reads uploads from a staging directory its clients must not see.
     pub fn from_path_shown_as(path: &Path, shown: &Path) -> Result<Manifest, String> {
+        let (manifest, src) = Manifest::read_file(path, shown)?;
+        // `workers` names files of the package: each must be one (#5224).
+        if manifest.workers.is_some() {
+            let root = path.parent().unwrap_or(Path::new(""));
+            let missing = read::missing_workers_files(FileId(0), &src, root);
+            if !missing.is_empty() {
+                return Err(render(shown, &src, &missing));
+            }
+        }
+        Ok(manifest)
+    }
+
+    /// The manifest in file `path` and its text.
+    fn read_file(path: &Path, shown: &Path) -> Result<(Manifest, String), String> {
         let cannot = |e: &dyn std::fmt::Display| format!("cannot read {}: {e}", shown.display());
         let file = std::fs::File::open(path).map_err(|e| cannot(&e))?;
         let mut bytes = Vec::new();
@@ -311,20 +325,23 @@ impl Manifest {
         let src = String::from_utf8(bytes)
             .map_err(|_| format!("{}: the manifest is not valid UTF-8", shown.display()))?;
         let manifest = Manifest::read(FileId(0), &src).map_err(|d| render(shown, &src, &d))?;
-        // `workers` names files of the package: each must be one (#5224).
-        if manifest.workers.is_some() {
-            let root = path.parent().unwrap_or(Path::new(""));
-            let missing = read::missing_workers_files(FileId(0), &src, root);
-            if !missing.is_empty() {
-                return Err(render(shown, &src, &missing));
-            }
-        }
-        Ok(manifest)
+        Ok((manifest, src))
     }
 
     /// Read the manifest of the package rooted at `dir`. A directory with only a `velt.toml` gets
     /// the migration error ([`legacy::migration_error`]).
     pub fn from_dir(dir: &Path) -> Result<Manifest, String> {
+        Manifest::from_path(&Manifest::file_in(dir)?)
+    }
+
+    /// [`Manifest::from_dir`] for a package something depends on. Its `workers` may list a file
+    /// that isn't there: a published copy leaves out tests, for one.
+    pub fn from_dependency(dir: &Path) -> Result<Manifest, String> {
+        let path = Manifest::file_in(dir)?;
+        Ok(Manifest::read_file(&path, &path)?.0)
+    }
+
+    fn file_in(dir: &Path) -> Result<PathBuf, String> {
         let path = dir.join(MANIFEST_FILE);
         if !path.is_file() && dir.join(OLD_MANIFEST_FILE).is_file() {
             return Err(format!(
@@ -335,7 +352,7 @@ impl Manifest {
         if !path.is_file() && dir.join(LEGACY_MANIFEST_FILE).is_file() {
             return Err(legacy::migration_error(dir));
         }
-        Manifest::from_path(&path)
+        Ok(path)
     }
 
     /// The manifest as `package.velt` text, formatted like `velt fmt` formats it. Defaults are left

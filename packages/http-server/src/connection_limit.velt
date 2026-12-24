@@ -70,15 +70,3 @@ export function admitted(conn: TcpStream, limit: shared<Mutex<ConnectionLimit>>)
   }
   return may;
 }
-
-/** `served`, the task of a connection that was admitted, which leaves `limit` with it. */
-export async function counted(
-  served: Promise<void>,
-  limit: shared<Mutex<ConnectionLimit>>,
-): Promise<void> {
-  try {
-    await served;
-  } finally {
-    limit.with((l) => l.leave());
-  }
-}

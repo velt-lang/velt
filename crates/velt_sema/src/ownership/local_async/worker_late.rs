@@ -44,7 +44,7 @@ use super::module_installs::initializer;
 use super::reach::constructor;
 use super::targets::{held_adts, Literals};
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
-use super::worker_callbacks::named_fn;
+use super::worker_callbacks::{named_fn, only_stores};
 use super::worker_caught::{holds_promise, Caught};
 use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
 use super::worker_places::{in_loop, place, statement_start};
@@ -427,9 +427,12 @@ impl Before {
         for (callee, args, ty, call_of) in calls.1 {
             let called = match &callee {
                 Made::Call(c) => {
-                    // What std runs with the value (`p.then(fill)`).
+                    // What std runs with the value (`p.then(fill)`); `table.set("a", f)` runs none.
                     let named = |a: &Expr| named_fn(cx, &f.body.block, a);
-                    let given = args.iter().filter_map(named).collect();
+                    let given = match only_stores(cx, c) {
+                        true => vec![],
+                        false => args.iter().filter_map(named).collect(),
+                    };
                     all.push((given, callback_way(cx, c), ty, call_of));
                     call_targets(cx, &self.lits.clone(), c, &args)
                 }

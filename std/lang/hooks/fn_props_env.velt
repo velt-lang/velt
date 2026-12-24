@@ -52,7 +52,7 @@ declare c("c") function getenv$fnprops(name: readonly u8[]): Ptr<u8> | null;
 /** An environment holding nothing: its count, then the three header words. */
 const EMPTY_BLOCK: usize = 32;
 
-/** An identity's block: an environment holding nothing, then the word `isOwned` reads. */
+/** An identity's block: an environment holding nothing, then the word `ownedFrom` reads. */
 const IDENTITY_BLOCK: usize = 40;
 
 /** Word `i` of environment `env`'s header (drop, clone, transfer), 8 bytes each. */
@@ -70,16 +70,16 @@ export function isIdentity(env: usize): bool {
 }
 
 /**
- * Whether identity `env` is a worker's of a function whose properties are the app's
- * (fn_props_late.velt).
+ * The number of the snapshot identity `env` comes from when it is a worker's of a function whose
+ * properties are the app's (fn_props_late.velt); 0 for another.
  */
-export function isOwned(env: usize): bool {
-  return word(env, 3) !== 0;
+export function ownedFrom(env: usize): u64 {
+  return word(env, 3);
 }
 
-/** Makes it one. */
-export function setOwned(env: usize): void {
-  setWord(env, 3, 1);
+/** Makes it one, from snapshot number `from`. */
+export function setOwned(env: usize, from: u64): void {
+  setWord(env, 3, from);
 }
 
 /** Whether `env` may have properties: an identity, or an environment `adopt` took. */

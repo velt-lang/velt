@@ -117,6 +117,10 @@ fn steps(case: &Path) -> Vec<PathBuf> {
     steps
 }
 
+/// The line a case's first `main.velt` has when its handlers change module state, as they may only
+/// with one copy of it for the process.
+const ONE_COPY: &str = "// workers.process: main.velt";
+
 /// Put a step's files (all but `expect`) into the program directory the way an editor saves:
 /// each file is written to a temporary name and renamed into place, so `velt dev` never sees
 /// it half-written, and files new to the directory come first, so a module exists before the
@@ -124,24 +128,29 @@ fn steps(case: &Path) -> Vec<PathBuf> {
 /// would keep the source's, and two versions with the same length and checkout time would look
 /// unchanged).
 /// The project the cases run in: their servers are packages/http-server's, a path dependency.
-fn manifest(dir: &Path) {
+fn manifest(step: &Path, dir: &Path) {
     let manifest = dir.join("package.velt");
     if manifest.exists() {
         return;
     }
     let server = root().join("packages/http-server");
     let path = server.to_string_lossy().replace('\\', "/");
+    let main = std::fs::read_to_string(step.join("main.velt")).unwrap_or_default();
+    let workers = match main.lines().any(|l| l == ONE_COPY) {
+        true => "  workers: { process: [\"main.velt\"] },\n",
+        false => "",
+    };
     std::fs::write(
         manifest,
         format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"reload-case\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{path}\" }} }},\n}};\n"
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"reload-case\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{path}\" }} }},\n{workers}}};\n"
         ),
     )
     .unwrap();
 }
 
 fn apply(step: &Path, dir: &Path) {
-    manifest(dir);
+    manifest(step, dir);
     let mut files: Vec<PathBuf> = std::fs::read_dir(step)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -620,7 +629,7 @@ fn quiet_host_prints_no_diagnostics() {
     let dir = TestDir::new();
     let main = std::fs::read_to_string(root().join("tests/reload/hello_server/1/main.velt"));
     let bad = main.unwrap().replace("new Response(", "Response.txt(");
-    manifest(dir.path());
+    manifest(dir.path(), dir.path());
     save(&dir.path().join("main.velt"), bad);
     let host = |quiet: bool| {
         let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
