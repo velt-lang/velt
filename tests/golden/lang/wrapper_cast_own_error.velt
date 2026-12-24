@@ -1,0 +1,25 @@
+// A wrapper cast to the type of the function it wraps, which throws only a TypeError: an error of
+// the wrapper's own isn't one, so a `catch` may miss it, and the compiler says so (#6528).
+let calls = 0;
+
+function limited<T extends (...a: any[]) => any>(f: T): T {
+  return ((...a: any[]) => {
+    if (++calls > 2) {
+      throw new RangeError("limit");
+    }
+    return f(...a);
+  }) as T;
+}
+
+const h = limited((k: number) => {
+  if (k > 5) {
+    throw new TypeError(`k ${k}`);
+  }
+  return k;
+});
+try {
+  console.log(h(1));
+  console.log(h(6));
+} catch (e) {
+  console.log("caught", String(e));
+}

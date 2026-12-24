@@ -1,0 +1,3 @@
+wrapper_cast_own_error.velt:20:1: warning: this `catch` misses what a function called through `any` throws
+a function held as `any` was converted to a function type that throws only `TypeError`
+such an error ends the program as uncaught here
