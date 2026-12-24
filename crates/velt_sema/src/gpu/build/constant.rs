@@ -247,7 +247,7 @@ impl Builder<'_, '_> {
         if elem.is_some() && changes {
             let does = format!("reads `{name}`, an array that may change");
             return Err(self.refuse_with(&does, span, |d| {
-                d.with_label(at, "the program writes to it, or passes or keeps it as a whole")
+                d.with_label(at, "it isn't `readonly`, so the program may write to it")
                     .with_note("the graphics card has the elements that are written out here: declare it `readonly T[]`, or pass the array as a parameter")
             }));
         }

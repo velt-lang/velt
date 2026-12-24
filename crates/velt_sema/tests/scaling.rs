@@ -724,6 +724,9 @@ fn nested_argument_trials(n: usize) -> Vec<String> {
             "const [h, ...r] = id((): [number, number] => {\n".repeat(n),
             " return [1, 2]; });".repeat(n),
         ),
+        // An arrow called where it is written, its parameter typed by the argument (#6287).
+        nest("", "((x) => x + 1)(", ")"),
+        nest("", "((f) => f(1))((y: number) => y + ", ")"),
     ]
 }
 
