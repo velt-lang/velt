@@ -9,8 +9,6 @@ interface Arms<T, R> {
 interface Base<T> {
   match<R>(arms: Arms<T, R>): R | undefined;
   each(f: (v: T) => void): number;
-  keep(arms: Arms<T, string>): string;
-  took(arms: Arms<T, string>): boolean;
 }
 interface Idle<T> extends Base<T> {
   readonly state: "idle";
@@ -22,7 +20,6 @@ interface Ready<T> extends Base<T> {
 }
 type State<T> = Idle<T> | Ready<T>;
 
-let seen: Arms<never, string> | null = null;
 const INERT: State<never> = (() => {
   const cell: State<never> = {
     state: "idle",
@@ -31,16 +28,8 @@ const INERT: State<never> = (() => {
       arms.hits += 1;
       return arms.idle?.();
     },
-    keep(arms) {
-      arms.hits += 10;
-      seen = arms;
-      return "kept";
-    },
     each(f) {
       return 0;
-    },
-    took(arms) {
-      return seen === arms;
     },
   };
   return Object.freeze(cell);
@@ -57,15 +46,9 @@ function start<T>(v: T | null): State<T> {
     match<R>(arms: Arms<T, R>): R | undefined {
       return arms.ready(v);
     },
-    keep(arms) {
-      return arms.ready(v);
-    },
     each(f) {
       f(v);
       return 1;
-    },
-    took(arms) {
-      return false;
     },
   };
 }
@@ -73,7 +56,6 @@ function start<T>(v: T | null): State<T> {
 for (const s of [start<string>(null), start("abc")]) {
   const arms: Arms<string, string> = { idle: () => "none", ready: (v) => v.toUpperCase(), hits: 0 };
   console.log(s.state, String(s.value), s.match(arms), arms.hits);
-  console.log(s.keep(arms), arms.hits, s.took(arms), s.took({ ...arms }));
   console.log(s.each((v) => console.log("each", v)), s.match({ ready: (v) => v.length, hits: 0 }));
 }
 const n = start<number>(null);
@@ -153,3 +135,24 @@ for (const x of [lit as any, dark as any]) {
 // And of one with a generic method.
 const still = (INERT as any) as State<any>;
 console.log(still.state, still.each((v) => console.log(v)));
+
+// An object of functions given to a method stays the one object.
+interface Keeper<T> {
+  keep(arms: Arms<T, string>): string;
+  has(arms: Arms<T, string>): boolean;
+}
+let kept: Arms<never, string> | null = null;
+const KEEPER: Keeper<never> = {
+  keep(arms) {
+    arms.hits += 10;
+    kept = arms;
+    return arms.idle ? arms.idle() : "nothing";
+  },
+  has(arms) {
+    return kept === arms;
+  },
+};
+const keeper: Keeper<string> = KEEPER;
+const first: Arms<string, string> = { idle: () => "first", ready: (v) => v.toUpperCase(), hits: 1 };
+console.log(keeper.keep(first), first.hits, keeper.has(first), keeper.has({ ...first }));
+console.log(first.ready("still"));

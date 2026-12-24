@@ -5,7 +5,8 @@
 //! An `any` holding the object as the target (or one of its functions) could call them, with a
 //! function type that says they take `never`. So where the program has such an `any`, the cast stops
 //! with a `TypeError` instead ([`FnLower::never_held_stop`]). What the program's `any` values hold is
-//! known once everything else is lowered, as for `Glue::AnyIface`.
+//! known once everything else is lowered, as for `Glue::AnyIface`; a type an `any` is only converted
+//! to counts as held, as when the object with the method is in an `any` that could call it.
 
 use velt_sema::hir::{AdtKind, Def, TyId, TyKind};
 
@@ -79,7 +80,7 @@ impl FnLower<'_, '_> {
         self.switch_to(bad);
         let name = self.any_target_name(from);
         self.panic_msg(&format!(
-            "TypeError: the {name} can't be given to a method made at `never` in a program that holds one as an `any` there: not supported yet (#6287)"
+            "TypeError: the {name} can't be given to a method made at `never` in a program where an `any` may hold one: not supported yet (#6287)"
         ));
         self.terminate(Terminator::Unreachable);
         self.switch_to(ok);

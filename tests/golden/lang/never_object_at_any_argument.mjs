@@ -1,4 +1,3 @@
-let seen = null;
 const INERT = (()=>{
     const cell = {
         state: "idle",
@@ -7,16 +6,8 @@ const INERT = (()=>{
             arms.hits += 1;
             return arms.idle?.();
         },
-        keep (arms) {
-            arms.hits += 10;
-            seen = arms;
-            return "kept";
-        },
         each (f) {
             return 0;
-        },
-        took (arms) {
-            return seen === arms;
         }
     };
     return Object.freeze(cell);
@@ -32,15 +23,9 @@ function start(v) {
         match (arms) {
             return arms.ready(v);
         },
-        keep (arms) {
-            return arms.ready(v);
-        },
         each (f) {
             f(v);
             return 1;
-        },
-        took (arms) {
-            return false;
         }
     };
 }
@@ -54,9 +39,6 @@ for (const s of [
         hits: 0
     };
     console.log(s.state, String(s.value), s.match(arms), arms.hits);
-    console.log(s.keep(arms), arms.hits, s.took(arms), s.took({
-        ...arms
-    }));
     console.log(s.each((v)=>console.log("each", v)), s.match({
         ready: (v)=>v.length,
         hits: 0
@@ -129,3 +111,24 @@ for (const x of [
 }
 const still = INERT;
 console.log(still.state, still.each((v)=>console.log(v)));
+let kept = null;
+const KEEPER = {
+    keep (arms) {
+        arms.hits += 10;
+        kept = arms;
+        return arms.idle ? arms.idle() : "nothing";
+    },
+    has (arms) {
+        return kept === arms;
+    }
+};
+const keeper = KEEPER;
+const first = {
+    idle: ()=>"first",
+    ready: (v)=>v.toUpperCase(),
+    hits: 1
+};
+console.log(keeper.keep(first), first.hits, keeper.has(first), keeper.has({
+    ...first
+}));
+console.log(first.ready("still"));
