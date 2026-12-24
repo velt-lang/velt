@@ -120,6 +120,9 @@ pub(crate) struct Frame {
     pub tdz_kept: bool,
     /// Body of a named generator function expression: its name (not in scope there).
     pub fn_expr_name: Option<String>,
+    /// Nesting depth of the `try` statements being checked, their `catch` and `finally` too, and of
+    /// the loops that close what they iterate: a `return` in one leaves through more code.
+    pub try_depth: u32,
     /// Nesting depth of the `finally` blocks being checked (`yield` is not allowed in them).
     pub finally_depth: u32,
     /// The promises this async function returns (`expr::tasks`, `async_returned`), awaited
@@ -456,6 +459,7 @@ impl Frame {
             infer_yields: None,
             next_ty: None,
             catch_depth: 0,
+            try_depth: 0,
             try_kept: vec![],
             any_calls_kept: false,
             any_try_off: false,
