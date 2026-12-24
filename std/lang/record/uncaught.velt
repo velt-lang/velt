@@ -1,0 +1,24 @@
+// velt/lang/record (internal): an error of an accessor or a trap that has nowhere to go. A module of
+// its own, without an `extend`: velt/lang/hooks/proxy_spread needs it, and a program whose casts
+// make views loads that in the middle of its check, where no module that extends a type of
+// others can be added (velt_loader `std_index/rule.rs`).
+
+declare function velt_sched_uncaught_now();
+
+/** Reports `e` as uncaught and exits 1 at once, as Node does for an error nothing catches: the
+ * rejection of a promise nothing awaits, reported when it is dropped (velt_sched_uncaught_now). */
+export function accessorUncaught<T, E>(e: E): T {
+  reportUncaught(e);
+  panic("ICE: an uncaught accessor error did not end the process");
+}
+
+// The report itself: dropping `p` reports it.
+function reportUncaught<E>(e: E) {
+  velt_sched_uncaught_now();
+  const p = rejectWith(e);
+}
+
+// Rejects with `e`.
+async function rejectWith<E>(e: E): Promise<void, E> {
+  throw e;
+}
