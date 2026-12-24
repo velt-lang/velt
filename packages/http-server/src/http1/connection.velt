@@ -7,6 +7,7 @@
 import { TcpStream } from "velt/net";
 import { WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
+import { ConnectionLimit } from "../connection_limit";
 import { closeFailedSocket } from "../websocket/failed";
 import { statusText } from "velt/net/http";
 import { BadRequest } from "./bad_request";
@@ -42,6 +43,8 @@ export struct Limits {
   /// How long a client may take nothing of what was written (`writeTimeout`; 0: no limit).
   writeMs: number;
   maxHeaders: i64;
+  /// The limit of `maxConnections`, or null: none.
+  connections: shared<Mutex<ConnectionLimit>> | null;
   webSockets: WebSocketKeepAlive | null;
   /// The server's head parts and byte classes, read in place by all its connections on every
   /// worker (`shared`: one copy, not one per connection task).
@@ -152,6 +155,7 @@ export async function connection<E>(
       // §3.3): no HTTP/1.1 method is `PRI`.
       if (h2 != null && first && parser.available() >= 3) {
         if (parser.buf.utf8Equals("PRI", parser.pos, parser.pos + 3)) {
+          waits.close();
           await serveH2(conn, parser.take(parser.available()), h2, stopped, handler);
           return;
         }
@@ -219,11 +223,13 @@ export async function connection<E>(
             failed = true;
           }
           if (res.upgraded()) {
+            waits.close();
             // The connection is the handler's now (also if it failed after switching), but a
             // WebSocket it accepted and then failed in is closed (1011).
             if (failed) {
               await closeFailedSocket(res);
             }
+            limits.connections?.with((l) => l.take(conn));
             return;
           }
           if (!res.sent()) {
@@ -278,6 +284,7 @@ export async function connection<E>(
   } catch (e) {
     // The client went away.
   }
+  waits.close();
   // The end of the responses: a TLS connection says so (close_notify), so a client reading to
   // the end does not see it cut short.
   try {

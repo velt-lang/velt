@@ -146,12 +146,6 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
                 p.name.span,
             );
         }
-        if ty == cx.ty.unit {
-            cx.err(
-                format!("parameter `{}` cannot have type `void`", p.name.name),
-                p.ty.span,
-            );
-        }
         let mode = declared_mode(cx, ty);
         if crate::body::is_readonly_array(&p.ty) {
             cx.sigq.readonly_params.insert(p.name.span);
@@ -490,7 +484,11 @@ fn adt_methods(cx: &mut Ctx, d: DefId) {
     }
     // A parameter property's field has the parameter's span (velt_syntax `param_props`).
     cx.sigq.param_props = decl.fields.iter().map(|f| f.span).collect();
-    let ctor = decl.constructor.as_ref().map(|c| ctor_def(cx, &owner, c));
+    let ctor = decl.constructor.as_ref().map(|c| {
+        let def = ctor_def(cx, &owner, c);
+        super::ctor_defaults::after_fields(cx, def, module, decl, c);
+        def
+    });
     cx.sigq.param_props.clear();
     let a = cx.adt_mut(d);
     a.methods = methods;
@@ -699,6 +697,9 @@ fn method_generics(
     let b = super::shapes::resolve_bounds(cx, gs, &env);
     own.bounds = b.bounds;
     own.constraints = b.constraints;
+    if gs.iter().any(|g| g.default.is_some()) {
+        own.defaults = cx.fn_param_defaults(gs, &env);
+    }
     (own, env)
 }
 

@@ -8,7 +8,7 @@ import { fetchPackage } from "../cache/fetch";
 import { absolute } from "../files/paths";
 import { isFile } from "../files/kind";
 import { LOCK_FILE, Lockfile } from "../lock/lockfile";
-import { manifestAt } from "../manifest/manifest_at";
+import { manifestAt, ownManifestAt } from "../manifest/manifest_at";
 import { Locations } from "../registry/locations";
 import { publishedRequirements } from "../registry/publish";
 import { Resolution, ResolvedPackage, Source, Yanked } from "../resolve/resolution";
@@ -20,7 +20,7 @@ import { Member } from "../workspace/member";
 import { Workspace } from "../workspace/workspace";
 import { checkNative } from "./allow_native";
 import { FetchedTree, Installed, InstallOptions, RootPackage } from "./installed";
-import { NativeLibrary, nativeLibraries } from "./native_libraries";
+import { libraryWarnings, NativeLibrary, nativeLibraries } from "./native_libraries";
 import { fetchedTrees, localManifests, packageGraph } from "./package_graph";
 import { lockfileOf, nativeChanges, overrideNotes, settleLock } from "./settle_lock";
 
@@ -67,7 +67,7 @@ function checkListed(
     declared = e.message;
   }
   throw new VpmError(
-    `the registry \`${loc.describe()}\` lists other dependencies for \`${pkg.name}\` ${pkg.version.toString()} than its package.velt declares: the index has ${shownRequirements(listed)}, the package has ${declared}. The checksum covers the package, not the index, so it was not installed; report this to the registry's operators`,
+    `the registry \`${loc.forName(pkg.name).describe()}\` lists other dependencies for \`${pkg.name}\` ${pkg.version.toString()} than its package.velt declares: the index has ${shownRequirements(listed)}, the package has ${declared}. The checksum covers the package, not the index, so it was not installed; report this to the registry's operators`,
   );
 }
 
@@ -147,15 +147,23 @@ async function finish(
   const { loc, lockRoot, resolution, root, packages } = job;
   // A workspace's lock has no `allowNative`: each member has its own list.
   const allowed = job.members.length == 0 ? (root?.manifest.allowNative ?? []) : [];
-  const lockfile = lockfileOf(resolution, lockRoot, job.members, allowed);
-  const lockChanged = settleLock(existing, lockfile, job.pin, options);
+  const lockfile = lockfileOf(resolution, lockRoot, job.members, allowed, loc);
+  const lockChanged = settleLock(existing, lockfile, job.pin, options, resolution.inStd);
   const dirs = await directories(loc, packages);
   if (root != null && job.members.length > 0) {
     // A package the member uses may depend back on it.
     dirs.set(root.manifest.name, root.dir);
   }
   const native = job.checkNative(dirs);
-  const notes = [...overrideNotes(resolution), ...nativeChanges(existing, lockfile, native)];
+  const notes = [
+    ...resolution.unused.map(
+      (
+        name: string,
+      ): string => `\`${name}\` is part of std in velt ${options.toolchain}: the dependency isn't used and can be removed`,
+    ),
+    ...overrideNotes(resolution),
+    ...nativeChanges(existing, lockfile, native),
+  ];
   let libraries = new Map<string, NativeLibrary>();
   if (options.target != null) {
     libraries = await nativeLibraries(loc, root, packages, dirs, lockfile, options.target);
@@ -166,8 +174,9 @@ async function finish(
   }
   const trees: FetchedTree[] = fetchedTrees(loc, packages, dirs);
   for (const pkg of packages) {
-    const dir = libraries.get(pkg.name)?.prebuilt ?? null;
-    const checksum = lockfile.get(pkg.name)?.native.get(options.target ?? "") ?? null;
+    const library = libraries.get(pkg.name);
+    const dir = library?.prebuilt ?? null;
+    const checksum = library?.checksum ?? null;
     if (dir != null && checksum != null) {
       trees.push({ kind: "native", dir, checksum, fetchedAt: dir });
     }
@@ -176,7 +185,7 @@ async function finish(
     lockRoot,
     lockfile,
     lockChanged,
-    warnings: warningsOf(resolution, existing),
+    warnings: [...warningsOf(resolution, existing), ...libraryWarnings(libraries)],
     notes,
     packages: graph,
     trees,
@@ -227,14 +236,21 @@ export async function installWorkspace(
   options: InstallOptions,
 ): Promise<Installed> throws VpmError {
   checkNoMemberLocks(workspace);
-  const loc = registry.withRegistry(workspace.file.registry);
+  const loc = registry.withRegistry(workspace.file.registry, workspace.file.registries);
   const existing = Lockfile.read(workspace.root);
   const manifests = new Map<string, Manifest>();
   for (const m of workspace.members) {
     manifests.set(m.dir, workspace.effectiveManifest(m));
   }
   const prefer = options.update ? null : existing;
-  const resolution = await resolveMembers(workspace.root, manifests, loc, prefer, options.target);
+  const resolution = await resolveMembers(
+    workspace.root,
+    manifests,
+    loc,
+    prefer,
+    options.target,
+    options.std ?? null,
+  );
   const rootOf = (m: Member): RootPackage => ({
     manifest: manifests.get(m.dir) ?? m.manifest,
     dir: m.dir,
@@ -303,11 +319,18 @@ export async function install(
       `${join(workspaceRoot, WORKSPACE_FILE)} does not list this package, so it is installed on its own, with its own ${LOCK_FILE}`,
     );
   }
-  const manifest = manifestAt(root);
-  const loc = registry.withRegistry(manifest.registry);
+  const manifest = ownManifestAt(root);
+  const loc = registry.withRegistry(manifest.registry, manifest.registries);
   const existing = Lockfile.read(root);
   const prefer = options.update ? null : existing;
-  const resolution = await resolve(root, manifest, loc, prefer, options.target);
+  const resolution = await resolve(
+    root,
+    manifest,
+    loc,
+    prefer,
+    options.target,
+    options.std ?? null,
+  );
   const own: RootPackage = { manifest, dir: root, dependencies: resolution.rootDependencies };
   const packages = [...resolution.packages.values()];
   const installed = await finish(

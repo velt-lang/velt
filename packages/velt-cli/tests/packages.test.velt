@@ -25,6 +25,12 @@ describe("publishing and adding", () => {
     // The package is found by searching upward.
     await s.ok("mylib/src", ["publish"]);
     expect(await s.fails("mylib", ["publish"])).toContain("already published");
+    const open = s.read("mylib/package.velt");
+    s.write("mylib/package.velt", open.replace("  version:", "  private: true,\n  version:"));
+    expect(await s.fails("mylib", ["publish"])).toContain(
+      "cannot publish `mylib`: it is `private: true` in package.velt",
+    );
+    s.write("mylib/package.velt", open);
     expect(s.has("home/registry/mylib/index.json")).toBe(true);
 
     await s.ok("", ["new", "app"]);
@@ -39,8 +45,40 @@ describe("publishing and adding", () => {
 
     // What can't be added leaves the manifest as it was.
     expect(await s.fails("app", ["add", "nope"])).toContain("not in the registry");
+    expect(await s.fails("app", ["add", "velt/fs"])).toContain("is part of the standard library");
     expect(await s.fails("app", ["add", "mylib@^2"])).toContain("no version of `mylib` matches");
     expect(s.read("app/package.velt")).toBe(manifest);
+  });
+
+  it("publishes C sources without targets, and says who builds them", async () => {
+    const s = await Sandbox.make();
+    await library(s, "fast", "1.0.0");
+    const manifest = s.read("fast/package.velt");
+    const native = `  native: { c: { fast: { sources: ["native/fast.c"], unchecked: true } } },\n  version:`;
+    s.write("fast/package.velt", manifest.replace("  version:", native));
+    s.write("fast/native/fast.c", "int fast(void) { return 1; }\n");
+    expect(await s.fails("fast", ["publish", "--native-artifacts", "built"])).toContain(
+      "has no `native.targets` in package.velt",
+    );
+    expect(await s.ok("fast", ["publish"])).toContain(
+      "sources only: whoever installs it builds them",
+    );
+    expect(s.has("home/registry/fast/1.0.0/native/fast.c")).toBe(true);
+  });
+
+  it("is undone by velt remove", async () => {
+    const s = await Sandbox.make();
+    await library(s, "util", "0.1.0");
+    await s.ok("", ["new", "app"]);
+    const manifest = s.read("app/package.velt");
+    await s.ok("app", ["add", "util", "--path", "../util"]);
+    expect(await s.ok("app", ["remove", "util"])).toContain("Removed `util`");
+    expect(s.read("app/velt.lock.json")).not.toContain("util");
+    expect(s.read("app/package.velt").replace(", dependencies: {}", "")).toBe(manifest);
+    expect(await s.fails("app", ["remove", "util"])).toContain(
+      "`util` is not in the `dependencies` of package.velt, which has none",
+    );
+    expect(await s.fails("app", ["remove"])).toContain("`velt remove` takes one package");
   });
 
   it("takes the latest version, and a directory", async () => {
@@ -182,6 +220,29 @@ describe("a locked package", () => {
     s.write("app/velt.lock.json", old);
     await s.ok("app", ["install", "--locked"]);
     expect(s.read("app/velt.lock.json")).toBe(old);
+  });
+});
+
+describe("a package that std has taken over", () => {
+  it("gives way to std's module, and is said to be unused", async () => {
+    const s = await Sandbox.make();
+    await library(s, "old", "1.0.0");
+    // A package from before std had `velt/path`.
+    s.edit("old/package.velt", `name: "old"`, `name: "velt/path"`);
+    s.write("old/src/lib.velt", `export const join = (a: string, b: string): string => "old";\n`);
+    await s.ok("old", ["publish"]);
+    await s.ok("", ["new", "app"]);
+    s.edit("app/package.velt", `name: "app"`, `name: "app", dependencies: { "velt/path": "1" }`);
+    s.write(
+      "app/src/main.velt",
+      `import { join } from "velt/path";\n\nconsole.log(join("a", "b"));\n`,
+    );
+    const said = await s.ok("app", ["install"]);
+    expect(said).toContain("note: `velt/path` is part of std in velt ");
+    expect(said).toContain("the dependency isn't used and can be removed");
+    expect(s.read("app/velt.lock.json")).not.toContain("velt/path");
+    expect(await s.out("app", ["run"])).toBe("a/b\n");
+    expect(await s.fails("app", ["add", "velt/path"])).toContain("is part of the standard library");
   });
 });
 
