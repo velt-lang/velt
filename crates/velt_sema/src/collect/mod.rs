@@ -30,6 +30,7 @@ mod classes;
 mod comparable;
 mod constants;
 pub(crate) mod covariant;
+mod ctor_defaults;
 mod declare;
 mod default_snapshots;
 mod export_walk;

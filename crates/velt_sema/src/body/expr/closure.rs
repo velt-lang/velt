@@ -331,7 +331,7 @@ impl FnCx<'_, '_> {
                 } else {
                     n_params
                 })
-                .map(|(p, ty)| (&p.name, p.default.as_ref(), p.optional, *ty)),
+                .map(|(p, ty)| (&p.name, p.default.as_ref(), p.optional, p.ty.as_ref(), *ty)),
             &mut locals,
         );
         self.destructure_params(
@@ -455,14 +455,10 @@ impl FnCx<'_, '_> {
         let inner = crate::body::defaults::undefined_only(self.cx, ty)
             .filter(|_| crate::body::defaults::in_callee(self.cx, e, ty) && !p.optional);
         let (init, ty) = match inner {
-            Some(inner) => {
-                let d = self.expr(e, Some(ty), Want::Move);
-                let undef = (self.cx.ty.nothing_of(d.ty)).is_some_and(|n| n.has_undefined());
-                match undef || self.cx.dynamic(d.ty).is_some() {
-                    true => (self.coerce(d, ty), ty),
-                    false => (self.coerce(d, inner), inner),
-                }
-            }
+            Some(inner) => match self.own_default(e, ty, inner, p.ty.as_ref()) {
+                Ok(d) => (d, inner),
+                Err(d) => (self.coerce(d, ty), ty),
+            },
             None => (self.expr_coerce(e, ty, Want::Move), ty),
         };
         let local = self.declare_local_mut(&p.name, ty, LocalKind::Let, true);
