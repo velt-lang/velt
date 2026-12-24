@@ -7,6 +7,7 @@ mod accessor_rmw;
 mod added_props;
 mod any_apply;
 mod any_hints;
+mod any_key_write;
 pub(crate) mod any_nested_unions;
 mod any_prim;
 mod any_promise_cast;
