@@ -118,7 +118,7 @@ describe("HTTP/2 connection rules", () => {
   });
 
   it("resets requests whose method, path or authority a proxy could pass on wrongly", async () => {
-    // RFC 9113 §8.3.1: `:method` a token, `:path` without spaces or control bytes, and
+    // RFC 9113 §8.3.1: `:method` a token, `:path` without spaces, `#` or control bytes, and
     // `:authority` without userinfo.
     const c = await Client.open(port);
     const bad: string[][] = [
@@ -127,6 +127,7 @@ describe("HTTP/2 connection rules", () => {
       ["GET", "/a b", "x"],
       ["GET", "/a\u007fb", "x"],
       ["GET", "/a\tb", "x"],
+      ["GET", "/a#b", "x"],
       ["GET", "/", "user@x"],
       ["GET", "/", "x/y"],
       ["GET", "/", "x?"],
@@ -144,6 +145,23 @@ describe("HTTP/2 connection rules", () => {
     for (const host of ["x/users/9?", "x?", "x#", "x\\y", "u@x", "x y"]) {
       const f = [":method", "GET", ":scheme", "http", ":path", "/", ":authority", "x"];
       c.headers(id, f.concat(["host", host]), true);
+      id += 2;
+    }
+    // A `host` other than the `:authority`, an empty one beside it, two of them; `*` for a method
+    // other than OPTIONS; bytes past ASCII in a path; a CONNECT to no port.
+    const x = [":method", "GET", ":scheme", "http", ":path", "/", ":authority", "x"];
+    const alone = [":method", "GET", ":scheme", "http", ":path", "/", "host", "x"];
+    for (const f of [
+      x.concat(["host", "y"]),
+      x.concat(["host", "x:1"]),
+      x.concat(["host", ""]),
+      x.concat(["host", "x", "host", "x"]),
+      alone.concat(["host", "y"]),
+      [":method", "GET", ":scheme", "http", ":path", "*", ":authority", "x"],
+      [":method", "GET", ":scheme", "http", ":path", "/é", ":authority", "x"],
+      [":method", "CONNECT", ":authority", "x"],
+    ]) {
+      c.headers(id, f, true);
       id += 2;
     }
     // Still served: a method of tchars, a path with `%`, `?`, `'`, an IPv6 authority and port.
