@@ -108,6 +108,10 @@ impl FnLower<'_, '_> {
         }
         if self.own_to_json(ty) {
             hooks.push(velt_sema::OWN_TO_JSON);
+            // Read once, as it runs code (std/encoding/json/own_hook.velt).
+            if self.holds_literal_getter(ty, to_json) {
+                hooks.push("getToJSON");
+            }
         }
         // An object type (and an object literal with accessors) has no name of its own.
         let mut kind = kind;

@@ -19,7 +19,8 @@ export class RuntimeType {
   /**
    * The hooks its class has, of `toJSON`, `toString` and the inspect hook (a method keyed by
    * `Symbol.for("nodejs.util.inspect.custom")`, named as velt_sema's `hooks::INSPECT` names it),
-   * and `ownToJSON` for a type with a member `toJSON` that may be a function.
+   * and `ownToJSON` for a type with a member `toJSON` that may be a function
+   * (with `getToJSON` when a getter gives it).
    */
   readonly hooks: string[];
 

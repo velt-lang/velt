@@ -16,13 +16,14 @@
 // replacer's depth limit, its `RangeError`. A replacer declared with `JsonValue` takes the typed
 // walks (replace_ops.velt).
 
-import { hasToJSON } from "velt/encoding/json/own_hook";
+import { OwnResult } from "velt/encoding/json/own_hook";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonString } from "velt/encoding/json/append";
 import {
   holdsJsonValue,
   jsonHookResult,
+  jsonOwnResult,
   jsonMemberValue,
   jsonPresent,
   recordOrder,
@@ -153,7 +154,13 @@ function replaced(
       }
       t = typeOf(value);
     }
-    if (t.kind == "proxy" || hasToJSON(value, t)) {
+    let own: OwnResult | null = null;
+    if (stdUsed("ownToJSON")) {
+      own = jsonOwnResult(value, t, key);
+    }
+    if (own != null) {
+      value = own.value;
+    } else if (t.kind == "proxy" || (t.kind == "class" && t.hasHook("toJSON"))) {
       value = jsonHookResult(value, key);
     }
   }

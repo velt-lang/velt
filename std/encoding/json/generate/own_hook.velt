@@ -37,7 +37,7 @@ export function ownRecordHook(model: Model, t: Type): bool {
  * that may give one that member.
  */
 export function ownRecordTest(v: string): string {
-  return `stdUsed("ownToJSON") && recordHasToJSON(jsonHeld(${v}))`;
+  return `stdUsed("ownToJSON") && !recordViewIs(${v}) && recordHasToJSON(jsonHeld(${v}))`;
 }
 
 /** Does writing a value of type `id` call a `toJSON(key)`, so that its writer needs the key? */

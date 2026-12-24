@@ -5,23 +5,63 @@
 
 import { jsonFaulted, jsonThrew } from "velt/lang/hooks/json_fault";
 import { stdUsed } from "velt/lang/intrinsics";
-import { typeOf } from "velt/reflect";
+import { callOn } from "velt/lang/this_fn";
+import { entryCount, entryName } from "velt/reflect";
+import { jsonMemberValue } from "velt/encoding/json/any";
 import { RuntimeType } from "velt/reflect/runtime_type";
 
 /**
- * Has `v` (of type `t`) a member `toJSON` of its own that is a function? Only a program that names
- * one carries any of this: what reads the member is called in an `if (stdUsed(…))` block alone
- * (velt_sema `lazy_std/live_own_json.rs`).
+ * May `v` (of type `t`) have a member `toJSON` of its own that is a function? Told by the type
+ * alone: the member isn't read, which could run a getter. Only a program that names such a member
+ * carries any of this (velt_sema `lazy_std/live_own_json.rs`): what reads it is called in an
+ * `if (stdUsed(…))` block alone.
  */
-export function hasOwnToJSON(v: any, t: RuntimeType): bool {
-  if (stdUsed("ownToJSON")) {
-    return (t.kind == "record" || t.hasHook("ownToJSON")) && holdsToJSON(v);
-  }
-  return false;
+export function mayOwnToJSON(t: RuntimeType): bool {
+  return stdUsed("ownToJSON") && (t.kind == "record" || t.hasHook("ownToJSON"));
 }
 
-function holdsToJSON(v: any): bool {
-  return typeof v.toJSON === "function";
+/** May writing `v` (of type `t`) call a `toJSON(key)`? As `mayOwnToJSON`, by the type alone. */
+export function mayToJSON(t: RuntimeType): bool {
+  return (t.kind == "class" && t.hasHook("toJSON")) || mayOwnToJSON(t);
+}
+
+/** What `ownToJSON` found: the function, and what it returned (`undefined` if it threw). */
+export class OwnResult {
+  constructor(readonly value: any) {}
+}
+
+/**
+ * Calls the function `v` (of type `t`) has as its own member `toJSON`: `null` without one. The
+ * member is read once where a getter gives it, as JavaScript reads it. What it or the function
+ * throws is kept (velt/lang/hooks/json_fault).
+ */
+export function ownToJSON(v: any, t: RuntimeType, key: string): OwnResult | null {
+  if (!mayOwnToJSON(t) || jsonFaulted()) {
+    return null;
+  }
+  try {
+    if (t.hasHook("getToJSON")) {
+      const f = getterValue(v);
+      return typeof f === "function" ? new OwnResult(callOn(f, v, [key])) : null;
+    }
+    // Called as a member: an object literal's method takes its `this` there alone.
+    return typeof v.toJSON === "function" ? new OwnResult(v.toJSON(key)) : null;
+  } catch (e) {
+    jsonThrew(e);
+  }
+  return new OwnResult(undefined);
+}
+
+/** What the getter `toJSON` of `v` gives; what it throws is kept (`jsonMemberValue`). */
+function getterValue(v: any): any {
+  const n = entryCount(v);
+  for (let i: i64 = 0; i < n; i++) {
+    if (entryName(v, i) == "toJSON") {
+      return jsonMemberValue(v, i);
+    }
+  }
+  // One whose type is a function's isn't listed.
+  return v.toJSON;
 }
 
 /**
@@ -33,25 +73,7 @@ export function jsonHeld<T>(v: T): any {
   return v;
 }
 
-/** `hasOwnToJSON` of the record `v`, for generated code. */
+/** Has the record `v` a function `toJSON`? For generated code, of one that is no view. */
 export function recordHasToJSON(v: any): bool {
-  return hasOwnToJSON(v, typeOf(v));
-}
-
-/** Does writing `v` (of type `t`) call a `toJSON(key)` (`jsonHookResult`)? */
-export function hasToJSON(v: any, t: RuntimeType): bool {
-  return (t.kind == "class" && t.hasHook("toJSON")) || hasOwnToJSON(v, t);
-}
-
-/** What `v.toJSON(key)` returns, for `hasOwnToJSON`; what it throws is kept: then `undefined`. */
-export function callOwnToJSON(v: any, key: string): any {
-  if (jsonFaulted()) {
-    return undefined;
-  }
-  try {
-    return v.toJSON(key);
-  } catch (e) {
-    jsonThrew(e);
-  }
-  return undefined;
+  return typeof v.toJSON === "function";
 }
