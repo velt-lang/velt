@@ -1,0 +1,54 @@
+// Two unions of the same members, written twice, whose functions throw different errors
+// (#6356): a value of one is a value of the other, and its functions throw what they threw.
+type P = (() => number) | { run: () => number };
+type Q = { run: () => number } | (() => number);
+
+const attempt = (f: () => unknown): void => {
+  try {
+    console.log(f());
+  } catch (e) {
+    console.log("threw", (e as Error).message);
+  }
+};
+
+const list: P[] = [() => 1, { run: () => { throw new Error("r"); } }];
+const other: Q[] = list;
+for (const p of other) attempt(() => (typeof p === "function" ? p() : p.run()));
+
+// In a field, and passed to a function.
+const field: { v: P } = { v: { run: () => { throw new Error("field"); } } };
+const seen: { v: Q } = field;
+const call = (x: Q): number => (typeof x === "function" ? x() : x.run());
+attempt(() => call(seen.v));
+console.log(seen === field);
+
+// Of object types alone, and written in the same order.
+type A = { a: () => number } | { b: () => number };
+type B = { a: () => number } | { b: () => number };
+const as: A[] = [{ a: () => 1 }, { b: () => { throw new Error("b"); } }];
+const bs: B[] = as;
+for (const x of bs) attempt(() => ("a" in x ? x.a() : x.b()));
+
+// Of functions and arrays of them, in a Map.
+type F = ((x: number) => number) | (() => string)[];
+type G = (() => string)[] | ((x: number) => number);
+const m = new Map<string, F>([
+  ["f", (x) => { if (x > 1) throw new Error("big"); return x; }],
+  ["g", [() => "s"]],
+]);
+const n: Map<string, G> = m;
+for (const [k, v] of n) attempt(() => k + (typeof v === "function" ? v(k === "f" ? 2 : 1) : v.length));
+
+// A generic union, and one that holds itself.
+type Held<T> = T | { v: T };
+type Plain = { v: () => number } | (() => number);
+const held: Held<() => number> = { v: () => { throw new Error("held"); } };
+const plain: Plain = held;
+attempt(() => (typeof plain === "function" ? plain() : plain.v()));
+type Chain<T> = T | { v: T; next: Chain<T> | null };
+const chain: Chain<() => number> = { v: () => { throw new Error("chain"); }, next: () => 4 };
+const first = (x: Chain<() => number>): number => (typeof x === "function" ? x() : x.v());
+attempt(() => first(chain));
+const chains: Chain<() => number>[] = [chain, () => 5];
+const boxes: { x: Chain<() => number> }[] = chains.map((x) => ({ x }));
+for (const b of boxes) attempt(() => first(b.x));
