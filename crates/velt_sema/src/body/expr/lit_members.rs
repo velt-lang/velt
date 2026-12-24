@@ -81,7 +81,7 @@ impl FnCx<'_, '_> {
         let Some(members) = self.cx.union_members(left.ty) else {
             return left;
         };
-        let Some(x) = self.remembered_type(x) else {
+        let Some(x) = self.type_within(lhs, x) else {
             return left;
         };
         let x = self.cx.ty.core(x).unwrap_or(x);
@@ -90,7 +90,7 @@ impl FnCx<'_, '_> {
         super::nothing_slot::falsy_values(c, &mut falsy);
         let mut rest = members.clone();
         for c in falsy {
-            let Some(t) = self.remembered_type(c) else {
+            let Some(t) = self.type_within(lhs, c) else {
                 return left;
             };
             let t = self.cx.widened(self.cx.ty.core(t).unwrap_or(t));

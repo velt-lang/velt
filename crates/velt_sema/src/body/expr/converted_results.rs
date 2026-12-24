@@ -84,8 +84,7 @@ fn convert(cx: &mut Ctx, def: hir::DefId, at: Option<Span>) -> bool {
     g.cx.checking.push(def);
     // The implementing method may give an array or a record it keeps: a read-only array of another
     // element type is a view of it, as of a variable's (`readonly_array_cast`), and a record of
-    // another value type is one only where the program can't tell the two apart
-    // (`widen_record_copy`), so it is read from one.
+    // another value type is copied or viewed as one (`widen_record_copy`), so it is read from one.
     let mut lets = vec![];
     let value = match g.reads_kept_as(value.ty, want) {
         true => {

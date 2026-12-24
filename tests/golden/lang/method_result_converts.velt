@@ -189,3 +189,23 @@ const seen = lists.list();
 console.log(seen, lists.names(), lists.maybe());
 kept.l.push(2);
 console.log(seen, lists.list(), lists.maybe());
+// So is a record: what is written to it, or to the one the method's object keeps, shows in both.
+interface Counts {
+  counts(): Record<string, number | string>;
+  all(): Record<string, unknown> | null;
+}
+class Tally implements Counts {
+  r: Record<string, number> = { a: 1 };
+  counts(): Record<string, number> {
+    return this.r;
+  }
+  all(): Record<string, number> {
+    return this.r;
+  }
+}
+const tally = new Tally();
+const counts: Counts = tally;
+const counted = counts.counts();
+counted.a = 9;
+tally.r.b = 2;
+console.log(tally.r, counted, counts.all());

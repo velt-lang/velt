@@ -7,9 +7,6 @@ method_result_no_conversion.velt:16:3: error: method `num` has a different signa
 method_result_no_conversion.velt:19:3: error: method `text` has a different signature than required by `Wide`
 method_result_no_conversion.velt:22:3: error: method `obj` has a different signature than required by `Wide`
 method_result_no_conversion.velt:25:3: error: method `value` has a different signature than required by `Wide`
-method_result_no_conversion.velt:68:3: error: cannot use the `Record<string, f64>` that `Tally.counts` returns as `Record<string, string | f64>`
-  = note: TypeScript allows this, but `Tally.counts` may return a value that other code still references as `Record<string, f64>` (a field, a parameter, a stored value); Velt would convert a copy, so writes through the `Record<string, string | f64>` would not reach it
-  = note: copy it instead: `{ ...(…) }` (a new `Record<string, string | f64>`)
 method_result_no_conversion.velt:56:3: error: a value of type `{ x: f64; y: f64 }` converts to `{ x: f64 }` by copying its fields, and this program assigns field `x`, which the other object would not see
   = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `{ x: f64 }` made from a `{ x: f64; y: f64 }` value is a new object with the same field values
   = note: build the new object explicitly, `(x) => ({ x: x.x })` with `.map` (a new object in TypeScript too), or declare the parameter or variable as `{ x: f64; y: f64 }`

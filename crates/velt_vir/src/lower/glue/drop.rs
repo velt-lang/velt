@@ -286,6 +286,16 @@ impl FnLower<'_, '_> {
     }
 
     pub(in crate::lower) fn drop_array(&mut self, arr: &Place, e: TyId) {
+        self.drop_array_then(arr, e, |lw| lw.free_buffer(arr, e));
+    }
+
+    /// Drops the elements of `arr`; `end` does what is to be done with its buffer.
+    pub(in crate::lower) fn drop_array_then(
+        &mut self,
+        arr: &Place,
+        e: TyId,
+        end: impl FnOnce(&mut Self),
+    ) {
         // A view releases its view object instead (array_view.rs).
         self.view_drop(arr, e, |lw| {
             if lw.cx.needs_drop(e) {
@@ -309,7 +319,7 @@ impl FnLower<'_, '_> {
                     lw.pads.popped.truncate(held);
                 });
             }
-            lw.free_buffer(arr, e);
+            end(lw);
         });
     }
 

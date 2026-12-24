@@ -13,7 +13,7 @@ for side in base head; do
 done
 cc=${CC:-clang}
 "$cc" -O3 -march=x86-64-v2 -fno-math-errno -fno-trapping-math "$here/loops.c" -lm -o "$work/c"
-for f in sqrt abs min max2 floor round sign exp; do
+for f in sqrt abs min max2 floor round sign exp log sin tanh; do
   for _ in $(seq "${RUNS:-7}"); do
     for side in base head c; do
       "$work/$side" "$f" "${TIMES:-5000}" | awk -v s="$side" '{ print s, $(NF - 1) }'
