@@ -384,6 +384,8 @@ impl Cx<'_> {
         if !self.shapes.insts.contains_key(&fid) {
             return false;
         }
+        // The entries it asks its dictionaries for are appended in the order asked for.
+        record::own("a shared body");
         self.shapes.current.push(fid);
         true
     }

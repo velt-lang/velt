@@ -5,9 +5,9 @@ when built with `cargo build --release -p veltc --features asked`.
 
     asked.py <dir> [-v]
 
-A function (by symbol) that asked the same and got the same answers must have the same code in
-every program. Exits with 1 when one hasn't, with what differs. Functions marked as the program's
-own are counted apart: they are never kept.
+A function (by symbol) that asked the same and got the same answers must have the same code, and
+have told the counted types the same, in every program. Exits with 1 when one hasn't, with what
+differs. Functions marked as the program's own are counted apart: they are never kept.
 """
 
 import collections
@@ -23,7 +23,10 @@ def main():
     for path in sorted(root.glob("*.asked")):
         programs += 1
         for line in path.read_text().splitlines():
-            symbol, why, code, asked = line.split(" ")
+            symbol, why, code, asked, told = line.split(" ")
+            # A pass before the last only finds the counted types: its code is not used.
+            symbol, code = (symbol + "'", "") if code == "-" else (symbol, code)
+            code = f"{code} {told}"
             uses += 1
             if why != "-":
                 own[why] += 1
@@ -39,13 +42,14 @@ def main():
     print(f"{len(wrong)} versions with more than one code")
     def text(h):
         at = root / "texts" / h
-        return at.read_text().splitlines() if at.exists() else [h]
+        return at.read_text().splitlines() if h and at.exists() else [h]
 
     for (symbol, asked), v in sorted(wrong.items())[: 40 if verbose else 10]:
         a, b = list(v)[:2]
         print(f"\n{symbol}\n  asked {asked}, {v[a][0]} and {v[b][0]}")
-        for d in list(difflib.unified_diff(text(a), text(b), lineterm="", n=0))[2:12]:
-            print("   ", d[:200])
+        for x, y in zip(a.split(" "), b.split(" ")):
+            for d in list(difflib.unified_diff(text(x), text(y), lineterm="", n=0))[2:12]:
+                print("   ", d[:200])
     sys.exit(bool(wrong))
 
 
