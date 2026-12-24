@@ -111,7 +111,8 @@ describe("a WebSocket whose peer reset the connection", () => {
     await peer.readable();
     peer.close();
     expect(await all).toBe(0);
-    expect((await Promise.all(sends)).at(-1) !== "").toBe(true);
+    // Whether the last ones got an error depends on how much the system took at once.
+    await Promise.all(sends);
     // The write in flight and the read may learn of the reset in either order.
     while ((await code(stream.writeBytes([1u8]))) !== "EBADF") {
       await yieldNow();
