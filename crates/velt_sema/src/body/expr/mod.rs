@@ -266,6 +266,7 @@ mod object_copy;
 mod object_define;
 mod object_frozen;
 pub(crate) mod object_keys;
+mod object_values;
 mod object_method;
 mod object_own;
 mod object_prototypes;
