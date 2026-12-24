@@ -587,6 +587,10 @@ pub(super) fn plain(cx: &mut Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
         TyKind::Param(_) => false,
         TyKind::Str => true,
+        TyKind::Option(inner, _) => {
+            let inner = *inner;
+            plain(cx, inner)
+        }
         _ => cx.is_copy(t),
     }
 }
