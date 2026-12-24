@@ -87,11 +87,12 @@ prebuilt: { url: "https://github.com/o/db/releases/download/v{version}/db-{tripl
   `native-libraries.json` at the package's root, into what it sends and not into the author's directory:
 
   ```json
-  { "format": 1, "libraries": { "aarch64-apple-darwin": { "checksum": "sha256:…" } } }
+  { "format": 1, "libraries": { "aarch64-apple-darwin": { "checksum": "sha256:…", "archive": "sha256:…" } } }
   ```
 
-  `checksum` is the content checksum of the files in the bundle, as above: not the SHA-256 of the
-  release's file, whose packing may change. The file has exactly the manifest's `targets`. Fields velt
+  `checksum` is the content checksum of the files in the bundle, as above, which
+  the cache is checked with. `archive` is the SHA-256 of the release's file: an install compares it
+  before it reads anything in the file. The file has exactly the manifest's `targets`. Fields velt
   doesn't know are ignored, so one that a reader must not miss raises `format`; another `format`, or a
   checksum that isn't `sha256:`, is an error that says to update velt. It is one of the
   package's files, so the checksum in the index and in `velt.lock.json` covers it. It counts in a

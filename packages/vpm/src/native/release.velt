@@ -2,9 +2,9 @@
 // docs/internals/contracts/native_abi.md "In the author's release"): their addresses, and what
 // `velt publish` reads from them.
 
-import { ArchiveEntry, Manifest, prebuiltUrl, Version } from "registry-core";
+import { ArchiveEntry, Manifest, prebuiltUrl, ReleasedLibrary, Version } from "registry-core";
 import { checksumOf } from "../cache/contents";
-import { downloadLibrary } from "../cache/fetch";
+import { archiveHash, downloadLibrary } from "../cache/fetch";
 import { Locations } from "../registry/locations";
 import { isPlainHttp } from "../url/download";
 import { VpmError } from "../vpm_error";
@@ -34,22 +34,24 @@ export async function releaseLibraries(
   manifest: Manifest,
   version: Version,
   template: string,
-): Promise<Map<string, string>> throws VpmError {
-  const checksums = new Map<string, string>();
+): Promise<Map<string, ReleasedLibrary>> throws VpmError {
+  const libraries = new Map<string, ReleasedLibrary>();
   const { name } = manifest;
   for (const target of manifest.native?.targets ?? []) {
     const id = { name, version: version.toString(), target };
     const url = releaseUrl(loc, id, template);
     let entries: ArchiveEntry[];
+    let archive: u8[];
     try {
-      entries = openBundleArchive(await downloadLibrary(url), null, id, url);
+      archive = await downloadLibrary(url);
+      entries = openBundleArchive(archive, null, id, url);
       checkHasLibraries(manifest, metaOf(entries, url), url);
     } catch (e) {
       throw new VpmError(
         `cannot publish \`${name}\`: ${e.message}\nthe release must have the library for ${target} first: make it with \`velt native build --target ${target} --archive <dir>\`, and upload it there`,
       );
     }
-    checksums.set(target, checksumOf(entries));
+    libraries.set(target, { checksum: checksumOf(entries), archive: archiveHash(archive) });
   }
-  return checksums;
+  return libraries;
 }

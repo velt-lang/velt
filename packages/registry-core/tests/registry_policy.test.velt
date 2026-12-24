@@ -277,7 +277,8 @@ describe("the publish policy", () => {
   it("takes a package whose release has the libraries, with their checksums", async () => {
     const r = new TestRegistry();
     const linux = "x86_64-unknown-linux-gnu";
-    const sums = nativeLibrariesJson(new Map([[linux, `sha256:${"0".repeat(64)}`]]));
+    const zero = `sha256:${"0".repeat(64)}`;
+    const sums = nativeLibrariesJson(new Map([[linux, { checksum: zero, archive: zero }]]));
     const upload = async (url: string, libraries: string | null): Promise<string> => {
       const native = `native: { targets: ["${linux}"], prebuilt: { url: "${url}" }, c: { x: { sources: ["native/a.c"] } } }`;
       const files = packageFiles("p", "1.0.0", native);

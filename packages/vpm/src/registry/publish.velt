@@ -215,7 +215,7 @@ async function publishUnlocked(
   if (release != null) {
     const libraries = await releaseLibraries(loc, manifest, version, release);
     for (const { target, checksum } of built) {
-      const released = libraries.get(target);
+      const released = libraries.get(target)?.checksum;
       if (released != checksum) {
         throw new VpmError(
           `cannot publish \`${name}\`: the release's library for ${target} is not the one built here (${released ?? "none"}, and ${checksum})`,

@@ -3,7 +3,15 @@
 // `<cache>/native/<name>-<version>/<target>/`. Every fetch hashes what is there, so a changed cache or
 // registry is noticed, and nothing is written there before it hashed to the checksum asked for.
 
-import { ArchiveEntry, isValidDependencyName, readPackageArchive, Version } from "registry-core";
+import {
+  ArchiveEntry,
+  isValidDependencyName,
+  readPackageArchive,
+  ReleasedLibrary,
+  Version,
+} from "registry-core";
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
 import { isDirectory } from "../files/kind";
 import { placeFiles } from "../files/place";
 import { BundleId, openBundleArchive, readBundle } from "../native/bundle";
@@ -137,33 +145,36 @@ export async function downloadLibrary(
 }
 
 /**
- * The cache's directory of the prebuilt libraries of `id`, whose files hash to `checksum`
+ * The cache's directory of the prebuilt libraries of `id`, which are `library`
  * (`native-libraries.json`'s, in the package): the one there, else it is downloaded from `url`, in the
- * release of the package's author. Throws `Unavailable` when it can't be downloaded.
+ * release of the package's author. Nothing in a file that isn't the published one is read. Throws `Unavailable` when it can't be downloaded.
  */
 export async function fetchPrebuilt(
   loc: Locations,
   id: BundleId,
   version: Version,
   url: string,
-  checksum: string,
+  library: ReleasedLibrary,
 ): Promise<string> throws VpmError | Unavailable {
   const dir = loc.cachedNative(id.name, version, id.target);
-  if (holdsBundle(dir, checksum)) {
+  if (holdsBundle(dir, library.checksum)) {
     return dir;
   }
   const archive = await downloadLibrary(url);
-  let entries: ArchiveEntry[];
-  try {
-    entries = openBundleArchive(archive, checksum, id, url);
-  } catch (e) {
-    // Whoever has the release may have written the file: nothing in it is shown.
+  const actual = archiveHash(archive);
+  if (actual != library.archive) {
     throw new VpmError(
-      `checksum mismatch for the ${id.target} native library of \`${id.name}\` ${id.version} from ${url}: expected ${checksum}\nit isn't the file \`${id.name}\` ${id.version} was published with, so it isn't used: tell the package's author`,
+      `checksum mismatch for the ${id.target} native library of \`${id.name}\` ${id.version} from ${url}: expected ${library.archive}, got ${actual}\nit isn't the file \`${id.name}\` ${id.version} was published with, so it isn't used: tell the package's author`,
     );
   }
+  const entries = openBundleArchive(archive, library.checksum, id, url);
   placeFiles(entries, dir);
   return dir;
+}
+
+/** The SHA-256 of a release's file. */
+export function archiveHash(archive: u8[]): string {
+  return `sha256:${hexEncode(sha256(archive))}`;
 }
 
 function holdsBundle(dir: string, checksum: string): bool {

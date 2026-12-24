@@ -16,6 +16,8 @@ import {
 const LINUX = "x86_64-unknown-linux-gnu";
 const MAC = "aarch64-apple-darwin";
 const SUM = `sha256:${"ab".repeat(32)}`;
+const FILE = `sha256:${"cd".repeat(32)}`;
+const ONE = { checksum: SUM, archive: FILE };
 const URL = "https://example.com/o/r/releases/download/v{version}/z-{triple}.bundle";
 
 function manifest(prebuilt: string, targets: string = `targets: ["${LINUX}"], `): string {
@@ -82,24 +84,24 @@ describe("native-libraries.json", () => {
   it("has a checksum for each target", () => {
     const text = nativeLibrariesJson(
       new Map([
-        [LINUX, SUM],
-        [MAC, SUM],
+        [LINUX, ONE],
+        [MAC, ONE],
       ]),
     );
     expect(text).toBe(
-      `{\n  "format": 1,\n  "libraries": {\n    "${MAC}": {\n      "checksum": "${SUM}"\n    },\n    "${LINUX}": {\n      "checksum": "${SUM}"\n    }\n  }\n}\n`,
+      `{\n  "format": 1,\n  "libraries": {\n    "${MAC}": {\n      "checksum": "${SUM}",\n      "archive": "${FILE}"\n    },\n    "${LINUX}": {\n      "checksum": "${SUM}",\n      "archive": "${FILE}"\n    }\n  }\n}\n`,
     );
-    expect(librariesOf(files(text), [LINUX, MAC]).get(MAC)).toBe(SUM);
+    expect(librariesOf(files(text), [LINUX, MAC]).get(MAC)).toEqual(ONE);
     // What a newer velt may add is passed over.
-    const more = `{ "format": 1, "note": {}, "libraries": { "${LINUX}": { "size": 7, "checksum": "${SUM}" } } }`;
-    expect(librariesOf(files(more), [LINUX]).get(LINUX)).toBe(SUM);
+    const more = `{ "format": 1, "note": {}, "libraries": { "${LINUX}": { "size": 7, "checksum": "${SUM}", "archive": "${FILE}" } } }`;
+    expect(librariesOf(files(more), [LINUX]).get(LINUX)).toEqual(ONE);
   });
 
   it("is refused when it is not of the package's targets, or not one velt knows", () => {
     const of = (text: string, targets: string[] = [LINUX]): string => refusal(() => {
       librariesOf(files(text), targets);
     });
-    const one = nativeLibrariesJson(new Map([[LINUX, SUM]]));
+    const one = nativeLibrariesJson(new Map([[LINUX, ONE]]));
     expect(of(one)).toBe("none");
     expect(of(one, [LINUX, MAC])).toContain(`lists ${MAC}, ${LINUX}`);
     expect(of(one, [MAC])).toContain(`has libraries for ${LINUX}`);
@@ -109,6 +111,8 @@ describe("native-libraries.json", () => {
     );
     expect(of(one.replace("ab", "zz"))).toContain("is not a checksum");
     expect(of(one.replace("sha256:", ""))).toContain("is not a checksum");
+    expect(of(one.replace("cd", "zz"))).toContain("is not a checksum");
+    expect(of(one.replace(`"archive"`, `"file"`))).toContain("invalid native-libraries.json");
     expect(of("[]")).toContain("invalid native-libraries.json");
     expect(
       refusal(() => {
