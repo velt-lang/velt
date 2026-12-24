@@ -12,14 +12,14 @@ pub(crate) type NarrowState = Vec<(
     Vec<LocalId>,
     Vec<(LocalId, Vec<u32>)>,
     Vec<(LocalId, Known)>,
-    Vec<(LocalId, crate::hir::Nothing)>,
+    Vec<(LocalId, Excluded)>,
 )>;
 
 /// What a local is narrowed to: non-null, union members, a subclass (or string literals).
 pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<Known>);
-use super::{CaptureCx, FnCx, Frame, LocalKind, Scope};
+use super::{CaptureCx, Excluded, FnCx, Frame, LocalKind, Scope};
 use crate::ctx::Item;
-use crate::hir::{LocalDef, LocalId, Nothing, TyId};
+use crate::hir::{LocalDef, LocalId, TyId};
 use velt_common::Span;
 
 pub(in crate::body) fn frame_lookup(f: &Frame, name: &str) -> Option<LocalId> {
@@ -487,11 +487,6 @@ impl FnCx<'_, '_> {
         self.f.scopes.iter().any(|s| s.narrowed.contains(&l))
     }
 
-    /// Is `T | null | undefined` local `l` known not to hold nothing `n` here?
-    pub fn excludes(&self, l: LocalId, n: crate::hir::Nothing) -> bool {
-        self.f.scopes.iter().any(|s| s.excluded.contains(&(l, n)))
-    }
-
     /// Assume `fact` in the innermost scope (member sets intersect with what is known).
     pub fn narrow(&mut self, fact: &Fact) {
         if self.refuse_fact(fact) {
@@ -510,11 +505,12 @@ impl FnCx<'_, '_> {
                 };
                 let both = self.excludes(*l, other);
                 let scope = self.innermost_scope();
-                scope.excluded.push((*l, *n));
+                scope.excluded.push((*l, Excluded::Nothing(*n)));
                 if both {
                     scope.narrowed.extend([*l, tested(*l)]);
                 }
             }
+            Fact::NotBool(l, b) => self.exclude_bool(*l, *b),
             Fact::Members(l, vs) => {
                 let vs = match self.allowed_members(*l) {
                     Some(cur) => vs.iter().copied().filter(|v| cur.contains(v)).collect(),
@@ -552,7 +548,7 @@ impl FnCx<'_, '_> {
         self.f.scopes.iter().any(|s| s.held.contains(&l))
     }
 
-    fn innermost_scope(&mut self) -> &mut super::Scope {
+    pub(super) fn innermost_scope(&mut self) -> &mut super::Scope {
         self.f.scopes.last_mut().expect("ICE: no scope")
     }
 
@@ -627,7 +623,7 @@ impl FnCx<'_, '_> {
             .excluded
             .iter()
             .filter(|(l, _)| outer(l))
-            .map(|(l, n)| Fact::Excludes(*l, *n));
+            .map(|(l, x)| x.fact(*l));
         let members = s
             .members
             .iter()
@@ -700,16 +696,16 @@ impl FnCx<'_, '_> {
             })
         };
         let class = |f: &(LocalId, Known)| other.iter().any(|s| s.2.contains(f));
-        let excluded = |f: &(LocalId, Nothing)| other.iter().any(|s| s.3.contains(f));
+        let excluded = |f: &(LocalId, Excluded)| other.iter().any(|s| s.3.contains(f));
         for (s, (.., x)) in self.f.scopes.iter_mut().zip(other) {
             // A nothing is ruled out after both branches when each rules it out, by a strict
             // test or by narrowing the local to its value (`NonNull` rules out both).
             let mut kept: Vec<_> = (s.excluded.iter())
-                .filter(|f| excluded(f) || non_null(&f.0))
+                .filter(|f| excluded(f) || (f.1.by_non_null() && non_null(&f.0)))
                 .copied()
                 .collect();
             for f in x {
-                if s.narrowed.contains(&f.0) && !kept.contains(f) {
+                if f.1.by_non_null() && s.narrowed.contains(&f.0) && !kept.contains(f) {
                     kept.push(*f);
                 }
             }
