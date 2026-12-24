@@ -557,7 +557,17 @@ impl FnCx<'_, '_> {
                 self.note_index_read(&read);
                 read
             }
-            TyKind::Tuple(ts) => self.tuple_index(obj, &ts, index, want, span),
+            TyKind::Tuple(ts) => {
+                let literal = matches!(index.kind, ast::ExprKind::Lit(ast::Lit::Int { .. }));
+                let obj = match literal || want == Want::BorrowMut {
+                    true => obj,
+                    false => match self.tuple_computed_index(obj, ts.len(), index, span) {
+                        Ok(h) => return h,
+                        Err(obj) => obj,
+                    },
+                };
+                self.tuple_index(obj, &ts, index, want, span)
+            }
             TyKind::Error | TyKind::Never => {
                 // Checked, and never evaluated: `obj` gives no value to index.
                 self.expr(index, None, Want::Borrow);
