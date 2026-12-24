@@ -202,9 +202,12 @@ impl Parser<'_> {
             };
             // A destructuring pattern, a `let` without an initializer and an awaiting initializer
             // cannot stay at module level (yet): such a variable stays in `main`.
-            let simple = matches!(v.pattern.kind, PatternKind::Ident(_))
-                && v.init.as_ref().is_some_and(|e| !mentions_await(e));
-            if !simple {
+            // One that awaits only in a function it makes can.
+            let awaits = match (&v.pattern.kind, &v.init) {
+                (PatternKind::Ident(_), Some(e)) => await_sites(e),
+                _ => continue,
+            };
+            if awaits.own() {
                 continue;
             }
             let names = bound_names(&v.pattern);
@@ -232,7 +235,10 @@ impl Parser<'_> {
                 && !own_captured.iter().any(|n| names.contains(n));
             let changes =
                 fresh || (v.kind == VarKind::Let && names.iter().any(|n| assigned.contains(n)));
-            let by_closure = changes && captured.iter().any(|n| names.contains(n));
+            // Not a function that awaits: what it reads of `main` may be an awaited value,
+            // which would have to move with it.
+            let by_closure =
+                changes && awaits.at.is_empty() && captured.iter().any(|n| names.contains(n));
             // A `const` a decorator names is a constant the compiler reads, which a local of
             // `main` is not (also in a statement's block or an arrow's body).
             let by_decorator =
@@ -271,15 +277,14 @@ fn awaits(stmts: &[Stmt]) -> bool {
     for s in stmts {
         crate::visit::walk_stmt(s, &mut sites);
     }
-    let inside = |at: u32| sites.nested.iter().any(|n| n.lo <= at && at < n.hi);
-    sites.at.iter().any(|&at| !inside(at))
+    sites.own()
 }
 
-/// Does `e` await anywhere, also in a function it makes?
-fn mentions_await(e: &Expr) -> bool {
+/// Where `e` awaits.
+fn await_sites(e: &Expr) -> AwaitSites {
     let mut sites = AwaitSites::default();
     crate::visit::walk_expr(e, &mut sites);
-    !sites.at.is_empty()
+    sites
 }
 
 /// Where code awaits (an `await` expression, `for await`, `await using`), and the functions it
@@ -289,6 +294,14 @@ fn mentions_await(e: &Expr) -> bool {
 struct AwaitSites {
     at: Vec<u32>,
     nested: Vec<Span>,
+}
+
+impl AwaitSites {
+    /// Does the code await itself, not only in a function it makes?
+    fn own(&self) -> bool {
+        let inside = |at: u32| self.nested.iter().any(|n| n.lo <= at && at < n.hi);
+        self.at.iter().any(|&at| !inside(at))
+    }
 }
 
 impl<'a> crate::visit::Visit<'a> for AwaitSites {

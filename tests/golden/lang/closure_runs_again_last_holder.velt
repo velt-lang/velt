@@ -1,0 +1,32 @@
+// The function that makes the closure uses the array too, and is done when the closure runs: the
+// closure is then the last one that holds it, and replaces an element that it gave to a function
+// (#5571).
+type Row = { name: string };
+
+let hook: (n: number) => string = (n) => "";
+
+function read(row: Row): string {
+  hook(0);
+  return row.name;
+}
+
+function make(): (n: number) => string {
+  const own: Row[] = [{ name: "a row, long enough for the heap" }];
+  const run = (n: number): string => {
+    if (n === 0) {
+      own[0] = { name: "another row, long enough for the heap" };
+      return "";
+    }
+    return read(own[0]);
+  };
+  console.log(own.length);
+  return run;
+}
+
+function main(): void {
+  hook = make();
+  console.log(hook(1));
+  console.log(hook(1));
+}
+
+main();
