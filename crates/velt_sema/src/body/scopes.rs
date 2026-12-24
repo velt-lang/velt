@@ -8,13 +8,36 @@ use velt_common::Span;
 use super::narrow::literal_facts::Known;
 use crate::hir::{self, LocalId};
 
+/// One value a local is known not to hold ([`Scope::excluded`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Excluded {
+    Nothing(crate::hir::Nothing),
+    Bool(bool),
+}
+
+impl Excluded {
+    /// Does a null check that holds say so too?
+    pub(crate) fn by_non_null(self) -> bool {
+        matches!(self, Excluded::Nothing(_))
+    }
+
+    /// The fact that `l` is not this.
+    pub(crate) fn fact(self, l: LocalId) -> super::narrow::Fact {
+        match self {
+            Excluded::Nothing(n) => super::narrow::Fact::Excludes(l, n),
+            Excluded::Bool(b) => super::narrow::Fact::NotBool(l, b),
+        }
+    }
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Scope {
     pub names: FxHashMap<String, LocalId>,
     /// Option locals narrowed to their payload inside this scope.
     pub narrowed: Vec<LocalId>,
-    /// `T | null | undefined` locals known not to hold this nothing inside this scope.
-    pub excluded: Vec<(LocalId, crate::hir::Nothing)>,
+    /// `T | null | undefined` locals known not to hold this nothing inside this scope, and union
+    /// locals known not to be `true`, or not `false`.
+    pub excluded: Vec<(LocalId, Excluded)>,
     /// Union locals narrowed to some of their variants inside this scope (see `narrow::Fact`).
     pub members: Vec<(LocalId, Vec<u32>)>,
     /// Locals known to be of a subclass (`instanceof`), or one of some literals (`literal_facts`).
@@ -27,6 +50,38 @@ pub(crate) struct Scope {
     pub refused: Vec<(LocalId, super::closure_assigned::Refused)>,
     /// Source offset where the scope ends (its locals' visibility, for `crate::ide`).
     pub hi: u32,
+}
+
+impl super::FnCx<'_, '_> {
+    /// Is `T | null | undefined` local `l` known not to hold nothing `n` here?
+    pub fn excludes(&self, l: LocalId, n: crate::hir::Nothing) -> bool {
+        let n = (l, Excluded::Nothing(n));
+        self.f.scopes.iter().any(|s| s.excluded.contains(&n))
+    }
+
+    /// Is union local `l` known not to be `b` here?
+    pub fn not_bool(&self, l: LocalId, b: bool) -> bool {
+        let b = (l, Excluded::Bool(b));
+        self.f.scopes.iter().any(|s| s.excluded.contains(&b))
+    }
+
+    /// The members of the union local `l` that aren't `boolean`.
+    fn members_but_bool(&mut self, l: LocalId) -> Option<Vec<u32>> {
+        let ty = self.local_ty(l);
+        let members = (self.cx).union_members(self.cx.ty.core(ty).unwrap_or(ty))?;
+        let rest = (0..).zip(&members).filter(|(_, m)| **m != self.cx.ty.bool_);
+        Some(rest.map(|(i, _)| i).collect())
+    }
+
+    /// Assume that union local `l` is not `b`: with the other one ruled out too, it holds no
+    /// `boolean`.
+    pub(super) fn exclude_bool(&mut self, l: LocalId, b: bool) {
+        let both = self.not_bool(l, !b);
+        self.innermost_scope().excluded.push((l, Excluded::Bool(b)));
+        if let (true, Some(vs)) = (both, self.members_but_bool(l)) {
+            self.narrow(&super::narrow::Fact::Members(l, vs));
+        }
+    }
 }
 
 /// A captured variable of a closure frame.

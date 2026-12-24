@@ -34,6 +34,11 @@ impl FnCx<'_, '_> {
         &mut self,
         obj: hir::Expr,
     ) -> Result<Option<hir::Expr>, hir::Expr> {
+        // A parameter declared `never`, held as an `any`, has no members (never_params.rs).
+        if self.holds_never_param(&obj) {
+            let ty = self.cx.ty.never;
+            return Err(hir::Expr { ty, ..obj });
+        }
         match self.cx.dynamic(obj.ty) {
             None => Err(obj),
             Some(Dynamic::Unknown) => {

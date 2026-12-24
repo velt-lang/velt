@@ -240,8 +240,9 @@ pub(crate) fn check_frozen_dynamic(
         // The writes let through are tested from the next round on: the type (and those sharing
         // its storage, `close_over_views`) becomes freezable.
         if let (None, Some(ft)) = (hit, marked) {
+            // One through `any` may add a key the type lacks, which a frozen object refuses too.
             if writes.iter().any(|w| {
-                (w.dynamic || w.checkable) && (w.name.is_empty() || names.contains(&w.name))
+                w.dynamic || (w.checkable && (w.name.is_empty() || names.contains(&w.name)))
             }) {
                 freezable.push(ft);
             }
@@ -561,14 +562,6 @@ pub(crate) fn check_frozen(
             new_object_type(cx, d, l).map(|t| (s, t))
         })
         .collect();
-    // Types a frozen one's objects may be proxies or views of, or are seen as (`crate::freezable`).
-    let dynamic_types: Vec<TyId> = match cx.program_constructs_proxies() {
-        true => (seen.iter())
-            .filter(|s| matches!(s.2, Seen::Dynamic(_)))
-            .map(|s| s.0)
-            .collect(),
-        false => vec![],
-    };
     let mut found_peers: Vec<TyId> = vec![];
     for f in &frozen {
         let f = &union_member(cx, f);
@@ -602,16 +595,19 @@ pub(crate) fn check_frozen(
             false => &[f.from, f.to],
         };
         let peers = match freezable && !iface && cx.program_constructs_proxies() {
-            true => crate::freezable::frozen_peers(cx, f.from, &dynamic_types),
+            true => crate::freezable::frozen_peers(cx, f.from, seen),
             false => vec![],
         };
         let is_peer = |cx: &mut Ctx, t: TyId| peers.iter().any(|&p| related(cx, t, p));
         let peer_asked = (cx.objects.is_frozen_types.clone().into_iter()).any(|t| is_peer(cx, t));
         let peer_written = peer_asked
             || (writes.iter()).any(|w| {
+                // Of any field: the object may have some that the frozen type doesn't name.
                 checked_write(w)
-                    && (w.name.is_empty() || names.contains(&w.name))
-                    && w.ty.is_some_and(|t| is_peer(cx, t))
+                    && match w.ty {
+                        Some(t) => is_peer(cx, t),
+                        None => !peers.is_empty() && w.dynamic,
+                    }
             });
         if peer_written {
             found.extend(marked);
@@ -646,7 +642,8 @@ pub(crate) fn check_frozen(
                 && !own
                     .iter()
                     .any(|&(s, t)| s == w.span && !related(cx, t, f.from))
-                && (w.name.is_empty() || names.contains(&w.name))
+                // One through `any` may add a key the type lacks, which the mark refuses too.
+                && (w.name.is_empty() || names.contains(&w.name) || (w.dynamic && freezable))
                 && w.ty
                     .is_none_or(|t| shaped(cx, t) || related(cx, t, f.from) || related(cx, t, f.to))
                 && (!w.dynamic
