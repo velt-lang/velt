@@ -10,3 +10,7 @@ no no number number no
 true false true true
 -12 -1 -1000 true
 8 true false [ -8, -5 ]
+true 1
+true false 1
+true false
+true false

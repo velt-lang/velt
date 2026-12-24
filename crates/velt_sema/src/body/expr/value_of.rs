@@ -118,9 +118,13 @@ impl FnCx<'_, '_> {
         if (lh, rh) == (Asked::Itself, Asked::Itself) || dates == [true, true] {
             return Err(Box::new((l, r)));
         }
-        // Both operands are evaluated before either is asked.
+        // Both operands are evaluated before either is asked: held where evaluating the right one
+        // may change the left one, or where the left one's method may change what is read for the
+        // right one.
+        let fixed = matches!(r.kind, hir::ExprKind::Lit(_)) || self.const_local(&r);
+        let held = lh != Asked::Itself && !fixed || crate::effects::may_change_memory(&r);
         let mut stmts = vec![];
-        let (l, r) = match crate::effects::may_change_memory(&r) {
+        let (l, r) = match held {
             true => {
                 let l = self.temp_ident("#left", l, &mut stmts);
                 let r = self.temp_ident("#right", r, &mut stmts);

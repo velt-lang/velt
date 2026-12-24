@@ -115,3 +115,24 @@ class Doubled extends Money {
 }
 const held = new Doubled(4);
 console.log(+held, held > a, held < 8, [held, a].map((m) => -m));
+const holder = { cur: new Money(5) };
+let local = new Money(5);
+let count = 5;
+const list = [new Money(5)];
+class Changes {
+  valueOf() {
+    holder.cur = new Money(1);
+    local = new Money(1);
+    list[0] = new Money(1);
+    count = 1;
+    return 3;
+  }
+}
+console.log(new Changes() < holder.cur, holder.cur.cents);
+local = new Money(5);
+console.log(new Changes() < local, new Changes() < local, count);
+list[0] = new Money(5);
+count = 5;
+console.log(new Changes() < list[0], new Changes() < count);
+count = 5;
+console.log(new Changes() < count, count > new Changes());
