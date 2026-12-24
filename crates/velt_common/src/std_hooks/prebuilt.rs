@@ -162,6 +162,20 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/weak_trial",
         ],
     ),
+    // The cycle collector (#3119): its counters, its table of descriptors, each thread's set
+    // outside every task and its spare chunks. Not cycles_due.velt, whose word it shares with the
+    // program ([`THREAD_SHARED`]).
+    (
+        "lang_hooks_cycles",
+        &[
+            "std/lang/hooks/cycles",
+            "std/lang/hooks/cycles_collect",
+            "std/lang/hooks/cycles_owner_none",
+            "std/lang/hooks/cycles_owner_sched",
+            "std/lang/hooks/cycles_roots",
+            "std/lang/hooks/cycles_table",
+        ],
+    ),
     // `console.log`'s line breaking (#3508): the custom inspect pieces of the value being printed,
     // which lowering reports and the layout reads through the hooks alone, and the layout kept
     // for the next value (#3986).
@@ -376,7 +390,8 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // gives it back at its end, sched_blocking.velt); the end of a panic's mark of a thread
     // already ending the process (panic.velt `EXITING`), as the program's own panics read it; and
     // where the thread's last error was thrown (thrown_at.velt), which an uncaught error's report
-    // reads, as the program's own throws write it.
+    // reads, as the program's own throws write it; and which worker the thread is
+    // (worker_here.velt), which the cycle collector asks on a native target.
     (
         EXECUTOR,
         &[
@@ -385,7 +400,18 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
             "std/lang/hooks/process",
             "std/lang/hooks/rw_self",
             "std/lang/hooks/thrown_at",
+            "std/lang/hooks/worker_here",
             "std/lang/string/positions",
+        ],
+    ),
+    // The cycle collector: the word that says a collection is due, which the program tests at each
+    // `new` (cycles_due.velt); whether a transfer is under way; and which worker the thread is.
+    (
+        "lang_hooks_cycles",
+        &[
+            "std/lang/hooks/cycles_due",
+            "std/lang/hooks/transfer",
+            "std/lang/hooks/worker_here",
         ],
     ),
     // A `Mutex`'s waiting on Linux and an `RwLock`'s waiting writers and readers everywhere read
@@ -553,10 +579,11 @@ pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
 /// WebAssembly's check, doing nothing, never calls.
 const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow", "lang_hooks_cpu_found"];
 
-/// The objects that call C functions (weak references' `calloc` and `sched_yield`): no JS host
+/// The objects that call C functions (weak references' and the cycle
+/// collector's `calloc`, weak references' `sched_yield`): no JS host
 /// build links them, as it has no C library; nothing there reaches their hooks. std's writer's
 /// object is linked there: its writes are the glue's `write` (out_js.velt).
-const C_CALLERS: &[&str] = &["lang_hooks_weak"];
+const C_CALLERS: &[&str] = &["lang_hooks_cycles", "lang_hooks_weak"];
 
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
 /// throwing, whose parameters are numbers and `bool`s (by value), `&string`s and `&mut string`s,

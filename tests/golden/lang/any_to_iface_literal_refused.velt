@@ -1,0 +1,45 @@
+// A value that isn't the literal its interface names is refused with a `TypeError` (#5840): one
+// literal where the object converts, for a `catch` to take; a union of them where it is read.
+// Node has no such check.
+interface One {
+  k: "a";
+  go(): number;
+}
+
+interface Two {
+  k: 2;
+  go(): number;
+}
+
+interface Yes {
+  k: true;
+  go(): number;
+}
+
+interface Few {
+  n: 1 | 2;
+  go(): number;
+}
+
+const word: any = { k: "z", go: () => 1 };
+try {
+  console.log((word as One).k);
+} catch (e) {
+  console.log((e as Error).message);
+}
+const three: any = { k: 3, go: () => 1 };
+try {
+  console.log((three as Two).k);
+} catch (e) {
+  console.log((e as Error).message);
+}
+const no: any = { k: false, go: () => 1 };
+try {
+  console.log((no as Yes).k);
+} catch (e) {
+  console.log((e as Error).message);
+}
+const good: any = { n: 1, go: () => 1 };
+console.log((good as Few).n);
+const bad: any = { n: 3, go: () => 1 };
+console.log((bad as Few).n);

@@ -1,0 +1,22 @@
+[ A { name: 'a string that is long enough for the heap 1' } ]
+[ B { name: 'a string that is long enough for the heap 2' } ]
+[ C { name: 'a string that is long enough for the heap 3' } ]
+[
+  [ D { name: 'a string that is long enough for the heap 4' } ],
+  [ D { name: 'a string that is long enough for the heap 5' } ]
+]
+null
+[ E { name: 'a string that is long enough for the heap 6' } ]
+[ A { name: 'a string that is long enough for the heap 1' } ]
+[ B { name: 'a string that is long enough for the heap 2' } ]
+[ C { name: 'a string that is long enough for the heap 3' } ]
+[
+  [ D { name: 'a string that is long enough for the heap 4' } ],
+  [ D { name: 'a string that is long enough for the heap 5' } ]
+]
+null
+[ E { name: 'a string that is long enough for the heap 6' } ]
+[ 't', [ A { name: 'a string that is long enough for the heap 1' } ] ] { list: [ B { name: 'a string that is long enough for the heap 2' } ] } [ C { name: 'a string that is long enough for the heap 3' } ]
+[ [ [ [D] ], [ [D] ] ], null ] Map(1) {
+  'e' => [ E { name: 'a string that is long enough for the heap 6' } ]
+}

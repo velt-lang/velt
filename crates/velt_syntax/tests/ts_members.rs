@@ -30,12 +30,11 @@ fn field_types_come_from_initializers() {
             "number[]"
         ]
     );
-    let e = errors("class P { x = f(); } function f(): i64 { return 1; }");
-    assert!(
-        e.iter()
-            .any(|m| m.contains("cannot infer the type of field `x`")),
-        "{e:?}"
-    );
+    // Any other initializer is left to the type checker: an empty type query at its place.
+    let m = parse_ok("class P { x = f(); } function f(): i64 { return 1; }");
+    let f = &class(&m).fields[0];
+    assert!(matches!(&f.ty.kind, TypeExprKind::Query(p) if p.is_empty()));
+    assert_eq!(f.default.as_ref().map(|d| d.span), Some(f.ty.span));
 }
 
 #[test]

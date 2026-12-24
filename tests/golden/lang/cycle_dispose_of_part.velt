@@ -1,0 +1,133 @@
+// check: no leaks
+// Cyclic garbage that holds objects with a dispose nothing else refers to: a field, an element, a
+// part of a part, two of them, and one that leads from one cycle to another. Every such dispose
+// runs once and finds the objects it reads whole, and may write them. Node runs no dispose for
+// garbage: there is no Node twin.
+let runs = 0;
+let bad = 0;
+
+function wrong(what: string): void {
+  bad++;
+  if (bad < 4) {
+    console.log("wrong", what);
+  }
+}
+
+function text(s: string, i: number): string {
+  return `${s}, a string on the heap: ${i}`;
+}
+
+class A {
+  i: number;
+  name: string;
+  xs: number[];
+  next: A | null = null;
+  readonly field: Reads = new Reads();
+  readonly list: Reads[] = [];
+  readonly pair: [Reads, number] = [new Reads(), 1];
+  readonly deep: Holds = new Holds();
+  readonly writer: Writes = new Writes();
+  readonly bridge: Bridge = new Bridge();
+
+  constructor(i: number) {
+    this.i = i;
+    this.name = text("name", i);
+    this.xs = [i, i + 1];
+  }
+}
+
+function check(a: A | null): void {
+  runs++;
+  if (a !== null && (a.xs.length < 2 || a.xs[1] !== a.i + 1 || !a.name.endsWith(`: ${a.i}`))) {
+    wrong(a.name);
+  }
+}
+
+class Reads {
+  a: A | null = null;
+  s: string = text("part", 1);
+
+  [Symbol.dispose](): void {
+    check(this.a);
+    // The owner's other parts.
+    if (this.a !== null && this.a.field.s + this.a.pair[0].s !== this.s + this.s) {
+      wrong("part");
+    }
+  }
+}
+
+class Holds {
+  inner: Reads = new Reads();
+  a: A | null = null;
+
+  [Symbol.dispose](): void {
+    check(this.a);
+    check(this.inner.a);
+  }
+}
+
+class Writes {
+  a: A | null = null;
+
+  [Symbol.dispose](): void {
+    check(this.a);
+    if (this.a !== null) {
+      this.a.name = text("written", this.a.i);
+      this.a.xs.push(7);
+      this.a.next = null;
+    }
+  }
+}
+
+// Leads to a cycle that does not lead back.
+class Far {
+  self: Far | null = null;
+  name: string;
+
+  constructor(i: number) {
+    this.name = text("far", i);
+  }
+}
+
+class Bridge {
+  far: Far | null = null;
+
+  [Symbol.dispose](): void {
+    runs++;
+    if (this.far !== null && !this.far.name.startsWith("far, a string")) {
+      wrong(this.far.name);
+    }
+  }
+}
+
+function make(i: number): void {
+  const a = new A(i);
+  const b = new A(i + 1);
+  a.next = b;
+  b.next = a;
+  for (const [x, y] of [
+    [a, b],
+    [b, a],
+  ]) {
+    x.field.a = y;
+    const r = new Reads();
+    r.a = x;
+    x.list.push(r);
+    x.pair[0].a = y;
+    x.deep.inner.a = y;
+    x.deep.a = x;
+    x.writer.a = y;
+  }
+  const far = new Far(i);
+  far.self = far;
+  a.bridge.far = far;
+}
+
+function main(): void {
+  for (let i = 0; i < 3000; i++) {
+    make(i);
+  }
+  console.log("made", runs > 0, bad);
+}
+
+main();

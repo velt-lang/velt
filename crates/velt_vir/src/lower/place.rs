@@ -8,8 +8,8 @@ use std::rc::Rc;
 use velt_sema::hir::{self, LocalId, Pat, PatKind, TyId, TyKind, UseMode};
 
 use super::async_fn::BoxHold;
+use super::instance_unions::VariantAt;
 use super::operand::proj;
-use super::types::VariantAt;
 use super::{ice, unit, FnLower};
 use crate::vir::{Operand, Place, Proj, Ty};
 
@@ -294,14 +294,14 @@ impl FnLower<'_, '_> {
     /// rooted at a local): a call since the test may have changed the field, so its variant is
     /// checked again, as `check_narrowed_field` checks a narrowed nullable field.
     fn check_narrowed_variant(&mut self, inner: &hir::Expr, p: &Place, ety: TyId, at: VariantAt) {
-        let VariantAt::Index(i) = at else {
+        if at == VariantAt::Whole {
             return;
-        };
+        }
         if unwrap_root(inner).is_some() || self.dead() {
             return;
         }
         let fail = self.new_block();
-        self.test_variant(i, &[], p, ety, fail);
+        self.test_variant_at(at, &[], p, ety, fail);
         let ok = self.new_block();
         self.goto(ok);
         self.switch_to(fail);
@@ -358,10 +358,7 @@ impl FnLower<'_, '_> {
         let at = self.variant_at(inner.ty, variant, ety);
         if mode == UseMode::Move && self.through_counted(inner, ety) {
             let v = self.unwrap_variant(inner, variant, UseMode::Borrow);
-            let pty = match at {
-                VariantAt::Index(i) => self.cx.variant_tys(ety, i)[0],
-                VariantAt::Whole => ety,
-            };
+            let pty = self.variant_ty(ety, at);
             let s = self.share_value(v, pty);
             return self.own_value(s, pty);
         }
@@ -373,17 +370,40 @@ impl FnLower<'_, '_> {
         let v = self.expr(inner);
         let p = self.place_of(v, ety);
         self.check_narrowed_variant(inner, &p, ety, at);
-        let (payload, pty) = match at {
-            VariantAt::Index(i) => self.variant_part(&p, ety, i, 0),
-            // The union collapsed to this member: the value itself.
-            VariantAt::Whole => (p.clone(), ety),
-        };
+        let (payload, pty) = self.variant_place(&p, ety, at);
         if self.cx.is_unit(pty) {
             // A zero-sized payload (a literal member like `"mid"`) has no field to read.
             return unit();
         }
         self.move_payload(inner, &p, &payload, pty, mode)
             .unwrap_or(Operand::Copy(payload))
+    }
+
+    /// The payload of the variant at `at` of the union `ty` at `p`, and its type.
+    fn variant_place(&mut self, p: &Place, ty: TyId, at: VariantAt) -> (Place, TyId) {
+        match at {
+            VariantAt::Index(i) => self.variant_part(p, ty, i, 0),
+            // The union collapsed to this member: the value itself.
+            VariantAt::Whole => (p.clone(), ty),
+            VariantAt::Nothing => (p.clone(), self.variant_ty(ty, at)),
+            VariantAt::Present(i) => {
+                let (payload, inner) = self.present_part(p, ty);
+                self.variant_place(&payload, inner, VariantAt::in_payload(i))
+            }
+        }
+    }
+
+    /// The type of the payload of the variant at `at` of the union `ty`.
+    fn variant_ty(&mut self, ty: TyId, at: VariantAt) -> TyId {
+        match (at, self.cx.kind(ty)) {
+            (VariantAt::Index(i), _) => self.cx.variant_tys(ty, i)[0],
+            (VariantAt::Whole, _) => ty,
+            (VariantAt::Nothing, _) => self.cx.intern(TyKind::Unit),
+            (VariantAt::Present(i), TyKind::Option(inner, _)) => {
+                self.variant_ty(inner, VariantAt::in_payload(i))
+            }
+            (VariantAt::Present(_), _) => ice("the payload of a non-option type"),
+        }
     }
 
     /// Moving the payload out of an option / union moves all it owns: a local the payload
@@ -527,10 +547,7 @@ impl FnLower<'_, '_> {
                 let p = self.place_expr_with(expr, pre);
                 let at = self.variant_at(expr.ty, *variant, ety);
                 self.check_narrowed_variant(expr, &p, ety, at);
-                match at {
-                    VariantAt::Index(i) => self.variant_part(&p, ety, i, 0).0,
-                    VariantAt::Whole => p,
-                }
+                self.variant_place(&p, ety, at).0
             }
             K::Downcast(inner) => {
                 let p = self.place_expr_with(inner, pre);

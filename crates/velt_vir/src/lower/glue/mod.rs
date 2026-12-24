@@ -14,6 +14,9 @@
 //! | Hash      | `(p: ptr) -> u64`                  | FxHash-style combine                     |
 //! | ObjDrop   | `(obj: ptr)`                       | drop a class object's fields and free it |
 //! | ObjDropDisposed | `(obj: ptr)`                 | the same without its `[Symbol.dispose]()` hook, which ran already (`using`) |
+//! | CycleDispose | `(obj: ptr)`                    | a cycle-capable class object's `[Symbol.dispose]()` hook, alone (a collection's second pass, cycle_desc.rs) |
+//! | CycleFields | `(obj: ptr)`                     | its fields dropped, the block kept (the third pass) |
+//! | CycleFree | `(obj: ptr)`                       | its block freed, the fields gone |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
 //! | ObjClone  | `(obj: ptr) -> ptr`                | deep copy of a class object              |
@@ -43,6 +46,7 @@
 
 mod any_array_drop;
 mod clone;
+mod cycle_desc;
 mod demand;
 mod dispose_keeps;
 mod drop;
@@ -52,6 +56,7 @@ mod eq;
 mod eq_cycles;
 mod eq_numbers;
 mod eq_objects;
+mod eq_strings;
 mod format;
 mod format_array;
 mod format_inspect;
@@ -75,6 +80,7 @@ pub(in crate::lower) use transfer_env::callers_captures;
 mod transfer_settle;
 pub(in crate::lower) mod vtable;
 
+pub(in crate::lower) use cycle_desc::static_addr;
 pub(super) use demand::demand_off;
 pub(super) use generic_slots::{GenericSlot, SlotKey};
 pub(super) use literals::int_literal_text;
@@ -98,6 +104,11 @@ pub(crate) enum Glue {
     FnName,
     /// `(code) -> u8`: what `console.log` calls the function with that code (fn_shapes.rs).
     FnKind,
+    /// `(code, out) -> bool`: the default of parameter `.0`, of the glue's type, of the arrow
+    /// with that code into `out`; false when it has none (fn_shapes.rs).
+    ArrowDefault(u32),
+    /// `(code) -> u32`: which of the defaults of `ArrowDefault` the arrow has, from 1, or 0.
+    ArrowCode(u32),
     Drop,
     Clone,
     Share,
@@ -118,6 +129,12 @@ pub(crate) enum Glue {
     ObjDrop,
     /// `(obj)`: `ObjDrop` without the dispose hook, which a `using` cleanup called (drop.rs).
     ObjDropDisposed,
+    /// `(obj)`: a cycle-capable class's dispose hook alone, for its descriptor (cycle_desc.rs).
+    CycleDispose,
+    /// `(obj)`: its fields dropped, the block kept, for its descriptor.
+    CycleFields,
+    /// `(obj)`: its block freed, for its descriptor.
+    CycleFree,
     QueuedDrop,
     /// `(b)`: the `any[]` box `b`, its last reference, dropped in a loop (any_array_drop.rs).
     AnyArrayLoop,
@@ -185,6 +202,9 @@ pub(crate) enum Glue {
     ProxySet,
     /// `(data, desc, out) -> bool`: an `any` as the interface type (any_iface.rs).
     AnyIface,
+    /// [`Glue::AnyIface`] as a member of a union told apart by literals: not from an object whose
+    /// own field of such a name may hold another value later (any_iface.rs `union_iface`).
+    AnyIfaceMember,
     /// `(data, desc, out) -> bool`: a number of another numeric type in an `any`, converted
     /// (any_number.rs).
     AnyNumeric,
@@ -265,6 +285,9 @@ impl Glue {
             Glue::BitsHash => "bitshash",
             Glue::ObjDrop => "objdrop",
             Glue::ObjDropDisposed => "objdropdisposed",
+            Glue::CycleDispose => "cycledispose",
+            Glue::CycleFields => "cyclefields",
+            Glue::CycleFree => "cyclefree",
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",
             Glue::ObjClone => "objclone",
@@ -311,9 +334,12 @@ impl Glue {
             Glue::SpreadCopy => "spreadcopy",
             Glue::ProxySet => "proxyset",
             Glue::AnyIface => "anyiface",
+            Glue::AnyIfaceMember => "anyifacemember",
             Glue::FnLength => "fnlength",
             Glue::FnName => "fnname",
             Glue::FnKind => "fnkind",
+            Glue::ArrowDefault(_) => "arrowdefault",
+            Glue::ArrowCode(_) => "arrowcode",
             Glue::AnyNumeric => "anynumeric",
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
@@ -372,6 +398,9 @@ impl Glue {
             Glue::Trace | Glue::TraceIn | Glue::ObjTrace | Glue::WeakBoxTrace => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
+            // Called at their address by std with the object as one 64-bit word on every target
+            // (cycles_collect.velt), as wasm32 checks an indirect call's signature.
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => (vec![U64], Unit),
             Glue::WeakRetain | Glue::WeakRelease => (vec![U64], Unit),
             Glue::AnyTruthy => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
@@ -392,10 +421,14 @@ impl Glue {
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr], Ptr),
-            Glue::AnyIface | Glue::AnyNumeric | Glue::AnyNumericFits => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::AnyIface | Glue::AnyIfaceMember | Glue::AnyNumeric | Glue::AnyNumericFits => {
+                (vec![Ptr, Ptr, Ptr], Bool)
+            }
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
+            Glue::ArrowDefault(_) => (vec![Ptr, Ptr], Bool),
+            Glue::ArrowCode(_) => (vec![Ptr], U32),
             Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyNumericArg => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
@@ -433,6 +466,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::BitsHash => lw.bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => {
+                lw.cycle_part_body(g, args[0], ty);
+            }
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
@@ -485,10 +521,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
             Glue::SpreadCopy => lw.spread_copy_glue([args[0], args[1], args[2], args[3]], ty),
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
-            Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty),
+            Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty, false),
+            Glue::AnyIfaceMember => lw.any_iface_body(args[0], args[1], args[2], ty, true),
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),
+            Glue::ArrowDefault(i) => lw.arrow_default_body(args[0], args[1], i, ty),
+            Glue::ArrowCode(i) => lw.arrow_code_body(args[0], i, ty),
             Glue::AnyNumeric => lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Asks),
             Glue::AnyNumericFits => {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Fits)
@@ -524,9 +563,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::FromAny | Glue::FromAnyView => lw.glue_from_any_body(args[0], args[1], (ty, g)),
         }
         let sym = format!("_G{}_{}", g.name(), lw.cx.type_symbol(ty));
+        // A tracked class's object drop that reaches its own class through its fields' types is
+        // out of line too: the drop glue of the array of its children then inlines into the
+        // loops that release them (bench/showcase/tsx/render.velt). One that doesn't (a `Proxy`)
+        // stays inlinable, so an object that never escapes needs no allocation at all
+        // (bench/proxy/proxy_forward_receiver.velt).
+        let out_of_line = matches!(g, Glue::AnyArrayLoop)
+            || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed)
+                && lw.cx.tracked_class(ty)
+                && lw.cx.reaches_itself_typed(ty));
         let mut f = lw.finish(sym, params, ret);
         // Out of line, so the drop glue that calls it inlines as it did without it.
-        if matches!(g, Glue::AnyArrayLoop) {
+        if out_of_line {
             f.inline = vir::Inline::Never;
         }
         // Its failures return to the caller rather than stop: inlined, its slow path would sit

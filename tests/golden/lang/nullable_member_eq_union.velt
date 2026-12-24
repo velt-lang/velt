@@ -1,0 +1,66 @@
+// check: no leaks
+// `===` and `==` between a value that may be `null` or `undefined` and a union that has its type
+// (`f === es[0]` with `f: F | undefined`, #5632).
+type E = string | number | boolean;
+const n: number | null = 3 as number | null;
+const s: string | undefined = "a" as (string | undefined);
+const xs: E[] = [3, "a", true, NaN];
+const e: E | null = 3 as E | null;
+const sn: string | number | undefined = "a" as (string | number | undefined);
+console.log(
+  n === xs[0],
+  xs[1] === s,
+  s === xs[2],
+  n !== xs[1],
+  e === n,
+  n === e,
+  sn === xs[1],
+  sn === e,
+  sn === s,
+  n === sn,
+  s === e,
+);
+const z: number | null = null as number | null;
+const zu: string | number | undefined = undefined as (string | number | undefined);
+const ze: E | null = null as E | null;
+console.log(z === xs[0], z === ze, z === zu, z == zu, z != zu, ze == zu, ze === zu);
+
+interface P {
+  id: number;
+}
+
+class A implements P {
+  id = 1;
+}
+
+class B {
+  q = 1;
+}
+
+const a = new A();
+const pa: A | null = a;
+const ab: (A | B)[] = [a, new B(), new A()];
+const ub: B | undefined = ab[1] as (B | undefined);
+console.log(pa === ab[0], pa === ab[2], ab[1] === ub, ub === ab[0], [1, 2].indexOf(1));
+const m = new Map<string, A>([["k", a]]);
+console.log(m.get("k") === ab[0], ab[0] === m.get("z"), ab.filter((x) => x === m.get("k")).length);
+type L = "a" | "b" | 3;
+const l: L = "a" as L;
+const la: "a" | null = "a" as "a" | null;
+console.log(la === l, l === la, l !== la);
+
+class Fe {
+  kind = "f1";
+}
+
+class De {
+  kind = "d";
+}
+
+type FD = Fe | De;
+const fds: FD[] = [new Fe(), new De()];
+const f1: Fe | undefined = fds[0] as (Fe | undefined);
+const n1: Fe | null = fds[0] as Fe | null;
+console.log(f1 === fds[0], fds[0] === f1, f1 !== fds[1], n1 === fds[0], n1 == fds[1], f1 === n1);
+const u1: FD | null = fds[0] as FD | null;
+console.log(u1 === f1, f1 === u1, u1 === n1);

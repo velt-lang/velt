@@ -62,6 +62,7 @@ mod any_promise_cast;
 mod any_proxy;
 mod any_ready;
 mod any_record;
+mod any_record_misfit;
 mod any_reflect;
 mod any_rest;
 mod any_set;
@@ -130,6 +131,7 @@ mod class_test;
 mod cleanup;
 mod closure;
 mod closure_assigns;
+mod code_cache;
 mod console;
 mod console_format;
 mod cpu_checks;
@@ -164,6 +166,7 @@ mod loop_element;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
+mod never_args;
 mod never_operand;
 mod never_receiver;
 mod ptr_memory;
@@ -193,6 +196,7 @@ mod hooks;
 mod host;
 mod impl_lookup;
 mod index_order;
+mod instance_unions;
 mod intrinsic_parts;
 mod intrinsics;
 mod job;
@@ -243,6 +247,7 @@ mod record_routed;
 mod record_shaped;
 mod record_view;
 mod record_view_any;
+mod record_view_caught;
 mod record_view_drop;
 mod record_view_own;
 mod reg_args;
@@ -254,6 +259,7 @@ mod rt;
 mod rw_calls;
 mod same;
 mod saturated_int;
+mod say;
 mod scalar_ty;
 mod sequence;
 mod set_identity;
@@ -279,9 +285,11 @@ mod symbols;
 mod system_views;
 mod tables;
 mod takes_out;
+mod tell;
 mod template;
 mod this_fn;
 mod thread_local;
+mod too_large;
 mod track_caller;
 mod tracked;
 mod transfer;
@@ -313,6 +321,7 @@ mod whole;
 mod widen;
 mod work;
 mod write_effects;
+mod zero;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
@@ -438,6 +447,9 @@ struct FnLower<'c, 'h> {
     /// Converting the arguments of a program's own method called through `any`: an integer
     /// parameter takes them as a write does (any_ready.rs `any_method_params`).
     any_exact_args: bool,
+    /// The code of the function value called, whose arrow's defaults its missing arguments take
+    /// (fn_shapes.rs `arrow_default_into`).
+    any_fn_code: Option<Operand>,
     /// The view bit tests and loops lowered, for versioning (view_unswitch/mod.rs).
     view_loops: view_unswitch::ViewLoops,
     /// Where a string local's bytes are, with the number of scopes open where that was worked
@@ -617,6 +629,9 @@ struct FnLower<'c, 'h> {
     /// The body of a function of a standard library module whose `catch` takes a conversion's
     /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
     cast_routes: bool,
+    /// A write to a proxy is lowered: the `TypeError` of one its `set` trap refuses may leave the
+    /// function (any_not_fn.rs `leaves_with_faults`).
+    refusing: bool,
     /// Lowering the call of a slot that catches the callee's error (any_threw.rs
     /// `call_catching`): a `Proxy` method's error goes to its scope (`finish_ready_call`).
     slot_catch: bool,

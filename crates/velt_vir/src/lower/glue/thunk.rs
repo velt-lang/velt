@@ -145,7 +145,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // Params (and the out-pointer) must be the first locals; adapt them afterwards.
         let mut incoming = vec![];
-        let by_ref = lw.cx.by_ref_params.contains(&(def, targs.to_vec()));
+        let by_ref = lw.cx.by_ref_param(def, targs);
         for p in f.params.iter().skip(skip) {
             // A rest parameter that is a tuple here: its elements, passed on as they come
             // (`rest_tuple_params.rs`).
@@ -194,6 +194,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let throws = lw.cx.error_ty(throws);
         let own = match kind {
             ThunkKind::Env(Some(e)) => lw.cx.error_ty(Some(e)),
+            // Called as a function that throws nothing (`method_value_ty`), it stops.
+            ThunkKind::Unbound => None,
             _ => throws,
         };
         let abi = lw.cx.ret_abi(ret, own);
@@ -296,5 +298,5 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
 /// Is the receiver of `def`'s instance `targs` passed by reference (`Cx::by_ref_params`)?
 fn by_ref_this(cx: &Cx<'_>, def: DefId, targs: &[TyId]) -> bool {
-    cx.by_ref_params.contains(&(def, targs.to_vec()))
+    cx.by_ref_param(def, targs)
 }

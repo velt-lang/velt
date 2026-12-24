@@ -1,0 +1,5 @@
+// Without a `catch` the write stops the program (#5343). Node prints `a,b new`.
+const e: Record<string, number> = { a: 1 };
+const x: Record<string, unknown> = e;
+x.b = "new";
+console.log(Object.keys(e).join(), x.b);

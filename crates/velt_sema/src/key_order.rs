@@ -9,6 +9,7 @@
 //! The order can differ between objects of one type when its literals disagree (one writes
 //! `a, b`, another `b, a`) or when code assigns one of its optional fields (`b.p = 2`, a
 //! `delete`: an absent key that becomes present goes last, so the order depends on what ran;
+//! a write through `any` counts for the types it may reach (`crate::key_order_writes`);
 //! sema notes each such assignment as an [`OPTIONAL_WRITE`] entry). Such a type is
 //! **per-object** ([`KeyOrders::per_object`]): each object carries its own order in a hidden word
 //! lowering adds to its layout. A type that cannot carry one ([`key_orders`]' `eligible`, or more

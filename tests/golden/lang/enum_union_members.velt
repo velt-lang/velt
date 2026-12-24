@@ -1,0 +1,77 @@
+// Unions of an enum with literals of its values, and generic unions at an enum, compare by value (#5739).
+// check: no leaks
+enum Kind {
+  Text = "text",
+  Num = "num",
+}
+
+enum Lv {
+  Lo = 1,
+  Hi = 2,
+}
+
+type Z = Kind | "text" | "c" | boolean;
+type W = Lv | 1 | 3;
+type T3 = Lv | string | null;
+type Q = Kind | number;
+const zs: Z[] = ["text", Kind.Text, "c", Kind.Num, true];
+const ws: W[] = [1, Lv.Lo, 3, Lv.Hi];
+for (const z of zs) {
+  const s = z === "text" ? "t" : z === "c" ? "c" : typeof z === "boolean" ? "b" : "other";
+  console.log(z, s, z === Kind.Text, z === Kind.Num);
+  switch (z) {
+    case "text":
+      console.log("case text");
+      break;
+    case Kind.Num:
+      console.log("case num");
+      break;
+    default:
+      console.log("case d");
+  }
+}
+for (const w of ws) {
+  console.log(w, w === 1, w === 3, w === Lv.Hi, w === 2);
+  switch (w) {
+    case 1:
+      console.log("one");
+      break;
+    case Lv.Hi:
+      console.log("hi");
+      break;
+    default:
+      console.log("d");
+  }
+}
+console.log(
+  new Set<Z>(zs).size,
+  new Set<W>(ws).size,
+  zs.indexOf(Kind.Text),
+  zs.includes("text"),
+  ws.lastIndexOf(1),
+  new Map<Z, number>([
+    [Kind.Text, 1],
+    ["text", 2],
+  ]).get(Kind.Text),
+);
+const both = <T>(a: T | string, b: T | string): boolean => a === b;
+const nums = <T>(a: T | number, b: T | number): boolean => a === b;
+const uniq = <T>(xs: (T | string)[]): number => new Set<T | string>(xs).size;
+const at = <T>(xs: (T | string)[], x: T | string): number => xs.indexOf(x);
+console.log(
+  both<Kind>(Kind.Text, "text"),
+  both<Kind>("num", Kind.Text),
+  nums<Lv>(Lv.Lo, 1),
+  nums<Lv>(3, Lv.Lo),
+  uniq<Kind>([Kind.Text, "text", "z"]),
+  at<Kind>(["q", "text"], Kind.Text),
+  both<boolean>(true, "true"),
+);
+const t: T3[] = [Lv.Lo, "1", null];
+console.log(
+  t.map((x) => x === Lv.Lo).join(),
+  t.map((x) => x === 1).join(),
+  t.map((x) => x === "1").join(),
+);
+const q: Q[] = [Kind.Num, 5];
+console.log(q.map((x) => x === Kind.Num).join(), q.map((x) => x === 5).join());

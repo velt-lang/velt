@@ -66,10 +66,6 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     ("golden/lang/jsx_async_package_provider.velt", Kind::Rounds),
     (
-        "golden/lang/throws_fn_type_rethrow_chain.velt",
-        Kind::Builds(true),
-    ),
-    (
         "golden/lang/throws_fn_type_values.velt",
         Kind::Vir("run::{closure#1} env"),
     ),
@@ -124,6 +120,16 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/generator_default_typed_value.velt",
         Kind::Rounds,
     ),
+    // Layouts come in another order with variables (#2602).
+    (
+        "golden/lang/any_to_iface_literal_union.velt",
+        Kind::Vir("option"),
+    ),
+    // The implementation of an overloaded function, called through `any`: the same VIR, found a
+    // round later.
+    ("golden/lang/overload_any_argument.velt", Kind::Rounds),
+    // The same VIR, found a round later.
+    ("golden/std/streams_pull_fn_value.velt", Kind::Rounds),
     // Record operations of a proxy with a `get` trap that throws an `Error` and an `ownKeys` trap
     // that throws a `TypeError`, in functions stored as types written without `throws`, which take
     // the errors (#5474): with variables a type holds those of its own functions, `Error`; the set
@@ -132,6 +138,27 @@ const KNOWN: &[(&str, Kind)] = &[
     (
         "golden/lang/proxy_record_throws_nowhere.velt",
         Kind::Vir("Result<OptionU<f64>, std/prelude/errors::Error>::Ok"),
+    ),
+    // Callbacks of generic functions whose closures throw what a proxy's trap throws, a refused
+    // write's `TypeError` or an error of their own (#5474): with variables each function's
+    // callback type holds what its own closures throw; the one set found without them holds all
+    // three (the output is the same).
+    (
+        "golden/lang/proxy_trap_error_generic_callbacks.velt",
+        Kind::Vir("tuple"),
+    ),
+    // Closures stored in optional fields of object types and in the arms of a generic interface,
+    // one of which throws (`reduce`'s `TypeError`, an arm's `Error`; #5474): with variables each
+    // function type holds what its own closures throw, for the others nothing; without them all of
+    // the same shape hold that error, so there are more types and conversions (the output is the
+    // same).
+    (
+        "golden/lang/closure_in_literal_argument.velt",
+        Kind::Vir("fns::{closure#2} env"),
+    ),
+    (
+        "golden/lang/any_to_iface_generic_method.velt",
+        Kind::Vir("Result<Option<string>, std/prelude/errors::TypeError>::Ok"),
     ),
     (
         "golden/std/bigint_errors.velt",
@@ -218,6 +245,13 @@ const KNOWN: &[(&str, Kind)] = &[
     (
         "golden/lang/any_promise_typed_places.velt",
         Kind::Vir("cx"),
+    ),
+    // Object types with a function field, written more than once: with variables each has one of
+    // its own, so `JSON.stringify` has a writer for each, where those without errors are one type
+    // without them. `main` calls functions of other numbers (#2602; the output is the same).
+    (
+        "golden/std/json_function_members.velt",
+        Kind::Vir("_V4main"),
     ),
 ];
 

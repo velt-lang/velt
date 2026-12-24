@@ -386,8 +386,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: false
-      - name: valgrind
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind libc6-dbg
+      - uses: ./.github/actions/valgrind
       - name: secrets change neither the instructions executed nor a branch or an address
         env:
           VELT_CT_TESTS: "1"
@@ -651,8 +650,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: "false"
-      - name: valgrind
-        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - uses: ./.github/actions/valgrind
       # The benchmarks are compiled with the pinned zig's clang, as an installed velt compiles.
       - uses: ./.github/actions/zig
         with:
@@ -787,8 +785,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: "false"
-      - name: valgrind
-        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - uses: ./.github/actions/valgrind
       - name: bench/compile/scale/yardstick.py
         id: yardstick
         run: |

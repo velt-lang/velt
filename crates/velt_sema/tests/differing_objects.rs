@@ -32,3 +32,18 @@ fn nested_differing_literals_are_checked_in_time_that_grows_slowly() {
         "const a = [{inner}, {{ z: 1 }}];\nconsole.log(a.length);\n"
     ));
 }
+
+#[test]
+fn functions_in_differing_literals_are_checked_in_time_that_grows_slowly() {
+    // The type of `f` is found by checking its body, and the body is checked for real after that:
+    // at every level, the work would double each time.
+    let mut inner = String::from("{ v: 1 }");
+    for i in 0..24 {
+        inner = format!(
+            "{{ k: 1, f: () => {{ const q = [{inner}, {{ v: 2, w{i}: 1 }}]; return q.length; }} }}"
+        );
+    }
+    ok_src(&format!(
+        "const a = [{inner}, {{ z: 1 }}];\nconsole.log(a.length);\n"
+    ));
+}

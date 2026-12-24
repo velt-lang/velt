@@ -9,6 +9,42 @@ use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
 impl Ctx<'_> {
+    /// [`Self::match_ty`] of the type of function value `f` with the function type `t` it is
+    /// used as, whose parameters past `f`'s own it ignores (`[1, 2].map(id)`, #5632).
+    pub(crate) fn match_taken(&mut self, f: TyId, t: TyId, slots: &mut [Option<TyId>]) {
+        let given = self.first_params(t, f);
+        self.match_ty(f, given, slots);
+    }
+
+    /// Function type `t` with only as many parameters as function type `f` takes.
+    fn first_params(&mut self, t: TyId, f: TyId) -> TyId {
+        let taken = match self.ty.kind(f) {
+            TyKind::FnPtr {
+                params,
+                rest: false,
+                ..
+            } => params.len(),
+            _ => return t,
+        };
+        match self.ty.kind(t).clone() {
+            TyKind::FnPtr {
+                mut params,
+                ret,
+                throws,
+                rest: false,
+            } if params.len() > taken => {
+                params.truncate(taken);
+                self.ty.intern(TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    rest: false,
+                })
+            }
+            _ => t,
+        }
+    }
+
     /// Does pattern `pat` (a function type with a rest parameter) match function type `actual`
     /// (fixed parameters) this way: its rest is a type parameter?
     pub(crate) fn rest_tuple_matches(&self, pat: TyId, actual: TyId) -> bool {

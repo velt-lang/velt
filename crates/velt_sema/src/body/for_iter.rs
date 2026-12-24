@@ -434,8 +434,9 @@ impl FnCx<'_, '_> {
         Self::try_finally(lp, fin, at)
     }
 
-    /// `try { lp } finally { if (GeneratorReturn(g) == RETURNED) return; }`: the loop of a sync
-    /// `yield*` closes its generator itself. Where a `return` in the delegate's `finally` ended
+    /// `try { lp } finally { if (GeneratorClosing()) { if (GeneratorReturn(g) == RETURNED) return; } }`:
+    /// the loop of a sync `yield*` closes its generator itself, where its own is closed and not
+    /// only dropped: `g` may be held elsewhere, and goes on after a drop. Where a `return` in the delegate's `finally` ended
     /// that close (which only a close of this generator at the `yield*` can run: a delegate that
     /// ran out or threw is done), this generator's close returns there too, so `return(v)`
     /// through `any` gives `undefined`, as JavaScript's `yield*` passes on the delegate's result.
@@ -449,7 +450,17 @@ impl FnCx<'_, '_> {
             rhs: Box::new(one),
         };
         let returned = self.mk(kind, self.cx.ty.bool_, at);
-        let fin = self.return_if(returned, at);
+        let close = self.return_if(returned, at);
+        let kind = S::If {
+            cond: self.intrinsic_hir(Intrinsic::GeneratorClosing, vec![], self.cx.ty.bool_, at),
+            then: hir::Block {
+                stmts: vec![close],
+                value: None,
+                span: at,
+            },
+            els: None,
+        };
+        let fin = hir::Stmt { kind, span: at };
         self.cx.delegate_closes.insert(lp.span, false);
         Self::try_finally(lp, fin, at)
     }

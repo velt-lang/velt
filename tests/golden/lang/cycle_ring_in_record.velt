@@ -1,0 +1,27 @@
+// check: no leaks
+// Rings through the values of a `Record`, the only link of the program's one class that can close a cycle: the
+// program has the cycle collector for it, which frees them while the program runs (#3119). The
+// count of disposes shows it on targets without a leak check too. Node runs no dispose at a
+// collection: there is no Node twin.
+let gone = 0;
+
+class Node {
+  named: Record<string, Node> = {};
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+function ring(): void {
+  const a = new Node();
+  const b = new Node();
+  a.named["b"] = b;
+  b.named["a"] = a;
+}
+
+function main() {
+  for (let i = 0; i < 5000; i++) {
+    ring();
+  }
+  console.log(gone >= 4000);
+}

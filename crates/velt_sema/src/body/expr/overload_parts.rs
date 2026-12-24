@@ -62,6 +62,11 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
+        // A string enum's value has the methods of a string.
+        let recv = match self.is_string_enum(recv.ty) {
+            true => self.widen_literal_receiver(recv, &prop.name),
+            false => recv,
+        };
         let part = self.overload_part(&recv, span, |v| ast::ExprKind::Call {
             callee: Box::new(synth(member_of(v, &prop.name, prop.span), prop.span)),
             type_args: vec![],

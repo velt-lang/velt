@@ -38,6 +38,9 @@ macro_rules! with_proxy_record_hooks {
             record_assign_proxy_or_throw => lang_hooks_proxy_record, "recordAssignProxyOrThrow", sig(<A>(move Record(string, A), move Record(string, A)) -> void throws TypeError), lowered;
             /// `record_set_key_proxy`'s fault variant (`fault_variants.rs`).
             record_set_key_proxy_or_throw => lang_hooks_proxy_record, "recordSetKeyProxyOrThrow", sig(<A>(move Record(string, A), move union(string, symbol), move A) -> void throws TypeError), lowered;
+            /// A write to a record that may be a view of a proxy whose trap refuses it (`velt_vir`
+            /// `record_routed.rs`).
+            record_set_refusable => lang_hooks_proxy_record, "recordSetRefusable", sig(<A>(&mut Record(string, A), move string, move A) -> void throws TypeError), lowered;
             /// `record_delete_key_proxy`'s fault variant (`fault_variants.rs`).
             record_delete_key_proxy_or_throw => lang_hooks_proxy_record, "recordDeleteKeyProxyOrThrow", sig(<A>(move Record(string, A), move union(string, symbol)) -> bool throws TypeError), lowered;
         }

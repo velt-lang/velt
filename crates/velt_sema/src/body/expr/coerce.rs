@@ -21,7 +21,10 @@ impl FnCx<'_, '_> {
         self.literal_use_as(&h, exp);
         match self.try_coerce(h, exp) {
             Ok(h) => h,
-            Err(h) => match self.native_handle_arg(h, exp) {
+            Err(h) => match self
+                .lazy_value_as(h, exp)
+                .or_else(|h| self.native_handle_arg(h, exp))
+            {
                 Ok(h) => h,
                 Err(h) => {
                     self.report_mismatch(exp, &h);
@@ -113,6 +116,11 @@ impl FnCx<'_, '_> {
             Ok(r) => return Ok(r),
             Err(h) => h,
         };
+        // A tuple where an `Iterable<T>` is expected.
+        let h = match self.tuple_as_iterable(h, exp) {
+            Ok(r) => return Ok(r),
+            Err(h) => h,
+        };
         // An instance of a class to a brand of it whose object part every instance has.
         let h = match self.instance_brand_target(exp) {
             Some(base) => match self.try_coerce(h, base) {
@@ -191,7 +199,7 @@ impl FnCx<'_, '_> {
             },
             false => h,
         };
-        let h = match self.fn_bound_value(h) {
+        let h = match self.fn_bound_as(h, exp) {
             Ok(f) if f.ty == exp || matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. }) => {
                 return self.try_coerce_value(f, exp)
             }
@@ -290,8 +298,7 @@ impl FnCx<'_, '_> {
         // callable object type at other type arguments, #379) can still take it.
         if self.cx.is_callable_object(h.ty) && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. })
         {
-            let f = self.callable_as_fn(h.clone());
-            return self.try_coerce(f, exp).map_err(|_| h);
+            return self.callable_coerced(h, exp);
         }
         // A function with properties as an object type with no call signature (`const o: O =
         // f` for `interface O { a: number }`): Velt would copy the properties into an object,
@@ -502,8 +509,8 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(h.ty).is_some() {
             return self.union_to_common(h, exp);
         }
-        if exp == self.cx.ty.str_ && self.is_string_enum(h.ty) {
-            return Ok(self.string_enum_to_str(h));
+        if self.cx.enum_base(h.ty) == Some(exp) {
+            return Ok(self.enum_as_base(h));
         }
         if self.cx.same_layout(h.ty, exp) {
             // Object types that differ only in `readonly`, or containers of a base and its

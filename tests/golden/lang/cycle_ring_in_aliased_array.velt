@@ -1,0 +1,46 @@
+// check: no leaks
+// Rings through arrays in a program that shares one array of their type, which makes each a counted
+// block: one that only its object refers to is still followed by the collector (#3119), also one
+// that had an alias before. The count of disposes shows it on targets without a leak check too.
+// Node runs no dispose at a collection: there is no Node twin.
+let gone = 0;
+
+class Node {
+  kids: Node[] = [];
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+function ring(): void {
+  const a = new Node();
+  const b = new Node();
+  a.kids.push(b);
+  b.kids.push(a);
+}
+
+function aliased(): void {
+  const a = new Node();
+  const kids = a.kids;
+  a.kids = kids;
+  kids.push(a);
+  if (a.kids.length !== 1) {
+    console.log("not shared");
+  }
+}
+
+function main() {
+  const held = new Node();
+  held.kids.push(new Node());
+  const alias = held.kids;
+  held.kids = [];
+  for (const make of [ring, aliased]) {
+    gone = 0;
+    for (let i = 0; i < 5000; i++) {
+      make();
+    }
+    console.log(gone >= 4000);
+  }
+  // Kept alive by the alias alone, through every collection.
+  console.log(alias.length, alias[0].kids.length);
+}

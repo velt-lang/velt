@@ -74,7 +74,7 @@ pub(crate) use exports::export_of;
 pub(crate) use generator_sig::expr_result_args;
 pub(crate) use lookup::{lookup_method, Found};
 pub(crate) use nested::NestedItem;
-pub(crate) use shapes::self_type;
+pub(crate) use shapes::{is_string_enum, self_type};
 
 /// The def allocated for each module-level and nested item.
 pub(crate) type ItemDefs = Vec<DefId>;

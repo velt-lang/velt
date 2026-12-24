@@ -16,7 +16,9 @@ cd "$dir"
 git init -q .
 git config core.autocrlf false
 git remote add origin "$url"
-git fetch -q --depth=1 --filter=blob:none origin refs/heads/main
+# The files too (30 MB, 5 seconds): with `--filter=blob:none` the checkout below has to fetch them, and
+# on the Windows runners it failed with "unable to read sha1 file of Cargo.lock" (2026-12-24).
+git fetch -q --depth=1 origin refs/heads/main
 # What rust-cache-key.sh reads.
 git ls-tree -r --name-only FETCH_HEAD |
   grep -E '^(rust-toolchain\.toml|Cargo\.(toml|lock)|crates/.+/Cargo\.toml|\.cargo/config(\.toml)?)$' |

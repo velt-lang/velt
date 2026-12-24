@@ -376,7 +376,7 @@ impl FnLower<'_, '_> {
             self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
             return;
         }
-        if !self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg)) {
+        if !self.throw_type_error_text(msg) {
             // No `catch` takes it after all (no TypeError class loaded): the program stops.
             self.panic_msg("TypeError: an element of the array is not of its element type");
             self.terminate(Terminator::Unreachable);
@@ -531,7 +531,7 @@ impl FnLower<'_, '_> {
         self.goto(b);
         let inner = self.scopes.split_off(depth + 1);
         self.switch_to(b);
-        self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(slot));
+        self.throw_type_error_text(slot);
         self.scopes.extend(inner);
     }
 }

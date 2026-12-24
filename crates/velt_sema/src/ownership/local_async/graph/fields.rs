@@ -292,7 +292,21 @@ impl Walk<'_, '_> {
         }
         // A function that std's generic code gives (`reduce`) is one it got or was given by a
         // callback, which the graph doesn't follow out of std.
-        if types::fn_like(self.cx, e.ty) && types::mentions_param(self.cx, ret) {
+        if !types::mentions_param(self.cx, ret) {
+            return;
+        }
+        // An array, object or promise of functions (`fns.slice()`, a record literal) has its
+        // functions only in the call's own type: std's result is of its type parameter. A local
+        // or a parameter of the program's takes that type; where the value crosses at once
+        // (`c.send({ f })`) or goes on into std's generic code (`new Mutex({ f })`), none does.
+        let untyped = match to {
+            To::Flag(..) => true,
+            To::Node(m, _) => super::super::unknown_callees::std_node(self.cx, self.g, m),
+            To::Drop => false,
+        };
+        if types::fn_like(self.cx, e.ty)
+            || untyped && !self.plain_call(f, args) && types::carries_fn(self.cx, e.ty)
+        {
             self.unknown(e, to);
         }
     }

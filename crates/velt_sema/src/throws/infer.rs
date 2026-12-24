@@ -58,7 +58,7 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
         // inference and its checks run again with them, from the state before inference.
         let saved = super::any_calls::Before::save(cx);
         let groups = settle(cx, fns, None);
-        cx.std_catches_grown(&groups);
+        cx.std_types_grown(&groups);
         super::checks::check_all(cx, fns, &groups);
         let again = super::any_calls::note(cx, dead, saved.is_some());
         match saved {
@@ -165,7 +165,7 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::grou
                 }
             }
         }
-        if super::checks::seed_stored(cx, fns) {
+        if super::checks::seed_stored(cx, fns) | cx.seed_async_stores() {
             round = 0;
             changed = true;
         }

@@ -269,6 +269,7 @@ impl FnCx<'_, '_> {
             if e != self.cx.ty.never {
                 self.throw_src(ThrowSrc::Direct(e, h.span));
             }
+            self.await_site(h);
         }
     }
 
@@ -390,7 +391,7 @@ impl FnCx<'_, '_> {
         name == "TaskScope.spawn" && self.cx.scopes[f.module].is_std
     }
 
-    pub(super) fn is_async_fn(&self, d: DefId) -> bool {
+    pub(crate) fn is_async_fn(&self, d: DefId) -> bool {
         self.cx
             .try_fn(d)
             .is_some_and(|f| f.is_async && f.kind != FnKind::Extern)
@@ -428,6 +429,9 @@ impl FnCx<'_, '_> {
             // `std_hooks::fault_variants`): its `try` is typed as a frozen write's is
             // (catch_any.rs); what else the function throws counts as it does.
             self.note_frozen_fault();
+            if let Some(trap) = velt_common::std_hooks::refused_trap(&self.cx.fn_info(d).name) {
+                self.refusal_src(trap, span);
+            }
         }
         if !self.rejects_through_promise(d) {
             self.throw_src(ThrowSrc::Call(d, targs.to_vec(), span));
@@ -443,7 +447,7 @@ impl FnCx<'_, '_> {
             let w = self.cx.subst(w, targs);
             srcs.push(ThrowSrc::Direct(w, span));
         }
-        self.cx.throw_checks.push(ThrowCheck {
+        self.throw_check(ThrowCheck {
             srcs,
             observed,
             exact: true,

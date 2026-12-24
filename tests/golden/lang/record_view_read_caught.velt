@@ -1,0 +1,69 @@
+// The same for a value of a record view (#5314).
+// check: no leaks
+const m: Record<string, any> = { a: 1 };
+const mn = (m as any) as Record<string, number>;
+const src: any = { a: 1, b: 2 };
+const r = src as Record<string, number>;
+
+function g(q: Record<string, number>, k: string): string {
+  try {
+    const v = q[k];
+    return `${v} ${v === undefined ? "none" : v + 1}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError} ${(e as Error).message}`;
+  }
+}
+
+console.log(g(r, "a"), g(mn, "a"), g(mn, "zz"));
+m.a = "s";
+console.log(g(mn, "a"));
+m.a = 4;
+console.log(g(mn, "a"));
+const ml: Record<string, any> = { l: [1] };
+const ls = (ml as any) as Record<string, number[]>;
+
+function h(): string {
+  try {
+    return `${ls.l.length} ${ls["l"][0]}`;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(h());
+ml.l = 3;
+console.log(h());
+ml.l = [7, 8];
+console.log(h());
+
+async function a(): Promise<string> {
+  try {
+    await Promise.resolve();
+    m.a = null;
+    return `${mn.a}`;
+  } catch (e) {
+    return "async caught";
+  }
+}
+
+console.log(await a());
+const f32s: Record<string, number> = { x: 1.5 };
+const fu: Record<string, unknown> = f32s;
+try {
+  fu.x = 2.5;
+} catch {
+  console.log("no");
+}
+console.log(f32s.x);
+const plain: Record<string, number> = { a: 1, b: 2 };
+
+function pl(k: string): number {
+  try {
+    plain[k] = (plain[k] ?? 0) + 1;
+    return plain[k];
+  } catch {
+    return -1;
+  }
+}
+
+console.log(pl("a"), pl("c"), plain);

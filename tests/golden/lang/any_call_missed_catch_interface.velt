@@ -1,0 +1,42 @@
+// A `catch` that misses what a function called through `any` throws is named at compile time
+// (#5629). The `catch` is around a call through an interface.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check };
+
+interface Failure {
+  reason(): string;
+}
+
+class Large implements Failure {
+  reason(): string {
+    return "large";
+  }
+}
+
+interface Via {
+  go(x: number): number throws Failure;
+}
+
+class A implements Via {
+  go(x: number): number throws Failure {
+    if (x > 10) {
+      const f: Failure = new Large();
+      throw f;
+    }
+    return table.check(x) as number;
+  }
+}
+
+const v: Via = new A();
+try {
+  console.log(v.go(1));
+  v.go(11);
+} catch (e) {
+  console.log("caught", e.reason());
+}

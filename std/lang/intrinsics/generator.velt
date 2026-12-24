@@ -43,6 +43,19 @@ export declare function generatorValue<T, E, N>(g: Mut<Generator<T, E, N>>): T;
 @intrinsic
 export declare function generatorReturn<T, E, N>(g: Mut<Generator<T, E, N>>): u32;
 
+/** `generatorReturn` for the generator's drop: `generatorClosing` is false in what it runs. */
+@intrinsic
+export declare function generatorDispose<T, E, N>(g: Mut<Generator<T, E, N>>): u32;
+
+/**
+ * Whether `return()` is closing the generator (sync or async) this is called in, as a loop left early
+ * does: in a `finally`, or as the condition of an `if` that is the body's first statement, which then
+ * runs for a generator that had not started. `false` where the body goes on, ended or threw, and
+ * where the generator is dropped: what it holds may still be used elsewhere then.
+ */
+@intrinsic
+export declare function generatorClosing(): bool;
+
 /**
  * Runs the async generator to its next `yield` (true) or its end (false; also every later call),
  * suspending the awaiting function while the generator awaits; only as the operand of `await`.

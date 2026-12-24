@@ -1,0 +1,67 @@
+1 A
+3
+2
+zz
+2
+2 { kind: 'a', n: 2 }
+a
+1
+2
+2 yy
+YY
+none 0 null true
+5
+null [ null ]
+null [ null, 2 ]
+b
+null
+b
+null
+b
+[ 'b' ] { v: 'b' }
+null
+[ null ] { v: null }
+null null
+z
+7 number
+7
+null
+a
+null
+c
+null
+null
+null
+null
+null
+null
+null
+{ kind: 'b', s: 'x' } { kind: 'b', s: 'x' }
+2 [ 'AB' ] ab! 2
+2 ab
+2
+2
+1 [ 'C' ] c! 1
+1 c
+1
+1
+[ { v: 'ab' }, { v: 'c' } ]
+x
+18
+z -
+2
+8 4
+4
+b { kind: 'b', s: 'x' }
+b
+{ kind: 'b', s: 'x' }
+[ { kind: 'b', s: 'x' } ]
+a { kind: 'a', n: 2 }
+a
+{ kind: 'a', n: 2 }
+[ { kind: 'a', n: 2 } ]
+a { kind: 'a', n: 1 }
+1 a
+a { kind: 'a', n: 1 }
+a { kind: 'a', n: 1 }
+1

@@ -403,6 +403,31 @@ pub(crate) fn force_move(cx: &mut Ctx, e: &mut Expr, errors: &mut Vec<Diagnostic
             return escaped;
         }
     }
+    // So is the function a choice gives, `f!` and `typeof f === "function" ? f : o.get` too, and
+    // the one a union is made of: a parameter it comes from must own its closure.
+    if super::fn_values::holds_fn(cx, e.ty) {
+        match &mut e.kind {
+            E::If { then, els, .. } => {
+                escaped |= force_move(cx, then, errors);
+                return escaped | force_move(cx, els, errors);
+            }
+            E::Match { arms, .. } => {
+                for a in arms {
+                    escaped |= force_move(cx, &mut a.body, errors);
+                }
+                return escaped;
+            }
+            E::Variant { args, .. } => {
+                for a in args {
+                    if super::fn_values::holds_fn(cx, a.ty) {
+                        escaped |= force_move(cx, a, errors);
+                    }
+                }
+                return escaped;
+            }
+            _ => {}
+        }
+    }
     match &mut e.kind {
         E::Upcast(inner) | E::Downcast(inner) | E::WrapSome(inner) => force_move(cx, inner, errors),
         E::Closure(def) => super::fn_values::escape_closure(cx, *def),

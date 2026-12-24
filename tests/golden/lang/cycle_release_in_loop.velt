@@ -1,0 +1,59 @@
+// check: no leaks
+// A loop reads an array while its body releases objects of the cycle collector's classes: a release
+// starts no collection, so no dispose of garbage empties the array under the loop. Node runs no
+// dispose for garbage: there is no Node twin.
+class Item {
+  next: Item | null = null;
+  leaf: Leaf = new Leaf();
+  name: string;
+  constructor(n: string) {
+    this.name = n + "?";
+  }
+}
+
+class Leaf {
+  b: Leaf | null = null;
+  v = 1;
+}
+
+class Holder {
+  list: Item[] = [];
+}
+
+class Q {
+  o: Q | null = null;
+  [Symbol.dispose]() {
+    h.list.length = 0;
+  }
+}
+
+const h = new Holder();
+
+function junk(): void {
+  const a = new Q();
+  const b = new Q();
+  a.o = b;
+  b.o = a;
+}
+
+function loop(hh: Holder, first: Leaf): number {
+  let s = 0;
+  let last = "";
+  let cur: Leaf = first;
+  cur.b = first.b;
+  for (const it of hh.list) {
+    cur = it.leaf;
+    last = it.name + "-";
+    s += it.name.length;
+  }
+  console.log(last.length);
+  return s + cur.v;
+}
+
+function main() {
+  for (let i = 0; i < 9000; i++) {
+    h.list.push(new Item("n" + i));
+  }
+  junk();
+  console.log(loop(h, new Leaf()));
+}

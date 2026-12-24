@@ -12,6 +12,13 @@ impl FnCx<'_, '_> {
         self.resolve_as(t, false).0
     }
 
+    /// The written error type `t` of a `throws` clause.
+    pub(super) fn resolve_error(&mut self, t: &ast::TypeExpr) -> hir::TyId {
+        let e = self.resolve(t);
+        let env = self.env.clone();
+        self.cx.with_enum_members(e, t, &env)
+    }
+
     /// [`resolve`](Self::resolve) the written type `t`, of a variable when `var` (where
     /// `weak T | null` may go, `crate::weak_types`); the flag says it is a `weak` type lowering
     /// handles (`hir::LocalDef::weak`).

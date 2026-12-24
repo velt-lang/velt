@@ -264,8 +264,7 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
             keep_ranges(&mut $list, $of(m), &ranges(&$of))
         };
     }
-    // Resolved again, so that what they note is noted again.
-    cx.type_level.expanded.types.clear();
+    cx.type_level.expanded.types.clear(); // Resolved again, what they note is noted again.
     drop_from!(cx.diags, |l: &Lens| l.diags);
     drop_from!(cx.throw_checks, |l: &Lens| l.throw_checks);
     drop_from!(cx.thread_local_uses, |l: &Lens| l.thread_local_uses);
@@ -698,6 +697,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     for (def, r) in &records {
         cx.literal_types.remove(def);
         cx.any_uses.remove(def);
+        cx.late_returns.forget(*def);
         if let Some((name, count)) = &r.closures {
             match count {
                 Some(n) => cx.closure_counts.insert(name.clone(), *n),

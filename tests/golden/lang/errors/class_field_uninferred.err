@@ -1,1 +1,4 @@
-class_field_uninferred.velt:8:7: error: cannot infer the type of field `n` from its initializer; write `n: T = ...`
+class_field_uninferred.velt:4:7: error: cannot infer the type of field `n` from its initializer; write `n: T = ...`
+class_field_uninferred.velt:8:7: error: cannot infer the type of field `a` from its initializer; write `a: T = ...`
+class_field_uninferred.velt:12:7: error: cannot infer the type of field `b` from its initializer; write `b: T = ...`
+class_field_uninferred.velt:16:7: error: cannot find `missing` in this scope
