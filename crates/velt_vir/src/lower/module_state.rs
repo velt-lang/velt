@@ -80,7 +80,11 @@ impl Cx<'_> {
                     self.queue.extend(held);
                 }
                 (true, None) if self.statics_drop() => {}
-                (true, None) => return,
+                (true, None) => {
+                    // Every function is built: every descriptor a release site needed is made.
+                    self.cycle_table_fill();
+                    return;
+                }
                 (false, held) => {
                     self.held = held;
                     return;
@@ -314,6 +318,10 @@ impl FnLower<'_, '_> {
 
     /// The slot of global `d` when it is a module-level `let`.
     pub(super) fn slot_of(&self, d: hir::DefId) -> Option<u32> {
+        crate::lower::record::answer("slot", d, || self.find_slot_of(d))
+    }
+
+    fn find_slot_of(&self, d: hir::DefId) -> Option<u32> {
         self.cx.slot_index.get(&d).copied()
     }
 
@@ -334,6 +342,10 @@ impl FnLower<'_, '_> {
     /// nothing reassigns (a module `const`, or a `let` only changed in place) keeps its value
     /// while any call runs: only what lies inside it may be replaced.
     pub(super) fn slot_reassigned(&mut self, d: hir::DefId) -> bool {
+        crate::lower::record::answer("slot_reassigned", d, || self.find_slot_reassigned(d))
+    }
+
+    fn find_slot_reassigned(&mut self, d: hir::DefId) -> bool {
         if self.slot_of(d).is_none() {
             return false;
         }

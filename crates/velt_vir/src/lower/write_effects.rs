@@ -23,8 +23,20 @@ use super::index_order::root_of;
 use super::module_state::{
     reassigned_slots, walk_block_all, walk_expr_all, walk_expr_writes, walk_writes,
 };
+use super::record::{self, Said, Say};
 use super::whole::Whole;
 use super::FnLower;
+
+impl Say for Writes {
+    fn say(&self) -> Said {
+        let mut globals: Vec<_> = self.globals.iter().collect();
+        globals.sort_by_key(|d| d.0);
+        let mut fields: Vec<_> = self.fields.iter().collect();
+        fields.sort_by_key(|(d, i)| (d.0, *i));
+        let known = (self.all, self.element, self.any_field);
+        Said::List(vec![known.say(), globals.say(), fields.say()])
+    }
+}
 
 /// What evaluating some code may store.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -153,6 +165,7 @@ impl Writes {
                 | I::AsyncGeneratorResume
                 | I::AsyncGeneratorReturn
                 | I::AsyncGeneratorDispose
+                | I::GeneratorDispose
         );
         if runs || velt_sema::effects::runs_user_code(i) {
             self.all = true;
@@ -435,6 +448,11 @@ impl FnLower<'_, '_> {
             false => (&table.places, Asked::Places),
             true => (&table.variables, Asked::Variables(&table.fixed)),
         };
+        // What a function asks is noted by these names.
+        let names = match variables {
+            false => ("writes", "hook_writes"),
+            true => ("variable_writes", "variable_hook_writes"),
+        };
         let mut calls = vec![];
         walk_expr_writes(e, &mut |x| {
             let known = match &x.kind {
@@ -443,7 +461,11 @@ impl FnLower<'_, '_> {
                     ..
                 } if variables => match f.kind {
                     hir::ExprKind::Local(l, _) => self.const_closures.get(&l),
-                    _ => None,
+                    _ => {
+                        let called = || table.fixed.called(hir, f).say();
+                        record::asked("called_fn", || f.span.say(), called);
+                        None
+                    }
                 },
                 _ => None,
             };
@@ -453,10 +475,13 @@ impl FnLower<'_, '_> {
             }
         });
         for c in calls {
-            if let Some(cw) = summary.fns.get(&c) {
+            let cw = summary.fns.get(&c);
+            record::asked(names.0, || c.say(), || cw.say());
+            if let Some(cw) = cw {
                 w.add(cw);
             }
         }
+        record::asked(names.1, || ().say(), || summary.hooks.say());
         w.add(&summary.hooks);
         w
     }

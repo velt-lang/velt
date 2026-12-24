@@ -1,0 +1,118 @@
+// The refused writes of proxy_refused_writes.velt on a record, a typed proxy and an `any`: a key, a
+// compound assignment, `delete` and `Object.assign`, in a function its caller's `catch` is around.
+type R = Record<string, number>;
+
+let ans = false;
+let boom = false;
+
+function mk(): R {
+  return new Proxy({ a: 1, b: 2 } as R, {
+    get(t: any, k: string | symbol): any {
+      if (boom) {
+        throw new Error("get " + String(k));
+      }
+      return t[k];
+    },
+    set(t: any, k: string | symbol, v: any): boolean {
+      if (ans) {
+        t[k] = v;
+      }
+      return ans;
+    },
+    deleteProperty(t: any, k: string | symbol): boolean {
+      if (ans) {
+        delete t[k];
+      }
+      return ans;
+    },
+  }) as R;
+}
+
+const r = mk();
+
+function put(x: R): void {
+  x.b = 1;
+}
+
+function add(x: R): void {
+  x.b += 3;
+}
+
+function inc(x: R): void {
+  x.b++;
+}
+
+function del(x: R): void {
+  delete x.b;
+}
+
+function key(x: R, k: string): void {
+  x[k] = 2;
+}
+
+function deep(x: R): void {
+  put(x);
+}
+
+for (const f of [put, add, inc, del, deep, (x: R): void => key(x, "q")]) {
+  try {
+    f(r);
+    console.log("no");
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+}
+
+function asg(x: R): void {
+  Object.assign(x, { b: 9 });
+}
+
+try {
+  asg(r);
+  console.log("no");
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+type TT = { a: string; b: string };
+const p =
+  new Proxy({ a: "x", b: "y" } as any, {
+    set(): boolean {
+      return false;
+    },
+    deleteProperty(): boolean {
+      return false;
+    },
+  }) as TT;
+
+function wr(x: TT): void {
+  x.a = "z";
+}
+
+try {
+  wr(p);
+  console.log("no");
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+const q: any = p;
+
+function aw(x: any): void {
+  x.b = "z";
+}
+
+function ad(x: any): void {
+  delete x.b;
+}
+
+try {
+  aw(q);
+  console.log("no");
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+try {
+  ad(q);
+  console.log("no");
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}

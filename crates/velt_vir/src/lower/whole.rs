@@ -12,17 +12,19 @@ use velt_sema::hir::{
     FreshClosure, ImplBound, ImplDef, ModuleState, ObjectViews, Program, ThisUse, TyId, TyTable,
 };
 
+use super::record::{self, Said, Say};
+
 #[derive(Clone, Copy)]
 pub(super) struct Whole<'h>(&'h Program);
 
 /// A set of the program.
-pub(super) struct SetOf<'h, T>(&'h HashSet<T>);
+pub(super) struct SetOf<'h, T>(&'static str, &'h HashSet<T>);
 
 /// A table of the program.
-pub(super) struct TableOf<'h, K, V>(&'h HashMap<K, V>);
+pub(super) struct TableOf<'h, K, V>(&'static str, &'h HashMap<K, V>);
 
 /// A list of the program.
-pub(super) struct ListOf<'h, T>(&'h [T]);
+pub(super) struct ListOf<'h, T>(&'static str, &'h [T]);
 
 // Derived, these would ask it of the elements too.
 macro_rules! copies {
@@ -52,19 +54,20 @@ macro_rules! questions {
         impl<'h> Whole<'h> {
             $(#[inline]
             pub(super) fn $fact(self) -> $fact_ty {
+                record::asked(stringify!($fact), || ().say(), || self.0.$fact.say());
                 self.0.$fact
             })*
             $(#[inline]
             pub(super) fn $set(self) -> SetOf<'h, $elem> {
-                SetOf(&self.0.$set)
+                SetOf(stringify!($set), &self.0.$set)
             })*
             $(#[inline]
             pub(super) fn $table(self) -> TableOf<'h, $key, $value> {
-                TableOf(&self.0.$table)
+                TableOf(stringify!($table), &self.0.$table)
             })*
             $(#[inline]
             pub(super) fn $list(self) -> ListOf<'h, $item> {
-                ListOf(&self.0.$list)
+                ListOf(stringify!($list), &self.0.$list)
             })*
         }
     };
@@ -86,7 +89,9 @@ questions! {
         any_calls_throw: bool,
         proxy_field_errors: bool,
         any_generators: bool,
+        closes_delegates: bool,
         c_callbacks: bool,
+        void_members_kept: bool,
     }
     sets {
         assigned_objects: DefId,
@@ -140,19 +145,28 @@ impl<'h> Whole<'h> {
     }
 
     /// The whole program, for what is worked out of all of it.
+    #[track_caller]
     pub(super) fn program(self) -> &'h Program {
+        record::own("the whole program");
         self.0
     }
 
-    #[inline]
+    #[inline(always)]
     pub(super) fn def(self, d: DefId) -> &'h Def {
+        record::asked("def", || d.say(), || Said::Content(d, false));
         self.0.def(d)
     }
 
     /// The implementation `index`.
     #[inline]
     pub(super) fn imp(self, index: u32) -> &'h ImplDef {
-        &self.0.impls[index as usize]
+        let i = &self.0.impls[index as usize];
+        record::asked("imp", || Said::Imp(index), || ().say());
+        i
+    }
+
+    pub(super) fn is_entry(self, d: DefId) -> bool {
+        record::answer("entry", d, || self.0.entry == Some(d))
     }
 
     /// Sema's types.
@@ -164,103 +178,159 @@ impl<'h> Whole<'h> {
         Hooks(&self.0.hooks_demanded)
     }
 
+    #[track_caller]
     pub(super) fn module_state(self) -> Option<&'h ModuleState> {
+        match self.0.module_state {
+            Some(_) => record::own("module_state"),
+            None => record::asked("module_state", || ().say(), || false.say()),
+        }
         self.0.module_state.as_ref()
     }
 
+    #[track_caller]
     pub(super) fn object_views(self) -> &'h ObjectViews {
+        record::own("object_views");
         &self.0.object_views
     }
 
     pub(super) fn dyn_members(self) -> Option<TableOf<'h, DefId, Vec<DynMember>>> {
-        self.0.dyn_members.as_ref().map(TableOf)
+        let some = self.0.dyn_members.is_some();
+        record::asked("dyn_members", || ().say(), || some.say());
+        self.0
+            .dyn_members
+            .as_ref()
+            .map(|t| TableOf("dyn_members", t))
     }
 
     /// The functions the program can reach, `None` when sema didn't say.
     pub(super) fn live(self) -> Option<SetOf<'h, DefId>> {
-        self.0.live.as_ref().map(SetOf)
+        self.0.live.as_ref().map(|s| SetOf("live", s))
+    }
+
+    /// `Program::c_exports[index]`.
+    pub(super) fn c_export(self, index: u32) -> &'h CExport {
+        let e = &self.0.c_exports[index as usize];
+        record::asked(
+            "c_export",
+            || (&e.name, e.def).say(),
+            || format!("{:?} {:?}", e.params, e.ret).say(),
+        );
+        e
     }
 
     /// Every definition, by id.
+    #[track_caller]
     pub(super) fn all_defs(self) -> &'h [Def] {
+        record::own("every definition");
         &self.0.defs
     }
 
     /// Every implementation, by index.
+    #[track_caller]
     pub(super) fn all_impls(self) -> &'h [ImplDef] {
+        record::own("every implementation");
         &self.0.impls
     }
 }
 
 impl<'h, T: Eq + Hash> SetOf<'h, T> {
     #[inline]
-    pub(super) fn contains<Q: Eq + Hash + ?Sized>(self, t: &Q) -> bool
+    pub(super) fn contains<Q: Eq + Hash + Say + ?Sized>(self, t: &Q) -> bool
     where
         T: std::borrow::Borrow<Q>,
     {
-        self.0.contains(t)
+        let yes = self.1.contains(t);
+        record::asked(self.0, || t.say(), || yes.say());
+        yes
     }
 
     pub(super) fn is_empty(self) -> bool {
-        self.0.is_empty()
+        let yes = self.1.is_empty();
+        record::asked(self.0, || ().say(), || yes.say());
+        yes
     }
 
+    #[track_caller]
     pub(super) fn all(self) -> std::collections::hash_set::Iter<'h, T> {
-        self.0.iter()
+        record::own(self.0);
+        self.1.iter()
     }
 }
 
 impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
     #[inline]
-    pub(super) fn get<Q: Eq + Hash + ?Sized>(self, k: &Q) -> Option<&'h V>
+    #[track_caller]
+    pub(super) fn get<Q: Eq + Hash + Say + ?Sized>(self, k: &Q) -> Option<&'h V>
     where
         K: std::borrow::Borrow<Q>,
     {
-        self.0.get(k)
+        let v = self.1.get(k);
+        // What it has is the program's; that it has none is an answer.
+        match v {
+            Some(_) => record::own(self.0),
+            None => record::asked(self.0, || k.say(), || false.say()),
+        }
+        v
     }
 
-    pub(super) fn contains_key<Q: Eq + Hash + ?Sized>(self, k: &Q) -> bool
+    pub(super) fn contains_key<Q: Eq + Hash + Say + ?Sized>(self, k: &Q) -> bool
     where
         K: std::borrow::Borrow<Q>,
     {
-        self.0.contains_key(k)
+        let yes = self.1.contains_key(k);
+        record::asked(self.0, || k.say(), || yes.say());
+        yes
     }
 
     pub(super) fn is_empty(self) -> bool {
-        self.0.is_empty()
+        let yes = self.1.is_empty();
+        record::asked(self.0, || ().say(), || yes.say());
+        yes
     }
 
+    #[track_caller]
     pub(super) fn all(self) -> std::collections::hash_map::Iter<'h, K, V> {
-        self.0.iter()
+        record::own(self.0);
+        self.1.iter()
     }
 }
 
 impl<'h, T> ListOf<'h, T> {
     pub(super) fn is_empty(self) -> bool {
-        self.0.is_empty()
+        let yes = self.1.is_empty();
+        record::asked(self.0, || ().say(), || yes.say());
+        yes
     }
 
+    #[track_caller]
     pub(super) fn all(self) -> &'h [T] {
-        self.0
+        record::own(self.0);
+        self.1
     }
 }
 
-impl<T: PartialEq> ListOf<'_, T> {
+impl<T: PartialEq + Say> ListOf<'_, T> {
     pub(super) fn contains(self, t: &T) -> bool {
-        self.0.contains(t)
+        let yes = self.1.contains(t);
+        record::asked(self.0, || t.say(), || yes.say());
+        yes
     }
 }
 
-impl<T: Ord> ListOf<'_, T> {
+impl<T: Ord + Say> ListOf<'_, T> {
     /// Does a list sema sorted hold `t`?
     pub(super) fn sorted_has(self, t: &T) -> bool {
-        self.0.binary_search(t).is_ok()
+        let yes = self.1.binary_search(t).is_ok();
+        record::asked(self.0, || t.say(), || yes.say());
+        yes
     }
 }
 
 impl Hooks<'_> {
     #[inline]
     pub(super) fn contains(self, index: usize) -> bool {
-        self.0.contains(index)
+        let yes = self.0.contains(index);
+        record::asked("hooks_demanded", || index.say(), || yes.say());
+        yes
     }
 }

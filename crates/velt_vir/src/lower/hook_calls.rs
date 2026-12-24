@@ -264,6 +264,10 @@ impl Cx<'_> {
     /// The function sema declared for prebuilt hook `hook` in place of loading its module
     /// (`velt_sema` `lazy_std/hook_stubs.rs` `declared_lowered`), if it did.
     pub(super) fn hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
+        crate::lower::record::answer("hook", hook.name, || self.find_hook_declared(hook))
+    }
+
+    fn find_hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
         let hir = self.hir;
         let externs = self.hook_externs.get_or_init(|| {
             let mut externs = rustc_hash::FxHashMap::default();

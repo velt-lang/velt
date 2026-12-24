@@ -181,7 +181,7 @@ impl FnCx<'_, '_> {
     /// View value `v` as a value of union `exp` (re-tagging into a union of the same family):
     /// `exp`'s `<view>` holding it.
     pub(super) fn view_retag(&mut self, v: hir::Expr, exp: TyId, span: Span) -> Option<hir::Expr> {
-        let (def, variant, view) = self.cx.union_view_new(exp)?;
+        let (def, variant, view) = self.cx.view_at(exp)?;
         let v = self.try_coerce(v, view).ok()?;
         self.cx.union_view_made(def);
         let (_, type_args) = self.cx.union_def(exp)?;

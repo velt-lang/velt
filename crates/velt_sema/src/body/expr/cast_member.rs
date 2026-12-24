@@ -22,7 +22,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use crate::body::places::is_place;
+use crate::body::places::seen_place;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, TyKind, UseMode};
 use crate::js_protos::{ARRAY_PROTO, NUMBER_PROTO, OBJECT_PROTO, STRING_PROTO};
@@ -197,7 +197,7 @@ impl FnCx<'_, '_> {
         else {
             return self.error_expr(span);
         };
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mut arms = Vec::with_capacity(members.len());
         // The member `M` first: its field's type is the read's.
         let order = std::iter::once(target).chain(members.iter().copied().filter(|&m| m != target));

@@ -60,14 +60,14 @@ pub use fresh::{FnShape, FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
-pub use modes::{failed_conversion, Conversion, PassMode, UseMode};
+pub use modes::{failed_conversion, Conversion, PassMode, ThisUse, UseMode};
 pub use module_state::{CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
 pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,
 };
 pub use object_views::ObjectViews;
-pub use ops::{BinOp, Lit, LogicOp, UnOp};
+pub use ops::{BinOp, Lit, LitValue, LogicOp, UnOp};
 pub use pattern::{Arm, Pat, PatKind};
 pub use stmt::{Block, Stmt, StmtKind};
 pub use table::TyTable;
@@ -144,16 +144,6 @@ pub enum TyKind {
     /// definitions: once its arguments are concrete, sema reduces it, and lowering replaces it by
     /// its entry in `Program::type_ops`.
     Op(TyOp, Vec<TyId>),
-}
-
-/// The value of a literal type.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum LitValue {
-    Str(String),
-    Int(IntTy, i128),
-    /// `f64::to_bits` of the value (converted to `FloatTy` when printed).
-    Float(FloatTy, u64),
-    Bool(bool),
 }
 
 // ─────────────────────────── Program & defs ───────────────────────────
@@ -243,6 +233,9 @@ pub struct Program {
     /// The program calls `Object.create(null)`: a record may have no prototype (its map is
     /// marked, std/prelude/map.velt `[RECORD_MARK_NULL_PROTO]`), which printing and cloning look at.
     pub null_proto_records: bool,
+    /// `R | Promise<R>` at `R = void` stays a union with a `void` member: the program writes one
+    /// beside `null`. Else it is an option of the others (velt_sema `anon_unions.rs`).
+    pub void_members_kept: bool,
     /// The program builds an object type known per instantiation with `{} as D` (a record of
     /// `any` values, hir_encodings.md "Spreads and conversions in generic bodies"): lowering's
     /// `AnyTo` of a record to an object type builds the object from the record's entries. Additive.
@@ -302,6 +295,10 @@ pub struct Program {
     /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
     /// a call through `any` by name, a generic union (`IteratorResult<T>`) isn't boxed for `any`.
     pub any_generators: bool,
+    /// A `yield*` passes on the values of a sync generator that is a value (`delegate_close.rs`):
+    /// others may hold it, so it is closed where the outer generator is closed, not where that
+    /// one is dropped. Leaving a loop over an embedded generator then closes it. Additive.
+    pub closes_delegates: bool,
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.
@@ -448,15 +445,6 @@ pub fn declared_fn_name(full: &str) -> &str {
         true => "",
         false => last.split('#').next().unwrap_or(last),
     }
-}
-
-/// How a method or accessor uses `this` ([`Program::source_members`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ThisUse {
-    No,
-    /// Only for fields that no type of `Program::extra_keys` has.
-    KeptKeys,
-    Yes,
 }
 
 #[derive(Clone, Debug)]

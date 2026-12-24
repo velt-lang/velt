@@ -58,6 +58,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             frozen_binds: false,
             read_target: false,
             owner_write: false,
+            outlives_drops: false,
             view_writes: None,
             mirror_drop: false,
             any_context: None,
@@ -87,8 +88,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             awaited_call: false,
             awaited_result: None,
             view_widen: false,
+            spread_last: false,
             retain_hops: false,
             pending_borrows: vec![],
+            held_atomics: vec![],
             share_binds: false,
             read_copy: false,
             binds_copy: false,
@@ -129,6 +132,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
+            refusing: false,
             slot_catch: false,
             finally_left: vec![],
             carrying_exits: 0,
@@ -616,9 +620,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.push_scope(ScopeKind::Block);
         self.enter_span(f.span);
         self.note_scope_ends(&f.body.block, true);
+        let block = &f.body.block;
+        let taken = self.never_params_taken(&block.stmts);
         self.ctor_entry_inits();
         let unit_super = self.unit_super_at(f);
-        let block = &f.body.block;
         // `return <union holding the promise of the body's only call>;` as the whole body: that
         // promise is left unstarted for the caller (async_fn/lazy_union.rs).
         let lazy_return = match (&block.stmts[..], &block.value) {
@@ -630,7 +635,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             },
             _ => false,
         };
-        for (i, s) in block.stmts.iter().enumerate() {
+        for (i, s) in block.stmts.iter().enumerate().skip(taken) {
             if lazy_return {
                 self.lazy_call = true;
             }
@@ -770,6 +775,7 @@ impl LInfo {
             cell: false,
             in_cell: false,
             gen: None,
+            gen_object: None,
             fixed: false,
             weak: None,
             cursor: None,

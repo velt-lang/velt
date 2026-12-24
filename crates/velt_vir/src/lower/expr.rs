@@ -451,6 +451,12 @@ impl FnLower<'_, '_> {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic_or_class(t))
             }
+            // Nothing changes a frozen array: its methods are the plain loop, which reads no count
+            // (frozen.rs).
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::MayAlias),
+                args,
+            } => self.frozen_root(args.first()?).then_some(false),
             // `recordShapedIs` outside the shaped types (record_shaped.rs): their records are
             // never shaped, and the shaped paths are not lowered.
             hir::ExprKind::Call {

@@ -55,9 +55,11 @@ gpu_refused_more.velt:67:13: error: `f10` chooses between arrays: this can't run
   = note: `f10` is marked `@gpu`
 
 gpu_refused_more.velt:73:13: error: `f11` makes an object: this can't run on the graphics card
+  = note: a `struct` of numbers can be used there: its fields never change
   = note: `f11` is marked `@gpu`
 
-gpu_refused_more.velt:83:13: error: `f12` makes an object: this can't run on the graphics card
+gpu_refused_more.velt:83:13: error: `f12` makes a `C12`: this can't run on the graphics card
+  = note: a `struct` of numbers can be used there: its fields never change
   = note: `f12` is marked `@gpu`
 
 gpu_refused_more.velt:89:25: error: `f13` makes a tuple: this can't run on the graphics card
@@ -89,7 +91,7 @@ gpu_refused_more.velt:133:9: error: `f20` has a `number` in `y`, which is an `f6
   = note: `f20` is marked `@gpu`
 
 gpu_refused_more.velt:145:10: error: `f21` reads `L21`, whose value isn't written out: this can't run on the graphics card
-  = note: a constant it reads is a number, a `bool` or an array of them, of literals and other constants
+  = note: a constant it reads is a number, a `bool`, a struct or an array of numbers or `bool`s, of literals and other constants
   = note: `f21` is marked `@gpu`
 
 gpu_refused_more.velt:150:3: error: `f22` has a loop without an end: this can't run on the graphics card
@@ -145,6 +147,7 @@ gpu_refused_more.velt:243:13: error: `p4` takes an array whose element is of typ
   = note: `p4` is marked `@gpu`
 
 gpu_refused_more.velt:246:13: error: `p5` has a parameter that is a tuple: this can't run on the graphics card
+  = note: write a `struct` for the numbers: a function can return one
   = note: `p5` is marked `@gpu`
 
 gpu_refused_more.velt:248:1: error: `text` returns something that is a string: this can't run on the graphics card
