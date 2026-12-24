@@ -22,6 +22,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let exp = self.array_expected(exp);
+        let exp = exp.map(|t| self.nested_member(elems, t).unwrap_or(t));
         self.beside_f32s(&[], |s| s.array_lit_in(elems, exp, span))
     }
 
