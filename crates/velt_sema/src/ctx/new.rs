@@ -295,6 +295,7 @@ impl<'m> Ctx<'m> {
             decorator_scopes: Default::default(),
             literal_types: FxHashMap::default(),
             literal_found: FxHashMap::default(),
+            literal_unions: Default::default(),
             number_joins: Default::default(),
             any_fields: FxHashMap::default(),
             any_uses: FxHashMap::default(),
