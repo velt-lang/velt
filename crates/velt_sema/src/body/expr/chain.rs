@@ -136,6 +136,9 @@ impl FnCx<'_, '_> {
         if let Some(scope) = self.f.scopes.last_mut() {
             scope.names.insert(name, l);
         }
+        if let Some(live) = payload.and_then(|p| self.chain_members(object, p)) {
+            self.narrow(&crate::body::narrow::Fact::Members(l, live));
+        }
         let known = payload.is_some() || dynamic;
         let r = self.expr(&rest, if known { None } else { exp }, want);
         self.pop_scope();

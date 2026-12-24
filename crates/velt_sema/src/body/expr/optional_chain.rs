@@ -4,6 +4,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use crate::body::narrow::Fact;
 use crate::body::places::{place_root, set_place_mode};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, UseMode};
@@ -85,7 +86,15 @@ impl FnCx<'_, '_> {
             m => m,
         };
         let v = self.mk(H::Local(l, use_mode), payload, span);
+        // What tests found of the members `object` may hold, the binding may.
+        let live = object.and_then(|o| self.chain_members(o, payload));
+        self.push_scope();
+        let v = match live {
+            Some(live) => self.as_live(v, l, live),
+            None => v,
+        };
         let mut r = f(self, v);
+        self.pop_scope();
         // A binding that borrows the object (a place) does not own the payload: the rest reads
         // through it without moving out of it, so a consumer shares what it reads
         // (`const s = rec?.state` moved the string out of `rec`, which released it again).
@@ -93,6 +102,41 @@ impl FnCx<'_, '_> {
             set_place_mode(&mut r, UseMode::Borrow);
         }
         self.chain_match(s, l, mode, payload, r, span)
+    }
+
+    /// The members of the union `payload` that `object`, a variable or a field path of the type
+    /// `payload | undefined`, is narrowed to (`typeof x === "number" ? x : x?.name`): some.
+    pub(super) fn chain_members(&mut self, object: &ast::Expr, payload: TyId) -> Option<Vec<u32>> {
+        self.cx.union_def(payload)?;
+        let token = match self.known_token(object) {
+            Some(t) => t,
+            None => self.existing_global_token(object)?,
+        };
+        let live = self.allowed_members(token)?;
+        (!live.is_empty()).then_some(live)
+    }
+
+    /// `v`, the local `l` of a union type, which holds one of the members `live`: as the member
+    /// when it is the only one.
+    fn as_live(&mut self, v: hir::Expr, l: hir::LocalId, live: Vec<u32>) -> hir::Expr {
+        let only = match live.as_slice() {
+            // A view is none of the members (`crate::union_views`).
+            [only] if self.cx.union_view(v.ty).is_none() => Some(*only),
+            _ => None,
+        };
+        self.narrow(&Fact::Members(l, live));
+        let members = self.cx.union_members(v.ty).unwrap_or_default();
+        let Some((variant, m)) = only.and_then(|k| Some((k, *members.get(k as usize)?))) else {
+            return v;
+        };
+        let span = v.span;
+        let mode = self.use_mode(m, Want::Borrow);
+        let kind = H::UnwrapVariant {
+            expr: Box::new(v),
+            variant,
+            mode,
+        };
+        self.mk(kind, m, span)
     }
 
     /// The object `inner` and member `prop` of a link `object` (`f?.inner` in `f?.inner?.v`) that
