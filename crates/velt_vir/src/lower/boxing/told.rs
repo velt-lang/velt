@@ -53,6 +53,7 @@ impl Facts {
             instances_asked
             vtable_types
             weak_seeds
+            weak_ref_seeds
             weak_object
             dyn_types
             object_types

@@ -8,6 +8,7 @@
 //! until the set is stable. Programs that share nothing lower once, with today's
 //! representation everywhere.
 
+mod changes;
 mod cycles;
 mod cycles_keys;
 mod cycles_lint;
@@ -152,6 +153,9 @@ pub(super) struct Boxing {
     /// Weak-capable class hierarchies (by root class) and other counted types: their release
     /// tells a weakly held object apart (weak.rs). Empty in a program without weak references.
     weak_roots: Set<DefId>,
+    /// Those of `weak_roots` that a weak map's key or value may be or lead to: the weak core
+    /// follows their references (`RC_GATED`). The others are `WeakRef` and `weak` targets alone.
+    weak_graph_roots: Set<DefId>,
     weak: Set<TyId>,
     /// The cycle-capable blocks (cycles.rs), from the counted types and the facts of the pass
     /// that closed, in a build that asks for them (`ClosedCycles`), so that a pass's code can
@@ -164,6 +168,9 @@ pub(super) struct Boxing {
     /// and the trace glue looks into dynamic values (weak_object.rs). False in every other
     /// program, which compiles as before.
     pub(super) weak_object: Known<bool>,
+
+    /// The program has weak maps (or a weak `object`): the weak core walks trace glue.
+    pub(super) weak_graph: Known<bool>,
     pub(super) dyn_types: Set<TyId>,
     /// In a program with weak references: the closures of the program by the key of the
     /// function type they were made at, whose environments the trace glue looks into
@@ -448,8 +455,11 @@ pub(super) struct Facts {
     /// Concrete types a vtable was built for: interface implementors and classes in a
     /// hierarchy (transfers.rs).
     vtable_types: Notes<TyId>,
-    /// Types of weak keys, `WeakRef` targets and weak map values (weak.rs).
+    /// Types of weak keys and weak map values (weak.rs), and of a `WeakRef` target that may be
+    /// a proxy.
     weak_seeds: Notes<TyId>,
+    /// Types of `WeakRef` targets and of `weak` fields and variables (weak.rs).
+    weak_ref_seeds: Notes<TyId>,
     /// `object` is a weak key or a `WeakRef` target.
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
@@ -718,76 +728,5 @@ impl Cx<'_> {
             TyKind::Array(_) => crate::vir::Ty::Agg(self.array_agg()),
             _ => crate::vir::Ty::Agg(self.value_agg(t)),
         }
-    }
-}
-
-impl Boxing {
-    /// The fields that differ from `next`, each with its value there and here: its number of
-    /// entries for a set, or the flag (`VELT_LOWER_PROFILE`).
-    pub(super) fn changes(&self, next: &Boxing) -> String {
-        let mut out = vec![];
-        macro_rules! field {
-            ($($f:ident),*) => {$(
-                if self.$f != next.$f {
-                    let size = |d: String| match d.as_str() {
-                        "{}" | "[]" | "None" => "0".to_string(),
-                        _ if d.starts_with(['{', '[']) => (d.matches(", ").count() + 1).to_string(),
-                        _ => d,
-                    };
-                    out.push(format!("{} {}->{}", stringify!($f), size(format!("{:?}", self.$f)), size(format!("{:?}", next.$f))));
-                }
-            )*};
-        }
-        field!(
-            roots,
-            boxes,
-            interior,
-            identity_dyns,
-            any_identity,
-            fn_identity,
-            fn_wrappers,
-            rest_wrappers,
-            generic_any,
-            any_writes,
-            any_try_writes,
-            any_members,
-            fn_props,
-            any_has,
-            any_delete,
-            array_owners,
-            any_keys,
-            any_reflect,
-            any_number,
-            contexts,
-            any_applies,
-            set_fns,
-            any_promise_types,
-            any_call_keys,
-            recursive,
-            transferred,
-            weak_roots,
-            weak,
-            cycles,
-            weak_object,
-            dyn_types,
-            dyn_to_any,
-            class_instances,
-            proxy_roots,
-            proxy_types,
-            proxies_anywhere,
-            proxy_class,
-            proxy_traced,
-            array_views,
-            record_views,
-            record_shaped,
-            tuple_views,
-            frozen_arrays,
-            lock_values,
-            lock_roots,
-            lock_boxes,
-            lock_exclusive,
-            read_indirect
-        );
-        out.join(", ")
     }
 }
