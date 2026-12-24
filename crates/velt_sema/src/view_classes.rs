@@ -14,6 +14,7 @@ impl Ctx<'_> {
     /// from a class noted (its object may be of one, #5492), a literal with accessors as the
     /// type of its object ([`Self::literal_object`]), also where its function is instantiated.
     pub(crate) fn view_sources(&mut self) -> Vec<TyId> {
+        crate::check_work::add_source_list();
         let mut sources = self.object_impls.sources.clone();
         sources.extend(self.object_impls.views.classes.iter().copied());
         sources.extend(self.noted_subclasses());
