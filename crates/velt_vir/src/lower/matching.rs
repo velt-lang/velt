@@ -71,6 +71,7 @@ impl FnLower<'_, '_> {
                 let s = self.share_value(v, sty);
                 self.own_value(s, sty)
             }
+            false if frozen => self.frozen_read(scrutinee),
             false => self.expr(scrutinee),
         };
         let svt = self.cx.ty(sty);
@@ -97,8 +98,12 @@ impl FnLower<'_, '_> {
         // A reference `Atomic`'s `load` is borrowed (atomic_ref.rs): what an arm binds by move
         // (`a.load()!`, `a.load() ?? d`) refers to it without owning it, and a consumer that
         // keeps it counts it (`consume`).
-        if !owned && self.is_ref_load(scrutinee) {
-            arms.iter().for_each(|a| self.borrow_bindings(&a.pat));
+        // Nor does it own what lies in a frozen value, which stays where it is: what an arm binds
+        // by move (a `string | undefined` converted to `string | null | undefined` at its last
+        // use) is frozen as well, so a consumer copies it (frozen.rs).
+        if !owned && (frozen || self.is_ref_load(scrutinee)) {
+            arms.iter()
+                .for_each(|a| self.borrow_bindings(&a.pat, frozen));
         }
         // A moved-from local may be reassigned inside an arm: match on a private copy.
         let sp = if moved_local && svt != Ty::Unit {
@@ -182,17 +187,25 @@ impl FnLower<'_, '_> {
         self.goto(cx.join);
     }
 
-    /// The bindings by move of `pat`, which matches a value nothing owns: they borrow it.
-    fn borrow_bindings(&mut self, pat: &Pat) {
+    /// The bindings by move of `pat`, which matches a value nothing owns: they borrow it, and are
+    /// frozen when it is.
+    fn borrow_bindings(&mut self, pat: &Pat, frozen: bool) {
         use hir::PatKind as P;
         match &pat.kind {
-            P::Binding(id, UseMode::Move) => self.info[id.0 as usize].droppable = false,
-            P::Variant { args: ps, .. } | P::Tuple(ps) | P::Or(ps) => {
-                ps.iter().for_each(|p| self.borrow_bindings(p))
+            P::Binding(id, UseMode::Move) => {
+                self.info[id.0 as usize].droppable = false;
+                if frozen {
+                    self.frozen.insert(*id);
+                }
             }
-            P::Adt { fields } => fields.iter().for_each(|(_, p)| self.borrow_bindings(p)),
-            P::Array { elems, .. } => elems.iter().for_each(|p| self.borrow_bindings(p)),
-            P::Some(p) => self.borrow_bindings(p),
+            P::Variant { args: ps, .. } | P::Tuple(ps) | P::Or(ps) => {
+                ps.iter().for_each(|p| self.borrow_bindings(p, frozen))
+            }
+            P::Adt { fields } => fields
+                .iter()
+                .for_each(|(_, p)| self.borrow_bindings(p, frozen)),
+            P::Array { elems, .. } => elems.iter().for_each(|p| self.borrow_bindings(p, frozen)),
+            P::Some(p) => self.borrow_bindings(p, frozen),
             _ => {}
         }
     }
@@ -272,7 +285,16 @@ impl FnLower<'_, '_> {
                 if self.info[l.0 as usize].cursor == Some(true));
             let shared =
                 !frozen && !cursor && (self.through_counted(init, ty) || self.in_shared_cell(init));
-            let shared = shared || !frozen && hazard.is_some() && !self.stays_put(init);
+            // Nor where what the place starts from holds the object as long as `x` lives
+            // (lent_read.rs).
+            let held = shared && self.held_binding(pat, init);
+            let shared = shared && !held || !frozen && hazard.is_some() && !self.stays_put(init);
+            if let (true, hir::PatKind::Binding(l, _)) = (shared || held, &pat.kind) {
+                self.info[l.0 as usize].held = true;
+                if held && !shared {
+                    self.mark_lent(*l);
+                }
+            }
             let v = self.expr(init);
             if !self.dead() {
                 let p = match shared {
