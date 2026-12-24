@@ -104,6 +104,30 @@ impl FnCx<'_, '_> {
             if matches!(self.cx.ty.kind(*ret), TyKind::Promise(..)))
     }
 
+    /// Is `t` a function type whose result is or may be a promise (`() => T | Promise<T>`)?
+    pub(super) fn may_return_promise(&mut self, t: TyId) -> bool {
+        match *self.cx.ty.kind(t) {
+            TyKind::FnPtr { ret, .. } => self.cx.promise_part(ret).is_some(),
+            _ => false,
+        }
+    }
+
+    /// The element `e` of an array literal of functions `elem` ([`Self::may_return_promise`]): what
+    /// the promise of a function value read there rejects with goes where the literal is stored,
+    /// as for a variable's initializer ([`FnCx::flow_into`], #6208).
+    pub(super) fn fn_element(&mut self, e: &ast::Expr, elem: TyId) -> hir::Expr {
+        if !super::method_value::is_path(e) {
+            return self.expr_coerce(e, elem, Want::Move);
+        }
+        let h = match self.adapted_fn_value(e, elem) {
+            Some(h) => h,
+            None => self.expr(e, Some(elem), Want::Move),
+        };
+        let to = self.cx.fn_sites.target;
+        self.flow_into(&h, to);
+        self.coerce(h, elem)
+    }
+
     /// Element type of an array literal whose first element is a function returning a promise
     /// (`[grow, stop]`, `async` functions): a function of the same parameters returning a
     /// promise of the value the elements give (one that never settles, `Promise<never>`, fits
