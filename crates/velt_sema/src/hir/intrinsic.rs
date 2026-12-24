@@ -97,31 +97,30 @@ pub enum Intrinsic {
     /// std only (std/collections/btree): `(xs: borrow T[], i: usize)`, a hint that `xs[i]` is read
     /// soon, so the CPU starts loading its cache line. Not bounds-checked: a prefetch never faults;
     /// an index past the end wastes it. Lowered to the `velt_simd_prefetch` extern of the element's
-    /// address (rt_abi.md "SIMD"): `llvm.prefetch` in LLVM, nothing in Cranelift. Additive.
+    /// address (rt_abi.md "SIMD"), nothing in Cranelift. Additive.
     ArrayPrefetch,
     /// std only (std/collections/btree): `(xs (modified), lo: usize, hi: usize)`, rotates
     /// `xs[lo..=hi]` one slot up (`xs[hi]` moves to `lo`) by one `memmove` (`hi` bounds-checked;
-    /// nothing when `lo >= hi`). A permutation: every element stays owned once, so it moves
-    /// elements of any type, where a loop of moves would count or check each one. Additive.
+    /// nothing when `lo >= hi`): a permutation, so every element stays owned once. Additive.
     ArrayRotateRight,
     /// std only: as `ArrayRotateRight`, one slot down: the element at `lo` moves to `hi`. Additive.
     ArrayRotateLeft,
-    /// std only (`xs.swapIn`, std/prelude/array_nested.velt): `(xs: T[][] (modified), a: usize, i:
-    /// usize, b: usize, j: usize)`, exchanges `xs[a][i]` and `xs[b][j]` (all four bounds-checked):
-    /// the bits of two elements, nothing copied or dropped, also between two inner arrays, which
-    /// one call may not otherwise change both of. Additive.
+    /// std only (`xs.swapIn`, std/prelude/array_nested.velt): `(xs: T[][] (modified), a, i, b, j:
+    /// usize)`, exchanges the bits of `xs[a][i]` and `xs[b][j]` (all four bounds-checked), also of
+    /// two inner arrays, which one call may not otherwise change both of. Additive.
     ArraySwapNested,
     /// `xs.subarray(begin, end)` as a C or host function buffer argument: a borrowed view, no
     /// copy (details: hir_encodings.md). Additive (#1718).
     Subarray,
     /// `(i64) -> i64`, the value itself: the `compareTo` call of an ordering operator on a type
-    /// parameter (`a < b` with `T extends Comparable<T>`, sema's `compare_via`), marked so that
-    /// lowering compares a float `T` directly (NaN unordered, as JS's `<`). A `compareTo` call the
-    /// program writes (`a.compareTo(b) < 0`) is not marked and keeps NaN ordered.
+    /// parameter (`a < b` with `T extends Comparable<T>`, sema's `compare_via`): lowering compares a
+    /// float `T` directly (NaN unordered, as JS's `<`), unlike in a `compareTo` the program writes.
     ParamOrdering,
     /// `(x: borrow T) -> u64` compiler-generated hash matching `KeyEq` (`Map`/`Set` keys): numbers,
     /// bool and strings by value, objects by identity, unions, options and tuples part by part
     Hash,
+    /// `(x: borrow T, secret: u64) -> u64`, `Hash` by a map's secret, a string's made with it.
+    HashBySecret,
     /// `(a: borrow T, b: borrow T) -> bool` JS SameValueZero (`keyEq`, `Map`/`Set` keys): `Same`,
     /// but float `NaN` equals itself and `0` equals `-0`; objects by identity (as `Hash` does).
     KeyEq,
@@ -239,9 +238,10 @@ pub enum Intrinsic {
     /// primitive? Only in a type predicate's condition (hir_encodings.md, same section).
     MayHoldPrimitive,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, a constant: is the type `T` is
-    /// instantiated with `any`, `unknown` or `object`? The probe is not evaluated. The condition of
-    /// the `if` that writes a `T` value's text (hir_encodings.md "Text of a type parameter").
+    /// instantiated with `any`, `unknown` or `object`? (hir_encodings.md "Text of a type parameter")
     HoldsDynamic,
+    /// `(probe: borrow T) -> bool`, as `HoldsDynamic`: may a `T` be a string?
+    HoldsString,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, `HoldsDynamic` or `T` a class: the
     /// condition of the text of a `T` value in a string `+`, which asks a class instance for its
     /// `valueOf()` first. The probe is not evaluated.
