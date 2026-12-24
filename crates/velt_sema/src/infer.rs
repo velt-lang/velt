@@ -10,8 +10,10 @@ use crate::hir::{DefId, ImplDef, TyId, TyKind, TyOp};
 mod ext_exists;
 mod ext_impls;
 mod unions;
+mod walk;
 
 pub(crate) use ext_exists::ExistsKey;
+pub(crate) use walk::MatchWalk;
 
 /// A found impl: its index, the interface arguments and the type it is for (`Ctx::find_impl`).
 pub(crate) type FoundImpl = (u32, Vec<TyId>, TyId);
@@ -57,9 +59,8 @@ impl Ctx<'_> {
         self.matching_context && (shape() || !self.ty.has_error_outside_error_types(actual))
     }
 
-    /// Bind unknown slots in `pat` from `actual`. Returns false on a structural mismatch (the
-    /// caller reports mismatches later, after coercions, so the result is advisory).
-    pub fn match_ty(&mut self, pat: TyId, actual: TyId, slots: &mut [Option<TyId>]) -> bool {
+    /// One pair of a [`match_ty`](Self::match_ty), by the kinds of the two types.
+    fn match_pair(&mut self, pat: TyId, actual: TyId, slots: &mut [Option<TyId>]) -> bool {
         if self.ty.is_bottom(actual) {
             return true;
         }
