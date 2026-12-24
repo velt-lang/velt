@@ -5,8 +5,8 @@
 // `main` before its first `await`, a C library's thread).
 
 import { inline } from "velt/lang/intrinsics";
-import * as m from "./sched_mem";
-import * as t from "./sched_task";
+import { ld, st } from "./weak_mem";
+import * as t from "./worker_here";
 
 /** This thread's root set while no task runs on it (0: none). */
 const OUTSIDE = new ThreadLocal<u64>(0);
@@ -15,13 +15,14 @@ const OUTSIDE = new ThreadLocal<u64>(0);
 @inline("always")
 export function ownerTask(): usize {
   const e = t.here();
-  return e === 0 ? 0 : m.ld(e + t.E_CURRENT);
+  return e === 0 ? 0 : ld(e + t.E_CURRENT);
 }
 
 /** The root set of the running task, or of this thread outside every task (0: none yet). */
+@inline("always")
 export function ownerSet(): usize {
   const k = ownerTask();
-  return k === 0 ? (OUTSIDE.get() as usize) : m.ld(k + t.T_CYCLES);
+  return k === 0 ? (OUTSIDE.get() as usize) : ld(k + t.T_CYCLES);
 }
 
 /** Makes `rs` the root set `ownerSet` returns from now on. */
@@ -30,19 +31,19 @@ export function setOwnerSet(rs: usize): void {
   if (k === 0) {
     OUTSIDE.set(rs as u64);
   } else {
-    m.st(k + t.T_CYCLES, rs);
+    st(k + t.T_CYCLES, rs);
   }
 }
 
 /** Task `k`'s root set (0: none). */
 export function taskSet(k: usize): usize {
-  return m.ld(k + t.T_CYCLES);
+  return ld(k + t.T_CYCLES);
 }
 
 /** Takes task `k`'s root set from it (0: none). */
 export function takeTaskSet(k: usize): usize {
-  const rs = m.ld(k + t.T_CYCLES);
-  m.st(k + t.T_CYCLES, 0);
+  const rs = ld(k + t.T_CYCLES);
+  st(k + t.T_CYCLES, 0);
   return rs;
 }
 
@@ -54,6 +55,6 @@ export function takeTaskSet(k: usize): usize {
 export function setTaskEnd(f: usize): void {
   const k = ownerTask();
   if (k !== 0) {
-    m.st(k + t.T_CYCLES_END, f);
+    st(k + t.T_CYCLES_END, f);
   }
 }
