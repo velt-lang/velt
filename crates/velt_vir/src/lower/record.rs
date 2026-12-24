@@ -34,8 +34,6 @@ pub(super) enum Said {
     Content(DefId, bool),
     /// A function, by its symbol.
     Func(FuncId),
-    /// A source file.
-    File(u32),
     /// An implementation (`Program::impls`).
     Imp(u32),
     /// It has no text that holds in other programs: whoever asks is the program's own.
@@ -52,6 +50,8 @@ pub(super) trait Say {
 pub(super) struct Asked {
     /// `(what, about what, the answer)`.
     pub questions: FxHashSet<(&'static str, Said, Said)>,
+    /// What it told the counted types (tell.rs): `(which fact, about what)`.
+    pub told: FxHashSet<(&'static str, Said)>,
     /// Why the function is the program's own, when it is.
     pub own: Option<(&'static str, &'static std::panic::Location<'static>)>,
 }
@@ -95,8 +95,14 @@ pub(super) fn stop() -> FxHashMap<FuncId, Asked> {
     RECORDER.with_borrow_mut(std::mem::take).done
 }
 
+/// Whether this lowering is recorded.
+#[inline(always)]
+fn recording() -> bool {
+    RECORDS && RECORDING.get()
+}
+
 pub(super) fn enter() {
-    if RECORDS && RECORDING.get() {
+    if recording() {
         // Also in the middle of an answer (`pause`): a poll function is built where its frame
         // is asked for.
         let outer = ON.replace(true);
@@ -105,15 +111,36 @@ pub(super) fn enter() {
 }
 
 pub(super) fn leave(f: FuncId) {
-    if RECORDS && RECORDING.get() {
+    if recording() {
         RECORDER.with_borrow_mut(|r| {
             let (asked, outer) = r.open.pop().unwrap_or_default();
             ON.set(outer);
             // A function whose view loops are versioned later asks in two goes.
             let all = r.done.entry(f).or_default();
             all.questions.extend(asked.questions);
+            all.told.extend(asked.told);
             all.own = all.own.or(asked.own);
         });
+    }
+}
+
+/// While it lives, what is asked and told is a table's (or another static's that is one per
+/// program), not the function's that first names it: every program builds its own.
+pub(super) struct Apart(bool);
+
+pub(super) fn apart() -> Apart {
+    enter();
+    Apart(recording())
+}
+
+impl Drop for Apart {
+    fn drop(&mut self) {
+        if self.0 {
+            RECORDER.with_borrow_mut(|r| {
+                let (_, outer) = r.open.pop().unwrap_or_default();
+                ON.set(outer);
+            });
+        }
     }
 }
 
@@ -160,6 +187,51 @@ fn note_field(at: usize, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
     }
 }
 
+/// The function being built told the fact `of` in the field of the pass's facts at `field`: also
+/// while an answer is worked out.
+#[inline(always)]
+pub(super) fn told_field<T>(field: &T, of: impl FnOnce() -> Said) {
+    if recording() {
+        note_told(field as *const T as usize, of());
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn note_told(at: usize, of: Said) {
+    RECORDER.with_borrow_mut(|r| {
+        let what = r
+            .fields
+            .get(&at)
+            .copied()
+            .unwrap_or("a fact without a name");
+        r.open.last_mut().map(|(a, _)| a.told.insert((what, of)));
+    });
+}
+
+/// The function being built names function `f`, which its symbol says: what it does with its
+/// answers, not one of them.
+#[inline(always)]
+pub(super) fn called(f: FuncId) {
+    if on() {
+        note(|a| _ = a.told.insert(("callee", Said::Func(f))));
+    }
+}
+
+/// The function being built names a static that is one per program: `what` of `of`.
+#[inline(always)]
+pub(super) fn named(what: &'static str, of: impl FnOnce() -> Said) {
+    if recording() {
+        note_named(what, of());
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn note_named(what: &'static str, of: Said) {
+    note(|a| _ = a.told.insert((what, of)));
+}
+
 /// The function being built reads what no list of questions covers.
 #[inline]
 #[track_caller]
@@ -170,8 +242,8 @@ pub(super) fn own(why: &'static str) {
     }
 }
 
-/// What `find` finds, noted as the answer to `what` about `of`; how it was found isn't: a function
-/// depends on the answer alone.
+/// What `find` finds, noted as the answer to `what` about `of`; how it was found isn't, nor what
+/// that told: a function depends on the answer alone.
 #[inline(always)]
 pub(super) fn answer<T: Say>(what: &'static str, of: impl Say, find: impl FnOnce() -> T) -> T {
     answer_as(what, of, find, Say::say)
@@ -185,16 +257,22 @@ pub(super) fn answer_as<T>(
     find: impl FnOnce() -> T,
     say: impl FnOnce(&T) -> Said,
 ) -> T {
-    let noted = on();
-    if noted {
-        ON.set(false);
-    }
-    let found = find();
-    if noted {
-        ON.set(true);
-        note_asked(what, || of.say(), || say(&found));
-    }
+    // What finding it tells is told where it is asked first: whoever asks again tells it too.
+    let found = {
+        let _apart = on().then(apart);
+        find()
+    };
+    asked(what, || of.say(), || say(&found));
     found
+}
+
+/// Whether global `d` is stored as static data, and then what it is made of.
+pub(super) fn stored_def(d: DefId, stored: bool) -> Said {
+    Said::List(
+        (stored.then_some(Said::Content(d, true)))
+            .into_iter()
+            .collect(),
+    )
 }
 
 /// While it lives, nothing is noted: an answer is being worked out that is a question of its own.
@@ -220,12 +298,17 @@ pub struct FnAsked {
     pub own: Option<String>,
     /// `what, about what: the answer`, sorted.
     pub questions: Vec<String>,
+    /// What it told the counted types, sorted.
+    pub told: Vec<String>,
 }
 
 /// [`FnAsked`] of a program.
 #[derive(Clone, Debug, Default)]
 pub struct AskedProgram {
     pub functions: Vec<FnAsked>,
+    /// The functions of the passes before the last, which only find the counted types: what each
+    /// asked and told there.
+    pub earlier: Vec<Vec<FnAsked>>,
     /// The statics that are one per program and have other contents in another, by index: what
     /// each is, which code that names it means.
     pub statics: Vec<(u32, String)>,
@@ -241,15 +324,7 @@ impl super::Cx<'_> {
             out.push((id.0, text));
         };
         for (key, id) in &self.lay.vtables {
-            use super::VtableKey as K;
-            let (kind, of) = match key {
-                K::Class(t) => ("class", t.say()),
-                K::Disposed(t) => ("disposed", t.say()),
-                K::Impl(i, t) => ("impl", Said::List(vec![Said::Imp(*i), t.say()])),
-                K::Closure(i, t) => ("closure", Said::List(vec![Said::Imp(*i), t.say()])),
-                K::ClosureAny(i, t) => ("closure any", Said::List(vec![Said::Imp(*i), t.say()])),
-            };
-            role(*id, kind, of);
+            role(*id, "table", key.say());
         }
         for ((i, t, slot), id) in &self.lay.slot_tables {
             role(
@@ -261,11 +336,20 @@ impl super::Cx<'_> {
         for (key, id) in &self.lay.gen_tables {
             role(*id, "generator", key.say());
         }
+        for ((inst, targs), id) in self.all_dicts() {
+            role(id, "dictionary", (*inst, targs).say());
+        }
         for (d, id) in &self.lay.class_displays {
             role(*id, "display", d.say());
         }
         if let Some(id) = &self.module_desc {
             role(*id, "module", ().say());
+        }
+        for (t, id) in &self.cycle_descs {
+            role(*id, "cycle descriptor", t.say());
+        }
+        if let Some(id) = &self.cycle_table {
+            role(*id, "cycle descriptors", ().say());
         }
         if let Some(id) = &self.symbol_records.table {
             role(*id, "symbols", ().say());
@@ -276,7 +360,20 @@ impl super::Cx<'_> {
         out
     }
 
-    pub(super) fn said(&mut self, asked: FxHashMap<FuncId, Asked>) -> AskedProgram {
+    pub(super) fn said(
+        &mut self,
+        asked: FxHashMap<FuncId, Asked>,
+        earlier: Vec<Vec<FnAsked>>,
+    ) -> AskedProgram {
+        AskedProgram {
+            functions: self.said_by_functions(asked),
+            earlier,
+            statics: self.static_roles(),
+        }
+    }
+
+    /// [`FnAsked`] of each function of the pass.
+    pub(super) fn said_by_functions(&mut self, asked: FxHashMap<FuncId, Asked>) -> Vec<FnAsked> {
         // For the test of the comparison: a question left out, which must show.
         let dropped = std::env::var("VELT_ASKED_DROP").ok();
         let mut all: Vec<_> = asked.into_iter().collect();
@@ -303,10 +400,21 @@ impl super::Cx<'_> {
                 })
                 .collect();
             questions.sort();
+            let mut told: Vec<String> = (asked.told.iter())
+                .map(|(what, of)| {
+                    let mut text = format!("{what} ");
+                    if !self.spell_said(of, &mut text) {
+                        own.get_or_insert_with(|| text.clone());
+                    }
+                    text
+                })
+                .collect();
+            told.sort();
             out.push(FnAsked {
                 symbol,
                 own,
                 questions,
+                told,
             });
         }
         // Two functions of one symbol are told apart by a number later, in the order they were
@@ -319,20 +427,23 @@ impl super::Cx<'_> {
                 }
             }
         }
-        AskedProgram {
-            functions: out,
-            statics: self.static_roles(),
-        }
+        out
     }
 
     /// A print of what sema says of `d`, its types and definitions by name.
     fn content(&self, d: DefId, body: bool) -> crate::fingerprint::Fingerprint {
         let text = match self.hir.def(d) {
             Def::Fn(f) if body => format!("{f:?}"),
-            Def::Fn(f) => format!(
-                "{:?} {:?} {:?} {} {} {:?} {}",
-                f.params, f.ret, f.throws, f.is_async, f.is_generator, f.captures, f.generics
-            ),
+            Def::Fn(f) => {
+                // What the body does to each parameter is its callers' to know.
+                let effects = |p: &velt_sema::hir::Param| {
+                    (f.body.locals.get(p.local.0 as usize)).map(|l| (l.mutable, l.boxed, l.weak))
+                };
+                let effects: Vec<_> = f.params.iter().map(effects).collect();
+                let sig = (&f.params, effects, f.ret, f.throws, f.self_ty, f.generics);
+                let is = (f.is_async, f.is_generator, f.shares_captures);
+                format!("{sig:?} {is:?} {:?}", f.captures)
+            }
             d => format!("{d:?}"),
         };
         // `DefId(7)` and `TyId(7)` are this program's.
@@ -345,7 +456,7 @@ impl super::Cx<'_> {
             match n {
                 Some(n) if before.ends_with("DefId(") => {
                     out.push_str(before);
-                    out.push_str(&self.def_name(DefId(n)));
+                    out.push_str(&self.spelled_def(DefId(n)));
                 }
                 Some(n) if before.ends_with("TyId(") => {
                     out.push_str(before);
@@ -410,6 +521,15 @@ impl super::Cx<'_> {
         }
     }
 
+    /// `d` by name, also what symbols don't name.
+    fn spelled_def(&self, d: DefId) -> String {
+        match self.hir.def(d) {
+            Def::Global(g) => g.name.clone(),
+            Def::ExternFn(f) => format!("extern {}", f.name),
+            _ => self.def_name(d),
+        }
+    }
+
     /// Is `d` std's?
     fn std_def(&self, d: DefId) -> bool {
         let span = match self.hir.def(d) {
@@ -418,6 +538,7 @@ impl super::Cx<'_> {
             Def::Enum(e) => e.span,
             Def::Interface(i) => i.span,
             Def::Global(g) => g.span,
+            Def::ExternFn(f) => f.span,
             _ => velt_common::Span::DUMMY,
         };
         self.locs.as_ref().is_some_and(|m| m.is_std(span))
@@ -439,7 +560,7 @@ impl super::Cx<'_> {
     }
 
     /// Append the text of `said`; does it hold in every program?
-    fn spell_said(&self, said: &Said, out: &mut String) -> bool {
+    pub(super) fn spell_said(&self, said: &Said, out: &mut String) -> bool {
         use std::fmt::Write as _;
         match said {
             Said::Num(n) => _ = write!(out, "{n}"),
@@ -453,13 +574,6 @@ impl super::Cx<'_> {
             Said::Func(f) => {
                 let f = self.funcs.get(f.0 as usize).and_then(Option::as_ref);
                 out.push_str(f.map_or("?", |f| &f.symbol));
-            }
-            Said::File(f) => {
-                let start = velt_common::Span {
-                    file: velt_common::FileId(*f),
-                    ..velt_common::Span::DUMMY
-                };
-                return self.spell_said(&Said::At(start), out);
             }
             Said::Imp(i) => {
                 let i = self.hir.imp(*i);
@@ -480,7 +594,7 @@ impl super::Cx<'_> {
                 return std;
             }
             Said::Def(d) => {
-                out.push_str(&self.def_name(*d));
+                out.push_str(&self.spelled_def(*d));
                 return self.std_def(*d);
             }
             Said::List(l) => {
@@ -497,193 +611,5 @@ impl super::Cx<'_> {
             }
         }
         true
-    }
-}
-
-impl Say for crate::vir::Inline {
-    fn say(&self) -> Said {
-        Said::Num(*self as u64)
-    }
-}
-
-impl Say for AggId {
-    fn say(&self) -> Said {
-        Said::Agg(*self)
-    }
-}
-
-impl Say for Ty {
-    fn say(&self) -> Said {
-        match self {
-            Ty::Agg(a) => a.say(),
-            t => format!("{t:?}").say(),
-        }
-    }
-}
-
-impl Say for velt_sema::hir::PassMode {
-    fn say(&self) -> Said {
-        format!("{self:?}").say()
-    }
-}
-
-impl Say for super::impl_lookup::Fit {
-    fn say(&self) -> Said {
-        Said::List(vec![
-            Said::Imp(self.index),
-            self.ty.say(),
-            self.binds.as_slice().say(),
-        ])
-    }
-}
-
-impl Say for super::async_fn::AsyncInfo {
-    fn say(&self) -> Said {
-        (self.state, self.inputs.as_slice(), self.result, self.ctx).say()
-    }
-}
-
-impl<T: Say + ?Sized> Say for Rc<T> {
-    fn say(&self) -> Said {
-        (**self).say()
-    }
-}
-
-impl Say for () {
-    fn say(&self) -> Said {
-        Said::List(vec![])
-    }
-}
-
-impl Say for bool {
-    fn say(&self) -> Said {
-        Said::Num(u64::from(*self))
-    }
-}
-
-impl Say for u32 {
-    fn say(&self) -> Said {
-        Said::Num(u64::from(*self))
-    }
-}
-
-impl Say for i128 {
-    fn say(&self) -> Said {
-        self.to_string().say()
-    }
-}
-
-impl Say for velt_sema::hir::DynMember {
-    fn say(&self) -> Said {
-        let what = format!("{:?} {} {}", self.kind, self.name, self.rest);
-        (what, self.def, self.owner).say()
-    }
-}
-
-impl Say for u64 {
-    fn say(&self) -> Said {
-        Said::Num(*self)
-    }
-}
-
-impl Say for super::class_ids::ClassKey {
-    fn say(&self) -> Said {
-        (self.id, self.depth).say()
-    }
-}
-
-impl Say for super::class_order::Record {
-    fn say(&self) -> Said {
-        format!("{self:?}").say()
-    }
-}
-
-impl Say for usize {
-    fn say(&self) -> Said {
-        Said::Num(*self as u64)
-    }
-}
-
-impl Say for TyId {
-    fn say(&self) -> Said {
-        Said::Ty(*self)
-    }
-}
-
-impl Say for DefId {
-    fn say(&self) -> Said {
-        Said::Def(*self)
-    }
-}
-
-impl Say for str {
-    fn say(&self) -> Said {
-        Said::Text(self.into())
-    }
-}
-
-impl Say for String {
-    fn say(&self) -> Said {
-        self.as_str().say()
-    }
-}
-
-impl Say for velt_common::Span {
-    fn say(&self) -> Said {
-        Said::At(*self)
-    }
-}
-
-impl<T: Say> Say for Option<T> {
-    fn say(&self) -> Said {
-        Said::List(self.iter().map(Say::say).collect())
-    }
-}
-
-impl<T: Say> Say for [T] {
-    fn say(&self) -> Said {
-        Said::List(self.iter().map(Say::say).collect())
-    }
-}
-
-impl<T: Say> Say for Vec<T> {
-    fn say(&self) -> Said {
-        self.as_slice().say()
-    }
-}
-
-impl<T: Say + ?Sized> Say for &T {
-    fn say(&self) -> Said {
-        (**self).say()
-    }
-}
-
-impl<A: Say, B: Say, C: Say, D: Say> Say for (A, B, C, D) {
-    fn say(&self) -> Said {
-        Said::List(vec![self.0.say(), self.1.say(), self.2.say(), self.3.say()])
-    }
-}
-
-impl Say for velt_sema::hir::DecoratorTarget {
-    fn say(&self) -> Said {
-        Said::Unsaid
-    }
-}
-
-impl Say for super::boxing::CycleKey {
-    fn say(&self) -> Said {
-        Said::Unsaid
-    }
-}
-
-impl<A: Say, B: Say> Say for (A, B) {
-    fn say(&self) -> Said {
-        Said::List(vec![self.0.say(), self.1.say()])
-    }
-}
-
-impl<A: Say, B: Say, C: Say> Say for (A, B, C) {
-    fn say(&self) -> Said {
-        Said::List(vec![self.0.say(), self.1.say(), self.2.say()])
     }
 }

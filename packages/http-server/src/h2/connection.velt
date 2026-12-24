@@ -34,23 +34,23 @@ import {
   SETTINGS_MAX_HEADER_LIST_SIZE,
 } from "velt/net/http/h2";
 import { ClosedStreams } from "./closed";
+import { FarDoor } from "./door";
 import { H2Options } from "./options";
 import { H2Request } from "./request";
 import { H2Response } from "./response";
 import { CLOSED, H2Stream } from "./stream";
 import { frames } from "./inbound";
-import { expire, startHandlers } from "./streams";
+import { startHandlers } from "./streams";
 import { linger } from "../linger";
-import { ReadDeadline } from "../read_deadline";
-import { waitForInput } from "./wait";
+import { taken, takenOrDropped } from "../unsent";
+import { NO_DEADLINE, ReadDeadline } from "../read_deadline";
+import { deadlines, waitForInput } from "./wait";
 import { copyBytes } from "../bytes";
 
 /// Queued output beyond which the connection reads no more frames until the peer has read most
 /// of it: a peer that sends PINGs or requests but does not read the answers gets no more.
 const MAX_QUEUED: number = 1048576;
 const RESUME_QUEUED: number = 262144;
-/// No deadline.
-const MAX_TIME: i64 = 9007199254740991;
 
 /// One HTTP/2 connection.
 export class H2Connection {
@@ -63,6 +63,8 @@ export class H2Connection {
   streams: Map<i64, H2Stream> = new Map();
   /// Streams done with, for the next ones (their buffers are reused).
   pool: H2Stream[] = [];
+  /// Streams closed with some of their body unread, while their handlers run.
+  unread: H2Stream[] = [];
   /// The streams closed last.
   closed: ClosedStreams;
   /// Streams opened by the frames being processed, whose handlers start after them.
@@ -72,8 +74,11 @@ export class H2Connection {
   /// Streams in use: in `streams`, or reset with their handler still running (the concurrency
   /// limit counts these).
   inUse: i64 = 0;
-  /// The earliest deadline of a request body still arriving (`MAX_TIME`: none).
-  nextDeadline: i64 = MAX_TIME;
+  /// The earliest deadline of a request body still arriving, or of a response body waiting for
+  /// window (`NO_DEADLINE`: none).
+  nextDeadline: i64 = NO_DEADLINE;
+  /// It passed, and what had arrived is looked at first (`deadlines`).
+  graced: bool = false;
   /// The handler of each request: what it throws is answered inside it (`serveH2`).
   handler: (req: H2Request, res: H2Response) => Promise<void, never>;
 
@@ -120,6 +125,8 @@ export class H2Connection {
   stopped: AbortSignal;
   /// Aborted to end a wait for input early (a draining connection whose last stream ended).
   wakeLoop: AbortController | null = null;
+  /// How other tasks reach this one (h2/far_writer.velt, h2/far_reader.velt).
+  door: FarDoor = new FarDoor();
   /// One timer for the waits for input, and the signal of those made with streams (h2/wait.velt).
   waits: ReadDeadline = new ReadDeadline();
   busy: AbortSignal | null = null;
@@ -170,14 +177,11 @@ export class H2Connection {
     try {
       while (!this.done) {
         if (!preface) {
-          if (this.rlen - this.rpos >= PREFACE_LENGTH) {
-            if (!isPreface(this.rbuf, this.rpos)) {
-              this.fail(PROTOCOL_ERROR, "no connection preface");
-              break;
-            }
+          const whole = this.rlen - this.rpos >= PREFACE_LENGTH;
+          if (whole && isPreface(this.rbuf, this.rpos)) {
             this.rpos += PREFACE_LENGTH;
             preface = true;
-          } else if (!mayBePreface(this.rbuf, this.rpos, this.rlen)) {
+          } else if (whole || !mayBePreface(this.rbuf, this.rpos, this.rlen)) {
             this.fail(PROTOCOL_ERROR, "no connection preface");
             break;
           }
@@ -197,17 +201,17 @@ export class H2Connection {
             deferred = 0;
             startHandlers(this);
           }
-          if (this.nextDeadline <= Date.now()) {
-            expire(this);
-          }
           this.inBatch = false;
+          if (deadlines(this)) {
+            continue;
+          }
         }
         const queued = this.flush();
         if (this.done || (this.goingAway && this.inUse == 0)) {
           break;
         }
         if (queued > MAX_QUEUED) {
-          await this.conn.drained(RESUME_QUEUED);
+          await taken(this.conn, RESUME_QUEUED, this.opts.writeTimeout);
         }
         this.room(HEADER_LENGTH + MIN_MAX_FRAME_SIZE);
         const n = this.conn.tryRead(this.rbuf, this.rlen as number, this.rbuf.length as number);
@@ -232,6 +236,7 @@ export class H2Connection {
   /// every handler waited for, then the socket closed.
   private async finish() {
     this.done = true;
+    this.waits.close();
     const open: H2Stream[] = [];
     for (const s of this.streams.values()) {
       open.push(s);
@@ -259,6 +264,7 @@ export class H2Connection {
     } catch (e) {
       // Already gone.
     }
+    await takenOrDropped(this.conn, this.opts.writeTimeout);
     this.conn.close();
     // Nothing refers back to the connection now that no handler runs.
     this.streams.clear();
@@ -277,10 +283,26 @@ export class H2Connection {
     return this.conn.writeBytesLater(this.out.buf, 0, n as number);
   }
 
-  /// After a handler wrote frames outside a batch: they are queued now.
+  /// Stream `s` waits for window from now on: it is reset when the client opens none for
+  /// `writeTimeout` (`expire`), which a wait for input under way is told.
+  windowAwaited(s: H2Stream) {
+    const limit = this.opts.writeTimeout;
+    s.windowBy = limit > 0 ? (Date.now() as i64) + (limit as i64) : NO_DEADLINE;
+    if (s.windowBy < this.nextDeadline) {
+      this.nextDeadline = s.windowBy;
+      if (!this.inBatch) {
+        this.wakeLoop?.abort();
+      }
+    }
+  }
+
+  /// After a handler wrote frames outside a batch: they are queued now. A client that is gone is the
+  /// connection's to find (`run`), which then resets every stream.
   written() {
     if (!this.inBatch) {
-      this.flush();
+      try {
+        this.flush();
+      } catch (e) {}
     }
   }
 
@@ -308,9 +330,7 @@ export class H2Connection {
 
   /// A response completed: one unit of allowance back.
   earn() {
-    if (this.budget < 1000) {
-      this.budget++;
-    }
+    this.budget += this.budget < 1000 ? 1 : 0;
   }
 
   /// Forgets a stream the protocol is done with; its object goes back to the pool once its
@@ -322,6 +342,8 @@ export class H2Connection {
       s.state = CLOSED;
       if (!s.running) {
         this.recycle(s);
+      } else if (s.buffered > 0) {
+        this.unread.push(s);
       }
     }
   }
@@ -339,10 +361,7 @@ export class H2Connection {
       this.pool.push(s);
     }
     if (this.inUse == 0) {
-      const w = this.wakeLoop;
-      if (w != null) {
-        w.abort();
-      }
+      this.wakeLoop?.abort();
     }
   }
 
@@ -357,7 +376,7 @@ export class H2Connection {
   }
 
   /// Reads what has arrived already, without waiting: whether there was something.
-  private readMore(): bool {
+  readMore(): bool {
     this.room(HEADER_LENGTH + MIN_MAX_FRAME_SIZE);
     const n = this.conn.tryRead(this.rbuf, this.rlen as number, this.rbuf.length as number);
     if (n == null || n == 0) {

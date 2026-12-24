@@ -19,6 +19,9 @@
 //!   ([`Container`]), which may hold elements of any type, is passed as a copy holding them
 //!   boxed, written back into the caller's container when the call returns (the prelude
 //!   helpers of std/lang/hooks);
+//! - a generic method takes the call's own type arguments and passes them on: what mentions them
+//!   alone needs no conversion. One whose types don't convert (`[A, K]`) stops the program, and a
+//!   program that calls it is refused (`generic_override_sites::check_adapters`);
 //! - another parameter type holding `unknown` (`Box<unknown>`) refuses the conversion, with the
 //!   reason in the mismatch's note ([`FnCx::adapt_refusal`]).
 //!
@@ -38,7 +41,9 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::callback::synth;
-use super::iface_adapt_slots::{adapter_method, fields_ok, unresolved_slot, AdapterParts};
+use super::iface_adapt_slots::{
+    adapter_method, adapter_stub, fields_ok, forwards, unresolved_slot, AdapterParts,
+};
 use crate::any::Dynamic;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::Ctx;
@@ -62,8 +67,7 @@ pub(super) struct SlotSig {
     pub name: String,
     pub params: Vec<ParamSig>,
     pub ret: TyId,
-    /// The method's own type parameters: a generic method has no table entry and is never
-    /// called through an interface value, so its slot needs no adapting (`adapter_stub`).
+    /// How many type parameters the method has of its own.
     pub own: u32,
 }
 
@@ -98,11 +102,8 @@ fn open(cx: &Ctx, t: TyId, generic: bool) -> bool {
 }
 
 /// Does `t` mention a type parameter?
-pub(super) fn has_params(cx: &Ctx, t: TyId) -> bool {
-    let mut found = false;
-    cx.ty
-        .visit(t, &mut |k| found |= matches!(k, TyKind::Param(_)));
-    found
+pub(crate) fn has_params(cx: &Ctx, t: TyId) -> bool {
+    cx.ty.mentions_param(t)
 }
 
 /// A container parameter type the adapter passes as a copy of boxed elements, written back
@@ -192,6 +193,9 @@ pub(super) struct Mode {
     pub seen: Vec<AdapterKey>,
     pub why: Option<String>,
     pub generic: bool,
+    /// Deciding a generic method's slot, whose types may mention its own type parameters: they stay
+    /// what they are, and only those are type parameters outside a generic adapter.
+    pub own_params: bool,
     pub in_fn: bool,
 }
 
@@ -231,7 +235,7 @@ pub(super) fn adaptable(
     let generic = m.generic;
     let arg_ok = |cx: &mut Ctx, a: TyId, b: TyId| match is_dynamic_arg(cx, b) {
         true => !generic || matches!(cx.ty.kind(a), TyKind::Param(_)) || !has_params(cx, a),
-        false => a == b || (!generic && has_member(cx, b, a)),
+        false => a == b || [a, b].contains(&cx.ty.never) || (!generic && has_member(cx, b, a)),
     };
     if from.len() != to.len()
         || from == to
@@ -291,22 +295,22 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
     if from == to {
         return !cx.ty.has_error(from);
     }
-    if open(cx, from, m.generic) || open(cx, to, m.generic) {
+    let params = m.generic || m.own_params;
+    if open(cx, from, params) || open(cx, to, params) {
         return false;
     }
+    // No value is a `never`: what gives one never returns, and a call that would pass one stops
+    // (`adapt_value`).
+    if from == cx.ty.never || to == cx.ty.never {
+        return true;
+    }
     if cx.dynamic(to).is_some() {
-        return !matches!(
-            cx.ty.kind(from),
-            TyKind::Promise(..) | TyKind::Unit | TyKind::Never
-        );
+        return !matches!(cx.ty.kind(from), TyKind::Promise(..) | TyKind::Unit);
     }
     if cx.dynamic(from).is_some() {
         let t = cx.display(to);
         let reason = match cx.ty.kind(to) {
-            // A `never` parameter (`serialize(v: T)` at `T = never`) takes no value: a call
-            // reaching it through the adapter throws, as converting any value to `never` does.
-            TyKind::Never if param => None,
-            TyKind::Promise(..) | TyKind::Unit | TyKind::Never => return false,
+            TyKind::Promise(..) | TyKind::Unit => return false,
             // Checked by the call to hold an implementation, as `v as Box` of an `any` is.
             TyKind::Dyn(..) => None,
             TyKind::FnPtr { .. } => Some(format!(
@@ -336,6 +340,9 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
     }
     if let (Some(a), Some(b)) = (cx.ty.opt_payload(from), cx.ty.opt_payload(to)) {
         return cx.ty.nothing_of(from) == cx.ty.nothing_of(to) && value_ok(cx, a, b, false, m);
+    }
+    if cx.seen_at_never(from, to) {
+        return true;
     }
     match (cx.ty.kind(from).clone(), cx.ty.kind(to).clone()) {
         (
@@ -443,8 +450,11 @@ impl FnCx<'_, '_> {
         }
         // Inside a generic adapter, a value over its type parameters: an instance of the
         // generic adapter to `to` (`iface_adapt_dynamic`).
-        let (a, type_args) = match from.iter().any(|t| has_params(self.cx, *t)) {
-            true => match self.dynamic_adapter_at(iface, from, to, span) {
+        let open = |s: &Self| from.iter().chain(to).any(|t| has_params(s.cx, *t));
+        let (a, type_args) = match open(self) {
+            true => match (self.dynamic_adapter_at(iface, from, to, span))
+                .or_else(|| self.never_adapter(iface, from, to, span))
+            {
                 Some(found) => found,
                 None => return Err(h),
             },
@@ -511,28 +521,24 @@ impl FnCx<'_, '_> {
         generics: u32,
         span: Span,
     ) -> Adapter {
-        // A generic method called through the adapter would need the call's type arguments
-        // forwarded: checked once every body is (`generic_override_sites::check_adapters`).
-        self.cx.adapter_uses.push((iface, span));
         let key = (iface, from.to_vec(), to.to_vec());
         if let Some(&a) = self.cx.iface_adapters.get(&key) {
             if intact(self.cx, a) {
+                let parts = self.adapter_parts(a.def, (iface, from, to), generics, span);
+                self.note_adapter_use(&parts);
                 return a;
             }
         }
         let inner = self.cx.ty.intern(TyKind::Dyn(iface, from.to_vec()));
-        let iname = self
-            .cx
-            .iface(iface)
-            .map_or(String::new(), |i| i.name.clone());
+        let iname = (self.cx.iface(iface)).map_or(String::new(), |i| i.name.clone());
         let d = self.cx.hidden_struct_def(
             &format!("{iname} adapter"),
             &[("inner".to_string(), inner)],
             generics as usize,
             self.module,
         );
-        let params = (0..generics).map(|i| self.cx.ty.param(i)).collect();
-        let self_ty = self.cx.ty.intern(TyKind::Adt(d, params));
+        let parts = self.adapter_parts(d, (iface, from, to), generics, span);
+        let self_ty = parts.self_ty;
         // A counted box: a share of the converted value is another reference to the same
         // adapter, so every copy reaches the one wrapped value (a copy of the adapter would
         // clone it, and a class instance with it).
@@ -552,24 +558,14 @@ impl FnCx<'_, '_> {
         };
         self.cx.iface_adapters.insert(key, a);
         let sigs = slot_sigs(self.cx, iface).unwrap_or_default();
-        let parts = AdapterParts {
-            def: d,
-            self_ty,
-            inner,
-            iface,
-            iname,
-            from: from.to_vec(),
-            to: to.to_vec(),
-            generics,
-            module: self.module,
-            span,
-        };
         let methods = sigs
             .iter()
             .enumerate()
             .map(|(slot, s)| match s.own {
-                0 => adapter_method(self.cx, &parts, slot as u32, s, false),
-                own => super::iface_adapt_slots::adapter_stub(self.cx, &parts, s, own),
+                own if own > 0 && !forwards(self.cx, &parts, s) => {
+                    adapter_stub(self.cx, &parts, s, own)
+                }
+                _ => adapter_method(self.cx, &parts, slot as u32, s, false),
             })
             .collect();
         self.cx.impls[a.impl_index as usize].methods = methods;
@@ -587,7 +583,46 @@ impl FnCx<'_, '_> {
         self.cx.note_method_adapter(a.impl_index, parts.clone());
         // The dispatch groups gain the new methods (`throws/groups.rs`): built again on next use.
         self.cx.groups = None;
+        self.note_adapter_use(&parts);
         a
+    }
+
+    fn adapter_parts(
+        &mut self,
+        def: DefId,
+        (iface, from, to): (DefId, &[TyId], &[TyId]),
+        generics: u32,
+        span: Span,
+    ) -> AdapterParts {
+        let params = (0..generics).map(|i| self.cx.ty.param(i)).collect();
+        let name = self.cx.iface(iface).map(|i| i.name.clone());
+        AdapterParts {
+            def,
+            self_ty: self.cx.ty.intern(TyKind::Adt(def, params)),
+            inner: self.cx.ty.intern(TyKind::Dyn(iface, from.to_vec())),
+            iface,
+            iname: name.unwrap_or_default(),
+            from: from.to_vec(),
+            to: to.to_vec(),
+            generics,
+            module: self.module,
+            span,
+        }
+    }
+
+    /// Notes a conversion through the adapter `p` where a generic method of the interface can't
+    /// be passed on: whether the program calls one is known once every body is checked
+    /// (`generic_override_sites::check_adapters`).
+    fn note_adapter_use(&mut self, p: &AdapterParts) {
+        let generic = (self.cx.iface(p.iface))
+            .is_some_and(|i| i.methods.iter().any(|m| !m.generics.names.is_empty()));
+        if !generic {
+            return;
+        }
+        let sigs = slot_sigs(self.cx, p.iface).unwrap_or_default();
+        if (sigs.iter()).any(|s| s.own > 0 && !forwards(self.cx, p, s)) {
+            self.cx.adapter_uses.push((p.iface, p.span));
+        }
     }
 
     /// `h` converted to `to` inside an adapter's method (`adapting`): unchanged, checked out of
@@ -598,7 +633,7 @@ impl FnCx<'_, '_> {
         }
         // An argument for a `never` parameter: no value is one, so the call stops with a
         // `TypeError`, as a failed conversion of an `any` does.
-        if to == self.cx.ty.never && self.cx.dynamic(h.ty).is_some() {
+        if to == self.cx.ty.never {
             let span = h.span;
             let msg = self.str_lit(
                 "TypeError: a value was passed where the interface takes `never`",

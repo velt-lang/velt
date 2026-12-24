@@ -41,6 +41,7 @@ impl FnCx<'_, '_> {
         }
         if let Some(note) = self.narrowing_note(t) {
             d = d.with_note(note);
+            self.cx.ask_told_apart(t);
         }
         if matches!(self.cx.ty.kind(t), hir::TyKind::Op(hir::TyOp::Intersect, _)) {
             d = d.with_note(

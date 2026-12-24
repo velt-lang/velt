@@ -17,6 +17,7 @@ use super::fill_defaults::{
 };
 use super::forwarders::{synth_method, Host, Target};
 use super::lookup::{lookup_method, Found};
+use super::short_overrides::{may_widen, plain, Takes};
 use crate::ctx::Ctx;
 use crate::defs::{MethodRef, RetSource};
 use crate::hir::{AdtKind, DefId, TyId};
@@ -94,6 +95,10 @@ fn overridden_methods(cx: &mut Ctx, adts: &[DefId]) -> (Overridden, Overrides) {
             let name = &m.decl.sig.name;
             let module = cx.adt(d).expect("ICE: adt").module;
             let key = cx.method_key(module, name, m.is_setter);
+            if m.is_static && m.is_override && base_static(cx, d, &key) {
+                // `static override make()`: a static is found by the class it is called on.
+                continue;
+            }
             let implements = !m.is_static && implements_abstract(cx, d, &key);
             if !m.is_override && !implements && (m.is_static || !std_override(cx, d, &key)) {
                 continue;
@@ -139,6 +144,25 @@ fn overridden_methods(cx: &mut Ctx, adts: &[DefId]) -> (Overridden, Overrides) {
 /// without it.
 fn std_override(cx: &Ctx, d: DefId, key: &str) -> bool {
     introducer(cx, d, key).is_some_and(|o| cx.declared_in_std(o))
+}
+
+/// Does an ancestor of `d` declare the static method `name`?
+fn base_static(cx: &Ctx, d: DefId, name: &str) -> bool {
+    let mut cur = base_of_def(cx, d);
+    // A class that extends itself is reported elsewhere.
+    for _ in 0..64 {
+        let Some(c) = cur else { break };
+        let own = cx.adt(c).is_some_and(|a| {
+            let key = crate::defs::static_key(name);
+            let m = a.methods.get(&key).or_else(|| a.methods.get(name));
+            m.is_some_and(|m| m.is_static)
+        });
+        if own {
+            return true;
+        }
+        cur = base_of_def(cx, c);
+    }
+    false
 }
 
 /// The ancestor of `d` (excluding `d`) that first declares the instance method `name` without
@@ -210,8 +234,8 @@ impl Vtable {
 
 /// How an override that needs a slot of its own differs from the method it overrides.
 enum Apart {
-    /// It takes only the first parameters, this many (`short_overrides`).
-    Shorter(usize),
+    /// It takes only the first parameters, or wider ones (`short_overrides`).
+    Shorter(super::short_overrides::Takes),
     /// Its result converts to that method's (`narrow_overrides`).
     Narrower(super::narrow_overrides::Narrower),
 }
@@ -360,8 +384,8 @@ fn own_methods(
                 (Some(slot), Some((f, apart))) => {
                     let entry = vt.entries.len() as u32;
                     let base = match apart {
-                        Apart::Shorter(take) => {
-                            super::short_overrides::adapter(cx, d, mref.def, f, (entry, take))
+                        Apart::Shorter(takes) => {
+                            super::short_overrides::adapter(cx, d, mref.def, f, (entry, takes))
                         }
                         Apart::Narrower(n) => super::narrow_overrides::adapter(
                             cx,
@@ -661,10 +685,16 @@ fn check_override_sig(
     };
     let narrower = super::narrow_overrides::narrower(cx, (d, m.def), base.def(), br);
     let narrower = narrower.filter(|_| !fills);
+    // A promise of a narrower value converts, its errors being those of the base method's.
+    let narrower = match super::covariant::promise_as(cx, mr, br) {
+        Some(p) => narrower.filter(|_| p == br || cx.unify_promise_results((p, ms), (br, bs))),
+        None => narrower,
+    };
     let ret_ok = narrower.is_some()
         || cx.unify_promise_results((mr, ms), (br, bs))
         || super::ret_infer::override_ret(cx, (m.def, base.def()), &args, (mr, br), at);
     let shorter = super::short_overrides::takes_first(cx, (m.def, &mp), (base.def(), &bp));
+    let takes = Takes::first(shorter.unwrap_or(bp.len()));
     let params_ok = shorter.is_some() || cx.same_params(&mp, &bp);
     if !params_ok || !ret_ok || mg != bg {
         let mut d = Diagnostic::error(message, name.span);
@@ -676,19 +706,32 @@ fn check_override_sig(
         } else if let Some(note) = cx.mutable_param_note(&mp, &bp) {
             d = d.with_note(note);
         }
-        if params_ok && mg == bg && !fills {
-            // Whether the result converts is known once bodies are checked.
-            let n = super::narrow_overrides::later(cx, (class, m.def), base.def(), br, &d);
+        // Whether the parameters or the result convert is known once bodies are checked.
+        let takes = match params_ok {
+            true => Some(takes),
+            false => {
+                let b = base.def();
+                let rest = cx.fn_info(b).rest;
+                let forwards = plain(cx, b) && !cx.fn_info(b).returns_this();
+                (forwards.then(|| may_widen(cx, (m.def, &mp), (&bp, rest), &d))).flatten()
+            }
+        };
+        if let (Some(takes), true, false) = (takes, mg == bg, fills) {
+            if narrower.is_none() && ret_ok {
+                return Some(Apart::Shorter(takes));
+            }
+            let n = narrower
+                .or_else(|| super::narrow_overrides::later(cx, (class, m.def), base.def(), br, &d));
             if let Some(n) = n {
-                return Some(Apart::Narrower(n.taking(shorter.unwrap_or(bp.len()))));
+                return Some(Apart::Narrower(n.taking(takes)));
             }
         }
         cx.error(d);
         return None;
     }
     match narrower {
-        Some(n) => Some(Apart::Narrower(n.taking(shorter.unwrap_or(bp.len())))),
-        None => shorter.map(Apart::Shorter),
+        Some(n) => Some(Apart::Narrower(n.taking(takes))),
+        None => shorter.map(|_| Apart::Shorter(takes)),
     }
 }
 

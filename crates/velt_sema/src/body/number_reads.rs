@@ -23,6 +23,7 @@ use super::FnCx;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, ExprKind as H, FloatTy, LitValue, TyId, TyKind};
+use crate::type_walk::Walked;
 
 /// What a check notes about `f32`s joined with numbers (module docs).
 #[derive(Default, Clone)]
@@ -54,6 +55,14 @@ impl crate::units::codec::unit::Fresh for NumberJoins {
             + self.math.len();
         format!("{n} notes")
     }
+}
+
+/// Has this check read an `f32` where the next could read a number, or the other way?
+pub(crate) fn noted(cx: &Ctx) -> bool {
+    let j = &cx.number_joins;
+    [&j.found, &j.joined, &j.arrays, &j.math]
+        .iter()
+        .any(|v| !v.is_empty())
 }
 
 /// The expressions to read as numbers in the next check, taken.
@@ -209,16 +218,26 @@ impl FnCx<'_, '_> {
 
     /// May a value of type `t` be an `f32`, or an array, a tuple or an object holding one?
     pub(crate) fn may_hold_f32(&self, t: TyId) -> bool {
-        match self.cx.ty.kind(t) {
+        self.holds_f32(t, &mut Walked::default())
+    }
+
+    fn holds_f32(&self, t: TyId, walked: &mut Walked<()>) -> bool {
+        // A type walked before holds none: the first `f32` found ends the walk.
+        if walked.known(t).is_some() {
+            return false;
+        }
+        let found = match self.cx.ty.kind(t) {
             TyKind::Float(f) => *f == FloatTy::F32,
-            TyKind::Array(x) | TyKind::Option(x, _) => self.may_hold_f32(*x),
-            TyKind::Tuple(xs) => xs.iter().any(|&x| self.may_hold_f32(x)),
-            TyKind::Adt(_, xs) if !xs.is_empty() => xs.iter().any(|&x| self.may_hold_f32(x)),
+            TyKind::Array(x) | TyKind::Option(x, _) => self.holds_f32(*x, walked),
+            TyKind::Tuple(xs) => xs.iter().any(|&x| self.holds_f32(x, walked)),
+            TyKind::Adt(_, xs) if !xs.is_empty() => xs.iter().any(|&x| self.holds_f32(x, walked)),
             TyKind::Adt(d, _) => self.cx.adt(*d).is_some_and(|a| {
                 matches!(a.kind, hir::AdtKind::Anon) && a.fields.iter().any(|f| self.is_f32(f.ty))
             }),
             _ => false,
-        }
+        };
+        walked.done(t, ());
+        found
     }
 
     fn note_joined(&mut self, places: impl IntoIterator<Item = Span>) {

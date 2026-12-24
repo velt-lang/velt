@@ -12,7 +12,9 @@
 //! moves the object or changes it while being evaluated. A closure that assigns the variable or
 //! takes the object over keeps the conflict (`modifies_capture`, after the call is checked). A
 //! closure that changes its own param may change the object through it too (`grid.forEach((row)
-//! => row.push(grid.length))`): that is what the `const` form does as well.
+//! => row.push(grid.length))`): that is what the `const` form does as well. So may one that calls a
+//! changing method of a captured interface value (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517).
+//! For a class instance or an array that holds only where the callee just keeps the closure.
 
 use super::uses::{Access, Use};
 use super::ArgUses;

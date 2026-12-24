@@ -13,6 +13,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::eval_effects::Effects;
+use super::generic_instance::Tested;
 use crate::body::places::quiet_place;
 use crate::body::{FnCx, Want};
 use crate::ctx::{Ctx, Item};
@@ -245,6 +246,10 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
+        let s = match self.open_instance_test(s, Tested::Class(class), span) {
+            Ok(test) => return test.unwrap_or_else(|| self.error_expr(span)),
+            Err(s) => s,
+        };
         if !self.testable_instance(s.ty) {
             let tn = self.cx.display(s.ty);
             self.cx.err(
@@ -378,6 +383,10 @@ impl FnCx<'_, '_> {
             Ok(test) => return test,
             Err(s) => self.without_trap_vars(s),
         };
+        let s = match self.open_instance_test(s, Tested::Class(class), span) {
+            Ok(test) => return test.unwrap_or_else(|| self.error_expr(span)),
+            Err(s) => s,
+        };
         let sty = s.ty;
         let inner = self.cx.ty.core(sty).unwrap_or(sty);
         let candidates = self.cx.union_members(inner).unwrap_or_else(|| vec![inner]);
@@ -407,39 +416,6 @@ impl FnCx<'_, '_> {
             && args.is_empty()
             && !self.env.params.contains(&path[0].name)
             && self.instanceof_class_quiet(ty).is_none()
-    }
-
-    /// `x instanceof Promise`: tests for the promise member of a union (a promise type is
-    /// always one, anything else never).
-    fn promise_test(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
-        if self.cx.ty.is_bottom(s.ty) {
-            return self.bottom_operand(vec![], s, span);
-        }
-        // An `any`, `unknown` or `object` holds a promise when its table is a promise's (#924).
-        if self.cx.dynamic(s.ty).is_some() {
-            let b = self.cx.ty.bool_;
-            return self.intrinsic(hir::Intrinsic::AnyIsPromise, vec![s], b, span);
-        }
-        let pred = |cx: &Ctx, t: TyId| cx.ty.promise_payload(t).is_some();
-        let inner = self.cx.ty.core(s.ty).unwrap_or(s.ty);
-        // A value of one type that is not a promise (`5 instanceof Promise`).
-        let single = (self.cx.union_def(inner).is_none() && !pred(self.cx, inner))
-            .then(|| self.cx.display(s.ty));
-        let test = self.type_test(s, &pred, &|_| false, span);
-        if let Some(what) = test.never_msg {
-            self.cx.err(
-                format!(
-                    "this `instanceof` test is always false: no member of {what} is a `Promise`"
-                ),
-                span,
-            );
-        } else if let Some(t) = single {
-            self.cx.err(
-                format!("this `instanceof` test is always false: `{t}` is not a `Promise`"),
-                span,
-            );
-        }
-        test.expr
     }
 
     pub(super) fn class_def_name(&self, d: DefId) -> String {

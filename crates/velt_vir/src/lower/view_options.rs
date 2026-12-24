@@ -9,6 +9,7 @@
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
+use super::glue::VtableKey;
 use super::FnLower;
 use crate::vir::{Callee, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -119,7 +120,37 @@ impl FnLower<'_, '_> {
     /// code writes one (`null!`)? Only there: a test of each such value costs time.
     pub(super) fn parts_hold_view(&mut self, t: TyId) -> bool {
         self.cx.hir.nothing_slots()
-            && (self.nothing_impl(t).is_some() || self.nothing_part(t).is_some())
+            && (self.nothing_impl(t).is_some()
+                || self.nothing_table_type(t).is_some()
+                || self.nothing_part(t).is_some())
+    }
+
+    /// The type whose glue the table of a view of a nothing behind the interface `t` has
+    /// (glue/vtable.rs `VtableKey::Nothing`), once some literal nothing asked for that table
+    /// (`note_nothing_iface`).
+    fn nothing_table_type(&mut self, t: TyId) -> Option<TyId> {
+        if !self.iface_holds_view(t) {
+            return None;
+        }
+        self.cx.nothing_carrier().filter(|&c| self.holds_view(c))
+    }
+
+    /// In `AnyTo` of `a` to the interface `ty`, where `a` is a literal nothing (`null!`, `null as
+    /// any`): from the next pass on interface values may hold a view of it, also where no class
+    /// that implements the interface may (an object literal implements it, #5855).
+    pub(super) fn note_nothing_iface(&mut self, a: &hir::Expr, ty: TyId) {
+        let hir::ExprKind::ToDyn { expr, .. } = &a.kind else {
+            return;
+        };
+        let nothing = matches!(expr.kind, hir::ExprKind::Lit(hir::Lit::Null));
+        if !nothing || !self.cx.hir.nothing_slots() || !self.method_iface(ty) {
+            return;
+        }
+        if self.nothing_impl(ty).is_none() {
+            if let Some(carrier) = self.cx.nothing_carrier() {
+                self.cx.note_proxy_target(carrier);
+            }
+        }
     }
 
     /// An implementation of the interface `t` by a class whose values may be a view of a nothing:
@@ -149,7 +180,10 @@ impl FnLower<'_, '_> {
         }
         let n = self.cx.enum_def(d).variants.len() as u32;
         (0..n).find_map(|v| match self.cx.variant_tys(t, v).as_slice() {
-            [m] => (self.holds_view(*m) || self.nothing_impl(*m).is_some()).then_some((v, *m)),
+            [m] => (self.holds_view(*m)
+                || self.nothing_impl(*m).is_some()
+                || self.nothing_table_type(*m).is_some())
+            .then_some((v, *m)),
             _ => None,
         })
     }
@@ -194,6 +228,11 @@ impl FnLower<'_, '_> {
                 self.take_temp(&p.clone());
             }
             return v;
+        }
+        if let Some(carrier) = self.nothing_table_type(t) {
+            let table = self.vtable_addr(VtableKey::Nothing(carrier));
+            let v = self.build_agg(t, vec![view, table]);
+            return self.take_owned(v);
         }
         match self.nothing_part(t) {
             Some((k, m)) => {

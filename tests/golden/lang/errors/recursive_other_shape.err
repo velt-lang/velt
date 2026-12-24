@@ -1,0 +1,12 @@
+recursive_other_shape.velt:39:14: error: mismatched types
+  = note: expected B, found A
+recursive_other_shape.velt:40:14: error: mismatched types
+  = note: expected C, found A
+recursive_other_shape.velt:41:14: error: mismatched types
+  = note: expected D, found A
+recursive_other_shape.velt:42:14: error: mismatched types
+  = note: expected E, found A
+recursive_other_shape.velt:43:14: error: mismatched types
+  = note: expected G, found A
+recursive_other_shape.velt:65:16: error: mismatched types
+  = note: expected Str, found Num

@@ -11,7 +11,79 @@ use super::operand::proj;
 use super::FnLower;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
+/// What an element or a field is reached for; an assignment's target with its `view_writes_mark`.
+#[derive(Clone, Copy)]
+pub(super) enum Reach {
+    Read,
+    /// A target whose old value is read: on the way to the one stored to, or `x += 1`.
+    Through(usize),
+    /// The target of `place = value` itself: the old value is replaced unread.
+    Store(usize),
+}
+
+impl Reach {
+    fn mark(self) -> Option<usize> {
+        match self {
+            Reach::Read => None,
+            Reach::Through(mark) | Reach::Store(mark) => Some(mark),
+        }
+    }
+
+    fn sync(self, at: Operand) -> ViewSync {
+        match self {
+            Reach::Store(_) => ViewSync::Store(at),
+            Reach::Read | Reach::Through(_) => ViewSync::Slots(vec![at]),
+        }
+    }
+}
+
+impl ViewSync {
+    /// The one element the access reaches, where it reaches one.
+    pub(super) fn one(&self) -> Option<&Operand> {
+        match self {
+            ViewSync::Store(i) => Some(i),
+            ViewSync::Slots(at) if at.len() == 1 => at.first(),
+            _ => None,
+        }
+    }
+}
+
 impl FnLower<'_, '_> {
+    /// [`ViewSync::Store`] of the view object `v` of elements `e`; `caught`: a `catch` of this
+    /// function takes a `TypeError`.
+    pub(super) fn view_store_sync(&mut self, v: Operand, e: TyId, i: Operand, caught: bool) {
+        let (view, i) = (ty::ArrayView::arg(v.clone()), ty::USize::arg(i));
+        if caught {
+            let ok = hooks::array_view_check_set(self, [e], view, i);
+            let ok = ok.emit(self).op();
+            self.view_checked(v, e, ok, |_| {});
+        } else {
+            _ = hooks::array_view_sync_set(self, [e], view, i).emit(self);
+        }
+    }
+
+    /// Field `index` of the struct or tuple of type `bty` at `bp`, as an assignment target (with
+    /// `barrier`: its owner is written back or locked); `store`: the one stored to, whose old
+    /// value a tuple view needn't read.
+    pub(super) fn field_target(
+        &mut self,
+        bp: &Place,
+        bty: TyId,
+        index: u32,
+        barrier: bool,
+        store: bool,
+    ) -> Place {
+        if barrier {
+            self.field_target_barrier(bp, bty, index);
+        }
+        if !store || !self.cx.tuple_view(bty) {
+            return self.field_place(bp, bty, index);
+        }
+        let at = Operand::Const(vir::Const::Int(i128::from(index)), Ty::U64);
+        let value = self.content_with(bp, bty, ViewSync::Store(at));
+        proj(&value, Proj::Field(self.cx.vir_field(bty, index)))
+    }
+
     /// The index operand `i` (of VIR type `ity`) as the `u64` the view helpers take.
     pub(super) fn view_index(&mut self, i: Operand, ity: Ty) -> Operand {
         let iu = self.cast_to(i, ity, Ty::U64);
@@ -29,7 +101,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The contents of the array at `arr` of type `t` for a read (or, with `mark`, an
+    /// The contents of the array at `arr` of type `t` for a read (or, as `reach` says, an
     /// assignment target) of element `index`, whose value `given` may hold already: the index
     /// is evaluated first (as JavaScript does, so `v[i++]` too), then a view brings only that
     /// element up to date. Answers the index's value when it is evaluated here.
@@ -39,7 +111,7 @@ impl FnLower<'_, '_> {
         t: TyId,
         index: &hir::Expr,
         given: Option<Operand>,
-        mark: Option<usize>,
+        reach: Reach,
     ) -> (Place, Option<Operand>) {
         if !self.cx.array_view(t) {
             return (self.content(arr, t), given);
@@ -50,22 +122,22 @@ impl FnLower<'_, '_> {
         };
         let ity = self.vty(index.ty);
         let iu = self.view_index(i.clone(), ity);
-        if let Some(mark) = mark {
+        if let Some(mark) = reach.mark() {
             self.view_write_at(mark, t, iu.clone());
         }
-        let c = self.content_with(arr, t, ViewSync::Slots(vec![iu]));
+        let c = self.content_with(arr, t, reach.sync(iu));
         (c, Some(i))
     }
 
     /// The element `index` (whose value `given` may hold already) of the array at `arr` of type
-    /// `t`, bounds-checked at `span`, as an assignment target (`mark`: `view_writes_mark`).
+    /// `t`, bounds-checked at `span`, as an assignment target.
     pub(super) fn index_target(
         &mut self,
         arr: &Place,
         t: TyId,
         index: &hir::Expr,
         given: Option<Operand>,
-        mark: usize,
+        reach: Reach,
         span: velt_common::Span,
     ) -> Place {
         let given = match self.cx.array_view(t) {
@@ -73,11 +145,11 @@ impl FnLower<'_, '_> {
             false => given,
         };
         let prev = self.enter_span(span);
-        let p = match self.view_index_elem(arr, t, index, given.clone(), Some(mark)) {
+        let p = match self.view_index_elem(arr, t, index, given.clone(), reach, None) {
             Some(p) => p,
             None => {
                 self.restore_loc(prev);
-                let (arr, i) = self.index_content(arr, t, index, given, Some(mark));
+                let (arr, i) = self.index_content(arr, t, index, given, reach);
                 let i = i.unwrap_or_else(|| self.expr(index));
                 let ity = self.vty(index.ty);
                 self.enter_span(span);
@@ -89,17 +161,20 @@ impl FnLower<'_, '_> {
     }
 
     /// The element `index` (whose value `given` may hold already) of the array at `arr` of the
-    /// view type `t`, bounds-checked, for a read (or, with `mark`, an assignment target); `None`
+    /// view type `t`, bounds-checked, for a read (or, as `reach` says, an assignment target); `None`
     /// for any other array type.
     /// A view's own header has length 0, so an index below the header's length is a plain
     /// array's element, reached as in any array; only past it is the view bit tested.
+    /// An index equal to the array's length (a view's: its original's) goes to `at_len`, when
+    /// given (`assign_at_length`, #5902).
     pub(super) fn view_index_elem(
         &mut self,
         arr: &Place,
         t: TyId,
         index: &hir::Expr,
         given: Option<Operand>,
-        mark: Option<usize>,
+        reach: Reach,
+        at_len: Option<vir::BlockId>,
     ) -> Option<Place> {
         if !self.cx.array_view(t) {
             return None;
@@ -110,7 +185,7 @@ impl FnLower<'_, '_> {
         };
         let ity = self.vty(index.ty);
         let iu = self.view_index(i.clone(), ity);
-        if let Some(mark) = mark {
+        if let Some(mark) = reach.mark() {
             self.view_write_at(mark, t, iu.clone());
         }
         let e = self.elem_ty(t);
@@ -129,11 +204,36 @@ impl FnLower<'_, '_> {
         self.assign(ep.clone(), Rvalue::Use(a));
         self.goto(done);
         self.switch_to(slow);
-        if mark.is_some() {
+        if reach.mark().is_some() {
             self.undefined_set_at(&hdr, t, i.clone(), ity);
         }
-        let m = self.view_inline(hdr, t, ViewSync::Slots(vec![iu]));
-        let p = self.elem_place_checked(&m, t, i, ity);
+        let m = self.view_inline(hdr, t, reach.sync(iu.clone()));
+        if let Some(at_len) = at_len {
+            // The mirror now holds each element up to `i` the original has: only an index it
+            // doesn't hold may be the length, which a view asks its original for.
+            let len = Operand::Copy(proj(&m, Proj::Field(1)));
+            let held = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, iu.clone(), len));
+            let (inside, out) = (self.new_block(), self.new_block());
+            self.branch(held, inside, out);
+            self.switch_to(inside);
+            let p = self.elem_place(&m, iu.clone(), e);
+            let a = self.addr(p);
+            self.assign(ep.clone(), Rvalue::Use(a));
+            self.goto(done);
+            self.switch_to(out);
+            // `arr` is retained above, where a hop is.
+            let hops = std::mem::replace(&mut self.retain_hops, false);
+            let n = self.view_len(arr, t);
+            self.retain_hops = hops;
+            let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, iu, n));
+            let past = self.new_block();
+            self.branch(eq, at_len, past);
+            self.switch_to(past);
+        }
+        let p = match reach.mark().is_none() && self.undefined_past_end(t) {
+            true => self.elem_or_undefined(&m, t, i, ity),
+            false => self.elem_place_checked(&m, t, i, ity),
+        };
         let a = self.addr(p);
         self.assign(ep.clone(), Rvalue::Use(a));
         self.goto(done);

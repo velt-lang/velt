@@ -351,10 +351,22 @@ impl FnLower<'_, '_> {
         })
     }
 
+    /// Release what `d` stands for.
+    ///
+    /// An exit can leave in the middle of a borrowed argument (`p(new C(x).name)`, where the
+    /// constructor throws). What the release reads is its own: retained for the argument
+    /// ([`FnLower::retained_hop`]), the object would be registered in the scope the argument goes on
+    /// in, and that path would release temporaries it never set.
     pub(super) fn drop_entry(&mut self, d: &DropEntry) {
         if self.dead() {
             return;
         }
+        let hops = std::mem::replace(&mut self.retain_hops, false);
+        self.release_entry(d);
+        self.retain_hops = hops;
+    }
+
+    fn release_entry(&mut self, d: &DropEntry) {
         match d {
             DropEntry::Temp(p, ty) => match self.held_fns.get(&p.local) {
                 Some(&env) if p.proj.is_empty() => self.release_held_fn(env),
@@ -541,9 +553,8 @@ impl FnLower<'_, '_> {
     pub(super) fn object_alloc(&mut self, ty: TyId) -> Operand {
         let oa = Ty::Agg(self.cx.obj_agg(ty));
         if self.cx.tracked_class(ty) {
-            let (size, align) = self.cx.size_align(oa);
-            let header = super::rc::tracked_header(align);
-            let p = self.counted_alloc_with(size, header, super::rc::tracked_align(align));
+            let (size, _) = self.cx.size_align(oa);
+            let p = self.counted_alloc(oa);
             // Zeroed: a collection may reach it (through a field it was stored in) before its
             // constructor has written every field, and trace glue skips a null reference.
             self.push_stmt(crate::vir::Stmt::MemSet {
@@ -551,7 +562,6 @@ impl FnLower<'_, '_> {
                 byte: super::cint(0, Ty::U8),
                 len: super::cint(i128::from(size), Ty::U64),
             });
-            self.tracked_new(p.clone());
             return p;
         }
         if self.cx.counted(ty) {
@@ -568,11 +578,8 @@ impl FnLower<'_, '_> {
         }
         let oa = Ty::Agg(self.cx.obj_agg(ty));
         if self.cx.tracked_class(ty) {
-            let (size, align) = self.cx.size_align(oa);
-            let header = super::rc::tracked_header(align);
             // Out of its owner's set, when it joined one: its slot emptied.
             self.untrack(ptr.clone(), false);
-            return self.counted_free_with(ptr, size, header, super::rc::tracked_align(align));
         }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);

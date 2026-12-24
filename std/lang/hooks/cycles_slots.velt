@@ -1,0 +1,308 @@
+// velt/lang/hooks (internal): the slots of the cycle collector's tracked sets (cycles_roots.velt)
+// and their numbers. A tracked object's count word holds its count in the low `COUNT_BITS` bits and
+// the number of its slot above them (0: in no set), so tracking takes no word of its own in the
+// object (docs/internals/design/cycles.md "Tracked sets").
+//
+// Slots are in segments of `SEGMENT` slots that are never moved nor given back, each allocated (a
+// zeroed block, whose pages the system gives as they are used) when its first number is handed
+// out. So a number's slot is one load from the table of segments away (`slotAt`), with no lock, on
+// whatever thread its object is, and lowering does the same inline (velt_vir rc_tracked.rs
+// `untrack`), through the program's word that holds the table's address (`setWord`).
+//
+// Sets take slots in chunks of `CHUNK` consecutive numbers, from a multiple of it. A chunk's first
+// slots are its header, which a slot's number finds (`chunkOf`): the set, and what makes a slot's
+// address its number (`CH_BIAS`), so a join computes no number. A chunk a set gives back is kept
+// for the next one: this thread's pool first, then the process's list. All blocks are the C
+// library's (weak_mem.velt `alloc`), outside the leak counters.
+//
+// A slot is two words, its object's address and its descriptor's, whose upper 16 bits no address
+// in a process uses: together they are the slot's count during a collection (`slotRefs`), so a set
+// of many objects touches half the memory it would with a word for the count and one for the set.
+
+import { RC_WEAK, alloc, copy, free, ld, ld64, lock, st, st64, unlock } from "./weak_mem";
+import { addressAtomicStore, inline, noInline } from "velt/lang/intrinsics";
+
+/** The count's bits in a tracked object's count word (2^34 references are 128 GB of pointers). */
+const COUNT_BITS: u64 = 34;
+export const COUNT: u64 = 0x3_ffff_ffff;
+/** A slot's bytes. */
+export const SLOT: usize = 16;
+/** From a slot's address to its number's place in a count word: `COUNT_BITS` less `SLOT`'s 4. */
+const TO_NUMBER: u64 = 30;
+
+/** A slot's words: its object (all 0: emptied) and descriptor, their upper bits its count's halves. */
+export const S_OBJ: usize = 0;
+const S_DESC: usize = 8;
+/** An address's bits in a slot's word. */
+const ADDRESS: u64 = 0xffff_ffff_ffff;
+const ADDRESS_BITS: u64 = 48;
+
+/** A segment's slots (512 KiB of them), and the segments the first table has room for. */
+const SEGMENT: usize = 0x8000;
+const FIRST_SEGMENTS: usize = 32;
+/**
+ * The slot numbers end here (28 bits, below the weak core's marks `RC_GATED` and `RC_WEAK`): past
+ * them, an object stays in no set.
+ */
+const NUMBERS: usize = 0x1000_0000;
+
+/**
+ * A chunk's header: the next chunk (0: none), its set, and what added to `s * 2^TO_NUMBER` is slot
+ * `s`'s number in its place in a count word (all modulo 2^64).
+ */
+export const CH_NEXT: usize = 0;
+export const CH_SET: usize = 8;
+export const CH_BIAS: usize = 16;
+/** A chunk's first slot: its header takes two, so no object's number is 0. */
+export const CH_SLOTS: usize = 32;
+
+/** A chunk's slots, with the header's (4 KiB), a divisor of `SEGMENT`. */
+const CHUNK: usize = 256;
+/** From a chunk to the end of its slots. */
+export const CH_END: usize = CHUNK * SLOT;
+
+/** What the process's threads share to hand out chunks: a lock, */
+const G_LOCK: usize = 0;
+/** the first number not handed out, */
+const G_NEXT: usize = 8;
+/** the chunks given back, linked by `CH_NEXT`, */
+const G_FREE: usize = 16;
+/** and the segments the table has room for. */
+const G_CAP: usize = 24;
+const G: usize = 32;
+
+/** That block, made with the first chunk; 0 before. */
+const SHARED = new Atomic<u64>(0);
+/**
+ * The table of the segments' addresses (0 before the first chunk). One that is full is replaced
+ * by a copy twice its size, and stays allocated for the threads that may still read it: a thread
+ * finds the segment of any number it was given in the table it sees, the same in each copy.
+ */
+const SLOTS = new Atomic<u64>(0);
+/** The program's word for the table's address (0: none given). */
+const WORD = new Atomic<u64>(0);
+
+/** The program's word that `untrack`'s inline code finds the slots by, set before any is used. */
+export function setWord(at: usize): void {
+  WORD.store(at as u64);
+  const g = SLOTS.load();
+  if (at !== 0 && g !== 0) {
+    st64(at, g);
+  }
+}
+
+/** The number in object `o`'s count word: its slot's, or 0 in no set. */
+@inline("always")
+export function numberOf(o: usize): usize {
+  return ((ld64(o - 8) >> COUNT_BITS) as usize) & (NUMBERS - 1);
+}
+
+/** Takes the slot's number out of object `o`'s count word; its count stays. */
+@inline("always")
+export function clearNumber(o: usize): void {
+  st64(o - 8, ld64(o - 8) & (COUNT | RC_WEAK));
+}
+
+/** Puts the number of slot `s` into the count word of object `o`, which has none. */
+@inline("always")
+export function putNumber(o: usize, s: usize, bias: u64): void {
+  st64(o - 8, ld64(o - 8) + bias + ((s as u64) << TO_NUMBER));
+}
+
+/** The slot with number `n` (not 0). */
+@inline("always")
+export function slotAt(n: usize): usize {
+  const seg = ld((SLOTS.load("relaxed") as usize) + (n / SEGMENT) * 8);
+  return seg + (n & (SEGMENT - 1)) * SLOT;
+}
+
+/** Object `o`'s slot, or 0 in no set. */
+@inline("always")
+export function slotOfObject(o: usize): usize {
+  const n = numberOf(o);
+  return n === 0 ? 0 : slotAt(n);
+}
+
+/** The set of slot `s`, whose number is `n`. */
+@inline("always")
+export function setOfSlot(s: usize, n: usize): usize {
+  return ld(s - (n & (CHUNK - 1)) * SLOT + CH_SET);
+}
+
+/** Writes object `o` and its descriptor `d` into slot `s`, its count 0. */
+@inline("always")
+export function fillSlot(s: usize, o: usize, d: usize): void {
+  st64(s + S_OBJ, o as u64);
+  st64(s + S_DESC, d as u64);
+}
+
+/** `fillSlot` with the count `k` (`setSlotRefs`). */
+@inline("always")
+export function fillCounted(s: usize, o: usize, d: usize, k: usize): void {
+  const r = (k > MOST_REFS ? MOST_REFS : k) as u64;
+  st64(s + S_OBJ, (o as u64) | ((r >> 16) << ADDRESS_BITS));
+  st64(s + S_DESC, (d as u64) | (r << ADDRESS_BITS));
+}
+
+/** The object in slot `s` (0: emptied), */
+@inline("always")
+export function slotObject(s: usize): usize {
+  return (ld64(s + S_OBJ) & ADDRESS) as usize;
+}
+
+/** and its descriptor. */
+@inline("always")
+export function slotDesc(s: usize): usize {
+  return (ld64(s + S_DESC) & ADDRESS) as usize;
+}
+
+/**
+ * The count in slot `s` during a collection, 32 bits: a larger one is `MOST_REFS`, which
+ * `lessRef` never takes to 0, so such an object counts as referenced from outside.
+ */
+@inline("always")
+export function slotRefs(s: usize): usize {
+  const high = ld64(s + S_OBJ) >> ADDRESS_BITS;
+  return ((high << 16) | (ld64(s + S_DESC) >> ADDRESS_BITS)) as usize;
+}
+
+/** The most a slot counts, below the marks a collection puts there (`REFS_LIVE`, `REFS_DEAD`). */
+const MOST_REFS: usize = 0xffff_fff0;
+/** The marks: an object found live, and one found garbage before. */
+export const REFS_LIVE: usize = 0xffff_ffff;
+export const REFS_DEAD: usize = 0xffff_fffe;
+
+/** Makes `r` the count in slot `s`: `REFS_LIVE`, `REFS_DEAD`, or a count. */
+@inline("always")
+export function setSlotRefs(s: usize, r: usize): void {
+  const v = r as u64;
+  st64(s + S_OBJ, (ld64(s + S_OBJ) & ADDRESS) | ((v >> 16) << ADDRESS_BITS));
+  st64(s + S_DESC, (ld64(s + S_DESC) & ADDRESS) | (v << ADDRESS_BITS));
+}
+
+/** One less in slot `s`'s count, which is no mark, unless it is 0. */
+@inline("always")
+export function lessRef(s: usize): void {
+  const d = ld64(s + S_DESC);
+  if (d >> ADDRESS_BITS !== 0) {
+    st64(s + S_DESC, d - (1 << ADDRESS_BITS));
+    return;
+  }
+  borrowRef(s);
+}
+
+/** `lessRef` where the count's lower half is 0. */
+@noInline
+function borrowRef(s: usize): void {
+  const o = ld64(s + S_OBJ);
+  const high = o >> ADDRESS_BITS;
+  // 0xffff: the count was more than a slot holds.
+  if (high !== 0 && high !== 0xffff) {
+    st64(s + S_OBJ, o - (1 << ADDRESS_BITS));
+    st64(s + S_DESC, ld64(s + S_DESC) | (0xffff << ADDRESS_BITS));
+  }
+}
+
+/** What the threads share (`G_*`), made when there is none. */
+function shared(): usize {
+  const g = SHARED.load();
+  if (g !== 0) {
+    return g as usize;
+  }
+  const made = alloc(G);
+  const was = SHARED.compareExchange(0, made as u64, "acqrel", "acquire");
+  if (was !== 0) {
+    free(made);
+    return was as usize;
+  }
+  return made;
+}
+
+/** The table, with room for segment `k`. Under the lock. */
+function tableFor(g: usize, k: usize): usize {
+  const old = SLOTS.load() as usize;
+  const cap = ld(g + G_CAP);
+  if (k < cap) {
+    return old;
+  }
+  const more = cap === 0 ? FIRST_SEGMENTS : cap * 2;
+  const at = alloc(more * 8);
+  if (cap !== 0) {
+    copy(at, old, cap * 8);
+  }
+  st(g + G_CAP, more);
+  SLOTS.store(at as u64);
+  const w = WORD.load() as usize;
+  if (w !== 0) {
+    // SAFETY: the program's own word, 8 bytes, which its inline code reads atomically.
+    unsafe {
+      addressAtomicStore<u64>(w, at as u64, "release");
+    }
+  }
+  return at;
+}
+
+/** A chunk with new numbers; 0: none are left. Under the lock. */
+function carve(g: usize): usize {
+  const at = ld(g + G_NEXT);
+  if (at === NUMBERS) {
+    return 0;
+  }
+  st(g + G_NEXT, at + CHUNK);
+  const seg = tableFor(g, at / SEGMENT) + (at / SEGMENT) * 8;
+  if (ld(seg) === 0) {
+    st(seg, alloc(SEGMENT * SLOT));
+  }
+  const ch = ld(seg) + (at & (SEGMENT - 1)) * SLOT;
+  st64(ch + CH_BIAS, ((at as u64) << COUNT_BITS) - ((ch as u64) << TO_NUMBER));
+  return ch;
+}
+
+/**
+ * This thread's chunks given back by sets that were dropped (a task's, at its end), and how many:
+ * the next sets take them before the process's, so tasks that each fill a set take no lock.
+ */
+const POOL = new ThreadLocal<u64>(0);
+const POOLED = new ThreadLocal<u64>(0);
+const POOL_MAX: u64 = 128;
+
+/** A chunk for set `ts`; 0: none are left. */
+@noInline
+export function takeChunk(ts: usize): usize {
+  let ch = POOL.get() as usize;
+  if (ch !== 0) {
+    POOL.set(ld(ch + CH_NEXT) as u64);
+    POOLED.set(POOLED.get() - 1);
+  } else {
+    const g = shared();
+    lock(g + G_LOCK);
+    ch = ld(g + G_FREE);
+    if (ch !== 0) {
+      st(g + G_FREE, ld(ch + CH_NEXT));
+    } else {
+      ch = carve(g);
+    }
+    unlock(g + G_LOCK);
+  }
+  if (ch !== 0) {
+    st(ch + CH_NEXT, 0);
+    st(ch + CH_SET, ts);
+  }
+  return ch;
+}
+
+/** Gives chunk `ch` back: to this thread's pool, or to the process's list when that is full. */
+export function giveChunk(ch: usize): void {
+  const n = POOLED.get();
+  if (n < POOL_MAX) {
+    st(ch + CH_NEXT, POOL.get() as usize);
+    POOL.set(ch as u64);
+    POOLED.set(n + 1);
+    return;
+  }
+  const g = shared();
+  lock(g + G_LOCK);
+  st(ch + CH_NEXT, ld(g + G_FREE));
+  st(g + G_FREE, ch);
+  unlock(g + G_LOCK);
+}

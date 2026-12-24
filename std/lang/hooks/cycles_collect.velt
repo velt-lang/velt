@@ -32,25 +32,9 @@ import {
   vtruncate,
 } from "./weak_mem";
 import { D_DISPOSE, D_DROP, D_FREE, D_HIDES, D_TRACE, descOf } from "./cycles_table";
+import { noteCollection } from "./cycles_stats";
+import { clearWeak, pin } from "./cycles_walks";
 import * as ts from "./cycles_roots";
-
-/** Collections run and objects they freed, on every thread (`VELT_RC_STATS`, tests). */
-const COLLECTIONS = new Atomic<u64>(0);
-const FREED = new Atomic<u64>(0);
-
-/** Collections run so far. */
-export function cycleCollections(): u64 {
-  return COLLECTIONS.load();
-}
-
-/** Objects collections freed so far. */
-export function cycleFreed(): u64 {
-  return FREED.load();
-}
-
-/** The marks of an object found live, and of one found garbage before (`freeGarbage`). */
-const LIVE: usize = 0xffff_ffff_ffff_ffff;
-const DEAD: usize = 0xffff_ffff_ffff_fffe;
 
 // A collection's state, passed to trace glue as its context: the set, the mode, the stack of
 // live slots to trace, and the objects in no set it added.
@@ -83,38 +67,38 @@ function visit(ctx: u64, child: u64, t: u64): void {
   const c = ctx as usize;
   const o = child as usize;
   const set = ld(c + C_SET);
-  const s = ld(o - ts.TRACKED_AT);
-  if (s === ts.UNTRACKED) {
+  const n = ts.numberOf(o);
+  if (n === 0) {
     if (ld(c + C_MODE) === SUBTRACT) {
-      ts.add(set, o, d);
-      st(c + C_ADDED, ld(c + C_ADDED) + 1);
-      const k = ts.countOf(o);
-      st(ld(o - ts.TRACKED_AT) + ts.S_REFS, k === ts.OUTSIDE || k === 0 ? k : k - 1);
+      const joined = ts.add(set, o, d);
+      if (joined !== 0) {
+        st(c + C_ADDED, ld(c + C_ADDED) + 1);
+        const k = ts.countOf(o);
+        ts.fillCounted(joined, o, d, k === 0 ? 0 : k - 1);
+      }
     }
     return;
   }
-  if (ld(s + ts.S_SET) !== set) {
+  const s = ts.slotAt(n);
+  if (ts.setOfSlot(s, n) !== set) {
     return;
   }
-  const r = ld(s + ts.S_REFS);
   if (ld(c + C_MODE) === SUBTRACT) {
-    if (r !== ts.OUTSIDE && r !== 0) {
-      st(s + ts.S_REFS, r - 1);
-    }
-  } else if (r !== LIVE) {
-    st(s + ts.S_REFS, LIVE);
+    ts.lessRef(s);
+  } else if (ts.slotRefs(s) !== ts.REFS_LIVE) {
+    ts.setSlotRefs(s, ts.REFS_LIVE);
     st(c + C_STACK, vpush(ld(c + C_STACK), s));
   }
 }
 
 /** Runs the trace glue of slot `s`'s object with collection state `c`. */
 function trace(c: usize, s: usize): void {
-  const t = ld(ld(s + ts.S_DESC) + D_TRACE);
+  const t = ld(ts.slotDesc(s) + D_TRACE);
   if (t !== 0) {
     // SAFETY: `t` is the trace glue of the live object (its descriptor's first word), which
     // calls `visit` with the context it is given.
     unsafe {
-      addressCall3(t, ld(s + ts.S_OBJ), fnAddress(visit), c);
+      addressCall3(t, ts.slotObject(s), fnAddress(visit), c);
     }
   }
 }
@@ -168,19 +152,16 @@ function run(set: usize, compacted: usize): usize {
     free(ld(c + C_STACK));
   }
   free(c);
-  COLLECTIONS.add(1);
-  FREED.add(freed as u64);
+  noteCollection(1, freed);
   const left = held - freed;
-  st(set + ts.TS_THRESHOLD, left * 2 > ts.FIRST_THRESHOLD ? left * 2 : ts.FIRST_THRESHOLD);
-  st(set + ts.TS_LEFT, left);
-  st(set + ts.TS_NEW, 0);
+  ts.settle(set, left, 0);
   st(set + ts.TS_BUSY, 0);
   return freed;
 }
 
 /**
  * Trial deletion over `set`, compacted, each object's count of references to account for in its
- * slot: marks `LIVE` those referenced from outside it and what they reach.
+ * slot: marks `REFS_LIVE` those referenced from outside it and what they reach.
  */
 function findLive(c: usize, set: usize): void {
   // 1. Less the references from other objects of the set; an object in no set that it reaches
@@ -209,9 +190,9 @@ function findLive(c: usize, set: usize): void {
   while (ch !== 0) {
     const lim = ts.limitOf(ch, end);
     for (s = ch + ts.CH_SLOTS; s !== lim; s += ts.SLOT) {
-      const r = ld(s + ts.S_REFS);
-      if (r !== 0 && r !== LIVE) {
-        st(s + ts.S_REFS, LIVE);
+      const r = ts.slotRefs(s);
+      if (r !== 0 && r !== ts.REFS_LIVE) {
+        ts.setSlotRefs(s, ts.REFS_LIVE);
         stack = vpush(stack, s);
       }
     }
@@ -234,9 +215,9 @@ function gather(set: usize, found: usize): usize {
   while (ch !== 0) {
     const lim = ts.limitOf(ch, end);
     for (let s = ch + ts.CH_SLOTS; s !== lim; s += ts.SLOT) {
-      if (ld(s + ts.S_REFS) < DEAD) {
-        dead = vpush(dead, ld(s + ts.S_OBJ));
-        dead = vpush(dead, ld(s + ts.S_DESC));
+      if (ts.slotRefs(s) < ts.REFS_DEAD) {
+        dead = vpush(dead, ts.slotObject(s));
+        dead = vpush(dead, ts.slotDesc(s));
       }
     }
     ch = lim === end ? 0 : ld(ch + ts.CH_NEXT);
@@ -255,10 +236,7 @@ function disposeGarbage(c: usize, set: usize, found: usize): usize {
   let from: usize = 0;
   while (true) {
     const n = vlen(dead) / 2;
-    for (let j = from; j < n; j++) {
-      const o = vat(dead, j * 2);
-      st64(o - 8, ld64(o - 8) + 1);
-    }
+    pin(dead, from);
     let ran = false;
     for (let j = from; j < n; j++) {
       const dispose = ld(vat(dead, j * 2 + 1) + D_DISPOSE);
@@ -284,7 +262,7 @@ function disposeGarbage(c: usize, set: usize, found: usize): usize {
 
 /**
  * Counts the references of `set` again once disposes ran, the pins of the garbage `dead` left out,
- * and marks its members `DEAD`. One that is live now, or left the set, was stored where the program
+ * and marks its members `REFS_DEAD`. One that is live now, or left the set, was stored where the program
  * still reaches it, unless a block of the garbage may hold it: then the live ones leave `dead` and
  * keep their pins, so nothing frees them or disposes of them again.
  */
@@ -293,27 +271,24 @@ function recount(c: usize, set: usize, dead: usize): void {
   st(c + C_ADDED, 0);
   const n = vlen(dead) / 2;
   for (let j: usize = 0; j < n; j++) {
-    const s = ld(vat(dead, j * 2) - ts.TRACKED_AT);
-    if (s === ts.UNTRACKED || ld(s + ts.S_SET) !== set) {
+    const at = ts.numberOf(vat(dead, j * 2));
+    if (at === 0 || ts.setOfSlot(ts.slotAt(at), at) !== set) {
       resurrected();
     }
-    const r = ld(s + ts.S_REFS);
-    if (r !== ts.OUTSIDE) {
-      st(s + ts.S_REFS, r - 1);
-    }
+    ts.lessRef(ts.slotAt(at));
   }
   findLive(c, set);
   st(c + C_HELD, held + ld(c + C_ADDED));
   let left: usize = 0;
   for (let j: usize = 0; j < n; j++) {
     const o = vat(dead, j * 2);
-    const s = ld(o - ts.TRACKED_AT);
-    if (ld(s + ts.S_REFS) !== LIVE) {
-      st(s + ts.S_REFS, DEAD);
+    const s = ts.slotOfObject(o);
+    if (ts.slotRefs(s) !== ts.REFS_LIVE) {
+      ts.setSlotRefs(s, ts.REFS_DEAD);
       vset(dead, left * 2, o);
       vset(dead, left * 2 + 1, vat(dead, j * 2 + 1));
       left++;
-    } else if (left === j && !inBlock(c, dead, n)) {
+    } else if (left === j && !inBlock(set, dead, n)) {
       resurrected();
     }
   }
@@ -326,11 +301,14 @@ function recount(c: usize, set: usize, dead: usize): void {
  * does not report? Asked once a member is found live.
  */
 @noInline
-function inBlock(c: usize, dead: usize, n: usize): bool {
+export function inBlock(set: usize, dead: usize, n: usize): bool {
+  const c = alloc(C);
+  st(c + C_SET, set);
   st(c + C_BLOCK, 0);
   for (let j: usize = 0; j < n; j++) {
     const d = vat(dead, j * 2 + 1);
     if (ld(d + D_HIDES) !== 0) {
+      free(c);
       return true;
     }
     const t = ld(d + D_TRACE);
@@ -341,7 +319,9 @@ function inBlock(c: usize, dead: usize, n: usize): bool {
       }
     }
   }
-  return ld(c + C_BLOCK) !== 0;
+  const found = ld(c + C_BLOCK) !== 0;
+  free(c);
+  return found;
 }
 
 /** `inBlock`'s visit of what a member refers to: a block is looked into. */
@@ -364,14 +344,14 @@ function visitInBlock(ctx: u64, child: u64, t: u64): void {
     st(c + C_BLOCK, 1);
     return;
   }
-  const s = ld((child as usize) - ts.TRACKED_AT);
-  if (s !== ts.UNTRACKED && ld(s + ts.S_SET) === ld(c + C_SET)) {
+  const n = ts.numberOf(child as usize);
+  if (n !== 0 && ts.setOfSlot(ts.slotAt(n), n) === ld(c + C_SET)) {
     st(c + C_BLOCK, 1);
   }
 }
 
 @noInline
-function resurrected(): never {
+export function resurrected(): never {
   panic(
     "a [Symbol.dispose]() of cyclic garbage stored an object of that garbage where the " +
       "program still reaches it",
@@ -379,7 +359,7 @@ function resurrected(): never {
 }
 
 /** Frees the pinned garbage `dead`: every member's fields, then every block. */
-function freeGarbage(dead: usize): void {
+export function freeGarbage(dead: usize): void {
   const n = vlen(dead) / 2;
   for (let j: usize = 0; j < n; j++) {
     // SAFETY: the object's field drop glue; the members it releases are pinned.
@@ -388,6 +368,8 @@ function freeGarbage(dead: usize): void {
     }
   }
   for (let j: usize = 0; j < n; j++) {
+    // Weak references a dispose made, to another object of the garbage.
+    clearWeak(vat(dead, j * 2), vat(dead, j * 2 + 1));
     // SAFETY: the object's free glue, which empties its slot and gives its block back without
     // touching its fields.
     unsafe {

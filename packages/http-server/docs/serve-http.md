@@ -53,8 +53,8 @@ async function main() {
 serveHttp<E>(opts: HttpServeOptions,
              handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E)
   : Promise<HttpServer>
-HttpServeOptions { port: number; host?; maxHeadSize?; maxHeaders?; maxBodySize?; idleTimeout?;
-                   tls?; headersTimeout?; requestTimeout?; http2?; maxConcurrentStreams?;
+HttpServeOptions { port: number; host?; maxHeadSize?; maxHeaders?; maxBodySize?; maxConnections?; idleTimeout?;
+                   tls?; headersTimeout?; requestTimeout?; writeTimeout?; http2?; maxConcurrentStreams?;
                    webSocketPingInterval?; webSocketIdleTimeout? }
 ```
 
@@ -63,7 +63,13 @@ HttpServeOptions { port: number; host?; maxHeadSize?; maxHeaders?; maxBodySize?;
 `idleTimeout` (5 s) is how long a connection waits for its next request or more of one;
 `headersTimeout` (60 s) the most a head may take from its first byte, and `requestTimeout` (300 s)
 the most a body may take from its head, however steadily they trickle in: past either, the request
-gets 408 and the connection closes (Node's limits of the same names). With `tls: { cert, key }` (PEM
+gets 408 and the connection closes (Node's limits of the same names). `writeTimeout` (60 s, as
+nginx's `send_timeout`; Node has none; 0 turns it off) is how long a client may take nothing of
+what was written to it: the connection is then closed, a handler's `write` throws `IoError`
+`ETIMEDOUT` and `res.signal()` aborts. A client that reads slowly is not closed: the time starts
+again whenever some bytes went out. (A client's system may tell of what it read only once a good
+part of its buffer is free: with a limit of less than a second, a client that reads little at a time
+can look like one that reads nothing.) `Infinity` sets no limit, in any of them; `NaN` is the default. With `tls: { cert, key }` (PEM
 text, as [`listenTls`](https://veltlang.com/docs/std/net/) takes them) the server speaks HTTPS. One task
 serves each connection; requests on one connection are answered in order.
 
@@ -78,19 +84,36 @@ serves each connection; requests on one connection are answered in order.
   header names are tokens, values have no control characters but TAB (no NUL, no bare CR or LF),
   and no line is folded. An HTTP/1.1 request needs exactly one `Host` and no request two. A `Host`
   holds a host and port only, as `:authority` does: one with `/`, `?`, `#`, `\`, `@` or a space,
-  which would change the URL a handler reads, gets 400. An empty one is accepted.
+  which would change the URL a handler reads, gets 400. An empty one is accepted; the URL then
+  has the host `localhost`, as without one (HTTP/1.0). Over HTTP/2 a `host` field must be the
+  `:authority`'s host, and there may be one.
+  The target is visible ASCII: a path, `*` for `OPTIONS`, `host:port` for `CONNECT`, or a URL (`GET
+  http://host/path`), whose host then counts instead of the `Host` header's, as RFC 9112 says;
+  any other, and one with a `#`, gets 400.
   Two `Content-Length` headers, `Transfer-Encoding` with `Content-Length`, `Transfer-Encoding` in
-  HTTP/1.0, or codings that do not end in `chunked` get 400; another coding before `chunked`
-  (`gzip, chunked`) gets 501. A chunked body takes CR LF line ends only, and nothing after a
-  chunk size but whitespace and `;` extensions; one framed otherwise, or cut short, gets 400
-  (not logged) and the connection closes.
+  HTTP/1.0, an empty `Transfer-Encoding`, or codings that do not end in `chunked` get 400; another coding before `chunked`
+  (`gzip, chunked`) gets 501. A chunked body takes CR LF line ends only, nothing after a
+  chunk size but well-formed `;` extensions without whitespace around `;` and `=`, and nothing but fields after the last
+  chunk; one framed otherwise, or cut short, gets 400
+  (not logged) and the connection closes. Extensions and trailers may take 16 KiB beyond two bytes
+  for each byte of data; more gets 413.
 - The handler runs once a request's head has arrived; a body it does not read is skipped before
   the connection's next request (one larger than `maxBodySize` closes the connection instead).
+- With `maxConnections` connections open, idle ones and WebSockets too, one more is closed as it is
+  accepted (Node's `server.maxConnections`; 0 lets none in). The default sets no limit.
 - A connection that waits more than `idleTimeout` milliseconds (5000, Node's `keepAliveTimeout`)
   for its next request is closed.
 - A handler that throws gets a 500 (the error is printed to stderr); one that returns without
   sending gets an empty 200. A handler that throws because the client went away while its
   response was being written (a streamed one) is not logged: nothing can be sent.
+- A write to a stream (`stream()`, `sse()`) whose client went away throws `ClientGoneError`
+  (velt/net/http): the loop that writes ends, its `finally` runs. So does a read of a request's body
+  whose client left before its end, did not send it in time, or sent what is no body. In a task the
+  handler spawned the error ends only that task, without a report, and so does `BodyTooLarge`; any
+  other one nobody catches there ends the program.
+- A stream may be written by a task the handler spawned (`spawn(work(await res.stream()))`), over
+  HTTP/1.1 and HTTP/2, until the handler returns, which ends the body: await the task, or
+  `res.signal()`. A write after that throws, wherever it is.
 - A handler that panics gets a 500 as well (its message was printed when it panicked), or, when
   its response is already streaming, a closed connection (HTTP/2: a reset stream); the server
   keeps serving. See `serve` in the README for what a panic leaves behind.
@@ -113,7 +136,8 @@ the middle of a request answers it first).
 
 ## `HttpRequest`
 
-Valid while the handler runs: the server reads the next request into the same buffer. The body
+Valid while the handler runs. One that a program keeps longer stays its own request's: its head can
+still be read, its body is over. The body
 is framed by `Content-Length` or `Transfer-Encoding: chunked` (decoded; extensions and trailers
 are skipped); an HTTP/1.1 client that sent `Expect: 100-continue` and waits with its body gets
 `100 Continue` when the handler first reads it, ahead of a response it wrote before reading. A
@@ -123,7 +147,7 @@ goes out with `Connection: close`, and the body is not waited for (RFC 9110 §10
 HTTP/1.0 request's expectation is ignored.
 
 - `isMethod(m: string): bool`, `pathIs(p: string): bool`: compare without making a string.
-- `method()`, `path()` (the target up to `?`), `query()` (after `?`, without it), `target()`.
+- `method()`, `path()` (the target up to `?`, without the `http://host` of a URL), `query()` (after `?`, without it), `target()`.
 - `header(name): string | null` (any case; the first if repeated), `headerValues(name): string |
   null` (all of them joined with `", "`, as `Headers.get` reads them), `hasHeader(name)`,
   `headers(): [string, string][]`.
@@ -135,6 +159,9 @@ HTTP/1.0 request's expectation is ignored.
 - `body(): Promise<u8[]>`, `bodyText(): Promise<string>` (UTF-8, invalid bytes as U+FFFD): the
   whole body (what `read()` has not taken), up to `maxBodySize` (`BodyTooLarge` beyond it):
   `res.send(await req.bodyText())`.
+  A task the handler spawned may read the body as well (`spawn(save(req))`), until the handler
+  returns: a read after that fails with `ECANCELED`, and the connection closes after the response if
+  the task was in the middle of the body.
 - `bodyRead(): bool`: the body was read to its end, or there is none.
 - `keepAlive: bool`: the connection stays open after the response: HTTP/1.1 unless `close` is
   among the `Connection` tokens (`keep-alive, close` closes), HTTP/1.0 with `keep-alive` (the
@@ -267,6 +294,8 @@ write. What differs from HTTP/1.1, for a handler:
   it from the request's head gets `IoError` `ETIMEDOUT`, and the client 408 (if nothing was sent
   yet); the stream is then reset (NO_ERROR), the connection and its other streams go on.
   `idleTimeout` closes a connection without streams (GOAWAY first).
+- `writeTimeout` applies to the connection, and to each stream whose window the client keeps
+  closed: the stream is reset (CANCEL), and the connection and its other streams go on.
 - A client that resets its stream aborts `res.signal()`, and a write to it throws `IoError`;
   the handler's slot stays taken until it returns, so resetting streams never runs more
   handlers at once than the limit.

@@ -1,0 +1,372 @@
+// `writeTimeout`: a client that takes nothing of its response for that long is given up, with its
+// connection, whatever holds the bytes (the socket, a stream's window, a socket closed meanwhile),
+// and the handler hears of it. One that reads slowly gets everything.
+// timing: how long a client takes nothing is the subject; each wait is for what must happen
+import { HttpRequest, HttpResponse, HttpServer, HttpServeOptions, serveHttp } from "../src/lib";
+import { H2Response } from "../src/h2/response";
+import { IoError } from "velt/io";
+import { connect, connectTls, TcpStream } from "velt/net";
+import { platform } from "velt/os";
+import { channel } from "velt/sync";
+import { timeout } from "velt/task";
+import { afterEach, describe, expect, it } from "velt/test";
+import { Client, closeAll, endOf } from "./h2/_h2";
+import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
+
+/// More than the sockets' buffers of both ends hold.
+const BIG = 32 * 1024 * 1024;
+
+const GET = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+
+// The servers and connections made: closed after each test, so one that fails leaves nothing running
+// (closing twice does nothing).
+let servers: HttpServer[] = [];
+let conns: TcpStream[] = [];
+
+afterEach(() => {
+  closeAll();
+  for (const c of conns) {
+    c.close();
+  }
+  for (const s of servers) {
+    s.close();
+  }
+  conns = [];
+  servers = [];
+});
+
+async function serving(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+): Promise<HttpServer> {
+  const s = await serveHttp(opts, handler);
+  servers.push(s);
+  return s;
+}
+
+async function dial(port: number): Promise<TcpStream> {
+  const c = await connect(`127.0.0.1:${port}`);
+  conns.push(c);
+  return c;
+}
+
+/// Reads `c` to its end or its failure: the bytes read.
+async function rest(c: TcpStream): Promise<number> {
+  const buf = new Uint8Array(65536);
+  let n = 0;
+  try {
+    while (true) {
+      const k = c.tryRead(buf);
+      if (k == null) {
+        break;
+      }
+      n += k;
+      if (k == 0) {
+        await c.readable();
+      }
+    }
+  } catch (e) {
+    // Reset: what was still to come was dropped.
+  }
+  return n;
+}
+
+const whole = async (req: HttpRequest, res: HttpResponse) => {
+  res.sendBytes(new Array<u8>(BIG).fill(120));
+};
+
+describe("a client that never reads its response", () => {
+  it("is closed after writeTimeout, and shutdown() doesn't wait for it", async () => {
+    const server = await serving({ port: 0, writeTimeout: 100 }, whole);
+    const c = await dial(server.port);
+    await c.write(GET.repeat(4));
+    await timeout(server.shutdown(), 10000);
+    // Windows takes a send of any size while its buffer has room: two responses, but no third.
+    expect(await rest(c)).toBeLessThan(platform() == "win32" ? 3 * BIG : BIG);
+    c.close();
+  });
+
+  it("is closed over TLS too", async () => {
+    const tls = { cert: TEST_CERT, key: TEST_KEY };
+    const server = await serving({ port: 0, tls, writeTimeout: 100 }, whole);
+    const c = await connectTls(`127.0.0.1:${server.port}`, {
+      serverName: "localhost",
+      ca: TEST_CA,
+    });
+    await c.write(GET);
+    await timeout(server.shutdown(), 10000);
+    c.close();
+  });
+
+  it("fails the write of a handler that streams, and aborts its signal", async () => {
+    const why = channel<string>();
+    const server = await serving({ port: 0, writeTimeout: 100 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      const signal = res.signal();
+      const piece = "x".repeat(1024 * 1024);
+      const s = await res.stream();
+      try {
+        for (let i = 0; i < 1000; i++) {
+          await s.write(piece);
+        }
+      } catch (e) {
+        why.trySend(`${e instanceof IoError ? e.code : e.name} ${signal.aborted}`);
+        throw e;
+      }
+    });
+    const c = await dial(server.port);
+    await c.write(GET);
+    expect(await timeout(why.receive(), 10000)).toBe("ETIMEDOUT true");
+    await timeout(server.shutdown(), 10000);
+    c.close();
+    why.close();
+  });
+
+  it(
+    "is given up after about that long, not each time the system's buffer took some more",
+    async () => {
+      const took = channel<number>();
+      const server = await serving({ port: 0, writeTimeout: 2000 }, async (
+        req: HttpRequest,
+        res: HttpResponse,
+      ) => {
+        const start = Date.now();
+        const s = await res.stream();
+        try {
+          for (let i = 0; i < 64; i++) {
+            await s.write("x".repeat(1024 * 1024));
+          }
+        } catch (e) {
+          took.trySend(Date.now() - start);
+          throw e;
+        }
+      });
+      const c = await dial(server.port);
+      await c.write(GET);
+      const ms = (await timeout(took.receive(), 20000)) ?? -1;
+      expect(ms).toBeGreaterThan(1990);
+      // A quarter more at the most, and the machine's delays; it was four times the limit.
+      expect(ms).toBeLessThan(6500);
+      c.close();
+      await server.shutdown();
+      took.close();
+    },
+  );
+
+  it("is not closed for a limit too large to be one, as Infinity, nor for NaN", async () => {
+    for (const writeTimeout of [Infinity, 1e300, 18446744073709.55, 0, NaN]) {
+      const server = await serving({ port: 0, writeTimeout }, whole);
+      const c = await dial(server.port);
+      await c.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+      // Some of it, then the rest after a while.
+      await c.readable();
+      await sleep(50);
+      expect(await rest(c)).toBeGreaterThan(BIG);
+      c.close();
+      // Over HTTP/2, a stream that waits for window.
+      const h = await Client.open(server.port, [4, 1000]);
+      h.get(1, "/");
+      await h.flush();
+      await h.until((f) => f.type == 0);
+      await sleep(50);
+      h.frame(6, 0, 0, [1, 2, 3, 4, 5, 6, 7, 8]);
+      await h.flush();
+      expect(await h.until((f) => f.type == 6 || f.type == 3, true)).toBe("PING ack");
+      h.close();
+      await server.shutdown();
+    }
+  });
+
+  it("is closed when it asks for more responses than it takes", async () => {
+    // Each fits the buffers; together they don't, and no handler waits.
+    const server = await serving({ port: 0, writeTimeout: 100 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      res.send("x".repeat(60000));
+    });
+    const c = await dial(server.port);
+    await c.write(GET.repeat(500));
+    await timeout(server.shutdown(), 10000);
+    c.close();
+  });
+});
+
+describe("a client that reads slowly", () => {
+  it("gets all of its response, longer than writeTimeout in all", async () => {
+    const server = await serving({ port: 0, writeTimeout: 1500 }, whole);
+    const c = await dial(server.port);
+    await c.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    const start = Date.now();
+    const buf = new Uint8Array(65536);
+    let n = 0;
+    while (true) {
+      const k = c.tryRead(buf);
+      if (k == null) {
+        break;
+      }
+      n += k;
+      if (k == 0) {
+        await c.readable();
+      } else if (n < 80 * 65536) {
+        // Far within the limit each time, in all longer than it.
+        await sleep(25);
+      }
+    }
+    expect(n).toBeGreaterThan(BIG);
+    expect(Date.now() - start).toBeGreaterThan(1500);
+    c.close();
+    await server.shutdown();
+  });
+});
+
+describe("an HTTP/2 client", () => {
+  it("that opens no window has its stream reset, and its connection goes on", async () => {
+    const server = await serving({ port: 0, writeTimeout: 100 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      res.send(req.pathIs("/big") ? "x".repeat(100) : "ok");
+    });
+    // SETTINGS_INITIAL_WINDOW_SIZE 10.
+    const c = await Client.open(server.port, [4, 10]);
+    c.get(1, "/big");
+    await c.flush();
+    expect(await timeout(c.until((f) => f.type == 3), 10000)).toBe(
+      "HEADERS 1 :status=200\nDATA 1 10:xxxxxxxxxx\nRST 1 CANCEL",
+    );
+    c.get(3, "/");
+    await c.flush();
+    expect(await c.until(endOf(3))).toBe("HEADERS 3 :status=200\nDATA 3 es 2:ok");
+    c.close();
+    await server.shutdown();
+  });
+
+  it("that opens only the connection's window has its stream reset all the same", async () => {
+    const server = await serving({ port: 0, writeTimeout: 300 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      res.send("abcdef");
+    });
+    const c = await Client.open(server.port, [4, 1]);
+    c.get(1, "/");
+    await c.flush();
+    // Up to the reset, or the answer to the PING below when none came before it.
+    const seen = c.until((f) => f.type == 3 || f.type == 6);
+    // Far more often than the limit, for much longer than it.
+    for (let i = 0; i < 40; i++) {
+      c.frame(8, 0, 0, [0, 0, 0, 1]);
+      await c.flush();
+      await sleep(25);
+    }
+    c.frame(6, 0, 0, [1, 2, 3, 4, 5, 6, 7, 8]);
+    await c.flush();
+    expect(await timeout(seen, 10000)).toBe("HEADERS 1 :status=200\nDATA 1 1:a\nRST 1 CANCEL");
+    c.close();
+    await server.shutdown();
+  });
+
+  it("that opens its window a little at a time gets everything", async () => {
+    const server = await serving({ port: 0, writeTimeout: 3000 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      res.send("abcdef");
+    });
+    const c = await Client.open(server.port, [4, 1]);
+    c.get(1, "/");
+    await c.flush();
+    let got = await c.until((f) => f.type == 0);
+    for (let i = 0; i < 5; i++) {
+      // Far within the limit each time, in all longer than it.
+      await sleep(700);
+      c.frame(8, 0, 1, [0, 0, 0, 1]);
+      await c.flush();
+      got += " " + (await c.until((f) => f.type == 0));
+    }
+    expect(got).toBe(
+      "HEADERS 1 :status=200\nDATA 1 1:a DATA 1 1:b DATA 1 1:c DATA 1 1:d DATA 1 1:e DATA 1 es 1:f",
+    );
+    c.close();
+    await server.shutdown();
+  });
+
+  it("that opened its window in time gets the rest though the server was held up", async () => {
+    const clients = channel<TcpStream>(1);
+    const server = await serving({ port: 0, writeTimeout: 300 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      if (!req.pathIs("/")) {
+        if (req.pathIs("/later")) {
+          await yieldNow();
+        }
+        // The client's WINDOW_UPDATE for its first stream arrives, and then this holds the
+        // connection's task past the limit, as a busy machine does.
+        const update: u8[] = [0, 0, 4, 8, 0, 0, 0, 0, 1, 0, 0, 0, 1];
+        clients.tryReceive()?.tryWrite(update);
+        const end = Date.now() + 600;
+        while (Date.now() < end) {}
+      }
+      res.send("ab");
+    });
+    for (const path of ["/now", "/later"]) {
+      const c = await Client.open(server.port, [4, 1]);
+      c.get(1, "/");
+      await c.flush();
+      await c.until((f) => f.type == 0);
+      clients.trySend(c.conn);
+      c.get(3, path);
+      await c.flush();
+      // The rest of the first response, or its reset.
+      const got = await timeout(c.until((f) => f.id == 1), 10000);
+      expect(got.endsWith("DATA 1 es 1:b")).toBe(true);
+      c.close();
+    }
+    await server.shutdown();
+    clients.close();
+  });
+
+  it("that doesn't read its socket is closed", async () => {
+    const server = await serving({ port: 0, writeTimeout: 100 }, whole);
+    // Windows as large as they get: the socket is what stops the bytes.
+    const c = await Client.open(server.port, [4, 0x7fffffff]);
+    c.frame(8, 0, 0, [0x7f, 0, 0, 0]);
+    c.get(1, "/");
+    await c.flush();
+    await timeout(server.shutdown(), 20000);
+    c.close();
+  });
+
+  it("that doesn't read its socket fails a streaming handler, as a client that left", async () => {
+    const why = channel<string>();
+    const server = await serving({ port: 0, writeTimeout: 100 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      const piece = "x".repeat(1024 * 1024);
+      const s = await res.stream();
+      try {
+        for (let i = 0; i < 1000; i++) {
+          await s.write(piece);
+        }
+      } catch (e) {
+        // `clientGone`: the error is not logged as the handler's.
+        const left = res instanceof H2Response && res.clientGone();
+        why.trySend(`${e instanceof IoError ? e.code : e.name} ${left}`);
+        throw e;
+      }
+    });
+    const c = await Client.open(server.port, [4, 0x7fffffff]);
+    c.frame(8, 0, 0, [0x7f, 0, 0, 0]);
+    c.get(1, "/");
+    await c.flush();
+    expect(await timeout(why.receive(), 20000)).toBe("ETIMEDOUT true");
+    await timeout(server.shutdown(), 10000);
+    c.close();
+    why.close();
+  });
+});

@@ -28,7 +28,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/symbol_in\";\nimport \"velt/lang/record/defined_any\";\nimport \"velt/lang/record/spread\";\n\
     import \"velt/lang/record/spread_takes\";\nimport \"velt/lang/record/spread_defined\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
-    import \"velt/lang/hooks/proxy_record\";\n\
+    import \"velt/lang/hooks/proxy_equal\";\nimport \"velt/lang/hooks/proxy_record\";\n\
     import \"velt/lang/hooks/proxy_json\";\n\
     import \"velt/lang/hooks/number_float\";\nimport \"velt/host\";\n\
     import \"velt/lang/hooks/tuple_elements\";\n\
@@ -44,6 +44,8 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/process/child/child_reactor\";\nimport \"velt/net/dns/lookup_sched\";\n\
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
     import \"velt/lang/hooks/json_replace\";\n\
+    import \"velt/lang/hooks/proxy_literal\";\n\
+    import \"velt/lang/hooks/json_revive\";\n\
     function main() {\n  const p = new Proxy({}, {});\n  const s = new Set<number>();\n  \
     const b = new Uint8Array(1);\n  const r = new RegExp(\"a\");\n  \
     const j = JSON.parse<i64>(\"1\");\n  const v: JsonValue = JsonValue.of(1);\n  \
@@ -54,6 +56,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
 /// for the checks with every std body, which compare their rows.
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
+    import \"velt/lang/hooks/range_iter\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
     import \"velt/lang/hooks/any_generators\";\n\
     import \"velt/lang/hooks/any_generator_view\";\n";
@@ -485,6 +488,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "ffi_callback_publish",
             // A thunk's wait for output (`Construct::CFunction`, `NativeCallback`).
             "await_output",
+            // A refused write through `any` (`Construct::Refusals`).
+            "write_refused",
             // The keys an object has that its type lacks (extra_keys.velt): the program converts
             // no `any` to an object type (`Construct::ExtraKeys`, #5360).
             "extra_from",
@@ -494,8 +499,15 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "extra_read",
             "extra_put",
             "extra_new",
+            "extra_spread",
+            "extra_entries",
+            "extra_placed",
+            "extra_taken",
+            "extra_claims",
+            "extra_claim",
             "extra_delete",
             "extra_key_names",
+            "extra_inspect",
             "extra_key_text",
             "class_object",
             "class_object_statics",
@@ -519,6 +531,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // `%o`'s line breaking, for a program with `%o` only (`Construct::FormatHidden`).
             "inspect_layout_hidden",
             "weak_release",
+            "weak_gone",
             "weak_map_new",
             "weak_map_set",
             "weak_map_set_traced",

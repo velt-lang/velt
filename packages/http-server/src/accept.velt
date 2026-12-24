@@ -8,6 +8,7 @@ import { AbortController, AbortSignal, TaskScope, taskScope } from "velt/task";
 import { drained } from "velt/dev";
 import { delay } from "velt/time";
 import { H2Options } from "./h2/options";
+import { admitted, counted } from "./connection_limit";
 import { connection, Limits } from "./http1/connection";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
@@ -37,6 +38,10 @@ export async function acceptAll<E>(
         try {
           const conn = await listener.accept();
           backoff = 0;
+          const limit = limits.connections;
+          if (limit != null && !admitted(conn, limit)) {
+            continue;
+          }
           // The scope waits for it: nothing awaits the handle.
           const served = connection(
             conn,
@@ -49,7 +54,7 @@ export async function acceptAll<E>(
             h2,
             secure,
           );
-          const task = scope.spawn(guarded(served));
+          const task = scope.spawn(guarded(limit == null ? served : counted(served, limit)));
         } catch (e) {
           if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
             break;
@@ -242,6 +247,10 @@ export async function acceptOn<E>(
         try {
           const conn = await listener.accept();
           backoff = 0;
+          const limit = limits.connections;
+          if (limit != null && !admitted(conn, limit)) {
+            continue;
+          }
           // In turn with `worker` -1, and on worker 0 of `acceptEach` with `later` until the other
           // workers have their listeners.
           let to = worker >= 0 ? worker : next;
@@ -255,10 +264,19 @@ export async function acceptOn<E>(
             }
           }
           // A task from the call; the scope waits for its handle: nothing else awaits it.
-          const served = spawn(
-            connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
-            { worker: to },
-          );
+          const served =
+            limit == null
+              ? spawn(
+                connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
+                { worker: to },
+              )
+              : spawn(
+                counted(
+                  connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
+                  limit,
+                ),
+                { worker: to },
+              );
           next = next + 1 == workers ? 0 : next + 1;
           const task = scope.spawn(served);
         } catch (e) {

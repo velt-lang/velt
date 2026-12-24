@@ -9,7 +9,7 @@
 import { IoError } from "velt/io";
 import { TcpStream } from "velt/net";
 import { AbortSignal } from "velt/task";
-import { RequestSource } from "velt/net/http";
+import { clientGone, RequestSource } from "velt/net/http";
 import { HttpRequest } from "./request";
 import { Http1Request } from "./http1/request";
 import { HttpResponse } from "./response";
@@ -25,6 +25,12 @@ export class Received implements RequestSource, Peer {
   private secure: bool;
   private live: bool = true;
   private bodyLive: bool = true;
+  /**
+   * The status of a request whose body could not be read for a fault of the client's: 413 for one
+   * larger than the limit, 408 for one that came too late, 400 for one not framed right or cut
+   * short. 0: none.
+   */
+  fault: number = 0;
 
   constructor(req: HttpRequest, res: HttpResponse, secure: bool) {
     this.req = req;
@@ -80,8 +86,13 @@ export class Received implements RequestSource, Peer {
     if (req instanceof Http1Request) {
       return req.absoluteUrl(this.secure);
     }
-    const host = req.header("host") ?? "localhost";
-    return (this.secure ? "https://" : "http://") + host + req.target();
+    // Without a host, or with an empty one, after which a parser would take the path's first
+    // segment for it.
+    const named = req.header("host") ?? "";
+    const host = named == "" ? "localhost" : named;
+    // `*` and a CONNECT's authority have no path.
+    const target = req.target();
+    return (this.secure ? "https://" : "http://") + host + (target.startsWith("/") ? target : "/");
   }
 
   /** The values of `name` joined with ", ", as `Headers.get` reads them. */
@@ -112,6 +123,7 @@ export class Received implements RequestSource, Peer {
     try {
       return await this.req.read();
     } catch (e) {
+      this.fault = faultOf(e);
       throw received(e);
     }
   }
@@ -125,6 +137,7 @@ export class Received implements RequestSource, Peer {
     try {
       return await this.req.body();
     } catch (e) {
+      this.fault = faultOf(e);
       throw received(e);
     }
   }
@@ -154,13 +167,20 @@ export class Received implements RequestSource, Peer {
   }
 }
 
+/** The status that answers a body's read that threw `e` (`Received.fault`). */
+function faultOf(e: IoError | BodyTooLarge | RangeError): number {
+  return e instanceof BodyTooLarge || (e instanceof IoError && e.code == "EMSGSIZE")
+    ? 413
+    : e instanceof IoError && e.code == "ETIMEDOUT" ? 408 : 400;
+}
+
 /** What reading a body threw, as the `IoError` a `Request`'s readers throw. */
 function received(e: IoError | BodyTooLarge | RangeError): IoError {
   if (e instanceof IoError) {
     return e;
   }
   if (e instanceof BodyTooLarge) {
-    return new IoError("EMSGSIZE", e.message);
+    return clientGone("EMSGSIZE", e.message);
   }
-  return new IoError("EPROTO", e.message);
+  return clientGone("EPROTO", e.message);
 }

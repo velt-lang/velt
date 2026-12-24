@@ -16,7 +16,13 @@
 //! So this pass gives a function two locals per descriptor, `checked` (slots below it were
 //! checked in this call; 0 on entry) and `block`, and turns each call into
 //! `if checked <= slot { block = velt_module_state(&DESC, slot); checked = slot + 1 }`
-//! followed by a copy of `block`. The first access asks the runtime as before (an uninitialized
+//! followed by a copy of `block`. The first lookup after one of a lower slot first looks at
+//! the number of slots initialized, which the word before the block holds (rt_abi.md "Module
+//! state"): when it covers the function's highest slot, as it does once the initializers ran,
+//! `checked` is set for that one, so a function asks once whatever the order of its accesses
+//! (#6010), and a call that never gets to a higher slot reads nothing. `checked` is always set to a
+//! constant, which lets the backend drop the later tests. The first access asks the runtime as
+//! before (an uninitialized
 //! slot still stops with its `ReferenceError` at the same point); later ones, in loops too, are a
 //! compare and a predictable branch. The executor's `schedBlockOn` (on a JS host `schedHostMain`,
 //! which runs the first turn) hands the lock to the tasks, so a function that calls it is left as
@@ -30,9 +36,10 @@
 
 use velt_vir::vir::{
     BasicBlock, BinOp, BlockId, Callee, Const, ExternId, FuncId, Function, Local, LocalDecl,
-    Operand, Place, Program, Rvalue, Stmt, Terminator, Ty,
+    Operand, Place, Program, Proj, Rvalue, Stmt, Terminator, Ty,
 };
 
+use crate::map_probe::region::{predecessors, reverse_postorder};
 use crate::srclocs::{prepend_stmts, push_stmt};
 
 /// The symbol of lowering's module state lookup function, `(slot: u64) -> ptr` (velt_vir's
@@ -40,6 +47,9 @@ use crate::srclocs::{prepend_stmts, push_stmt};
 /// inliner leaves its calls (they would bring the descriptor into library code, #2943), and this
 /// pass caches them as it does the hook's.
 pub(crate) const MODULE_STATE: &str = "_Gmodule_state";
+
+/// How far before a block the number of its initialized slots is (rt_abi.md "Module state").
+const READY_BEFORE: i128 = 8;
 
 /// The runtime functions this pass knows, by id in one program.
 #[derive(Clone)]
@@ -311,7 +321,8 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
     // `velt dev` has its own), the block of the lookup's result type (a pointer from the
     // runtime's entry, an integer from std's hooks).
     let mut caches: Vec<(Const, Ty, Local, Local)> = vec![];
-    for site in sites {
+    let more = highest_slots(func, &sites, &resets);
+    for (site, more) in sites.into_iter().zip(more) {
         let (checked, block) = match caches.iter().find(|c| c.0 == site.desc && c.1 == site.ty) {
             Some(&(_, _, c, b)) => (c, b),
             None => {
@@ -321,7 +332,7 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
                 (c, b)
             }
         };
-        rewrite(func, &site, checked, block);
+        rewrite(func, &site, checked, block, more);
     }
     // After a call that may hand the lock over, the next lookup asks again (and takes the lock).
     resets.sort_by_key(|b| b.0);
@@ -343,6 +354,98 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
         .collect();
     prepend_stmts(func, 0, init);
     true
+}
+
+/// The lookups that look at the number of slots initialized before they ask, each with the highest
+/// slot the function looks up in its block: those that may come after one of a lower slot, but
+/// not always after one of their own slot or a higher one (they ask nothing then), nor always after
+/// another that looks at the number (which would have found it high enough, or finds it too low
+/// again). `resets`: the blocks where every lookup is forgotten.
+fn highest_slots(func: &Function, sites: &[Site], resets: &[BlockId]) -> Vec<Option<i128>> {
+    let mut out = vec![None; sites.len()];
+    let mut flow = None;
+    let mut done: Vec<(&Const, Ty)> = vec![];
+    for site in sites {
+        if done.contains(&(&site.desc, site.ty)) {
+            continue;
+        }
+        done.push((&site.desc, site.ty));
+        let of = |s: &Site| s.desc == site.desc && s.ty == site.ty;
+        let mut slots: Vec<Option<i128>> = vec![None; func.blocks.len()];
+        for s in sites.iter().filter(|s| of(s)) {
+            slots[s.block] = Some(s.slot);
+        }
+        let highest = slots.iter().flatten().max().copied();
+        if slots.iter().flatten().min().copied() == highest {
+            continue;
+        }
+        let (order, preds) =
+            flow.get_or_insert_with(|| (reverse_postorder(func), predecessors(func)));
+        let known = before(order, preds, &slots, resets);
+        let mut looks = vec![None; func.blocks.len()];
+        for s in sites.iter().filter(|s| of(s)) {
+            let b = &known[s.block];
+            if b.lowest < s.slot && b.always < s.slot {
+                looks[s.block] = highest;
+            }
+        }
+        let looked = before(order, preds, &looks, resets);
+        for (s, more) in sites.iter().zip(&mut out).filter(|(s, _)| of(s)) {
+            if looked[s.block].always < 0 {
+                *more = looks[s.block];
+            }
+        }
+    }
+    out
+}
+
+/// The lookups that ran before a block starts.
+#[derive(Clone, Copy, PartialEq)]
+struct Before {
+    /// The lowest slot looked up on some path to it.
+    lowest: i128,
+    /// The highest slot looked up on every path to it (-1: none).
+    always: i128,
+}
+
+/// [`Before`] of every block, `slots` being the slot each block's lookup is of.
+fn before(
+    order: &[usize],
+    preds: &[Vec<usize>],
+    slots: &[Option<i128>],
+    resets: &[BlockId],
+) -> Vec<Before> {
+    let unseen = Before {
+        lowest: i128::MAX,
+        always: i128::MAX,
+    };
+    let mut at = vec![unseen; slots.len()];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (i, &b) in order.iter().enumerate() {
+            let mut now = unseen;
+            if i == 0 {
+                now.always = -1;
+            }
+            if resets.contains(&BlockId(b as u32)) {
+                now.always = -1;
+                changed |= at[b] != now;
+                at[b] = now;
+                continue;
+            }
+            for &p in &preds[b] {
+                let slot = slots[p];
+                now.lowest = now.lowest.min(at[p].lowest).min(slot.unwrap_or(i128::MAX));
+                now.always = now.always.min(at[p].always.max(slot.unwrap_or(-1)));
+            }
+            if at[b] != now {
+                at[b] = now;
+                changed = true;
+            }
+        }
+    }
+    at
 }
 
 /// Two lookups, or one that may run more than once per call (in a loop).
@@ -368,8 +471,11 @@ fn worth_it(func: &Function, sites: &[Site]) -> bool {
 
 /// Block `site.block` ends in the lookup; it becomes
 /// `need = checked <= slot; branch need, ask, done` with `ask: block = lookup(..) -> set`,
-/// `set: checked = slot + 1 -> done` and `done: dest = block -> next`.
-fn rewrite(func: &mut Function, site: &Site, checked: Local, block: Local) {
+/// `set: checked = slot + 1 -> done` and `done: dest = block -> next`. With `more`
+/// ([`highest_slots`]), `ask` is only reached through
+/// `known: branch checked != 0, count, ask`,
+/// `count: branch *(block - READY_BEFORE) > more, all, ask` and `all: checked = more + 1 -> done`.
+fn rewrite(func: &mut Function, site: &Site, checked: Local, block: Local, more: Option<i128>) {
     let bi = site.block;
     let Terminator::Call {
         callee,
@@ -383,38 +489,46 @@ fn rewrite(func: &mut Function, site: &Site, checked: Local, block: Local) {
     };
     let at = func.locs.get(bi).and_then(|l| l.last().copied().flatten());
     let need = new_local(func, Ty::Bool, "ms.need");
-    let ask = add_block(
-        func,
-        vec![],
-        Terminator::Call {
-            callee,
-            args,
-            dest: Some(Place::local(block)),
-            next: BlockId(func.blocks.len() as u32 + 1),
-            unwind,
-        },
-        at,
+    let set = |to: i128| Stmt::Assign(Place::local(checked), Rvalue::Use(int(to, Ty::U64)));
+    // The blocks in the order they are added: ask, set, done, then known, count and all.
+    let ask = BlockId(func.blocks.len() as u32);
+    let (kept, done) = (BlockId(ask.0 + 1), BlockId(ask.0 + 2));
+    let call = Terminator::Call {
+        callee,
+        args,
+        dest: Some(Place::local(block)),
+        next: kept,
+        unwind,
+    };
+    add_block(func, vec![], call, at);
+    add_block(func, vec![set(site.slot + 1)], Terminator::Goto(done), None);
+    let copy = Stmt::Assign(
+        site.dest.clone(),
+        Rvalue::Use(Operand::Copy(Place::local(block))),
     );
-    let done_id = BlockId(func.blocks.len() as u32 + 1);
-    add_block(
-        func,
-        vec![Stmt::Assign(
-            Place::local(checked),
-            Rvalue::Use(int(site.slot + 1, Ty::U64)),
-        )],
-        Terminator::Goto(done_id),
-        None,
-    );
-    let done = add_block(
-        func,
-        vec![Stmt::Assign(
-            site.dest.clone(),
-            Rvalue::Use(Operand::Copy(Place::local(block))),
-        )],
-        Terminator::Goto(next),
-        None,
-    );
-    debug_assert_eq!(done, done_id);
+    add_block(func, vec![copy], Terminator::Goto(next), None);
+    let mut first = ask;
+    if let Some(highest) = more {
+        first = BlockId(done.0 + 1);
+        let (count, all) = (BlockId(first.0 + 1), BlockId(first.0 + 2));
+        let branch = |cond: Local, then: BlockId| Terminator::Branch {
+            cond: Operand::Copy(Place::local(cond)),
+            then,
+            els: ask,
+        };
+        let known = new_local(func, Ty::Bool, "ms.known");
+        let test = Rvalue::Binary(
+            BinOp::Ne,
+            Operand::Copy(Place::local(checked)),
+            int(0, Ty::U64),
+        );
+        let known_stmt = Stmt::Assign(Place::local(known), test);
+        add_block(func, vec![known_stmt], branch(known, count), None);
+        let mut stmts = vec![];
+        let covers = read_covers(func, site.ty, block, highest, &mut stmts);
+        add_block(func, stmts, branch(covers, all), None);
+        add_block(func, vec![set(highest + 1)], Terminator::Goto(done), None);
+    }
     push_stmt(
         func,
         bi,
@@ -430,9 +544,44 @@ fn rewrite(func: &mut Function, site: &Site, checked: Local, block: Local) {
     );
     func.blocks[bi].term = Terminator::Branch {
         cond: Operand::Copy(Place::local(need)),
-        then: ask,
+        then: first,
         els: done,
     };
+}
+
+/// Adds `covers = *(block - READY_BEFORE) > highest` to `out`, for a `block` of type `ty`.
+fn read_covers(
+    func: &mut Function,
+    ty: Ty,
+    block: Local,
+    highest: i128,
+    out: &mut Vec<Stmt>,
+) -> Local {
+    let copy = |l: Local| Operand::Copy(Place::local(l));
+    let mut at = block;
+    if ty != Ty::Ptr {
+        at = new_local(func, Ty::Ptr, "ms.at");
+        out.push(Stmt::Assign(
+            Place::local(at),
+            Rvalue::Cast(copy(block), Ty::Ptr),
+        ));
+    }
+    let word = new_local(func, Ty::Ptr, "ms.word");
+    let before = int(-READY_BEFORE, Ty::I64);
+    out.push(Stmt::Assign(
+        Place::local(word),
+        Rvalue::Binary(BinOp::PtrAdd, copy(at), before),
+    ));
+    let count = Place {
+        local: word,
+        proj: vec![Proj::Deref(Ty::U64)],
+    };
+    let covers = new_local(func, Ty::Bool, "ms.covers");
+    out.push(Stmt::Assign(
+        Place::local(covers),
+        Rvalue::Binary(BinOp::Gt, Operand::Copy(count), int(highest, Ty::U64)),
+    ));
+    covers
 }
 
 fn int(v: i128, ty: Ty) -> Operand {

@@ -1,0 +1,54 @@
+gpu_shared_refused.velt:8:7: error: this writes `counts` at another place than `i`, so the loop can't be split into runs for the graphics card
+  gpu_shared_refused.velt:7:9: read here
+  = note: turns may do `counts[k] += …` at once for any `k` when the loop does nothing else with `counts`: a read, another operator or a plain `=` would show which came first
+  = note: `reads` is marked `@gpu`
+
+gpu_shared_refused.velt:16:14: error: this reads `next`, which the loop writes, at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: turns may add to `next` at once, but what is in it before the last one is done depends on their order: read it after the loop, where the function is called; a number that no other turn gets is `atomicAdd(next, k, 1)`
+  = note: `uses` is marked `@gpu`
+
+gpu_shared_refused.velt:23:5: error: this writes `counts` at another place than `i`, so the loop can't be split into runs for the graphics card
+  gpu_shared_refused.velt:24:5: `|=` here
+  = note: turns may do `counts[k] += …` at once for any `k` when the loop does nothing else with `counts`: a read, another operator or a plain `=` would show which came first
+  = note: `mixes` is marked `@gpu`
+
+gpu_shared_refused.velt:24:5: error: this writes `counts` at another place than `i`, so the loop can't be split into runs for the graphics card
+  gpu_shared_refused.velt:23:5: `+=` here
+  = note: turns may do `counts[k] |= …` at once for any `k` when the loop does nothing else with `counts`: a read, another operator or a plain `=` would show which came first
+  = note: `mixes` is marked `@gpu`
+
+gpu_shared_refused.velt:35:5: error: this writes `counts` at another place than `i`, so the loop can't be split into runs for the graphics card
+  gpu_shared_refused.velt:29:3: written here
+  = note: turns may do `counts[k] += …` at once for any `k` when the loop does nothing else with `counts`: a read, another operator or a plain `=` would show which came first
+  = note: `writes` is marked `@gpu`
+
+gpu_shared_refused.velt:29:3: error: this writes `counts` at another place than `i`, so the loop can't be split into runs for the graphics card
+  gpu_shared_refused.velt:36:5: in this call
+  = note: its turns run there at once: each writes only its own element, `counts[i]`, or `counts[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(counts, i * 4 + c)`; a sum or a count is `counts[k] += …`, for any `k`; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: called from `writes`, marked `@gpu`
+
+gpu_shared_refused.velt:43:5: error: this writes `total` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: turns can add to one element at once only in whole numbers, since the sum of `f32`s depends on their order: make `total` an `i32[]` and add `(x * 1024.0) as i32`
+  = note: `sums` is marked `@gpu`
+
+gpu_shared_refused.velt:50:5: error: this writes `total` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `total[i]`, or `total[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(total, i * 4 + c)`; a sum or a count is `total[k] += …`, for any `k`; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: `long` is marked `@gpu`
+
+gpu_shared_refused.velt:50:16: error: this reads `total`, which the loop writes, at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: on the processor it sees what an earlier turn wrote, and there the turns run at once: write to another array than the one that is read
+  = note: `long` is marked `@gpu`
+
+gpu_shared_refused.velt:57:5: error: this writes `total` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `total[i]`, or `total[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(total, i * 4 + c)`; a sum or a count is `total[k] += …`, for any `k`; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: `times` is marked `@gpu`
+
+gpu_shared_refused.velt:69:5: error: this writes `counts` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `counts[i]`, or `counts[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(counts, i * 4 + c)`; a sum or a count is `counts[k] += …`, for any `k`; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: `inside` is marked `@gpu`
+
+gpu_shared_refused.velt:62:3: error: this writes `counts` at another place than `i`, so the loop can't be split into runs for the graphics card
+  gpu_shared_refused.velt:69:5: written here
+  gpu_shared_refused.velt:69:18: in this call
+  = note: turns may do `counts[k] += …` at once for any `k` when the loop does nothing else with `counts`: a read, another operator or a plain `=` would show which came first
+  = note: called from `inside`, marked `@gpu`
