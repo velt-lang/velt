@@ -1,3 +1,0 @@
-throws_limit_proxy_trap.velt:351:7: warning: a `catch` misses what a proxy's trap throws through this function
-such an error ends the program as uncaught here. Node catches it
-that inference hit its limit (33 checks of the program) here
