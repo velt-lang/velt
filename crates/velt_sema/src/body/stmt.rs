@@ -252,6 +252,12 @@ impl FnCx<'_, '_> {
             return h;
         }
         let unit = Some(self.cx.ty.unit);
+        if matches!(
+            e.kind,
+            ast::ExprKind::Assign { .. } | ast::ExprKind::Update { .. }
+        ) {
+            self.note_effect();
+        }
         match &e.kind {
             ast::ExprKind::Update { .. } | ast::ExprKind::Assign { op: Some(_), .. }
                 if self.late_let_rmw(e) =>

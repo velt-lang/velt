@@ -82,6 +82,7 @@ impl FnCx<'_, '_> {
             } => {
                 let (mut t, lhs_f) = self.narrowing(lhs);
                 self.soften_moved(&mut t, rhs);
+                self.note_run_after(&t, rhs);
                 // `n instanceof Add && n.left instanceof Num`: the right side is read as narrowed
                 // by the left one. A variable the right side assigns no longer holds what the
                 // left side tested (`x instanceof D && (x = b) && …`).
@@ -108,6 +109,7 @@ impl FnCx<'_, '_> {
             } => {
                 let (lhs_t, mut f) = self.narrowing(lhs);
                 self.drop_assigned_facts(&mut f, rhs);
+                self.note_run_after(&f, rhs);
                 let (rhs_t, rhs_f) = self.narrowing_under(&f, rhs);
                 // True when either side is: what both sides establish (the right one read
                 // after the left one failed), `x instanceof S || x instanceof S2` narrowing to

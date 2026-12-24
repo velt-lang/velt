@@ -187,6 +187,7 @@ impl FnCx<'_, '_> {
         if matches!(
             inner.kind,
             ast::ExprKind::Ident(_)
+                | ast::ExprKind::Await(_)
                 | ast::ExprKind::Member {
                     optional: false,
                     ..

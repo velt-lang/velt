@@ -341,8 +341,12 @@ impl FnCx<'_, '_> {
         {
             return h;
         }
+        // `r instanceof C` of an awaited value that is a nothing is false (`await_cleared`).
+        let s = match self.is_awaited_copy(e) {
+            true => self.used_as_is(e, |s| s.type_test_operand(e)),
+            false => self.type_test_operand(e),
+        };
         // A branded class instance is tested as that instance (`crate::brands`).
-        let s = self.type_test_operand(e);
         let s = self.unbrand(s);
         if self.is_promise_ctor(ty) {
             return self.promise_test(s, span);
