@@ -25,6 +25,12 @@ describe("publishing and adding", () => {
     // The package is found by searching upward.
     await s.ok("mylib/src", ["publish"]);
     expect(await s.fails("mylib", ["publish"])).toContain("already published");
+    const open = s.read("mylib/package.velt");
+    s.write("mylib/package.velt", open.replace("  version:", "  private: true,\n  version:"));
+    expect(await s.fails("mylib", ["publish"])).toContain(
+      "cannot publish `mylib`: it is `private: true` in package.velt",
+    );
+    s.write("mylib/package.velt", open);
     expect(s.has("home/registry/mylib/index.json")).toBe(true);
 
     await s.ok("", ["new", "app"]);
