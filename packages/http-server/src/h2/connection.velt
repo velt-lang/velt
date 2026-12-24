@@ -39,11 +39,11 @@ import { H2Request } from "./request";
 import { H2Response } from "./response";
 import { CLOSED, H2Stream } from "./stream";
 import { frames } from "./inbound";
-import { expire, startHandlers } from "./streams";
+import { startHandlers } from "./streams";
 import { linger } from "../linger";
 import { taken, takenOrDropped } from "../unsent";
 import { ReadDeadline } from "../read_deadline";
-import { waitForInput } from "./wait";
+import { deadlines, waitForInput } from "./wait";
 import { copyBytes } from "../bytes";
 
 /// Queued output beyond which the connection reads no more frames until the peer has read most
@@ -76,6 +76,8 @@ export class H2Connection {
   /// The earliest deadline of a request body still arriving, or of a response body waiting for
   /// window (`MAX_TIME`: none).
   nextDeadline: i64 = MAX_TIME;
+  /// It passed, and what had arrived is looked at first (`deadlines`).
+  graced: bool = false;
   /// The handler of each request: what it throws is answered inside it (`serveH2`).
   handler: (req: H2Request, res: H2Response) => Promise<void, never>;
 
@@ -199,10 +201,10 @@ export class H2Connection {
             deferred = 0;
             startHandlers(this);
           }
-          if (this.nextDeadline <= Date.now()) {
-            expire(this);
-          }
           this.inBatch = false;
+          if (deadlines(this)) {
+            continue;
+          }
         }
         const queued = this.flush();
         if (this.done || (this.goingAway && this.inUse == 0)) {
@@ -374,7 +376,7 @@ export class H2Connection {
   }
 
   /// Reads what has arrived already, without waiting: whether there was something.
-  private readMore(): bool {
+  readMore(): bool {
     this.room(HEADER_LENGTH + MIN_MAX_FRAME_SIZE);
     const n = this.conn.tryRead(this.rbuf, this.rlen as number, this.rbuf.length as number);
     if (n == null || n == 0) {
