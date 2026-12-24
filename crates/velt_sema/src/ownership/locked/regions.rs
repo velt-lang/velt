@@ -498,7 +498,6 @@ pub(super) fn lock_types(cx: &mut Ctx, t: TyId, out: &mut FxHashSet<TyId>) -> bo
                 params.extend([ret, throws]);
                 params
             }
-            TyKind::Adt(d, _) if super::causes::holds_no_cause(cx, d) => vec![],
             TyKind::Adt(d, args) => {
                 let mut parts: Vec<TyId> = if let Some(a) = cx.adt(d) {
                     a.fields.iter().map(|f| f.ty).collect()
