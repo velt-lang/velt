@@ -118,7 +118,7 @@ impl Cx<'_> {
         if self.counted(t) && self.ty(t) == Ty::Ptr {
             return Some(t);
         }
-        self.facts.unmet = true;
+        self.facts.unmet.set();
         None
     }
 }

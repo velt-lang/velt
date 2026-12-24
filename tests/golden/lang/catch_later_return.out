@@ -1,0 +1,15 @@
+wrote 9 Cannot assign to read only property 'n' of object '#<Object>'
+gone Cannot delete property 'a' of #<Object>
+10 61
+v 1 TypeError
+v 1 Cannot read properties of null (reading 'z')
+7 Cannot assign to read only property 'n' of object '#<Object>'
+{ ok: true, why: '' } {
+  ok: false,
+  why: "Cannot assign to read only property 'n' of object '#<Object>'"
+} 6 Cannot assign to read only property 'n' of object '#<Object>'
+z TypeError 4
+set
+second Cannot set properties of undefined (setting 'v')
+Cannot set properties of undefined (setting 'v'); Cannot assign to read only property 'n' of object '#<Object>'
+end12 TypeError12

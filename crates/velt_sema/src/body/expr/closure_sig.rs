@@ -327,36 +327,6 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The type a parameter gets from its default `e`. One that uses a variable around the function
-    /// (`const step = 2; const next = (n = step) => …`) is evaluated in it, not where it is called:
-    /// the parameter is a `T | undefined` there, as with a written type (`default_prologue`).
-    fn default_in_scope(&mut self, e: &ast::Expr) -> TyId {
-        let before = self.cx.diags.len();
-        let ty = crate::body::defaults::untyped_param(self.cx, self.module, e);
-        if !self.cx.diags[before..].iter().any(|d| d.is_error()) {
-            return ty;
-        }
-        let refused = self.cx.diags.split_off(before);
-        let found = self.trial_with(|lw| {
-            let kept = matches!(&e.kind, ast::ExprKind::Ident(id) if !lw.widening_name(id));
-            let h = lw.expr(e, None, crate::body::Want::Borrow);
-            match kept {
-                true => h.ty,
-                false => lw.widen_value(h).ty,
-            }
-        });
-        match found {
-            Some(t) if self.cx.dynamic(t).is_some() => t,
-            Some(t) if self.cx.ty.nothing_of(t).is_none() => {
-                (self.cx.ty).option_of(t, crate::hir::Nothing::Undefined)
-            }
-            _ => {
-                self.cx.diags.extend(refused);
-                ty
-            }
-        }
-    }
-
     /// Type `t` of the default of arrow parameter `p`; an error where `p` unpacks elements the
     /// empty array `t` says nothing about (`([a = 1, b = "s"] = []) => …`).
     fn unpacked_default(&mut self, p: &ast::ArrowParam, t: TyId) -> TyId {
@@ -393,8 +363,9 @@ impl FnCx<'_, '_> {
                         .and_then(|q| velt_syntax::destructured_default_type(q, e));
                     match named {
                         Some(t) => self.resolve(&t),
+                        None if self.uses_surroundings(e) => self.surrounded_default_type(e),
                         None => {
-                            let t = self.default_in_scope(e);
+                            let t = crate::body::defaults::untyped_param(self.cx, self.module, e);
                             self.unpacked_default(p, t)
                         }
                     }

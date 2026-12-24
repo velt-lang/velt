@@ -195,6 +195,7 @@ impl FnLower<'_, '_> {
         let decl = (self.cx.locs.as_ref())
             .and_then(|m| m.loc(call.span).map(|l| m.describe(l)))
             .unwrap_or_else(|| link.to_string());
+        super::record::named("c_fn", || super::record::Say::say(&call.def));
         self.cx.c_symbols.entry(link.to_string()).or_insert(CDecl {
             span: call.span,
             at: decl.clone(),
