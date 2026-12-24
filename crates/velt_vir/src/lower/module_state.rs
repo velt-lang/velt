@@ -233,7 +233,7 @@ impl FnLower<'_, '_> {
         };
         let name = name.map_or_else(|| format!("init.{i}"), str::to_string);
         let vir = (t != Ty::Unit).then(|| self.new_local(t, Some(name)));
-        let droppable = vir.is_some() && !by_ref && self.cx.needs_drop(ty);
+        let droppable = vir.is_some() && !by_ref && self.cx.tracked(ty);
         let li = super::LInfo::new(vir, ty, indirect, droppable, super::LState::Uninit);
         if self.info.len() <= i {
             self.info.resize_with(i + 1, || {
@@ -314,6 +314,10 @@ impl FnLower<'_, '_> {
 
     /// The slot of global `d` when it is a module-level `let`.
     pub(super) fn slot_of(&self, d: hir::DefId) -> Option<u32> {
+        crate::lower::record::answer("slot", d, || self.find_slot_of(d))
+    }
+
+    fn find_slot_of(&self, d: hir::DefId) -> Option<u32> {
         self.cx.slot_index.get(&d).copied()
     }
 
@@ -334,6 +338,10 @@ impl FnLower<'_, '_> {
     /// nothing reassigns (a module `const`, or a `let` only changed in place) keeps its value
     /// while any call runs: only what lies inside it may be replaced.
     pub(super) fn slot_reassigned(&mut self, d: hir::DefId) -> bool {
+        crate::lower::record::answer("slot_reassigned", d, || self.find_slot_reassigned(d))
+    }
+
+    fn find_slot_reassigned(&mut self, d: hir::DefId) -> bool {
         if self.slot_of(d).is_none() {
             return false;
         }

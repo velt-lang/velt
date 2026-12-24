@@ -48,6 +48,12 @@ impl Cx<'_> {
     /// carry a vtable pointer says `ASK_OBJECT`: the interface value may hold a subclass object
     /// (`ToDyn` of a subclass through the base's `implements` uses the base's table).
     pub(super) fn class_id_word(&mut self, ty: TyId, interface_table: bool) -> u64 {
+        crate::lower::record::answer("class_id_word", (ty, interface_table), || {
+            self.find_class_id_word(ty, interface_table)
+        })
+    }
+
+    fn find_class_id_word(&mut self, ty: TyId, interface_table: bool) -> u64 {
         if interface_table && self.value_struct(ty) {
             let n = self.value_ids.len() as u64;
             return VALUE_IDS + *self.value_ids.entry(ty).or_insert(n);

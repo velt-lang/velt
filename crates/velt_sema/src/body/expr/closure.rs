@@ -117,7 +117,9 @@ impl FnCx<'_, '_> {
         // A rest parameter's type is checked as a function's is.
         if let Some(t) = params.last().filter(|p| p.rest).and_then(|p| p.ty.as_ref()) {
             let ty = self.resolve(t);
-            if !crate::collect::sigs::rest_param_type(self.cx, t.span, ty) {
+            // `(...args: A) => …`: what `A` is at an instantiation (`rest_param_tuple.rs`).
+            let generic = matches!(self.cx.ty.kind(ty), TyKind::Param(_)) && self.is_rest_type(ty);
+            if !generic && !crate::collect::sigs::rest_param_type(self.cx, t.span, ty) {
                 return self.error_expr(e.span);
             }
         }

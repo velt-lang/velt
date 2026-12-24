@@ -215,6 +215,8 @@ pub(super) struct Cx<'h> {
     pub(super) str_objects: FxHashMap<String, StaticId>,
     /// The static shapes of record literals, by their keys (record_shaped.rs).
     pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
+    /// The words of static string boxes, by the literal (str_box.rs).
+    pub(super) str_box_words: FxHashMap<String, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).
     pub(super) symbol_records: symbols::SymbolRecords,
     /// Types whose values carry a reference count in this pass (boxing/).
@@ -240,8 +242,10 @@ pub(super) struct Cx<'h> {
     /// Memoized `own_clone` answers per class type (only resource owners' are honoured).
     pub(super) honoured_clones: FxHashMap<TyId, Option<DefId>>,
     /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
-    /// (`drop_may_dispose`, tuple_view.rs), found on first use.
+    /// (`drop_may_dispose`, disposes.rs), found on first use.
     pub(super) program_disposes: Option<bool>,
+    /// Memoized `reaches_dispose` answers per type (disposes.rs).
+    pub(super) reaches_dispose_memo: FxHashMap<TyId, bool>,
     /// Memoized `reaches_fn` and `walk_reenters` answers per type (transfer.rs): each walk glue
     /// of a type asks them again.
     pub(super) reaches_fn_memo: FxHashMap<TyId, bool>,

@@ -346,6 +346,10 @@ impl FnLower<'_, '_> {
 
     /// The aggregate of C struct `t`.
     pub(super) fn agg_of(&mut self, t: TyId) -> AggId {
+        crate::lower::record::answer("c_agg", t, || self.find_agg_of(t))
+    }
+
+    fn find_agg_of(&mut self, t: TyId) -> AggId {
         match self.cx.ty(t) {
             Ty::Agg(a) => a,
             _ => ice("a C struct that isn't an aggregate"),

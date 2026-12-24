@@ -23,6 +23,7 @@ use super::ctor_writes::LateWrites;
 use super::frame_envs::children;
 use super::known_calls::{Held, KnownCalls};
 use super::quiet::pure_intrinsic;
+use super::record::Say;
 use super::Cx;
 
 /// The fields the program writes outside constructors (module docs).
@@ -88,6 +89,9 @@ pub(super) struct Scan {
     pub(super) targs: Vec<TyId>,
     /// Asked of a callee: is a value it may drop one whose drop can run a `dispose`?
     pub(super) drops: bool,
+    /// Asked whether it may free or move an `Atomic` (atomic_held.rs): `Some(true)` when it
+    /// assigns, or changes the length of, something that holds one.
+    pub(super) atomics: Option<bool>,
     /// `this` in a constructor: a write of a field of it is the field's first value.
     ctor_this: Option<hir::LocalId>,
     /// How many more expressions are looked at, when that is limited (scope_stores.rs).
@@ -123,6 +127,12 @@ impl<'h> Cx<'h> {
     }
 
     fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
+        super::record::answer("field_written", (base, index, moves), || {
+            self.find_field_written(base, index, moves)
+        })
+    }
+
+    fn find_field_written(&mut self, base: TyId, index: u32, moves: bool) -> bool {
         if self.boxing.any_writes.get() || self.has_proxies() {
             return true;
         }
@@ -202,9 +212,12 @@ impl<'h> Cx<'h> {
             )));
         }
         let def = self.callees[callee.0 as usize].0;
-        self.value_params
+        let bits = self
+            .value_params
             .as_ref()
-            .map_or(0, |v| v.of_args(def, args))
+            .map_or(0, |v| v.of_args(def, args));
+        super::record::asked("value_params", || (def, args).say(), || bits.say());
+        bits
     }
 
     /// The id of direct callee `def` with type arguments `targs`.
@@ -278,6 +291,10 @@ impl<'h> Cx<'h> {
     /// promise's task and a type parameter may hold anything; inside a generic type, the type
     /// arguments stand for its parameters.
     pub(in crate::lower) fn drops_dispose(&mut self, t: TyId) -> bool {
+        super::record::answer("drops_dispose", t, || self.find_drops_dispose(t))
+    }
+
+    fn find_drops_dispose(&mut self, t: TyId) -> bool {
         if let Some(&d) = self.dispose_types.get(&t) {
             return d;
         }
@@ -343,9 +360,11 @@ impl<'h> Cx<'h> {
     /// What the callee or argument `e` of a call is known to be, when it is a function.
     fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
         let hir = self.hir;
-        self.known_calls
-            .get_or_insert_with(|| Rc::new(KnownCalls::of(hir)))
-            .get(e)
+        super::record::answer("held_fn", e.span, || {
+            self.known_calls
+                .get_or_insert_with(|| Rc::new(KnownCalls::of(hir)))
+                .get(e)
+        })
     }
 
     /// Argument `x` of a call. A known function is only lent; a literal's environment is dropped
@@ -432,7 +451,7 @@ impl<'h> Cx<'h> {
         }
     }
 
-    fn scan_expr(&mut self, e: &hir::Expr, s: &mut Scan) {
+    pub(super) fn scan_expr(&mut self, e: &hir::Expr, s: &mut Scan) {
         if let Some(left) = &mut s.budget {
             *left = left.saturating_sub(1);
             s.opaque |= *left == 0;
@@ -443,6 +462,9 @@ impl<'h> Cx<'h> {
         if s.drops && !s.opaque {
             let t = self.subst(e.ty, &s.targs);
             s.opaque = self.drops_dispose(t);
+        }
+        if s.atomics == Some(false) {
+            s.atomics = Some(self.changes_atomics_holder(e, &s.targs));
         }
         match &e.kind {
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
@@ -521,6 +543,8 @@ impl<'h> Cx<'h> {
                     && args
                         .iter()
                         .all(|a| self.holds_text_or_number(a.ty, &s.targs)) => {}
+                // On the word of a number.
+                Callee::Intrinsic(i) if s.drops && self.number_atomic(*i, args, &s.targs) => {}
                 // Two objects (or null) are compared by address.
                 Callee::Intrinsic(hir::Intrinsic::Same)
                     if s.drops && args.iter().all(|a| self.holds_object(a.ty, &s.targs)) => {}

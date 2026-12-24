@@ -58,6 +58,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             frozen_binds: false,
             read_target: false,
             owner_write: false,
+            outlives_drops: false,
             view_writes: None,
             mirror_drop: false,
             any_context: None,
@@ -87,8 +88,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             awaited_call: false,
             awaited_result: None,
             view_widen: false,
+            spread_last: false,
             retain_hops: false,
             pending_borrows: vec![],
+            held_atomics: vec![],
             share_binds: false,
             read_copy: false,
             binds_copy: false,
@@ -463,7 +466,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 attrs.push(a);
                 self.new_local(pt, Some(decl.name.clone()))
             });
-            let droppable = p.mode == PassMode::Owned && self.cx.needs_drop(ty);
+            let droppable = p.mode == PassMode::Owned && self.cx.tracked(ty);
             let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Init);
             li.fixed = p.mode == PassMode::Copy && !by_ref && !decl.mutable;
             info[p.local.0 as usize] = Some(li);
@@ -546,7 +549,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let vir = (vt != Ty::Unit).then(|| self.new_local(vt, Some(ld.name.clone())));
                 let cursor = ld.cursor.then(|| self.bare_cursor(t, cell));
                 let bare = cursor == Some(true);
-                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.needs_drop(ty);
+                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.tracked(ty);
                 let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Uninit);
                 li.cursor = cursor;
                 li.cell = cell;
@@ -571,7 +574,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.info[i].assigned = scan.assigned[i];
         }
         for (i, &needs_flag) in scan.flagged.iter().enumerate() {
-            if self.info[i].droppable && needs_flag {
+            let ty = self.info[i].ty;
+            let frees = self.info[i].cell || self.cx.needs_drop(ty);
+            if self.info[i].droppable && needs_flag && frees {
                 let name = format!("{}.dropflag", f.body.locals[i].name);
                 let fl = self.new_local(Ty::Bool, Some(name));
                 self.info[i].flag = Some(fl);

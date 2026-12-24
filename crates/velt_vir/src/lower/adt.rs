@@ -269,7 +269,7 @@ impl FnLower<'_, '_> {
             // in place, it is dropped after the statement.
             super::types::VariantAt::Whole => {
                 let v = self.consume(&args[0]);
-                if self.dead() || !self.cx.needs_drop(ty) {
+                if self.dead() || !self.cx.tracked(ty) {
                     return v;
                 }
                 let vt = self.cx.ty(ty);
@@ -399,6 +399,9 @@ impl FnLower<'_, '_> {
             )
             && self.any_unpacks(cty);
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
+            return r;
+        }
+        if let Some(r) = self.str_lit_to_dyn(e, impl_index, ty) {
             return r;
         }
         let v = self.consume(e);

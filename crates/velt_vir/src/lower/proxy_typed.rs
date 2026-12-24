@@ -346,7 +346,7 @@ impl FnLower<'_, '_> {
         let val = self.temp(fvt);
         // A value that owns something lands in a slot of its own, dropped later; the slot is
         // zero (nothing to drop) when the field was read directly.
-        let slot = self.cx.needs_drop(fty).then(|| {
+        let slot = self.cx.tracked(fty).then(|| {
             let slot = self.temp(fvt);
             self.zero_slot(&Place::local(slot), fvt);
             self.own_temp(slot, fty);
