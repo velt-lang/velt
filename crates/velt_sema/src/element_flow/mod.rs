@@ -104,8 +104,8 @@ impl Flow {
             }
         }
         for (t, values, into) in &self.moved {
-            let moves = values.iter().any(|v| walks.reaches(v))
-                && into.iter().any(|a| arrays.contains(a));
+            let moves =
+                values.iter().any(|v| walks.reaches(v)) && into.iter().any(|a| arrays.contains(a));
             if moves && !out.iter().any(|o| o.0 == Some(*t)) {
                 out.push((Some(*t), String::new()));
             }

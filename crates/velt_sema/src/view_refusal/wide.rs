@@ -214,7 +214,13 @@ impl Ctx<'_> {
         let views = &self.object_impls.views;
         let writes: Vec<_> = (views.writes.iter())
             .map(|(at, name, _)| (*at, name.clone()))
-            .chain(views.element_writes.iter().filter(|w| w.1.is_empty()).cloned())
+            .chain(
+                views
+                    .element_writes
+                    .iter()
+                    .filter(|w| w.1.is_empty())
+                    .cloned(),
+            )
             .collect();
         self.holds_written(to, &writes) || self.holds_written(from, &writes)
     }
