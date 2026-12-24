@@ -8,8 +8,9 @@ type Callable<A extends unknown[], R> = ((...args: A) => Promise<R>) & {
 };
 
 function make(form: boolean, cache: boolean): Callable<unknown[], unknown> {
-  const callWith = (o?: { tag: string }) => (...args: unknown[]): Promise<unknown> =>
-    Promise.resolve(`${o?.tag ?? "plain"}:${args.length}:${wrapper.key}`);
+  const callWith = (o?: { tag: string }) => (
+    ...args: unknown[]
+  ): Promise<unknown> => Promise.resolve(`${o?.tag ?? "plain"}:${args.length}:${wrapper.key}`);
   const wrapper = callWith() as Callable<unknown[], unknown>;
   if (form && cache) {
     throw new Error("form and cache");
@@ -28,4 +29,28 @@ async function main() {
     console.log("caught", (e as Error).message);
   }
 }
+
 main();
+
+// A helper with a block, and one that doesn't read the variable.
+type Tagged = ((n: number) => string) & { tag: string };
+
+function blocks(tag: string): Tagged {
+  const of = (t: string) => {
+    if (t === "") {
+      return (n: number): string => `empty${n}`;
+    }
+    return (n: number): string => `${t}${n}${w.tag}`;
+  };
+  const w = of(tag) as Tagged;
+  return Object.assign(w, { tag: tag + "!" });
+}
+
+function plain(): Tagged {
+  const mk = () => (n: number): string => `p${n}`;
+  const w = mk() as Tagged;
+  const tag = "plain";
+  return Object.assign(w, { tag });
+}
+
+console.log(blocks("a")(1), blocks("")(2), plain()(3), plain().tag);

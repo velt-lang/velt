@@ -1,6 +1,6 @@
 // Casts of what a call gives, then an `Object.assign` onto it, where something before the
 // declaration has the variable's name: a parameter, a variable of a block or a loop, or a closure
-// that reads it. The function called doesn't read it, so each is the cast as written, which changes
+// that reads it. The function called gives no function written there, so each is the cast as written, which changes
 // the one object (not the split of callable_later_assign). The output is Node's.
 interface C {
   (n: number): string;
@@ -56,6 +56,16 @@ function written(): void {
   Object.assign(w, { key: "written" });
 }
 
+// It reads the variable in a closure of its own only.
+function inner(): void {
+  const get = (k: string) => {
+    const back = () => w.key;
+    return k === "z" ? undefined : o;
+  };
+  const w = get("a") as C;
+  Object.assign(w, { key: "inner" });
+}
+
 function hides(): void {
   const mk = (): C | undefined => o;
   const w = mk() as C;
@@ -65,7 +75,7 @@ function hides(): void {
 const mk = () => (n: number): string => `n${n}`;
 console.log(mk()(1));
 
-for (const f of [parameter, block, loop, closure, called, written, hides]) {
+for (const f of [parameter, block, loop, closure, called, written, inner, hides]) {
   f();
   console.log(o.key, o(1));
 }

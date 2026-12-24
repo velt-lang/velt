@@ -32,6 +32,7 @@ use std::borrow::Cow;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_syntax::ast::{self, ExprKind as E, StmtKind as S};
+use velt_syntax::own_returns;
 use velt_syntax::scope::free_in_expr;
 use velt_syntax::visit::{walk_expr, walk_stmt, Visit};
 
@@ -96,7 +97,7 @@ impl FnCx<'_, '_> {
         if !self.cx.is_callable_object(target) {
             return None;
         }
-        if !self.gives_plain_function(stmts, i, value, name) {
+        if !self.gives_plain_function(stmts, i, value) {
             return None;
         }
         let at = (i + 1..stmts.len()).find(|&k| stmt_mentions(&stmts[k], name))?;
@@ -105,23 +106,15 @@ impl FnCx<'_, '_> {
         (quiet && !members.iter().any(|m| prop_mentions(m, name))).then_some(at)
     }
 
-    /// Does the call `value`, cast in declaration `i` of `stmts` (of variable `name`), give a plain
+    /// Does the call `value`, cast in declaration `i` of `stmts`, give a plain
     /// function, whose cast without its members is refused as written? A call that gives another
     /// type (`map.get(k) as C`, of a `C | undefined`, or an `any`) is a cast that narrows or
     /// converts, left as written.
     ///
     /// The block's variables have no types yet, so a trial tells only for a call that names none
-    /// of them. Otherwise what tells is the function called: a `const` of the block that reads the
-    /// variable itself, without a written result (sigx's `callWith`). Its type can't be known
-    /// before the variable's, so the cast as written is refused ("a closure written before it uses
-    /// it") and splitting loses nothing.
-    fn gives_plain_function(
-        &mut self,
-        stmts: &[ast::Stmt],
-        i: usize,
-        value: &ast::Expr,
-        name: &str,
-    ) -> bool {
+    /// of them. Otherwise what tells is the function called: a `const` of the block that gives a
+    /// function written there (sigx's `callWith`).
+    fn gives_plain_function(&mut self, stmts: &[ast::Stmt], i: usize, value: &ast::Expr) -> bool {
         let names = free_in_expr(value);
         let local = block_names(stmts);
         if !names.iter().any(|n| local.iter().any(|l| l.name == n.name)) {
@@ -134,13 +127,14 @@ impl FnCx<'_, '_> {
         let E::Ident(f) = &strip(callee).kind else {
             return false;
         };
-        (stmts[..i].iter()).any(|s| declares_reading(s, &f.name, name))
+        (stmts[..i].iter()).any(|s| declares_maker(s, &f.name))
     }
 }
 
-/// Does `s` declare the function `f` as a `const` whose closure reads the variable `name` (not a
-/// parameter or a variable of its own by that name), with neither its type nor its result written?
-fn declares_reading(s: &ast::Stmt, f: &str, name: &str) -> bool {
+/// Does `s` declare `f` as a `const` that gives a function written there, whatever the types are:
+/// `(o) => (...args) => …`, or a block that ends in a `return` and whose every `return` gives an
+/// arrow? With neither its type nor its result written, which may say something else.
+fn declares_maker(s: &ast::Stmt, f: &str) -> bool {
     let S::Var(v) = &s.kind else {
         return false;
     };
@@ -148,9 +142,24 @@ fn declares_reading(s: &ast::Stmt, f: &str, name: &str) -> bool {
     let Some(init) = v.init.as_ref().filter(|_| own && v.ty.is_none()) else {
         return false;
     };
-    let init = strip(init);
-    matches!(&init.kind, E::Arrow { ret: None, .. })
-        && free_in_expr(init).iter().any(|n| n.name == name)
+    let E::Arrow {
+        ret: None,
+        is_async: false,
+        body,
+        ..
+    } = &strip(init).kind
+    else {
+        return false;
+    };
+    let arrow = |e: &ast::Expr| matches!(strip(e).kind, E::Arrow { .. });
+    match body {
+        ast::ArrowBody::Expr(e) => arrow(e),
+        ast::ArrowBody::Block(b) => {
+            matches!(b.stmts.last(), Some(s) if matches!(s.kind, S::Return(_)))
+                && (own_returns(&b.stmts).iter())
+                    .all(|s| matches!(&s.kind, S::Return(Some(e)) if arrow(e)))
+        }
+    }
 }
 
 /// `const name = value as T;` with a call as the value (`callWith() as T`): the name, the call and
