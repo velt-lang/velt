@@ -330,6 +330,11 @@ impl Look<'_> {
                     l.add(&under);
                 }
             }
+            StmtKind::Discard { leaves: false } => {}
+            StmtKind::Discard { leaves: true } => {
+                let under = self.here(cond);
+                self.left.add(&under);
+            }
             StmtKind::Return(e) => {
                 let value = e.as_ref().map(|e| self.expr(e, cond)).unwrap_or_default();
                 let under = self.here(cond);

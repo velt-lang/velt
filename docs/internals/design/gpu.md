@@ -86,7 +86,9 @@ export struct GpuCode<F> {
   params: GpuParam[];
   /** It reads a texture without a level, so it runs for pixels only. */
   pixelOnly: bool;
-  /** What it returns, `null` for `void`. */
+  /** It returns `null` for some pixels, which get no colour. */
+  discards: bool;
+  /** What it returns, without that `null`; `null` for `void`. */
   result: GpuType | null;
   /** The structs, constants and helpers it uses, each before what uses it, and last the function. */
   items: GpuItem[];
@@ -779,6 +781,36 @@ fn gpu_pixels(gpu_in: gpu_Passed) -> @location(0) vec4<f32> {
 - A `bool` in the struct is an error that says `u32`, as in the uniform block.
 - `GpuField.symbol` is a field's name in the text, which differs where WGSL keeps the name.
 
+### A pixel without a colour
+
+A function for pixels may return `Vec4f | null`, or another result or `null`. `null` is a pixel that
+stays as it was: `discard` in the text, and on the processor the caller sees it. `GpuCode.discards` is
+true for such a function and `pixelOnly` with it. Only what the marked function itself returns may be
+`null` (`return null`, or `?:` in a `return`); anywhere else it is an error, as is a call of a function
+that returns it.
+
+A pixel that is discarded has to go on where one beside it still needs it for the level of a texture
+(`Texture2D.sample`), and a `return` would end it. So there are two forms (`build/discard.rs`):
+
+```wgsl
+  if (color.w < material.cut) {
+    discard;              // a `sample` follows: the pixel goes on
+    gone = true;
+  }
+  let fine: vec4<f32> = textureSample(leaf_0d6d5k_detail, leaf_0d6d5k_smooth, at * 8.0f);
+  if (gone) {             // the last one is passed
+    discard;
+    return vec4<f32>();
+  }
+```
+
+- Everywhere else it is `discard;` and a `return` of zeros, as `return null` ends the function in Velt.
+- What a discarded pixel writes to a buffer doesn't count, and what it reads outside of an array is
+  some value there, so nothing shows of the lines it still runs. A loop could go on for ever, though,
+  where the `null` was what kept it from that. So with a loop between the `return null` and the
+  `sample` the `return` stays, and the `sample` is an error that says to read the texture before, unless
+  the condition is the same for every pixel; and `gone` is there when a loop follows the last `sample`.
+
 ### What may be written
 
 - `f32`, `i32`, `u32` and `bool`, and structs of them (above); `T[]` of these but `bool`, as a
@@ -1055,7 +1087,6 @@ These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
-- **A pixel without a colour** (`discard`), and constants of a pipeline (`override`).
 - **An array written pixel by pixel** in a loop over a texture, cube maps, layers and depth.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small
