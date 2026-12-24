@@ -17,7 +17,8 @@
 // holds an array.
 //
 // The phases are those of `velt dev -v`; `visible` is the whole time as a user sees it, `other` what no
-// phase accounts for (noticing the change, reading it, handing over, the program's next frame).
+// phase accounts for: noticing the change, reading it, handing over, the program's next frame, and
+// before a cold build what the warm front end took until it gave up.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -201,6 +202,8 @@ function shows(text) {
   return `text ${text.match(/text (\w+)/)[1]} ${num(/SPEED: number = (\d+)/) + num(/gap: (\d+),/)}`;
 }
 
+/** How long to wait for an answer, in ms. */
+const LIMIT = 600000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** `velt dev -v` on the program in `dir`, its output by lines with their times. */
@@ -224,7 +227,7 @@ function start(dir) {
     for (const check of waiting) check();
   });
   /** The first line from index `from` that `test` takes. */
-  const until = (test, from, limit = 600000) =>
+  const until = (test, from, limit = LIMIT) =>
     new Promise((resolve, reject) => {
       const check = () => {
         const i = lines.findIndex((l, i) => i >= from && test(l.line));
@@ -239,7 +242,14 @@ function start(dir) {
       waiting.add(check);
       check();
     });
-  return { lines, until, stop: () => process.kill(-child.pid, "SIGKILL") };
+  const stop = () => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (e) {
+      if (e.code !== "ESRCH") throw e; // Ended by itself.
+    }
+  };
+  return { lines, until, stop };
 }
 
 async function measure(program, edit) {
@@ -255,10 +265,10 @@ async function measure(program, edit) {
       const line = await dev.until((l) => l.startsWith("listening on "), 0);
       const url = `http://127.0.0.1:${line.line.slice(13)}/`;
       ask = async (want) => {
-        for (;;) {
+        for (const end = performance.now() + LIMIT; performance.now() < end; await sleep(1)) {
           if ((await (await fetch(url)).text()) === want) return performance.now();
-          await sleep(1);
         }
+        throw new Error(`the server doesn't answer with ${want}`);
       };
       await ask(shows(text));
     } else {
@@ -303,6 +313,7 @@ for (const program of opts.programs.split(",")) {
       runs = await measure(program, edit);
     } catch (e) {
       console.log(`| ${program} | ${edit} | failed: ${e.message.split("\n").slice(-3).join(" / ")} |`);
+      process.exitCode = 1;
       continue;
     }
     all.push({ program, edit, runs });
