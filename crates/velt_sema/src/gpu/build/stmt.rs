@@ -253,6 +253,15 @@ impl Builder<'_, '_> {
                     }
                 })
             }
+            // `const next = { ...p, x: 1 }`, which would be a struct with its type written.
+            (_, Some(init)) if !made_up && self.cx.struct_like(t).is_some() => {
+                let ty = self.cx.struct_like(t).unwrap_or_default();
+                let word = if local.mutable { "let" } else { "const" };
+                let note = format!("write `{word} {}: {ty} = …`", local.name);
+                self.refuse_with("makes an object without a type", init.span, |d| {
+                    d.with_note(note)
+                })
+            }
             // What makes it says more than its type.
             (_, Some(init)) if !matches!(init.kind, H::Local(..) | H::Global(_)) => {
                 self.refuse_value(init)
