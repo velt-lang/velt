@@ -164,6 +164,11 @@ impl FnCx<'_, '_> {
         prop: &ast::Ident,
         call: bool,
     ) -> hir::Expr {
+        if call {
+            if let Some(shared) = self.shared_method_object(object, &prop.name) {
+                return shared;
+            }
+        }
         if !self.reads_alike(object, prop, call) {
             return self.receiver_expr(object);
         }

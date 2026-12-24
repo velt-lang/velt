@@ -55,7 +55,7 @@ impl FnCx<'_, '_> {
                 if let Some(t) = self.any_as_record_target(object) {
                     return t;
                 }
-                let obj = self.assign_receiver(object);
+                let obj = self.member_assign_receiver(object, &prop.name);
                 let obj = match self.dynamic_write_receiver(obj) {
                     Ok(d) => return d.map(|d| AssignTarget::Dynamic(d, None)),
                     // A class instance brand's fields are its class's (`crate::brands`).
