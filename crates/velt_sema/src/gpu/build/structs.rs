@@ -6,8 +6,8 @@ use velt_common::{Diagnostic, Span};
 
 use super::{Builder, Reported, Slot, Val, R};
 use crate::defs::DefInfo;
-use crate::gpu::ir::{self, Expr, Lit, StmtKind, StructId, Ty};
-use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, PatKind, TyId, TyKind};
+use crate::gpu::ir::{self, Expr, FuncId, Lit, StmtKind, StructId, Ty};
+use crate::hir::{self, Callee, Def, DefId, ExprKind as H, Intrinsic, PatKind, TyId, TyKind};
 
 impl Builder<'_, '_> {
     /// The struct `t`, a type without the function's type parameters, when a graphics card can
@@ -68,6 +68,37 @@ impl Builder<'_, '_> {
         })
     }
 
+    /// `gpuCode` describes the structs that the marked function `d` takes as bytes a library copies:
+    /// an error for one with a `bool`, which is a byte here and has no place in a block there.
+    pub(super) fn no_bool_in_block(&mut self, d: DefId, func: FuncId) -> R<()> {
+        if !self.cx.gpu.calls.contains(&d) {
+            return Ok(());
+        }
+        let Some(Def::Fn(def)) = &self.cx.defs[d.0 as usize] else {
+            return Ok(());
+        };
+        let params: Vec<(TyId, Span)> = (def.params.iter())
+            .filter(|p| !self.is_array(p.ty))
+            .map(|p| (p.ty, def.body.locals[p.local.0 as usize].span))
+            .collect();
+        let mut done = Ok(());
+        for (k, (ty, span)) in params.into_iter().enumerate() {
+            let Some(field) = self.bool_field(self.program.funcs[func.0].vars[k].ty) else {
+                continue;
+            };
+            let name = &self.program.funcs[func.0].name;
+            let msg = format!(
+                "`gpuCode` can't describe `{name}`, which takes a `{}`, whose field `{field}` is a `bool`",
+                self.cx.display(ty)
+            );
+            self.cx.error(Diagnostic::error(msg, span).with_note(
+                "a `bool` is a byte in Velt's memory and has no place in a uniform block there: make it a `u32`, with 0 and 1, or a parameter of its own",
+            ));
+            done = Err(Reported);
+        }
+        done
+    }
+
     /// Why the graphics card can't hold a value of type `t`, when its name doesn't tell.
     pub(super) fn type_note(&mut self, t: TyId) -> Option<String> {
         if let Some(fields) = self.struct_fields(t) {
@@ -116,7 +147,11 @@ impl Builder<'_, '_> {
     /// `base.field`, by the field's place.
     pub(super) fn field(&mut self, base: &hir::Expr, index: u32, e: &hir::Expr) -> R<Val> {
         let Some(Ty::Struct(_)) = self.plain_ty(base.ty) else {
-            return Err(self.refuse_value(e));
+            let plain = self.plain_ty(e.ty);
+            return match plain.and_then(|ty| self.value(e)?.to(ty)) {
+                Some(l) => self.lit(l, e.span),
+                None => Err(self.refuse_value(e)),
+            };
         };
         let base = self.expr(base)?;
         Ok(self.field_of(base.e, base.ty, index))
@@ -261,12 +296,10 @@ impl Builder<'_, '_> {
     }
 }
 
-/// The error for a call of `gpuCode` with a function that takes or gives a struct.
-pub(in crate::gpu) fn no_struct_yet(name: &str, declared: Span, at: Span) -> Diagnostic {
-    let msg = format!("`gpuCode` can't describe `{name}`, which takes or returns a struct");
+/// The error for a call of `gpuCode` with a function that returns a struct.
+pub(in crate::gpu) fn no_struct_result(name: &str, declared: Span, at: Span) -> Diagnostic {
+    let msg = format!("`gpuCode` can't describe `{name}`, which returns a struct");
     Diagnostic::error(msg, at)
         .with_label(declared, "declared here")
-        .with_note(
-            "a helper it calls can: take the numbers here and make the struct in the function",
-        )
+        .with_note("a helper it calls can: here, write the struct to an array the function takes")
 }

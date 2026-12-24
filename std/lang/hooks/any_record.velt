@@ -3,7 +3,7 @@
 // (velt_common `ON_DEMAND_MODULES`), so that other programs don't load these hooks.
 
 import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
-import { anyReflectCount, anyReflectInfo, anyReflectName } from "velt/lang/intrinsics";
+import { anyReflectCount, anyReflectInfo, anyReflectName, anyToKept } from "velt/lang/intrinsics";
 
 /**
  * `x as Record<string, any>` of an `any` holding an object that is not such a record (an object
@@ -67,6 +67,11 @@ export class RecordViewSource {
   kind: i32 = -1;
   /** A `FIXED` source's fields, present or absent optional ones, read with `kind`. */
   fields: string[] | null = null;
+  /**
+   * Does a number an integer `V` can't hold stop where a read reaches it (velt_vir
+   * lower/any_kept.rs, which reads and sets this fourth field), where a cast's view truncates it?
+   */
+  kept: bool = false;
 
   constructor(target: any) {
     this.target = target;
@@ -137,7 +142,7 @@ export function recordViewMake<V>(s: RecordViewSource): Record<string, V> {
 export function recordViewSyncAll<V>(s: RecordViewSource): Map<string, V> {
   const m: Map<string, V> = new Map();
   for (const [k, v] of Object.entries(s.target)) {
-    m.set(k, v as V);
+    m.set(k, anyToKept<V>(v, s.kept));
   }
   return m;
 }
@@ -156,7 +161,7 @@ export function recordViewCheck<V>(s: RecordViewSource): any {
   try {
     for (const [k, v] of Object.entries(s.target)) {
       try {
-        m.set(k, v as V);
+        m.set(k, anyToKept<V>(v, s.kept));
       } catch (e) {
         const msg: any = (e as Error).message;
         return msg;
@@ -285,7 +290,7 @@ export function recordViewTrySetOne<V>(
     if (status == ABSENT) {
       panic(addError(k));
     }
-    return copyWith(t, m, k, v);
+    return copyWith(s, m, k, v);
   }
   const kind = viewShape(s);
   if (kind != OPEN && !fieldOf(s, kind, k)) {
@@ -294,7 +299,7 @@ export function recordViewTrySetOne<V>(
   if (kind == ARRAY) {
     const i = arrayIndex(k);
     if (i >= 0 && clash(t[i], v)) {
-      return copyWith(t, m, k, v);
+      return copyWith(s, m, k, v);
     }
     if (i >= 0) {
       t[i] = v;
@@ -317,11 +322,12 @@ const KIND: i32 = 4;
 const SLOW: i32 = 5;
 const ABSENT: i32 = 6;
 
-/** `m` brought up to the entries of `t`, then `v` under `k` there: 0 (the view is that copy). */
-function copyWith<V>(t: any, m: Map<string, V>, k: string, v: any): i32 {
+/** `m` brought up to the entries of the source `s`, then `v` under `k` there: 0 (the view is that copy). */
+function copyWith<V>(s: RecordViewSource, m: Map<string, V>, k: string, v: any): i32 {
+  const t = s.target;
   m.clear();
   for (const key of Object.keys(t)) {
-    m.set(key, anyEntry(t, key) as V);
+    m.set(key, anyToKept<V>(anyEntry(t, key), s.kept));
   }
   m.set(k.slice(0), v as V);
   return 0;

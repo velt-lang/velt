@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): for tests only, hand-built objects of two tracked cycle-capable
-// types for the cycle collector's tests (cycles*.test.velt). An object is its tracked-set index
-// (`TRACKED_AT`), a count word, a kind word (1: its type has a dispose) and three strong
+// types for the cycle collector's tests (cycles*.test.velt). An object is a count word (with
+// its slot's number, cycles_slots.velt), a kind word (1: its type has a dispose) and three strong
 // reference fields (0: none); `release` is the release lowering emits for a tracked class
 // (velt_vir rc.rs `release_tracked`, rt_abi.md "Cycle collector"), and `traceObj`, `disposeObj`,
 // `dropFields` and `freeObj` the glue its descriptor holds. Glue written in Velt takes 64-bit
@@ -9,10 +9,10 @@
 
 import { addressCall3, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
 import { cycleAdopt, cycleTableSet, cycleUntrack } from "./cycles";
-import { TRACKED_AT, UNTRACKED } from "./cycles_roots";
-import { RC_COUNT, alloc, ld, ld64, st, st64 } from "./weak_mem";
+import { COUNT, numberOf, slotOfObject } from "./cycles_slots";
+import { alloc, ld, ld64, st, st64 } from "./weak_mem";
 
-const SIZE: usize = 48;
+const SIZE: usize = 40;
 
 /** Test objects made and not yet freed, and disposes run, on every thread. */
 const LIVE = new Atomic<i64>(0);
@@ -49,7 +49,7 @@ export function setUp(): void {
   st(table + 8, a < b ? d : dd);
   st(table + 16, a < b ? b : a);
   st(table + 24, a < b ? dd : d);
-  cycleTableSet(table, 2);
+  cycleTableSet(table, 2, 0);
   DESC.store(d as u64);
   DESC_DISPOSING.store(dd as u64);
 }
@@ -76,14 +76,13 @@ export function disposing(a: usize, b: usize, c: usize): usize {
 
 function make(kind: usize, a: usize, b: usize, c: usize): usize {
   const block = rawAlloc(SIZE);
-  st(block, UNTRACKED);
-  st64(block + 8, 1);
-  st(block + 16, kind);
-  st(block + 24, a);
-  st(block + 32, b);
-  st(block + 40, c);
+  st64(block, 1);
+  st(block + 8, kind);
+  st(block + 16, a);
+  st(block + 24, b);
+  st(block + 32, c);
   LIVE.add(1);
-  return block + 16;
+  return block + 8;
 }
 
 function isDisposing(o: usize): bool {
@@ -119,23 +118,23 @@ export function retain(o: usize): usize {
 
 /** The count proper. */
 export function count(o: usize): u64 {
-  return ld64(o - 8) & RC_COUNT;
+  return ld64(o - 8) & COUNT;
 }
 
 /** Whether `o` is in a tracked set. */
 export function isTracked(o: usize): bool {
-  return ld(o - TRACKED_AT) !== UNTRACKED;
+  return numberOf(o) !== 0;
 }
 
-/** The index of `o`'s pair in its set. */
+/** `o`'s slot in its set. */
 export function trackedAt(o: usize): usize {
-  return ld(o - TRACKED_AT);
+  return slotOfObject(o);
 }
 
 /** The release of a tracked class: the last reference drops and frees, any other one adopts. */
 export function release(o: usize): void {
   const c = ld64(o - 8);
-  if (c === 1) {
+  if ((c & COUNT) === 1) {
     if (isDisposing(o)) {
       disposeObj(o as u64);
     }
@@ -144,7 +143,7 @@ export function release(o: usize): void {
     return;
   }
   st64(o - 8, c - 1);
-  if (ld(o - TRACKED_AT) === UNTRACKED) {
+  if (numberOf(o) === 0) {
     cycleAdopt(o, descOf(o));
   }
 }
@@ -195,7 +194,7 @@ export function freeObj(o: u64): void {
   cycleUntrack(o as usize);
   // SAFETY: a block `make` made, freed once.
   unsafe {
-    rawFree(o as usize - 16, SIZE);
+    rawFree(o as usize - 8, SIZE);
   }
   LIVE.sub(1);
 }

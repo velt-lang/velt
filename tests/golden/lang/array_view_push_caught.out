@@ -1,5 +1,5 @@
-caught true 2 9 pushed 2 8 pushed 1 7
+pushed 3 9 pushed 2 8 pushed 1 7
 caught 1
 1,2,51+2+5
-pop caught 2
+pop caught 2 popped 2
 async caught 1
