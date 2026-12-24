@@ -103,6 +103,7 @@ impl Builder<'_, '_> {
         root: Frame,
         func: FuncId,
         runs: Option<&str>,
+        discards: bool,
     ) -> R<Option<Vec<VarId>>> {
         let f = &self.program.funcs[func.0];
         let may_be_same = |v: VarId| {
@@ -130,6 +131,9 @@ impl Builder<'_, '_> {
         // At the marked function's own line: what it calls may be right for another.
         let at = read.way.first().copied().unwrap_or(Span::DUMMY);
         let mut d = Diagnostic::error(msg, at).with_note(note);
+        if discards && runs.is_none() {
+            d = d.with_note("a pixel it returned `null` for has to go on to the read, but goes through no loop: read the texture before the `return null`, or before the loop");
+        }
         if let Some(inner) = read.way.last().filter(|s| **s != at) {
             d = d.with_label(*inner, "read here");
         }
