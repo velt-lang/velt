@@ -1,0 +1,108 @@
+// A string held as `any` at a type with its `length`, where the program does more with the result
+// than read members of it: a new object would answer `typeof`, `===`, `JSON.stringify`, a write or a
+// spread as no string does, so the conversion stops with a TypeError (#5410).
+type Len = { length: number };
+
+const s: any = "hello";
+
+function same(x: Len): Len {
+  return x;
+}
+
+function captured(x: Len): string {
+  const k = () => typeof x;
+  return k();
+}
+
+function kind(): string {
+  try {
+    const v = s as Len;
+    return typeof v;
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function json(): string {
+  try {
+    const v = s as Len;
+    return v.length + JSON.stringify(v);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function equal(): string {
+  try {
+    const v = s as Len;
+    const w: any = v;
+    return String(w === s);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function written(): string {
+  try {
+    const v = s as Len;
+    v.length = 1;
+    return String(v.length);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function element(): string {
+  try {
+    const xs = [s as Len];
+    return typeof xs[0];
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function passed(): string {
+  try {
+    return typeof same(s);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function held(): string {
+  try {
+    return captured(s);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+type Spread = { length: number; tag?: string };
+
+function spread(): string {
+  try {
+    const v = s as Spread;
+    return JSON.stringify({ ...v });
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function read(): string {
+  try {
+    const v = s as Len;
+    return String(v.length);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+console.log(kind());
+console.log(json());
+console.log(equal());
+console.log(written());
+console.log(element());
+console.log(passed());
+console.log(held());
+console.log(spread());
+console.log(read());

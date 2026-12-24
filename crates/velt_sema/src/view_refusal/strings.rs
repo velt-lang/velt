@@ -8,7 +8,9 @@
 //! - it is a variable's first value, every use of which reads a member;
 //! - it is the argument of a function called by name, whose parameter is used so.
 //!
-//! Nowhere at a type the program spreads (`{ ...v }`, `const { ...r } = v`). Anywhere else the conversion stops the program with a `TypeError`, as one of a number does.
+//! Anywhere else the conversion stops the program with a `TypeError`, as one of a number does. So does
+//! any at a type whose values the program spreads (`{ ...v }`, `const { ...r } = v`): the copy is made
+//! of reads, but a string's has its characters.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
