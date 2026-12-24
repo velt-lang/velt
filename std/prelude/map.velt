@@ -4,6 +4,7 @@
 import {
   arrayClearPair,
   hash,
+  hashBySecret,
   holdsNull,
   holdsString,
   keyEq,
@@ -467,7 +468,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   // The slot holding entry position `e` (scrambled hash `p`), which is present.
   private slotOf(p: u64, e: usize): usize {
     if (this.shift >= SPREAD) {
-      p = textBySecret(this.entryKeys[e], this.secret);
+      p = hashBySecret(this.entryKeys[e], this.secret);
     }
     const mask = this.slots.length - 1;
     let s = (p >> this.shift) as usize;
