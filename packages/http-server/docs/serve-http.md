@@ -108,6 +108,9 @@ serves each connection; requests on one connection are answered in order.
   (velt/net/http): the loop that writes ends, its `finally` runs. So does a read of a request's body
   whose client left before its end, or did not send it in time. In a task the handler spawned the
   error ends only that task, without a report; any other one nobody catches there ends the program.
+- A stream may be written by a task the handler spawned (`spawn(work(await res.stream()))`), over
+  HTTP/1.1 and HTTP/2, until the handler returns, which ends the body: await the task, or
+  `res.signal()`. A write after that throws, wherever it is.
 - A handler that panics gets a 500 as well (its message was printed when it panicked), or, when
   its response is already streaming, a closed connection (HTTP/2: a reset stream); the server
   keeps serving. See `serve` in the README for what a panic leaves behind.

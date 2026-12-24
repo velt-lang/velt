@@ -4,6 +4,8 @@
 
 /// Where a streamed body goes: a response that started one (internal).
 export interface BodySink {
+  /// What to write to in the task that asks: itself, or what it stands for there.
+  here(): BodySink;
   /// One piece of the body (not empty).
   piece(data: string | u8[] | Uint8Array): Promise<void>;
   /// Ends the body.
@@ -34,12 +36,12 @@ export class HttpStream {
       empty = data.length == 0;
     }
     if (!empty) {
-      await this.sink.piece(data);
+      await this.sink.here().piece(data);
     }
   }
 
   /** Ends the body (the server ends one the handler leaves open). */
   async end() {
-    await this.sink.finishStream();
+    await this.sink.here().finishStream();
   }
 }

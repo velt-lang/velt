@@ -11,24 +11,25 @@
 // client that went away makes it throw and aborts the request's signal (cancellation).
 
 import { BodyStream, clientGone, RequestController } from "velt/net/http";
+import { IoError } from "velt/io";
 import { TcpStream } from "velt/net";
 import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal } from "velt/task";
 import { EventStream } from "../event_stream";
-import { lengthValue } from "../fields";
 import { BodySink, HttpStream } from "../http_stream";
 import { HttpResponse } from "../response";
 import { SourceHold } from "../source_hold";
 import { restTaken, taken } from "../unsent";
-import { lastChunk, leftAfter, oneChunk, writePiece } from "./chunks";
+import { lastChunk, leftAfter } from "./chunks";
 import { ClientEnd, ClientWatch } from "./client_watch";
 import { DateValue } from "./date_value";
 import { FieldBuf } from "./fields_buf";
 import { Head } from "./head";
 import { HeadParts, TYPE_BYTES, TYPE_HTML, TYPE_JSON, TYPE_SSE, TYPE_TEXT } from "./head_parts";
+import { bodyGone, endOpen, handOut, later, SharedBody, writeOpen } from "./open_body";
 import { Out } from "./out";
 import { endEarly, writeStreamBody } from "./stream_body";
-import { writeHead, writeSwitch } from "./write_head";
+import { setHeader, writeHead, writeSwitch, writeWhole } from "./write_head";
 
 /// How many bytes of a streamed body may wait to be sent before `write` waits.
 const QUEUED: number = 65536;
@@ -77,12 +78,12 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   webSockets: WebSocketKeepAlive | null = null;
   /// How long the client may take nothing of what was written (`writeTimeout`; 0: no limit).
   writeMs: number = 0;
-  private conn: TcpStream;
+  conn: TcpStream;
   /**
    * What the request's signal (made when first asked for) follows: the client going away
    * (`ClientWatch`), a write to it failing, and the server closing.
    */
-  private stopped: AbortSignal;
+  stopped: AbortSignal;
   private aborter: RequestController | null = null;
   /** Writing to the client failed, or its connection did. */
   private gone: bool = false;
@@ -91,6 +92,10 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   outStart: i64 = 0;
   /** The source of a streamed body being written. */
   source: SourceHold | null = null;
+  /// The stream a handler was given (`stream`, `sse`): its number among the connection's (0: none),
+  /// and what the tasks that write it share (http1/open_body.velt).
+  streamNo: i64 = 0;
+  open: SharedBody | null = null;
 
   constructor(
     conn: TcpStream,
@@ -115,21 +120,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   }
 
   header(name: string, value: string) {
-    const start = this.extra.length;
-    const nameLength = this.extra.add(name, value);
-    // The name as written into the buffer, compared in place (no lowercase copy).
-    const b = this.extra.buf;
-    const end = start + nameLength;
-    if (nameLength == 14 && b.utf8EqualsIgnoreCase("content-length", start, end)) {
-      this.extra.length = start;
-      this.headLength = lengthValue(value);
-    } else if (nameLength == 17 && b.utf8EqualsIgnoreCase("transfer-encoding", start, end)) {
-      this.extra.length = start;
-    } else if (nameLength == 12 && b.utf8EqualsIgnoreCase("content-type", start, end)) {
-      this.hasType = true;
-    } else if (nameLength == 6 && b.utf8EqualsIgnoreCase("server", start, end)) {
-      this.hasServer = true;
-    }
+    setHeader(this, name, value);
   }
 
   addTrailers(trailers: [string, string][]) {
@@ -144,7 +135,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
 
   sendBytes(body: u8[]) {
     if (this.trailers.length > 0 && this.http11 && this.request.teTrailers()) {
-      this.whole(TYPE_BYTES, null, body);
+      writeWhole(this, TYPE_BYTES, null, body);
       return;
     }
     writeHead(this, TYPE_BYTES, null, body.length as i64);
@@ -163,9 +154,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
 
   async stream(type?: string): Promise<HttpStream> {
     writeHead(this, -1, type ?? "text/plain; charset=utf-8", -1);
-    this.watch.listen(this);
-    await this.queue();
-    return new HttpStream(this);
+    return new HttpStream(await handOut(this));
   }
 
   async sendStream(body: BodyStream, type?: string, length?: number): Promise<void> {
@@ -175,9 +164,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   async sse(): Promise<EventStream> {
     this.header("Cache-Control", "no-cache");
     writeHead(this, TYPE_SSE, null, -1);
-    this.watch.listen(this);
-    await this.queue();
-    return new EventStream(new HttpStream(this));
+    return new EventStream(new HttpStream(await handOut(this)));
   }
 
   signal(): AbortSignal {
@@ -237,6 +224,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
     if (this.done) {
       this.cut = true;
       this.keepAlive = false;
+      bodyGone(this);
     }
   }
 
@@ -258,6 +246,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   /** The connection failed: nothing more reaches the client. */
   connectionFailed() {
     this.gone = true;
+    bodyGone(this);
     this.aborter?.abort();
     // Runs beside the wait for the source's next chunk, which it may end.
     const ending = this.source?.end();
@@ -308,6 +297,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
     this.chunked = false;
     this.left = -1;
     this.cut = false;
+    this.streamNo = 0;
   }
 
   /**
@@ -362,20 +352,29 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
    * more than `QUEUED` bytes are still to be sent.
    */
   async queue() {
-    const out = this.out;
-    if (out.length > 0) {
-      try {
-        const left = this.conn.writeBytesLater(out.buf, 0, out.length as number);
-        this.emptied();
-        if ((left as number) > QUEUED) {
-          await taken(this.conn, QUEUED, this.writeMs);
-        }
-      } catch (e) {
-        this.emptied();
-        this.connectionFailed();
-        throw clientGone(e.code);
-      }
+    if (this.out.length > 0) {
+      await this.queued(later(this.conn, this.out));
     }
+  }
+
+  /// Waits for the client after `later`, while too much is to be sent.
+  private async queued(left: i64 | IoError) {
+    this.outStart = 0;
+    try {
+      if (left instanceof IoError) {
+        throw left;
+      }
+      if (left > (QUEUED as i64)) {
+        await taken(this.conn, QUEUED, this.writeMs);
+      }
+    } catch (e) {
+      this.connectionFailed();
+      throw clientGone(e.code);
+    }
+  }
+
+  here(): BodySink {
+    return this;
   }
 
   /** One piece of a streamed body (`HttpStream.write`). */
@@ -389,8 +388,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
     if (this.left >= 0) {
       this.left = leftAfter(data, this.left);
     }
-    writePiece(this.out, data, this.chunked);
-    await this.queue();
+    await this.queued(writeOpen(this, data));
   }
 
   /** Ends a streamed body (`HttpStream.end`). */
@@ -399,9 +397,8 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
       return;
     }
     this.streaming = false;
-    this.endChunks();
-    // Otherwise (HTTP/1.0) the body ends with the connection: the head set `keepAlive` false.
-    await this.queue();
+    // Without chunks (HTTP/1.0) the body ends with the connection: the head set `keepAlive` false.
+    await this.queued(endOpen(this));
   }
 
   /// What was buffered is written, this response's too.
@@ -413,7 +410,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   /// A body written at once: `send`, `json`, `html`.
   private sendText(type: i64, body: string) {
     if (this.trailers.length > 0 && this.http11 && this.request.teTrailers()) {
-      this.whole(type, body, null);
+      writeWhole(this, type, body, null);
       return;
     }
     const n = Buffer.byteLength(body) as i64;
@@ -424,19 +421,9 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   }
 
   /// The last chunk of a chunked body, with the trailers.
-  private endChunks() {
+  endChunks() {
     if (this.chunked && !this.noBody) {
       lastChunk(this.out, this.trailers);
     }
-  }
-
-  /// A whole body sent chunked, so that the trailers can follow it (`TE: trailers`).
-  private whole(type: i64, text: string | null, bytes: u8[] | null) {
-    writeHead(this, type, null, -1);
-    this.streaming = false;
-    if (!this.noBody) {
-      oneChunk(this.out, text, bytes);
-    }
-    this.endChunks();
   }
 }

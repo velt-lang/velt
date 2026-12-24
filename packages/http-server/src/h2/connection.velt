@@ -34,6 +34,7 @@ import {
   SETTINGS_MAX_HEADER_LIST_SIZE,
 } from "velt/net/http/h2";
 import { ClosedStreams } from "./closed";
+import { FarDoor } from "./door";
 import { H2Options } from "./options";
 import { H2Request } from "./request";
 import { H2Response } from "./response";
@@ -120,6 +121,9 @@ export class H2Connection {
   stopped: AbortSignal;
   /// Aborted to end a wait for input early (a draining connection whose last stream ended).
   wakeLoop: AbortController | null = null;
+  /// How writers in other tasks end that wait (h2/far_writer.velt): made with the first streamed
+  /// body handed out.
+  door: FarDoor | null = null;
   /// One timer for the waits for input, and the signal of those made with streams (h2/wait.velt).
   waits: ReadDeadline = new ReadDeadline();
   busy: AbortSignal | null = null;
@@ -297,9 +301,7 @@ export class H2Connection {
     if (!this.inBatch) {
       try {
         this.flush();
-      } catch (e) {
-        // `run` ends.
-      }
+      } catch (e) {}
     }
   }
 

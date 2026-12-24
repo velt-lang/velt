@@ -1,0 +1,284 @@
+// http-server (internal): a streamed body written from another task than its connection's. The
+// connection's state belongs to its task, so a writer elsewhere queues its bytes in a `FarBody` and
+// wakes the connection (`Bell`), which sends them as it sends the handler's own (`takeFar`).
+
+import { clientGone, HomeValue } from "velt/net/http";
+import { AbortController } from "velt/task";
+import { copyBytes, writeUtf8 } from "../bytes";
+import { BodySink } from "../http_stream";
+import { FarDoor } from "./door";
+import { H2Connection } from "./connection";
+import { ClosedSink } from "./closed_sink";
+import { ENDED, FarBody, FarQueue, GONE, WRITING } from "./far_body";
+import { endBody, sendBytes } from "./outbound";
+import { H2Response } from "./response";
+import { H2Stream } from "./stream";
+
+/// How many bytes may wait in a `FarBody` before a writer waits.
+const QUEUED: i64 = 65536;
+
+/// Where `HttpStream` writes on HTTP/2: the stream's response in the connection's task, and a queue of
+/// its own in any other.
+export class H2BodySink implements BodySink {
+  private home: HomeValue<H2Response>;
+  /// Once its handler returned, in the connection's task: whether the client had left.
+  private gone: bool = false;
+  private door: FarDoor;
+  private rung: shared<Atomic<bool>>;
+  private id: i64;
+  /// The response has no body (HEAD): what is written is dropped.
+  private noBody: bool;
+  /// The queue, made by the first write in another task.
+  private mine: FarQueue | null = null;
+
+  constructor(res: H2Response, door: FarDoor, id: i64, noBody: bool) {
+    this.home = new HomeValue<H2Response>(res);
+    this.door = door;
+    this.rung = door.rung;
+    this.id = id;
+    this.noBody = noBody;
+  }
+
+  /// The stream's response in the connection's task, this queue in any other.
+  here(): BodySink {
+    const res = this.home.get();
+    if (res != null) {
+      if (this.rung.load("acquire")) {
+        // What other tasks wrote before this goes first.
+        res.hearFar();
+      }
+      return res;
+    }
+    return this.home.isHome() ? new ClosedSink(this.gone) : this;
+  }
+
+  /// The handler returned and its response is complete; `gone`: its client left.
+  close(gone: bool) {
+    this.gone = gone;
+    this.home.clear();
+  }
+
+  private queue(): FarQueue {
+    const q = this.mine ?? shared(new Mutex<FarBody>(new FarBody()));
+    this.mine = q;
+    return q;
+  }
+
+  async piece(data: string | u8[] | Uint8Array): Promise<void> {
+    if (this.noBody) {
+      return;
+    }
+    let bytes: u8[] = [];
+    if (typeof data == "string") {
+      bytes = Buffer.allocUnsafe(Buffer.byteLength(data) as usize);
+      writeUtf8(bytes, data, 0);
+    } else if (data instanceof Uint8Array) {
+      bytes = Buffer.allocUnsafe(data.length as usize);
+      for (let i = 0; i < data.length; i++) {
+        bytes[i] = data[i] as u8;
+      }
+    } else {
+      bytes = data;
+    }
+    const n = bytes.length as i64;
+    let ring = false;
+    const queue = this.queue();
+    const state = queue.with((q) => {
+      if (q.state == WRITING) {
+        if (q.size + n > (q.bytes.length as i64)) {
+          const grown: u8[] = Buffer.allocUnsafe(((q.size + n) * 2) as usize);
+          copyBytes(q.bytes, grown, 0, 0, q.size);
+          q.bytes = grown;
+        }
+        copyBytes(bytes, q.bytes, q.size);
+        q.size += n;
+        ring = !q.rung;
+        q.rung = true;
+      }
+      return q.closing ? GONE : q.state;
+    });
+    if (state != WRITING) {
+      throw state == GONE ? clientGone() : new Error("the streamed response has ended");
+    }
+    if (ring && !this.ring()) {
+      throw clientGone();
+    }
+    await this.room();
+  }
+
+  async finishStream(): Promise<void> {
+    let ring = false;
+    this.queue().with((q) => {
+      if (q.state == WRITING) {
+        q.state = ENDED;
+        ring = !q.rung;
+        q.rung = true;
+      }
+    });
+    if (ring) {
+      this.ring();
+    }
+  }
+
+  /// Waits while more than `QUEUED` bytes are queued.
+  private async room() {
+    while (true) {
+      const w = new AbortController();
+      const taken = w.signal;
+      const state = this.queue().with((q) => {
+        if (q.state == GONE) {
+          return GONE;
+        }
+        if (q.size <= QUEUED) {
+          return ENDED;
+        }
+        q.waiting.push(w);
+        return WRITING;
+      });
+      if (state == GONE) {
+        throw clientGone();
+      }
+      if (state != WRITING) {
+        return;
+      }
+      await taken.whenAborted();
+    }
+  }
+
+  /// Tells the connection that this stream has something queued; false when it ended.
+  private ring(): bool {
+    const id = this.id;
+    const queue = this.queue();
+    const rung = this.rung;
+    let over = false;
+    const w = this.door.bell.with((b) => {
+      over = b.over;
+      if (over) {
+        return null;
+      }
+      b.ids.push(id);
+      b.queues.push(queue);
+      rung.store(true, "release");
+      return b.wake;
+    });
+    w?.abort();
+    return !over;
+  }
+}
+
+/// Takes the queues that rang, and sends what is in them.
+export function answerBell(c: H2Connection) {
+  const door = c.door;
+  if (door == null || !door.rung.load("acquire")) {
+    return;
+  }
+  door.rung.store(false, "relaxed");
+  let ids: i64[] = [];
+  let queues: FarQueue[] = [];
+  door.bell.with((b) => {
+    if (b.ids.length > 0) {
+      ids = b.ids;
+      queues = b.queues;
+      b.ids = [];
+      b.queues = [];
+    }
+  });
+  for (let i = 0; i < ids.length; i++) {
+    const s = c.streams.get(ids[i]);
+    const q = queues[i];
+    if (s == null || s.sink == null) {
+      close(q, c.done || c.closed.wasReset(ids[i]), c.stopped.aborted);
+      continue;
+    }
+    if (!s.far.some((f) => f === q)) {
+      s.far.push(q);
+    }
+    if (s.localEnded || s.endAfter) {
+      close(q, false, false);
+    }
+    takeFar(c, s, false);
+  }
+}
+
+/// Moves what far writers queued for `s` to its frames: at once with `all` (the handler goes on
+/// writing, or ends the body), else once the client took what waits already.
+export function takeFar(c: H2Connection, s: H2Stream, all: bool) {
+  for (const far of s.far) {
+    if (s.reset) {
+      return;
+    }
+    if (!all && s.pending > 0) {
+      s.farHeld = true;
+      return;
+    }
+    let bytes: u8[] = [];
+    let size: i64 = 0;
+    let woken: AbortController[] = [];
+    const ended = far.with((q) => {
+      q.rung = false;
+      if (q.size > 0) {
+        bytes = q.bytes;
+        size = q.size;
+        q.bytes = [];
+        q.size = 0;
+      }
+      woken = q.waiting;
+      q.waiting = [];
+      return q.state == ENDED;
+    });
+    if (size > 0) {
+      sendBytes(c, s, bytes, 0, size, false);
+    }
+    if (ended) {
+      endBody(c, s);
+    }
+    for (const w of woken) {
+      w.abort();
+    }
+  }
+}
+
+/// The body of `s` ended (`closing`: with its server), or `gone`: its far writers hear it, those
+/// waiting too.
+export function closeFar(s: H2Stream, gone: bool, closing: bool = false) {
+  for (const far of s.far) {
+    close(far, gone, closing);
+  }
+}
+
+function close(far: FarQueue, gone: bool, closing: bool) {
+  const woken = far.with((q) => {
+    if (gone) {
+      q.state = GONE;
+      q.size = 0;
+      q.bytes = [];
+    } else if (q.state == WRITING) {
+      q.state = ENDED;
+      q.closing = closing;
+    }
+    const list = q.waiting;
+    q.waiting = [];
+    return list;
+  });
+  for (const w of woken) {
+    w.abort();
+  }
+}
+
+/// The connection ended: every writer in another task hears that, at once or at its next write.
+export function closeDoor(c: H2Connection) {
+  const door = c.door;
+  if (door == null) {
+    return;
+  }
+  const queues = door.bell.with((b) => {
+    b.over = true;
+    b.wake = null;
+    const rung = b.queues;
+    b.queues = [];
+    return rung;
+  });
+  for (const q of queues) {
+    close(q, true, false);
+  }
+}
