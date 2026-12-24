@@ -387,7 +387,9 @@ impl FnCx<'_, '_> {
             return None;
         }
         // A `string` known to be some keys is one read, converted (`literal_facts`).
-        if repeatable(index) && self.strings_of(index).is_none() {
+        // So is a module variable narrowed to some members of its union (`global_narrow`).
+        let one_read = self.strings_of(index).is_some() || self.is_narrowed_global(index);
+        if repeatable(index) && !one_read {
             let keys = self.literal_keys(index).filter(|k| k.len() > 1)?;
             if !keys.iter().all(|k| self.field_ty(t, k).is_some()) {
                 return None;
@@ -406,7 +408,7 @@ impl FnCx<'_, '_> {
         if !fields {
             return None;
         }
-        let h = self.expr(index, None, Want::Move);
+        let h = self.payload_expr(index, None, Want::Move);
         let h = self.literal_index(index, h);
         if self.cx.ty.has_error(h.ty) {
             return Some(self.error_expr(span));

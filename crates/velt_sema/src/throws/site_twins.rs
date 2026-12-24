@@ -13,6 +13,7 @@
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 use crate::resolve::TyEnv;
+use crate::type_walk::Walked;
 use velt_common::Span;
 use velt_syntax::ast;
 
@@ -68,7 +69,10 @@ impl Ctx<'_> {
         let Some(sites) = sites else {
             return;
         };
-        let plain: Vec<TyId> = (members.iter()).map(|&t| self.site_plain(t, 0)).collect();
+        let mut walked = Walked::default();
+        let plain: Vec<TyId> = (members.iter())
+            .map(|&t| self.site_plain(t, &mut walked))
+            .collect();
         for i in 0..members.len() {
             for j in i + 1..members.len() {
                 let (a, b) = (&sites[i], &sites[j]);
@@ -85,14 +89,14 @@ impl Ctx<'_> {
 
     /// `t` with each part that is a site's type written without its errors (its `throws`, or
     /// the rejection type of the promise or generator it returns).
-    fn site_plain(&mut self, t: TyId, depth: u32) -> TyId {
-        if depth > 32 {
-            return t;
+    fn site_plain(&mut self, t: TyId, walked: &mut Walked<TyId>) -> TyId {
+        if let Some(r) = walked.known(t) {
+            return r;
         }
         let k = self.ty.kind(t).clone();
         let is_site =
             matches!(k, TyKind::FnPtr { .. }) && (self.fn_sites.sites.iter()).any(|&(_, g)| g == t);
-        let out = crate::types::map_children(&k, &mut |x| self.site_plain(x, depth + 1));
+        let out = crate::types::map_children(&k, &mut |x| self.site_plain(x, walked));
         let out = match out {
             TyKind::FnPtr {
                 params, ret, rest, ..
@@ -111,7 +115,9 @@ impl Ctx<'_> {
             }
             k => k,
         };
-        self.ty.intern(out)
+        let r = self.ty.intern(out);
+        walked.done(t, r);
+        r
     }
 }
 

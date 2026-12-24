@@ -16,6 +16,8 @@ export const INSPECT = Symbol.for("nodejs.util.inspect.custom");
 export const TYPED_ARRAY_KIND = Symbol.for("velt.typedArray.kind");
 /** `xs[i]` of an array where JS reads `undefined` past the end. */
 export const ARRAY_GET = Symbol("arrayGet");
+/** Arrays: `[i, xs[i]]`, what a `for...of` over `xs.entries()` reads at each step. */
+export const ARRAY_ENTRY_AT = Symbol("arrayEntryAt");
 /** `xs.reduce(f)` without an initial value: the first element starts the accumulation. */
 export const ARRAY_REDUCE_FIRST = Symbol("arrayReduceFirst");
 /** `xs.reduceRight(f)` without an initial value: the last element starts the accumulation. */
@@ -57,10 +59,10 @@ export const MAP_STEP = Symbol("mapStep");
 export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
 /** `Map`: the value of a key known to be present. */
 export const MAP_AT = Symbol("mapAt");
-/** `Map`: marks a record's map as made by `Object.create(null)`. */
-export const MAP_MARK_NULL_PROTO = Symbol("mapMarkNullProto");
-/** `Map`: was the map marked by `MAP_MARK_NULL_PROTO`? */
-export const MAP_IS_NULL_PROTO = Symbol("mapIsNullProto");
+/** `Map`: marks a record's map (`NULL_PROTO`, `DEFINES` of `velt/lang/map/layout`). */
+export const MAP_MARK = Symbol("mapMark");
+/** `Map`: was the map marked with one of these by `MAP_MARK`? */
+export const MAP_IS_MARKED = Symbol("mapIsMarked");
 /** `Map`: does the newest key start with a digit? */
 export const MAP_NEWEST_KEY_DIGIT = Symbol("mapNewestKeyDigit");
 /** `Map`: the positions of the live entries. */

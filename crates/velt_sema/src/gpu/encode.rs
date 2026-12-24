@@ -68,6 +68,7 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         ]),
         None => parts.extend([String::new(), String::new(), String::new()]),
     }
+    let mut buffers = vec![];
     for (param, p) in (0u32..).zip(params) {
         parts.push(p.name.clone());
         if matches!(cx.ty.kind(p.ty), TyKind::Array(_)) {
@@ -78,9 +79,14 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
             // Written or read, and the elements for each run.
             let mode = if written.contains(&b) { "w" } else { "r" };
             let mode = format!("{mode}{}", root.per_run.get(&param).unwrap_or(&0));
-            let ty = super::build::buffer_ty(cx, b);
             parts.extend([names.buffer(b), "buffer".into(), mode]);
-            parts.push(ty_name(ty).into());
+            let ty = program.buffers.get(&b).copied().unwrap_or(Ty::U32);
+            let ty = ty_text(ty, program, names);
+            parts.push(match program.atomic.contains(&b) {
+                true => format!("atomic<{ty}>"),
+                false => ty,
+            });
+            buffers.push(b);
         } else if let Some((v, name)) = values.next() {
             let symbol = match v.mutable {
                 true => names::param_symbol(name),
@@ -89,13 +95,14 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
             let index = cx.gpu.indices.contains(&(root.def, param));
             let mode = if index { "i" } else { "" };
             parts.extend([symbol, "value".into(), mode.into()]);
-            parts.push(ty_name(v.ty).into());
+            parts.push(ty_text(v.ty, program, names));
         }
     }
     let mut places = vec![];
-    for i in names::used(program, item) {
+    for i in names::used_by_root(program, item, &buffers) {
         let text = names::print(program, &Wgsl, i, names);
         let name = match i {
+            Item::Struct(s) => &program.structs[s.0].name,
             Item::Const(c) => &program.consts[c.0].name,
             Item::Func(f) => &program.funcs[f.0].name,
         };
@@ -114,7 +121,28 @@ fn ty_name(t: Ty) -> &'static str {
         Ty::I32 => "i32",
         Ty::U32 => "u32",
         Ty::Bool => "bool",
+        // `gpuCode` takes no function that returns one ([`super::site`]).
+        Ty::Struct(_) => "",
     }
+}
+
+/// Between the words of a type: a number's name, or for a struct its name in the text, the number of
+/// its fields, and for each its name in Velt and its type.
+const WORD: char = '\u{2}';
+
+fn ty_text(t: Ty, program: &Program, names: &ProgramNames) -> String {
+    let Ty::Struct(s) = t else {
+        return ty_name(t).into();
+    };
+    let fields = &program.structs[s.0].fields;
+    let mut out = format!("{}{WORD}{}", names.item(Item::Struct(s)), fields.len());
+    for (name, t) in fields {
+        out.push(WORD);
+        out.push_str(name);
+        out.push(WORD);
+        out.push_str(&ty_text(*t, program, names));
+    }
+    out
 }
 
 /// Puts what the calls of `gpuCode` give into the calls of `gpuCodeOf` (`made`) that stand for
