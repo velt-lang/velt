@@ -15,6 +15,7 @@ crate::units::codec::structs! {
         any_promises, any_loose, any_bound, proxy_fields, proxy_refused,
         proxy_refused_unknown, sort_cmps,
         any_now, tdz_thrown, tdz_reads, tdz_strip, fn_value_seeded, any_patterns,
+        async_stores,
     }
     FnTypeSeeds {
         sites, hints, slots, part_slots, no_vars, proxy_sites, exact, closure_targets, methods,

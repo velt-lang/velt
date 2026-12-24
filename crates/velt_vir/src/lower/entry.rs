@@ -39,6 +39,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // Before any string can be freed: the runtime's position cache reads std's epoch.
         lw.register_statics();
+        // Before any object is released: the cycle collector's table (glue/cycle_desc.rs).
+        lw.register_cycle_table();
         // Before the first block: std's allocator sets mimalloc up, and its checking variant
         // reads its variables (`LowerOptions::heap_checks`). Every native build with the hooks.
         if lw.cx.heap_hooks && native {
@@ -105,6 +107,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         } else {
             let code = lw.call_main(def, None);
             if lw.cx.hir.module_state().is_some() && lw.module_exit_live() {
+                // Garbage of now first: its disposes may read module state.
+                lw.cycles_exit();
                 // The blocks go at a normal end with the debug counters on (module_blocks.velt),
                 // as `sched_finish` drops them in a program that reaches tasks.
                 let c = lw.rvalue_temp(Ty::I32, Rvalue::Use(code.clone()));
@@ -121,6 +125,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The end of `velt_main` (or, on a JS host, of the code after its root) with exit code
     /// `code`: stdout is flushed first, after everything else the program does.
     fn exit_main(&mut self, code: Operand) {
+        // Module state is dropped by now where it is at all (`module_exit`, `sched_finish`: a run
+        // that counts its blocks): what it held of cyclic garbage is in the root set outside every
+        // task (glue/cycle_desc.rs).
+        self.cycles_exit();
         self.flush_for_exit();
         self.heap_end(&code);
         self.terminate(Terminator::Return(code));

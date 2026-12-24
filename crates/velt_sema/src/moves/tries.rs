@@ -43,7 +43,7 @@ pub(super) struct TryFrame {
     /// scopes after.
     scopes: usize,
     /// Exits through this region's `finally`, with their state.
-    exits: Vec<(Exit, Flow)>,
+    pub(super) exits: Vec<(Exit, Flow)>,
     /// States at which a throw leaves a nested region into this one.
     pub(super) thrown: Flow,
 }
@@ -92,12 +92,12 @@ impl Moves<'_> {
             every = join(every, s.clone());
         }
         every = join(every, st.clone());
-        self.block(f, &mut every);
+        self.finally_block(f, &mut every);
         // Then each target gets the `finally` run on its own ways in (silently), so a move on
         // one exit path never reaches another target.
         let report = std::mem::replace(&mut self.report, false);
         for (exit, mut s) in group_exits(exits) {
-            self.block(f, &mut s);
+            self.finally_block(f, &mut s);
             match exit {
                 Exit::Return => self.leave_return(&mut s),
                 Exit::Jump { index, is_break } => self.leave_jump(index, is_break, &mut s),
@@ -105,11 +105,16 @@ impl Moves<'_> {
         }
         if escaping.is_some() {
             let mut s = escaping;
-            self.block(f, &mut s);
+            self.finally_block(f, &mut s);
             self.record_throw(&s);
         }
-        self.block(f, st);
+        self.finally_block(f, st);
         self.report = report;
+    }
+
+    fn finally_block(&mut self, f: &Block, st: &mut Flow) {
+        crate::check_work::add_move_pass();
+        self.block(f, st);
     }
 
     /// Check `b` as a region of a `try` (its body, or its handler, which declares `declared`);

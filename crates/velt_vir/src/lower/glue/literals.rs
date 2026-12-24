@@ -59,6 +59,18 @@ impl FnLower<'_, '_> {
         strings: &[String],
         nested: bool,
     ) {
+        self.for_each_string(place, strings, |lw, s| {
+            lw.push_literal(buf, &LitValue::Str(s.to_string()), nested);
+        });
+    }
+
+    /// Run `each` with the string of the string-enum value at `place` (one of `strings`).
+    pub(in crate::lower) fn for_each_string(
+        &mut self,
+        place: &Place,
+        strings: &[String],
+        mut each: impl FnMut(&mut Self, &str),
+    ) {
         let join = self.new_block();
         let blocks: Vec<vir::BlockId> = strings.iter().map(|_| self.new_block()).collect();
         let cases = blocks
@@ -73,7 +85,7 @@ impl FnLower<'_, '_> {
         });
         for (s, b) in strings.iter().zip(blocks) {
             self.switch_to(b);
-            self.push_literal(buf, &LitValue::Str(s.clone()), nested);
+            each(self, s);
             self.goto(join);
         }
         self.switch_to(join);

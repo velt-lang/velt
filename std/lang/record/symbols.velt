@@ -5,6 +5,7 @@
 // key (`Objects::record_accessors`). A program loads this module only when it mentions symbols,
 // property definitions, `Proxy` or `Reflect` (std/prelude/global/record_symbols.velt).
 
+import "./any_syms";
 import { objectPrototypeKey } from "velt/lang/hooks/record";
 import { noInline } from "velt/lang/intrinsics/decorators";
 import { recordShapedGet, recordShapedHas } from "velt/lang/hooks/record_shaped";

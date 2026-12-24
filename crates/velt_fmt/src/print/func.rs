@@ -264,7 +264,10 @@ impl<'a> Printer<'a> {
                 }
                 let dots = if param.rest { "..." } else { "" };
                 // A default the arrow applies itself has the parser's `| undefined` (zero-width).
-                let ty = match &param.ty {
+                // `(a: number, b = a)`: `b`'s type comes from its default, whose span it has.
+                let default_span = param.default.as_ref().map(|d| d.span);
+                let written = (param.ty.as_ref()).filter(|t| Some(t.span) != default_span);
+                let ty = match written {
                     Some(ty) if param.default.is_some() => cat![": ", p.ty_optional(ty)],
                     Some(ty) => cat![": ", p.ty(ty)],
                     None => nil(),

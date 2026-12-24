@@ -223,6 +223,11 @@ function discard(t: usize): void {
   release(t, BLOCK);
 }
 
+/** Is a transfer under way on this thread (the cycle collector leaves its copies untracked)? */
+export function xferActive(): bool {
+  return DEPTH.get() !== 0;
+}
+
 /** Starts transferring a value (nested calls nest). */
 @noInline
 export function xferBegin(): void {
