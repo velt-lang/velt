@@ -186,6 +186,9 @@ pub(crate) enum Glue {
     AnyNumber,
     AnyHash,
     AnyGet,
+    /// `AnyGet` of a record with string keys, the key one of `Object.prototype`'s names: out of line,
+    /// so a read of any other key saves nothing around it (any_record.rs).
+    AnyGetNamed,
     AnyIndex,
     AnyCall,
     AnyApply,
@@ -345,6 +348,7 @@ impl Glue {
             Glue::AnyNumber => "anynumber",
             Glue::AnyHash => "anyhash",
             Glue::AnyGet => "anyget",
+            Glue::AnyGetNamed => "anygetnamed",
             Glue::AnyIndex => "anyindex",
             Glue::AnyCall => "anycall",
             Glue::AnyApply => "anyapply",
@@ -451,7 +455,7 @@ impl Glue {
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
             Glue::AnyNumber => (vec![Ptr], F64),
             Glue::AnyHash => (vec![Ptr], U64),
-            Glue::AnyGet => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnyGet | Glue::AnyGetNamed => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnyIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApply => (vec![Ptr, Ptr, U64, Ptr], U8),
@@ -554,6 +558,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyGet | Glue::AnyIndex | Glue::AnyCall | Glue::AnyApply => {
                 lw.any_member_glue(g, &args, ty)
             }
+            Glue::AnyGetNamed => lw.any_get_named_body(args[0], args[1], args[2], ty),
             Glue::AnyApplyThis => {
                 lw.push_scope(super::ScopeKind::Block);
                 lw.any_apply_this_body(&args, ty);
@@ -640,9 +645,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if matches!(g, Glue::AnyUnboxTry | Glue::AnyUnboxTryKept) {
             f.inline = vir::Inline::Never;
         }
-        // Run for a proxy alone, out of the code that spreads a plain object (#5711), and for an
-        // object with kept keys alone (#5360).
-        if matches!(g, Glue::SpreadCopy | Glue::ExtrasDrop | Glue::KeptCopy) {
+        // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object
+        // with kept keys alone (#5360), and for a key named as an inherited member (#6516).
+        if matches!(
+            g,
+            Glue::SpreadCopy | Glue::ExtrasDrop | Glue::KeptCopy | Glue::AnyGetNamed
+        ) {
             f.inline = vir::Inline::Never;
             f.rare = true;
         }
