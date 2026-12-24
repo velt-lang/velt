@@ -23,8 +23,12 @@ pub(super) struct Known<T>(T);
 impl<T: Copy + Say> Known<T> {
     #[inline]
     pub(super) fn get(&self) -> T {
-        record::asked_field(self, || ().say(), || self.0.say());
-        self.0
+        let is = match record::flips_field(self, || ().say()) {
+            true => self.0.other(),
+            false => self.0,
+        };
+        record::asked_field(self, || ().say(), || is.say());
+        is
     }
 }
 
@@ -67,16 +71,12 @@ impl<T: Eq + Hash> Set<T> {
     where
         T: std::borrow::Borrow<Q>,
     {
-        let yes = self.0.contains(t);
-        record::asked_field(self, || t.say(), || yes.say());
-        yes
+        record::yes_field(self, || t.say(), self.0.contains(t))
     }
 
     #[inline]
     pub(super) fn is_empty(&self) -> bool {
-        let yes = self.0.is_empty();
-        record::asked_field(self, || ().say(), || yes.say());
-        yes
+        record::yes_field(self, || ().say(), self.0.is_empty())
     }
 
     /// Every element, in no order (module docs).
@@ -125,16 +125,12 @@ impl<T: Ord> Sorted<T> {
     where
         T: std::borrow::Borrow<Q>,
     {
-        let yes = self.0.contains(t);
-        record::asked_field(self, || t.say(), || yes.say());
-        yes
+        record::yes_field(self, || t.say(), self.0.contains(t))
     }
 
     #[inline]
     pub(super) fn is_empty(&self) -> bool {
-        let yes = self.0.is_empty();
-        record::asked_field(self, || ().say(), || yes.say());
-        yes
+        record::yes_field(self, || ().say(), self.0.is_empty())
     }
 
     /// Every element, in order (module docs).

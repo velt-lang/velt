@@ -15,7 +15,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{Def, DefId, TyId};
 
-use super::FuncId;
+use super::{flip, FuncId};
 use crate::vir::{AggId, Ty};
 
 /// A part of a question or an answer, as ids of this program; `Cx::spelled` gives the text that
@@ -43,6 +43,14 @@ pub(super) enum Said {
 /// What can be said in a question or an answer.
 pub(super) trait Say {
     fn say(&self) -> Said;
+
+    /// Another answer in the place of this one, where one is easily made (flip.rs).
+    fn other(self) -> Self
+    where
+        Self: Sized,
+    {
+        self
+    }
 }
 
 /// What a function asked.
@@ -246,7 +254,33 @@ pub(super) fn own(why: &'static str) {
 /// that told: a function depends on the answer alone.
 #[inline(always)]
 pub(super) fn answer<T: Say>(what: &'static str, of: impl Say, find: impl FnOnce() -> T) -> T {
-    answer_as(what, of, find, Say::say)
+    answer_or(what, of, find, Say::say, Say::other)
+}
+
+/// Is what `what` asks about `of` so: `yes`.
+#[inline(always)]
+pub(super) fn yes(what: &'static str, of: impl Fn() -> Said, yes: bool) -> bool {
+    let yes = yes != flip::flips(what, &of);
+    asked(what, of, || yes.say());
+    yes
+}
+
+/// [`yes`] of the field of the counted types at `field`.
+#[inline(always)]
+pub(super) fn yes_field<T>(field: &T, of: impl Fn() -> Said, yes: bool) -> bool {
+    let yes = yes != flips_field(field, &of);
+    asked_field(field, of, || yes.say());
+    yes
+}
+
+/// [`flip::flips`] of the field of the counted types at `field`.
+#[inline(always)]
+pub(super) fn flips_field<T>(field: &T, of: impl FnOnce() -> Said) -> bool {
+    RECORDS && flip::on() && {
+        let at = field as *const T as usize;
+        let what = RECORDER.with_borrow(|r| r.fields.get(&at).copied());
+        what.is_some_and(|what| flip::flips(what, of))
+    }
 }
 
 /// [`answer`] whose answer `say` spells.
@@ -257,10 +291,25 @@ pub(super) fn answer_as<T>(
     find: impl FnOnce() -> T,
     say: impl FnOnce(&T) -> Said,
 ) -> T {
+    answer_or(what, of, find, say, |found| found)
+}
+
+#[inline(always)]
+fn answer_or<T>(
+    what: &'static str,
+    of: impl Say,
+    find: impl FnOnce() -> T,
+    say: impl FnOnce(&T) -> Said,
+    other: impl FnOnce(T) -> T,
+) -> T {
     // What finding it tells is told where it is asked first: whoever asks again tells it too.
     let found = {
         let _apart = on().then(apart);
         find()
+    };
+    let found = match flip::flips(what, || of.say()) {
+        true => other(found),
+        false => found,
     };
     asked(what, || of.say(), || say(&found));
     found

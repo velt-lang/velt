@@ -154,6 +154,7 @@ mod errors;
 mod expr;
 mod ext_exists;
 mod flags;
+mod flip;
 mod for_of;
 mod for_of_shared;
 mod foreign;
