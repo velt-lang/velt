@@ -5,10 +5,8 @@
 // symbol key through `any` (proxy.velt), which have the symbol, note it before they use the name.
 
 import { inline, noteStdUse, stdUsed, symbolAddress, symbolAt } from "velt/lang/intrinsics";
+import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
 import { RECORD_SYM_GET, RECORD_SYM_HAS } from "velt/lang/hooks/keys";
-
-/** Read through `any`, an object's source (`sourceOf`): no key a program writes starts so. */
-export const EXTRA_SOURCE = "￿source";
 
 /** The symbol this thread asks for by name (its record's address: a symbol is never freed). */
 const ASKED = new ThreadLocal<usize>(0);
