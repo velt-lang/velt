@@ -167,6 +167,10 @@ function dispatch(out: Output, model: Model, id: i64, hook: bool, w: Walk): bool
     const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
     out.line(`if (isProxy(${v})) { return ${call}; }`);
   }
+  if (t.keepsKeys) {
+    const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
+    out.line(`if (keepsKeys(${v})) { return ${call}; }`);
+  }
   const generic = genericTest(model, t, v);
   if (generic.length > 0) {
     const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
