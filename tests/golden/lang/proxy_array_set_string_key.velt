@@ -1,0 +1,25 @@
+// check: no leaks
+// A proxy's `set` trap writes an array with the key it gets, which is a string (#5941).
+const keys: string[] = [];
+const xs: string[] = ["a"];
+const p = new Proxy(xs, {
+  set(t: any, k: string | symbol, v: any) {
+    keys.push(String(k));
+    t[k] = v;
+    return true;
+  },
+});
+p[0] = "A";
+p.push("b");
+p[1] = "B";
+console.log(xs.join(), p.length, keys.splice(0).join());
+p.push("c", "d");
+console.log(xs.join(), keys.splice(0).join());
+p.pop();
+p.reverse();
+console.log(xs.join(), keys.splice(0).join());
+p.sort();
+p.splice(1, 1);
+console.log(xs.join(), p.length);
+p.length = 1;
+console.log(xs, keys.length);

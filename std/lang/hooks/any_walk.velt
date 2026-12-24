@@ -55,10 +55,11 @@ export class AnyWalk {
 
 /**
  * The walk of a `for...of` over `x`: an array, a `Map`'s or a `Set`'s iterator, or a helper
- * (`helper`, which the caller tests); else a `TypeError`.
+ * (`helper`, which the caller tests) or a proxy of an array (`proxied`, which it tests in a program
+ * with proxies: its `length` and elements are read through its traps); else a `TypeError`.
  */
-export function anyWalk(x: any, helper: bool): AnyWalk {
-  if (Array.isArray(x)) {
+export function anyWalk(x: any, helper: bool, proxied: bool): AnyWalk {
+  if (proxied || Array.isArray(x)) {
     return new AnyWalk(x, true, undefined);
   }
   if (x instanceof MapIterator || x instanceof SetIterator || helper) {

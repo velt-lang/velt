@@ -124,7 +124,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let mut fns: FxHashMap<TyId, Why> = FxHashMap::default();
     let mut rooted = 0;
     let mut resolved = 0;
-    let mut dyn_done = 0;
+    let mut dyn_done = (0, 0);
     // The classes below each class, for the heap rule's walk of crossing types.
     let below = types::subclass_map(cx);
     // The types a stored closure literal's type has in its function's instantiations, by the
@@ -206,32 +206,13 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         // Once nothing else changes: a crossing value of a dynamic type takes what was made
         // dynamic with it (#2865). Last, so that a value that crosses by a more direct path keeps
         // that reason (a node keeps the first one it gets).
+        // Of a type that only throws or rejects with one, what was thrown.
         loop {
-            if p.dynamic.len() == dyn_done {
+            let more = p.cross_made(cx, &g, &mut dyn_done);
+            if !more {
                 break;
             }
             changed = true;
-            // The first reason of the batch, or one that ranks before it: a node keeps the first
-            // reason it gets, so one is enough.
-            let mut best = p.dynamic[dyn_done];
-            for w in &p.dynamic[dyn_done + 1..] {
-                if w.before(&best, cx) {
-                    best = *w;
-                }
-            }
-            dyn_done = p.dynamic.len();
-            for d in &g.dynamic {
-                let n = d.node;
-                if p.flags[n] & CROSSES != 0 {
-                    continue;
-                }
-                let w = Why {
-                    via: None,
-                    made_dyn: Some((d.span, d.ty)),
-                    ..best
-                };
-                p.set(n, CROSSES, Some(w));
-            }
             p.run(cx, &g);
             resolve_hits(cx, &g, &mut p, &mut resolved);
         }
@@ -367,11 +348,18 @@ fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &mut usize) 
 /// for the heap rule, any closure when `t` is still generic, and what the program made dynamic
 /// when `t` mentions a dynamic type.
 fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
+    if types::throws_dynamic(cx, t) {
+        p.thrown.push(w);
+    }
     // A type parameter may hold any closure; a dynamic type (`unknown`, `any`, `object`,
     // `Function`) what the program made dynamic (#2865: `keepAndSpawn<unknown>(job)`).
     if types::mentions_param(cx, t) {
         // Its type, a type parameter, says nothing to the reader: the label names the boundary.
         p.wild.push(w);
+    } else if types::is_dynamic(cx, t) && matches!(w.made_dyn, Some((_, None))) {
+        // Thrown again, what a `catch` took (std's report of an uncaught error): a value the
+        // program threw.
+        p.thrown.push(w);
     } else if types::mentions_dynamic(cx, t) {
         // A dynamic type holds what the program made dynamic (`Graph::dynamic`), not every type
         // and closure there is; the rest of the type (`Box<unknown>`) is as any other. A bare
@@ -554,6 +542,9 @@ struct Propagation {
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
     /// it (`Graph::dynamic`).
     dynamic: Vec<Why>,
+    /// Why a value crosses whose type throws or rejects with a dynamic type: what the program
+    /// throws crosses with it, of what it made dynamic.
+    thrown: Vec<Why>,
     /// The untraced inputs of conversions that cross (`DynConv::untraced`), as `hits`, queued
     /// until the program's flow is done.
     untraced: Vec<(DefId, TyId, Why)>,
@@ -586,6 +577,10 @@ impl Propagation {
             .filter(|(t, _)| types::dynamic_root(cx, *t))
             .map(|&(_, w)| w)
             .collect();
+        let thrown = (g.roots.iter())
+            .filter(|(t, _)| types::throws_dynamic(cx, *t))
+            .map(|&(_, w)| w)
+            .collect();
         Propagation {
             flags: vec![0; g.nodes.len()],
             why: vec![None; g.nodes.len()],
@@ -595,6 +590,7 @@ impl Propagation {
             wild: vec![],
             hits: g.generic_roots.clone(),
             dynamic,
+            thrown,
             untraced: vec![],
             crossing: 0,
             params_seen: None,
@@ -742,6 +738,9 @@ impl Propagation {
                 self.roots.push((t, w));
                 if types::dynamic_root(cx, t) {
                     self.dynamic.push(w);
+                }
+                if types::throws_dynamic(cx, t) {
+                    self.thrown.push(w);
                 }
             }
         }
