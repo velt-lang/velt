@@ -754,7 +754,10 @@ impl FnLower<'_, '_> {
             let l = &f.body.locals[c.inner.0 as usize];
             if l.boxed && !l.weak && matches!(c.mode, PassMode::Copy | PassMode::Owned) {
                 let ty = self.sub(f.body.locals[c.inner.0 as usize].ty);
-                out.push((header + k as u32, ty));
+                // A `void` variable has no storage, so no cell (abi.rs).
+                if self.cx.ty(ty) != Ty::Unit {
+                    out.push((header + k as u32, ty));
+                }
             }
         }
         out
