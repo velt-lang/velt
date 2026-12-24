@@ -3,10 +3,11 @@
 //! to each other by index so that recursive types are a graph. `velt/generate` (std/generate)
 //! declares the same model as Velt classes; the driver sends it to the generator host.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::fnv::Fnv128;
+use super::model_adt::{is_std_set, literal_getters, std_private_field};
 use super::quote::json_quote;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -80,6 +81,8 @@ pub struct ModelType {
     /// Whether a value of the type may be a typed `Proxy` standing for it: a class or object
     /// type in a program that uses `Proxy` (velt_vir's `proxiable` decides which exactly).
     pub may_be_proxy: bool,
+    /// Whether an object of the type may have keys its type lacks (`crate::extra_keys`).
+    pub keeps_keys: bool,
     /// A `function` with properties (`Object.assign(f, { … })`).
     pub has_properties: bool,
     /// A class used as a value (`typeof C`: its constructor and statics).
@@ -144,6 +147,8 @@ pub(crate) struct Builder {
     /// The program's key orders (`crate::key_order`), with how many noted orders and anonymous
     /// types they were merged from: merged again when generated code makes more.
     pub(super) key_orders: Option<(usize, crate::key_order::KeyOrders)>,
+    /// The types whose objects may have keys their type lacks.
+    pub(super) keepers: Option<FxHashSet<DefId>>,
 }
 
 impl Builder {
@@ -154,6 +159,7 @@ impl Builder {
             tys: vec![],
             queue: vec![],
             key_orders: None,
+            keepers: None,
         }
     }
 
@@ -426,6 +432,7 @@ impl Builder {
                     }
                 }
                 m.at = Some(self.span(span));
+                m.keeps_keys = kind != AdtKind::Class && self.keeps_keys(cx, d);
                 m.may_be_proxy = (kind != AdtKind::Struct || fields_only) && cx.loads_adt("Proxy");
                 m.args = args.iter().map(|t| self.id(*t)).collect();
                 if let Some(b) = base {
@@ -500,55 +507,6 @@ impl Builder {
             _ => m.kind = "opaque",
         }
     }
-}
-
-/// The first private field std type `d` declares (its state: a runtime handle, a collection's
-/// storage), if any.
-fn std_private_field(cx: &Ctx, d: DefId) -> Option<String> {
-    let a = cx.adt(d)?;
-    (a.fields.iter())
-        .find(|f| {
-            f.private_to.is_some_and(|o| cx.keeps_handles(o))
-                && !cx.plain_private(f.private_to, &f.name)
-        })
-        .map(|f| f.name.clone())
-}
-
-/// Is `d` std's `Set` (velt/collections; a class whose field 0 is the `Map` of its items)?
-fn is_std_set(cx: &Ctx, d: DefId) -> bool {
-    cx.adt(d).is_some_and(|a| {
-        cx.scopes[a.module].is_std
-            && a.qual_name.ends_with("::Set")
-            && a.fields.first().is_some_and(|f| f.name == "items")
-    })
-}
-
-/// The getters of object literal type `d` (`get k() { … }`, held as a function in field `k`),
-/// with what each returns (as `crate::any`'s `literal_accessors` finds them).
-fn literal_getters(cx: &mut Ctx, d: DefId) -> Vec<(String, TyId)> {
-    let Some(a) = cx.adt(d) else {
-        return vec![];
-    };
-    let n = a.generics.names.len() as u32;
-    let fields: Vec<(String, TyId)> = a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
-    let own: Vec<TyId> = (0..n).map(|k| cx.ty.intern(TyKind::Param(k))).collect();
-    let owner = cx.ty.intern(TyKind::Adt(d, own));
-    let Some(iface) = cx.impls.iter().find(|i| i.ty == owner).map(|i| i.iface) else {
-        return vec![];
-    };
-    let Some(i) = cx.iface(iface) else {
-        return vec![];
-    };
-    let mut out = vec![];
-    for m in i.methods.iter().filter(|m| m.is_getter) {
-        let held = fields.iter().find(|(f, _)| *f == m.name).map(|(_, t)| *t);
-        if let Some(t) = held {
-            if matches!(cx.ty.kind(t), TyKind::FnPtr { .. }) && t != m.ret {
-                out.push((m.name.clone(), m.ret));
-            }
-        }
-    }
-    out
 }
 
 /// The classes of the program that extend class `d<args>`, directly or not, in definition
@@ -643,7 +601,7 @@ impl Model {
             h.str(&t.qualified_name);
             h.str(&t.repr);
             h.str(&t.literal);
-            h.u32(u32::from(t.may_be_proxy));
+            h.u32(u32::from(t.may_be_proxy) | u32::from(t.keeps_keys) << 1);
             let flags = [t.has_properties, t.class_value, t.dynamic];
             h.u32(flags.iter().fold(0, |acc, &b| acc << 1 | u32::from(b)));
             h.str(&t.private_field);

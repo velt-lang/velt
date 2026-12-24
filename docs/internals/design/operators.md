@@ -148,6 +148,9 @@ type, a variable must already have it (`f32x4 * x` with `x: f64` is an error; th
 Comparisons stay methods, because they give masks while `==` gives a `bool`. The named methods
 (`a.add(b)`) remain.
 
+The vectors of `velt/gpu` ([gpu.md](gpu.md) "Vectors"), which are structs, take a number by the same
+rule.
+
 ### Other std types
 
 - `BigInt`: `+ - * / %` and `& | ^` on two BigInts, `**` and `<< >>` by an `i64`, unary `-`

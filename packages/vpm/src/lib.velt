@@ -122,6 +122,7 @@ export {
   INDEX_FILE,
   LEGACY_INDEX_FILE,
   legacyIndexError,
+  nameDirectories,
   packageNames,
 } from "./registry/registry_dir";
 export { promisedTargets } from "./registry/publish";

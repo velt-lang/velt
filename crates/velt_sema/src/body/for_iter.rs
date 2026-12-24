@@ -215,7 +215,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does iterator type `t` (an `Iterator<T>` when `iface` is `"Iterator"`) produce promises?
-    fn yields_promises(&mut self, t: TyId, iface: &str) -> bool {
+    pub(super) fn yields_promises(&mut self, t: TyId, iface: &str) -> bool {
         let Some(v) = (self.iface_args(t, iface)).and_then(|a| a.first().copied()) else {
             return false;
         };
@@ -225,7 +225,7 @@ impl FnCx<'_, '_> {
 
     /// A direct call of a (sync) generator function or method (`gen(a)`, `obj.items()`, or a
     /// `*[Symbol.iterator]()` method called by the loop).
-    fn is_generator_call(&self, e: &hir::Expr) -> bool {
+    pub(super) fn is_generator_call(&self, e: &hir::Expr) -> bool {
         matches!(&e.kind, H::Call { callee: Callee::Def(d, _), .. }
             if self.is_generator_fn(*d) && !self.is_async_generator_fn(*d))
     }
