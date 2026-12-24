@@ -636,6 +636,9 @@ impl FnCx<'_, '_> {
             {
                 self.undefined_or(&args[0], &args[1], exp, span)
             }
+            A::Call { callee, args, .. } if matches!(&callee.kind, A::Ident(i) if i.name == super::REST_SYMBOLS) => {
+                self.rest_symbols((&args[0], &args[1]), &args[2..], span)
+            }
             // `Object.assign` onto a variable or field path gives that place itself, used as
             // the consumer wants it (`const r = Object.assign(t, s)` names `t`'s object).
             A::Call {
