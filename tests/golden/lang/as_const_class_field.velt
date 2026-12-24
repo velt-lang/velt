@@ -79,3 +79,11 @@ function text(s: S): string {
 }
 
 console.log(text({ kind: "s", w: 1 }), text({ kind: "t" }));
+
+type Key = { k?: "a" | "b"; n: "x" | null };
+
+function joined(o: Key, c: boolean): string {
+  return o.k + (c ? "1" : "2") + (o.n + (c ? "3" : "4"));
+}
+
+console.log(joined({ n: null }, true), joined({ k: "b", n: "x" }, false));

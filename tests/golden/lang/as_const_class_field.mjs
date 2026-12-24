@@ -52,3 +52,7 @@ function text(s) {
     return s.kind + (s.kind === "s" ? s.w : "");
 }
 console.log(text({ kind: "s", w: 1 }), text({ kind: "t" }));
+function joined(o, c) {
+    return o.k + (c ? "1" : "2") + (o.n + (c ? "3" : "4"));
+}
+console.log(joined({ n: null }, true), joined({ k: "b", n: "x" }, false));

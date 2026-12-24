@@ -55,6 +55,10 @@ class Memo {
         this.n = undefined;
     }
 }
+function named(r, k) {
+    return (r ? r.map(5) : "-") + ":" + (k ? k.unwrap(6) : "-");
+}
+console.log(named({ map: (n) => n + 1 }, { unwrap: (n) => n * 2 }), named(undefined, null));
 const memo = new Memo();
 console.log(await memo.get(true), await memo.get(false), memo.size("abc"), memo.size(undefined));
 console.log(memo.cleared(true), memo.one(true), memo.one(false));

@@ -95,13 +95,19 @@ impl FnCx<'_, '_> {
     }
 
     /// Does `t` have a method or a field `name`? A read-only array and a tuple have an array's
-    /// methods, and a union of arrays the methods they share.
+    /// methods, a union of arrays the methods they share, and a record of functions one of any name.
     fn member_named(&mut self, t: hir::TyId, name: &str) -> bool {
         if self.cx.dynamic(t).is_some() || matches!(self.cx.ty.kind(t), TyKind::Tuple(_)) {
             return true;
         }
         if let Some(members) = self.cx.union_members(t) {
             return members.into_iter().all(|m| self.member_named(m, name));
+        }
+        if let Some((_, v)) = self.record_args(t) {
+            let v = self.cx.ty.core(v).unwrap_or(v);
+            if self.callable_member(v) || self.cx.dynamic(v).is_some() {
+                return true;
+            }
         }
         let twin = self.cx.ty.mutable_twin(t);
         self.resolve_method(twin, name).is_some()

@@ -136,7 +136,7 @@ impl FnCx<'_, '_> {
         let pick = |s: &mut Self, first: &hir::Expr| {
             if s.cx.ty.is_bottom(first.ty) {
                 hint
-            } else if first.ty == str_ || concat && s.string_literals(first.ty).is_some() {
+            } else if first.ty == str_ || concat && s.literal_text(first.ty) {
                 Some(str_) // beside a literal type too: `x.kind + (c ? 1 : "")`
             } else if s.cx.ty.is_storage_float(first.ty) || Some(first.ty) == f32_ {
                 storage_hint
