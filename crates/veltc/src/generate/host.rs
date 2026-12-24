@@ -38,16 +38,20 @@ pub(super) struct Host {
 }
 
 /// The host for the generators `src` imports (`root`: its virtual path, which their relative
-/// imports resolve from). `Err`: the host does not build, with its diagnostics as text.
+/// imports resolve from; `serves`: their modules and functions, for std's). `Err`: the host does not build, with its diagnostics as text.
 pub(super) fn prepare(
     root: &Path,
     src: &str,
+    serves: &[(String, String)],
     packages: Option<&vpm::PackageGraph>,
 ) -> Result<Host, String> {
     // The toolchain's host of std's generators, while the build cache has none of its own
     // ([`super::shipped`]).
     let cached = home(root, src).is_some_and(|h| h.join(super::shipped::EXE).is_file());
-    if let Some((exe, files)) = (!cached).then(|| super::shipped::find(root, src)).flatten() {
+    if let Some((exe, files)) = (!cached)
+        .then(|| super::shipped::find(root, serves))
+        .flatten()
+    {
         let mut command = Command::new(exe);
         command.env_remove(ARGV_VAR).env_remove(SCRIPT_VAR);
         return Ok(Host {
