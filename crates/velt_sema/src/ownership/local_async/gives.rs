@@ -15,7 +15,7 @@ use super::worker_implicit::with_bases;
 
 /// Walks the code of the modules `takes` says: functions, the values of module variables and of
 /// fields.
-fn code(cx: &Ctx, takes: &dyn Fn(usize) -> bool, found: &mut dyn Visit) {
+pub(super) fn code(cx: &Ctx, takes: &dyn Fn(usize) -> bool, found: &mut dyn Visit) {
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
         let d = DefId(i as u32);
         match &cx.defs[i] {

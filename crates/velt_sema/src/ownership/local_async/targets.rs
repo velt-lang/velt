@@ -183,11 +183,6 @@ impl Literals {
         out
     }
 
-    /// The types the program and its packages convert to a dynamic value.
-    pub(super) fn to_any(&self) -> &[TyId] {
-        &self.to_any
-    }
-
     /// The function values the program and its packages make.
     pub(super) fn values(&self) -> &[DefId] {
         &self.values
@@ -390,7 +385,7 @@ fn implementations(cx: &Ctx, lits: &Literals, iface: DefId, slot: u32) -> Option
 
 /// The functions the literals of object type `d` store in field `name`; `None` when they are
 /// not known completely.
-fn literal_fns(cx: &Ctx, lits: &Literals, d: DefId, name: &str) -> Option<Vec<Target>> {
+pub(super) fn literal_fns(cx: &Ctx, lits: &Literals, d: DefId, name: &str) -> Option<Vec<Target>> {
     if lits.spread.contains(&d) {
         return None;
     }
@@ -417,7 +412,7 @@ pub(super) fn forwarded(cx: &Ctx, lits: &Literals, m: DefId) -> Option<Option<Ve
 /// Is `a` an object type (a literal's, `{ render(c) { … } }`, also one sema makes for an
 /// interface it is written as), whose methods are the functions in its fields? A class or a
 /// declared `struct` has methods of its own.
-fn object_type(a: &crate::defs::AdtInfo) -> bool {
+pub(super) fn object_type(a: &crate::defs::AdtInfo) -> bool {
     a.kind == AdtKind::Anon || (a.kind == AdtKind::Struct && a.decl.get().is_none())
 }
 

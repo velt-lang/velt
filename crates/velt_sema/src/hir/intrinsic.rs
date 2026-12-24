@@ -652,8 +652,7 @@ pub enum Intrinsic {
     /// `(x: borrow any) -> T | undefined` (`Expr::ty`, an option of the function type `T`), made by
     /// sema only: the function `x` holds (a new reference to it) when it is of exactly type `T`,
     /// else `undefined`. A conversion of an `any` to a function type gives that function itself,
-    /// and otherwise a closure calling it through `any`. Of a struct type: a copy of it. Additive
-    /// (#379).
+    /// and otherwise a closure calling it through `any`. Of a struct type: a copy of it (#379).
     AnyToExact,
     /// `(x: borrow any) -> string`: JavaScript's `typeof x`.
     AnyTypeof,
@@ -719,10 +718,12 @@ pub enum Intrinsic {
     /// std only: `(x: borrow any) -> bool`: does `x` hold an `any[]` itself (not a view, a proxy or
     /// another array)? A comparison of its descriptor.
     AnyIsList,
+    /// std only: `(x: borrow any, like: borrow Record<string, V>) -> bool`: velt_vir `any_exact.rs`.
+    AnyRecordSymbols,
+    AnySymbolField, // `(x: borrow any, name: string) -> bool`: velt_vir `any_symbol_fields.rs`.
     /// std only: `(x: borrow any) -> any`: the target of the `Proxy` `x` holds, else `x` (shared).
     AnyProxyTarget,
-    /// std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`. Inline.
-    AnyZeroSign,
+    AnyZeroSign, // std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`.
     /// std only: `(name: string literal)`: nothing runs. Where it is lowered, the program can reach
     /// this code, so `StdUsed(name)` is true for the whole program.
     NoteStdUse,
@@ -732,6 +733,12 @@ pub enum Intrinsic {
     /// `T` is a typed proxy (velt_vir's tagged pointer, proxy_typed.rs); `false` for a type that
     /// cannot hold one. A test of a bit, so a plain value keeps its own code path.
     IsTypedProxy,
+    KeptKey, // `(x: borrow T, k: string, else?: bool) -> bool`: is `k` one of them, else `else`?
+    /// `(x: borrow mut T, i: integer literal...)`, after the fields of the spread literal `x` that are
+    /// set after it, one that takes kept keys (#5360): the object is given them where the literal is
+    /// `SpreadLit::quiet`, and each field `i` that such a key is the value of its value.
+    SpreadClaims,
+    KeepsKeys, // `(x: borrow T) -> bool` (`keepsKeys`): has object `x` keys `T` lacks (#5360)?
     /// `(x: borrow T) -> u64`: the identity of the value `x` (velt/reflect `identity`): the address
     /// of a class object, a boxed value or an array, the data pointer of an `any` that holds an
     /// object, an array or a function; 0 for a value without one (a number, a string, a struct
@@ -762,8 +769,7 @@ pub enum Intrinsic {
     /// for `null` / `undefined` or a value not supported yet. Sets `Program::dyn_members`.
     AnyKeys,
     /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
-    /// object type `def`, `keys` being its keys in declaration order (hir_encodings.md).
-    /// Additive (#1593).
+    /// object type `def`, `keys` being its keys in declaration order (#1593, hir_encodings.md).
     KeysInOrder(super::DefId),
     /// `(x: borrow T) -> u64` (`__keyOrder(x)`): the key order word of `x`, a value of a struct or
     /// object type (#1593); `(x: borrow T, k: u64) -> u64` (`__keyOrder(x, k)`), also for a class:
@@ -783,10 +789,7 @@ pub enum Intrinsic {
     /// integer literals in range (sema checks them), so they are part of the operation: lowering
     /// calls the `velt_simd_<T>_shuffle_<i0>_<i1>…` extern (`velt_vir::simd`).
     SimdShuffle(super::SimdTy, [u8; 16]),
-    /// std only: `(value: owned T) -> T` (velt/task `installOnWorkers`, #5224): each worker gets
-    /// its own copy of `value`, made with its isolate's copy of module state. A boundary of its
-    /// own for the ownership passes (`local_async`, `boundary`). Additive.
-    WorkerInstall,
+    WorkerInstall, // std's `installOnWorkers`: a copy per worker (#5224, hir_encodings.md).
     /// `(library: string) -> usize` (`nativeThreads`, velt/ffi's async C calls, #2187 step 6b):
     /// the most threads the pool of C library `library` runs as the manifests set it (the
     /// root's `nativeThreads`, else the package's `native.c.<lib>.threads`), 0 where neither

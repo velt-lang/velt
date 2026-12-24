@@ -1,0 +1,125 @@
+// check: no leaks
+// Results as in `promise_method_results`, of generic classes, overridden twice, rejecting, and in
+// a loop.
+class An {
+  name = "an";
+}
+
+class Dog extends An {
+  bark = 1;
+}
+
+class E1 extends Error {}
+
+class E2 extends Error {}
+
+interface G<T> {
+  get(): Promise<T>;
+  wide(k: number): Promise<T | string | null>;
+  plain(): Promise<An>;
+}
+
+class Impl implements G<An> {
+  constructor(public v: Dog) {}
+  async get(): Promise<Dog> {
+    return this.v;
+  }
+  async wide(): Promise<Dog | null> {
+    return this.v;
+  }
+  async plain(): Promise<Dog> {
+    throw new E2("e2");
+  }
+}
+
+class Other implements G<An> {
+  async get(): Promise<Dog> {
+    throw new E1("e1");
+  }
+  async wide(k: number | string): Promise<null> {
+    return null;
+  }
+  plain(): Promise<Dog> {
+    return this.later();
+  }
+  private async later(): Promise<Dog> {
+    await null;
+    return new Dog();
+  }
+}
+
+class Late extends Other {
+  override async plain(): Promise<Dog> {
+    const d = await super.plain();
+    d.name = "late";
+    return d;
+  }
+}
+
+async function each(g: G<An>): Promise<void> {
+  try {
+    console.log((await g.get()).name);
+  } catch (e) {
+    console.log(e instanceof E1, (e as Error).message);
+  }
+  const w = await g.wide(1);
+  console.log(w === null ? "null" : typeof w === "string" ? w : w.name);
+  g
+    .plain()
+    .then(
+      (a) => console.log("plain", a.name),
+      (e) => console.log("rejected", (e as Error).message),
+    );
+  await g.plain().catch(() => null);
+}
+
+async function main(): Promise<void> {
+  for (const g of [new Impl(new Dog()), new Other(), new Late()] as G<An>[]) {
+    await each(g);
+  }
+  const g: G<An> = new Impl(new Dog());
+  const s = await Promise.allSettled([g.get(), g.plain(), g.wide(2)]);
+  console.log(s.map((x) => x.status).join());
+  let n = 0;
+  for (let i = 0; i < 2000; i++) {
+    n += (await g.get()).name.length;
+  }
+  console.log(n);
+  const held: Promise<An>[] = [];
+  for (let i = 0; i < 3; i++) {
+    held.push(g.get());
+  }
+  console.log((await Promise.all(held)).every((x) => x instanceof Dog));
+}
+
+main();
+
+class Box<T> {
+  constructor(public v: T) {}
+  async load(): Promise<T | null> {
+    return this.v;
+  }
+  async pair(): Promise<T | string> {
+    return "s";
+  }
+}
+
+class Full<T> extends Box<T> {
+  override async load(): Promise<T> {
+    return this.v;
+  }
+  override async pair(): Promise<T> {
+    return this.v;
+  }
+}
+
+async function gen(): Promise<void> {
+  const b: Box<number> = new Full(4);
+  console.log(await b.load(), await b.pair());
+  const c: Box<string | null> = new Full<string | null>(null);
+  console.log(await c.load(), await c.pair());
+  const d: Box<Dog> = new Full(new Dog());
+  console.log((await d.load())?.bark, await new Box(1).pair());
+}
+
+gen();

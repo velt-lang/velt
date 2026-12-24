@@ -157,7 +157,7 @@ fn parse(
     diags.extend(parse_diags);
     SourceModule {
         is_std: canonical.starts_with("std/"),
-        is_dependency: false,
+        package: None,
         worker_class: Default::default(),
         extra: false,
         path: canonical,

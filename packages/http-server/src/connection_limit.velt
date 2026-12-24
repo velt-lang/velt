@@ -1,0 +1,72 @@
+// http-server (internal): `maxConnections`, the most connections a server has open at once.
+
+import { TcpStream } from "velt/net";
+
+/** How often the server looks which connections it gave away have ended, at the most (ms). */
+const LOOK_MS = 100;
+
+/** The connections of a server with `maxConnections`, whichever worker serves them. */
+export class ConnectionLimit {
+  /** As Node takes it: 0 and less let none in, a fraction as many as the next whole number. */
+  private max: number;
+  /** How many connections a task of the server serves. */
+  private served: number = 0;
+  /** Those a handler took over (`upgradeConnection`, a WebSocket): open until they are closed. */
+  private taken: TcpStream[] = [];
+  /** When `taken` was last looked at. */
+  private looked: number = -LOOK_MS;
+
+  constructor(max: number) {
+    this.max = max;
+  }
+
+  /** Whether the server may serve one more connection, which then counts until `leave`. */
+  enter(): bool {
+    if (this.full()) {
+      // Nothing tells the server when a stream it gave away has ended: it looks when it is full, but
+      // not for each connection it refuses.
+      const now = performance.now();
+      if (this.taken.length == 0 || now - this.looked < LOOK_MS) {
+        return false;
+      }
+      this.looked = now;
+      this.taken = this.taken.filter(isOpen);
+      if (this.full()) {
+        return false;
+      }
+    }
+    this.served++;
+    return true;
+  }
+
+  private full(): bool {
+    return this.served + (this.taken.length as number) >= this.max;
+  }
+
+  /** The task of a connection has ended. */
+  leave() {
+    this.served--;
+  }
+
+  /** A handler took over `conn`, whose task ends. */
+  take(conn: TcpStream) {
+    this.taken.push(conn);
+  }
+}
+
+/**
+ * Whether `conn` is open: neither closed nor, where the system tells (not on Windows), ended by both
+ * sides, as a WebSocket is that the client closed and the handler forgot to.
+ */
+function isOpen(conn: TcpStream): bool {
+  return conn.peerAddr() != "";
+}
+
+/** Whether the server may serve `conn`, just accepted: past `limit` it is closed, as Node does. */
+export function admitted(conn: TcpStream, limit: shared<Mutex<ConnectionLimit>>): bool {
+  const may = limit.with((l) => l.enter());
+  if (!may) {
+    conn.close();
+  }
+  return may;
+}

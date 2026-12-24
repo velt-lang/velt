@@ -323,11 +323,16 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::AnyStrictEq
         | I::AnyIsPromise
         | I::AnyIsList
+        | I::AnyRecordSymbols
+        | I::AnySymbolField
         | I::AnyProxyTarget
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed
         | I::IsTypedProxy
+        | I::KeepsKeys
+        | I::KeptKey
+        | I::SpreadClaims
         | I::Identity
         | I::ToAny
         | I::AnyReflectInfo

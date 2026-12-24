@@ -513,7 +513,7 @@ impl Order {
             cx.modules.push(module);
             cx.scopes.push(crate::ctx::ModuleScope {
                 is_std: module.is_std,
-                is_library: module.is_std || module.is_dependency,
+                is_library: module.is_std || module.is_dependency(),
                 ..Default::default()
             });
             cx.lazy.add_module();

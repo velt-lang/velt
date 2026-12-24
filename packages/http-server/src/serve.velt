@@ -9,6 +9,7 @@ import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } 
 import { AbortController, AbortSignal, Installed, installOnWorkers, workerCount } from "velt/task";
 import { drained, joinStop } from "velt/dev";
 import { WebSocketKeepAlive } from "velt/net/websocket";
+import { ConnectionLimit } from "./connection_limit";
 import { H2Options, h2Options } from "./h2/options";
 import { acceptEach, acceptOn, Handler, OwnListeners } from "./accept";
 import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
@@ -153,6 +154,10 @@ async function serveOn<E>(
       requestMs: timeLimit(opts.requestTimeout, REQUEST_MS) as i64,
       writeMs: timeLimit(opts.writeTimeout, WRITE_MS),
       maxHeaders: maxHeaders,
+      connections:
+        opts.maxConnections === undefined || Number.isNaN(opts.maxConnections)
+          ? null
+          : shared(new Mutex(new ConnectionLimit(opts.maxConnections))),
       webSockets: webSockets,
       parts: shared(new HeadParts()),
       classes: shared(byteClasses()),

@@ -8,6 +8,7 @@ import { listen, TcpListener, TcpStream } from "velt/net";
 import { AbortController, AbortSignal, Installed, TaskScope, taskScope } from "velt/task";
 import { delay } from "velt/time";
 import { H2Options } from "./h2/options";
+import { admitted } from "./connection_limit";
 import { connection, Limits } from "./http1/connection";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
@@ -41,7 +42,11 @@ async function serveAccepted<E>(handler: Handler<E>, a: Accepted): Promise<void>
       a.h2,
       a.secure,
     );
-  } catch (e) {}
+  } catch (e) {
+  } finally {
+    // It was admitted (`acceptOn`): it counts for `maxConnections` to here.
+    a.limits.connections?.with((l) => l.leave());
+  }
 }
 
 /**
@@ -210,6 +215,10 @@ export async function acceptOn<E>(
         try {
           const conn = await listener.accept();
           backoff = 0;
+          const limit = limits.connections;
+          if (limit != null && !admitted(conn, limit)) {
+            continue;
+          }
           // In turn with `worker` -1, and on worker 0 of `acceptEach` with `later` until the other
           // workers have their listeners.
           let to = worker >= 0 ? worker : next;

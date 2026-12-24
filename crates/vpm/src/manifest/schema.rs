@@ -59,7 +59,9 @@ pub const PACKAGE: &[Field] = &[
         kind: Kind::Str,
         ty: "string",
         required: true,
-        doc: "The package name: lowercase letters, digits, `_` and `-`, starting with a letter.",
+        doc: "The package name, which is also its import path: one or more segments joined by `/` \
+              (`text-kit`, `acme/auth`), each lowercase letters, digits, `_` and `-`, starting \
+              with a letter.",
     },
     Field {
         key: "version",
@@ -110,6 +112,16 @@ pub const PACKAGE: &[Field] = &[
               (default: https://registry.veltpm.com, or `VELT_REGISTRY`'s directory; `VELT_REGISTRY` \
               set to a URL takes precedence). Only the root \
               package's is used.",
+    },
+    Field {
+        key: "registries",
+        kind: Kind::Map(Entry::Str),
+        ty: "Record<string, string>",
+        required: false,
+        doc: "The registry of every package under a root, by root: with `{ acme: \
+              \"https://packages.acme.example\" }`, `acme` and `acme/…` come from there and from \
+              nowhere else, whatever `registry` and `VELT_REGISTRY` say. Only the root package's \
+              are used.",
     },
     Field {
         key: "dependencies",
@@ -295,6 +307,14 @@ pub const WORKSPACE: &[Field] = &[
         required: false,
         doc: "The registry of every member, as a package's `registry` field. Members of a \
               workspace leave it out.",
+    },
+    Field {
+        key: "registries",
+        kind: Kind::Map(Entry::Str),
+        ty: "Record<string, string>",
+        required: false,
+        doc: "The registry of every package under a root, as a package's `registries` field. \
+              Members of a workspace leave it out.",
     },
     Field {
         key: "dependencies",

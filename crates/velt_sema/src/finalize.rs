@@ -117,6 +117,8 @@ pub(crate) fn finish_fn(cx: &mut Ctx, i: usize) {
     if cx.try_fn(d).is_some_and(|f| !f.is_async) && cx.throw_groups().in_promise_group(d) {
         crate::collect::forwarders::widen_forwarded(cx, d, throws);
         throws = None;
+    } else if crate::collect::forwarders::forwards_promise(cx, d) {
+        throws = None;
     }
     let gen_ret = match &cx.defs[i] {
         Some(Def::Fn(f)) if f.is_generator => Some(f.ret),

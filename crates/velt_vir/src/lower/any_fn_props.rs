@@ -263,7 +263,7 @@ impl FnLower<'_, '_> {
                 .emit(lw)
                 .op()
         });
-        // std's status 1-3 is the slot's `ST_FN_READ_ONLY` and the two after it, 5 its
+        // std's status 1-3 is the slot's `ST_FN_READ_ONLY` and the two after it, 6 its
         // `ST_FN_IN_WORKER`.
         let st = self.rvalue_temp(Ty::I64, Rvalue::Use(st));
         let done = self.rvalue_temp(

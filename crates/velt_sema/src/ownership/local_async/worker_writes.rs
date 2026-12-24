@@ -36,7 +36,8 @@ use super::module_installs::initializer;
 use super::reach::constructor;
 use super::targets::{self, Literals, Read};
 use super::worker_implicit::{
-    any_member, any_targets, classes_in, hook_methods, initializers, with_bases, Member,
+    any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
+    Member,
 };
 use super::worker_roots::{app_fn, app_slot, rooted, Returns};
 use super::worker_uses::{made, Uses};
@@ -244,6 +245,11 @@ pub(super) fn isolate_from(
                 for c in classes_in(cx, lits, t, &mut types) {
                     if cx.adt(c).is_some_and(|a| !is_std(cx, a.module)) {
                         next.extend(hook_methods(cx, c));
+                        let fields = hook_fields(cx, lits, c);
+                        let (ours, theirs): (Vec<_>, Vec<_>) = (fields.into_iter())
+                            .partition(|&g| holds.is_some() && !library_fn(cx, g));
+                        next.extend(theirs);
+                        waiting.extend(ours.into_iter().map(|g| (g, false)));
                     }
                 }
             }
@@ -469,12 +475,6 @@ impl Visit for Assigned<'_, '_> {
     }
 }
 
-/// The package of dependency module path `path` (`pkg/sub`, `@scope/pkg/sub`).
-fn package_of(path: &str) -> String {
-    let n = if path.starts_with('@') { 2 } else { 1 };
-    path.split('/').take(n).collect::<Vec<_>>().join("/")
-}
-
 pub(super) fn slot_name(cx: &Ctx, d: DefId) -> String {
     let name = (cx.global(d).map(|g| g.name.as_str()))
         .or_else(|| cx.try_fn(d).map(|i| i.name.as_str()))
@@ -529,9 +529,7 @@ pub(super) fn help_notes(cx: &Ctx, slot: DefId, name: &str, d: Diagnostic) -> Di
     // modules.
     let function = cx.try_fn(slot);
     let module = (function.map(|i| i.module)).or_else(|| cx.global(slot).map(|g| g.module));
-    let package = (module.and_then(|m| cx.modules.get(m)))
-        .filter(|m| m.is_dependency)
-        .map(|m| package_of(&m.path));
+    let package = (module.and_then(|m| cx.modules.get(m))).and_then(|m| m.package.clone());
     // A function's properties have no process-wide copy (`workers.process` is for variables).
     if function.is_some() {
         let d = d.with_note("help: keep it in a module variable instead of on the function, in a file that `workers.process` in package.velt lists, or in a `shared(new Mutex(...))`");

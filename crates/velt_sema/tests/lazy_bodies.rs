@@ -48,7 +48,7 @@ fn check(impl_src: &str, lazy: bool) -> (String, Vec<String>, usize) {
         l.modules.push(velt_sema::SourceModule {
             path: path.to_string(),
             is_std: true,
-            is_dependency: false,
+            package: None,
             worker_class: Default::default(),
             extra: false,
             file,
