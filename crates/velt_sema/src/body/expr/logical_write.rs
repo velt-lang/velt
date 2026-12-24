@@ -115,9 +115,9 @@ impl FnCx<'_, '_> {
         facts.chain(class.map(|t| Fact::Class(l, t))).collect()
     }
 
-    /// The path `target` is, or was written, with the object it is a member of held in a
-    /// temporary, as reading that twice could run a proxy's trap twice (`read_twice`): what is
-    /// known of the member there (`facts`) is known of the path as it is written.
+    /// The path `target` is, with the object it is a member of held in a temporary, as reading that
+    /// twice could run a proxy's trap twice (`read_twice`): `facts`, known of it as it was, are
+    /// known of it.
     pub(super) fn narrow_as(&mut self, target: &ast::Expr, facts: &[Fact]) {
         if facts.is_empty() {
             return;
@@ -128,15 +128,16 @@ impl FnCx<'_, '_> {
         facts.iter().for_each(|f| self.narrow(&f.about(l)));
     }
 
-    /// [`Self::narrow_as`] after `target` was assigned `value`, where reading `target` gives the
-    /// member written: not where `value` writes to what `target` starts from, which may put another
-    /// object on the way to it (`r.k.a ??= (r.k = {}, [1])`).
-    pub(super) fn narrow_written(&mut self, target: &ast::Expr, value: &ast::Expr, facts: &[Fact]) {
-        let same = !facts.is_empty()
-            && !super::assign_start::writes_under_root(target, value)
-            && self.held_in_fields(target);
-        if same {
-            self.narrow_as(target, facts);
+    /// `target` was written as [`Self::narrow_as`] says, and is not null if `facts` say so: where
+    /// only that will do, as after a cast (`cast_narrowed`). Something else may replace the object
+    /// meanwhile, and a read that takes any value (`const z = x.a.b`) gives what is there then.
+    pub(super) fn narrow_written(&mut self, target: &ast::Expr, facts: &[Fact]) {
+        let not_null = facts.iter().any(|f| matches!(f, Fact::NonNull(_)));
+        if !not_null || !self.held_in_fields(target) {
+            return;
+        }
+        if let Some(l) = self.field_token(target) {
+            self.narrow(&Fact::Excludes(l, hir::Nothing::Both));
         }
     }
 
