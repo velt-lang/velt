@@ -516,7 +516,7 @@ pub(super) struct Synth {
     pub array: String,
     pub value: String,
     map: String,
-    index: String,
+    pub index: String,
     /// The consumer: the span of synthesized blocks.
     pub span: Span,
     /// Empty, at the consumer's start: synthesized expressions and statements.
