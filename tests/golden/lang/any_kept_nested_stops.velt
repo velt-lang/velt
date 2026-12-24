@@ -1,0 +1,8 @@
+// So does an array inside the array (#5849).
+const o: { g: (i32[] | null)[] } = { g: [] };
+const a: any = o;
+a.g = [[1], null, []];
+console.log(o.g.length);
+a.g = [[1], null, [3, 2.5]];
+console.log(o.g.length, o.g[2]![0]);
+console.log(o.g[2]![1]);
