@@ -1,0 +1,33 @@
+// check: no leaks
+// A class field whose type is a generic function, given a function that isn't generic as its
+// initializer (#6474).
+function rec(a: any): string {
+  return String(a);
+}
+
+function both(a: any, ...rest: any[]): string {
+  return a + ":" + rest.length;
+}
+
+class Holder {
+  g: <N>(n: N) => string = rec;
+  many: <N>(n: N, m: N) => string = both;
+}
+
+class Of<E> {
+  of: <N>(n: N, e: E) => string = both;
+  own: (e: E) => string = rec;
+}
+
+class Low extends Of<string> {
+  low: <N>(n: N) => string = rec;
+}
+
+const h = new Holder();
+console.log(h.g(2), h.g("a"), h.many(1, 2));
+const o = new Of<number>();
+console.log(o.of("x", 2), o.of(true, 3), o.own(4));
+const l = new Low();
+console.log(l.low(5), l.of(6, "s"), l.own("t"));
+const f = h.g;
+console.log([1, 2].map((n) => f(n)).join());
