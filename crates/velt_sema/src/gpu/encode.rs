@@ -143,7 +143,7 @@ fn ty_name(t: Ty) -> &'static str {
         Ty::I32 => "i32",
         Ty::U32 => "u32",
         Ty::Bool => "bool",
-        // `gpuCode` takes no function that returns one ([`super::site`]).
+        // Described with its fields ([`describe`]).
         Ty::Struct(_) => "",
         Ty::Vec(2) => "vec2<f32>",
         Ty::Vec(3) => "vec3<f32>",
@@ -159,7 +159,7 @@ fn ty_name(t: Ty) -> &'static str {
 }
 
 /// Between the words of a type: a number's name, or for a struct its name in the text and the one in
-/// memory, the number of its fields, and for each its name in Velt and its type.
+/// memory, the number of its fields, and for each its name in Velt, the one in the text and its type.
 const WORD: char = '\u{2}';
 
 fn ty_text(t: Ty, program: &Program, names: &ProgramNames) -> String {
@@ -175,25 +175,30 @@ fn describe(t: Ty, numbers: bool, program: &Program, names: &ProgramNames, out: 
         _ => ty_name(t).into(),
     };
     out.push_str(&own);
-    let fields: Vec<(&str, Ty, bool)> = match t {
-        Ty::Struct(s) => {
-            let s = &program.structs[s.0];
-            let fields = s.fields.iter().zip(&s.numbers);
+    // Each field's name, its name in the text, its type, and whether it is its numbers.
+    let part = |f: &str, t, numbers| (f.to_string(), f.to_string(), t, numbers);
+    let fields: Vec<(String, String, Ty, bool)> = match t {
+        Ty::Struct(id) => {
+            let s = &program.structs[id.0];
+            let fields = s.fields.iter().zip(&s.numbers).zip(0..);
             // The numbers of a struct are its fields' numbers.
             let held = |t: Ty, held: bool| held || numbers && program.has_numbers(t);
-            (fields.map(|((name, t), h)| (name.as_str(), *t, held(*t, *h)))).collect()
+            let field = |(((name, t), h), k): ((&(String, Ty), &bool), u32)| {
+                (name.clone(), names.field(id, k), *t, held(*t, *h))
+            };
+            fields.map(field).collect()
         }
         Ty::Mat(n) => {
             let columns = ["c0", "c1", "c2", "c3"].into_iter().take(n.into());
-            columns.map(|f| (f, Ty::Vec(n), numbers)).collect()
+            columns.map(|f| part(f, Ty::Vec(n), numbers)).collect()
         }
         Ty::Vec(n) => {
             let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
-            parts.map(|f| (f, Ty::F32, false)).collect()
+            parts.map(|f| part(f, Ty::F32, false)).collect()
         }
         Ty::Ints(n) => {
             let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
-            parts.map(|f| (f, Ty::I32, false)).collect()
+            parts.map(|f| part(f, Ty::I32, false)).collect()
         }
         Ty::F32 | Ty::I32 | Ty::U32 | Ty::Bool | Ty::Bools(_) => return,
     };
@@ -202,8 +207,8 @@ fn describe(t: Ty, numbers: bool, program: &Program, names: &ProgramNames, out: 
         false => own,
     };
     out.push_str(&format!("{WORD}{lies}{WORD}{}", fields.len()));
-    for (name, t, numbers) in fields {
-        out.push_str(&format!("{WORD}{name}{WORD}"));
+    for (name, symbol, t, numbers) in fields {
+        out.push_str(&format!("{WORD}{name}{WORD}{symbol}{WORD}"));
         describe(t, numbers, program, names, out);
     }
 }
