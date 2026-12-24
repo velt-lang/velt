@@ -165,6 +165,20 @@ fn std_s_promises_reject_with_the_program_s_errors() {
     run_by_units(&["std/net_tls_transport_error"]);
 }
 
+/// The functions a program may hold as `any` are its own and those of the std code it has: one of
+/// another std module that takes more parameters refuses no conversion of the program's
+/// (`fn_hiding::boxed_fns`).
+#[test]
+fn std_s_functions_held_as_any_refuse_no_conversion() {
+    run_by_units(&[
+        "lang/fewer_param_hiding_any",
+        "lang/fewer_param_hiding_dynamic",
+        "lang/generic_fn_values_casts",
+        "lang/hidden_args_paths",
+        "std/or_any_typed_uses",
+    ]);
+}
+
 /// Calls through `any` that std makes for the program throw what the program's do.
 #[test]
 fn std_s_calls_through_any_throw_the_program_s_errors() {
