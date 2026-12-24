@@ -510,3 +510,12 @@ fn the_generators_know_the_types_that_keep_keys() {
         "lang/any_object_extra_keys_written",
     ]);
 }
+
+/// The symbol constants that name the program's members (`Ctx::symbol_members`) are found with the
+/// program's code: std's check asked first, found none, and `{ ...o }` of an `any` lost them.
+#[test]
+fn a_spread_of_an_any_keeps_the_members_symbols_name() {
+    let golden = ["lang/any_spread_symbol_keys"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
+}
