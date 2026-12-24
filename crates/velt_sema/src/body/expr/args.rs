@@ -222,7 +222,15 @@ impl FnCx<'_, '_> {
         let sites: Vec<super::constraints::ArgSite> = (typed.into_iter())
             .chain((c.params.iter().zip(&checked)).map(|(p, h)| (p.ty, h.ty, h.span)))
             .collect();
+        let outer = std::mem::take(&mut self.open_fns);
+        if c.constraints.iter().any(Option::is_some) {
+            for h in &checked {
+                let open = self.with_defaults_open(h).map(|t| (h.span, t));
+                self.open_fns.extend(open);
+            }
+        }
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
+        self.open_fns = outer;
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
         let mut hargs = vec![];

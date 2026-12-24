@@ -2,9 +2,17 @@
 //! object type with a call signature and members (`T extends { (...args: any[]): any; name2:
 //! string }`, #5843).
 
+use velt_common::Span;
+use velt_syntax::ast::{self, TypeExprKind as K};
+
 use crate::body::FnCx;
 use crate::callables::CALL_FIELD;
-use crate::hir::{self, TyId, TyKind};
+use crate::ctx::Item;
+use crate::defs::FnSource;
+use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
+
+/// Aliases followed to the function type a bound is written as.
+const MAX_ALIASES: u32 = 16;
 
 impl FnCx<'_, '_> {
     /// What a call of `f` calls: for a type parameter's value what its bound says it is, `f`
@@ -38,6 +46,134 @@ impl FnCx<'_, '_> {
             true => boxed,
             false => self.coerce(boxed, b),
         }
+    }
+
+    /// Reports a call at `span` with the arguments `args` of a type parameter's value (of type `t`)
+    /// that leaves out one its bound's function lists without a `?`. The types tell for all but
+    /// an `any` or `unknown`: `(n?: any) => R` and `(n: any) => R` are one type here, so the bound is
+    /// read as it is written.
+    pub(super) fn too_few_for_bound(&mut self, t: TyId, args: &[ast::Expr], span: Span) -> bool {
+        let TyKind::Param(p) = *self.cx.ty.kind(t) else {
+            return false;
+        };
+        if args
+            .iter()
+            .any(|a| matches!(a.kind, ast::ExprKind::Spread(_)))
+        {
+            return false;
+        }
+        let Some((min, max)) = self.bound_arity(p).filter(|&(min, _)| args.len() < min) else {
+            return false;
+        };
+        self.arg_count_error("this function", min, max, args.len(), span);
+        true
+    }
+
+    /// How many arguments the function that bounds type parameter `p` takes, at least and at most,
+    /// where the bound is written as one function type or an alias of one.
+    fn bound_arity(&self, p: u32) -> Option<(usize, usize)> {
+        let f = self.cx.try_fn(*self.cx.checking.last()?)?;
+        let name = f.generics.names.get(p as usize)?;
+        let written = |g: &[ast::GenericParam]| {
+            let g = g.iter().find(|g| g.name.name == *name)?;
+            match &g.bounds[..] {
+                [b] => self.written_arity(f.module, b, 0),
+                _ => None,
+            }
+        };
+        let own = match f.source.get() {
+            Some(FnSource::Decl(d)) => &d.sig.generics[..],
+            _ => &[],
+        };
+        if own.iter().any(|g| g.name.name == *name) {
+            return written(own);
+        }
+        written(&self.cx.adt(f.owner?)?.decl.get()?.generics)
+    }
+
+    fn written_arity(
+        &self,
+        module: usize,
+        t: &ast::TypeExpr,
+        depth: u32,
+    ) -> Option<(usize, usize)> {
+        match &t.kind {
+            K::Function { params, rest, .. } => {
+                let max = match rest {
+                    true => usize::MAX,
+                    false => params.len(),
+                };
+                let fixed = &params[..params.len() - usize::from(*rest)];
+                let given = |t: &ast::TypeExpr| !matches!(&t.kind, K::Union(ms) if ms.iter().any(|m| matches!(m.kind, K::Undefined)));
+                Some((fixed.iter().rposition(given).map_or(0, |i| i + 1), max))
+            }
+            K::Callable { sigs, .. } => match &sigs[..] {
+                [s] if !s.construct => {
+                    let f = crate::call_sigs::fn_type(&s.sig, s.span);
+                    self.written_arity(module, &f, depth)
+                }
+                _ => None,
+            },
+            K::Named { path, args } if args.is_empty() && depth < MAX_ALIASES => {
+                let [name] = &path[..] else {
+                    return None;
+                };
+                match self.cx.lookup_item_at(module, &name.name, name.span)? {
+                    Item::Alias(a) => {
+                        let a = &self.cx.aliases[a as usize];
+                        self.written_arity(a.module, &a.decl.ty, depth + 1)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The type TypeScript gives the function value `h`, `(x: number, by?: number) => number` for
+    /// `(x: number, by = 10) => …`: a call through a bound that lists fewer parameters leaves those
+    /// with a default out, and the function gets the default (`any_defaults::arrows`). `None` for
+    /// one that isn't known here, or has none.
+    pub(super) fn with_defaults_open(&mut self, h: &hir::Expr) -> Option<TyId> {
+        let d = match &h.kind {
+            H::Closure(d) => *d,
+            H::Local(l, _) => *self.f.closure_consts.get(l)?,
+            H::Global(g) => {
+                let g = self.cx.global(*g).filter(|g| !g.mutable)?;
+                match g.init.as_ref()?.kind {
+                    H::Closure(d) => d,
+                    _ => return None,
+                }
+            }
+            H::Cast(x) => return self.with_defaults_open(x),
+            _ => return None,
+        };
+        let f = self.cx.fn_info(d);
+        let fixed = f.params.len() - usize::from(f.rest);
+        let open: Vec<bool> = (f.params[..fixed].iter())
+            .map(|p| p.default.is_some())
+            .collect();
+        if !open.contains(&true) {
+            return None;
+        }
+        let TyKind::FnPtr {
+            mut params,
+            ret,
+            throws,
+            rest,
+        } = self.cx.ty.kind(h.ty).clone()
+        else {
+            return None;
+        };
+        for (t, _) in params.iter_mut().zip(open).filter(|(_, o)| *o) {
+            *t = self.cx.ty.option_of(*t, Nothing::Undefined);
+        }
+        Some(self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        }))
     }
 
     /// [`fn_bound_value`](Self::fn_bound_value) where an `exp` is expected: also a value whose bound
