@@ -7,7 +7,7 @@ use super::build::Root;
 use super::ir::{Buffer, Handle, Item, Program, Ty, VarId};
 use super::names::{self, ProgramNames};
 use super::target::Names;
-use super::wgsl::Wgsl;
+use super::wgsl::{Wgsl, CHECK};
 use super::Printed;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, Def, DefId, ExprKind as H, Intrinsic, TyKind};
@@ -21,7 +21,7 @@ pub(super) fn print_calls(
     cx: &Ctx,
     program: &Program,
     roots: &[Root],
-    calls: &[DefId],
+    calls: &[(DefId, bool)],
 ) -> Vec<Printed> {
     if calls.is_empty() {
         return vec![];
@@ -32,25 +32,39 @@ pub(super) fn print_calls(
             (r.def, r.func, params.collect())
         })
         .collect();
-    let names = names::name_all(program, &Wgsl, &named);
-    let mut done: FxHashMap<DefId, Printed> = FxHashMap::default();
-    for d in calls {
-        if let Some(r) = roots.iter().find(|r| r.def == *d) {
-            done.entry(*d)
-                .or_insert_with(|| print_root(cx, program, r, &names));
+    let mut done: FxHashMap<(DefId, bool), Printed> = FxHashMap::default();
+    for checked in [false, true] {
+        let wgsl = Wgsl { checked };
+        let of: Vec<_> = calls.iter().filter(|c| c.1 == checked).collect();
+        if of.is_empty() {
+            continue;
+        }
+        // A checked text is another one, with names of its own.
+        let names = names::name_all(program, &wgsl, &named);
+        for call in of {
+            if let Some(r) = roots.iter().find(|r| r.def == call.0) {
+                done.entry(*call)
+                    .or_insert_with(|| print_root(cx, program, r, &names, &wgsl));
+            }
         }
     }
     (calls.iter())
-        .map(|d| done.get(d).cloned().unwrap_or_default())
+        .map(|c| done.get(c).cloned().unwrap_or_default())
         .collect()
 }
 
-fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) -> Printed {
+fn print_root(
+    cx: &Ctx,
+    program: &Program,
+    root: &Root,
+    names: &ProgramNames,
+    wgsl: &Wgsl,
+) -> Printed {
     let item = Item::Func(root.func);
     let f = &program.funcs[root.func.0];
     let written = names::written(program, item);
     let measured = names::measured(program, item);
-    let vars = names::var_names(f, &Wgsl);
+    let vars = names::var_names(f, wgsl);
     let mut values = f.vars.iter().zip(&vars).take(f.params);
     let params = &cx.fn_info(root.def).params;
     let mut parts: Vec<String> = vec![
@@ -79,7 +93,8 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         (Some(_), false) => "p",
         (None, false) => "",
     };
-    parts.push(pixels.into());
+    let checked = if wgsl.checked { "c" } else { "" };
+    parts.push(format!("{pixels}{checked}"));
     let mut number = 0..;
     let mut buffers = vec![];
     for (param, p) in (0u32..).zip(params) {
@@ -108,7 +123,10 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         } else if matches!(cx.ty.kind(p.ty), TyKind::Array(_)) {
             // Written or read, and the elements for each run.
             let mode = if written.contains(&b) { "w" } else { "r" };
-            let length = if measured.contains(&b) { "l" } else { "" };
+            let length = match wgsl.checked || measured.contains(&b) {
+                true => "l",
+                false => "",
+            };
             let mode = format!("{mode}{length}{}", root.per_run.get(&param).unwrap_or(&0));
             parts.extend([names.buffer(b), "buffer".into(), mode]);
             let ty = program.buffers.get(&b).copied().unwrap_or(Ty::U32);
@@ -136,8 +154,12 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         }
     }
     let mut places = vec![];
+    if wgsl.checked {
+        parts.extend(["velt_at", "velt_at", CHECK].map(String::from));
+        places.extend(CHECK.lines().map(|_| f.span));
+    }
     for i in names::used_by_root(program, item, &buffers) {
-        let text = names::print(program, &Wgsl, i, names);
+        let text = names::print(program, wgsl, i, names);
         let name = match i {
             // The name in the text is the only one there is.
             Item::Memory(Ty::Struct(s))
