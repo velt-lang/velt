@@ -250,7 +250,8 @@ fn std_files(cx: &Ctx) -> FxHashSet<FileId> {
 /// (`{ rows: Row[] }`).
 pub(crate) fn rows_targets(cx: &mut Ctx) -> Vec<TyId> {
     let mut out = cx.object_impls.views.targets.clone();
-    out.retain(|&t| cx.holds_rows(t));
+    let mut rows = crate::object_copies::holders::Holders::default();
+    out.retain(|&t| cx.holds_rows(t, &mut rows));
     out
 }
 

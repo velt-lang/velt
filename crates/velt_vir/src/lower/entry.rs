@@ -287,7 +287,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let f = self.cx.fn_def(def);
         let ret = self.cx.async_result(f);
         let res = proj(&self.operand_place(a, Ty::Ptr), Proj::Deref(info.result));
-        match f.throws {
+        match self.cx.fn_throws(f, &[]) {
             Some(err) => {
                 let t = self.copy_to_temp(Operand::Copy(res), info.result);
                 self.uncaught_check(t, ret, err)
@@ -561,7 +561,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return None;
         }
         // The root class: its fields are a prefix of every subclass's. `Error`'s start with
-        // `message` and `#name` (std/prelude/errors.velt; `#stack` follows).
+        // `message` and `#name` (std/prelude/errors.velt; `#extras` follows).
         while let Some(b) = self.cx.adt_def(d).base {
             let TyKind::Adt(bd, _) = self.cx.kind(b) else {
                 return None;
