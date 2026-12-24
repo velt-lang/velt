@@ -13,7 +13,7 @@ import { MAP_LIVE_AT, MAP_LIVE_POSITIONS } from "velt/lang/hooks/keys";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { bitAt, pushEntry, pushNullEntry, pushShared } from "velt/lang/map/slots";
 import { FIB, POS_MASK } from "velt/lang/map/layout";
-import { mapPlace } from "velt/lang/map/spread";
+import { mapPlaceOf } from "velt/lang/map/spread";
 
 /**
  * Which entry positions are live, as a bitset read from the slot words in one pass: every live
@@ -124,7 +124,7 @@ export function mapLiveNull<K, V>(m: Map<K, V>, e: usize): bool {
   }
   const mask = m.slots.length - 1;
   const want = e as u64 + 1;
-  const p = mapPlace(m, m.entryKeys[e]);
+  const p = mapPlaceOf(m, e);
   let s = (p >> m.shift) as usize;
   let dist: usize = 0;
   while (true) {
