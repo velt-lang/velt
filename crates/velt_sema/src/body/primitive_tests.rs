@@ -1,19 +1,24 @@
 //! Conditions that hold only for a primitive, written out: `x === null || (typeof x !== "object" &&
 //! typeof x !== "function")`, as a type predicate with that body tells. Where `x` has the type of a
-//! type parameter, the branch such a condition guards has no instance for an object type
-//! (`FnCx::primitive_guard`): `wrap({ value: x })` in it ends the instances of a `wrap<T>` that
-//! calls itself.
+//! type parameter and the branch calls its own function with a type made of the parameter
+//! (`wrap({ value: x })` in `wrap<T>`), the branch has no instance for an object type, as under a
+//! predicate (`FnCx::primitive_guard`): the instances of `wrap` end there.
+//!
+//! Only there: a value typed as an object may hold `null` all the same (`foo: Foo = null as any`),
+//! which a condition like `x === null` is there to find, and an instance without the branch stops
+//! where it holds.
 //!
 //! Both an object and a function must be ruled out: `typeof x !== "object"` alone is true of a
 //! function, whose instance runs the branch.
 
 use super::narrow::{is_null, literal_of, typeof_compare};
 use super::FnCx;
-use crate::hir::LocalId;
+use crate::ctx::Ctx;
+use crate::hir::{self, Callee, DefId, ExprKind as H, LocalId, TyKind};
 use velt_syntax::ast::{BinaryOp, Expr, ExprKind, UnaryOp};
 
 /// What a condition rules out for the variable it is about.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Out {
     object: bool,
     function: bool,
@@ -25,10 +30,26 @@ const BOTH: Out = Out {
 };
 
 impl FnCx<'_, '_> {
-    /// The variable that holds a primitive wherever `cond` is true (module docs).
-    pub(super) fn primitive_where_true(&mut self, cond: &Expr) -> Option<LocalId> {
-        let (l, out) = self.ruled_out(cond, true)?;
-        (out == BOTH).then_some(l)
+    /// The condition `c` of an `if` (`cond` in the source) with its branch checked: guarded where
+    /// it holds only for a primitive and the branch makes instances without end (module docs).
+    pub(super) fn tested_guard(
+        &mut self,
+        cond: &Expr,
+        c: hir::Expr,
+        branch: &hir::Block,
+    ) -> hir::Expr {
+        let Some((l, BOTH)) = self.ruled_out(cond, true) else {
+            return c;
+        };
+        let Some(&own) = self.cx.checking.last() else {
+            return c;
+        };
+        let (cx, mut grows) = (&*self.cx, false);
+        crate::visit_ref::exprs(branch, &mut |e| grows |= calls_itself_grown(cx, own, e));
+        match grows {
+            true => self.guarded(l, c),
+            false => c,
+        }
     }
 
     /// What the variable `e` is about can't hold where `e` is `truth`; `None` when that says
@@ -98,4 +119,30 @@ impl FnCx<'_, '_> {
         let l = self.named_local(x)?;
         equal.then_some((l, BOTH))
     }
+}
+
+/// Is `e` a call in the body of `own` of that function, with a type argument made of its type
+/// parameters (`{ value: T }`, `T[]`; not `T` or `T | undefined`)?
+fn calls_itself_grown(cx: &Ctx, own: DefId, e: &hir::Expr) -> bool {
+    let H::Call {
+        callee: Callee::Def(d, targs),
+        ..
+    } = &e.kind
+    else {
+        return false;
+    };
+    let grown = |&t: &hir::TyId| {
+        let core = cx.ty.core(t).unwrap_or(t);
+        cx.ty.mentions_param(core) && !matches!(cx.ty.kind(core), TyKind::Param(_))
+    };
+    targs.iter().any(grown) && same_function(cx, *d, own)
+}
+
+/// Are `a` and `b` one function, or signatures of one overloaded function (`signal#1`)?
+fn same_function(cx: &Ctx, a: DefId, b: DefId) -> bool {
+    let (Some(f), Some(g)) = (cx.try_fn(a), cx.try_fn(b)) else {
+        return false;
+    };
+    let written = |name: &str| name.split('#').next().unwrap_or(name).to_string();
+    a == b || f.module == g.module && written(&f.name) == written(&g.name)
 }

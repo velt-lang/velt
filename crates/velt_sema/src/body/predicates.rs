@@ -482,16 +482,16 @@ impl FnCx<'_, '_> {
     /// whose type has only primitive members and `x` a local of a type parameter's type, as
     /// `g(x) && MayHoldPrimitive(x)` (hir_encodings.md "Type predicates on a type parameter"):
     /// an instantiation of the function with an object type for that parameter does not lower
-    /// the branch (issue #1251). So is one whose tests, written out, hold only for a primitive
-    /// (`primitive_tests.rs`). Any other condition is `c` itself.
+    /// the branch (issue #1251). Any other condition is `c` itself.
     pub(super) fn primitive_guard(&mut self, cond: &ast::Expr, c: hir::Expr) -> hir::Expr {
-        let tested = match self.primitive_where_true(cond) {
-            Some(l) => Some(l),
-            None => self.primitive_predicate(cond),
-        };
-        let Some(l) = tested else {
-            return c;
-        };
+        match self.primitive_predicate(cond) {
+            Some(l) => self.guarded(l, c),
+            None => c,
+        }
+    }
+
+    /// `c && MayHoldPrimitive(l)`, where `l` has a type parameter's type; `c` itself otherwise.
+    pub(super) fn guarded(&mut self, l: hir::LocalId, c: hir::Expr) -> hir::Expr {
         let ty = self.local_ty(l);
         if !matches!(self.cx.ty.kind(ty), TyKind::Param(_)) {
             return c;
