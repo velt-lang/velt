@@ -1,0 +1,16 @@
+click 3
+again 4
+Q
+2 1 [ 'click', 'key' ]
+true 0 [ 'click' ]
+b true
+a a a [ 'a', 'c', 'a' ] 2 true 0
+true false 2 a
+c
+a
+[ 'b', 'a', 'a' ]
+[ 'q', 'p' ]
+a
+t null
+4 undefined
+7 true null
