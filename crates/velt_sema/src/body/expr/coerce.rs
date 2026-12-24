@@ -376,6 +376,7 @@ impl FnCx<'_, '_> {
                 // Refused only for what typed proxies' traps throw: inside an adapter whose
                 // trap errors end the process as uncaught (`proxy_trap_adapt`).
                 if let Some(err) = self.trap_errors_only(h.ty, exp) {
+                    self.sort_cmp_throws(h.span, err);
                     return self.adapt_trap_uncaught(h, exp, err);
                 }
                 self.proxy_fn_refused(&h);
@@ -520,6 +521,10 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        let h = match self.as_rejecting(h, exp) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
         if self.cx.class_of(exp).is_some() && self.cx.class_of(h.ty).is_some() {
             return self.upcast(h, exp).or_else(|h| self.widen_fresh(h, exp));
         }
@@ -724,73 +729,5 @@ impl FnCx<'_, '_> {
     /// Is `found` acceptable where `expected` is required (without conversion)?
     pub fn compatible(&self, expected: TyId, found: TyId) -> bool {
         expected == found || self.cx.ty.is_bottom(found) || expected == self.cx.ty.error
-    }
-}
-
-impl FnCx<'_, '_> {
-    /// Is `from` a function type returning `never` with the parameters of function type `to`,
-    /// which returns something else? `Some(Some(f))` when `to` returns nothing: `f` is `from`
-    /// returning nothing (with the errors of `from`).
-    fn never_result_converts(&mut self, from: TyId, to: TyId) -> Option<Option<TyId>> {
-        let (
-            TyKind::FnPtr {
-                params: fp,
-                ret: fr,
-                rest: fx,
-                ..
-            },
-            TyKind::FnPtr {
-                params: tp,
-                ret: tr,
-                rest: tx,
-                ..
-            },
-        ) = (self.cx.ty.kind(from), self.cx.ty.kind(to))
-        else {
-            return None;
-        };
-        if fp != tp || fx != tx || *fr != self.cx.ty.never || tr == fr {
-            return None;
-        }
-        let (params, rest, ret) = (fp.clone(), *fx, *tr);
-        let TyKind::FnPtr { throws, .. } = *self.cx.ty.kind(from) else {
-            return None;
-        };
-        if ret != self.cx.ty.unit {
-            return Some(None);
-        }
-        let void = self.cx.ty.intern(TyKind::FnPtr {
-            params,
-            ret,
-            throws,
-            rest,
-        });
-        Some(Some(void))
-    }
-
-    /// Is function type `from` function type `to` with trailing `void` parameters added?
-    fn drops_void_params(&self, from: TyId, to: TyId) -> bool {
-        let (
-            TyKind::FnPtr {
-                params: fp,
-                ret: fr,
-                throws: ft,
-                rest: false,
-            },
-            TyKind::FnPtr {
-                params: tp,
-                ret: tr,
-                throws: tt,
-                rest: false,
-            },
-        ) = (self.cx.ty.kind(from), self.cx.ty.kind(to))
-        else {
-            return false;
-        };
-        fp.len() > tp.len()
-            && fp[..tp.len()] == tp[..]
-            && fp[tp.len()..].iter().all(|&p| p == self.cx.ty.unit)
-            && fr == tr
-            && (ft == tt || *ft == self.cx.ty.never)
     }
 }

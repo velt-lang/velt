@@ -1,0 +1,158 @@
+// The program of #5895: matrices of 10,000 things written element by element, in a method inlined twice
+// into one loop, which is too large to copy whole; the same by rows of `f32x4`, which never append.
+import { f32x4 } from "velt/simd";
+
+const N: i64 = 10000;
+
+function row(x: f32, y: f32, z: f32, w: f32): f32x4 {
+  return f32x4.splat(x).withLane(1, y).withLane(2, z).withLane(3, w);
+}
+
+class Single {
+  readonly m: f32[] = new Array<f32>(N * 16).fill(0.0);
+  readonly p: f32[];
+  readonly parent: i32[] = new Array<i32>(N).fill(-1);
+  readonly a: f32[] = new Array<f32>(N).fill(0.0);
+  readonly b: f32[] = new Array<f32>(N).fill(0.0);
+  readonly c: f32[] = new Array<f32>(N).fill(0.0);
+  readonly d: f32[] = new Array<f32>(N).fill(0.0);
+  readonly e: f32[] = new Array<f32>(N).fill(0.0);
+  readonly f: f32[] = new Array<f32>(N).fill(0.0);
+  readonly g: f32[] = new Array<f32>(N).fill(0.0);
+  readonly h: f32[] = new Array<f32>(N).fill(0.0);
+
+  constructor(p: f32[]) {
+    this.p = p;
+  }
+
+  work(s: i64): void {
+    const [m, p] = [this.m, this.p];
+    const [k, o] = [s * 12, s * 16];
+    const [x, y, z, w] = [p[k + 4], p[k + 5], p[k + 6], p[k + 7]];
+    const [sx, sy, sz] = [p[k + 8], p[k + 9], p[k + 10]];
+    const [x2, y2, z2] = [x + x, y + y, z + z];
+    const [xx, yy, zz] = [x * x2, y * y2, z * z2];
+    const [xy, xz, yz] = [x * y2, x * z2, y * z2];
+    const [wx, wy, wz] = [w * x2, w * y2, w * z2];
+    const one: f32 = 1.0;
+    m[o] = (one - (yy + zz)) * sx;
+    m[o + 1] = (xy - wz) * sy;
+    m[o + 2] = (xz + wy) * sz;
+    m[o + 3] = p[k];
+    m[o + 4] = (xy + wz) * sx;
+    m[o + 5] = (one - (xx + zz)) * sy;
+    m[o + 6] = (yz - wx) * sz;
+    m[o + 7] = p[k + 1];
+    m[o + 8] = (xz - wy) * sx;
+    m[o + 9] = (yz + wx) * sy;
+    m[o + 10] = (one - (xx + yy)) * sz;
+    m[o + 11] = p[k + 2];
+    this.a[s] = m[o + 0] * 2.0 + m[o + 3];
+    this.b[s] = m[o + 1] * 2.0 + m[o + 4];
+    this.c[s] = m[o + 2] * 2.0 + m[o + 5];
+    this.d[s] = m[o + 3] * 2.0 + m[o + 6];
+    this.e[s] = m[o + 4] * 2.0 + m[o + 7];
+    this.f[s] = m[o + 5] * 2.0 + m[o + 8];
+    this.g[s] = m[o + 6] * 2.0 + m[o + 9];
+    this.h[s] = m[o + 7] * 2.0 + m[o + 10];
+  }
+
+  all(order: i32[]): void {
+    for (const s of order) {
+      const up = this.parent[s];
+      this.work(s as i64);
+      if (up >= 0) {
+        this.work(up as i64);
+      }
+    }
+  }
+}
+
+class Rows {
+  readonly m: f32[] = new Array<f32>(N * 16).fill(0.0);
+  readonly p: f32[];
+  readonly parent: i32[] = new Array<i32>(N).fill(-1);
+  readonly a: f32[] = new Array<f32>(N).fill(0.0);
+  readonly b: f32[] = new Array<f32>(N).fill(0.0);
+  readonly c: f32[] = new Array<f32>(N).fill(0.0);
+  readonly d: f32[] = new Array<f32>(N).fill(0.0);
+  readonly e: f32[] = new Array<f32>(N).fill(0.0);
+  readonly f: f32[] = new Array<f32>(N).fill(0.0);
+  readonly g: f32[] = new Array<f32>(N).fill(0.0);
+  readonly h: f32[] = new Array<f32>(N).fill(0.0);
+
+  constructor(p: f32[]) {
+    this.p = p;
+  }
+
+  work(s: i64): void {
+    const [m, p] = [this.m, this.p];
+    const [k, o] = [s * 12, s * 16];
+    const [x, y, z, w] = [p[k + 4], p[k + 5], p[k + 6], p[k + 7]];
+    const [sx, sy, sz] = [p[k + 8], p[k + 9], p[k + 10]];
+    const [x2, y2, z2] = [x + x, y + y, z + z];
+    const [xx, yy, zz] = [x * x2, y * y2, z * z2];
+    const [xy, xz, yz] = [x * y2, x * z2, y * z2];
+    const [wx, wy, wz] = [w * x2, w * y2, w * z2];
+    const one: f32 = 1.0;
+    row((one - (yy + zz)) * sx, (xy - wz) * sy, (xz + wy) * sz, p[k]).store(m, o as usize);
+    row((xy + wz) * sx, (one - (xx + zz)) * sy, (yz - wx) * sz, p[k + 1]).store(
+      m,
+      (o + 4) as usize,
+    );
+    row((xz - wy) * sx, (yz + wx) * sy, (one - (xx + yy)) * sz, p[k + 2]).store(
+      m,
+      (o + 8) as usize,
+    );
+    this.a[s] = m[o + 0] * 2.0 + m[o + 3];
+    this.b[s] = m[o + 1] * 2.0 + m[o + 4];
+    this.c[s] = m[o + 2] * 2.0 + m[o + 5];
+    this.d[s] = m[o + 3] * 2.0 + m[o + 6];
+    this.e[s] = m[o + 4] * 2.0 + m[o + 7];
+    this.f[s] = m[o + 5] * 2.0 + m[o + 8];
+    this.g[s] = m[o + 6] * 2.0 + m[o + 9];
+    this.h[s] = m[o + 7] * 2.0 + m[o + 10];
+  }
+
+  all(order: i32[]): void {
+    for (const s of order) {
+      const up = this.parent[s];
+      this.work(s as i64);
+      if (up >= 0) {
+        this.work(up as i64);
+      }
+    }
+  }
+}
+
+function measure(name: string, run: () => void): void {
+  const times: f64[] = [];
+  for (let round = 0; round < 200; round++) {
+    const start = performance.now();
+    run();
+    times.push(performance.now() - start);
+  }
+  const t = times.toSorted((a, b) => a - b);
+  console.log(`${name} best ${t[0].toFixed(4)} median ${t[100].toFixed(4)} ms`);
+}
+
+function main(): void {
+  const p: f32[] = [];
+  const order: i32[] = [];
+  for (let i: i64 = 0; i < N * 12; i++) {
+    p.push(Math.sin(i as f64) as f32);
+  }
+  for (let i: i64 = 0; i < N; i++) {
+    order.push(((i * 7919) % N) as i32);
+  }
+  const [a, b] = [new Single(p), new Rows(p)];
+  for (let again = 0; again < 1; again++) {
+    measure("one by one", () => a.all(order));
+    measure("by rows   ", () => b.all(order));
+  }
+  let same = true;
+  for (let i: i64 = 0; i < N * 16; i++) {
+    same = same && a.m[i] === b.m[i];
+  }
+  console.log(`the same numbers: ${same}`);
+}

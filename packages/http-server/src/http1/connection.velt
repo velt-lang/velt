@@ -248,6 +248,7 @@ export async function connection<E>(
           const next =
             res.clientGone() ? req.bodyRead() && req.keepAlive : finished && res.reusable();
           open = next && !stopped.aborted;
+          res.endRequest();
           parser.release();
         }
         // Part of the next head is here already: its time runs from now.

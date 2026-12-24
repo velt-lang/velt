@@ -1,0 +1,168 @@
+//! The fields of a view (`crate::view_refusal`) whose type holds the object's among others: a
+//! `string | number`, a `string | null` or an `unknown` of a `string`, a union of object types of
+//! an object one of them fits. A read of one converts what the object holds, which costs more than
+//! a copy's field, so a pair with such a field is a view only where the program could tell a copy
+//! from the object ([`Ctx::cast_told`]); a write must store a value of the object's own type, as
+//! to any other field that is not of the object's type.
+
+use velt_common::Span;
+
+use super::{Fit, Known};
+use crate::ctx::Ctx;
+use crate::hir::{TyId, TyKind};
+use crate::object_copies::{holders::Holders, Seen};
+
+impl Ctx<'_> {
+    /// Does a view's field of type `want` hold each value of the object's, of type `have`? The
+    /// object types within that must fit in turn (none for the same type).
+    pub(super) fn wide_fit(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
+        if !self.view_writes(have) {
+            return None;
+        }
+        // A field that holds anything (one written `null` or `undefined` in the literal) is read as
+        // what it holds; an object in it would be converted at each read.
+        if self.dynamic(self.view_core(have)).is_some() {
+            return self.only_primitives(want).then(Vec::new);
+        }
+        if self.dynamic(want).is_some() {
+            return Some(vec![]);
+        }
+        let (h, w) = (self.view_core(have), self.view_core(want));
+        if !self.nothings_fit(have, want) {
+            return None;
+        }
+        let of = self.union_members(h).unwrap_or_else(|| vec![h]);
+        let to = self.union_members(w).unwrap_or_else(|| vec![w]);
+        let mut parts = vec![];
+        for h in of {
+            if to.iter().any(|&w| self.one_type(h, w)) {
+                continue;
+            }
+            // An object of another type: each object type it may be seen as.
+            if matches!(self.ty.kind(h), TyKind::Never) {
+                continue;
+            }
+            if !matches!(self.ty.kind(h), TyKind::Adt(..)) {
+                return None;
+            }
+            let before = parts.len();
+            for &w in &to {
+                if !self.view_object(w) {
+                    continue;
+                }
+                if let Some(Fit::Checked(Some(part))) = self.view_fit((h, false), (w, false)) {
+                    if self.may_be(h, w) {
+                        parts.push(part);
+                    }
+                }
+            }
+            if parts.len() == before {
+                return None;
+            }
+        }
+        Some(parts)
+    }
+
+    /// Is each nothing (`null`, `undefined`) a value of type `have` may be one of type `want`?
+    pub(super) fn nothings_fit(&self, have: TyId, want: TyId) -> bool {
+        match (self.ty.nothing_of(have), self.ty.nothing_of(want)) {
+            (None, _) => true,
+            (Some(a), Some(b)) => {
+                (!a.has_null() || b.has_null()) && (!a.has_undefined() || b.has_undefined())
+            }
+            (Some(_), None) => false,
+        }
+    }
+
+    /// Is each value of type `t` a string, a number, a boolean, `null` or `undefined`?
+    fn only_primitives(&mut self, t: TyId) -> bool {
+        let core = self.view_core(t);
+        match self.union_members(core) {
+            Some(members) => members.into_iter().all(|m| self.only_primitives(m)),
+            None => matches!(
+                self.ty.kind(core),
+                TyKind::Str
+                    | TyKind::Bool
+                    | TyKind::Int(_)
+                    | TyKind::Float(_)
+                    | TyKind::Literal(_)
+                    | TyKind::Never
+            ),
+        }
+    }
+
+    /// May an object of type `from` be one of object type `to`: has it each field that isn't
+    /// optional?
+    fn may_be(&self, from: TyId, to: TyId) -> bool {
+        match self.ty.kind(to) {
+            TyKind::Adt(d, _) => (self.adt(*d)).is_some_and(|a| {
+                (a.fields.iter()).all(|f| f.optional || self.has_field(from, &f.name))
+            }),
+            _ => false,
+        }
+    }
+
+    /// The object types cast to whose views are made only where the program could tell a copy
+    /// (`Views::looked`): the members of a union, and those with a field that may be wider than an
+    /// object's.
+    pub(crate) fn told_targets(&mut self) -> Vec<TyId> {
+        let views = &self.object_impls.views;
+        let mut out = views.members.clone();
+        let mut wide = Holders::default();
+        for t in views.targets.clone() {
+            if !out.contains(&t) && self.view_object(t) && self.has_wide_field(t, &mut wide) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    /// Notes which of [`Self::told_targets`] the program looks at as a whole.
+    pub(crate) fn note_looked(&mut self, seen: &[(TyId, Span, Seen)]) {
+        let mut looked = self.told_targets();
+        looked.retain(|&t| self.looked_at(t, seen));
+        self.object_impls.views.looked = looked;
+    }
+
+    /// Has object type `t`, or one within it, a field of a type that holds others: a union, a
+    /// dynamic type, or an option that isn't an optional field's? `wide`: what is known of others.
+    fn has_wide_field(&mut self, t: TyId, wide: &mut Holders) -> bool {
+        let mut is = |cx: &mut Ctx, x: TyId| {
+            let TyKind::Adt(d, _) = *cx.ty.kind(x) else {
+                return false;
+            };
+            if !cx.is_object_type(x) {
+                return false;
+            }
+            let fields: Vec<(TyId, bool)> = (cx.adt(d).into_iter())
+                .flat_map(|a| a.fields.iter().map(|f| (f.ty, f.optional)))
+                .collect();
+            fields.into_iter().any(|(f, optional)| {
+                let core = cx.view_core(f);
+                cx.dynamic(core).is_some()
+                    || cx.union_members(core).is_some()
+                    || core != f && !optional
+            })
+        };
+        wide.holds(self, t, &mut is)
+    }
+
+    /// Could the program tell a copy at type `to` from the object of type `from` it is cast from: by
+    /// a write to either, or to an object within, by a look at the whole object
+    /// (`Views::looked`), or by code of the object's own?
+    pub(super) fn cast_told(&mut self, from: TyId, to: TyId, known: &mut Known) -> bool {
+        let views = &self.object_impls.views;
+        if views.looked.contains(&to) {
+            return true;
+        }
+        let mut is = |cx: &mut Ctx, x: TyId| {
+            cx.has_own_code(x)
+                || (0..cx.object_impls.views.writes.len()).any(|i| {
+                    let (at, name, _) = &cx.object_impls.views.writes[i];
+                    let (at, name) = (*at, name.clone());
+                    cx.written_at(x, at, &name)
+                })
+        };
+        known.told.holds(self, to, &mut is) || known.told.holds(self, from, &mut is)
+    }
+}

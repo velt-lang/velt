@@ -1,0 +1,6 @@
+generic_recursion_typeof_open.velt:5:12: error: instantiating `onlyObject<{ x: T }>` from `onlyObject<T>` grows without end
+generic_recursion_typeof_open.velt:12:12: error: instantiating `eitherSide<{ x: T }>` from `eitherSide<T>` grows without end
+generic_recursion_typeof_open.velt:19:12: error: instantiating `twoValues<{ x: T }, U>` from `twoValues<T, U>` grows without end
+generic_recursion_typeof_open.velt:26:12: error: instantiating `halves<{ x: T }, U>` from `halves<T, U>` grows without end
+generic_recursion_typeof_open.velt:33:12: error: instantiating `notNull<{ x: T }>` from `notNull<T>` grows without end
+generic_recursion_typeof_open.velt:40:12: error: instantiating `orObject<{ x: T }>` from `orObject<T>` grows without end

@@ -285,6 +285,8 @@ const ALWAYS: &[&str] = &[
     "lang/any_literal_this_value_generic.velt",
     "lang/any_literal_this_value_identity.velt",
     "lang/any_literal_this_value_throws.velt",
+    // A record of views: std's record views were checked before `Proxy` was loaded.
+    "lang/element_cast_views.velt",
     // Views of objects, which demand `Proxy`'s module: with std up front it was not served, so
     // the program had no views (and one with an interface's field written failed to build).
     "lang/object_view_reads_whole.velt",
@@ -458,10 +460,15 @@ fn a_module_with_every_kind_of_item_collects_in_the_check_as_up_front() {
     let rest = real
         .find("/**\n * The value of the own key")
         .expect("any_record.velt's `anyEntry` and record views");
-    let imports: String = (real.lines())
-        .filter(|l| l.starts_with("import "))
-        .map(|l| format!("{l}\n"))
-        .collect();
+    // Its imports, those over several lines too.
+    let (mut imports, mut inside) = (String::new(), false);
+    for l in real.lines() {
+        inside |= l.starts_with("import ");
+        if inside {
+            imports += &format!("{l}\n");
+        }
+        inside &= !l.ends_with(';');
+    }
     // The program's conversion is a view (velt_vir `record_view.rs`, #4809), so the rich items are
     // reached from the view's source: the source holds what `touched` returns.
     let made = "export function recordViewNew(o: any): RecordViewSource {\n  return new RecordViewSource(o);\n}";

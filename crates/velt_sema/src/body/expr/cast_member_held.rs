@@ -119,6 +119,10 @@ impl FnCx<'_, '_> {
         let to = match mode {
             Some(CastTest::Truthy) => return Some(self.truthy(v)),
             Some(CastTest::AsIs) => self.as_is_ty(t),
+            Some(CastTest::Any) => {
+                let span = v.span;
+                return Some(self.cast_member_value(Some(v), t, mode, span));
+            }
             Some(CastTest::Number) | None => t,
         };
         let same = v.ty == to || self.cx.ty.opt_payload(to) == Some(v.ty);

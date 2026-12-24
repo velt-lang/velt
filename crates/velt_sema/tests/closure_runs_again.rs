@@ -53,6 +53,66 @@ fn closure(body: &str) -> String {
     )
 }
 
+/// Is the capture `own` of a closure of this program counted (`Capture::counted`), and in no cell?
+fn counted(rest: &str) -> bool {
+    let p = ok_src(&format!(
+        "type R = {{ s: string; n: number }};
+         let hook: (n: number) => string = (n) => \"\";
+         class Own {{
+           xs: R[] = [{{ s: \"a\", n: 1 }}];
+           more(n: number): string {{ this.xs.push({{ s: \"b\", n: n }}); return hook(n); }}
+           size(): number {{ return this.xs.length; }}
+           add(n: number): void {{ this.xs.push({{ s: \"b\", n: n }}); }}
+         }}
+         {rest}
+         function main() {{ hook = make(1); console.log(hook(1)); }}
+         main();\n"
+    ));
+    let mut found = false;
+    for d in &p.defs {
+        let Def::Fn(f) = d else { continue };
+        for c in &f.captures {
+            let l = &f.body.locals[c.inner.0 as usize];
+            assert!(!(c.counted && l.boxed), "{} has both", f.name);
+            found |= c.counted && l.name == "own";
+        }
+    }
+    found
+}
+
+/// A class instance is counted itself: only a variable that gets another one needs a cell (#6408).
+#[test]
+fn a_class_instance_is_counted_instead_unless_the_variable_changes() {
+    for (make, want) in [
+        ("return (n) => own.more(n);", true),
+        (
+            "return (n) => { own.xs = []; return hook(n) + own.xs.length; };",
+            true,
+        ),
+        (
+            "const outer = () => (n: number): string => own.more(n); return outer();",
+            true,
+        ),
+        // Another object for the variable.
+        (
+            "return (n) => { if (n === 0) { own = new Own(); return \"\"; } return own.more(n); };",
+            false,
+        ),
+        // Nothing it runs can call it, or it changes nothing.
+        ("return (n) => { own.add(n); return \"\"; };", false),
+        ("return (n) => hook(n) + own.size();", false),
+    ] {
+        let program = format!(
+            "function make(k: number): (n: number) => string {{ let own = new Own(); {make} }}"
+        );
+        assert_eq!(counted(&program), want, "{make}");
+    }
+    assert!(counted(
+        "function made(own: Own): (n: number) => string { return (n) => own.more(n); }
+         function make(k: number): (n: number) => string { return made(new Own()); }"
+    ));
+}
+
 #[test]
 fn what_a_closure_changes_and_may_be_called_again_under() {
     for b in [
