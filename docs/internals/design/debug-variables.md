@@ -54,7 +54,9 @@ their layout.
 ### Cranelift emits DWARF
 
 A described scalar stays in a register for its reads, and each assignment also stores it to a
-shadow stack slot; aggregates live in stack slots anyway, and `StackSlotKey` finds the slots after
+shadow stack slot. So does each field of a small struct of numbers, which lives in registers too
+(`crates/velt_codegen_cl/src/function/fields.rs`); a described pointer to one holds the address of
+that slot. Other aggregates live in stack slots anyway, and `StackSlotKey` finds the slots after
 compilation. A described local keeps a keyed slot of its own; other memory locals share slots when
 their live ranges are disjoint (`crates/velt_codegen_cl/src/function/slots/`).
 
@@ -82,7 +84,8 @@ formatters need no recognizer functions, so they work with LLDB 18.
 ## Runtime cost
 
 None in release builds or in `velt run`. A build that describes variables stores every assignment
-of a described scalar to its stack slot as well as keeping it in a register.
+of a described scalar, and of a field of a described small struct, to its stack slot as well as
+keeping it in a register.
 
 ## Alternatives considered
 

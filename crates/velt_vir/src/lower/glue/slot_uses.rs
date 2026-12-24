@@ -23,6 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::{SLOT_CLONE, SLOT_FORMAT, SLOT_TO_STRING, SLOT_TRANSFER};
+use crate::lower::record::{self, Say as _};
 use crate::lower::{Cx, FnLower};
 use crate::vir::{
     Callee, Const, FuncId, Function, Linkage, Operand, Rvalue, StaticId, Stmt, Terminator,
@@ -269,6 +270,7 @@ impl FnLower<'_, '_> {
         let TyKind::Adt(d, _) = self.cx.kind(cls) else {
             return;
         };
+        record::named("class_glue", || (slot, d).say());
         let slots = &mut self.cx.glue_slots;
         match slots.building.last() {
             Some(&f) => slots.uses.entry(f).or_default().push((slot, d)),
