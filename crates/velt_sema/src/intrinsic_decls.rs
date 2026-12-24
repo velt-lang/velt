@@ -116,6 +116,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyReflectValue", Op(I::AnyReflectValue)),
     ("identity", Op(I::Identity)),
     ("isTypedProxy", Op(I::IsTypedProxy)),
+    ("keepsKeys", Op(I::KeepsKeys)),
     ("toAny", Op(I::ToAny)),
     // inline.velt
     // report.velt

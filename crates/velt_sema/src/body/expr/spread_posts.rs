@@ -112,3 +112,30 @@ impl FnCx<'_, '_> {
         }
     }
 }
+
+/// Gives the spread literal `lit` (or the one in the last of `lets`, when fields are set after
+/// it) the variables its plan reads (`SpreadLit::sources`).
+pub(super) fn set_sources(
+    lit: &mut hir::Expr,
+    lets: &mut [hir::Stmt],
+    (of_plan, kept): (Vec<hir::LocalId>, Vec<u32>),
+) {
+    if of_plan.is_empty() {
+        return;
+    }
+    let span = lit.span;
+    let made = lets.iter_mut().rev().filter_map(|s| match &mut s.kind {
+        hir::StmtKind::Let { init, .. } => init.as_mut(),
+        _ => None,
+    });
+    let literal = std::iter::once(lit)
+        .chain(made)
+        .find_map(|e| match &mut e.kind {
+            H::AdtLit { spread, .. } if e.span == span => Some(spread),
+            _ => None,
+        });
+    if let Some(spread) = literal {
+        let spread = spread.get_or_insert_default();
+        (spread.sources, spread.kept) = (of_plan, kept);
+    }
+}
