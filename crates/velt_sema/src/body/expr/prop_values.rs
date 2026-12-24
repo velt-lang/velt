@@ -89,6 +89,12 @@ impl FnCx<'_, '_> {
         self.note_answer(name, value, exp);
         // Where a union is expected (`union_context.rs`).
         let exp = exp.or_else(|| value.and_then(|v| self.context_of(v)));
+        // A function no context types, whose callers may leave out what has a default.
+        let typed = match value.map(|v| (v, &v.kind)) {
+            Some((v, ast::ExprKind::Arrow { .. })) if exp.is_none() => defaults_typed(v),
+            _ => None,
+        };
+        let value = typed.as_ref().or(value);
         if let Some(h) = self.adapted_prop_fn(name, value, exp) {
             return h;
         }
@@ -134,4 +140,14 @@ impl FnCx<'_, '_> {
         }
         h
     }
+}
+
+/// Arrow `e` with its untyped parameters typed by their defaults (`typed_by_defaults`).
+fn defaults_typed(e: &ast::Expr) -> Option<ast::Expr> {
+    let mut e = e.clone();
+    let ast::ExprKind::Arrow { params, .. } = &mut e.kind else {
+        return None;
+    };
+    *params = velt_syntax::typed_by_defaults(params)?;
+    Some(e)
 }

@@ -1,0 +1,3 @@
+// The elements an array pattern has different defaults for: an empty array says nothing about them.
+const f = ([a = 1, b = "s"] = []) => a + b;
+console.log(f());

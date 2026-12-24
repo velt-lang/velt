@@ -13,6 +13,8 @@ use crate::ast::*;
 pub(super) struct Known<'p> {
     /// The parameters before this one with their types.
     pub params: Vec<(&'p Ident, &'p TypeExpr)>,
+    /// The other names bound before it, whose types are not known here.
+    pub bound: Vec<&'p str>,
     /// The class whose method or constructor this is (`this` is an instance of it).
     pub class: Option<&'p TypeExpr>,
 }
@@ -25,15 +27,20 @@ impl Known<'_> {
         }
         let kind = match &e.kind {
             ExprKind::Paren(x) => return self.type_of(x),
-            ExprKind::Ident(id) => {
-                let (_, t) = self.params.iter().find(|(n, _)| n.name == id.name)?;
-                (*t).clone().kind
-            }
+            ExprKind::Ident(id) => match self.params.iter().find(|(n, _)| n.name == id.name) {
+                Some((_, t)) => (*t).clone().kind,
+                None if self.bound.contains(&id.name.as_str()) => return None,
+                None => constant(e)?,
+            },
             ExprKind::Member {
                 object,
                 prop,
                 optional: false,
-            } => return self.member(object, prop, e),
+            } => {
+                return self
+                    .member(object, prop, e)
+                    .or_else(|| self.constant_member(e))
+            }
             ExprKind::Unary { op, expr } => match op {
                 UnaryOp::Not => name("boolean", e),
                 UnaryOp::Neg if is(&self.type_of(expr)?, "number") => name("number", e),
@@ -57,6 +64,17 @@ impl Known<'_> {
             _ => return None,
         };
         Some(TypeExpr { kind, span: e.span })
+    }
+
+    /// `Level.Info`, `Limits.max`: a member of something that is not a parameter.
+    fn constant_member(&self, e: &Expr) -> Option<TypeExpr> {
+        let kind = constant(e)?;
+        let TypeExprKind::Query(path) = &kind else {
+            return None;
+        };
+        let known = |n: &str| self.params.iter().any(|(p, _)| p.name == n);
+        let own = known(&path[0].name) || self.bound.contains(&path[0].name.as_str());
+        (!own).then_some(TypeExpr { kind, span: e.span })
     }
 
     /// `x.length` of a string or an array, and `this.f` of a field of the class.
@@ -96,6 +114,16 @@ impl Known<'_> {
             {
                 name("string", e)
             }
+            // One side a number and the other a constant: a number, whatever number that is.
+            B::Sub | B::Mul | B::Div | B::Rem | B::Pow
+                if [(l, r), (r, l)].into_iter().any(|(x, y)| {
+                    self.type_of(x).is_some_and(|t| is(&t, "number"))
+                        && (self.type_of(y))
+                            .is_some_and(|t| matches!(t.kind, TypeExprKind::Query(_)))
+                }) =>
+            {
+                name("number", e)
+            }
             _ => match self.same([l, r])? {
                 t if is(&t, "number") => t.kind,
                 _ => return None,
@@ -116,6 +144,9 @@ impl Known<'_> {
         let mut of = e;
         while let ExprKind::Paren(x) = &of.kind {
             of = x;
+        }
+        if let PatternKind::Array { elems, rest: None } = &p.kind {
+            return self.type_of_elements(elems, of, e);
         }
         let (PatternKind::Object { fields, rest: None }, ExprKind::Object(_)) = (&p.kind, &of.kind)
         else {
@@ -145,6 +176,118 @@ impl Known<'_> {
             span: e.span,
         })
     }
+
+    /// `[a = 1, b = 2] = []`: an array of the one type its defaults have, and the elements of the
+    /// literal `of`.
+    fn type_of_elements(&self, elems: &[Pattern], of: &Expr, e: &Expr) -> Option<TypeExpr> {
+        let mut values = vec![];
+        for p in elems {
+            let PatternKind::Default { value, .. } = &p.kind else {
+                return None;
+            };
+            values.push(&**value);
+        }
+        match &of.kind {
+            ExprKind::Array(given) => values.extend(given),
+            ExprKind::NumArray(_) => {
+                let t = self.type_of(of)?;
+                let elem = self.same(values)?;
+                return is(&elem, "number").then_some(TypeExpr { span: e.span, ..t });
+            }
+            _ => return None,
+        }
+        Some(TypeExpr {
+            kind: TypeExprKind::Array(Box::new(self.same(values)?)),
+            span: e.span,
+        })
+    }
+}
+
+/// The parameters of an arrow no context types, for callers that may leave out those with a
+/// default (`{ m(x: number, s = "z") { … } }`): each untyped one the words of its default give a
+/// type (`T | undefined` at calls, as for a written type). `None` when there is none.
+pub fn typed_by_defaults(params: &[ArrowParam]) -> Option<Vec<ArrowParam>> {
+    let mut out = params.to_vec();
+    let mut typed = vec![];
+    for i in 0..out.len() {
+        let (before, p) = out.split_at_mut(i);
+        let p = &mut p[0];
+        let Some(d) = (p.default.as_ref()).filter(|_| p.ty.is_none() && !p.optional && !p.rest)
+        else {
+            continue;
+        };
+        let known = Known::of_arrow(before);
+        let found = match &p.pattern {
+            Some(q) => known.type_of_pattern(q, d),
+            None => known.type_of(d),
+        };
+        if let Some(t) = found {
+            p.ty = Some(TypeExpr { span: d.span, ..t });
+            typed.push(i);
+        }
+    }
+    for &i in &typed {
+        out[i].ty = out[i]
+            .ty
+            .take()
+            .map(super::param_patterns::applied_in_callee);
+    }
+    (!typed.is_empty()).then_some(out)
+}
+
+impl<'p> Known<'p> {
+    /// What a default after an arrow's parameters `before` can use.
+    pub(super) fn of_arrow(before: &'p [ArrowParam]) -> Self {
+        let mut known = Known {
+            params: vec![],
+            bound: vec![],
+            class: None,
+        };
+        for b in before {
+            match &b.ty {
+                Some(t) if b.pattern.is_none() && !b.rest => known.params.push((&b.name, t)),
+                _ => known.bind(&b.name, b.pattern.as_ref()),
+            }
+        }
+        known
+    }
+
+    /// The names a parameter binds whose types are not known.
+    pub(super) fn bind(&mut self, name: &'p Ident, pattern: Option<&'p Pattern>) {
+        match pattern {
+            Some(q) => super::param_patterns::pattern_names(q, &mut self.bound),
+            None => self.bound.push(&name.name),
+        }
+    }
+}
+
+/// The type of a name (or a path of names) outside the parameter list: `typeof` it, without the
+/// word, which the checker takes as the widened type a default gives (`resolve_query`).
+fn constant(e: &Expr) -> Option<TypeExprKind> {
+    fn path(e: &Expr, out: &mut Vec<Ident>) -> bool {
+        match &e.kind {
+            ExprKind::Ident(id) => {
+                out.push(id.clone());
+                id.name != "undefined"
+            }
+            ExprKind::Member {
+                object,
+                prop,
+                optional: false,
+            } if !prop.is_private_name() => {
+                let ok = path(object, out);
+                out.push(prop.clone());
+                ok
+            }
+            _ => false,
+        }
+    }
+    let mut names = vec![];
+    let ok = path(e, &mut names);
+    match names.as_slice() {
+        [n] if matches!(n.name.as_str(), "NaN" | "Infinity") => Some(name("number", e)),
+        _ => ok.then_some(TypeExprKind::Query(names)),
+    }
 }
 
 /// The type of an arrow's parameter destructured by `pattern` that has only default `e` to say it
@@ -152,6 +295,7 @@ impl Known<'_> {
 pub fn destructured_default_type(pattern: &Pattern, e: &Expr) -> Option<TypeExpr> {
     let known = Known {
         params: vec![],
+        bound: vec![],
         class: None,
     };
     known.type_of_pattern(pattern, e)

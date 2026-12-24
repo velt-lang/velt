@@ -66,13 +66,16 @@ impl Ctx<'_> {
             self.err("`typeof this` is not supported yet (#936)", t.span);
             return self.ty.error;
         }
+        // Without the word `typeof` the parser wrote it, for a parameter's default (`n = LIMIT`):
+        // the type TypeScript infers from that value.
+        let stated = head.span.lo == t.span.lo;
         let local = self
             .query_locals
             .iter()
             .rev()
             .find(|(n, _)| *n == head.name)
             .map(|&(_, ty)| ty);
-        let (mut ty, rest) = match local {
+        let (ty, rest) = match local {
             Some(ty) => (ty, &path[1..]),
             None => {
                 // `typeof ns.sub.x`: how many names lead to the member.
@@ -99,6 +102,13 @@ impl Ctx<'_> {
                     .map(|i| i.name.as_str())
                     .collect::<Vec<_>>()
                     .join(".");
+                let member = match (item, rest) {
+                    (Some(Item::Def(d)), [m, ..]) => self.query_member(d, m, stated, t.span),
+                    _ => None,
+                };
+                if let Some(ty) = member {
+                    return self.query_rest(ty, &rest[1..], (stated, t.span));
+                }
                 let ty = match item {
                     Some(Item::Def(d)) => self.query_def(d, &named, t.span),
                     Some(Item::Alias(_)) => {
@@ -113,20 +123,43 @@ impl Ctx<'_> {
                 (ty, rest)
             }
         };
+        self.query_rest(ty, rest, (stated, t.span))
+    }
+
+    /// The type of the fields `rest` of a value of type `ty`, one after the other; widened when
+    /// it is a default's (`stated`).
+    fn query_rest(&mut self, mut ty: TyId, rest: &[ast::Ident], at: (bool, Span)) -> TyId {
+        let (stated, span) = at;
         for seg in rest {
             if ty == self.ty.error {
                 return ty;
             }
-            ty = self.query_field(ty, seg, t.span);
+            ty = self.query_field(ty, seg, span);
+        }
+        if stated {
+            ty = self.widened(ty);
         }
         if let TyKind::Closure(_) = self.ty.kind(ty) {
             self.err(
                 "`typeof` of a local function value is not supported yet (#936)",
-                t.span,
+                span,
             );
             return self.ty.error;
         }
         ty
+    }
+
+    /// `Limits.max`, a static field of class `d`, and `Level.High` of enum `d` as a default
+    /// (`stated`), which is a `Level`. `None` for any other member.
+    fn query_member(&mut self, d: DefId, m: &ast::Ident, stated: bool, at: Span) -> Option<TyId> {
+        match &self.info[d.0 as usize] {
+            DefInfo::Enum(_) if stated => Some(self.ty.intern(TyKind::Adt(d, vec![]))),
+            DefInfo::Adt(a) => {
+                let field = *a.statics.get(&m.name)?;
+                Some(self.query_def(field, &m.name, at))
+            }
+            _ => None,
+        }
     }
 
     fn only_a_type(&mut self, name: &str, span: Span) {
