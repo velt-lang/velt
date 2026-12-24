@@ -527,7 +527,7 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
 | a closure's environment (`a.f = () => a.v`) or a captured variable's cell | it is a counted block whose trace glue is built only in a program with weak references |
 | a class with a table: one with a subclass, one implementing an interface that is used as a type, one whose dispose is also called explicitly or may keep `this` | not tracked |
-| an interface value, `any` or `unknown` | its trace glue reports nothing here |
+| an interface value, `any` or `unknown`, also the class instance an object of an object type was converted from and keeps for its extra keys | its trace glue reports nothing here |
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
 | a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
