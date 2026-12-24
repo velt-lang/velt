@@ -74,8 +74,8 @@ impl FnLower<'_, '_> {
             let (PlanPart::Source { local, .. }, Some((e, t))) = (p, source) else {
                 continue;
             };
-            if let Some((_, had)) = self.kept_now(&s.sources, *local) {
-                any = Some(self.or_word(any, had));
+            if let Some(copy) = self.kept_now(&s.sources, *local) {
+                any = Some(self.or_word(any, Operand::Copy(copy)));
                 continue;
             }
             let at = self.place_expr(e);
@@ -95,7 +95,7 @@ impl FnLower<'_, '_> {
         Some(self.or_word(any, Operand::Copy(slot)))
     }
 
-    /// `any` or-ed with `v`, a pointer or a boolean.
+    /// `any` or-ed with the pointer `v`.
     fn or_word(&mut self, any: Option<Operand>, v: Operand) -> Operand {
         let w = self.rvalue_temp(Ty::U64, Rvalue::Cast(v, Ty::U64));
         match any {
@@ -115,8 +115,8 @@ impl FnLower<'_, '_> {
             if self.cx.extras_slot(*t).is_none() {
                 continue;
             }
-            if let Some((_, had)) = self.kept_now(&s.sources, *local) {
-                any = Some(self.or_word(any, had));
+            if let Some(copy) = self.kept_now(&s.sources, *local) {
+                any = Some(self.or_word(any, Operand::Copy(copy)));
                 continue;
             }
             let missing = self.source_missing(&s.sources, *local, path);
@@ -169,12 +169,15 @@ impl FnLower<'_, '_> {
                 (PlanPart::Source { local, path, .. }, Some((x, t))) => {
                     self.spread_fields(&e, &std::mem::take(&mut keys), ty);
                     let now = self.kept_now(&s.sources, *local);
-                    let after = now.map(|(copy, had)| {
-                        let (some, none, after) =
-                            (self.new_block(), self.new_block(), self.new_block());
-                        self.branch(had, some, none);
-                        self.switch_to(some);
+                    let after = now.map(|copy| {
+                        let (none, after) = (self.new_block(), self.new_block());
+                        let some = self.non_null(Operand::Copy(copy.clone()));
+                        self.when(some, none);
                         self.spread_taken(&e, (&copy, *t), ty);
+                        // Nothing to drop later: elsewhere there is no copy.
+                        if self.take_temp(&copy) {
+                            self.drop_glue(copy, *t);
+                        }
                         self.goto(after);
                         self.switch_to(none);
                         after
@@ -182,6 +185,12 @@ impl FnLower<'_, '_> {
                     let missing = self.source_missing(&s.sources, *local, path);
                     let at = self.place_expr(x);
                     match after {
+                        // The literal's only source: here, it has some.
+                        Some(_) if self.held_order(&at).is_some() => {
+                            self.terminate(vir::Terminator::Unreachable);
+                            self.switch_to(after.expect("ICE: matched"));
+                            continue;
+                        }
                         Some(_) => self.spread_own(&e, &at, *t),
                         None => self.spread_taken(&e, (&at, *t), ty),
                     }

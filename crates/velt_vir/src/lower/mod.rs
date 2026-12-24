@@ -621,8 +621,9 @@ struct FnLower<'c, 'h> {
     proxy_routes: bool,
     /// The spread sources whose key order was read early (held_order.rs).
     held_orders: Vec<held_order::HeldOrder>,
-    /// The kept keys of a spread's source where it stands (held_order.rs), by its variable.
-    kept_now: FxHashMap<hir::LocalId, held_order::KeptNow>,
+    /// The copy of a spread's source that has the keys it kept where it stands, or null, by its
+    /// variable (held_order.rs).
+    kept_now: FxHashMap<hir::LocalId, Place>,
     /// The sources that variables of the compiler's name again (held_order.rs).
     named_again: FxHashMap<hir::LocalId, hir::Expr>,
     /// How the spread source the next statement declares is read (spread_source.rs).

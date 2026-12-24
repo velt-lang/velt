@@ -16,7 +16,7 @@ use crate::body::assigned::{assigned_in_expr, Assigned};
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, LocalId, TyId, TyKind, UseMode};
-use crate::key_order::{HELD_SOURCE, KEPT_SOURCE, NO_LOCAL, STEP_SOME};
+use crate::key_order::{HELD_SOURCE, KEPT_SOURCE, NO_LOCAL, ONLY_SOURCE, STEP_SOME};
 
 /// A spread's source in a literal's plan: the part and the property it is, its item in the plan,
 /// and the place it is read from.
@@ -69,6 +69,8 @@ impl FnCx<'_, '_> {
         let Some(last) = parts.iter().rposition(|p| p.changes) else {
             return;
         };
+        let spreads = (props.iter()).filter(|p| matches!(p, ast::ObjectProp::Spread(_)));
+        let alone = spreads.count() == 1;
         for s in sources.into_iter().filter(|s| s.part < last) {
             let Some(PlanItem::Source(_, at, _)) = plan.get_mut(s.item) else {
                 continue;
@@ -76,6 +78,7 @@ impl FnCx<'_, '_> {
             let replaced =
                 !self.keys_alike(s.base.ty) && self.may_be_replaced(at, &props[s.prop + 1..]);
             let name = match replaced {
+                true if alone => ONLY_SOURCE,
                 true => HELD_SOURCE,
                 false
                     if self.may_keep_keys(s.base.ty)

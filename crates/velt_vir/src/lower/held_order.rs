@@ -7,13 +7,13 @@
 //! the later parts may change them (#6319).
 
 use velt_sema::hir::{self, ExprKind as H, TyId, TyKind};
-use velt_sema::key_order::{HELD_SOURCE, KEPT_SOURCE};
+use velt_sema::key_order::{HELD_SOURCE, KEPT_SOURCE, ONLY_SOURCE};
 
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, Construct};
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
-use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The source the variable at `at` stands for: nothing is stored there.
 pub(super) struct HeldOrder {
@@ -21,12 +21,6 @@ pub(super) struct HeldOrder {
     word: Option<vir::Local>,
     /// Whether it has each optional field, by index.
     present: Vec<(u32, vir::Local)>,
-}
-
-/// The kept keys of a spread's source where it stands (#6319): `copy` has them where `had`.
-pub(super) struct KeptNow {
-    copy: Place,
-    had: vir::Local,
 }
 
 impl FnLower<'_, '_> {
@@ -38,7 +32,8 @@ impl FnLower<'_, '_> {
         };
         let name = self.locals[var.0 as usize].name.as_deref();
         let stays = name == Some(KEPT_SOURCE);
-        if !stays && name != Some(HELD_SOURCE) {
+        let alone = name == Some(ONLY_SOURCE);
+        if !stays && !alone && name != Some(HELD_SOURCE) {
             return false;
         }
         let t = self.sub(init.ty);
@@ -55,11 +50,23 @@ impl FnLower<'_, '_> {
         };
         if self.cx.extras_slot(object).is_some() {
             // An object held in place has no other name to change its keys through.
-            if self.cx.ty(object) == Ty::Ptr {
-                self.note_kept_now(local, source, (object, t));
+            let by_ptr = self.cx.ty(object) == Ty::Ptr;
+            // The object itself, where another may take its place: another source may have keys, and
+            // then those of its type are listed among them.
+            let held = !stays && !(alone && by_ptr);
+            let at = match held {
+                true => {
+                    self.let_value(local, Some(init));
+                    self.local_place(local)
+                }
+                false if by_ptr => self.place_expr(source),
+                false => Place::local(var),
+            };
+            if by_ptr && !self.dead() {
+                self.note_kept_now(local, &at, (object, t));
             }
-            if !stays {
-                return false;
+            if held {
+                return true;
             }
         }
         if stays {
@@ -95,54 +102,39 @@ impl FnLower<'_, '_> {
         true
     }
 
-    /// The keys the object of `source`, of type `t`, keeps now that its type lacks, for the plan's
-    /// source `local`: a copy of it where it has some, as a later part of the literal may change them.
-    /// `held`: the type of `source`, an option of `t` where it may be missing.
-    fn note_kept_now(&mut self, local: hir::LocalId, source: &hir::Expr, (t, held): (TyId, TyId)) {
-        let at = self.place_expr(source);
-        if self.dead() {
-            return;
-        }
-        let (copy, had) = (Place::local(self.temp(Ty::Ptr)), self.temp(Ty::Bool));
+    /// The keys the object at `at`, of type `t`, keeps now that its type lacks, for the plan's source
+    /// `local`: a copy of it where it has some, as a later part of the literal may change them.
+    /// `held`: the type of the source, an option of `t` where it may be missing.
+    fn note_kept_now(&mut self, local: hir::LocalId, at: &Place, (t, held): (TyId, TyId)) {
+        let copy = Place::local(self.temp(Ty::Ptr));
         self.assign(copy.clone(), Rvalue::Use(cint(0, Ty::Ptr)));
-        self.set_bool(had, false);
         let done = self.new_block();
         if held != t {
             let there = self.non_null(Operand::Copy(at.clone()));
             self.when(there, done);
         }
-        if let Some(tagged) = self.stands_for(&at, t) {
+        if let Some(tagged) = self.stands_for(at, t) {
             let plain = self.new_block();
             self.branch(tagged, done, plain);
             self.switch_to(plain);
         }
-        if let Some(some) = self.has_extras(&at, t) {
+        if let Some(some) = self.has_extras(at, t) {
             self.when(some, done);
-            let now = self.call_glue(Glue::KeptCopy, t, vec![Operand::Copy(at)]);
+            let now = self.call_glue(Glue::KeptCopy, t, vec![Operand::Copy(at.clone())]);
             self.assign(copy.clone(), Rvalue::Use(now));
-            self.set_bool(had, true);
         }
         self.goto(done);
         self.switch_to(done);
-        self.own_flagged(copy.clone(), t, had);
-        self.kept_now.insert(local, KeptNow { copy, had });
-    }
-
-    fn set_bool(&mut self, l: vir::Local, to: bool) {
-        let to = Operand::Const(Const::Bool(to), Ty::Bool);
-        self.assign(Place::local(l), Rvalue::Use(to));
+        // Until the literal has taken its keys (extra_spread.rs `spread_made`).
+        self.own_place(copy.clone(), t);
+        self.kept_now.insert(local, copy);
     }
 
     /// The kept keys of the plan's source `local` (an index of `sources`) as they were where the
-    /// spread stands: the copy that has them, and whether there were any. `None` for a source that
-    /// is read when the literal is built.
-    pub(super) fn kept_now(
-        &self,
-        sources: &[hir::LocalId],
-        local: u32,
-    ) -> Option<(Place, Operand)> {
-        let now = self.kept_now.get(sources.get(local as usize)?)?;
-        Some((now.copy.clone(), Operand::Copy(Place::local(now.had))))
+    /// spread stands: the copy that has them, null where there were none. `None` for a source that is
+    /// read when the literal is built.
+    pub(super) fn kept_now(&self, sources: &[hir::LocalId], local: u32) -> Option<Place> {
+        self.kept_now.get(sources.get(local as usize)?).cloned()
     }
 
     /// `Glue::KeptCopy`: a new object of type `ty` with the fields, the key order and the keys its
@@ -181,7 +173,7 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Use(v))
     }
 
-    fn held_order(&self, place: &Place) -> Option<&HeldOrder> {
+    pub(super) fn held_order(&self, place: &Place) -> Option<&HeldOrder> {
         self.held_orders.iter().rev().find(|h| h.at == *place)
     }
 
