@@ -236,17 +236,14 @@ export class BodyReader {
     this.excess = this.excess + n > 0 ? this.excess + n : 0;
     if (this.excess > MAX_EXCESS) {
       this.overLimit = true;
-      throw new IoError(
-        "EMSGSIZE",
-        "the request body's chunk extensions or trailers are too large",
-      );
+      throw clientGone("EMSGSIZE", "the request body's chunk extensions or trailers are too large");
     }
   }
 
   /// The error for a body not framed as RFC 9112 §7.1 says (answered 400).
   private bad(what: string): IoError {
     this.malformed = true;
-    return new IoError("EINVAL", `invalid chunked request body: ${what}`);
+    return clientGone("EINVAL", `invalid chunked request body: ${what}`);
   }
 
   /// Takes the line ending at LF index `lf`.

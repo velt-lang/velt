@@ -5,7 +5,7 @@ import { IoError } from "velt/io/error";
 
 /**
  * For a server: a write to a response or a read of a request's body failed because the client went away
- * or sent nothing in time. It ends the loop that writes or reads (a `finally` and a `catch` run), and
+ * sent nothing in time, or sent what is no body. It ends the loop that writes or reads (a `finally` and a `catch` run), and
  * nothing more: uncaught in a task of its own, it ends that task
  * without a report, never the program, as clients leave all the time. `code` says how it was noticed
  * (`ECONNRESET`, `EPIPE`, `ETIMEDOUT`).
