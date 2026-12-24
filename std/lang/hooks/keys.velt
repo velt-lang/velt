@@ -55,6 +55,10 @@ export const MAP_ENTRY_AT = Symbol("mapEntryAt");
 export const MAP_LIVE_AT = Symbol("mapLiveAt");
 /** `MapIterator`, `SetIterator`: one step of a loop that walks the iterator's map directly. */
 export const MAP_STEP = Symbol("mapStep");
+/** The same and iterator helpers: the next step of a loop through `any`; false once done. */
+export const ANY_NEXT = Symbol("anyNext");
+/** The same: the value `ANY_NEXT` moved to, as an `any`. */
+export const ANY_VALUE = Symbol("anyValue");
 /** `Generator`, `AsyncGenerator`: `return(value)` called through `any`, closing with `value`. */
 export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
 /** `Map`: the value of a key known to be present. */

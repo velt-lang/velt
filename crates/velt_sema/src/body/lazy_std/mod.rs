@@ -156,6 +156,8 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(proxy_is_function),
     velt_common::std_key!(proxy_fn_method),
     velt_common::std_key!(map_value_at),
+    velt_common::std_key!(any_next),
+    velt_common::std_key!(any_value),
 ];
 
 /// Is the definition `qualified` (its full name) one of the compiler's helpers: a hook lowering

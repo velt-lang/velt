@@ -2,12 +2,13 @@
 // (velt/collections; a global, as `SetIterator` is in TypeScript).
 
 import {
+  ANY_NEXT,
+  ANY_VALUE,
   INSPECT,
   MAP_ADVANCE,
   MAP_CURSOR,
   MAP_KEY_AT,
   MAP_STEP,
-  MAP_VALUE_AT,
 } from "velt/lang/hooks/keys";
 import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
 import { IteratorShown, MapWalk } from "velt/lang/map/walk";
@@ -102,12 +103,24 @@ export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
     return more;
   }
 
-  /**
-   * The value at `c` as an `any`, boxed here where its type is known: what a loop through `any`
-   * reads (std/lang/hooks/any_walk.velt), for values of any type.
-   */
-  [MAP_VALUE_AT](c: MapCursor): any {
-    const v: any = this[MAP_KEY_AT](c);
+  // A loop through `any` steps it by these (std/lang/hooks/any_walk.velt): without the cursor, whose
+  // type every loop over a map in the program shares.
+
+  /** Moves the iterator to its next value; false once done. */
+  [ANY_NEXT](): bool {
+    if (this.finished) {
+      return false;
+    }
+    if (!this.walk.advance(this.at)) {
+      this.finished = true;
+      return false;
+    }
+    return true;
+  }
+
+  /** The value it is at, boxed here where its type is known, for values of any type. */
+  [ANY_VALUE](): any {
+    const v: any = this.walk.read(this.at);
     return v;
   }
 
