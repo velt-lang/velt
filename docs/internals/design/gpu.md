@@ -407,6 +407,38 @@ error suggests whole numbers, `(x * 1024.0) as i32`. With an `@index` the same a
 runs that added to one element would lose one of the two; where the uses don't fit, the function
 stays as it is written, since its author numbers the runs.
 
+**Taking a place.** The value of `counts[k]++` depends on the order of the runs, so it is an error.
+`atomicAdd(xs, i, by)` says by its name that it does: it adds to an element of a `u32[]` and gives the
+number before, as WGSL's function of that name. With `by` 1 no two runs get the same, so each has a place
+in a list of its own:
+
+```ts
+@gpu
+function spawn(born: u32[], out: Particle[], seeds: readonly Seed[]): void {
+  for (let i = 0; i < seeds.length; i++) {
+    const slot = atomicAdd(born, 0, 1);
+    if (slot < out.length) {
+      out[slot] = start(seeds[i]);
+    }
+  }
+}
+```
+
+On the processor the runs come one after another, and it is a plain addition. The list there has the
+same elements in the order of the runs; on the graphics card the order is open. That is the one thing a
+marked function may do whose result differs from that without the mark.
+
+- The array is an atomic one, as for `+=`, and only added to. Anything else done with it is an error, with
+  an `@index` too, as WGSL has no plain use of an atomic number.
+- In a split loop `out[slot]` is the turn's own element where that can be seen: `slot` is a `const`, `by`
+  is 1 and the element of `born` a constant, both written out, only such calls change that element, and
+  `out` is used at places from it only. The error names what is missing. `slot` may be passed to a helper.
+  Such an array has `perRun` 0. With an `@index` the author numbers the runs, and any place may be written.
+- Setting the count to 0 before a run is the library's or the program's, as is comparing `slot` with the
+  length.
+- A function for pixels can't take a number: it may run twice for a pixel, or for one beside it that is
+  never seen. Nor can one without runs.
+
 **`let i = 0` is a `number`**, an `f64`, and the run's number is a `u32`. They mean the same as an
 index (`y[i]`, and `x[i * 4 + 1]` with whole numbers from 0), beside a whole number in a comparison,
 and in `i as u32`, `i as i32` and `i as f32`, so nothing has to be written there: no buffer has 2^31
@@ -990,9 +1022,9 @@ A pixel that is discarded has to go on where one beside it still needs it for th
 - Constants of the module that are a number, a `bool`, a vector, a matrix, a struct, or an array of
   these, written out: `const PRIMES: readonly u32[] = [2, 3, 5]`, `const TAPS: readonly Tap[] = [{ at:
   vec2f(0, 1), weight: 0.5 }, …]`. An array prints as `const …: array<u32, 3>`, with the numbers of a
-  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. An array that the
-  program writes to, or passes or keeps as a whole, is an error unless it is declared `readonly`: the text
-  has the elements it began with. A constant
+  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. An array that isn't
+  declared `readonly` is an error where the program writes to it, or passes or keeps it as a whole, and always
+  if it holds structs or vectors: the text has the elements it began with. A constant
   or expression that is `NaN` or infinite is an error: WGSL can't write either.
 - A field of a constant object (`GRID.width`, `GRID.cell.size as f32`) and a member of an enum of
   numbers (`Kind.Wall as u32`), printed as the value. The program may do nothing with the object that
@@ -1255,4 +1287,7 @@ These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
 - **An array written pixel by pixel** in a loop over a texture.
-- **Atomics, workgroup memory and barriers.**
+- **Workgroup memory and barriers**, and atomic numbers beyond `+=` and `atomicAdd`: the largest, the
+  smallest, an exchange.
+- **A ring of places**, `out[slot % out.length]`, and a block of several places taken at once, in a split
+  loop: two turns meet where the loop takes more places than the array has.

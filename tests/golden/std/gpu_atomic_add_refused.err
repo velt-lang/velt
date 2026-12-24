@@ -1,0 +1,47 @@
+gpu_atomic_add_refused.velt:8:5: error: this writes `out` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: `atomicAdd(count, …)` gives a number that no other turn has only where it adds 1, written out: take the places one by one, `atomicAdd(count, 0, 1)`
+  = note: `more` is marked `@gpu`
+
+gpu_atomic_add_refused.velt:16:5: error: this writes `out` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: `atomicAdd(count, …)` gives a number that no other turn has only where all turns take it from the same element: write its place out, `atomicAdd(count, 0, 1)`
+  = note: `anywhere` is marked `@gpu`
+
+gpu_atomic_add_refused.velt:24:5: error: this writes `out` at another place than `i`, so the loop can't be split into runs for the graphics card
+  gpu_atomic_add_refused.velt:25:5: changed here
+  = note: `atomicAdd(count, …)` gives a number that no other turn has only while nothing but such an `atomicAdd` changes that element of `count`
+  = note: `backAgain` is marked `@gpu`
+
+gpu_atomic_add_refused.velt:33:5: error: this writes `out` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: the place taken is the turn's own, and none beside it: write to that itself, and give the array elements that hold all that belongs together
+  = note: `beside` is marked `@gpu`
+
+gpu_atomic_add_refused.velt:42:5: error: this writes `out` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: a place from `atomicAdd` is held in a `const` and used as it is
+  = note: `changing` is marked `@gpu`
+
+gpu_atomic_add_refused.velt:51:5: error: this writes `out` at a place that another turn may have taken, so the loop can't be split into runs for the graphics card
+  gpu_atomic_add_refused.velt:50:5: written here
+  = note: where `out` is written at a place from `atomicAdd`, it is used at places from the same number only: write the rest to another array
+  = note: `both` is marked `@gpu`
+
+gpu_atomic_add_refused.velt:61:5: error: this writes `out` at a place that another turn may have taken, so the loop can't be split into runs for the graphics card
+  gpu_atomic_add_refused.velt:60:5: written here
+  = note: where `out` is written at a place from `atomicAdd`, it is used at places from the same number only: write the rest to another array
+  = note: `twoLists` is marked `@gpu`
+
+gpu_atomic_add_refused.velt:68:15: error: this uses `count`, from which `atomicAdd` takes numbers: this can't run on the graphics card
+  gpu_atomic_add_refused.velt:67:16: taken here
+  = note: the runs add to `count` at once, so it can only be added to, with `atomicAdd`, `+=`, `-=`, `++` and `--`: what is in it shows which run came first
+  = note: `reads` is marked `@gpu`
+
+gpu_atomic_add_refused.velt:74:18: error: this reads `count`, which the loop writes, at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: turns may add to `count` at once, but what is in it before the last one is done depends on their order: read it after the loop, where the function is called; a number that no other turn gets is `atomicAdd(count, k, 1)`
+  = note: `value` is marked `@gpu`
+
+gpu_atomic_add_refused.velt:81:16: error: `pixel` takes a number with `atomicAdd`, and has no runs to take one each: this can't run on the graphics card
+  = note: a function for pixels may run twice for one, or for a pixel beside it that is never seen: take the numbers in a function with a loop over an array, or with an `@index`
+  = note: `pixel` is marked `@gpu`
+
+gpu_atomic_add_refused.velt:88:23: error: `own` uses `mine`, an array it makes, with `atomicAdd`: this can't run on the graphics card
+  = note: an array made there is a variable: it has the length it is written with and never grows; read and write its elements, ask for its `length`, and nothing else
+  = note: `own` is marked `@gpu`

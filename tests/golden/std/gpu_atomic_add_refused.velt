@@ -1,0 +1,90 @@
+// What keeps `out[slot]` from being the turn's own element, and where `atomicAdd` can't be.
+import { atomicAdd, gpu, index, Vec4f, vec4f } from "velt/gpu";
+
+@gpu
+function more(count: u32[], out: f32[], xs: readonly f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    const slot = atomicAdd(count, 0, 2);
+    out[slot] = xs[i];
+  }
+}
+
+@gpu
+function anywhere(count: u32[], out: f32[], xs: readonly u32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    const slot = atomicAdd(count, xs[i], 1);
+    out[slot] = 1;
+  }
+}
+
+@gpu
+function backAgain(count: u32[], out: f32[], xs: readonly f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    const slot = atomicAdd(count, 0, 1);
+    out[slot] = xs[i];
+    count[0] -= 1;
+  }
+}
+
+@gpu
+function beside(count: u32[], out: f32[], xs: readonly f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    const slot = atomicAdd(count, 0, 1);
+    out[slot + 1] = xs[i];
+  }
+}
+
+@gpu
+function changing(count: u32[], out: f32[], xs: readonly f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    let slot = atomicAdd(count, 0, 1);
+    slot /= 2;
+    out[slot] = xs[i];
+  }
+}
+
+@gpu
+function both(count: u32[], out: f32[], xs: readonly f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    const slot = atomicAdd(count, 0, 1);
+    out[slot] = xs[i];
+    out[i] = 0;
+  }
+}
+
+@gpu
+function twoLists(count: u32[], out: f32[], xs: readonly f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    const a = atomicAdd(count, 0, 1);
+    const b = atomicAdd(count, 1, 1);
+    out[a] = xs[i];
+    out[b] = 0;
+  }
+}
+
+@gpu
+function reads(count: u32[], out: f32[], @index i: u32): void {
+  const slot = atomicAdd(count, 0, 1);
+  out[slot] = count[0] as f32;
+}
+
+@gpu
+function value(count: u32[], out: f32[], xs: readonly f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    const slot = count[0]++;
+    out[i] = slot as f32;
+  }
+}
+
+@gpu
+function pixel(count: u32[], at: f32): Vec4f {
+  return vec4f(atomicAdd(count, 0, 1) as f32 * at);
+}
+
+@gpu
+function own(xs: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    const mine: u32[] = [0, 0];
+    xs[i] = atomicAdd(mine, 0, 1) as f32;
+  }
+}

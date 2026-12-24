@@ -274,6 +274,9 @@ pub(crate) enum Expr {
     Field(Box<Expr>, StructId, u32),
     /// A call of a function that writes nothing.
     Call(FuncId, Vec<Expr>),
+    /// `[index, by]`: adds to an element that others add to at once, and is the number before. Only
+    /// the value of a [`StmtKind::Let`].
+    AtomicAdd(Buffer, Box<[Expr; 2]>),
 }
 
 impl Expr {
@@ -293,7 +296,7 @@ impl Expr {
             | Expr::Field(x, ..) => x.has_call(),
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
-            Expr::Nth(xs) => xs.iter().any(Expr::has_call),
+            Expr::Nth(xs) | Expr::AtomicAdd(_, xs) => xs.iter().any(Expr::has_call),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
@@ -326,6 +329,7 @@ impl Expr {
         match self {
             Expr::Lit(_) | Expr::Const(_) => true,
             Expr::Var(_) | Expr::Len(_) | Expr::Call(..) | Expr::Texture(..) => false,
+            Expr::AtomicAdd(..) => false,
             Expr::Elem(a, x) => matches!(a, Array::Const(_)) && x.is_constant(),
             Expr::Unary(_, x)
             | Expr::Convert(_, x)
@@ -601,7 +605,7 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
             visit_expr(b, v);
         }
         Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
-        Expr::Nth(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+        Expr::Nth(xs) | Expr::AtomicAdd(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
         Expr::Builtin(_, xs)
         | Expr::Make(_, xs)
         | Expr::Vec(_, xs)
