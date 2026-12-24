@@ -34,17 +34,14 @@ use crate::vir::{
 
 impl Cx<'_> {
     /// The function type of the method `def<targs>` read as a value (its parameters after
-    /// `this`), or `None` when no such value is made (generic, throwing, a generator).
+    /// `this`), or `None` when no such value is made (generic, a generator). Of one that throws
+    /// too: the value only tells which method it is, and its code never calls it (module docs).
     pub(super) fn method_value_ty(&mut self, def: DefId, targs: &[TyId]) -> Option<TyId> {
         let f = self.fn_def(def);
         if f.generics as usize > targs.len() || f.is_generator || f.params.is_empty() {
             return None;
         }
-        let (ret, throws) = self.call_sig(f);
-        let throws = throws.map(|e| self.subst(e, targs));
-        if self.error_ty(throws).is_some() {
-            return None;
-        }
+        let (ret, _) = self.call_sig(f);
         let params: Vec<TyId> = f.params[1..]
             .iter()
             .map(|p| p.ty)
