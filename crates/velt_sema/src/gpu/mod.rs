@@ -16,6 +16,7 @@ mod build;
 mod encode;
 mod fold;
 mod ir;
+mod level;
 mod mark;
 mod names;
 mod note;

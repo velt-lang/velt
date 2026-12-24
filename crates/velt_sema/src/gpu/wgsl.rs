@@ -422,6 +422,7 @@ impl Printer<'_> {
                 args.extend((!xs.is_empty()).then(|| self.list(xs)));
                 let args = args.join(", ");
                 match op {
+                    TextureOp::Sample => format!("textureSample({args})"),
                     TextureOp::SampleLevel => format!("textureSampleLevel({args})"),
                     TextureOp::Load => format!("textureLoad({args})"),
                     // It gives `u32`s.

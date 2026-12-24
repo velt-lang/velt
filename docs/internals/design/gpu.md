@@ -84,6 +84,8 @@ export struct GpuCode<F> {
   symbol: string;
   /** In the order they are declared. */
   params: GpuParam[];
+  /** It reads a texture without a level, so it runs for pixels only. */
+  pixelOnly: bool;
   /** What it returns, `null` for `void`. */
   result: GpuType | null;
   /** The structs, constants and helpers it uses, each before what uses it, and last the function. */
@@ -135,6 +137,8 @@ export struct GpuParam {
   perRun: u32;
   /** Marked `@index`. */
   index: bool;
+  /** It has to come from the uniform block: a condition around a `sample` is made of it. */
+  uniform: bool;
   /** A value's type; for a buffer, that of its elements. */
   type: GpuType;
 }
@@ -603,6 +607,7 @@ fn shade_43vbb6(at: vec2<f32>, light: f32) -> vec4<f32> {
 | In Velt | WGSL |
 |---|---|
 | `t.sampleLevel(s, at, level)`, a `Vec4f` | `textureSampleLevel(t, s, at, level)` |
+| `t.sample(s, at)`, a `Vec4f` | `textureSample(t, s, at)`, in functions for pixels (below) |
 | `t.load(at, level)`, `at` a `Vec2i`: a `Vec4f` | `textureLoad(t, at, level)` |
 | `t.size(level)`, a `Vec2i` | `vec2<i32>(textureDimensions(t, level))` |
 
@@ -669,8 +674,24 @@ fn darker_nsq793(by: f32, x: u32, y: u32) {
   format has, `WritableTexture2D.of(width, height)` on the processor the `f32`s.
 - A `store` outside the texture stops the program on the processor, and does nothing there.
 
-There is no `sample` without a level yet: the graphics card takes the level from the pixels beside
-it, only in a function for pixels, and the processor has none beside it.
+**`t.sample(s, at)`, without a level**, is what a material reads its textures with
+(`textureSample`). The graphics card runs four neighbouring pixels together and takes the level from
+how far `at` moves between them. So this one doesn't mean the same on both sides: the processor
+colours one pixel and reads level 0. And it is for functions that colour pixels, where all four come
+to the line together (`level.rs`):
+
+- `GpuCode.pixelOnly` is true for a function that reads so, itself or in a helper: a library runs it
+  for pixels, not for vertices or in a compute pass. In a loop that is split, and beside an `@index`,
+  it is an error.
+- **Under a condition**, an `if`, `?:`, `&&`, a loop, or behind a `return` or `break` in one, it is
+  allowed when the condition is made of constants and of structs the marked function takes:
+  `if (material.textured == 1)`. Such a struct has to come from the uniform block
+  (`GpuParam.uniform`); without such a condition it may come from anywhere. A number or a vector may
+  come from the vertices, and what is read from a buffer or a texture may differ, so a condition of
+  those is an error at the line of the marked function, which says to read the texture before it or to
+  write `sampleLevel`. Values are followed through variables, helpers and their results.
+
+WGSL's validators ask for the same, but name a line of the text, and only when it is run.
 
 ### What may be written
 
@@ -953,8 +974,8 @@ These extend the design without changing it:
   choice by one.
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
-- **An array written pixel by pixel** in a loop over a texture, `sample` without a level, cube maps, layers and depth, and what a pixel
-  function returns besides a vector.
+- **An array written pixel by pixel** in a loop over a texture, cube maps, layers and depth, and what
+  a function for pixels returns besides a vector.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small
   buffer the library reads. That buffer is one more name beginning with `velt_`, given in `GpuCode`.

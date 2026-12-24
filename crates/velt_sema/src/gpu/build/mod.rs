@@ -46,6 +46,9 @@ pub(crate) struct Root {
     pub split: Option<(VarId, Option<VarId>, u32)>,
     /// The elements for each run in the arrays that have some, by their place in `def`.
     pub per_run: FxHashMap<u32, u32>,
+    /// It reads a texture without a level, so it runs for pixels only, and these parameters have to
+    /// be the same for all of them ([`super::level`]).
+    pub pixel_only: Option<Vec<VarId>>,
 }
 
 /// A function on the way from the marked one to the code being checked.
@@ -185,14 +188,22 @@ impl<'c, 'm> Builder<'c, 'm> {
             let before = params.iter().take(k as usize);
             VarId(before.filter(|t| !self.is_bound(**t)).count())
         });
+        let frame = |s: &Self| Frame {
+            def: d,
+            name: s.program.funcs[func.0].name.clone(),
+            call: span,
+            told_at_call: false,
+        };
+        let runs = match (&split, index) {
+            (Some(_), _) => Some("in a loop whose turns are the runs"),
+            (None, Some(_)) => Some("in a function that numbers its runs with `@index`"),
+            (None, None) => None,
+        };
+        let root = frame(self);
+        let pixel_only = self.pixel_only(root, func, runs).ok()?;
         let per_run = match split.as_ref().map(|s| s.run).or(index) {
             Some(run) => {
-                let root = Frame {
-                    def: d,
-                    name: self.program.funcs[func.0].name.clone(),
-                    call: span,
-                    told_at_call: false,
-                };
+                let root = frame(self);
                 let name = split.as_ref().map(|s| s.name.clone());
                 let row = split.as_ref().and_then(|s| s.row.as_ref()).map(|r| r.run);
                 self.own(root, func, (run, row), name).ok()?
@@ -204,6 +215,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             func,
             split: split.map(|s| (s.run, s.row.map(|r| r.run), s.count)),
             per_run,
+            pixel_only,
         })
     }
 
