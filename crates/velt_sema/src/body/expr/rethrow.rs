@@ -48,6 +48,9 @@ impl FnCx<'_, '_> {
 
     /// Is `h`, the operand of a `throw`, nothing but the `TypeError` of a check?
     pub(super) fn rethrows_fault(&self, h: &hir::Expr) -> bool {
+        if self.f.fault_throws.contains(&h.span) {
+            return true;
+        }
         let value = match &h.kind {
             H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
