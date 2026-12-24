@@ -16,6 +16,7 @@
 //! receiver (`crate::hand_back`) gets an entry that also returns `this`; and the entry throws
 //! what its defaults throw, as a typed call placing them does.
 
+pub(crate) mod arrows;
 pub(crate) mod method_calls;
 
 use crate::collect::forwarders::{synth_method, Host, Target};

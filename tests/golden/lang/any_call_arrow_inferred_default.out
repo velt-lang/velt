@@ -13,3 +13,8 @@ q1 zz9
 s3 s4 t3 u4
 s3 s10 s3,s4
 [ 10, 20 ] [ 3, 6 ]
+2 3 3 9
+10 20 4
+7 7 null 2 7 null
+3
+caught no default

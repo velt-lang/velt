@@ -57,3 +57,31 @@ console.log(scale([
     1,
     2
 ], 3));
+const same = [
+    (x, k = 2)=>x * k,
+    (x, k = 3)=>x * k,
+    (x)=>x
+];
+const anys = [
+    same[0],
+    same[1]
+];
+console.log(anys[0](1), anys[1](1), anys[1](1, undefined), anys[0](1, 9));
+const captured = (d)=>(x, k = 9)=>x * k + d;
+console.log(captured(1)(1), captured(2)(2), captured(3)(1, 1));
+function pick() {
+    return 7;
+}
+const maybe = (x = pick())=>x;
+const written = (x = pick())=>x;
+console.log(maybe(), maybe(undefined), maybe(null), maybe(2), written(), written(null));
+function fails() {
+    throw new Error("no default");
+}
+const failing = (x = fails())=>x;
+try {
+    console.log(failing(3));
+    console.log(failing());
+} catch (e) {
+    console.log("caught", e.message);
+}

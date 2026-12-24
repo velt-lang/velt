@@ -1,7 +1,7 @@
 // check: no leaks
-// An arrow applies a default whose parameter has no written type (`y = 2`) itself, as one written
-// `y: number = 2`: a call through `any` that leaves the argument out, or passes `undefined`, gets
-// the default. Before, it stopped with "the value is not a number (it is undefined)".
+// A call through `any` that leaves the argument of a parameter without a written type (`y = 2`)
+// out, or passes `undefined`, gets the arrow's own default, whichever arrow of the type it calls.
+// Before, it stopped with "the value is not a number (it is undefined)".
 const log: string[] = [];
 
 function side(v: number): number {
@@ -47,3 +47,26 @@ const typed: (x: number, y?: number) => string = known;
 console.log(typed(1), typed(1, 9), [1, 2].map((x) => known(x)).join());
 const scale = (xs: number[], by = 10) => xs.map((x) => x * by);
 console.log(scale([1, 2]), scale([1, 2], 3));
+
+// Arrows of one type with defaults of their own, one that may be `null`, one that throws.
+const same = [(x: number, k = 2) => x * k, (x: number, k = 3) => x * k, (x: number) => x];
+const anys: any = [same[0], same[1]];
+console.log(anys[0](1), anys[1](1), anys[1](1, undefined), anys[0](1, 9));
+const captured = (d: number): any => (x: number, k = 9) => x * k + d;
+console.log(captured(1)(1), captured(2)(2), captured(3)(1, 1));
+function pick(): number | null {
+  return 7;
+}
+const maybe: any = (x = pick()) => x;
+const written: any = (x: number | null = pick()) => x;
+console.log(maybe(), maybe(undefined), maybe(null), maybe(2), written(), written(null));
+function fails(): number {
+  throw new Error("no default");
+}
+const failing: any = (x = fails()) => x;
+try {
+  console.log(failing(3));
+  console.log(failing());
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

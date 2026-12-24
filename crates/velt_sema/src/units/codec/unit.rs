@@ -118,6 +118,8 @@ unit_fields! {
         never_call_memo,
         missing_hooks,
         kept_demand,
+        // Made after the bodies of every check of a program (`any_defaults::arrows`).
+        arrow_defaults,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, global_props, generic_arrow_fns, generic_arrow_all,
         unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,

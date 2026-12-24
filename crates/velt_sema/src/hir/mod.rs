@@ -402,10 +402,11 @@ pub struct Program {
     pub key_orders: Vec<(DefId, Vec<u32>)>,
     /// The object literals of struct and object types that write their keys in an order other
     /// than their declaration's or leave one out: `(the literal's span, field indices in written
-    /// order)`, sorted.
-    /// A literal of a type whose objects each carry their own key order (velt_sema `key_order`)
+    /// order)`, sorted. A literal of a type whose objects each carry their own key order (velt_sema `key_order`)
     /// stores the order it writes (#1593). Additive.
     pub literal_orders: Vec<(Span, Vec<u32>)>,
+    /// `(arrow's span, parameter, function giving its default)`, sorted (`any_defaults::arrows`).
+    pub arrow_defaults: Vec<(Span, u32, DefId)>,
 }
 
 impl Program {
