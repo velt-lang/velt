@@ -513,9 +513,15 @@ pub(crate) fn widen_forwarded(cx: &mut Ctx, def: DefId, group: Option<TyId>) {
     };
     // The value of the promise called for may be narrower (`covariant::Conv::Promise`).
     let called = forwarded(cx, def).and_then(|e| cx.ty.promise_payload(e.ty));
-    // A synchronous method's promise also rejects with what its own result type holds.
+    // A synchronous method's promise also rejects with what its own result type holds. The
+    // entry's holds that of the method it stands for.
     let never = cx.ty.never;
-    let written = cx.ty.promise_error(ret).filter(|e| *e != never);
+    let given = cx.fn_info(target).ret;
+    let given = match cx.ty.promise_error(given).is_some_and(|e| !cx.mentions_params(e)) {
+        true => given,
+        false => ret,
+    };
+    let written = cx.ty.promise_error(given).filter(|e| *e != never);
     let own = cx.fn_throws(target);
     let own = cx.join_errors(own, written);
     let mut promise = |v: TyId, e: Option<TyId>| {

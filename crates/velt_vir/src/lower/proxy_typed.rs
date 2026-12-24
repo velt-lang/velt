@@ -735,12 +735,7 @@ impl FnLower<'_, '_> {
         self.branch(ok, good, bad);
         self.switch_to(bad);
         let ka = Operand::Copy(proj(&shown, Proj::Field(0)));
-        self.panic_with_key(
-            "TypeError: 'set' on proxy: trap returned falsish for property '",
-            &ka,
-            "'",
-        );
-        self.terminate(Terminator::Unreachable);
+        self.proxy_set_refused(data, pty, &ka);
         self.switch_to(good);
         self.drop_glue(shown, any);
         self.scopes.pop();
