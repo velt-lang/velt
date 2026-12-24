@@ -318,6 +318,7 @@ mod rest_param_tuple;
 mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
+mod sentinel;
 mod setters;
 mod signature_part;
 mod signature_slots;
