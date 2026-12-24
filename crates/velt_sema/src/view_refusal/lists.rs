@@ -5,33 +5,42 @@
 //! Such types are common in tests and in code for "anything with a length", most often read at once
 //! (`(x as { length: number }).length`), where a copy says the same. A program with views loads
 //! `Proxy` and is checked again, so a type makes views of arrays only where a value converted to it
-//! is kept: held by a variable, passed on, or written. The copy reads the members by name, so the
+//! is kept: held by a variable, passed on, or written ([`super::only_read`]). So does an object
+//! type with a field of such a type. The copy reads the members by name, so the
 //! program's `any` tables need them for it ([`FnCx::note_list_view`]).
 
 use rustc_hash::FxHashSet;
 
 use velt_common::Span;
 
+use super::only_read::Reads;
 use crate::any_iface_sites::{held_types, std_def};
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
-use crate::object_copies::holds_by;
+use crate::object_copies::{holders::Holders, holds_by};
 use crate::visit_ref as visit;
 
 /// The one member of an array that a view of it reads and writes.
 pub(super) const LENGTH: &str = "length";
 
-/// The conversions of dynamic values to types an array has the fields of.
+/// The conversions of dynamic values to types an array has the fields of, and to object types with
+/// a field of one.
 #[derive(Default)]
-struct Sites {
+pub(super) struct Sites {
     /// The types of those whose value is kept.
     kept: Vec<TyId>,
     /// The types of all of them.
     all: Vec<TyId>,
-    /// The conversions a read of a field takes the value of, by address.
-    read: FxHashSet<*const Expr>,
+    reads: Reads,
+}
+
+impl Sites {
+    /// Is each value the program converts to `t` only read?
+    pub(super) fn only_read(&self, t: TyId) -> bool {
+        self.all.contains(&t) && !self.kept.contains(&t)
+    }
 }
 
 impl Ctx<'_> {
@@ -42,7 +51,7 @@ impl Ctx<'_> {
 
     /// The object type `t` is (or the core of an optional one), when an array has its fields:
     /// `length`, and beside it only optional ones.
-    fn list_view_type(&self, t: TyId) -> Option<TyId> {
+    pub(super) fn list_view_type(&self, t: TyId) -> Option<TyId> {
         let core = self.ty.opt_payload(t).unwrap_or(t);
         let TyKind::Adt(d, _) = self.ty.kind(core) else {
             return None;
@@ -60,7 +69,10 @@ impl Ctx<'_> {
             return false;
         }
         let mut is = |cx: &mut Ctx, t: TyId| cx.list_view_type(t).is_some();
-        holds_by(self, t, &mut is, &mut FxHashSet::default())
+        let mut known = std::mem::take(&mut self.list_view_holders);
+        let holds = known.holds(self, t, &mut is);
+        self.list_view_holders = known;
+        holds
     }
 
     /// Does the program hold an array or a tuple as `any`, by itself or within another value?
@@ -74,12 +86,12 @@ impl Ctx<'_> {
     /// The pairs of the arrays the program converts to `any` and the types that view them
     /// (module docs). `casts`: the types dynamic values are cast to, also as generic functions
     /// are instantiated (`cast<T>`), which keep what they convert.
-    pub(super) fn list_pairs(&mut self, casts: &[TyId]) -> Vec<(TyId, TyId)> {
+    pub(super) fn list_pairs(&mut self, casts: &[TyId], sites: &Sites) -> Vec<(TyId, TyId)> {
         if self.object_impls.views.casts.is_empty() {
             return vec![];
         }
-        let sites = self.list_sites();
-        let mut to = sites.kept;
+        let mut to = sites.kept.clone();
+        to.retain(|&t| self.list_view_type(t).is_some());
         for t in casts.iter().filter_map(|&t| self.list_view_type(t)) {
             if !sites.all.contains(&t) && !to.contains(&t) {
                 to.push(t);
@@ -104,16 +116,25 @@ impl Ctx<'_> {
             .collect()
     }
 
-    fn list_sites(&self) -> Sites {
+    /// The conversions to types of arrays' fields, and to those of `targets` with a field of one.
+    pub(super) fn list_sites(&mut self, targets: &[TyId]) -> Sites {
         let mut out = Sites::default();
+        if self.object_impls.views.casts.is_empty() {
+            return out;
+        }
+        let mut is = |cx: &mut Ctx, t: TyId| cx.list_view_type(t).is_some();
+        let mut with: Vec<TyId> = targets.to_vec();
+        let mut known = Holders::default();
+        with.retain(|&t| known.holds(self, t, &mut is));
+        let with = &with[..];
         for (i, d) in self.defs.iter().enumerate() {
             match d {
                 _ if std_def(self, DefId(i as u32)) => {}
                 Some(Def::Fn(f)) => {
-                    visit::exprs(&f.body.block, &mut |e| self.list_site(e, &mut out));
+                    visit::exprs(&f.body.block, &mut |e| self.list_site(e, with, &mut out));
                 }
                 Some(Def::Global(g)) => {
-                    visit::exprs_in(&g.init, &mut |e| self.list_site(e, &mut out));
+                    visit::exprs_in(&g.init, &mut |e| self.list_site(e, with, &mut out));
                 }
                 _ => {}
             }
@@ -123,12 +144,12 @@ impl Ctx<'_> {
                 _ if std_def(self, DefId(i as u32)) => {}
                 DefInfo::Global(g) => {
                     if let Some(init) = &g.init {
-                        visit::exprs_in(init, &mut |e| self.list_site(e, &mut out));
+                        visit::exprs_in(init, &mut |e| self.list_site(e, with, &mut out));
                     }
                 }
                 DefInfo::Adt(a) => {
                     for e in a.fields.iter().filter_map(|f| f.default.as_ref()) {
-                        visit::exprs_in(e, &mut |e| self.list_site(e, &mut out));
+                        visit::exprs_in(e, &mut |e| self.list_site(e, with, &mut out));
                     }
                 }
                 _ => {}
@@ -138,36 +159,31 @@ impl Ctx<'_> {
     }
 
     /// Notes `e`, met before its parts.
-    fn list_site(&self, e: &Expr, out: &mut Sites) {
-        match &e.kind {
-            // A write's place: what it is a field of is kept, `x.length = 0`.
-            E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
-                out.read.insert(std::ptr::from_ref(&**place));
-            }
-            E::Field { base, .. } if !out.read.contains(&std::ptr::from_ref(e)) => {
-                out.read.insert(std::ptr::from_ref(converted(base)));
-            }
-            E::Call {
-                callee: Callee::Intrinsic(Intrinsic::AnyTo),
-                ..
-            } => {
-                let Some(t) = self.list_view_type(e.ty) else {
-                    return;
-                };
-                if !out.all.contains(&t) {
-                    out.all.push(t);
-                }
-                if !out.read.contains(&std::ptr::from_ref(e)) && !out.kept.contains(&t) {
-                    out.kept.push(t);
-                }
-            }
-            _ => {}
+    fn list_site(&self, e: &Expr, with: &[TyId], out: &mut Sites) {
+        self.note_reads(e, &mut out.reads);
+        let E::Call {
+            callee: Callee::Intrinsic(Intrinsic::AnyTo),
+            ..
+        } = &e.kind
+        else {
+            return;
+        };
+        let core = self.view_core(e.ty);
+        let field = with.contains(&core).then_some(core);
+        let Some(t) = self.list_view_type(e.ty).or(field) else {
+            return;
+        };
+        if !out.all.contains(&t) {
+            out.all.push(t);
+        }
+        if !out.reads.only(e) && !out.kept.contains(&t) {
+            out.kept.push(t);
         }
     }
 }
 
 /// `e` without what only takes the value out of an option.
-fn converted(e: &Expr) -> &Expr {
+pub(super) fn converted(e: &Expr) -> &Expr {
     match &e.kind {
         E::UnwrapSome(x, _) | E::Downcast(x) => converted(x),
         _ => e,
