@@ -1,0 +1,138 @@
+// Values of many fields whose empty state is written as one block: a null option, a moved-from
+// variable, a union, a generator's and an async function's state.
+type A = { s: string; n: number; f: boolean };
+type B = { a: A; b: A; c: A; d: A };
+type C = { a: B; b: B; c: B; d: B };
+type D = { a: C; b: C; t: [C, number] };
+
+function a(k: number): A {
+  return { s: `text number ${k} that is long enough for the heap`, n: k, f: k % 2 === 0 };
+}
+function b(k: number): B {
+  return { a: a(k), b: a(k + 1), c: a(k + 2), d: a(k + 3) };
+}
+function c(k: number): C {
+  return { a: b(k), b: b(k + 4), c: b(k + 8), d: b(k + 12) };
+}
+function d(k: number): D {
+  return { a: c(k), b: c(k + 16), t: [c(k + 32), k] };
+}
+
+function sum(x: C): number {
+  let n = 0;
+  for (const p of [x.a, x.b, x.c, x.d]) {
+    for (const q of [p.a, p.b, p.c, p.d]) {
+      n += q.n + q.s.length + (q.f ? 1 : 0);
+    }
+  }
+  return n;
+}
+
+function show(name: string, x: D | null): void {
+  if (x === null) {
+    console.log(name, "null");
+    return;
+  }
+  console.log(name, sum(x.a), sum(x.b), sum(x.t[0]), x.t[1], x.b.c.d.s);
+}
+
+function pick(k: number): D | null {
+  return k > 2 ? d(k) : null;
+}
+
+type U = { kind: "wide"; v: D } | { kind: "text"; s: string } | { kind: "none" };
+
+function union(k: number): U {
+  if (k === 0) {
+    return { kind: "none" };
+  }
+  return k === 1 ? { kind: "text", s: `some text that is not short ${k}` } : { kind: "wide", v: d(k) };
+}
+
+function text(u: U | undefined): string {
+  if (u === undefined) {
+    return "undefined";
+  }
+  switch (u.kind) {
+    case "wide":
+      return `wide ${sum(u.v.t[0])}`;
+    case "text":
+      return u.s;
+    case "none":
+      return "none";
+  }
+}
+
+function* gen(n: number): Generator<D | null> {
+  for (let i = 0; i < n; i++) {
+    yield i % 2 === 0 ? null : d(i);
+  }
+}
+
+async function later(k: number): Promise<D | undefined> {
+  const kept = k > 0 ? d(k) : undefined;
+  await Promise.resolve();
+  return kept;
+}
+
+class Holder {
+  held: D | null = null;
+  other?: U;
+}
+
+async function main() {
+  let x: D | null = null;
+  show("start", x);
+  x = d(1);
+  show("set", x);
+  x = null;
+  show("cleared", x);
+  x = pick(2);
+  show("two", x);
+  x = pick(3);
+  show("three", x);
+
+  let late: D | null;
+  if (x !== null && x.t[1] > 2) {
+    late = x;
+  } else {
+    late = null;
+  }
+  show("late", late);
+
+  let u: U | undefined;
+  console.log(text(u));
+  for (let i = 0; i < 4; i++) {
+    u = union(i);
+    console.log(text(u));
+  }
+  u = undefined;
+  console.log(text(u));
+
+  for (const g of gen(4)) {
+    show("gen", g);
+  }
+  const [first, second] = await Promise.all([later(0), later(5)]);
+  console.log(first === undefined, second === undefined ? 0 : sum(second.b));
+
+  const h = new Holder();
+  show("held", h.held);
+  h.held = d(7);
+  h.other = union(9);
+  show("held", h.held);
+  console.log(text(h.other));
+  h.held = null;
+  h.other = undefined;
+  show("held", h.held);
+  console.log(text(h.other));
+
+  const many: (D | null)[] = [null, d(4), null];
+  many.push(null, d(6));
+  const popped = many.pop();
+  show("popped", popped ?? null);
+  console.log(many.map((m) => (m === null ? 0 : m.t[1])));
+  const m = new Map<string, D | null>([["a", null], ["b", d(8)]]);
+  show("map", m.get("a") ?? null);
+  show("map", m.get("b") ?? null);
+}
+main();

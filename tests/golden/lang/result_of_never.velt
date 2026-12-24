@@ -1,0 +1,84 @@
+// check: no leaks
+// A union with a member no value has, `Result<never, E>`, is every `Result<T, E>` (#6080).
+type Result<T, E = string> = { ok: true; value: T } | { ok: false; error: E };
+
+const ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
+const fail = <E>(error: E): Result<never, E> => ({ ok: false, error });
+
+function parse(s: string): Result<number> {
+  const n = Number(s);
+  if (Number.isNaN(n)) {
+    return fail(`bad number "${s}"`);
+  }
+  return ok(n);
+}
+
+const half = (n: number): Result<number> => (n % 2 === 0 ? ok(n / 2) : fail("odd " + n));
+for (const s of ["8", "7", "x"]) {
+  const r = parse(s);
+  const h = r.ok ? half(r.value) : r;
+  console.log(h.ok ? h.value : h.error, h);
+}
+
+// The value is the same object, and what it holds is kept once.
+interface Entry {
+  id: number;
+  tags: string[];
+}
+
+const entry: Entry = { id: 1, tags: ["a" + entryNumber()] };
+
+function entryNumber(): number {
+  return 1;
+}
+
+const kept: Result<Entry, string[]> = ok(entry);
+console.log(kept.ok && kept.value === entry, entry.tags);
+const errors: Result<Entry, string[]> = fail(["e" + 1, "e2"]);
+if (!errors.ok) {
+  errors.error.push("e3");
+  console.log(errors.error);
+}
+const made = fail("z" + 1);
+const as_number: Result<number> = made;
+const as_entry: Result<Entry> = made;
+console.log(made, as_number, as_entry);
+
+type Load<T> =
+  | { state: "idle" }
+  | { state: "done"; data: T; at: Date }
+  | { state: "failed"; reason: string };
+const failed = (reason: string): Load<never> => ({ state: "failed", reason });
+const load = (n: number): Load<number[]> =>
+  n > 0
+    ? { state: "done", data: [n], at: new Date(0) }
+    : n < 0 ? failed("negative") : { state: "idle" };
+console.log(load(1), load(-1), load(0));
+const all: Load<string>[] = [failed("a"), { state: "idle" }];
+all.push(failed("b"));
+console.log(all.map((l) => l.state));
+
+// Read before it is known which one it is, and through promises, functions and generic helpers.
+const mixed = [2, -2].map((n) => (n < 0 ? fail("neg") : ok(n)));
+for (const r of mixed) {
+  console.log(r.ok ? r.value : r.error);
+}
+type Slot = { full: true; item: string } | { full: true; item: never; size: number };
+const item = (s: Slot) => s.item;
+console.log(item({ full: true, item: "i" + 1 }));
+const later = async (n: number): Promise<Result<number>> => {
+  if (n < 0) {
+    return fail("late");
+  }
+  return ok(n);
+};
+const make: (s: string) => Result<number> = fail;
+const chain = <T, U, E>(r: Result<T, E>, f: (t: T) => Result<U, E>): Result<U, E> =>
+  (r.ok ? f(r.value) : r);
+const two: Result<number> = ok(2);
+console.log(
+  make("m"),
+  chain(two, (n) => (n > 1 ? ok("n" + n) : fail("small"))),
+  chain(two, () => fail("no")),
+);
+console.log(await later(-1), await later(3));
