@@ -65,6 +65,15 @@ export class Texture2D {
   }
 
   /**
+   * `sampleLevel` at the level that fits: the graphics card takes it from how far `at` moves to the
+   * pixels beside the one it colours, so it is for functions that colour pixels, and stands under no
+   * condition that may differ between them. The processor colours one pixel and reads level 0.
+   */
+  sample(sampler: Sampler, at: Vec2f): Vec4f {
+    return this.sampleLevel(sampler, at, 0);
+  }
+
+  /**
    * The colour at `at`, from 0, 0 at the top left to 1, 1 at the bottom right, read through `sampler`
    * at `level`, which may lie between two. A level outside is the first or the last one. The
    * graphics card rounds the place between two pixels, often to 1/256 of their distance, and may

@@ -30,6 +30,11 @@ export struct GpuParam {
    * used at other places: a table, or one that the runs add to together.
    */
   perRun: u32;
+  /**
+   * It has to come from the uniform block, being part of a condition under which the function reads a
+   * texture with `sample`: from the vertices it could differ between two pixels. Always a struct.
+   */
+  uniform: bool;
   /** Marked `@index`: the graphics card gives it, not the caller. */
   index: bool;
   /** A value's type; for a buffer, that of its elements. */

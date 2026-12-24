@@ -236,6 +236,7 @@ pub(super) const USED: &[&str] = &[
     "atomicXor",
     "textureDimensions",
     "textureLoad",
+    "textureSample",
     "textureSampleLevel",
     "textureStore",
 ];
