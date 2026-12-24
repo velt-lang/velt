@@ -212,6 +212,12 @@ export async function tcpDrained(s: u64, max: u64): Promise<IoStatus> {
     : await fw.drained(s, max);
 }
 
+export async function tcpDrainedWithin(s: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  return stdUsed("reactorTls") && isTls(s)
+    ? await tlsOps.drainedWithin(s, max, ms)
+    : await fw.drainedWithin(s, max, ms);
+}
+
 // `tcpReadableWithin` of TLS stream `s`: readable when a `tryRead` would find something.
 // A readable socket may hold part of a record, or its wait end on a used event (a re-armed poll),
 // so the stream is asked again after each wait, which repeats until the time runs out.

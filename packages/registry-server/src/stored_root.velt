@@ -1,0 +1,44 @@
+// registry-server (internal): a root as the registry directory has it, and which state of it that is.
+
+import { compareUtf8, normalizedName, rootOf, RootRecord } from "registry-core";
+import { packageNames, VpmError } from "vpm";
+import { ownersText, parseOwners } from "./owners";
+import { PROJECT_ROOTS } from "./project_roots";
+import { indexText, revisionOf } from "./stored_package";
+
+/**
+ * The root whose `normalizedName` is `normalized`, or null when it is free: no package of that name
+ * or under it is published. (Owners without a package are from a publish that didn't get as far as
+ * the index, but for one of `PROJECT_ROOTS`: an administrator gave it out.) Its revision is made of its owners and of every index under it, so any package
+ * published under it changes it.
+ */
+export function rootNow(dir: string, normalized: string): RootRecord | null throws VpmError {
+  const names = packageNames(dir).filter(
+    (name: string): bool => normalizedName(rootOf(name)) == normalized,
+  );
+  if (names.length == 0 && !PROJECT_ROOTS.includes(normalized)) {
+    return null;
+  }
+  names.sort(compareUtf8);
+  const root = names.length > 0 ? rootOf(names[0]) : normalized;
+  const owners = ownersText(dir, root);
+  if (names.length == 0 && owners == null) {
+    return null;
+  }
+  const texts = [owners ?? ""];
+  for (const name of names) {
+    texts.push(name, indexText(dir, name) ?? "");
+  }
+  return new RootRecord(
+    root,
+    owners == null ? [] : parseOwners(dir, root, owners),
+    revisionOf(texts),
+  );
+}
+
+/** The owners of the root of `name`; none when it has no list. */
+export function rootOwners(dir: string, name: string): string[] throws VpmError {
+  const root = rootOf(name);
+  const text = ownersText(dir, root);
+  return text == null ? [] : parseOwners(dir, root, text);
+}
