@@ -111,11 +111,28 @@ impl Cx<'_> {
     /// value it drops may run a `dispose`, as in a callee. A function its own function was given
     /// may be any.
     pub(super) fn stores_of_block(&mut self, b: &hir::Block, targs: &[TyId]) -> Option<Rc<Stores>> {
+        self.stores_of_rest(&b.stmts, b.value.as_deref(), targs, None)
+    }
+
+    /// The same of the statements `stmts` and the value `value` after them: the rest of a block.
+    /// More expressions than `budget` count as writing anything.
+    pub(super) fn stores_of_rest(
+        &mut self,
+        stmts: &[hir::Stmt],
+        value: Option<&hir::Expr>,
+        targs: &[TyId],
+        budget: Option<u32>,
+    ) -> Option<Rc<Stores>> {
+        // `drops_dispose` asks for the subclasses.
+        if self.field_writes.is_none() {
+            self.field_writes = Some(Rc::new(self.scan_field_writes()));
+        }
         if self.has_proxies() {
             return None;
         }
         let mut s = Scan::of_callee(targs.to_vec());
-        self.scan_block(b, &mut s);
+        s.budget = budget;
+        self.scan_rest(stmts, value, &mut s);
         let node = self.node(s)?;
         let s = self.reach(CalleeId::of(BODY), node, targs)?;
         (s.params == 0).then(|| Rc::new(s))
@@ -200,6 +217,15 @@ impl Cx<'_> {
     /// One function's own scan; `None` when it runs code the scan can't see.
     fn scan_callee(&mut self, callee: CalleeId) -> Option<Node> {
         let (def, targs) = self.callees[callee.0 as usize].clone();
+        // The types made are of that function's code: what may hold both nothings depends on it
+        // (`Cx::keeps_nothings_apart`).
+        let caller = self.cur_def.replace(def);
+        let node = self.scan_def(def, targs);
+        self.cur_def = caller;
+        node
+    }
+
+    fn scan_def(&mut self, def: hir::DefId, targs: Vec<TyId>) -> Option<Node> {
         // Asked by `drops_dispose` for the subclasses.
         if self.field_writes.is_none() {
             self.field_writes = Some(Rc::new(self.scan_field_writes()));
