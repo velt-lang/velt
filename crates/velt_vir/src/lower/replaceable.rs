@@ -334,6 +334,9 @@ impl<'h> Cx<'h> {
 
     /// [`drops_dispose_in`](Self::drops_dispose_in) for what definition `d` holds.
     fn def_drops_dispose(&mut self, d: DefId, seen: &mut Vec<TyId>) -> bool {
+        if self.no_cause(d) {
+            return false;
+        }
         let hir = self.hir;
         match hir.def(d) {
             hir::Def::Adt(a) => {
@@ -506,6 +509,8 @@ impl<'h> Cx<'h> {
             }
             K::New { .. } => s.opaque = true,
             K::Call { callee, args } => match callee {
+                // An error's options, in a program that makes none (`Cx::never_made`).
+                Callee::Def(..) if s.drops && args.iter().any(|x| self.never_made(x.ty)) => return,
                 Callee::Def(def, t) => {
                     let targs = t.iter().map(|&x| self.subst(x, &s.targs)).collect();
                     let fns = args.iter().map(|x| self.held_fn(x)).collect();
@@ -688,6 +693,9 @@ fn runs_nothing(i: hir::Intrinsic) -> bool {
             i,
             I::Share
                 | I::HoldsNull
+                // Constants of the program.
+                | I::StdUsed
+                | I::AnyMethodCalled
                 | I::IsExactClass
                 | I::NullAs
                 | I::Panic
