@@ -42,8 +42,7 @@ async function serveAccepted<E>(handler: Handler<E>, a: Accepted): Promise<void>
       a.h2,
       a.secure,
     );
-  } catch (e) {
-  } finally {
+  } catch (e) {} finally {
     // It was admitted (`acceptOn`): it counts for `maxConnections` to here.
     a.limits.connections?.with((l) => l.leave());
   }

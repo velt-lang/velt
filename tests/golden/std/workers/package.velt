@@ -8,6 +8,7 @@ export const pkg: Package = {
   workers: {
     process: ["_mods/counter.velt"],
     perWorker: [
+      "_in_flight.velt",
       "_mods/cache.velt",
       "copies_cells.velt",
       "install_after_copy.velt",
