@@ -101,6 +101,9 @@ fn run_from<'m>(
     // What the first round started with, and the errors it reported, until they are looked at.
     let start = assumed.borrow().clone();
     let mut early = None;
+    // The error sets of a check without errors in which calls through `any` throw nothing. When
+    // the ones after it, in which some throw, all have errors, it is made again: from these.
+    let mut settled_sets = None;
     let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
@@ -127,7 +130,7 @@ fn run_from<'m>(
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
             if object_views && assumed.borrow().no_views {
                 *assumed.borrow_mut() = Assumed::without_views();
-                (seeds, views) = (first_seeds(off), first_views(off));
+                (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
                 (cx, entry) = new_cx("round: no views", held, &seeds, false, &views);
@@ -221,7 +224,7 @@ fn run_from<'m>(
         // and turning them off keeps calls through `any` throwing what they throw, which a
         // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
         // without them turn those calls off.
-        let off = give_up(&mut cx, &mut missed, &mut at_limit);
+        let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled_sets);
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -232,7 +235,7 @@ fn run_from<'m>(
         // is refused where it converts (`union_views`), and the program compiles.
         if error_count(&cx) > 0 {
             if let Some(v) = cx.without_views_from_any() {
-                (seeds, views) = (Default::default(), v);
+                (seeds, views, settled_sets) = (Default::default(), v, None);
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
                 (cx, entry) = new_cx("round: no views from any", held, &seeds, false, &views);
@@ -241,7 +244,7 @@ fn run_from<'m>(
         }
         // With the types of their own of literals that lost a field, or without them again.
         if left_out::retry(&mut cx, &mut assumed.borrow_mut().left_out) {
-            (seeds, views) = Default::default();
+            (seeds, views, settled_sets) = Default::default();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: left out fields", held, &seeds, false, &views);
@@ -299,7 +302,7 @@ fn run_from<'m>(
                 ))))
             }
         };
-        let off = give_up(&mut cx, &mut missed, &mut at_limit);
+        let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled_sets);
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -330,11 +333,13 @@ fn run_from<'m>(
 
 /// The seeds to start over with when this check followed errors that are never a compile error (a
 /// proxy's traps', then those of calls through `any`) and has errors; first noting which `catch`
-/// misses them from then on.
+/// misses them from then on. `settled`: the sets of the check with calls through `any` off
+/// everywhere, once there was one.
 fn give_up(
     cx: &mut Ctx,
     missed: &mut Option<throws::any_missed::Missed>,
     at_limit: &mut Option<velt_common::Diagnostic>,
+    settled: &mut Option<throws::FnTypeSeeds>,
 ) -> Option<throws::FnTypeSeeds> {
     if let Some(s) = cx.without_proxy_fields() {
         *at_limit = at_limit.take().or_else(|| cx.missed_at_limit());
@@ -342,7 +347,11 @@ fn give_up(
     }
     let s = cx.without_any_calls()?;
     *missed = missed.take().or_else(|| cx.missed_catch());
-    Some(s)
+    let now = &cx.fn_sites.seeds;
+    if now.any_calls_off_everywhere() {
+        *settled = Some(now.clone());
+    }
+    Some((settled.as_ref()).map_or(s.clone(), |sets| s.with_settled(sets)))
 }
 
 fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
