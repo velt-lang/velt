@@ -10,7 +10,8 @@
 //! let p1 = <match>[1]; let offset = <match>.index as number; body }`. Which parameter is the
 //! offset depends on the number of groups, known for a regex literal (or `new RegExp` of
 //! literals) and for a `const` local or `readonly` field initialized with one;
-//! for another regex a replacer taking more than the match is an error.
+//! for another regex a replacer taking more than the match is an error. A rest parameter
+//! (`(m, ...args) => …`) holds the arguments from its place on, whatever their number.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{self, ExprKind as E};
@@ -392,7 +393,7 @@ impl FnCx<'_, '_> {
             } if type_params.is_empty() => (params.clone(), ret.clone(), throws.clone(), body),
             _ => return self.replacer_value_adapter(f, groups, re),
         };
-        if params.len() > 1 && groups.is_none() {
+        if params.iter().filter(|p| !p.rest).count() > 1 && groups.is_none() {
             // Reported; the parameters are then all groups, as a function written for this
             // regex most likely takes them (no further errors).
             self.unknown_groups(re, span);
@@ -403,9 +404,12 @@ impl FnCx<'_, '_> {
             // gets it when the group did not take part, as in JavaScript.
             let nothing = p.ty.as_ref().and_then(admitted_nothing);
             let optional = p.optional || nothing.is_some();
-            let mut value = self.replacer_arg(i, optional, p.default.as_ref(), groups, span);
+            let mut value = match p.rest {
+                true => replacer_rest(i, p.ty.as_ref(), span),
+                false => self.replacer_arg(i, optional, p.default.as_ref(), groups, span),
+            };
             // The group reads as `string | null`: `undefined` for a `string | undefined`.
-            let is_group = groups.is_some_and(|n| (1..=n).contains(&i));
+            let is_group = !p.rest && groups.is_some_and(|n| (1..=n).contains(&i));
             if is_group && !p.optional && nothing == Some(ast::Lit::Undefined) {
                 let undefined = expr(E::Lit(ast::Lit::Undefined), span);
                 value = expr(
@@ -454,11 +458,13 @@ impl FnCx<'_, '_> {
             return None;
         }
         let ty = self.peek_ty(f)?;
-        let arity = match self.cx.ty.kind(ty) {
-            TyKind::FnPtr { params, .. } => params.len(),
-            TyKind::Closure(d) => self.cx.fn_info(*d).params.len(),
+        // `(m, ...a) => …`: `a` takes every argument from its place on.
+        let (params, rest) = match self.cx.ty.kind(ty) {
+            TyKind::FnPtr { params, rest, .. } => (params.len(), *rest),
+            TyKind::Closure(d) => (self.cx.fn_info(*d).params.len(), false),
             _ => return None,
         };
+        let arity = params - usize::from(rest);
         let span = f.span;
         let groups = match groups {
             None if arity > 1 => {
@@ -469,9 +475,13 @@ impl FnCx<'_, '_> {
             }
             g => g,
         };
-        let args = (0..arity)
+        let mut args: Vec<ast::Expr> = (0..arity)
             .map(|i| self.replacer_arg(i, false, None, groups, span))
             .collect();
+        if rest {
+            let tail = Box::new(replacer_rest(arity, None, span));
+            args.push(expr(E::Spread(tail), span));
+        }
         let call = expr(
             E::Call {
                 callee: Box::new(f.clone()),
@@ -577,6 +587,27 @@ impl FnCx<'_, '_> {
                 ident_expr(SUBJECT, span)
             }
         }
+    }
+}
+
+/// JavaScript's arguments of a replacer from argument `from` on, as the array a rest parameter of
+/// type `ty` holds: std's `replacerArgs` lists them for any number of groups.
+fn replacer_rest(from: usize, ty: Option<&ast::TypeExpr>, span: Span) -> ast::Expr {
+    let from = E::Lit(ast::Lit::Int {
+        value: from as u128,
+        suffix: None,
+    });
+    let args = vec![expr(from, span), ident_expr(SUBJECT, span)];
+    let list = call_method(ident_expr(MATCH, span), "replacerArgs", args, span);
+    match ty {
+        None => list,
+        Some(ty) => expr(
+            E::Cast {
+                expr: Box::new(list),
+                ty: ty.clone(),
+            },
+            span,
+        ),
     }
 }
 

@@ -1,0 +1,55 @@
+// A replacer function with a rest parameter: `(m, ...args) => …` holds every argument from its
+// place on, as JavaScript passes them: the groups, the offset, the string and the named groups.
+// Output is Node 22's.
+// check: no leaks
+const s = "ab12";
+const re = /([a-z])(\d)?/g;
+
+function show(...a: any[]): string {
+  return "<" + a.length + ":" + JSON.stringify(a) + ">";
+}
+
+function after(m: string, ...a: any[]): string {
+  return "<" + m + a.length + ">";
+}
+
+// A regex whose groups aren't known while compiling.
+function dynamic(source: string): string {
+  return s.replace(new RegExp(source, "g"), (...a) => JSON.stringify(a));
+}
+
+function wrap(f: (...a: any[]) => string): (...a: any[]) => string {
+  return (...a) => "[" + f(...a) + "]";
+}
+
+console.log(s.replace(re, (...a) => "<" + JSON.stringify(a) + ">"));
+console.log(s.replace(re, (m, ...a) => "<" + m + JSON.stringify(a) + ">"));
+console.log(s.replace(re, (m, p1, ...a) => "<" + p1 + JSON.stringify(a) + ">"));
+console.log(s.replace(re, (m, p1, p2, at, ...a) => "<" + at + JSON.stringify(a) + ">"));
+console.log(s.replace(re, (m, p1, p2, at, all, ...a) => "<" + all + a.length + ">"));
+console.log(s.replaceAll(/[a-z]/g, (...a) => "<" + a.length + ">"));
+console.log(s.replace(/(?<l>[a-z])(?<n>\d)/, (...a) => JSON.stringify(a[a.length - 1])));
+console.log(s.replace(re, (m: string, ...a: unknown[]) => String(a[2])));
+console.log(
+  s.replace(
+    re,
+    (m: string, ...a: any[]) => a
+      .slice(0, -2)
+      .map((g) => g ?? "none")
+      .join("+"),
+  ),
+);
+console.log(
+  s.replace(/([a-z])/g, (...a: any[]) => {
+    const [match, group, offset] = a;
+    a.length = 0;
+    return match.toUpperCase() + group + offset + a.length;
+  }),
+);
+
+console.log(s.replace(re, show));
+console.log(s.replace(re, after));
+const wrapped = wrap(show);
+console.log(s.replace(re, wrapped));
+console.log(s.replace("b", show), s.replaceAll("b", after));
+console.log(dynamic("(a)|(b)"), dynamic("\\d"), dynamic("(?<x>b)(1)"));
