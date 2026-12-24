@@ -8,6 +8,7 @@
 //! bounded generics); an inherited interface method takes the defaults of the ancestor that
 //! declares it, substituted into the inheriting interface.
 
+use velt_common::Span;
 use velt_syntax::ast;
 
 use super::driver::detached;
@@ -29,10 +30,20 @@ pub(crate) fn has_rest(cx: &Ctx, d: DefId) -> bool {
 }
 
 /// Check the parameter defaults of function `d` (once; later calls return at once).
+///
+/// A default being checked may load std modules, and with them check the bodies left
+/// (`added_bodies::check_added`). A call of `d` there needs its defaults, so they are checked for
+/// it once more, with those modules loaded; the check under way then gives the same.
 pub(crate) fn param_defaults(cx: &mut Ctx, d: DefId) {
-    if cx.defaults_checked.insert(d) {
-        super::recheck::made_once(cx, |cx| check_param_defaults(cx, d));
+    if !cx.defaults_checked.insert(d) {
+        let open = cx.defaults_open.iter().rev().find(|(o, _)| *o == d);
+        if open.is_none_or(|(_, adding)| *adding == cx.adding) {
+            return;
+        }
     }
+    cx.defaults_open.push((d, cx.adding));
+    super::recheck::made_once(cx, |cx| check_param_defaults(cx, d));
+    cx.defaults_open.pop();
 }
 
 fn check_param_defaults(cx: &mut Ctx, d: DefId) {
@@ -54,8 +65,88 @@ fn check_param_defaults(cx: &mut Ctx, d: DefId) {
             true => optional_default(cx, module, &names, e, ty),
             false => check_default(cx, module, &names, (&name, owner, Some(at)), e, ty),
         };
+        if !names.is_empty() && holds_closure(&h) {
+            let g = GenericDefault {
+                module,
+                names: names.clone(),
+                value: e,
+                ty,
+                at: h.span,
+                args: None,
+                inherited: vec![],
+            };
+            cx.generic_defaults.insert(h.span, g);
+        }
         cx.fn_info_mut(d).params[i].default = Some(h);
     }
+}
+
+/// A parameter default of a generic function that holds a closure (`g: (t: T) => string = String`,
+/// a named function wrapped for its parameter types). The closure is one of the function's `T`,
+/// which a caller doesn't have (lowering finds no code for it), so a call checks the default
+/// again as its own, with its type arguments (`FnCx::placed_default`).
+#[derive(Clone)]
+pub(crate) struct GenericDefault<'m> {
+    module: usize,
+    names: Vec<String>,
+    value: &'m ast::Expr,
+    ty: TyId,
+    /// The default as its function has it.
+    pub(crate) at: Span,
+    /// For a constructor a class inherits: the type arguments its declaring class gets, in the
+    /// inheriting class's terms (`class C<U> extends B<U[]>`: `[U[]]`).
+    pub(crate) args: Option<Vec<TyId>>,
+    /// The spans `inherited_default` gave this default, by those arguments.
+    inherited: Vec<(Vec<TyId>, Span)>,
+}
+
+/// Default `e` of a constructor that a class inherits, whose declaring class gets `args`: a
+/// closure's is noted with them, under a span of its own that is in no file.
+pub(crate) fn inherited_default(cx: &mut Ctx, e: &mut crate::hir::Expr, args: &[TyId]) {
+    let count = cx.generic_defaults.len() as u32;
+    let Some(g) = cx.generic_defaults.get_mut(&e.span) else {
+        return;
+    };
+    if let Some((_, at)) = g.inherited.iter().find(|(a, _)| a == args) {
+        e.span = *at;
+        return;
+    }
+    let at = Span::new(e.span.file, u32::MAX - count, u32::MAX - count);
+    g.inherited.push((args.to_vec(), at));
+    let own = GenericDefault {
+        args: Some(args.to_vec()),
+        inherited: vec![],
+        ..g.clone()
+    };
+    cx.generic_defaults.insert(at, own);
+    e.span = at;
+}
+
+/// Default `d` for a call with `type_args` in a function with the type parameters `caller`.
+pub(crate) fn default_at(
+    cx: &mut Ctx,
+    d: &GenericDefault,
+    caller: &[String],
+    type_args: &[TyId],
+) -> crate::hir::Expr {
+    let own: Option<Vec<TyId>> =
+        (d.args.as_ref()).map(|a| a.iter().map(|&t| cx.subst(t, type_args)).collect());
+    let type_args = own.as_deref().unwrap_or(type_args);
+    let ty = cx.subst(d.ty, type_args);
+    let mut fcx = detached(cx, d.module, caller);
+    // The function's own names, where the default writes one (`f as (x: T) => string`).
+    let named = d.names.iter().cloned().zip(type_args.iter().copied());
+    fcx.env.locals = named.collect();
+    fcx.expr_coerce(d.value, ty, Want::Move)
+}
+
+/// Does `h` hold a closure?
+fn holds_closure(h: &crate::hir::Expr) -> bool {
+    let mut found = false;
+    crate::visit::exprs_in(&mut h.clone(), &mut |e| {
+        found |= matches!(e.kind, crate::hir::ExprKind::Closure(_));
+    });
+    found
 }
 
 fn check_default(
@@ -274,7 +365,7 @@ impl super::FnCx<'_, '_> {
             scope.names.insert(name.name.clone(), local);
             self.rec_local_decl(local);
             if let Some(v) = trusted {
-                self.f.trusted_locals.insert(local, v);
+                self.f.trusted_locals.insert(local, (v, false));
             }
             out.push(crate::hir::Stmt {
                 kind: crate::hir::StmtKind::Let {
@@ -306,12 +397,29 @@ pub(crate) fn undefined_test(x: ast::Expr, span: velt_common::Span) -> ast::Expr
     })
 }
 
-/// The type of an arrow parameter written with only a default (`(digits = 2) => …`), as TS
-/// infers it.
-pub(crate) fn default_type(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId {
+/// The type of an arrow parameter written with only a default (`(digits = 2) => …`), for its
+/// callers: the `T` TypeScript infers, and they place the default (`arrow_defaults`; a call through
+/// `any`, `any_defaults::arrows`). A default that throws is applied by the arrow itself, whose
+/// errors its type names: its type is `T | undefined`, as the parser makes the type of one written
+/// `digits: T = 2` (`check_param_defaults`). A `T` that holds a `null` or an `undefined`, or is
+/// dynamic, stays.
+pub(crate) fn untyped_param(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId {
     let mut fcx = detached(cx, module, &[]);
     let h = fcx.expr(e, None, Want::Move);
-    fcx.widen_value(h).ty
+    let t = fcx.widen_value(h).ty;
+    let srcs = std::mem::take(&mut fcx.f.uncaught);
+    let plain = cx.dynamic(t).is_none()
+        && cx.ty.nothing_of(t).is_none()
+        && !cx.ty.is_bottom(t)
+        && !cx.ty.has_error(t);
+    let throws = plain && !srcs.is_empty() && {
+        let t = crate::throws::srcs_now(cx, &srcs);
+        t.is_some_and(|t| !cx.ty.is_bottom(t))
+    };
+    match throws && !is_undefined(e) {
+        true => cx.ty.option_of(t, crate::hir::Nothing::Undefined),
+        false => t,
+    }
 }
 
 pub(super) fn iface_defaults(cx: &mut Ctx, from: u32) {

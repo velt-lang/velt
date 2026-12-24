@@ -1,0 +1,128 @@
+// check: no leaks
+// `for await` over an array or a generator of plain values, or over promises: how many turns other
+// code gets before each round, at the end, and where the loop is left early, as in Node (#6187).
+type L = string[];
+const T = async (name: string, f: (l: L) => Promise<number | void>): Promise<void> => {
+  const log: L = [];
+  const tick = async (): Promise<void> => {
+    for (let i = 0; i < 14; i++) {
+      log.push("t" + i);
+      await null;
+    }
+  };
+  const r = f(log).then(
+    (v) => {
+      log.push("END" + (v ?? ""));
+    },
+    (e) => {
+      log.push("ERR " + (e as Error).message);
+    },
+  );
+  const t = tick();
+  await r;
+  await t;
+  console.log(name + ": " + log.join(" "));
+};
+const P = (v: number): Promise<number> => Promise.resolve(v);
+const later = async (v: number, n: number): Promise<number> => {
+  for (let i = 0; i < n; i++) {
+    await null;
+  }
+  return v;
+};
+const bad = async (n: number): Promise<number> => {
+  for (let i = 0; i < n; i++) {
+    await null;
+  }
+  throw new Error("bad");
+};
+await T("plain", async (l: L): Promise<number | void> => {
+  for await (const v of [1, 2]) {
+    l.push("v" + v);
+  }
+  l.push("done");
+});
+await T("empty", async (l: L): Promise<number | void> => {
+  for await (const v of [] as number[]) {
+    l.push("v" + v);
+  }
+  l.push("done");
+});
+await T("break", async (l: L): Promise<number | void> => {
+  for await (const v of [1, 2]) {
+    l.push("v" + v);
+    break;
+  }
+  l.push("done");
+});
+await T("return", async (l: L): Promise<number | void> => {
+  for await (const v of [1, 2]) {
+    l.push("v" + v);
+    return 7;
+  }
+});
+await T("throw", async (l: L): Promise<number | void> => {
+  for await (const v of [1, 2]) {
+    l.push("v" + v);
+    throw new Error("body");
+  }
+});
+await T("promises", async (l: L): Promise<number | void> => {
+  for await (const v of [P(1), later(2, 1), P(3)]) {
+    l.push("v" + v);
+  }
+  l.push("done");
+});
+await T("reject", async (l: L): Promise<number | void> => {
+  for await (const v of [P(1), bad(1), P(3)]) {
+    l.push("v" + v);
+  }
+  l.push("done");
+});
+
+function* g(l: L): Generator<number> {
+  try {
+    l.push("g1");
+    yield 1;
+    l.push("g2");
+    yield 2;
+    l.push("g3");
+  } finally {
+    l.push("gf");
+  }
+}
+
+await T("gen", async (l: L): Promise<number | void> => {
+  for await (const v of g(l)) {
+    l.push("v" + v);
+  }
+  l.push("done");
+});
+await T("genbreak", async (l: L): Promise<number | void> => {
+  for await (const v of g(l)) {
+    l.push("v" + v);
+    break;
+  }
+  l.push("done");
+});
+await T("genthrow", async (l: L): Promise<number | void> => {
+  for await (const v of g(l)) {
+    l.push("v" + v);
+    throw new Error("body");
+  }
+});
+await T("cont", async (l: L): Promise<number | void> => {
+  for await (const v of [1, 2]) {
+    if (v === 1) {
+      continue;
+    }
+    l.push("v" + v);
+  }
+  l.push("done");
+});
+await T("set", async (l: L): Promise<number | void> => {
+  for await (const v of new Set([1])) {
+    l.push("v" + v);
+  }
+  l.push("done");
+});

@@ -145,14 +145,40 @@ impl Ctx<'_> {
     /// Is every named member of object type `tag` (written as `fields`) assignable to the index
     /// signature's values `v`? Reports each one that is not (TypeScript's TS2411).
     fn named_members_fit(&mut self, tag: TyId, fields: &[ast::ObjectTypeField], v: TyId) -> bool {
+        let misfits = self.named_member_misfits(tag, v);
+        for (name, read) in &misfits {
+            let span = fields
+                .iter()
+                .find(|f| f.name.name == *name)
+                .map_or(fields[0].name.span, |f| f.name.span);
+            self.named_member_misfit(name, *read, v, span);
+        }
+        misfits.is_empty()
+    }
+
+    /// The error for member `name` of type `read`, which a record of `v` can't have.
+    pub(crate) fn named_member_misfit(&mut self, name: &str, read: TyId, v: TyId, span: Span) {
+        let (shown, values) = (self.display(read), self.display(v));
+        self.error(
+            Diagnostic::error(
+                format!("the member `{name}` of type `{shown}` is not assignable to the index signature's type `{values}`"),
+                span,
+            )
+            .with_note("every named member is also a key of the index signature, so its type must be one of the values' types (an optional member's includes `undefined`)"),
+        );
+    }
+
+    /// The members of object type `tag` whose type is not assignable to a record's values `v`,
+    /// with the type each reads as.
+    pub(crate) fn named_member_misfits(&mut self, tag: TyId, v: TyId) -> Vec<(String, TyId)> {
         if matches!(
             self.dynamic(v),
             Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
         ) {
-            return true;
+            return vec![];
         }
         let TyKind::Adt(d, _) = self.ty.kind(tag) else {
-            return true;
+            return vec![];
         };
         let members: Vec<(String, TyId, bool)> = match self.adt(*d) {
             Some(a) => a
@@ -160,9 +186,9 @@ impl Ctx<'_> {
                 .iter()
                 .map(|f| (f.name.clone(), f.ty, f.optional))
                 .collect(),
-            None => return true,
+            None => return vec![],
         };
-        let mut ok = true;
+        let mut out = vec![];
         for (name, ty, optional) in members {
             let read = match optional {
                 true => {
@@ -174,21 +200,9 @@ impl Ctx<'_> {
             if self.ty.has_error(read) || self.form_assignable(read, v) {
                 continue;
             }
-            ok = false;
-            let span = fields
-                .iter()
-                .find(|f| f.name.name == name)
-                .map_or(fields[0].name.span, |f| f.name.span);
-            let (shown, values) = (self.display(read), self.display(v));
-            self.error(
-                Diagnostic::error(
-                    format!("the member `{name}` of type `{shown}` is not assignable to the index signature's type `{values}`"),
-                    span,
-                )
-                .with_note("every named member is also a key of the index signature, so its type must be one of the values' types (an optional member's includes `undefined`)"),
-            );
+            out.push((name, read));
         }
-        ok
+        out
     }
 }
 

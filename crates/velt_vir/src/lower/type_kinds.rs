@@ -3,6 +3,7 @@
 //! and whether `T | null` of it is one word with null for none (the null niche, types.rs).
 
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
+use velt_sema::Walked;
 
 use super::whole::Whole;
 use super::{ice, Cx};
@@ -428,5 +429,100 @@ impl ThisUses<'_, '_> {
             _ => {}
         }
         super::frame_envs::children(e, &mut |x| self.expr(x));
+    }
+}
+
+impl Cx<'_> {
+    /// Does `t` mention a type parameter?
+    pub(super) fn mentions_params(&self, t: TyId) -> bool {
+        self.mentions_params_in(t, &mut Walked::default())
+    }
+
+    fn mentions_params_in(&self, t: TyId, walked: &mut Walked<()>) -> bool {
+        // A type walked before mentions none: the first one found ends the walk.
+        if walked.known(t).is_some() {
+            return false;
+        }
+        let mut any = |ts: &[TyId]| ts.iter().any(|x| self.mentions_params_in(*x, walked));
+        let found = match self.types.kind(t) {
+            TyKind::Param(_) => true,
+            TyKind::Adt(_, ts) | TyKind::Dyn(_, ts) | TyKind::Tuple(ts) | TyKind::Op(_, ts) => {
+                any(ts)
+            }
+            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => any(&[*e]),
+            TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => any(&[*a, *b]),
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                ..
+            } => any(params) || any(&[*ret, *throws]),
+            _ => false,
+        };
+        walked.done(t, ());
+        found
+    }
+
+    /// [`subst`](Self::subst) without canonicalizing.
+    pub(super) fn subst_raw(&mut self, t: TyId, targs: &[TyId]) -> TyId {
+        if targs.is_empty() {
+            return t;
+        }
+        self.subst_in(t, targs, &mut Walked::default())
+    }
+
+    fn subst_in(&mut self, t: TyId, targs: &[TyId], walked: &mut Walked<TyId>) -> TyId {
+        if let Some(r) = walked.known(t) {
+            return r;
+        }
+        let r = self.subst_of(t, targs, walked);
+        walked.done(t, r);
+        r
+    }
+
+    fn subst_of(&mut self, t: TyId, targs: &[TyId], walked: &mut Walked<TyId>) -> TyId {
+        // A placeholder (shape/) is a type argument, not a parameter: it stays.
+        if self.is_ph(t) {
+            return t;
+        }
+        let mut s = |cx: &mut Self, x: TyId| cx.subst_in(x, targs, walked);
+        let k = match self.kind(t) {
+            TyKind::Param(n) => {
+                return *targs
+                    .get(n as usize)
+                    .unwrap_or_else(|| ice(format_args!("type parameter #{n} has no argument")))
+            }
+            TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|&a| s(self, a)).collect()),
+            TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|&a| s(self, a)).collect()),
+            TyKind::Op(o, args) => {
+                let op = TyKind::Op(o, args.iter().map(|&a| s(self, a)).collect());
+                let op = self.intern(op);
+                if self.mentions_params(op) {
+                    return op;
+                }
+                return self.reduce_op(op);
+            }
+            TyKind::Array(e) => TyKind::Array(s(self, e)),
+            TyKind::Map(k, v) => TyKind::Map(s(self, k), s(self, v)),
+            TyKind::Tuple(es) => TyKind::Tuple(es.iter().map(|&a| s(self, a)).collect()),
+            TyKind::Option(e, n) => TyKind::Option(s(self, e), n),
+            TyKind::Result(a, b) => TyKind::Result(s(self, a), s(self, b)),
+            TyKind::Promise(v, e) => TyKind::Promise(s(self, v), s(self, e)),
+            TyKind::Shared(e) => TyKind::Shared(s(self, e)),
+            TyKind::Ptr(e) => TyKind::Ptr(s(self, e)),
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                rest,
+            } => TyKind::FnPtr {
+                params: params.iter().map(|&a| s(self, a)).collect(),
+                ret: s(self, ret),
+                throws: s(self, throws),
+                rest,
+            },
+            _ => return t,
+        };
+        self.intern(k)
     }
 }
