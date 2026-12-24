@@ -8,8 +8,10 @@
 //! the error reaches that `catch`. The `TypeError` of a refused write or `delete` also leaves a
 //! function that throws it, without a `catch` of its own (`FnLower::leaves_with_faults`). Every
 //! other call is the code it was.
+//!
+//! The `RangeError`s of std's methods (`RANGE_FAULTS`, #4186: `s.repeat(-1)`) go the same way.
 
-use velt_sema::hir::{self, DefId, TyId};
+use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::{FnLower, ScopeKind};
 use crate::vir::Operand;
@@ -27,8 +29,12 @@ impl FnLower<'_, '_> {
         if !self.user_body || self.dead() {
             return None;
         }
-        let variant = velt_common::std_hooks::fault_variant(name)?;
-        let v = self.cx.std_hook_if_loaded(variant)?;
+        use velt_common::std_hooks::{fault_variant, range_fault};
+        let v = match range_fault(name) {
+            // Checked where sema found such a call in a `try`.
+            Some(f) => self.cx.std_hook_live(f.variant)?,
+            None => self.cx.std_hook_if_loaded(fault_variant(name)?)?,
+        };
         let throws = self.cx.call_sig(self.cx.fn_def(v)).1?;
         let refuses = velt_common::std_hooks::refused_trap(name).is_some();
         let leaves = || self.leaves_with_faults().filter(|_| refuses);
@@ -67,9 +73,14 @@ impl FnLower<'_, '_> {
 
     /// Do functions `a` and `b` take their parameters the same ways (the hook table holds both
     /// to the same modes; this keeps a call of one lowered as the other's sound regardless)?
+    /// A number's method borrows its `this`, which is passed as a hook's number is.
     fn same_modes(&self, a: DefId, b: DefId) -> bool {
         let modes = |d: DefId| -> Vec<hir::PassMode> {
-            (self.cx.fn_def(d).params.iter()).map(|p| p.mode).collect()
+            let mode = |p: &hir::Param| match self.cx.kind(p.ty) {
+                TyKind::Int(_) | TyKind::Float(_) if p.mode == PassMode::Borrow => PassMode::Copy,
+                _ => p.mode,
+            };
+            self.cx.fn_def(d).params.iter().map(mode).collect()
         };
         modes(a) == modes(b)
     }

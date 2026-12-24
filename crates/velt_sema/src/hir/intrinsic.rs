@@ -11,13 +11,13 @@ pub enum Intrinsic {
     PrintErr,
     /// 1 int/float/bool/Str arg → owned `Str` (JS float formatting: `1`, `1.5`, `NaN`).
     ToString,
-    /// `(e: borrow T) -> string` (`errorText`): what the report of `e` thrown and not caught writes
-    /// after `Uncaught ` and before the location: Node's header for an `Error` (`ParseError: bad`),
-    /// any other value as `console.log` prints it. `velt/test` reports a failed test with it.
+    /// `(e: borrow T) -> string` (`errorText`): what an uncaught report writes for `e`: Node's header
+    /// for an `Error` (`ParseError: bad`), else what `console.log` prints. For `velt/test`.
     ErrorText,
-    /// `() -> string` (`throwLoc`): ` at <path>:<line>:<col>` of the last `throw` on this thread,
-    /// as an uncaught report ends, or `""` when not known (read it first thing in the `catch`).
+    /// `() -> string` (`throwLoc`): ` at <path>:<line>:<col>` of this thread's last `throw`, or `""`.
     ThrowLoc,
+    /// `(e: T) -> never` (`uncaught`): the report of `e` thrown and not caught, then exit 1.
+    Uncaught,
     /// `(x: borrow T) -> string` (`inspect`): Node's `util.inspect(x)` (`'a'`, `[ 1, 2 ]`, `{ a: 1
     /// }`: as `console.log` prints it in an array), for messages with values (a failed `assertEq`).
     Inspect,
@@ -97,31 +97,30 @@ pub enum Intrinsic {
     /// std only (std/collections/btree): `(xs: borrow T[], i: usize)`, a hint that `xs[i]` is read
     /// soon, so the CPU starts loading its cache line. Not bounds-checked: a prefetch never faults;
     /// an index past the end wastes it. Lowered to the `velt_simd_prefetch` extern of the element's
-    /// address (rt_abi.md "SIMD"): `llvm.prefetch` in LLVM, nothing in Cranelift. Additive.
+    /// address (rt_abi.md "SIMD"), nothing in Cranelift. Additive.
     ArrayPrefetch,
     /// std only (std/collections/btree): `(xs (modified), lo: usize, hi: usize)`, rotates
     /// `xs[lo..=hi]` one slot up (`xs[hi]` moves to `lo`) by one `memmove` (`hi` bounds-checked;
-    /// nothing when `lo >= hi`). A permutation: every element stays owned once, so it moves
-    /// elements of any type, where a loop of moves would count or check each one. Additive.
+    /// nothing when `lo >= hi`): a permutation, so every element stays owned once. Additive.
     ArrayRotateRight,
     /// std only: as `ArrayRotateRight`, one slot down: the element at `lo` moves to `hi`. Additive.
     ArrayRotateLeft,
-    /// std only (`xs.swapIn`, std/prelude/array_nested.velt): `(xs: T[][] (modified), a: usize, i:
-    /// usize, b: usize, j: usize)`, exchanges `xs[a][i]` and `xs[b][j]` (all four bounds-checked):
-    /// the bits of two elements, nothing copied or dropped, also between two inner arrays, which
-    /// one call may not otherwise change both of. Additive.
+    /// std only (`xs.swapIn`, std/prelude/array_nested.velt): `(xs: T[][] (modified), a, i, b, j:
+    /// usize)`, exchanges the bits of `xs[a][i]` and `xs[b][j]` (all four bounds-checked), also of
+    /// two inner arrays, which one call may not otherwise change both of. Additive.
     ArraySwapNested,
     /// `xs.subarray(begin, end)` as a C or host function buffer argument: a borrowed view, no
     /// copy (details: hir_encodings.md). Additive (#1718).
     Subarray,
     /// `(i64) -> i64`, the value itself: the `compareTo` call of an ordering operator on a type
-    /// parameter (`a < b` with `T extends Comparable<T>`, sema's `compare_via`), marked so that
-    /// lowering compares a float `T` directly (NaN unordered, as JS's `<`). A `compareTo` call the
-    /// program writes (`a.compareTo(b) < 0`) is not marked and keeps NaN ordered.
+    /// parameter (`a < b` with `T extends Comparable<T>`, sema's `compare_via`): lowering compares a
+    /// float `T` directly (NaN unordered, as JS's `<`), unlike in a `compareTo` the program writes.
     ParamOrdering,
     /// `(x: borrow T) -> u64` compiler-generated hash matching `KeyEq` (`Map`/`Set` keys): numbers,
     /// bool and strings by value, objects by identity, unions, options and tuples part by part
     Hash,
+    /// `(x: borrow T, secret: u64) -> u64`, `Hash` by a map's secret, a string's made with it.
+    HashBySecret,
     /// `(a: borrow T, b: borrow T) -> bool` JS SameValueZero (`keyEq`, `Map`/`Set` keys): `Same`,
     /// but float `NaN` equals itself and `0` equals `-0`; objects by identity (as `Hash` does).
     KeyEq,
@@ -239,9 +238,10 @@ pub enum Intrinsic {
     /// primitive? Only in a type predicate's condition (hir_encodings.md, same section).
     MayHoldPrimitive,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, a constant: is the type `T` is
-    /// instantiated with `any`, `unknown` or `object`? The probe is not evaluated. The condition of
-    /// the `if` that writes a `T` value's text (hir_encodings.md "Text of a type parameter").
+    /// instantiated with `any`, `unknown` or `object`? (hir_encodings.md "Text of a type parameter")
     HoldsDynamic,
+    /// `(probe: borrow T) -> bool`, as `HoldsDynamic`: may a `T` be a string?
+    HoldsString,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, `HoldsDynamic` or `T` a class: the
     /// condition of the text of a `T` value in a string `+`, which asks a class instance for its
     /// `valueOf()` first. The probe is not evaluated.
@@ -586,7 +586,7 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorDispose<T, E>(g (modified))`: `AsyncGeneratorReturn` for its drop,
     /// which awaits nothing: cleanup that would `await` is cancelled (hir_encodings.md).
     AsyncGeneratorDispose,
-    /// std only: `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)?
+    /// `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)? `(true)`: or a drop.
     GeneratorClosing,
     /// std only: `generatorDispose<T, E, N>(g (modified)): u32`: `GeneratorReturn` for its drop.
     GeneratorDispose,
@@ -708,7 +708,7 @@ pub enum Intrinsic {
     AnyDelete,
     /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`. Additive.
     AnyPromise,
-    /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic. Additive.
+    /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic (of a type parameter: `, true`).
     AnyIsPromise,
     /// std only: `(name: string literal) -> bool`, a constant: can the program call array method
     /// `name` through `any`, so its generic algorithm on a proxy can run (velt/lang/proxy/array)?
@@ -769,8 +769,7 @@ pub enum Intrinsic {
     /// for `null` / `undefined` or a value not supported yet. Sets `Program::dyn_members`.
     AnyKeys,
     /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
-    /// object type `def`, `keys` being its keys in declaration order (hir_encodings.md).
-    /// Additive (#1593).
+    /// object type `def`, `keys` being its keys in declaration order (#1593, hir_encodings.md).
     KeysInOrder(super::DefId),
     /// `(x: borrow T) -> u64` (`__keyOrder(x)`): the key order word of `x`, a value of a struct or
     /// object type (#1593); `(x: borrow T, k: u64) -> u64` (`__keyOrder(x, k)`), also for a class:
@@ -790,6 +789,7 @@ pub enum Intrinsic {
     /// integer literals in range (sema checks them), so they are part of the operation: lowering
     /// calls the `velt_simd_<T>_shuffle_<i0>_<i1>…` extern (`velt_vir::simd`).
     SimdShuffle(super::SimdTy, [u8; 16]),
+    WorkerInstall, // std's `installOnWorkers`: a copy per worker (#5224, hir_encodings.md).
     /// `(library: string) -> usize` (`nativeThreads`, velt/ffi's async C calls, #2187 step 6b):
     /// the most threads the pool of C library `library` runs as the manifests set it (the
     /// root's `nativeThreads`, else the package's `native.c.<lib>.threads`), 0 where neither

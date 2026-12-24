@@ -15,13 +15,22 @@ pub fn doc_command(args: &DocArgs) -> Result<(), String> {
     if args.format == DocFormat::Types {
         return types_command(args);
     }
-    let (title, intro, inputs, default_out) = collect(args)?;
+    let Collected {
+        title,
+        version,
+        intro,
+        inputs,
+        default_out,
+    } = collect(args)?;
     if inputs.is_empty() {
         return Err("no .velt, .ts or .tsx files to document".into());
     }
     let plural = if inputs.len() == 1 { "" } else { "s" };
     let written = if args.format == DocFormat::Json {
-        let json = velt_doc::api_json(&title, &inputs);
+        let json = match &version {
+            Some(v) => velt_doc::package_json(&title, v, &inputs),
+            None => velt_doc::api_json(&title, &inputs),
+        };
         let file = match &args.output {
             Some(out) if out.as_os_str() == "-" => {
                 print!("{json}");
@@ -35,6 +44,8 @@ pub fn doc_command(args: &DocArgs) -> Result<(), String> {
         file
     } else {
         let out = args.output.clone().unwrap_or(default_out);
+        // On every page: a package's name alone may look like a module of std's.
+        let title = version.map_or(title.clone(), |v| format!("{title} {v}"));
         velt_doc::write_api_docs(&title, &intro, &inputs, &out)?
     };
     eprintln!(
@@ -87,7 +98,15 @@ fn under(base: &str, inputs: Vec<Input>) -> Vec<Input> {
         .collect()
 }
 
-type Collected = (String, String, Vec<Input>, PathBuf);
+/// What to document, and as what.
+struct Collected {
+    title: String,
+    /// A package's version.
+    version: Option<String>,
+    intro: String,
+    inputs: Vec<Input>,
+    default_out: PathBuf,
+}
 
 fn collect(args: &DocArgs) -> Result<Collected, String> {
     let default_out = PathBuf::from("target").join("doc");
@@ -97,24 +116,26 @@ fn collect(args: &DocArgs) -> Result<Collected, String> {
         let intro =
             "`import { … } from \"velt/<module>\"`; `std/prelude/*` is available everywhere.";
         let inputs = under("std", velt_doc::inputs_from_dir(&root, "std")?);
-        return Ok((
-            "Velt standard library".into(),
-            intro.into(),
+        return Ok(Collected {
+            title: "Velt standard library".into(),
+            version: None,
+            intro: intro.into(),
             inputs,
             default_out,
-        ));
+        });
     }
     if !args.paths.is_empty() {
         let mut inputs = vec![];
         for p in &args.paths {
             inputs.extend(inputs_for_path(p)?);
         }
-        return Ok((
-            "API documentation".into(),
-            String::new(),
+        return Ok(Collected {
+            title: "API documentation".into(),
+            version: None,
+            intro: String::new(),
             inputs,
             default_out,
-        ));
+        });
     }
     let root = Project::current_root()?;
     let manifest = vpm::Manifest::from_dir(&root)?;
@@ -129,8 +150,17 @@ fn collect(args: &DocArgs) -> Result<Collected, String> {
             i
         })
         .collect();
-    let intro = format!("Version {}.", manifest.package.version);
-    Ok((name, intro, inputs, root.join("target").join("doc")))
+    let intro = match name.starts_with("velt/") {
+        true => "A package, not part of the standard library: add it with `velt add`.",
+        false => "",
+    };
+    Ok(Collected {
+        title: name,
+        version: Some(manifest.package.version),
+        intro: intro.into(),
+        inputs,
+        default_out: root.join("target").join("doc"),
+    })
 }
 
 fn inputs_for_path(path: &Path) -> Result<Vec<Input>, String> {
