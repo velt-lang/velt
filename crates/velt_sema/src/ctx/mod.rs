@@ -104,6 +104,10 @@ pub(crate) struct Ctx<'m> {
     /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
     /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
+    /// A function checked so far takes the arguments kept for its `never` parameters
+    /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
+    /// all of std is.
+    pub takes_never: bool,
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
@@ -377,6 +381,8 @@ pub(crate) struct Ctx<'m> {
     /// Types whose field defaults are checked (or being checked): checked up front, or on first
     /// use by a `new` or struct literal in a default checked before them.
     pub field_defaults_checked: FxHashSet<DefId>,
+    /// The class fields without a written type (`crate::field_inference`).
+    pub(crate) field_inference: crate::field_inference::FieldInference<'m>,
     /// Closure counters per top-level function name.
     pub closure_counts: FxHashMap<String, u32>,
     /// Closures a rolled-back check created, by name: the check that creates them again reuses
@@ -433,6 +439,9 @@ pub(crate) struct Ctx<'m> {
     /// there (`throws::any_call_fns`), and the functions one leaves uncaught.
     pub any_off_catches: FxHashSet<Span>,
     pub any_off_fns: FxHashSet<DefId>,
+    /// The closures with a call through `any` whose error their function type can't take
+    /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
+    pub any_kept_fns: FxHashSet<DefId>,
     /// Where the `catch` clauses checked are, but for std's.
     pub catch_spans: FxHashSet<Span>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
@@ -695,6 +704,9 @@ pub(crate) struct Ctx<'m> {
     /// Integer types decided for locals declared from literals, by function and declaration
     /// span (`body::literal_locals`).
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
+    /// The unions of the object literals a function of the program returns, in which a field one of
+    /// them leaves out reads as `undefined`.
+    pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
     /// The `f32`s joined with numbers (`body::number_reads`).
     pub number_joins: crate::body::number_reads::NumberJoins,
     /// What the last check of a body found about those locals.

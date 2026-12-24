@@ -25,12 +25,21 @@ impl FnCx<'_, '_> {
             crate::any::Dynamic::Any => self.symbol_key_of(lhs),
             _ => None,
         };
-        if let Some(name) = name.filter(|_| self.uses_proxy()) {
+        // So does a record's table of symbol keys, for a program's own symbols (#5353).
+        let own = |n: &String| self.uses_proxy() || super::dynamic_write::own_symbol_key(n);
+        if let Some(name) = name.filter(own) {
             self.note_dyn_members();
             let name = super::setters::synth(ast::ExprKind::Lit(ast::Lit::Str(name)), lhs.span);
             let (o, k) = (ty::Any::of(rhs.clone()), ty::Symbol::of(lhs.clone()));
             let name = ty::Str::of(name);
-            return Some(hooks::any_has_sym(o, name, k).check(self, span));
+            let call = match self.uses_proxy() {
+                true => hooks::any_has_sym(o, name, k),
+                false => {
+                    self.demand_any_sym();
+                    hooks::any_has_sym_plain(o, name, k)
+                }
+            };
+            return Some(call.check(self, span));
         }
         let k = match self.symbol_key_of(lhs) {
             Some(name) => self.str_lit(&name, lhs.span),

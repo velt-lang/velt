@@ -239,7 +239,9 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         return;
     }
     // The `any` calls through `any` add (`any_calls::any_call_report`).
-    if kind != FnKind::Closure && cx.any_call_report(span, m, allowed) {
+    if kind == FnKind::Closure {
+        cx.note_clause_any(span, m, allowed);
+    } else if cx.any_call_report(span, m, allowed) {
         return;
     }
     // A `ReferenceError` of a `const` read before its declaration: checked again with those
@@ -273,9 +275,12 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
             matched &= !cx.any_calls_flagged();
         }
         // An executor that calls a function value whose set, an error-set variable, holds the
-        // `any` of calls through `any`: the promise's site takes the solved set. (Any other
-        // error is reported, and the program checked again without variables.)
-        if !matched && !sites.is_empty() && cx.any_calls_flagged() && Some(m) == cx.any_type() {
+        // `any` of calls through `any`, or an error in a program that counts what a proxy's traps
+        // throw: the promise's site takes the solved set. (Any other error is reported, and the
+        // program checked again without variables; with the traps' it would be checked again
+        // without those, `proxy_fields`.)
+        let any = cx.any_calls_flagged() && Some(m) == cx.any_type();
+        if !matched && !sites.is_empty() && (any || cx.fn_sites.proxy_fields) {
             matched = solved(cx, own).is_some_and(|own| {
                 cx.storing_at(stored_at, |cx| seed_sites(cx, d, used_as, own, &sites))
             });
@@ -484,7 +489,7 @@ fn seed_sites(cx: &mut Ctx, d: DefId, used_as: TyId, own: TyId, sites: &[Span]) 
 }
 
 /// The function type closure `d` has (with the errors it may throw).
-fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
+pub(crate) fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
     let f = cx.fn_info(d);
     let (params, ret, is_async) = (
         f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),

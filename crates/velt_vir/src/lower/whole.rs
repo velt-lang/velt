@@ -89,6 +89,7 @@ questions! {
         any_calls_throw: bool,
         proxy_field_errors: bool,
         any_generators: bool,
+        closes_delegates: bool,
         c_callbacks: bool,
         void_members_kept: bool,
     }

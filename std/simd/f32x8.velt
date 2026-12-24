@@ -177,6 +177,7 @@ export struct f32x8 {
 // `Math`'s functions (velt/simd/math, which has those of `f32x4`). They are here and not there
 // because a module that adds to a struct of another can't be loaded in the middle of a check
 // (velt_loader std_index): a program with TLS would be checked twice.
+
 extend f32x8 {
   /** `e` to the power of each lane: `Math.exp(x)` lane by lane, the same bits. */
   @inline("always")

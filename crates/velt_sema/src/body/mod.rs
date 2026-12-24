@@ -44,6 +44,7 @@ mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod cast_narrowed;
 mod checked_copies;
 pub(crate) mod closure_arrays;
 mod closure_assigned;
@@ -92,6 +93,8 @@ pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
 mod local_kind;
 mod lock_copy;
+mod loop_facts;
+use loop_facts::LoopCx;
 pub(crate) mod number_reads;
 mod type_guards;
 mod weak_copy;
@@ -104,10 +107,12 @@ pub(crate) use lock_copy::{
 pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_as, Held};
 mod chain_facts;
 mod literal_patterns;
+pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
 pub(crate) mod moved_const;
+mod moved_elements;
 mod must_return;
 pub(crate) mod narrow;
 mod narrow_falsy;
@@ -174,9 +179,9 @@ pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
 pub(crate) use local_kind::LocalKind;
-pub(crate) use once_errors::field_defaults;
+pub(crate) use once_errors::{field_defaults, field_init_type};
 pub(crate) use pattern_defaults::UNDEFINED_OR;
-pub(crate) use scopes::{Adopted, CaptureCx, LoopCx, Scope, ADOPT_LABEL};
+pub(crate) use scopes::{Adopted, CaptureCx, Scope, ADOPT_LABEL};
 
 /// What the consumer of an expression's value does with it (only matters for non-Copy types).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,6 +219,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The function whose body is being checked, if it is a declared function (for a nested
     /// one, `Ctx::enclosing_class` gives the class whose body it is in).
     pub body_def: Option<DefId>,
+    /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
+    pub moves: std::cell::OnceCell<bool>,
     /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
     pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
@@ -339,9 +346,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
     pub proxy_field_spans: rustc_hash::FxHashSet<Span>,
-    /// The array literals of object literals that the first element's type did not fit
-    /// (`expr::differing_objects`).
-    pub differing: rustc_hash::FxHashSet<Span>,
+    pub object_elems: expr::ObjectElems,
     /// What scans of each arrow's syntax found (`arrow_scans`).
     pub arrow_scans: arrow_scans::ArrowScans,
     /// Checking an expression outside any body (a field initializer, a parameter default, a
@@ -412,8 +417,11 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A variable read that a null or truthiness test makes (`if (x)`, `x == null`): it reads
     /// the variable as it is, without the check `checked_narrowed_read` adds.
     pub raw_read: Option<Span>,
-    /// The `for` loops whose start value tells nothing of their variables (`for_start`).
-    pub widened_loops: rustc_hash::FxHashSet<Span>,
+    /// By loop, the variables that lose in it what was known before it (`loop_facts`).
+    pub widened_loops: rustc_hash::FxHashMap<Span, Vec<String>>,
+    /// The next loop entered leaves what its `continue`s and `break`s know in `loop_exits`.
+    pub asks_exits: bool,
+    pub loop_exits: Option<loop_facts::LoopExits>,
     /// The array elements that did not fit the type the first one gave, with that type
     /// (`mixed_elem`).
     pub checked_alone: rustc_hash::FxHashSet<(Span, TyId)>,
@@ -577,6 +585,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             value_context: FxHashMap::default(),
             owner: None,
             body_def: None,
+            moves: Default::default(),
             asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
@@ -645,7 +654,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             rethrow_types: FxHashMap::default(),
             rethrow_spans: Default::default(),
             proxy_field_spans: Default::default(),
-            differing: Default::default(),
+            object_elems: Default::default(),
             arrow_scans: Default::default(),
             detached: false,
             immediate_hint: None,
@@ -672,6 +681,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             refused_reads: vec![],
             raw_read: None,
             widened_loops: Default::default(),
+            asks_exits: false,
+            loop_exits: None,
             checked_alone: Default::default(),
             chain_nothing: false,
             test_span: None,

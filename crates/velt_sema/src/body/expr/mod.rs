@@ -100,10 +100,12 @@ mod division;
 mod dom_globals;
 mod dom_values;
 pub(crate) mod downcast;
+pub(crate) use differing_objects::{is_object_literal, ObjectElems};
 mod dynamic;
 mod dynamic_arith;
 mod dynamic_compare;
 mod dynamic_concat;
+mod dynamic_delete;
 mod dynamic_discriminants;
 mod dynamic_enum;
 mod dynamic_fill;
@@ -122,6 +124,7 @@ mod dynamic_write_views;
 mod elem_from_any;
 mod element_store;
 mod element_value;
+mod enum_values;
 mod env_globals;
 mod generic_dynamic;
 mod identity_eq;
@@ -132,6 +135,7 @@ mod overload_set_casts;
 mod overload_sets;
 mod plain_try;
 mod proxy_getters;
+mod shared_props;
 mod static_call;
 mod storage_floats;
 mod to_primitive_text;
@@ -301,6 +305,7 @@ mod proxy_call;
 mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
 mod proxy_record_errors;
+mod proxy_refusals;
 mod proxy_trap_adapt;
 mod push_held;
 mod push_items;
@@ -469,6 +474,8 @@ impl FnCx<'_, '_> {
         let h = self.collapse_dynamic_option(h);
         // A generic union holding `null` / `undefined` through a member, in its written form.
         let h = self.flatten_hidden_nothings(h);
+        // A string a test found to be an enum's member, where one is wanted (`enum_values`).
+        let h = self.tested_enum(e, h, exp);
         // The operand of a reflective operation sees a class instance brand's class.
         let h = match !self.instance_args.is_empty() && self.instance_args.contains(&e.id) {
             true => self.unbrand_instance(h),
