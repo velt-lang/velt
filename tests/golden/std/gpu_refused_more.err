@@ -147,6 +147,7 @@ gpu_refused_more.velt:243:13: error: `p4` takes an array whose element is of typ
   = note: `p4` is marked `@gpu`
 
 gpu_refused_more.velt:246:13: error: `p5` has a parameter that is a tuple: this can't run on the graphics card
+  = note: write a `struct` for the numbers: a function can return one
   = note: `p5` is marked `@gpu`
 
 gpu_refused_more.velt:248:1: error: `text` returns something that is a string: this can't run on the graphics card

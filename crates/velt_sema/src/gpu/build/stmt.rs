@@ -137,7 +137,10 @@ impl Builder<'_, '_> {
                 self.emit(StmtKind::Continue);
                 Ok(())
             }
-            S::Block(b) => self.stmts(b),
+            S::Block(b) => {
+                self.note_count(s);
+                self.stmts(b)
+            }
         }
     }
 
@@ -190,6 +193,9 @@ impl Builder<'_, '_> {
             self.is_line(v, &i.e);
             self.emit(StmtKind::Let(v, Some(i.e)));
             self.f.slots.insert(l, Slot::Var(v));
+            return Ok(());
+        }
+        if init.is_some_and(|e| self.declare_count(l, e) || self.declare_place(l, e)) {
             return Ok(());
         }
         let ty = match self.plain_ty(local.ty) {
@@ -261,17 +267,13 @@ impl Builder<'_, '_> {
 
     /// `let [a, b] = [x, y]`: a variable for each, all values evaluated first.
     fn declare_parts(&mut self, pat: &hir::Pat, init: &hir::Expr) -> R<()> {
+        self.bad_names(pat);
         if let PatKind::Adt { fields } = &pat.kind {
             return self.declare_fields(fields, init);
         }
         let (PatKind::Tuple(pats), H::Tuple(inits)) = (&pat.kind, &init.kind) else {
             return Err(self.refuse_value(init));
         };
-        for p in pats {
-            if let PatKind::Binding(l, _) = p.kind {
-                self.f.slots.insert(l, Slot::Bad);
-            }
-        }
         let vals = self.values(inits.iter())?;
         for (p, v) in pats.iter().zip(vals) {
             match p.kind {
@@ -435,8 +437,20 @@ impl Builder<'_, '_> {
             broken: false,
             split: false,
         });
+        let count = self.counting(step);
+        if let Some((v, c)) = count {
+            self.bound(v, c.most);
+        }
         let body = self.block(body);
+        if let Some((v, _)) = count {
+            self.bound(v, None);
+        }
         let step = match step {
+            Some(_) if count.is_some_and(|(_, c)| c.wide) => {
+                let (v, _) = count.expect("ICE: it counts");
+                self.f.at = at;
+                self.apart(|s| s.count_on(v)).map(|(made, ())| made)
+            }
             Some(e) => {
                 self.f.at = Some(e.span).filter(|s| s.hi > s.lo).or(at);
                 self.apart(|s| s.value_stmt(e)).map(|(made, ())| made)
