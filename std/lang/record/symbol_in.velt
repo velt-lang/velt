@@ -5,11 +5,16 @@
 // in any_syms.velt and reflect.velt.
 
 import "velt/lang/record/symbols";
-import { RECORD_HAS_SYM } from "velt/lang/hooks/keys";
+import { RECORD_GET_SYM, RECORD_HAS_SYM } from "velt/lang/hooks/keys";
 
 /** `KEY in x` of an `any` `x` holding the record `r`, with a well-known symbol (velt_vir `any_has.rs`). */
 export function recordSymbolIn<V>(r: Record<string, V>, key: symbol): bool {
   return r[RECORD_HAS_SYM](key);
+}
+
+/** The value of the symbol key `key` of the record `r`, for a field it names of an object filled from `r`. */
+export function recordSymbolGet<V>(r: Record<string, V>, key: symbol): any {
+  return r[RECORD_GET_SYM](key);
 }
 
 /** Whether the record has the symbol key `args[0]`. */

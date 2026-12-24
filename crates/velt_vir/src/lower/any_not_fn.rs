@@ -178,7 +178,7 @@ impl FnLower<'_, '_> {
     /// can hold one as it is typed. A module state initializer's scope, or none, stops the
     /// search: the error would leave the function, which it never does (module docs). So does
     /// a `catch` that takes nothing: an outer one would skip its body.
-    fn type_error_routed(&mut self) -> Option<(hir::DefId, TyId)> {
+    pub(super) fn type_error_routed(&mut self) -> Option<(hir::DefId, TyId)> {
         if self.dead() || !(self.user_body || self.cast_routes) {
             return None;
         }
