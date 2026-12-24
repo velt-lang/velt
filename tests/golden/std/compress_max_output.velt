@@ -1,0 +1,73 @@
+// check: no leaks
+// `maxOutputLength` of `gunzip`, `inflate`, `inflateRaw`, `inflateHttp` and `brotliDecompress`: input
+// that decodes to more bytes is an error with Node's message, also in the second member of a gzip
+// stream and when the trailer claims less; as many bytes are not. What Node takes as a limit.
+import {
+  brotliCompress,
+  brotliDecompress,
+  CompressError,
+  deflate,
+  deflateRaw,
+  gunzip,
+  gzip,
+  inflate,
+  inflateHttp,
+  inflateRaw,
+} from "velt/compress";
+
+function say(name: string, f: () => u8[] throws CompressError) {
+  try {
+    console.log(name, f().length);
+  } catch (e) {
+    console.log(name, e.message);
+  }
+}
+
+function main() {
+  const bytes: u8[] = new Array<u8>(100000).fill(97);
+  const g = gzip(bytes);
+  const br = brotliCompress(bytes);
+  const z = deflate(bytes);
+  const raw = deflateRaw(bytes);
+  for (const n of [1, 99999, 100000, 8589934592]) {
+    say(`gunzip ${n}`, () => gunzip(g, { maxOutputLength: n }));
+    say(`inflate ${n}`, () => inflate(z, { maxOutputLength: n }));
+    say(`inflateRaw ${n}`, () => inflateRaw(raw, { maxOutputLength: n }));
+    say(`inflateHttp ${n}`, () => inflateHttp(raw, { maxOutputLength: n }));
+    say(`brotliDecompress ${n}`, () => brotliDecompress(br, { maxOutputLength: n }));
+  }
+  // A limit is printed as it was given, and a large one with separators.
+  for (const n of [1.5, 0, -1, -5e9, 1e16, NaN, Infinity]) {
+    say(`limit ${n}`, () => gunzip(g, { maxOutputLength: n }));
+  }
+  say("brotli, limit 9.5", () => brotliDecompress(br, { maxOutputLength: 9.5 }));
+  say("no limit", () => gunzip(g, {}));
+
+  const two = g.concat(g);
+  say("two members, 150000", () => gunzip(two, { maxOutputLength: 150000 }));
+  say("two members, 200000", () => gunzip(two, { maxOutputLength: 200000 }));
+  // The length in the trailer says 160; the check before it is right.
+  const claims = g.slice(0);
+  claims[claims.length - 3] = 0;
+  claims[claims.length - 2] = 0;
+  say("claims less, 5000", () => gunzip(claims, { maxOutputLength: 5000 }));
+  say("claims less, 100000", () => gunzip(claims, { maxOutputLength: 100000 }));
+  say("cut short", () => gunzip(g.slice(0, g.length - 20), { maxOutputLength: 200000 }));
+  say("empty", () => gunzip([], { maxOutputLength: 1 }));
+  // Bytes with nothing to compress, in stored blocks.
+  const noise: u8[] = [];
+  let x: u32 = 1;
+  for (let i = 0; i < 70000; i++) {
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    noise.push(x as u8);
+  }
+  const stored = gzip(noise);
+  say("stored, 69999", () => gunzip(stored, { maxOutputLength: 69999 }));
+  say("stored, 70000", () => gunzip(stored, { maxOutputLength: 70000 }));
+  const kept = gunzip(stored, { maxOutputLength: 70000 });
+  console.log(kept.every((b, i) => b == noise[i]));
+}
+
+main();

@@ -1,0 +1,23 @@
+// A package's name is its import path (#6262): an import is of the dependency with the longest name
+// that starts it, by whole segments, and `velt/…` is std's unless a dependency has the name.
+import { who } from "acme";
+import { login } from "acme/auth";
+import { key } from "acme/auth/keys";
+import { store } from "acme/auth/keys/store";
+import { Session } from "acme/auth/session";
+import { author } from "acme/author";
+import { join } from "velt/path";
+import { route } from "velt/web";
+import { page } from "velt/web/Page";
+
+function main() {
+  console.log(who());
+  console.log(author);
+  const session: Session = login("ada");
+  console.log(session.shown());
+  console.log(key());
+  console.log(store);
+  console.log(route("home"));
+  console.log(page);
+  console.log(join("a", "b"));
+}

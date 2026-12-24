@@ -18,6 +18,11 @@ use crate::vir::{Terminator, Ty};
 impl Cx<'_> {
     /// Wrapper layout of throwing async function `def<targs>` and its inner-state field index.
     fn value_wrap(&mut self, def: DefId, targs: &[TyId], info: &AsyncInfo) -> (AggId, u32) {
+        let find = || self.find_value_wrap(def, targs, info);
+        crate::lower::record::answer("value_wrap", (def, targs), find)
+    }
+
+    fn find_value_wrap(&mut self, def: DefId, targs: &[TyId], info: &AsyncInfo) -> (AggId, u32) {
         let key = (def, targs.to_vec());
         if let Some(&w) = self.lay.value_wraps.get(&key) {
             return w;

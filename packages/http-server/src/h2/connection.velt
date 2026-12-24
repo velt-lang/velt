@@ -41,6 +41,7 @@ import { CLOSED, H2Stream } from "./stream";
 import { frames } from "./inbound";
 import { expire, startHandlers } from "./streams";
 import { linger } from "../linger";
+import { taken, takenOrDropped } from "../unsent";
 import { ReadDeadline } from "../read_deadline";
 import { waitForInput } from "./wait";
 import { copyBytes } from "../bytes";
@@ -72,7 +73,8 @@ export class H2Connection {
   /// Streams in use: in `streams`, or reset with their handler still running (the concurrency
   /// limit counts these).
   inUse: i64 = 0;
-  /// The earliest deadline of a request body still arriving (`MAX_TIME`: none).
+  /// The earliest deadline of a request body still arriving, or of a response body waiting for
+  /// window (`MAX_TIME`: none).
   nextDeadline: i64 = MAX_TIME;
   /// The handler of each request: what it throws is answered inside it (`serveH2`).
   handler: (req: H2Request, res: H2Response) => Promise<void, never>;
@@ -207,7 +209,7 @@ export class H2Connection {
           break;
         }
         if (queued > MAX_QUEUED) {
-          await this.conn.drained(RESUME_QUEUED);
+          await taken(this.conn, RESUME_QUEUED, this.opts.writeTimeout);
         }
         this.room(HEADER_LENGTH + MIN_MAX_FRAME_SIZE);
         const n = this.conn.tryRead(this.rbuf, this.rlen as number, this.rbuf.length as number);
@@ -259,6 +261,7 @@ export class H2Connection {
     } catch (e) {
       // Already gone.
     }
+    await takenOrDropped(this.conn, this.opts.writeTimeout);
     this.conn.close();
     // Nothing refers back to the connection now that no handler runs.
     this.streams.clear();
@@ -275,6 +278,20 @@ export class H2Connection {
     const n = this.out.length;
     this.out.length = 0;
     return this.conn.writeBytesLater(this.out.buf, 0, n as number);
+  }
+
+  /// Stream `s` waits for window from now on: it is reset when the client opens none for
+  /// `writeTimeout` (`expire`), which a wait for input under way is told.
+  windowAwaited(s: H2Stream) {
+    const limit = this.opts.writeTimeout;
+    s.windowBy = limit > 0 ? (Date.now() as i64) + (limit as i64) : MAX_TIME;
+    if (s.windowBy < this.nextDeadline) {
+      this.nextDeadline = s.windowBy;
+      const w = this.wakeLoop;
+      if (w != null && !this.inBatch) {
+        w.abort();
+      }
+    }
   }
 
   /// After a handler wrote frames outside a batch: they are queued now.

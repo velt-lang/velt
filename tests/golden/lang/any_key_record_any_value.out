@@ -1,0 +1,19 @@
+n1 n1 true false string undefined
+undefined d true true undefined undefined
+null d true false object undefined
+{ a: [ 1, 2 ] } { a: [ 1, 2 ] } true false object [ 1, 2 ]
+undefined d false true undefined undefined
+undefined d false true undefined undefined
+undefined d false true undefined undefined
+undefined d false true undefined undefined
+ten1 ten2
+undefined d
+undefined d
+undefined d
+undefined d
+[ 1 ] [ 1 ] true
+undefined e false true undefined
+bad bad ten12 n1 undefined { a: [ 1, 2 ] }
+set undefined g1 { b: 1 } g1
+4
+undefined

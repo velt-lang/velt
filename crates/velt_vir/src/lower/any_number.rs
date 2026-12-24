@@ -31,7 +31,7 @@
 
 use velt_sema::hir::{self, IntTy, TyId, TyKind};
 
-use super::any::{SLOT_NUMBER, TAG_NUMBER};
+use super::any::{SLOT_NUMBER, TAG_NUMBER, TAG_STRING};
 use super::glue::{Glue, VtableKey, SLOT_DROP};
 use super::{cint, FnLower};
 use crate::vir::{
@@ -62,6 +62,36 @@ impl FnLower<'_, '_> {
         let (_, desc) = self.any_parts(v, t);
         let tag = self.any_tag_of(desc);
         self.rvalue_temp(Ty::I64, Rvalue::Cast(tag, Ty::I64))
+    }
+
+    /// `AnyTag(a) == <a string's tag>` (sema `in_any_key.rs`): whether the descriptor is a
+    /// string's, as `any_unbox` of a string tests it, so that one after this test has none left.
+    /// `None` for any other operator or operands.
+    pub(super) fn any_string_test(
+        &mut self,
+        op: hir::BinOp,
+        lhs: &hir::Expr,
+        rhs: &hir::Expr,
+    ) -> Option<Operand> {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyTag),
+            args,
+        } = &lhs.kind
+        else {
+            return None;
+        };
+        let string =
+            matches!(rhs.kind, hir::ExprKind::Lit(hir::Lit::Int(k)) if k == TAG_STRING as u128);
+        let ([a], true, hir::BinOp::Eq) = (args.as_slice(), string, op) else {
+            return None;
+        };
+        let t = self.sub(a.ty);
+        let v = self.expr(a);
+        let (_, desc) = self.any_parts(v, t);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
+        let str_ty = self.cx.str_ty();
+        let want = self.vtable_addr(VtableKey::Impl(imp, str_ty));
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want)))
     }
 
     /// `AnyToNumber(a)`: one call of the value's `ToNumber` slot.
@@ -185,12 +215,46 @@ impl FnLower<'_, '_> {
         self.drop_glue(held, any);
     }
 
-    /// `AnyTo(a, true)`: a number converted to an integer type is kept or stops, as an argument
-    /// passed through `any` (#5420).
-    pub(super) fn any_to_kept(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
+    /// `AnyTo(a, kept)`, where `kept` is true: a number converted to an integer type is kept or
+    /// stops, as an argument passed through `any` (#5420), and so is one inside an array, a tuple
+    /// or a record once a read reaches it (any_kept.rs). A `kept` that isn't the literal is tested
+    /// only for a type that may hold an integer.
+    pub(super) fn any_to_kept(&mut self, a: &hir::Expr, kept: &hir::Expr, ty: TyId) -> Operand {
+        if matches!(kept.kind, hir::ExprKind::Lit(hir::Lit::Bool(true))) {
+            return self.any_to_exact_number(a, ty);
+        }
+        let t = self.sub(ty);
+        if !self.cx.mentions_ph(t) && !self.holds_integers(t) {
+            return self.any_to(a, ty);
+        }
+        let kept = self.expr(kept);
+        let vt = self.cx.ty(t);
+        let out = Place::local(self.temp(vt));
+        let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(kept, yes, no);
+        for (at, exact) in [(yes, true), (no, false)] {
+            self.switch_to(at);
+            self.push_scope(super::ScopeKind::Temps);
+            let v = match exact {
+                true => self.any_to_exact_number(a, ty),
+                false => self.any_to(a, ty),
+            };
+            if !self.dead() {
+                // `out` takes the value over from the scope of this branch.
+                self.move_into(v, &out);
+            }
+            self.pop_scope();
+            self.goto(done);
+        }
+        self.switch_to(done);
+        self.own_value(Operand::Copy(out), t)
+    }
+
+    fn any_to_exact_number(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
         let outer = (self.any_write, self.any_exact_args);
         let t = self.sub(ty);
-        self.any_write = self.integer_number(t);
+        // A shared instance's type is asked by its glue (shape/glue.rs).
+        self.any_write = !self.cx.mentions_ph(t) && self.integer_number(t);
         self.any_exact_args = true;
         let v = self.any_to(a, ty);
         (self.any_write, self.any_exact_args) = outer;
@@ -439,9 +503,4 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Unreachable);
         self.switch_to(good);
     }
-}
-
-/// Is `e` the literal `true`?
-pub(super) fn is_true(e: &hir::Expr) -> bool {
-    matches!(e.kind, hir::ExprKind::Lit(hir::Lit::Bool(true)))
 }
