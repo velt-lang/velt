@@ -1,0 +1,152 @@
+// Prebuilt native libraries: added to a published version by an owner, checked before they are stored,
+// never replaced, and refused with the package where the host serves none.
+
+import { utf8Encode } from "velt/encoding";
+import { describe, expect, it } from "velt/test";
+import {
+  ArchiveEntry,
+  contentChecksum,
+  libraryFiles,
+  NativeMeta,
+  packArchive,
+  RegistryLimits,
+} from "../src/lib";
+import { Answer, TestRegistry } from "./_registry";
+
+const LINUX = "x86_64-unknown-linux-gnu";
+const MAC = "aarch64-apple-darwin";
+const FIELDS = `native: { targets: ["${LINUX}"], c: { z: { sources: ["native/z.c"], unchecked: true } } }`;
+
+function bundle(content: string, target: string = LINUX, name: string = "acme/z"): ArchiveEntry[] {
+  const files = libraryFiles(name, "z", target);
+  const meta = new NativeMeta(name, "1.0.0", target);
+  meta.libraries.set("z", files);
+  return [
+    { path: "native.json", bytes: utf8Encode(meta.toJson()) },
+    { path: files.shared, bytes: utf8Encode(content) },
+    { path: files.staticLib ?? "", bytes: utf8Encode(content) },
+  ];
+}
+
+async function add(
+  r: TestRegistry,
+  entries: ArchiveEntry[],
+  token: string,
+  path: string = `1.0.0/native/${LINUX}`,
+): Promise<Answer> {
+  return await r.upload("acme/z", path, packArchive(entries), contentChecksum(entries), token);
+}
+
+async function published(
+  limits: RegistryLimits = new RegistryLimits(),
+): Promise<[TestRegistry, string]> {
+  const r = new TestRegistry(limits);
+  const alice = r.user("alice");
+  const answer = await r.publish("acme/z", "1.0.0", alice, FIELDS);
+  expect(`${answer.status} ${answer.text}`).toBe("201 published `acme/z` 1.0.0\n");
+  return [r, alice];
+}
+
+describe("a native library", () => {
+  it("is served by its checksum once an owner added it, and never replaced", async () => {
+    const [r, alice] = await published();
+    const path = `acme/z/1.0.0/native/${LINUX}`;
+    const missing = await r.call("GET", path);
+    expect(`${missing.status} ${missing.text}`).toBe(
+      `404 no ${LINUX} native library for \`acme/z\` 1.0.0`,
+    );
+    const v1 = bundle("v1");
+    const sum = contentChecksum(v1);
+    expect((await add(r, v1, alice)).status).toBe(201);
+    const got = await r.call("GET", path);
+    expect([got.status as f64, got.bytes.length]).toEqual([200, packArchive(v1).length]);
+    expect(await r.blobs.get(`blobs/${sum.replace(":", "/")}`)).toEqual(packArchive(v1));
+    const index = (await r.call("GET", "acme/z/index")).text;
+    expect(index).toContain(`"native_abi": 0`);
+    expect(index).toContain(`"${LINUX}": "${sum}"`);
+
+    expect((await add(r, v1, alice)).status).toBe(201);
+    const other = await add(r, bundle("v2"), alice);
+    expect(`${other.status} ${other.text}`).toContain(
+      `409 \`acme/z\` 1.0.0 already has a native library for ${LINUX}`,
+    );
+    expect((await r.call("GET", path)).bytes).toEqual(got.bytes);
+    expect((await add(r, bundle("v1", MAC), alice, `1.0.0/native/${MAC}`)).status).toBe(201);
+    // A yank and a new version leave it.
+    expect((await r.call("PUT", "acme/z/1.0.0/yank", alice)).status).toBe(200);
+    expect((await r.publish("acme/z", "1.1.0", alice, FIELDS)).status).toBe(201);
+    expect((await r.call("GET", path)).bytes).toEqual(got.bytes);
+  });
+
+  it("is an owner's to add", async () => {
+    const [r, _] = await published();
+    expect((await add(r, bundle("v1"), "")).status).toBe(401);
+    const bob = await add(r, bundle("v1"), r.user("bob"));
+    expect(`${bob.status} ${bob.text}`).toBe(
+      "403 `bob` is not an owner of `acme/z` (owners: alice)",
+    );
+  });
+
+  it("is checked before it is stored", async () => {
+    const [r, alice] = await published();
+    const refused = async (entries: ArchiveEntry[], path: string, why: string): Promise<void> => {
+      const answer = await add(r, entries, alice, path);
+      expect(`${answer.status} ${answer.text}`).toContain(why);
+      expect(await r.blobs.get(`blobs/${contentChecksum(entries).replace(":", "/")}`)).toBe(null);
+    };
+    const at = `1.0.0/native/${LINUX}`;
+    await refused(bundle("v1", MAC), at, `400 the ${LINUX} native library of \`acme/z\` 1.0.0: `);
+    await refused(bundle("v1", LINUX, "acme/y"), at, "is the native library of `acme/y 1.0.0`");
+    await refused(bundle("v1").slice(0, 2), at, "has no `static/");
+    await refused(bundle("v1").slice(1), at, "has no native.json");
+    await refused([...bundle("v1"), { path: "src/x", bytes: [] }], at, "disallowed path `src/x`");
+    await refused(
+      bundle("v1"),
+      "1.0.0/native/x86-dos",
+      "400 invalid package name, version or target",
+    );
+    const wrong = await r.upload("acme/z", at, packArchive(bundle("v1")), "sha256:0", alice);
+    expect(wrong.text).toContain("checksum mismatch");
+    const limits = new RegistryLimits();
+    limits.maxArchiveBytes = 700;
+    const [small, owner] = await published(limits);
+    expect((await add(small, bundle("x".repeat(700)), owner)).status).toBe(413);
+  });
+
+  it("needs its version published", async () => {
+    const [r, alice] = await published();
+    const meta = bundle("v1").slice(1);
+    const two = new NativeMeta("acme/z", "2.0.0", LINUX);
+    two.libraries.set("z", libraryFiles("acme/z", "z", LINUX));
+    const entries = [{ path: "native.json", bytes: utf8Encode(two.toJson()) }, ...meta];
+    const answer = await add(r, entries, alice, `2.0.0/native/${LINUX}`);
+    expect(`${answer.status} ${answer.text}`).toBe("404 `acme/z` 2.0.0 is not published");
+  });
+
+  it("is refused with its package where the host serves none", async () => {
+    const limits = new RegistryLimits();
+    limits.nativeLibraries = false;
+    const r = new TestRegistry(limits);
+    const alice = r.user("alice");
+    const refused = await r.publish("acme/z", "1.0.0", alice, FIELDS);
+    expect(`${refused.status} ${refused.text}`).toContain(
+      "400 cannot publish `acme/z`: this registry serves no prebuilt native libraries, which `native.targets` in package.velt promises",
+    );
+    expect((await r.call("GET", "acme/z/index")).status).toBe(404);
+    expect((await r.call("GET", `acme/z/1.0.0/native/${LINUX}`)).status).toBe(501);
+    expect((await add(r, bundle("v1"), alice)).status).toBe(501);
+  });
+
+  it("is taken only under the roots that may have native code", async () => {
+    const limits = new RegistryLimits();
+    limits.nativePackages = false;
+    const r = new TestRegistry(limits);
+    const alice = r.user("alice");
+    expect((await r.publish("acme/z", "1.0.0", alice)).status).toBe(201);
+    expect((await add(r, bundle("v1"), alice)).text).toContain(
+      "doesn't accept packages with native code",
+    );
+    limits.nativeRoots = ["acme"];
+    expect((await add(r, bundle("v1"), alice)).status).toBe(201);
+  });
+});

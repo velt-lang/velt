@@ -5,7 +5,8 @@ import { joinName } from "./api_path";
 import { listOwners, changeOwners } from "./owners";
 import { publish } from "./publish";
 import { getReadme, putReadme } from "./readme";
-import { download, index, listing, native } from "./reads";
+import { nativeLibrary, putNativeLibrary } from "./native";
+import { download, index, listing } from "./reads";
 import { Refusal } from "./refusal";
 import { refused, text } from "./answer";
 import { RegistryLimits } from "./registry_limits";
@@ -132,8 +133,11 @@ export class Registry {
     if (n == 5 && p[4] == "readme" && m == "GET") {
       return await getReadme(s, p[2], p[3]);
     }
-    if (n == 6 && p[4] == "native" && (m == "GET" || m == "PUT")) {
-      return native(p[2], p[3], p[5]);
+    if (n == 6 && p[4] == "native" && m == "GET") {
+      return await nativeLibrary(s, this.limits, p[2], p[3], p[5]);
+    }
+    if (n == 6 && p[4] == "native" && m == "PUT") {
+      return await putNativeLibrary(s, this.limits, req, p[2], p[3], p[5]);
     }
     return text(404, "not found");
   }

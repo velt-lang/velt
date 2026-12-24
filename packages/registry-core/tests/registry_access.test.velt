@@ -172,13 +172,4 @@ describe("names", () => {
     const device = await r.call("PUT", "lib/owners/nul", alice);
     expect(device.text).toContain("device name on Windows");
   });
-
-  it("refuses a native library until the registry takes them", async () => {
-    const r = new TestRegistry();
-    const [alice, _] = await withLib(r);
-    const target = "x86_64-unknown-linux-gnu";
-    expect((await r.call("PUT", `lib/1.0.0/native/${target}`, alice)).status).toBe(501);
-    expect((await r.call("GET", `lib/1.0.0/native/${target}`)).status).toBe(501);
-    expect((await r.call("GET", "lib/1.0.0/native/sparc-sun-solaris")).status).toBe(400);
-  });
 });

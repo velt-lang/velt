@@ -157,10 +157,17 @@ function checkedUpload(
   if (m.name != name || Version.parse(m.version).toString() != version) {
     throw new Refusal(400, `the archive is \`${m.name}\` ${m.version}, not \`${name}\` ${version}`);
   }
-  if (m.native != null && !limits.nativePackages && !limits.nativeRoots.includes(rootOf(name))) {
+  if (m.native != null && !limits.takesNative(name)) {
     throw new Refusal(
       400,
       `cannot publish \`${name}\`: this registry doesn't accept packages with native code (\`native\` in ${MANIFEST_FILE})`,
+    );
+  }
+  // Before anything is stored: its libraries are sent once the version is published, for good.
+  if ((m.native?.targets.length ?? 0) > 0 && !limits.nativeLibraries) {
+    throw new Refusal(
+      400,
+      `cannot publish \`${name}\`: this registry serves no prebuilt native libraries, which \`native.targets\` in ${MANIFEST_FILE} promises`,
     );
   }
   return [entries, sum, m];

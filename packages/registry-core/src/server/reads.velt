@@ -2,7 +2,6 @@
 // version's archive.
 
 import { utf8Decode } from "velt/encoding";
-import { NATIVE_TARGETS } from "../manifest/checks";
 import { Version } from "../semver/version";
 import { archiveKey, indexKey } from "../stores/static_files";
 import { archive, json, text } from "./answer";
@@ -55,15 +54,4 @@ export async function download(
     );
   }
   return archive(bytes);
-}
-
-/**
- * `GET` and `PUT /api/v1/<name>/<version>/native/<target>`: native libraries, which this
- * registry doesn't take yet (their checks read the libraries' export tables, #1740 step 1d).
- */
-export function native(name: string, version: string, target: string): Response {
-  if (!isRegistryName(name) || !Version.isValid(version) || !NATIVE_TARGETS.includes(target)) {
-    return text(400, "invalid package name, version or target");
-  }
-  return text(501, "this registry does not serve native libraries yet");
 }

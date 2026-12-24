@@ -1,0 +1,170 @@
+// registry-core (internal): `GET` and `PUT /api/v1/<name>/<version>/native/<target>`: the prebuilt C
+// libraries of a published version, one bundle for each target. A bundle is a static file by its
+// checksum, as an archive is, and the version's index entry names it. It is checked before anything is
+// stored: its checksum, that it says it is this package's, version's and target's, and that it has only
+// files a bundle may have. One that is published is never replaced.
+
+import { ArchiveError } from "../archive_error";
+import { ArchiveEntry, packArchive, readArchive } from "../archive";
+import { NATIVE_TARGETS } from "../manifest/checks";
+import { BundleId, metaOf, openBundleArchive } from "../native/bundle";
+import { Version } from "../semver/version";
+import { PackageChange } from "../stores/package_change";
+import { PackageRecord } from "../stores/package_record";
+import { RootRecord } from "../stores/root_record";
+import { archiveKey } from "../stores/static_files";
+import { authorizeRecord, ownerOf, writer } from "./access";
+import { archive, text } from "./answer";
+import { Caller } from "./caller";
+import { commitChange, indexPaths } from "./commit";
+import { publishPathProblem } from "./publish_policy";
+import { Refusal } from "./refusal";
+import { RegistryLimits } from "./registry_limits";
+import { isRegistryName } from "./registry_name";
+import { RegistryStores } from "./registry_stores";
+import { holdRoot, rootRecord } from "./roots";
+import { uploadBody } from "./upload_body";
+
+// The library a request names, its version in the spelling the index has; else throws the refusal.
+function idOf(name: string, version: string, target: string): BundleId {
+  if (!isRegistryName(name) || !Version.isValid(version) || !NATIVE_TARGETS.includes(target)) {
+    throw new Refusal(400, "invalid package name, version or target");
+  }
+  return { name, version: Version.parse(version).toString(), target };
+}
+
+function notServed(): Refusal {
+  return new Refusal(501, "this registry does not serve native libraries");
+}
+
+/** `GET`: the bundle's archive, a yanked version's too. */
+export async function nativeLibrary(
+  stores: RegistryStores,
+  limits: RegistryLimits,
+  name: string,
+  version: string,
+  target: string,
+): Promise<Response> {
+  const id = idOf(name, version, target);
+  if (!limits.nativeLibraries) {
+    throw notServed();
+  }
+  const record = await stores.db.record(id.name);
+  const checksum = record?.index.entry(id.version)?.native.get(id.target) ?? null;
+  if (checksum == null) {
+    throw new Refusal(404, `no ${target} native library for \`${name}\` ${version}`);
+  }
+  const bytes = await stores.blobs.get(archiveKey(checksum));
+  if (bytes == null) {
+    return text(
+      500,
+      `the ${target} native library of \`${name}\` ${id.version} is missing from the registry's store`,
+    );
+  }
+  return archive(bytes);
+}
+
+// The files of the bundle in `body`, once it is `id`'s and hashes to `checksum`.
+function checkedEntries(
+  id: BundleId,
+  body: u8[],
+  checksum: string,
+  limits: RegistryLimits,
+): ArchiveEntry[] {
+  try {
+    // What a client couldn't unpack as it was sent is refused as in a package (one path twice, two that
+    // are one file on Windows), and so is more than a client should be made to write.
+    const problem = publishPathProblem(
+      readArchive(body, (path: string): bool => true, limits.maxEntries),
+    );
+    const entries = openBundleArchive(body, checksum, id, "the upload");
+    if (problem != null) {
+      throw new Refusal(400, problem);
+    }
+    return entries;
+  } catch (e) {
+    if (e instanceof ArchiveError) {
+      throw new Refusal(
+        400,
+        `the ${id.target} native library of \`${id.name}\` ${id.version}: ${e.message}`,
+      );
+    }
+    throw e;
+  }
+}
+
+// The change adding the bundle `checksum`, which needs `abi`, to the version `id` names; null when it
+// has it.
+function libraryChange(
+  record: PackageRecord | null,
+  root: RootRecord | null,
+  caller: Caller,
+  id: BundleId,
+  checksum: string,
+  abi: i64,
+): PackageChange | null {
+  const { name, version, target } = id;
+  authorizeRecord(record, root, name, caller);
+  const index = record?.index.copy() ?? null;
+  const entry = index?.entry(version) ?? null;
+  if (record == null || index == null || entry == null) {
+    throw new Refusal(404, `\`${name}\` ${version} is not published`);
+  }
+  const existing = entry.native.get(target);
+  if (existing == checksum) {
+    return null;
+  }
+  if (existing != null) {
+    throw new Refusal(
+      409,
+      `\`${name}\` ${version} already has a native library for ${target} (published libraries are never replaced; bump \`version\`)`,
+    );
+  }
+  entry.native.set(target, checksum);
+  const needed = entry.nativeAbi ?? 0;
+  entry.nativeAbi = needed > abi ? needed : abi;
+  const change = new PackageChange(name, record.revision, index);
+  change.changed = [entry];
+  holdRoot(change, root);
+  return change;
+}
+
+/** `PUT`: adds the bundle in `req`'s body to a published version, for one of its owners. */
+export async function putNativeLibrary(
+  stores: RegistryStores,
+  limits: RegistryLimits,
+  req: Request,
+  name: string,
+  version: string,
+  target: string,
+): Promise<Response> {
+  const id = idOf(name, version, target);
+  if (!limits.nativeLibraries) {
+    throw notServed();
+  }
+  // Only an owner gets a body read.
+  const caller = await ownerOf(stores, req, id.name);
+  if (!limits.takesNative(id.name)) {
+    throw new Refusal(400, "this registry doesn't accept packages with native code");
+  }
+  const checksum = req.headers.get("x-velt-checksum");
+  if (checksum == null) {
+    throw new Refusal(400, "missing X-Velt-Checksum");
+  }
+  const body = await uploadBody(req, limits.maxArchiveBytes);
+  const entries = checkedEntries(id, body, checksum, limits);
+  const abi = metaOf(entries, "the upload").abi;
+  // Refused before it is stored when the version isn't there, or has another library for the target.
+  const [record, root] = [await stores.db.record(id.name), await rootRecord(stores, id.name)];
+  libraryChange(record, root, caller, id, checksum, abi);
+  await stores.blobs.putIfAbsent(archiveKey(checksum), packArchive(entries));
+  const paths = [...indexPaths(id.name), `/api/v1/${id.name}/${id.version}/native/${id.target}`];
+  await commitChange(stores, id.name, paths, async (
+    now: PackageRecord | null,
+  ): Promise<PackageChange | null> => {
+    // Each try asks who the caller is again: a token taken away meanwhile stops here.
+    const root = await rootRecord(stores, id.name);
+    return libraryChange(now, root, await writer(stores, req), id, checksum, abi);
+  });
+  return text(201, `published the ${target} native library of \`${name}\` ${id.version}\n`);
+}

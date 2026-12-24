@@ -75,8 +75,10 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   macOS (twice, out of order, differing only in case, characters that aren't printable ASCII, device names,
   characters Windows refuses, a trailing dot or space), for `target` directories and `.git`
   under any spelling, above a size and file-count limit, and for native code where the host
-  takes none, or only under roots of its own (`RegistryLimits`). Requests for native libraries answer 501: registry-core does not
-  serve them. A publish reads its body
+  takes none, or only under roots of its own (`RegistryLimits`). Prebuilt native libraries (`src/server/native.velt`) are
+  added to a published version one target at a time, each checked and stored by its checksum beside
+  the archives. A host that serves none (`nativeLibraries: false`) answers 501 for them, and refuses
+  a package whose `native.targets` promises them. A publish reads its body
   and checks the archive before it commits anything, so a stalled or large upload holds up no
   other write. A cache purge that fails after a write is logged and fails nothing: the write
   stands, and the cache shows old answers until they expire.

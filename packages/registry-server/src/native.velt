@@ -1,6 +1,6 @@
 // registry-server (internal): `GET` and `PUT /api/v1/<name>/<version>/native/<target>`, the prebuilt C
-// libraries of a published version, one bundle for each target. registry-core's `Registry` doesn't
-// serve them. A bundle is checked before anything of it is written: its checksum, that it says it is
+// libraries of a published version, one bundle for each target. registry-core's `Registry` keeps
+// them by checksum; a registry directory has them unpacked, so they are answered here. A bundle is checked before anything of it is written: its checksum, that it says it is
 // this package's, version's and target's, and that it has only files a bundle may have. One that is
 // published is never replaced.
 

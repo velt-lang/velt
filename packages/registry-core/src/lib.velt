@@ -103,6 +103,17 @@ export { MemoryMetadataDb } from "./memory/memory_metadata_db";
 export { MemoryNameReservations } from "./memory/memory_name_reservations";
 export { RecordingCachePurge } from "./memory/recording_cache_purge";
 export { bearerToken, TokenAuth, tokenHash } from "./memory/token_auth";
+// Bundles of prebuilt C libraries, which a registry and an install check alike.
+export { BundleId, checkBundle, metaOf, openBundleArchive } from "./native/bundle";
+export {
+  LEGACY_META_FILE,
+  LibraryFiles,
+  libraryFiles,
+  META_FILE,
+  NATIVE_ABI,
+  NativeMeta,
+  pathsOf,
+} from "./native/native_meta";
 // For the launcher, which reads one field of a manifest of any velt version.
 export { tokens } from "./manifest/lexer";
 export { Token, TokenKind } from "./manifest/token";

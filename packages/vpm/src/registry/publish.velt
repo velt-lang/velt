@@ -309,7 +309,14 @@ export async function publish(
   checkComplete(manifest, bundles);
   const entry = await publishFiles(root, to, manifest);
   for (const bundle of checked) {
-    await addBundle(to, manifest.name, entry.version, bundle);
+    try {
+      await addBundle(to, manifest.name, entry.version, bundle);
+    } catch (e) {
+      // For good: only its libraries can still be added.
+      throw new VpmError(
+        `${e.message}\n\`${manifest.name}\` ${entry.version} is published, but not its native library for ${bundle.target}: add what is missing with \`velt publish --native-only\``,
+      );
+    }
     entry.native.set(bundle.target, bundle.checksum);
   }
   return entry;

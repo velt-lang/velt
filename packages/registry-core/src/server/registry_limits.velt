@@ -1,5 +1,7 @@
 // registry-core: how large an upload a `Registry` accepts, and which packages.
 
+import { rootOf } from "../names";
+
 /** The limits of an upload; the defaults are the Rust server's (`MAX_ARCHIVE`) and #2225's. */
 export class RegistryLimits {
   /** The largest archive accepted, in bytes (64 MiB): a larger body answers 413. */
@@ -15,4 +17,15 @@ export class RegistryLimits {
   nativePackages: bool = true;
   /** The roots whose packages may have native code where `nativePackages` is off (the host's own). */
   nativeRoots: string[] = [];
+  /**
+   * Whether the host serves prebuilt native libraries (`/native/<target>`). Where it doesn't, a package
+   * whose `package.velt` promises some (`native.targets`) is refused, so no version is published that
+   * its libraries can't follow.
+   */
+  nativeLibraries: bool = true;
+
+  /** Whether packages under the root of `name` may have native code here. */
+  takesNative(name: string): bool {
+    return this.nativePackages || this.nativeRoots.includes(rootOf(name));
+  }
 }
