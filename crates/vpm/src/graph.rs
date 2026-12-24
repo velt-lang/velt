@@ -307,7 +307,7 @@ impl PackageGraph {
     pub fn declared(&self, importer: &Path, spec: &str) -> Option<String> {
         // Most imports of `velt/…` are std's: ask for the importer's package, which reads the disk,
         // only when some package has a dependency under the same root.
-        let root = crate::manifest::prefixes(spec).last()?;
+        let root = crate::manifest::root_of(spec);
         let under = |p: &GraphPackage| {
             let from = (Bound::Included(root), Bound::Unbounded);
             let first = p.dependencies.range::<str, _>(from).next();

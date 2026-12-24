@@ -49,7 +49,7 @@ function fileOf(workspace: Workspace, member: Member): string {
 }
 
 /**
- * Names are distinct, `velt` and `registry` are the workspace's, members are depended on with
+ * Names are distinct, `velt`, `registry` and `registries` are the workspace's, members are depended on with
  * `"workspace"`, every `"workspace"` means something, and no members depend on each other in a circle.
  */
 export function checkMembers(workspace: Workspace, report: Report): void {
@@ -78,8 +78,9 @@ export function checkMembers(workspace: Workspace, report: Report): void {
     }
   }
   for (const m of workspace.members) {
-    checkField(workspace, m, "velt", m.manifest.toolchain, report);
-    checkField(workspace, m, "registry", m.manifest.registry, report);
+    checkField(workspace, m, "velt", m.manifest.toolchain != null, report);
+    checkField(workspace, m, "registry", m.manifest.registry != null, report);
+    checkField(workspace, m, "registries", m.manifest.registries.size > 0, report);
     for (const [name, dep] of m.manifest.dependencies) {
       let problem = "";
       if (isWorkspace(dep)) {
@@ -97,15 +98,15 @@ export function checkMembers(workspace: Workspace, report: Report): void {
   checkCircle(workspace, names, report);
 }
 
-/** `field` of `member`, whose value is `value`, is the workspace's to set. */
+/** `field` of `member`, which has it when `given`, is the workspace's to set. */
 function checkField(
   workspace: Workspace,
   member: Member,
   field: string,
-  value: string | null,
+  given: bool,
   report: Report,
 ): void {
-  if (value == null) {
+  if (!given) {
     return;
   }
   const set = locate(workspace.data, [], field);
