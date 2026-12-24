@@ -4,7 +4,7 @@
 
 use velt_common::{Diagnostic, Span};
 
-use super::vectors::{loaded, made_of};
+use super::vectors::loaded;
 use super::{Builder, Reported, Slot, Val, R};
 use crate::defs::DefInfo;
 use crate::gpu::ir::{self, Expr, FuncId, Lit, StmtKind, StructId, Ty};
@@ -33,9 +33,11 @@ impl Builder<'_, '_> {
             _ => return None,
         };
         let id = StructId(self.program.structs.len());
+        let numbers = self.program.in_struct(&made);
         self.program.structs.push(ir::Struct {
             name,
             fields: made,
+            numbers,
             span,
         });
         self.structs.insert(t, Some(id));
@@ -135,22 +137,22 @@ impl Builder<'_, '_> {
     /// `{ x: 1, y: 2 }`, whose fields are in the struct's order.
     pub(super) fn make_struct(&mut self, fields: &[hir::Expr], e: &hir::Expr) -> R<Val> {
         let ty = match self.plain_ty(e.ty) {
-            Some(ty @ (Ty::Struct(_) | Ty::Vec(_))) => ty,
+            Some(ty) if ty.has_fields() => ty,
             _ => return Err(self.refuse_value(e)),
         };
         let vals = self.values(fields.iter())?;
-        Ok(made_of(ty, vals))
+        Ok(self.made_of(ty, vals))
     }
 
     /// `base.field`, by the field's place.
     pub(super) fn field(&mut self, base: &hir::Expr, index: u32, e: &hir::Expr) -> R<Val> {
-        let Some(Ty::Struct(_) | Ty::Vec(_)) = self.plain_ty(base.ty) else {
+        if !self.plain_ty(base.ty).is_some_and(Ty::has_fields) {
             let plain = self.plain_ty(e.ty);
             return match plain.and_then(|ty| self.value(e)?.to(ty)) {
                 Some(l) => self.lit(l, e.span),
                 None => Err(self.refuse_value(e)),
             };
-        };
+        }
         let base = self.expr(base)?;
         Ok(self.field_of(base.e, base.ty, index))
     }
@@ -159,6 +161,7 @@ impl Builder<'_, '_> {
         let s = match ty {
             Ty::Struct(s) => s,
             Ty::Vec(_) => return self.part(base, index),
+            Ty::Mat(n) => return super::vectors::column(base, n, index),
             _ => unreachable!("ICE: a field of a number"),
         };
         let ty = self.program.structs[s.0].fields[index as usize].1;
@@ -171,7 +174,10 @@ impl Builder<'_, '_> {
                     x => x,
                 }
             }
-            base => loaded(ty, Expr::Field(Box::new(base), s, index)),
+            base => {
+                let numbers = self.program.structs[s.0].numbers[index as usize];
+                loaded(ty, numbers, Expr::Field(Box::new(base), s, index))
+            }
         };
         let known = match &e {
             Expr::Lit(l) => Some(*l),
@@ -184,9 +190,9 @@ impl Builder<'_, '_> {
 
     /// `const { x, y: { z } } = init`: a variable for each name.
     pub(super) fn declare_fields(&mut self, fields: &[(u32, hir::Pat)], init: &hir::Expr) -> R<()> {
-        let Some(Ty::Struct(_) | Ty::Vec(_)) = self.plain_ty(init.ty) else {
+        if !self.plain_ty(init.ty).is_some_and(Ty::has_fields) {
             return Err(self.refuse_value(init));
-        };
+        }
         let mut whole = self.expr(init)?;
         if !matches!(&whole.e, Expr::Var(v) if !self.f.vars[v.0].mutable) {
             let at = self.f.out.len();
@@ -223,7 +229,7 @@ impl Builder<'_, '_> {
                     self.emit(StmtKind::Let(var, Some(part.e)));
                     self.f.slots.insert(*l, Slot::Var(var));
                 }
-                PatKind::Adt { fields } if matches!(part.ty, Ty::Struct(_) | Ty::Vec(_)) => {
+                PatKind::Adt { fields } if part.ty.has_fields() => {
                     self.take_fields(fields, part)?;
                 }
                 PatKind::Wildcard => {}
@@ -259,7 +265,7 @@ impl Builder<'_, '_> {
         let Some(ty) = self.plain_ty(e.ty) else {
             return Ok(None);
         };
-        if !matches!(ty, Ty::Struct(_) | Ty::Vec(_)) {
+        if !ty.has_fields() {
             let value = self.value(e).and_then(|v| v.to(ty));
             return value.map(|l: Lit| self.lit(l, e.span)).transpose();
         }
@@ -276,7 +282,7 @@ impl Builder<'_, '_> {
                         None => return Ok(None),
                     }
                 }
-                Ok(Some(made_of(ty, made)))
+                Ok(Some(self.made_of(ty, made)))
             }
             H::Global(d) => match self.cx.info.get(d.0 as usize) {
                 Some(DefInfo::Global(g)) if !g.mutable => match g.init.clone() {

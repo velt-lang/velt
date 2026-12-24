@@ -8,22 +8,30 @@ use velt_common::Span;
 
 use crate::hir::DefId;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Ty {
     F32,
     I32,
     U32,
     Bool,
     /// Two, three or four `F32`. Where it lies in memory, as an element of a buffer or a field of a
-    /// struct, it is its numbers ([`Item::Memory`]), which the graphics card's own type isn't: that
-    /// is aligned to 8 or 16. [`Expr::Load`] and [`Expr::Store`] make one of the other.
+    /// struct, it is its numbers ([`Item::Memory`]) unless the graphics card's own type lies there
+    /// just so ([`Program::aligned`]): that is aligned to 8 or 16. [`Expr::Load`] and
+    /// [`Expr::Store`] make one of the other.
     Vec(u8),
+    /// Three or four columns, each a vector of as many parts.
+    Mat(u8),
     Struct(StructId),
 }
 
 impl Ty {
     pub(crate) fn is_int(self) -> bool {
         matches!(self, Ty::I32 | Ty::U32)
+    }
+
+    /// A struct of the program, or one of velt/gpu that is the graphics card's own type there.
+    pub(crate) fn has_fields(self) -> bool {
+        matches!(self, Ty::Struct(_) | Ty::Vec(_) | Ty::Mat(_))
     }
 }
 
@@ -152,6 +160,8 @@ pub(crate) enum Builtin {
     Normalize,
     Reflect,
     Step,
+    /// Of a matrix.
+    Transpose,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -177,10 +187,14 @@ pub(crate) enum Expr {
     Vec(u8, Vec<Expr>),
     /// So many parts of a vector from this one on, or one number of a vector in memory.
     Part(Box<Expr>, u8, u8),
-    /// The vector of so many parts whose numbers lie in memory.
-    Load(u8, Box<Expr>),
-    /// The numbers of a vector of so many parts, for memory.
-    Store(u8, Box<Expr>),
+    /// The matrix with these columns.
+    Mat(u8, Vec<Expr>),
+    /// A column of a matrix, by its place.
+    Column(Box<Expr>, u8),
+    /// The value of the type whose numbers lie in memory.
+    Load(Ty, Box<Expr>),
+    /// The numbers of a value of the type, for memory.
+    Store(Ty, Box<Expr>),
     /// A struct with these values of its fields, in their order.
     Make(StructId, Vec<Expr>),
     /// A field of a value of the struct, by its place.
@@ -200,12 +214,13 @@ impl Expr {
             | Expr::Convert(_, x)
             | Expr::Bits(_, x)
             | Expr::Part(x, ..)
+            | Expr::Column(x, _)
             | Expr::Load(_, x)
             | Expr::Store(_, x)
             | Expr::Field(x, ..) => x.has_call(),
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
-            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) => {
+            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) | Expr::Mat(_, xs) => {
                 xs.iter().any(Expr::has_call)
             }
             Expr::Call(..) => true,
@@ -234,12 +249,13 @@ impl Expr {
             | Expr::Convert(_, x)
             | Expr::Bits(_, x)
             | Expr::Part(x, ..)
+            | Expr::Column(x, _)
             | Expr::Load(_, x)
             | Expr::Store(_, x)
             | Expr::Field(x, ..) => x.is_constant(),
             Expr::Binary(_, a, b) => a.is_constant() && b.is_constant(),
             Expr::Select(xs) => xs.iter().all(Expr::is_constant),
-            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) => {
+            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) | Expr::Mat(_, xs) => {
                 xs.iter().all(Expr::is_constant)
             }
         }
@@ -325,6 +341,8 @@ pub(crate) struct Struct {
     pub name: String,
     /// Their names in Velt and their types; never none.
     pub fields: Vec<(String, Ty)>,
+    /// For each: does it lie there as its numbers ([`Program::in_struct`])?
+    pub numbers: Vec<bool>,
     pub span: Span,
 }
 
@@ -365,18 +383,71 @@ pub(crate) struct Program {
     pub structs: Vec<Struct>,
     pub consts: Vec<Const>,
     pub funcs: Vec<Func>,
-    /// Where velt/gpu declares its vectors, by their number of parts.
-    pub vectors: FxHashMap<u8, Span>,
+    /// Where velt/gpu declares its vectors and matrices.
+    pub vectors: FxHashMap<Ty, Span>,
+}
+
+impl Program {
+    /// The bytes of a `t` in memory, on both sides.
+    fn size(&self, t: Ty) -> u32 {
+        match t {
+            Ty::F32 | Ty::I32 | Ty::U32 | Ty::Bool => 4,
+            Ty::Vec(n) => 4 * u32::from(n),
+            Ty::Mat(n) => 4 * u32::from(n) * u32::from(n),
+            Ty::Struct(s) => {
+                let fields = &self.structs[s.0].fields;
+                fields.iter().map(|(_, t)| self.size(*t)).sum()
+            }
+        }
+    }
+
+    /// Does the graphics card's own form of `t` lie in memory as Velt's, at a multiple of 16: a
+    /// vector of four, a matrix of four columns, and a struct that holds one so?
+    pub(crate) fn aligned(&self, t: Ty) -> bool {
+        match t {
+            Ty::Vec(n) | Ty::Mat(n) => n == 4,
+            Ty::Struct(s) => {
+                let s = &self.structs[s.0];
+                let mut held = s.fields.iter().zip(&s.numbers);
+                held.any(|((_, t), numbers)| !numbers && self.aligned(*t))
+            }
+            _ => false,
+        }
+    }
+
+    /// Has `t` a form of its own for its numbers?
+    pub(crate) fn has_numbers(&self, t: Ty) -> bool {
+        matches!(t, Ty::Vec(_) | Ty::Mat(_)) || self.aligned(t)
+    }
+
+    /// Is an element of type `t` in a buffer its numbers? They lie one behind the other from 0.
+    pub(crate) fn in_buffer(&self, t: Ty) -> bool {
+        self.has_numbers(t) && !self.aligned(t)
+    }
+
+    /// For each of `fields` of a struct: is it its numbers there? One that needs a multiple of 16
+    /// is, where it hasn't one, or an array of the struct wouldn't give it one.
+    pub(crate) fn in_struct(&self, fields: &[(String, Ty)]) -> Vec<bool> {
+        let size: u32 = fields.iter().map(|(_, t)| self.size(*t)).sum();
+        let mut at = 0;
+        let mut out = vec![];
+        for (_, t) in fields {
+            let fits = self.aligned(*t) && u32::is_multiple_of(at, 16) && size.is_multiple_of(16);
+            out.push(self.has_numbers(*t) && !fits);
+            at += self.size(*t);
+        }
+        out
+    }
 }
 
 /// Something printed: a struct, a constant or a function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Item {
-    /// The numbers of a vector as they lie in memory.
-    Memory(u8),
-    /// The function that makes a vector of them, and the one that makes them of a vector.
-    Load(u8),
-    Store(u8),
+    /// The numbers of a vector, a matrix or a struct that holds such, as they lie in memory.
+    Memory(Ty),
+    /// The function that makes the value of them, and the one that makes them of the value.
+    Load(Ty),
+    Store(Ty),
     Struct(StructId),
     Const(ConstId),
     Func(FuncId),
@@ -397,6 +468,7 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
         | Expr::Convert(_, x)
         | Expr::Bits(_, x)
         | Expr::Part(x, ..)
+        | Expr::Column(x, _)
         | Expr::Load(_, x)
         | Expr::Store(_, x)
         | Expr::Field(x, ..) => visit_expr(x, v),
@@ -405,9 +477,11 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
             visit_expr(b, v);
         }
         Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
-        Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) | Expr::Call(_, xs) => {
-            xs.iter().for_each(|x| visit_expr(x, v))
-        }
+        Expr::Builtin(_, xs)
+        | Expr::Make(_, xs)
+        | Expr::Vec(_, xs)
+        | Expr::Mat(_, xs)
+        | Expr::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
     }
 }
 

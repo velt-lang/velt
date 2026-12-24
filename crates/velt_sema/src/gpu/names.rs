@@ -4,7 +4,6 @@
 //! never meet, which lets a library put several texts into one.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_common::Span;
 
 use super::ir::{
     self, Array, Buffer, Expr, Func, FuncId, Item, Place, Program, StmtKind, Struct, StructId, Ty,
@@ -31,12 +30,17 @@ fn field(fields: &[Vec<String>], s: StructId, k: u32) -> String {
     (fields.get(s.0)).map_or(String::new(), |f| f[k as usize].clone())
 }
 
-/// What velt/gpu's vectors need has one text in every program, and a name without a tag.
+/// What velt/gpu's vectors and matrices need has one text in every program, and a name without a tag.
 fn vector_item(i: Item) -> Option<String> {
+    let of = |ty| match ty {
+        Ty::Vec(n) => Some((format!("vec{n}f"), format!("{n}"))),
+        Ty::Mat(n) => Some((format!("mat{n}f"), format!("{n}x{n}"))),
+        _ => None,
+    };
     match i {
-        Item::Memory(n) => Some(format!("velt_vec{n}f")),
-        Item::Load(n) => Some(format!("velt_load{n}")),
-        Item::Store(n) => Some(format!("velt_store{n}")),
+        Item::Memory(t) => of(t).map(|(name, _)| format!("velt_{name}")),
+        Item::Load(t) => of(t).map(|(_, size)| format!("velt_load{size}")),
+        Item::Store(t) => of(t).map(|(_, size)| format!("velt_store{size}")),
         _ => None,
     }
 }
@@ -70,6 +74,17 @@ impl Names for Plain<'_> {
     fn item(&self, i: Item) -> String {
         if let Some(name) = vector_item(i) {
             return name;
+        }
+        if let Item::Memory(Ty::Struct(s))
+        | Item::Load(Ty::Struct(s))
+        | Item::Store(Ty::Struct(s)) = i
+        {
+            let name = self.item(Item::Struct(s));
+            return match i {
+                Item::Load(_) => format!("load_{name}"),
+                Item::Store(_) => format!("store_{name}"),
+                _ => format!("{name}_numbers"),
+            };
         }
         word(match i {
             Item::Memory(_) | Item::Load(_) | Item::Store(_) => unreachable!("ICE: named above"),
@@ -111,7 +126,12 @@ pub(crate) fn name_all(
         roots: &roots,
         fields: &fields,
     };
-    let structs = (0..program.structs.len()).map(|s| Item::Struct(StructId(s)));
+    let structs = (0..program.structs.len()).flat_map(|s| {
+        let t = Ty::Struct(StructId(s));
+        let numbers = [Item::Memory(t), Item::Load(t), Item::Store(t)];
+        let numbers = numbers.into_iter().filter(move |_| program.has_numbers(t));
+        std::iter::once(Item::Struct(StructId(s))).chain(numbers)
+    });
     let consts = (0..program.consts.len()).map(|c| Item::Const(ir::ConstId(c)));
     let funcs = (0..program.funcs.len()).map(|f| Item::Func(FuncId(f)));
     let items: Vec<Item> = structs.chain(consts).chain(funcs).collect();
@@ -200,9 +220,8 @@ fn tag(h: u64, len: usize) -> String {
 
 /// Prints item `i` with `names`.
 pub(crate) fn print(program: &Program, target: &dyn Target, i: Item, names: &dyn Names) -> Text {
-    let vector = |n: u8| program.vectors.get(&n).copied().unwrap_or(Span::DUMMY);
     match i {
-        Item::Memory(n) | Item::Load(n) | Item::Store(n) => target.vector(i, n, vector(n), names),
+        Item::Memory(_) | Item::Load(_) | Item::Store(_) => target.memory(i, program, names),
         Item::Struct(s) => {
             let s = &program.structs[s.0];
             target.structure(s, &names.item(i), &field_names(s, target), names)
@@ -238,8 +257,8 @@ pub(crate) fn used_by_root(program: &Program, i: Item, buffers: &[Buffer]) -> Ve
     let mut out: Vec<Item> = vec![];
     for t in types {
         match t {
+            t if program.in_buffer(*t) => out.extend(used(program, Item::Memory(*t))),
             Ty::Struct(s) => out.extend(used(program, Item::Struct(*s))),
-            Ty::Vec(n) => out.push(Item::Memory(*n)),
             _ => {}
         }
     }
@@ -269,14 +288,40 @@ impl Uses<'_> {
     fn buffer(&mut self, b: Buffer) {
         self.buffer = Some(b);
         if let Some(t) = self.program.and_then(|p| p.buffers.get(&b)) {
-            self.in_memory(*t);
+            self.lying(*t, self.program.is_some_and(|p| p.in_buffer(*t)));
         }
     }
 
-    fn in_memory(&mut self, t: Ty) {
+    /// A `t` in memory, as its `numbers` or as it is.
+    fn lying(&mut self, t: Ty, numbers: bool) {
+        match numbers {
+            true => self.items.push(Item::Memory(t)),
+            false => self.ty(t),
+        }
+    }
+
+    /// What the numbers of a `t` are declared with or, for the function `of` that makes them or
+    /// takes them, need.
+    fn numbers(&mut self, t: Ty, of: Option<fn(Ty) -> Item>) {
+        if of.is_some() {
+            self.items.push(Item::Memory(t));
+            self.ty(t);
+        }
         match t {
-            Ty::Vec(n) => self.items.push(Item::Memory(n)),
-            t => self.ty(t),
+            Ty::Mat(n) => self.items.push(of.unwrap_or(Item::Memory)(Ty::Vec(n))),
+            Ty::Struct(s) => {
+                let Some(p) = self.program else { return };
+                let s = &p.structs[s.0];
+                for ((_, t), numbers) in s.fields.iter().zip(&s.numbers) {
+                    match of {
+                        None => self.lying(*t, p.has_numbers(*t)),
+                        // One that is numbers in both is passed on.
+                        Some(of) if p.has_numbers(*t) && !numbers => self.items.push(of(*t)),
+                        Some(_) => {}
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -318,10 +363,13 @@ fn uses(program: &Program, i: Item) -> Uses<'_> {
         ..Uses::default()
     };
     match i {
-        Item::Memory(_) | Item::Const(_) => {}
-        Item::Load(n) | Item::Store(n) => u.items.push(Item::Memory(n)),
+        Item::Const(_) => {}
+        Item::Memory(t) => u.numbers(t, None),
+        Item::Load(t) => u.numbers(t, Some(Item::Load)),
+        Item::Store(t) => u.numbers(t, Some(Item::Store)),
         Item::Struct(s) => {
-            (program.structs[s.0].fields.iter()).for_each(|(_, t)| u.in_memory(*t));
+            let s = &program.structs[s.0];
+            (s.fields.iter().zip(&s.numbers)).for_each(|((_, t), numbers)| u.lying(*t, *numbers));
         }
         Item::Func(f) => {
             let f = &program.funcs[f.0];

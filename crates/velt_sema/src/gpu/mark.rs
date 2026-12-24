@@ -48,6 +48,19 @@ pub(crate) fn vector_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
     defs.collect()
 }
 
+/// velt/gpu's matrices and their numbers of columns, when the program loads them.
+pub(crate) fn matrix_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+    let types = [
+        (std_item!(gpu_mat3f, "Mat3f"), 3),
+        (std_item!(gpu_mat4f, "Mat4f"), 4),
+    ];
+    let defs = types.into_iter().filter_map(|(t, n)| match cx.std_def(t) {
+        Some(Item::Def(d)) => Some((d, n)),
+        _ => None,
+    });
+    defs.collect()
+}
+
 /// Where decorator `role` stands on `target`.
 fn mark(cx: &Ctx, role: DefId, target: DecoratorTarget) -> Option<Span> {
     let uses = cx.decorator_uses.get(&target)?;

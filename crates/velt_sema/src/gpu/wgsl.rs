@@ -4,244 +4,12 @@ use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::ir::{
-    Array, BinOp, Buffer, Builtin, Const, Expr, Func, Item, Lit, Loop, Place, Stmt, StmtKind,
-    Struct, Ty, UnOp, VarId,
+    Array, BinOp, Buffer, Builtin, Const, Expr, Func, Item, Lit, Loop, Place, Program, Stmt,
+    StmtKind, Struct, Ty, UnOp, VarId,
 };
 use super::names::param_symbol;
 use super::target::{Names, Target, Text};
-
-/// WGSL's keywords and the words it keeps for later (WGSL §16).
-const WORDS: &[&str] = &[
-    "alias",
-    "break",
-    "case",
-    "const",
-    "const_assert",
-    "continue",
-    "continuing",
-    "default",
-    "diagnostic",
-    "discard",
-    "else",
-    "enable",
-    "false",
-    "fn",
-    "for",
-    "if",
-    "let",
-    "loop",
-    "override",
-    "requires",
-    "return",
-    "struct",
-    "switch",
-    "true",
-    "var",
-    "while",
-    "NULL",
-    "Self",
-    "abstract",
-    "active",
-    "alignas",
-    "alignof",
-    "as",
-    "asm",
-    "asm_fragment",
-    "async",
-    "attribute",
-    "auto",
-    "await",
-    "become",
-    "cast",
-    "catch",
-    "class",
-    "co_await",
-    "co_return",
-    "co_yield",
-    "coherent",
-    "column_major",
-    "common",
-    "compile",
-    "compile_fragment",
-    "concept",
-    "const_cast",
-    "consteval",
-    "constexpr",
-    "constinit",
-    "crate",
-    "debugger",
-    "decltype",
-    "delete",
-    "demote",
-    "demote_to_helper",
-    "do",
-    "dynamic_cast",
-    "enum",
-    "explicit",
-    "export",
-    "extends",
-    "extern",
-    "external",
-    "fallthrough",
-    "filter",
-    "final",
-    "finally",
-    "friend",
-    "from",
-    "fxgroup",
-    "get",
-    "goto",
-    "groupshared",
-    "highp",
-    "impl",
-    "implements",
-    "import",
-    "inline",
-    "instanceof",
-    "interface",
-    "layout",
-    "lowp",
-    "macro",
-    "macro_rules",
-    "match",
-    "mediump",
-    "meta",
-    "mod",
-    "module",
-    "move",
-    "mut",
-    "mutable",
-    "namespace",
-    "new",
-    "nil",
-    "noexcept",
-    "noinline",
-    "nointerpolation",
-    "non_coherent",
-    "noncoherent",
-    "noperspective",
-    "null",
-    "nullptr",
-    "of",
-    "operator",
-    "package",
-    "packoffset",
-    "partition",
-    "pass",
-    "patch",
-    "pixelfragment",
-    "precise",
-    "precision",
-    "premerge",
-    "priv",
-    "protected",
-    "pub",
-    "public",
-    "readonly",
-    "ref",
-    "regardless",
-    "register",
-    "reinterpret_cast",
-    "require",
-    "resource",
-    "restrict",
-    "self",
-    "set",
-    "shared",
-    "sizeof",
-    "smooth",
-    "snorm",
-    "static",
-    "static_assert",
-    "static_cast",
-    "std",
-    "subroutine",
-    "super",
-    "target",
-    "template",
-    "this",
-    "thread_local",
-    "throw",
-    "trait",
-    "try",
-    "type",
-    "typedef",
-    "typeid",
-    "typename",
-    "typeof",
-    "union",
-    "unless",
-    "unorm",
-    "unsafe",
-    "unsized",
-    "use",
-    "using",
-    "varying",
-    "virtual",
-    "volatile",
-    "wgsl",
-    "where",
-    "with",
-    "writeonly",
-    "yield",
-];
-
-/// The types and functions of the language that a printed text uses or, for `Math`, will use: a
-/// variable of the name would hide it. All from the start, as a name is part of a text's tag.
-const USED: &[&str] = &[
-    "bitcast",
-    "f32",
-    "i32",
-    "u32",
-    "bool",
-    "array",
-    "arrayLength",
-    "atomic",
-    "atomicAdd",
-    "atomicAnd",
-    "atomicOr",
-    "atomicSub",
-    "atomicXor",
-    "select",
-    "abs",
-    "acos",
-    "acosh",
-    "asin",
-    "asinh",
-    "atan",
-    "atan2",
-    "atanh",
-    "ceil",
-    "cos",
-    "cosh",
-    "exp",
-    "floor",
-    "log",
-    "log2",
-    "max",
-    "min",
-    "pow",
-    "sign",
-    "sin",
-    "sinh",
-    "sqrt",
-    "tan",
-    "tanh",
-    "trunc",
-    "vec2",
-    "vec3",
-    "vec4",
-    "all",
-    "cross",
-    "distance",
-    "dot",
-    "fract",
-    "length",
-    "mix",
-    "normalize",
-    "reflect",
-    "step",
-];
+use super::wgsl_words::{USED, WORDS};
 
 fn builtin(f: Builtin) -> &'static str {
     match f {
@@ -280,6 +48,7 @@ fn builtin(f: Builtin) -> &'static str {
         Builtin::Normalize => "normalize",
         Builtin::Reflect => "reflect",
         Builtin::Step => "step",
+        Builtin::Transpose => "transpose",
     }
 }
 
@@ -293,37 +62,73 @@ impl Target for Wgsl {
     fn structure(&self, s: &Struct, name: &str, fields: &[String], names: &dyn Names) -> Text {
         let mut out = Text::default();
         out.line(0, &format!("struct {name} {{"), s.span);
-        for ((_, t), field) in s.fields.iter().zip(fields) {
-            let t = match t {
-                Ty::Vec(n) => names.item(Item::Memory(*n)),
-                t => ty(*t, names),
-            };
+        for (((_, t), numbers), field) in s.fields.iter().zip(&s.numbers).zip(fields) {
+            let t = lying(*t, *numbers, names);
             out.line(1, &format!("{field}: {t},"), s.span);
         }
         out.line(0, "}", s.span);
         out
     }
 
-    fn vector(&self, i: Item, n: u8, span: Span, names: &dyn Names) -> Text {
+    fn memory(&self, i: Item, program: &Program, names: &dyn Names) -> Text {
+        let (Item::Memory(t) | Item::Load(t) | Item::Store(t)) = i else {
+            unreachable!("ICE: no form in memory")
+        };
+        // Each field: its name, its type, and whether the value itself holds it as its numbers.
+        let part = |f: &str, t| (f.to_string(), t, false);
+        let (span, fields): (Option<Span>, Vec<(String, Ty, bool)>) = match t {
+            Ty::Struct(s) => {
+                let def = &program.structs[s.0];
+                let fields = def.fields.iter().zip(&def.numbers).zip(0u32..);
+                let fields = fields.map(|(((_, t), own), k)| (names.field(s, k), *t, *own));
+                (Some(def.span), fields.collect())
+            }
+            Ty::Mat(n) => {
+                let columns = ["c0", "c1", "c2", "c3"].iter().take(n.into());
+                let fields = columns.map(|f| part(f, Ty::Vec(n)));
+                (program.vectors.get(&t).copied(), fields.collect())
+            }
+            Ty::Vec(n) => {
+                let parts = ["x", "y", "z", "w"].iter().take(n.into());
+                let fields = parts.map(|f| part(f, Ty::F32));
+                (program.vectors.get(&t).copied(), fields.collect())
+            }
+            _ => unreachable!("ICE: a number has one form"),
+        };
+        let span = span.unwrap_or(Span::DUMMY);
         let mut out = Text::default();
-        let (name, own) = (names.item(i), ty(Ty::Vec(n), names));
-        let memory = names.item(Item::Memory(n));
-        let fields = &["x", "y", "z", "w"][..n.into()];
-        let parts: Vec<String> = fields.iter().map(|f| format!("v.{f}")).collect();
-        let parts = parts.join(", ");
+        let (name, own) = (names.item(i), ty(t, names));
+        let numbers = names.item(Item::Memory(t));
+        let values = |change: fn(Ty) -> Item, v: &dyn Fn(usize, &str) -> String| -> String {
+            let one = |(k, (f, t, held)): (usize, &(String, Ty, bool))| {
+                let text = v(k, f);
+                match program.has_numbers(*t) && !held {
+                    true => format!("{}({text})", names.item(change(*t))),
+                    false => text,
+                }
+            };
+            let all: Vec<String> = fields.iter().enumerate().map(one).collect();
+            all.join(", ")
+        };
         match i {
             Item::Load(_) => {
-                out.line(0, &format!("fn {name}(v: {memory}) -> {own} {{"), span);
-                out.line(1, &format!("return {own}({parts});"), span);
+                out.line(0, &format!("fn {name}(v: {numbers}) -> {own} {{"), span);
+                let values = values(Item::Load, &|_, f| format!("v.{f}"));
+                out.line(1, &format!("return {own}({values});"), span);
             }
             Item::Store(_) => {
-                out.line(0, &format!("fn {name}(v: {own}) -> {memory} {{"), span);
-                out.line(1, &format!("return {memory}({parts});"), span);
+                out.line(0, &format!("fn {name}(v: {own}) -> {numbers} {{"), span);
+                let values = values(Item::Store, &|k, f| match t {
+                    Ty::Mat(_) => format!("v[{k}]"),
+                    _ => format!("v.{f}"),
+                });
+                out.line(1, &format!("return {numbers}({values});"), span);
             }
             _ => {
                 out.line(0, &format!("struct {name} {{"), span);
-                for f in fields {
-                    out.line(1, &format!("{f}: f32,"), span);
+                for (f, t, _) in &fields {
+                    let t = lying(*t, program.has_numbers(*t), names);
+                    out.line(1, &format!("{f}: {t},"), span);
                 }
             }
         }
@@ -406,14 +211,22 @@ impl Target for Wgsl {
     }
 }
 
-/// A type that is no struct and no vector.
+/// The type a `t` has in memory: that of its `numbers`, or its own.
+fn lying(t: Ty, numbers: bool, names: &dyn Names) -> String {
+    match numbers {
+        true => names.item(Item::Memory(t)),
+        false => ty(t, names),
+    }
+}
+
+/// A type that is no struct, vector or matrix.
 fn number(t: Ty) -> &'static str {
     match t {
         Ty::F32 => "f32",
         Ty::I32 => "i32",
         Ty::U32 => "u32",
         Ty::Bool => "bool",
-        Ty::Vec(_) | Ty::Struct(_) => "",
+        Ty::Vec(_) | Ty::Mat(_) | Ty::Struct(_) => "",
     }
 }
 
@@ -421,6 +234,7 @@ fn ty(t: Ty, names: &dyn Names) -> String {
     match t {
         Ty::Struct(s) => names.item(Item::Struct(s)),
         Ty::Vec(n) => format!("vec{n}<f32>"),
+        Ty::Mat(n) => format!("mat{n}x{n}<f32>"),
         t => number(t).into(),
     }
 }
@@ -431,7 +245,7 @@ fn zero(t: Ty, names: &dyn Names) -> String {
         Ty::I32 => "0i".into(),
         Ty::U32 => "0u".into(),
         Ty::Bool => "false".into(),
-        Ty::Vec(_) | Ty::Struct(_) => format!("{}()", ty(t, names)),
+        Ty::Vec(_) | Ty::Mat(_) | Ty::Struct(_) => format!("{}()", ty(t, names)),
     }
 }
 
@@ -595,6 +409,8 @@ impl Printer<'_> {
                 format!("{}({})", self.names.item(Item::Struct(*s)), self.list(xs))
             }
             Expr::Vec(n, xs) => format!("vec{n}<f32>({})", self.list(xs)),
+            Expr::Mat(n, xs) => format!("mat{n}x{n}<f32>({})", self.list(xs)),
+            Expr::Column(x, k) => format!("{}[{k}]", self.bracketed(x)),
             Expr::Part(x, first, count) => {
                 let (first, count) = (usize::from(*first), usize::from(*count));
                 format!("{}.{}", self.bracketed(x), &"xyzw"[first..first + count])
