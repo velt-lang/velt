@@ -65,6 +65,22 @@ describe("publishing to a directory", () => {
     expect(existsSync(join(loc.registry, "lib"))).toBe(false);
   });
 
+  it("refuses a scoped name, a dependency's too", async () => {
+    const loc = new Locations(tempDir());
+    const scoped = makePackage("@acme/db", "1.0.0");
+    expect(await fails(async () => await publish(scoped, loc))).toBe(
+      "`@acme/db` can't come from a registry: names there are `acme/db`",
+    );
+    const user = makePackage(
+      "app",
+      "1.0.0",
+      `dependencies: { "@s/x": { version: "1", path: "../x" } }`,
+    );
+    expect(await fails(async () => await publish(user, loc))).toBe(
+      "`@s/x` can't come from a registry: names there are `s/x`",
+    );
+  });
+
   it("takes names that differ only in - and _ for one", async () => {
     const loc = new Locations(tempDir());
     await publish(makePackage("my-pkg", "1.0.0"), loc);
