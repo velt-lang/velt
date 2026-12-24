@@ -166,7 +166,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The C function of `Program::c_exports[index]`.
     pub(super) fn build_c_export(cx: &'c mut Cx<'h>, index: u32) -> Function {
         let hir_prog = cx.hir;
-        let e: &hir::CExport = &hir_prog.c_exports().all()[index as usize];
+        let e: &hir::CExport = hir_prog.c_export(index);
         let hir::Def::Fn(f) = hir_prog.def(e.def) else {
             super::ice("an exported function is not a `Def::Fn`")
         };

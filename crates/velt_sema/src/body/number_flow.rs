@@ -50,6 +50,8 @@ struct Error<'a> {
     at: Span,
     expr: Option<&'a ast::Expr>,
     around: Vec<&'a ast::Expr>,
+    /// Those around that call: what it is an argument of.
+    outer: Vec<&'a ast::Expr>,
 }
 
 #[derive(Default)]
@@ -81,6 +83,7 @@ pub(super) fn sources(cx: &Ctx, errors: &[Span], places: &[Span], reach: Reach) 
         at,
         expr: None,
         around: vec![],
+        outer: vec![],
     };
     let mut p = Program {
         errors: errors.iter().map(error).collect(),
@@ -101,11 +104,16 @@ pub(super) fn sources(cx: &Ctx, errors: &[Span], places: &[Span], reach: Reach) 
         todo: vec![],
     };
     let body = |e: &ast::Expr| enclosing(&p.bodies, &[e.span])[0];
-    for (expr, around) in (p.errors.iter()).filter_map(|e| Some((e.expr?, &e.around))) {
+    for (expr, e) in (p.errors.iter()).filter_map(|e| Some((e.expr?, e))) {
         walk.todo.push(expr);
         // Not the call that the function with the error in it is passed to.
-        let own = around.iter().filter(|x| body(x) == body(expr));
+        let own = e.around.iter().filter(|x| body(x) == body(expr));
         walk.todo.extend(own);
+        // But where the function gives what the error is about, what takes that call's result:
+        // `xs.concat(ns.map((v) => v * 2))`.
+        if e.around.first().is_some_and(|c| p.gives_back(c, expr)) {
+            walk.todo.extend(&e.outer);
+        }
     }
     walk.run();
     walk.found
@@ -220,6 +228,21 @@ impl<'a> Program<'a> {
         }
     }
 
+    /// Does an arrow function passed to `call` give `part`, or what it is in?
+    fn gives_back(&self, call: &ast::Expr, part: &ast::Expr) -> bool {
+        let (E::Call { args, .. } | E::New { args, .. }) = &call.kind else {
+            return false;
+        };
+        args.iter().any(|a| match &a.kind {
+            E::Arrow { body, .. } => match body {
+                ast::ArrowBody::Expr(x) => inside(part.span, x.span),
+                ast::ArrowBody::Block(b) => (self.returns.get(&b.span).into_iter().flatten())
+                    .any(|x| inside(part.span, x.span)),
+            },
+            _ => false,
+        })
+    }
+
     /// What `name` is given: the innermost declaration in scope there, else, of a name imported,
     /// a module's.
     fn given(&self, name: &ast::Ident) -> &[Given<'a>] {
@@ -327,7 +350,9 @@ impl<'a> Visit<'a> for Program<'a> {
             x.expr = Some(e);
             match e.kind {
                 _ if x.at == e.span => {}
-                E::Call { .. } | E::New { .. } | E::Assign { .. } => x.around = vec![e],
+                E::Call { .. } | E::New { .. } | E::Assign { .. } => {
+                    x.outer = std::mem::replace(&mut x.around, vec![e]);
+                }
                 E::Array(_) | E::Cond { .. } => x.around.push(e),
                 _ => {}
             }

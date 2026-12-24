@@ -27,10 +27,11 @@ impl FnCx<'_, '_> {
         if t.opt_payload(first).is_some() || t.is_bottom(first) || promises || elems.len() < 2 {
             return first;
         }
+        let beside = !elems.iter().all(super::is_object_literal);
         for (i, e) in elems.iter().enumerate() {
             if out[i].is_none() {
                 let hint = self.later_elem_hint(e, first);
-                out[i] = Some(self.mixed_elem(e, hint));
+                out[i] = Some(self.mixed_elem(e, hint, beside));
             }
             let ty = out[i].as_ref().map_or(first, |h| h.ty);
             if ty != first && self.cx.ty.core(ty) == Some(first) {

@@ -215,12 +215,19 @@ impl FnLower<'_, '_> {
         let throws = throws.map(|e| self.cx.subst(e, &targs));
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
-        let routed = self.record_routed(def, &modes, args, &argv, ret);
+        let refusable = self.refusable_set(def, &modes, args, &argv);
+        let routed = match refusable {
+            Some(_) => None,
+            None => self.record_routed(def, &modes, args, &argv, ret),
+        };
+        let routed = self.record_view_caught(routed, def, &modes, args, &argv, ret);
+        let fault = refusable.is_none() && self.fault_call(&f.name);
+        let (fid, argv, throws) = refusable.unwrap_or((fid, argv, throws));
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
         let json = velt_common::std_hooks::is_json_fault(&f.name);
-        let r = match self.fault_call(&f.name) {
+        let r = match fault {
             true if json => self.json_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             false => self.finish_call(callee, argv, ret, throws),
@@ -548,6 +555,7 @@ impl FnLower<'_, '_> {
         transfer: bool,
     ) -> (Vec<Operand>, Vec<Ty>) {
         let (mut argv, mut params) = (vec![], vec![]);
+        let spread = std::mem::take(&mut self.spread_last);
         let any_mut = receiver_mut || modes.is_some_and(|m| m.contains(&PassMode::BorrowMut));
         let later = self.later_each(args);
         let outer = self.start_borrows();
@@ -600,6 +608,10 @@ impl FnLower<'_, '_> {
                 true => self.transfer_copy(v, a.ty),
                 false => v,
             };
+            if spread && i + 1 == args.len() {
+                self.push_rest_tuple(v, a.ty, &mut argv, &mut params);
+                continue;
+            }
             match t {
                 Ty::Unit => {}
                 Ty::Agg(_) => {

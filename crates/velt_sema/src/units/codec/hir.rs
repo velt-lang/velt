@@ -655,9 +655,11 @@ enums! {
         265 => RecordShapeKeyStr,
         266 => ArrayClearPair,
         267 => DropMayDispose,
-        268 => AnyRecordSymbols,
-        269 => AnySymbolField,
-        // Free: 175; the next new one is 270 (a tag is a `u16`, #4702).
+        175 => GeneratorClosing,
+        268 => GeneratorDispose,
+        269 => AnyRecordSymbols,
+        270 => AnySymbolField,
+        // The next new one is 271 (a tag is a `u16`, #4702).
     }
 }
 

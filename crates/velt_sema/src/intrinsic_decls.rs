@@ -89,6 +89,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("asyncGeneratorValue", Op(I::AsyncGeneratorValue)),
     ("generatorResume", Op(I::GeneratorResume)),
     ("generatorResumeWith", Op(I::GeneratorResumeWith)),
+    ("generatorClosing", Op(I::GeneratorClosing)),
+    ("generatorDispose", Op(I::GeneratorDispose)),
     ("generatorReturn", Op(I::GeneratorReturn)),
     ("generatorThrow", Op(I::GeneratorThrow)),
     ("generatorValue", Op(I::GeneratorValue)),

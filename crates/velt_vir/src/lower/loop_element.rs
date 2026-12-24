@@ -79,7 +79,8 @@ impl FnLower<'_, '_> {
         let PatKind::Binding(var, _) = binding.kind else {
             return None;
         };
-        if self.info[var.0 as usize].cell || !only_converted(var, body) {
+        // One in an initializer outside every body is declared only when it is bound.
+        if self.init_local(var) || self.info[var.0 as usize].cell || !only_converted(var, body) {
             return None;
         }
         Some(Element {

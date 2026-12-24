@@ -137,7 +137,7 @@ fn bindings(p: &Pat, out: &mut Vec<LocalId>) {
 }
 
 /// Intrinsics that neither keep their arguments nor give them back.
-fn keeps_nothing(i: Intrinsic) -> bool {
+pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
     matches!(
         i,
         Intrinsic::Print
