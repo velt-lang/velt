@@ -53,8 +53,8 @@ pub enum Intrinsic {
     ArraySwap,
     /// `(xs (modified), i: usize) -> T` remove + shift left, bounds-checked
     ArrayRemove,
-    /// `(xs (modified), len: usize)` drop elements past `len`
-    ArrayTruncate,
+    ArrayTake, // std only: `(xs (modified), i) -> T`, bounds-checked; its slot is left all zeros.
+    ArrayTruncate, // `(xs (modified), len: usize)`: drops the elements past `len`.
     /// std only: `(a: A[] (modified), b: B[] (modified))` both arrays emptied, then the elements
     /// dropped: a `[Symbol.dispose]` run by a drop finds neither of them (`Map`'s keys and values).
     ArrayClearPair,

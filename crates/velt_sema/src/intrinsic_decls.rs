@@ -68,6 +68,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("arraySetLen", Op(I::ArraySetLen)),
     ("arraySwap", Op(I::ArraySwap)),
     ("arraySwapNested", Op(I::ArraySwapNested)),
+    ("arrayTake", Op(I::ArrayTake)),
     ("arrayTruncate", Op(I::ArrayTruncate)),
     ("arrayWithCapacity", Op(I::ArrayWithCapacity)),
     ("arrayZeroed", Op(I::ArrayZeroed)),
