@@ -3,8 +3,8 @@
 // to have been closed (for a method that may be sent twice), and again for each redirect the
 // Fetch standard says to follow ("HTTP-redirect fetch").
 //
-// A 1xx response other than 101 (`100 Continue`, `103 Early Hints`) is skipped: the final
-// response follows it on the same connection.
+// A 1xx response (`100 Continue`, `103 Early Hints`) is skipped: the final response follows it on
+// the same connection. A 101 is refused, as in Node.
 
 import { IoError } from "velt/io/error";
 import { AbortError } from "velt/task";
@@ -19,7 +19,14 @@ import { ClientRequest, ERROR, MANUAL } from "velt/net/http/fetch/client/client_
 import { ofUrl, Target, target } from "velt/net/http/fetch/client/target";
 import { proxyFor } from "velt/net/http/fetch/client/proxy";
 import { encode, Encoded } from "velt/net/http/fetch/client/wire";
-import { BODY_LENGTH, BODY_NONE, Head, headEnd, parseHead } from "velt/net/http/fetch/client/head";
+import {
+  BODY_LENGTH,
+  BODY_NONE,
+  Head,
+  headEnd,
+  malformed,
+  parseHead,
+} from "velt/net/http/fetch/client/head";
 
 /** The most redirects one `fetch` follows (the Fetch standard's limit). */
 const MAX_REDIRECTS: i64 = 20;
@@ -199,7 +206,12 @@ async function sendOn(
   while (true) {
     const head = await readHead(conn, o.method);
     const s = head.status;
-    if (s >= 100 && s < 200 && s != 101) {
+    if (s == 101) {
+      // What follows is another protocol, which `fetch` has no way to hand over.
+      conn.close();
+      throw malformed("101 without an upgrade");
+    }
+    if (s >= 100 && s < 200) {
       continue;
     }
     return [conn, head];

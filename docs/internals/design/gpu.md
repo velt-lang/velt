@@ -12,7 +12,8 @@ A library opens the device, declares the buffers, writes the entry point and run
 knows no graphics API.
 
 This note settles what the compiler gives a library, for functions over numbers and arrays of
-numbers. Vectors, structs, textures and atomics extend it ("Later steps").
+numbers, which may calculate with structs. Structs in arrays, textures and atomics extend it ("Not
+yet implemented").
 
 ## Motivation
 
@@ -85,7 +86,7 @@ export struct GpuCode<F> {
   params: GpuParam[];
   /** What it returns, `null` for `void`. */
   result: GpuType | null;
-  /** The constants and helpers it uses, each before what uses it, and last the function itself. */
+  /** The structs, constants and helpers it uses, each before what uses it, and last the function. */
   items: GpuItem[];
   /** The loop whose turns are the runs, for a function that has one and no `@index`. */
   loop: GpuLoop | null;
@@ -95,7 +96,7 @@ export struct GpuCode<F> {
   get text(): string;
 }
 
-/** One function or constant of the text. */
+/** One function, struct or constant of the text. */
 export struct GpuItem {
   /** Its name in Velt, and in the text. */
   name: string;
@@ -134,7 +135,7 @@ export struct GpuParam {
 }
 
 export struct GpuType {
-  /** The type in the text: `"f32"`, `"i32"`, `"u32"` or `"bool"`. */
+  /** The type in the text: `"f32"`, `"i32"`, `"u32"`, `"bool"` or a struct's name. */
   name: string;
   /** The type it has in a buffer or a block: `"u32"` for a `bool`, else `name`. */
   stored: string;
@@ -178,7 +179,7 @@ function pipeline<A extends unknown[]>(code: GpuCode<(...args: A) => void>): Pip
 
 | | |
 |---|---|
-| Functions, constants, and later structs | the compiler, in `items` |
+| Functions, constants and structs | the compiler, in `items` |
 | A buffer's declaration with `@group`, `@binding` and `read` or `read_write` | the library, under `symbol` |
 | The uniform block, and passing its fields | the library, with `gpuBlock` |
 | The entry point, its workgroup size and builtins | the library |
@@ -204,8 +205,8 @@ without one has a loop (below), or is a library's to refuse, or to run once.
 **A buffer that is too short.** On the processor an index outside an array stops the program; there
 it reads or writes something else and says nothing. So `GpuParam.perRun` tells how many elements of
 a buffer belong to each run: 1 where the function, or one it calls, uses `xs[i]`, and `N` for
-`xs[i * N + c]` with whole numbers `c < N`, written out or constants. Where there are several it is
-the largest. The library compares `perRun` times the number of runs with the buffer's length before
+`xs[i * N + c]` with whole numbers `c < N`: written out, constants, or what an inner loop counts
+with (`k < 3`). Where there are several it is the largest. The library compares `perRun` times the number of runs with the buffer's length before
 it starts, in 64 bits, which also keeps `i * N` within 32 bits. A buffer that is used at other
 places only is a table (0) and may have any length.
 
@@ -250,7 +251,9 @@ own statements. Called by another marked function it is an ordinary function wit
 which order its turns ran. These are errors, each at its line with what to write instead:
 
 - a write to another element than the turn's own, `y[i]`, or `y[i * N + c]` with the same `N`
-  wherever the loop uses `y`. `const k = i * 4` and `put(y, k + 1)` are followed;
+  wherever the loop uses `y`; `c` is a constant, or what an inner loop counts with below one:
+  `for (let k = 0; k < 3; k++)` around `y[i * 3 + k]`. `const k = i * 4` and `put(y, k + 1)` are
+  followed;
 - a read of another element of an array that is written: the processor sees what an earlier turn
   wrote there;
 - a change of a variable declared outside the loop, a sum among them, or of `i` itself;
@@ -264,7 +267,9 @@ which order its turns ran. These are errors, each at its line with what to write
 index (`y[i]`, and `x[i * 4 + 1]` with whole numbers from 0), beside a whole number in a comparison,
 and in `i as u32`, `i as i32` and `i as f32`, so nothing has to be written there: no buffer has 2^31
 elements. Any other use (`x[i - 1]`, `i % 2`, `i * 0.1`) asks for one of these conversions or for
-`let i: u32 = 0`.
+`let i: u32 = 0`. The same holds for a loop inside a function that starts at a whole number from 0,
+or at another loop's, counts by one below a whole number and changes its variable nowhere else, and
+for a `const at = i * 3 + k` made of such variables.
 
 **One array for two parameters.** `rise(a, a, dt)` is fine where the elements are the same one, but
 two views of an array may overlap. The compiler doesn't see what a library is called with: it has
@@ -274,7 +279,7 @@ two views of an array may overlap. The compiler doesn't see what a library is ca
 
 ### Names
 
-- A function or constant is called by its name in Velt and a tag of six characters: `scale_1m0c8p`.
+- A function, struct or constant is called by its name in Velt and a tag of six characters: `scale_1m0c8p`.
   The tag is a hash of the printed text and of all the text it uses. So **a name says what it stands
   for, in every program**: one function has the same name and text wherever it is printed, two that
   differ have different names, and nothing elsewhere in a program changes the text of a function.
@@ -282,7 +287,7 @@ two views of an array may overlap. The compiler doesn't see what a library is ca
   first appear, which is what a vertex and a pixel function in one module need, with an empty line
   between two items, so a line of the joined text is found again by counting the items' lines.
 - A buffer is called `<function>_<parameter>`, the function's name with its tag: `scale_1m0c8p_xs`.
-- Parameters and local variables keep their names. One that WGSL reserves (`from`, `self`) or
+- Parameters, local variables and the fields of a struct keep their names. One that WGSL reserves (`from`, `self`) or
   the text uses (`min`, `select`) gets a `_` behind it, and a `$` is a `_`. Messages keep Velt's
   names.
 - **Names beginning with `gpu_` belong to the library.** The text declares none, so whatever the
@@ -346,9 +351,66 @@ An array is indexed, asked for its length or passed on, nothing else: it can't b
 variable, chosen by `?:`, returned or made. Passing one array for two parameters when one of them is
 written is refused as everywhere in Velt, and WebGPU refuses such a binding, too.
 
+### Structs
+
+A function may calculate with the program's own `struct`s, of numbers, `bool`s and such structs:
+
+```ts ignore
+struct Vec2 {
+  x: f32;
+  y: f32;
+
+  [Symbol.add](o: Vec2): Vec2 {
+    return { x: this.x + o.x, y: this.y + o.y };
+  }
+}
+
+function along(at: Vec2, speed: Vec2, t: f32): Vec2 {
+  return at + ({ x: speed.x * t, y: speed.y * t } as Vec2);
+}
+```
+
+```wgsl
+struct Vec2_kx7qdf {
+  x: f32,
+  y: f32,
+}
+
+fn add_nw8y8j(this_: Vec2_kx7qdf, o: Vec2_kx7qdf) -> Vec2_kx7qdf {
+  return Vec2_kx7qdf(this_.x + o.x, this_.y + o.y);
+}
+
+fn along_b5aavk(at: Vec2_kx7qdf, speed: Vec2_kx7qdf, t: f32) -> Vec2_kx7qdf {
+  let t_1: Vec2_kx7qdf = Vec2_kx7qdf(speed.x * t, speed.y * t);
+  return add_nw8y8j(at, t_1);
+}
+```
+
+So a helper gives several numbers at once. A struct is made, spread (`{ ...hit, below: true }`), kept
+in a variable, chosen by `?:`, taken apart, passed and returned; its methods, getters, static
+functions and operators are helpers like any other. A constant of the module that is a struct of
+literals is written where it is read. With type arguments each copy is a struct of its own.
+
+**Only a `struct`.** Its fields never change, so nobody can tell a copy from the struct itself, there
+or on the processor. The object of an interface, an object type or a class can be written to through
+one name and read through another, which no copy does, so these are errors that suggest a `struct`.
+
+**In an array.** A parameter may be an array of such structs, `bodies: Body[]`, which is read and
+written by element: `const b = bodies[i]`, `bodies[i].at.x`, `bodies[i] = { ...b, speed }`. Every
+number has 4 bytes and Velt keeps the fields in their order, so an array has the same bytes on both
+sides (`sameInMemory`), and a library copies it as it is. WGSL's own layout agrees: a struct of
+32-bit numbers is aligned to 4, and `array<Body>` has no gaps. A `bool`, which is a byte in Velt and
+has no place in a buffer there, is an error that names the field. `GpuType.name` and `stored` are the
+struct's name in the text, `items` holds it whether or not the function uses the array, and `fields`
+says where each field lies, by its name in Velt.
+
+Not yet: a struct as a plain parameter or result of the function `gpuCode` is called with (a uniform
+block aligns one to 16), a table of the module, and compared as a whole.
+
 ### What may be written
 
-- `f32`, `i32`, `u32` and `bool`; `T[]` of the first three, as a parameter only.
+- `f32`, `i32`, `u32` and `bool`, and structs of them (above); `T[]` of these but `bool`, as a
+  parameter only.
 - `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break` and `continue` of the
   innermost loop, `return`, `switch` over whole numbers (a `case` that runs on into the next is an
   error), the operators, conversions with `as` between these types, and calls of functions that keep
@@ -356,16 +418,17 @@ written is refused as everywhere in Velt, and WebGPU refuses such a binding, too
 - `Math` on `f32` (below), `**` on `f32`, `x.toBits()` and `f32.fromBits(n)`.
 - `let [a, b]: [u32, u32] = [n, 0]` is two variables; a tuple that is kept, passed or returned is an
   error.
-- Constants of the module that are a number, a `bool`, or an array of them written out
-  (`const PRIMES: readonly u32[] = [2, 3, 5]`). An array prints as `const …: array<u32, 3>`. A
+- Constants of the module that are a number, a `bool`, a struct, or an array of numbers or `bool`s
+  written out (`const PRIMES: readonly u32[] = [2, 3, 5]`). An array prints as `const …: array<u32, 3>`. A
   constant or expression that is `NaN` or infinite is an error: WGSL can't write either.
 
 A marked function is top-level, not generic, and not `async` or a generator. Its parameters have no
 default values, which whoever runs it there wouldn't know, and one at most is the `@index`.
 Everything else is an error at its line: a string, a class, a closure or a captured variable,
 `await`, `throw`, recursion, an allocation (an array made in the function, `push`), `f64`, 64-bit
-and small integers, a `let` of the module, an extern function. In a helper it names the path from
-the marked function.
+and small integers, a `let` of the module, an extern function. A call of something only the
+processor has is named as it is written (`performance.now`). In a helper the error names the path
+from the marked function.
 
 A number keeps its ordinary type: `const k = 0.5` is a `number`, which is `f64`, and is refused with
 the fix `const k: f32 = 0.5`.
@@ -569,9 +632,10 @@ All of it is in `crates/velt_sema/src/gpu/`.
    type arguments put in and each array followed to a parameter of the marked function. HIR still
    has `if`, loops and names; VIR is basic blocks, and WGSL has no jumps. The walk tells what is not
    allowed, and makes the rest into a small form of its own (`ir.rs`), in which an expression has no
-   effect: a call that writes is a statement before it. It knows by itself what is allowed and
+   effect: a call that writes is a statement before it. `structs.rs` has what is done with structs. It knows by itself what is allowed and
    doesn't lean on a validator of the target. `split.rs` takes the loop of a function
-   apart, and `own.rs` finds which elements are the run's own, through every call.
+   apart, `loops.rs` finds what the loops inside count with, and `own.rs` which elements are the
+   run's own, through every call.
 3. **The names** (`names.rs`) are made from the printed texts without tags.
 4. **The printer** of a target (`target.rs`) writes constants and functions of that form; WGSL's is
    `wgsl.rs`. It gives a place in Velt for each line.
@@ -616,8 +680,8 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 These extend the design without changing it:
 
-- **Vectors, matrices and structs.** `fields` is filled, `items` holds the structs, a struct in the
-  block is aligned to 16, and `sameInMemory` says whether an array can be copied as it is.
+- **Structs as plain parameters of the marked function**, which a block aligns to 16.
+- **Vectors and matrices** of velt/gpu that print as the graphics card's own (`vec3<f32>`).
 - **Constants of an object** (`Kind.Spark`) and members of an enum, printed as their value.
 - **Leaving an outer loop** from an inner one or a `switch`.
 - **Textures and samplers** as further kinds of parameters, and what a pixel function returns.

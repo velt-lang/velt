@@ -73,6 +73,7 @@ mod for_iter;
 mod for_map;
 mod for_map_held;
 mod for_start;
+mod for_tuple;
 mod forward_consts;
 mod forward_trials;
 mod frame;
@@ -429,6 +430,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
+    /// The reads `s[i]` of strings, which may be past the end.
+    pub index_reads: expr::str_index::IndexReads,
     /// The expression a condition, `!` or a ternary's test checks (`test_operand` with a `bool`
     /// expected): only its value's truthiness is used, so `undefined` fits there.
     pub test_span: Option<Span>,
@@ -451,6 +454,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Reads that need the payload of a narrowed module variable, field path or checked copy:
     /// receivers, callees, operands of arithmetic and comparisons, spreads (`global_narrow`).
     pub payload_spans: Vec<Span>,
+    /// The objects of member reads and calls every member of their union has alike
+    /// (`global_narrow::member_receiver`).
+    pub shared_receivers: Vec<Span>,
     /// Reads whose value is used as it is (`"a" + x`): not taken as a payload.
     pub as_is_spans: Vec<Span>,
     /// A field read that is the operand of a type test (`typeof o.f`, `o.f instanceof C`,
@@ -688,6 +694,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             loop_exits: None,
             checked_alone: Default::default(),
             chain_nothing: false,
+            index_reads: Default::default(),
             test_span: None,
             chain_span: None,
             flow_spans: vec![],
@@ -695,6 +702,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             cast_member_test: None,
             cast_member_numbers: vec![],
             payload_spans: vec![],
+            shared_receivers: vec![],
             as_is_spans: vec![],
             field_test: None,
             field_retag: false,

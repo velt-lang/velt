@@ -96,6 +96,7 @@ questions! {
     sets {
         assigned_objects: DefId,
         unset_fields: (DefId, u32),
+        kept_closures: DefId,
         freezable: DefId,
         disposed_explicitly: DefId,
         changes_held: DefId,
@@ -135,6 +136,7 @@ questions! {
         c_exports: CExport,
         key_orders: (DefId, Vec<u32>),
         literal_orders: (Span, Vec<u32>),
+        arrow_defaults: (Span, u32, DefId),
     }
 }
 

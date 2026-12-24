@@ -81,11 +81,12 @@ impl Ctx<'_> {
 
     /// `Object.freeze`, `Object.isFrozen` or a write's test of a freezable `t` that may be a typed
     /// proxy or a view asks the object behind it (velt_vir `frozen_mark.rs`): the hook that finds
-    /// it.
+    /// it, and the one that names what refused a write through a proxy.
     pub(crate) fn frozen_through_proxy(&mut self, span: velt_common::Span) {
         use velt_common::std_hooks::{hook_index, HOOKS};
         if self.program_constructs_proxies() {
             self.hook_fn(&HOOKS[hook_index::proxy_innermost], span);
+            self.hook_fn(&HOOKS[hook_index::proxy_set_refused], span);
         }
     }
 
