@@ -4,7 +4,7 @@
 use rustc_hash::FxHashMap;
 
 use super::build::Root;
-use super::ir::{Buffer, Handle, Item, Program, Ty};
+use super::ir::{Buffer, Handle, Item, Program, Ty, VarId};
 use super::names::{self, ProgramNames};
 use super::target::Names;
 use super::wgsl::Wgsl;
@@ -69,6 +69,8 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         ]),
         None => parts.extend(vec![String::new(); 4]),
     }
+    parts.push(if root.pixel_only.is_some() { "p" } else { "" }.into());
+    let mut number = 0..;
     let mut buffers = vec![];
     for (param, p) in (0u32..).zip(params) {
         parts.push(p.name.clone());
@@ -102,7 +104,13 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
                 false => name.clone(),
             };
             let index = cx.gpu.indices.contains(&(root.def, param));
-            let mode = if index { "i" } else { "" };
+            let uniform = root.pixel_only.as_ref();
+            let here = number.next().map(VarId);
+            let mode = match uniform.is_some_and(|u| u.iter().any(|v| Some(*v) == here)) {
+                true => "u",
+                false if index => "i",
+                false => "",
+            };
             parts.extend([symbol, "value".into(), mode.into()]);
             parts.push(ty_text(v.ty, program, names));
         }
