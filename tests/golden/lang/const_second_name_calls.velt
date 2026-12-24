@@ -1,0 +1,687 @@
+// A `const` read from an object keeps its value when the object is written through a second name
+// that was bound before it (from a call, a closure, a module variable, across `await` and `yield`), as in Node. Each form has a type of its own: one object printed whole
+// or returned makes the objects of its type counted, which hides the case.
+let made = 0;
+const text = (s: string): string => `${s} ${"-".repeat(20)} ${made++}`;
+let held: string[] = [];
+// Fills memory given back too early.
+const churn = (): void => {
+  held = [];
+  for (let i = 0; i < 12; i++) {
+    held.push(text("c"));
+  }
+};
+const c = (b: boolean): boolean => b;
+
+type Getter = { v: string; l: string[]; o: { q: string }; getterId: number };
+
+class GetterHolder {
+  t: Getter = { v: text("a"), l: [text("a")], o: { q: text("a") }, getterId: 1 };
+  get g(): Getter {
+    return this.t;
+  }
+  getter(): void {
+    const t = this.g;
+    const v = this.t.v;
+    const l = this.t.l;
+    const o = this.t.o;
+    t.v = text("new");
+    t.l = [text("new")];
+    t.o = { q: text("new") };
+    churn();
+    console.log("getter", v, l.join(), o.q);
+  }
+}
+
+new GetterHolder().getter();
+
+type Call = { v: string; l: string[]; o: { q: string }; callId: number };
+
+class CallHolder {
+  t: Call = { v: text("a"), l: [text("a")], o: { q: text("a") }, callId: 1 };
+  g(): Call {
+    return this.t;
+  }
+  call(): void {
+    const t = this.g();
+    const v = this.t.v;
+    const l = this.t.l;
+    const o = this.t.o;
+    t.v = text("new");
+    t.l = [text("new")];
+    t.o = { q: text("new") };
+    churn();
+    console.log("call", v, l.join(), o.q);
+  }
+}
+
+new CallHolder().call();
+
+type Ret = { v: string; l: string[]; o: { q: string }; retId: number };
+
+function retOf(xs: Ret[]): Ret {
+  return xs[0];
+}
+
+function ret(xs: Ret[]): void {
+  const w = retOf(xs);
+  const v = xs[0].v;
+  const l = xs[0].l;
+  const o = xs[0].o;
+  w.v = text("new");
+  w.l = [text("new")];
+  w.o = { q: text("new") };
+  churn();
+  console.log("ret", v, l.join(), o.q);
+}
+
+ret([
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, retId: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, retId: 1 },
+]);
+
+type Find = { v: string; l: string[]; o: { q: string }; findId: number };
+
+function find(xs: Find[]): void {
+  const w = xs.find((x) => x.v.length > 0)!;
+  const v = xs[0].v;
+  const l = xs[0].l;
+  const o = xs[0].o;
+  w.v = text("new");
+  w.l = [text("new")];
+  w.o = { q: text("new") };
+  churn();
+  console.log("find", v, l.join(), o.q);
+}
+
+find([
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, findId: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, findId: 1 },
+]);
+
+type Mapv = { v: string; l: string[]; o: { q: string }; mapvId: number };
+
+function mapv(mp: Map<string, Mapv>): void {
+  const w = mp.get("k")!;
+  const v = mp.get("k")!.v;
+  const l = mp.get("k")!.l;
+  const o = mp.get("k")!.o;
+  w.v = text("new");
+  w.l = [text("new")];
+  w.o = { q: text("new") };
+  churn();
+  console.log("mapv", v, l.join(), o.q);
+}
+
+mapv(
+  new Map<string, Mapv>([["k", { v: text("a"), l: [text("a")], o: { q: text("a") }, mapvId: 1 }]]),
+);
+
+type Mapfor = { v: string; l: string[]; o: { q: string }; mapforId: number };
+
+function mapfor(mp: Map<string, Mapfor>): void {
+  for (const [, w] of mp) {
+    const v = mp.get("k")!.v;
+    const l = mp.get("k")!.l;
+    const o = mp.get("k")!.o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("mapfor", v, l.join(), o.q);
+  }
+}
+
+mapfor(
+  new Map<string, Mapfor>([
+    ["k", { v: text("a"), l: [text("a")], o: { q: text("a") }, mapforId: 1 }],
+  ]),
+);
+
+type Each = { v: string; l: string[]; o: { q: string }; eachId: number };
+
+function each(xs: Each[]): void {
+  xs.forEach((w) => {
+    const v = xs[0].v;
+    const l = xs[0].l;
+    const o = xs[0].o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("each", v, l.join(), o.q);
+  });
+}
+
+each([
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, eachId: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, eachId: 1 },
+]);
+
+type Each2 = { v: string; l: string[]; o: { q: string }; each2Id: number };
+
+function each2(xs: Each2[]): void {
+  const w = xs[0];
+  xs.forEach((x) => {
+    const v = x.v;
+    const l = x.l;
+    const o = x.o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("each2", v, l.join(), o.q);
+  });
+}
+
+each2([
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, each2Id: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, each2Id: 1 },
+]);
+
+type Clo = { v: string; l: string[]; o: { q: string }; cloId: number };
+
+function clo(xs: Clo[]): void {
+  const w = xs[0];
+  const f = (): void => {
+    const v = xs[0].v;
+    const l = xs[0].l;
+    const o = xs[0].o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("clo", v, l.join(), o.q);
+  };
+  f();
+  f();
+}
+
+clo([
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, cloId: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, cloId: 1 },
+]);
+
+type Clo2 = { v: string; l: string[]; o: { q: string }; clo2Id: number };
+
+function clo2(xs: Clo2[]): void {
+  const w = xs[0];
+  const f = (): void => {
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+  };
+  const v = xs[0].v;
+  const l = xs[0].l;
+  const o = xs[0].o;
+  f();
+  churn();
+  console.log("clo2", v, l.join(), o.q);
+}
+
+clo2([
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, clo2Id: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, clo2Id: 1 },
+]);
+
+type Clo3 = { v: string; l: string[]; o: { q: string }; clo3Id: number };
+
+function clo3(xs: Clo3[]): () => void {
+  const w = xs[0];
+  return () => {
+    const v = xs[0].v;
+    const l = xs[0].l;
+    const o = xs[0].o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("clo3", v, l.join(), o.q);
+  };
+}
+
+const GClo3 = clo3([
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, clo3Id: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, clo3Id: 1 },
+]);
+GClo3();
+GClo3();
+
+type Gen = { v: string; l: string[]; o: { q: string }; genId: number };
+
+function* gen(xs: Gen[]): Generator<number> {
+  const w = xs[0];
+  const v = xs[0].v;
+  const l = xs[0].l;
+  const o = xs[0].o;
+  yield 1;
+  w.v = text("new");
+  w.l = [text("new")];
+  w.o = { q: text("new") };
+  yield 2;
+  churn();
+  console.log("gen", v, l.join(), o.q);
+}
+
+for (const _ of gen([
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, genId: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, genId: 1 },
+])) {
+  churn();
+}
+
+type Aw = { v: string; l: string[]; o: { q: string }; awId: number };
+
+async function aw(xs: Aw[]): Promise<void> {
+  const w = xs[0];
+  const v = xs[0].v;
+  const l = xs[0].l;
+  const o = xs[0].o;
+  await null;
+  w.v = text("new");
+  w.l = [text("new")];
+  w.o = { q: text("new") };
+  churn();
+  await null;
+  console.log("aw", v, l.join(), o.q);
+}
+
+await aw([
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, awId: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, awId: 1 },
+]);
+
+type Aw2 = { v: string; l: string[]; o: { q: string }; aw2Id: number };
+
+async function aw2Set(w: Aw2): Promise<void> {
+  await null;
+  w.v = text("new");
+  w.l = [text("new")];
+  w.o = { q: text("new") };
+}
+
+async function aw2(xs: Aw2[]): Promise<void> {
+  const w = xs[0];
+  const v = xs[0].v;
+  const l = xs[0].l;
+  const o = xs[0].o;
+  await aw2Set(w);
+  churn();
+  console.log("aw2", v, l.join(), o.q);
+}
+
+await aw2([
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, aw2Id: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, aw2Id: 1 },
+]);
+
+type Mod = { v: string; l: string[]; o: { q: string }; modId: number };
+
+const XMod: Mod[] = [
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, modId: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, modId: 1 },
+];
+
+function mod(): void {
+  const w = XMod[0];
+  const v = XMod[0].v;
+  const l = XMod[0].l;
+  const o = XMod[0].o;
+  w.v = text("new");
+  w.l = [text("new")];
+  w.o = { q: text("new") };
+  churn();
+  console.log("mod", v, l.join(), o.q);
+}
+
+mod();
+
+type Mod2 = { v: string; l: string[]; o: { q: string }; mod2Id: number };
+
+const XMod2: Mod2[] = [
+  { v: text("a"), l: [text("a")], o: { q: text("a") }, mod2Id: 1 },
+  { v: text("b"), l: [text("b")], o: { q: text("b") }, mod2Id: 1 },
+];
+const WMod2 = XMod2[0];
+
+function mod2(): void {
+  const v = XMod2[0].v;
+  const l = XMod2[0].l;
+  const o = XMod2[0].o;
+  WMod2.v = text("new");
+  WMod2.l = [text("new")];
+  WMod2.o = { q: text("new") };
+  churn();
+  console.log("mod2", v, l.join(), o.q);
+}
+
+mod2();
+
+type Topb = { v: string; l: string[]; o: { q: string }; topbId: number };
+{
+  const XTopb: Topb[] = [
+    { v: text("a"), l: [text("a")], o: { q: text("a") }, topbId: 1 },
+    { v: text("b"), l: [text("b")], o: { q: text("b") }, topbId: 1 },
+  ];
+  const w = XTopb[0];
+  const v = XTopb[0].v;
+  const l = XTopb[0].l;
+  const o = XTopb[0].o;
+  w.v = text("new");
+  w.l = [text("new")];
+  w.o = { q: text("new") };
+  churn();
+  console.log("topb", v, l.join(), o.q);
+}
+
+type Opt = { v: string; l: string[]; o: { q: string }; optId: number };
+
+function opt(h: { t: Opt | null }): void {
+  const w = h.t;
+  if (w === null || h.t === null) {
+    return;
+  }
+  const v = h.t.v;
+  const l = h.t.l;
+  const o = h.t.o;
+  w.v = text("new");
+  w.l = [text("new")];
+  w.o = { q: text("new") };
+  churn();
+  console.log("opt", v, l.join(), o.q);
+}
+
+opt({ t: { v: text("a"), l: [text("a")], o: { q: text("a") }, optId: 1 } });
+
+type Arr3 = { v: string; l: string[]; o: { q: string }; arr3Id: number };
+
+function arr3(xs: Arr3[][]): void {
+  const r = xs[0];
+  const v = xs[0][0].v;
+  const l = xs[0][0].l;
+  const o = xs[0][0].o;
+  r[0] = { v: text("b"), l: [text("b")], o: { q: text("b") }, arr3Id: 1 };
+  churn();
+  console.log("arr3", v, l.join(), o.q);
+}
+
+arr3([
+  [
+    { v: text("a"), l: [text("a")], o: { q: text("a") }, arr3Id: 1 },
+    { v: text("b"), l: [text("b")], o: { q: text("b") }, arr3Id: 1 },
+  ],
+]);
+
+type Shift = { v: string; l: string[]; o: { q: string }; shiftId: number };
+
+function shift(h: { xs: Shift[] }): void {
+  const r = h.xs;
+  const v = h.xs[0].v;
+  const l = h.xs[0].l;
+  const o = h.xs[0].o;
+  r.shift();
+  churn();
+  console.log("shift", v, l.join(), o.q);
+}
+
+shift({
+  xs: [
+    { v: text("a"), l: [text("a")], o: { q: text("a") }, shiftId: 1 },
+    { v: text("b"), l: [text("b")], o: { q: text("b") }, shiftId: 1 },
+  ],
+});
+
+type Splice = { v: string; l: string[]; o: { q: string }; spliceId: number };
+
+function splice(h: { xs: Splice[] }): void {
+  const r = h.xs;
+  const v = h.xs[0].v;
+  const l = h.xs[0].l;
+  const o = h.xs[0].o;
+  r.splice(0, 2);
+  churn();
+  console.log("splice", v, l.join(), o.q);
+}
+
+splice({
+  xs: [
+    { v: text("a"), l: [text("a")], o: { q: text("a") }, spliceId: 1 },
+    { v: text("b"), l: [text("b")], o: { q: text("b") }, spliceId: 1 },
+  ],
+});
+
+type Len = { v: string; l: string[]; o: { q: string }; lenId: number };
+
+function len(h: { xs: Len[] }): void {
+  const r = h.xs;
+  const v = h.xs[0].v;
+  const l = h.xs[0].l;
+  const o = h.xs[0].o;
+  r.length = 0;
+  churn();
+  console.log("len", v, l.join(), o.q);
+}
+
+len({
+  xs: [
+    { v: text("a"), l: [text("a")], o: { q: text("a") }, lenId: 1 },
+    { v: text("b"), l: [text("b")], o: { q: text("b") }, lenId: 1 },
+  ],
+});
+
+type Push = { v: string; l: string[]; o: { q: string }; pushId: number };
+
+function push(h: { xs: Push[] }): void {
+  const r = h.xs;
+  const v = h.xs[0].v;
+  const l = h.xs[0].l;
+  const o = h.xs[0].o;
+  for (let i = 0; i < 40; i++) {
+    r.push({ v: text("b"), l: [text("b")], o: { q: text("b") }, pushId: 1 });
+  }
+  churn();
+  console.log("push", v, l.join(), o.q);
+}
+
+push({
+  xs: [
+    { v: text("a"), l: [text("a")], o: { q: text("a") }, pushId: 1 },
+    { v: text("b"), l: [text("b")], o: { q: text("b") }, pushId: 1 },
+  ],
+});
+
+type Del = { v: string; l: string[]; o: { q: string }; delId: number };
+
+function del(h: { r: Record<string, Del> }): void {
+  const r = h.r;
+  const v = h.r["a"].v;
+  const l = h.r["a"].l;
+  const o = h.r["a"].o;
+  delete r["a"];
+  churn();
+  console.log("del", v, l.join(), o.q);
+}
+
+del({ r: { a: { v: text("a"), l: [text("a")], o: { q: text("a") }, delId: 1 } } });
+
+type RevAll2 = { v: string; l: string[]; o: { q: string }; revAll2Id: number };
+
+class RevAll2Holder {
+  t: RevAll2 = { v: text("a"), l: [text("a")], o: { q: text("a") }, revAll2Id: 1 };
+  revAll2(): void {
+    const t = this.t;
+    const v = this.t.v;
+    const l = this.t.l;
+    const o = this.t.o;
+    t.v = text("new");
+    t.l = [text("new")];
+    t.o = { q: text("new") };
+    this.t = { v: text("b"), l: [text("b")], o: { q: text("b") }, revAll2Id: 1 };
+    churn();
+    console.log("revAll2", v, l.join(), o.q);
+  }
+}
+
+new RevAll2Holder().revAll2();
+
+// The function around a callback bound both names.
+function run(f: () => void): void {
+  f();
+}
+
+type CbThis = { v: string; l: string[]; o: { q: string }; cbThisId: number };
+
+class CbThisHolder {
+  t: CbThis = { v: text("a"), l: [text("a")], o: { q: text("a") }, cbThisId: 1 };
+  go(): void {
+    const w = this.t;
+    [1].forEach(() => {
+      const v = this.t.v;
+      const l = this.t.l;
+      const o = this.t.o;
+      w.v = text("new");
+      w.l = [text("new")];
+      w.o = { q: text("new") };
+      churn();
+      console.log("cbThis", v, l.join(), o.q);
+    });
+  }
+}
+
+new CbThisHolder().go();
+
+type CbMap = { v: string; l: string[]; o: { q: string }; cbMapId: number };
+
+function cbMap(xs: CbMap[]): void {
+  const w = xs[0];
+  [1].map(() => {
+    const v = xs[0].v;
+    const l = xs[0].l;
+    const o = xs[0].o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("cbMap", v, l.join(), o.q);
+    return 1;
+  });
+}
+
+cbMap([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbMapId: 1 }]);
+
+type CbRun = { v: string; l: string[]; o: { q: string }; cbRunId: number };
+
+function cbRun(xs: CbRun[]): void {
+  const w = xs[0];
+  run(() => {
+    const v = xs[0].v;
+    const l = xs[0].l;
+    const o = xs[0].o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("cbRun", v, l.join(), o.q);
+  });
+}
+
+cbRun([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbRunId: 1 }]);
+
+type CbTwo = { v: string; l: string[]; o: { q: string }; cbTwoId: number };
+
+function cbTwo(xs: CbTwo[]): void {
+  const w = xs[0];
+  const y = xs[0];
+  run(() => {
+    const v = y.v;
+    const l = y.l;
+    const o = y.o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("cbTwo", v, l.join(), o.q);
+  });
+}
+
+cbTwo([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbTwoId: 1 }]);
+
+type CbNested = { v: string; l: string[]; o: { q: string }; cbNestedId: number };
+
+function cbNested(xs: CbNested[]): void {
+  const w = xs[0];
+  run(() => {
+    [1].forEach(() => {
+      const v = xs[0].v;
+      const l = xs[0].l;
+      const o = xs[0].o;
+      w.v = text("new");
+      w.l = [text("new")];
+      w.o = { q: text("new") };
+      churn();
+      console.log("cbNested", v, l.join(), o.q);
+    });
+  });
+}
+
+cbNested([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbNestedId: 1 }]);
+
+type CbInner = { v: string; l: string[]; o: { q: string }; cbInnerId: number };
+
+function cbInner(xs: CbInner[]): void {
+  const w = xs[0];
+  run(() => {
+    const v = xs[0].v;
+    const l = xs[0].l;
+    const o = xs[0].o;
+    [1].forEach(() => {
+      w.v = text("new");
+      w.l = [text("new")];
+      w.o = { q: text("new") };
+      churn();
+    });
+    console.log("cbInner", v, l.join(), o.q);
+  });
+}
+
+cbInner([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbInnerId: 1 }]);
+
+type CbName = { v: string; l: string[]; o: { q: string }; cbNameId: number };
+
+function cbName(xs: CbName[]): void {
+  const w = xs[0];
+  run(() => {
+    const z = xs[0];
+    const v = z.v;
+    const l = z.l;
+    const o = z.o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("cbName", v, l.join(), o.q);
+  });
+}
+
+cbName([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbNameId: 1 }]);
+
+type CbBytes = { b: Uint8Array; n: number[][]; f: () => string; cbBytesId: number };
+
+class CbBytesHolder {
+  t: CbBytes = { b: new Uint8Array([1]), n: [[1]], f: () => "old", cbBytesId: 1 };
+  go(): void {
+    const w = this.t;
+    [1].forEach(() => {
+      const b = this.t.b;
+      const n = this.t.n;
+      const f = this.t.f;
+      w.b = new Uint8Array([2]);
+      w.n = [[2]];
+      w.f = () => "new";
+      churn();
+      console.log("cbBytes", b[0], n[0][0], f());
+    });
+  }
+}
+
+new CbBytesHolder().go();

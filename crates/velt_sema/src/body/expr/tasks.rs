@@ -23,7 +23,8 @@ impl FnCx<'_, '_> {
             return h;
         }
         self.awaited_using_shares(&h);
-        let awaited = self.await_union_with(h, span, &mut |s, read, p| s.awaiting(read, p, span));
+        let awaited =
+            self.await_union_with(h, true, span, &mut |s, read, p| s.awaiting(read, p, span));
         let h = match awaited {
             Ok(done) => return done,
             Err(h) => h,
@@ -67,9 +68,23 @@ impl FnCx<'_, '_> {
                 let span = h.span;
                 self.mk(H::Await(Box::new(h)), v, span)
             }
-            _ => h,
+            _ if self.yields_promise(t) => h,
+            // One that may be missing, or one among other values.
+            _ => {
+                self.awaited_using_shares(&h);
+                let span = h.span;
+                self.await_union_with(h, true, span, &mut |s, read, p| s.awaiting(read, p, span))
+                    .unwrap_or_else(|h| h)
+            }
         };
         self.coerce(h, t)
+    }
+
+    /// Is the value a generator yields, of type `t`, a promise, or may it be one?
+    fn yields_promise(&mut self, t: TyId) -> bool {
+        let core = self.present_payload(t).unwrap_or(t);
+        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+        (members.iter()).any(|m| self.cx.ty.promise_payload(*m).is_some())
     }
 
     /// The value `e` returned from an async function whose result type is `ret` (not itself a
@@ -100,8 +115,24 @@ impl FnCx<'_, '_> {
             _ if dynamic(self, h.ty) && self.adopts_dynamic(ret) => {
                 Ok(self.adopt_dynamic(h, ret, span))
             }
-            _ => self.await_union_with(h, span, &mut |s, read, _| s.adopt(read, ret, span)),
+            _ => self.await_union_with(h, false, span, &mut |s, read, _| s.adopt(read, ret, span)),
         };
+        self.f.tries = tries;
+        match h {
+            Ok(h) if h.ty == self.cx.ty.never => h,
+            Ok(h) | Err(h) => self.coerce(h, ret),
+        }
+    }
+
+    /// `h`, a union with a promise member or a promise that may be missing, returned from an
+    /// async body whose inferred result is `ret` (`awaited_union`): as with a written result
+    /// ([`Self::async_returned`]).
+    pub(crate) fn inferred_union_return(&mut self, h: hir::Expr, ret: TyId) -> hir::Expr {
+        let span = h.span;
+        let tries = std::mem::take(&mut self.f.tries);
+        let h = self.await_union_with(h, false, span, &mut |s, read, _| {
+            s.adopt_as(read, ret, true, span)
+        });
         self.f.tries = tries;
         match h {
             Ok(h) if h.ty == self.cx.ty.never => h,
@@ -112,6 +143,12 @@ impl FnCx<'_, '_> {
     /// `{ <adopted> = p; break <adopt>; }`: stores the returned promise `p` for the function to
     /// await once its scopes are left (`async_returned`); records how it is returned then.
     pub(crate) fn adopt(&mut self, p: hir::Expr, ret: TyId, span: Span) -> hir::Expr {
+        self.adopt_as(p, ret, false, span)
+    }
+
+    /// [`Self::adopt`]; `inferred`: `ret` was made from the returned values, so a `void`
+    /// promise gives its `undefined`.
+    fn adopt_as(&mut self, p: hir::Expr, ret: TyId, inferred: bool, span: Span) -> hir::Expr {
         let (pty, unit, never) = (p.ty, self.cx.ty.unit, self.cx.ty.never);
         let payload = self.cx.ty.promise_payload(pty).unwrap_or(self.cx.ty.error);
         let slot_ty = self.cx.ty.option(pty);
@@ -130,7 +167,10 @@ impl FnCx<'_, '_> {
         };
         let read = self.mk(H::Local(bind, hir::UseMode::Move), pty, span);
         let awaited = self.mk(H::Await(Box::new(read)), payload, span);
-        let awaited = self.coerce(awaited, ret);
+        let awaited = match inferred {
+            true => self.beside_nothing(awaited, ret),
+            false => self.coerce(awaited, ret),
+        };
         let stmts = hop
             .into_iter()
             .map(|h| hir::Stmt {
@@ -375,6 +415,9 @@ impl FnCx<'_, '_> {
             // function of its own, which lowering faults in (velt_vir `fault_call`).
             let json = velt_common::std_hooks::is_json_fault(&f.name);
             self.f.json_calls += u32::from(json && !self.cx.scopes[self.module].is_std);
+            if json {
+                self.json_trap_src(targs, span);
+            }
             self.note_any_call();
             return;
         }

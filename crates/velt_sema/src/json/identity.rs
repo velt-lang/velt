@@ -68,7 +68,7 @@ impl Looks<'_> {
                 callee: Callee::Intrinsic(Intrinsic::AnyHas),
                 args,
             } => {
-                if let [o, k] = &args[..] {
+                if let [o, k, ..] = &args[..] {
                     if let Some(x) = self.looked_at(o, e.span) {
                         self.in_look(direct, (x.ty, k), e.span, false);
                     }
@@ -80,7 +80,7 @@ impl Looks<'_> {
                 callee: Callee::Intrinsic(Intrinsic::AnyGet),
                 args,
             } => {
-                if let [o, k] = &args[..] {
+                if let [o, k, ..] = &args[..] {
                     if let Some(x) = self.looked_at(o, e.span) {
                         self.in_look(direct, (x.ty, k), e.span, true);
                     }

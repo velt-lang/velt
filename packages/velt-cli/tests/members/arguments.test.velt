@@ -2,7 +2,7 @@
 // members, and an output path that keeps meaning the same file.
 
 import { describe, expect, it } from "velt/test";
-import { firstFile } from "../../src/compile/own_arguments";
+import { checkOptions, firstFile } from "../../src/compile/own_arguments";
 import { absoluteOutput, oneMemberOnly } from "../../src/members/run_on_members";
 import { absolute, below } from "vpm";
 
@@ -21,6 +21,14 @@ describe("a file among the arguments", () => {
   it("is none after --", () => {
     expect(firstFile("build", ["--", "file"])).toBeNull();
     expect(firstFile("run", ["--release", "--", "file"])).toBeNull();
+  });
+});
+
+describe("the options of a command", () => {
+  it("has --static for build and run, not for dev", () => {
+    checkOptions("build", ["--static", "a.velt"]);
+    checkOptions("run", ["--static", "a.velt"]);
+    expect(() => checkOptions("dev", ["--static", "a.velt"])).toThrow("unknown option `--static`");
   });
 });
 

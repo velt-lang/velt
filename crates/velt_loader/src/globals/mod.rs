@@ -454,20 +454,39 @@ fn ident(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '$'
 }
 
+/// [`ident`] of a byte of UTF-8 text.
+fn ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
 /// The whole identifiers of a module's source, split out once: asking whether it [`mentions`]
 /// each of the globals' many names is then a lookup, not a search of the whole source per name
 /// (which was about a quarter of loading a program's modules).
 pub(super) struct Words<'s> {
     pub(super) src: &'s str,
-    words: std::collections::HashSet<&'s str>,
+    words: foldhash::HashSet<&'s str>,
 }
 
 impl<'s> Words<'s> {
     pub(super) fn of(src: &'s str) -> Words<'s> {
-        let words = src
-            .split(|c: char| !ident(c))
-            .filter(|w| !w.is_empty())
-            .collect();
+        // By bytes: identifier characters are ASCII, and every byte of a longer UTF-8 character
+        // is 0x80 or above, so a run of identifier bytes starts and ends on character boundaries.
+        let mut words = foldhash::HashSet::default();
+        let bytes = src.as_bytes();
+        let mut start = None;
+        for (i, &b) in bytes.iter().enumerate() {
+            match (ident_byte(b), start) {
+                (true, None) => start = Some(i),
+                (false, Some(s)) => {
+                    words.insert(&src[s..i]);
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = start {
+            words.insert(&src[s..]);
+        }
         Words { src, words }
     }
 
@@ -545,6 +564,8 @@ mod tests {
             "Response_x prefetch fetcher // fetch in a comment",
             "s = \"globalThis.x\"; global.y = 1; global[k]",
             "",
+            // Characters of two to four bytes inside, before and after identifiers.
+            "äb_c 日本x日本 zé 🙂fetch🙂 Response",
         ];
         let names = [
             "fetch",
@@ -564,6 +585,9 @@ mod tests {
             "",
             "Response_x",
             "comment",
+            "b_c",
+            "z",
+            "日本",
         ];
         for src in sources {
             let words = Words::of(src);

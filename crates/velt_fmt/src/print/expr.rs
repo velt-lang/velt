@@ -7,7 +7,7 @@ use velt_syntax::ast::{BinaryOp, Expr, ExprKind, UnaryOp, UpdateOp};
 use super::call::member_suffix;
 use super::func::breaks_itself;
 use super::Printer;
-use crate::doc::{cat, group, indent, line, softline, text, Doc};
+use crate::doc::{cat, group, indent, keep_end, line, softline, text, unsafe_block, Doc};
 use crate::source::slice;
 
 impl<'a> Printer<'a> {
@@ -30,7 +30,8 @@ impl<'a> Printer<'a> {
             ExprKind::Lit(lit) => self.lit(lit, e.span),
             ExprKind::Template { .. } => {
                 self.comments.skip_until(e.span.hi);
-                text(slice(self.src, e.span))
+                let end = self.keep_until(e.span.lo, e.span.hi);
+                cat![end, text(slice(self.src, e.span))]
             }
             ExprKind::Ident(id) => text(id.name.clone()),
             ExprKind::This => "this".into(),
@@ -38,6 +39,7 @@ impl<'a> Printer<'a> {
             ExprKind::Unary { op, expr } => self.unary(*op, expr),
             ExprKind::Binary { .. } => self.binary(e, true),
             ExprKind::Assign { op, target, value } => {
+                self.note_rest_targets(target);
                 let op = match op {
                     Some(op) => format!(" {}=", binary_op(*op)),
                     None => " =".to_string(),
@@ -142,6 +144,9 @@ impl<'a> Printer<'a> {
             ExprKind::Paren(inner) => self.paren(inner),
             ExprKind::Comma(items) => self.comma(items),
             ExprKind::NonNull(inner) => cat![self.expr(inner), "!"],
+            ExprKind::Unsafe(inner) if self.kept_lines.iter().any(|l| l.last == e.span.lo) => {
+                cat![keep_end(), unsafe_block(self.expr(inner))]
+            }
             ExprKind::Unsafe(inner) => group(cat!["unsafe { ", self.expr(inner), " }"]),
             ExprKind::Jsx(element) => self.jsx_element(element),
         }
@@ -201,6 +206,12 @@ impl<'a> Printer<'a> {
                 let inner = self.expr_no_indent(inner);
                 group(cat!["(", indent(cat![softline(), inner]), softline(), ")"])
             }
+            _ if self.starts_kept_line(inner.span.lo) => group(cat![
+                "(",
+                indent(cat![softline(), self.expr(inner)]),
+                softline(),
+                ")"
+            ]),
             _ => cat!["(", self.expr(inner), ")"],
         }
     }
@@ -213,7 +224,7 @@ impl<'a> Printer<'a> {
             let value = self.expr_jsx_parens(value);
             return group(cat![lhs, op.to_string(), " ", value]);
         }
-        if breaks_itself(value) {
+        if breaks_itself(value) && !self.starts_kept_line(value.span.lo) {
             let value = self.expr(value);
             return group(cat![lhs, op.to_string(), " ", value]);
         }

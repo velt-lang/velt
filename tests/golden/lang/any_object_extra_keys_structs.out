@@ -1,0 +1,7 @@
+bits 1 undefined false
+copy 1 undefined false
+in an array 1 undefined false
+in a struct 1 undefined false
+named 1 2 true
+copy 1 2 true
+1 1 x1 x1

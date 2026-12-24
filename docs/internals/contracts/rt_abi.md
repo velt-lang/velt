@@ -584,7 +584,13 @@ which rounds by MXCSR: the same bits, since Velt never changes MXCSR from round-
 that does, through a native package, changes these conversions too).
 `sqrt_f32(x: f32): f32` is not a conversion: the correctly rounded f32 square root (LLVM's
 `llvm.sqrt.f32`, Cranelift's `sqrt`), which lowering emits for `Math.sqrt(x) as f16` (or
-`as bf16`) of a value of that format, before the one narrowing (`velt_vir` `lower/half.rs`).
+`as bf16`) of a value of that format, before the one narrowing (`velt_vir` `lower/half.rs`), and
+for `Math.sqrt` of an `f32`.
+`floor_f32 ceil_f32 trunc_f32 round_f32 fabs_f32 sign_f32` (`(f32) -> f32`) and `min_f32 max_f32`
+(`(f32, f32) -> f32`) are the `Math` functions of `f32`s (#3375), as is `sqrt_f32`: each gives the
+bits of the f64 operation rounded once, computed in f32 (bench/math_f32/exhaustive.velt compares
+them on every `f32`). `min_f32` and `max_f32` are NaN if either value is, and order `-0` below `0`:
+one instruction on arm64 and WebAssembly, comparisons on x86-64.
 `fma_f64(a: f64, b: f64, c: f64): f64` is `a * b + c` rounded once (IEEE 754's
 fusedMultiplyAdd): LLVM's `llvm.fma.f64` and Cranelift's `fma`, one instruction where the target
 has FMA (arm64, x86-64 with `--cpu x86-64-v3`, a function gated on `fma-x86`) and C's `fma`
@@ -946,6 +952,22 @@ Within one call of a compiled function (until the poll ends, or until `main`'s r
 the same block, still initialized up to `s`, with the lock still held. The compiler reuses it
 instead of calling again (`velt_opt` `module_state`), so a runtime change must keep this.
 
+**Isolates** (#5224). A program whose code calls std's `schedIsolateAsk` (velt/task
+`installOnWorkers`, which lowering sees when it builds that function: velt_vir `module_state.rs`
+`note_isolates`) reaches module state through `schedModuleStateIso(desc, copy, slot)` and
+`schedModuleBlockIso(desc, copy)` (std/lang/hooks/sched_isolate.velt), where `copy` is the program's copy glue
+`_Gmodule_copy(dst, src, n)`: each slot of block `src` below `n` cloned into block `dst`, zeroed
+(a `weak` slot left empty), in a transfer the caller opens, so a value two slots reach is copied
+once. A task flagged `ISOLATED` (sched_isolate_fields.velt) is in its worker's isolate: its accesses reach
+that worker's copy of the block, made from a snapshot on the first one, without the module lock;
+every other access is the one above, and the first one after an install's ask takes the snapshot
+(the lock held). A program that never installs keeps the hooks above and builds no copy glue.
+Within one call the block stays valid as above: a task in an isolate never leaves its worker.
+Function properties held as `any` are the isolate's too (its own table, reached without the
+table's lock: "Function properties" below), so `schedModuleTouch` and `schedModuleWith` take no
+module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
+snapshot and their identities are dropped with the shared block.
+
 ## Process statics
 
 ```c
@@ -1195,7 +1217,11 @@ shared as any `any` is and transferred through its table's transfer entry (as th
 transfer, which the checks see at the function), never under the table's lock. One table for the
 process, behind its own lock, which never yields the core (a source generator may write through
 `any`); its words are static atomics, its blocks the compiled code's allocator's (counted, and
-given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
+given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target. A
+worker's isolate (#5224, "Isolates" above) keeps the entries of the functions its tasks make or
+copy, and its identities, in maps of its own, which only its thread reaches and so without the
+lock (std/lang/hooks/fn_props_open.velt); a function leaving it for another thread takes its entry
+to the process's map.
 
 ## Added properties
 
@@ -1239,6 +1265,87 @@ value whose type declares a field named as a key the program adds non-enumerable
 `hir::Program::added_keys`: a generic cast whose value's type lacks a member of the target
 (velt_vir `any_cast_lacks.rs`, #4957) counts one of them as possibly there, as an optional
 member, and leaves the cast to the run-time conversion, which reads it through `AnyGet`.
+
+## Extra keys
+
+The keys an object has that its type lacks (#5360; velt_sema `extra_keys.rs`, velt_vir
+`lower/extra_keys.rs`). Node's object keeps every key it was given; an object a conversion from
+`any` builds (`v as T`, a typed parameter given an `any`, the `{} as D` record's) keeps the source's
+other keys too. The types whose objects do are `hir::Program::extra_keys`: the targets of the
+program's conversions of an `any` to an object type (a generic one's as each instantiation makes
+it), those a call or write through `any` makes (the parameters of each function and method a value
+held as `any` is, has or returns, its setters, its fields that are written through `any`, and the
+elements, keys and values of an array, map, set or record; `any_iface_sites/taken.rs`), the object
+types among a union's members, and their object fields' types, to the depth a fill goes, where a
+value the program holds as `any` may have a key the type lacks (an object type with another field, a
+record or a map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`;
+where a value's types grow without end, past the bounds of the calls through `any`, any key counts
+as possible and every such type as a target); never a class, a function with properties or a type
+std declares. In a program with proxies a proxiable type is one only when records fill objects: its
+conversions make views. Each object of such a type has one more field after its presence flags and
+its order word, a pointer whose low three bits say what it points to (velt_vir
+`lower/extra_tags.rs`): 0 is a nullable reference to std's counted class `ExtraKeys`
+(std/lang/hooks/extra_keys.velt), null while the object has no source; `n` is the data of an `any`
+holding the source, an object or record of the `n`th type of `Program::extra_sources` with a key
+such a type lacks (at most seven, whose data is at a multiple of 8), whose table is so known. An
+`ExtraKeys` holds any other source as an `any`. The keys are read in the source, as Node's converted
+value is the source, one added later and the members its class gives it too. The first write or
+delete of such a key makes an `ExtraKeys`, which has what is written and deleted over the source's
+keys.
+A literal, a copy that is no fill and a struct built in code have it null. The field's type is
+`ExtraKeys | null`: drop, clone, share, transfer, the walk of a value going to many threads and
+trace glue treat a tagged pointer as the `any` it stands for. In a program whose lock readers hold
+objects uncounted no pointer is tagged.
+
+The object and record fills compare the source's table with those of up to eight types of
+`Program::extra_sources`: the object goes into the field itself, or null does where the type has
+only the target's keys and keeps none itself (no key can be added to its objects). An object of
+any other type is kept by `extraFrom(src)`. A member such a type has as a string, a number, a
+boolean or an object of the target's very type is read from the object, not through its table
+(velt_vir `lower/any_known_source.rs`). A `for…of` over a shared array whose body does nothing with
+its element but convert it gives the object its own reference to it (velt_vir
+`lower/loop_element.rs`). Two limits follow from the source being kept: it, and all it holds,
+lives as long as the converted object, as in Node; and only sources of the first seven such types
+of a program are kept without an allocation. The `AnyGet` slot of a type that keeps keys reads a key its members don't have
+in the source with `extraRead(src, key)`, or in an `ExtraKeys` with `extraGet(e, key)` (`undefined`
+for none), and an `AnyCall` calls it on the source, unless it was written through the object. The
+`AnyHas`, `AnyCall` and `AnyDelete` slots ask `extraIndex(e, key)`: the index of a key that was
+written, -2 for one of the source's, by `in`, -1 for none; so does `AnyGet` in a program that uses
+`in`, to tell a key holding `undefined` from none. `extraAt(e, key, i)` is a share of its value and
+`extraDelete(e, key)` deletes it. All this comes before the properties `Object.defineProperty`
+added ("Added properties") and `Object.prototype`. The `AnySet` slot writes such a key with
+`extraPut(e, key, value)`, or, for an object with no source yet, stores `extraNew(key, value)` in
+the field, where a type that keeps none stops with the fixed shape's `TypeError` (#924). The
+`AnyKeys` slot lists them too, in the source's order (`extraKeyNames(e, own, have)`; a field that
+was absent at the conversion comes after the source's keys). Static field reads and writes never
+read the field. The hooks are loaded where the program's own code converts an `any` to a type that
+may get such a key (`Construct::ExtraKeys`).
+
+The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
+type written on one is not seen on the other. So a member of the source's that uses `this` could
+run on neither, and stops with a catchable `TypeError` that says why: calling such a method,
+reading a key whose getter does, and writing a key that has an accessor. One that uses only kept
+keys (keys no type of `Program::extra_keys` has as a field) runs on the source while no kept key
+was written or deleted through the object. A member that doesn't use `this` runs as it is, and a
+function a key holds as a value is called with the converted object as `this`, as in Node.
+velt_sema tells which members use `this` (`Program::source_members`, a `ThisUse` for each that
+does or is an accessor), and slot 20 of the `any` table, `AnyMember (data, key: *string) -> u8`
+(velt_vir `lower/extra_members.rs`), gives the answer for a key of the source; the tables have it
+where the program has such members or calls through `any`.
+
+A write into an element of an array view (`views[i].x = 1` with `views` an `arr as unknown as
+T[]`) puts the element back in the array without its extra keys, so an array whose elements need
+them stops with the `TypeError` of a missing key instead of getting a copy (`extras_aside`).
+
+A number key (`x[5]`) is looked up as its text (`extraKeyText`, `any_index_key.rs`). Limits:
+
+- A `struct` that may be copied as plain bits (every field `Copy`, for some type arguments) has no
+  such field and keeps only its own: ownership lets its copies be made without a share.
+- The object refers to its source, so `const t = pass(s); s.back = t` is a cycle, which reference
+  counting doesn't free.
+- `x as T` written on an `any` whose value goes straight back to `any` may stay the source object
+  itself, with nothing converted: a write reaches the source, and a new key on a literal's fixed
+  shape is refused (#924), where an object a typed parameter built takes it.
 
 ## Output
 Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls

@@ -132,14 +132,15 @@ not a reason for another round.
   commits: `cargo xtask pr-lint`, `.github/workflows/hygiene.yml`) and `ci` (on the pull request,
   the checks its changes need: `cargo xtask check`, rules in `crates/xtask/src/plan.rs`; the label
   `ci:full` selects everything). The **merge queue** runs the whole gate against the pull request
-  merged with the latest `main`, then squash-merges: per OS a lint-and-test job and the goldens
-  (built once, then checked in parallel shards: `.github/workflows/queue-goldens.yml`,
-  `GOLDEN_SHARDS` in `crates/xtask/src/os.rs`: 4 on Windows, 3 on Linux, 2 on macOS), Linux
+  merged with the latest `main`, then squash-merges: per OS a lint job, the tests and the goldens
+  (each built once, then run in parallel shards: `.github/workflows/queue-tests.yml`,
+  `TEST_SHARDS` in `crates/xtask/src/queue_checks.rs`; `.github/workflows/queue-goldens.yml`,
+  `GOLDEN_SHARDS` in `crates/xtask/src/os.rs`), Linux
   always, Windows when the change touches OS-specific code, and macOS only when it touches code that
   really can differ there (`crates/xtask/src/os.rs`, below). For a change to WebAssembly code the
   Linux build also packs the WebAssembly goldens, which then run in shards of their own
-  (`WASM_SHARDS` in `os.rs`: 2 on Linux) instead of in the lint-and-test job. The module is the
-  same on every OS, so Windows and macOS run them in the queue (4 shards each) only for a change to
+  (`WASM_SHARDS` in `os.rs`) instead of with the other tests. The module is the
+  same on every OS, so Windows and macOS run them in the queue only for a change to
   WebAssembly's host side, the tools that build and run the module (`WASM_HOST_PATHS` in `os.rs`:
   the wasm linker and LLVM tool lookups, starting wasmtime, the test harness, the toolchain), and
   only when the queue checks that OS anyway; a merge train (`--full`) runs them on Linux only. On
@@ -169,8 +170,8 @@ not a reason for another round.
   pinned in `tests/tscompat-oracle`), a Worker under workerd with its start-up and CPU budgets
   (`crates/veltc/tests/workerd.rs` with `VELT_WORKERD_TIMINGS=1`, the Miniflare pinned in
   `tests/workerd`), and the benchmark guard
-  (`bench/nightly.sh`: the instructions each benchmark executes, counted with valgrind, against
-  the last run that passed, `compile/check_all_std` per code line of `std/`; more than 3% more
+  (`bench/nightly.sh`: the instructions each benchmark executes, built with the pinned zig's
+  clang and counted with valgrind, against the last run that passed, `compile/check_all_std` per code line of `std/`; more than 3% more
   fails and opens, or comments on, the issue "nightly benchmarks regressed" with the benchmarks
   over the limit and the commits since the baseline; a second table in the job summary marks the
   benchmarks that take longer than their Node version, by wall time, which doesn't fail the
@@ -191,7 +192,14 @@ not a reason for another round.
   --size <size> --metric <row>` names the commits between two runs that grew a row, measuring
   the halves of the range that grew with one copy of the yardstick); fix failures first ("A red
   nightly" below). A dispatch on a branch
-  files no issue for either guard.
+  files no issue for either guard. Pull requests that change velt_syntax, velt_sema, velt_vir,
+  velt_opt or std run a part of it before merge (`pr-yardstick` in ci.yml,
+  `bench/compile/scale/yard_gate.py`, #5337): check and debug at 10k lines, head against base;
+  a stage more than 3% over the base fails, more than 0.5% warns, the budgets fail as in the
+  nightly, but only warn where the base is over them too (main's excess, the nightly's issue);
+  the label `ci:yardstick-accepted`, which only the owner or a maintainer gives,
+  accepts a head over the budgets when no stage grew more than 3% (re-run the job after adding
+  it); a growth past 3% is the owner's call. `ci:yardstick-100k` adds the debug build at 100k.
   An intended slowdown is accepted with `gh workflow run nightly -f only=bench -f
   bench_baseline=accept`. Run one part alone with `gh workflow run nightly -f only=stress` (or
   `gate`, `oracle`, `workerd`, `bench`, `yardstick`, `wasm`, `flake`, `cache`, `headers`, `units`).
@@ -206,6 +214,19 @@ not a reason for another round.
   steps of `.github/actions/setup`, shows up in the scheduled run after the merge, not in the
   queue. Fix it there first, as any red `main`; when a file turns out to differ on macOS, add it
   to the list.
+- The queue and the trains lint in one job per OS (`check (<os>) lint`, which also runs the
+  doctests, `velt fmt`, std-lint and the smoke test) and run the tests in shards
+  (`tests (<os>) / shard <i>/<n>`): one job builds every test binary and packs them
+  (`cargo xtask check --part nextest --pack`, nextest's archive), and each shard runs every n-th
+  test from it without building. The counts (`TEST_SHARDS` in
+  `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On Windows and macOS the unit tests are a job of their own
+  (`unit tests`; `UNIT_APART` there), because building them doubles the build. Each test and golden shard runs the goldens and tests the change adds or edits first
+  (`VELT_CHANGED_TESTS`, `crates/xtask/src/changed_first.rs`), and stops when one fails.
+- A pull request that selects every test of `veltc` (a change to a compiler crate or std) runs its
+  tests the same way on Linux: one build, then the shards of `crates/xtask/src/pr_shards.rs`
+  (`tests / shard <i>/<n>`), and a `steps` job for the doctests, `velt fmt`, std-lint and the changed
+  tests under load. In the one `test` job, which a smaller change keeps, they took 57 to 109
+  minutes. A failed shard stops nothing: the author sees every failure.
 - `ci.yml`'s scheduled run checks the whole gate on Windows and macOS once a day (without the
   WebAssembly goldens, which the nightly's `wasm-goldens` runs there), and opens or updates the
   issue "main fails on <OS>" when that fails or doesn't finish in its jobs' time limits, with the
@@ -226,16 +247,18 @@ not a reason for another round.
     whose PRs land as squash merges onto the base it tested ends on exactly that tree;
   - a commit that is no longer `main`'s tip when the plan runs (the earlier PRs of a train
     landing, seconds apart) skips the gate: the newer commit's run checks the same code. Linux's
-    cache and clang's objects still refresh;
+    cache and clang's objects still refresh. A commit with the tree of a passed train's earlier
+    step waits up to 5 minutes for the next one (`crates/xtask/src/train_steps.rs`), and runs the
+    gate if none lands;
   - a commit nothing tested (a direct push, an admin merge outside a train, a train landed onto a
     `main` that moved) runs the gate on every OS, Linux included.
 
   Pull request and merge queue runs restore the cache but never save their own.
 - Clang's objects (`velt-clang-objects-<os>-<arch>-<run id>`, Linux) are a cache of their own. The
-  golden shards and the `check` job restore the newest entry; a day-old entry makes shards about
+  golden shards and the `check` jobs restore the newest entry; a day-old entry makes shards about
   twice as slow as a fresh one, and a `check` job 190-360 s slower. The nightly gate saves one from
   an empty cache, which drops what no program uses any more. A queue entry saves no cache: its
-  shards and `check` job upload what they added as artifacts (`clang-objects.sh`, kept a day), and
+  shards and `check` jobs upload what they added as artifacts (`clang-objects.sh`, kept a day), and
   the push to `main` from that entry (or of a merge train's last PR, from the train's dispatched
   run, which uploads them too) adds them to the newest entry and saves it (the `clang-objects`
   job). That job takes only files named as objects, and only adds them. So what ran in a queue entry
@@ -245,11 +268,13 @@ not a reason for another round.
   restores what the last merge compiled, and no job compiles anything to refresh the cache; a push
   whose `main` run was replaced by a later one (only the latest waiting push runs) is the exception,
   and the next one catches up. A build of every golden on `main` would give the same cache without
-  artifacts, but costs up to 14 minutes per push. Only the two newest entries on `main` stay
-  (`clang-objects` and `cache-prune` delete the rest), at about 115 MiB each, about 1% of the 10 GB
-  limit. GitHub evicts what was used least recently once the total passes that limit, which can
-  reach entries idle for only a few hours, so a key that every job restores stays and one that sits
-  idle doesn't.
+  artifacts, but costs up to 14 minutes per push. Each landing adds objects, and only a nightly gate
+  that passes starts over, so `clang-objects` deletes those compiled longest ago until 3.5 GB stay
+  (`clang-objects.sh trim`), about 0.9 GB in the entry; one still in use is compiled and added again
+  by the next train. Only the newest entry on `main` stays (`clang-objects` and `cache-prune` delete
+  the rest). GitHub evicts what was used least recently once the total passes 10 GB, which can reach
+  entries idle for only a few hours, so a key that every job restores stays and one that sits idle
+  doesn't.
 - Goldens passed by identity (`crates/veltc/tests/golden_skip`): a golden's run is not built and
   run again when its key is one that passed. `velt` takes the key inside the run's own build,
   where code generation would start (`VELT_VIR_KEY_OUT`, `crates/veltc/src/driver/vir_key.rs`):
@@ -284,7 +309,7 @@ not a reason for another round.
   `throws/`, the test or its programs (`pr-site-vars` in ci.yml, 4 shards of about 16
   minutes; the paths in pr-plan's step `site_vars`): a change there broke programs outside
   the sample on 12-15 to 12-17 (#5337). A pull request that selects every golden runs them in the queue's
-  Linux shards instead of the one `golden` job (`pr-golden`, crates/xtask/src/pr_golden.rs:
+  Linux shards instead of the one `golden` job (`pr-golden`, crates/xtask/src/pr_shards.rs:
   goldens, WebAssembly goldens and the whole comparison together ran past the job's 210 minutes,
   #4672), the comparison of every golden in three shards of its own (`--part identity`). The queue's `--full` plan knows no changes, and until 2026-11-23 it ran
   all of it whenever that code changed anywhere in the train, which a train of ten pull requests
@@ -346,7 +371,11 @@ scheduled run that passed on that OS, which is where to bisect. The scripts are 
   has no passing `ci` check of its own (label it `ci:approved` at approval and wait for the run):
   on 2026-12-07 five trains failed on breaks that the PRs' own checks select (lang goldens,
   velt_rt's documented ABI test), because none of those PRs had run them. `--no-pr-ci` skips
-  that check, for emergencies only. Its record (branch,
+  that check, for emergencies only. Before it pushes, the merged tree must pass
+  `scripts/tree-check.sh`: what PRs that pass alone can break together, which `queue-plan` checks
+  again in the run's first minute. That is the size of every Rust file (50 lines over the limit
+  are allowed here, and named), and a `FORMAT` number (the version of what a cache keeps) that two
+  PRs raised to the same value. Its record (branch,
   base, each PR's head, the run id) goes in `$VELT_TRAINS_DIR` (default `~/.velt-trains`). Set
   `VELT_TRAIN_SSH` to build the merge on another machine where checking out the tree is slow.
 - `train-land.sh <train>` lands a green train: it squash-merges the PRs in order (admin: the full

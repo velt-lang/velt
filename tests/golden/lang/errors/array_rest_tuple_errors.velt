@@ -1,0 +1,102 @@
+// Tuple types with an array rest (#4885): what is no such type, what doesn't convert to one, and
+// writes. A mutable one, one with an element after the rest, conversions with `any` and a tuple
+// whose elements more than one part of the type takes are TypeScript's but not supported; the rest are tsc's errors too.
+type Row = readonly [string, ...number[]];
+const m1: [string, ...number[]] = ["a", 1];
+const m2: readonly [...number[], string] = [1, "a"];
+const r: Row = ["a", 1];
+const e1: Row = [];
+const e2: Row = [1, 2];
+const e3: Row = ["a", "b"];
+const arr: (string | number)[] = ["a", 1];
+const e4: Row = arr;
+const strs: readonly string[] = ["a"];
+const e5: readonly [string, ...string[]] = strs;
+const e6: Row = [...strs, 1];
+const e7: (string | number)[] = r;
+const e8: [string, number] = r;
+const e9: readonly [string, number, ...number[]] = r;
+const e10: readonly [number, ...number[]] = r;
+const short: [string] = ["a"];
+const e11: readonly [string, number, ...number[]] = short;
+const wrong: [string, string] = ["a", "b"];
+const e12: Row = wrong;
+r[0] = "b";
+r[1] = 2;
+r[1]! += 2;
+r.push(3);
+const a1: any = r;
+const a2: unknown = r;
+const dyn: any = Math.random() < 2 ? ["a", 1] : 1;
+const a3: Row = dyn;
+const a4 = dyn as Row;
+const a5 = arr as Row;
+const a6 = r as (string | number)[];
+const a7: { row: Row } = dyn;
+const a8 = JSON.parse("1") as Row;
+const s: string = r[1]!;
+const [x, ...rest] = r;
+const bad: string[] = rest;
+const ro3: readonly [string, number, ...boolean[]] = ["a", 1, true];
+const [y, ...tail] = ro3;
+function gen<A extends readonly unknown[]>(t: readonly [string, ...A]): string {
+  return t[0];
+}
+gen(strs);
+gen<number[]>(arr);
+function suffix<A extends readonly unknown[]>(t: readonly [...A, string]): number {
+  return t.length;
+}
+suffix<number[]>([1, "a"]);
+function restOf(...args: Row): void {}
+type Rest<T> = T extends readonly [string, ...(infer R)[]] ? R : never;
+const inferred: Rest<Row> = 1;
+class Animal {
+  name = "";
+}
+class Dog extends Animal {
+  age = 1;
+}
+const apart: [Dog, string] = [new Dog(), "x"];
+const apart1: readonly [Dog, ...number[]] = apart;
+const held: [Row, boolean] = [["i", 1], true];
+const held1: readonly [Row, ...boolean[]] = held;
+const held2: readonly (Row | boolean)[] = held;
+const takes: (r: Row) => number = (r) => r.length;
+const takesAny: (r: readonly (string | number)[]) => number = takes;
+const spread: Row = [...r, 3];
+type Nested = number | readonly [string, ...Nested[]];
+type Boxed = { n: number } | { items: readonly [string, ...(Boxed | null)[]] };
+type Written = number | readonly [string, ...(string | Written)[]];
+type Within = number | { [key: string]: readonly [string, ...(Within | null)[]] };
+type Kids<T> = T | { kids: readonly [T, ...Kids<T>[]] };
+const kids: Kids<string> = "a";
+// Elements a view could read as another member of the union, or not at all.
+interface Loud {
+  cry(): string;
+}
+class Cat extends Animal implements Loud {
+  cry(): string {
+    return "mew";
+  }
+}
+const yes: [true, false] = [true, false];
+const yes1: readonly [true, ...false[]] = yes;
+const two: [number, 2 | string] = [1, 2];
+const two1: readonly [number, ...(number | string)[]] = two;
+// A tuple inside that converts to two of the array types: which one it becomes is open.
+const inner: [[number, number], string[]] = [[1, 2], ["x"]];
+const inner1: readonly [readonly number[], ...(readonly (number | string)[] | string[])[]] = inner;
+type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+const json: [Loud, Json] = [new Cat(), "j"];
+const json1: readonly [Loud, ...Json[]] = json;
+const jsons: [Json, Loud, Loud] = ["j", new Cat(), new Cat()];
+const jsons1: readonly [Json, ...Loud[]] = jsons;
+const lists: [Iterable<number>, string[]] = [[7, 8], ["s"]];
+const lists1: readonly [Iterable<number>, ...string[][]] = lists;
+class Box<T> {
+  constructor(public value: T) {}
+}
+class Crate extends Box<number> {}
+const crates: [Crate, string] = [new Crate(1), "s"];
+const crates1: readonly [Box<number>, ...string[]] = crates;

@@ -1,0 +1,477 @@
+//! A check that knows std's functions without their bodies (velt_sema `std_known`, #2501) says
+//! what one that looks at every body says. A wrong answer in the table would be an error a
+//! program doesn't get, so the goldens' checks are compared: a sample here, all of them in the
+//! nightly (`VELT_STD_KNOWN_ALL=1`, in shards by `VELT_GOLDEN_SHARD=<i>/<n>`).
+
+mod no_window;
+mod std_copy;
+mod test_dir;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, SystemTime};
+
+/// The tests' module of std: `careful` throws what `inner` does, which nothing says.
+const PROBE: &str = "\
+export class ProbeError extends Error {}
+export function careful(n: number): number { return inner(n) + 1; }
+function inner(n: number): number { return deep(n); }
+function deep(n: number): number { if (n > 3) { throw new ProbeError(\"n\"); } return n; }
+";
+
+/// A program that is right only while `careful` throws a `ProbeError` alone.
+const USES_PROBE: &str = "\
+import { careful, ProbeError } from \"velt/probe\";
+function f(): number throws ProbeError { return careful(1); }
+function main() { try { console.log(f()); } catch (e) { console.log(e.message); } }
+";
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A std with the table beside it, as a toolchain has both, and a build cache of its own.
+struct Toolchain {
+    dir: test_dir::TestDir,
+    std: PathBuf,
+}
+
+impl Toolchain {
+    fn new() -> Toolchain {
+        let dir = test_dir::TestDir::new();
+        let std = std_copy::with_probe(dir.path(), PROBE);
+        let t = Toolchain { dir, std };
+        let made = t
+            .velt(&["cache", "std-snapshot", "--out"])
+            .arg(t.table().parent().unwrap())
+            .output()
+            .unwrap();
+        let said = text(&made.stderr);
+        assert!(made.status.success(), "{said}");
+        assert!(said.contains("wrote what std's functions throw"), "{said}");
+        t
+    }
+
+    fn table(&self) -> PathBuf {
+        self.dir.path().join("lib/std-snapshot/std.known")
+    }
+
+    fn velt(&self, args: &[&str]) -> Command {
+        let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        c.args(args)
+            .current_dir(repo())
+            .stdin(Stdio::null())
+            .env("VELT_STD", &self.std)
+            .env("VELT_HOME", self.dir.path().join("home"))
+            .env("VELT_BUILD_CACHE", self.dir.path().join("cache"))
+            .env("VELT_STD_KNOWN_TRACE", "1")
+            .env_remove("VELT_STD_KNOWN")
+            .env_remove("VELT_UNITS")
+            .env_remove("VELT_STD_SUMMARY_EAGER")
+            .env_remove("VELT_CHECK_ALL_STD")
+            .env_remove("VELT_EAGER_STD");
+        c
+    }
+
+    /// `velt check` of `file`: what it says of the table, and its answer.
+    fn check(&self, file: &Path) -> (String, Answer) {
+        answer(self.velt(&["check"]).arg(file).output().unwrap())
+    }
+
+    /// The same without the table.
+    fn check_bodies(&self, file: &Path) -> Answer {
+        let mut c = self.velt(&["check"]);
+        let (trace, answer) = answer(c.env("VELT_STD_KNOWN", "off").arg(file).output().unwrap());
+        assert_eq!(trace, "");
+        answer
+    }
+
+    /// Checks `file` both ways, which must give one answer: what it says of the table, and it.
+    fn same(&self, file: &Path) -> (String, Answer) {
+        let (trace, with) = self.check(file);
+        assert_eq!(with, self.check_bodies(file), "{trace}");
+        (trace, with)
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+}
+
+/// A check's exit status, standard output and diagnostics.
+type Answer = (Option<i32>, String, String);
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace('\r', "")
+}
+
+/// A check's output with what it says of the table taken out, which comes first.
+fn answer(o: Output) -> (String, Answer) {
+    let (trace, rest): (Vec<String>, Vec<String>) = (text(&o.stderr).lines())
+        .map(str::to_string)
+        .partition(|l| l.starts_with("velt-std-known: "));
+    (
+        trace.join("\n"),
+        (o.status.code(), text(&o.stdout), rest.join("\n")),
+    )
+}
+
+/// The table is taken for the std it was made from alone. Without one, with one that is damaged
+/// or another compiler's, and with one of another std, a check looks at the bodies: it is right
+/// about the std it has, and says nothing of the table.
+#[test]
+fn only_the_table_of_this_std_is_used() {
+    let t = Toolchain::new();
+    let main = t.write("main.velt", USES_PROBE);
+    let ok = (Some(0), String::new(), String::new());
+    // From the first check on, with a cache that has nothing yet and with one that has.
+    for _ in 0..2 {
+        let (trace, said) = t.same(&main);
+        assert!(trace.ends_with("std.known: used"), "{trace}");
+        assert_eq!(said, ok);
+    }
+    // A build lowers the bodies it checks: it takes no table.
+    let built = t
+        .velt(&["build", "--emit", "vir", "-o"])
+        .arg(t.dir.path().join("out.vir"))
+        .arg(&main)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    assert!(!text(&built.stderr).contains("velt-std-known"));
+
+    let whole = std::fs::read(t.table()).unwrap();
+    let mut changed = whole.clone();
+    let middle = whole.len() / 2;
+    changed[middle] ^= 1;
+    let mut other_compiler = whole.clone();
+    other_compiler[9] ^= 1;
+    for bad in [&whole[..middle], &[], &changed, &other_compiler] {
+        std::fs::write(t.table(), bad).unwrap();
+        let (trace, said) = t.same(&main);
+        assert!(trace.contains("damaged, or another compiler's"), "{trace}");
+        assert_eq!(said, ok);
+    }
+    std::fs::remove_file(t.table()).unwrap();
+    assert_eq!(t.same(&main), (String::new(), ok.clone()));
+    std::fs::write(t.table(), &whole).unwrap();
+    assert!(t.same(&main).0.ends_with("used"));
+
+    // A std edited since: what `careful` throws has changed, two calls down.
+    let probe = t.std.join("probe/index.velt");
+    let edited = PROBE.replace("throw new ProbeError(\"n\")", "throw new RangeError(\"n\")");
+    std::fs::write(&probe, edited).unwrap();
+    let (trace, (code, _, said)) = t.same(&main);
+    assert!(trace.contains("made from another std/probe"), "{trace}");
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("RangeError"), "{said}");
+    // An edit that says nothing else, of a module the program doesn't name.
+    std::fs::write(&probe, PROBE).unwrap();
+    assert!(t.same(&main).0.ends_with("used"));
+    let prelude = t.std.join("prelude/array.velt");
+    let mut more = std::fs::read_to_string(&prelude).unwrap();
+    more.push_str("// edited\n");
+    std::fs::write(&prelude, more).unwrap();
+    let (trace, said) = t.same(&main);
+    assert!(
+        trace.contains("made from another std/prelude/array"),
+        "{trace}"
+    );
+    assert_eq!(said, ok);
+}
+
+/// A std module that comes in while the program is checked and is another than the table's: the
+/// check starts again without the table.
+#[test]
+fn a_demanded_module_of_another_std_gives_the_table_up() {
+    let t = Toolchain::new();
+    // The walk of a value held as `any` (velt_sema `for_any`), which no import names.
+    let main = t.write(
+        "main.velt",
+        "function main() { const a: any = [1, 2]; for (const x of a) { console.log(x); } }\n",
+    );
+    let (trace, first) = t.same(&main);
+    assert!(trace.ends_with("used"), "{trace}");
+    let demanded = t.std.join("lang/hooks/any_walk.velt");
+    let mut more = std::fs::read_to_string(&demanded).unwrap();
+    more.push_str("// edited\n");
+    std::fs::write(&demanded, more).unwrap();
+    let (trace, second) = t.same(&main);
+    assert!(
+        trace.contains("given up: demanded another std/lang/hooks/any_walk"),
+        "{trace}"
+    );
+    assert!(trace.contains("made from another"), "{trace}");
+    assert_eq!(first, second);
+}
+
+/// A program with much of std takes what the table knows of functions that run code of modules it
+/// doesn't load, hooks of the language, as long as those are the table's too; a small one doesn't
+/// look at them.
+#[test]
+fn a_hook_of_another_std_that_isnt_loaded_is_noticed() {
+    let t = Toolchain::new();
+    let beyond = "with what is beyond the loaded modules";
+    let small = t.write("small.velt", USES_PROBE);
+    assert!(!t.same(&small).0.contains(beyond));
+    let main = t.write(
+        "main.velt",
+        "async function main() {\n  const r = await fetch(\"https://localhost:1/\");\n  \
+         console.log(r.status, await r.text());\n}\n",
+    );
+    let (trace, first) = t.same(&main);
+    assert!(trace.contains(beyond) && trace.ends_with("used"), "{trace}");
+    let hook = t.std.join("lang/hooks/date_zone_name.velt");
+    let whole = std::fs::read_to_string(&hook).unwrap();
+    std::fs::write(&hook, format!("{whole}// edited\n")).unwrap();
+    let (trace, second) = t.same(&main);
+    assert!(
+        trace
+            .contains("not beyond what is loaded: made from another std/lang/hooks/date_zone_name"),
+        "{trace}"
+    );
+    // The table is still good for the rest.
+    assert!(
+        !trace.contains(beyond) && trace.ends_with("used"),
+        "{trace}"
+    );
+    assert_eq!(first, second);
+    std::fs::write(&hook, whole).unwrap();
+    assert!(t.same(&main).0.contains(beyond));
+    // One that is gone.
+    std::fs::remove_file(&hook).unwrap();
+    assert!(!t.check(&main).0.contains(beyond));
+}
+
+/// `velt cache warm` makes the build cache's table for a std without one beside it, and again
+/// once that std is edited.
+#[test]
+fn a_warm_cache_has_the_table_of_an_edited_std() {
+    let t = Toolchain::new();
+    let main = t.write("main.velt", USES_PROBE);
+    // No warm-up programs: the rest of the command has nothing to do, and says so.
+    let warm = || {
+        let mut c = t.velt(&["cache", "warm"]);
+        let o = c.env("VELT_SHARE", t.dir.path().join("none")).output();
+        text(&o.unwrap().stderr)
+    };
+    let made = "std's functions are known";
+    assert!(!warm().contains(made), "the toolchain's own is of this std");
+    let probe = t.std.join("probe/index.velt");
+    std::fs::write(&probe, PROBE.replace("n > 3", "n > 4")).unwrap();
+    assert!(t.same(&main).0.contains("made from another std/probe"));
+    assert!(warm().contains(made));
+    let (trace, _) = t.same(&main);
+    assert!(
+        trace.ends_with("used") && trace.contains("std-known"),
+        "{trace}"
+    );
+    // Each check that takes it marks it used, or the cache drops it as old while it is.
+    let table = trace.lines().last().unwrap();
+    let table = table.trim_start_matches("velt-std-known: ");
+    let table = Path::new(table.trim_end_matches(": used"));
+    let time = || std::fs::metadata(table).unwrap().modified().unwrap();
+    let week_ago = SystemTime::now() - Duration::from_secs(7 * 24 * 3600);
+    let file = std::fs::File::options().write(true).open(table).unwrap();
+    file.set_modified(week_ago).unwrap();
+    drop(file);
+    t.same(&main);
+    assert!(time() > week_ago);
+    assert!(!warm().contains(made), "it is there");
+}
+
+/// The language server looks at every body: beside a table of the std on disk, a program is
+/// checked against the std file open in the editor, and that file's own errors are shown.
+#[test]
+fn the_language_server_takes_no_table() {
+    let t = Toolchain::new();
+    let main = t.write("main.velt", USES_PROBE);
+    assert!(t.same(&main).0.ends_with("used"));
+    let probe = t.std.join("probe/index.velt");
+    let throws = PROBE.replace("throw new ProbeError(\"n\")", "throw new RangeError(\"n\")");
+    let wrong = PROBE.replace("return deep(n);", "return \"no number\";");
+    let said = diagnostics(&t, &[(&probe, &throws), (&main, USES_PROBE)], &main);
+    assert!(said.contains("RangeError"), "{said}");
+    let said = diagnostics(&t, &[(&probe, &wrong)], &probe);
+    assert!(said.contains("string"), "{said}");
+}
+
+/// Opens `files` in a language server on `t`'s std, in order, and gives the first diagnostics it
+/// shows of `of`, after the last of them is open; it must take no table.
+fn diagnostics(t: &Toolchain, files: &[(&Path, &str)], of: &Path) -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let uri = |p: &Path| {
+        let p = p
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let p = p.trim_start_matches("//?/").to_string();
+        format!("file://{}{p}", if p.starts_with('/') { "" } else { "/" })
+    };
+    let mut server = (t.velt(&["lsp"]).stdin(Stdio::piped()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut to = server.stdin.take().unwrap();
+    let mut send = |body: serde_json::Value| {
+        let body = body.to_string();
+        write!(to, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        to.flush().unwrap();
+    };
+    let notify = |method: &str, params: serde_json::Value| serde_json::json!({ "jsonrpc": "2.0", "method": method, "params": params });
+    send(serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "capabilities": {} }
+    }));
+    send(notify("initialized", serde_json::json!({})));
+    for (path, text) in files {
+        let doc = serde_json::json!({
+            "uri": uri(path), "languageId": "velt", "version": 1, "text": text
+        });
+        send(notify(
+            "textDocument/didOpen",
+            serde_json::json!({ "textDocument": doc }),
+        ));
+    }
+    let mut from = BufReader::new(server.stdout.take().unwrap());
+    let shown = loop {
+        let (mut line, mut length) = (String::new(), 0);
+        while from.read_line(&mut line).unwrap() > 0 && !line.trim().is_empty() {
+            if let Some(n) = line.trim().strip_prefix("Content-Length: ") {
+                length = n.parse().unwrap();
+            }
+            line.clear();
+        }
+        assert!(length > 0, "the server ended");
+        let mut body = vec![0; length];
+        from.read_exact(&mut body).unwrap();
+        let m: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let ours = m["method"] == "textDocument/publishDiagnostics"
+            && m["params"]["uri"] == serde_json::json!(uri(of));
+        if ours && m["params"]["diagnostics"] != serde_json::json!([]) {
+            break m["params"]["diagnostics"].to_string();
+        }
+    };
+    server.kill().unwrap();
+    let said = text(&server.wait_with_output().unwrap().stderr);
+    assert!(!said.contains("velt-std-known"), "{said}");
+    shown
+}
+
+/// The goldens a check with the table got wrong, while it was made (what a callback of the program
+/// throws, a class it extends, a promise it settles, C code that calls back, a proxy) or since (a
+/// std class's `clone()`), and every so many others.
+fn sample(all: &[PathBuf]) -> Vec<PathBuf> {
+    let every = |p: &PathBuf| {
+        let rel = p.to_string_lossy().replace('\\', "/");
+        let hash = (rel.bytes()).fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        hash % 60 == 0 || KNOWN_HARD.iter().any(|h| rel.ends_with(h))
+    };
+    all.iter().filter(|p| every(p)).cloned().collect()
+}
+
+const KNOWN_HARD: &[&str] = &[
+    "lang/errors/async_closure_crosses_generic.velt",
+    "lang/errors/async_closure_generic_std_result.velt",
+    "lang/errors/async_closure_settled_by_spawned_resolve.velt",
+    "lang/errors/async_closure_settled_through_any.velt",
+    "lang/errors/async_closure_settles_from_closure_result.velt",
+    "lang/errors/async_closure_settles_from_field.velt",
+    "lang/errors/async_closure_settles_from_spawned_promise.velt",
+    "lang/errors/async_closure_settles_from_value_result.velt",
+    "lang/errors/async_closure_settles_through_reached_calls.velt",
+    "lang/errors/c_function_rules/main.velt",
+    "lang/errors/error_message_getter_throws.velt",
+    "lang/errors/http_server/http_handler_callback_reach.velt",
+    "lang/errors/object_copies_dynamic_keys.velt",
+    "lang/errors/object_copies_keys.velt",
+    "lang/errors/rwlock_read_probe_m10.velt",
+    "lang/errors/shared_fn_changes_buffer_view.velt",
+    "std/http_server/handler_bigint_capture.velt",
+];
+
+/// Every golden program, below `tests/golden`.
+fn goldens() -> Vec<PathBuf> {
+    let (mut out, mut todo) = (vec![], vec![PathBuf::from("tests/golden")]);
+    while let Some(dir) = todo.pop() {
+        for entry in std::fs::read_dir(repo().join(&dir)).unwrap().flatten() {
+            let path = dir.join(entry.file_name());
+            match entry.file_type().unwrap().is_dir() {
+                true => todo.push(path),
+                false if is_program(&path) => out.push(path),
+                false => {}
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Is `path` a golden's program, not a module of one? It has what it prints or its errors beside
+/// it.
+fn is_program(path: &Path) -> bool {
+    let beside = |ext: &str| repo().join(path).with_extension(ext).is_file();
+    path.extension().is_some_and(|e| e == "velt" || e == "ts")
+        && (beside("out") || beside("err") || beside("code"))
+}
+
+#[test]
+fn goldens_check_the_same_with_the_table() {
+    let mut programs = goldens();
+    assert!(programs.len() > 3000, "{} goldens", programs.len());
+    match std::env::var_os("VELT_STD_KNOWN_ALL") {
+        None => programs = sample(&programs),
+        Some(_) => {
+            let shard = std::env::var("VELT_GOLDEN_SHARD").unwrap_or("1/1".into());
+            let (i, n) = shard.split_once('/').expect("a shard <i>/<n>");
+            let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
+            programs = programs.into_iter().skip(i - 1).step_by(n).collect();
+        }
+    }
+    let t = Toolchain::new();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let (used, wrong) = std::thread::scope(|s| {
+        let run = || {
+            let (mut used, mut wrong) = (0, vec![]);
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(p) = programs.get(i) else {
+                    return (used, wrong);
+                };
+                let ((trace, with), bodies) = (t.check(p), t.check_bodies(p));
+                used += usize::from(trace.ends_with("used"));
+                if with != bodies {
+                    let p = p.display();
+                    wrong.push(format!(
+                        "{p}\n--- with ---\n{with:?}\n--- without ---\n{bodies:?}"
+                    ));
+                }
+            }
+        };
+        let all: Vec<_> = (0..threads).map(|_| s.spawn(run)).collect();
+        (all.into_iter()).fold((0, vec![]), |(n, mut w), t| {
+            let (used, wrong) = t.join().unwrap();
+            w.extend(wrong);
+            (n + used, w)
+        })
+    });
+    let n = programs.len();
+    assert!(
+        wrong.is_empty(),
+        "{} of {n} goldens check otherwise with the table of std's functions:\n{}",
+        wrong.len(),
+        wrong.join("\n\n")
+    );
+    // A table nothing takes would make the comparison one of a check with itself.
+    assert!(
+        used * 10 > n * 8,
+        "only {used} of {n} checks took the table"
+    );
+    eprintln!("{n} goldens compared, {used} of them with the table");
+}

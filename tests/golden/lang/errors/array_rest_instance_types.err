@@ -1,0 +1,7 @@
+array_rest_instance_types.velt:5:52: error: this type is `string` at `readonly [string, ...f64[]]` and `f64` at `readonly [f64, ...string[]]`, which is not supported yet in one program (#4885)
+array_rest_instance_types.velt:13:26: error: this type is `{ a: string }` at `readonly [string, ...f64[]]` and `{ b: f64 }` at `readonly [f64, ...string[]]`, which is not supported yet in one program (#4885)
+array_rest_instance_types.velt:19:6: error: this type is `f64` at `readonly [string, ...f64[]]` and `string` at `readonly [f64, ...string[]]`, which is not supported yet in one program (#4885)
+array_rest_instance_types.velt:28:6: error: this type is `string` at `{ r: readonly [string, ...f64[]] }` and `f64` at `{ r: readonly [f64, ...string[]] }`, which is not supported yet in one program (#4885)
+array_rest_instance_types.velt:37:27: error: this type is `"row"` at `(readonly [string, ...f64[]]) => void` and `7` at `(readonly [f64, ...string[]]) => void`, which is not supported yet in one program (#4885)
+array_rest_instance_types.velt:48:27: error: this type is `"row"` at `Source<readonly [string, ...f64[]]>` and `7` at `Source<readonly [f64, ...string[]]>`, which is not supported yet in one program (#4885)
+  = note: the tuples are arrays of the same elements when the program runs, and generic code is compiled once for them; give the element a type parameter of its own (`<X, A extends readonly unknown[]>(t: readonly [X, ...A]): X`), or use a function for each

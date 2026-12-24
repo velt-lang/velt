@@ -16,6 +16,7 @@ use velt_sema::hir::{self, AdtKind, Intrinsic, PassMode, TyId, TyKind};
 
 use super::async_fn::BoxHold;
 use super::sequence::{any_operand, assigns_local, root_local};
+use super::whole::Whole;
 use super::FnLower;
 use crate::vir::Operand;
 
@@ -61,9 +62,13 @@ impl FnLower<'_, '_> {
         if later.memory && self.reaches_objects(index) && self.base_replaceable(base, index) {
             return true;
         }
-        // The index assigns the variable the base is read from (`xs[(xs = ys).length - 1]`).
-        root_local(base).is_some_and(|l| later.may_write(l) && assigns_local(index, l))
-            && self.assigns_link(index, base)
+        let Some(l) = root_local(base).filter(|&l| later.may_write(l)) else {
+            return false;
+        };
+        // The index assigns the variable the base is read from (`xs[(xs = ys).length - 1]`), or a
+        // closure it runs does (`xs[swap()]`).
+        assigns_local(index, l) && self.assigns_link(index, base)
+            || self.closure_may_set(l, &[index], later)
     }
 
     /// The base of the assignment target `base[index]`, held before the index runs when it
@@ -172,7 +177,10 @@ impl FnLower<'_, '_> {
     fn base_replaceable(&mut self, base: &hir::Expr, index: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &base.kind {
-            K::Local(l, _) => self.info[l.0 as usize].in_cell && self.writes_of(index).all,
+            K::Local(l, _) => {
+                (self.info[l.0 as usize].in_cell || self.closure_assigns(*l))
+                    && self.writes_of(index).all
+            }
             K::Global(d) => self.slot_reassigned(*d) && self.writes_link(index, base),
             K::Field { base: c, .. } | K::Index { base: c, .. } => {
                 self.path_written(base)
@@ -192,7 +200,7 @@ impl FnLower<'_, '_> {
     fn path_written(&mut self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
-            K::Local(l, _) => self.info[l.0 as usize].in_cell,
+            K::Local(l, _) => self.info[l.0 as usize].in_cell || self.closure_assigns(*l),
             K::Global(d) => self.slot_reassigned(*d),
             K::Field { base, index, .. } => {
                 self.field_assigned(base, *index) || self.path_written(base)
@@ -215,7 +223,7 @@ impl FnLower<'_, '_> {
         // An anonymous object type is one def per shape here, which may not be the def an
         // assignment's place names: count it as assigned.
         let anon = matches!(self.cx.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Anon);
-        if anon || self.cx.boxing.any_writes {
+        if anon || self.cx.boxing.any_writes.get() {
             return true;
         }
         let hir = self.cx.hir;
@@ -239,7 +247,9 @@ impl FnLower<'_, '_> {
         }
         match &c.kind {
             K::Local(l, _) => {
-                self.info[l.0 as usize].in_cell || self.passes_changeable(index, base)
+                self.info[l.0 as usize].in_cell
+                    || self.closure_assigns(*l)
+                    || self.passes_changeable(index, base)
             }
             K::Global(d) => self.slot_of(*d).is_some(),
             K::Field { base: x, .. }
@@ -415,9 +425,9 @@ impl FnLower<'_, '_> {
 /// The fields the program assigns (one walk over every body, once). A constructor's
 /// assignments to its own object's fields (`this.xs = xs`) don't count: the object is new, so no
 /// read of it is under way.
-pub(super) fn assigned_fields(hir: &hir::Program) -> AssignedFields {
+pub(super) fn assigned_fields(hir: Whole<'_>) -> AssignedFields {
     let mut out = AssignedFields::default();
-    let ctors: FxHashSet<hir::DefId> = (hir.defs.iter())
+    let ctors: FxHashSet<hir::DefId> = (hir.all_defs().iter())
         .filter_map(|d| match d {
             hir::Def::Adt(a) => a.ctor,
             _ => None,
@@ -443,7 +453,7 @@ pub(super) fn assigned_fields(hir: &hir::Program) -> AssignedFields {
                         return;
                     }
                 }
-                match hir.types.kind(base.ty) {
+                match hir.types().kind(base.ty) {
                     TyKind::Adt(d, _) => {
                         out.fields.insert((root_of(hir, *d), *index));
                     }
@@ -462,9 +472,9 @@ pub(super) fn assigned_fields(hir: &hir::Program) -> AssignedFields {
 }
 
 /// The root of the class hierarchy of `d` (`d` itself for any other definition).
-pub(super) fn root_of(hir: &hir::Program, mut d: hir::DefId) -> hir::DefId {
+pub(super) fn root_of(hir: Whole<'_>, mut d: hir::DefId) -> hir::DefId {
     while let hir::Def::Adt(a) = hir.def(d) {
-        match a.base.map(|b| hir.types.kind(b)) {
+        match a.base.map(|b| hir.types().kind(b)) {
             Some(TyKind::Adt(b, _)) => d = *b,
             _ => break,
         }

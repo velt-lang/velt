@@ -1,7 +1,16 @@
 // Prelude: `Map<K, V>`, an insertion-ordered hash map with JS `Map` semantics.
 // The layout, ownership and live iteration are described in std/lang/map/layout.velt.
 
-import { hash, holdsNull, keyEq, nullAs, share, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import {
+  arrayClearPair,
+  hash,
+  holdsNull,
+  keyEq,
+  nullAs,
+  share,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
   MAP_AT,
@@ -28,7 +37,7 @@ import {
 import {
   mapAppend,
   mapCompact,
-  mapDropEntries,
+  mapForgetEntries,
   mapRehash,
   mapRemoveSlot,
   mapResize,
@@ -42,6 +51,7 @@ import {
   mapValues,
 } from "velt/lang/map/live";
 import { MapCursor } from "velt/lang/map/cursor";
+import { mapStep } from "velt/lang/map/place";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
 import { COMPACT_MIN_DEAD, FIB, INITIAL_SLOTS, NULL_PROTO, POS_MASK } from "velt/lang/map/layout";
@@ -85,7 +95,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * the map shares their keys and values, like JS. `new Map(iterable)` also takes any iterable
    * of pairs (a generator, another map), which the compiler collects into an array first.
    */
-  constructor(entries: [K, V][] = []) {
+  constructor(entries: readonly (readonly [K, V])[] = []) {
     for (const [k, v] of entries) {
       this.set(k, v);
     }
@@ -226,21 +236,23 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     this._size--;
     if (this._size == 0) {
       // Every slot is empty again; drop all entries but keep the index capacity.
-      mapDropEntries(this);
+      mapForgetEntries(this);
+      arrayClearPair(this.entryKeys, this.entryValues);
       return true;
     }
     if (e + 1 == this.entryKeys.length) {
       // Newest entry: pop it instead of leaving a tombstone. The next entry takes its position
       // with a new sequence number.
       const next = mapNextSeq(this);
-      this.entryKeys.pop();
-      this.entryValues.pop();
+      // Dropped at the end, when the map is whole again: a `[Symbol.dispose]` may look at it.
+      const oldKey = this.entryKeys.pop();
+      const oldValue = this.entryValues.pop();
       mapSeqTail(this, e, next);
       this.renumbers++;
       return true;
     }
-    this.entryValues[e] = null;
     this.dead++;
+    this.entryValues[e] = null;
     if (this.dead > COMPACT_MIN_DEAD && this.dead > this._size) {
       // Compacting renumbers every slot, so shrink an index that has become mostly empty
       // first: that keeps repeated compactions of a draining map proportional to its size.
@@ -260,9 +272,10 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   /** Removes all entries. */
   clear() {
     this.edits++;
-    mapDropEntries(this);
+    mapForgetEntries(this);
     this.slots = [];
     this.shift = 64;
+    arrayClearPair(this.entryKeys, this.entryValues);
   }
 
   /**
@@ -361,31 +374,22 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * started); false at the end.
    */
   [MAP_ADVANCE](c: MapCursor): bool {
-    if (c.renumbers != this.renumbers) {
-      c.renumbers = this.renumbers;
-      c.pos = mapPositionOfSeq(this, c.next);
-      c.segEnd = 0;
-    }
-    let e = c.pos;
-    while (e < this.entryValues.length && this.entryValues[e] == null) {
-      if (holdsNull(nullAs<V>()) && mapLiveNull(this, e)) {
-        break;
-      }
-      e++;
-    }
-    if (e >= this.entryValues.length) {
-      c.pos = e;
-      return false;
-    }
-    if (e >= c.segEnd) {
-      const k = mapSegmentOf(this, e);
-      c.off = mapSegmentOff(this, k);
-      c.segEnd = mapSegmentEnd(this, k);
-    }
-    c.at = e;
-    c.next = e + c.off + 1;
-    c.pos = e + 1;
-    return true;
+    const p = mapStep(this, {
+      pos: c.pos,
+      at: c.at,
+      next: c.next,
+      renumbers: c.renumbers,
+      off: c.off,
+      segEnd: c.segEnd,
+      found: false,
+    });
+    c.pos = p.pos;
+    c.at = p.at;
+    c.next = p.next;
+    c.renumbers = p.renumbers;
+    c.off = p.off;
+    c.segEnd = p.segEnd;
+    return p.found;
   }
 
   /** The key of the entry `c` is at (after `[MAP_ADVANCE]` returned true). */

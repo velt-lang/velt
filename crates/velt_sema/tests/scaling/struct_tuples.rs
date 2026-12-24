@@ -1,6 +1,19 @@
 //! Programs for the struct-tuple check's rows of `instantiation_work_grows_linearly`: its
 //! fixed point over generic functions, their dispatched methods and their conversions to `any`.
 
+use velt_sema::{instantiation_work, InstantiationWork};
+
+/// The instantiation checks' counters.
+pub fn instantiation_counters() -> [u64; 4] {
+    let InstantiationWork {
+        record_keys,
+        json,
+        promise_copies,
+        struct_tuples,
+    } = instantiation_work();
+    [record_keys, json, promise_copies, struct_tuples]
+}
+
 /// `n` classes implementing a generic interface method, each entering one generic chain at its
 /// own link, whose end stores its argument in a struct, and one call through the interface,
 /// which runs all of them. The chain's needs reach one more class per round of the fixed point:

@@ -12,7 +12,7 @@
 
 use super::any_text::Hint;
 use crate::body::FnCx;
-use crate::hir::{self, TyId, TyKind};
+use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// The text of `h`, which [`Self::printable`] refused (`what` names the site in errors):
@@ -71,6 +71,55 @@ impl FnCx<'_, '_> {
         Ok(self.dynamic_text_as(a, span, hint))
     }
 
+    /// The text of `h` as an operand of a string `+`, where it is an interface value (or one or
+    /// nothing, or a union with one): through `any`, whose hint `"default"` asks its class's
+    /// `[Symbol.toPrimitive]` or `valueOf()` first. Else `Err(h)`.
+    pub(crate) fn iface_concat(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
+        let core = self.without_nothing(h.ty);
+        let iface = |s: &Self, t: TyId| {
+            matches!(s.cx.ty.kind(t), TyKind::Dyn(..)) && s.cx.dynamic(t).is_none()
+        };
+        let member = iface(self, core)
+            || (self.cx.union_members(core).unwrap_or_default().into_iter())
+                .any(|m| iface(self, m));
+        if !member || !self.writes_dynamic_text() || !self.iface_text(h.ty) {
+            return Err(h);
+        }
+        let Some(any) = self.any_ty() else {
+            return Err(h);
+        };
+        let h = self.share_if_place(h);
+        let a = self.try_coerce(h, any)?;
+        Ok(self.implicit_any_text(a, "a string concatenation", Hint::Default))
+    }
+
+    /// `h` of `+` as `String(h)` writes it, a `ConcatToString` where it may be a view of an
+    /// object of another type (`crate::object_view_demand`): velt_vir writes the object it views
+    /// with the hint `"default"` (`valueOf()` first, #4795), any other object as `ToString` does.
+    pub(super) fn concat_object_text(&mut self, h: hir::Expr) -> hir::Expr {
+        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        let view = self.cx.object_impls.views.expected && self.cx.view_object(core);
+        // A union's instance with a `[Symbol.toPrimitive]` takes the hint `"default"` too.
+        let hint = view || self.note_primitive_elements(h.ty);
+        let mut text = self.js_text(h, "a string concatenation");
+        if let H::Call {
+            callee: callee @ Callee::Intrinsic(Intrinsic::ToString),
+            args,
+        } = &mut text.kind
+        {
+            if hint && args.len() == 1 {
+                *callee = Callee::Intrinsic(Intrinsic::ConcatToString);
+            }
+        }
+        text
+    }
+
+    /// Is a value of type `t` one that isn't printable because it holds interface values, which
+    /// is written through `any` ([`Self::unprintable_text`])?
+    pub(crate) fn iface_text(&mut self, t: TyId) -> bool {
+        !self.printable(t) && self.iface_parts(t, 0) == Some(true) && self.written_through_any(t)
+    }
+
     /// Is every member of `t` (through nullables and unions) an object type, a printable value
     /// or one holding interfaces, and `t` holds no lock?
     fn written_through_any(&mut self, t: TyId) -> bool {
@@ -112,6 +161,8 @@ impl FnCx<'_, '_> {
             members
         } else {
             match self.cx.ty.kind(t).clone() {
+                // A record prints its entries.
+                TyKind::Adt(d, args) if Some(d) == self.cx.prelude_adt("Record") => args,
                 TyKind::Adt(d, args) => {
                     let fields: Vec<TyId> = self.cx.adt(d)?.fields.iter().map(|f| f.ty).collect();
                     fields

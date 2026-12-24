@@ -36,14 +36,17 @@ mod added_define_fns;
 mod analysis;
 mod ctx_lookup;
 mod lib_dom_names;
+mod literal_ifaces_via_any;
 mod not_found_notes;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
 mod alias_expand;
+mod alike_orders;
 mod anon;
 mod any;
 mod any_defaults;
 mod any_iface_sites;
+mod array_rest;
 mod asserted_targets;
 mod assigned_fields;
 mod ast_walk;
@@ -51,11 +54,13 @@ mod atomic_copies;
 mod augment_scope;
 pub mod back_links;
 mod body;
+mod bound_fields;
 mod brands;
 mod c_memory;
 mod call_sigs;
 mod callables;
 mod check_work;
+mod class_views;
 pub mod closure_sites;
 mod collect;
 mod contained_closures;
@@ -73,14 +78,17 @@ mod discriminants;
 mod dispatch;
 mod display;
 pub mod effects;
+mod element_flow;
 mod enum_keys;
 mod error_message;
 mod expansive_types;
+mod extra_keys;
 mod ffi_ptr;
 mod finalize;
 mod flow;
 mod fn_hiding;
 mod fn_types;
+pub mod for_head;
 mod freezable;
 mod fresh_returns;
 mod frozen_reach;
@@ -91,6 +99,7 @@ mod generic_fns;
 mod generic_override_sites;
 mod generic_spread;
 mod global_this;
+mod gpu;
 mod hand_back;
 #[cfg(test)]
 mod hasher_tests;
@@ -99,6 +108,7 @@ mod hook_calls;
 mod hooks;
 pub mod key_order;
 mod key_order_seen;
+mod key_order_shapes;
 mod lock_copies;
 mod never_made;
 mod shown_accessors;
@@ -164,11 +174,13 @@ mod overloads;
 mod ownership;
 mod par;
 mod param_copies;
+mod part_access;
 mod program;
 mod promise_copies;
 pub mod property_order;
 mod readonly;
 mod record_keys;
+pub mod record_traps;
 mod recursive_aliases;
 mod recursive_unions;
 mod replaced_holders;
@@ -181,6 +193,8 @@ mod script_tdz;
 mod solved_matches;
 mod source_module;
 mod source_scans;
+pub mod spread_sources;
+pub mod std_known;
 mod std_load;
 mod struct_tuples;
 mod suggest;
@@ -239,8 +253,11 @@ pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
+pub use units::at::{units_auto, units_on_disk, units_say};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::rebase_detached_locals;
+
+pub(crate) use rounds::FN_SITE_ROUNDS;
 
 mod sema_stack;
 pub(crate) use sema_stack::{
@@ -298,7 +315,9 @@ fn check_on_current_thread(
     timings::start();
     let out = timings::pass("check", || {
         script_locals::check(modules, root, |m| {
-            check_timed(m, root, opts, recovered, gen, loads, stack_budget)
+            class_views::check(m, |m| {
+                check_timed(m, root, opts, recovered, gen, loads, stack_budget)
+            })
         })
     });
     timings::finish();
@@ -476,12 +495,11 @@ fn check_renaming(
     let stage = std::cell::Cell::new(units::Stage::Both);
     // std's modules first, which std's unit is checked over alone, then the app's.
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
+    let found = [null_proto, record_accessors, ctor_reads, gen_throw];
     // Where std's unit is kept on disk, when it is (`units::disk`): not for a program that
     // changes what std's stage makes of std.
     let disk = (order.as_ref())
-        .and_then(|_| {
-            units::disk::path(opts, [null_proto, record_accessors, ctor_reads, gen_throw])
-        })
+        .and_then(|_| units::disk::path(opts, found))
         .filter(|_| {
             !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
         });
@@ -504,7 +522,7 @@ fn check_renaming(
         cx.wasm32 = opts.wasm32;
         cx.lazy.jit = opts.jit;
         cx.lazy.check_only = opts.check_only;
-        cx.loads = loads;
+        std_known::install(cx, loads, opts, (input, &brands, &global_ns, found));
         generating::install(cx, gen, generator.as_ref());
         cx.stack_budget = stack_budget;
         // A check that keeps itself records its bodies, for the kept check to check them again.
@@ -657,8 +675,10 @@ fn check_renaming(
         // A round of the app's stage starts from std's unit, not fresh: it takes them too.
         cx.assume_views(&assumed.borrow());
         freezable::assume(&mut cx, &assumed.borrow().frozen);
+        object_copies::record_views::assume(&mut cx, &assumed.borrow().record_views);
         let a = assumed.borrow();
         never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
+        body::kept_literals::assume(&mut cx, &a.kept_literals);
         drop(a);
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
@@ -733,6 +753,7 @@ fn check_renaming(
     let kept = (kept::wanted(input) && none_generated && order.is_none())
         .then(|| kept::detach(cx.clone()));
     let checked = (modules.as_ptr(), modules.len());
+    let wanted = class_views::wanted(&cx);
     let (program, diags) = program::build_checked(cx, entry, generated);
     if let Some(kept) = kept {
         let vec = |v: Option<Vec<SourceModule>>| -> kept::Stage {
@@ -766,25 +787,8 @@ fn check_renaming(
         let sources = gen.map_or(&[][..], |g| g.sources);
         kept::offer(kept, input, sources, checked, stages, loads);
     }
-    (
-        (Some(Checked::Program(Box::new(program))), diags),
-        Default::default(),
-    )
+    ((Some(Checked::Program(Box::new(program))), diags), wanted)
 }
-
-/// How many times at most a program is checked again for the error types of function types
-/// written without `throws`. The sets are propagated within one check's inference, so one more
-/// check is usually enough (a `catch` that rethrows its variable throws what its `try` body's
-/// sources throw in that inference, `body::expr::errors`, so a chain of such closures needs no
-/// check per closure); another one is needed when the sets change what a check infers from them
-/// before inference (an async function's rejection type, a `catch` variable narrowed by its
-/// type).
-pub(crate) const FN_SITE_ROUNDS: usize = 8;
-
-/// Rounds of checking that add families of union views (`union_views`): one per family a
-/// view is first made of in a `<view>` arm (converting a view to a wider union) at most; after
-/// the last, a use without an arm is an error.
-pub(crate) const VIEW_ROUNDS: usize = 4;
 
 pub(crate) use analysis::{
     analyze, analyze_after_phase, analyze_bodies, demanded, error_count, retry_sharing,

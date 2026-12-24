@@ -276,6 +276,47 @@ has no say in what live code does:
 - A static atomic of `std/sync/epoch` that nothing uses is unchecked, not a `Global` that holds a
   reference, so a program with none has no `_Gstatics_drop`.
 
+### What a check knows without the bodies
+
+`velt check` looked at the body of every std function a program's code reaches, mostly to learn
+what it throws: a call of a function without a `throws` clause throws what its body does. That is
+the same in every program for most of std, so a check of all of std writes it down once
+(`crates/velt_sema/src/std_known/`, #2501), and a check that nothing lowers
+(`CheckOptions::check_only`) reads it.
+
+- **What the table says** of a function: what it throws; how it takes its parameters (what
+  `ownership::infer_modes` finds in its body); and whether a program could tell that its body was
+  not checked. The body is still checked when the function, or one it calls, calls through an
+  interface, an override, a function value or `any`, walks an iterator, or awaits a value it was
+  given; when a parameter can hold code or a promise of the program's; and when it starts a task.
+  For those the table's errors are the first guess of a recursion (`throws/hints.rs`), so a round
+  of the check is saved.
+- **What a program can change** turns it off. A class of the program that extends a std class: for
+  every function that calls one of that class's methods. A C or host function, an `extend` block,
+  an augmented module, a global namespace, a brand, `Object.defineProperty`, an accessor in an
+  object, an object without a prototype, a read of `constructor`, a call of a generator's `throw`,
+  and `Proxy`: for all of std.
+- **Whose std it is.** The file (`std.known`) names each std module with the hash of its contents,
+  and a check takes it only when every std module it loads has those contents; std's snapshot has
+  the hashes, so no file is read for it. A module the check demands later is compared too: when it
+  is another, it is refused, loaded up front, and the check starts again without the table.
+- **What runs a hook** (a module neither its own imports nor the prelude's lead to) has answers a
+  check can't compare by what it loaded. The table names those modules, about 200, and a check that
+  loads 300 or more std modules (a server, a TLS client) compares their files' hashes before it
+  does without the bodies; when one is another, only those functions' bodies are checked. A
+  smaller program checks these bodies always: comparing the files would take it as long.
+- **Where it is.** `velt cache std-snapshot` writes it for a release, beside the snapshot of std,
+  under the compiler's version; `velt cache warm` writes one into the build cache when the
+  toolchain has none of this std, under the compiler's identity. No table, a damaged one, another
+  compiler's or another std's is a check of every body, and no message.
+- **Who doesn't use it.** A build checks every body it lowers. The editor and `velt check --std`
+  check every body anyway. `VELT_STD_KNOWN=off` turns it off, and `VELT_STD_KNOWN_TRACE=1` says
+  which table a check took, or why not.
+
+A wrong answer would be an error a program doesn't get, so
+`crates/veltc/tests/std_known.rs` compares the diagnostics of the goldens with and without the
+table: a sample on every pull request, all of them each night (`std-known` in nightly.yml).
+
 ### The editor and full checks
 
 The editor's analysis (`ide::check_for_ide`) checks every body, since hover, go-to-definition and

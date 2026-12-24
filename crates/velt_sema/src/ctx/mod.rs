@@ -123,6 +123,10 @@ pub(crate) struct Ctx<'m> {
     /// (`body::expr::checked_key`): the key's error is the site's only one.
     pub bad_key_sites: Vec<(velt_common::Span, velt_common::Span)>,
     pub extensions: Vec<Extension>,
+    /// What the check has of std's functions without their bodies, and whether it is the check
+    /// of all of std that finds it (`crate::std_known`).
+    pub(crate) std_known: crate::std_known::Applied,
+    pub(crate) make_std_known: bool,
     /// Method lookup through `extend` blocks (`extension_lookup.rs`).
     pub(crate) ext_lookup: extension_lookup::ExtensionLookup,
     pub impls: Vec<ImplDef>,
@@ -174,6 +178,10 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
+    /// What `crate::readonly::erase` replaced, once it ran.
+    pub erasure: Option<crate::readonly::Erasure>,
+    /// The entries of generic methods called through `any` (`crate::any_defaults::method_calls`).
+    pub any_generic_entries: FxHashMap<DefId, DefId>,
     /// The last answer of `key_order_seen::observed`, with the sizes it was computed at.
     pub(crate) key_order_seen: Option<(
         (usize, usize, usize, usize),
@@ -218,6 +226,7 @@ pub(crate) struct Ctx<'m> {
     /// Fields that narrow an inherited one, checked once every interface has its fields
     /// (`collect::iface_extends`).
     pub narrowed_fields: Vec<crate::collect::iface_extends::NarrowedField>,
+    pub narrowed_methods: Vec<crate::collect::iface_extends::NarrowedMethod>,
     /// Every declared type's fields are resolved (`collect::shapes`); before that, a utility
     /// type (`crate::utility_types`) may only read the fields of types already shaped.
     pub shapes_done: bool,
@@ -272,11 +281,18 @@ pub(crate) struct Ctx<'m> {
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
+    /// The classes of the program that declare a `[Symbol.toPrimitive]`, found when there were
+    /// this many definitions (body/expr/to_primitive_text.rs).
+    pub to_primitive_classes: (usize, Vec<DefId>),
     /// The functions that may run code of the program not known where they are called, and the
     /// classes whose conversion to text, a number or JSON may run a hook (`toString`, `valueOf`,
     /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by
     /// `ownership::exclusive` (runs_code.rs) for it and for lowering.
     pub runs_code: FxHashSet<DefId>,
+    /// `runs_code`, and the functions that may run a known one changing a param it only borrows,
+    /// which another param of its caller may be too: `hir::Program::runs_code`, for lowering only
+    /// (no check refuses a program for them).
+    pub reaches_writes: FxHashSet<DefId>,
     pub hooked_classes: FxHashSet<DefId>,
     pub glue_bodies: FxHashSet<DefId>, // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)
@@ -288,6 +304,8 @@ pub(crate) struct Ctx<'m> {
     pub module_scripts: Vec<DefId>, // imported modules' top-level statements (module_scripts.rs)
     pub promoted_consts: FxHashSet<Span>, // `const`s kept in module state (module_chunks.rs)
     pub asserted_rmw: FxHashSet<Span>, // `e! op= v` / `e!++` whose read is `e!` (asserted_targets.rs)
+    pub read_bases: std::collections::BTreeSet<DefId>, // as `wider_bases`, in a program without errors
+    pub wider_bases: std::collections::BTreeSet<DefId>, // classes to check again with (class_views.rs)
     pub state_refused: Vec<DefId>, // module-level variables that can't be state (script_locals.rs)
     pub lazy: crate::body::lazy_std::Lazy, // std definitions checked on demand (lazy_std.rs)
     pub global_props: crate::global_this::GlobalProps, // `globalThis`'s, used (global_this.rs)
@@ -378,6 +396,11 @@ pub(crate) struct Ctx<'m> {
     pub cpu_targets: FxHashMap<DefId, crate::hir::CpuTargets>,
     /// Dispatch groups for error types (`crate::throws`), built on first use.
     pub groups: Option<crate::throws::Groups>,
+    /// Getters of interface fields that read a method, until their bodies are checked.
+    pub method_getters: Vec<crate::collect::optional_members::MethodGetter>,
+    /// The interface fields (by declaration) some class fills with a method: a read of one may
+    /// give a new function each time.
+    pub method_filled: rustc_hash::FxHashSet<Span>,
     /// Bodies that may hold object literals implementing interfaces (`body::literal_hosts`).
     pub literal_hosts: crate::body::literal_hosts::LiteralHosts,
     /// What the methods of the object literals being checked throw, by interface slot, before
@@ -392,6 +415,18 @@ pub(crate) struct Ctx<'m> {
     /// The closures calling a value held as `any` as a function type (`dynamic_as_fn`): what
     /// that call throws is theirs, never a dropped report (`throws::checks`).
     pub dynamic_fn_closures: FxHashSet<DefId>,
+    /// The first function (by span) whose `throws` can't take the `any` of a call through `any`,
+    /// and what it names (`throws::any_missed`).
+    pub any_calls_off_at: Option<(Span, TyId)>,
+    /// The `catch` clauses of the program's own code, in a check that follows the errors of calls
+    /// through `any` (`throws::any_missed`).
+    pub own_catches: Vec<crate::throws::any_missed::OwnCatch>,
+    /// The `try` statements in which a call through `any` throws nothing, as such calls are off
+    /// there (`throws::any_call_fns`), and the functions one leaves uncaught.
+    pub any_off_catches: FxHashSet<Span>,
+    pub any_off_fns: FxHashSet<DefId>,
+    /// Where the `catch` clauses checked are, but for std's.
+    pub catch_spans: FxHashSet<Span>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
     pub written_throws_fns: FxHashSet<TyId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
@@ -425,6 +460,8 @@ pub(crate) struct Ctx<'m> {
     pub nested_locals: FxHashMap<DefId, Vec<String>>,
     /// The compile-time decorators checked so far (`crate::decorators`).
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
+    /// The functions marked `@gpu` and the calls of `gpuCode` (`crate::gpu`).
+    pub gpu: crate::gpu::Gpu,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
@@ -457,6 +494,8 @@ pub(crate) struct Ctx<'m> {
     /// used, each with the function using it (`None`: outside any) (`body::static_copy_uses`).
     pub copy_diags: Vec<(DefId, Diagnostic)>,
     pub copy_uses: Vec<(Option<DefId>, DefId)>,
+    /// The diagnostics of what is checked once, at its first use (`body::once_errors`).
+    pub once_diags: FxHashMap<DefId, Vec<Diagnostic>>,
     /// Interface values converted to the object type of their shape, checked once the bodies are
     /// (`body::expr::iface_from_object::check_unwraps`).
     pub unwraps: Vec<crate::body::expr::iface_from_object::Unwrap>,
@@ -511,6 +550,8 @@ pub(crate) struct Ctx<'m> {
     pub reported_mutations: Vec<(String, velt_common::Span)>,
     /// Closures followed to a `shared(...)` by `ownership::local_async` (`ownership::many`).
     pub in_shared: Vec<DefId>,
+    /// The lists and unions whose text is being written in place (body/expr/to_primitive_text.rs).
+    pub texts_written: Vec<TyId>,
     /// Callbacks a library runs on other threads, checked for changes through calls once
     /// mutation inference is done (`ownership::local_async::changes`).
     pub crossing_callbacks: Vec<crate::ownership::Crossing>,
@@ -616,6 +657,9 @@ pub(crate) struct Ctx<'m> {
     /// constructor lets no `this` escape (`ctor_reads`, #4298). A closure not here counts as one
     /// that may.
     pub this_free_closures: FxHashSet<DefId>,
+    /// What the generators that share a vtable slot with each generator throw, beside what its
+    /// own body does (`throws::slot_generators`).
+    pub slot_errors: FxHashMap<DefId, Vec<crate::defs::ThrowSrc>>,
     /// Arrows and calls whose value is of widening literal types (1: `id(a)` of `const a = c ?
     /// "x" : "y"`), or a function whose calls give one (2: `() => a`; 3: `() => () => a`), by
     /// their spans (`body::expr::widening_consts`). A trial check that is dropped (an overload
@@ -634,8 +678,17 @@ pub(crate) struct Ctx<'m> {
     /// Integer types decided for locals declared from literals, by function and declaration
     /// span (`body::literal_locals`).
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
+    /// The `f32`s joined with numbers (`body::number_reads`).
+    pub number_joins: crate::body::number_reads::NumberJoins,
     /// What the last check of a body found about those locals.
     pub literal_found: FxHashMap<DefId, crate::body::literal_locals::LiteralLocals>,
+    /// The type each field of an anonymous object type falls back to that holds the `any` of an
+    /// `x || a` (`body::any_fallback`), by the field's name.
+    pub any_fields: FxHashMap<(DefId, String), TyId>,
+    /// The expressions and statements of a function whose operands convert to what their `any`
+    /// remembers, and those its last check found.
+    pub any_uses: FxHashMap<DefId, FxHashSet<Span>>,
+    pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).

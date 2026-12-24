@@ -1,0 +1,8 @@
+// An object passed through `any` to a parameter typed as an object type and a `Record` (#5483).
+function serve(o: { server?: boolean } & Record<string, unknown>): boolean {
+  return o.server === false;
+}
+
+const c: any = { use: serve };
+const opts: { server?: boolean } = { server: false };
+console.log(c.use(opts), c.use({ server: false }));

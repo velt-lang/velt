@@ -93,11 +93,12 @@ impl FnLower<'_, '_> {
     /// [`key_message`](Self::key_message) shows it) to the `catch` of this function that takes
     /// it (module docs), ending the block; `false`, with nothing emitted, where none does. A
     /// `TypeError` Node raises itself whose message names a key known only when the program
-    /// runs (a proxy's `set` trap answering `false`, #3917).
+    /// runs (a proxy's `set` trap answering `false`, #3917). `made`: the string local `key` is in
+    /// where it was made for the message, dropped here.
     pub(super) fn throw_type_error_key(
         &mut self,
         before: &str,
-        key: &Operand,
+        (key, made): (&Operand, Option<vir::Local>),
         after: &str,
     ) -> bool {
         if !self.throws_type_error_text() {
@@ -105,7 +106,7 @@ impl FnLower<'_, '_> {
         }
         let str_ty = self.cx.intern(TyKind::Str);
         let (all, _, temps) = self.key_message(before, key, after);
-        for t in temps {
+        for t in temps.into_iter().chain(made) {
             self.drop_glue(Place::local(t), str_ty);
         }
         self.throw_type_error_text(TypeErrorText::Str(Operand::Copy(Place::local(all))))
@@ -195,7 +196,7 @@ impl FnLower<'_, '_> {
         let hir = self.cx.hir;
         let found = *self.cx.prelude_type_error.get_or_insert_with(|| {
             let name = velt_common::std_item!(prelude_error, "TypeError");
-            (hir.defs.iter())
+            (hir.all_defs().iter())
                 .position(|d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == name))
                 .map(|i| hir::DefId(i as u32))
         });
@@ -203,11 +204,16 @@ impl FnLower<'_, '_> {
         Some((d, self.cx.intern(TyKind::Adt(d, vec![]))))
     }
 
-    /// Can an error of type `to` hold one of class `from` ([`widen_error`](Self::widen_error)'s
-    /// conversions)?
+    /// Can an error of type `to` hold one of type `from` ([`widen_error`](Self::widen_error)'s
+    /// conversions)? One of a union, each error of it: a `set` trap that throws a `RangeError`
+    /// throws `RangeError | TypeError`, a part of a body's three classes (#5493).
     pub(super) fn takes_error(&mut self, to: TyId, from: TyId) -> bool {
         if to == from || self.cx.is_dynamic(to) {
             return true;
+        }
+        if self.cx.is_union(from) {
+            let members = self.union_members(from);
+            return members.into_iter().all(|m| self.takes_error(to, m));
         }
         if let TyKind::Option(payload, _) = self.cx.kind(to) {
             return self.takes_error(payload, from);

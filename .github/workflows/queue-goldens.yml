@@ -66,8 +66,8 @@ on:
         default: true
       zig:
         description: >-
-          The shards get the pinned zig from the Actions cache (.github/actions/zig): the goldens
-          include programs that build a package's C `sources` (crates/xtask/src/zig.rs).
+          The build and the shards get the pinned zig from the Actions cache (.github/actions/zig):
+          the goldens include programs that build a package's C `sources` (crates/xtask/src/zig.rs).
         type: boolean
         default: false
       vir_identity:
@@ -96,6 +96,12 @@ on:
         description: >-
           `VELT_OS_EXTRA` for the build and the shards: with `scope: subset`, the goldens the
           change adds or edits, which the subset runs too (`os_extra` of the plan).
+        type: string
+        default: ""
+      changed:
+        description: >-
+          `VELT_CHANGED_TESTS` for the golden shards: the goldens the change adds or edits, which
+          each shard checks first (crates/xtask/src/changed_first.rs).
         type: string
         default: ""
       fail-fast:
@@ -179,6 +185,12 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: false
+      # `check` downloads the zig the goldens need where VELT_ZIG names none, which took 700 s of a
+      # macOS build when ziglang.org was slow (2026-12-23).
+      - uses: ./.github/actions/zig
+        if: inputs.zig && inputs.goldens
+        with:
+          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       - name: cargo xtask check --full --part ${{ steps.parts.outputs.parts }} --pack golden.tar
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
@@ -265,6 +277,7 @@ jobs:
           VELT_VIR_IDENTITY: ${{ inputs.identity_shards != '[]' && 'skip' || inputs.vir_identity }}
           VELT_OS_SCOPE: ${{ inputs.scope }}
           VELT_OS_EXTRA: ${{ inputs.extra }}
+          VELT_CHANGED_TESTS: ${{ inputs.changed }}
           # A golden's own time limit (crates/veltc/tests/golden.rs, default 120 s): its
           # `--release` run links the debug runtime the archive carries (#3095), and a heavy one
           # on a slow runner reached 120 s (std/abort_signal_timeout_dropped on macOS,

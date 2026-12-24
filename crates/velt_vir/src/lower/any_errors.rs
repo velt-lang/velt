@@ -3,7 +3,7 @@
 
 use velt_sema::hir::{AdtKind, Def, DefId, LitValue, TyId, TyKind};
 
-use super::any::{FOUND, TAG_OBJECT};
+use super::any::{FOUND, TAG_FUNCTION, TAG_OBJECT};
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -14,6 +14,9 @@ pub(super) struct CastFail {
     pub drop: Option<(Place, TyId)>,
     /// In `Glue::AnyUnboxTry`: where its message goes (any_unbox_slow.rs).
     pub msg: Option<Place>,
+    /// While the key of a lookup is converted (any_ready.rs `any_lookup`): the depth of its
+    /// scopes and the block a key that doesn't convert goes to, with no error.
+    pub miss: Option<(usize, vir::BlockId)>,
     /// The function's one `any` local a failed conversion's message is put in, and the block
     /// throwing it at each `try` (its scope's depth and handler): one throw per `try`, not one
     /// per conversion site (`throw_cast_error`).
@@ -27,21 +30,40 @@ pub(super) struct CastFail {
     pub site: Option<(usize, Option<vir::BlockId>, Option<vir::BlockId>)>,
 }
 
+/// How many types the name of one in a `TypeError` writes out. The text of aliases that name the
+/// one before twice (`type C = (a: B, b: B) => B`) is twice as long at each step.
+const MAX_NAMED: usize = 256;
+
+/// The object types being written around a part of a type's name, and how many more types the
+/// name may write out.
+struct Open {
+    types: Vec<DefId>,
+    left: usize,
+}
+
 impl FnLower<'_, '_> {
     /// The name of `ty` in a `TypeError`, as TypeScript writes it (`Box<number>`,
     /// `(arg0: number) => string`, `{ n: number }`, a type alias's name).
     pub(super) fn any_target_name(&mut self, ty: TyId) -> String {
-        self.ts_name(ty, &mut vec![])
+        let mut open = Open {
+            types: vec![],
+            left: MAX_NAMED,
+        };
+        self.ts_name(ty, &mut open)
     }
 
-    /// [`any_target_name`](Self::any_target_name); `open` holds the object types being
-    /// written, so a type reaching itself through its fields is written `...` there, as tsc
-    /// cuts a type it cannot write out.
-    fn ts_name(&mut self, ty: TyId, open: &mut Vec<DefId>) -> String {
-        if let Some(n) = self.cx.hir.type_names.get(&ty) {
+    /// [`any_target_name`](Self::any_target_name), inside the types of `open`: a type reaching
+    /// itself through its fields is written `...` there, and so is what comes after
+    /// [`MAX_NAMED`] types, as tsc cuts a type it cannot write out.
+    fn ts_name(&mut self, ty: TyId, open: &mut Open) -> String {
+        if let Some(n) = self.cx.hir.type_names().get(&ty) {
             return n.clone();
         }
-        let list = |lw: &mut Self, ts: &[TyId], open: &mut Vec<DefId>| {
+        let Some(left) = open.left.checked_sub(1) else {
+            return "...".to_string();
+        };
+        open.left = left;
+        let list = |lw: &mut Self, ts: &[TyId], open: &mut Open| {
             let parts: Vec<String> = ts.iter().map(|t| lw.ts_name(*t, open)).collect();
             parts.join(", ")
         };
@@ -53,6 +75,11 @@ impl FnLower<'_, '_> {
                     false => format!("{e}[]"),
                 }
             }
+            // `undefined` or `null` alone.
+            TyKind::Option(x, n) if matches!(self.cx.kind(x), TyKind::Never) => match n {
+                velt_sema::hir::Nothing::Both => "null | undefined".to_string(),
+                n => n.word().to_string(),
+            },
             TyKind::Option(x, n) => {
                 let x = self.ts_name(x, open);
                 match x.contains("=>") {
@@ -87,21 +114,21 @@ impl FnLower<'_, '_> {
                 format!("({}) => {}", ps.join(", "), self.ts_name(ret, open))
             }
             TyKind::Adt(d, args) if self.is_anon(d) => {
-                if open.contains(&d) {
+                if open.types.contains(&d) {
                     return "...".to_string();
                 }
-                open.push(d);
+                open.types.push(d);
                 let shown = self.object_type_name(d, &args, open);
-                open.pop();
+                open.types.pop();
                 shown
             }
             TyKind::Dyn(d, args) if self.literal_iface(d) => {
-                if open.contains(&d) {
+                if open.types.contains(&d) {
                     return "...".to_string();
                 }
-                open.push(d);
+                open.types.push(d);
                 let shown = self.literal_iface_name(d, &args, open);
-                open.pop();
+                open.types.pop();
                 shown
             }
             TyKind::Adt(_, args) | TyKind::Dyn(_, args) if !args.is_empty() => {
@@ -119,7 +146,7 @@ impl FnLower<'_, '_> {
 
     /// An object type as TypeScript writes it (`{ n: number; tag?: string }`), its field types
     /// at the type arguments `args`.
-    fn object_type_name(&mut self, d: DefId, args: &[TyId], open: &mut Vec<DefId>) -> String {
+    fn object_type_name(&mut self, d: DefId, args: &[TyId], open: &mut Open) -> String {
         let fields: Vec<(String, TyId, bool)> = self
             .cx
             .adt_def(d)
@@ -157,7 +184,7 @@ impl FnLower<'_, '_> {
     /// An object literal's interface as TypeScript writes its type (`{ n: number; get():
     /// number }`): its fields at the type arguments `args`, then its methods as the literal's
     /// implementation declares them (a setter is shown by its getter's field).
-    fn literal_iface_name(&mut self, d: DefId, args: &[TyId], open: &mut Vec<DefId>) -> String {
+    fn literal_iface_name(&mut self, d: DefId, args: &[TyId], open: &mut Open) -> String {
         let Def::Interface(i) = self.cx.hir.def(d) else {
             let t = self.cx.intern(TyKind::Dyn(d, args.to_vec()));
             return self.cx.type_name(t);
@@ -176,7 +203,7 @@ impl FnLower<'_, '_> {
         let imp = self
             .cx
             .hir
-            .impls
+            .all_impls()
             .iter()
             .find(|m| m.iface == d && m.generics == 0);
         let defs = imp.map(|m| m.methods.clone()).unwrap_or_default();
@@ -235,6 +262,9 @@ impl FnLower<'_, '_> {
     /// Stop with `TypeError: the value is not <ty> (it is <found>)`, after the `AnyTo` text
     /// being lowered when there is one.
     pub(super) fn any_type_error(&mut self, desc: Operand, ty: TyId) {
+        if self.cast_missed() {
+            return;
+        }
         let want = self.any_target_name(ty);
         let an = article_of(&want);
         // A value of the expected generic class (or an array) with other type arguments is
@@ -284,6 +314,13 @@ impl FnLower<'_, '_> {
                 self.any_context_words(),
                 FOUND[k]
             );
+            if let (true, Some(e)) = (k == TAG_FUNCTION as usize, self.fn_errors_name(ty)) {
+                // The two may differ in what they throw alone, which neither name says.
+                msg = format!(
+                    "{}the value is not {an} {want} throws {e} (it is a function of other parameter or result types, or one that throws something else)",
+                    self.any_context_words(),
+                );
+            }
             if k == TAG_OBJECT as usize && self.prelude_record(ty).is_some() {
                 // Node reads any object as a record; Velt's objects of a fixed shape are not one.
                 msg.push_str(": only a Record converts to a Record (an object of a fixed shape does not yet, #1219)");
@@ -292,16 +329,45 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// What the function type `ty` throws, as its `throws` clause names it (`never`: nothing).
+    fn fn_errors_name(&mut self, ty: TyId) -> Option<String> {
+        match self.cx.kind(ty) {
+            TyKind::FnPtr { throws, .. } => Some(self.any_target_name(throws)),
+            _ => None,
+        }
+    }
+
     /// Does a conversion's `TypeError` here go somewhere other than the program's end: a `catch`
     /// of this function, or (in `Glue::AnyUnboxTry`) the caller, which throws it to its own?
     pub(super) fn cast_error_caught(&mut self) -> bool {
-        self.cast_fail.msg.is_some() || self.routes_type_error()
+        self.cast_fail.miss.is_some() || self.cast_fail.msg.is_some() || self.routes_type_error()
+    }
+
+    /// A failed conversion of a lookup's key (`cast_fail.miss`): what the conversion owes goes,
+    /// then on to the block of a key that isn't there. Returns whether this is one; it then ends
+    /// the block.
+    pub(super) fn cast_missed(&mut self) -> bool {
+        let Some((depth, miss)) = self.cast_fail.miss else {
+            return false;
+        };
+        if let Some((p, t)) = self.cast_fail.drop.clone() {
+            self.drop_glue(p, t);
+        }
+        self.emit_drops_from(depth);
+        self.goto(miss);
+        true
     }
 
     /// [`cast_failed`](Self::cast_failed) where [`cast_error_caught`](Self::cast_error_caught),
     /// with a message made at run time, held as a string in the `any` at `msg` (owned, moved
     /// here): given back by `Glue::AnyUnboxTry`, or thrown to the `catch`. Ends the block.
     pub(super) fn cast_failed_with(&mut self, msg: Place) {
+        if self.cast_fail.miss.is_some() {
+            let any = self.cx.any_ty();
+            self.drop_glue(msg, any);
+            self.cast_missed();
+            return;
+        }
         if let Some((p, t)) = self.cast_fail.drop.clone() {
             self.drop_glue(p, t);
         }
@@ -321,19 +387,12 @@ impl FnLower<'_, '_> {
     /// function that takes it (any_not_fn.rs `throw_type_error`; sema counts the conversion as a
     /// fault of its `try`, #4712), else the program stops with it as before. Ends the block.
     pub(super) fn cast_failed(&mut self, msg: &str) {
+        if self.cast_missed() {
+            return;
+        }
         // `Glue::AnyUnboxTry`: the message goes to the caller, which throws it.
         if let Some(out) = self.cast_fail.msg.clone() {
-            if let Some((p, t)) = self.cast_fail.drop.clone() {
-                self.drop_glue(p, t);
-            }
-            let lit = self.str_lit(msg);
-            let str_ty = self.cx.intern(TyKind::Str);
-            self.any_box_into(lit, str_ty, &out);
-            self.emit_return(Some(Operand::Const(
-                crate::vir::Const::Bool(false),
-                Ty::Bool,
-            )));
-            return;
+            return self.cast_failed_shared(msg, out, None);
         }
         if !self.routes_type_error() {
             self.panic_msg(&format!("TypeError: {msg}"));
@@ -341,7 +400,7 @@ impl FnLower<'_, '_> {
             return;
         }
         if let Some((slot, at)) = self.cast_error_slot() {
-            return self.cast_failed_shared(msg, slot, at);
+            return self.cast_failed_shared(msg, slot, Some(at));
         }
         // The `any` the conversion took goes before the error leaves.
         if let Some((p, t)) = self.cast_fail.drop.clone() {
@@ -350,10 +409,11 @@ impl FnLower<'_, '_> {
         self.throw_type_error(msg);
     }
 
-    /// `cast_failed` where the throw is shared (`cast_error_slot`): the message is set here, and
-    /// the conversion's one failure block drops its `any`, boxes the message and goes on to the
-    /// `try`'s throw. Ends the block.
-    fn cast_failed_shared(&mut self, msg: &str, slot: Place, at: (usize, vir::BlockId)) {
+    /// `cast_failed` where its end is shared: the message is set here, and the conversion's one
+    /// failure block drops its `any`, boxes the message at `slot` and goes on to the throw of the
+    /// `try` at `at` (`cast_error_slot`), or in `Glue::AnyUnboxTry` (no `at`) back to the caller:
+    /// one such end per conversion, not one per kind of value it refuses. Ends the block.
+    fn cast_failed_shared(&mut self, msg: &str, slot: Place, at: Option<(usize, vir::BlockId)>) {
         let str_ty = self.cx.intern(TyKind::Str);
         let text = match self.cast_fail.text {
             Some(l) => l,
@@ -371,7 +431,10 @@ impl FnLower<'_, '_> {
                 lw.drop_glue(p, t);
             }
             lw.any_box_into(Operand::Copy(Place::local(text)), str_ty, &slot);
-            lw.cast_failed_boxed(slot.clone(), at);
+            match at {
+                Some(at) => lw.cast_failed_boxed(slot.clone(), at),
+                None => lw.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool))),
+            }
         };
         let Some((base, known, boxed)) = self.cast_fail.site else {
             return fail(self);
@@ -453,7 +516,12 @@ impl FnLower<'_, '_> {
         slot: Place,
         (depth, handler): (usize, vir::BlockId),
     ) {
-        self.emit_drops_from(depth + 1);
+        let carried = super::drops::Carried {
+            place: slot.clone(),
+            ty: self.cx.any_ty(),
+            tag: None,
+        };
+        self.emit_exit(depth + 1, Some(carried));
         let known = (self.cast_fail.throws.iter()).find(|t| t.0 == depth && t.1 == handler);
         if let Some(&(_, _, b)) = known {
             return self.goto(b);

@@ -107,11 +107,15 @@ fn check_on_current_thread(
         run,
         kept: &kept,
         prebuilt: None,
+        // The editor asks what a body holds: it checks them.
+        known: None,
     });
     // As in `crate::check_with`: script variables module state refused move into `main`.
     let mut analysis = crate::script_locals::check(modules, root, |m| {
-        let (analysis, _, refused) = analyze(m, root, loads, stack_budget);
-        (analysis, refused)
+        crate::class_views::check(m, |m| {
+            let (analysis, _, refused) = analyze(m, root, loads, stack_budget);
+            (analysis, refused)
+        })
     });
     analysis.late_refused = kept.take_late_refused();
     analysis
@@ -131,6 +135,8 @@ fn analyze(
     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
     let closures = crate::nested_closures::rewrite(modules);
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
+    // The array literals that keep their literal types (`crate::body::kept_literals`).
+    let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
     let new_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
         let mut cx = crate::ctx::Ctx::new(modules, root.min(modules.len().saturating_sub(1)));
         cx.fn_sites = crate::throws::FnSites::new(seeds.clone(), last);
@@ -155,6 +161,7 @@ fn analyze(
             cx.kept_nested = c.kept.clone();
             cx.set_closure_groups(&c.groups);
         }
+        crate::body::kept_literals::assume(&mut cx, &kept.borrow());
         cx.ide = Some(Box::default());
         if !modules.is_empty() {
             crate::analyze_bodies(&mut cx);
@@ -175,6 +182,8 @@ fn analyze(
     }
     // As in `crate::check_with`: borrowing in held closures never rejects a program.
     let (mut rounds, mut retried) = (0, false);
+    let mut before_kept: Option<(crate::ctx::Ctx, bool)> = None;
+    let mut retries = crate::body::kept_literals::retries::Retries::default();
     loop {
         if let Some(grown) = cx.fn_sites.grown() {
             rounds += 1;
@@ -187,7 +196,22 @@ fn analyze(
             (seeds, rounds, retried) = (s, 0, false);
             cx = new_cx(true, &seeds, false);
         } else {
-            break;
+            if crate::error_count(&cx) == 0 {
+                break;
+            }
+            let next = retries.next(&mut cx);
+            // It has errors the check before it hadn't: that one, without what it assumed.
+            if let Some((c, r)) = before_kept.take() {
+                if !crate::body::kept_literals::only_fewer(&c.diags, &cx.diags) {
+                    (cx, retried) = (c, r);
+                }
+            }
+            let Some((_, k)) = next else {
+                break;
+            };
+            *kept.borrow_mut() = k;
+            let c = new_cx(!retried, &seeds, rounds == crate::FN_SITE_ROUNDS);
+            before_kept = Some((std::mem::replace(&mut cx, c), retried));
         }
     }
     let refused = crate::script_locals::refused(&cx, root);

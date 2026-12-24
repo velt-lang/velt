@@ -24,9 +24,9 @@
 //! The errors that calls through `any` add are never a compile error, and never change where an
 //! error goes that a program without them catches. A report of the `any` is dropped
 //! ([`Ctx::any_call_report`]) where lowering can send what the `any` holds on as the allowed
-//! error type (objects of its classes); where it can't, or where the check has other errors (a
-//! `catch` variable that is an `any` now), the program is checked again without the flag
-//! ([`Ctx::without_any_calls`]), as it was before.
+//! error type; where it can't, or where the check has other errors (a `catch` variable that is
+//! an `any` now), the program is checked again without the flag, and then with it but for the
+//! functions the errors come from ([`Ctx::without_any_calls`], `any_call_fns`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_modules::ANY_CALL_MODULES;
@@ -39,27 +39,32 @@ use crate::hir::{self, TyId, TyKind};
 
 /// How many types the search looks at, at most: a program past it counts as converting a
 /// throwing function (a call through `any` throws `any`, which is always sound).
-pub(super) const MAX_TYPES: usize = 1 << 14;
+pub(crate) const MAX_TYPES: usize = 1 << 14;
 
 /// How many generic classes and object types deep the search follows fields and methods, at
 /// most, with the type arguments of each: a method of `Box<T>` that returns a `Box<{ value: T }>` makes a
 /// deeper type at each step, and each costs more to make (#4883). A program past it counts as
 /// [`MAX_TYPES`] does.
-pub(super) const MAX_NESTING: u32 = 64;
+pub(crate) const MAX_NESTING: u32 = 64;
 
 /// How large, written out, a type the search reaches may be ([`larger_than`]): a method of
 /// `T<X>` that returns a `T<[X, X]>`, `T<[X, X, X]>` or `T<{ a: X; b: X }>` multiplies its type
 /// at each step, and the walks over a type's parts (substitution's canonical object types, which
 /// are named by their written form; `has_error`) take time in its written-out size (#4906). A
 /// program past it counts as [`MAX_TYPES`] does.
-pub(super) const MAX_TYPE_SIZE: usize = 1 << 12;
+pub(crate) const MAX_TYPE_SIZE: usize = 1 << 12;
 
 /// Is `t`, written out, made of more than `most` types? Its parts are its type arguments,
 /// elements and payloads, and an object type's fields (an object type made by substitution holds
 /// its parts there, `{ a: X; b: X }` at a deeper `X`). Each type is measured once, so the count
 /// costs a visit per distinct type, however often a part appears; a type that reaches itself
 /// (a recursive object type) counts no more through itself.
-pub(super) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
+pub(crate) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
+    type_size(cx, t, most) > most
+}
+
+/// How many types `t`, written out, is made of ([`larger_than`]); `most + 1` for one of more.
+pub(crate) fn type_size(cx: &Ctx, t: TyId, most: usize) -> usize {
     fn size(cx: &Ctx, t: TyId, most: usize, memo: &mut FxHashMap<TyId, usize>) -> usize {
         if let Some(&s) = memo.get(&t) {
             return s;
@@ -83,10 +88,24 @@ pub(super) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
         memo.insert(t, s);
         s
     }
-    size(cx, t, most, &mut FxHashMap::default()) > most
+    size(cx, t, most, &mut FxHashMap::default())
 }
 
 impl FnCx<'_, '_> {
+    /// Is `h` a promise that rejects with the `any` of calls through `any`, where a promise of the
+    /// same value is expected that rejects with less (`(key) => load(key)` as a `(key: string) =>
+    /// Promise<T, Error>`)? Never a compile error, as where such an error leaves a function
+    /// ([`Ctx::any_call_report`]): lowering sends it on where the promise settles (velt_vir
+    /// `async_fn/widen.rs`), or reports it as uncaught.
+    pub(crate) fn rejects_any_call(&mut self, h: &hir::Expr, exp: TyId) -> bool {
+        let ty = &self.cx.ty;
+        let (&TyKind::Promise(v, e), &TyKind::Promise(w, f)) = (ty.kind(h.ty), ty.kind(exp)) else {
+            return false;
+        };
+        let less = v == w && e != f && !ty.is_bottom(f);
+        less && self.cx.any_type() == Some(e) && self.cx.any_call_report(h.span, e, Some(f))
+    }
+
     /// Call `i` through an `any` (`AnyApply`, `AnyApplyThis` or `AnyCall`): in a user module of a program that
     /// converts a throwing function to `any` (module docs), it throws `any`; so does one in a
     /// standard library module that calls through `any` on its caller's behalf
@@ -120,11 +139,14 @@ impl FnCx<'_, '_> {
             if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
                 self.cx.glue_bodies.insert(d);
             }
-            // In a closure whose function type allows no `any` error, the error leaves only to
+            // In a closure whose function type can take no `any` error, the error leaves only to
             // a `catch` in it; else it is reported as uncaught where it is thrown, as in a
             // program that converts no throwing function (`any_threw_check`): such a closure
             // compiles as it does there.
-            let kept = self.f.any_calls_kept && self.f.catch_depth == 0;
+            // So is it in a function or a `try` whose calls through `any` are off
+            // (`throws::any_call_fns`).
+            let kept =
+                (self.f.any_calls_kept && self.f.catch_depth == 0) || self.any_calls_off_here();
             let off = self.cx.fn_sites.seeds.any_calls_off;
             if !off && !kept && self.cx.any_type().is_some() {
                 // One source per list: a body's calls through `any` throw the same `any`, or
@@ -134,13 +156,15 @@ impl FnCx<'_, '_> {
                 if !list.iter().any(seen) {
                     self.throw_src(ThrowSrc::AnyCall(span));
                 }
+            } else if self.any_calls_off_here() {
+                self.note_any_off();
             }
         }
         self.any_op(i, args, ty, span)
     }
 
     /// Does the error type `t` a closure is checked against leave out `any` (a function type
-    /// written without `throws`, whose inferred errors can't include it, or one whose `throws`
+    /// written without `throws`, before its inferred errors include it, or one whose `throws`
     /// names other types)?
     pub(crate) fn allows_no_any(&mut self, t: TyId) -> bool {
         let Some(any) = self.cx.any_type() else {
@@ -151,6 +175,14 @@ impl FnCx<'_, '_> {
             return false;
         }
         self.cx.error_outside(Some(t), Some(any)).is_some()
+    }
+}
+
+impl super::FnSites {
+    /// Does user code call through `any`, or take a promise out of one, whose `await` then
+    /// throws what the promise rejects with?
+    fn uses_any(&self) -> bool {
+        self.any_calls || self.any_promises
     }
 }
 
@@ -180,7 +212,7 @@ impl Ctx<'_> {
         // code calls through `any`, no call throws: a program that never does is not flagged.
         let looking = s.any_now.deciding;
         let new = s.any_now.held.len() > s.any_now.tried;
-        if !looking && !s.seeds.no_early && s.any_calls && new {
+        if !looking && !s.seeds.no_early && s.uses_any() && new {
             let new = s.any_now.held[s.any_now.tried..].to_vec();
             self.fn_sites.any_now.tried = self.fn_sites.any_now.held.len();
             self.fn_sites.any_now.deciding = true;
@@ -208,6 +240,13 @@ impl Ctx<'_> {
             return;
         }
         self.fn_sites.any_now.held.push(t);
+    }
+
+    /// Is the closure at `span` the comparator of a typed sort whose errors a check still finds?
+    /// It throws them rather than keep them: that check has the sort take comparators that may
+    /// throw ([`Self::any_sort_found`], #4505).
+    pub(crate) fn sort_takes_errors(&self, span: Span) -> bool {
+        !self.fn_sites.is_last() && self.fn_sites.sort_cmps.contains(&span)
     }
 
     /// The comparator at `span` of a typed array's `sort` or `toSorted` call that sorts as
@@ -281,38 +320,39 @@ impl Ctx<'_> {
         if reported || Some(m) != self.any_type() {
             return false;
         }
-        if !allowed.is_none_or(|t| self.any_error_sorted(t)) {
+        if let Some(t) = allowed.filter(|&t| !self.any_error_sorted(t)) {
             self.fn_sites.found.any_calls_off = true;
+            self.any_calls_off_at.get_or_insert((key, t));
         }
         true
     }
 
     /// Can lowering send an `any` that leaves for error type `t` on as a value of `t` when it
-    /// holds one (velt_vir `any_error_into`: an object of a class, by its class id)? Not a
-    /// string, a number, an array or an object type, nor a generic class, whose type arguments
-    /// its objects don't hold.
+    /// holds one (velt_vir `any_error_into`): an object of a class, by its class id, one of a
+    /// generic class nothing extends, a string, a number, a boolean, an enum's member, an array,
+    /// a tuple or a value of an object type, by the table of its type? Not a value of an
+    /// interface or a function type, nor `null`.
     fn any_error_sorted(&mut self, t: TyId) -> bool {
         self.error_members(t).into_iter().all(|m| {
-            let TyKind::Adt(d, args) = self.ty.kind(m) else {
-                return false;
+            let (d, args) = match self.ty.kind(m) {
+                TyKind::Str
+                | TyKind::Bool
+                | TyKind::Int(_)
+                | TyKind::Float(_)
+                | TyKind::Array(_)
+                | TyKind::Tuple(_) => return true,
+                TyKind::Adt(d, args) => (*d, args.is_empty()),
+                _ => return false,
             };
-            args.is_empty() && self.adt(*d).is_some_and(|a| a.kind == hir::AdtKind::Class)
+            let Some(a) = self.adt(d) else {
+                return matches!(
+                    self.info.get(d.0 as usize),
+                    Some(crate::defs::DefInfo::Enum(e)) if !e.is_union
+                );
+            };
+            // An object of a subclass has that one's table, not `MyErr<number>`'s.
+            a.kind != hir::AdtKind::Class || args || !self.has_subclass(d)
         })
-    }
-
-    /// The seeds to check the program with again when this check, of a program whose calls
-    /// through `any` throw, has errors, or dropped a report whose `any` can't leave as what it
-    /// holds ([`Ctx::any_call_report`]): the program's check is the one without the flag, as
-    /// before (module docs). What the checks so far found may rest on the `any` (the sets of
-    /// function types it was stored into), so the next check starts over.
-    pub(crate) fn without_any_calls(&self) -> Option<super::FnTypeSeeds> {
-        let sites = &self.fn_sites;
-        let off = sites.found.any_calls_off || crate::error_count(self) > 0;
-        let again = self.any_calls_flagged() && off;
-        if again {
-            crate::timings::mark("mark: any_calls started over without the flag");
-        }
-        again.then(|| super::FnTypeSeeds::without_any_calls(&sites.seeds))
     }
 }
 
@@ -333,7 +373,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
         return false;
     }
     // A program whose own code calls nothing through `any` is not flagged, whatever it converts.
-    let throwing = sites.any_calls && {
+    let throwing = sites.uses_any() && {
         let held = crate::any_iface_sites::held_types(cx);
         holds_throwing(cx, &held, false)
     };
@@ -413,7 +453,7 @@ impl Before {
     pub(super) fn save(cx: &Ctx) -> Option<Before> {
         let s = &cx.fn_sites;
         let plain = !s.seeds.any_calls_off && !s.seeds.any_calls_throw && !s.any_now.flagged;
-        if !plain || !s.any_calls || s.any_now.dead || s.grew || cx.units {
+        if !plain || !s.uses_any() || s.any_now.dead || s.grew || cx.units {
             return None;
         }
         Some(Before {
@@ -441,10 +481,12 @@ impl Before {
 }
 
 /// Does a value of one of the types `held` hold a function that throws: itself, its fields,
-/// elements, options and results, a class's methods and accessors (its subclasses' overrides
-/// share their error type: `groups`), the implementations of an interface?
+/// elements, options and results, a class's methods and accessors and those the program's
+/// subclasses of it add (its object may be of one; their overrides share their error type:
+/// `groups`), the implementations of an interface?
 fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut subclasses: Option<Vec<(hir::DefId, hir::DefId)>> = None;
     // Each type with how many generic classes and object types deep it was reached.
     let mut work: Vec<(TyId, u32)> = held.iter().map(|&t| (t, 0)).collect();
     // What the type taken holds, at its depth; the parts of a class or object type with type
@@ -458,6 +500,14 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
             return true;
         }
         let k = cx.ty.kind(t).clone();
+        if let TyKind::Adt(d, _) = k {
+            let all = subclasses.get_or_insert_with(|| program_subclasses(cx));
+            for s in all.iter().filter(|p| p.0 == d).map(|p| p.1) {
+                if class_throws(cx, s, now, &mut deeper) {
+                    return true;
+                }
+            }
+        }
         match &k {
             // The arguments are converted from `any` to the parameter types: not held.
             TyKind::FnPtr { ret, throws, .. } => {
@@ -472,6 +522,13 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                     return true;
                 }
                 todo.push(cx.fn_info(*d).ret);
+            }
+            // A promise that rejects, in a program that takes one out of an `any`: awaiting it
+            // throws there (`Ctx::seed_any_promise`).
+            &TyKind::Promise(_, e) if cx.fn_sites.any_promises => {
+                if known_throwing(cx, Some(e), now) {
+                    return true;
+                }
             }
             // A generator runs the program's body: held as `any`, it throws only when the program
             // can reach its methods through `any` and one of them may throw (`generator_throws`).
@@ -499,21 +556,13 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                     work.extend(crate::types::children(&k).into_iter().map(|c| (c, n)));
                     continue;
                 };
-                let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
-                let methods: Vec<_> = (a.methods.values())
-                    .filter(|m| !m.is_static)
-                    .map(|m| m.def)
-                    .collect();
                 let base = a.base;
-                for m in methods {
-                    if throwing_fn(cx, m, now) || defaults_throw(cx, m, now) {
-                        return true;
-                    }
-                    let r = cx.fn_info(m).ret;
-                    deeper.push(subst(cx, r, args));
+                let mut parts = vec![];
+                if class_throws(cx, *d, now, &mut parts) {
+                    return true;
                 }
-                for f in fields {
-                    deeper.push(subst(cx, f, args));
+                for p in parts {
+                    deeper.push(subst(cx, p, args));
                 }
                 deeper.extend(base);
                 // Without arguments the parts are types already made: no deeper.
@@ -537,6 +586,48 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
     false
 }
 
+/// Does a method or accessor of class or object type `d` throw? Else adds what its fields hold and
+/// its methods return to `parts`, in the terms of its type parameters.
+fn class_throws(cx: &mut Ctx, d: hir::DefId, now: bool, parts: &mut Vec<TyId>) -> bool {
+    let Some(a) = cx.adt(d) else { return false };
+    let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
+    let methods: Vec<_> = (a.methods.values())
+        .filter(|m| !m.is_static)
+        .map(|m| m.def)
+        .collect();
+    for m in methods {
+        if throwing_fn(cx, m, now) || defaults_throw(cx, m, now) {
+            return true;
+        }
+        parts.push(cx.fn_info(m).ret);
+    }
+    parts.extend(fields);
+    false
+}
+
+/// The program's own classes that extend another, each with every class it extends, as
+/// (base, class).
+fn program_subclasses(cx: &Ctx) -> Vec<(hir::DefId, hir::DefId)> {
+    let base_of = |d: hir::DefId| match cx.ty.kind(cx.adt(d)?.base?) {
+        TyKind::Adt(b, _) => Some(*b),
+        _ => None,
+    };
+    let mut out = vec![];
+    for s in (0..cx.info.len() as u32).map(hir::DefId) {
+        if base_of(s).is_none() || crate::any_iface_sites::std_def(cx, s) {
+            continue;
+        }
+        // A chain in error (a class extending itself) ends too.
+        let mut cur = s;
+        for _ in 0..64 {
+            let Some(b) = base_of(cur) else { break };
+            out.push((b, s));
+            cur = b;
+        }
+    }
+    out
+}
+
 /// Does a default of method `m` that its callers fill in throw? A call through `any` places it
 /// in the method's entry (`any_defaults`), which then throws it. `now`: as for [`throwing_fn`].
 fn defaults_throw(cx: &mut Ctx, m: hir::DefId, now: bool) -> bool {
@@ -557,7 +648,7 @@ fn defaults_throw(cx: &mut Ctx, m: hir::DefId, now: bool) -> bool {
 
 /// Is `d` a class or struct of the standard library (not an object type, `AdtKind::Anon`, nor a
 /// union)?
-pub(super) fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
+pub(crate) fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
     let class = cx
         .adt(d)
         .is_some_and(|a| !matches!(a.kind, hir::AdtKind::Anon));

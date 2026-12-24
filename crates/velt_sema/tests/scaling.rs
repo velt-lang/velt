@@ -1,20 +1,30 @@
 //! Semantic analysis scales linearly with program size. Programs are generated from
-//! `bench/compile/unit.tmpl` (the compile-time benchmark's units: two classes, one overriding
-//! the other's method, a struct implementing a shared interface, a function that modifies its
-//! array param and one that calls down a chain of such functions), so every pass sees many
-//! definitions, impls of one interface, vtables and call chains that modification inference
-//! must propagate through. The fast test runs in CI; `cargo test -p velt_sema --release --test
-//! scaling -- --ignored --nocapture` runs the N = 100 / 1000 / 5000 sizes. The instantiation
-//! checks (record keys, JSON, promise copies, struct tuples), the type searches, the checks of arrows and of
-//! expressions and the resolution of exports count their work (`check_work`), which these tests
+//! `bench/compile/unit.tmpl` (classes, a struct, functions that modify an array param down a call
+//! chain), so every pass sees many definitions, impls of one interface, vtables and call chains
+//! that modification inference must propagate through. `cargo test -p velt_sema --release --test
+//! scaling -- --ignored --nocapture` runs the N = 100 / 1000 / 5000 sizes. The instantiation checks
+//! (record keys, JSON, promise copies, struct tuples), the type searches, the checks of arrows and
+//! of expressions and the resolution of exports count their work (`check_work`), which these tests
 //! compare between sizes exactly instead of by CPU time, which load on the machine tilts (#1502).
-//! Only `sema_time_grows_linearly`, which guards every pass at once, measures CPU time.
+//! Only `sema_time_grows_linearly` (every pass at once) measures CPU time.
 
+#[path = "scaling/accessor_chains.rs"]
+mod accessor_chains;
+#[path = "scaling/asked_guards.rs"]
+mod asked_guards;
+#[path = "scaling/catch_missed.rs"]
+mod catch_missed;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
+#[path = "scaling/many_loops.rs"]
+mod many_loops;
+#[path = "scaling/or_any.rs"]
+mod or_any;
+#[path = "scaling/part_access.rs"]
+mod part_access;
 #[path = "scaling/promise_tuples.rs"]
 mod promise_tuples;
 #[path = "scaling/stringify_args.rs"]
@@ -27,9 +37,9 @@ use std::sync::{Mutex, MutexGuard};
 use common::hir_walk::func;
 use common::process_work;
 use common::programs::{err_src, load_src, load_src_at, ok_src, repo_root, Loaded};
-use struct_tuples::{any_wrappers, growing_source, implementations};
+use struct_tuples::{any_wrappers, growing_source, implementations, instantiation_counters};
+use velt_sema::check_work;
 use velt_sema::hir::PassMode;
-use velt_sema::{check_work, instantiation_work, InstantiationWork};
 
 /// `n` generated units; `g{i}` calls `g{i-1}` except for every `chain`-th unit, which modifies
 /// the array itself (so the modification travels up `chain` calls).
@@ -258,17 +268,6 @@ fn counted_work<const K: usize>(loaded: &Loaded, counters: &impl Fn() -> [u64; K
     assert!(program.is_some(), "{}", loaded.render(&diags));
     let end = counters();
     std::array::from_fn(|i| end[i] - start[i])
-}
-
-/// The instantiation checks' counters.
-fn instantiation_counters() -> [u64; 4] {
-    let InstantiationWork {
-        record_keys,
-        json,
-        promise_copies,
-        struct_tuples,
-    } = instantiation_work();
-    [record_keys, json, promise_copies, struct_tuples]
 }
 
 /// Each instantiation check's work per unit (above an empty program's) must not grow by more
@@ -603,25 +602,6 @@ fn held_closures_grow_linearly() {
     assert_linear_counted(&[100, 800], load, ["local_closure_steps"], steps, 1.5);
     let load = |n| load_src(&borrowing_closures(n));
     assert_linear_counted(&[100, 800], load, ["local_closure_steps"], steps, 1.5);
-}
-
-/// A function of `n` loops in a row, each with a counter of its own.
-fn many_loops(n: usize) -> String {
-    let mut out = String::from("function f(n: number): number {\n  let s = 0;\n");
-    for i in 0..n {
-        out += &format!("  for (let i = 0; i < n; i++) {{ s += i * {i}; }}\n");
-    }
-    out + "  return s;\n}\nfunction main() {\n  console.log(f(3));\n}\n"
-}
-
-/// The move check carries through each loop only what it knows about the function's locals,
-/// not an entry per local: each loop adds locals, and a state of all of them per pass over a
-/// loop costs the square of the number of loops.
-#[test]
-fn many_loops_grow_linearly() {
-    let steps = || [check_work().move_loop_state];
-    let load = |n| load_src(&many_loops(n));
-    assert_linear_counted(&[100, 800], load, ["move_loop_state"], steps, 1.5);
 }
 
 /// Choosing the member of a union of function types for nested arrows that each use the

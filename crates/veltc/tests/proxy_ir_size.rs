@@ -106,7 +106,13 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// (std/lang/cpu/check.velt `missingBytes` 671 lines, `putNames` 382, `putText` 197, out of line;
 /// inlined, `putText` made `missingBytes` 1,183 lines), and `cpu_found`'s `cpuRefuse` (217):
 /// 94,005 on Windows with `putText` inlined, 93,155 out of line.
-const READ_BUDGET: usize = 94_700;
+/// About 650 more since copies of an `any` holding a symbol or `boolean | undefined` share one
+/// counted box: the box glue of `symbol`, `Option<bool>` and `OptionU<bool>` (transfer, drop,
+/// clone, share) tests and steps the count, about 300 lines, and `Reflect.get`, which boxes such
+/// values into its answer, sets the count of each box it makes (about 200); the traps' `proxyGet`
+/// and the proxy's array reads take the rest. 92,942 on Windows before, 93,598 with it; 94,359
+/// with it and the CPU check's module above.
+const READ_BUDGET: usize = 96_100;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -169,8 +175,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// 1,290 more since a builder's literal push copies short pieces in place (append_write's
 /// `writeAscii`, inlined into str_core's `strPushText` and builder_push's `pushInline` and
 /// `pushText`, about 313 lines each, and into inspect_quote's `quotedText`, 291; `writeLong`
-/// 62): 80,123 on Windows.
-const PRINTS_ANY_BUDGET: usize = 80_800;
+/// 62): 80,123 on Windows. About 870 more since `byteSlice` cuts a short piece in place (#5228):
+/// std/lang/string/byte_slice's `longPiece` (1,193 lines) and the copies `inlinedWide` (540) and
+/// `block` (276) are functions of their own, with `byteSlice` 1,146 fewer (623): 81,055 on
+/// Windows (80,189 before), 78,242 on Linux (77,376 before). A real build links them prebuilt.
+const PRINTS_ANY_BUDGET: usize = 81_800;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

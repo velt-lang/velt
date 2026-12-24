@@ -1,0 +1,21 @@
+// http-server (internal): `DateValue`, a connection's `Date` header value, encoded once a second.
+
+import { utf8Encode } from "velt/encoding";
+
+/// The `Date` header value of a connection's responses, as bytes, and the second it is for.
+export class DateValue {
+  /// The `Date` header value for `second`.
+  bytes: u8[] = [];
+  private second: i64 = -1;
+
+  /// The time now (`Date.now()`), and new `bytes` when the second changed.
+  tick(): i64 {
+    const now = Date.now();
+    const second = (now / 1000) as i64;
+    if (second != this.second) {
+      this.second = second;
+      this.bytes = utf8Encode(new Date(now).toUTCString());
+    }
+    return now as i64;
+  }
+}

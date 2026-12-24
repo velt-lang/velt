@@ -1,0 +1,29 @@
+// A value whose type names a class of std beside another member is printed, in a program that
+// makes no value of that class (#5939). No class named here may be made in this file, and none
+// may be held as `any` or converted to JSON: lang/union_unmade_class_forms.velt does.
+const at: { at: Date | string } = { at: "x" };
+console.log(at);
+
+const list: (RegExp | string)[] = ["a"];
+console.log(list, list.length);
+
+class Holder {
+  h: number | URL = 1;
+}
+console.log(new Holder());
+
+const map = new Map<string, URLSearchParams | boolean>([["k", true]]);
+console.log(map);
+
+const pair: [Set<number> | number, string] = [1, "p"];
+console.error(pair);
+console.log("%o", pair);
+
+function show<T>(x: T): void {
+  console.log(x);
+}
+show({ deep: [{ w: "w" as WeakRef<object> | string }] });
+
+type Shape = { kind: "d"; d: DataView } | { kind: "none" };
+const shapes: Shape[] = [{ kind: "none" }];
+console.log(shapes);

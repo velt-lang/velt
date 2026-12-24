@@ -12,9 +12,9 @@
 // `a?: T | null` written; ES private fields and functions left out, `private` fields written),
 // a class value as its dynamic class (an `instanceof` chain, most derived first) and through
 // its `toJSON(key)`, `Record<K, V>` as an object, a `Map`, `Set`, `WeakMap` and `WeakSet` as
-// `{}` (no enumerable own properties; a subclass writes its own fields), `JsonValue` as its text,
-// a `shared<T>` as the `T` it holds, a union as its active member, a function as `null` (an
-// array element; a member holding one is left out), and dynamic values (`any`, interface
+// `{}` (no enumerable own properties; a subclass writes its own fields; a `Promise` too),
+// `JsonValue` as its text, a `shared<T>` as the `T` it holds, a union as its active member, a
+// function as `null` (an array element; a member holding one is left out), and dynamic values (`any`, interface
 // values, typed proxies) through any.velt. A recursive object type that meets itself is an
 // error, as in Node.
 
@@ -30,8 +30,9 @@ import {
   writable,
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
+import { unwritten } from "velt/encoding/json/generate/unwritten";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
-import { writeEntries } from "velt/encoding/json/generate/entries";
+import { writeEntries, writeViewEntries } from "velt/encoding/json/generate/entries";
 import { writeFields } from "velt/encoding/json/generate/fields";
 import { runsCode, writerOf, writeValue } from "velt/encoding/json/generate/values";
 
@@ -71,13 +72,13 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
   const v = req.params[1];
   const key = keyed || raw ? req.params[2] : `""`;
   if (
+    unwritten(t) ||
     t.kind == "number" ||
     t.kind == "string" ||
     t.kind == "boolean" ||
     t.kind == "literal" ||
     t.kind == "void" ||
     t.kind == "never" ||
-    t.kind == "function" ||
     t.kind == "enum" ||
     t.kind == "interface" ||
     isDynamic(t)
@@ -97,7 +98,6 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
       out.line(keyed ? `${name}(w, ${v}, ${key});` : `${name}(w, ${v});`);
     }
   } else if (t.kind == "array") {
-    const et = model.type(t.args[0]);
     out.line(`const n = ${v}.length;`);
     // One that can hold itself (`n.kids.push(n)`) is checked while it has elements to write.
     const recursive = isRecursive(model, t);
@@ -112,11 +112,7 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
       // another object holding the array) is `undefined`, written `null`.
       out.line(`if (i >= ${v}.length) { w.append("null"); continue; }`);
     }
-    if (et.kind == "function") {
-      out.line(`w.append("null");`);
-    } else {
-      writeValue(out, model, t.args[0], `${v}[i]`, "`${i}`", raw);
-    }
+    writeValue(out, model, t.args[0], `${v}[i]`, "`${i}`", raw);
     out.line(`}`);
     out.line(`w.append("]");`);
     if (recursive) {
@@ -149,6 +145,14 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     if (isDynamic(model.type(t.args[1]))) {
       const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
       out.line(`if (recordViewIs(${v})) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
+    } else if (t.mayBeProxy) {
+      // One of a proxy with other values: what its traps give, read as it is written.
+      out.line(`if (recordViewIs(${v})) {`);
+      enterGuard(out, "true", v, raw);
+      writeViewEntries(out, model, t.args[1], v, raw);
+      leaveGuard(out, "true", v, raw);
+      out.line(`return;`);
+      out.line(`}`);
     }
     const recursive = isRecursive(model, t);
     if (recursive) {

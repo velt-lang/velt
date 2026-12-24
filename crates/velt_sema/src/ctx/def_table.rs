@@ -239,6 +239,12 @@ impl<T> DefTable<T> {
         }
     }
 
+    /// The entries there are without decoding any, with their indices: every entry of a table
+    /// not read from a unit, else the program's own and those of the unit read so far.
+    pub(crate) fn iter_read(&self) -> impl Iterator<Item = (usize, &T)> {
+        (0..self.items.len()).filter_map(|i| Some((i, self.items.get(i)?)))
+    }
+
     /// The entries, for `hir::Program`.
     pub(crate) fn into_vec(self) -> Vec<T> {
         self.decode_all();
@@ -512,6 +518,9 @@ pub(crate) fn take_violations() -> BTreeMap<String, usize> {
 pub(crate) fn report() {
     let v = take_violations();
     if v.is_empty() {
+        return;
+    }
+    if crate::units::at::quiet() {
         return;
     }
     eprintln!("velt-units: writes to frozen definitions");

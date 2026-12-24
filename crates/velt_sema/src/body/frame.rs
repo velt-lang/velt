@@ -45,6 +45,8 @@ pub(crate) struct Frame {
     /// annotation: as in TypeScript, the value its body or a `return` gives is evaluated and
     /// dropped (`(s: string) => void` takes `(s) => out.push(s)` whatever `push` returns).
     pub discards_value: bool,
+    /// The body has a `return` statement of its own.
+    pub has_return: bool,
     /// An arrow without a written result type asserted to a function type (`(() => …) as F`):
     /// a returned `any` / `unknown` converts to the result, checked (`returns::returned`).
     pub asserted_ret: bool,
@@ -85,10 +87,16 @@ pub(crate) struct Frame {
     /// The `try` bodies with a `catch` being checked: what each assignment in them does to the
     /// narrowing of a variable declared outside them (`expr::catch_kept`).
     pub try_kept: Vec<super::expr::catch_kept::TryKept>,
-    /// Body of a closure whose function type allows no `any` error (a comparator of a typed
-    /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
-    /// to a `catch` in it (`throws::any_calls`).
+    /// Body of a closure whose function type can take no `any` error (a comparator of a typed
+    /// `sort`, a type written with a `throws` that names others): a call through `any` in it
+    /// throws only to a `catch` in it (`throws::any_calls`). Not one stored as a function type
+    /// written without `throws`, whose errors are inferred (`Ctx::infers_any_error`).
     pub any_calls_kept: bool,
+    /// The innermost `try` with a `catch` is one whose calls through `any` throw nothing
+    /// (`throws::any_call_fns`).
+    pub any_try_off: bool,
+    /// A call in that `try` throws nothing for that (`throws::any_missed`).
+    pub any_off_seen: bool,
     /// Body of a closure whose error type is written or expected (not inferred): a proxy's
     /// errors from a call `o.m(args)` through `any` in it are not what it throws (`proxy.rs`,
     /// `proxy_errors_carried`).
@@ -96,9 +104,10 @@ pub(crate) struct Frame {
     /// The sites of the throw sources that only a call `o.m(args)` counted (its traps', `proxy.rs`
     /// `any_op`): a `catch` thrown nothing else also takes a `TypeError` (`proxy_call_catch_type`).
     pub proxy_call_srcs: Vec<Span>,
-    /// Body of a closure checked against a function type (a `then` handler, a `sort`
-    /// comparator): a typed proxy's field read in it throws its trap's error only to a `catch`
-    /// in it (`proxy_field_src`).
+    /// Body of a closure whose function type can't take a trap's error (a `sort` comparator, a
+    /// type written with a `throws` that names others): a typed proxy's field read in it throws
+    /// its trap's error only to a `catch` in it (`proxy_field_src`). Not one stored as a function
+    /// type written without `throws`, whose errors are inferred (`Ctx::infers_any_error`).
     pub proxy_kept: bool,
     /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
     /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
@@ -231,6 +240,12 @@ pub(crate) struct Frame {
     /// Each `catch` variable used only as `throw e`, with the throw sources of its `try` body:
     /// rethrowing it throws what they throw (`expr::errors`).
     pub caught: Vec<(LocalId, Vec<ThrowSrc>)>,
+    /// The `catch` variables that are an `any`, in a program whose calls through `any` throw
+    /// (`throws::any_calls`): without those the variable may have a type its uses rely on.
+    pub any_caught: Vec<LocalId>,
+    /// The `catch` variables whose type holds a `TypeError` for the errors of Velt's own checks
+    /// alone (`expr::catch_any`): thrown again, it is none of the function's errors.
+    pub fault_catch: Vec<LocalId>,
     /// The temporaries of optional chains on an `any` (`o.m?.()`), with how a `TypeError`
     /// names the value each holds (`o.m`; dynamic_member.rs `callee_text`).
     pub chain_texts: Vec<(LocalId, String)>,
@@ -246,7 +261,13 @@ pub(crate) struct Frame {
     /// Conversions out of a dynamic value that may fail with a `TypeError` (`AnyTo`), in user
     /// modules: a runtime fault a `catch` of the same function takes (#4712), as `frozen_faults`.
     pub cast_faults: u32,
+    /// How many members and elements were read or written through `any` (`catch_any`).
+    pub any_reads: u32,
     pub uncaught: Vec<ThrowSrc>,
+    /// An `any` converted to an integer type here keeps its number or stops, as a write through
+    /// `any` does, instead of cutting it: set while the arguments of a `new` through `any` are
+    /// checked (`expr/ctor_any.rs`). A parameter's default is checked in a frame of its own.
+    pub keep_ints: bool,
     /// `super(...)` is allowed here: a root-level statement of a constructor that is the call
     /// itself, before any other `super(...)` (`stmt` sets it; the call takes it).
     pub super_ok: bool,
@@ -282,9 +303,16 @@ pub(crate) struct Frame {
     /// Names of the variables that closures created in this function's body assign, with
     /// where (`closure_assigned`): they are not narrowed.
     pub closure_assigned: FxHashMap<String, Span>,
+    /// What the body writes into the objects its variables name (`record_writes`), and the
+    /// variable a record literal being checked initializes, with the literal's span.
+    pub record_writes: FxHashMap<String, super::record_writes::RecordWrites>,
+    pub literal_binding: Option<(String, Span)>,
     /// Untyped locals initialized from a narrowed module variable or field path: nullable,
     /// with a null check fact whose reads are checked (`checked_copies`).
     pub checked_copies: rustc_hash::FxHashSet<LocalId>,
+    /// Variables a cast to `T | undefined` initialized that a test told apart from `undefined`,
+    /// which a `null` passes (`expr::cast_null`).
+    pub null_kept: rustc_hash::FxHashSet<LocalId>,
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, u32>,
@@ -327,6 +355,9 @@ pub(crate) struct Frame {
     /// a `T | undefined` that starts `undefined`, and read through a check
     /// ([`FnCx::late_let_read`]).
     pub late_lets: rustc_hash::FxHashSet<LocalId>,
+    /// For a `const` of an `x || a` (`x: T`, `a: any`), the local holding its value as a `T`,
+    /// `null` when it is none, and the one holding that other value (any_cases.rs).
+    pub typed_cases: rustc_hash::FxHashMap<LocalId, (LocalId, LocalId)>,
     /// `const { value, done } = r` of a union discriminated by the `bool` field `done`
     /// (`IteratorResult<T>`): per `done` binding, the other bindings of the pattern that are not
     /// null when `done` holds the given value (`property_pattern.rs`, issue #1114).
@@ -335,6 +366,9 @@ pub(crate) struct Frame {
     /// span (`lo`, `hi`), the local and the facts it establishes when the call returns `true`
     /// and `false`. The call checks them at run time (`predicates::predicate_checked`).
     pub checked_predicates: FxHashMap<(u32, u32), predicates::CheckedPredicate>,
+    /// `const isFile = (e: Entry): e is File => …`: the type and the parameter of each such
+    /// local's predicate (`guard_consts`).
+    pub guard_consts: FxHashMap<LocalId, (TyId, usize)>,
     /// Recursive closure groups declared in this frame, or the one whose member it checks
     /// (`closure_group`).
     pub groups: closure_group::GroupFrame,
@@ -365,6 +399,7 @@ impl Frame {
             captures: vec![],
             escaping: false,
             discards_value: false,
+            has_return: false,
             asserted_ret: false,
             never_end: false,
             never_ctx: false,
@@ -378,6 +413,8 @@ impl Frame {
             catch_depth: 0,
             try_kept: vec![],
             any_calls_kept: false,
+            any_try_off: false,
+            any_off_seen: false,
             err_fixed: false,
             proxy_call_srcs: vec![],
             proxy_kept: false,
@@ -425,12 +462,16 @@ impl Frame {
             member_props: Default::default(),
             tries: vec![],
             caught: vec![],
+            any_caught: vec![],
+            fault_catch: vec![],
             chain_texts: vec![],
             any_calls: 0,
             frozen_faults: 0,
             json_calls: 0,
             cast_faults: 0,
+            any_reads: 0,
             uncaught: vec![],
+            keep_ints: false,
             super_ok: false,
             super_called: false,
             super_sites: vec![],
@@ -446,13 +487,17 @@ impl Frame {
             mutable_tests: vec![],
             unnarrowed_reads: vec![],
             closure_assigned: FxHashMap::default(),
+            record_writes: FxHashMap::default(),
+            literal_binding: None,
             checked_copies: Default::default(),
+            null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
             this_arrays: FxHashMap::default(),
             int_returns_number: false,
             checked_predicates: FxHashMap::default(),
+            guard_consts: FxHashMap::default(),
             truthy_returns: false,
             const_lits: FxHashMap::default(),
             widening_consts: Default::default(),
@@ -463,6 +508,7 @@ impl Frame {
             new_consts: FxHashMap::default(),
             untyped_lets: FxHashMap::default(),
             late_lets: Default::default(),
+            typed_cases: Default::default(),
             destructured_discriminants: FxHashMap::default(),
             groups: Default::default(),
             late: Default::default(),

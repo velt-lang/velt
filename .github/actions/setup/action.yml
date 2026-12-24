@@ -123,8 +123,8 @@ runs:
     # .cargo/config.toml. rust-cache's own hash takes in every toolchain rustup lists (runner images
     # differ in their preinstalled stable, which split the cache into two live keys per OS on Oct
     # 15) and the whole manifests (any edit made a new entry). Now the `main` job saves a new entry
-    # exactly when one of those inputs changes; until it has, jobs start without a cache. The
-    # nightly `cache-prune` job deletes the superseded entries.
+    # exactly when one of those inputs changes; until it has, jobs start from main's older entry
+    # (below). The nightly `cache-prune` job deletes the superseded entries.
     - name: rust-cache key
       id: rust-cache-key
       shell: bash
@@ -133,6 +133,7 @@ runs:
         [ -n "$key" ] || { echo "::error::rust-cache-key.sh printed no key"; exit 1; }
         echo "key=$key" >> "$GITHUB_OUTPUT"
     - uses: Swatinem/rust-cache@v2
+      id: rust-cache
       if: inputs.cache == 'true'
       with:
         workspaces: ${{ env.DEV_DRIVE_WORKSPACE || '.' }}
@@ -141,11 +142,35 @@ runs:
         add-rust-environment-hash-key: "false"
         save-if: ${{ inputs.save-cache == 'true' }}
         cache-on-failure: true
+    # No entry has this change's dependencies: restore main's, and cargo compiles only those that
+    # differ. A train with one new crate compiled every dependency again in each job (2026-12-23:
+    # the macOS test build took 21 minutes, 14 with a cache). Never saved, and when main's key can't
+    # be read the job starts without a cache.
+    - name: main's rust-cache key
+      id: older-rust-cache-key
+      if: inputs.cache == 'true' && steps.rust-cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        OWN: ${{ steps.rust-cache-key.outputs.key }}
+      run: |
+        key=$(bash "${GITHUB_ACTION_PATH//\\//}/rust-cache-older-key.sh" "$OWN")
+        echo "main's key, if it is another one: ${key:-none}"
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+    - uses: Swatinem/rust-cache@v2
+      if: steps.older-rust-cache-key.outputs.key != ''
+      with:
+        workspaces: ${{ env.DEV_DRIVE_WORKSPACE || '.' }}
+        prefix-key: v1-rust
+        shared-key: ${{ steps.older-rust-cache-key.outputs.key }}
+        add-rust-environment-hash-key: "false"
+        save-if: "false"
     # The workspace's own crates: rust-cache keeps only the dependencies, so without this every job
     # compiles all of them again, however little changed. Keyed by each crate's sources and flags
     # in the Actions cache; a failure there is only a miss (SCCACHE_IGNORE_SERVER_IO_ERROR). A merge
     # queue entry reads and doesn't write: its branch is deleted when it ends and no other can read
-    # what it saved, at 600-900 MiB an entry, which would push out what others can use. Pushes to
+    # what it saved, at 600-900 MiB an entry, which would push out what others can use. So does a
+    # dispatched run, a merge train's. Pushes to
     # `main` save what every other run reads, and a pull request's later pushes read its own.
     # sccache only makes the build faster: when it can't be fetched (GitHub's release download
     # answering 504, #2594), the job builds without it instead of failing.
@@ -161,9 +186,9 @@ runs:
           echo "RUSTC_WRAPPER=sccache"
           echo "SCCACHE_GHA_ENABLED=true"
           echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
-          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
-            echo "SCCACHE_GHA_RW_MODE=READ_ONLY"
-          fi
+          case "$GITHUB_EVENT_NAME" in
+            merge_group | workflow_dispatch) echo "SCCACHE_GHA_RW_MODE=READ_ONLY" ;;
+          esac
         } >> "$GITHUB_ENV"
     - uses: actions/cache/restore@v4
       if: inputs.code-cache == 'true' && inputs.tools == 'true' && runner.os == 'Linux'
@@ -176,11 +201,12 @@ runs:
       shell: bash
       run: echo "VELT_BUILD_CACHE_SIZE=4G" >> "$GITHUB_ENV"
     # A queue entry reads this cache and doesn't write it: what it adds goes to the push to main
-    # that follows as an artifact (clang-objects.sh).
+    # that follows as an artifact (clang-objects.sh). A dispatched run too: a merge train's, whose
+    # tree the push may carry.
     - name: note clang's objects
       if: >-
         inputs.code-cache == 'true' && inputs.tools == 'true' && runner.os == 'Linux'
-        && github.event_name == 'merge_group'
+        && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch')
       continue-on-error: true
       shell: bash
       run: bash "${GITHUB_ACTION_PATH//\\//}/clang-objects.sh" list

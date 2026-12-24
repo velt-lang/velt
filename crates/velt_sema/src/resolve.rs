@@ -62,6 +62,7 @@ impl Ctx<'_> {
     }
 
     fn resolve_form(&mut self, t: &ast::TypeExpr, env: &TyEnv) -> TyId {
+        self.note_object_written(t);
         match &t.kind {
             ast::TypeExprKind::Void => self.ty.unit,
             // `x is T` returns a `boolean`; `asserts x is T` returns nothing (it throws instead
@@ -80,7 +81,9 @@ impl Ctx<'_> {
                 let e = self.resolve_type(e, env);
                 self.ty.array(e)
             }
-            ast::TypeExprKind::Tuple(ts) => self.resolve_tuple(ts, env),
+            ast::TypeExprKind::Tuple { elems, readonly } => {
+                self.resolve_tuple(elems, *readonly, env)
+            }
             ast::TypeExprKind::Function { .. } => self.resolve_function_type(t, env),
             ast::TypeExprKind::TupleRest(_) => {
                 self.error(
@@ -225,7 +228,8 @@ impl Ctx<'_> {
         }
         self.join_site_twins(&members, sites);
         let u = self.union_with(&members, nothing, t.span);
-        match void && !members.is_empty() {
+        // (`undefined | void` is `undefined`.)
+        match void && !(members.is_empty() && nothing == Some(Nothing::Undefined)) {
             true => self.ty.void_union(u),
             false => u,
         }
@@ -619,6 +623,8 @@ impl Ctx<'_> {
             self.ty.intern(TyKind::Adt(object, args))
         } else if is_iface {
             self.ty.intern(TyKind::Dyn(d, args))
+        } else if let Some(view) = self.view_type(d, &args) {
+            view
         } else {
             self.ty.intern(TyKind::Adt(d, args))
         }

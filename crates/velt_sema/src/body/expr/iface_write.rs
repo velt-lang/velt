@@ -48,7 +48,8 @@ impl FnCx<'_, '_> {
             ),
             // `T & { … }`: a member of an object part (`crate::intersection_members`).
             TyKind::Op(..) => {
-                let f = self.cx.part_field(t, name)?;
+                let bounds = self.bound_member_tys(t, name);
+                let f = self.cx.part_field(t, name, &bounds)?;
                 return Some(IfaceField {
                     iface: f.iface,
                     args: f.args,
@@ -82,7 +83,27 @@ impl FnCx<'_, '_> {
                 part: false,
             });
         }
-        None
+        // `A extends Add | Undo`: a member both have.
+        self.union_bound_field(t, name)
+    }
+
+    /// The types the bounds of the type parameters among intersection `t`'s parts give member
+    /// `name` (`P extends { x: string }` in `P & { x?: string }`).
+    fn bound_member_tys(&mut self, t: TyId, name: &str) -> Vec<TyId> {
+        let mut out = vec![];
+        for p in self.object_parts(t) {
+            let TyKind::Param(n) = *self.cx.ty.kind(p) else {
+                continue;
+            };
+            for b in self.bounds.get(n as usize).cloned().unwrap_or_default() {
+                let field = (self.cx.iface(b.iface))
+                    .and_then(|i| i.fields.iter().find(|f| f.name == name).map(|f| f.ty));
+                if let Some(ty) = field {
+                    out.push(self.cx.subst(ty, &b.args));
+                }
+            }
+        }
+        out
     }
 
     /// The method member `name` that values of type `t` (an interface value) may be assigned
@@ -240,6 +261,10 @@ impl FnCx<'_, '_> {
             // A generic value may be a typed proxy (`T extends { count: number }`, #4747): the
             // write runs its `set` trap, as a read runs its `get` trap (`iface_field.rs`).
             self.proxy_field_src(recv_ty, true, span);
+        }
+        if f.part {
+            let unit = self.cx.ty.unit;
+            self.note_part_access(recv_ty, &f, unit, true, span);
         }
         let callee = if f.on_param {
             Callee::ParamMethod {

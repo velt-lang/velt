@@ -8,76 +8,31 @@
 //!   meanwhile are checked again when next needed (their types may depend on the placeholder);
 //! - after a literal-local pass only the body's own additions are dropped. Bodies it checked
 //!   meanwhile (`ensure_body` of a callee) don't depend on its locals, so they keep their
-//!   results: each one's additions form a contiguous segment, recorded in its [`Frame`]. The
+//!   results: each one's additions form a contiguous part of the lists, recorded in its [`Frame`]
+//!   (`recheck_parts`), as those of what is made once per program ([`made_once`]) do. The
 //!   closures the first check created are created again, in the same order, by the next one,
 //!   which reuses their definitions (and names), so none is left behind.
 
+use super::recheck_parts::{keep_ranges, outermost, Lens, Part, PartOf};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, RetSource};
 use crate::hir::{Def, DefId};
 use velt_common::Diagnostic;
 
-/// Lengths of the lists that checking a body appends to.
-#[derive(Clone, Copy)]
-pub(crate) struct Lens {
-    diags: usize,
-    throw_checks: usize,
-    fresh_checks: usize,
-    fn_hiding: usize,
-    object_copies: [usize; 9],
-    fn_values: usize,
-    part_sites: usize,
-    write_sites: usize,
-    setterless: usize,
-    fn_defs: usize,
-    closures: usize,
-    reported: usize,
-    completed: usize,
-    globals_done: usize,
-    kept: usize,
-    class_values: usize,
-    ide: Option<[usize; 4]>,
-}
-
-impl Lens {
-    pub(crate) fn now(cx: &Ctx) -> Self {
-        Lens {
-            diags: cx.diags.len(),
-            throw_checks: cx.throw_checks.len(),
-            fresh_checks: cx.fresh_checks.len(),
-            fn_hiding: cx.fn_hiding.len(),
-            object_copies: cx.object_copies.mark(),
-            fn_values: cx.fn_values.len(),
-            part_sites: cx.iface_writes.part_sites.len(),
-            write_sites: cx.iface_writes.write_sites.len(),
-            setterless: cx.iface_writes.setterless.len(),
-            fn_defs: cx.fn_defs.len(),
-            closures: cx.closure_defs.len(),
-            reported: cx.rec.reported.len(),
-            completed: cx.rec.completed.len(),
-            globals_done: cx.rec.globals_done.len(),
-            kept: cx.kept_consts.len(),
-            class_values: cx.objects.class_values.len(),
-            ide: cx
-                .ide
-                .as_ref()
-                .map(|r| [r.refs.len(), r.types.len(), r.scopes.len(), r.params.len()]),
-        }
-    }
-
-    /// The diagnostics' length.
-    pub(crate) fn diags(&self) -> usize {
-        self.diags
-    }
-}
-
 /// One body being checked (`Ctx::rechecks`, innermost last).
 #[derive(Clone, Default)]
 pub(crate) struct Frame {
-    /// What the bodies it checked meanwhile added: (start, end) of each.
-    segments: Vec<(Lens, Lens)>,
+    /// What the bodies it checked meanwhile added, and what is made once per program at its
+    /// first use ([`made_once`]), in the order they ended.
+    parts: Vec<Part>,
     /// Closures of a rolled-back check, for the next check to create again (last first).
     reuse: Vec<DefId>,
+    /// The body's place among those being checked (`Ctx::checking`).
+    at: usize,
+    /// The outermost place of what was read here before its type was known ([`read_open`]).
+    open: Option<usize>,
+    /// The functions whose throws were read here while they were being checked themselves.
+    throws_read: Vec<DefId>,
 }
 
 /// The start of a body's check, to roll back to.
@@ -86,33 +41,18 @@ pub(crate) struct Mark {
     /// The body's function and how many of its closures were numbered then (`None`: a mark
     /// inside a body, which only `rollback` uses).
     closures: Option<(String, Option<u32>)>,
-    /// How many segments the frame that `rollback` finds had then: 0 for a body's start (its
+    /// How many parts the frame that `rollback` finds had then: 0 for a body's start (its
     /// frame is entered after the mark), the current frame's count for a mark inside a body.
-    segments: usize,
+    parts: usize,
 }
 
 impl Frame {
-    /// Drops the segments recorded after the first `n`: bodies checked since a mark, which its
+    /// Drops the parts recorded after the first `n`: bodies checked since a mark, which its
     /// rollback has undone. (A segment's end can't tell: it is read before the body itself is
     /// recorded as completed, so a body that checked nothing ends where the mark started.)
-    fn truncate_segments(&mut self, n: usize) {
-        self.segments.truncate(n);
+    fn truncate_parts(&mut self, n: usize) {
+        self.parts.truncate(n);
     }
-}
-
-/// Keep, of `v`'s elements from `from` on, those inside `keep` (index ranges), in order; returns
-/// the others.
-fn keep_ranges<T>(v: &mut Vec<T>, from: usize, keep: &[(usize, usize)]) -> Vec<T> {
-    let tail = v.split_off(from.min(v.len()));
-    let mut dropped = vec![];
-    for (i, x) in tail.into_iter().enumerate() {
-        if keep.iter().any(|&(s, e)| (s..e).contains(&(from + i))) {
-            v.push(x);
-        } else {
-            dropped.push(x);
-        }
-    }
-    dropped
 }
 
 impl Mark {
@@ -123,7 +63,7 @@ impl Mark {
         Mark {
             lens: Lens::now(cx),
             closures: Some((name, count)),
-            segments: 0,
+            parts: 0,
         }
     }
 
@@ -133,7 +73,7 @@ impl Mark {
         Mark {
             lens: Lens::now(cx),
             closures: None,
-            segments: cx.rechecks.last().map_or(0, |f| f.segments.len()),
+            parts: cx.rechecks.last().map_or(0, |f| f.parts.len()),
         }
     }
 
@@ -142,15 +82,19 @@ impl Mark {
     }
 
     /// The diagnostics the check since the mark (inside a body, [`Self::here`]) reported itself.
-    /// Those of the bodies it checked on demand meanwhile (their segments in the body's frame)
-    /// are theirs: a trial doesn't fail for them, and the rollback unchecks those bodies, whose
-    /// next check reports them again (#4945).
+    /// Those of the bodies it checked on demand meanwhile (their parts in the body's frame)
+    /// are theirs: a trial doesn't fail for them, and its rollback unchecks those bodies, whose
+    /// next check reports them again, or keeps them with what they reported (#4945).
     pub(crate) fn own_diags<'a>(&self, cx: &'a Ctx) -> impl Iterator<Item = &'a Diagnostic> {
-        let others = cx.rechecks.last().map_or(&[][..], |f| {
-            f.segments.get(self.segments..).unwrap_or_default()
-        });
+        let others = cx
+            .rechecks
+            .last()
+            .map_or(&[][..], |f| f.parts.get(self.parts..).unwrap_or_default());
         (cx.diags.iter().enumerate().skip(self.lens.diags))
-            .filter(move |(i, _)| !others.iter().any(|(s, e)| (s.diags..e.diags).contains(i)))
+            .filter(move |(i, _)| {
+                !(others.iter())
+                    .any(|p| p.of == PartOf::Body && (p.start.diags..p.end.diags).contains(i))
+            })
             .map(|(_, d)| d)
     }
 
@@ -169,48 +113,67 @@ impl Mark {
     /// checked again when next needed (keeping the return types they inferred unless those
     /// depended on a placeholder).
     pub(crate) fn rollback(&self, cx: &mut Ctx) {
-        let m = &self.lens;
-        cx.diags.truncate(m.diags);
-        cx.throw_checks.truncate(m.throw_checks);
-        cx.fresh_checks.truncate(m.fresh_checks);
-        cx.fn_hiding.truncate(m.fn_hiding);
-        cx.object_copies.rollback(m.object_copies);
-        cx.fn_values.truncate(m.fn_values);
-        (cx.iface_writes.part_sites).truncate(m.part_sites);
-        (cx.iface_writes.write_sites).truncate(m.write_sites);
-        (cx.iface_writes.setterless).truncate(m.setterless);
-        let fns = cx.fn_defs.split_off(m.fn_defs);
-        for d in keep_impl_fns(cx, fns) {
-            drop_orphan(cx, d);
-        }
-        let (mut kept, mut dropped) = (vec![], vec![]);
-        for c in cx
-            .closure_defs
-            .split_off(m.closures.min(cx.closure_defs.len()))
-        {
-            match cx.object_impls.keeps(c) {
-                true => kept.push(c),
-                false => {
-                    cx.callback_wrappers.remove(&c);
-                    dropped.push(c);
+        self.undo(cx, &[]);
+    }
+
+    /// [`Self::rollback`] of a try (a mark inside a body, [`Self::here`]) that is checked for
+    /// real afterwards, keeping the bodies it had checked on demand: they don't depend on the
+    /// try's locals, and unchecking them made each link of a chain of such tries check the rest
+    /// of the chain twice (#5545). Not those of functions the try itself created, which go with it.
+    pub(crate) fn rollback_keeping_bodies(&self, cx: &mut Ctx) {
+        let since = (cx.rechecks.last())
+            .and_then(|f| f.parts.get(self.parts..))
+            .unwrap_or_default();
+        // One that read a type not known yet is checked again, when it may be; so are those
+        // after it, which may have read its.
+        let known = since.iter().position(|p| p.open).unwrap_or(since.len());
+        let since = &since[..known];
+        // The new index of each part (`PartOf::Once` counts them).
+        let mut keep: Vec<Part> = vec![];
+        let mut at: Vec<usize> = vec![];
+        let whole = |k: usize| {
+            (since[k + 1..].iter())
+                .any(|p| matches!(p.of, PartOf::Once(from) if from <= self.parts + k))
+        };
+        for (k, p) in since.iter().enumerate() {
+            at.push(keep.len());
+            let existed = || {
+                let body = cx.rec.completed.get(p.end.completed);
+                body.is_some_and(|(d, _)| (d.0 as usize) < self.lens.defs)
+            };
+            match p.of {
+                PartOf::Body if !existed() && !whole(k) => {}
+                PartOf::Body => keep.push(*p),
+                PartOf::Once(from) => {
+                    let inside = from.saturating_sub(self.parts);
+                    let from = at.get(inside).copied().unwrap_or(keep.len());
+                    keep.push(Part {
+                        of: PartOf::Once(from),
+                        ..*p
+                    });
                 }
             }
         }
-        renumber(cx, &dropped, &kept);
-        cx.closure_defs.extend(kept);
-        cx.rec.reported.truncate(m.reported);
-        let kept = cx.kept_consts.split_off(m.kept.min(cx.kept_consts.len()));
-        crate::kept_consts::unkeep(cx, kept);
-        let values = &mut cx.objects.class_values;
-        let values = values.split_off(m.class_values.min(values.len()));
-        cx.drop_class_values(values);
-        if let (Some(r), Some([refs, types, scopes, params])) = (&mut cx.ide, m.ide) {
-            r.refs.truncate(refs);
-            r.types.truncate(types);
-            r.scopes.truncate(scopes);
-            r.params.truncate(params);
+        self.undo(cx, &keep);
+    }
+
+    /// [`Self::rollback`], but for the parts `keep` (which count from the first of them).
+    fn undo(&self, cx: &mut Ctx, parts: &[Part]) {
+        let m = &self.lens;
+        let keep = &outermost(parts)[..];
+        let Dropped {
+            fns,
+            closures,
+            kept,
+        } = drop_since(cx, m, keep);
+        for d in fns {
+            drop_orphan(cx, d);
         }
-        for (g, inferred) in cx.rec.completed.split_off(m.completed) {
+        renumber(cx, &closures, &kept);
+        let completed: Vec<(usize, usize)> = (keep.iter())
+            .map(|(s, e)| (s.completed, e.completed))
+            .collect();
+        for (g, inferred) in keep_ranges(&mut cx.rec.completed, m.completed, &completed) {
             cx.defs[g.0 as usize] = None;
             let error = cx.ty.has_error(cx.fn_info(g).ret);
             let f = cx.fn_info_mut(g);
@@ -221,112 +184,44 @@ impl Mark {
         }
         // So are the module constants checked since the mark (a first read inside a trial,
         // #1475): the closures their initializers created are gone with the trial.
-        for g in cx.rec.globals_done.split_off(m.globals_done) {
+        let globals: Vec<(usize, usize)> = (keep.iter())
+            .map(|(s, e)| (s.globals_done, e.globals_done))
+            .collect();
+        for g in keep_ranges(&mut cx.rec.globals_done, m.globals_done, &globals) {
             if let crate::defs::DefInfo::Global(g) = &mut cx.info[g.0 as usize] {
                 g.state = BodyState::Unchecked;
                 g.init = None;
             }
         }
         // Bodies checked since the mark are unchecked again; those checked before it keep
-        // their segments.
+        // their parts, and so do the kept ones, where they are now.
         if let Some(frame) = cx.rechecks.last_mut() {
-            frame.truncate_segments(self.segments);
+            frame.truncate_parts(self.parts);
+            let base = frame.parts.len();
+            (frame.parts).extend(parts.iter().map(|p| p.moved(m, keep, base)));
         }
     }
 
     /// Undoes what the body's own check added since the mark, keeping what the bodies it
-    /// checked meanwhile added (their segments). Its closures are created again by the next
+    /// checked meanwhile added (their parts), and what is made once. Its closures are created again by the next
     /// check (`reuse_closure`).
     pub(crate) fn rollback_own(&self, cx: &mut Ctx) {
         let m = self.lens;
-        let segments = cx
-            .rechecks
-            .last()
-            .map(|f| f.segments.clone())
+        let parts = (cx.rechecks.last())
+            .map(|f| f.parts.clone())
             .unwrap_or_default();
-        let ranges = |f: fn(&Lens) -> usize| -> Vec<(usize, usize)> {
-            segments.iter().map(|(s, e)| (f(s), f(e))).collect()
-        };
-        keep_ranges(&mut cx.diags, m.diags, &ranges(|l| l.diags));
-        keep_ranges(
-            &mut cx.throw_checks,
-            m.throw_checks,
-            &ranges(|l| l.throw_checks),
-        );
-        keep_ranges(
-            &mut cx.fresh_checks,
-            m.fresh_checks,
-            &ranges(|l| l.fresh_checks),
-        );
-        keep_ranges(&mut cx.fn_hiding, m.fn_hiding, &ranges(|l| l.fn_hiding));
-        let copies = &mut cx.object_copies;
-        let start = m.object_copies;
-        keep_ranges(
-            &mut copies.copies,
-            start[0],
-            &ranges(|l| l.object_copies[0]),
-        );
-        keep_ranges(
-            &mut copies.writes,
-            start[1],
-            &ranges(|l| l.object_copies[1]),
-        );
-        keep_ranges(&mut copies.seen, start[2], &ranges(|l| l.object_copies[2]));
-        keep_ranges(
-            &mut copies.in_optional,
-            start[3],
-            &ranges(|l| l.object_copies[3]),
-        );
-        keep_ranges(
-            &mut copies.null_literals,
-            start[4],
-            &ranges(|l| l.object_copies[4]),
-        );
-        keep_ranges(&mut cx.fn_values, m.fn_values, &ranges(|l| l.fn_values));
-        let sites = &mut cx.iface_writes.part_sites;
-        keep_ranges(sites, m.part_sites, &ranges(|l| l.part_sites));
-        let writes = &mut cx.iface_writes.write_sites;
-        keep_ranges(writes, m.write_sites, &ranges(|l| l.write_sites));
-        let setterless = &mut cx.iface_writes.setterless;
-        keep_ranges(setterless, m.setterless, &ranges(|l| l.setterless));
-        let own_fns = keep_ranges(&mut cx.fn_defs, m.fn_defs, &ranges(|l| l.fn_defs));
-        let own_fns = keep_impl_fns(cx, own_fns);
-        let mut own_closures =
-            keep_ranges(&mut cx.closure_defs, m.closures, &ranges(|l| l.closures));
-        let kept: Vec<DefId> = (own_closures.iter().copied())
-            .filter(|c| cx.object_impls.keeps(*c))
+        let keep = outermost(&parts);
+        let Dropped { fns, closures, .. } = drop_since(cx, &m, &keep);
+        let completed: Vec<(usize, usize)> = (keep.iter())
+            .map(|(s, e)| (s.completed, e.completed))
             .collect();
-        own_closures.retain(|c| !kept.contains(c));
-        cx.closure_defs.extend(kept);
-        for c in &own_closures {
-            cx.callback_wrappers.remove(c);
-        }
-        keep_ranges(&mut cx.rec.reported, m.reported, &ranges(|l| l.reported));
-        keep_ranges(&mut cx.rec.completed, m.completed, &ranges(|l| l.completed));
-        let kept = keep_ranges(&mut cx.kept_consts, m.kept, &ranges(|l| l.kept));
-        crate::kept_consts::unkeep(cx, kept);
-        let values = &mut cx.objects.class_values;
-        let values = keep_ranges(values, m.class_values, &ranges(|l| l.class_values));
-        cx.drop_class_values(values);
-        if let (Some(r), Some(start)) = (&mut cx.ide, m.ide) {
-            let ide = |k: usize| -> Vec<(usize, usize)> {
-                segments
-                    .iter()
-                    .filter_map(|(s, e)| Some((s.ide?[k], e.ide?[k])))
-                    .collect()
-            };
-            keep_ranges(&mut r.refs, start[0], &ide(0));
-            keep_ranges(&mut r.types, start[1], &ide(1));
-            keep_ranges(&mut r.scopes, start[2], &ide(2));
-            keep_ranges(&mut r.params, start[3], &ide(3));
-        }
-        for d in own_fns.iter().filter(|d| !own_closures.contains(d)) {
+        keep_ranges(&mut cx.rec.completed, m.completed, &completed);
+        for d in fns.iter().filter(|d| !closures.contains(d)) {
             drop_orphan(cx, *d);
         }
-        let end = Lens::now(cx);
         if let Some(frame) = cx.rechecks.last_mut() {
-            frame.segments = vec![(m, end)];
-            frame.reuse = own_closures.into_iter().rev().collect();
+            frame.parts = parts.iter().map(|p| p.moved(&m, &keep, 0)).collect();
+            frame.reuse = closures.into_iter().rev().collect();
         }
         if let Some((name, count)) = &self.closures {
             match count {
@@ -334,6 +229,95 @@ impl Mark {
                 None => cx.closure_counts.remove(name),
             };
         }
+    }
+}
+
+/// What [`drop_since`] dropped: functions (closures among them), closures; and the closures
+/// created meanwhile that it kept.
+struct Dropped {
+    fns: Vec<DefId>,
+    closures: Vec<DefId>,
+    kept: Vec<DefId>,
+}
+
+/// Drops what was added to each list since `m`, but for the (start, end) of `keep` (bodies
+/// checked meanwhile and what was made once), of which none is inside another.
+fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
+    // The records of the kept bodies follow their additions down the lists.
+    if let Some(records) = &mut cx.body_records {
+        for (start, end) in keep {
+            for (d, _) in &cx.rec.completed[start.completed..end.completed] {
+                if let Some(r) = records.get_mut(d) {
+                    r.start = r.start.moved(m, keep);
+                    r.end = r.end.moved(m, keep);
+                    for (s, e) in &mut r.segments {
+                        (*s, *e) = (s.moved(m, keep), e.moved(m, keep));
+                    }
+                }
+            }
+        }
+    }
+    let ranges = |f: &dyn Fn(&Lens) -> usize| -> Vec<(usize, usize)> {
+        keep.iter().map(|(s, e)| (f(s), f(e))).collect()
+    };
+    macro_rules! drop_from {
+        ($list:expr, $of:expr) => {
+            keep_ranges(&mut $list, $of(m), &ranges(&$of))
+        };
+    }
+    // Resolved again, so that what they note is noted again.
+    cx.type_level.expanded.types.clear();
+    drop_from!(cx.diags, |l: &Lens| l.diags);
+    drop_from!(cx.throw_checks, |l: &Lens| l.throw_checks);
+    drop_from!(cx.thread_local_uses, |l: &Lens| l.thread_local_uses);
+    drop_from!(cx.fresh_checks, |l: &Lens| l.fresh_checks);
+    drop_from!(cx.fn_hiding, |l: &Lens| l.fn_hiding);
+    let c = &mut cx.object_copies;
+    drop_from!(c.copies, |l: &Lens| l.object_copies[0]);
+    drop_from!(c.writes, |l: &Lens| l.object_copies[1]);
+    drop_from!(c.seen, |l: &Lens| l.object_copies[2]);
+    drop_from!(c.in_optional, |l: &Lens| l.object_copies[3]);
+    drop_from!(c.null_literals, |l: &Lens| l.object_copies[4]);
+    drop_from!(c.record_writes, |l: &Lens| l.object_copies[5]);
+    drop_from!(c.view_casts, |l: &Lens| l.object_copies[6]);
+    drop_from!(c.frozen, |l: &Lens| l.object_copies[7]);
+    drop_from!(c.defines, |l: &Lens| l.object_copies[8]);
+    drop_from!(cx.fn_values, |l: &Lens| l.fn_values);
+    drop_from!(cx.iface_writes.part_sites, |l: &Lens| l.part_sites);
+    drop_from!(cx.iface_writes.write_sites, |l: &Lens| l.write_sites);
+    drop_from!(cx.iface_writes.setterless, |l: &Lens| l.setterless);
+    drop_from!(cx.rec.reported, |l: &Lens| l.reported);
+    let fns = drop_from!(cx.fn_defs, |l: &Lens| l.fn_defs);
+    let fns = keep_impl_fns(cx, fns);
+    let closures = drop_from!(cx.closure_defs, |l: &Lens| l.closures);
+    let (stay, closures): (Vec<DefId>, Vec<DefId>) =
+        (closures.into_iter()).partition(|c| cx.object_impls.keeps(*c));
+    cx.closure_defs.extend(stay);
+    let kept = cx.closure_defs[m.closures.min(cx.closure_defs.len())..].to_vec();
+    for &c in &closures {
+        forget_closure(cx, c);
+    }
+    // A generator's wrapper made by the undone check is made again at its next use.
+    (cx.generator_values).retain(|_, (c, _)| !closures.contains(c));
+    let values = drop_from!(cx.objects.class_values, |l: &Lens| l.class_values);
+    cx.drop_class_values(values);
+    // A constant the undone check kept in the module state isn't listed again by a kept body
+    // that relies on it.
+    if keep.is_empty() {
+        let consts = drop_from!(cx.kept_consts, |l: &Lens| l.kept);
+        crate::kept_consts::unkeep(cx, consts);
+    }
+    if let (Some(r), Some(_)) = (&mut cx.ide, m.ide) {
+        let ide = |k: usize| move |l: &Lens| l.ide.map_or(0, |n| n[k]);
+        drop_from!(r.refs, ide(0));
+        drop_from!(r.types, ide(1));
+        drop_from!(r.scopes, ide(2));
+        drop_from!(r.params, ide(3));
+    }
+    Dropped {
+        fns,
+        closures,
+        kept,
     }
 }
 
@@ -364,6 +348,18 @@ fn drop_orphan(cx: &mut Ctx, d: DefId) {
     }
 }
 
+/// What a check that is undone noted of closure `c`: the next check may make another closure in
+/// the same definition ([`reuse_closure`]), for which none of it holds. A closure of an overload
+/// that was tried and not taken left its conversion to that overload's parameter type to the
+/// closure of the one taken (#5494).
+fn forget_closure(cx: &mut Ctx, c: DefId) {
+    cx.callback_wrappers.remove(&c);
+    cx.dynamic_fn_closures.remove(&c);
+    cx.forget_closure_def(c);
+    cx.generic_fns.fresh.remove(&c);
+    cx.generic_fns.wrappers.remove(&c);
+}
+
 /// A closure definition to create the closure `name` in (`None`: allocate a new one): one of
 /// the rolled-back check of the body being checked, or the one a rolled-back try created
 /// under that name.
@@ -378,6 +374,9 @@ pub(crate) fn reuse_closure(cx: &mut Ctx, name: &str) -> Option<DefId> {
 /// (`units::glue`): its next check creates them again in the same definitions, under the same
 /// names, as the check after a rollback does ([`renumber`]).
 pub(crate) fn reuse_closures(cx: &mut Ctx, old: &[DefId]) {
+    for &c in old {
+        forget_closure(cx, c);
+    }
     renumber(cx, old, &[]);
 }
 
@@ -433,7 +432,11 @@ fn closure_number(name: &str) -> Option<(&str, u32)> {
 
 /// A body's check starts: the bodies it checks meanwhile record their segments for it.
 pub(crate) fn enter(cx: &mut Ctx) {
-    cx.rechecks.push(Frame::default());
+    let at = cx.checking.len();
+    cx.rechecks.push(Frame {
+        at,
+        ..Frame::default()
+    });
 }
 
 /// A body's check that started at `start` is done: it is one segment of the body checking it.
@@ -445,7 +448,104 @@ pub(crate) fn leave(cx: &mut Ctx, start: Lens) {
     }
     let end = Lens::now(cx);
     if let Some(outer) = cx.rechecks.last_mut() {
-        outer.segments.push((start, end));
+        let open = frame.open.is_some_and(|at| at < frame.at);
+        outer.parts.push(Part::new(start, end, PartOf::Body, open));
+        outer.open = outer.open.into_iter().chain(frame.open).min();
+        for d in frame.throws_read {
+            if !outer.throws_read.contains(&d) {
+                outer.throws_read.push(d);
+            }
+        }
+    }
+}
+
+/// The body being checked reads something whose type is not known yet, as it is being checked
+/// itself: function number `at` of those being checked, or a module constant (0). The check
+/// around that may still find the type, so what a body read here is not kept when a try is
+/// undone ([`Mark::rollback_keeping_bodies`]).
+pub(super) fn read_open(cx: &mut Ctx, at: usize) {
+    if let Some(f) = cx.rechecks.last_mut() {
+        f.open = f.open.into_iter().chain([at]).min();
+    }
+}
+
+/// The body being checked reads what function `d` throws, whose body is being checked too: what
+/// it had thrown until now ([`settle_throws`]).
+pub(crate) fn read_throws(cx: &mut Ctx, d: DefId) {
+    if let Some(f) = cx.rechecks.last_mut() {
+        if !f.throws_read.contains(&d) {
+            f.throws_read.push(d);
+        }
+    }
+}
+
+/// Function `d` is checked. When a body checked for it had read what `d` throws and that was not
+/// all, `d`'s part holds a body that may have to be checked again: like one that read an unknown
+/// type, it is not kept when a try is undone. (Asked only inside such a try: finding what `d`
+/// throws may check more bodies.) A function being checked around the try is still so when the
+/// try's bodies would be checked again, so reading that one's throws is no reason.
+pub(super) fn settle_throws(cx: &mut Ctx, d: DefId) {
+    let Some(frame) = cx.rechecks.last_mut() else {
+        return;
+    };
+    let Some(k) = frame.throws_read.iter().position(|x| *x == d) else {
+        return;
+    };
+    frame.throws_read.swap_remove(k);
+    let part = frame.parts.len().checked_sub(1);
+    if cx.rec.keeping_tries == 0 {
+        return;
+    }
+    let throws = crate::throws::throws_now(cx, d, &[]);
+    if throws.is_none() || throws == cx.recursion_hint(d) {
+        return;
+    }
+    if let Some(frame) = cx.rechecks.last_mut() {
+        if let Some(p) = part.and_then(|k| frame.parts.get_mut(k)) {
+            p.open = true;
+        }
+        frame.open = Some(0);
+    }
+}
+
+/// Makes with `make` something the program has once, made at its first use wherever that is (a
+/// class's value, the function a defaulted one is as a value, a parameter's default): a kept
+/// body may use it although the check that made it is undone, so what making it added stays with
+/// the bodies.
+pub(crate) fn made_once<R>(cx: &mut Ctx, make: impl FnOnce(&mut Ctx) -> R) -> R {
+    let once = Once::start(cx);
+    let made = make(cx);
+    once.done(cx);
+    made
+}
+
+/// [`made_once`] from [`Once::start`] to [`Once::done`].
+pub(crate) struct Once {
+    start: Lens,
+    /// How many parts the frame had.
+    from: usize,
+    /// What the frame had read that was not known.
+    open: Option<usize>,
+}
+
+impl Once {
+    pub(crate) fn start(cx: &mut Ctx) -> Once {
+        let start = Lens::now(cx);
+        let frame = cx.rechecks.last_mut();
+        let (from, open) = frame.map_or((0, None), |f| (f.parts.len(), f.open.take()));
+        Once { start, from, open }
+    }
+
+    pub(crate) fn done(self, cx: &mut Ctx) {
+        let Once { start, from, open } = self;
+        let end = Lens::now(cx);
+        if let Some(frame) = cx.rechecks.last_mut() {
+            if start != end {
+                let of = PartOf::Once(from);
+                (frame.parts).push(Part::new(start, end, of, frame.open.is_some()));
+            }
+            frame.open = frame.open.into_iter().chain(open).min();
+        }
     }
 }
 
@@ -468,7 +568,11 @@ pub(crate) fn record(cx: &mut Ctx, def: DefId, mark: &Mark, inferred: bool) {
     if cx.body_records.is_none() {
         return;
     }
-    let segments = (cx.rechecks.last()).map_or_else(Vec::new, |f| f.segments.clone());
+    let segments = (cx.rechecks.last()).map_or_else(Vec::new, |f| {
+        (f.parts.iter().filter(|p| p.of == PartOf::Body))
+            .map(|p| (p.start, p.end))
+            .collect()
+    });
     let end = Lens::now(cx);
     let record = BodyRecord {
         start: mark.lens,
@@ -560,8 +664,8 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         .collect();
     own_closures.retain(|c| !kept.contains(c));
     cx.closure_defs.extend(kept.iter().copied());
-    for c in &own_closures {
-        cx.callback_wrappers.remove(c);
+    for &c in &own_closures {
+        forget_closure(cx, c);
     }
     // A generator's value wrapper (`gen_value.rs`) made by a forgotten check is made again by the
     // new one, with what its check adds (the copies of its coercions went with the old one's).
@@ -594,6 +698,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     cx.late_consts.retain(|s| !inside(s));
     for (def, r) in &records {
         cx.literal_types.remove(def);
+        cx.any_uses.remove(def);
         if let Some((name, count)) = &r.closures {
             match count {
                 Some(n) => cx.closure_counts.insert(name.clone(), *n),
@@ -625,6 +730,7 @@ mod tests {
         Lens {
             diags: 0,
             throw_checks: 0,
+            thread_local_uses: 0,
             fresh_checks: 0,
             fn_hiding: 0,
             object_copies: [0; 9],
@@ -639,6 +745,7 @@ mod tests {
             globals_done: 0,
             kept: 0,
             class_values: 0,
+            defs: 0,
             ide: None,
         }
     }
@@ -659,20 +766,36 @@ mod tests {
     }
 
     /// A body checked after a mark inside the body (`Mark::here`) that checks nothing else ends
-    /// with as many completed bodies as the mark saw: its rollback still drops its segment, and
+    /// with as many completed bodies as the mark saw: its rollback still drops its part, and
     /// keeps the one recorded before the mark.
     #[test]
-    fn rollback_drops_the_segments_after_a_mark_inside_a_body() {
+    fn rollback_drops_the_parts_after_a_mark_inside_a_body() {
+        let body = |at: usize| Part::new(lens(at), lens(at), PartOf::Body, false);
         let mut frame = Frame::default();
-        frame.segments.push((lens(0), lens(0)));
-        // Mark::here: one segment so far, one completed body (the first one's).
-        let at = frame.segments.len();
-        let mark = lens(1);
-        // A body checked during the try: its segment ends before it is completed.
-        frame.segments.push((lens(1), lens(1)));
-        assert_eq!(frame.segments[1].1.completed, mark.completed);
-        frame.truncate_segments(at);
-        assert_eq!(frame.segments.len(), 1);
-        assert_eq!(frame.segments[0].1.completed, 0);
+        frame.parts.push(body(0));
+        // Mark::here: one part so far, one completed body (the first one's).
+        let at = frame.parts.len();
+        // A body checked during the try: its part ends before it is completed.
+        frame.parts.push(body(1));
+        frame.truncate_parts(at);
+        assert_eq!(frame.parts.len(), 1);
+        assert_eq!(frame.parts[0].whole_end().completed, 1);
+    }
+
+    /// What is made once holds the bodies checked for it: the outermost parts are a body, and
+    /// one made thing with the body inside it, each with the bodies' own entries.
+    #[test]
+    fn a_part_inside_another_is_not_an_outermost_one() {
+        let body = |s: usize, e: usize| Part::new(lens(s), lens(e), PartOf::Body, false);
+        let once = Part::new(lens(1), lens(3), PartOf::Once(1), false);
+        let parts = [body(0, 0), body(1, 2), once];
+        let found: Vec<(usize, usize)> = (outermost(&parts).iter())
+            .map(|(s, e)| (s.completed, e.completed))
+            .collect();
+        assert_eq!(found, [(0, 1), (1, 3)]);
+        // With what lay between them gone, a later one moves down.
+        let keep = [(lens(2), lens(4))];
+        assert_eq!(lens(3).moved(&lens(1), &keep).completed, 2);
+        assert_eq!(lens(4).moved(&lens(1), &keep).completed, 3);
     }
 }

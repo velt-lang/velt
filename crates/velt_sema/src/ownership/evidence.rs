@@ -51,6 +51,9 @@ pub(super) struct Evidence {
     /// Locals changed through one of their parts (`o.f.x = 1`) or given to a function that
     /// may change them (`derived`'s held values).
     pub deep: FxHashSet<LocalId>,
+    /// Those of `modified` and `weak` with other evidence than being given, as they are, to a
+    /// function value (`FnInfo::written_params`).
+    pub written: FxHashSet<LocalId>,
 }
 
 /// Is local `l` modified before the body rebinds it for good? The rebinding is the first
@@ -109,6 +112,7 @@ pub(super) fn collect_in(cx: &mut Ctx, d: crate::hir::DefId, f: &mut FnDef) -> E
                 // A change to what was projected out of `x` (`q = a[0]; q.v = 1`) is a change
                 // through `x`, of what it holds.
                 ev.modified.insert(x);
+                ev.written.insert(x);
                 grew |= changed.insert(x);
                 grew |= deep.insert(x);
             }
@@ -116,7 +120,7 @@ pub(super) fn collect_in(cx: &mut Ctx, d: crate::hir::DefId, f: &mut FnDef) -> E
         if !grew {
             break;
         }
-        ev.modified = through_aliases(&ev.modified, &aliases, false);
+        ev.modified = through_aliases(&ev.modified, &aliases, false, &mut ev.written);
         changed.extend(ev.modified.iter().copied());
     }
     ev
@@ -147,20 +151,21 @@ fn collect_aliased(
     let Collector {
         mut ev, aliases, ..
     } = v;
-    ev.mutated = through_aliases(&ev.mutated, &aliases, false);
-    ev.weak = through_aliases(&ev.weak, &aliases, true);
+    ev.mutated = through_aliases(&ev.mutated, &aliases, false, &mut ev.written);
+    ev.weak = through_aliases(&ev.weak, &aliases, true, &mut ev.written);
     if !ev.modified.is_empty() {
-        ev.modified = through_aliases(&ev.modified, &aliases, false);
+        ev.modified = through_aliases(&ev.modified, &aliases, false, &mut ev.written);
     }
     (ev, aliases)
 }
 
 /// `set` plus the roots its borrowing bindings point into (only through bindings into their
-/// root's own memory when `in_memory`).
+/// root's own memory when `in_memory`). Those roots are added to `written` too.
 fn through_aliases(
     set: &FxHashSet<LocalId>,
     aliases: &Aliases,
     in_memory: bool,
+    written: &mut FxHashSet<LocalId>,
 ) -> FxHashSet<LocalId> {
     let mut out = set.clone();
     for &start in set {
@@ -170,6 +175,7 @@ fn through_aliases(
             match aliases.get(&l) {
                 Some(&(root, inside)) if root != l && (inside || !in_memory) => {
                     out.insert(root);
+                    written.insert(root);
                     l = root;
                 }
                 _ => break,
@@ -220,6 +226,7 @@ impl Collector<'_, '_> {
             _ => None,
         };
         let bits = known.map(|c| closure_changes(self.cx, c));
+        let writes = known.map_or(0, |c| self.cx.fn_info(c).written_params);
         // A function value in a param is the caller's to check (the callback rule, so std's
         // `forEach` keeps reading what it walks); any other this body can't resolve to one
         // closure may change whatever it is given (#1836).
@@ -234,6 +241,7 @@ impl Collector<'_, '_> {
                 // Also what a call's result holds (`g(s.m.get(k)!)` changes `s`).
                 let r = super::derived::roots(self.cx, a).locals;
                 self.ev.deep.extend(r.iter().copied());
+                self.given(a, i, writes, &r);
                 self.ev.modified.extend(r);
             }
             // Weak evidence in every program, a known closure's changes aside: what reads
@@ -242,9 +250,34 @@ impl Collector<'_, '_> {
                 continue;
             }
             if let Some(l) = place_root(a) {
+                self.given(a, i, writes, &[l]);
                 self.ev.weak.insert(l);
             }
         }
+    }
+
+    /// The locals `roots` may change through argument `i`, `a`, of a callee that itself writes
+    /// the params `writes`: [`Evidence::written`], unless the argument is the variable as it is
+    /// and only a function value the callee gives it to may write it.
+    fn given<'r>(
+        &mut self,
+        a: &Expr,
+        i: usize,
+        writes: u64,
+        roots: impl IntoIterator<Item = &'r LocalId>,
+    ) {
+        if i >= 64 || writes & (1 << i) != 0 || !is_whole(a) {
+            self.ev.written.extend(roots);
+        }
+    }
+}
+
+/// Is `a` a variable as it is, no part of it?
+fn is_whole(a: &Expr) -> bool {
+    match &a.kind {
+        E::Local(..) => true,
+        E::Upcast(x) | E::Cast(x) => is_whole(x),
+        _ => false,
     }
 }
 
@@ -332,6 +365,7 @@ impl VisitMut for Collector<'_, '_> {
                     if !own_slot {
                         self.ev.deep.extend(r.iter().copied());
                     }
+                    self.ev.written.extend(r.iter().copied());
                     self.ev.modified.extend(r);
                     // The place's own node is assigned, not changed in place.
                     self.skip.insert(&**place as *const Expr);
@@ -350,6 +384,7 @@ impl VisitMut for Collector<'_, '_> {
                 // through `o`, of what it holds.
                 let r = super::derived::roots(self.cx, e).locals;
                 self.ev.deep.extend(r.iter().copied());
+                self.ev.written.extend(r.iter().copied());
                 self.ev.modified.extend(r);
             }
             E::Local(l, UseMode::BorrowMut) => {
@@ -376,12 +411,16 @@ impl VisitMut for Collector<'_, '_> {
                     }
                 }
                 if let Some(Def::Fn(c)) = &self.cx.defs[def.0 as usize] {
-                    let changes = self.cx.fn_info(*def).modified_captures;
+                    let info = self.cx.fn_info(*def);
+                    let (changes, writes) = (info.modified_captures, info.written_captures);
                     for (i, cap) in c.captures.iter().enumerate() {
                         let written = c.body.locals[cap.inner.0 as usize].mutable;
                         // What the closure changes of a captured object, as a call would
                         // (`() => { hook(this); }` changes `this`, #1836).
                         let changed = i < 64 && changes & (1 << i) != 0;
+                        if i >= 64 || writes & (1 << i) != 0 {
+                            self.ev.written.insert(cap.outer);
+                        }
                         match cap.mode {
                             PassMode::BorrowMut => {
                                 self.ev.mutated.insert(cap.outer);
@@ -416,6 +455,7 @@ impl VisitMut for Collector<'_, '_> {
                 args,
             } => {
                 let bits = self.cx.fn_info(*d).modified_params;
+                let writes = self.cx.fn_info(*d).written_params;
                 let std = self.cx.modules[self.cx.fn_info(*d).module].is_std;
                 // A callback changing what it is given (`xs.forEach((x) => { x.v = 1; })`)
                 // changes what the call's other arguments hold (`[x].forEach(…)` changes `x`).
@@ -426,6 +466,7 @@ impl VisitMut for Collector<'_, '_> {
                         let mut r = super::derived::roots(self.cx, a).locals;
                         r.extend(super::derived::elem_roots(self.cx, a).locals);
                         self.ev.deep.extend(r.iter().copied());
+                        self.ev.written.extend(r.iter().copied());
                         self.ev.modified.extend(r);
                     }
                 }
@@ -436,6 +477,7 @@ impl VisitMut for Collector<'_, '_> {
                         if !std {
                             self.ev.deep.extend(r.iter().copied());
                         }
+                        self.given(a, i, writes, &r);
                         self.ev.modified.extend(r);
                     }
                     // Std's containers change their own slots, never what they hold.
@@ -563,22 +605,7 @@ fn callback_of(cx: &Ctx, closures: &Closures, a: &Expr) -> Option<(crate::hir::D
         (E::Local(l, _), _) => closures.get(l).map(|&c| (c, false)),
         // An adapter to the parameters a std callback takes (`{ let f = g; (x, i) => f(x) }`):
         // the closure it calls, whose parameters come first in the same order.
-        (E::Block(b), _) => match (&b.stmts[..], b.value.as_deref()) {
-            (
-                [Stmt {
-                    kind:
-                        S::Let {
-                            init: Some(init), ..
-                        },
-                    ..
-                }],
-                Some(Expr {
-                    kind: E::Closure(_),
-                    ..
-                }),
-            ) => callback_of(cx, closures, init),
-            _ => None,
-        },
+        (E::Block(b), _) => callback_of(cx, closures, super::fn_values::converted(cx, b)?),
         _ => None,
     }
 }
@@ -610,7 +637,12 @@ pub(super) fn changing_callback(
 
 /// Does closure `def` (or one nested in it, through captures by reference) assign its local
 /// `l` as a whole?
-fn closure_reassigns(cx: &mut Ctx, def: crate::hir::DefId, l: LocalId, depth: u32) -> bool {
+pub(super) fn closure_reassigns(
+    cx: &mut Ctx,
+    def: crate::hir::DefId,
+    l: LocalId,
+    depth: u32,
+) -> bool {
     if depth > 16 {
         return true;
     }

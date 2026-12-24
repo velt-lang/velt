@@ -1,0 +1,196 @@
+// velt/lang/hooks (internal): the keys an object has that its type lacks (#5360). Node's object
+// keeps every key it was given; a Velt object type has the fields it declares. An object of a type
+// that a conversion from `any` builds (`v as T`, a typed parameter given an `any`) keeps the source
+// object's other keys: lowering gives each object of such a type one hidden field holding the
+// source itself, where the conversion knows its type (velt_vir `extra_tags.rs`), or an `ExtraKeys`,
+// `null` while it has no source (velt_vir `extra_keys.rs`). In Node the converted value is the
+// source object, so the keys stay in it and are read there, one added later too, with the members
+// its class gives it. What is written or deleted through the converted object is kept here, over
+// the source's keys, so that it doesn't reach into the source. Reading, writing, deleting and
+// finding a key through `any` that the type has no member for looks here before what every object
+// has from `Object.prototype`. Loaded when the program's own code converts an `any` to an object
+// type (velt_common `Construct::ExtraKeys`), so that other programs don't load these hooks.
+
+/**
+ * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
+ * program that keeps such keys, and `includes`, `sort` or a string's `indexOf` would bring in
+ * more code to check than all of it.
+ */
+function indexIn(names: string[], key: string): i64 {
+  for (let i = 0; i < names.length; i++) {
+    if (names[i] === key) {
+      return i as i64;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The keys an object has that its type lacks: those of the object it was converted from, `src`
+ * (`undefined` for none), but for what was written and deleted through the object.
+ */
+export class ExtraKeys {
+  src: any;
+  /** The keys written and their values, in the order they were first written. */
+  names: string[] = [];
+  values: any[] = [];
+  /** The source's own keys that were deleted. */
+  gone: string[] = [];
+
+  constructor(src: any) {
+    this.src = src;
+  }
+}
+
+/** The keys of the object or record `src` holds, kept by the object converted from it. */
+export function extraFrom(src: any): ExtraKeys {
+  return new ExtraKeys(src);
+}
+
+/**
+ * Where key `key`, which is no member of the type, is among `e`'s: its index among those written,
+ * -2 for one of the source's, -1 for none.
+ */
+export function extraIndex(e: ExtraKeys, key: string): i64 {
+  const i = written(e, key);
+  return i === -2 && !(key in e.src) ? -1 : i;
+}
+
+/**
+ * A share of the value of key `key` of `e`, `undefined` where it has none: a read's, which a
+ * program that never asks with `in` finds without what answers that.
+ */
+export function extraGet(e: ExtraKeys, key: string): any {
+  const i = written(e, key);
+  return i === -1 ? undefined : extraAt(e, key, i);
+}
+
+/**
+ * The index of `key` among the keys written, -1 for one deleted or where there is no source, or
+ * -2: the source tells.
+ */
+function written(e: ExtraKeys, key: string): i64 {
+  const i = indexIn(e.names, key);
+  if (i >= 0) {
+    return i;
+  }
+  return e.src === undefined || indexIn(e.gone, key) >= 0 ? -1 : -2;
+}
+
+/** A share of the value of key `key` of `e`, at `i` (`extraIndex`). */
+export function extraAt(e: ExtraKeys, key: string, i: i64): any {
+  return i >= 0 ? e.values[i as usize] : e.src[key];
+}
+
+/** A share of the value of key `key` of the source object `src`; `undefined` where it has none. */
+export function extraRead(src: any, key: string): any {
+  return src[key];
+}
+
+/** `x.k = value` through `any` of key `key` of an object that has `e`: written, or added last. */
+export function extraPut(e: ExtraKeys, key: string, value: any) {
+  const i = indexIn(e.names, key);
+  if (i >= 0) {
+    e.values[i as usize] = value;
+    return;
+  }
+  e.names.push(key);
+  e.values.push(value);
+}
+
+/** The keys of an object that had none its type lacks, the first being `key`. */
+export function extraNew(key: string, value: any): ExtraKeys {
+  const e = new ExtraKeys(undefined);
+  extraPut(e, key, value);
+  return e;
+}
+
+/** `delete x.k` through `any` of key `key` of `e`, which has it. */
+export function extraDelete(e: ExtraKeys, key: string) {
+  if (indexIn(e.names, key) >= 0) {
+    const names: string[] = [];
+    const values: any[] = [];
+    for (let i = 0; i < e.names.length; i++) {
+      if (e.names[i] !== key) {
+        names.push(e.names[i]);
+        values.push(e.values[i]);
+      }
+    }
+    e.names = names;
+    e.values = values;
+  }
+  if (e.src !== undefined && indexIn(e.gone, key) < 0 && indexIn(Object.keys(e.src), key) >= 0) {
+    e.gone.push(key);
+  }
+}
+
+/**
+ * `Object.keys` through `any` of an object that has `e`: the source's keys, in its order, but for
+ * those deleted, then the others the object has. `have`: the keys of its type's fields it has now,
+ * `own`: the names of all its type's fields.
+ */
+export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): string[] {
+  const out: string[] = [];
+  if (e.src !== undefined) {
+    for (const k of Object.keys(e.src)) {
+      const kept = indexIn(own, k) >= 0 ? indexIn(have, k) >= 0 : indexIn(e.gone, k) < 0;
+      if (kept) {
+        out.push(k);
+      }
+    }
+  }
+  for (const k of have) {
+    if (indexIn(out, k) < 0) {
+      out.push(k);
+    }
+  }
+  for (const k of e.names) {
+    if (indexIn(out, k) < 0) {
+      out.push(k);
+    }
+  }
+  return indexesFirst(out);
+}
+
+/** `keys` as Node lists an object's: array indexes first, in ascending order. */
+function indexesFirst(keys: string[]): string[] {
+  const out: string[] = [];
+  const indexes: f64[] = [];
+  for (const k of keys) {
+    const n = arrayIndex(k);
+    if (n < 0) {
+      continue;
+    }
+    // In its place among those before it.
+    out.push(k);
+    indexes.push(n);
+    let i: usize = indexes.length - 1;
+    while (i > 0 && indexes[i - 1] > n) {
+      indexes[i] = indexes[i - 1];
+      out[i] = out[i - 1];
+      i--;
+    }
+    indexes[i] = n;
+    out[i] = k;
+  }
+  if (indexes.length === 0) {
+    return keys;
+  }
+  for (const k of keys) {
+    if (arrayIndex(k) < 0) {
+      out.push(k);
+    }
+  }
+  return out;
+}
+
+/** The array index `key` is the text of (`"7"`, not `"07"`), or -1. */
+function arrayIndex(key: string): f64 {
+  const n = Number(key);
+  return n >= 0 && n < 4294967295 && `${n}` === key && n % 1 === 0 ? n : -1;
+}
+
+/** The text of the number `n` used as a key: `x[5]` is `x["5"]`. */
+export function extraKeyText(n: number): string {
+  return `${n}`;
+}

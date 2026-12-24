@@ -1,0 +1,16 @@
+[ 1, 2 ] nothing [ [ 1, 2 ], 'end' ] 3 0
+[ 1, 2 ] 7
+[ 'some longer words+b', 'some longer words+b+c' ]
+2 [ 'a text of some length', 'b' ]
+1 [ 'a text of some length' ]
+head
+a text of some length,b
+[ 'a text of some length', 'b' ]
+[ 7 ]
+[ 8, 9 ]
+3 3 3 1
+[ 1 ] null either
+[ 1, 9 ] [ 'a longer name' ] true
+[ 'm', 'w' ] m,w2f m,w2f true
+[ 1, 2 ]
+Map(1) { 'a' => [ 1 ] }

@@ -12,10 +12,11 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, LocalId, PassMode, Stmt,
-    TyKind, UseMode,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, LocalId, PassMode, Pat,
+    PatKind, Stmt, StmtKind, TyKind, UseMode,
 };
 use crate::visit::{self, VisitMut};
+use crate::visit_ref::{self, Visit};
 
 use crate::ownership::validate::place_text;
 
@@ -87,9 +88,13 @@ pub(super) struct Use {
     /// callee: what another argument changes inside it while being evaluated is what
     /// JavaScript's callee sees too.
     pub identity: bool,
-    /// A write through another reference to the place (a share temporary: `h.vs.length = 0`):
-    /// it changes the value the place holds, never which value that is.
+    /// A write through another reference to the place (a share temporary: `h.vs.length = 0`), or
+    /// a function that changes the class instance it is given (`a.bump(1)`): it changes the value
+    /// the place holds, never which value that is.
     pub inside: bool,
+    /// The whole of a name that refers to the place (`Collector::names`): what is done to it
+    /// changes what the place holds, or things in it, never which value that is.
+    pub named: bool,
     /// The array of class instances a `push` adds to: it may move the elements (pointers) to a
     /// larger buffer, and releases none of them, nor changes the objects they point to.
     pub grows: bool,
@@ -115,6 +120,148 @@ pub(super) struct Collector<'a, 'm> {
     /// The declared params (`this` too) that may be the same value, each with the first of them:
     /// `w` and `q` of `f(w: A, q: A)` when it is called as `f(a, a)`.
     pub params: &'a FxHashMap<LocalId, LocalId>,
+    /// Are the names that refer to places told in the uses (`Use::named`)? Where a name's use
+    /// counts as one of its place ([`inner_aliases`]).
+    pub names: bool,
+}
+
+/// Add the names pattern `pat` binds by reference into the parts of `place` to `out`. With
+/// `flat`, every part stands for the whole (a union's payload lives in the value itself).
+pub(super) fn bind_aliases(out: &mut Aliases, pat: &Pat, place: &Place, flat: bool) {
+    let part = |step: Proj| {
+        let mut p = place.clone();
+        if !flat {
+            p.proj.push(step);
+        }
+        p
+    };
+    match &pat.kind {
+        PatKind::Binding(l, UseMode::Borrow | UseMode::BorrowMut) => {
+            out.insert(*l, place.clone());
+        }
+        PatKind::Tuple(ps) => (ps.iter().enumerate())
+            .for_each(|(i, p)| bind_aliases(out, p, &part(Proj::Field(i as u32)), flat)),
+        PatKind::Array { elems, .. } => (elems.iter().enumerate())
+            .for_each(|(i, p)| bind_aliases(out, p, &part(Proj::Elem(i as u32)), flat)),
+        PatKind::Adt { fields } => {
+            (fields.iter()).for_each(|(i, p)| bind_aliases(out, p, &part(Proj::Field(*i)), flat))
+        }
+        PatKind::Variant { args: ps, .. } | PatKind::Or(ps) => {
+            ps.iter().for_each(|p| bind_aliases(out, p, place, true))
+        }
+        PatKind::Some(p) => bind_aliases(out, p, place, flat),
+        _ => {}
+    }
+}
+
+/// The aliases of `col` and of the names the statements of `stmts` bind by reference (`const it =
+/// xs[0]`, `for (const it of xs)`), so that a write through one is seen as a write of what it
+/// refers to; `None` when they bind none.
+pub(super) fn inner_aliases<'s>(
+    col: &Collector,
+    stmts: impl Iterator<Item = &'s Stmt>,
+) -> Option<Aliases> {
+    let mut v = Names::of(col);
+    stmts.for_each(|s| visit_ref::stmt(s, &mut v));
+    (v.names.len() > col.aliases.len()).then_some(v.names)
+}
+
+/// The names bound by reference in the code visited, with the closures it makes.
+struct Names<'c, 'a, 'm> {
+    col: &'c Collector<'a, 'm>,
+    names: Aliases,
+    closures: Vec<DefId>,
+}
+
+impl<'c, 'a, 'm> Names<'c, 'a, 'm> {
+    fn of(col: &'c Collector<'a, 'm>) -> Self {
+        Names {
+            col,
+            names: col.aliases.clone(),
+            closures: vec![],
+        }
+    }
+
+    fn bind(&mut self, pat: &Pat, value: &Expr, element: bool) {
+        let col = Collector {
+            aliases: &self.names,
+            ..*self.col
+        };
+        if let Some((mut p, _)) = col.place_of(value) {
+            if element {
+                p.proj.push(Proj::Index);
+            }
+            bind_aliases(&mut self.names, pat, &p, false);
+        }
+    }
+}
+
+impl Visit for Names<'_, '_, '_> {
+    fn stmt(&mut self, s: &Stmt) {
+        match &s.kind {
+            StmtKind::LetPat { pat, init } => self.bind(pat, init, false),
+            StmtKind::ForOf { binding, iter, .. } => self.bind(binding, iter, true),
+            _ => {}
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        if let E::Closure(d) = e.kind {
+            self.closures.push(d);
+        }
+    }
+}
+
+/// What the variables each closure made in `body` (and in those closures) captures by reference
+/// refer to, where two of them reach one object: `t` and `this` of `const t = this.t; run(() => {
+/// const old = this.t.o; t.o = … })`. The function around the closure binds the name, so the
+/// closure's own statements don't tell. `col`'s aliases are the function's own.
+/// `made` gets every closure met.
+pub(super) fn captured_names(
+    col: &Collector,
+    body: &Block,
+    out: &mut FxHashMap<DefId, Aliases>,
+    made: &mut FxHashSet<DefId>,
+) {
+    let mut v = Names::of(col);
+    visit_ref::block(body, &mut v);
+    let around = Collector {
+        aliases: &v.names,
+        ..*col
+    };
+    for d in v.closures {
+        made.insert(d);
+        let Some(Def::Fn(f)) = &col.cx.defs[d.0 as usize] else {
+            continue;
+        };
+        let refs: Vec<(LocalId, Place)> = (f.captures.iter())
+            .filter(|c| matches!(c.mode, PassMode::Borrow | PassMode::BorrowMut))
+            .map(|c| (c.inner, around.root(c.outer)))
+            .collect();
+        let mut names = Aliases::default();
+        for (l, p) in &refs {
+            // The variable that holds the most of what this one refers to, the first of equals.
+            let whole = (refs.iter())
+                .filter(|(o, q)| {
+                    let (n, m) = (q.proj.len(), p.proj.len());
+                    o != l && (n < m || n == m && o.0 < l.0) && q.overlaps(p)
+                })
+                .min_by_key(|(o, q)| (q.proj.len(), o.0));
+            if let Some((o, q)) = whole {
+                let proj = p.proj[q.proj.len()..].to_vec();
+                names.insert(*l, Place { root: *o, proj });
+            }
+        }
+        let inner = Collector {
+            aliases: &names,
+            locals: &f.body.locals,
+            ..*col
+        };
+        captured_names(&inner, &f.body.block, out, made);
+        if !names.is_empty() {
+            out.insert(d, names);
+        }
+    }
 }
 
 impl Collector<'_, '_> {
@@ -153,6 +300,18 @@ impl Collector<'_, '_> {
         }
     }
 
+    /// Is `e` a name that refers to a place, all of it (as [`place_of`](Self::place_of) sees it: a
+    /// payload lives in the value itself)?
+    pub(super) fn is_name(&self, e: &Expr) -> bool {
+        match &e.kind {
+            E::Local(l, _) => self.names && self.aliases.contains_key(l),
+            E::UnwrapSome(x, _) | E::UnwrapVariant { expr: x, .. } | E::Downcast(x) => {
+                self.is_name(x)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn root(&self, l: LocalId) -> Place {
         self.aliases.get(&l).cloned().unwrap_or(Place {
             root: l,
@@ -179,6 +338,7 @@ impl Collector<'_, '_> {
                     capture: None,
                     identity: super::conflict::by_reference(self.cx, e.ty),
                     inside: false,
+                    named: false,
                     grows: false,
                 });
             }
@@ -235,6 +395,7 @@ impl Collector<'_, '_> {
             skip: FxHashSet::default(),
             shares: FxHashMap::default(),
             grows: FxHashSet::default(),
+            lent: FxHashSet::default(),
         };
         visit::expr(e, &mut v);
     }
@@ -247,6 +408,7 @@ impl Collector<'_, '_> {
             skip: FxHashSet::default(),
             shares: FxHashMap::default(),
             grows: FxHashSet::default(),
+            lent: FxHashSet::default(),
         };
         visit::block(b, &mut v);
     }
@@ -259,6 +421,7 @@ impl Collector<'_, '_> {
             skip: FxHashSet::default(),
             shares: FxHashMap::default(),
             grows: FxHashSet::default(),
+            lent: FxHashSet::default(),
         };
         for s in stmts {
             visit::stmt(s, &mut v);
@@ -302,6 +465,7 @@ impl Collector<'_, '_> {
                 capture: Some((def, cap.outer)),
                 identity: false,
                 inside: false,
+                named: self.names && self.aliases.contains_key(&cap.outer),
                 grows: false,
             });
         }
@@ -320,6 +484,9 @@ struct Nested<'c, 'a, 'm> {
     shares: FxHashMap<LocalId, (Place, String)>,
     /// The arrays `push` calls add to (`Use::grows`).
     grows: FxHashSet<*const Expr>,
+    /// The class instances lent to a function that changes them (`Use::inside`). It gets the
+    /// object, not the place: what it assigns to its parameter stays there.
+    lent: FxHashSet<*const Expr>,
 }
 
 impl Nested<'_, '_, '_> {
@@ -343,7 +510,8 @@ impl Nested<'_, '_, '_> {
             .flatten();
         // Only a write to the shared value itself (`t.length = 0`) changes what it holds; a write
         // to a place under it (`t.vs = mk()`) replaces that place, as a plain write does.
-        let inside = through.is_some() && place.proj.is_empty();
+        let inside = through.is_some() && place.proj.is_empty()
+            || access == Access::Unique && self.lent.contains(&(e as *const Expr));
         if let Some((p, shown)) = through {
             if place.proj.is_empty() {
                 text = shown.clone();
@@ -361,6 +529,7 @@ impl Nested<'_, '_, '_> {
             capture: None,
             identity: false,
             inside,
+            named: self.col.is_name(e),
             grows: self.grows.contains(&(e as *const Expr)),
         });
     }
@@ -390,6 +559,18 @@ impl VisitMut for Nested<'_, '_, '_> {
     fn expr(&mut self, e: &mut Expr) {
         if self.skip.remove(&(e as *const Expr)) {
             return self.skip_bases(e);
+        }
+        if let E::Call { callee, args } = &e.kind {
+            if !matches!(callee, Callee::Intrinsic(_)) {
+                let cx = self.col.cx;
+                for mut a in args.iter().filter(|a| cx.class_of(a.ty).is_some()) {
+                    // The same object, seen as its base class.
+                    while let E::Upcast(x) = &a.kind {
+                        a = x;
+                    }
+                    self.lent.insert(a as *const Expr);
+                }
+            }
         }
         match &e.kind {
             E::Assign { place, .. } | E::CompoundAssign { place, .. } => {

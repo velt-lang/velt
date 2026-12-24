@@ -1,0 +1,2 @@
+array_rest_union_alias.velt:7:9: error: destructuring `Aliased`, a union of tuple types with an array rest, is not supported yet (#4885)
+array_rest_union_alias.velt:11:40: error: converting to `Aliased`, a union of tuple types with an array rest, is not supported yet (#4885)

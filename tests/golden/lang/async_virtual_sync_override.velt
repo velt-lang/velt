@@ -1,0 +1,47 @@
+// A method returning a promise reports the errors of every override through the promise (#259):
+// a base method or an override that isn't `async` and returns one that can't reject stands beside
+// those that do (#5539).
+class Source {
+  read(): Promise<number> {
+    return new Promise<number>((resolve, reject) => resolve(1));
+  }
+}
+
+class FailingSource extends Source {
+  override async read(): Promise<number> {
+    throw new Error("unavailable");
+  }
+}
+
+class Machine {
+  async run(): Promise<number> {
+    throw new Error("jammed");
+  }
+}
+
+class Idle extends Machine {
+  override run(): Promise<number> {
+    return new Promise<number>((resolve, reject) => resolve(0));
+  }
+}
+
+async function show(name: string, p: Promise<number>) {
+  try {
+    console.log(name, await p);
+  } catch (e) {
+    console.log(name, String(e));
+  }
+}
+
+async function main() {
+  const sources: Source[] = [new Source(), new FailingSource()];
+  const machines: Machine[] = [new Machine(), new Idle()];
+  for (const s of sources) {
+    await show("source", s.read());
+  }
+  for (const m of machines) {
+    await show("machine", m.run());
+  }
+}
+
+main();

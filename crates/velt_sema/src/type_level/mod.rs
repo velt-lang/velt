@@ -47,7 +47,7 @@ pub(super) const INFER_BASE: u32 = 1 << 20;
 pub(super) const WILDCARD: u32 = INFER_BASE - 1;
 /// `unknown` in a pattern: matches anything, and is assignable only to `any` and `unknown`
 /// (in a function type's parameter).
-pub(super) const UNKNOWN: u32 = INFER_BASE - 2;
+pub(crate) const UNKNOWN: u32 = INFER_BASE - 2;
 /// The most members a template literal type may expand to (TypeScript stops at 100 000).
 pub(super) const MAX_TEMPLATE_MEMBERS: usize = 10_000;
 
@@ -70,6 +70,10 @@ pub(crate) struct State {
     /// The pointer types whose pointee was refused: they stay pointer types, and a C signature
     /// or struct that holds one isn't refused again for it (`c_sig::is_c_ptr`).
     pub(crate) ptr_refused_types: rustc_hash::FxHashSet<TyId>,
+    /// A union made since this was cleared has lost a member: a union alias that is still being
+    /// resolved (`crate::recursive_unions`) and has no members yet. A tuple type with an array
+    /// rest made of one is refused (`crate::variadic_tuples`).
+    pub(crate) open_union: bool,
     /// While a call's argument is checked against its parameter's type: the argument, where a
     /// deferred intersection that can't be reduced at these type arguments is reported.
     pub(crate) use_site: Option<Span>,
@@ -119,6 +123,21 @@ pub(crate) struct State {
     pub(crate) alias_canon: rustc_hash::FxHashMap<u32, u32>,
     /// Per alias body that means the same in every module: the first alias with it.
     pub(crate) alias_shapes: rustc_hash::FxHashMap<(usize, String), u32>,
+    /// The aliases expanded so far (`Ctx::alias_once`).
+    pub(crate) expanded: Expanded,
+}
+
+/// What each alias is at its arguments, where that is the same wherever it is written
+/// (`Ctx::alias_once`).
+#[derive(Clone, Default)]
+pub(crate) struct Expanded {
+    pub(crate) types: rustc_hash::FxHashMap<(u32, Vec<TyId>), TyId>,
+    /// How many modules there were: a std module loaded since may declare a name one uses.
+    pub(crate) modules: usize,
+    /// How many recursive union aliases are being resolved: their unions have no members yet.
+    pub(crate) recursions: u32,
+    /// How often an alias was met in its own expansion.
+    pub(crate) self_uses: u32,
 }
 
 /// The deferred types lowering may meet, with what they reduce to (`hir::Program::type_ops`):
@@ -248,7 +267,6 @@ impl Ctx<'_> {
                 self.type_level.failed_sites.insert(w);
             }
             self.type_level.reduced.insert(t, r);
-            self.link_part_ifaces(r);
             return r;
         };
         let span = self
@@ -477,7 +495,7 @@ impl Ctx<'_> {
     }
 
     /// `t` without `undefined` (`T | undefined` → `T`).
-    fn without_undefined(&mut self, t: TyId) -> TyId {
+    pub(crate) fn without_undefined(&mut self, t: TyId) -> TyId {
         match *self.ty.kind(t) {
             TyKind::Option(p, Nothing::Undefined) => p,
             TyKind::Option(p, Nothing::Both) => self.ty.option_of(p, Nothing::Null),
@@ -558,7 +576,9 @@ fn infer_names(t: &ast::TypeExpr) -> Vec<String> {
             | K::Construct { ty: e, .. }
             | K::TupleRest(e)
             | K::TupleOptional(e) => go(e, out),
-            K::Tuple(ts) | K::Union(ts) | K::Intersection(ts) => ts.iter().for_each(|a| go(a, out)),
+            K::Tuple { elems: ts, .. } | K::Union(ts) | K::Intersection(ts) => {
+                ts.iter().for_each(|a| go(a, out))
+            }
             K::Indexed { object, key } => {
                 go(object, out);
                 go(key, out);

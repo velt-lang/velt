@@ -137,6 +137,16 @@ impl Ctx<'_> {
         if self.ty.is_readonly_array(a) != self.ty.is_readonly_array(b) {
             return false;
         }
+        // Nor are tuples with array rests whose types by position differ, or one and an array.
+        match (self.ty.array_rest_of(a), self.ty.array_rest_of(b)) {
+            (None, None) => {}
+            (Some((xs, x)), Some((ys, y))) => {
+                return xs.len() == ys.len()
+                    && self.any_unknown_equal(*x, *y)
+                    && (xs.iter().zip(ys)).all(|(x, y)| self.any_unknown_equal(*x, *y));
+            }
+            _ => return false,
+        }
         let top = |t: TyId| matches!(self.dynamic(t), Some(Dynamic::Any) | Some(Dynamic::Unknown));
         if top(a) && top(b) {
             return true;
@@ -351,9 +361,11 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
             .map(|k| cx.ty.intern(TyKind::Param(k)))
             .collect();
         let mut members: Vec<DynMember> = vec![];
-        // The instance's fields (its bases' too): a field is an own property, so an accessor of
-        // the same name in the class chain (a base's `get x()` under a subclass's `x = 5`) is
-        // never reached through `any`, as in Node.
+        // The instance's fields (its bases' too): a field is an own property, so an accessor or
+        // a method of the same name in the class chain (a base's `get x()` under a subclass's
+        // `x = 5`, the one made for a field that implements an abstract member,
+        // `collect/abstract_fields.rs`) is never reached through `any`, as in Node. An object
+        // literal's method using `this` is both: the field holds it, the method says how.
         let fields: Vec<String> = cx.adt(d).map_or(vec![], |a| {
             a.fields.iter().map(|f| f.name.clone()).collect()
         });
@@ -400,7 +412,8 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                     continue;
                 }
                 let accessor = is_setter_key(&key) || cx.fn_info(def).is_getter;
-                if accessor && fields.contains(&name) {
+                let own = accessor || !cx.literal_structs.contains(&d);
+                if own && fields.contains(&name) {
                     continue;
                 }
                 // A call through `any` gives the method's result, the receiver for one that

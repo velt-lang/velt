@@ -314,6 +314,8 @@ describe("pass", () => {
     expect(2).toBeGreaterThanOrEqual(2);
     expect(1).toBeLessThan(2);
     expect(2).toBeLessThanOrEqual(2);
+    expect(0.1 + 0.2).toBeCloseTo(0.3);
+    expect(12).toBeCloseTo(16, -1);
     expect(() => boom()).toThrow();
     expect(() => boom()).toThrow("boom");
     expect(() => boom()).toThrow(/here$/);
@@ -327,6 +329,7 @@ describe("pass", () => {
     expect([1]).not.toContain(2);
     expect("a").not.toMatch("b");
     expect(1).not.toBeGreaterThan(2);
+    expect(NaN).not.toBeCloseTo(NaN);
     expect(1).not.toBeNull();
   });
 });
@@ -347,6 +350,7 @@ describe("fail", () => {
   it("toBeGreaterThanOrEqual", () => expect(1).toBeGreaterThanOrEqual(2));
   it("toBeLessThan", () => expect(2).toBeLessThan(1));
   it("toBeLessThanOrEqual", () => expect(2).toBeLessThanOrEqual(1));
+  it("toBeCloseTo", () => expect(1).toBeCloseTo(1.25));
   it("toThrow", () => expect(() => 1).toThrow());
   it("toThrow string", () => expect(() => boom()).toThrow("x"));
   it("toThrow regexp", () => expect(() => boom()).toThrow(/x/));
@@ -382,6 +386,7 @@ describe("negated", () => {
   it("not.toBeGreaterThan", () => expect(2).not.toBeGreaterThan(1));
   it("not.toBeGreaterThanOrEqual", () => expect(2).not.toBeGreaterThanOrEqual(1));
   it("not.toBeLessThanOrEqual", () => expect(1).not.toBeLessThanOrEqual(2));
+  it("not.toBeCloseTo", () => expect(1).not.toBeCloseTo(1.25, 0));
   it("toEqual", () => expect({ a: 1 }).toEqual({ a: 2 }));
 });
 "#;
@@ -423,6 +428,7 @@ fn every_matcher_passes_and_fails_as_in_vitest() {
             r#"AssertionError: expected 1 to be greater than or equal to 2"#,
             r#"AssertionError: expected 2 to be less than 1"#,
             r#"AssertionError: expected 2 to be less than or equal to 1"#,
+            r#"AssertionError: expected 1 to be close to 1.25, received difference is 0.25, but expected 0.005"#,
             r#"AssertionError: expected [Function] to throw an error"#,
             r#"AssertionError: expected [Function] to throw error including 'x' but got 'boom here'"#,
             r#"AssertionError: expected [Function] to throw error matching /x/ but got 'boom here'"#,
@@ -448,15 +454,16 @@ fn every_matcher_passes_and_fails_as_in_vitest() {
             r#"AssertionError: expected 2 to be not greater than 1"#,
             r#"AssertionError: expected 2 to be not greater than or equal to 1"#,
             r#"AssertionError: expected 1 to be not less than or equal to 2"#,
+            r#"AssertionError: expected 1 to not be close to 1.25, received difference is 0.25, but expected 0.5"#,
             r#"AssertionError: expected { a: 1 } to deeply equal { a: 2 }"#,
         ],
         "{stdout}"
     );
     assert!(
-        block.contains(&"    AssertionError: expected 1 to be null at t/matchers.test.velt:56:24"),
+        block.contains(&"    AssertionError: expected 1 to be null at t/matchers.test.velt:59:24"),
         "{stdout}"
     );
-    assert!(stdout.contains("2 passed; 41 failed"), "{stdout}");
+    assert!(stdout.contains("2 passed; 43 failed"), "{stdout}");
 }
 
 /// Vitest's semantics where they are easy to get wrong:
@@ -586,12 +593,93 @@ fn hooks_and_groups_as_in_vitest() {
     );
     assert!(stdout.contains("3 passed; 7 failed"), "{stdout}");
 
-    let o = velt_test(dir, &["t", "--filter", "nomatch"]);
+    let o = velt_test(dir, &["t", "--filter", "nomatch", "--pass-with-no-tests"]);
     assert_eq!(o.status.code(), Some(0));
+    let o = velt_test(dir, &["t", "--filter", "nomatch"]);
+    assert_eq!(o.status.code(), Some(5));
     let stdout = String::from_utf8_lossy(&o.stdout);
     assert!(!stdout.contains("running "), "{stdout}");
     let stderr = String::from_utf8_lossy(&o.stderr);
     assert!(stderr.contains("no tests match `nomatch`"), "{stderr}");
+}
+
+/// Tests registered by modules the test file imports: `--filter` finds them, whatever the file itself
+/// names (#5666), and a file whose tests are all in such a module fails when it doesn't build.
+#[test]
+fn filter_finds_tests_of_imported_modules() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let part =
+        "import { it } from \"velt/test\";\nit(\"inner\", () => {});\nit(\"other\", () => {});\n";
+    write(dir, "t/part.velt", part);
+    write(dir, "t/through.velt", "import \"./part\";\n");
+    write(dir, "t/b.test.velt", "import \"./through\";\n");
+    write(
+        dir,
+        "t/names.test.velt",
+        "import * as t from \"velt/test\";\nt.it(\"by namespace\", () => {});\n",
+    );
+    write(dir, "t/quiet.test.velt", "export function test_own() {}\n");
+    for (filter, file, passes) in [
+        ("inner", "b.test.velt", "ok inner"),
+        ("by namespace", "names.test.velt", "ok by namespace"),
+        ("test_own", "quiet.test.velt", "ok test_own"),
+    ] {
+        let o = velt_test(dir, &["t", "--filter", filter]);
+        let stdout = String::from_utf8_lossy(&o.stdout).replace('\\', "/");
+        assert_eq!(o.status.code(), Some(0), "{filter}: {stdout}");
+        assert_eq!(block(&stdout, file)[1..], [passes], "{stdout}");
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
+    }
+    let o = velt_test(dir, &["t", "--filter", "nomatch"]);
+    assert_eq!(o.status.code(), Some(5));
+
+    write(
+        dir,
+        "t/part.velt",
+        &format!("{part}const n: number = \"s\";\n"),
+    );
+    for args in [&["t/b.test.velt"][..], &["t/b.test.velt", "--no-run"]] {
+        let o = velt_test(dir, args);
+        let text = String::from_utf8_lossy(&o.stdout);
+        assert_eq!(o.status.code(), Some(1), "{args:?}: {text}");
+    }
+}
+
+/// A test file that names nothing of `velt/test` and doesn't build fails the run, whatever else is
+/// in the package: with a type error, and calling `describe` and `it` without importing them
+/// (#2374). It has no test to name, so the run passed.
+#[test]
+fn a_file_without_known_tests_that_does_not_build_fails() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let forgot = "describe(\"x\", () => {\n  it(\"y\", () => {});\n});\n";
+    for (file, text, error) in [
+        (
+            "a/a.test.velt",
+            "const x: i32 = \"s\";\n",
+            "mismatched types",
+        ),
+        ("b/b.test.velt", forgot, "cannot find `describe`"),
+    ] {
+        write(dir, file, text);
+        let folder = file.split_once('/').unwrap().0;
+        write(
+            dir,
+            &format!("{folder}/ok.test.velt"),
+            "export function test_ok() {}\n",
+        );
+        for args in [&[file][..], &[folder], &[folder, "--no-run"]] {
+            let o = velt_test(dir, args);
+            let text = String::from_utf8_lossy(&o.stdout).replace('\\', "/");
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.code(), Some(1), "{args:?}: {text}{stderr}");
+            assert!(stderr.contains(error), "{args:?}: {stderr}");
+            let run = !args.contains(&"--no-run");
+            let failed = format!("FAILED {file} (build failed)");
+            assert_eq!(text.contains(&failed), run, "{args:?}: {text}");
+        }
+    }
 }
 
 /// `toEqual` as Vitest's: class instances by their fields (also inside a `Map` and through a

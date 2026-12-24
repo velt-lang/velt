@@ -8,8 +8,8 @@
 //! (`[...gen()]`) is a `for...of` pushing its values at its position (`body/consume.rs`).
 //!
 //! Everything is evaluated in written order, as in JS (`eval_effects.rs` tells what can be
-//! moved). A spread array that is not a place is bound before the array is made (its length
-//! sizes it). When that would move it past an element with effects (`[g(), ...f()]`), or move
+//! moved). A spread array that is not a place, or one whose read runs something (`get()[0]`), is
+//! bound before the array is made (its length sizes it). When that would move it past an element with effects (`[g(), ...f()]`), or move
 //! its effects past an element that reads what they may change (`[n, ...bump()]`), those
 //! elements are bound before it, in order. After an iterable (`[...gen(), ...f()]`), which runs
 //! where it is written, and after a spread of a place that a later effect could change
@@ -22,6 +22,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::eval_effects::Effects;
+use super::spread_reads::is_new_array;
 use crate::body::consume::{Consumable, Synth};
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
@@ -57,7 +58,7 @@ impl FnCx<'_, '_> {
         // An earlier element is an iterable (or see the module docs): a later one is evaluated
         // in place.
         let mut in_place = false;
-        // An earlier spread of a place, read where it is pushed.
+        // An earlier spread of an array the program may hold, copied where it is pushed.
         let mut place_read = false;
         // Elements that are not constants not bound yet, and those bound before a spread
         // (`Unbound`).
@@ -133,16 +134,25 @@ impl FnCx<'_, '_> {
                     }
                 }
             }
+            // A place is read again, for its length, where it is pushed and by each step of its
+            // loop: one whose read runs something (`get()[0]`, `xs[next()]`) is a value.
+            // Its array may still be the program's, which an element after it can change: it is
+            // copied before that one runs, as a place's is.
+            let held = is_place(&h) || !is_new_array(&h);
+            if is_place(&h) && self.read_runs(&h) {
+                let (ty, at) = (h.ty, h.span);
+                h = self.intrinsic(Intrinsic::Share, vec![h], ty, at);
+            }
             let et = self.cx.ty.array_elem(h.ty).expect("ICE: spread array");
             // Sources of promises join (`[...rejected, ...resolved]`, `promise_array`).
             elem = match elem {
-                Some(cur) if exp_elem.is_none() => Some(self.join_promises(cur, et).unwrap_or(cur)),
+                Some(cur) if exp_elem.is_none() => Some(match self.join_promises(cur, et) {
+                    Some(j) => j,
+                    None => self.join_literal_sources(cur, et, span),
+                }),
                 Some(cur) => Some(cur),
                 None => Some(et),
             };
-            if is_place(&h) {
-                place_read = true;
-            }
             let fx = match is_place(&h) {
                 true => Effects::Constant,
                 false => self.hir_effects(&h),
@@ -163,11 +173,13 @@ impl FnCx<'_, '_> {
             {
                 pending.drain(..).for_each(|(k, _)| bind[k] = true);
                 bind[i] = true;
+                place_read |= held;
                 sources.push(Some(Src::Unbound(h, et)));
                 continue;
             } else {
                 self.temp("<spread>", h, &mut lets)
             };
+            place_read |= held;
             set_place_mode(&mut src, UseMode::Borrow);
             sources.push(Some(Src::Array(src, et)));
         }
@@ -204,12 +216,14 @@ impl FnCx<'_, '_> {
                     let f64 = Some(self.cx.ty.f64);
                     et == elem
                         || (self.cx.ty.is_int(et) && self.float_elem(elem).is_some())
+                        || self.float_spread(et, elem)
                         // A number literal is a `number` (`literal_as_number`, #3867).
                         || (self.number_literal_type(et) && self.float_elem(elem) == f64)
                         || self.cx.unify_err_vars(et, elem)
                         || self.widens_at_run_time(et, elem)
                 }
             };
+            self.note_f32_spread(et, elem, e.span);
             if !fits {
                 // With the sets written in: the source's errors are added to the sites of the
                 // element type, and the program is checked again with them.
@@ -467,6 +481,7 @@ impl FnCx<'_, '_> {
     pub(super) fn spread_fits(&mut self, et: TyId, elem: TyId) -> bool {
         et == elem
             || (self.cx.ty.is_int(et) && self.float_elem(elem).is_some())
+            || self.float_spread(et, elem)
             || self.cx.unify_err_vars(et, elem)
             || self.converts_to(et, elem)
             || self.widens(et, elem)
@@ -482,6 +497,13 @@ impl FnCx<'_, '_> {
     /// (`Intrinsic::PromiseWiden`, `generator_widen`), as each element pushed would.
     fn widens_at_run_time(&mut self, et: TyId, elem: TyId) -> bool {
         self.widens_promise(et, elem) || self.generator_widens(et, elem)
+    }
+
+    /// Is a spread of `et` elements into an array of `elem` one of `f32`s (or `f16`s) into
+    /// numbers, which hold each exactly?
+    pub(super) fn float_spread(&self, et: TyId, elem: TyId) -> bool {
+        let f64_ = self.cx.ty.f64;
+        self.cx.ty.is_float(et) && et != f64_ && self.float_elem(elem) == Some(f64_)
     }
 
     /// The float type of an array element type `number` or `number | null` (integers spread
@@ -561,7 +583,7 @@ impl FnCx<'_, '_> {
         let span = read.span;
         let float = self
             .float_elem(elem)
-            .filter(|_| self.cx.ty.is_int(src_elem));
+            .filter(|_| self.cx.ty.is_int(src_elem) || self.float_spread(src_elem, elem));
         let value = if let Some(f) = float {
             // Into `number[]` or `(number | null)[]`: the number, then wrapped.
             self.mk(H::Cast(Box::new(read)), f, span)

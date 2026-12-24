@@ -215,7 +215,7 @@ fn a_refused_instance_is_reported_once() {
          class Client implements Q {\n\
          \x20 async query<P>(sql: string, params: P): Promise<string> { return sql + JSON.stringify(params); }\n\
          }\n\
-         function f(p: Promise<i32>) { console.log(JSON.stringify(p)); }\n\
+         function f(p: shared<i64>) { console.log(JSON.stringify(p)); }\n\
          async function main() {\n\
          \x20 const c = new Client();\n\
          \x20 console.log(await c.query(\"x\", [1]));\n\
@@ -232,7 +232,7 @@ fn a_refused_instance_is_reported_once() {
         .output()
         .expect("run velt");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let reports = stderr.matches("`Promise<i32>` has no JSON form").count();
+    let reports = stderr.matches("`shared<i64>` has no JSON form").count();
     assert_eq!(reports, 1, "{stderr}");
     // The refused instance is the program's only error: the rest checks, so the later rounds
     // (the generic method reached through `Q`) run.
@@ -516,7 +516,8 @@ fn generated_comparisons_are_not_copied_per_call_site() {
 
 /// A type with an error in it (an unknown name) is reported once, where it is written: no
 /// generator is asked about it (`JSON.parse`'s and `JSON.stringify`'s reported it as "`_` has no
-/// JSON form" before the real error).
+/// JSON form" before the real error). A tuple with an array rest: a mutable one is not supported
+/// (#4885), and a `readonly` one whose element type is unknown has only that error.
 #[test]
 fn a_type_with_an_error_reaches_no_generator() {
     let tmp = tempfile::tempdir().expect("temp dir");
@@ -525,11 +526,14 @@ fn a_type_with_an_error_reaches_no_generator() {
         &main,
         "type W = { s: Nope };\n\
          type T = [number, ...Missing[]];\n\
+         type R = readonly [number, ...Absent[]];\n\
          function main() {\n\
          \x20 const w = JSON.parse<W>(\"{}\");\n\
          \x20 console.log(JSON.stringify(w), deepEqual(w, w));\n\
          \x20 const t = JSON.parse<T>(\"[1]\");\n\
          \x20 console.log(JSON.stringify(t));\n\
+         \x20 const r = JSON.parse<R>(\"[1]\");\n\
+         \x20 console.log(JSON.stringify(r), deepEqual(r, r));\n\
          }\n",
     )
     .expect("main");
@@ -543,7 +547,11 @@ fn a_type_with_an_error_reaches_no_generator() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     assert!(stderr.contains("cannot find type `Nope`"), "{stderr}");
-    assert!(stderr.contains("variadic tuple types"), "{stderr}");
+    assert!(
+        stderr.contains("is only supported as a `readonly` one"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("cannot find type `Absent`"), "{stderr}");
     assert!(!stderr.contains("JSON form"), "{stderr}");
 }
 

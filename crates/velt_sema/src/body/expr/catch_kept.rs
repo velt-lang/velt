@@ -70,7 +70,7 @@ impl FnCx<'_, '_> {
                 }
                 for f in c.iter().filter(|f| f.0 == l) {
                     if !s.classes.contains(f) {
-                        s.classes.push(*f);
+                        s.classes.push(f.clone());
                     }
                 }
                 for f in x.iter().filter(|f| f.0 == l) {
@@ -120,7 +120,7 @@ impl FnCx<'_, '_> {
 
 /// Is `now`'s narrowing of `l` at least as narrow as `before`'s: each fact `before` has of it
 /// holds in `now` (a union's members, a subset)?
-fn implies(now: &NarrowState, before: &NarrowState, l: LocalId) -> bool {
+pub(crate) fn implies(now: &NarrowState, before: &NarrowState, l: LocalId) -> bool {
     let non_null = |st: &NarrowState| st.iter().any(|s| s.0.contains(&l));
     let members = |st: &NarrowState| {
         let mut sets = st.iter().flat_map(|s| s.1.iter()).filter(|f| f.0 == l);
@@ -134,7 +134,7 @@ fn implies(now: &NarrowState, before: &NarrowState, l: LocalId) -> bool {
         st.iter()
             .flat_map(|s| s.2.iter())
             .filter(|f| f.0 == l)
-            .map(|f| f.1)
+            .map(|f| f.1.clone())
             .collect()
     };
     let excluded = |st: &NarrowState| -> Vec<_> {

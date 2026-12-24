@@ -1,6 +1,9 @@
 //! Type interning helpers, classification, substitution of generic parameters and
 //! pattern matching of generic signatures against concrete types (type-argument inference).
 
+mod any_twins;
+
+use crate::array_rest::ArrayRest;
 use crate::hir::{FloatTy, IntTy, Nothing, TyId, TyKind, TyTable};
 
 #[derive(Clone)]
@@ -28,12 +31,25 @@ pub(crate) struct Types {
     pub(crate) readonly_arrays: rustc_hash::FxHashMap<TyId, TyId>,
     /// Each read-only array's element type.
     pub(crate) readonly_elems: rustc_hash::FxHashMap<TyId, TyId>,
+    /// The types by position of each tuple with an array rest (`readonly [X, ...T[]]`), another
+    /// twin of `U[]` that `readonly_elems` has too (`crate::array_rest`).
+    pub(crate) array_rests: rustc_hash::FxHashMap<TyId, ArrayRest>,
+    /// The tuple with an array rest of each element type and types by position.
+    pub(crate) array_rest_ids: rustc_hash::FxHashMap<(TyId, ArrayRest), TyId>,
     /// The `T | void` of each `T | undefined` written with `void` (#4986): a twin of the same
     /// kind, which takes a `void` value as `undefined`, as TypeScript's `T | void` does, and is
     /// `T | undefined` everywhere else and for lowering.
     pub(crate) void_unions: rustc_hash::FxHashMap<TyId, TyId>,
     /// Each `T | void`'s `T | undefined`.
     pub(crate) void_plains: rustc_hash::FxHashMap<TyId, TyId>,
+    /// The `any` of each `x || a` with `x: T` and `a: any`, by `T` (#5458): a twin of `any`,
+    /// which remembers the `T` a use that takes no `any` converts it to
+    /// (`body::any_fallback`), and is `any` everywhere else and for lowering.
+    pub(crate) any_twins: rustc_hash::FxHashMap<TyId, TyId>,
+    /// Each such `any`'s `any` and `T`.
+    pub(crate) any_fallbacks: rustc_hash::FxHashMap<TyId, (TyId, TyId)>,
+    /// Those of a call of an overloaded function (`body::expr::overload_any`), by `T`.
+    pub(crate) overload_anys: rustc_hash::FxHashMap<TyId, TyId>,
 }
 
 /// The note on an error about a `never` where `bigint` was named as a `never` ([`Types::bigint`]):
@@ -70,8 +86,13 @@ impl Types {
             inferred_fns: Default::default(),
             readonly_arrays: Default::default(),
             readonly_elems: Default::default(),
+            array_rests: Default::default(),
+            array_rest_ids: Default::default(),
             void_unions: Default::default(),
             void_plains: Default::default(),
+            any_twins: Default::default(),
+            any_fallbacks: Default::default(),
+            overload_anys: Default::default(),
         }
     }
 
@@ -191,6 +212,9 @@ impl Types {
         if self.is_void_union(from) {
             return self.void_union(to);
         }
+        if self.any_fallbacks.contains_key(&from) {
+            return from;
+        }
         match (self.is_readonly_array(from), self.kind(to)) {
             (true, &TyKind::Array(e)) => self.readonly_array(e),
             _ => to,
@@ -242,6 +266,9 @@ impl Types {
             return t;
         }
         let t = self.void_plain(t);
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.without_voids(x, depth + 1)) {
+            return r;
+        }
         if let Some(&e) = self.readonly_elem(t) {
             let e = self.without_voids(e, depth + 1);
             return self.readonly_array(e);
@@ -249,6 +276,49 @@ impl Types {
         let k = self.kind(t).clone();
         let k = map_children(&k, &mut |x| self.without_voids(x, depth + 1));
         self.intern(k)
+    }
+
+    /// Does the program have an `any` that remembers a type (erased before lowering)?
+    pub fn has_any_fallbacks(&self) -> bool {
+        !self.any_fallbacks.is_empty()
+    }
+
+    /// Does either type have an `any` that remembers a type?
+    pub fn remember(&mut self, a: TyId, b: TyId) -> bool {
+        self.has_any_fallbacks()
+            && (self.without_fallbacks(a, false) != a || self.without_fallbacks(b, false) != b)
+    }
+
+    /// `t` with each `any` in it that remembers a type that type (`typed`) or a plain `any`.
+    pub fn without_fallbacks(&mut self, t: TyId, typed: bool) -> TyId {
+        match self.has_any_fallbacks() {
+            true => self.without_fallbacks_in(t, typed, 0),
+            false => t,
+        }
+    }
+
+    fn without_fallbacks_in(&mut self, t: TyId, typed: bool, depth: u32) -> TyId {
+        if depth > 64 {
+            return t;
+        }
+        if let Some(&(any, fallback)) = self.any_fallbacks.get(&t) {
+            return if typed { fallback } else { any };
+        }
+        if let Some(&e) = self.readonly_elem(t) {
+            let e = self.without_fallbacks_in(e, typed, depth + 1);
+            return self.readonly_array(e);
+        }
+        if self.is_void_union(t) {
+            let p = self.void_plain(t);
+            let p = self.without_fallbacks_in(p, typed, depth + 1);
+            return self.void_union(p);
+        }
+        let k = self.kind(t).clone();
+        let nk = map_children(&k, &mut |x| self.without_fallbacks_in(x, typed, depth + 1));
+        match nk == k {
+            true => t,
+            false => self.intern(nk),
+        }
     }
 
     /// Does the program have a `T | void` (erased before lowering)?
@@ -378,13 +448,14 @@ impl Types {
     /// which then asks whether it is one before it stops (a deep type that is not one is
     /// walked to its end). Cheap: it looks no deeper than the limit.
     pub(crate) fn args_too_deep(&self, args: &[TyId]) -> bool {
-        fn deeper(ty: &Types, t: TyId, budget: u32) -> bool {
-            budget == 0
-                || children(ty.kind(t))
-                    .into_iter()
-                    .any(|c| deeper(ty, c, budget - 1))
-        }
-        args.iter().any(|a| deeper(self, *a, MAX_ARG_DEPTH))
+        // Each type once per level: a type may mention another in very many places.
+        let mut level: Vec<TyId> = args.to_vec();
+        (0..MAX_ARG_DEPTH).all(|_| {
+            level = (level.iter().flat_map(|t| children(self.kind(*t)))).collect();
+            level.sort_unstable();
+            level.dedup();
+            !level.is_empty()
+        })
     }
 
     pub(crate) fn visit(&self, t: TyId, f: &mut dyn FnMut(&TyKind)) {
@@ -440,6 +511,9 @@ impl Types {
     /// unconstrained: `Promise<T>` as a contextual type says nothing about what it rejects with.
     pub fn without_error_types(&mut self, t: TyId) -> TyId {
         let error = self.error;
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.without_error_types(x)) {
+            return r;
+        }
         if let Some(&e) = self.readonly_elem(t) {
             let e = self.without_error_types(e);
             return self.readonly_array(e);
@@ -482,6 +556,9 @@ impl Types {
             return r;
         }
         // A read-only array stays one (its kind is `T[]`'s), and a `T | void` one.
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.map(x, f)) {
+            return r;
+        }
         if let Some(&e) = self.readonly_elem(t) {
             let e = self.map(e, f);
             return self.readonly_array(e);
@@ -490,6 +567,14 @@ impl Types {
             let p = self.void_plain(t);
             let p = self.map(p, f);
             return self.void_union(p);
+        }
+        if let Some(&(any, fallback)) = self.any_fallbacks.get(&t) {
+            let overload = self.overload_first(t).is_some();
+            let fallback = self.map(fallback, f);
+            return match overload {
+                true => self.overload_any(any, fallback),
+                false => self.any_or(any, fallback),
+            };
         }
         let mut m = |s: &mut Self, x: TyId| s.map(x, f);
         let nk = match k {
