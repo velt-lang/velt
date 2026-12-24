@@ -1,0 +1,150 @@
+// A `null!` of a class given on as an interface the class implements: `null` to `=== null`, `?.`, `??` and a
+// `Map`, also after the interface is narrowed, and Node's `TypeError` where a member is used (#5855).
+interface A {
+  n: number;
+  s: string;
+  go(): number;
+}
+
+class C implements A {
+  n: number = 2;
+  s: string = "a" + 1;
+  go(): number {
+    return 1;
+  }
+}
+
+class C2 extends C {
+  override go(): number {
+    return 9;
+  }
+}
+
+class D {
+  m: string = "d" + 1;
+}
+
+type X = { k: "a"; x: string };
+type Y = { k: "b"; y: number };
+const z: C = null!;
+const zx: X = null!;
+
+function t(a: A): void {
+  try {
+    console.log(a.go());
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message);
+  }
+  try {
+    console.log(a.n);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    a.n = 4;
+    console.log("set");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+t(z);
+t(new C());
+t(new C2());
+
+function tc(c: C): void {
+  try {
+    console.log(c.go());
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    console.log(c.s);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+tc(z);
+tc(new C2());
+const u: C = undefined!;
+tc(u);
+t(u);
+
+function ident<T>(x: T | null): T | null {
+  return x;
+}
+
+console.log(
+  ident<A>(z) === null,
+  ident<C | D>(z) === null,
+  ident<C>(z) === null,
+  ident<A>(new C())?.s,
+);
+
+function dflt<T>(x: T | null, d: T): T {
+  return x ?? d;
+}
+
+console.log(dflt<A>(z, new C()).s, dflt<C | D>(z, new C()) instanceof C);
+
+function arr<T>(x: T): (T | null)[] {
+  return [x, null, x];
+}
+
+console.log(arr<A>(z).map((x) => x === null), arr<X | Y>(zx).map((x) => x === null));
+
+function nn<T>(x: T | null): T {
+  if (x === null) {
+    throw new Error("null");
+  }
+  return x;
+}
+
+try {
+  nn<A>(z);
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(nn<A>(new C()).s);
+
+class Box<T> {
+  v: T | null = null;
+  set(x: T): this {
+    this.v = x;
+    return this;
+  }
+  get(): T | null {
+    return this.v;
+  }
+}
+
+console.log(
+  new Box<A>().set(z).get() === null,
+  new Box<X | Y>().set(zx).get() === null,
+  new Box<A>().set(new C()).get()?.s,
+);
+const y: A | null = z;
+
+function useA(a: A): string {
+  return a === null ? "N" : a.s;
+}
+
+console.log(useA(y), useA(y));
+const o = { y, z };
+console.log(o, o.y === null, { ...o }.y === null);
+const [first] = [y];
+console.log(first === null);
+let mu: A | null = z;
+mu = new C();
+console.log(mu.s);
+mu = z;
+console.log(mu === null);
+mu = null;
+console.log(mu);
+const st = new Set<A | null>([z, null, new C()]);
+console.log(st.size, st.has(null));
+const mk = new Map<A | null, number>();
+mk.set(z, 1);
+mk.set(null, 2);
+console.log(mk.size, mk.get(null));
