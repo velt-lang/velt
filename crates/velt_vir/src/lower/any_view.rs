@@ -151,6 +151,15 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
+    /// A dynamic value of type `from` is made a view of: the view and the program's own variable
+    /// are one object, which is counted, not copied into the value (boxing/mod.rs
+    /// `identity_dyns`).
+    pub(super) fn note_viewed(&mut self, from: TyId) {
+        let any = self.cx.any_ty();
+        self.cx.note_identity(from);
+        self.cx.note_identity(any);
+    }
+
     /// `any_unbox` at a conversion of `Program::object_views`, and of a field read through a view
     /// (whose object's field may be an object of another layout too): an object of a type with
     /// a pair of `ty` (or its payload) becomes a view of it, unless a member of it is no value of
@@ -167,6 +176,7 @@ impl FnLower<'_, '_> {
         if sources.is_empty() {
             return self.any_unbox(p, from, ty);
         }
+        self.note_viewed(from);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let val = Place::local(self.temp(Ty::Ptr));
