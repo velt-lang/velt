@@ -54,7 +54,7 @@ export async function publishCommand(args: PublishArgs): Promise<void> throws Vp
     // Records what the package's C headers say, for the builds that fetch it.
     await compilerDoes(["native", "headers"], root);
   }
-  const loc = Locations.fromEnv().forPackage(root, manifest);
+  const loc = Locations.fromEnv().forPackage(root, manifest).forName(manifest.name);
   warnUnusedRegistry(loc);
   const bundles = await collectBundles(root, manifest, args);
   const entry =

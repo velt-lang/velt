@@ -3,6 +3,7 @@
 //! loader asks it "which directory is dependency `name` of the package containing this file?".
 
 use std::collections::BTreeMap;
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
 /// One package in the graph.
@@ -58,6 +59,14 @@ pub enum CBundle {
     /// Built from the package's sources into this directory when a program links them: a check,
     /// an editor or a program that doesn't call them never runs zig.
     FromSource(PathBuf),
+}
+
+/// Two packages with one module path: the module of `outer` in `file` is at the name of `inner`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clash {
+    pub outer: String,
+    pub inner: String,
+    pub file: PathBuf,
 }
 
 /// All packages of one build.
@@ -293,23 +302,85 @@ impl PackageGraph {
         self.enclosing_package(importer)?.npm.get(name).cloned()
     }
 
+    /// The dependency of the package containing `importer` that the import `spec` is of: the one
+    /// with the longest name that is `spec` or its first segments.
+    pub fn declared(&self, importer: &Path, spec: &str) -> Option<String> {
+        // Most imports of `velt/…` are std's: ask for the importer's package, which reads the disk,
+        // only when some package has a dependency under the same root.
+        let root = crate::manifest::root_of(spec);
+        let under = |p: &GraphPackage| {
+            let from = (Bound::Included(root), Bound::Unbounded);
+            let first = p.dependencies.range::<str, _>(from).next();
+            first.is_some_and(|(name, _)| name.starts_with(root))
+        };
+        if !self.packages.iter().any(under) {
+            return None;
+        }
+        let package = self.enclosing_package(importer)?;
+        crate::manifest::prefixes(spec)
+            .find(|name| package.dependencies.contains_key(*name))
+            .map(str::to_string)
+    }
+
+    /// The clash of the dependency `name` of `importer`'s package with another package of the graph:
+    /// one's name continues the other's where the other has a module. The root package is left out:
+    /// nothing imports it by its name.
+    pub fn clash(&self, importer: &Path, name: &str) -> Option<Clash> {
+        let root = self.dependency_root(importer, name).ok()?;
+        let continues = |inner: &str, outer: &str| {
+            (inner.strip_prefix(outer)).is_some_and(|rest| rest.starts_with('/'))
+        };
+        self.packages.iter().skip(1).find_map(|other| {
+            let (outer, outer_root, inner) = if continues(name, &other.name) {
+                (other.name.as_str(), &other.root, name)
+            } else if continues(&other.name, name) {
+                (name, &root, other.name.as_str())
+            } else {
+                return None;
+            };
+            let module = &inner[outer.len() + 1..];
+            let src = outer_root.join(crate::manifest::SRC_DIR);
+            let file = (crate::sources::source_files(module).into_iter())
+                .map(|f| src.join(f))
+                .find(|f| crate::probe::is_file(f))
+                .or_else(|| crate::sources::first_source_below(&src.join(module)))?;
+            Some(Clash {
+                outer: outer.to_string(),
+                inner: inner.to_string(),
+                file,
+            })
+        })
+    }
+
     /// Root directory of dependency `name` as seen from the package containing `importer`.
     pub fn dependency_root(&self, importer: &Path, name: &str) -> Result<PathBuf, String> {
         self.enclosing_package(importer)
             .and_then(|p| p.dependencies.get(name))
             .cloned()
-            .ok_or_else(|| not_a_dependency(name))
+            .ok_or_else(|| not_provided(name))
     }
 }
 
-/// The error for importing a package that is not declared in `dependencies`.
-pub fn not_a_dependency(name: &str) -> String {
-    if crate::manifest::split_scoped(name).is_some() {
+/// The error for the import `spec`, which no dependency of the importing package provides and no
+/// npm package either.
+pub fn not_provided(spec: &str) -> String {
+    if let Some(official) = crate::manifest::official_package(spec) {
+        return format!("`{official}` is a separate package: run `velt add {official}`");
+    }
+    if let Some((scope, rest)) = crate::manifest::split_scoped(spec) {
+        let name = format!("@{scope}/{}", rest.split('/').next().unwrap_or(rest));
         return format!(
             "package `{name}` is not a dependency, and no npm package of that name was found (add it to `dependencies` with a `path`, or install it into `node_modules`)"
         );
     }
-    format!("package `{name}` is not a dependency (add it with `velt add {name}`)")
+    let Some((npm, _)) = spec.split_once('/') else {
+        return format!(
+            "package `{spec}` is not a dependency, and no npm package of that name was found (add it with `velt add {spec}`, or install it into `node_modules`)"
+        );
+    };
+    format!(
+        "no dependency has the module `{spec}`, and no npm package `{npm}` was found (add the package it is in with `velt add`, or install it into `node_modules`)"
+    )
 }
 
 /// Where `key` is in package `root`'s package.velt, the first time after `after`: `<path>:<line>:<col>`
@@ -442,7 +513,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             err,
-            "package `inner` is not a dependency (add it with `velt add inner`)"
+            "package `inner` is not a dependency, and no npm package of that name was found (add it with `velt add inner`, or install it into `node_modules`)"
         );
         assert!(g
             .dependency_root(&tmp.path().join("elsewhere.velt"), "inner")
@@ -451,6 +522,82 @@ mod tests {
             g.package_of(&nested.join("src/lib.velt")).unwrap().name,
             "inner"
         );
+    }
+
+    /// The longest name that is the import or its first segments, of the importer's own package.
+    #[test]
+    fn an_import_is_of_the_dependency_with_the_longest_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = |name: &str| tmp.path().join(name.replace('/', "."));
+        let deps = |names: &[&str]| {
+            (names.iter())
+                .map(|n| (n.to_string(), dir(n)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let mut g = PackageGraph::default();
+        g.add("app", &dir("app"), deps(&["acme", "acme/auth", "velt/web"]));
+        g.add("acme", &dir("acme"), deps(&[]));
+        g.add("acme/auth", &dir("acme/auth"), deps(&["acme/auth/keys"]));
+        let main = dir("app").join("src/main.velt");
+        let declared = |spec: &str| g.declared(&main, spec);
+        for (spec, name) in [
+            ("acme", "acme"),
+            ("acme/auth", "acme/auth"),
+            ("acme/auth/keys", "acme/auth"),
+            ("acme/authors", "acme"),
+            ("velt/web/Page", "velt/web"),
+        ] {
+            assert_eq!(declared(spec).as_deref(), Some(name), "{spec}");
+        }
+        for spec in ["acmes", "velt/webs", "velt/fs", "json"] {
+            assert_eq!(declared(spec), None, "{spec}");
+        }
+        let auth = dir("acme/auth").join("src/lib.velt");
+        let keys = g.declared(&auth, "acme/auth/keys/store");
+        assert_eq!(keys.as_deref(), Some("acme/auth/keys"));
+        assert_eq!(g.declared(&auth, "acme"), None);
+    }
+
+    /// A module at another package's name, whichever of the two is imported and whoever depends on
+    /// the other; the root package's own modules don't count.
+    #[test]
+    fn a_module_at_the_name_of_a_package_clashes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = |name: &str| tmp.path().join(name.replace('/', "."));
+        let write = |package: &str, file: &str| {
+            let path = dir(package).join("src").join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            path
+        };
+        let graph = |root: &str| {
+            let mut g = PackageGraph::default();
+            let both = ["acme", "acme/auth"].map(|n| (n.to_string(), dir(n)));
+            g.add(root, &dir("app"), BTreeMap::from(both));
+            g.add("acme", &dir("acme"), BTreeMap::new());
+            g.add("acme/auth", &dir("acme/auth"), BTreeMap::new());
+            g
+        };
+        let main = write("app", "main.velt");
+        write("acme", "lib.velt");
+        write("acme", "author.velt");
+        write("acme", "auth/unit.test.velt");
+        write("app", "auth/x.velt");
+        for name in ["acme", "acme/auth"] {
+            assert_eq!(graph("app").clash(&main, name), None, "{name}");
+        }
+        for file in ["auth/deep/session.ts", "auth.velt"] {
+            let at = write("acme", file);
+            for name in ["acme", "acme/auth"] {
+                let clash = graph("app").clash(&main, name).expect("a clash");
+                assert_eq!(
+                    (clash.outer.as_str(), clash.inner.as_str()),
+                    ("acme", "acme/auth")
+                );
+                assert_eq!(clash.file, at);
+            }
+            std::fs::remove_file(at).unwrap();
+        }
     }
 
     /// The three shapes of an npm package below a package's root, and what stays the package's.
