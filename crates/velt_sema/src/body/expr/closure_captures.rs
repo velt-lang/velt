@@ -34,6 +34,7 @@ impl FnCx<'_, '_> {
                 inner: c.inner,
                 mode,
                 share: false,
+                counted: false,
             });
         }
         out

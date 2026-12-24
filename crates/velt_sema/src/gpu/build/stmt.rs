@@ -71,6 +71,10 @@ impl Builder<'_, '_> {
             S::Return(_) if self.f.targets.iter().any(|t| t.split) => {
                 Err(self.leaves_split("return", s.span))
             }
+            S::Return(Some(e)) if self.f.colors => {
+                self.f.returns += 1;
+                self.return_color(e)
+            }
             S::Return(e) => {
                 let e = match e {
                     Some(e) => Some(self.expr(e)?.e),
@@ -199,6 +203,9 @@ impl Builder<'_, '_> {
         if init.is_some_and(|e| self.declare_count(l, e) || self.declare_place(l, e)) {
             return Ok(());
         }
+        if let (Some(H::ArrayLit(xs)), true) = (init.map(|e| &e.kind), self.is_array(local.ty)) {
+            return self.declare_array(l, &local, xs, span);
+        }
         let ty = match self.plain_ty(local.ty) {
             Some(ty) => ty,
             None => return Err(self.other_variable(&local, init)),
@@ -325,7 +332,9 @@ impl Builder<'_, '_> {
                     false => None,
                 };
                 if let Some((op, by)) = made {
-                    self.touch_made_update(access, op);
+                    if matches!(place, Place::Elem(..)) {
+                        self.touch_made_update(access, op);
+                    }
                     self.emit(StmtKind::Assign(place, Some(op), by));
                     return Ok(());
                 }
@@ -367,14 +376,23 @@ impl Builder<'_, '_> {
                     self.assigned_in_run(v, p.span)?;
                     Ok(Place::Var(v))
                 }
+                Some(Slot::Array(Array::Local(v))) => {
+                    let v = *v;
+                    Err(self.own_array_used(v, "gives", " another value", p.span))
+                }
                 Some(Slot::Bad) => Err(Reported),
                 _ => Err(self.refuse_value(p)),
             },
             H::Index { base, index, .. } => {
                 let array = self.array(base)?;
                 let index = self.index(array, index)?;
-                let Array::Buffer(b) = array else {
-                    return Err(self.refuse("writes to a constant", p.span));
+                let b = match array {
+                    Array::Buffer(b) => b,
+                    Array::Local(v) => {
+                        self.assigned_in_run(v, p.span)?;
+                        return Ok(Place::Item(v, index.e));
+                    }
+                    Array::Const(_) => return Err(self.refuse("writes to a constant", p.span)),
                 };
                 self.f.writes = true;
                 self.touch(array, &index.e, Does::Write, p.span);
@@ -393,7 +411,7 @@ impl Builder<'_, '_> {
     /// Keeps the index of `place` as it is before statement `at`; gives the place after it.
     fn keep_index(&mut self, place: &mut Place, at: usize) -> usize {
         match place {
-            Place::Elem(_, i) if !self.stays(i) => {
+            Place::Elem(_, i) | Place::Item(_, i) if !self.stays(i) => {
                 let mut kept = Val {
                     ty: self.expr_ty(i),
                     e: i.clone(),
@@ -417,7 +435,7 @@ impl Builder<'_, '_> {
         let mut place = self.place(place)?;
         let access = self.f.touched.accesses.len().wrapping_sub(1);
         // The index is written twice where the operator has no form with `=`.
-        if matches!(&place, Place::Elem(_, i) if i.has_call()) {
+        if matches!(&place, Place::Elem(_, i) | Place::Item(_, i) if i.has_call()) {
             let at = self.f.out.len();
             self.keep_index(&mut place, at);
         }
@@ -430,7 +448,7 @@ impl Builder<'_, '_> {
                 ty,
                 e: match place {
                     Place::Elem(..) => s.element(ty, e),
-                    Place::Var(_) => e,
+                    Place::Var(_) | Place::Item(..) => e,
                 },
                 known: None,
             }
@@ -542,6 +560,7 @@ impl Builder<'_, '_> {
         let len = match array {
             Array::Buffer(b) => Expr::Len(b),
             Array::Const(c) => Expr::Lit(Lit::U32(self.program.consts[c.0].values.len() as u32)),
+            Array::Local(v) => Expr::Lit(Lit::U32(self.f.vars[v.0].len.unwrap_or(0))),
         };
         let k = self.var("k", Ty::U32, true, None);
         let at_stmt = |kind| Stmt { kind, span };

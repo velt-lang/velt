@@ -1,0 +1,84 @@
+// velt/encoding/json (internal): what `JSON.parse` gives where the type is `any` or `unknown`: the
+// value the text holds, as JavaScript makes it (an object with the keys of the text, an array, a
+// string, a number, a boolean or `null`), which nothing is checked against.
+
+import {
+  Reader,
+  STEP_END,
+  STEP_MORE,
+  TOKEN_ARRAY_START,
+  TOKEN_FALSE,
+  TOKEN_NULL,
+  TOKEN_NUMBER,
+  TOKEN_OBJECT_START,
+  TOKEN_STRING,
+  TOKEN_TRUE,
+} from "velt/encoding/json/reader";
+import { JsonFail, jsonFailed } from "velt/encoding/json/fail";
+import {
+  readJsonBool,
+  readJsonF64,
+  readJsonNull,
+  readJsonString,
+} from "velt/encoding/json/read_scalar";
+
+/** The next value of `r`, or the failure "value". */
+export function readJsonAny(r: Reader): any throws JsonFail {
+  const token = r.peek();
+  if (token == TOKEN_STRING) {
+    return readJsonString(r);
+  }
+  if (token == TOKEN_NUMBER) {
+    return readJsonF64(r);
+  }
+  if (token == TOKEN_OBJECT_START) {
+    return readObject(r);
+  }
+  if (token == TOKEN_ARRAY_START) {
+    return readArray(r);
+  }
+  if (token == TOKEN_TRUE || token == TOKEN_FALSE) {
+    return readJsonBool(r);
+  }
+  if (token == TOKEN_NULL && readJsonNull(r)) {
+    return null;
+  }
+  // Anything else fails the reader, whose message says what is there.
+  r.skipValue();
+  throw jsonFailed("value");
+}
+
+function readObject(r: Reader): Record<string, any> throws JsonFail {
+  if (!r.openObject()) {
+    throw jsonFailed("value");
+  }
+  const out: Record<string, any> = {};
+  while (true) {
+    const step = r.nextKey();
+    if (step == STEP_END) {
+      return out;
+    }
+    if (step != STEP_MORE) {
+      throw jsonFailed("value");
+    }
+    const key = r.key();
+    out[key] = readJsonAny(r);
+  }
+}
+
+function readArray(r: Reader): any[] throws JsonFail {
+  if (!r.openArray()) {
+    throw jsonFailed("value");
+  }
+  const out: any[] = [];
+  while (true) {
+    const step = r.arrayNext();
+    if (step == STEP_END) {
+      return out;
+    }
+    if (step != STEP_MORE) {
+      throw jsonFailed("value");
+    }
+    out.push(readJsonAny(r));
+  }
+}

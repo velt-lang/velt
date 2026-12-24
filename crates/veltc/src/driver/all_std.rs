@@ -243,7 +243,8 @@ pub(crate) fn add_stubs(
         loaded.modules.push(velt_sema::SourceModule {
             path,
             is_std: true,
-            is_dependency: false,
+            package: None,
+            worker_class: Default::default(),
             extra: true,
             file: id,
             ast: velt_syntax::ast::Module {

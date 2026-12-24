@@ -26,11 +26,17 @@ export struct GpuCode<F> {
   /** The loop whose turns are the runs, for a function that has one and no `@index`. */
   loop: GpuLoop | null;
   /**
-   * It reads a texture with `sample`, whose level comes from the pixels beside the one that is
-   * coloured: it runs for pixels only, not for vertices or in a compute pass.
+   * It runs for pixels only, not for vertices or in a compute pass: it reads a texture with `sample`,
+   * whose level comes from the pixels beside the one that is coloured, or it `discards`.
    */
   pixelOnly: bool;
-  /** What it returns, `null` for `void`. */
+  /**
+   * It returns `null` for some pixels, which get no colour (`discard` in the text). The depth of such
+   * a pixel isn't kept either, so the card can't sort out what is hidden before it runs the function:
+   * draw what has no holes with a function that never returns `null`.
+   */
+  discards: bool;
+  /** What it returns, without the `null` of one that `discards`; `null` for `void`. */
   result: GpuType | null;
   /** The structs, constants and helpers it uses, and last the function itself. */
   items: GpuItem[];
@@ -59,10 +65,12 @@ const PART = "\u0001";
 
 /**
  * What a call of `gpuCode` compiles to (`std_hooks` `gpu_code_of`). `parts` holds the target, the
- * function's name and symbol, its result's type (empty for `void`), the number of parameters, four
- * parts for its loop (name, symbol, count, the row's symbol), `p` if it is for pixels only, five for
- * each parameter (name, symbol, kind, `w` if written, `i` for the index or `u` for one that has to be
- * uniform, type), and for each item its name, symbol and text.
+ * function's name and symbol, its result's type (empty for `void`), the number of parameters, five
+ * parts for its loop (name, symbol, count, the row's and the layer's symbol), `p` if it is for pixels
+ * only and `pd` if it returns `null`, too, five for each parameter (name, symbol, kind, mode, type),
+ * and for each item its name, symbol and text. The mode of a value is `i` for the index and `u` for one
+ * that has to be uniform; else it is `w` if written or `r` if only read, for a buffer with `l` behind
+ * it if its length is asked for, and with the elements of each run.
  * `places` has the place in Velt, `file:line:column`, of each line of the items' texts, in order;
  * `call` is the function.
  */
@@ -70,16 +78,18 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
   const all = parts.split(PART);
   const count = Number(all[4]);
   const params: GpuParam[] = [];
-  let at = 10;
+  let at = 11;
   for (let k = 0; k < count; k++) {
     const kind = kindOf(all[at + 2]);
     const buffer = kind == "buffer";
+    const measured = buffer && all[at + 3].charAt(1) == "l";
     params.push({
       name: all[at],
       symbol: all[at + 1],
       kind,
       written: all[at + 3].startsWith("w"),
-      perRun: buffer ? Number(all[at + 3].slice(1)) as u32 : 0,
+      perRun: buffer ? Number(all[at + 3].slice(measured ? 2 : 1)) as u32 : 0,
+      measured,
       index: all[at + 3] == "i",
       uniform: all[at + 3] == "u",
       type: buffer || kind == "value" ? typeOf(all[at + 4]) : handleType(all[at + 4]),
@@ -102,8 +112,11 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
     at += 3;
   }
   const row = all[8] == "" ? null : all[8];
+  const layer = all[9] == "" ? null : all[9];
   const loop: GpuLoop | null =
-    all[5] == "" ? null : { name: all[5], symbol: all[6], count: Number(all[7]) as u32, row };
+    all[5] == ""
+      ? null
+      : { name: all[5], symbol: all[6], count: Number(all[7]) as u32, row, layer };
   const result = all[3] == "" ? null : typeOf(all[3]);
   return {
     target: "wgsl",
@@ -111,7 +124,8 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
     symbol: all[2],
     params,
     loop,
-    pixelOnly: all[9] == "p",
+    pixelOnly: all[10] != "",
+    discards: all[10] == "pd",
     result,
     items,
     call,

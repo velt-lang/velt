@@ -1,0 +1,151 @@
+// A dependency that keeps the functions it is given in its module state, each way of keeping one
+// read by a function of its own.
+
+import { installOnWorkers } from "velt/task";
+
+let hook: (() => void) | null = null;
+
+export function setHook(f: () => void): void {
+  hook = f;
+}
+
+export function runHook(): void {
+  hook?.();
+}
+
+const named = new Map<string, () => void>();
+
+export function setNamed(name: string, f: () => void): void {
+  named.set(name, f);
+}
+
+export function runNamed(name: string): void {
+  named.get(name)?.();
+}
+
+class Emitter {
+  private listeners: (() => void)[] = [];
+
+  on(f: () => void): void {
+    this.listeners.push(f);
+  }
+
+  emit(): void {
+    for (const f of this.listeners) {
+      f();
+    }
+  }
+}
+
+const emitter = new Emitter();
+
+export function listen(f: () => void): void {
+  emitter.on(f);
+}
+
+export function emit(): void {
+  emitter.emit();
+}
+
+let loose: any = null;
+
+export function setLoose(f: () => void): void {
+  loose = f;
+}
+
+export function runLoose(): void {
+  loose();
+}
+
+let wrapped: (() => string) | null = null;
+
+export function setWrapped(f: () => void): void {
+  wrapped = (): string => {
+    f();
+    return "ran";
+  };
+}
+
+export function runWrapped(): string {
+  return wrapped === null ? "none" : wrapped();
+}
+
+export function twice(n: number): number {
+  return n * 2;
+}
+
+interface Runs {
+  run(): void;
+}
+
+export class Keeps<T> implements Runs {
+  constructor(private value: T, private use: (value: T) => void) {}
+
+  run(): void {
+    this.use(this.value);
+  }
+}
+
+let kept: Runs | null = null;
+
+export function keep(r: Runs): void {
+  kept = r;
+}
+
+export function runKept(): void {
+  kept?.run();
+}
+
+/** Runs `f`; a function its promise rejects with is called. */
+export async function attempt(f: () => Promise<void> throws unknown): Promise<void> {
+  try {
+    await f();
+  } catch (e) {
+    if (typeof e === "function") {
+      (e as any)();
+    }
+  }
+}
+
+/** An emitter of values. */
+export class Bus<T> {
+  private listeners: ((value: T) => void)[] = [];
+
+  on(f: (value: T) => void): void {
+    this.listeners.push(f);
+  }
+
+  emit(value: T): void {
+    for (const f of this.listeners) {
+      f(value);
+    }
+  }
+}
+
+export const bus = new Bus<string>();
+
+/** Runs `f`, and says that it did. */
+export function timed(f: () => void): string {
+  f();
+  return "timed";
+}
+
+/** Serves on the workers: installs a function of its own, which calls the listeners. */
+export class Server {
+  private onRequest: ((n: number) => void)[] = [];
+
+  on(f: (n: number) => void): void {
+    this.onRequest.push(f);
+  }
+
+  async start(n: number): Promise<number> {
+    const all = this.onRequest;
+    const inst = installOnWorkers((k: number): number => {
+      for (const f of all) {
+        f(k);
+      }
+      return all.length;
+    });
+    return await inst.spawnOn(0, async (f: (k: number) => number) => f(n));
+  }
+}

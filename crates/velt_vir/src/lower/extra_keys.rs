@@ -224,7 +224,7 @@ impl FnLower<'_, '_> {
 
     /// The names of the fields of the object type `ty`, in the order its objects list them: a new
     /// `string[]`, which the caller drops.
-    fn own_names(&mut self, ty: TyId) -> Place {
+    pub(super) fn own_names(&mut self, ty: TyId) -> Place {
         let names: Vec<String> = match self.plain_adt(ty) {
             Some((d, _)) => (self.cx.adt_def(d).fields.iter())
                 .map(|f| f.name.clone())
