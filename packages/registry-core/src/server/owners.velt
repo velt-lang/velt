@@ -1,70 +1,138 @@
 // registry-core (internal): `GET /api/v1/<name>/owners`, and `PUT`/`DELETE
-// /api/v1/<name>/owners/<user>`. Only an owner changes
-// the owners, only to users that exist, and the last owner stays.
+// /api/v1/<name>/owners/<user>`. Only an owner changes the owners (of a package under a root, the
+// root's owners too), only to users that exist, and the last owner stays. The owners of a name that
+// is a root alone (`acme`) are the root's, whether or not a package of that name is published.
 
-import { checkUserName, isValidDependencyName } from "../names";
+import { checkUserName, isRoot, isValidDependencyName } from "../names";
 import { PackageChange } from "../stores/package_change";
 import { PackageRecord } from "../stores/package_record";
-import { authorize, isPublished, ownerOf, writer } from "./access";
+import { RootChange } from "../stores/root_change";
+import { RootRecord } from "../stores/root_record";
+import { authorizeRecord, authorize, writer } from "./access";
 import { text } from "./answer";
 import { Caller } from "./caller";
-import { commitChange } from "./commit";
+import { backoff, commitChange, MAX_ATTEMPTS } from "./commit";
+import { purgeAfterWrite } from "./purge_after_write";
 import { Refusal } from "./refusal";
 import { RegistryStores } from "./registry_stores";
+import { holdRoot, rootRecord } from "./roots";
+
+function noPackage(name: string): Refusal {
+  return new Refusal(404, `no package \`${name}\``);
+}
+
+// The root `name` is, or the 404 when nobody has claimed it (under this spelling).
+async function claimedRoot(stores: RegistryStores, name: string): Promise<RootRecord> {
+  const root = await rootRecord(stores, name);
+  if (root == null || root.root != name) {
+    throw noPackage(name);
+  }
+  return root;
+}
 
 /** `GET /api/v1/<name>/owners`: one owner per line. */
 export async function listOwners(stores: RegistryStores, name: string): Promise<Response> {
-  if (!isValidDependencyName(name)) {
+  let owners: string[] = [];
+  if (isRoot(name)) {
+    owners = (await claimedRoot(stores, name)).owners;
+  } else if (!isValidDependencyName(name)) {
     return text(400, "invalid package name");
+  } else {
+    const record = await stores.db.record(name);
+    if (record == null) {
+      throw noPackage(name);
+    }
+    owners = record.owners;
   }
-  const record = await stores.db.record(name);
-  if (record == null) {
-    return text(404, `no package \`${name}\``);
-  }
-  return text(200, record.owners.map((o: string): string => `${o}\n`).join(""));
+  return text(200, owners.map((o: string): string => `${o}\n`).join(""));
 }
 
-// The change adding (`add`) or removing `user` as an owner of package `name`, from its record;
-// null when there is nothing to change.
-async function ownersChange(
+// `owners` of `name` with `user` added (`add`) or removed; null when there is nothing to change.
+async function changed(
   stores: RegistryStores,
-  record: PackageRecord | null,
-  caller: Caller,
+  owners: string[],
   name: string,
   user: string,
   add: bool,
-): Promise<PackageChange | null> {
-  if (record == null) {
-    throw new Refusal(404, `no package \`${name}\``);
-  }
-  if (caller.isAnyone()) {
-    throw new Refusal(400, "this registry has no users, so packages have no owners");
-  }
-  authorize(record, name, caller);
-  const owners = [...record.owners];
+): Promise<string[] | null> {
   if (add) {
     if (!(await stores.auth.isUser(user))) {
       throw new Refusal(404, `no user \`${user}\``);
     }
-    if (owners.includes(user)) {
+    return owners.includes(user) ? null : [...owners, user];
+  }
+  if (!owners.includes(user)) {
+    throw new Refusal(404, `\`${user}\` is not an owner of \`${name}\``);
+  }
+  if (owners.length == 1) {
+    throw new Refusal(409, `\`${user}\` is the last owner of \`${name}\`; add another owner first`);
+  }
+  return owners.filter((o: string): bool => o != user);
+}
+
+function needsUsers(caller: Caller): void {
+  if (caller.isAnyone()) {
+    throw new Refusal(400, "this registry has no users, so packages have no owners");
+  }
+}
+
+// Changes the owners of the root `name`; resolves to those it has then.
+async function changeRoot(
+  stores: RegistryStores,
+  req: Request,
+  name: string,
+  user: string,
+  add: bool,
+): Promise<string[]> {
+  for (let i: i64 = 0; i < MAX_ATTEMPTS; i++) {
+    // Each try asks who the caller is again: a token taken away meanwhile stops here.
+    const caller = await writer(stores, req);
+    const root = await claimedRoot(stores, name);
+    needsUsers(caller);
+    authorize(name, root.owners, root.owners, caller);
+    const owners = await changed(stores, root.owners, name, user, add);
+    if (owners == null) {
+      return root.owners;
+    }
+    if (await stores.db.commitRoot(new RootChange(name, root.revision, owners))) {
+      await purgeAfterWrite(stores, [`/api/v1/${name}/owners`]);
+      return owners;
+    }
+    await backoff(i);
+  }
+  throw new Refusal(503, `\`${name}\` is changing too often right now; try again`);
+}
+
+// Changes the owners of the package `name` under a root; resolves to those it has then.
+async function changePackage(
+  stores: RegistryStores,
+  req: Request,
+  name: string,
+  user: string,
+  add: bool,
+): Promise<string[]> {
+  let owners: string[] = [];
+  await commitChange(stores, name, [`/api/v1/${name}/owners`], async (
+    record: PackageRecord | null,
+  ): Promise<PackageChange | null> => {
+    const caller = await writer(stores, req);
+    if (record == null) {
+      throw noPackage(name);
+    }
+    needsUsers(caller);
+    const root = await rootRecord(stores, name);
+    authorizeRecord(record, root, name, caller);
+    const after = await changed(stores, record.owners, name, user, add);
+    owners = after ?? record.owners;
+    if (after == null) {
       return null;
     }
-    owners.push(user);
-  } else {
-    if (!owners.includes(user)) {
-      throw new Refusal(404, `\`${user}\` is not an owner of \`${name}\``);
-    }
-    if (owners.length == 1) {
-      throw new Refusal(
-        409,
-        `\`${user}\` is the last owner of \`${name}\`; add another owner first`,
-      );
-    }
-    owners.splice(owners.indexOf(user), 1);
-  }
-  const change = new PackageChange(name, record.revision, record.index);
-  change.owners = owners;
-  return change;
+    const change = new PackageChange(name, record.revision, record.index);
+    change.owners = after;
+    holdRoot(change, root);
+    return change;
+  });
+  return owners;
 }
 
 /** `PUT` (`add`) or `DELETE /api/v1/<name>/owners/<user>`. */
@@ -75,25 +143,17 @@ export async function changeOwners(
   user: string,
   add: bool,
 ): Promise<Response> {
-  if (!isValidDependencyName(name)) {
+  const root = isRoot(name);
+  if (!root && !isValidDependencyName(name)) {
     return text(400, "invalid package name");
   }
   const bad = checkUserName(user);
   if (bad != null) {
     return text(400, bad);
   }
-  await ownerOf(stores, req, name);
-  if (!(await isPublished(stores, name))) {
-    return text(404, `no package \`${name}\``);
-  }
-  let owners: string[] = [];
-  await commitChange(stores, name, [`/api/v1/${name}/owners`], async (
-    record: PackageRecord | null,
-  ): Promise<PackageChange | null> => {
-    // Each try asks who the caller is again: a token taken away meanwhile stops here.
-    const change = await ownersChange(stores, record, await writer(stores, req), name, user, add);
-    owners = change?.owners ?? record?.owners ?? [];
-    return change;
-  });
+  const owners =
+    root
+      ? await changeRoot(stores, req, name, user, add)
+      : await changePackage(stores, req, name, user, add);
   return text(200, `owners of \`${name}\`: ${owners.join(", ")}\n`);
 }
