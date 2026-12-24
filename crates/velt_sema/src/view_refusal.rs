@@ -515,6 +515,10 @@ impl Ctx<'_> {
         };
         let ((sa, ca), (sb, cb)) = (children(&ka), children(&kb));
         let same = match (&ka, &kb) {
+            // Whatever they reject with (`hir::Program::any_rejecting`).
+            (TyKind::Promise(x, _), TyKind::Promise(y, _)) if self.one_promise(*x) => {
+                self.one_shape(*x, *y, seen)
+            }
             _ if sa == sb => ca
                 .into_iter()
                 .zip(cb)
