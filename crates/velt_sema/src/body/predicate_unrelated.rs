@@ -9,8 +9,9 @@
 //! `TypeError`. Where every member is ruled out and one is an object type, the call may still be
 //! true: an object converted from an `any` to that member (`normalize(props.child)`) keeps the
 //! properties the member's type lacks (velt_vir `extra_keys.rs`), and the predicate asked for one.
-//! There the local reads as an `any`, through which they are found (#6105). With no object member
-//! that code does not run.
+//! There the local reads as the object it was converted from, as an `any` (std's `anyOriginal`,
+//! #6105): the one that has the members, and that a write goes to. With no object member that code
+//! does not run.
 
 use super::narrow::Fact;
 use super::FnCx;

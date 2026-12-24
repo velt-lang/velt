@@ -9,6 +9,7 @@ use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, ExprKind as H, LocalId, TyId, TyKind, UseMode};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
     pub(crate) fn local_expr(&mut self, l: LocalId, want: Want, span: Span) -> hir::Expr {
@@ -196,9 +197,12 @@ impl FnCx<'_, '_> {
             && self.cx.union_def(e.ty).is_some()
         {
             // `isFoo(x)` on a union no member of which is a `Foo` (`predicate_unrelated`): the
-            // value, as an `any`.
+            // object it was converted from, as an `any`, which has the members `Foo` asks for and
+            // is the one a write goes to in Node.
+            let span = e.span;
             let share = self.share_if_place(e);
-            return self.coerce(share, target);
+            let value = self.coerce(share, target);
+            return hooks::any_original(ty::Any::of(value)).emit(self, target, span);
         }
         if !self.downcast_applies(e.ty, target) {
             // `typeof x === "string"` on a `T | string` (`typeof_facts`).
