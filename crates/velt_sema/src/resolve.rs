@@ -622,6 +622,8 @@ impl Ctx<'_> {
             self.ty.intern(TyKind::Adt(object, args))
         } else if is_iface {
             self.ty.intern(TyKind::Dyn(d, args))
+        } else if let Some(view) = self.view_type(d, &args) {
+            view
         } else {
             self.ty.intern(TyKind::Adt(d, args))
         }
