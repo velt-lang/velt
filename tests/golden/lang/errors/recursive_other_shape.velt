@@ -1,0 +1,66 @@
+// Object types that hold themselves and differ in a field, at any depth, stay different types.
+interface A {
+  v: number;
+  next: A | null;
+}
+
+interface B {
+  v: string;
+  next: B | null;
+}
+
+interface C {
+  v: number;
+  next: C | undefined;
+}
+
+interface D {
+  v: number;
+  next?: D;
+}
+
+interface E {
+  v: number;
+  next: E | null;
+  extra: number;
+}
+
+interface G {
+  v: number;
+  next: H | null;
+}
+
+interface H {
+  v: string;
+  next: G | null;
+}
+
+const a: A = { v: 1, next: null };
+const b: B = a;
+const c: C = a;
+const d: D = a;
+const e: E = a;
+const g: G = a;
+console.log(b, c, d, e, g);
+
+interface Get<T> {
+  held: T;
+}
+
+interface Has<T> {
+  held: T;
+}
+
+interface Num {
+  of: Get<number>;
+  up: Num | null;
+}
+
+interface Str {
+  of: Has<string>;
+  up: Str | null;
+}
+
+const n: Num = { of: { held: 7 }, up: null };
+const s: Str = n;
+console.log(s);

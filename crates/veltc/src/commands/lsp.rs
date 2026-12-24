@@ -201,12 +201,12 @@ impl ProgramLoader for CliLoader {
     }
 
     fn resolve_module(&self, spec: &str, from: &Path) -> Option<PathBuf> {
-        // Only bare specifiers (dependencies, `paths` aliases, `#name`s) need a package graph: the one
+        // Only bare specifiers (dependencies, whose names may start with `velt/` as std's modules
+        // do, `paths` aliases, `#name`s) need a package graph: the one
         // already installed for a document that contains `from` (its own package or one of its
         // dependencies), as `load` resolves a dependency's imports. Nothing is installed here: a
         // dependency is never installed as a project of its own.
-        let bare =
-            !spec.starts_with("./") && !spec.starts_with("../") && !spec.starts_with("velt/");
+        let bare = !spec.starts_with("./") && !spec.starts_with("../");
         let graph = if bare {
             self.installed_graph(from)
         } else {

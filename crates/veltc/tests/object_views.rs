@@ -320,3 +320,42 @@ fn elements_are_views_only_where_a_write_may_reach_one() {
         "a write of an element needs a view"
     );
 }
+
+/// Uses of a view and of dynamic values beside it: its fields, its keys, `in`, `delete` and JSON.
+const ALONE: &str = "interface A { p: number; q?: string; r: number }
+interface B { p: number; q?: string }
+const a: A = { p: 1, q: \"q\", r: 2 };
+const b = a as unknown as B;
+b.p = 5;
+console.log(a.p, b.q, Object.keys(b).join(), \"q\" in b, Object.hasOwn(b, \"p\"), JSON.stringify(b));
+delete b.q;
+const u: any = a;
+delete u.q;
+console.log(a.q, (b as unknown) === a);
+";
+
+/// A view has no traps, so a program without `new Proxy` compiles none of what runs them: the
+/// traps' checks, `Reflect` and the array methods that run through a proxy, which more than
+/// doubled the code of a small program with one view.
+#[test]
+fn a_view_alone_compiles_no_trap() {
+    let traps = [
+        "P4langP5proxyP5trapsN12proxyOwnKeys",
+        "P4langP5proxyP5trapsN18proxyOwnDescriptor",
+        "P4langP5proxyP7reflectN7Reflect",
+        "P4langP5proxyP5arrayN",
+    ];
+    let vir = vir_of_source("alone", ALONE, true);
+    let view = "P4langP5proxyP4viewN7viewSet";
+    assert!(vir.contains(view), "no view is written: {view}");
+    for t in traps {
+        assert!(!vir.contains(t), "{t} in a program that makes no proxy");
+    }
+    // The same names in a program that makes one: the test looks for the right ones.
+    let proxied =
+        format!("{ALONE}const p = new Proxy(a, {{}});\nconsole.log(p.p, Object.keys(p));\n");
+    let vir = vir_of_source("proxied", &proxied, true);
+    for t in traps {
+        assert!(vir.contains(t), "{t} not in a program that makes a proxy");
+    }
+}

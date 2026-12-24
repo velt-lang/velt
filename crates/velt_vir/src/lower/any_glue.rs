@@ -11,6 +11,7 @@ use super::any_awaited::Awaits;
 use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
@@ -463,6 +464,16 @@ impl FnLower<'_, '_> {
                 self.ret_status(ST_OK);
             }
             TyKind::Tuple(es) => self.any_tuple_index(data, i, &outp, ty, &es),
+            // The unit there, or `undefined`, where the program's own code reads an element.
+            TyKind::Str
+                if self.cx.std_used(super::any_member::ANY_INDEX)
+                    && (self.cx).std_hook_callable(velt_common::std_hook!(any_string_index)) =>
+            {
+                let s = hooks::ty::Str::arg(Operand::Copy(Place::local(data)));
+                let i = hooks::ty::F64::arg(Operand::Copy(Place::local(i)));
+                hooks::any_string_index(self, s, i).emit_to(self, outp);
+                self.ret_status(ST_OK);
+            }
             TyKind::Adt(..) if self.is_regexp_match(ty) => self.any_index_match(data, i, &outp, ty),
             TyKind::Adt(d, _) if self.reflect_typed_array(d) => {
                 self.any_index_typed((data, i), &outp, ty, d)
