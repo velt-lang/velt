@@ -232,6 +232,7 @@ table! {
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",
     lang_record_any_syms => "lang/record/any_syms",
+    lang_record_defined_any => "lang/record/defined_any",
     lang_record_reflect => "lang/record/reflect",
     lang_record_symbol_in => "lang/record/symbol_in",
     lang_record_spread => "lang/record/spread",

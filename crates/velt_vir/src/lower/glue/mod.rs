@@ -104,6 +104,11 @@ pub(crate) enum Glue {
     FnName,
     /// `(code) -> u8`: what `console.log` calls the function with that code (fn_shapes.rs).
     FnKind,
+    /// `(code, out) -> bool`: the default of parameter `.0`, of the glue's type, of the arrow
+    /// with that code into `out`; false when it has none (fn_shapes.rs).
+    ArrowDefault(u32),
+    /// `(code) -> u32`: which of the defaults of `ArrowDefault` the arrow has, from 1, or 0.
+    ArrowCode(u32),
     Drop,
     Clone,
     Share,
@@ -338,6 +343,8 @@ impl Glue {
             Glue::FnLength => "fnlength",
             Glue::FnName => "fnname",
             Glue::FnKind => "fnkind",
+            Glue::ArrowDefault(_) => "arrowdefault",
+            Glue::ArrowCode(_) => "arrowcode",
             Glue::AnyNumeric => "anynumeric",
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
@@ -430,6 +437,8 @@ impl Glue {
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
+            Glue::ArrowDefault(_) => (vec![Ptr, Ptr], Bool),
+            Glue::ArrowCode(_) => (vec![Ptr], U32),
             Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyNumericArg => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
@@ -527,6 +536,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),
+            Glue::ArrowDefault(i) => lw.arrow_default_body(args[0], args[1], i, ty),
+            Glue::ArrowCode(i) => lw.arrow_code_body(args[0], i, ty),
             Glue::AnyNumeric => lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Asks),
             Glue::AnyNumericFits => {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Fits)

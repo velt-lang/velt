@@ -17,7 +17,8 @@
 //! its error is boxed into `*v` (any_threw.rs), which the write site routes as a call's, or
 //! `ST_FROZEN`: the field is one of a frozen object's (a freezable type's mark, frozen_mark.rs),
 //! left as it was, and the write site throws Node's `TypeError` (`frozen_key_fault`, a runtime
-//! fault a `catch` of that function takes), and so for `ST_FN_READ_ONLY`, `ST_FN_GETTER_ONLY` and
+//! fault a `catch` of that function takes) or, in `Reflect.set`, answers `false` (`anyTrySet`), and so
+//! for `ST_FROZEN_ADD`, a key the frozen object lacks, and so for `ST_FN_READ_ONLY`, `ST_FN_GETTER_ONLY` and
 //! `ST_FN_REDEFINE`: a function's property `Object.defineProperty` made refused the write. A getter without a setter stops in the slot itself with Node's `TypeError`.
 //!
 //! What each concrete type takes: fields of class instances and object types (not `readonly`
@@ -32,6 +33,7 @@ use super::any_glue::OBJECT_PROTO;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::FnLower;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -44,6 +46,8 @@ pub(super) const ST_MISSING: i128 = 3;
 /// The field is one of a frozen object's (`Object.freeze`, #2623, frozen_mark.rs): not written;
 /// the write site throws Node's `TypeError`.
 pub(super) const ST_FROZEN: i128 = 5;
+/// As [`ST_FROZEN`], of a key the frozen object doesn't have.
+pub(super) const ST_FROZEN_ADD: i128 = 9;
 /// A function's property that is not writable (`Object.defineProperty`, any_fn_props.rs): not
 /// written; the write site throws Node's `TypeError`.
 pub(super) const ST_FN_READ_ONLY: i128 = 6;
@@ -71,6 +75,39 @@ impl FnLower<'_, '_> {
         let vp = self.any_out(v);
         self.drop_glue(vp, any);
         self.ret_status(status);
+    }
+
+    /// The refusal of a write of field `i` of the frozen object of type `ty` at `vp`: one it
+    /// doesn't have (an optional field) can't be added.
+    fn any_set_refuse_frozen(&mut self, v: vir::Local, vp: &Place, ty: TyId, i: u32) {
+        if let Some(slot) = self.cx.presence_slot(ty, i) {
+            let mut flag = self.field_place(vp, ty, i);
+            if let Some(Proj::Field(x)) = flag.proj.last_mut() {
+                *x = slot;
+            }
+            let there = self.rvalue_temp(Ty::Bool, Rvalue::Use(Operand::Copy(flag)));
+            let absent = self.new_block();
+            self.when(there, absent);
+            self.any_set_refuse(v, ST_FROZEN);
+            self.switch_to(absent);
+            return self.any_set_refuse(v, ST_FROZEN_ADD);
+        }
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return self.any_set_refuse(v, ST_FROZEN);
+        };
+        // Another optional field is there while it holds a value (any_has.rs).
+        let fty = self.cx.member_ty(ty, i);
+        let optional = self.cx.adt_def(d).fields[i as usize].optional;
+        if optional && matches!(self.cx.kind(fty), TyKind::Option(..)) {
+            let fp = self.field_place(vp, ty, i);
+            let there = self.option_present(&fp, fty);
+            let absent = self.new_block();
+            self.when(there, absent);
+            self.any_set_refuse(v, ST_FROZEN);
+            self.switch_to(absent);
+            return self.any_set_refuse(v, ST_FROZEN_ADD);
+        }
+        self.any_set_refuse(v, ST_FROZEN);
     }
 
     /// `any_set_refuse` with `ST_UNSUPPORTED`, or (`keep`) that status with `*v` left as it is.
@@ -220,9 +257,7 @@ impl FnLower<'_, '_> {
             let next = self.on_key(key, name);
             let fty = self.cx.member_ty(ty, i as u32);
             let writable = !readonly.contains(name) && self.cx.any_unboxable(fty);
-            if writable {
-                self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN));
-            }
+            self.unless_frozen(&frozen, |s| s.any_set_refuse_frozen(v, &vp, ty, i as u32));
             if let Some((cell, value)) = self.cx.cell_field(ty, i as u32) {
                 self.any_set_cell(v, &vp, ty, i as u32, (fty, cell, value));
                 self.switch_to(next);
@@ -337,6 +372,10 @@ impl FnLower<'_, '_> {
         if self.added_props() {
             self.added_set(data, key, v, ty);
         }
+        // Nor is a key added to a frozen object.
+        if self.cx.extras_slot(ty).is_none() {
+            self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN_ADD));
+        }
         for name in OBJECT_PROTO {
             let next = self.on_key(key, name);
             self.any_set_refuse(v, ST_UNSUPPORTED);
@@ -432,6 +471,16 @@ impl FnLower<'_, '_> {
             return self.any_set_refuse_or_keep(v, keep);
         };
         self.refuse_kept_nothing(v, val, keep);
+        if let Some((_, plain)) = self.record_defined(data, ty) {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+            let x = ty::Any::arg(Operand::Copy(Place::local(v)));
+            hooks::record_defined_set(self, [val], this, k, x).emit(self);
+            let (p, any) = (self.any_out(v), self.cx.any_ty());
+            self.drop_glue(p, any);
+            self.ret_status(ST_OK);
+            self.switch_to(plain);
+        }
         let x = self.any_set_value(v, val);
         let slot = self.param_slot(val);
         self.store(slot.clone(), x);
@@ -516,6 +565,9 @@ impl FnLower<'_, '_> {
             // a fixed shape; other values come later.
             let st = if self.plain_adt(ty).is_some() && self.prelude_record(ty).is_none() {
                 self.any_index_as_key(Glue::AnySet, (data, i, v), ty);
+                let vp = self.any_value_place(data, ty);
+                let frozen = self.frozen_test(&vp, ty);
+                self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN_ADD));
                 ST_MISSING
             } else {
                 ST_UNSUPPORTED

@@ -6,8 +6,9 @@
 //! A class's fields are laid out while the program is collected, before any body can be checked.
 //! So a check that meets such fields collects the program with them unknown, checks their
 //! initializers alone ([`infer`]) and stops there: the check starts over with the types found
-//! (`rounds`), kept in a form that holds in another context ([`Kept`]). An initializer that needs
-//! another such field takes one more start. A field nothing more is found for is reported.
+//! (`rounds`), kept in a form that holds in another context ([`Kept`]). An initializer that reads
+//! another such field has that one checked first ([`demand`]); where it can't be, the next start
+//! knows it. A field nothing more is found for is reported.
 //!
 //! A `static` field needs none of this: it is a module constant, typed by its initializer on
 //! first use (`collect::constants`).
@@ -20,11 +21,12 @@ use velt_syntax::ast;
 
 use crate::anon::ShapeField;
 use crate::ctx::{Ctx, Item};
-use crate::defs::DefInfo;
+use crate::defs::{AdtInfo, DefInfo};
 use crate::hir::{AdtKind, DefId, Nothing, TyId, TyKind};
 
-/// How many times a check starts over for fields whose initializers need other such fields.
-const MAX_STARTS: u32 = 16;
+/// How deep initializers that need other such fields are checked in one another; one deeper is
+/// left to the next start.
+const MAX_NESTED: usize = 32;
 /// The most parts a type is kept with: one that refers to itself has no end written out.
 const MAX_PARTS: u32 = 4096;
 
@@ -65,7 +67,6 @@ enum Kept {
 #[derive(Clone, Default)]
 pub(crate) struct Found {
     types: Rc<FxHashMap<Span, Kept>>,
-    starts: u32,
 }
 
 // std's unit is saved without: its classes have no such field.
@@ -83,11 +84,24 @@ struct Pending<'m> {
     field: &'m ast::Field,
 }
 
+/// What checking a pending field's initializer gave.
+#[derive(Clone)]
+enum Checked {
+    /// It is being checked: a field it needs that needs it has no type of its own.
+    Now,
+    Found(Kept),
+    /// No type, with what it reported.
+    Open(Vec<Diagnostic>),
+}
+
 /// This check's state (module docs).
 #[derive(Clone, Default)]
 pub(crate) struct FieldInference<'m> {
     found: Found,
     pending: Vec<Pending<'m>>,
+    /// While [`infer`] runs: what the pending fields' initializers gave, the one of a field not
+    /// in there is not checked yet.
+    checked: FxHashMap<Span, Checked>,
     /// [`infer`] found more: the check starts over with this.
     next: Option<Found>,
     /// What the initializers no type was found for reported ([`report_errors`]).
@@ -168,28 +182,28 @@ pub(crate) fn field_type<'m>(
 /// Once the program is collected: finds the types of the fields still unknown. When some were
 /// found the check is to start over ([`starts_over`]); the others are reported otherwise.
 pub(crate) fn infer(cx: &mut Ctx) {
-    let pending = std::mem::take(&mut cx.field_inference.pending);
-    if pending.is_empty() {
+    if cx.field_inference.pending.is_empty() {
         return;
     }
+    for i in 0..cx.field_inference.pending.len() {
+        check(cx, i);
+    }
+    let pending = std::mem::take(&mut cx.field_inference.pending);
+    let mut checked = std::mem::take(&mut cx.field_inference.checked);
     let mut types: FxHashMap<Span, Kept> = (*cx.field_inference.found.types).clone();
     let had = types.len();
     let mut open = vec![];
     for p in &pending {
-        let from = cx.diags.len();
-        let found = type_of(cx, p);
-        // The initializer is checked again, with the type found or as one with errors.
-        let errors = cx.diags.split_off(from);
-        match found {
-            Some(k) => drop(types.insert(p.field.name.span, k)),
-            None => open.push((p, errors)),
+        match checked.remove(&p.field.name.span) {
+            Some(Checked::Found(k)) => drop(types.insert(p.field.name.span, k)),
+            Some(Checked::Open(errors)) => open.push((p, errors)),
+            Some(Checked::Now) | None => open.push((p, vec![])),
         }
     }
-    let starts = cx.field_inference.found.starts + 1;
-    if types.len() > had && starts <= MAX_STARTS {
+    // Each start finds a type at least, so there are no more of them than fields.
+    if types.len() > had {
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
-            starts,
         });
         return;
     }
@@ -206,6 +220,51 @@ pub(crate) fn infer(cx: &mut Ctx) {
             p.field.ty.span,
         );
     }
+}
+
+/// Checks the initializer of pending field `i`, unless it was or is being checked.
+fn check(cx: &mut Ctx, i: usize) {
+    let p = cx.field_inference.pending[i].clone();
+    let at = p.field.name.span;
+    if cx.field_inference.checked.contains_key(&at) {
+        return;
+    }
+    cx.field_inference.checked.insert(at, Checked::Now);
+    let from = cx.diags.len();
+    let depth = std::mem::take(&mut cx.fn_value_depth);
+    let found = type_of(cx, &p);
+    cx.fn_value_depth = depth;
+    // The initializer is checked again, with the type found or as one with errors.
+    let errors = cx.diags.split_off(from);
+    let result = match found {
+        Some(k) => Checked::Found(k),
+        None => Checked::Open(errors),
+    };
+    cx.field_inference.checked.insert(at, result);
+}
+
+/// An initializer [`infer`] checks, or a function it calls, reads field `name` of class `d`, whose
+/// type is not known: when it is a pending one, its own initializer is checked first. Whether the
+/// field may have a type now.
+pub(crate) fn demand(cx: &mut Ctx, d: DefId, name: &str) -> bool {
+    let nested = cx.field_inference.checked.values();
+    let nested = nested.filter(|c| matches!(c, Checked::Now)).count();
+    if nested == 0 || nested > MAX_NESTED {
+        return false;
+    }
+    let field = cx.adt(d).into_iter().flat_map(|a| &a.fields);
+    let Some(at) = field.filter(|f| f.name == name).map(|f| f.span).next() else {
+        return false;
+    };
+    let mut pending = cx.field_inference.pending.iter();
+    let Some(i) = pending.position(|p| p.field.name.span == at) else {
+        return false;
+    };
+    if cx.field_inference.checked.contains_key(&at) {
+        return false;
+    }
+    check(cx, i);
+    matches!(cx.field_inference.checked.get(&at), Some(Checked::Found(_)))
 }
 
 /// Reports the errors of initializers without a type that their check as a field's value, once
@@ -234,10 +293,44 @@ fn type_of(cx: &mut Ctx, p: &Pending) -> Option<Kept> {
     let at = p.field.name.span;
     let module = cx.adt(p.class)?.module;
     let ty = cx.read_kept(&kept, module)?;
-    if let Some(f) = (cx.adt_mut(p.class).fields.iter_mut()).find(|f| f.span == at) {
-        (f.ty, f.declared) = (ty, ty);
+    // The subclasses hold it too: of a generic class, at arguments the next start applies.
+    let generic = cx.adt(p.class)?.generics.len() > 0;
+    let holders: Vec<DefId> = (0..cx.info.len() as u32).map(DefId).collect();
+    for d in holders {
+        let holds = |a: &AdtInfo| a.fields.iter().any(|f| f.span == at);
+        if d != p.class && (generic || !cx.adt(d).is_some_and(holds)) {
+            continue;
+        }
+        for f in cx.adt_mut(d).fields.iter_mut().filter(|f| f.span == at) {
+            (f.ty, f.declared) = (ty, ty);
+        }
+    }
+    let holds = |i: &DefInfo| matches!(i, DefInfo::Adt(a) if a.base.is_some() && a.fields.iter().any(|f| f.span == at));
+    let subclasses: Vec<DefId> = (cx.info.iter().enumerate())
+        .filter(|(_, i)| holds(i))
+        .map(|(i, _)| DefId(i as u32))
+        .collect();
+    for d in subclasses {
+        let Some(ty) = inherited_type(cx, d, p.class, ty) else {
+            continue;
+        };
+        if let Some(f) = (cx.adt_mut(d).fields.iter_mut()).find(|f| f.span == at) {
+            (f.ty, f.declared) = (ty, ty);
+        }
     }
     Some(kept)
+}
+
+/// The type a field of `class` of type `ty` has in `d`, a class below it: a subclass's fields
+/// were copied from its base class while the type was unknown.
+fn inherited_type(cx: &mut Ctx, d: DefId, class: DefId, ty: TyId) -> Option<TyId> {
+    let base = cx.adt(d)?.base?;
+    let (above, args) = cx.class_of(base)?;
+    let ty = match above == class {
+        true => ty,
+        false => inherited_type(cx, above, class, ty)?,
+    };
+    Some(cx.subst(ty, &args))
 }
 
 impl Ctx<'_> {

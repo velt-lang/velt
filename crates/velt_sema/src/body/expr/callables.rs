@@ -424,6 +424,6 @@ fn strip_assertions(e: &ast::Expr) -> &ast::Expr {
     }
 }
 
-fn is_top(t: &ast::TypeExpr) -> bool {
+pub(super) fn is_top(t: &ast::TypeExpr) -> bool {
     matches!(&t.kind, ast::TypeExprKind::Named { path, args } if args.is_empty() && path.len() == 1 && matches!(path[0].name.as_str(), "unknown" | "any"))
 }

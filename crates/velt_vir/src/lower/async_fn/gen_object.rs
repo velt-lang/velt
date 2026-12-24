@@ -15,11 +15,12 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 use super::AsyncInfo;
 use crate::lower::glue::VtableKey;
 use crate::lower::operand::proj;
+use crate::lower::record::{self, Say as _};
 use crate::lower::{ice, Cx, FnLower, Work};
 use crate::vir::BinOp;
 use crate::vir::{
-    self, AggId, AggLayout, Const, Function, Local, Operand, Place, Proj, Rvalue, StaticData,
-    StaticId, Terminator, Ty,
+    self, AggId, Const, Function, Local, Operand, Place, Proj, Rvalue, StaticData, StaticId,
+    Terminator, Ty,
 };
 
 /// Qualified names of the prelude's generator classes (std/prelude/iter.velt).
@@ -77,12 +78,12 @@ impl Cx<'_> {
         let (size, _) = self.size_align(Ty::Agg(info.state));
         fields.push((Ty::Agg(info.state), off as u32));
         let name = &self.fn_def(def).name;
-        self.push_agg(AggLayout {
-            name: format!("{name} generator"),
-            size: (off as u32 + size).next_multiple_of(8),
-            align: 8,
-            fields,
-        })
+        let size = (off as u64 + u64::from(size)).next_multiple_of(8);
+        let fields = (fields.into_iter())
+            .map(|(t, at)| (t, u64::from(at)))
+            .collect();
+        let l = self.checked_layout(format!("{name} generator"), size, 8, fields);
+        self.push_agg(l)
     }
 
     /// For instance `def<targs>` whose state is aligned beyond the object's 8 bytes (an
@@ -121,9 +122,11 @@ impl Cx<'_> {
 
     /// The table of instance `def<targs>` (built once per lowering pass).
     fn gen_table(&mut self, def: DefId, targs: &[TyId], info: &AsyncInfo) -> StaticId {
+        record::named("generator", || (def, targs).say());
         if let Some(&s) = self.lay.gen_tables.get(&(def, targs.to_vec())) {
             return s;
         }
+        let _apart = record::apart();
         let close = self.func(Work::AsyncDrop(def, targs.to_vec()));
         let free = self.func(Work::GenFree(def, targs.to_vec()));
         let mut relocs = vec![
