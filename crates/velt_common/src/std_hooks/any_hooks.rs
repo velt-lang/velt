@@ -131,6 +131,9 @@ macro_rules! with_any_hooks {
             record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
             /// Whether a key a record held as an `any` lacks is a member it inherits (`velt_vir` `any_record.rs`).
             record_inherits => lang_hooks_record, "recordInherits", sig(<A>(&Record(string, A), &string) -> bool), lowered;
+            /// `r[k] = v` of the program with a key known only at run time, which may be `__proto__` (`velt_vir` `any_proto_key.rs`).
+            record_assign => lang_hooks_record, "recordAssign", sig(<A>(&mut Record(string, A), move string, move A) -> void), lowered;
+            record_keeps_prototype => lang_hooks_record, "recordKeepsPrototype", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             /// `KEY in x` of a record held as an `any`, with a well-known symbol (`velt_vir` `any_has.rs`).
             record_symbol_in => lang_record_symbol_in, "recordSymbolIn", sig(<A>(&Record(string, A), symbol) -> bool), lowered;
             /// The value of a symbol key of a record an object is filled from (`velt_vir` `any_record.rs`).

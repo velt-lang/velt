@@ -30,3 +30,7 @@ pub struct LocalDef {
     pub cursor: bool,
     pub span: Span,
 }
+
+/// The name of the temporary a record literal is built in: no other value holds the record while its
+/// keys are written, and those writes define keys, where `r[k] = v` may set the prototype.
+pub const FRESH_RECORD: &str = "<record literal>";

@@ -11,9 +11,11 @@ import {
   RECORD_FROM_MAP,
   RECORD_HAS,
   RECORD_IS_NULL_PROTO,
+  RECORD_SET,
 } from "velt/lang/hooks/keys";
 import { recordViewIn, recordViewIs, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
+import type { Owned } from "velt/lang/intrinsics/modes";
 
 /** `a === b` on prototypes (or `null`, a prototype-less object's). */
 export function prototypeSame(a: ObjectPrototype | null, b: ObjectPrototype | null): bool {
@@ -79,13 +81,38 @@ export function recordInMaybeNullProto<V>(key: string, r: Record<string, V>): bo
 }
 
 /**
- * `r[key]` through `any` gave `undefined`, `key` one of `objectPrototypeKey`'s names: is it the
- * inherited member that was meant, and not an own key that holds `undefined` or a record made by
- * `Object.create(null)` (velt_vir any_record.rs)?
+ * Is `key`, one of `objectPrototypeKey`'s names, a member `r` inherits: no own key of `r`, which
+ * `Object.create(null)` didn't make (velt_vir any_record.rs)?
  */
 @cold
 export function recordInherits<V>(r: Record<string, V>, key: string): bool {
   return !(r[RECORD_HAS](key) || r[RECORD_IS_NULL_PROTO]());
+}
+
+/**
+ * `r[k] = v` in the program, `k` known only at run time (velt_vir any_proto_key.rs). In JavaScript
+ * a number, a string or another value that is no object, written to `__proto__` of an object that
+ * has no such key, does nothing. A spread, `Object.fromEntries` and a literal's `[k]: v` define the
+ * key instead: they call `[RECORD_SET]`.
+ */
+export function recordAssign<V>(r: Record<string, V>, k: string, v: Owned<V>): void {
+  if (strByteLen(k) == 9 && setsNothing(r, k, v)) {
+    return;
+  }
+  r[RECORD_SET](k, v);
+}
+
+/** Does `r[k] = v` do nothing (`recordAssign`)? */
+@cold
+function setsNothing<V>(r: Record<string, V>, k: string, v: V): bool {
+  const t = typeof v;
+  return t !== "object" && t !== "function" && recordKeepsPrototype(r, k);
+}
+
+/** Is `r[k] = v` a write of `r`'s prototype and not of a key? (A write of a view is its source's.) */
+@cold
+export function recordKeepsPrototype<V>(r: Record<string, V>, k: string): bool {
+  return k == "__proto__" && !recordViewIs(r) && recordInherits(r, k);
 }
 
 /**

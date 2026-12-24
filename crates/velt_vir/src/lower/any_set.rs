@@ -479,6 +479,7 @@ impl FnLower<'_, '_> {
             self.ret_status(ST_OK);
             self.switch_to(plain);
         }
+        self.record_set_proto((data, key, v), ty, val);
         let x = self.any_set_value(v, val);
         let slot = self.param_slot(val);
         self.store(slot.clone(), x);

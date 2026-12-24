@@ -59,7 +59,7 @@ pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
 pub use fresh::{FnShape, FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use intrinsic::Intrinsic;
-pub use local_def::LocalDef;
+pub use local_def::{LocalDef, FRESH_RECORD};
 pub use modes::{failed_conversion, Conversion, PassMode, ThisUse, UseMode};
 pub use module_state::{CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;

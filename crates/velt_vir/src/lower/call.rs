@@ -216,6 +216,7 @@ impl FnLower<'_, '_> {
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
         let refusable = self.refusable_set(def, &modes, args, &argv);
+        let refusable = refusable.or_else(|| self.proto_safe_set(def, &modes, args, &argv));
         let routed = match refusable {
             Some(_) => None,
             None => self.record_routed(def, &modes, args, &argv, ret),
