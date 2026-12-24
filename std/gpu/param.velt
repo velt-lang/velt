@@ -31,8 +31,12 @@ export struct GpuParam {
    */
   perRun: u32;
   /**
-   * It has to come from the uniform block, being part of a condition under which the function reads a
-   * texture with `sample`: from the vertices it could differ between two pixels. Always a struct.
+   * It has to be the same for every pixel of a draw, being part of a condition under which the function
+   * reads a texture with `sample`: a struct, a number or a `bool`. The compiler can't see where a
+   * library takes it from, so this is the library's to keep: pass it from the uniform block or, a
+   * number or `bool`, from a constant of the pipeline (`override`), and throw an error where the
+   * caller binds it to something that comes from the vertices or is read from a buffer. The graphics
+   * card refuses the pipeline otherwise, or takes the wrong level.
    */
   uniform: bool;
   /** Marked `@index`: the graphics card gives it, not the caller. */

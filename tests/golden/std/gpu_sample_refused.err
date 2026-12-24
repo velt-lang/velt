@@ -1,28 +1,28 @@
 gpu_sample_refused.velt:22:5: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
-  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of the structs, numbers and `bool`s the marked function takes is the same for every pixel
   = note: `by_place` is marked `@gpu`
 
 gpu_sample_refused.velt:30:3: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
   gpu_sample_refused.velt:12:3: read here
-  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
-  = note: `by_number` is marked `@gpu`
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of the structs, numbers and `bool`s the marked function takes is the same for every pixel
+  = note: `by_both` is marked `@gpu`
 
 gpu_sample_refused.velt:41:3: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
-  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of the structs, numbers and `bool`s the marked function takes is the same for every pixel
   = note: `behind_a_return` is marked `@gpu`
 
 gpu_sample_refused.velt:51:27: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
   gpu_sample_refused.velt:12:3: read here
-  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of the structs, numbers and `bool`s the marked function takes is the same for every pixel
   = note: `by_what_was_read` is marked `@gpu`
 
 gpu_sample_refused.velt:59:25: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
-  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of the structs, numbers and `bool`s the marked function takes is the same for every pixel
   = note: `in_a_loop` is marked `@gpu`
 
 gpu_sample_refused.velt:69:3: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
   gpu_sample_refused.velt:12:3: read here
-  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of the structs, numbers and `bool`s the marked function takes is the same for every pixel
   = note: `of_an_array` is marked `@gpu`
 
 gpu_sample_refused.velt:75:5: error: this reads a texture with `sample`, in a loop whose turns are the runs: this can't run on the graphics card
