@@ -591,7 +591,7 @@ impl FnCx<'_, '_> {
                     ast::PatternKind::Object { fields, rest: None } if object => {
                         match fields.as_slice() {
                             [(k, p)] if matches!(p.kind, ast::PatternKind::Ident(_)) => {
-                                member_of(&source, k)
+                                member_of(&part, k)
                             }
                             _ => None,
                         }
