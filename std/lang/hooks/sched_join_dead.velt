@@ -276,8 +276,8 @@ export function check(j: usize, polled: bool): void {
   // in a join (an outer `Promise.all` over functions that each await one) or shared (the inputs of
   // `Promise.allSettled` are): that one is looked at next, as at the end of a run of it (`after`).
   // Still referenced by its owner and its task, it outlives the drop.
-  // One its owner dropped has one reference less, and is given up there: with it the join, which
-  // nothing touches after this.
+  // One its owner dropped has one reference less, and is woken there, to be given up by its next
+  // run, with the join.
   let outer = false;
   let joined: usize = 0;
   if (a !== 0 && m.ld(a) === t.main() + t.E_NODE_VT) {
@@ -453,7 +453,7 @@ function after(n: usize): void {
   if ((fl & nd.DETACHED) !== 0) {
     // Its owner dropped it, and a promise below gave its waker back (`chained`): nothing but its
     // task's reference may be left (sched_node_lost.velt `dropped`).
-    lost.dropped(m.ld(n + nd.N_TASK), n);
+    lost.dropped(n);
     return;
   }
   const w = m.load(n + aw.N_AWAITER);
