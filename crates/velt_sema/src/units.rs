@@ -255,6 +255,8 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // the analyses that ask which std code the program has take what lazy std would have
         // loaded for it, as the app's stage of `VELT_UNITS=2` does, not all of std (#5128).
         cx.both_std_end = cx.defs.len() as u32;
+        // Asked for by std's bodies, before the program's constants had types.
+        cx.symbol_members = None;
         cx.unit_sums.places = cx.info.iter().map(place).collect();
         cx.unit_sums.slots = slots(cx);
         cx.freeze_defs();
@@ -275,6 +277,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         cx.move_seed_defs(cx.info.len());
         let from = crate::collect::collect_app(cx, &app);
         cx.collected_defs = cx.defs.len();
+        cx.move_hints(from.defs as usize);
         crate::decorators::check(cx, from.defs);
         crate::global_this::declare(cx);
         // What a check that expects views demands, as a whole-program check does before its

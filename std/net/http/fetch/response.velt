@@ -305,7 +305,7 @@ export class Response {
    * match). Velt has no `any`: name the type, `await res.json<User[]>()`, or annotate the
    * variable that receives it.
    */
-  async json<T>(): Promise<T, IoError | AbortError | JsonError> {
+  async json<T = any>(): Promise<T, IoError | AbortError | JsonError> {
     return JSON.parse<T>(await this.text());
   }
 

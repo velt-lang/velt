@@ -31,6 +31,8 @@ enum Shape {
     /// Between the first and the second check: a branch out (`cur == 7` returns 50) and a check
     /// of another array (`cur < 1000`, failing returns 60), as a tree's descent has.
     Interleaved,
+    /// The checks take turns between two arrays, of the lengths `len` and `len ^ 1`.
+    TwoArrays,
 }
 
 /// `main(len: u64, cur: i64)` with one check per offset in `ks`.
@@ -65,7 +67,12 @@ fn program(ks: &[i128], shape: Shape) -> Program {
     for (i, &k) in ks.iter().enumerate() {
         let b = blocks[i];
         if i == 0 {
-            fb.assign(b, other, Rvalue::Use(copy_local(len)));
+            let longer = i128::from(shape == Shape::TwoArrays);
+            fb.assign(
+                b,
+                other,
+                bin(BinOp::BitXor, copy_local(len), int(longer, Ty::U64)),
+            );
             fb.assign(b, h, Rvalue::AddrOf(Place::local(hv)));
             fb.push(
                 b,
@@ -102,7 +109,8 @@ fn program(ks: &[i128], shape: Shape) -> Program {
             fb.assign(b, ix, Rvalue::Cast(copy_local(t), Ty::U64));
         }
         let l = fb.local(Ty::U64);
-        let src = if i == 1 && shape == Shape::OtherLength {
+        let turn = shape == Shape::TwoArrays && i % 2 == 1;
+        let src = if turn || (i == 1 && shape == Shape::OtherLength) {
             other
         } else {
             len
@@ -279,6 +287,16 @@ fn a_branch_out_and_another_array_s_check_between_stay() {
             "len={len} cur={cur}"
         );
     }
+}
+
+#[test]
+fn two_arrays_in_turn_are_a_chain_each() {
+    let before = program(&[0, 0, 1, 1, 2, 2], Shape::TwoArrays);
+    let mut after = before.clone();
+    assert!(optimize(&mut after));
+    // The second array's chain is in the copy made for the first's.
+    assert_eq!(ge_tests(&after.funcs[0]), 2);
+    same_behaviour(&before, &after, false);
 }
 
 #[test]
