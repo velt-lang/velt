@@ -472,6 +472,38 @@ says where each field lies, by its name in Velt.
 Not yet: a struct as the result of the function `gpuCode` is called with, a table of the module, and
 compared as a whole.
 
+### Vectors
+
+`Vec2f`, `Vec3f` and `Vec4f` of velt/gpu are `struct`s of `f32`, called `x`, `y`, `z` and `w`:
+
+```ts ignore
+import { vec3f } from "velt/gpu";
+import type { Vec3f } from "velt/gpu";
+
+function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
+  const next = at + speed * dt;
+  return next.y < 0 ? next * vec3f(1, -0.5, 1) : next.clamp(-10, 10);
+}
+```
+
+- **Made** by `vec3f(x, y, z)`, of a smaller one, `vec3f(v.xy, z)`, `vec4f(v.xyz, w)`, of one number,
+  `Vec3f.splat(0)`, or written out, `{ x: 0, y: 1, z: 0 }`. `.xy`, `.zw` and `.xyz` read a smaller one.
+- **`+ - * /` work part by part**, as in WGSL: `a * b` is a vector, `a.dot(b)` the sum of its parts.
+  With a number on either side the compiler splats it, by the rule of velt/simd: a literal takes the
+  type, a variable has to be an `f32`. So there is one method for an operator, and none takes a union
+  of a vector and a number, which a debug build would take apart in each call.
+- **Methods**, not functions, so one import is enough: `dot`, `cross`, `length()`, `distance`,
+  `normalize`, `reflect`; and part by part `min`, `max`, `clamp`, `mix`, `step`, `pow`, each with a
+  vector or a number, `abs`, `floor`, `fract`, `sqrt` and `exp`.
+- **In memory** they are their numbers, 8, 12 and 16 bytes aligned to 4, in an array and in another
+  struct. WGSL aligns its own vectors to 8 and 16. Nothing is padded for that where a program would
+  see it.
+- **`normalize` of a zero vector** is `NaN` in each part on the processor, and undefined there.
+- **`clamp` with `low` above `high`** gives `high`.
+
+The compiler knows them by where they are defined, never by a name or by their fields: a program's
+own `struct Vec3` is a struct like any other, on both sides.
+
 ### What may be written
 
 - `f32`, `i32`, `u32` and `bool`, and structs of them (above); `T[]` of these but `bool`, as a
@@ -748,7 +780,7 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 These extend the design without changing it:
 
-- **Vectors and matrices** of velt/gpu that print as the graphics card's own (`vec3<f32>`).
+- **Vectors as the graphics card's own type** (`vec3<f32>`) in the text. **Matrices.**
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
 - **Textures and samplers** as further kinds of parameters, and what a pixel function returns.
