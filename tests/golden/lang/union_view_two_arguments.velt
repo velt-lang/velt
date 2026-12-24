@@ -1,0 +1,49 @@
+// One object literal held as `any` and cast to one union at several type arguments: each cast's
+// `match`, a generic method of the members' parent interface, gets that union's functions
+// (#6285).
+interface Arms<T, R> {
+  pending?: () => R;
+  ready: (v: T) => R;
+}
+interface Base<T> {
+  match<R>(arms: Arms<T, R>): R | undefined;
+}
+interface Pending<T> extends Base<T> {
+  readonly state: "pending";
+  readonly value: null;
+}
+interface Ready<T> extends Base<T> {
+  readonly state: "ready";
+  readonly value: T;
+}
+type State<T> = Pending<T> | Ready<T>;
+
+function make(v: unknown): any {
+  let st: "pending" | "ready" = "pending";
+  return {
+    get state() {
+      return st;
+    },
+    get value() {
+      return v;
+    },
+    match(arms: Arms<unknown, unknown>) {
+      const was = st;
+      st = "ready";
+      return was === "pending" ? arms.pending?.() : arms.ready(v);
+    },
+  };
+}
+
+// `match` is never called at `unknown`.
+const other = make(true) as State<unknown>;
+console.log(other.state);
+
+const a = make({ ok: "x" }) as State<{ ok: string }>;
+const b = make(3) as State<number>;
+for (let i = 0; i < 2; i++) {
+  console.log(a.match({ ready: (v) => v.ok }));
+  console.log(b.match({ pending: () => 0, ready: (v) => v + 1 }));
+  console.log(a.match({ pending: () => 1, ready: (v) => v.ok.length }));
+}
+console.log(a.state, b.state, b.value);
