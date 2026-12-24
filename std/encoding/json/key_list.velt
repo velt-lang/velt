@@ -96,3 +96,19 @@ export function jsonKeyLeftOut(name: string): bool {
   }
   return true;
 }
+
+/** The members this thread's property list names, in its order; null when no list applies. */
+export function jsonKeysListed(): string[] | null {
+  const p = KEY_LIST.get() as usize;
+  if (p == 0) {
+    return null;
+  }
+  const keys: string[] = [];
+  // SAFETY: `p` is the block `jsonKeyListBegin` filled, alive until `jsonKeyListEnd`.
+  const n = unsafe { addressLoad<u64>(p) } as usize;
+  for (let i: usize = 0; i < n; i++) {
+    // SAFETY: string `i` of that block, copied.
+    keys.push(unsafe { strAt(p + 8 + i * STR_BYTES) });
+  }
+  return keys;
+}

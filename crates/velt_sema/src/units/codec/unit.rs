@@ -121,6 +121,8 @@ unit_fields! {
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         never_call_memo,
         missing_hooks,
+        // The syntax of defaults, which a unit's functions don't keep.
+        generic_defaults, defaults_open, adding,
         kept_demand,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
@@ -160,7 +162,8 @@ unit_fields! {
         literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         unless_converts, converted_results,
-        in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
+        in_shared, texts_written, crossing_callbacks, matching_context, match_walk, checking, ret_checks,
+        overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
@@ -210,6 +213,12 @@ mod fresh {
     impl<T> Fresh for Option<T> {
         fn shape(&self) -> String {
             format!("some: {}", self.is_some())
+        }
+    }
+
+    impl Fresh for crate::infer::MatchWalk {
+        fn shape(&self) -> String {
+            self.known.shape()
         }
     }
 
