@@ -445,6 +445,13 @@ impl FnLower<'_, '_> {
                 Some(self.cx.holds_dynamic(t))
             }
             hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsString),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                Some(matches!(self.cx.kind(t), velt_sema::hir::TyKind::Str))
+            }
+            hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsDynamicOrClass),
                 args,
             } => {

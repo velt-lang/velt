@@ -143,6 +143,9 @@ macro_rules! with_string_hooks {
             /// The hash a string key is stored under (`Map`, `Set`, `Record` keys).
             str_hash => lang_hooks_str_key, "strHash", sig((&string) -> u64), lowered,
                 bench("map_get_utf8");
+            /// The hash by which a map with a secret of its own places a string key.
+            str_hash_by_secret => lang_hooks_str_key, "strHashBySecret",
+                sig((&string, u64) -> u64), lowered, bench("map_get_utf8");
 
             // velt/lang/hooks/str_order: the order of strings (#2196), which lowering calls for a
             // comparison (`StrOrder`) and the prelude's `compareTo` by role.

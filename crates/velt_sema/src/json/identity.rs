@@ -139,6 +139,8 @@ impl Looks<'_> {
                     Intrinsic::WeakRefNew => (Seen::Key, &args[..]),
                     // Hashing a key of std's `Map` (and so `Set`).
                     Intrinsic::Hash => (Seen::Key, &args[..]),
+                    // The secret, a number, comes second.
+                    Intrinsic::HashBySecret => (Seen::Key, args.get(..1).unwrap_or(&[])),
                     _ => return,
                 };
                 for a in keys {

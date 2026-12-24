@@ -146,6 +146,7 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::KeyEq
             | Intrinsic::IncludesEq
             | Intrinsic::Hash
+            | Intrinsic::HashBySecret
             | Intrinsic::Clone
             | Intrinsic::AnyStrictEq
             | Intrinsic::AnyLooseEq

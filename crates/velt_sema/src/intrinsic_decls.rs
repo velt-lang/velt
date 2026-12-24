@@ -42,6 +42,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyPromise", Op(I::AnyPromise)),
     ("anyIsPromise", Op(I::AnyIsPromise)),
     ("holdsDynamic", Op(I::HoldsDynamic)),
+    ("holdsString", Op(I::HoldsString)),
     ("anyIsList", Op(I::AnyIsList)),
     ("anyProxyTarget", Op(I::AnyProxyTarget)),
     ("anyZeroSign", Op(I::AnyZeroSign)),
@@ -80,6 +81,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("atomicStore", Op(I::AtomicStore)),
     // compare.velt
     ("hash", Op(I::Hash)),
+    ("hashBySecret", Op(I::HashBySecret)),
     ("includesEq", Op(I::IncludesEq)),
     ("keyEq", Op(I::KeyEq)),
     ("keyOf", Op(I::KeyOf)),

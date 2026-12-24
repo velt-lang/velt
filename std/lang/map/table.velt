@@ -10,15 +10,18 @@ import {
   dropMayDispose,
   hash,
   holdsNull,
+  holdsString,
   keyEq,
   keyOf,
+  needsDrop,
   noInline,
   nullAs,
   share,
 } from "velt/lang/intrinsics";
 import { bitAt, place, shiftIn } from "velt/lang/map/slots";
+import { LOOK_EVERY, mapLook, mapPlace, mapWatch, ONE_SPREAD, SPREAD } from "velt/lang/map/spread";
 import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
-import { FIB, INITIAL_SLOTS, MAX_ENTRIES, POS_MASK } from "velt/lang/map/layout";
+import { FIB, INITIAL_SLOTS, MAX_ENTRIES, MAX_SLOTS, POS_MASK } from "velt/lang/map/layout";
 
 /**
  * Backward-shift deletion: moves the rest of the probe cluster one slot left until an empty
@@ -50,6 +53,9 @@ export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
       capacity = capacity * 2;
     }
   }
+  if (capacity > MAX_SLOTS) {
+    tooMany();
+  }
   const slots: u64[] = arrayZeroed(capacity);
   let bits: u64 = 0;
   let c = capacity;
@@ -57,7 +63,7 @@ export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
     c = c >> 1;
     bits++;
   }
-  const shift = 64 - bits;
+  const shift = (64 - bits) | (m.shift & SPREAD);
   for (let s: usize = 0; s < m.slots.length; s++) {
     const w = m.slots[s];
     if (w != 0) {
@@ -185,20 +191,26 @@ export function mapForgetEntries<K, V>(m: Map<K, V>) {
   m.renumbers++;
 }
 
+/** Out of line: inlined, the message would keep `mapResize` from its place in `set`. */
+@noInline
+function tooMany() {
+  panic("Map: too many entries");
+}
+
 /** Appends a new entry; `s` is `lookup`'s miss result for `key`. */
 export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) {
   m.edits++;
   if ((m._size + 1) * 4 > m.slots.length * 3) {
     mapResize(m, m.slots.length == 0 ? INITIAL_SLOTS : m.slots.length * 2);
+    if (dropMayDispose(key)) {
+      p = hash(key) * (holdsString(key) ? FIB : m.secret);
+    }
     s = m.lookup(key, p);
     if (dropMayDispose(key) && s >= 0) {
       // Added meanwhile, by a `[Symbol.dispose]` of a dead key the resize dropped.
       m.entryValues[s as usize] = value;
       return;
     }
-  }
-  if (m.entryKeys.length >= MAX_ENTRIES) {
-    panic("Map: too many entries");
   }
   const word = (p & ~POS_MASK) | (m.entryKeys.length as u64 + 1);
   // JS stores a `-0` key as `0` (`keyEq` finds it either way). Computed first: with a call as
@@ -207,8 +219,38 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
   const k = keyOf(key);
   m.entryKeys.push(k);
   m.entryValues.push(value);
-  shiftIn(m.slots, (-s - 1) as usize, word);
+  const at = (-s - 1) as usize;
+  shiftIn(m.slots, at, word);
   m._size++;
+  if (holdsString(m.entryKeys[0])) {
+    if (m.shift >= SPREAD || (m.entryKeys.length & (LOOK_EVERY - 1)) == 0) {
+      mapWatch(m, at);
+    }
+  } else if (!needsDrop(m.entryKeys[0]) && (m.entryKeys.length & (LOOK_EVERY - 1)) == 0) {
+    const secret = mapLook(m.entryKeys, m.slots, m.shift, m.secret, m.edits);
+    if (secret != 0) {
+      m.secret = secret;
+      m.shift |= SPREAD;
+      m.edits += ONE_SPREAD;
+    }
+  }
+}
+
+/**
+ * Stores `next`, what an `upsert`'s callback gave for `key`, once the callback changed the map
+ * through another reference: the key is looked for again.
+ */
+@noInline
+export function mapStoreAgain<K, V>(m: Map<K, V>, key: K, next: V | null) {
+  const p = hash(key) * (holdsString(key) ? FIB : m.secret);
+  const e = m.lookup(key, p);
+  if (e >= 0) {
+    m.entryValues[e as usize] = next;
+  } else if (next != null) {
+    mapAppend(m, key, next, p, e);
+  } else if (holdsNull(nullAs<V>())) {
+    mapAppend(m, key, nullAs<V>(), p, e);
+  }
 }
 
 /**
@@ -239,6 +281,7 @@ export function mapCopyFrom<K, V>(dst: Map<K, V>, src: Map<K, V>): bool {
     dst.slots.push(src.slots[s]);
   }
   dst.shift = src.shift;
+  dst.secret = src.secret;
   dst._size = src._size;
   dst.edits++;
   return true;
@@ -307,7 +350,7 @@ export function mapRehash<K, V>(m: Map<K, V>) {
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     const isLive = bits ? bitAt(live, e) : holdsNull(nullAs<V>()) || m.entryValues[e] != null;
     if (isLive) {
-      const p = hash(m.entryKeys[e]) * FIB;
+      const p = mapPlace(m, m.entryKeys[e]);
       place(slots, m.shift, (p & ~POS_MASK) | ((e + 1) as u64));
     }
   }
@@ -327,7 +370,7 @@ export function mapDeleteFresh<K, V>(m: Map<K, V>, key: K) {
     return;
   }
   m.edits++;
-  mapRemoveSlot(m, m.slotOf(hash(key) * FIB, n - 1));
+  mapRemoveSlot(m, m.slotOf(hash(key) * (holdsString(key) ? FIB : m.secret), n - 1));
   m._size--;
   const oldKey = m.entryKeys.pop();
   const oldValue = m.entryValues.pop();

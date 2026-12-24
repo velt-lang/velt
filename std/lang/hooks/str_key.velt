@@ -10,10 +10,11 @@
 // string of at most 8 bytes from its first word; a longer string's hash calls `strHash`.
 //
 // The hash: 8-byte little-endian words of the UTF-8, the last one zero-padded, each mixed in by a
-// multiply, a xor and a rotation, then murmur3's `fmix64`. It uses a fixed seed, so hashes (and
-// anything whose order depends on them) are the same in every run; it is not designed to resist
-// hash-flooding by adversarial keys. `Map.getUtf8` hashes a key's bytes in an array with the same
-// words (std/lang/map/utf8_key.velt), and LLVM's inline copy must agree bit for bit
+// multiply, a xor and a rotation, then murmur3's `fmix64`. It uses a fixed seed, so LLVM works out
+// that of a literal key. Who knows it can choose keys that all have one hash (the names in a
+// request's JSON or form): a map whose keys pile up hashes them by `strHashBySecret` instead, with a
+// secret of its own (std/lang/map/spread.velt). `Map.getUtf8` hashes a key's bytes in an array with
+// the same words (std/lang/map/utf8_key.velt), and LLVM's inline copy must agree bit for bit
 // (str_key.test.velt pins the values).
 
 import { addressLoad, inline, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
@@ -71,6 +72,42 @@ export unsafe function hashAt(at: usize, n: usize): u64 {
     h = mix(h, unsafe { tailWord(at + i, n - i) });
   }
   return fmix64(h);
+}
+
+/**
+ * The hash of `s` by which a map with the secret `secret` places it: each 8-byte word is mixed in by
+ * a xor and a multiplication by the secret, whose 128-bit product is folded to its halves' xor
+ * (wyhash's step). Who doesn't know the secret cannot choose strings with one hash.
+ */
+export function strHashBySecret(s: string, secret: u64): u64 {
+  // SAFETY: the bytes of `s`, alive while it is.
+  return unsafe { hashBySecretAt(strDataAddress(s), strByteLen(s), secret) };
+}
+
+/**
+ * `strHashBySecret` of the `n` bytes at `at`.
+ *
+ * Unsafe: the bytes `at` to `at + n` must be readable.
+ */
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
+export unsafe function hashBySecretAt(at: usize, n: usize, secret: u64): u64 {
+  let h = secret ^ ((n as u64) * K);
+  let i: usize = 0;
+  while (i + 8 <= n) {
+    // SAFETY: bytes `i` to `i + 7` are inside the caller's `n`.
+    h = foldBySecret(h ^ unsafe { wordAt(at + i) }, secret);
+    i += 8;
+  }
+  if (i < n) {
+    // SAFETY: the last `n - i` bytes.
+    h = foldBySecret(h ^ unsafe { tailWord(at + i, n - i) }, secret);
+  }
+  return h;
+}
+
+/** The 128-bit product of `x` and the secret, its halves xored. */
+function foldBySecret(x: u64, secret: u64): u64 {
+  return Math.umulh(x, secret) ^ (x * secret);
 }
 
 /** One word mixed into the hash. */

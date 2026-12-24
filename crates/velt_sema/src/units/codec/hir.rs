@@ -657,6 +657,8 @@ enums! {
         267 => DropMayDispose,
         175 => GeneratorClosing,
         268 => GeneratorDispose,
+        269 => HashBySecret,
+        270 => HoldsString,
         // The next new one is 269 (a tag is a `u16`, #4702).
     }
 }

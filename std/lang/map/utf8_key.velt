@@ -7,12 +7,18 @@
 // utf8_key.test.velt compares them.
 
 import { arrayReadAddress, strByteLen, strDataAddress } from "velt/lang/intrinsics";
-import { hashAt, tailWord, wordAt } from "velt/lang/hooks/str_key";
+import { hashAt, hashBySecretAt, tailWord, wordAt } from "velt/lang/hooks/str_key";
 
 /** The hash of the string whose UTF-8 bytes are `b` (what its string key is stored under). */
 export function utf8KeyHash(b: readonly u8[]): u64 {
   // SAFETY: `b` is neither grown nor dropped while its bytes are read.
   return unsafe { hashAt(arrayReadAddress(b), b.length) };
+}
+
+/** `strHashBySecret` of the string whose UTF-8 bytes are `b`. */
+export function utf8KeyHashBySecret(b: readonly u8[], secret: u64): u64 {
+  // SAFETY: `b` is neither grown nor dropped while its bytes are read.
+  return unsafe { hashBySecretAt(arrayReadAddress(b), b.length, secret) };
 }
 
 /** Whether the string `s` is the text whose UTF-8 bytes are `b` (string keys compare by bytes). */

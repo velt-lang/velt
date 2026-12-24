@@ -16,6 +16,9 @@ enum Between {
     Store,
     /// A call to a function that may write anything.
     UnknownCall,
+    /// A call to std's hash of a string by a map's secret, which a `lookup` inlined into the
+    /// caller makes.
+    TextBySecret,
 }
 
 /// The externs, std's `strHash` and the `lookup` instance every test program uses.
@@ -25,6 +28,7 @@ struct Kit {
     clone: ExternId,
     other: ExternId,
     lookup: FuncId,
+    text: FuncId,
 }
 
 fn kit() -> Kit {
@@ -50,12 +54,21 @@ fn kit() -> Kit {
     fb.assign(b, r, Rvalue::Use(copy_place(deref(fb.param(0), Ty::U64))));
     fb.ret(b, copy_local(r));
     let hash = pb.add(fb.finish());
+    let mut fb = FuncBuilder::internal(
+        "_V3stdP4langP3mapP6spreadN12textBySecret_T6string",
+        &[Ty::Ptr, Ty::U64],
+        Ty::U64,
+    );
+    let b = fb.block();
+    fb.ret(b, copy_local(fb.param(1)));
+    let text = pb.add(fb.finish());
     Kit {
         pb,
         hash,
         clone,
         other,
         lookup,
+        text,
     }
 }
 
@@ -91,11 +104,15 @@ fn get_then_set(between: Between, different_key: bool) -> Program {
             join,
             Stmt::Assign(deref(m, Ty::I64), Rvalue::Use(int(7, Ty::I64))),
         ),
-        Between::UnknownCall => {}
+        Between::UnknownCall | Between::TextBySecret => {}
     }
     let join = if between == Between::UnknownCall {
         let args = vec![copy_local(m), copy_local(k)];
         fb.call(join, Callee::Extern(kit.other), args, None)
+    } else if between == Between::TextBySecret {
+        let placed = fb.local(Ty::U64);
+        let args = vec![copy_local(k), int(FIB, Ty::U64)];
+        fb.call(join, Callee::Func(kit.text), args, Some(placed))
     } else {
         join
     };
@@ -122,6 +139,14 @@ fn get_then_set(between: Between, different_key: bool) -> Program {
     fb.ret(done, copy_local(sum));
     kit.pb.add(fb.finish());
     kit.pb.finish()
+}
+
+#[test]
+fn a_map_s_hash_by_its_secret_leaves_the_probes_one() {
+    assert_eq!(
+        probes_left(get_then_set(Between::TextBySecret, false)),
+        (1, 1)
+    );
 }
 
 /// Calls to `callee` in `f`.

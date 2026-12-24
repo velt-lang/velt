@@ -1,21 +1,26 @@
-// Map key shapes, for the key hash (#4170): `map_keys <mode> <n>`, 25M `upsert`s over n distinct
-// keys visited in a pseudo-random order (xorshift), printing the map's size.
+// Map key shapes, for the key hash (#4170): `map_keys <mode> <n> [<ops>]`, 25M (`<ops>`) `upsert`s
+// over n distinct keys visited in a pseudo-random order (xorshift), printing the map's size.
 // mode 1: `number` keys 0..n-1 (integer-valued doubles)
 // mode 2: object keys (n class instances allocated one after another)
 // mode 3: random u64 keys
 // mode 4: `number` keys i * 0.25 (fractions)
 // mode 5: k-mers of a random 2-bit sequence, packed into an i64 (k-nucleotide's counting), n = k
+// mode 6: string keys of 7 bytes (hashed inline), mode 7: of 16 bytes, mode 8: of 40 bytes
+// mode 9: `i64` keys 0..n-1, `set` of `get` + 1
+// Each mode is a function of its own, so that none changes another's code.
 // bench/map_keys_ab.sh runs every row for two compilers.
+import { noInline } from "velt/compiler";
 import { args } from "velt/process";
 
 class Node {
   id: i64 = 0;
 }
 
-function kmers(k: usize): f64 {
+@noInline
+function kmers(k: usize, ops: usize): usize {
   const seq: u8[] = [];
   let y: u64 = 88172645463325252;
-  for (let i: usize = 0; i < 25000000; i++) {
+  for (let i: usize = 0; i < ops; i++) {
     y ^= y << 13;
     y ^= y >> 7;
     y ^= y << 17;
@@ -30,60 +35,110 @@ function kmers(k: usize): f64 {
       counts.upsert(key, 1, (c) => c + 1);
     }
   }
-  return counts.size as f64;
+  return counts.size;
+}
+
+@noInline
+function numbers(n: usize, ops: usize, step: number): usize {
+  const m = new Map<number, number>();
+  let x: u64 = 88172645463325252;
+  for (let i: usize = 0; i < ops; i++) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    m.upsert(((x % (n as u64)) as f64) * step, 1, (v) => v + 1);
+  }
+  return m.size;
+}
+
+@noInline
+function objects(n: usize, ops: usize): usize {
+  const nodes: Node[] = [];
+  for (let i: usize = 0; i < n; i++) {
+    const o = new Node();
+    o.id = i as i64;
+    nodes.push(o);
+  }
+  const m = new Map<Node, i64>();
+  let x: u64 = 88172645463325252;
+  for (let i: usize = 0; i < ops; i++) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    m.upsert(nodes[(x % (n as u64)) as usize], 1, (v) => v + 1);
+  }
+  return m.size;
+}
+
+@noInline
+function randomWords(n: usize, ops: usize): usize {
+  const keys: u64[] = [];
+  let y: u64 = 1234567;
+  for (let i: usize = 0; i < n; i++) {
+    y ^= y << 13;
+    y ^= y >> 7;
+    y ^= y << 17;
+    keys.push(y);
+  }
+  const m = new Map<u64, i64>();
+  let x: u64 = 88172645463325252;
+  for (let i: usize = 0; i < ops; i++) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    m.upsert(keys[(x % (n as u64)) as usize], 1, (v) => v + 1);
+  }
+  return m.size;
+}
+
+@noInline
+function strings(n: usize, ops: usize, length: i64): usize {
+  const keys: string[] = [];
+  for (let i: usize = 0; i < n; i++) {
+    keys.push(i.toString().padStart(7, "k").padEnd(length, "."));
+  }
+  const m = new Map<string, i64>();
+  let x: u64 = 88172645463325252;
+  for (let i: usize = 0; i < ops; i++) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    m.upsert(keys[(x % (n as u64)) as usize], 1, (v) => v + 1);
+  }
+  return m.size;
+}
+
+@noInline
+function getAndSet(n: usize, ops: usize): usize {
+  const m = new Map<i64, i64>();
+  let x: u64 = 88172645463325252;
+  for (let i: usize = 0; i < ops; i++) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    const k = (x % (n as u64)) as i64;
+    m.set(k, (m.get(k) ?? 0) + 1);
+  }
+  return m.size;
 }
 
 function main() {
   const mode = Number(args()[0]);
   const n = Number(args()[1]) as usize;
-  const ops: usize = 25000000;
-  let x: u64 = 88172645463325252;
-  let check: f64 = 0;
+  const ops = Number(args()[2] ?? "25000000") as usize;
+  let size: usize = 0;
   if (mode == 5) {
-    check = kmers(n);
+    size = kmers(n, ops);
   } else if (mode == 1 || mode == 4) {
-    const m = new Map<number, number>();
-    for (let i: usize = 0; i < ops; i++) {
-      x ^= x << 13;
-      x ^= x >> 7;
-      x ^= x << 17;
-      const j = (x % (n as u64)) as f64;
-      const key = mode == 1 ? j : j * 0.25;
-      m.upsert(key, 1, (v) => v + 1);
-    }
-    check = m.size as f64;
+    size = numbers(n, ops, mode == 1 ? 1 : 0.25);
   } else if (mode == 2) {
-    const nodes: Node[] = [];
-    for (let i: usize = 0; i < n; i++) {
-      const o = new Node();
-      o.id = i as i64;
-      nodes.push(o);
-    }
-    const m = new Map<Node, i64>();
-    for (let i: usize = 0; i < ops; i++) {
-      x ^= x << 13;
-      x ^= x >> 7;
-      x ^= x << 17;
-      m.upsert(nodes[(x % (n as u64)) as usize], 1, (v) => v + 1);
-    }
-    check = m.size as f64;
+    size = objects(n, ops);
+  } else if (mode == 3) {
+    size = randomWords(n, ops);
+  } else if (mode == 9) {
+    size = getAndSet(n, ops);
   } else {
-    const keys: u64[] = [];
-    let y: u64 = 1234567;
-    for (let i: usize = 0; i < n; i++) {
-      y ^= y << 13;
-      y ^= y >> 7;
-      y ^= y << 17;
-      keys.push(y);
-    }
-    const m = new Map<u64, i64>();
-    for (let i: usize = 0; i < ops; i++) {
-      x ^= x << 13;
-      x ^= x >> 7;
-      x ^= x << 17;
-      m.upsert(keys[(x % (n as u64)) as usize], 1, (v) => v + 1);
-    }
-    check = m.size as f64;
+    size = strings(n, ops, mode == 6 ? 7 : mode == 7 ? 16 : 40);
   }
-  console.log(check);
+  console.log(size);
 }

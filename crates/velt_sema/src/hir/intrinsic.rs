@@ -122,6 +122,10 @@ pub enum Intrinsic {
     /// `(x: borrow T) -> u64` compiler-generated hash matching `KeyEq` (`Map`/`Set` keys): numbers,
     /// bool and strings by value, objects by identity, unions, options and tuples part by part
     Hash,
+    /// `(x: borrow T, secret: u64) -> u64` where a map with a secret of its own places `x`
+    /// (`hashBySecret`): a string by another hash, made with the secret, any other key by its
+    /// `Hash` times the secret. Agrees with `KeyEq`.
+    HashBySecret,
     /// `(a: borrow T, b: borrow T) -> bool` JS SameValueZero (`keyEq`, `Map`/`Set` keys): `Same`,
     /// but float `NaN` equals itself and `0` equals `-0`; objects by identity (as `Hash` does).
     KeyEq,
@@ -242,6 +246,9 @@ pub enum Intrinsic {
     /// instantiated with `any`, `unknown` or `object`? The probe is not evaluated. The condition of
     /// the `if` that writes a `T` value's text (hir_encodings.md "Text of a type parameter").
     HoldsDynamic,
+    /// `(probe: borrow T) -> bool`, whether `T` is `string` (`holdsString`): a constant per
+    /// instantiation, as `HoldsDynamic`.
+    HoldsString,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, `HoldsDynamic` or `T` a class: the
     /// condition of the text of a `T` value in a string `+`, which asks a class instance for its
     /// `valueOf()` first. The probe is not evaluated.

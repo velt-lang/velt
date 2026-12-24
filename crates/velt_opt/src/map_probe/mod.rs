@@ -1,6 +1,6 @@
 //! Repeated `Map` probes reuse the first one's result (#563).
 //!
-//! Every `Map` method (std/prelude/map.velt) probes with `lookup(key, hash(key) * FIB)`, so
+//! Every `Map` method (std/prelude/map.velt) probes with `lookup(key, hash(key) * secret)`, so
 //! `m.set(k, (m.get(k) ?? 0) + 1)`, `m.has(k) ? m.get(k)! : …` or a `Record` update hash the key
 //! and walk the probe sequence twice once the methods are inlined. Both are pure: `lookup` only
 //! reads the map, and std's `strHash` (std/lang/hooks/str_key.velt, `@noInline`, so it stays a
@@ -41,6 +41,10 @@ use region::Point;
 /// Prefix of the mangled symbol of every `Map<K, V>.lookup` instance (and its clones).
 const LOOKUP_PREFIX: &str = "_V3stdP7preludeP3mapN3MapM6lookup_";
 
+/// Prefix of the mangled symbol of every `textBySecret<K>` instance (std/lang/map/spread.velt),
+/// which a `lookup` inlined into the caller calls for a map with a secret of its own.
+const PLACE_PREFIX: &str = "_V3stdP4langP3mapP6spreadN12textBySecret_";
+
 /// How many of the nearest earlier probes a probe is compared with. The search also stops at
 /// the first one with a write in between, which every farther one has too.
 const CANDIDATES: usize = 4;
@@ -60,8 +64,8 @@ pub(crate) struct Probes {
     lookups: FxHashMap<FuncId, Vec<Ty>>,
     /// std's `strHash` (and its clones): pure, may be reused.
     hash: FxHashSet<FuncId>,
-    /// std's `strEquals` and `strCompare` (and their clones), which only read the strings: the
-    /// comparisons a `lookup` inlined into the caller would make.
+    /// std's `strEquals` and `strCompare` (and their clones) and `textBySecret`, which only read:
+    /// the comparisons and the hash a `lookup` inlined into the caller would make.
     read_only_fns: FxHashSet<FuncId>,
     /// The entry point of `strCompare` in its module's object, which a program that links the
     /// object calls instead.
@@ -102,6 +106,11 @@ impl Probes {
             read_only_fns: hooks(velt_vir::math::STR_EQUALS)
                 .union(&hooks(velt_vir::math::STR_COMPARE))
                 .copied()
+                .chain(
+                    (0..program.funcs.len() as u32)
+                        .map(FuncId)
+                        .filter(|f| program.funcs[f.0 as usize].symbol.starts_with(PLACE_PREFIX)),
+                )
                 .collect(),
             compare: ext(velt_vir::math::STR_COMPARE_ENTRY),
             clone: StrHook::clone_of(program),
