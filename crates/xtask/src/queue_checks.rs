@@ -31,8 +31,9 @@ const SUBSET_TEST_SHARDS: &[(&str, usize)] = &[
 /// the integration tests (`--part unit` and `--part integration`, check/halves.rs says why). It is
 /// one more job per OS, so only where the build of both together is what the train waits for:
 /// 23.5 minutes on macOS, then 25 to 31 per shard, when Linux and Windows were done after 35 and
-/// 40 (2026-12-23).
-pub const UNIT_APART: &[&str] = &["macos-latest"];
+/// 40 (2026-12-23). Then Windows' was the longest: 27 minutes, 14 of them for the test binaries
+/// after the libraries and programs, where macOS took 5.6 without the unit tests.
+pub const UNIT_APART: &[&str] = &["windows-latest", "macos-latest"];
 
 /// The `queue_test_shards` and `queue_unit_apart` lines for `$GITHUB_OUTPUT`: the shards of each of `oses`, as
 /// `{"<os>":["1/n",…,"n/n"]}`. An OS without an entry in the table gets none, which fails the queue
@@ -87,6 +88,11 @@ mod tests {
         assert!(
             mac.ends_with("\nqueue_unit_apart=[\"macos-latest\"]\n"),
             "{mac}"
+        );
+        let all = github_line(QUEUE_OSES, false);
+        assert!(
+            all.ends_with("\nqueue_unit_apart=[\"windows-latest\",\"macos-latest\"]\n"),
+            "{all}"
         );
     }
 
