@@ -186,7 +186,7 @@ impl Build<'_, '_> {
     }
 
     /// A change of `fields` of `v`.
-    fn store(&mut self, v: Whose, fields: Vec<String>) {
+    fn store(&mut self, v: Whose, fields: Vec<String>, adds: bool) {
         let at = self.step();
         let (into, method) = (None, false);
         let a = Access {
@@ -195,7 +195,7 @@ impl Build<'_, '_> {
             into,
             method,
         };
-        self.flow.stores.push((v, a));
+        self.flow.stores.push((v, a, adds));
     }
 
     fn read(&mut self, v: Whose, fields: Vec<String>, into: Option<Into>) {
@@ -514,15 +514,17 @@ impl Build<'_, '_> {
                     _ => None,
                 };
                 self.given_to(whole, |b| b.expr(value));
-                self.assigned(at);
+                self.assigned(at, false);
             }
             E::CompoundAssign {
-                place: to, value, ..
+                op,
+                place: to,
+                value,
             } => {
                 self.expr(to);
                 self.expr(value);
                 let at = place(self.cx, to);
-                self.assigned(at);
+                self.assigned(at, *op == BinOp::Add);
             }
             E::Call { callee, args } => {
                 let before = self.step();
@@ -539,11 +541,6 @@ impl Build<'_, '_> {
                 self.flow.late |= matches!(self.cx.ty.kind(e.ty), TyKind::Promise(..));
                 if let Callee::Indirect(c) = callee {
                     self.expr(c);
-                    if let E::Local(l, _) = unshared(c).kind {
-                        if let Some(k) = self.closures.get(&l).copied() {
-                            self.captures(k);
-                        }
-                    }
                 }
                 // `ts.push(spawn(…))`
                 let holder = args.first().filter(|a| container(self.cx, a.ty));
@@ -553,7 +550,18 @@ impl Build<'_, '_> {
                 });
                 for (i, a) in args.iter().enumerate() {
                     let to = holder.filter(|_| i > 0);
-                    self.given_to(to, |b| b.argument(callee, args, i, a));
+                    self.given_to(to, |b| b.value(a));
+                }
+                // What the call does with them, once all are there.
+                if let Callee::Indirect(c) = callee {
+                    if let E::Local(l, _) = unshared(c).kind {
+                        if let Some(k) = self.closures.get(&l).copied() {
+                            self.captures(k);
+                        }
+                    }
+                }
+                for (i, a) in args.iter().enumerate() {
+                    self.argument(callee, args, i, a);
                 }
                 let call = self.step();
                 if first {
@@ -630,10 +638,10 @@ impl Build<'_, '_> {
         }
     }
 
-    fn assigned(&mut self, at: Option<(Whose, Vec<String>)>) {
+    fn assigned(&mut self, at: Option<(Whose, Vec<String>)>, adds: bool) {
         let Some((v, fields)) = at else { return };
         if !fields.is_empty() {
-            self.store(v, fields.clone());
+            self.store(v, fields.clone(), adds);
         }
         // One element isn't all of them.
         if !fields.iter().any(|f| f == ELEMENT) {
@@ -644,11 +652,10 @@ impl Build<'_, '_> {
     fn argument(&mut self, callee: &Callee, args: &[Expr], i: usize, a: &Expr) {
         let of = place(self.cx, a).filter(|_| object(self.cx, a.ty));
         let Some((v, mut fields)) = of else {
-            return self.expr(a);
+            return;
         };
-        self.indexes(a);
-        if i == 0 && changes_it(self.cx, callee) {
-            self.store(v, fields.clone());
+        if let Some(adds) = changes_it(self.cx, callee).filter(|_| i == 0) {
+            self.store(v, fields.clone(), adds);
         }
         let (more, into) = match given(self.cx, callee, args, i) {
             Given::Read(more) => (more, None),

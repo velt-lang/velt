@@ -50,6 +50,16 @@ pub(super) struct Place {
     pub into: Option<Into>,
 }
 
+/// A change a body makes to a part of a value.
+#[derive(Clone)]
+pub(super) struct Part {
+    pub fields: Vec<String>,
+    /// It is on every way through the body.
+    pub sure: bool,
+    /// It only adds to what is there.
+    pub adds: bool,
+}
+
 /// The call that starts a task, and the change the task makes.
 #[derive(Clone, Copy)]
 pub(super) struct Spawned<'a> {
@@ -107,7 +117,8 @@ pub(super) struct Flow {
     unknown: FxHashMap<Whose, Vec<Access>>,
     /// The changes made to parts of a value: assignments of a field or an element, and calls of a
     /// library's method that changes it.
-    stores: Vec<(Whose, Access)>,
+    /// `true` for one that only adds to what is there (`c.n += 1`, `xs.push(x)`).
+    stores: Vec<(Whose, Access, bool)>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
     /// Does it wait for something, so that what it changes may change after the call returned?
@@ -140,22 +151,12 @@ impl Flow {
         let c = self.calls.get(&s.at)?;
         let fields = s.fields;
         let mut reads = vec![];
-        // The assignments of all that was changed, and what may make one.
-        let mut written: Vec<Node> = (self.writes.get(&v).into_iter().flatten())
-            .filter(|(w, _)| w.fields.len() <= fields.len() && w.meets(fields))
-            .map(|(w, _)| w.at)
-            .collect();
         for r in self.reads.get(&v)?.iter().filter(|r| r.meets(fields)) {
-            let touch = r.touch(fields, ask);
-            if touch.reads {
+            if r.touch(fields, ask).reads {
                 reads.push(r.at);
             }
-            if touch.writes {
-                written.push(r.at);
-            }
         }
-        let unknown = self.unknown.get(&v).into_iter().flatten();
-        written.extend(unknown.filter(|u| u.meets(fields)).map(|u| u.at));
+        let written = self.written(v, fields, ask);
         let r = self.first_certain(c, &reads, |_| written.clone(), s)?;
         Some(match c.before < r && r < c.at {
             true => Read::Again,
@@ -163,13 +164,9 @@ impl Flow {
         })
     }
 
-    /// The parts of its parameter or capture `l` the body always changes; `ask`: those a method
-    /// does.
-    pub fn changes(
-        &self,
-        l: LocalId,
-        ask: &mut dyn FnMut(Into) -> Vec<Vec<String>>,
-    ) -> Vec<Vec<String>> {
+    /// Every change the body may make to a part of its parameter or capture `l`; `ask`: those of a
+    /// function it gives the value to.
+    pub fn changes(&self, l: LocalId, ask: &mut dyn FnMut(Into) -> Vec<Part>) -> Vec<Part> {
         let v = Whose::Local(l);
         // From `l` on, also by the name of a part.
         let from = |w: Whose, fields: &[String]| -> Option<Vec<String>> {
@@ -185,31 +182,75 @@ impl Flow {
             }
             None
         };
-        let mut found: Vec<Vec<String>> = vec![];
-        let mut add = |p: Vec<String>| {
-            if !found.contains(&p) {
-                found.push(p);
-            }
-        };
-        for (w, a) in &self.stores {
-            if let Some(p) = from(*w, &a.fields).filter(|_| self.runs(a.at)) {
-                add(p);
+        let mut found: Vec<Part> = vec![];
+        for (w, a, adds) in &self.stores {
+            if let Some(fields) = from(*w, &a.fields) {
+                let sure = self.runs(a.at);
+                let adds = *adds;
+                found.push(Part { fields, sure, adds });
             }
         }
         for (w, list) in &self.reads {
-            for a in list.iter().filter(|a| a.method) {
+            for a in list {
                 let (Some(into), Some(p)) = (a.into, from(*w, &a.fields)) else {
                     continue;
                 };
-                if self.runs(a.at) {
-                    for more in ask(into) {
-                        add(p.iter().cloned().chain(more).collect());
-                    }
+                // Of a function that isn't a method, only that it may.
+                let sure = a.method && self.runs(a.at);
+                for x in ask(into) {
+                    found.push(Part {
+                        fields: p.iter().cloned().chain(x.fields).collect(),
+                        sure: sure && x.sure,
+                        adds: x.adds,
+                    });
                 }
             }
         }
-        found.sort();
         found
+    }
+
+    /// May `fields` of `v` be set again after the call at `at`?
+    pub fn set_after(&self, v: Whose, at: Span, fields: &[String], ask: Ask) -> bool {
+        let Some(c) = self.calls.get(&at) else {
+            return false;
+        };
+        let seen = self.walk(Walk {
+            from: &self.next[c.at],
+            stop: &[c.at],
+            cut: &[],
+        });
+        self.written(v, fields, ask).into_iter().any(|n| seen[n])
+    }
+
+    /// Is a part of `v` that `fields` is in, or is, set somewhere?
+    pub fn is_set(&self, v: Whose, fields: &[String]) -> bool {
+        let sets = |(w, a, adds): &(Whose, Access, bool)| *w == v && !adds && a.sets(fields);
+        self.stores.iter().any(sets)
+    }
+
+    /// Is any part of `v` set somewhere, not only added to?
+    pub fn sets_part(&self, v: Whose) -> bool {
+        self.stores.iter().any(|(w, _, adds)| *w == v && !adds)
+    }
+
+    /// Where `fields` of `v` may be set.
+    fn written(&self, v: Whose, fields: &[String], ask: Ask) -> Vec<Node> {
+        let mut out: Vec<Node> = (self.writes.get(&v).into_iter().flatten())
+            .filter(|(w, _)| w.sets(fields))
+            .map(|(w, _)| w.at)
+            .collect();
+        let stores = self.stores.iter();
+        out.extend(
+            (stores.filter(|(w, a, adds)| *w == v && !adds && a.sets(fields))).map(|x| x.1.at),
+        );
+        let unknown = self.unknown.get(&v).into_iter().flatten();
+        out.extend(unknown.filter(|u| u.meets(fields)).map(|u| u.at));
+        for r in self.reads.get(&v).into_iter().flatten() {
+            if r.into.is_some() && r.meets(fields) && r.touch(fields, ask).writes {
+                out.push(r.at);
+            }
+        }
+        out
     }
 
     /// Is node `n` on every way through the body?
@@ -242,10 +283,10 @@ impl Flow {
     /// what it may write.
     pub fn touches(&self, l: LocalId, fields: &[String], ask: Ask) -> Touch {
         let v = Whose::Local(l);
+        let changes = |(w, a, _): &(Whose, Access, bool)| *w == v && a.meets(fields);
         let mut all = Touch {
             reads: false,
-            writes: (self.writes.get(&v).into_iter().flatten())
-                .any(|(w, declared)| !declared && !w.fields.is_empty() && w.meets(fields)),
+            writes: self.stores.iter().any(changes),
         };
         all.writes |= (self.unknown.get(&v).into_iter().flatten()).any(|u| u.meets(fields));
         for r in self.reads.get(&v).into_iter().flatten() {
@@ -406,6 +447,11 @@ impl Access {
     /// Is it of `fields`, or of what holds or is held by them?
     fn meets(&self, fields: &[String]) -> bool {
         meet(&self.fields, fields)
+    }
+
+    /// Does setting it set `fields`?
+    fn sets(&self, fields: &[String]) -> bool {
+        self.fields.len() <= fields.len() && self.meets(fields)
     }
 
     fn touch(&self, fields: &[String], ask: Ask) -> Touch {

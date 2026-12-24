@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -32,17 +32,18 @@ use crate::ownership::local_closures::walk;
 use super::change_messages::{text, written_call};
 use super::changes::{callee_changes, callee_name, changes, in_library, Memo, Root, Roots};
 use super::fed::Field;
-use super::labels::share_fix;
 use super::reach::{plain, reaches, sharing};
 use super::targets::{self, Read, Target};
 
 mod body;
 mod flow;
+mod report;
 mod touched;
 mod uses;
 
 use body::{module_part, Called, CallsOf, Handing, InitOf, Returned, Spawns, Used};
 use flow::Spawned;
+use report::report;
 use touched::{container, element, Changed, Touched, ELEMENT};
 use uses::Uses;
 
@@ -287,6 +288,15 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
             let Some((changed, whole)) = part_of(cx, &x, ty, p) else {
                 continue;
             };
+            // Given by another name, the value may not be `root`'s any more.
+            let named = x.given.as_ref().is_some_and(|(g, _)| *g == x.root);
+            let moved = |w: Whose| matches!(w, Whose::Local(l) if uses.reassigned(l));
+            if !named {
+                let by = x.given.as_ref().is_some_and(|(g, _)| moved(*g));
+                if by || moved(x.root) || uses.is_set(x.root, &changed.fields) {
+                    continue;
+                }
+            }
             let s = Spawned {
                 at,
                 fields: &changed.fields,
@@ -303,7 +313,10 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
                 used = Some((how, changed));
                 break;
             }
-            parts.push(changed.fields);
+            let ask = &mut |i, rest: &[String]| touched.of(cx, i, rest);
+            if !uses.set_after(x.root, at, &changed.fields, ask) {
+                parts.push(changed.fields);
+            }
         }
         if let Some((how, changed)) = used {
             *lost = true;
@@ -491,7 +504,7 @@ impl Search<'_, '_, '_> {
                 Some(Def::Fn(f)) => f.params.get(f.captures.len() + k).map(|p| p.local),
                 _ => None,
             };
-            let parts = self.touched.changes(self.cx, (g, param?));
+            let parts = self.touched.certain(self.cx, (g, param?));
             // Asked first: it is the cheaper question.
             if parts.is_empty() {
                 return None;
@@ -530,7 +543,7 @@ impl Search<'_, '_, '_> {
         };
         let early = !self.touched.late(self.cx, c);
         let parts: FxHashMap<LocalId, Vec<Vec<String>>> = (caps.into_iter())
-            .map(|l| (l, self.touched.changes(self.cx, (c, l))))
+            .map(|l| (l, self.touched.certain(self.cx, (c, l))))
             .filter(|(_, parts)| !parts.is_empty())
             .collect();
         if parts.is_empty() {
@@ -751,39 +764,4 @@ struct Change {
     via: String,
     parts: Vec<Vec<String>>,
     early: bool,
-}
-
-fn report(
-    cx: &mut Ctx,
-    (name, ty): (&str, TyId),
-    spawn: Span,
-    x: &Lost,
-    (used, changed): (Used, &Changed),
-) {
-    let own = x.place == name || x.place.starts_with(&format!("{name}."));
-    let field = changed.fields.iter().rev().find(|f| *f != ELEMENT);
-    let what = match (field, own) {
-        (Some(f), true) => format!("`{f}` of `{name}`"),
-        (Some(f), false) => format!("`{f}` of a value reached from `{name}`"),
-        (None, true) => format!("`{name}`"),
-        (None, false) => format!("a value reached from `{name}`"),
-    };
-    let through = match x.via.is_empty() {
-        true => String::new(),
-        false => format!(" (through `{}`)", x.via),
-    };
-    let use_ = match used {
-        Used::After => format!("`{name}` is used after the `spawn`"),
-        Used::Through => format!("the program reads `{name}` after the `spawn`"),
-        Used::NextTurn => format!("the loop gives `{name}` to another task too"),
-    };
-    let msg = format!("the spawned task changes {what}{through}, and {use_}: the change is lost");
-    let mut d = Diagnostic::error(msg, x.at);
-    if x.at != spawn {
-        d = d.with_label(spawn, "spawned here");
-    }
-    let fix = share_fix(cx, name, ty);
-    cx.error(d.with_note(format!(
-        "the task works on its own copy of `{name}`: return what it computes and use that, or {fix}"
-    )));
 }

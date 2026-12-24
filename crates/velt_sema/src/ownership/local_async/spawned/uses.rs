@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -98,6 +99,16 @@ impl Uses {
         self.flow.reassigned(l)
     }
 
+    /// May `fields` of `v` be set again after the call at `at` (`this.state = await spawn(…)`)?
+    pub fn set_after(&self, v: Whose, at: Span, fields: &[String], ask: Ask) -> bool {
+        self.flow.set_after(v, at, fields, ask)
+    }
+
+    /// Is a part of `v` that `fields` is in, or is, set somewhere?
+    pub fn is_set(&self, v: Whose, fields: &[String]) -> bool {
+        self.flow.is_set(v, fields)
+    }
+
     /// May what the body changes change after the call of it returned?
     pub fn late(&self) -> bool {
         self.flow.late
@@ -134,7 +145,9 @@ impl Uses {
                     touched.of(cx, i, rest)
                 })
                 .reads;
-            if reads_it {
+            // Another value may be there by then (`h.c = new C()`).
+            let set = |l: &LocalId| self.flow.sets_part(Whose::Local(*l));
+            if reads_it && !r.by.iter().any(set) {
                 reads.push((r.at, r.by.clone()));
             }
         }

@@ -12,7 +12,7 @@ use crate::hir::{
 };
 
 use super::super::changes::in_library;
-use super::flow::Flow;
+use super::flow::{meet, Flow, Part};
 
 /// The part of an array, a `Map` or a `Set` its elements are, as a field.
 pub(super) const ELEMENT: &str = "[]";
@@ -136,7 +136,7 @@ pub(super) fn element_params(cx: &Ctx, args: &[Expr]) -> Option<Vec<Into>> {
 pub(super) struct Touched {
     flows: FxHashMap<DefId, Option<Rc<Flow>>>,
     asked: FxHashMap<(Into, Vec<String>), Touch>,
-    changes: FxHashMap<Into, Vec<Vec<String>>>,
+    changes: FxHashMap<Into, Vec<Part>>,
 }
 
 impl Touched {
@@ -153,9 +153,22 @@ impl Touched {
         f
     }
 
-    /// The parts of the value it is given that `into` always changes, itself or by a method it
-    /// calls on it.
-    pub fn changes(&mut self, cx: &Ctx, into: Into) -> Vec<Vec<String>> {
+    /// The parts of the value it is given that `into` is certain to change, itself or by a method it
+    /// calls on it. Not one it may set back: changed more than once, and not only added to.
+    pub fn certain(&mut self, cx: &Ctx, into: Into) -> Vec<Vec<String>> {
+        let all = self.changes(cx, into);
+        let back = |p: &Part| {
+            let same = || all.iter().filter(|x| meet(&x.fields, &p.fields));
+            same().count() > 1 && same().any(|x| !x.adds)
+        };
+        let sure = all.iter().filter(|p| p.sure && !back(p));
+        let mut out: Vec<Vec<String>> = sure.map(|p| p.fields.clone()).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn changes(&mut self, cx: &Ctx, into: Into) -> Vec<Part> {
         if let Some(c) = self.changes.get(&into) {
             return c.clone();
         }
@@ -211,18 +224,22 @@ pub(super) fn is_method(cx: &Ctx, d: DefId) -> bool {
 }
 
 /// Does `callee`, of the library, change what it is called on (`xs.push(1)`, `d.setTime(0)`)? Not a
-/// `RegExp`'s methods, which keep where they were.
-pub(super) fn changes_it(cx: &Ctx, callee: &Callee) -> bool {
+/// `RegExp`'s methods, which keep where they were. `true`: it only adds to it.
+pub(super) fn changes_it(cx: &Ctx, callee: &Callee) -> Option<bool> {
     match callee {
-        Callee::Intrinsic(I::ArrayPush | I::ArrayPop | I::ArrayRemove | I::ArrayTruncate) => true,
+        Callee::Intrinsic(I::ArrayPush) => Some(true),
+        Callee::Intrinsic(I::ArrayPop | I::ArrayRemove | I::ArrayTruncate) => Some(false),
         Callee::Def(d, _) if in_library(cx, *d) => match &cx.defs[d.0 as usize] {
             Some(Def::Fn(f)) if f.self_ty.is_some() => {
-                (f.params.first()).is_some_and(|p| p.mode == PassMode::BorrowMut)
-                    && !f.name.contains("RegExp")
+                let changes = (f.params.first()).is_some_and(|p| p.mode == PassMode::BorrowMut);
+                let adds = ["push", "unshift", "add"]
+                    .iter()
+                    .any(|m| f.name.strip_suffix(m).is_some_and(|n| n.ends_with('.')));
+                (changes && !f.name.contains("RegExp")).then_some(adds)
             }
-            _ => false,
+            _ => None,
         },
-        _ => false,
+        _ => None,
     }
 }
 
