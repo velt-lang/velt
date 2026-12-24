@@ -54,7 +54,9 @@ mod containers;
 mod dyn_fields;
 mod fed;
 mod generic_closures;
+mod gives;
 mod graph;
+mod holds;
 mod instances;
 mod keyed;
 mod labels;
@@ -75,6 +77,7 @@ mod why;
 mod worker_awaits;
 mod worker_callbacks;
 mod worker_caught;
+mod worker_held;
 mod worker_implicit;
 mod worker_late;
 mod worker_places;
@@ -99,6 +102,7 @@ use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
 pub(crate) use record::record_changed_captures;
+pub(crate) use worker_roots::app_props;
 
 /// A callback that a library runs on other threads: the closure, and where (with the label) the
 /// program hands it to the library.
@@ -111,6 +115,22 @@ pub(crate) struct Crossing {
     pub made_dyn: Option<velt_common::Span>,
     /// It is installed on the workers (`Boundary::Install`, #5224): each worker runs its own copy.
     pub installed: bool,
+    /// A closure the program keeps, which the code on the workers may find (`worker_held`): the
+    /// captures that code made itself.
+    pub held: Option<Vec<crate::hir::LocalId>>,
+}
+
+/// A call that installs values on the workers.
+#[derive(Clone)]
+pub(crate) struct ValueInstall {
+    pub at: velt_common::Span,
+    /// The types of what it installs beside functions it names (`super::module_installs`).
+    pub types: Vec<crate::hir::TyId>,
+    /// No function the program installs there is known (`installOnWorkers(new App())`).
+    pub object: bool,
+    /// The closure of a package's own that is installed there; `types` are those of what it
+    /// captured.
+    pub package: Option<crate::hir::DefId>,
 }
 
 /// Decide which async closures are local, mark them (`FnDef::shares_captures`), and report the
@@ -123,6 +143,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
 fn infer_local_async_walked(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     cx.crossing_callbacks.clear();
+    cx.value_installs.clear();
     cx.in_shared.clear();
     let mut g = graph::build(cx);
     // The classes below each class, for the heap rule's walk of crossing types.
@@ -278,6 +299,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
                     label,
                     made_dyn: w.made_dyn.map(|(s, _)| s),
                     installed: false,
+                    held: None,
                 });
             }
         }
@@ -306,12 +328,16 @@ fn infer_local_async_walked(cx: &mut Ctx) {
                     label,
                     made_dyn: w.made_dyn.map(|(s, _)| s),
                     installed: w.boundary == Boundary::Install,
+                    held: None,
                 });
             }
         }
     }
-    let installs = module_installs::named_installs(cx, &g, &p);
+    let (installs, values) = module_installs::named_installs(cx, &g, &p);
     cx.crossing_callbacks.extend(installs);
+    cx.value_installs = values;
+    let held = worker_held::held(cx, &g, &p.flags, &reported);
+    cx.crossing_callbacks.extend(held);
 }
 
 /// May closure literal `l` (its type, or one of its instantiations) be a value of crossing function

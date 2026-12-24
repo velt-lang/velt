@@ -4,9 +4,11 @@
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Expr, ExprKind as E, StmtKind as S, TyId, TyKind};
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, StmtKind as S, TyId, TyKind};
 
+use super::changes::{in_library, qualified_name};
 use super::labels::share_fix;
+use super::record::any_writer;
 use super::Crossing;
 
 #[allow(clippy::too_many_arguments)]
@@ -71,6 +73,29 @@ pub(super) fn report(
     cx.error(d);
 }
 
+/// The call of `d` (`name`; `method`: of a method on `base`) given `base`, as the program wrote it.
+pub(super) fn written_call(cx: &Ctx, d: DefId, (name, method): (&str, bool), base: &str) -> String {
+    // A method named by a symbol of the compiler's is called for an operator: the record's
+    // `delete r[k]`, `r[k] = v`.
+    let symbol = name.split_once("Symbol(").map(|(_, s)| s);
+    match symbol {
+        Some(s) if method && s.contains("Delete") => return format!("delete {base}[…]"),
+        Some(s) if method && s.contains("Set") => return format!("{base}[…] = …"),
+        _ if method => return format!("{base}.{name}(…)"),
+        _ => {}
+    }
+    if !in_library(cx, d) {
+        return format!("{name}(…)");
+    }
+    match any_writer(name) {
+        Some("delete") => format!("delete {base}.…"),
+        Some("=") => format!("{base}[…] = …"),
+        Some(call) => format!("{call}(…)"),
+        // A library's static method with its class: `Reflect.set(…)`.
+        None => format!("{}(…)", qualified_name(cx, d).unwrap_or(name.to_string())),
+    }
+}
+
 /// Place `e` as written (`c.count`; `…` for a part computed by a call), for the message.
 pub(super) fn text(cx: &Ctx, names: &[String], e: &Expr) -> String {
     match &e.kind {
@@ -90,6 +115,7 @@ pub(super) fn text(cx: &Ctx, names: &[String], e: &Expr) -> String {
         E::UnwrapSome(base, _) | E::Downcast(base) | E::UnwrapVariant { expr: base, .. } => {
             text(cx, names, base)
         }
+        E::ToDyn { expr, .. } => text(cx, names, expr),
         // A call whose value is a module-level variable (E1, `worker_roots`): `getStore()`.
         E::Block(b) if b.value.is_some() => match b.stmts.first().map(|s| &s.kind) {
             Some(S::Expr(Expr {

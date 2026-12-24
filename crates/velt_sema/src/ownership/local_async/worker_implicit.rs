@@ -7,6 +7,7 @@
 use rustc_hash::FxHashSet;
 
 use velt_common::Span;
+use velt_syntax::ast::{SYMBOL_ASYNC_ITERATOR, SYMBOL_ITERATOR};
 
 use crate::collect::{ASYNC_DISPOSE, DISPOSE};
 use crate::ctx::Ctx;
@@ -18,7 +19,7 @@ use crate::hir::{
 use crate::hooks;
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::targets::{held_adts, Literals};
+use super::targets::{held_adts, literal_fns, object_type, program_values, Literals, Read};
 use super::types::adt_parts_below;
 
 /// The methods called with no call written (module docs).
@@ -39,6 +40,34 @@ pub(super) fn hook_methods(cx: &Ctx, c: DefId) -> Vec<DefId> {
     (HOOKS.iter())
         .filter_map(|h| a.methods.get(*h).filter(|m| !m.is_static).map(|m| m.def))
         .collect()
+}
+
+/// The functions the fields of object type `c` named like a hook, or an iterator, may hold
+/// (`{ toString: () => … }`): the program's when the fields' literals don't say them all.
+pub(super) fn hook_fields(cx: &mut Ctx, lits: &Literals, c: DefId) -> Vec<DefId> {
+    let Some(a) = cx.adt(c).filter(|a| object_type(a)) else {
+        return vec![];
+    };
+    let iterators = [SYMBOL_ITERATOR, SYMBOL_ASYNC_ITERATOR];
+    let fields: Vec<(String, TyId)> = (a.fields.iter())
+        .filter(|f| HOOKS.contains(&&*f.name) || iterators.contains(&&*f.name))
+        .map(|f| (f.name.to_string(), f.ty))
+        .collect();
+    let mut out = vec![];
+    for (name, ty) in fields {
+        if let Some(fns) = literal_fns(cx, lits, c, &name) {
+            out.extend(fns.into_iter().map(|(g, _)| g));
+            continue;
+        }
+        let ty = match cx.ty.kind(ty) {
+            TyKind::Option(t, _) => *t,
+            _ => ty,
+        };
+        if let TyKind::FnPtr { params, .. } = cx.ty.kind(ty).clone() {
+            out.extend(program_values(cx, lits, &params, Read::Typed));
+        }
+    }
+    out
 }
 
 /// The name of method `d` of a class, by its class's table, when it is one.
