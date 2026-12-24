@@ -73,3 +73,38 @@ fn a_named_function_keeps_the_cast() {
          function main() {{ console.log(make()(1)); }}"
     ));
 }
+
+#[test]
+fn a_function_of_the_block_that_reads_it_is_split() {
+    ok_src(&format!(
+        "{HEAD}
+         function make(tag: string): C {{
+           const own = (t: string) => (n: number): string => t + n + w.key;
+           const w = own(tag) as C;
+           const key = tag;
+           return Object.assign(w, {{ key }});
+         }}
+         function main() {{ console.log(make(\"a\")(1)); }}"
+    ));
+}
+
+#[test]
+fn another_variable_of_its_name_before_it_keeps_the_cast() {
+    // `find` gives a `C | undefined`: split, `Object.assign` would have no function to take.
+    for line in [
+        "const inc = (w: number): number => w + 1;",
+        "{ const w = 5; console.log(w); }",
+        "const show = (): string => w.key;",
+    ] {
+        ok_src(&format!(
+            "{HEAD}
+             function up(o: C): void {{
+               const find = (b: boolean) => (b ? o : undefined);
+               {line}
+               const w = find(true) as C;
+               Object.assign(w, {{ key: \"k\" }});
+             }}
+             function main() {{ up(Object.assign(mk(), {{ key: \"a\" }}) as C); }}"
+        ));
+    }
+}

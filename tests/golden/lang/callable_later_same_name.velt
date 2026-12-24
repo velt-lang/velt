@@ -6,6 +6,7 @@ interface C {
   (n: number): string;
   key: string;
 }
+
 const o = Object.assign((n: number): string => `o${n}`, { key: "first" }) as C;
 
 function parameter(): void {
@@ -50,7 +51,7 @@ function called(): void {
 }
 
 function written(): void {
-  const find = (b: boolean): C | undefined => (b ? o : (w as C | undefined));
+  const find = (b: boolean): C | undefined => (b ? o : w);
   const w = find(true) as C;
   Object.assign(w, { key: "written" });
 }
@@ -60,6 +61,7 @@ function hides(): void {
   const w = mk() as C;
   Object.assign(w, { key: "hides" });
 }
+
 const mk = () => (n: number): string => `n${n}`;
 console.log(mk()(1));
 
