@@ -57,13 +57,13 @@ export class Installed<T> {
    * pinned to that worker that reaches the worker's copy of module state. The tasks it spawns stay
    * on that worker, with the same copies.
    */
-  spawnOn<R>(worker: i64, run: (value: T) => Promise<R>): Promise<R> {
+  spawnOn<R, E>(worker: i64, run: (value: T) => Promise<R, E>): Promise<R, E> {
     isolateNext();
     return spawn(start(this.id, run), { worker: worker });
   }
 }
 
 /** The task of `Installed.spawnOn`: `run` with this worker's copy of value `id`. */
-async function start<T, R>(id: i64, run: (value: T) => Promise<R>): Promise<R> {
+async function start<T, R, E>(id: i64, run: (value: T) => Promise<R, E>): Promise<R, E> {
   return await run(installed[id] as T);
 }
