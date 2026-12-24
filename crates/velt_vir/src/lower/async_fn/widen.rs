@@ -82,6 +82,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.start_kept(w.clone(), to);
             return w;
         }
+        if start && self.cx.promise_error(from).is_some() {
+            // Kept as a value: a rejection nobody claims by the checkpoint is reported then, as
+            // for a stored promise that needs no conversion (#6682).
+            return self.widen_view(fut, from, to);
+        }
         self.widen_fut(fut, from, to, start)
     }
 
