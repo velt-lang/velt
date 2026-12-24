@@ -1,6 +1,6 @@
 // check: no leaks
 // BigInts of up to 1.6 million bits: products, quotients and text, whose ways change with the length
-// (std/math/nat_mul.velt, nat_div.velt, nat_parse.velt), checked against each other and by a sum of
+// (std/math/nat_mul.velt, nat_div.velt, nat_radix.velt), checked against each other and by a sum of
 // digits that Node gives too.
 function digitSum(text: string): number {
   let sum = 0;
@@ -18,7 +18,7 @@ function main() {
     const b = a * a + BigInt(12345);
     console.log(b / a == a, b % a, digitSum(b.toString()));
   }
-  // Past the length from which a product is made by the transform.
+  // Long products, whose value is known without them.
   const long = (BigInt(1) << BigInt(1600000)) - BigInt(1);
   const square = (BigInt(1) << BigInt(3200000)) - (BigInt(1) << BigInt(1600001)) + BigInt(1);
   console.log(long * long == square, long * (long - BigInt(2)) == square - BigInt(2) * long);

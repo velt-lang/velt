@@ -1,11 +1,9 @@
-// velt/math (tests): the ways long magnitudes are multiplied, divided and read, against the short
+// velt/math (tests): the ways long magnitudes are divided and read, against the short
 // ones' or against each other, run by `velt test std/`.
 import { natAdd, natCmp, natTrim } from "velt/math/nat_add";
 import { natDivRem } from "velt/math/nat_div";
-import { natMul, natSquare } from "velt/math/nat_mul";
-import { natMulLong, natSquareLong } from "velt/math/nat_mul_long";
-import { natParse } from "velt/math/nat_parse";
-import { natToString } from "velt/math/nat_radix";
+import { natMul } from "velt/math/nat_mul";
+import { natParse, natToString } from "velt/math/nat_radix";
 import { describe, expect, it } from "velt/test";
 
 /** A small deterministic generator (xorshift), so that a failure reproduces. */
@@ -34,23 +32,11 @@ class Rng {
 }
 
 describe("long magnitudes", () => {
-  it("are multiplied by the transform as by Karatsuba", () => {
-    const rng = new Rng();
-    for (let i = 0; i < 200; i++) {
-      const [a, b] = [rng.nat(300), rng.nat(300)];
-      expect(natCmp(natMulLong(a, b), natMul(a, b))).toBe(0);
-      expect(natCmp(natSquareLong(a), natSquare(a))).toBe(0);
-    }
-    // The largest digits everywhere: the largest sums.
-    const ones = new Array<u64>(4096).fill(0xffffffffffffffff);
-    expect(natCmp(natMulLong(ones, ones), natMul(ones, ones))).toBe(0);
-  });
-
   it("are divided by halves with the quotient and remainder that make them", () => {
     const rng = new Rng();
     for (let i = 0; i < 300; i++) {
-      const a = rng.nat(900);
-      const b = rng.nat(400);
+      const a = rng.nat(2600);
+      const b = rng.nat(1300);
       const r: u64[] = [];
       const q = natDivRem(a, b, r, true);
       expect(natCmp(r, b)).toBe(-1);
@@ -63,10 +49,25 @@ describe("long magnitudes", () => {
     }
   });
 
+  it("are divided where the top limbs hold the divisor once", () => {
+    for (const n of [481, 512, 700] as usize[]) {
+      const b = new Array<u64>(n).fill(0xffffffffffffffff);
+      // b * B^n, and B^(2n) - 1 = b * (B^n + 1).
+      for (const low of [0, 0xffffffffffffffff] as u64[]) {
+        const r: u64[] = [];
+        const q = natDivRem(new Array<u64>(n).fill(low).concat(b), b, r, true);
+        const want = new Array<u64>(n).fill(0).concat([1]);
+        want[0] = low == 0 ? 0 : 1;
+        expect(natCmp(q, want)).toBe(0);
+        expect(r.length).toBe(0);
+      }
+    }
+  });
+
   it("are read from the digits they are written as, and not from others", () => {
     const rng = new Rng();
     for (let i = 0; i < 60; i++) {
-      const a = rng.nat(700);
+      const a = rng.nat(1200);
       const radix = [3, 7, 10, 36][i % 4] as u64;
       const text = natToString(a, radix);
       const back = natParse(text, 0, text.length, radix);
