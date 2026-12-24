@@ -6,6 +6,7 @@
 mod call;
 mod constant;
 mod expr;
+mod loops;
 mod math;
 mod ops;
 mod own;
@@ -98,6 +99,14 @@ struct Body {
     at: Option<Span>,
     /// What each variable is: itself, or for `const k = i * 4`, that of `i`.
     lines: Vec<own::Line>,
+    /// The largest number each variable is where the code being checked stands, when it is a whole
+    /// one from 0 and that is known.
+    most: Vec<Option<u32>>,
+    /// The variables that loops count with.
+    counts: FxHashMap<LocalId, loops::Count>,
+    /// The constants that hold a place in an array as a `number`, and whether a `u32` is always that
+    /// number.
+    places: FxHashMap<LocalId, bool>,
     touched: own::Touched,
     split: Option<split::Split>,
 }
@@ -323,6 +332,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         self.f.known.push(known.filter(|_| !mutable));
         let var = VarId(self.f.vars.len() - 1);
         self.f.lines.push(own::Line::of(var));
+        self.f.most.push(None);
         var
     }
 
