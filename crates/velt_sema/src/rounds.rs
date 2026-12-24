@@ -285,7 +285,8 @@ fn late_views_round(taken: bool) -> bool {
     true
 }
 
-/// Starts a round with what the rounds before found.
+/// Starts a round with what the rounds before found, also one of the app's stage, which starts
+/// from std's unit.
 pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     cx.assume_views(a);
     crate::freezable::assume(cx, &a.frozen);
