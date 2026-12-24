@@ -62,7 +62,12 @@ function main() {
   // A getter alone, a hidden value, a function called through it.
   const g: Record<string, any> = {};
   Object.defineProperty(g, "twice", { get: () => st.v * 2, configurable: true });
-  Object.defineProperty(g, "hidden", { value: "h", enumerable: false, writable: true, configurable: true });
+  Object.defineProperty(g, "hidden", {
+    value: "h",
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  });
   Object.defineProperty(g, "fn", { get: () => (x: number) => x + st.v, configurable: true });
   const b: any = g;
   console.log(b.twice, b.hidden, b.fn(1), JSON.stringify(b), Object.keys(b).length);
@@ -77,3 +82,33 @@ function main() {
 }
 
 main();
+
+// `delete` through `any` removes the accessor; what is written after it is a value of its own.
+const gone: Record<string, any> = { p: 1 };
+const under = { v: 1 };
+Object.defineProperty(gone, "k", {
+  get: () => under.v,
+  set: (v: any) => {
+    under.v = v;
+  },
+  configurable: true,
+});
+const g: any = gone;
+delete g.k;
+console.log("k" in g, g.k, Object.keys(g).join());
+g.k = 5;
+console.log(g.k, under.v, Object.keys(g).join());
+delete g.p;
+delete g.missing;
+console.log(Object.keys(g).join());
+
+const fixed: Record<string, any> = {};
+Object.defineProperty(fixed, "f", { get: () => 7, configurable: false });
+const x: any = fixed;
+try {
+  delete x.f;
+  console.log("deleted");
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(x.f);

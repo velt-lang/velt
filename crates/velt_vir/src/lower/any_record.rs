@@ -429,26 +429,40 @@ impl FnLower<'_, '_> {
             self.ret_status(ST_UNSUPPORTED);
             self.switch_to(next);
         }
-        match self.record_defined(ty) {
-            Some(v) => {
-                let this = ty::Record::arg(self.any_this(data, ty));
-                let k = ty::Str::arg(Operand::Copy(Place::local(key)));
-                hooks::record_defined_get(self, [v], this, k).emit_to(self, out.clone());
-            }
-            None => self.record_get_into(&r, (data, key), out, ty),
+        if let Some((v, plain)) = self.record_defined(data, ty) {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+            hooks::record_defined_get(self, [v], this, k).emit_to(self, out.clone());
+            self.ret_status(ST_OK);
+            self.switch_to(plain);
         }
+        self.record_get_into(&r, (data, key), out, ty);
         self.ret_status(ST_OK);
     }
 
-    /// The values' type of the record type `ty` in a program that can define properties on
-    /// records (std/lang/record/defined_any.velt is loaded, #6004): a string key read, written or
-    /// tested through `any` may name an accessor there, and goes through that module's hooks.
-    pub(super) fn record_defined(&mut self, ty: TyId) -> Option<TyId> {
+    /// In a program that can define properties on records (std/lang/record/defined_any.velt is
+    /// loaded, #6004), a string key read, written, tested or deleted through `any` on the record of
+    /// type `ty` at `data` may name one. Continues where the record has some, with the type of its
+    /// values, for that module's hooks; the block given is for a record without any, which goes on
+    /// as in every other program. `None`: no such program.
+    pub(super) fn record_defined(
+        &mut self,
+        data: vir::Local,
+        ty: TyId,
+    ) -> Option<(TyId, vir::BlockId)> {
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
         self.cx.std_hook_if_loaded(&hook.qualified())?;
         let (k, v) = self.prelude_record(ty)?;
-        matches!(self.cx.kind(k), TyKind::Str).then_some(v)
+        if !matches!(self.cx.kind(k), TyKind::Str) {
+            return None;
+        }
+        let this = ty::Record::arg(self.any_this(data, ty));
+        let some = hooks::record_defines(self, [v], this).emit(self).op();
+        let (yes, plain) = (self.new_block(), self.new_block());
+        self.branch(some, yes, plain);
+        self.switch_to(yes);
+        Some((v, plain))
     }
 
     /// The record type `ty`'s `[RECORD_GET]`, ready to call from glue, when its keys are strings.
@@ -509,13 +523,20 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let held = Place::local(self.temp(avt));
-        match self.record_defined(ty) {
-            Some(v) => {
-                let this = ty::Record::arg(self.any_this(data, ty));
-                let k = ty::Str::arg(Operand::Copy(Place::local(key)));
-                hooks::record_defined_get(self, [v], this, k).emit_to(self, held.clone());
-            }
-            None => self.record_get_into(&r, (data, key), &held, ty),
+        let defined = self.record_defined(data, ty);
+        let read = defined.map(|(v, plain)| {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+            hooks::record_defined_get(self, [v], this, k).emit_to(self, held.clone());
+            let read = self.new_block();
+            self.goto(read);
+            self.switch_to(plain);
+            read
+        });
+        self.record_get_into(&r, (data, key), &held, ty);
+        if let Some(read) = read {
+            self.goto(read);
+            self.switch_to(read);
         }
         let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
         self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);

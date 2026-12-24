@@ -49,17 +49,44 @@ function main() {
   a["k"] += 1;
   a.other = "o";
   console.log(st.v, r["k"], a.k, r["other"], a.other, Object.keys(a).join());
-  const g = {};
-  Object.defineProperty(g, "twice", { get: () => st.v * 2, configurable: true });
-  Object.defineProperty(g, "hidden", { value: "h", enumerable: false, writable: true, configurable: true });
-  Object.defineProperty(g, "fn", { get: () => (x) => x + st.v, configurable: true });
-  const b = g;
+  const g2 = {};
+  Object.defineProperty(g2, "twice", { get: () => st.v * 2, configurable: true });
+  Object.defineProperty(g2, "hidden", { value: "h", enumerable: false, writable: true, configurable: true });
+  Object.defineProperty(g2, "fn", { get: () => (x2) => x2 + st.v, configurable: true });
+  const b = g2;
   console.log(b.twice, b.hidden, b.fn(1), JSON.stringify(b), Object.keys(b).length);
   b.hidden = "changed";
-  console.log(g["hidden"], b.hidden);
+  console.log(g2["hidden"], b.hidden);
   const plain = { x: 1 };
   const p = plain;
   p.y = 2;
   console.log(p.x, p.y, p.none, "x" in p, Object.keys(p).join());
 }
 main();
+const gone = { p: 1 };
+const under = { v: 1 };
+Object.defineProperty(gone, "k", {
+  get: () => under.v,
+  set: (v) => {
+    under.v = v;
+  },
+  configurable: true
+});
+const g = gone;
+delete g.k;
+console.log("k" in g, g.k, Object.keys(g).join());
+g.k = 5;
+console.log(g.k, under.v, Object.keys(g).join());
+delete g.p;
+delete g.missing;
+console.log(Object.keys(g).join());
+const fixed = {};
+Object.defineProperty(fixed, "f", { get: () => 7, configurable: false });
+const x = fixed;
+try {
+  delete x.f;
+  console.log("deleted");
+} catch (e) {
+  console.log(e.message);
+}
+console.log(x.f);

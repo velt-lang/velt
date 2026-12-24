@@ -400,12 +400,13 @@ impl FnLower<'_, '_> {
     /// `key in r` for a `Record<string, V>`: its `[RECORD_IN_ANY]` (its entries, and what it inherits
     /// from `Object.prototype` unless `Object.create(null)` made it).
     fn any_has_record(&mut self, data: vir::Local, key: vir::Local, ty: TyId) {
-        if let Some(v) = self.record_defined(ty) {
+        if let Some((v, plain)) = self.record_defined(data, ty) {
             let this = ty::Record::arg(self.any_this(data, ty));
             let k = ty::Str::arg(Operand::Copy(Place::local(key)));
             let v = hooks::record_defined_in(self, [v], this, k).emit(self).op();
             let st = self.rvalue_temp(Ty::U8, Rvalue::Cast(v, Ty::U8));
-            return self.terminate(Terminator::Return(st));
+            self.terminate(Terminator::Return(st));
+            self.switch_to(plain);
         }
         let (k, _) = self
             .prelude_record(ty)
