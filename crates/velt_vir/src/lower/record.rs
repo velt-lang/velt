@@ -245,6 +245,7 @@ impl super::Cx<'_> {
             let (kind, of) = match key {
                 K::Class(t) => ("class", t.say()),
                 K::Disposed(t) => ("disposed", t.say()),
+                K::Nothing(t) => ("nothing", t.say()),
                 K::Impl(i, t) => ("impl", Said::List(vec![Said::Imp(*i), t.say()])),
                 K::Closure(i, t) => ("closure", Said::List(vec![Said::Imp(*i), t.say()])),
                 K::ClosureAny(i, t) => ("closure any", Said::List(vec![Said::Imp(*i), t.say()])),

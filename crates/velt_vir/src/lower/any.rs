@@ -521,6 +521,7 @@ impl FnLower<'_, '_> {
             self.cx.note_tuple_view_source(src);
         }
         self.note_array_view_of_tuple(a, ty);
+        self.note_nothing_iface(a, ty);
         if let Some(v) = self.any_length_read(a, ty) {
             return v;
         }
