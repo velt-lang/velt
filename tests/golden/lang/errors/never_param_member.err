@@ -1,0 +1,23 @@
+never_param_member.velt:4:17: error: no field `foo` on type `never`
+
+never_param_member.velt:7:5: error: no field `foo` on type `never`
+
+never_param_member.velt:10:3: error: this expression is not callable (it has type `never`)
+
+never_param_member.velt:13:17: error: a value of type `never` has no elements
+
+never_param_member.velt:13:25: error: a value of type `never` has no elements
+
+never_param_member.velt:16:30: error: no field `foo` on type `never`
+
+never_param_member.velt:19:20: error: mismatched types
+  = note: expected never, found string
+
+never_param_member.velt:22:10: error: mismatched types
+  = note: expected never, found string
+
+never_param_member.velt:26:9: error: mismatched types
+  = note: expected never, found string
+
+never_param_member.velt:27:7: error: mismatched types
+  = note: expected never, found string

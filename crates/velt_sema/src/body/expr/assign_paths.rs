@@ -180,7 +180,7 @@ impl crate::body::FnCx<'_, '_> {
             _ => return self.receiver_expr(object),
         };
         if !held_shape(inner) {
-            return self.expr(object, None, Want::Borrow);
+            return self.payload_expr(object, None, Want::Borrow);
         }
         // One list for every temporary of this target, so each gets its own name.
         let mut lets = vec![];
@@ -247,7 +247,7 @@ impl crate::body::FnCx<'_, '_> {
         self.call_temps.truncate(temps);
         self.held_recheck.truncate(rechecks);
         self.cx.diags.truncate(mark);
-        self.expr(object, None, Want::Borrow)
+        self.payload_expr(object, None, Want::Borrow)
     }
 
     /// Is the checked `inner` a place that holds a tuple (`assign_receiver`)? Checked once to
