@@ -135,10 +135,31 @@ function tuples(x: f32[], i: u32): void {
 }
 
 @gpu
-function taken(v: Vec2): f32 {
-  return v.x + v.y;
+function given(x: f32): Vec2 {
+  return { x, y: x };
+}
+
+// No error for `Lamp` without `gpuCode`: a function that is marked may be a helper.
+@gpu
+function glow(l: Lamp, x: f32): f32 {
+  return l.switch.on ? x : 0;
+}
+
+@gpu
+function shine(x: f32, l: Lamp): f32 {
+  return glow(l, x);
+}
+
+struct Weights {
+  all: f32[];
+}
+
+@gpu
+function weigh(w: Weights): f32 {
+  return 1.0;
 }
 
 function main() {
-  gpuCode(taken);
+  gpuCode(given);
+  gpuCode(shine);
 }

@@ -130,6 +130,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             proxy_routes: false,
             held_orders: vec![],
             spread_reads: None,
+            spreads_late: vec![],
             spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
@@ -331,7 +332,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .filter_map(|k| Some((f.params.get(k.param as usize)?.local, k.clone())))
             .collect();
         lw.declare_drop_flags(f, &scan);
-        if !lw.cx.by_ref_params.contains(&(def, lw.targs.clone())) {
+        if !lw.cx.by_ref_param(def, &lw.targs) {
             for p in &f.params {
                 lw.copy_modified_param(f, p);
                 let i = p.local.0 as usize;
@@ -401,7 +402,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.new_local(Ty::Ptr, Some("env".into()))
         });
         let captured: FxHashSet<_> = f.captures.iter().map(|c| c.inner).collect();
-        let by_ref = self.cx.by_ref_params.contains(&(def, self.targs.clone()));
+        let by_ref = self.cx.by_ref_param(def, &self.targs);
         // Params passed in a register (`reg_param`): (HIR local, VIR param, its slot layout).
         let mut in_regs: Vec<(usize, Vec<Local>, RegParam)> = vec![];
         // A rest parameter that is a tuple here, taken as its elements (`rest_tuple_params.rs`).

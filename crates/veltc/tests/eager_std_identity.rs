@@ -289,6 +289,10 @@ const ALWAYS: &[&str] = &[
     // the program had no views (and one with an interface's field written failed to build).
     "lang/object_view_reads_whole.velt",
     "lang/any_object_iface_write_view.velt",
+    // An object literal with an accessor whose key is known at run time, whose module a check
+    // demands: loaded up front for every program it brought `Proxy`, which an `any` can hold.
+    "lang/object_accessor_run_time_key.velt",
+    "lang/object_accessor_run_time_key_alone.velt",
 ];
 
 #[test]

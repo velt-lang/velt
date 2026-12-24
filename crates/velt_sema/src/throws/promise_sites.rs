@@ -459,7 +459,7 @@ impl Ctx<'_> {
     }
 
     /// The promise (or generator) type `t` is or holds as its one such member (`T | Promise<T>`).
-    fn promise_part(&mut self, t: TyId) -> Option<TyId> {
+    pub(crate) fn promise_part(&mut self, t: TyId) -> Option<TyId> {
         let t = self.ty.core(t).unwrap_or(t);
         if self.takes_rejections(t) {
             return Some(t);
