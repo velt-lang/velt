@@ -479,6 +479,8 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
 /// [`random_body_edits_reload_warm_to_the_cold_program`] over the `lang` goldens: every one whose
 /// place in the sorted list is `VELT_WARM_SHARD` (`<k>/<n>`, all without it), `VELT_WARM_EDITS`
 /// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
+/// `VELT_WARM_GUARD=off` leaves out the interface summaries, which send a warm check that is wrong
+/// about the whole program to the cold one: what the check itself misses shows then.
 #[test]
 #[ignore = "long: the nightly runs a shard of it"]
 fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
@@ -488,6 +490,7 @@ fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
         Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))
     });
     let (k, n) = shard.unwrap_or((0, 1));
+    let guard = var("VELT_WARM_GUARD").is_none_or(|v| v != "off");
     let edits: usize = (var("VELT_WARM_EDITS").and_then(|e| e.parse().ok())).unwrap_or(6);
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
     let mut names: Vec<_> = (std::fs::read_dir(dir).expect("the goldens"))
@@ -508,6 +511,7 @@ fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
                     continue;
                 };
                 now = next;
+                d.interfaces = d.interfaces.take().filter(|_| guard);
                 match d.reload(&[("main.velt", &now)]) {
                     Reload::Warm => done.0 += 1,
                     Reload::Refused(_) => done.1 += 1,

@@ -482,7 +482,15 @@ fn check_renaming(
         ];
         let loads = loads.map(|l| l.kept.id());
         let sources = gen.map_or(&[][..], |g| g.sources);
-        kept::offer(kept, input, sources, checked, stages, loads);
+        kept::offer(
+            kept,
+            input,
+            sources,
+            checked,
+            stages,
+            loads,
+            assumed.borrow().clone(),
+        );
     }
     ((Some(Checked::Program(Box::new(program))), diags), wanted)
 }
