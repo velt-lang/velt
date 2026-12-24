@@ -287,7 +287,8 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         }
         // The sites had the `any` in this check already, and the closure's type doesn't: its
         // promise rejects with it, and the errors of that promise are written (an `async` closure
-        // stored as a `() => Promise<void, E> | void`). The next check is no different.
+        // stored as a `() => Promise<void, E> | void`). The next check is no different. The report
+        // stays where the closure throws an error of its own that `E` leaves out (below).
         if matched && cx.fn_sites.added == before && Some(m) == cx.any_type() {
             matched = !cx.any_calls_flagged() || !cx.sites_had(&sites, m);
         }
@@ -304,11 +305,15 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
                 return;
             }
         }
-        // A report the next check drops (the function type's set grew) records nothing.
+        // Once the calls through `any` throw, a report the next check drops (the function type's
+        // set grew) asks nothing. Before that it is recorded: an error of the closure's own that
+        // its type can't take (`async () => { throw new RangeError(); }` as a `() =>
+        // Promise<void, TypeError> | void`) is one `any` with that of a call through `any` later.
         // A closure calling a value held as `any` as this function type throws what that
         // call does: no caller of the type would catch it otherwise.
         let dynamic = cx.dynamic_fn_closures.contains(&d);
-        if !matched && !dynamic && cx.any_call_report(span, m, allowed) {
+        let asks = !matched || !cx.any_calls_flagged();
+        if asks && !dynamic && cx.any_call_report(span, m, allowed) {
             return;
         }
         let inferred = cx.ty.inferred_fns.contains(&used_as);
