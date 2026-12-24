@@ -1,0 +1,191 @@
+// check: no leaks
+// A `T[]` where a `readonly T[]` is asked for, in four more forms (#5930): in a union, as what a
+// generator or an iterator gives, from a getter for an interface's field, and in an interface that
+// extends another one. Node twin: readonly_array_forms.mjs.
+interface Store<T> {
+  find(k: string): (readonly T[]) | string;
+  later(): Promise<(readonly T[]) | number>;
+  all(): ((readonly T[]) | string)[];
+  count(x: string | T[]): number;
+}
+
+class Mem<T> implements Store<T> {
+  constructor(private items: T[]) {}
+  find(k: string): T[] | string {
+    return k === "" ? "nothing" : this.items;
+  }
+  async later(): Promise<T[] | number> {
+    return this.items.length > 1 ? this.items : 7;
+  }
+  all(): (T[] | string)[] {
+    return [this.items, "end"];
+  }
+  count(x: string | (readonly T[])): number {
+    return typeof x === "string" ? 0 : x.length;
+  }
+}
+
+abstract class Source {
+  abstract part(): (readonly string[]) | number;
+  show(): string {
+    const p = this.part();
+    return typeof p === "number" ? `n${p}` : p.join("+");
+  }
+}
+
+class Words extends Source {
+  part(): string[] | number {
+    return ["some longer words", "b"];
+  }
+}
+
+class More extends Words {
+  override part(): string[] | number {
+    const p = super.part();
+    return typeof p === "number" ? p : [...p, "c"];
+  }
+}
+
+// Generators and iterators.
+interface Rows<T> {
+  rows(): Generator<readonly T[]>;
+  mixed(): Generator<(readonly T[]) | string>;
+  [Symbol.iterator](): Iterator<readonly T[]>;
+}
+
+class Table<T> implements Rows<T> {
+  constructor(private cells: T[]) {}
+  *rows(): Generator<T[]> {
+    yield this.cells;
+    yield [this.cells[0]];
+  }
+  *mixed(): Generator<T[] | string> {
+    yield "head";
+    yield this.cells;
+  }
+  *[Symbol.iterator](): Iterator<T[]> {
+    yield [...this.cells];
+  }
+}
+
+class Slow {
+  async *parts(): AsyncGenerator<readonly number[]> {
+    yield [0];
+  }
+}
+
+class Slower extends Slow {
+  override async *parts(): AsyncGenerator<number[]> {
+    yield [7];
+    yield [8, 9];
+  }
+}
+
+function* pairs(): Generator<number[]> {
+  yield [1, 2];
+  yield [3];
+}
+
+function total(it: Iterable<readonly number[]>): number {
+  let n = 0;
+  for (const x of it) {
+    n += x.length;
+  }
+  return n;
+}
+
+// Getters.
+interface View {
+  readonly list: readonly number[];
+  readonly names: (readonly string[]) | null;
+  readonly either: (readonly number[]) | string;
+  add(): void;
+}
+
+class Live implements View {
+  private xs: number[] = [1];
+  get list(): number[] {
+    return this.xs;
+  }
+  get names(): string[] | null {
+    return this.xs.length > 1 ? ["a longer name"] : null;
+  }
+  get either(): number[] | string {
+    return "either";
+  }
+  add(): void {
+    this.xs.push(9);
+  }
+}
+
+// Interfaces that extend others.
+interface Reader<T> {
+  items(): readonly T[];
+  put(x: T[]): number;
+  readonly first: readonly T[];
+}
+
+interface Writer<T> extends Reader<T> {
+  items(): T[];
+  put(x: readonly T[]): number;
+  readonly first: T[];
+}
+
+class Both implements Writer<string> {
+  first = ["f"];
+  private held: string[] = ["m"];
+  items(): string[] {
+    return this.held;
+  }
+  put(x: readonly string[]): number {
+    return x.length;
+  }
+}
+
+function read(r: Reader<string>): string {
+  return r.items().join() + r.put(["a", "b"]) + r.first.join();
+}
+
+async function main(): Promise<void> {
+  const s: Store<number> = new Mem([1, 2]);
+  console.log(s.find("k"), s.find(""), s.all(), s.count([1, 2, 3]), s.count("x"));
+  console.log(await s.later(), await new Mem(["one"]).later());
+  const sources: Source[] = [new Words(), new More()];
+  console.log(sources.map((x) => x.show()));
+
+  const t: Rows<string> = new Table(["a text of some length", "b"]);
+  for (const r of t.rows()) {
+    console.log(r.length, r);
+  }
+  for (const m of t.mixed()) {
+    console.log(typeof m === "string" ? m : m.join());
+  }
+  for (const r of t) {
+    console.log(r);
+  }
+  const slow: Slow = new Slower();
+  for await (const p of slow.parts()) {
+    console.log(p);
+  }
+  const g: Generator<readonly number[]> = pairs();
+  console.log(total(g), total(pairs()), total([[1], [2, 3]]), total(new Set([[1]])));
+
+  const live = new Live();
+  const v: View = live;
+  console.log(v.list, v.names, v.either);
+  v.add();
+  console.log(v.list, v.names, v.list === live.list);
+
+  const w: Writer<string> = new Both();
+  const r: Reader<string> = w;
+  w.items().push("w");
+  console.log(r.items(), read(w), read(r), r.items() === w.items());
+  const o: { pts: number[] | string } = { pts: [1, 2] };
+  const seen: { pts: (readonly number[]) | string } = o;
+  console.log(seen.pts);
+  const byName: Map<string, number[] | string> = new Map([["a", [1]]]);
+  const shown: Map<string, (readonly number[]) | string> = byName;
+  console.log(shown);
+}
+
+main();

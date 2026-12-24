@@ -60,6 +60,7 @@ mod method_setter;
 mod overlap;
 mod pattern_borrow;
 mod reads;
+mod reentrant;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;
@@ -113,6 +114,8 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     // every body is in place.
     let mut closures: Option<Closures> = None;
     let stores = stores::param_stores(cx);
+    let again = reentrant::captures(cx, &stores, &fns);
+    super::cells::box_captures(cx, again);
     let replaced = overlap::Replaced::of(cx, &stores);
     let disposes = Disposes::default();
     let written = runs_code::borrowed_code_written(cx);
