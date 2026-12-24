@@ -459,7 +459,8 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 
 /// The standard library modules that call functions through `any` on their caller's behalf
 /// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
-/// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
+/// (`literalMethod`), `Reflect.set`'s write, which runs a setter, the reads and writes of a view of an
+/// object, `Object.values` and `Object.entries`, which run getters, a
 /// callback of `then`, `catch` and `finally` on a promise held as `any`, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
 /// spread or an array pattern of one, or for one a typed function returns, the callback or comparator of an array method run on a
@@ -471,6 +472,10 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/this_fn",
     "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
+    "std/lang/proxy/view",
+    "std/lang/hooks/any_object",
+    "std/lang/hooks/proxy",
+    "std/lang/hooks/proxy_spread",
     "std/lang/hooks/any_values",
     "std/lang/hooks/any_promise",
     "std/lang/hooks/any_generators",
