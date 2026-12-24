@@ -40,6 +40,7 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
+mod asked_defaults;
 mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
@@ -54,8 +55,10 @@ mod const_borrow;
 mod consume;
 mod ctor;
 mod ctor_first_write;
+pub(crate) use ctor_first_write::first_writes as ctor_first_writes;
 pub(crate) mod dead_code;
 pub(crate) mod defaults;
+mod detached_closures;
 mod discriminant_facts;
 mod driver;
 mod eq_local_facts;
@@ -64,6 +67,7 @@ mod field_narrow;
 mod fn_cx_helpers;
 pub(crate) mod for_any;
 mod for_await;
+mod for_entries;
 mod for_helpers;
 mod for_in_nullable;
 pub(crate) mod for_in_proxy;
@@ -89,6 +93,7 @@ mod joined_literal;
 pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
+pub(crate) mod late_returns;
 pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
@@ -106,6 +111,7 @@ pub(crate) use lock_copy::{
     captured_fn_lock_copy_error, copies_for_task, fn_lock_copy_error, lock_copy_error,
 };
 pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_as, Held};
+mod chain_eq_facts;
 mod chain_facts;
 mod literal_patterns;
 pub(crate) mod literal_unions;
@@ -140,6 +146,7 @@ pub(crate) mod recheck;
 mod recheck_parts;
 mod record_writes;
 pub(crate) mod recursion;
+mod redefined_inits;
 mod return_stmt;
 pub(crate) mod returns;
 mod scopes;
@@ -343,6 +350,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// the spans of those found.
     pub rethrow_types: FxHashMap<Span, TyId>,
     pub rethrow_spans: rustc_hash::FxHashSet<Span>,
+    /// How the program uses the reads by an asserted key, and the names declared from them
+    /// (`expr/key_tests.rs`).
+    pub key_uses: rustc_hash::FxHashMap<Span, expr::KeyUse>,
+    pub key_body: expr::KeyBody,
     /// The spans of the typed proxy field reads and writes counted as throwing their trap's
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
@@ -513,6 +524,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub dyn_fn: expr::DynFnState,
     /// The next generic function value's call is `generic_as_generic`'s forwarding one.
     pub forward_unbounded: std::cell::Cell<bool>,
+    /// The arguments of the call being checked that are functions with defaults, and their types
+    /// with those left out (`expr/fn_bounds.rs`).
+    pub open_fns: Vec<(Span, crate::hir::TyId)>,
     /// The operand of a type assertion: a narrowed `any` / `unknown` there reads as it is.
     pub dynamic_raw: Option<Span>,
     /// The trial checks of variables used before their declaration (`forward_trials`).
@@ -524,6 +538,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub f32_beside: Vec<Span>,
     /// The uses of an `any` that remembers a type (`any_fallback`).
     pub any_uses: any_fallback::AnyUses,
+    /// The `catch`es whose `return`s give a type only a later one tells (`late_returns`).
+    pub late_returns: late_returns::LateReturns,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -575,6 +591,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The span of the argument `console.log` is checking (`printed_expr`): an `l ?? d` that is
     /// all of it may give `d` of another type than `l` (`never_null::other_default`).
     pub printed_arg: Option<Span>,
+    /// The `x ?? d` whose result is only tested (the left side of another `??`, a condition,
+    /// `typeof`): it stays the choice of places the test sees an unset field through, and no code
+    /// runs while it is read (`never_null.rs`).
+    pub tested_nullish: Option<Span>,
 }
 
 impl<'a, 'm> FnCx<'a, 'm> {
@@ -659,6 +679,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             catch_choices: FxHashMap::default(),
             rethrow_types: FxHashMap::default(),
             rethrow_spans: Default::default(),
+            key_uses: Default::default(),
+            key_body: Default::default(),
             proxy_field_spans: Default::default(),
             object_elems: Default::default(),
             arrow_scans: Default::default(),
@@ -704,10 +726,12 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_test: None,
             field_retag: false,
             view_receiver: false,
+            open_fns: vec![],
             literal: Default::default(),
             f32_receiver: vec![],
             f32_beside: vec![],
             any_uses,
+            late_returns: Default::default(),
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,
@@ -727,6 +751,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             rest_packs: Default::default(),
             tdz_thrown: Default::default(),
             printed_arg: None,
+            tested_nullish: None,
         }
     }
 

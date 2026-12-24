@@ -5,6 +5,7 @@
 use velt_common::{Diagnostic, Span};
 
 use super::constant::{plain_op, un_op, Value};
+use super::shared::Does;
 use super::written::with_note;
 use super::{Builder, Reported, Slot, Val, R};
 use crate::ctx::{Ctx, Item};
@@ -20,7 +21,7 @@ impl Builder<'_, '_> {
                 _ => Err(self.refuse_value(e)),
             },
             H::Local(l, _) => self.local(*l, e),
-            H::Global(d) if matches!(self.plain_ty(e.ty), Some(Ty::Struct(_))) => {
+            H::Global(d) if self.plain_ty(e.ty).is_some_and(Ty::has_fields) => {
                 self.constant_struct(*d, span)
             }
             H::Global(d) => {
@@ -57,7 +58,7 @@ impl Builder<'_, '_> {
                 let array = self.array(base)?;
                 let index = self.index(array, index)?;
                 let ty = self.ty(e.ty, "reads an element that", span)?;
-                self.touch(array, &index.e, false, span);
+                self.touch(array, &index.e, Does::Read, span);
                 // A table's element at a constant index is a constant there, too.
                 let known = match (array, index.known.and_then(|n| Value::Lit(n).whole())) {
                     (Array::Const(c), Some(n)) => {
@@ -67,7 +68,7 @@ impl Builder<'_, '_> {
                     _ => None,
                 };
                 Ok(Val {
-                    e: Expr::Elem(array, Box::new(index.e)),
+                    e: self.element(ty, Expr::Elem(array, Box::new(index.e))),
                     ty,
                     known,
                 })
@@ -81,6 +82,9 @@ impl Builder<'_, '_> {
     }
 
     fn local(&mut self, l: hir::LocalId, e: &hir::Expr) -> R<Val> {
+        if let Some(v) = self.f.held.get(&l) {
+            return Ok(v.clone());
+        }
         match self.f.slots.get(&l) {
             Some(Slot::Var(_)) if self.wide_var(l).is_some() => Err(self.refuse_value(e)),
             Some(Slot::Var(v)) => {
@@ -90,6 +94,15 @@ impl Builder<'_, '_> {
                     ty: var.ty,
                     known: self.f.known[v.0],
                 })
+            }
+            Some(Slot::Array(_)) if self.handle(e.ty).is_some() => Err(self.refuse_with(
+                "gives a texture or sampler away",
+                e.span,
+                |d| d.with_note("there a texture is read (`t.load(at, 0)`) and either is passed to a function, nothing else"),
+            )),
+            Some(Slot::Array(Array::Local(v))) => {
+                let v = *v;
+                Err(self.own_array_used(v, "uses", " as a whole", e.span))
             }
             Some(Slot::Array(_)) => Err(self.whole_array(e.span)),
             Some(Slot::Bad) => Err(Reported),
@@ -250,6 +263,7 @@ impl Builder<'_, '_> {
                 let n = self.program.consts[c.0].values.len();
                 self.lit(Lit::U32(n as u32), span)
             }
+            Array::Local(v) => self.lit(Lit::U32(self.f.vars[v.0].len.unwrap_or(0)), span),
         }
     }
 
@@ -340,8 +354,8 @@ impl Builder<'_, '_> {
         let cond = self.expr(cond)?;
         let (made_a, a) = self.apart(|s| s.expr(then))?;
         let (made_b, b) = self.apart(|s| s.expr(els))?;
-        // `select` is for numbers and `bool`s.
-        let plain = !matches!(ty, Ty::Struct(_)) && !a.e.has_call() && !b.e.has_call();
+        // `select` is for numbers, `bool`s and vectors.
+        let plain = !matches!(ty, Ty::Struct(_) | Ty::Mat(_)) && !a.e.has_call() && !b.e.has_call();
         if plain && made_a.is_empty() && made_b.is_empty() {
             let known = match cond.known {
                 Some(Lit::Bool(c)) => (a.known.zip(b.known)).map(|(a, b)| if c { a } else { b }),
@@ -384,9 +398,10 @@ impl Builder<'_, '_> {
             // The same array as one that is only read.
             H::Upcast(x) => self.array(x),
             H::Call {
-                callee: Callee::Intrinsic(Intrinsic::Share),
+                callee: Callee::Intrinsic(Intrinsic::Share | Intrinsic::Clone),
                 args,
-            } if args.len() == 1 => self.array(&args[0]),
+            } if args.len() == 1 && self.is_bound(e.ty) => self.array(&args[0]),
+            _ if self.handle(e.ty).is_some() && !self.uses_bad(e) => Err(self.no_parameter(e.span)),
             _ => Err(self.refuse_value(e)),
         }
     }
@@ -453,14 +468,16 @@ impl Builder<'_, '_> {
     fn known_index(&mut self, array: Array, n: i128, span: Span) -> R<Val> {
         let len = match array {
             Array::Const(c) => self.program.consts[c.0].values.len() as i128,
+            Array::Local(v) => self.f.vars[v.0].len.unwrap_or(0).into(),
             // An index of 32 bits reaches no further.
             Array::Buffer(_) => 1 << 32,
         };
         if n < 0 || n >= len {
-            let Array::Const(c) = array else {
-                return Err(self.no_index(n, span));
+            let name = match array {
+                Array::Const(c) => &self.program.consts[c.0].name,
+                Array::Local(v) => &self.f.vars[v.0].name,
+                Array::Buffer(_) => return Err(self.no_index(n, span)),
             };
-            let name = &self.program.consts[c.0].name;
             let msg = format!("index {n} is outside `{name}`, which has {len} elements");
             return Err(self.tell(Diagnostic::error(msg, span)));
         }
@@ -486,13 +503,7 @@ impl Builder<'_, '_> {
             }
             H::Await(_) => "waits for a promise",
             H::Closure(_) | H::FnRef(..) => "makes a function value",
-            H::ArrayLit(_) | H::ConstArray(_) => {
-                return self.refuse_with("makes an array", e.span, |d| {
-                    d.with_note(
-                        "there is no memory to make one in: write its elements as variables",
-                    )
-                })
-            }
+            H::ArrayLit(_) | H::ConstArray(_) => return self.array_made(e),
             H::Tuple(_) => "makes a tuple",
             H::AdtLit { .. } | H::New { .. } => {
                 if let (H::New { .. }, Some(told)) = (&e.kind, self.refuse_written(e)) {
@@ -500,6 +511,14 @@ impl Builder<'_, '_> {
                 }
                 let note = self.type_note(t);
                 return self.refuse_with("makes an object", e.span, |d| with_note(d, note));
+            }
+            H::Field { .. } if self.changing_constant(e).is_some() => {
+                let (name, at) = self.changing_constant(e).unwrap_or_default();
+                let does = format!("reads a field of `{name}`, an object that may change");
+                return self.refuse_with(&does, e.span, |d| {
+                    d.with_label(at, "it holds an array, or the program does more with it than read its fields")
+                        .with_note(format!("make `{name}` a `struct`, or its field a constant"))
+                });
             }
             H::Field { base, .. } => {
                 let note = self.type_note(base.ty);

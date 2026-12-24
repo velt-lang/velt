@@ -1,0 +1,24 @@
+any_call_async_handler_own.velt:60:5: error: this function throws `RangeError`, but the function type it is used as allows only `MyErr`
+  = note: it is used as `() => Promise<f64, MyErr>`
+  = note: the error types of function types written without `throws` are inferred from what is stored into them, which can't include `RangeError`
+  = note: catch the error inside the function, or add `RangeError` to the function type's `throws`
+
+any_call_async_handler_own.velt:65:3: error: this function throws `RangeError`, but the function type it is used as allows only `MyErr`
+  = note: it is used as `() => Promise<f64, MyErr>`
+  = note: the error types of function types written without `throws` are inferred from what is stored into them, which can't include `RangeError`
+  = note: catch the error inside the function, or add `RangeError` to the function type's `throws`
+
+any_call_async_handler_own.velt:73:5: error: this function throws `RangeError`, but the function type it is used as allows only `MyErr`
+  = note: it is used as `() => Promise<f64, MyErr>`
+  = note: the error types of function types written without `throws` are inferred from what is stored into them, which can't include `RangeError`
+  = note: catch the error inside the function, or add `RangeError` to the function type's `throws`
+
+any_call_async_handler_own.velt:83:5: error: this function throws `string`, but the function type it is used as does not allow throwing
+  = note: it is used as `() => Promise<f64>`
+  = note: the error types of function types written without `throws` are inferred from what is stored into them, which can't include `string`
+  = note: catch the error inside the function, or write the function type with `throws string`
+
+any_call_async_handler_own.velt:96:7: error: this function throws `RangeError`, but the function type it is used as allows only `MyErr`
+  = note: it is used as `() => Promise<void, MyErr>`
+  = note: the error types of function types written without `throws` are inferred from what is stored into them, which can't include `RangeError`
+  = note: catch the error inside the function, or add `RangeError` to the function type's `throws`
