@@ -199,6 +199,10 @@ fn own_roots(cx: &mut Ctx, f: &FnDef, lets: &[Let], own: bool, memo: &mut Memo) 
     for p in &f.params {
         roots.extend(itself(cx, p.local));
     }
+    // A number or a string is nothing's part.
+    let lets: Vec<&Let> = (lets.iter())
+        .filter(|x| !plain(cx, f.body.locals[x.local.0 as usize].ty))
+        .collect();
     // A container made empty is what is put in it later (`jobs.push(job)`): looked at last.
     for empty in [false, true] {
         for round in 0.. {
@@ -210,7 +214,7 @@ fn own_roots(cx: &mut Ctx, f: &FnDef, lets: &[Let], own: bool, memo: &mut Memo) 
                 .collect();
             // First those made of nothing that is still open: a local computed from another one is a
             // part of that.
-            let ready = |x: &&Let| {
+            let ready = |x: &&&Let| {
                 let waits = x.of.iter().any(|l| *l != x.local && open.contains(l));
                 open.contains(&x.local) && (!waits || round >= MAX_ROUNDS)
             };

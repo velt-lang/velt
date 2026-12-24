@@ -32,6 +32,7 @@ use crate::ownership::local_closures::walk;
 
 use super::change_messages::{text, written_call};
 use super::changes::{callee_changes, callee_name, changes, in_library, Memo, Root, Roots};
+use super::fed::Field;
 use super::labels::share_fix;
 use super::reach::{plain, reaches, sharing};
 use super::targets::{self, Read, Target};
@@ -91,37 +92,63 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
     }
     crate::body::lazy_std::prepare_walk(cx);
     let lits = Rc::new(targets::Literals::scan(cx));
+    // First as if any field might hold what is stored nowhere: that finds every change there is
+    // and more, and the fields' scan reads the whole program (`fed.rs`).
+    if !check_sites(cx, &fns, &sites, &lits, None) {
+        return;
+    }
     let keyed = super::keyed::keyed_fields(cx, &lits, &[]);
-    let fed = Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
+    let fed = super::fed::fed_fields(cx, keyed.keys().copied().collect());
+    check_sites(cx, &fns, &sites, &lits, Some((keyed, fed)));
+}
+
+/// The fields that may hold a value stored in them ([`Memo::fed`], [`Memo::fed_sites`]).
+type Fed = (
+    FxHashMap<Field, super::keyed::Site>,
+    Option<FxHashSet<Field>>,
+);
+
+/// Whether the calls at `sites` in `fns`, or of functions that hand a parameter to one, lose a
+/// change; reported when the fields are known (`fed`).
+fn check_sites(
+    cx: &mut Ctx,
+    fns: &[DefId],
+    sites: &[(DefId, Expr, Span)],
+    lits: &Rc<targets::Literals>,
+    fed: Option<Fed>,
+) -> bool {
+    let report = fed.is_some();
+    let (keyed, fed) = fed.unwrap_or_default();
     let mut memo = Memo {
-        fed,
+        fed: Rc::new(fed),
         fed_sites: Rc::new(keyed),
-        lits,
+        lits: lits.clone(),
         held: true,
         exact: true,
         ..Memo::default()
     };
     let mut all = All {
         memo: &mut memo,
+        report,
+        lost: false,
         handed: FxHashMap::default(),
         grew: vec![],
         reported: FxHashSet::default(),
         uses: FxHashMap::default(),
     };
     for (d, operand, at) in sites {
-        in_body(cx, d, at, &mut all, |s| s.operand(&operand));
-    }
-    if all.grew.is_empty() {
-        return;
+        in_body(cx, *d, *at, &mut all, |s| s.operand(operand));
     }
     // The calls of functions that hand a parameter over, and of those that pass theirs on.
     let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    for &d in &fns {
-        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-            let mut called = FxHashSet::default();
-            walk::block(&f.body.block, &mut Called(&mut called));
-            for g in called {
-                callers.entry(g).or_default().push(d);
+    if !all.grew.is_empty() {
+        for &d in fns {
+            if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+                let mut called = FxHashSet::default();
+                walk::block(&f.body.block, &mut Called(&mut called));
+                for g in called {
+                    callers.entry(g).or_default().push(d);
+                }
             }
         }
     }
@@ -136,12 +163,19 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
                 in_body(cx, d, at, &mut all, |s| s.handed_on(&args, &of));
             }
         }
+        if all.lost && !report {
+            return true;
+        }
     }
+    all.lost
 }
 
 /// What the check of all sites keeps.
 struct All<'m> {
     memo: &'m mut Memo,
+    /// Report what is found, or only say whether there is something ([`check_sites`]).
+    report: bool,
+    lost: bool,
     handed: Handed,
     /// The functions whose entry in `handed` grew: their calls are to be looked at.
     grew: Vec<DefId>,
@@ -161,6 +195,8 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
     };
     let All {
         memo,
+        report: say,
+        lost,
         handed,
         grew,
         reported,
@@ -225,7 +261,8 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
             continue;
         }
         if let Some(used) = used {
-            if reported.insert((x.at, name.clone())) {
+            *lost = true;
+            if *say && reported.insert((x.at, name.clone())) {
                 report(cx, &name, ty, at, &x, used);
             }
             continue;

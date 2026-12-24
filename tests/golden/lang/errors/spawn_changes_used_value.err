@@ -1,0 +1,15 @@
+spawn_changes_used_value.velt:40:20: error: the spawned task changes `n` of `argument` (through `work(…)`), and `argument` is used after the `spawn`: the change is lost
+spawn_changes_used_value.velt:44:15: error: the spawned task changes `xs` of `receiver` (through `receiver.load(…)`), and `receiver` is used after the `spawn`: the change is lost
+spawn_changes_used_value.velt:49:5: error: the spawned task changes `n` of `captured` (through `captured.add(…)`), and `captured` is used after the `spawn`: the change is lost
+spawn_changes_used_value.velt:55:21: error: the spawned task changes `n` of a value reached from `element` (through `first(…)`), and `element` is used after the `spawn`: the change is lost
+spawn_changes_used_value.velt:61:5: error: the spawned task changes `n` of a value reached from `entry`, and `entry` is used after the `spawn`: the change is lost
+spawn_changes_used_value.velt:74:25: error: the spawned task changes `n` of `plain` (through `work(…)`), and `plain` is used after the `spawn`: the change is lost
+spawn_changes_used_value.velt:81:7: error: the spawned task changes `n` of `called`, and `called` is used after the `spawn`: the change is lost
+spawn_changes_used_value.velt:89:22: error: the spawned task changes `n` of `both` (through `work(…)`), and the loop gives `both` to another task too: the change is lost
+spawn_changes_used_value.velt:95:20: error: the spawned task changes `n` of `renamed` (through `work(…)`), and the program reads `renamed` after the `spawn`: the change is lost
+spawn_changes_used_value.velt:101:20: error: the spawned task changes `n` of `held` (through `work(…)`), and the program reads `held` after the `spawn`: the change is lost
+spawn_changes_used_value.velt:108:22: error: the spawned task changes `n` of `one` (through `work(…)`), and the program reads `one` after the `spawn`: the change is lost
+spawn_changes_used_value.velt:113:21: error: the spawned task changes `n` of a value reached from `jobs` (through `work(…)`), and `jobs` is used after the `spawn`: the change is lost
+spawn_changes_used_value.velt:70:26: error: the spawned task changes `n` of `passed` (through `work(…)`), and `passed` is used after the `spawn`: the change is lost
+spawn_changes_used_value.velt:66:15: error: the spawned task changes `n` of `wrapped` (through `work(…)`), and `wrapped` is used after the `spawn`: the change is lost
+= note: the task works on its own copy of `argument`: return what it computes and use that, or share the object, `const argument = shared(new Mutex(new C(…)))` changed with `argument.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

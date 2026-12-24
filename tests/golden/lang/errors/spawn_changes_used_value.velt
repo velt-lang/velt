@@ -3,6 +3,9 @@
 class C {
   n = 0;
   xs: number[] = [];
+  constructor(n: number = 0) {
+    this.n = n;
+  }
   add(k: number): void {
     this.n += k;
   }
@@ -100,7 +103,7 @@ async function main(): Promise<void> {
 
   const all: C[] = [];
   for (let i = 0; i < 2; i++) {
-    const one = new C();
+    const one = new C(i);
     all.push(one);
     await spawn(work(one));
   }
