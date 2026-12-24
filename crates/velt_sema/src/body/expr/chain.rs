@@ -137,6 +137,9 @@ impl FnCx<'_, '_> {
             scope.names.insert(name, l);
         }
         let known = payload.is_some() || dynamic;
+        if payload.is_some() {
+            self.index_reads.open = Some(rest.span);
+        }
         let r = self.expr(&rest, if known { None } else { exp }, want);
         self.pop_scope();
         if dynamic {
