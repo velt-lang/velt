@@ -19,8 +19,10 @@ pub(crate) enum Ty {
     /// just so ([`Program::aligned`]): that is aligned to 8 or 16. [`Expr::Load`] and
     /// [`Expr::Store`] make one of the other.
     Vec(u8),
-    /// Two `I32`, the place of a pixel; in memory as [`Ty::Vec`].
+    /// [`Ty::Vec`] of `I32`; two are the place of a pixel.
     Ints(u8),
+    /// The same of `Bool`, which lies in no memory.
+    Bools(u8),
     /// Three or four columns, each a vector of as many parts.
     Mat(u8),
     Struct(StructId),
@@ -33,7 +35,10 @@ impl Ty {
 
     /// A struct of the program, or one of velt/gpu that is the graphics card's own type there.
     pub(crate) fn has_fields(self) -> bool {
-        matches!(self, Ty::Struct(_) | Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_))
+        matches!(
+            self,
+            Ty::Struct(_) | Ty::Vec(_) | Ty::Ints(_) | Ty::Bools(_) | Ty::Mat(_)
+        )
     }
 }
 
@@ -181,6 +186,9 @@ pub(crate) enum Builtin {
     Dot,
     /// Is each part of one that of the other? A `Bool`.
     Equal,
+    /// Is a part of a mask, or each, true? A `Bool`.
+    Any,
+    All,
     Fract,
     Length,
     Mix,
@@ -216,6 +224,8 @@ pub(crate) enum Expr {
     Part(Box<Expr>, u8, u8),
     /// [`Expr::Vec`] of `I32`s.
     Ints(u8, Vec<Expr>),
+    /// The same of `Bool`s.
+    Bools(u8, Vec<Expr>),
     /// What a texture gives, read through the sampler, if by one.
     Texture(TextureOp, Buffer, Option<Buffer>, Vec<Expr>),
     /// The matrix with these columns.
@@ -255,6 +265,7 @@ impl Expr {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::Ints(_, xs)
+            | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
             | Expr::Mat(_, xs) => xs.iter().any(Expr::has_call),
             Expr::Call(..) => true,
@@ -267,7 +278,9 @@ impl Expr {
         match self {
             Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) => true,
             Expr::Part(x, ..) => matches!(**x, Expr::Var(_)),
-            Expr::Vec(_, xs) | Expr::Ints(_, xs) => xs.iter().all(Expr::is_short),
+            Expr::Vec(_, xs) | Expr::Ints(_, xs) | Expr::Bools(_, xs) => {
+                xs.iter().all(Expr::is_short)
+            }
             _ => false,
         }
     }
@@ -293,6 +306,7 @@ impl Expr {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::Ints(_, xs)
+            | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => xs.iter().all(Expr::is_constant),
         }
     }
@@ -432,7 +446,7 @@ impl Program {
     fn size(&self, t: Ty) -> u32 {
         match t {
             Ty::F32 | Ty::I32 | Ty::U32 | Ty::Bool => 4,
-            Ty::Vec(n) | Ty::Ints(n) => 4 * u32::from(n),
+            Ty::Vec(n) | Ty::Ints(n) | Ty::Bools(n) => 4 * u32::from(n),
             Ty::Mat(n) => 4 * u32::from(n) * u32::from(n),
             Ty::Struct(s) => {
                 let fields = &self.structs[s.0].fields;
@@ -445,7 +459,7 @@ impl Program {
     /// vector of four, a matrix of four columns, and a struct that holds one so?
     pub(crate) fn aligned(&self, t: Ty) -> bool {
         match t {
-            Ty::Vec(n) | Ty::Mat(n) => n == 4,
+            Ty::Vec(n) | Ty::Ints(n) | Ty::Mat(n) => n == 4,
             Ty::Struct(s) => {
                 let s = &self.structs[s.0];
                 let mut held = s.fields.iter().zip(&s.numbers);
@@ -521,6 +535,7 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
         | Expr::Make(_, xs)
         | Expr::Vec(_, xs)
         | Expr::Ints(_, xs)
+        | Expr::Bools(_, xs)
         | Expr::Texture(.., xs)
         | Expr::Mat(_, xs)
         | Expr::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),

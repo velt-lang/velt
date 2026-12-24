@@ -49,12 +49,37 @@ pub(crate) fn vector_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
     defs.collect()
 }
 
-/// velt/gpu's vector of `i32`s and its number of parts, when the program loads it.
+/// velt/gpu's vectors of `i32`s and their numbers of parts, when the program loads them.
 pub(crate) fn ints_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
-    match cx.std_def(std_item!(gpu_vec2i, "Vec2i")) {
-        Some(Item::Def(d)) => vec![(d, 2)],
-        _ => vec![],
-    }
+    sized(
+        cx,
+        &[
+            (std_item!(gpu_vec2i, "Vec2i"), 2),
+            (std_item!(gpu_vec3i, "Vec3i"), 3),
+            (std_item!(gpu_vec4i, "Vec4i"), 4),
+        ],
+    )
+}
+
+/// The same of those of `bool`s.
+pub(crate) fn mask_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+    sized(
+        cx,
+        &[
+            (std_item!(gpu_vec2b, "Vec2b"), 2),
+            (std_item!(gpu_vec3b, "Vec3b"), 3),
+            (std_item!(gpu_vec4b, "Vec4b"), 4),
+        ],
+    )
+}
+
+/// Those of `types` that the program loads.
+fn sized(cx: &Ctx, types: &[(&str, u8)]) -> Vec<(DefId, u8)> {
+    let defs = types.iter().filter_map(|(t, n)| match cx.std_def(t) {
+        Some(Item::Def(d)) => Some((d, *n)),
+        _ => None,
+    });
+    defs.collect()
 }
 
 /// velt/gpu's texture and sampler, when the program loads them.
