@@ -1,0 +1,252 @@
+// Roots (src/server/roots.velt, owners.velt): the first publisher of a package under a root claims
+// it, only its owners add packages under it, and an account claims only so many.
+import { utf8Decode } from "velt/encoding";
+import { describe, expect, it } from "velt/test";
+import {
+  MemoryBlobStore,
+  MemoryMetadataDb,
+  MemoryNameReservations,
+  RecordingCachePurge,
+  RegistryLimits,
+} from "../src/lib";
+import { TestRegistry } from "./_registry";
+
+const REQUEST = "https://example.test/request-a-name";
+
+// A registry keeping back `node` (approved for nobody yet) and `velt` and `my_corp` (for `carol`).
+function reserving(): TestRegistry {
+  const reserved = new MemoryNameReservations(REQUEST);
+  reserved.reserve("node", "a misleading name");
+  reserved.reserve("velt", "the project's", "carol");
+  reserved.reserve("my_corp", "a well-known name", "carol");
+  return new TestRegistry(
+    new RegistryLimits(),
+    new MemoryMetadataDb(),
+    new MemoryBlobStore(),
+    new RecordingCachePurge(),
+    reserved,
+  );
+}
+
+describe("roots", () => {
+  it("are claimed by the first publisher, and only owners add packages under them", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    const bob = r.user("bob");
+    expect((await r.publish("acme/auth", "1.0.0", alice)).status).toBe(201);
+    expect((await r.db.root("acme"))?.owners).toEqual(["alice"]);
+    expect((await r.publish("acme/net/http", "1.0.0", alice)).status).toBe(201);
+    for (const name of ["acme/evil", "acme/auth/evil", "acme"]) {
+      const refused = await r.publish(name, "1.0.0", bob);
+      expect(refused.status).toBe(403);
+      expect(refused.text).toBe(
+        `cannot publish \`${name}\`: \`bob\` is not an owner of \`acme\` (owners: alice); an owner can add you`,
+      );
+      expect(await r.db.record(name)).toBeNull();
+    }
+    expect((await r.call("PUT", "acme/owners/bob", alice)).status).toBe(200);
+    expect((await r.publish("acme/router", "1.0.0", bob)).status).toBe(201);
+    expect(await r.owners("acme/router")).toEqual(["bob"]);
+  });
+
+  it("are claimed by a package of one segment too", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    expect((await r.publish("acme", "1.0.0", alice)).status).toBe(201);
+    expect((await r.call("GET", "acme/owners")).text).toBe("alice\n");
+    expect((await r.publish("acme/auth", "1.0.0", r.user("bob"))).status).toBe(403);
+    expect((await r.publish("acme/auth", "1.0.0", alice)).status).toBe(201);
+  });
+
+  it("aren't claimed by a publish that fails", async () => {
+    const r = new TestRegistry();
+    const path = `dependencies: { lib: { path: "../lib" } }`;
+    expect((await r.publish("acme/auth", "1.0.0", r.user("alice"), path)).status).toBe(400);
+    expect(await r.db.root("acme")).toBeNull();
+    expect((await r.call("GET", "acme/owners")).status).toBe(404);
+    expect((await r.publish("acme/auth", "1.0.0", r.user("bob"))).status).toBe(201);
+  });
+
+  it("leave a package's versions to its owners, and to the root's", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    const bob = r.user("bob");
+    const carol = r.user("carol");
+    expect((await r.publish("acme/auth", "1.0.0", alice)).status).toBe(201);
+    expect((await r.call("PUT", "acme/auth/owners/bob", alice)).status).toBe(200);
+    // bob owns the package, not the root.
+    expect((await r.publish("acme/auth", "1.1.0", bob)).status).toBe(201);
+    expect((await r.publish("acme/more", "1.0.0", bob)).status).toBe(403);
+    expect((await r.call("PUT", "acme/owners/carol", bob)).status).toBe(403);
+    // carol owns the root, not the package.
+    expect((await r.publish("acme/auth", "1.2.0", carol)).status).toBe(403);
+    expect((await r.call("PUT", "acme/owners/carol", alice)).status).toBe(200);
+    expect(await r.owners("acme/auth")).toEqual(["alice", "bob"]);
+    expect((await r.publish("acme/auth", "1.2.0", carol)).status).toBe(201);
+    expect((await r.call("PUT", "acme/auth/1.2.0/yank", carol)).status).toBe(200);
+    expect((await r.call("DELETE", "acme/auth/owners/bob", carol)).status).toBe(200);
+    expect((await r.publish("acme/auth", "1.3.0", bob)).status).toBe(403);
+  });
+
+  it("differing only in `-` and `_` are the same root", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    expect((await r.publish("my-org/a", "1.0.0", alice)).status).toBe(201);
+    // Even for its owner: one root has one spelling.
+    for (const token of [r.user("bob"), alice]) {
+      const other = await r.publish("my_org/b", "1.0.0", token);
+      expect(other.status).toBe(400);
+      expect(other.text).toBe(
+        "cannot publish `my_org/b`: the registry has the name `my-org`, and names that differ only in `-` and `_` count as the same; publish as `my-org/b`",
+      );
+    }
+    expect((await r.publish("my-org/a-b", "1.0.0", alice)).status).toBe(201);
+    expect((await r.publish("my-org/a_b", "1.0.0", alice)).status).toBe(400);
+    expect((await r.call("GET", "my_org/owners")).status).toBe(404);
+  });
+
+  it("can't be claimed while reserved, except by the approved user", async () => {
+    const r = reserving();
+    const mallory = r.user("mallory");
+    const refused = await r.publish("node/x", "1.0.0", mallory);
+    expect(refused.status).toBe(403);
+    expect(refused.text).toBe(
+      `cannot publish \`node/x\`: \`node\` is reserved (a misleading name); to ask for it: ${REQUEST}?name=node`,
+    );
+    expect(await r.db.root("node")).toBeNull();
+    expect((await r.publish("velt/web", "1.0.0", mallory)).status).toBe(403);
+    expect((await r.publish("my-corp/x", "1.0.0", mallory)).status).toBe(403);
+    const carol = r.user("carol");
+    expect((await r.publish("velt/net/http/server", "1.0.0", carol)).status).toBe(201);
+    // Once claimed, the root's owners decide: a co-owner isn't the reservation's holder.
+    expect((await r.call("PUT", "velt/owners/mallory", carol)).status).toBe(200);
+    expect((await r.publish("velt/web", "1.0.0", mallory)).status).toBe(201);
+  });
+
+  it("are claimed by one account only up to its limit", async () => {
+    const r = reserving();
+    r.auth.maxRoots = 2;
+    const alice = r.user("alice");
+    const carol = r.user("carol");
+    expect((await r.publish("one", "1.0.0", alice)).status).toBe(201);
+    expect((await r.publish("two/a", "1.0.0", alice)).status).toBe(201);
+    const third = await r.publish("three/a", "1.0.0", alice);
+    expect(third.status).toBe(403);
+    expect(third.text).toBe(
+      `cannot publish \`three/a\`: it would claim the name \`three\`, and \`alice\` has claimed 2 already, as many as an account may; to ask for more: ${REQUEST}?name=three`,
+    );
+    expect(await r.db.root("three")).toBeNull();
+    // Those it has go on, and giving one away makes no room for another.
+    expect((await r.publish("two/b", "1.0.0", alice)).status).toBe(201);
+    expect((await r.call("PUT", "one/owners/carol", alice)).status).toBe(200);
+    expect((await r.call("DELETE", "one/owners/alice", alice)).status).toBe(200);
+    expect((await r.publish("three/a", "1.0.0", alice)).status).toBe(403);
+    // A root one was added to doesn't count, nor is one approved for a user held to the limit.
+    expect((await r.publish("four", "1.0.0", carol)).status).toBe(201);
+    expect((await r.publish("five", "1.0.0", carol)).status).toBe(201);
+    expect((await r.publish("six", "1.0.0", carol)).status).toBe(403);
+    expect((await r.publish("velt/web", "1.0.0", carol)).status).toBe(201);
+  });
+
+  it("are refused before the body is read", async () => {
+    const r = new TestRegistry();
+    expect((await r.publish("acme/auth", "1.0.0", r.user("alice"))).status).toBe(201);
+    r.user("bob");
+    const stream = new ReadableStream<Uint8Array>({
+      pull: (c: ReadableStreamDefaultController<Uint8Array>): void => {
+        c.error(new Error("the body was read"));
+      },
+    });
+    const headers: [string, string][] = [["authorization", "Bearer token-of-bob"]];
+    expect((await r.send("PUT", "/api/v1/acme/evil/1.0.0", headers, stream)).status).toBe(403);
+  });
+
+  it("have no owners on an open registry, nor later for whoever comes first", async () => {
+    const r = new TestRegistry();
+    expect((await r.publish("acme/auth", "1.0.0")).status).toBe(201);
+    expect((await r.publish("acme/dom", "1.0.0")).status).toBe(201);
+    expect((await r.call("PUT", "acme/owners/alice")).status).toBe(400);
+    const late = await r.publish("acme/late", "1.0.0", r.user("alice"));
+    expect(late.status).toBe(403);
+    expect(late.text).toContain("(owners: none); an administrator assigns one");
+  });
+});
+
+describe("names with `/`", () => {
+  it("are served under their paths", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    expect((await r.publish("acme/net/http", "1.0.0", alice)).status).toBe(201);
+    const index = await r.call("GET", "acme/net/http/index");
+    expect(index.status).toBe(200);
+    expect(index.text).toContain('"1.0.0"');
+    expect((await r.call("GET", "acme/net/http/1.0.0")).status).toBe(200);
+    expect((await r.call("GET", "acme/net/http/owners")).text).toBe("alice\n");
+    expect((await r.call("PUT", "acme/net/http/1.0.0/yank", alice)).status).toBe(200);
+    expect(utf8Decode((await r.blobs.get("index/acme/net/http.json")) ?? [])).toContain('"yanked"');
+    for (const missing of ["acme/net/index", "acme/index", "acme/net/owners"]) {
+      expect((await r.call("GET", missing)).status).toBe(404);
+    }
+    expect((await r.send("GET", "/", [], null)).text).toBe(
+      "Velt package registry: 1 packages\nacme/net/http\n",
+    );
+  });
+
+  it("are refused when they aren't package names", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    for (const name of [
+      "@acme/x",
+      "Acme/x",
+      "acme/X",
+      "acme/con",
+      "acme//x",
+      "acme/a--b",
+      "acme/1x",
+      "std/x",
+      "std",
+      "velt",
+    ]) {
+      expect(`${name} ${(await r.call("PUT", `${name}/1.0.0`, alice)).status}`).toBe(`${name} 400`);
+    }
+  });
+});
+
+describe("a root's owners", () => {
+  it("are listed and changed by an owner, to users that exist, keeping the last", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    const bob = r.user("bob");
+    expect((await r.call("GET", "acme/owners")).status).toBe(404);
+    expect((await r.call("PUT", "acme/owners/bob", alice)).status).toBe(404);
+    expect((await r.publish("acme/auth", "1.0.0", alice)).status).toBe(201);
+    expect((await r.call("GET", "acme/owners")).text).toBe("alice\n");
+    const denied = await r.call("PUT", "acme/owners/bob", bob);
+    expect(denied.status).toBe(403);
+    expect(denied.text).toBe("`bob` is not an owner of `acme` (owners: alice)");
+    expect((await r.call("PUT", "acme/owners/nobody", alice)).status).toBe(404);
+    expect((await r.call("PUT", "acme/owners/bob")).status).toBe(401);
+    expect((await r.call("PUT", "acme/owners/Bad", alice)).status).toBe(400);
+    const added = await r.call("PUT", "acme/owners/bob", alice);
+    expect(added.text).toBe("owners of `acme`: alice, bob\n");
+    expect((await r.call("PUT", "acme/owners/bob", alice)).status).toBe(200);
+    expect((await r.call("DELETE", "acme/owners/alice", bob)).status).toBe(200);
+    expect((await r.call("GET", "acme/owners")).text).toBe("bob\n");
+    expect((await r.call("DELETE", "acme/owners/bob", bob)).status).toBe(409);
+    expect((await r.publish("acme/dom", "1.0.0", alice)).status).toBe(403);
+    expect(r.purge.purged).toContain("/api/v1/acme/owners");
+  });
+
+  it("are the owners of the package of its name", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    const bob = r.user("bob");
+    expect((await r.publish("acme/auth", "1.0.0", alice)).status).toBe(201);
+    expect((await r.call("PUT", "acme/owners/bob", alice)).status).toBe(200);
+    expect((await r.publish("acme", "1.0.0", bob)).status).toBe(201);
+    expect(await r.owners("acme")).toEqual(["alice", "bob"]);
+    expect((await r.call("DELETE", "acme/owners/bob", alice)).status).toBe(200);
+    expect((await r.publish("acme", "1.1.0", bob)).status).toBe(403);
+    expect((await r.publish("acme", "1.1.0", alice)).status).toBe(201);
+  });
+});
