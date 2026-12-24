@@ -77,3 +77,41 @@ class Box {
 }
 const most = (xs) => xs.reduce((p, q) => p > q ? p : q);
 console.log(most([new Box("aa"), new Box("aaaa"), new Box("a")]).value);
+class Broken {
+  valueOf() {
+    throw new RangeError("no");
+  }
+}
+class Hinted {
+  [Symbol.toPrimitive](hint) {
+    throw new Error(hint);
+  }
+}
+const caught = (f) => {
+  try {
+    return String(f());
+  } catch (e) {
+    return e.message;
+  }
+};
+console.log(
+  caught(() => new Broken() < new Money(1)),
+  caught(() => +new Broken()),
+  caught(() => +new Hinted()),
+  caught(() => new Money(1) >= new Hinted()),
+  caught(() => first < new Broken())
+);
+class Flag {
+  valueOf() {
+    return true;
+  }
+}
+console.log(new Version("12") > a, new Version("x") < a, new Flag() < a, new Flag() >= 1);
+console.log(-new Version("12"), -new Flag(), -day, warm > new Version("3"));
+class Doubled extends Money {
+  valueOf() {
+    return this.cents * 2;
+  }
+}
+const held = new Doubled(4);
+console.log(+held, held > a, held < 8, [held, a].map((m) => -m));

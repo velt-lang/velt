@@ -82,3 +82,51 @@ class Box<T> {
 
 const most = (xs: Box<string>[]): Box<string> => xs.reduce((p, q) => (p > q ? p : q));
 console.log(most([new Box("aa"), new Box("aaaa"), new Box("a")]).value);
+
+// What a method throws reaches the `catch`, also of operands of different kinds.
+class Broken {
+  valueOf(): number {
+    throw new RangeError("no");
+  }
+}
+
+class Hinted {
+  [Symbol.toPrimitive](hint: string): number {
+    throw new Error(hint);
+  }
+}
+
+const caught = (f: () => boolean | number): string => {
+  try {
+    return String(f());
+  } catch (e) {
+    return (e as Error).message;
+  }
+};
+console.log(
+  caught(() => new Broken() < new Money(1)),
+  caught(() => +new Broken()),
+  caught(() => +new Hinted()),
+  caught(() => new Money(1) >= new Hinted()),
+  caught(() => first < new Broken()),
+);
+
+// Text beside a number is compared as a number, a boolean too; `-` of each.
+class Flag {
+  valueOf(): boolean {
+    return true;
+  }
+}
+
+console.log(new Version("12") > a, new Version("x") < a, new Flag() < a, new Flag() >= 1);
+console.log(-new Version("12"), -new Flag(), -day, warm > new Version("3"));
+
+// `valueOf()` of the class the instance has, held as its base class.
+class Doubled extends Money {
+  override valueOf(): number {
+    return this.cents * 2;
+  }
+}
+
+const held: Money = new Doubled(4);
+console.log(+held, held > a, held < 8, [held, a].map((m) => -m));
