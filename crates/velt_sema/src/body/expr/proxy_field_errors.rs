@@ -41,7 +41,7 @@ impl FnCx<'_, '_> {
         if let Some(all) = self.cx.object_copies.trap_proxies {
             return all;
         }
-        let all = self.find_traps() | self.find_getter_only() | self.find_own_json();
+        let all = self.find_traps() | self.find_getter_only() | self.find_json_code();
         self.cx.object_copies.trap_proxies = Some(all);
         all
     }
