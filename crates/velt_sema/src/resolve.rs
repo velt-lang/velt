@@ -227,6 +227,7 @@ impl Ctx<'_> {
             nothing = Some(nothing.map_or(n, |m| m.join(n)));
         }
         self.join_site_twins(&members, sites);
+        self.known_beside_alias(&mut members, env);
         let u = self.union_with(&members, nothing, t.span);
         // (`undefined | void` is `undefined`.)
         match void && !(members.is_empty() && nothing == Some(Nothing::Undefined)) {
