@@ -80,14 +80,22 @@ impl Flow {
         Some(at.flat_map(|(_, from)| from.iter().copied()).collect())
     }
 
-    /// The places a value at `start` may get to.
-    fn reached(&self, start: Place) -> FxHashSet<Place> {
+    /// The edges the other way round: where what is at a place may come from.
+    fn reversed(&self) -> FxHashMap<Place, Vec<Place>> {
         let mut from: FxHashMap<Place, Vec<Place>> = FxHashMap::default();
         for (&a, bs) in &self.to {
             bs.iter().for_each(|&b| from.entry(b).or_default().push(a));
         }
+        from
+    }
+
+    /// The places a value at `start` may get to; `from`: [`Self::reversed`], one for every start.
+    fn reached(&self, from: &FxHashMap<Place, Vec<Place>>, start: Place) -> FxHashSet<Place> {
         let mut reached = FxHashSet::default();
         spread(&self.to, vec![start], &mut reached);
+        // The places the containers stored into so far may be from: walked back once each, as
+        // many stores are into the same ones.
+        let mut held = FxHashSet::default();
         let mut stores: Vec<_> = self.stores.iter().collect();
         loop {
             let (now, later): (Vec<_>, Vec<_>) = (stores.into_iter())
@@ -98,21 +106,28 @@ impl Flow {
             stores = later;
             for (_, containers) in now {
                 // The container is the one object at each place it came from.
-                let mut held = FxHashSet::default();
-                spread(&from, containers.clone(), &mut held);
-                spread(&self.to, held.into_iter().collect(), &mut reached);
+                let new = spread(from, containers.clone(), &mut held);
+                spread(&self.to, new, &mut reached);
             }
         }
     }
 }
 
-/// Adds the places of `work`, and those their edges lead to, to `seen`.
-fn spread(edges: &FxHashMap<Place, Vec<Place>>, mut work: Vec<Place>, seen: &mut FxHashSet<Place>) {
+/// Adds the places of `work`, and those their edges lead to, to `seen`; gives the ones that were
+/// not in it.
+fn spread(
+    edges: &FxHashMap<Place, Vec<Place>>,
+    mut work: Vec<Place>,
+    seen: &mut FxHashSet<Place>,
+) -> Vec<Place> {
+    let mut new = vec![];
     while let Some(p) = work.pop() {
         if seen.insert(p) {
+            new.push(p);
             work.extend(edges.get(&p).into_iter().flatten());
         }
     }
+    new
 }
 
 /// The files of std, whose bodies the flow doesn't walk.
@@ -127,7 +142,7 @@ pub(crate) fn element_writes(cx: &mut Ctx, writes: &[Write]) -> Vec<(Option<TyId
     let std = std_files(cx);
     let shapes = element_shapes(cx);
     let flow = edges::flow(cx, &std, shapes, &[]);
-    let reached = flow.reached(Place::Converted);
+    let reached = flow.reached(&flow.reversed(), Place::Converted);
     let mut out: Vec<(Option<TyId>, String)> = vec![];
     for w in writes.iter().filter(|w| !std.contains(&w.span.file)) {
         let may =
@@ -153,9 +168,10 @@ pub(crate) fn held_written<'w>(
     let flow = edges::flow(cx, &std_files(cx), shapes, types);
     let receivers: Vec<Option<Vec<Place>>> =
         writes.iter().map(|w| flow.receivers(w.span)).collect();
+    let from = flow.reversed();
     (0..types.len() as u32)
         .map(|k| {
-            let reached = flow.reached(Place::Held(k));
+            let reached = flow.reached(&from, Place::Held(k));
             (writes.iter().zip(&receivers))
                 .filter(|(_, from)| {
                     (from.as_ref()).is_none_or(|f| f.iter().any(|p| reached.contains(p)))

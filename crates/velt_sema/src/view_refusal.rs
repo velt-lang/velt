@@ -144,11 +144,23 @@ impl Ctx<'_> {
         }
         let uses = self.view_uses();
         let mut out: Vec<(TyId, TyId)> = vec![];
+        let mut accepted: FxHashSet<(TyId, TyId)> = FxHashSet::default();
+        // A type stands in many pairs (each source with each type cast to), and what it may hold
+        // doesn't change between them: asked once for each (#5221).
+        let mut frozen: FxHashMap<TyId, bool> = FxHashMap::default();
+        let mut holds_frozen = |cx: &mut Self, t: TyId| match frozen.get(&t) {
+            Some(&holds) => holds,
+            None => {
+                let holds = cx.may_hold_frozen(t);
+                frozen.insert(t, holds);
+                holds
+            }
+        };
         let mut all = true;
         for (i, (s, t)) in pairs.into_iter().enumerate() {
             let (s, t) = (self.view_core(s), self.view_core(t));
             let getter = i < getters.len();
-            if s == t || out.contains(&(s, t)) || !getter && self.one_type(s, t) {
+            if s == t || accepted.contains(&(s, t)) || !getter && self.one_type(s, t) {
                 continue;
             }
             if getter && self.setter_stores(s, t, &uses) {
@@ -158,17 +170,13 @@ impl Ctx<'_> {
             let mut seen = FxHashSet::default();
             if (self.view_object(s) || self.literal_struct(s) || self.view_class(s))
                 && self.view_object(t)
-                && !self.may_hold_frozen(s)
-                && !self.may_hold_frozen(t)
+                && !holds_frozen(self, s)
+                && !holds_frozen(self, t)
                 && self.views_as(s, t, &uses, &mut seen)
             {
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
-                out.extend(
-                    seen.into_iter()
-                        .filter(|p| !out.contains(p))
-                        .collect::<Vec<_>>(),
-                );
+                out.extend(seen.into_iter().filter(|p| accepted.insert(*p)));
             } else {
                 all &= !getter;
             }
