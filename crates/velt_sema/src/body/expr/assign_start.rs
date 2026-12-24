@@ -6,6 +6,29 @@ use velt_syntax::ast;
 use crate::body::FnCx;
 use crate::hir;
 
+/// Does `value` assign, update or delete the variable the path `t` starts from or anything under it?
+pub(super) fn writes_under_root(t: &ast::Expr, value: &ast::Expr) -> bool {
+    struct Writes<'n>(Option<&'n str>, bool);
+    impl<'e> velt_syntax::visit::Visit<'e> for Writes<'_> {
+        fn expr(&mut self, e: &'e ast::Expr) {
+            let target = match &e.kind {
+                ast::ExprKind::Assign { target, .. } | ast::ExprKind::Update { target, .. } => {
+                    target
+                }
+                ast::ExprKind::Unary {
+                    op: ast::UnaryOp::Delete,
+                    expr,
+                } => expr,
+                _ => return,
+            };
+            self.1 |= root_name(target).map(|(n, _)| n) == self.0;
+        }
+    }
+    let mut w = Writes(root_name(t).map(|(n, _)| n), false);
+    velt_syntax::visit::walk_expr(value, &mut w);
+    w.1
+}
+
 /// Does `value` assign the variable target `t` starts from
 /// (`l.next = l = v`)? Then `t` names another place after it. An assignment in a
 /// function it makes counts too.

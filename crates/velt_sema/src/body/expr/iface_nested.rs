@@ -507,7 +507,7 @@ impl FnCx<'_, '_> {
         value: &ast::Expr,
         span: Span,
     ) -> Option<hir::Expr> {
-        let t = bare(target);
+        let (t, rhs) = (bare(target), value);
         if !matches!(
             t.kind,
             ast::ExprKind::Index {
@@ -553,7 +553,9 @@ impl FnCx<'_, '_> {
             stmts.push(stmt(hir::StmtKind::Expr(a), span));
             v
         };
+        let facts = self.facts_about(&t);
         self.pop_scope();
+        self.narrow_written(target, rhs, &facts);
         let ty = if value.ty == unit { unit } else { value.ty };
         Some(self.mk(H::Block(block(stmts, Some(value), span)), ty, span))
     }
