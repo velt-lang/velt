@@ -520,6 +520,21 @@ impl Ctx<'_> {
     }
 }
 
+/// `h` without what only takes it out of an option, puts it in one or counts it once more.
+fn as_read(mut h: &crate::hir::Expr) -> &crate::hir::Expr {
+    use crate::hir::{Callee, ExprKind as H, Intrinsic};
+    loop {
+        h = match &h.kind {
+            H::UnwrapSome(x, _) | H::WrapSome(x) => x,
+            H::Call {
+                callee: Callee::Intrinsic(Intrinsic::Share),
+                args,
+            } if args.len() == 1 => &args[0],
+            _ => return h,
+        };
+    }
+}
+
 impl crate::body::FnCx<'_, '_> {
     /// The site the value of `h` is read from: a parameter, a variable or a field whose
     /// written type is a site.
@@ -598,6 +613,25 @@ impl crate::body::FnCx<'_, '_> {
         None
     }
 
+    /// The sites whose errors the promise `h` rejects with, when a call through a function value
+    /// gives it: the function type's own, and the one of the `Promise<T>` written as its result.
+    /// Without them what it rejects with reaches the place it is stored in one check later.
+    fn promise_call_sites(&self, h: &crate::hir::Expr) -> Vec<Span> {
+        use crate::hir::{Callee, ExprKind as H};
+        let h = as_read(h);
+        let (H::Call { callee, .. }, TyKind::Promise(..)) = (&h.kind, self.cx.ty.kind(h.ty)) else {
+            return vec![];
+        };
+        let Callee::Indirect(f) = callee else {
+            return vec![];
+        };
+        let Some(site) = self.site_of_value(as_read(f)) else {
+            return vec![];
+        };
+        let result = self.cx.promise_site_in(site, h.ty);
+        result.into_iter().chain([site]).collect()
+    }
+
     /// Store `h` (already checked) into site `to`: values read from its own site flow there.
     pub(crate) fn flow_into(&mut self, h: &crate::hir::Expr, to: Option<Span>) {
         if let Some(to) = to {
@@ -608,7 +642,13 @@ impl crate::body::FnCx<'_, '_> {
             self.cx.bind_stored_fn(at, h.ty, to);
             self.note_async_store(h, to);
         }
-        if let (Some(to), Some(from)) = (to, self.site_of_value(h)) {
+        let Some(to) = to else {
+            return;
+        };
+        for from in self.promise_call_sites(h) {
+            self.cx.site_flow(from, to);
+        }
+        if let Some(from) = self.site_of_value(as_read(h)) {
             self.cx.site_flow(from, to);
             // An array, `Set` or `Map` of promises is shared: what is stored through either name
             // is in both (`promise_sites`).
