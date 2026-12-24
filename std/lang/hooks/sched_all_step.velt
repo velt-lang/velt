@@ -5,7 +5,7 @@
 // reaction, `J_TICKET`), and one that settles otherwise is ready a step later unless the
 // reaction's turn (`J_MADE`) has passed.
 
-import { inline } from "velt/lang/intrinsics";
+import { inline, noInline } from "velt/lang/intrinsics";
 import * as al from "./sched_all";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
@@ -125,7 +125,43 @@ export const LATER: usize = ~0;
  * thousands, with a poll for each.
  */
 export function takeReady(j: usize): bool {
-  let c = al.reverse(m.takeStack(j + al.J_READY));
+  let c = m.takeStack(j + al.J_READY);
+  if (c !== 0) {
+    // The stack is newest first: turned into wake order.
+    const newest = c;
+    let prev: usize = 0;
+    let marks: usize = 0;
+    while (c !== 0) {
+      const next = m.ld(c + al.C_NEXT);
+      marks = marks | m.ld(c + al.C_TICKET);
+      m.st(c + al.C_NEXT, prev);
+      prev = c;
+      c = next;
+    }
+    if ((marks & REACTED) === 0) {
+      append(j, prev, newest);
+    } else {
+      reactedFirst(j, prev);
+    }
+  }
+  return m.ld(j + al.J_FIRST) !== 0;
+}
+
+/** The children from `first` to `last` go after those of join or race `j` that wait. */
+@inline("always")
+function append(j: usize, first: usize, last: usize): void {
+  const end = m.ld(j + al.J_LAST);
+  if (end === 0) {
+    m.st(j + al.J_FIRST, first);
+  } else {
+    m.st(end + al.C_NEXT, first);
+  }
+  m.st(j + al.J_LAST, last);
+}
+
+/** `takeReady` of the children from `c` on, in wake order, where some `REACTED`. */
+@noInline
+function reactedFirst(j: usize, c: usize): void {
   let first: usize = 0;
   let last: usize = 0;
   while (c !== 0) {
@@ -139,25 +175,16 @@ export function takeReady(j: usize): bool {
       }
       last = c;
     } else {
-      const end = m.ld(j + al.J_LAST);
-      if (end === 0) {
-        m.st(j + al.J_FIRST, c);
-      } else {
-        m.st(end + al.C_NEXT, c);
-      }
-      m.st(j + al.J_LAST, c);
+      append(j, c, c);
     }
     c = next;
   }
-  if (last !== 0) {
-    const rest = m.ld(j + al.J_FIRST);
-    m.st(last + al.C_NEXT, rest);
-    m.st(j + al.J_FIRST, first);
-    if (rest === 0) {
-      m.st(j + al.J_LAST, last);
-    }
+  const rest = m.ld(j + al.J_FIRST);
+  m.st(last + al.C_NEXT, rest);
+  m.st(j + al.J_FIRST, first);
+  if (rest === 0) {
+    m.st(j + al.J_LAST, last);
   }
-  return m.ld(j + al.J_FIRST) !== 0;
 }
 
 /**
