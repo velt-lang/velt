@@ -64,6 +64,8 @@ export type { Vec3b } from "velt/gpu/vec3b";
 export type { Vec4b } from "velt/gpu/vec4b";
 /** What a number has above its floor. */
 export { fract } from "velt/gpu/fract";
+/** A number kept between two, a mixture of two, and a smooth step from 0 to 1. */
+export { clamp, mix, smoothstep } from "velt/gpu/blend";
 /** An image a `@gpu` function reads, and how it is read between its pixels. */
 export { Texture2D } from "velt/gpu/texture_2d";
 /** An image a `@gpu` function writes. */

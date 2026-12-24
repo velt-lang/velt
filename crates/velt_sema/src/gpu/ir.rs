@@ -206,6 +206,12 @@ pub(crate) enum Builtin {
     Tan,
     Tanh,
     Trunc,
+    /// `[x, low, high]`, where `low` isn't known to be above `high`.
+    Clamp,
+    Mix,
+    /// `[low, high, x]`.
+    Smoothstep,
+    Fract,
     // On vectors only.
     Cross,
     Distance,
@@ -215,9 +221,7 @@ pub(crate) enum Builtin {
     /// Is a part of a mask, or each, true? A `Bool`.
     Any,
     All,
-    Fract,
     Length,
-    Mix,
     Normalize,
     Reflect,
     Step,

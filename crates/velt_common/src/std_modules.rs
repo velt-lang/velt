@@ -321,6 +321,7 @@ table! {
     gpu_vec3b => "gpu/vec3b",
     gpu_vec4b => "gpu/vec4b",
     gpu_fract => "gpu/fract",
+    gpu_blend => "gpu/blend",
     gpu_texture_2d => "gpu/texture_2d",
     gpu_writable_texture_2d => "gpu/writable_texture_2d",
     gpu_sampler => "gpu/sampler",
