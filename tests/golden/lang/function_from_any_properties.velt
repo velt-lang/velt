@@ -1,0 +1,21 @@
+// check: no leaks
+// A function with properties held as `any`, converted to a function type and held as `any` again is
+// the one function: its properties are read, written and listed, and it is `===` itself (#5477).
+type Getter = () => unknown;
+const stamped: any = Object.assign(() => 1, { stamp: "x" });
+const f = stamped as Getter;
+const back: any = f;
+console.log(back.stamp, back === stamped, Object.keys(back).join(), typeof f, f(), back());
+back.stamp = "y";
+console.log(stamped.stamp, (f as any).stamp);
+const twice = (f as any) as () => number;
+console.log((twice as any).stamp, twice());
+const seen = new Map<any, string>([[stamped, "found"]]);
+console.log(seen.get(f), seen.get(twice as any), seen.get(() => 1));
+
+function run(g: Getter): string {
+  const a: any = g;
+  return String(a.stamp) + " " + String(g());
+}
+
+console.log(run(f), run(() => 2), [stamped, f, () => 3].map((h: any) => String(h.stamp)).join());

@@ -4,18 +4,16 @@
 //!
 //! A function with properties (`crate::callables`) converted to its plain function type is the
 //! function alone, so the conversion gives it the properties the program tests for with `in`
-//! (`Ctx::in_keys`), written as through `any`. A conversion from `any` to a function type may
-//! leave a property behind with nothing to tell: where the program has one, and functions that
-//! may have the key, the test is an error as before ([`check`]).
+//! (`Ctx::in_keys`), written as through `any`. A function type's value made from an `any` that holds
+//! a function with properties leads back to that `any` (velt_vir `closure/fn_wrappers.rs`).
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp, ExprKind as E};
 
 use super::callback::synth;
 use crate::anon::ShapeField;
 use crate::body::{FnCx, Want};
-use crate::callables::{is_hidden_field, CALL_FIELD};
-use crate::ctx::Ctx;
+use crate::callables::is_hidden_field;
 use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
@@ -33,7 +31,7 @@ impl FnCx<'_, '_> {
             return vec![];
         }
         let mut fields = self.cx.public_fields(t);
-        fields.retain(|f| !is_hidden_field(&f.name) && self.cx.in_keys.contains_key(&f.name));
+        fields.retain(|f| !is_hidden_field(&f.name) && self.cx.in_keys.contains(&f.name));
         fields
     }
 
@@ -131,32 +129,4 @@ fn keep_property(
         lhs: Box::new(present),
         rhs: Box::new(write),
     })
-}
-
-/// Once every body is checked: reports the tests whose answer a conversion from `any` to a
-/// function type may have lost (module docs).
-pub(crate) fn check(cx: &mut Ctx) {
-    let mut tests = std::mem::take(&mut cx.fn_key_tests);
-    if tests.is_empty() || !cx.any_to_fn {
-        return;
-    }
-    tests.sort_by_key(|(_, s)| (s.file, s.lo, s.hi));
-    tests.dedup();
-    let mut declared = rustc_hash::FxHashSet::default();
-    for i in 0..cx.info.len() {
-        let Some(a) = cx.adt(hir::DefId(i as u32)) else {
-            continue;
-        };
-        if a.fields.first().is_some_and(|f| f.name == CALL_FIELD) {
-            declared.extend(a.fields.iter().map(|f| f.name.clone()));
-        }
-    }
-    for (key, at) in tests {
-        if declared.contains(&key) || cx.in_keys.get(&key) == Some(&true) {
-            cx.error(
-                Diagnostic::error(format!("cannot tell whether a function has \"{key}\""), at)
-                    .with_note("this program converts an `any` to a function type, which gives a function without the properties the value has; convert to a type that declares them, or test the `any`"),
-            );
-        }
-    }
 }

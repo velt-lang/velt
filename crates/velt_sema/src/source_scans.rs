@@ -129,52 +129,33 @@ pub(crate) fn nullable_generic_unions(module: &velt_syntax::ast::Module) -> bool
     })
 }
 
-/// The string keys `module` tests with `in` (`"stamp" in f`), each with whether the module writes
-/// a member of that name (`x.stamp = …`): a function converted to a type without its properties
-/// keeps the tested ones (`body::expr::fn_keys`).
-pub(crate) fn in_keys(module: &velt_syntax::ast::Module) -> Vec<(String, bool)> {
+/// The string keys `module` tests with `in` (`"stamp" in f`): a function converted to a type without
+/// its properties keeps the tested ones (`body::expr::fn_keys`).
+pub(crate) fn in_keys(module: &velt_syntax::ast::Module) -> Vec<String> {
     use velt_syntax::ast::{self, BinaryOp, ExprKind as E, Lit};
     #[derive(Default)]
-    struct Keys<'a> {
-        tested: std::collections::BTreeSet<&'a str>,
-        written: rustc_hash::FxHashSet<&'a str>,
-    }
+    struct Keys<'a>(std::collections::BTreeSet<&'a str>);
     impl<'a> velt_syntax::visit::Visit<'a> for Keys<'a> {
         fn expr(&mut self, e: &'a ast::Expr) {
-            match &e.kind {
-                E::Binary {
-                    op: BinaryOp::In,
-                    lhs,
-                    ..
-                } => {
-                    let mut k = lhs;
-                    while let E::Paren(inner) = &k.kind {
-                        k = inner;
-                    }
-                    if let E::Lit(Lit::Str(s)) = &k.kind {
-                        self.tested.insert(s);
-                    }
+            if let E::Binary {
+                op: BinaryOp::In,
+                lhs,
+                ..
+            } = &e.kind
+            {
+                let mut k = lhs;
+                while let E::Paren(inner) = &k.kind {
+                    k = inner;
                 }
-                E::Assign { target, .. } => match &target.kind {
-                    E::Member { prop, .. } => {
-                        self.written.insert(&prop.name);
-                    }
-                    E::Index { index, .. } => {
-                        if let E::Lit(Lit::Str(s)) = &index.kind {
-                            self.written.insert(s);
-                        }
-                    }
-                    _ => {}
-                },
-                _ => {}
+                if let E::Lit(Lit::Str(s)) = &k.kind {
+                    self.0.insert(s);
+                }
             }
         }
     }
     let mut k = Keys::default();
     velt_syntax::visit::walk_module(module, &mut k);
-    (k.tested.iter())
-        .map(|t| (t.to_string(), k.written.contains(t)))
-        .collect()
+    k.0.into_iter().map(String::from).collect()
 }
 
 /// What [`program`] found in the program's own modules (std is left out).
@@ -190,8 +171,8 @@ pub(crate) struct Found {
     pub gen_throw: bool,
     /// Some module writes `R | Promise<R> | null` ([`nullable_generic_unions`]).
     pub void_members_kept: bool,
-    /// The keys the modules test with `in`, and whether one writes such a member ([`in_keys`]).
-    pub in_keys: std::collections::BTreeMap<String, bool>,
+    /// The keys the modules test with `in` ([`in_keys`]).
+    pub in_keys: std::collections::BTreeSet<String>,
 }
 
 /// Scan the program's own modules once for every round of the check, each module on its own
@@ -211,11 +192,7 @@ pub(crate) fn program(modules: &[crate::SourceModule]) -> Found {
         (flags, in_keys(&m.ast))
     });
     let any = |k: usize| scans.iter().any(|(s, _)| s[k]);
-    let mut keys = std::collections::BTreeMap::new();
-    for (k, written) in scans.iter().flat_map(|(_, keys)| keys) {
-        *keys.entry(k.clone()).or_insert(false) |= written;
-    }
-    // Known once every module is: a key one module tests, another may write.
+    let keys = scans.iter().flat_map(|(_, keys)| keys).cloned().collect();
     Found {
         null_proto: any(0),
         ctor_reads: any(1),
