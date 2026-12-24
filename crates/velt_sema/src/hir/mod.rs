@@ -70,7 +70,7 @@ pub use object_views::ObjectViews;
 pub use ops::{BinOp, Lit, LitValue, LogicOp, UnOp};
 pub use pattern::{Arm, Pat, PatKind};
 pub use stmt::{Block, Stmt, StmtKind};
-pub use table::TyTable;
+pub use table::{Mentions, TyTable};
 pub use ty_op::TyOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
