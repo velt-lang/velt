@@ -10,7 +10,7 @@
 //! 3. [`ownership`]: infer which params / receivers / bindings take ownership (fixpoint), patch
 //!    call sites, make string moves soft (strings are values); reject moves out of borrowed places.
 //! 4. [`throws`]: infer each function's thrown type (fixpoint over the call graph); then
-//!    [`record_keys`], [`json`] (what JSON glue is generated for) and [`void_fields`].
+//!    [`record_keys`] and [`json`] (what JSON glue is generated for).
 //! 5. [`moves`]: flow-sensitive use-after-move / use-before-init analysis; soft moves (async-call
 //!    arguments, strings) used again become clones (`ownership::clone_reused`); then exclusive
 //!    access (`check_exclusive`), thread boundaries, and what gets past a lock (`check_locked`).
@@ -229,7 +229,6 @@ mod view_generic_casts;
 mod view_refusal;
 mod visit;
 mod visit_ref;
-mod void_fields;
 mod weak_threads;
 mod weak_types;
 mod whole_check;

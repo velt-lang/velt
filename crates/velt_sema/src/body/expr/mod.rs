@@ -509,6 +509,7 @@ impl FnCx<'_, '_> {
             false => h,
         };
         let h = self.shown_value(h, e.span);
+        let h = self.void_read(h, exp, want);
         self.note_key_alternative(e, &h);
         if self.logical_lhs.last() == Some(&e.span) {
             self.logical_lhs_tys.insert(e.span, h.ty);
