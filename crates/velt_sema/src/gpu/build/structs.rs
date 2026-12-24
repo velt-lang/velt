@@ -272,7 +272,7 @@ impl Builder<'_, '_> {
     }
 
     /// `e`, a struct or a field of one, of literals and constants; `None` for anything else.
-    fn written_out(&mut self, e: &hir::Expr, depth: u32) -> R<Option<Val>> {
+    pub(super) fn written_out(&mut self, e: &hir::Expr, depth: u32) -> R<Option<Val>> {
         // Constants may be made of each other.
         if depth > 16 {
             return Ok(None);
@@ -281,6 +281,9 @@ impl Builder<'_, '_> {
             return Ok(None);
         };
         if !ty.has_fields() {
+            if let H::Local(l, _) = &e.kind {
+                return Ok(self.written.get(l).cloned());
+            }
             let value = self.value(e).and_then(|v| v.to(ty));
             return value.map(|l: Lit| self.lit(l, e.span)).transpose();
         }
@@ -306,6 +309,27 @@ impl Builder<'_, '_> {
                 },
                 _ => Ok(None),
             },
+            // Fields in another order than the struct's, worked out in the one they are written in.
+            H::Block(b) => {
+                for s in &b.stmts {
+                    let hir::StmtKind::Let {
+                        local,
+                        init: Some(init),
+                    } = &s.kind
+                    else {
+                        return Ok(None);
+                    };
+                    match self.written_out(init, depth + 1)? {
+                        Some(v) => self.written.insert(*local, v),
+                        None => return Ok(None),
+                    };
+                }
+                match &b.value {
+                    Some(v) => self.written_out(v, depth + 1),
+                    None => Ok(None),
+                }
+            }
+            H::Local(l, _) => Ok(self.written.get(l).cloned()),
             H::Upcast(x) => self.written_out(x, depth + 1),
             // `vec3f(0, -9.8, 0)`.
             H::Call {

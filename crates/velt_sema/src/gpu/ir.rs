@@ -266,6 +266,8 @@ pub(crate) enum Expr {
     Load(Ty, Box<Expr>),
     /// The numbers of a value of the type, for memory.
     Store(Ty, Box<Expr>),
+    /// The numbers of a value of the type, written out: [`Expr::Store`] where nothing may be called.
+    Held(Ty, Vec<Expr>),
     /// A struct with these values of its fields, in their order.
     Make(StructId, Vec<Expr>),
     /// A field of a value of the struct, by its place.
@@ -296,6 +298,7 @@ impl Expr {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
+            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
@@ -339,6 +342,7 @@ impl Expr {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
+            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => xs.iter().all(Expr::is_constant),
@@ -447,15 +451,24 @@ pub(crate) struct Struct {
 pub(crate) struct Const {
     pub name: String,
     pub ty: Ty,
-    /// One value, or a table's.
+    /// One value, or a table's; none for a table of vectors, matrices or structs.
     pub values: Vec<Lit>,
+    /// The elements of such a table, made of literals.
+    pub made: Vec<Expr>,
     pub table: bool,
     pub span: Span,
 }
 
+impl Const {
+    /// The number of elements of a table.
+    pub(crate) fn len(&self) -> usize {
+        self.values.len().max(self.made.len())
+    }
+}
+
 /// A function with its type arguments and the arrays it is called with put in: its parameters are
 /// the first `params` of its variables.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Func {
     pub name: String,
     pub params: usize,
@@ -593,6 +606,7 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
         | Expr::Make(_, xs)
         | Expr::Vec(_, xs)
         | Expr::List(_, xs)
+        | Expr::Held(_, xs)
         | Expr::Ints(_, xs)
         | Expr::Bools(_, xs)
         | Expr::Texture(.., xs)

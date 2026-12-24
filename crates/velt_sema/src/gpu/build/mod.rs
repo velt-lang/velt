@@ -156,6 +156,9 @@ pub(crate) struct Builder<'c, 'm> {
     frames: Vec<Frame>,
     f: Body,
     touched: Vec<own::Touched>,
+    /// What sema keeps for a constant whose fields are in another order, by its own locals
+    /// ([`Self::written_out`]).
+    written: FxHashMap<LocalId, Val>,
     /// The names of the arrow functions that constants hold.
     arrows: FxHashMap<DefId, String>,
     /// What `root` splits, once it is checked.
@@ -177,6 +180,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             frames: vec![],
             f: Body::default(),
             touched: vec![],
+            written: FxHashMap::default(),
             arrows: FxHashMap::default(),
             split: None,
             discards: false,
@@ -598,6 +602,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
+            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
