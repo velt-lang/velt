@@ -54,17 +54,17 @@ const PART = "\u0001";
 
 /**
  * What a call of `gpuCode` compiles to (`std_hooks` `gpu_code_of`). `parts` holds the target, the
- * function's name and symbol, its result's type (empty for `void`), the number of parameters, five
- * parts for each (name, symbol, kind, `w` if written or `i` for the index, type), and for each item
- * its name, symbol and text. `places`
- * has the place in Velt, `file:line:column`, of each line of the items' texts, in order;
+ * function's name and symbol, its result's type (empty for `void`), the number of parameters, four
+ * parts for its loop (name, symbol, count, the row's symbol), five for each parameter (name, symbol,
+ * kind, `w` if written or `i` for the index, type), and for each item its name, symbol and text.
+ * `places` has the place in Velt, `file:line:column`, of each line of the items' texts, in order;
  * `call` is the function.
  */
 export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<F> {
   const all = parts.split(PART);
   const count = Number(all[4]);
   const params: GpuParam[] = [];
-  let at = 8;
+  let at = 9;
   for (let k = 0; k < count; k++) {
     const kind = kindOf(all[at + 2]);
     const buffer = kind == "buffer";
@@ -72,7 +72,7 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
       name: all[at],
       symbol: all[at + 1],
       kind,
-      written: buffer && all[at + 3].startsWith("w"),
+      written: all[at + 3].startsWith("w"),
       perRun: buffer ? Number(all[at + 3].slice(1)) as u32 : 0,
       index: all[at + 3] == "i",
       type: buffer || kind == "value" ? typeOf(all[at + 4]) : handleType(all[at + 4]),
@@ -94,8 +94,9 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
     items.push({ name: all[at], symbol: all[at + 1], text, file, lines });
     at += 3;
   }
+  const row = all[8] == "" ? null : all[8];
   const loop: GpuLoop | null =
-    all[5] == "" ? null : { name: all[5], symbol: all[6], count: Number(all[7]) as u32 };
+    all[5] == "" ? null : { name: all[5], symbol: all[6], count: Number(all[7]) as u32, row };
   const result = all[3] == "" ? null : typeOf(all[3]);
   return { target: "wgsl", name: all[1], symbol: all[2], params, loop, result, items, call };
 }

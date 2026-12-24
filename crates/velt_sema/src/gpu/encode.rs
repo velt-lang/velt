@@ -61,12 +61,13 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
     ];
     // The loop the runs are made of: its variable, and the parameter that counts them.
     match root.split {
-        Some((run, count)) => parts.extend([
+        Some((run, row, count)) => parts.extend([
             f.vars[run.0].name.clone(),
             vars[run.0].clone(),
             count.to_string(),
+            row.map_or(String::new(), |row| vars[row.0].clone()),
         ]),
-        None => parts.extend([String::new(), String::new(), String::new()]),
+        None => parts.extend(vec![String::new(); 4]),
     }
     let mut buffers = vec![];
     for (param, p) in (0u32..).zip(params) {
@@ -76,11 +77,13 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
             param,
         };
         if let Some(handle) = program.handles.get(&b) {
-            let (kind, ty) = match handle {
-                Handle::Texture2d => ("texture", "texture_2d<f32>"),
-                Handle::Sampler => ("sampler", "sampler"),
+            let (kind, mode, ty) = match handle {
+                Handle::Texture2d => ("texture", "r", "texture_2d<f32>"),
+                // The format is the library's.
+                Handle::Writable2d => ("texture", "w", "texture_storage_2d<{format}, write>"),
+                Handle::Sampler => ("sampler", "r", "sampler"),
             };
-            parts.extend([names.buffer(b), kind.into(), String::new(), ty.into()]);
+            parts.extend([names.buffer(b), kind.into(), mode.into(), ty.into()]);
         } else if matches!(cx.ty.kind(p.ty), TyKind::Array(_)) {
             // Written or read, and the elements for each run.
             let mode = if written.contains(&b) { "w" } else { "r" };
