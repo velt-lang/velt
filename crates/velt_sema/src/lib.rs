@@ -8,20 +8,16 @@
 //!    bidirectionally (with type-argument inference) and desugar into HIR. Closures become
 //!    their own function defs. [`instantiation_cycles`] then rejects generic recursion whose
 //!    type arguments grow (it would have infinitely many instantiations).
-//! 3. [`ownership`]: infer which params / receivers / bindings take ownership (fixpoint) and
-//!    patch call sites; string moves become soft (strings are values); reject moves out of
-//!    borrowed places.
+//! 3. [`ownership`]: infer which params / receivers / bindings take ownership (fixpoint), patch
+//!    call sites, make string moves soft (strings are values); reject moves out of borrowed places.
 //! 4. [`throws`]: infer each function's thrown type (fixpoint over the call graph); then
-//!    [`record_keys`] (every `Record` key type, per instantiation), [`json`] (what JSON glue is
-//!    generated for) and [`void_fields`] (no `void` fields).
-//! 5. [`moves`]: flow-sensitive use-after-move / use-before-init analysis over the HIR; soft moves
-//!    (async-call arguments, strings) used again become clones (`ownership::clone_reused`); then exclusive
-//!    access per call (`ownership::check_exclusive`), thread boundaries, and what `Mutex.with`
-//!    callbacks let past the lock (`ownership::check_locked`).
+//!    [`record_keys`], [`json`] (what JSON glue is generated for) and [`void_fields`].
+//! 5. [`moves`]: flow-sensitive use-after-move / use-before-init analysis; soft moves (async-call
+//!    arguments, strings) used again become clones (`ownership::clone_reused`); then exclusive
+//!    access (`check_exclusive`), thread boundaries, and what gets past a lock (`check_locked`).
 //! 6. `main` validation, [`finalize`] into a `hir::Program`.
 //!
 //! [`ide::check_for_ide`] runs steps 1–5 with side tables recorded for editors instead.
-//! Semantic decisions other stages rely on are documented on [`body`] and the modules above.
 
 #[cfg(test)] // by its name, for the integration tests' loader (`script_locals_tests.rs`)
 extern crate self as velt_sema;
