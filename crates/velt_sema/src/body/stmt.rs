@@ -62,7 +62,9 @@ impl FnCx<'_, '_> {
     fn stmts_in_scope(&mut self, stmts: &[ast::Stmt], out: &mut Vec<hir::Stmt>) {
         // `const [f, g] = [() => …, () => …];`: a declaration per name (`closure_arrays`).
         let split = super::closure_arrays::split(stmts);
-        let stmts: &[ast::Stmt] = &split;
+        // `const w = f() as Callable; …; return Object.assign(w, { … });` (`callable_later`).
+        let later = self.callable_later(&split);
+        let stmts: &[ast::Stmt] = &later;
         // The property writes a cast took as members (#921).
         let mut taken: Vec<usize> = vec![];
         // `const`s that closures written before them use (`forward_consts`).

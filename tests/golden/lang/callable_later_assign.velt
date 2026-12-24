@@ -1,0 +1,31 @@
+// A call's function cast to a callable object type whose members an `Object.assign` gives later,
+// with other statements in between (sigx's `createServerFn`, @sigx/server): the members are the
+// object's, a closure written before it reads them, and a throw in between leaves no object.
+type Callable<A extends unknown[], R> = ((...args: A) => Promise<R>) & {
+  with(o?: { tag: string }): (...args: A) => Promise<R>;
+  key: string;
+  info: { kind: string; form: boolean };
+};
+
+function make(form: boolean, cache: boolean): Callable<unknown[], unknown> {
+  const callWith = (o?: { tag: string }) => (...args: unknown[]): Promise<unknown> =>
+    Promise.resolve(`${o?.tag ?? "plain"}:${args.length}:${wrapper.key}`);
+  const wrapper = callWith() as Callable<unknown[], unknown>;
+  if (form && cache) {
+    throw new Error("form and cache");
+  }
+  const info = Object.freeze({ kind: "fn", form });
+  return Object.assign(wrapper, { with: callWith, info, key: "" });
+}
+
+async function main() {
+  const f = make(true, false);
+  f.key = "k1";
+  console.log(await f(1, 2), await f.with({ tag: "t" })(3), f.info.kind, f.info.form, f.key);
+  try {
+    make(true, true);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+main();

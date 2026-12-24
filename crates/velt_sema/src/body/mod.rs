@@ -44,6 +44,7 @@ mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod callable_later;
 mod cast_narrowed;
 mod checked_copies;
 pub(crate) mod closure_arrays;
