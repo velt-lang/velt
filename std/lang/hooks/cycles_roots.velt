@@ -79,10 +79,9 @@ const TS_LIMIT: usize = 56;
 const TS_BIAS: usize = 64;
 /** The search in steps under way (cycles_steps.velt), or 0. */
 export const TS_RUN: usize = 72;
-/** The holds on the set's collections, and the joins that end them for one (cycles.velt). */
+/** The holds on the set's collections (cycles_holds.velt). */
 export const TS_HOLDS: usize = 80;
-export const TS_GROWTH: usize = 88;
-const TS: usize = 96;
+const TS: usize = 88;
 
 /** The first threshold; after a collection, twice the objects it left (at least this). */
 export const FIRST_THRESHOLD: usize = 4096;
@@ -101,7 +100,6 @@ export function newSet(): usize {
   st(ts + TS_BIAS, 0);
   st(ts + TS_RUN, 0);
   st(ts + TS_HOLDS, 0);
-  st(ts + TS_GROWTH, 0);
   return ts;
 }
 

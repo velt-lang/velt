@@ -12,6 +12,7 @@ import {
   slotObject,
 } from "./cycles_slots";
 import { TS_END, TS_FIRST, dropRun } from "./cycles_roots";
+import { dropHolds } from "./cycles_holds";
 
 /** Whether `s` is past the last slot of chunk `ch`. */
 function atChunkEnd(ch: usize, s: usize): bool {
@@ -42,6 +43,7 @@ export function trackedCount(ts: usize): usize {
 /** Gives back a tracked set's blocks (its chunks to the pool): none of its objects refers to it. */
 export function dropSet(ts: usize): void {
   dropRun(ts);
+  dropHolds(ts);
   let ch = ld(ts + TS_FIRST);
   while (ch !== 0) {
     const next = ld(ch + CH_NEXT);

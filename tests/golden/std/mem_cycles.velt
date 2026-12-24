@@ -97,6 +97,20 @@ function limited(): void {
   console.log("a hold gives way:", gone > 40_000);
 }
 
+function library(): void {
+  using _ = cycles.hold({ maxGrowth: 10 });
+}
+
+/** Ends a hold of its caller's, its own still on. */
+async function endsIt(theirs: cycles.CycleHold): Promise<void> {
+  using _ = cycles.hold();
+  await Promise.resolve();
+  theirs[Symbol.dispose]();
+  const before = gone;
+  rings(10_000, 2);
+  console.log("its own holds:", gone - before);
+}
+
 async function inTask(): Promise<number> {
   using _ = cycles.hold();
   rings(6_000, 2);
@@ -149,6 +163,20 @@ async function main() {
     console.log("alive:", least, reads > 10, gone, kept.id);
     kept = null;
   }
+
+  gone = 0;
+  const outer = cycles.hold({ maxGrowth: 5_000_000 });
+  // A hold inside it that allows less, and one another task ends.
+  library();
+  const mine = cycles.hold();
+  await spawn(endsIt(mine));
+  rings(20_000, 2);
+  // The rings of the other task were collected at its end.
+  console.log("still held:", gone);
+  outer[Symbol.dispose]();
+  rings(1, 1);
+  console.log("all over:", gone > 50_000);
+  cycles.collect();
 
   gone = 0;
   limited();

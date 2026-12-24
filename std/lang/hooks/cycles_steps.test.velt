@@ -14,7 +14,17 @@ import {
   cycleUntrack,
 } from "velt/lang/hooks/cycles";
 import { DUE, STATE } from "velt/lang/hooks/cycles_due";
-import { FIRST_THRESHOLD, TS_RUN, joins, ownSet } from "velt/lang/hooks/cycles_roots";
+import { beginHold, endHold, heldOff } from "velt/lang/hooks/cycles_holds";
+import { setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
+import {
+  FIRST_THRESHOLD,
+  TS_HOLDS,
+  TS_RUN,
+  joins,
+  newSet,
+  ownSet,
+} from "velt/lang/hooks/cycles_roots";
+import { dropSet } from "velt/lang/hooks/cycles_walks";
 import { step } from "velt/lang/hooks/cycles_steps";
 import { ld, st64 } from "velt/lang/hooks/weak_mem";
 import {
@@ -308,31 +318,138 @@ describe("a collection in steps", () => {
     cycleCollectAll();
     const before = live();
     const runs = cycleStat(0);
-    cycleHoldBegins(20_000);
-    cycleHoldBegins(20_000);
+    const outer = cycleHoldBegins(20_000);
+    const inner = cycleHoldBegins(20_000);
     const n = (FIRST_THRESHOLD as i32) + 10;
     const grow = (): void => {
       selfish(n);
       cycleSafepoint();
     };
     grow();
-    cycleHoldEnds();
+    cycleHoldEnds(outer);
     grow();
     expect(cycleStat(0) - runs).toBe(0);
     expect(live() - before).toBe((n * 2) as i64);
-    cycleHoldEnds();
+    cycleHoldEnds(inner);
     expect((STATE.get() & DUE) !== 0).toBe(true);
     cycleSafepoint();
     expect(live() - before).toBe(0);
     // A hold gives way once the set grew by what it allows.
-    cycleHoldBegins(20_000);
+    const short = cycleHoldBegins(20_000);
     for (let i = 0; i < 8; i++) {
       grow();
     }
     expect(live() - before < 25_000).toBe(true);
-    cycleHoldEnds();
+    cycleHoldEnds(short);
     cycleCollectAll();
     expect(live() - before).toBe(0);
     expect(joins(ownSet())).toBe(0);
+  });
+
+  it("keeps what each hold allows apart", () => {
+    setUp();
+    cycleCollectAll();
+    const runs = cycleStat(0);
+    const grow = (): void => {
+      selfish((FIRST_THRESHOLD as i32) + 10);
+      cycleSafepoint();
+    };
+    // Holds that allow less, over before or still on, don't cut the other one short.
+    const first = cycleHoldBegins(10);
+    const long = cycleHoldBegins(60_000);
+    cycleHoldEnds(cycleHoldBegins(10));
+    const less = cycleHoldBegins(10);
+    for (let i = 0; i < 10; i++) {
+      grow();
+    }
+    expect(cycleStat(0) - runs).toBe(0);
+    // One that allows more leaves nothing behind when it ends.
+    cycleHoldEnds(cycleHoldBegins(1_000_000_000));
+    for (let i = 0; i < 8; i++) {
+      grow();
+    }
+    expect(cycleStat(0) - runs > 0).toBe(true);
+    cycleHoldEnds(long);
+    cycleHoldEnds(less);
+    cycleHoldEnds(first);
+    cycleCollectAll();
+  });
+
+  it("keeps no record of a hold that ended", () => {
+    setUp();
+    const own = ownSet();
+    const holds = (): usize => {
+      let n: usize = 0;
+      for (let h = ld(own + TS_HOLDS); h !== 0; h = ld(h)) {
+        n++;
+      }
+      return n;
+    };
+    const none = holds();
+    for (let i = 0; i < 100; i++) {
+      cycleHoldEnds(cycleHoldBegins(1000));
+    }
+    expect(holds()).toBe(none);
+    // In another order than they began, too.
+    const a = cycleHoldBegins(1);
+    const b = cycleHoldBegins(2);
+    const c = cycleHoldBegins(3);
+    cycleHoldEnds(b);
+    cycleHoldEnds(a);
+    expect(holds()).toBe(none + 1);
+    cycleHoldEnds(c);
+    expect(holds()).toBe(none);
+    // Ended from elsewhere: gone when the next one begins.
+    const kept = cycleHoldBegins(1);
+    for (let i = 0; i < 100; i++) {
+      endHold(cycleHoldBegins(1000), 0);
+    }
+    expect(holds()).toBe(none + 2);
+    cycleHoldEnds(kept);
+    // Also when each ends only once the next one is on.
+    let last = cycleHoldBegins(1000);
+    for (let i = 0; i < 100; i++) {
+      const next = cycleHoldBegins(1000);
+      endHold(last, 0);
+      last = next;
+    }
+    expect(holds()).toBe(none + 2);
+    cycleHoldEnds(last);
+    cycleHoldEnds(cycleHoldBegins(1000));
+    expect(holds()).toBe(none);
+  });
+
+  it("ends a hold of another set, also when that set is gone", () => {
+    setUp();
+    cycleCollectAll();
+    const own = ownSet();
+    const there = newSet();
+    setOwnerSet(there);
+    const ended = cycleHoldBegins(1000);
+    const left = cycleHoldBegins(500);
+    expect(heldOff(there, 700)).toBe(true);
+    setOwnerSet(own);
+    const mine = cycleHoldBegins(1000);
+    cycleHoldEnds(ended);
+    expect(heldOff(own, 700)).toBe(true);
+    expect(heldOff(there, 700)).toBe(false);
+    expect(heldOff(there, 400)).toBe(true);
+    const last = beginHold(there, 100);
+    cycleHoldEnds(last);
+    dropSet(there);
+    // A hold that is still on keeps its record: no other one takes its place.
+    const others: usize[] = [];
+    for (let i = 0; i < 8; i++) {
+      others.push(cycleHoldBegins(2000));
+    }
+    expect(others.includes(left)).toBe(false);
+    cycleHoldEnds(left);
+    for (const h of others) {
+      expect(heldOff(own, 1500)).toBe(true);
+      cycleHoldEnds(h);
+    }
+    expect(heldOff(own, 1500)).toBe(false);
+    cycleHoldEnds(mine);
+    expect(heldOff(own, 700)).toBe(false);
   });
 });

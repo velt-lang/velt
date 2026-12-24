@@ -3,9 +3,11 @@
 
 export function timed(): void {}
 
-export function holdBegins(growth: u64): void {}
+export function holdBegins(growth: u64): usize {
+  return 0;
+}
 
-export function holdEnds(): void {}
+export function holdEnds(h: usize): void {}
 
 export function collectAll(): void {}
 

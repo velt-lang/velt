@@ -35,6 +35,7 @@
 import { fnAddress, noInline } from "velt/lang/intrinsics";
 import { ld, st } from "./weak_mem";
 import { collect, collectCompacted } from "./cycles_collect";
+import { beginHold, endHold, heldOff } from "./cycles_holds";
 import { step } from "./cycles_steps";
 import { addPause, pauseEnds, pauseStarts, setClock, statOf } from "./cycles_stats";
 import { dropSet, isEmpty, untrackAll } from "./cycles_walks";
@@ -73,7 +74,7 @@ export function cycleCollectDue(): void {
     return;
   }
   // Held off: asked again when the joins have filled another chunk.
-  if (ld(set + ts.TS_HOLDS) !== 0 && ts.joins(set) < ld(set + ts.TS_GROWTH)) {
+  if (heldOff(set, ts.joins(set))) {
     return;
   }
   const from = pauseStarts();
@@ -149,23 +150,22 @@ export function cycleCollectAll(): void {
 }
 
 /**
- * No collection of the running owner's set starts by itself until as many `cycleHoldEnds`, unless
- * `growth` objects joined it since the last one.
+ * No collection of the running owner's set starts by itself until `cycleHoldEnds` of the hold this
+ * returns, unless `growth` objects joined it since the last one.
  */
-export function cycleHoldBegins(growth: u64): void {
-  const set = ownSet();
-  st(set + ts.TS_HOLDS, ld(set + ts.TS_HOLDS) + 1);
-  st(set + ts.TS_GROWTH, growth as usize);
+export function cycleHoldBegins(growth: u64): usize {
+  return beginHold(ownSet(), growth as usize);
 }
 
-/** The end of one hold. A set due meanwhile is collected at the next `new`. */
-export function cycleHoldEnds(): void {
+/**
+ * The end of hold `h`, on any task. The running owner's set, if it is due, is collected at the next
+ * `new`; that of another owner, when it asks next (`cycleCollectDue`).
+ */
+export function cycleHoldEnds(h: usize): void {
   const set = ownerSet();
-  if (set !== 0 && ld(set + ts.TS_HOLDS) !== 0) {
-    st(set + ts.TS_HOLDS, ld(set + ts.TS_HOLDS) - 1);
-    if (ts.joins(set) >= ld(set + ts.TS_THRESHOLD)) {
-      STATE.set(STATE.get() | DUE);
-    }
+  endHold(h, set);
+  if (set !== 0 && ts.joins(set) >= ld(set + ts.TS_THRESHOLD)) {
+    STATE.set(STATE.get() | DUE);
   }
 }
 

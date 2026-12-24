@@ -73,11 +73,12 @@ macro_rules! with_weak_hooks {
             cycle_step => lang_hooks_cycles, "cycleStep", sig(() -> bool), prebuilt;
             /// Everything the running owner's set has to collect.
             cycle_collect_all => lang_hooks_cycles, "cycleCollectAll", sig(() -> void), prebuilt;
-            /// Collections of the running owner's set are held off until `cycle_hold_ends`, but
+            /// Collections of the running owner's set are held off until `cycle_hold_ends`
+            /// of the hold this returns, but
             /// for one when `(growth)` objects joined.
-            cycle_hold_begins => lang_hooks_cycles, "cycleHoldBegins", sig((u64) -> void),
+            cycle_hold_begins => lang_hooks_cycles, "cycleHoldBegins", sig((u64) -> usize),
                 prebuilt;
-            cycle_hold_ends => lang_hooks_cycles, "cycleHoldEnds", sig(() -> void), prebuilt;
+            cycle_hold_ends => lang_hooks_cycles, "cycleHoldEnds", sig((usize) -> void), prebuilt;
             /// The program's clock `(f)`, a function's address, that collections are timed with.
             cycle_clock => lang_hooks_cycles, "cycleClock", sig((usize) -> void), prebuilt;
             /// A pause of `(ns)` in `cycles.collect`; `(which)` count of `cycles.stats`.

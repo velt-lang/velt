@@ -6,6 +6,9 @@ in slices: 40000 true
 true 0
 0 30 30
 alive: 1000 true 5000 0
+its own holds: 0
+still held: 20000
+all over: true
 a hold gives way: true
 100000
 in a task: 12000

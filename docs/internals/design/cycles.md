@@ -448,9 +448,11 @@ first `await`, in a cycle with one of the task's) is kept until one owner gives 
 task collects (#6206):
 
 - `cycles.hold({ maxGrowth })` holds off the collections that start by themselves until it is
-  disposed of. The hold belongs to the task's set (`TS_HOLDS`). A collection runs in spite of it once
-  `maxGrowth` objects (1,000,000) joined since the last one, so a forgotten hold costs a pause, not
-  the memory.
+  disposed of. Each hold is a record of its own in a list of the task's set (`TS_HOLDS`,
+  `cycles_holds.velt`), and a collection is held off as long as one of them wants it. It runs in spite
+  of a hold once `maxGrowth` objects (1,000,000) joined since the last one, so a forgotten hold costs
+  a pause, not the memory. A hold may end on another task: that marks its record, and the owner takes
+  it out when it begins another hold or asks next.
 - `cycles.collect()` collects until nothing is freed; `cycles.collect({ maxMs })` runs steps until the
   time is up, and the next call goes on. A search starts only once half the threshold joined, so
   a call in every frame costs next to nothing.
@@ -515,7 +517,7 @@ These cycles are not freed yet (#3119 step D):
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it
 reaches the weak core (`crates/velt_common/src/std_hooks/weak_hooks.rs`): `cycleAdopt(obj, desc)`
 at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new`, `cycleHold()` and `cycleUnhold()` around code a drop runs,
-`cyclesExit()` at exit, `cycleStep()`, `cycleCollectAll()`, `cycleHoldBegins(growth)`, `cycleHoldEnds()`,
+`cyclesExit()` at exit, `cycleStep()`, `cycleCollectAll()`, `cycleHoldBegins(growth)`, `cycleHoldEnds(hold)`,
 `cycleClock(f)`, `cyclePaused(ns)` and `cycleStat(which)` for `velt/mem`, and
 `cycleTableSet(at, n, slots)` with the program's descriptors; the executor calls the task's end through
 `T_CYCLES_END`. Like the weak core, it uses the std-only intrinsics for memory at an address

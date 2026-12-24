@@ -43,27 +43,36 @@ export type CycleStats = {
 
 /** A hold on the task's collections, which ends with `[Symbol.dispose]()` (`using`). */
 export class CycleHold {
-  private held: bool = true;
+  /** The collector's record of the hold; 0 once it ended. */
+  private hold: usize;
 
-  /** Ends the hold; a second call does nothing. */
+  constructor(hold: usize) {
+    this.hold = hold;
+  }
+
+  /** Ends the hold, on whichever task it runs; a second call does nothing. */
   [Symbol.dispose](): void {
-    if (this.held) {
-      this.held = false;
-      holdEnds();
+    const hold = this.hold;
+    if (hold !== 0) {
+      this.hold = 0;
+      holdEnds(hold);
     }
   }
 }
 
 /**
  * Holds off the running task's collections until the result is disposed of, also when the code in
- * between throws or awaits: `using _ = cycles.hold();`. Holds nest. `collect` still collects, and
- * a collection runs in spite of the hold once `maxGrowth` objects joined.
+ * between throws or awaits: `using _ = cycles.hold();`. `collect` still collects, and a collection
+ * runs in spite of the hold once `maxGrowth` objects joined. Holds nest, each with its own `maxGrowth`:
+ * a collection is held off as long as one of them wants it.
+ *
+ * The task is the one that calls `hold`, also when another one ends the hold. An `async` `main` is
+ * a task: a hold at the top level of a module, which runs before it, is not a hold on its objects.
  */
 export function hold(options?: HoldOptions): CycleHold {
   timed();
   const most = options?.maxGrowth ?? 0;
-  holdBegins(most >= 1 ? (most as u64) : MAX_GROWTH);
-  return new CycleHold();
+  return new CycleHold(holdBegins(most >= 1 ? (most as u64) : MAX_GROWTH));
 }
 
 /**
@@ -73,7 +82,8 @@ export function hold(options?: HoldOptions): CycleHold {
  * until then, so a program may call it as often as it likes.
  *
  * One group of objects that refer to each other is freed in one go, however large: a single dead
- * ring of 100,000 objects takes longer than a limit of 1 ms. Live objects never do.
+ * ring of 100,000 objects takes longer than a limit of 1 ms. A live object is part of such a group
+ * only when the program changed what refers to it since the collection began.
  */
 export function collect(options?: CollectOptions): bool {
   timed();

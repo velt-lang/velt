@@ -13,13 +13,13 @@ export function timed(): void {
   hookCall("cycle_clock", fnAddress(clock));
 }
 
-/** No collection runs by itself until `holdEnds`, but for one when `growth` objects joined. */
-export function holdBegins(growth: u64): void {
-  hookCall("cycle_hold_begins", growth);
+/** No collection runs by itself until `holdEnds` of what this returns, but for one when `growth` objects joined. */
+export function holdBegins(growth: u64): usize {
+  return hookCall("cycle_hold_begins", growth);
 }
 
-export function holdEnds(): void {
-  hookCall("cycle_hold_ends");
+export function holdEnds(h: usize): void {
+  hookCall("cycle_hold_ends", h);
 }
 
 /**
