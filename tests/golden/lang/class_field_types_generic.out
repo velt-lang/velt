@@ -1,0 +1,3 @@
+Map(1) { 'a' => 1 } 4 { v: 3 } [ 1, 2 ]
+{ level: 7, tag: 'b' } [ { id: 1 }, { id: 2 } ] { level: 1, tag: 'b' } 20 2
+Chain { a: [ { q: 1 } ], b: { deep: [ 1, 2 ] } }
