@@ -1,6 +1,5 @@
-recursive_union_inline.velt:4:6: error: type alias `U` refers to itself
-recursive_union_inline.velt:5:19: error: a union of `N` and other types is not supported yet in the definition of `N`
-recursive_union_inline.velt:7:6: error: type alias `Only` refers to itself
-recursive_union_inline.velt:8:6: error: type alias `Both` refers to itself
-recursive_union_inline.velt:10:6: error: type alias `Of` refers to itself
-recursive_union_inline.velt:9:6: error: type alias `Twice` refers to itself
+recursive_union_inline.velt:3:6: error: type alias `U` refers to itself
+recursive_union_inline.velt:5:6: error: type alias `Only` refers to itself
+recursive_union_inline.velt:6:6: error: type alias `Both` refers to itself
+recursive_union_inline.velt:8:6: error: type alias `Of` refers to itself
+recursive_union_inline.velt:7:6: error: type alias `Twice` refers to itself

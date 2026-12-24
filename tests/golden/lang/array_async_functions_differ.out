@@ -1,0 +1,22 @@
+written a
+written false Error a
+written b
+written true RangeError b
+written plain 1
+written plain 2
+held a
+held false Error a
+held b
+held true RangeError b
+held c
+held false TypeError c
+held d
+held false SyntaxError Expected property name or '}' in JSON at position 1 (line 1 column 2)
+held plain 1
+held plain 2
+promises c
+promises e1
+nested b
+nested true RangeError b
+nested a
+nested false Error a

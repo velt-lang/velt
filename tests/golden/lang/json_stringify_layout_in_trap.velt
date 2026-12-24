@@ -1,0 +1,103 @@
+// check: no leaks
+// `JSON.stringify` with a key list, a replacer function or `space` in a trap of a proxy's handler,
+// whose arrows are tried before they are checked (#6149).
+type Row = { a: number; b: string };
+
+class Id {
+  constructor(public n: number) {}
+  toJSON(): string {
+    return "id" + this.n;
+  }
+}
+
+const keys = ["b"];
+
+const listed: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: any): any {
+    return JSON.stringify({ a: 1, b: 2 }, ["a"]);
+  },
+});
+console.log(listed.a);
+
+const spaced: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: any): any {
+    return JSON.stringify([1, 2], null, 1);
+  },
+  has(t: any, k: any): boolean {
+    return JSON.stringify({ k: 1 }, null, 2).length > 3;
+  },
+});
+console.log(spaced.a, "x" in spaced);
+
+const target: Row = { a: 1, b: "two" };
+const typed = new Proxy(target, {
+  get(t: Row, k: string | symbol): any {
+    return JSON.stringify(t, keys) + String(k);
+  },
+});
+console.log(typed.b);
+
+// The value is the target itself, an `any`, a class's object, a literal with a getter.
+const values: any = new Proxy({ a: 1, b: [1, { a: 2, c: 3 }] } as any, {
+  get(t: any, k: any): any {
+    if (k === "whole") {
+      return JSON.stringify(t, ["b", "a"]);
+    }
+    if (k === "id") {
+      return JSON.stringify({ id: new Id(4), x: 1 }, ["id"]);
+    }
+    if (k === "getter") {
+      return JSON.stringify(
+        {
+          get g(): number {
+            return 5;
+          },
+          x: 1,
+        },
+        ["g"],
+      );
+    }
+    return JSON.stringify(t[k], null, "-");
+  },
+});
+console.log(values.whole, values.id, values.getter, values.b);
+
+// A replacer function.
+const replaced: any = new Proxy({} as any, {
+  get(t: any, k: any): any {
+    return JSON.stringify({ a: 1, b: k }, (key: string, v: any): any => (key === "a" ? v + 1 : v));
+  },
+});
+console.log(replaced.good);
+
+// What a `toJSON` throws is caught where the trap is run.
+class Bad {
+  toJSON(): string {
+    throw new RangeError("no text");
+  }
+}
+
+const throwing: any = new Proxy({} as any, {
+  get(t: any, k: any): any {
+    return JSON.stringify({ bad: new Bad(), a: 1 }, k === "a" ? ["a"] : ["bad"]);
+  },
+});
+console.log(throwing.a);
+try {
+  console.log(throwing.bad);
+} catch (e) {
+  console.log(e instanceof RangeError, (e as Error).message);
+}
+
+// One in the value of another, in traps nested in one another.
+const outer: any = new Proxy({} as any, {
+  get(t: any, k: any): any {
+    const inner: any = new Proxy({} as any, {
+      get(u: any, l: any): any {
+        return JSON.stringify({ s: JSON.stringify({ a: 1, z: 2 }, ["z"]), t: 1 }, ["s"]);
+      },
+    });
+    return JSON.stringify([inner.q], null, 1);
+  },
+});
+console.log(outer.q);

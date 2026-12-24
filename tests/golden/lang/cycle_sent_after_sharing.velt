@@ -1,0 +1,58 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// Objects of a class that can form a cycle, shared once (so the cycle collector tracks them) and
+// held by one reference again when they are sent to a task, changed there, shared there again and
+// sent back: each keeps its fields and its count, and no task's collection frees another's (#5544).
+class Item {
+  next: Item | null = null;
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+// Enough objects made to collect while the others are on their way.
+function litter(n: number): number {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const a = new Item(i);
+    const b = new Item(1);
+    a.next = b;
+    b.next = a;
+    sum += b.id;
+  }
+  return sum;
+}
+
+function shareOnce(x: Item): number {
+  const held = [x, x];
+  return held.length + held[1].id;
+}
+
+async function work(x: Item, k: number): Promise<Item> {
+  litter(300);
+  shareOnce(x);
+  x.id += k;
+  x.next = new Item(k);
+  shareOnce(x.next);
+  litter(5000);
+  return x;
+}
+
+async function main() {
+  const tasks: Promise<Item>[] = [];
+  for (let k = 0; k < 6; k++) {
+    const x = new Item(100 * k);
+    shareOnce(x);
+    tasks.push(spawn(work(x, k)));
+  }
+  console.log(litter(6000));
+  const out: string[] = [];
+  for (const t of tasks) {
+    const x = await t;
+    shareOnce(x);
+    out.push(x.id + ">" + (x.next === null ? "none" : x.next.id));
+  }
+  console.log(out.join(" "));
+  console.log(litter(6000));
+}
