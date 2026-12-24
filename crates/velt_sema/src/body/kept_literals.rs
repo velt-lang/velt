@@ -9,9 +9,9 @@
 //! mismatch that literal types would solve ([`Ctx::ask_literals`]: `string` where a `Dir` is
 //! expected). When a check ends with errors and some of them ask, the program is checked once
 //! more with the array literals those values come from (`flow`) keeping their literal types
-//! ([`narrow`]). If that check has errors too, the first one's are reported, or
-//! those of them it still has ([`only_fewer`]). A program without errors is checked as if this were not
-//! here.
+//! ([`retries`], which has more such checks). If that check has errors too, the first one's are
+//! reported, or those of them it still has ([`only_fewer`]). A program without errors is checked
+//! as if this were not here.
 //!
 //! A literal under an `as const` outside an array (`{ t: "b" as const }`, `{ t: "b" } as const`,
 //! `const s = "b" as const`) goes the same way: a `string`, as an object of a `"b"` doesn't convert
@@ -25,12 +25,14 @@ use crate::hir::{LitValue, TyId};
 
 #[path = "kept_literals_flow.rs"]
 mod flow;
+#[path = "retries.rs"]
+pub(crate) mod retries;
 
 use super::asked_guards::{self, GuardCalls};
 
 /// What the next check of a program with errors assumes: the array literals that keep their
-/// literal types ([`KeptLiterals::narrowed`]), and the calls of type guards that narrow
-/// (`asked_guards`).
+/// literal types ([`KeptLiterals::narrowed`]), with none those `super::number_reads` reads
+/// otherwise, and the calls of type guards that narrow (`asked_guards`).
 #[derive(Clone, Default)]
 pub(crate) struct Kept {
     literals: Vec<(Span, Vec<LitValue>)>,
@@ -205,16 +207,12 @@ impl KeptLiterals {
     }
 }
 
-/// What the next check assumes when this one ended with errors that ask for it; `None` when
-/// none does, or this check assumed something already.
-pub(crate) fn narrow(cx: &mut Ctx) -> Option<Kept> {
+/// What the errors of the check that ended in `cx` ask the next to assume.
+fn asked(cx: &mut Ctx) -> Kept {
     let k = std::mem::take(&mut cx.objects.kept_literals);
-    if !k.narrowed.is_empty() || !k.guards.narrowed.is_empty() {
-        return None;
-    }
     let guards = asked_guards::chosen(cx, &k.guards);
     let literals = literals(cx, &k).unwrap_or_default();
-    (!literals.is_empty() || !guards.is_empty()).then_some(Kept { literals, guards })
+    Kept { literals, guards }
 }
 
 /// The array literals the next check keeps the literal types of (module docs): those the values
@@ -283,9 +281,9 @@ pub(crate) fn reported(before: Diagnostics, with: Diagnostics) -> Diagnostics {
     }
 }
 
-/// Start a round with the array literals that keep their literal types and the guards that
-/// narrow.
+/// Start a round with what [`retries`] gave for it (nothing: the first).
 pub(crate) fn assume(cx: &mut Ctx, kept: &Kept) {
+    super::number_reads::assume(cx, &kept.literals);
     cx.objects.kept_literals = KeptLiterals {
         narrowed: kept.literals.clone(),
         guards: GuardCalls::assuming(kept.guards.clone()),
