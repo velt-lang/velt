@@ -59,7 +59,21 @@ impl super::Cx<'_> {
         let views = &self.hir.object_views();
         !views.pairs.is_empty()
             && (views.casts.contains(&span)
-                || self.cur_def.is_some_and(|d| views.getters.contains(&d)))
+                || self.cur_def.is_some_and(|d| views.getters.contains(&d))
+                || self.in_element_view())
+    }
+
+    /// Is the function being lowered one of std's that convert the elements of an array view or a
+    /// record view (std/lang/hooks/array_view.velt, any_record.velt): objects converted to objects
+    /// of another type, views as one converted by itself (#5879)?
+    fn in_element_view(&self) -> bool {
+        const MODULES: [&str; 2] = [
+            concat!(velt_common::std_module!(lang_hooks_array_view), "::"),
+            concat!(velt_common::std_module!(lang_hooks_any_record), "::"),
+        ];
+        let of = |f: &hir::FnDef| MODULES.iter().any(|m| f.name.starts_with(m));
+        self.cur_def
+            .is_some_and(|d| matches!(self.hir.def(d), hir::Def::Fn(f) if of(f)))
     }
 }
 
@@ -311,9 +325,18 @@ impl FnLower<'_, '_> {
     /// `catch` of this function takes a `TypeError`: on a view of a nothing, Node's `TypeError`
     /// thrown to it (the trap would end the program: an error never leaves a trap).
     pub(super) fn view_member_error(&mut self, u: &Operand, key: &str, setting: bool) {
-        if self.dead() || self.cx.view_fn().is_none() || !self.routes_type_error() {
+        if self.routes_type_error() {
+            self.view_call_error(u, key, setting);
+        }
+    }
+
+    /// [`Self::view_member_error`] before a method call, which runs no trap that would say so:
+    /// where no `catch` of this function takes the `TypeError`, the program stops with it.
+    pub(super) fn view_call_error(&mut self, u: &Operand, key: &str, setting: bool) {
+        if self.dead() || self.cx.view_fn().is_none() {
             return;
         }
+        let routed = self.routes_type_error();
         let (pd, pty) = self.proxy_def();
         let i = self.proxy_field_index(pd, "#target");
         let target = self.proxy_hot_place(u, pty, i);
@@ -328,7 +351,10 @@ impl FnLower<'_, '_> {
                 true => format!("Cannot set properties of {word} (setting '{key}')"),
                 false => format!("Cannot read properties of {word} (reading '{key}')"),
             };
-            self.throw_type_error(&msg);
+            if !routed || !self.throw_type_error(&msg) {
+                self.panic_msg(&format!("TypeError: {msg}"));
+                self.terminate(vir::Terminator::Unreachable);
+            }
             self.switch_to(no);
         }
     }

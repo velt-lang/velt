@@ -173,6 +173,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let kept = borrowed && self.cx.fn_identity() && self.cx.hir.kept_closures().contains(&def);
         let borrowed = borrowed && !kept;
         let f = self.cx.fn_def(def);
+        let set = self.closure_sets(def);
+        self.closure_written.extend(set);
         let targs = self.targs.clone();
         let ca = self.cx.closure_agg();
         let in_frame = self.frame_closures.contains(&def);
