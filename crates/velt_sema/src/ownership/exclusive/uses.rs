@@ -88,8 +88,9 @@ pub(super) struct Use {
     /// callee: what another argument changes inside it while being evaluated is what
     /// JavaScript's callee sees too.
     pub identity: bool,
-    /// A write through another reference to the place (a share temporary: `h.vs.length = 0`):
-    /// it changes the value the place holds, never which value that is.
+    /// A write through another reference to the place (a share temporary: `h.vs.length = 0`), or
+    /// a function that changes the class instance it is given (`a.bump(1)`): it changes the value
+    /// the place holds, never which value that is.
     pub inside: bool,
     /// The whole of a name that refers to the place (`Collector::names`): what is done to it
     /// changes what the place holds, or things in it, never which value that is.
@@ -394,6 +395,7 @@ impl Collector<'_, '_> {
             skip: FxHashSet::default(),
             shares: FxHashMap::default(),
             grows: FxHashSet::default(),
+            lent: FxHashSet::default(),
         };
         visit::expr(e, &mut v);
     }
@@ -406,6 +408,7 @@ impl Collector<'_, '_> {
             skip: FxHashSet::default(),
             shares: FxHashMap::default(),
             grows: FxHashSet::default(),
+            lent: FxHashSet::default(),
         };
         visit::block(b, &mut v);
     }
@@ -418,6 +421,7 @@ impl Collector<'_, '_> {
             skip: FxHashSet::default(),
             shares: FxHashMap::default(),
             grows: FxHashSet::default(),
+            lent: FxHashSet::default(),
         };
         for s in stmts {
             visit::stmt(s, &mut v);
@@ -480,6 +484,9 @@ struct Nested<'c, 'a, 'm> {
     shares: FxHashMap<LocalId, (Place, String)>,
     /// The arrays `push` calls add to (`Use::grows`).
     grows: FxHashSet<*const Expr>,
+    /// The class instances lent to a function that changes them (`Use::inside`). It gets the
+    /// object, not the place: what it assigns to its parameter stays there.
+    lent: FxHashSet<*const Expr>,
 }
 
 impl Nested<'_, '_, '_> {
@@ -503,7 +510,8 @@ impl Nested<'_, '_, '_> {
             .flatten();
         // Only a write to the shared value itself (`t.length = 0`) changes what it holds; a write
         // to a place under it (`t.vs = mk()`) replaces that place, as a plain write does.
-        let inside = through.is_some() && place.proj.is_empty();
+        let inside = through.is_some() && place.proj.is_empty()
+            || access == Access::Unique && self.lent.contains(&(e as *const Expr));
         if let Some((p, shown)) = through {
             if place.proj.is_empty() {
                 text = shown.clone();
@@ -551,6 +559,18 @@ impl VisitMut for Nested<'_, '_, '_> {
     fn expr(&mut self, e: &mut Expr) {
         if self.skip.remove(&(e as *const Expr)) {
             return self.skip_bases(e);
+        }
+        if let E::Call { callee, args } = &e.kind {
+            if !matches!(callee, Callee::Intrinsic(_)) {
+                let cx = self.col.cx;
+                for mut a in args.iter().filter(|a| cx.class_of(a.ty).is_some()) {
+                    // The same object, seen as its base class.
+                    while let E::Upcast(x) = &a.kind {
+                        a = x;
+                    }
+                    self.lent.insert(a as *const Expr);
+                }
+            }
         }
         match &e.kind {
             E::Assign { place, .. } | E::CompoundAssign { place, .. } => {

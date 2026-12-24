@@ -6,7 +6,8 @@
 //!
 //! The cost follows what a fold can use (#2342). A state holds only the slots a fold can read:
 //! the pointers that a relocated static flows into and that a load of a pointer goes through,
-//! with the slots their values come from (`track`). Every slot of that closure stays exact, also
+//! with the slots their values come from (`track`), and of those a block's entry holds the ones
+//! live there (`live`). Every slot of that closure stays exact where it is read, also
 //! where it is unassigned, since an unassigned path does not spoil a join. Blocks are visited in
 //! reverse postorder: the transfer functions are monotone, so the fixed point does not depend on
 //! the order, and this order reaches it in about two visits per block.
@@ -23,6 +24,9 @@ use super::slot_read;
 use crate::bounds::rpo_rank;
 use crate::fresh::Pos;
 use crate::visit::{rvalue_operands, stmt_operands, successors, term_operands};
+use live::State;
+
+mod live;
 
 /// What a slot holds at a point.
 #[derive(Clone, Copy, PartialEq)]
@@ -63,13 +67,13 @@ pub(super) struct Addrs {
     slots: Vec<Option<Slots>>,
     /// Per slot: its index in a state (`None`: no fold can use it, so it is not tracked).
     tracked: Vec<Option<usize>>,
-    /// Per block: the state on entry (`None`: unreachable so far).
+    /// Per block: the slots its entry state holds, in order.
+    live: Vec<Vec<u32>>,
+    /// Per block: what those hold on entry (`None`: unreachable so far).
     entry: Vec<Option<Vec<Lat>>>,
     /// Per block: whether a fold can read through a tracked slot in it.
     reads: Vec<bool>,
 }
-
-type State = Vec<Lat>;
 
 impl Addrs {
     /// The analysis of `func`, or `None` when no load can be folded: no local can hold the
@@ -97,6 +101,7 @@ impl Addrs {
         let mut addrs = Addrs {
             slots,
             tracked: vec![None; n],
+            live: vec![],
             entry: vec![None; func.blocks.len()],
             reads: vec![false; func.blocks.len()],
         };
@@ -104,6 +109,7 @@ impl Addrs {
         if tracked == 0 {
             return None;
         }
+        addrs.live = addrs.live_in(aggs, func, tracked);
         addrs.solve(func, tracked);
         Some(addrs)
     }
@@ -205,7 +211,7 @@ impl Addrs {
 
     fn solve(&mut self, func: &Function, n: usize) {
         if let Some(first) = self.entry.first_mut() {
-            *first = Some(vec![Lat::None; n]);
+            *first = Some(vec![Lat::None; self.live[0].len()]);
         }
         // Blocks in reverse postorder, the earliest pending one first; a block is processed
         // again only when its entry state changed.
@@ -219,14 +225,14 @@ impl Addrs {
         let mut queued = vec![false; func.blocks.len()];
         queued[0] = true;
         let mut work = BinaryHeap::from([Reverse(rank[0])]);
-        let mut st = vec![Lat::None; n];
+        let mut st = State::new(n);
         while let Some(Reverse(r)) = work.pop() {
             let b = by_rank[r];
             queued[b] = false;
             let Some(entry) = &self.entry[b] else {
                 continue;
             };
-            st.copy_from_slice(entry);
+            st.enter(&self.live[b], entry);
             let block = &func.blocks[b];
             for s in &block.stmts {
                 self.step(&mut st, s);
@@ -234,7 +240,7 @@ impl Addrs {
             self.step_term(&mut st, &block.term);
             for next in successors(&block.term) {
                 let next = next.0 as usize;
-                if meet_into(&mut self.entry[next], &st)
+                if meet_into(&mut self.entry[next], &self.live[next], &st)
                     && !std::mem::replace(&mut queued[next], true)
                 {
                     work.push(Reverse(rank[next]));
@@ -269,47 +275,51 @@ impl Addrs {
         }
     }
 
-    fn value(&self, st: &[Lat], op: &Operand) -> Lat {
+    fn value(&self, st: &State, op: &Operand) -> Lat {
         match op {
             Operand::Const(Const::Static(id), Ty::Ptr) => Lat::Known(*id, 0),
             Operand::Copy(p) => self
                 .slot(p)
                 .and_then(|i| self.tracked[i])
-                .map_or(Lat::Varies, |i| st[i]),
+                .map_or(Lat::Varies, |i| st.get(i)),
             _ => Lat::Varies,
         }
     }
 
-    fn eval(&self, st: &[Lat], rv: &Rvalue) -> Lat {
-        match rv {
-            Rvalue::Use(op) => self.value(st, op),
-            Rvalue::Binary(BinOp::PtrAdd, a, Operand::Const(Const::Int(c), _)) => {
-                match self.value(st, a) {
-                    Lat::Known(id, off) => Lat::Known(id, off + c),
-                    other => other,
-                }
+    fn eval(&self, st: &State, rv: &Rvalue) -> Lat {
+        let Some(op) = addend(rv) else {
+            return Lat::Varies;
+        };
+        match (self.value(st, op), rv) {
+            (Lat::Known(id, off), Rvalue::Binary(_, _, Operand::Const(Const::Int(c), _))) => {
+                Lat::Known(id, off + c)
             }
-            _ => Lat::Varies,
+            (value, _) => value,
         }
     }
 
     /// Forget everything about `l`.
-    fn clobber(&self, st: &mut [Lat], l: Local) {
-        let range = match self.slots.get(l.0 as usize).copied().flatten() {
-            Some(Slots::Ptr(i)) => i..i + 1,
-            Some(Slots::Agg(i, len)) => i..i + len,
-            None => return,
-        };
-        for i in self.tracked[range].iter().flatten() {
-            st[*i] = Lat::Varies;
+    fn clobber(&self, st: &mut State, l: Local) {
+        for i in self.tracked[self.range(l)].iter().flatten() {
+            st.set(*i, Lat::Varies);
         }
     }
 
-    fn step(&self, st: &mut [Lat], s: &Stmt) {
+    /// The slots of `l`.
+    fn range(&self, l: Local) -> std::ops::Range<usize> {
+        match self.slots.get(l.0 as usize).copied().flatten() {
+            Some(Slots::Ptr(i)) => i..i + 1,
+            Some(Slots::Agg(i, len)) => i..i + len,
+            None => 0..0,
+        }
+    }
+
+    fn step(&self, st: &mut State, s: &Stmt) {
         let Stmt::Assign(d, rv) = s else { return };
         if let Some(i) = self.slot(d) {
             if let Some(i) = self.tracked[i] {
-                st[i] = self.eval(st, rv);
+                let value = self.eval(st, rv);
+                st.set(i, value);
             }
             return;
         }
@@ -320,7 +330,7 @@ impl Addrs {
                     .filter_map(|(t, op)| t.map(|t| (t, self.value(st, op))))
                     .collect();
                 for (t, value) in values {
-                    st[t] = value;
+                    st.set(t, value);
                 }
             }
             (Some((i, len)), Rvalue::Use(Operand::Copy(src))) => match self.same_shape(src, len) {
@@ -328,7 +338,7 @@ impl Addrs {
                 Some(j) => {
                     for k in 0..len {
                         if let (Some(to), Some(from)) = (self.tracked[i + k], self.tracked[j + k]) {
-                            st[to] = st[from];
+                            st.set(to, st.get(from));
                         }
                     }
                 }
@@ -338,7 +348,7 @@ impl Addrs {
         }
     }
 
-    fn step_term(&self, st: &mut [Lat], t: &Terminator) {
+    fn step_term(&self, st: &mut State, t: &Terminator) {
         if let Terminator::Call { dest: Some(d), .. } = t {
             self.clobber(st, d.local);
         }
@@ -350,10 +360,12 @@ impl Addrs {
         func: &Function,
         mut f: impl FnMut(Pos, &dyn Fn(Local) -> Option<(StaticId, i128)>),
     ) {
+        let mut st = State::new(self.tracked.iter().flatten().count());
         for (b, block) in func.blocks.iter().enumerate() {
-            let (true, Some(mut st)) = (self.reads[b], self.entry[b].clone()) else {
+            let (true, Some(entry)) = (self.reads[b], &self.entry[b]) else {
                 continue;
             };
+            st.enter(&self.live[b], entry);
             for (i, s) in block.stmts.iter().enumerate() {
                 f((b, i), &|l| self.known(&st, l));
                 self.step(&mut st, s);
@@ -363,9 +375,9 @@ impl Addrs {
     }
 
     /// The address a pointer local holds.
-    fn known(&self, st: &[Lat], l: Local) -> Option<(StaticId, i128)> {
+    fn known(&self, st: &State, l: Local) -> Option<(StaticId, i128)> {
         match self.slots.get(l.0 as usize).copied().flatten()? {
-            Slots::Ptr(i) => match st[self.tracked[i]?] {
+            Slots::Ptr(i) => match st.get(self.tracked[i]?) {
                 Lat::Known(id, off) => Some((id, off)),
                 _ => None,
             },
@@ -388,16 +400,27 @@ fn close(marked: &mut [bool], edges: &mut [(usize, usize)]) {
     }
 }
 
-/// Meet `st` into a block's entry state; returns whether it changed.
-fn meet_into(entry: &mut Option<State>, st: &[Lat]) -> bool {
+/// The operand whose address `rv` gives, itself or with a constant added; `None` for any other.
+fn addend(rv: &Rvalue) -> Option<&Operand> {
+    match rv {
+        Rvalue::Use(op) => Some(op),
+        Rvalue::Binary(BinOp::PtrAdd, a, Operand::Const(Const::Int(_), _)) => Some(a),
+        _ => None,
+    }
+}
+
+/// Meet what `st` has of the slots `live` at a block's entry into its state there; returns
+/// whether it changed.
+fn meet_into(entry: &mut Option<Vec<Lat>>, live: &[u32], st: &State) -> bool {
+    let now = live.iter().map(|&s| st.get(s as usize));
     match entry {
         None => {
-            *entry = Some(st.to_vec());
+            *entry = Some(now.collect());
             true
         }
         Some(old) => {
             let mut changed = false;
-            for (o, &x) in old.iter_mut().zip(st) {
+            for (o, x) in old.iter_mut().zip(now) {
                 let met = o.meet(x);
                 changed |= met != *o;
                 *o = met;

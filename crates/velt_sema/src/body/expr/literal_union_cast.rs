@@ -18,7 +18,7 @@ use crate::hir::{self, ExprKind as H, Intrinsic, LitValue, TyId};
 impl FnCx<'_, '_> {
     /// `h as target` for literal unions `target` and `h` (module docs); `Err(h)` for other
     /// shapes.
-    pub(super) fn literal_union_cast(
+    pub(crate) fn literal_union_cast(
         &mut self,
         h: hir::Expr,
         target: TyId,

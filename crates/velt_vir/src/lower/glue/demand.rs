@@ -70,7 +70,7 @@ impl Cx<'_> {
     /// Whether the table of implementation `index` gets its `slot` entry (one of [`ON_DEMAND`])
     /// when it is built.
     pub(super) fn iface_glue_now(&self, index: u32, slot: i128) -> bool {
-        let iface = self.hir.impls[index as usize].iface;
+        let iface = self.hir.imp(index).iface;
         self.glue_slots.keep_all
             || (self.is_any_impl(index) && slot != SLOT_FORMAT)
             || self.glue_slots.iface.demanded.contains(&(slot, iface))
@@ -79,7 +79,7 @@ impl Cx<'_> {
     /// Remember the entries table `id` of implementation `index` for `ty` was built without, to
     /// fill them once something dispatches them (module docs).
     pub(super) fn defer_iface_glue(&mut self, id: StaticId, index: u32, ty: TyId) {
-        let iface = self.hir.impls[index as usize].iface;
+        let iface = self.hir.imp(index).iface;
         for (slot, _) in ON_DEMAND {
             if !self.iface_glue_now(index, slot) {
                 let pending = &mut self.glue_slots.iface.pending;
@@ -116,11 +116,7 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn note_dyn_glue(&mut self, slot: i128, ty: TyId) {
         if self.cx.is_dynamic(ty) {
             // `any`, `unknown`, `object` and `Function` values hold `any` tables (module docs).
-            let any = self
-                .cx
-                .hir
-                .any_impl
-                .map(|i| self.cx.hir.impls[i as usize].iface);
+            let any = self.cx.hir.any_impl().map(|i| self.cx.hir.imp(i).iface);
             if let Some(any) = any {
                 self.cx.demand_iface_glue(slot, any);
             }

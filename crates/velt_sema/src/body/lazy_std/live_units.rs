@@ -462,13 +462,13 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         lazy: Box::new(cx.lazy.clone()),
         seen: cx.info.len(),
     });
-    // A hook waiting for what the program does (a record hook, a fallback) that nothing
-    // needed: lazy std leaves it unchecked, so its code is not the program's.
+    // A hook waiting for what the program does (a record hook, a float hook, a fallback) that
+    // nothing needed: lazy std leaves it unchecked, so its code is not the program's.
     let needed = |cx: &Ctx, d: &DefId| {
-        cx.lazy.record_hooks
-            && super::super::RECORD_HOOKS
-                .iter()
-                .any(|h| cx.prelude_fn(h) == Some(*d))
+        let is = |h: &str| cx.prelude_fn(h) == Some(*d);
+        let mut float = velt_common::std_hooks::on_demand(velt_common::std_hooks::ON_DEMAND_FLOAT);
+        cx.lazy.record_hooks && super::super::RECORD_HOOKS.iter().any(|h| is(h))
+            || cx.lazy.float_text && float.any(|h| is(&h))
     };
     let waiting: Vec<DefId> = (cx.lazy.live.waiting.iter())
         .filter(|d| !needed(cx, d))

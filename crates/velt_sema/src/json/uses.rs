@@ -65,10 +65,13 @@ pub(super) fn uses_of(
         // it, which a view reads through `any` (`a as T`, `a as T[]`, `a as Record<string,
         // T>`). Recording an object type (`o as Box<T>`, a literal's view) would substitute,
         // and so make, every instance of it at every call.
+        // Not a nothing written as an `any` (`x!` of a `T | undefined`, `param_present.rs`).
         E::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
-            ..
-        } if param_element(tys, record, e.ty) => Some((e.ty, e.span, PtrUse::FromDyn)),
+            args,
+        } if param_element(tys, record, e.ty) && !args.first().is_some_and(nothing) => {
+            Some((e.ty, e.span, PtrUse::FromDyn))
+        }
         // `ptrRead<S>(p, i)` and `ptrWrite<S>(p, i, s)`: `S` is `p`'s pointee.
         E::Call {
             callee: Callee::Intrinsic(Intrinsic::PtrRead | Intrinsic::PtrWrite),
@@ -121,6 +124,11 @@ pub(super) fn uses_of(
         E::Closure(c) => u.closures.push(*c),
         _ => {}
     }
+}
+
+/// Is `e` the literal `null` or `undefined` as an `any`?
+fn nothing(e: &Expr) -> bool {
+    matches!(&e.kind, E::ToDyn { expr, .. } if matches!(expr.kind, E::Lit(crate::hir::Lit::Null)))
 }
 
 /// Is `t` a type parameter, or an array, tuple or option with one as an element, or a `Record`
