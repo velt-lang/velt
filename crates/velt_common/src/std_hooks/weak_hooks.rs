@@ -101,8 +101,10 @@ macro_rules! with_weak_hooks {
             /// `(env, key, value)`: the property set, the value taken over, or defined when the
             /// value is std's descriptor (`addedDefine`'s); a status: 0 done, 1 not writable, 2
             /// an accessor, 3 a definition the property refuses.
-            fn_prop_set => lang_hooks_fn_props, "fnPropSet", sig((u64, &string, move any) -> i64),
-                lowered, constructs(FnProps);
+            /// Then the names and bits of a class's static members, which its object refuses with
+            /// status -4 (class_statics.velt); "" and 0 for another function.
+            fn_prop_set => lang_hooks_fn_props, "fnPropSet",
+                sig((u64, &string, move any, &string, u64) -> i64), lowered, constructs(FnProps);
             /// `(env, key)`: the property removed; false when it is not configurable (the delete
             /// answers false, and the program's delete site throws).
             fn_prop_delete => lang_hooks_fn_props, "fnPropDelete", sig((u64, &string) -> bool),

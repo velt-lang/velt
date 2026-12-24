@@ -32,7 +32,7 @@ use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::defs::{BodyState, DefInfo, GlobalInfo, GlobalSrc};
 use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
-use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::hook_calls::{self as hooks, ty, Arg, HookTy};
 
 /// The kinds of values that hold no class instance, in the order `anyCtor` takes their objects.
 const KINDS: [&str; 6] = ["Object", "Array", "Number", "String", "Boolean", "Function"];
@@ -222,9 +222,9 @@ impl FnCx<'_, '_> {
         let key = (object, self.cx.ty.fn_ptr(vec![], tag));
         if kind != "Number" {
             let msg = format!("TypeError: calling `{kind}` through the `constructor` of a value is not supported yet (#926)");
-            let (printed, msg, name, names) =
+            let (printed, msg, name, names, bits) =
                 class_object_args(&format!("[Function: {kind}]"), msg, kind, "", span);
-            let init = hooks::class_object(printed, msg, name, names).ast(span);
+            let init = hooks::class_object(printed, msg, name, names, bits).ast(span);
             return self.ctor_global(key, object, init, None, Want::Move, span);
         }
         // `(s: string, ...m: ClassMarker<number>[]): any => Number(s)`: callable as `Number`,
@@ -314,10 +314,11 @@ impl FnCx<'_, '_> {
             js_name
         };
         let names = self.static_names(d);
-        let (printed, msg, name, names) = class_object_args(&printed, msg, &js_name, &names, span);
+        let (printed, msg, name, names, bits) =
+            class_object_args(&printed, msg, &js_name, &names, span);
         let init = match statics && !std {
-            true => hooks::class_object_statics(printed, msg, name, names).ast(span),
-            false => hooks::class_object(printed, msg, name, names).ast(span),
+            true => hooks::class_object_statics(printed, msg, name, names, bits).ast(span),
+            false => hooks::class_object(printed, msg, name, names, bits).ast(span),
         };
         self.ctor_global(key, d, init, None, want, span)
     }
@@ -419,17 +420,31 @@ fn class_object_args(
     name: &str,
     statics: &str,
     span: Span,
-) -> (Str, Str, Str, Str) {
+) -> (Str, Str, Str, Str, Arg<ty::U64, ast::Expr>) {
     let lit = |s: String| ty::Str::of(synth(ast::ExprKind::Lit(ast::Lit::Str(s)), span));
+    let bits = ast::Lit::Int {
+        value: u128::from(static_bits(statics)),
+        suffix: Some("u64".to_string()),
+    };
+    let bits = synth(ast::ExprKind::Lit(bits), span);
     (
         lit(printed.to_string()),
         lit(msg),
         lit(name.to_string()),
         lit(statics.to_string()),
+        ty::U64::of(bits),
     )
 }
 
-type Str = crate::hook_calls::Arg<ty::Str, ast::Expr>;
+/// The `bits` of the static members `names` (std's class_statics.velt `hasStatic`): for each, bit
+/// `(5 * bytes + first byte) % 64`.
+fn static_bits(names: &str) -> u64 {
+    (names.split('\n').filter(|n| !n.is_empty()))
+        .map(|n| 1u64 << ((5 * n.len() + usize::from(n.as_bytes()[0])) % 64))
+        .fold(0, |all, bit| all | bit)
+}
+
+type Str = Arg<ty::Str, ast::Expr>;
 
 pub(super) fn ident_expr(name: &str, span: Span) -> ast::Expr {
     synth(

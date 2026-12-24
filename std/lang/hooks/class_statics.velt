@@ -1,0 +1,57 @@
+// velt/lang/hooks (internal): the names of a class's static members as the class's object keeps them
+// (class_object.velt `classObject`), so that reading or writing one through `any` stops (#6381).
+
+import { inline, noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
+
+/** What ends a name in a class object's `statics`, a line break: no identifier holds it. */
+const STATIC_END: u8 = 10;
+
+/**
+ * Do the `statics` of a class's object name `key`: is `key` in them between two `STATIC_END`s?
+ * `bits` has bit `(5 * bytes + first byte) % 64` set for each name (velt_sema
+ * `ctor_objects.rs`), so most other keys are told apart without reading the names.
+ */
+@inline("always")
+export function hasStatic(statics: string, bits: u64, key: string): boolean {
+  if (bits === 0) {
+    return false;
+  }
+  const len = strByteLen(key);
+  if (len === 0) {
+    return false;
+  }
+  const bit = ((len as u64) * 5 + (strByteAt(key, 0) as u64)) & 63;
+  return ((bits >> bit) & 1) !== 0 && named(statics, key);
+}
+
+/** `hasStatic` out of line, where the caller stays small enough to be inlined itself. */
+@noInline
+export function hasStaticCall(statics: string, bits: u64, key: string): boolean {
+  return hasStatic(statics, bits, key);
+}
+
+// Over the bytes: `indexOf` and `charCodeAt` would bring their code into every program.
+@noInline
+function named(statics: string, key: string): boolean {
+  const all = strByteLen(statics) as u64;
+  const len = strByteLen(key) as u64;
+  // Where a name starts: after a `STATIC_END`, the first byte.
+  let at: u64 = 1;
+  while (at + len < all) {
+    let i: u64 = 0;
+    while (i < len && strByteAt(key, i) === strByteAt(statics, at + i)) {
+      if (strByteAt(key, i) === STATIC_END) {
+        return false;
+      }
+      i++;
+    }
+    if (i === len && strByteAt(statics, at + len) === STATIC_END) {
+      return true;
+    }
+    while (strByteAt(statics, at) !== STATIC_END) {
+      at++;
+    }
+    at++;
+  }
+  return false;
+}

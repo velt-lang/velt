@@ -1185,7 +1185,9 @@ taking nothing). `fnPropIndex(env, key)` answers the property's index or -1, and
 i)` a share of its value (owned by the caller), or for an accessor what its getter answers,
 called after the table's lock is given back. `fnPropSet` takes the value and drops the one it
 replaces after the lock is given back, and answers a status (an `i64`): 0 done, 1 the property
-is not writable, 2 it is an accessor, 3 a definition it refuses; a property a write makes is
+is not writable, 2 it is an accessor, 3 a definition it refuses, -4 the key names a static member
+of the class whose object this is (class_statics.velt; the names and their bits are the last two
+arguments, "" and 0 for any other function); a property a write makes is
 enumerable, writable and configurable. When the value is std's descriptor (`FnPropDefine` of
 fn_props_define.velt, which `addedDefine` writes through `any`, "Added properties"), `fnPropSet`
 defines the property with it as Node's ValidateAndApplyPropertyDescriptor does: a new

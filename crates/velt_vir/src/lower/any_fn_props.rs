@@ -218,10 +218,6 @@ impl FnLower<'_, '_> {
             self.any_set_refuse(v, ST_UNSUPPORTED);
             self.switch_to(next);
         }
-        if let Some(next) = self.on_class_static(data, key, ty) {
-            self.any_set_refuse(v, ST_UNSUPPORTED);
-            self.switch_to(next);
-        }
         // A function without an environment (a declared function's value) gets the identity
         // std keeps for its code, the same for every reference to the function; the
         // value this `any` holds keeps it as its environment.
@@ -242,18 +238,28 @@ impl FnLower<'_, '_> {
         let nn = self.non_null(env.clone());
         self.branch(nn, yes, no);
         self.switch_to(yes);
-        let env = ty::U64::arg(self.fn_props_word(env));
-        let (k, val) = (
-            ty::Str::arg(Operand::Copy(Place::local(key))),
-            ty::Any::moved(Operand::Copy(Place::local(v))),
-        );
+        let env = self.fn_props_word(env);
+        let (k, val) = (Place::local(key), Place::local(v));
         self.fn_props_touch();
+        // A class's object refuses the static members of its class (any_class_statics.rs).
+        let (names, bits) = match self.class_statics(data, ty) {
+            Some(statics) => statics,
+            None => {
+                let none = self.str_lit("");
+                let none = Place::local(self.copy_to_temp(none, Ty::Agg(vir::STR_AGG)));
+                (self.addr(none), cint(0, Ty::U64))
+            }
+        };
         let st = self.fn_props_scoped(|lw| {
-            hooks::fn_prop_set(lw, Construct::FnProps, env, k, val)
+            let (env, k) = (ty::U64::arg(env), ty::Str::arg(Operand::Copy(k)));
+            let val = ty::Any::moved(Operand::Copy(val));
+            let (names, bits) = (ty::Str::arg(names), ty::U64::arg(bits));
+            hooks::fn_prop_set(lw, Construct::FnProps, env, k, val, names, bits)
                 .emit(lw)
                 .op()
         });
-        // std's status 1-3 is the slot's `ST_FN_READ_ONLY` and the two after it.
+        // std's status 1-3 is the slot's `ST_FN_READ_ONLY` and the two after it, -4 its
+        // `ST_UNSUPPORTED`.
         let st = self.rvalue_temp(Ty::I64, Rvalue::Use(st));
         let done = self.rvalue_temp(
             Ty::Bool,

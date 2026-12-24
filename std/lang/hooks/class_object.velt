@@ -2,6 +2,7 @@
 // #926): the objects of classes and of kinds of values, and `x.constructor` of an `any`.
 
 import { anyHasOwn } from "./any_object";
+import { hasStatic } from "./class_statics";
 import { panicKeyText } from "./panic";
 import { cold } from "velt/lang/intrinsics/decorators";
 
@@ -53,18 +54,22 @@ export function keyTypeError(before: string, key: string, after: string): any {
  * The object of a class (or a kind of values) that prints as `printed`, whose `name` is `name`
  * (Node's: `B`, `Map`, `""` for an anonymous class), stopping with `msg` when called. `statics` are
  * the names of its static fields and methods, those of its base classes too, each between two
- * `STATIC_END`s ("" for none). One closure for every class, so one type and one descriptor: velt_vir
- * reads its captures, in this order, `printed` (`format.rs`), `msg`, `name` (`fn_shapes.rs`) and
- * `statics` (`any_class_statics.rs`).
+ * line breaks ("" for none), and `bits` tells most other names apart (class_statics.velt). One
+ * closure for every class, so one type and one descriptor: velt_vir reads its captures, in this
+ * order, `printed` (`format.rs`), `msg`, `name` (`fn_shapes.rs`), `statics` and `bits`
+ * (`any_class_statics.rs`).
  */
 export function classObject(
   printed: string,
   msg: string,
   name: string,
   statics: string,
+  bits: u64,
 ): (...m: ClassMarker<string>[]) => any {
   return (...m: ClassMarker<string>[]): any => classCall(
-    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name + statics : msg,
+    printed.length < 0
+      ? printed
+      : msg.length < 0 || name.length < 0 ? `${name}${statics}${bits}` : msg,
   );
 }
 
@@ -77,18 +82,18 @@ export function classObjectStatics(
   msg: string,
   name: string,
   statics: string,
+  bits: u64,
 ): (...m: ClassMarker<boolean>[]) => any {
   return (...m: ClassMarker<boolean>[]): any => classCall(
-    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name + statics : msg,
+    printed.length < 0
+      ? printed
+      : msg.length < 0 || name.length < 0 ? `${name}${statics}${bits}` : msg,
   );
 }
 
-/** What ends a name in the `statics` of `classObject`: no identifier holds it. */
-const STATIC_END: string = "\n";
-
-/** Do the `statics` of a class's object (`classObject`) name `key`? */
-export function classHasStatic(statics: string, key: string): boolean {
-  return statics.length > 0 && statics.includes(STATIC_END + key + STATIC_END);
+/** Do the `statics` of a class's object (`classObject`), with their `bits`, name `key`? */
+export function classHasStatic(statics: string, bits: u64, key: string): boolean {
+  return hasStatic(statics, bits, key);
 }
 
 /**

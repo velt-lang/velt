@@ -16,6 +16,7 @@
 // attributes refuse answers so, and the write or delete site throws Node's `TypeError`.
 
 import { share } from "velt/lang/intrinsics";
+import { hasStaticCall } from "./class_statics";
 import {
   F_ACCESSOR,
   F_CONFIGURABLE,
@@ -128,6 +129,11 @@ const SET_READ_ONLY: i64 = 1;
 const SET_GETTER_ONLY: i64 = 2;
 /** `fnPropSet`'s status: a definition a property that is not configurable refuses. */
 const SET_REDEFINE: i64 = 3;
+/**
+ * `fnPropSet`'s status: the key names a static member of the class. The slot answers its own
+ * status 5 above std's (velt_vir `any_fn_props.rs`): this is its "not supported".
+ */
+const SET_STATIC: i64 = -4;
 
 /** Opens the entry of environment `env` (`open`), made for its first property. */
 function openFor(env: u64): usize {
@@ -145,12 +151,18 @@ function openFor(env: u64): usize {
  * Sets property `key` of the function whose environment (a counted one, or an identity) is
  * `env` to `value`, or defines it when `value` is a descriptor (`FnPropDefine`, from
  * `addedDefine`): a status (`SET_*`). The value it replaces, or a value refused, is dropped once
- * the lock is given back.
+ * the lock is given back. For a class's object, `statics` are the names of the class's static
+ * members and `bits` theirs (class_statics.velt; "" and 0 for any other function): one of them is
+ * refused (`SET_STATIC`), as the object would hold the value and the class keep its own. None is a
+ * property of the object already, so only a key that is not one yet is tested.
  */
-export function fnPropSet(env: u64, key: string, value: any): i64 {
+export function fnPropSet(env: u64, key: string, value: any, statics: string, bits: u64): i64 {
   // Narrowed, not cast: a conversion of an `any` to a class here would give every program that
   // loads this module the member slots of its `any` tables.
   if (value instanceof FnPropDefine) {
+    if (bits !== 0 && hasStaticCall(statics, bits, key)) {
+      return SET_STATIC;
+    }
     // `addedDefine` reads the answer on the descriptor, as the write has none it can catch.
     value.status = define(env, key, value);
     return SET_OK;
@@ -159,6 +171,10 @@ export function fnPropSet(env: u64, key: string, value: any): i64 {
   const e = entryIn(o);
   const i = findItem(e, key);
   if (i < 0) {
+    if (bits !== 0 && hasStaticCall(statics, bits, key)) {
+      close(o);
+      return SET_STATIC;
+    }
     pushItem(e, newItem(share(key), value, F_PLAIN));
     close(o);
     return SET_OK;
