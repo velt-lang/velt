@@ -55,8 +55,11 @@ function damaged() {
   return r;
 }
 
-/** The answers on one connection: `200 <what was read>`, or the status alone. */
-function answers(to, request) {
+/**
+ * The answers on one connection: `200 <what was read>`, or the status alone. With `slowly` the request
+ * goes a byte at a time and nothing after it.
+ */
+function answers(to, request, slowly = false) {
   return new Promise((done) => {
     const c = net.connect(to, "127.0.0.1");
     let all = "";
@@ -72,15 +75,33 @@ function answers(to, request) {
         return status === "200" ? `200 ${a.slice(a.indexOf("\r\n\r\n") + 4)}` : status;
       }));
     });
-    c.write(Buffer.from(request + AFTER, "latin1"));
+    if (slowly) {
+      c.setNoDelay();
+      sendSlowly(c, Buffer.from(request, "latin1"));
+    } else {
+      c.write(Buffer.from(request + AFTER, "latin1"));
+    }
   });
 }
 
+async function sendSlowly(c, bytes) {
+  for (let i = 0; i < bytes.length && !c.destroyed; i++) {
+    await new Promise((sent) => c.write(bytes.subarray(i, i + 1), sent));
+    // Node's server, in this process, gets a turn for each.
+    await new Promise((turn) => setImmediate(turn));
+  }
+}
+
+/** Whether both took a request and read it differently. */
+function apart(velt, node) {
+  return velt.some((a, i) => a.startsWith("200") && node[i]?.startsWith("200") && a !== node[i]);
+}
+
 /** Differences that are meant (README.md), or null. */
-function known(request, velt) {
-  // Also of a request that starts in the bytes a body left.
+function known(request, velt, node) {
+  // Not when both took a request before it: a body read too short leaves the start of a method.
   const unknown = (a) => a.startsWith("200 ") && !http.METHODS.includes(a.split(" ")[1]);
-  if (velt.some(unknown)) return "a method Node doesn't know";
+  if (!apart(velt, node) && velt.some(unknown)) return "a method Node doesn't know";
   if (/ HTTP\/1\.0\r\n/.test(request)) return "HTTP/1.0";
   if (/\r\n0+\r\n(?:[^\r]+\r\n)*(?:Transfer-Encoding|Content-Length):/i.test(request)) {
     return "a framing field in the trailers";
@@ -91,17 +112,19 @@ function known(request, velt) {
   return null;
 }
 
-/** Whether `velt` and `node`, two lists of answers, read the bytes in different ways. */
-function differ(velt, node) {
+/** Whether `velt` and `node`, their answers to `request` and what follows, read it differently. */
+async function differ(request, velt, node) {
+  if (apart(velt, node)) return true;
   const refused = (list) => list.findIndex((a) => !a.startsWith("200"));
   const v = refused(velt);
   const n = refused(node);
-  // Velt refuses it: where Node takes it, Velt is the stricter one.
+  // Velt refuses the first one: where Node takes it, Velt is the stricter one.
   if (v === 0 || velt.length === 0) return false;
-  if (v < 0 && n < 0) return velt.join("|") !== node.join("|");
-  // Node's 400 for a later request overtakes the answers to those before it.
-  if (n >= 0) return v < 0 || v > Math.max(n, 1);
-  return false;
+  if (n < 0) return v < 0 && velt.length !== node.length;
+  if (v < 0) return true;
+  // Both refuse something. Node's 400 for a later request overtakes the answers to those before it,
+  // but not when that one comes after them.
+  return n === 0 && (await answers(nodePort, request, true))[0] === "400";
 }
 
 const node = http.createServer((req, res) => {
@@ -115,6 +138,7 @@ const node = http.createServer((req, res) => {
 });
 node.on("connect", (_, socket) => socket.end("HTTP/1.1 200 OK\r\n\r\nCONNECT"));
 await new Promise((up) => node.listen(0, "127.0.0.1", up));
+const nodePort = node.address().port;
 
 let failed = 0;
 let same = 0;
@@ -122,13 +146,13 @@ let stricter = 0;
 const meant = {};
 for (let i = 0; i < rounds; i++) {
   const request = damaged();
-  const [v, n] = await Promise.all([answers(port, request), answers(node.address().port, request)]);
+  const [v, n] = await Promise.all([answers(port, request), answers(nodePort, request)]);
   if (v.join("|") === n.join("|")) {
     same++;
-  } else if (!differ(v, n)) {
+  } else if (!(await differ(request, v, n))) {
     stricter++;
-  } else if (known(request, v)) {
-    meant[known(request, v)] = (meant[known(request, v)] ?? 0) + 1;
+  } else if (known(request, v, n)) {
+    meant[known(request, v, n)] = (meant[known(request, v, n)] ?? 0) + 1;
   } else if (++failed <= 20) {
     console.log(`${JSON.stringify(request)}\n  velt: ${v.slice(0, 3).join(" | ")} (${v.length})`);
     console.log(`  node: ${n.slice(0, 3).join(" | ")} (${n.length})`);
