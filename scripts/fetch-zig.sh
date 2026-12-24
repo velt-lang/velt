@@ -25,6 +25,11 @@ if [ -z "$version" ] || [ -z "$sha" ]; then
     exit 1
 fi
 
+official="https://ziglang.org/download/$version"
+# From zig's own list, https://ziglang.org/download/community-mirrors.txt; each serves the archives
+# under their names, whatever the version.
+mirrors=(https://pkg.hexops.org/zig https://zig.linus.dev/zig https://zig.chainsafe.dev)
+
 dir="$1/cache/zig/$version"
 top="zig-$host-$version"
 if [ ! -f "$dir/$top/$exe" ]; then
@@ -32,14 +37,35 @@ if [ ! -f "$dir/$top/$exe" ]; then
     # On the same drive, so that the last step is a rename.
     tmp=$(mktemp -d "$dir/.fetch-XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
-    curl -fsSL --retry 3 -o "$tmp/zig.$ext" "https://ziglang.org/download/$version/$top.$ext"
-    if command -v sha256sum >/dev/null 2>&1; then
-        got=$(sha256sum "$tmp/zig.$ext" | cut -d' ' -f1)
-    else
-        got=$(shasum -a 256 "$tmp/zig.$ext" | cut -d' ' -f1)
-    fi
-    if [ "$got" != "$sha" ]; then
-        echo "error: $top.$ext has SHA-256 $got, expected $sha" >&2
+    fetched=
+    # ziglang.org first, tried twice; then the mirrors; then ziglang.org again however slow it is,
+    # for a connection that is slow to every host.
+    for from in "$official" "${mirrors[@]}" slow; do
+        # Under 1 MB/s for 20 seconds is too slow: an archive is 85 to 100 MB.
+        limits=(--connect-timeout 20 --speed-limit 1000000 --speed-time 20)
+        case "$from" in
+            "$official") limits+=(--retry 1) ;;
+            slow) from=$official limits=(--connect-timeout 20 --retry 3) ;;
+        esac
+        url="$from/$top.$ext"
+        if ! curl -fsSL "${limits[@]}" -o "$tmp/zig.$ext" "$url"; then
+            echo "note: no zig from $url, or too slowly" >&2
+            continue
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+            got=$(sha256sum "$tmp/zig.$ext" | cut -d' ' -f1)
+        else
+            got=$(shasum -a 256 "$tmp/zig.$ext" | cut -d' ' -f1)
+        fi
+        # Nothing is unpacked before this check, whichever host the archive came from.
+        if [ "$got" = "$sha" ]; then
+            fetched=$url
+            break
+        fi
+        echo "note: $url has SHA-256 $got, expected $sha" >&2
+    done
+    if [ -z "$fetched" ]; then
+        echo "error: no host gave the pinned $top.$ext" >&2
         exit 1
     fi
     if [ "$ext" = zip ]; then

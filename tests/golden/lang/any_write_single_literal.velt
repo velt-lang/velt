@@ -1,0 +1,72 @@
+// A setter, a field and a record of one literal type written through `any`, and such a field of a
+// view and of a `Proxy`: the value has no storage of its own. Node twin: any_write_single_literal.mjs.
+class C {
+  kind: "one" = "one";
+  set on(v: true) {
+    console.log("on", v);
+  }
+  set key(v: "k") {
+    console.log("key", v);
+  }
+  set size(v: 3) {
+    console.log("size", v);
+  }
+}
+const c: any = new C();
+c.on = true;
+c.key = "k";
+c.size = 3;
+c.kind = "one";
+console.log(c.kind);
+
+const r: Record<string, "k"> = { a: "k" };
+const held: any = r;
+held.b = "k";
+held.a = "k";
+console.log(Object.keys(r).join(), r.b, held.a);
+
+class Loud {
+  set g(v: "x") {
+    throw new Error("in g " + v);
+  }
+}
+const loud: any = new Loud();
+try {
+  loud.g = "x";
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+type T = { i: "k"; n: number; f: 3; b: true };
+const log: string[] = [];
+const base: T = { i: "k", n: 1, f: 3, b: true };
+const t: T = new Proxy(base, {
+  set(o: any, k: any, v: any): boolean {
+    log.push(String(k) + "=" + String(v));
+    o[k] = v;
+    return true;
+  },
+});
+t.i = "k";
+t.f = 3;
+t.b = true;
+t.n = 4;
+console.log(log.join(), base.i, base.n);
+function kind(x: T): string {
+  x.i = "k";
+  return x.i;
+}
+console.log(kind(t), kind(base), log.length);
+
+const plain: any = { i: "k", n: 1, z: 1 };
+const view = plain as { i: "k"; n: number };
+view.i = "k";
+view.n = 9;
+console.log(plain.n, plain.i, view.i);
+let calls = 0;
+function make(): T {
+  calls++;
+  return base;
+}
+make().i = "k";
+console.log(calls);

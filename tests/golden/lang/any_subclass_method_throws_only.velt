@@ -1,0 +1,22 @@
+// check: no leaks
+// The one throwing method of the program is a subclass's, called through `any` on an object held
+// as its base class: the `catch` takes its error (#5504).
+class B {
+  first(): number {
+    return 1;
+  }
+}
+
+class D extends B {
+  other(): number {
+    throw new RangeError("d");
+  }
+}
+
+const b: B = new D();
+const x: any = b;
+try {
+  x.other();
+} catch (e) {
+  console.log((e as Error).message);
+}

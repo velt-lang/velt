@@ -32,6 +32,7 @@ use velt_sema::hir::{
 };
 
 use super::operand::proj;
+use super::whole::Whole;
 use super::{cfunc, FnLower, Work};
 use crate::vir::{Operand, Place, Proj, Rvalue, Ty};
 
@@ -279,6 +280,26 @@ impl FnLower<'_, '_> {
             } if args.len() == 1 && self.frozen_root(&args[0]) => Some(&args[0]),
             _ => None,
         }
+    }
+
+    /// The arguments of a direct call with the shares of frozen values to borrowed params
+    /// (sema's, for a value the callee may reach another way) replaced by the values: nothing
+    /// changes one, and a share would be a copy, another object to `===`. `None`: there is none.
+    pub(super) fn frozen_shares_lent(
+        &mut self,
+        args: &[hir::Expr],
+        modes: &[PassMode],
+    ) -> Option<Vec<hir::Expr>> {
+        let mut out: Option<Vec<hir::Expr>> = None;
+        for (i, (a, m)) in args.iter().zip(modes).enumerate() {
+            if *m != PassMode::Borrow {
+                continue;
+            }
+            if let Some(v) = self.frozen_share(a).cloned() {
+                out.get_or_insert_with(|| args.to_vec())[i] = v;
+            }
+        }
+        out
     }
 
     /// Is `local` the hidden local a map loop holds its map in (sema for_map.rs names it
@@ -591,7 +612,7 @@ fn simple_bindings(pat: &Pat, out: &mut Vec<LocalId>) -> bool {
 /// The locals of `body` that some code may change or change something through: assigned (or
 /// the root of an assigned place), used mutably (`BorrowMut`, also as the root of a projection
 /// used so), or captured mutably by a closure.
-pub(super) fn changed_locals(hir: &hir::Program, body: &hir::Block) -> FxHashSet<LocalId> {
+pub(super) fn changed_locals(hir: Whole<'_>, body: &hir::Block) -> FxHashSet<LocalId> {
     let mut c = Changed {
         hir,
         out: FxHashSet::default(),
@@ -601,7 +622,7 @@ pub(super) fn changed_locals(hir: &hir::Program, body: &hir::Block) -> FxHashSet
 }
 
 struct Changed<'h> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     out: FxHashSet<LocalId>,
 }
 

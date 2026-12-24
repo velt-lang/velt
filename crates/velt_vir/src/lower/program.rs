@@ -8,6 +8,7 @@ use velt_sema::hir::{self, DefId, TyId};
 
 use super::layout::Layouts;
 use super::rt::Rt;
+use super::whole::Whole;
 use super::{ice, Cx, Work};
 use crate::vir::Ty;
 use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
@@ -26,11 +27,7 @@ pub(super) enum Numbered {
 impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
     /// interned) and the counted types `boxing`.
-    pub(super) fn new(
-        hir: &'h hir::Program,
-        types: hir::TyTable,
-        boxing: super::boxing::Boxing,
-    ) -> Self {
+    pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
             numbered: Default::default(),
             hir,
@@ -87,7 +84,7 @@ impl<'h> Cx<'h> {
             statics: vec![],
             module_desc: None,
             static_atomics: FxHashMap::default(),
-            slot_index: (hir.module_state.iter())
+            slot_index: (hir.module_state().iter())
                 .flat_map(|m| m.slots.iter().enumerate())
                 .map(|(i, &d)| (d, i as u32))
                 .collect(),
@@ -149,6 +146,7 @@ impl<'h> Cx<'h> {
             own_clones: None,
             honoured_clones: FxHashMap::default(),
             reaches_fn_memo: FxHashMap::default(),
+            program_disposes: None,
             fn_replaceable_memo: FxHashMap::default(),
             reenters_memo: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
@@ -180,7 +178,7 @@ impl<'h> Cx<'h> {
     /// queued on demand by `func`, so unused functions are never lowered.
     pub(super) fn seed_functions(&mut self) {
         // An async main is reached through its poll function (entry.rs), not its constructor.
-        match self.hir.entry {
+        match self.hir.entry() {
             Some(e) if self.is_async_fn(e) => self.func(Work::Poll(e, vec![])),
             Some(e) => self.func(Work::Fn(e, vec![])),
             None => return,
@@ -333,14 +331,14 @@ impl<'h> Cx<'h> {
     /// `work` for an instance of a generated function built from its generated definition
     /// instead (`hir::Program::generated`; docs/internals/design/source-generators.md).
     fn generated_instance(&mut self, mut work: Work) -> Work {
-        if self.hir.generated.is_empty() {
+        if self.hir.generated().is_empty() {
             return work;
         }
         if self.generated_canon.is_none() {
             // Work items carry canonical type arguments (one type per anonymous shape), which
             // the instances' own may not be (a generic object type at its arguments).
             let hir = self.hir;
-            let entries: Vec<_> = (hir.generated.iter())
+            let entries: Vec<_> = (hir.generated().all())
                 .map(|((g, targs), body)| {
                     let targs = targs.iter().map(|t| self.canon(*t)).collect();
                     ((*g, targs), *body)
@@ -372,7 +370,7 @@ impl<'h> Cx<'h> {
         self.glue_slots.enter(fid);
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
-        if let Some(d) = work_def(work).filter(|d| self.hir.unchecked.contains(d)) {
+        if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {
             let name = &self.fn_def(d).name;
             ice(format_args!(
                 "`{name}` was left unchecked: no checked code reaches it"
@@ -447,7 +445,7 @@ impl<'h> Cx<'h> {
     pub(super) fn assert_live(&self, d: DefId) {
         if self
             .hir
-            .live
+            .live()
             .as_ref()
             .is_some_and(|live| !live.contains(&d))
         {
@@ -499,7 +497,6 @@ impl<'h> Cx<'h> {
             Rt::Alloc => velt_common::std_hook!(heap_alloc),
             Rt::Realloc => velt_common::std_hook!(heap_realloc),
             Rt::Free => velt_common::std_hook!(heap_free),
-            _ => return,
         };
         self.lower_heap_hook(name);
     }
@@ -512,7 +509,7 @@ impl<'h> Cx<'h> {
 
     fn lower_heap_hook(&mut self, name: &str) {
         let def = self.std_hook(name);
-        if self.hir.unchecked.contains(&def) {
+        if self.hir.unchecked().contains(&def) {
             ice(format_args!("std hook `{name}` left unchecked"))
         }
         self.func_for(def, vec![]);

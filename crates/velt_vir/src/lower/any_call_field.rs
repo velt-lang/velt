@@ -8,6 +8,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::any_awaited::Awaits;
 use super::any_member::ST_NOT_FN;
+use super::any_ready::Ready;
 use super::FnLower;
 use crate::vir::{self, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -57,6 +58,37 @@ impl FnLower<'_, '_> {
         let (data, desc) = self.any_parts(Operand::Copy(held.clone()), any);
         let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
         let st = self.any_call_slot((data, desc, None), (v, c, o), Awaits::AsCalled);
+        let st = self.rvalue_temp(Ty::U8, Rvalue::Use(st));
+        self.drop_glue(held, any);
+        self.terminate(Terminator::Return(st));
+    }
+
+    /// Call what getter `r` of the object at `data` of type `ty` returns (`c.g(6)` with
+    /// `get g() { return (x: number) => … }`) with the arguments `argv`, `argc`, the object its
+    /// `this`, and return the status. The arguments are evaluated before the getter runs, where
+    /// JavaScript runs it first.
+    pub(super) fn any_call_getter(
+        &mut self,
+        r: &Ready,
+        ty: TyId,
+        (data, argv, argc, out): (vir::Local, vir::Local, vir::Local, vir::Local),
+    ) {
+        let any = self.cx.any_ty();
+        let vt = self.cx.ty(any);
+        let held = Place::local(self.temp(vt));
+        let this = self.any_this(data, ty);
+        match self.slot_catches(r.throws) {
+            Some(e) => {
+                let outp = self.any_out(out);
+                let v = self.call_catching(e, &outp, vec![], |s| s.invoke_ready(r, this, vec![]));
+                self.any_box_result(v, r, &held);
+            }
+            None => self.any_invoke(r, this, vec![], &held),
+        }
+        let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
+        self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
+        let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
+        let st = self.any_call_slot((fd, fdesc, None), (v, c, o), Awaits::AsCalled);
         let st = self.rvalue_temp(Ty::U8, Rvalue::Use(st));
         self.drop_glue(held, any);
         self.terminate(Terminator::Return(st));

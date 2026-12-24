@@ -83,15 +83,10 @@ impl FnCx<'_, '_> {
         // a body that is not quiet keeps the parser's loop as written when it can: over a variable
         // that nothing the body calls can assign. A property path is held for such a body, which
         // may assign the property or run code that does.
-        let variable = match &obj.kind {
-            E::Ident(id) => Some(id.name.as_str()),
-            _ => None,
-        };
         let hold = !reevaluable(obj)
-            || may_rebind(body, obj)
-            || match variable {
-                None => true,
-                Some(name) => !live && self.assigned_by_calls(name),
+            || match live {
+                true => may_rebind(body, obj) || !matches!(obj.kind, E::Ident(_)),
+                false => self.may_change(obj, body),
             };
         if !live && !hold {
             return false;
@@ -143,10 +138,19 @@ impl FnCx<'_, '_> {
         true
     }
 
+    /// May `body` give the path `obj` another value, itself or by what it calls?
+    pub(super) fn may_change(&self, obj: &ast::Expr, body: &ast::Block) -> bool {
+        may_rebind(body, obj)
+            || match &obj.kind {
+                E::Ident(id) => self.assigned_by_calls(&id.name),
+                _ => true,
+            }
+    }
+
     /// May a call assign variable `name`: a module variable (or an import of one), which any
     /// function may assign, or a local some closure assigns (by name, `Frame::closure_assigned`,
     /// in the function declaring it)?
-    fn assigned_by_calls(&self, name: &str) -> bool {
+    pub(crate) fn assigned_by_calls(&self, name: &str) -> bool {
         std::iter::once(&self.f)
             .chain(self.outer.iter().rev())
             .find(|f| super::locals::frame_lookup(f, name).is_some())

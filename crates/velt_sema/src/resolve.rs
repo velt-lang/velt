@@ -227,7 +227,8 @@ impl Ctx<'_> {
         }
         self.join_site_twins(&members, sites);
         let u = self.union_with(&members, nothing, t.span);
-        match void && !members.is_empty() {
+        // (`undefined | void` is `undefined`.)
+        match void && !(members.is_empty() && nothing == Some(Nothing::Undefined)) {
             true => self.ty.void_union(u),
             false => u,
         }
@@ -621,6 +622,8 @@ impl Ctx<'_> {
             self.ty.intern(TyKind::Adt(object, args))
         } else if is_iface {
             self.ty.intern(TyKind::Dyn(d, args))
+        } else if let Some(view) = self.view_type(d, &args) {
+            view
         } else {
             self.ty.intern(TyKind::Adt(d, args))
         }

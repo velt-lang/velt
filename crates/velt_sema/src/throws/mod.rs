@@ -14,6 +14,7 @@
 //!   callee bodies on demand; a cycle counts as not throwing yet). They are re-checked against
 //!   the final inference ([`checks`]): recursion may need a `throws` clause.
 
+mod any_call_fns;
 pub(crate) mod any_calls;
 mod any_generators;
 mod checks;
@@ -34,6 +35,8 @@ mod proxy_fields;
 mod recheck;
 mod sets;
 mod site_twins;
+pub(crate) mod slot_generators;
+mod slot_reads;
 mod source_sites;
 mod std_callers;
 mod std_values;
@@ -120,6 +123,7 @@ fn srcs_now_in(cx: &mut Ctx, srcs: &[ThrowSrc], visited: &mut Visited) -> Option
             ThrowSrc::Indirect(t, site, _) => cx.indirect_error(*t, *site),
             ThrowSrc::Call(g, targs, _) => {
                 let t = def_now(cx, *g, visited);
+                let t = slot_generators::sayable(cx, *g, t, targs);
                 subst_error(cx, t, targs)
             }
             ThrowSrc::Slot {
@@ -242,6 +246,10 @@ fn group_now(cx: &mut Ctx, g: usize, visited: &mut Visited) -> Option<TyId> {
     for m in group.members {
         let t = own_now(cx, m, visited).filter(|t| !cx.mentions_params(*t));
         acc = cx.join_errors(acc, t);
+        if group.promise {
+            let t = infer::returned_rejection(cx, m);
+            acc = cx.join_errors(acc, t);
+        }
     }
     for srcs in provisional {
         let t = srcs_now_in(cx, &srcs, visited).filter(|t| !cx.mentions_params(*t));
