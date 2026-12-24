@@ -147,7 +147,7 @@ impl FnCx<'_, '_> {
             return Err(obj);
         }
         let live =
-            (self.narrowed_variants(&obj)).unwrap_or_else(|| (0..members.len() as u32).collect());
+            (self.typed_variants(&obj)).unwrap_or_else(|| (0..members.len() as u32).collect());
         let mut arms = Vec::with_capacity(live.len() + 1);
         for &v in &live {
             let m = members[v as usize];
@@ -196,7 +196,7 @@ impl FnCx<'_, '_> {
     fn array_union_elems(&mut self, obj: &hir::Expr) -> Option<Vec<TyId>> {
         let members = self.cx.union_members(obj.ty)?;
         let live =
-            (self.narrowed_variants(obj)).unwrap_or_else(|| (0..members.len() as u32).collect());
+            (self.typed_variants(obj)).unwrap_or_else(|| (0..members.len() as u32).collect());
         if live.len() < 2 {
             return None;
         }
