@@ -102,7 +102,7 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   registry roots have no owners.
 - **Clashes** (`src/server/clashes.velt`): a package `acme/auth` and a module `auth` of the package
   `acme` would share a path, so a publish of either is refused while the newest version of the other
-  that isn't yanked is there.
+  that isn't yanked is there. So is bringing back a yanked version that would.
 - **Reserved names** (`src/server/reserved.velt`, optional): a host that gives the registry
   `NameReservations` keeps those roots back. One is claimed only by the user an administrator
   approved for it, and the refusal says how to ask.

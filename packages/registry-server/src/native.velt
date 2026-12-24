@@ -9,7 +9,7 @@ import {
   ArchiveError,
   archiveAnswer,
   authorize,
-  isValidPackageName,
+  isRegistryName,
   NATIVE_TARGETS,
   publishPathProblem,
   readArchive,
@@ -45,9 +45,7 @@ type Bundle = { entries: ArchiveEntry[]; checksum: string; abi: i64 };
 /** Throws the 400 for a name that can't be part of a path, or a target no library is built for. */
 function checkId(id: NativeId): void throws Refusal {
   if (
-    !isValidPackageName(id.name) ||
-    !Version.isValid(id.version) ||
-    !NATIVE_TARGETS.includes(id.target)
+    !isRegistryName(id.name) || !Version.isValid(id.version) || !NATIVE_TARGETS.includes(id.target)
   ) {
     throw new Refusal(400, "invalid package name, version or target");
   }
