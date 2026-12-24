@@ -5,8 +5,12 @@ const INERT = (()=>{
         value: null,
         match (arms) {
             arms.hits += 1;
-            seen = arms;
             return arms.idle?.();
+        },
+        keep (arms) {
+            arms.hits += 10;
+            seen = arms;
+            return "kept";
         },
         each (f) {
             return 0;
@@ -28,6 +32,9 @@ function start(v) {
         match (arms) {
             return arms.ready(v);
         },
+        keep (arms) {
+            return arms.ready(v);
+        },
         each (f) {
             f(v);
             return 1;
@@ -46,7 +53,10 @@ for (const s of [
         ready: (v)=>v.toUpperCase(),
         hits: 0
     };
-    console.log(s.state, String(s.value), s.match(arms), arms.hits, s.took(arms));
+    console.log(s.state, String(s.value), s.match(arms), arms.hits);
+    console.log(s.keep(arms), arms.hits, s.took(arms), s.took({
+        ...arms
+    }));
     console.log(s.each((v)=>console.log("each", v)), s.match({
         ready: (v)=>v.length,
         hits: 0

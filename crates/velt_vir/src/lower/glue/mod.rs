@@ -208,6 +208,9 @@ pub(crate) enum Glue {
     /// [`Glue::AnyIface`] as a member of a union told apart by literals: not from an object whose
     /// own field of such a name may hold another value later (any_iface.rs `union_iface`).
     AnyIfaceMember,
+    /// `() -> bool`: may an `any` hold a value of the type, or a function of it that takes `never`
+    /// (never_seen.rs)?
+    NeverHeld,
     /// `(data, desc, out) -> bool`: a number of another numeric type in an `any`, converted
     /// (any_number.rs).
     AnyNumeric,
@@ -344,6 +347,7 @@ impl Glue {
             Glue::ProxySet => "proxyset",
             Glue::AnyIface => "anyiface",
             Glue::AnyIfaceMember => "anyifacemember",
+            Glue::NeverHeld => "neverheld",
             Glue::FnLength => "fnlength",
             Glue::FnName => "fnname",
             Glue::FnKind => "fnkind",
@@ -439,6 +443,7 @@ impl Glue {
             Glue::AnyIface | Glue::AnyIfaceMember | Glue::AnyNumeric | Glue::AnyNumericFits => {
                 (vec![Ptr, Ptr, Ptr], Bool)
             }
+            Glue::NeverHeld => (vec![], Bool),
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
@@ -539,6 +544,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
             Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty, false),
             Glue::AnyIfaceMember => lw.any_iface_body(args[0], args[1], args[2], ty, true),
+            Glue::NeverHeld => lw.never_held_body(ty),
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),

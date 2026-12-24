@@ -414,7 +414,7 @@ fn checked_write(w: &Write) -> bool {
 /// of a literal with methods (whose own type is hidden: its methods see `this` as the
 /// interface). A class's or a struct's own field writes are not followed, so freezing an
 /// interface one of them implements is refused here.
-fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
+fn implementations(cx: &mut Ctx, frozen: &[Frozen], writes: &[Write]) -> Vec<Frozen> {
     let mut out = vec![];
     for f in frozen {
         let TyKind::Dyn(i, _) = *cx.ty.kind(f.from) else {
@@ -446,8 +446,10 @@ fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
             let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
                 continue;
             };
-            // An adapter's fields are those of the value it holds, which implements it too.
-            if cx.iface_adapters.values().any(|a| a.def == d) {
+            // An adapter's fields are those of the value it holds, which implements it too. A
+            // write through an `any` that holds the adapter would reach them unseen.
+            let adapter = cx.iface_adapters.values().any(|a| a.def == d);
+            if adapter && !writes.iter().any(|w| w.dynamic) {
                 continue;
             }
             // `body::expr::iface_object`'s hidden type of a literal with methods, `I literal` (a
@@ -540,7 +542,7 @@ pub(crate) fn check_frozen(
 ) {
     let mut found = vec![];
     let mut reach = Reach::default();
-    let frozen = implementations(cx, frozen);
+    let frozen = implementations(cx, frozen, writes);
     // A generic body asks `Object.isFrozen` of a type parameter's value (#5092): which types
     // reach it isn't followed, so every type `Object.freeze` is given keeps the mark, a frozen
     // literal's own type too (`Object.freeze({ ... })`, whose answer outside generics is known).

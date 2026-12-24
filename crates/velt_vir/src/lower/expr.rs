@@ -25,6 +25,7 @@ impl FnLower<'_, '_> {
                 && !self.part_copy(from, to)
                 && !self.callable_copy(from, to)
             {
+                self.never_held_stop(from, to);
                 self.cx.note_proxy_cast(from, to);
                 self.read_copy = read;
                 return self.consume(inner);
@@ -271,6 +272,7 @@ impl FnLower<'_, '_> {
             K::New { args, .. } => self.new_object(e.ty, args),
             K::Upcast(inner) => {
                 let (from, to) = (self.sub(inner.ty), self.sub(e.ty));
+                self.never_held_stop(from, to);
                 // An object type as one with some of its fields (sema's `part_copy`, checked by
                 // `object_copies`): a new object of those fields.
                 // It is an owned temporary (`build_agg`), which `consume` takes over.
