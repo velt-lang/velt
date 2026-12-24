@@ -6,8 +6,8 @@ use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, TyId, TyKind};
 
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_ready::Ready;
+use super::instance_unions::VariantAt;
 use super::operand::proj;
-use super::types::VariantAt;
 use super::{cint, ice, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 

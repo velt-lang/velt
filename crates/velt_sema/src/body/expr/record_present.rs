@@ -204,7 +204,8 @@ impl FnCx<'_, '_> {
     /// `undefined is not iterable …`). A conditional of array literals is a tuple
     /// (`pattern_tuples`).
     pub(crate) fn pattern_init(&mut self, e: &ast::Expr, p: &ast::Pattern) -> hir::Expr {
-        let init = self.payload_expr(e, None, crate::body::Want::Borrow);
+        let shared = self.shared_pattern_object(e, p);
+        let init = shared.unwrap_or_else(|| self.payload_expr(e, None, crate::body::Want::Borrow));
         if self.trusted_value(&init).is_none() {
             return self.branches_as_tuple(init, p);
         }
