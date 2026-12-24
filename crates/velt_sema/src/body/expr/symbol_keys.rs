@@ -355,6 +355,15 @@ impl FnCx<'_, '_> {
                 body,
             });
         }
+        let named = matches!(key, InKey::Str(_)) && union.is_none();
+        if arms.is_empty() && named && self.may_keep_keys(sty) {
+            // An object converted from an `any` may have the key though its type lacks it. A
+            // union's members are told apart by the keys of their types alone.
+            let mut s = s;
+            crate::body::places::set_place_mode(&mut s, hir::UseMode::Borrow);
+            let k = self.str_lit(key.name(), span);
+            return self.intrinsic(hir::Intrinsic::KeptKey, vec![s, k], b, span);
+        }
         if arms.len() < members.len() || arms.is_empty() {
             arms.push(hir::Arm {
                 pat: self.pat(P::Wildcard, sty, span),
