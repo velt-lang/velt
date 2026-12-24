@@ -27,6 +27,7 @@
 mod union_fn_view;
 mod union_literal_fields;
 mod union_number;
+mod union_promise;
 mod union_record_view;
 
 use velt_sema::hir::{TyId, TyKind};
@@ -84,9 +85,11 @@ impl FnLower<'_, '_> {
     /// The call of `Glue::AnyUnbox` of `ty` for the `any` at `p`, which it takes: the value is
     /// written to `out`, then on to `done`. The glue returns only with a value.
     fn any_unbox_rest_call(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
-        let f = self
-            .cx
-            .func_direct(Work::Glue(Glue::AnyUnbox, ty), self.mode);
+        let glue = match self.keeps_members && self.builds_integers(ty) {
+            true => Glue::AnyUnboxKept,
+            false => Glue::AnyUnbox,
+        };
+        let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
         let memo = match self.any_memo {
@@ -120,7 +123,7 @@ impl FnLower<'_, '_> {
         match shared {
             Some((slot, at)) => self.cast_failed_boxed(slot, at),
             None => {
-                self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
+                self.throw_type_error_text(msg);
             }
         }
     }
@@ -166,9 +169,11 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        let f = self
-            .cx
-            .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
+        let glue = match self.keeps_members && self.builds_integers(ty) {
+            true => Glue::AnyUnboxTryKept,
+            false => Glue::AnyUnboxTry,
+        };
+        let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
         let memo = match self.any_memo {
@@ -344,6 +349,9 @@ impl FnLower<'_, '_> {
             self.union_literal_fields(p, from, ty, n, out, done);
             // Another proxy as a member its target fits, the same object (proxy_union.rs).
             self.union_proxy(p, desc.clone(), ty, n, out, done);
+            // A promise of another type as the promise member (union_promise.rs), before one taken
+            // as a record member.
+            self.union_promise((p, from), ty, n, out, done);
             // An object as a record member (union_record_view.rs).
             self.union_record_view(p, desc.clone(), ty, n, out, done);
             // An object implementing an interface member (`s as Named | Sided`, #3073).
@@ -376,6 +384,7 @@ impl FnLower<'_, '_> {
         self.any_nothing_part(p, ty, out, done);
         let views = self.cx.proxiable(ty) && self.cx.boxing.proxies_anywhere.get();
         if views {
+            self.note_viewed(from);
             // A proxy converted to a type that may hold one: the tagged `Proxy` object.
             let err = self.new_block();
             let data = Operand::Copy(proj(p, Proj::Field(0)));

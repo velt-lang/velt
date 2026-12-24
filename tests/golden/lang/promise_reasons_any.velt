@@ -1,0 +1,81 @@
+// A reason of `Promise.all` kept, stored and thrown again, and the reasons of the other
+// combinators, read through an `any` (#6385).
+class Late extends Error {
+  code = 7;
+}
+
+async function now(n: number): Promise<number> {
+  return n;
+}
+
+async function bad(n: number): Promise<number> {
+  await null;
+  throw new Error("e" + n);
+}
+
+async function late(n: number): Promise<number> {
+  await null;
+  throw new Late("l" + n);
+}
+
+async function text(n: number): Promise<number> {
+  await null;
+  throw "t" + n;
+}
+
+function after(n: number): Promise<number> {
+  return new Promise<number>((r) => r(n));
+}
+
+function word(): Promise<string> {
+  return new Promise<string>((r) => r("w"));
+}
+
+function show(e: any): string {
+  return typeof e === "string" ? e : e.message + (e.code ?? "");
+}
+
+function msg(e: unknown): string {
+  const a: any = e;
+  return show(a);
+}
+
+const kept = Promise.all([after(1), late(17), bad(18)]);
+let held: any = null;
+await kept.catch((e) => {
+  held = e;
+});
+console.log(show(held));
+await kept
+  .catch((e) => {
+    throw e;
+  })
+  .catch((e) => console.log(msg(e)));
+await kept.finally(() => console.log("finally")).catch((e) => console.log(msg(e)));
+
+// The other combinators, and all that resolve.
+await Promise.race([late(19), after(1), bad(20)]).then(
+  (x) => console.log(x),
+  (e) => console.log(msg(e)),
+);
+await Promise.race([late(21), bad(22)]).catch((e) => console.log(msg(e)));
+await Promise.any([bad(23), after(24)]).then((x) => console.log(x), (e) => console.log(msg(e)));
+await Promise.any([Promise.any([bad(25)]), late(26)]).catch((e) => console.log(msg(e)));
+for (const r of await Promise.allSettled([after(1), bad(27), late(28)])) {
+  console.log(r.status, r.status === "rejected" ? msg(r.reason) : r.value);
+}
+await Promise.all([after(1), after(2)]).then((x) => console.log(x), (e) => console.log(msg(e)));
+
+// Promises of one list, one at a time.
+for (const p of [after(1), bad(29)]) {
+  await p.catch((e) => {
+    const a: any = e;
+    console.log(a.message);
+  });
+}
+try {
+  await Promise.all([after(1), bad(30)]);
+} catch (e) {
+  const a: any = e;
+  console.log(a.message);
+}

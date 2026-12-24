@@ -29,6 +29,9 @@ mod hints;
 mod infer;
 mod inits;
 mod method_sites;
+mod one_promise;
+mod own_errors;
+mod promise_flows;
 mod promise_sites;
 mod promise_vars;
 mod proxy_field_fns;
@@ -56,6 +59,7 @@ use rustc_hash::FxHashSet;
 
 use velt_common::Span;
 
+pub(crate) use checks::closure_type;
 pub(crate) use fn_types::FnSites;
 pub(crate) use fn_types::FnTypeSeeds;
 pub(crate) use groups::Groups;

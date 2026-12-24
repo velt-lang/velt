@@ -129,6 +129,22 @@ impl Ctx<'_> {
         fits
     }
 
+    /// The interfaces whose values the program converts to `iface`, directly or through others.
+    pub(crate) fn converting_to(&self, iface: DefId) -> Vec<DefId> {
+        let mut out = vec![iface];
+        let mut i = 0;
+        while let Some(&to) = out.get(i) {
+            i += 1;
+            for (have, want) in &self.synth_ifaces.upcasts {
+                if *want == to && !out.contains(have) {
+                    out.push(*have);
+                }
+            }
+        }
+        out.remove(0);
+        out
+    }
+
     /// An implementation of synthesized interface `iface` for `ty`, a class or struct (generic
     /// or not) that implements each of its interface parts, itself or through a base class, and
     /// has its object part's fields (or, for a `Pick`, implements the picked interface): its
@@ -478,14 +494,24 @@ impl Ctx<'_> {
     /// interface whose values convert to `b`): an existing one, or one made of its slots.
     fn upcast_impl(&mut self, index: u32, b: DefId) -> u32 {
         let imp = self.impls[index as usize].clone();
-        if let Some(j) = self
-            .impls
-            .iter()
-            .position(|x| x.iface == b && x.ty == imp.ty && x.generics == imp.generics)
-        {
+        let a = imp.iface;
+        // `b`'s arguments: from the interface types the conversion was checked with, the
+        // members agree, so `a`'s implementation arguments give `b`'s by matching its fields
+        // and methods; interfaces made here and parents name them directly.
+        let known = self.upcast_args(a, &imp.iface_args, b);
+        // One object may be both a `Base<number>` and a `Base<string>`, held as an `any` that is
+        // cast to each.
+        if let Some(j) = self.impls.iter().position(|x| {
+            x.iface == b
+                && x.ty == imp.ty
+                && x.generics == imp.generics
+                && (x.iface_args.iter().zip(&known)).all(|(x, k)| k.is_none_or(|k| k == *x))
+        }) {
             return j as u32;
         }
-        let a = imp.iface;
+        let iface_args: Vec<TyId> = (known.into_iter())
+            .map(|k| k.unwrap_or(self.ty.never))
+            .collect();
         let (ai, bi) = (
             self.iface(a).expect("ICE: iface"),
             self.iface(b).expect("ICE: iface"),
@@ -517,10 +543,6 @@ impl Ctx<'_> {
             )
             .collect();
         slots.extend(bi.fields.iter().map(|f| Ok(slot_of(&f.name, true))));
-        // `b`'s arguments: from the interface types the conversion was checked with, the
-        // members agree, so `a`'s implementation arguments give `b`'s by matching its fields
-        // and methods; interfaces made here and parents name them directly.
-        let iface_args = self.upcast_args(a, &imp.iface_args, b);
         let at = |s: usize| *imp.methods.get(s).expect("ICE: upcast slot out of range");
         let mut methods: Vec<DefId> = vec![];
         for s in slots {
@@ -635,11 +657,11 @@ impl Ctx<'_> {
     }
 
     /// The arguments of `b` for a value of `a<args>`: through `a`'s parents, else by matching
-    /// the members' types.
-    fn upcast_args(&mut self, a: DefId, args: &[TyId], b: DefId) -> Vec<TyId> {
+    /// the members' types (`None`: no member tells).
+    fn upcast_args(&mut self, a: DefId, args: &[TyId], b: DefId) -> Vec<Option<TyId>> {
         let parents = self.iface(a).map(|i| i.parents.clone()).unwrap_or_default();
         if let Some(p) = parents.iter().find(|p| p.iface == b) {
-            return p.args.iter().map(|&t| self.subst(t, args)).collect();
+            return p.args.iter().map(|&t| Some(self.subst(t, args))).collect();
         }
         let n = self.iface(b).map_or(0, |i| i.generics.len());
         let generic: Vec<TyId> = (0..n as u32).map(|i| self.ty.param(i)).collect();
@@ -672,9 +694,6 @@ impl Ctx<'_> {
             }
         }
         slots
-            .into_iter()
-            .map(|s| s.unwrap_or(self.ty.never))
-            .collect()
     }
 }
 

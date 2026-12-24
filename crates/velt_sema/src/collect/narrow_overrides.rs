@@ -7,10 +7,13 @@
 //! calls through its class or a subclass use, and the inherited slot gets a method of the class
 //! that calls the new slot and converts the result.
 
-use super::covariant::{conversion, entry, Conv, Imp, Pending};
+use velt_common::Diagnostic;
+
+use super::covariant::{conversion, converts_later, entry, Conv, Imp, Pending};
 use super::lookup::Found;
 use super::shapes::self_type;
-use super::short_overrides::forwarding;
+use super::short_overrides::{forwarding, Takes};
+use crate::body::expr::converted_results::ConvertedResult;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
@@ -19,13 +22,15 @@ pub(super) struct Narrower {
     conv: Conv,
     /// The override's own result.
     ret: TyId,
-    /// How many of the overridden method's parameters it takes.
-    take: usize,
+    /// Which of the overridden method's parameters it takes.
+    takes: Takes,
+    /// The error when the result turns out not to convert (`Conv::Later`).
+    unless: Option<Diagnostic>,
 }
 
 impl Narrower {
-    pub(super) fn taking(self, take: usize) -> Self {
-        Self { take, ..self }
+    pub(super) fn taking(self, takes: Takes) -> Self {
+        Self { takes, ..self }
     }
 }
 
@@ -34,9 +39,31 @@ impl Narrower {
 /// returning `this`, nor while either result is still inferred.
 pub(super) fn narrower(
     cx: &mut Ctx,
+    of: (DefId, DefId),
+    base: DefId,
+    want: TyId,
+) -> Option<Narrower> {
+    result(cx, of, base, want, None)
+}
+
+/// The same for a result that none of the plain conversions fits: whether it converts, as a
+/// call's result would, is found when bodies are checked, and `d` is the error if not.
+pub(super) fn later(
+    cx: &mut Ctx,
+    of: (DefId, DefId),
+    base: DefId,
+    want: TyId,
+    d: &Diagnostic,
+) -> Option<Narrower> {
+    result(cx, of, base, want, Some(d))
+}
+
+fn result(
+    cx: &mut Ctx,
     (d, m): (DefId, DefId),
     base: DefId,
     want: TyId,
+    unless: Option<&Diagnostic>,
 ) -> Option<Narrower> {
     let this = cx.fn_info(m).returns_this() || cx.fn_info(base).returns_this();
     let accessors = cx.fn_info(m).is_getter == cx.fn_info(base).is_getter;
@@ -59,8 +86,17 @@ pub(super) fn narrower(
         owner_args: &owner_args,
         self_ty,
     };
-    let conv = conversion(cx, imp, want)?;
-    Some(Narrower { conv, ret, take: 0 })
+    let (conv, unless) = match unless {
+        None => (conversion(cx, imp, want)?, None),
+        Some(d) if converts_later(cx, imp, want) => (Conv::Later(want), Some(d.clone())),
+        Some(_) => return None,
+    };
+    Some(Narrower {
+        conv,
+        ret,
+        takes: Takes::first(0),
+        unless,
+    })
 }
 
 /// Has method `def` type parameters of its own (after its class's)?
@@ -80,7 +116,7 @@ pub(super) fn adapter(
     (slot, n): (u32, Narrower),
     pending: &mut Vec<Pending>,
 ) -> DefId {
-    let call = forwarding(cx, d, m, base, (slot, n.take), n.ret);
+    let call = forwarding(cx, d, m, base, (slot, n.takes), n.ret);
     let info = cx.fn_info(base.def());
     let name = info.name.rsplit('.').next().unwrap_or("").to_string();
     let of = (info.owner.and_then(|o| cx.adt(o))).map_or(String::new(), |a| a.name.clone());
@@ -101,5 +137,15 @@ pub(super) fn adapter(
         owner_args: &owner_args,
         self_ty,
     };
-    entry(cx, (d, imp), (&of, &name), call, n.conv, pending)
+    let e = entry(cx, (d, imp), (&of, &name), call, n.conv, pending);
+    if let Some(unless) = n.unless {
+        let r = ConvertedResult {
+            entry: e,
+            method: m,
+            site: cx.fn_info(base.def()).ret_span,
+            unless,
+        };
+        cx.converted_results.push(r);
+    }
+    e
 }

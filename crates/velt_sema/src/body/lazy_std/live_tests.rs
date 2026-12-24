@@ -435,6 +435,45 @@ fn each_intrinsic_that_starts_a_transfer_demands_the_transfer_map() {
     }
 }
 
+/// `fnAddress(f)` makes `f` live but no function value: its type isn't one of the walk's, so
+/// std's `Function` methods (and the arrays they take) stay unchecked in a program whose only
+/// function values are the addresses std's hooks take (the cycle collector's `visit`).
+#[test]
+fn the_function_of_fn_address_is_live_without_its_type() {
+    use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, TyKind};
+    let mut ty = crate::types::Types::new();
+    let f = ty.intern(TyKind::FnPtr {
+        params: vec![ty.i64],
+        ret: ty.unit,
+        throws: ty.never,
+        rest: false,
+    });
+    let expr = |kind, ty| Expr {
+        kind,
+        ty,
+        span: velt_common::Span::default(),
+    };
+    let named = || expr(E::FnRef(DefId(7), vec![]), f);
+    let call = expr(
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::FnAddress),
+            args: vec![named()],
+        },
+        ty.u64,
+    );
+    let walk = |es: &[&Expr]| {
+        let mut w = super::Walk::default();
+        for e in es {
+            crate::visit_ref::exprs_in(e, &mut |e| super::walk::walk_expr(&ty, e, &mut w));
+        }
+        (w.refs, w.types)
+    };
+    assert_eq!(walk(&[&call]), (vec![DefId(7)], vec![]));
+    // Read as a value, before or after an address of it is taken, its type counts.
+    assert_eq!(walk(&[&call, &named()]), (vec![DefId(7); 2], vec![f]));
+    assert_eq!(walk(&[&named(), &call]), (vec![DefId(7); 2], vec![f]));
+}
+
 /// A conversion of an `any` in the program's own code, or an object put into one, may make a
 /// view: sema demands std's table of views (`Construct::View`). A program that puts only
 /// scalars into an `any` and converts it only to scalars makes none, and checks none of it.
@@ -543,4 +582,53 @@ fn a_check_nothing_lowers_leaves_lowerings_hooks_unchecked() {
         check.len(),
         build.len()
     );
+}
+
+/// The cycle collector is lowering's alone: a check nothing lowers has none of it, where a build of
+/// the same program has it live.
+#[test]
+fn a_check_nothing_lowers_has_no_cycle_collector() {
+    let src = "class Node { next: Node | null = null; }\nfunction main() { console.log(new Node().next === null); }";
+    let collector = |opts: CheckOptions| {
+        let names = after_check_with(src, opts, || NAMES.with_borrow(Vec::clone));
+        (names.into_iter())
+            .filter(|n| n.starts_with("std/lang/hooks/cycles"))
+            .collect::<Vec<_>>()
+    };
+    let build = collector(CheckOptions::default());
+    assert!(!build.is_empty(), "the collector is not live in a build");
+    let check = collector(CheckOptions {
+        check_only: true,
+        ..CheckOptions::default()
+    });
+    assert_eq!(check, Vec::<String>::new(), "live in a check");
+}
+
+/// The cycle collector (`Cycles`) is demanded where live code has a class whose objects may form a
+/// cycle a collection can walk: a parent pointer, an array of its own objects, two classes that
+/// hold each other, through a struct, a union or a type argument. A program whose classes hold one
+/// another in one direction, or hold only callbacks and dynamic values, never loads it.
+#[test]
+fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
+    for with in [
+        "class Node { next: Node | null = null; }\nfunction main() { console.log(new Node().next === null); }",
+        "class Bag { items: Bag[] = []; }\nfunction main() { console.log(new Bag().items.length); }",
+        "class A { b: B | null = null; }\nclass B { of: A[] = []; }\nfunction main() { console.log(new A().b === null, new B().of.length); }",
+        "class Box<T> { v: T | null = null; }\nclass Own { me: Box<Own> = new Box(); }\nfunction main() { console.log(new Own().me.v === null); }",
+        "struct Link { to: Node; }\nclass Node { links: Link[] = []; }\nfunction main() { console.log(new Node().links.length); }",
+        "class Tree { kids: Map<string, Tree | string> = new Map(); }\nfunction main() { console.log(new Tree().kids.size); }",
+    ] {
+        let (present, _) = live(with);
+        assert!(present & Construct::Cycles.bit() != 0, "{with}: {present:#x}");
+    }
+    for without in [
+        "function fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); }\nfunction main() { console.log(fib(20)); }",
+        "class P { x: number = 1; name: string = \"p\"; tags: string[] = []; }\nfunction main() { const p = new P(); console.log(p.x, p.name, p.tags.length); }",
+        "class View { onClick: () => void = () => {}; }\nfunction main() { new View().onClick(); }",
+        "class Leaf { n = 1; }\nclass Bag { items: Leaf[] = []; first: Leaf | null = null; }\nclass Room { bags: Map<string, Bag> = new Map(); }\nfunction main() { console.log(new Room().bags.size); }",
+        "struct Pt { x: f64; y: f64; }\nclass Path { pts: Pt[] = []; }\nfunction main() { console.log(new Path().pts.length); }",
+    ] {
+        let (present, _) = live(without);
+        assert_eq!(present & Construct::Cycles.bit(), 0, "{without}: {present:#x}");
+    }
 }

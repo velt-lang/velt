@@ -1,0 +1,31 @@
+// An object literal with a spread, in an array beside an element without the spread's fields, keeps
+// them (#5896); a union of returned literals is the same type written as one. Same output as Node.
+type A = { a: number };
+const known: A = { a: 1 };
+const n = { b: 3 };
+const base = [{ a: 1 }];
+console.log(JSON.stringify([known, { a: 2, ...n }]));
+console.log(JSON.stringify([...base, { a: 2, ...n }]));
+console.log(JSON.stringify([{ a: 1 }, { a: 2, ...n }]));
+console.log(JSON.stringify([{ a: 2, ...n }, { a: 1 }]));
+console.log(JSON.stringify([known, { ...known, a: 5 }]));
+console.log(JSON.stringify([known, { ...known, ...n, a: 5 }, { a: 6 }]));
+const rows = [known, { a: 2, ...n }];
+for (const r of rows) {
+  console.log("b" in r, "b" in r ? r.b : r.a);
+}
+type H = { a: number; f: (x: number) => number };
+const h: H = { a: 1, f: (x) => x + 1 };
+const hs = [h, { ...h, f: (x: number) => x * 2 }];
+console.log(hs.map((q) => q.f(5)).join());
+type U = { a: number } | { a: number; b: string };
+
+function g(c: boolean) {
+  if (c) {
+    return { a: 1 };
+  }
+  return { a: 2, b: "x" };
+}
+
+const u: U = g(false);
+console.log("b" in u ? u.b : "none", g(false).b, g(true).b);

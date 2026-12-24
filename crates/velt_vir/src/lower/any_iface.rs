@@ -240,20 +240,14 @@ impl Cx<'_> {
 
     /// Does some `any` value made so far hold a `t`?
     pub(super) fn held_as_any(&self, t: TyId) -> bool {
-        super::record::answer("held_as_any", t, || self.facts.dyn_types.contains(&t))
+        // So far: which functions were built before this one.
+        super::record::own("what any values hold so far");
+        self.facts.dyn_types.contains(&t)
     }
 
     /// The types `any` values hold that convert to the interface type `ty` (module docs).
     fn iface_sources(&mut self, ty: TyId) -> Vec<Source> {
-        super::record::answer_as(
-            "iface_sources",
-            ty,
-            || self.find_iface_sources(ty),
-            |found| found.iter().map(|s| s.desc_ty).collect::<Vec<_>>().say(),
-        )
-    }
-
-    fn find_iface_sources(&mut self, ty: TyId) -> Vec<Source> {
+        super::record::own("what any values hold so far");
         let TyKind::Dyn(iface, to) = self.kind(ty) else {
             return vec![];
         };
@@ -337,13 +331,21 @@ impl FnLower<'_, '_> {
     /// (module docs): on a match the value goes into `out` and on to `done`; otherwise the code
     /// goes on in the current block.
     pub(super) fn any_to_iface(&mut self, p: &Place, ty: TyId, out: &Place, done: vir::BlockId) {
-        if !matches!(self.cx.kind(ty), TyKind::Dyn(..))
-            || self.cx.is_dynamic(ty)
-            || self.cx.is_narrow_dynamic(ty)
-        {
+        self.any_to_iface_by(Glue::AnyIface, p, ty, out, done);
+    }
+
+    /// [`Self::any_to_iface`] with the glue `g`.
+    fn any_to_iface_by(&mut self, g: Glue, p: &Place, ty: TyId, out: &Place, done: vir::BlockId) {
+        if !self.method_iface(ty) {
             return;
         }
-        let f = self.cx.late_glue(Glue::AnyIface, ty);
+        let other = self.iface_literals_hold(p, ty).map(|hold| {
+            let (fits, other) = (self.new_block(), self.new_block());
+            self.branch(hold, fits, other);
+            self.switch_to(fits);
+            other
+        });
+        let f = self.cx.late_glue(g, ty);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
         let ok = Place::local(self.temp(Ty::Bool));
@@ -359,6 +361,10 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
         self.goto(done);
         self.switch_to(no);
+        if let Some(other) = other {
+            self.goto(other);
+            self.switch_to(other);
+        }
     }
 
     /// The `any` at `p` as the first member of the union `ty` (of `n` variants) that is an
@@ -374,33 +380,83 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        for v in 0..n {
-            let [pt] = self.cx.variant_tys(ty, v)[..] else {
-                continue;
+        // The union's view before its members (velt_sema `union_views.rs`): the object itself, whose
+        // fields may change, where a member is told by what they were.
+        // Members told apart by literals (`state: "a"`): an object that may hold another one later is
+        // the view or none of them.
+        let view = (0..n).rev().find(|&v| self.cx.is_view_variant(ty, v));
+        let told = (0..n)
+            .filter(|&v| Some(v) != view && self.told_by_literals(ty, v))
+            .count();
+        let member = match told > 1 {
+            true => Glue::AnyIfaceMember,
+            false => Glue::AnyIface,
+        };
+        for v in view.into_iter().chain((0..n).filter(|&v| Some(v) != view)) {
+            let g = if Some(v) == view {
+                Glue::AnyIface
+            } else {
+                member
             };
-            if !matches!(self.cx.kind(pt), TyKind::Dyn(..))
-                || self.cx.is_dynamic(pt)
-                || self.cx.is_narrow_dynamic(pt)
-            {
-                continue;
-            }
-            let vt = self.cx.ty(pt);
-            let val = Place::local(self.temp(vt));
-            let made = self.new_block();
-            self.any_to_iface(p, pt, &val, made);
-            let other = self.new_block();
-            self.goto(other);
-            self.switch_to(made);
-            let vp = proj(out, vir::Proj::Cast(self.cx.view(ty, v)));
-            let tag = Operand::Const(Const::Int(v as i128), Ty::U32);
-            self.assign(proj(&vp, vir::Proj::Field(0)), Rvalue::Use(tag));
-            self.assign(
-                proj(&vp, vir::Proj::Field(1)),
-                Rvalue::Use(Operand::Copy(val)),
-            );
-            self.goto(done);
-            self.switch_to(other);
+            self.iface_variant(g, p, (ty, v), out, done);
         }
+    }
+
+    /// The `any` at `p` as variant `v` of the union `ty`, an interface, through the glue `g`: on a
+    /// match into `out` and on to `done`; otherwise, or for another variant, the code goes on.
+    fn iface_variant(
+        &mut self,
+        g: Glue,
+        p: &Place,
+        (ty, v): (TyId, u32),
+        out: &Place,
+        done: vir::BlockId,
+    ) {
+        let [pt] = self.cx.variant_tys(ty, v)[..] else {
+            return;
+        };
+        if !self.method_iface(pt) {
+            return;
+        }
+        let vt = self.cx.ty(pt);
+        let val = Place::local(self.temp(vt));
+        let made = self.new_block();
+        self.any_to_iface_by(g, p, pt, &val, made);
+        let other = self.new_block();
+        self.goto(other);
+        self.switch_to(made);
+        let vp = proj(out, vir::Proj::Cast(self.cx.view(ty, v)));
+        let tag = Operand::Const(Const::Int(v as i128), Ty::U32);
+        self.assign(proj(&vp, vir::Proj::Field(0)), Rvalue::Use(tag));
+        self.assign(
+            proj(&vp, vir::Proj::Field(1)),
+            Rvalue::Use(Operand::Copy(val)),
+        );
+        self.goto(done);
+        self.switch_to(other);
+    }
+
+    /// Is `t` an interface value's type (not `any` or another dynamic type)?
+    pub(super) fn method_iface(&self, t: TyId) -> bool {
+        matches!(self.cx.kind(t), TyKind::Dyn(..))
+            && !self.cx.is_dynamic(t)
+            && !self.cx.is_narrow_dynamic(t)
+    }
+
+    /// The `any` at `p`, whose literal fields name variant `v` of the union `ty`, an interface: as
+    /// the union's view, or as that member when it stays one ([`Self::union_iface`]). Goes on when
+    /// it is neither.
+    pub(super) fn told_iface(
+        &mut self,
+        p: &Place,
+        (ty, v, n): (TyId, u32, u32),
+        out: &Place,
+        done: vir::BlockId,
+    ) {
+        if let Some(view) = (0..n).rev().find(|&v| self.cx.is_view_variant(ty, v)) {
+            self.iface_variant(Glue::AnyIface, p, (ty, view), out, done);
+        }
+        self.iface_variant(Glue::AnyIfaceMember, p, (ty, v), out, done);
     }
 
     /// `Glue::AnyIface` of the interface type `ty`: the `any` of data `data` and descriptor
@@ -411,13 +467,17 @@ impl FnLower<'_, '_> {
         desc: vir::Local,
         out: vir::Local,
         ty: TyId,
+        member: bool,
     ) {
         let dest = self.deref_param(out, ty);
-        let sources: Vec<Source> = (self.cx.iface_sources(ty).into_iter())
+        let mut sources: Vec<Source> = (self.cx.iface_sources(ty).into_iter())
             // A generic closure's table is per instance: `any_to_generic_fn` finds it.
             .filter(|s| !matches!(self.cx.kind(s.imp_ty), TyKind::Closure(_)))
             .collect();
-        let new = self.cx.facts.proxy_new;
+        if member {
+            sources.retain(|s| self.keeps_literals(s.imp_ty, ty));
+        }
+        let new = self.cx.facts.proxy_new.get();
         super::record::asked("proxy_new", || ().say(), || new.say());
         if self.cx.boxing.proxies_anywhere.get() || new {
             self.proxy_to_iface(data, desc, &dest, ty, &sources);
@@ -611,6 +671,12 @@ impl Cx<'_> {
     /// The glue `g` of `ty` that depends on the types `any` values hold (`AnyIface`,
     /// `AnyNumeric`), built last ([`Cx::build_iface_glues`]).
     pub(super) fn late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {
+        let id = self.find_late_glue(g, ty);
+        super::record::asked("callee", || super::record::Said::Func(id), || ().say());
+        id
+    }
+
+    fn find_late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {
         let work = Work::Glue(g, ty);
         if let Some(&f) = self.work_map.get(&work) {
             return f;

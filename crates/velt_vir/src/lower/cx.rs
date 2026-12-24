@@ -10,6 +10,8 @@ pub(super) struct Cx<'h> {
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
     pub(super) view_fn: Option<Option<DefId>>,
+    /// `Cx::nothing_carrier`, once asked.
+    pub(super) nothing_carrier: Option<Option<TyId>>,
     /// The conversion function per function type (any_generic_fn.rs), once looked up.
     pub(super) fn_views: Option<rustc_hash::FxHashMap<TyId, DefId>>,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
@@ -35,6 +37,8 @@ pub(super) struct Cx<'h> {
     /// The generic unions a method called through `any` by name returns, built on first use
     /// (any_generator.rs `generic_union_boxed`).
     pub(super) any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// Does a function of the program take kept `never` arguments (never_args.rs)?
+    pub(super) never_taken: std::cell::OnceCell<bool>,
     /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
     pub(super) cell_checks: bool,
     /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
@@ -142,6 +146,9 @@ pub(super) struct Cx<'h> {
     /// The program installs values on the workers (velt/task `installOnWorkers`, #5224): module
     /// state goes through the isolates' hooks (module_state.rs `note_isolates`).
     pub(super) isolates: bool,
+    /// The app's declared functions whose values the program takes (app_fn_values.rs
+    /// `note_fn_value`), by the code of the value.
+    pub(super) app_fn_values: std::collections::BTreeSet<u32>,
     /// The definition whose build says so (std's `schedIsolateAsk`), once looked up.
     pub(super) isolate_mark: Option<Option<hir::DefId>>,
     /// The observers of `await` steps (await_order.rs `OBSERVERS`, by the runtime function each
@@ -156,6 +163,10 @@ pub(super) struct Cx<'h> {
     pub(super) hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     pub(super) held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
     pub(super) statics_table: Option<StaticId>, // the process statics' table, its release to fill in
+    /// The cycle collector's descriptor of each cycle-capable class a release site needed
+    /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.
+    pub(super) cycle_descs: FxHashMap<TyId, StaticId>,
+    pub(super) cycle_table: Option<StaticId>,
     /// The class id number of each `struct` type with an interface table (class_test.rs
     /// `VALUE_IDS`), in the order the tables are made.
     pub(super) value_ids: FxHashMap<TyId, u64>,
@@ -258,6 +269,8 @@ pub(super) struct Cx<'h> {
     pub(super) mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     pub(super) anon: types::AnonShapes,
+    /// The value types whose promises all reject with `any` (promise_payloads.rs).
+    pub(super) rejecting: super::promise_payloads::Rejecting,
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
@@ -277,6 +290,8 @@ pub(super) struct Cx<'h> {
     /// at `T = U | undefined`, or the reverse; types.rs `intern`), which this phase cannot
     /// represent (issue #930): reported, not lowered silently.
     pub(super) nothing_clashes: Vec<Option<DefId>>,
+    /// The layouts too large for a value (too_large.rs).
+    pub(super) too_large: Vec<super::too_large::TooLarge>,
     /// Deep copies of frozen values holding an `Atomic` (atomic.rs `note_frozen_copy`).
     pub(super) atomic_copies: Vec<velt_common::Span>,
     /// The user code being lowered (atomic.rs `user_span`), for errors found in a standard

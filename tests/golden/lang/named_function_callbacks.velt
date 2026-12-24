@@ -1,0 +1,138 @@
+// A named function passed as a callback: a generic one whose result decides the method's type
+// parameter, and one that takes the index as a `number` (#5632), as an arrow does.
+function id<T>(x: T): T {
+  return x;
+}
+
+function wrap<T>(x: T): T[] {
+  return [x];
+}
+
+console.log([1, 2].map(id), ["a"].map(wrap), ["a"].flatMap(wrap), [[1], [2, 3]].flatMap(id));
+Promise.resolve(4).then(id).then((v) => console.log(v));
+
+function truthy<T>(x: T): boolean {
+  return !!x;
+}
+
+function isDef<T>(x: T | null): x is T {
+  return x !== null;
+}
+
+console.log([0, 1, 2].filter(truthy), ["", "b"].some(truthy), [1, null, 2].filter(isDef));
+console.log(Array.from([1, 2], id), Array.from(new Set(["s"]), wrap));
+
+function pair<A, B>(a: A, b: B): [A, B] {
+  return [a, b];
+}
+
+const ps = ["a", "b", "c"].map(pair);
+console.log(ps[1][1] / 2, ps);
+
+function each<T>(x: T, i: number): void {
+  console.log(x, i / 4);
+}
+
+["x", "y"].forEach(each);
+[true].forEach(each);
+new Map([["k", 1]]).forEach(each2);
+new Set(["s"]).forEach(each3);
+
+function each2<V, K>(v: V, k: K): void {
+  console.log(k, v);
+}
+
+function each3<T>(v: T): void {
+  console.log(v);
+}
+
+class Util {
+  static half(x: number, i: number): number {
+    return x + i / 2;
+  }
+  static dup<T>(x: T): T[] {
+    return [x, x];
+  }
+}
+
+console.log([1, 2].map(Util.half), [1, 2].flatMap(Util.dup), Array.from("ab", row1));
+
+function row1(c: string, i: number): string {
+  return c + i / 2;
+}
+
+const add = (a: number, b: number): number => a + b;
+console.log([1, 2, 3].reduce(add), [1, 2, 3].reduce(add, 0.5));
+
+function sumI(acc: number, x: number, i: number): number {
+  return acc + x * i / 2;
+}
+
+console.log([1, 2, 3].reduce(sumI, 0), [1, 2, 3].reduceRight(sumI, 0));
+type Fmt = (x: string, i: number) => string;
+const fm: Fmt = (x, i) => x + i / 2;
+console.log(["m", "n"].map(fm));
+
+async function load<T>(x: T): Promise<T> {
+  return x;
+}
+
+async function loadI(x: number, i: number): Promise<number> {
+  return x + i / 2;
+}
+
+async function asyncs(): Promise<void> {
+  console.log(await Promise.all([1, 2].map(load)), await Promise.all([1, 2].map(loadI)));
+  const r = await Promise.resolve({ a: 1 }).then(load);
+  console.log(r.a);
+}
+
+asyncs();
+
+interface N {
+  id: number;
+}
+
+class A implements N {
+  constructor(public id: number) {}
+}
+
+function idOf<T extends N>(n: T): number {
+  return n.id;
+}
+
+console.log([new A(3), new A(4)].map(idOf), [{ id: 9, z: 1 }].map(idOf));
+
+function mk<T>(n: T): { v: T } {
+  return { v: n };
+}
+
+console.log([1].map(mk).map(({ v }) => v + 1), ["s"].map(mk)[0].v.length);
+
+function same<T>(a: T, b: T): boolean {
+  return a === b;
+}
+
+console.log([1, 1].map(same));
+const u = new Uint8Array([1, 2]);
+
+function dbl(x: number, i: number): number {
+  return x + i / 2;
+}
+
+console.log(u.map(dbl), new Float64Array([1, 2]).map(dbl));
+
+// A module variable's function is read once, before the calls.
+let current = (x: number, i: number): number => x + i / 2;
+const change = (x: number, i: number): number => {
+  current = (a, b) => -1;
+  return x + i / 2;
+};
+current = change;
+console.log([1, 2, 3].map(current));
+
+// What a generic function returns is the object it was given.
+const objects = [{ a: 1, b: { c: 2 } }];
+objects.map(id)[0].b.c = 3;
+Array.from(objects, id)[0].a = 9;
+console.log(objects, objects.map(id)[0] === objects[0]);

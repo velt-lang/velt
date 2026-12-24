@@ -10,14 +10,14 @@
     "e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {
-    "sigx": "1.0.1",
-    "@sigx/server-renderer": "1.0.1",
-    "@sigx/server": "1.0.1",
-    "@sigx/ssr-islands": "1.0.1"
+    "sigx": "1.1.4",
+    "@sigx/server-renderer": "1.1.4",
+    "@sigx/server": "1.1.4",
+    "@sigx/ssr-islands": "1.1.4"
   },
   "devDependencies": {
     "@sigx/velt": "link:../sigx-velt",
-    "@sigx/vite": "1.0.1",
+    "@sigx/vite": "1.1.4",
     "vite": "^8.0.0",
     "typescript": "^5.9.0",
     "playwright": "1.62.1"

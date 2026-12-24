@@ -16,7 +16,8 @@ use velt_sema::hir::{Def, LitValue, TyId, TyKind};
 use crate::lower::any::{SLOT_NUMBER, TAG_NUMBER, TAG_OBJECT};
 use crate::lower::glue::VtableKey;
 use crate::lower::operand::proj;
-use crate::lower::{cint, FnLower};
+use crate::lower::types::UNION_VIEW_VARIANT;
+use crate::lower::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// The literal fields of a member, by name.
@@ -44,36 +45,10 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        let mut members: Vec<(u32, TyId, Fields)> = vec![];
-        for v in 0..n {
-            let [pt] = self.cx.variant_tys(ty, v)[..] else {
-                continue;
-            };
-            if let Some(fs) = self.literal_fields_of(pt) {
-                members.push((v, pt, fs));
-            }
-        }
-        // One such member next to a record member (`X | Record<string, string>`): an object
-        // with `X`'s literals is the `X`, as velt_sema converts it, and the record view takes
-        // the rest (union_record_view.rs).
-        let record = (0..n)
-            .any(|v| matches!(self.cx.variant_tys(ty, v)[..], [pt] if self.cx.record_view(pt)));
-        if members.len() < 2 && !(members.len() == 1 && record) {
+        let Some(members) = self.union_literal_members(ty, n) else {
             return;
-        }
-        for (i, (_, _, fs)) in members.iter().enumerate() {
-            if fs.is_empty() {
-                return;
-            }
-            let apart = |gs: &[(String, Lit)]| {
-                fs.iter()
-                    .any(|(f, l)| gs.iter().any(|(g, k)| g == f && k != l))
-            };
-            let others = members.iter().enumerate().filter(|(j, _)| *j != i);
-            if !others.into_iter().all(|(_, (_, _, gs))| apart(gs)) {
-                return;
-            }
-        }
+        };
+        let told = members.len() > 1;
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         let data = Operand::Copy(proj(p, Proj::Field(0)));
         let after = self.new_block();
@@ -129,6 +104,12 @@ impl FnLower<'_, '_> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(cond, yes, no);
             self.switch_to(yes);
+            if told && self.method_iface(pt) {
+                self.told_iface(p, (ty, v, n), out, done);
+                self.goto(no);
+                self.switch_to(no);
+                continue;
+            }
             let val = self.any_unbox(p, from, pt);
             let view = self.cx.view(ty, v);
             let vp = proj(out, Proj::Cast(view));
@@ -142,6 +123,132 @@ impl FnLower<'_, '_> {
         }
         self.goto(after);
         self.switch_to(after);
+    }
+
+    /// The members of the union `ty` (`n` variants) told apart by literal fields (module docs):
+    /// the variant, its type and those fields; `None` where the tests don't tell them apart.
+    fn union_literal_members(&mut self, ty: TyId, n: u32) -> Option<Vec<(u32, TyId, Fields)>> {
+        let mut members: Vec<(u32, TyId, Fields)> = vec![];
+        for v in 0..n {
+            let [pt] = self.cx.variant_tys(ty, v)[..] else {
+                continue;
+            };
+            if let Some(fs) = self.literal_fields_of(pt) {
+                members.push((v, pt, fs));
+            }
+        }
+        // One such member next to a record member (`X | Record<string, string>`): an object
+        // with `X`'s literals is the `X`, as velt_sema converts it, and the record view takes
+        // the rest (union_record_view.rs).
+        let record = (0..n)
+            .any(|v| matches!(self.cx.variant_tys(ty, v)[..], [pt] if self.cx.record_view(pt)));
+        if members.len() < 2 && !(members.len() == 1 && record) {
+            return None;
+        }
+        for (i, (_, _, fs)) in members.iter().enumerate() {
+            if fs.is_empty() {
+                return None;
+            }
+            let apart = |gs: &[(String, Lit)]| {
+                fs.iter()
+                    .any(|(f, l)| gs.iter().any(|(g, k)| g == f && k != l))
+            };
+            let others = members.iter().enumerate().filter(|(j, _)| *j != i);
+            if !others.into_iter().all(|(_, (_, _, gs))| apart(gs)) {
+                return None;
+            }
+        }
+        Some(members)
+    }
+
+    /// In a conversion that makes views (any_view.rs `any_unbox_view`) of the `any` at `p`
+    /// (owned) to the union `ty`: an object of a type that has a view at a member, and that
+    /// member's literals, as the view of it, into `out` and on to `done`. Anything else goes on
+    /// in the current block.
+    pub(in crate::lower) fn union_member_views(
+        &mut self,
+        p: &Place,
+        ty: TyId,
+        out: &Place,
+        done: vir::BlockId,
+    ) {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return;
+        };
+        let n = self.cx.enum_def(d).variants.len() as u32;
+        let members = match self.union_literal_members(ty, n) {
+            Some(ms) => ms.into_iter().map(|(v, pt, _)| (v, pt)).collect(),
+            // One object member takes every object no other member's type is of.
+            None => self.only_object_member(ty, n),
+        };
+        for (v, pt) in members {
+            let val = Place::local(self.temp(Ty::Ptr));
+            let (made, next) = (self.new_block(), self.new_block());
+            self.any_view_of_sources(p, pt, &val, made);
+            self.goto(next);
+            self.switch_to(made);
+            let vp = proj(out, Proj::Cast(self.cx.view(ty, v)));
+            self.assign(
+                proj(&vp, Proj::Field(0)),
+                Rvalue::Use(cint(v as i128, Ty::U32)),
+            );
+            self.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
+            self.goto(done);
+            self.switch_to(next);
+        }
+    }
+
+    /// The object type member of the union `ty` (`n` variants), where no other member may hold
+    /// an object of another type.
+    fn only_object_member(&mut self, ty: TyId, n: u32) -> Vec<(u32, TyId)> {
+        let mut out = vec![];
+        for v in 0..n {
+            let [pt] = self.cx.variant_tys(ty, v)[..] else {
+                continue;
+            };
+            if matches!(self.cx.kind(pt), TyKind::Adt(..) | TyKind::Dyn(..)) && !self.is_enum(pt) {
+                out.push((v, pt));
+            }
+        }
+        match out[..] {
+            [_] => out,
+            _ => vec![],
+        }
+    }
+
+    /// Has the `any` at `p` (borrowed), where it holds an object, each literal field of the
+    /// interface `ty` (`k: "a"`) as its type says? An object converts to an interface by its
+    /// members' names (any_iface.rs), so one whose `k` is another value would be a `ty` until `k`
+    /// is read. `None`: `ty` has no such field.
+    pub(in crate::lower) fn iface_literals_hold(&mut self, p: &Place, ty: TyId) -> Option<Operand> {
+        let fields = self.literal_fields_of(ty).filter(|fs| !fs.is_empty())?;
+        let desc = Operand::Copy(proj(p, Proj::Field(1)));
+        let data = Operand::Copy(proj(p, Proj::Field(0)));
+        let all = Place::local(self.temp(Ty::Bool));
+        let yes = Operand::Const(Const::Bool(true), Ty::Bool);
+        self.assign(all.clone(), Rvalue::Use(yes));
+        let tag = self.any_tag_of(desc.clone());
+        let obj = cint(TAG_OBJECT as i128, Ty::U64);
+        let is_obj = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, obj));
+        let (object, join) = (self.new_block(), self.new_block());
+        self.branch(is_obj, object, join);
+        self.switch_to(object);
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        for (f, l) in &fields {
+            let fp = Place::local(self.temp(avt));
+            let s = self.str_lit(f);
+            let key = self.operand_addr(s, Ty::Agg(STR_AGG));
+            let at = self.addr(fp.clone());
+            self.any_get_str(&data, &desc, key, at);
+            let is = self.any_is_lit(&fp, l);
+            self.drop_glue(fp, any);
+            let both = Rvalue::Binary(BinOp::BitAnd, Operand::Copy(all.clone()), is);
+            self.assign(all.clone(), both);
+        }
+        self.goto(join);
+        self.switch_to(join);
+        Some(Operand::Copy(all))
     }
 
     /// The string and boolean literal fields of the object type or interface `t`, with their
@@ -180,6 +287,40 @@ impl FnLower<'_, '_> {
             }
         }
         Some(out)
+    }
+
+    /// Has variant `v` of the union `ty` a literal field that tells it from others?
+    pub(in crate::lower) fn told_by_literals(&mut self, ty: TyId, v: u32) -> bool {
+        let [pt] = self.cx.variant_tys(ty, v)[..] else {
+            return false;
+        };
+        self.literal_fields_of(pt).is_some_and(|fs| !fs.is_empty())
+    }
+
+    /// Does an object of type `t` hold the literals of the interface `ty` for good: none of its own
+    /// fields of those names is of another type (`state: string`, `"a" | "b"`)?
+    pub(in crate::lower) fn keeps_literals(&mut self, t: TyId, ty: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return true;
+        };
+        let wanted = self.literal_fields_of(ty).unwrap_or_default();
+        let names: Vec<String> = (self.cx.adt_def(d).fields.iter())
+            .map(|f| f.name.clone())
+            .collect();
+        let tys = self.cx.adt_field_tys(t);
+        let mut own: Vec<(String, TyId)> = names.into_iter().zip(tys).collect();
+        // A getter's, as the interface the literal was made with has it.
+        for imp in self.cx.hir.all_impls() {
+            if self.cx.kind(imp.ty) != self.cx.kind(t) {
+                continue;
+            }
+            if let Def::Interface(i) = self.cx.hir.def(imp.iface) {
+                own.extend(i.fields.iter().map(|f| (f.name.clone(), f.ty)));
+            }
+        }
+        own.iter().all(|(n, t)| {
+            !wanted.iter().any(|(w, _)| w == n) || matches!(self.cx.kind(*t), TyKind::Literal(_))
+        })
     }
 
     /// Does the `any` at `fp` (borrowed) hold the string, boolean or number `l`? A number of any
@@ -238,5 +379,13 @@ impl FnLower<'_, '_> {
         self.goto(join);
         self.switch_to(join);
         Operand::Copy(r)
+    }
+}
+
+impl Cx<'_> {
+    /// Is variant `v` of the union type `t` the one that holds its view?
+    pub(in crate::lower) fn is_view_variant(&self, t: TyId, v: u32) -> bool {
+        matches!(self.kind(t), TyKind::Adt(d, _) if (self.enum_def(d).variants.get(v as usize))
+            .is_some_and(|x| x.name == UNION_VIEW_VARIANT))
     }
 }

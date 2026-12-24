@@ -68,10 +68,18 @@ impl FnCx<'_, '_> {
             self.cx.fn_views.generic.get_or_insert(self.module);
         }
     }
+
+    /// [`Self::note_fn_views`] of a conversion lowering makes itself, `exp` included.
+    pub(super) fn note_read_fn(&mut self, exp: TyId, span: Span) {
+        self.note_fn_views(exp, span);
+        if matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. }) && !self.cx.has_type_params(exp) {
+            self.cx.note_fn_view(exp, self.module, span);
+        }
+    }
 }
 
 impl Ctx<'_> {
-    fn note_fn_views_in(&mut self, exp: TyId, module: usize, span: Span) {
+    pub(crate) fn note_fn_views_in(&mut self, exp: TyId, module: usize, span: Span) {
         for t in self.fn_members(exp) {
             if self.has_type_params(t) {
                 self.fn_views.generic.get_or_insert(module);
@@ -103,6 +111,17 @@ impl Ctx<'_> {
     /// The function types a value of type `t` converts to one of when it is converted from
     /// `any`: `t` itself, or those among its members (`note_fn_views`).
     pub(crate) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
+        self.converted_in(t, false)
+    }
+
+    /// The promise types a value of type `t` holds one of when it is converted from `any`: `t`
+    /// itself, or those among its members.
+    pub(crate) fn promises_in(&mut self, t: TyId) -> Vec<TyId> {
+        self.converted_in(t, true)
+    }
+
+    /// [`Self::fn_types_in`], or [`Self::promises_in`] when `promises`.
+    fn converted_in(&mut self, t: TyId, promises: bool) -> Vec<TyId> {
         let (mut out, mut seen) = (vec![], vec![]);
         let mut work = vec![(t, 0)];
         while let Some((t, depth)) = work.pop() {
@@ -113,16 +132,20 @@ impl Ctx<'_> {
             // An overload set, or a generic function type, is made from the one function by its
             // own conversion function.
             if self.is_overload_set(t) || self.is_generic_fn(t) {
-                out.push(t);
+                out.extend((!promises).then_some(t));
                 continue;
             }
             let inner: Vec<TyId> = match self.ty.kind(t).clone() {
                 // A type its arguments decide (`T & { $set(v: T): void }`): its instances' own.
                 TyKind::Op(..) if self.has_type_params(t) => {
-                    out.push(t);
+                    out.extend((!promises).then_some(t));
                     continue;
                 }
                 TyKind::FnPtr { .. } => {
+                    out.extend((!promises).then_some(t));
+                    continue;
+                }
+                TyKind::Promise(..) if promises => {
                     out.push(t);
                     continue;
                 }

@@ -17,7 +17,7 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
 /// A temporary this module (or another rewrite) wrote, which no program names.
-fn synthetic(e: &ast::Expr) -> bool {
+pub(super) fn synthetic(e: &ast::Expr) -> bool {
     matches!(&strip_parens(e).kind, ast::ExprKind::Ident(i) if i.name.starts_with('<'))
 }
 
@@ -30,8 +30,8 @@ enum Source {
 }
 
 impl FnCx<'_, '_> {
-    /// `(inner as T)` with `T` a union of string literals (no `null`): `inner`, the written
-    /// type and `T`'s literals, when `inner` may be a `string`.
+    /// `(inner as T)` with `T` a union of string literals or a string enum (no `null`): `inner`,
+    /// the written type and `T`'s strings, when `inner` may be a `string`.
     fn string_as_literals<'e>(
         &mut self,
         e: &'e ast::Expr,
@@ -63,7 +63,11 @@ impl FnCx<'_, '_> {
         if self.cx.ty.core(target).is_some() {
             return None;
         }
-        let values = self.string_literals(target)?;
+        let values = match self.string_literals(target) {
+            Some(values) => values,
+            // A string enum's members too (`s as Kind`).
+            None => self.enum_strings(target)?,
+        };
         if matches!(source, Source::Path) && self.peek_ty(expr) != Some(self.cx.ty.str_) {
             return None;
         }
@@ -73,6 +77,9 @@ impl FnCx<'_, '_> {
     /// `s` for a `switch (s as Route)` discriminant of a `string` `s` (module docs): the cases
     /// compare the string, and one that matches no case goes to `default`, as in Node.
     pub(crate) fn switch_string_operand(&mut self, disc: &ast::Expr) -> Option<ast::Expr> {
+        if let Some((n, ..)) = self.number_as_enum(disc) {
+            return Some(n.clone());
+        }
         let (inner, _, _, source) = self.string_as_literals(disc)?;
         let string = match source {
             Source::Path => true,
@@ -81,18 +88,22 @@ impl FnCx<'_, '_> {
         string.then(|| inner.clone())
     }
 
-    /// `s === "a" || s === "b" || …` over `values`, as a condition.
-    fn literal_member_test(&mut self, s: &ast::Expr, values: &[String], span: Span) -> hir::Expr {
-        let eq = |v: &String| {
-            let lit = synth(ast::ExprKind::Lit(ast::Lit::Str(v.clone())), span);
+    /// `s === "a" || s === "b" || …` over `values` (literals), as a condition.
+    fn literal_member_test(
+        &mut self,
+        s: &ast::Expr,
+        values: Vec<ast::Expr>,
+        span: Span,
+    ) -> hir::Expr {
+        let eq = |v: ast::Expr| {
             let kind = ast::ExprKind::Binary {
                 op: ast::BinaryOp::StrictEq,
                 lhs: Box::new(s.clone()),
-                rhs: Box::new(lit),
+                rhs: Box::new(v),
             };
             synth(kind, span)
         };
-        let test = (values.iter().map(eq))
+        let test = (values.into_iter().map(eq))
             .reduce(|a, b| {
                 let kind = ast::ExprKind::Binary {
                     op: ast::BinaryOp::Or,
@@ -141,16 +152,24 @@ impl FnCx<'_, '_> {
         let Some(key) = self.search_key(recv.ty, &prop.name) else {
             return Err(recv);
         };
-        let plain_key = key == self.cx.ty.str_;
-        if !plain_key && self.string_literals(key).is_none() {
+        let (str_, f64_) = (self.cx.ty.str_, self.cx.ty.f64);
+        let plain_key = key == str_ || key == f64_;
+        let strings = |s: &mut Self| s.string_literals(key);
+        if !plain_key && self.cx.enum_base(key).is_none() && strings(self).is_none() {
             return Err(recv);
         }
         let Some((first, rest)) = args.split_first() else {
             return Err(recv);
         };
-        let Some((inner, ty, values, _)) = self.string_as_literals(first) else {
-            return Err(recv);
+        let (inner, ty, values, base) = match self.string_as_literals(first) {
+            Some((inner, ty, values, _)) => (inner, ty, string_lits(&values, span), str_),
+            // `xs.includes(n as Level)` of a number `n`.
+            None => match self.number_as_enum(first) {
+                Some((inner, ty, values)) => (inner, ty, values, f64_),
+                None => return Err(recv),
+            },
         };
+        let plain_key = key == base;
         let mut stmts = Vec::new();
         let pure =
             crate::body::places::is_place(&recv) && !crate::effects::may_change_memory(&recv);
@@ -162,7 +181,7 @@ impl FnCx<'_, '_> {
             }
         };
         let a = self.expr(inner, None, Want::Borrow);
-        let string = a.ty == self.cx.ty.str_;
+        let string = a.ty == base;
         let s = self.temp_ident("<str>", a, &mut stmts);
         let arg = match string && plain_key {
             true => s.clone(),
@@ -179,7 +198,7 @@ impl FnCx<'_, '_> {
             let call = self.method_call_on(recv, prop, type_args, &call_args, exp, span);
             return Ok(self.with_temps_value(stmts, call));
         }
-        let cond = self.literal_member_test(&s, &values, span);
+        let cond = self.literal_member_test(&s, values, span);
         let call = self.method_call_on(recv, prop, type_args, &call_args, exp, span);
         let miss = match self.cx.ty.kind(call.ty) {
             TyKind::Bool => self.mk(H::Lit(hir::Lit::Bool(false)), call.ty, span),
@@ -296,7 +315,7 @@ impl FnCx<'_, '_> {
             let h = self.binary(op, &l, &r, exp, Want::Move, span);
             return Some(self.with_temps_value(stmts, h));
         }
-        let cond = self.literal_member_test(&s, &values, span);
+        let cond = self.literal_member_test(&s, string_lits(&values, span), span);
         let (l, r) = pair(cast);
         let hit = self.binary(op, &l, &r, exp, Want::Move, span);
         let negated = matches!(op, ast::BinaryOp::NotEq | ast::BinaryOp::StrictNotEq);
@@ -309,4 +328,11 @@ impl FnCx<'_, '_> {
         let h = self.mk(kind, self.cx.ty.bool_, span);
         Some(self.with_temps_value(stmts, h))
     }
+}
+
+/// `values` as string literals.
+fn string_lits(values: &[String], span: Span) -> Vec<ast::Expr> {
+    (values.iter())
+        .map(|v| synth(ast::ExprKind::Lit(ast::Lit::Str(v.clone())), span))
+        .collect()
 }

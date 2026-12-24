@@ -28,7 +28,8 @@ pub(super) fn declare_statics<'m>(cx: &mut Ctx<'m>, m: usize, owner: DefId, t: &
             init: None,
             state: BodyState::Unchecked,
             src: GlobalSrc {
-                ann: Some(&f.ty),
+                // Without a type its initializer states, it is the checked initializer's.
+                ann: (!crate::field_inference::unstated(f)).then_some(&f.ty),
                 init: f.default.as_ref(),
                 span: f.span,
                 owner: Some(owner),

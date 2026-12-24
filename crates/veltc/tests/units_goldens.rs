@@ -158,6 +158,27 @@ fn std_dispatches_over_the_program_s_classes() {
     ]);
 }
 
+/// std's calls through an interface the program implements reject with what the program's
+/// implementations throw: a `Promise<T, E>` std's unit typed without those is typed again.
+#[test]
+fn std_s_promises_reject_with_the_program_s_errors() {
+    run_by_units(&["std/net_tls_transport_error"]);
+}
+
+/// The functions a program may hold as `any` are its own and those of the std code it has: one of
+/// another std module that takes more parameters refuses no conversion of the program's
+/// (`fn_hiding::boxed_fns`).
+#[test]
+fn std_s_functions_held_as_any_refuse_no_conversion() {
+    run_by_units(&[
+        "lang/fewer_param_hiding_any",
+        "lang/fewer_param_hiding_dynamic",
+        "lang/generic_fn_values_casts",
+        "lang/hidden_args_paths",
+        "std/or_any_typed_uses",
+    ]);
+}
+
 /// Calls through `any` that std makes for the program throw what the program's do.
 #[test]
 fn std_s_calls_through_any_throw_the_program_s_errors() {
@@ -166,6 +187,33 @@ fn std_s_calls_through_any_throw_the_program_s_errors() {
         "lang/any_call_caught_sort_method",
         "lang/format_slot_throws_bound",
         "lang/proxy_getter_brand_receiver",
+    ]);
+}
+
+/// The keys the program's `Object.defineProperty` calls hide are the program's: std's own check,
+/// which asks for them first, knows none, and its answer is not kept for the program.
+#[test]
+fn the_program_s_define_property_brands_hide_their_keys() {
+    let brands = [
+        "std/define_property_brands",
+        "std/define_property_brand_params",
+        "std/define_property_redefine",
+        "std/define_property_in_place",
+        "std/object_assign_brands",
+    ];
+    run_by_units(&brands);
+    run_by_units_in("1", &brands[..1]);
+}
+
+/// std's JSON writer of a proxy, which a build by units has in every program that writes an `any`
+/// as JSON, holds the proxy it is given as `any`: that makes no proxy, so a program without one
+/// converts its values from `any` as a whole-program build does.
+#[test]
+fn std_s_proxy_json_writer_makes_no_program_have_proxies() {
+    run_by_units(&[
+        "lang/any_cast_failed_caught_literal_members",
+        "lang/any_object_extra_keys_fn_source",
+        "lang/any_object_extra_keys_async",
     ]);
 }
 
@@ -229,6 +277,15 @@ fn a_check_in_one_context_reports_the_program_s_crossing_closures() {
         }
     }
     assert!(failed.is_empty(), "{failed}");
+}
+
+/// An object type std's code has too (`{ name?: string }`), in a module the program doesn't load,
+/// is the program's own where it writes one: what is asked of every type is asked of it
+/// (`lazy_std::defs_of`), and it has no name of std's (`units::own_names`).
+#[test]
+fn a_shape_std_has_too_is_the_program_s() {
+    run_by_units(&["lang/frozen_view_other_fields"]);
+    errors_by_units(&["lang/errors/bound_narrower_fields.velt"]);
 }
 
 /// What std's own code reads of an `any` gives a program no member slots unless it has that
@@ -397,5 +454,18 @@ fn a_generic_cast_s_view_is_decided_by_a_round_that_saw_the_writes() {
         "lang/generic_cast_fill_written_class",
         "lang/generic_cast_fill_source_written",
         "lang/generic_cast_view_slots",
+    ]);
+}
+
+/// A program that keeps the `void` members of its unions (`hir::Program::void_members_kept`) and
+/// ones that don't, each beside std's unit as its own check made it: the unit kept on disk for the
+/// one is not served to the other (`units::disk::path`).
+#[test]
+fn a_programs_void_members_are_the_same_beside_stds_unit() {
+    run_by_units(&[
+        "lang/void_type_argument",
+        "lang/void_type_argument_nullable",
+        "lang/void_type_argument_async",
+        "lang/in_on_function",
     ]);
 }

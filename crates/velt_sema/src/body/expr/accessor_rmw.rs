@@ -403,7 +403,7 @@ impl FnCx<'_, '_> {
     /// Is `obj` a variable that no call can assign another object to: a module `const`, or a
     /// local of this function that no closure assigns? (A field, or a module `let`, may be
     /// assigned by the getter that runs before the setter.)
-    fn only_written_here(&self, obj: &hir::Expr) -> bool {
+    pub(super) fn only_written_here(&self, obj: &hir::Expr) -> bool {
         match obj.kind {
             H::Global(d) => self.cx.global(d).is_some_and(|g| !g.mutable),
             H::Local(l, _) => {

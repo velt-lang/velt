@@ -107,7 +107,9 @@ impl<'a> Parser<'a> {
             c_struct: false,
             decorators: vec![],
         };
-        self.parse_members(|p| {
+        let class = is_class.then(|| instance_type(&decl));
+        let outer = std::mem::replace(&mut self.class_type, class);
+        let members = self.parse_members(|p| {
             let member = p.parse_member()?;
             if !is_class {
                 p.reject_private_name(member_name(&member));
@@ -121,12 +123,20 @@ impl<'a> Parser<'a> {
                     p.error(msg, m.decl.sig.name.span);
                 }
             }
+            if let (Some(at), None) = (p.override_field.take(), &decl.extends) {
+                p.error(
+                    "`override` is not allowed on fields of a class that does not extend another (TypeScript's TS4112)",
+                    at,
+                );
+            }
             p.add_type_member(&mut decl, member);
             if let Some(setter) = p.abstract_setter.take() {
                 p.add_type_member(&mut decl, Member::Method(setter));
             }
             Ok(())
-        })?;
+        });
+        self.class_type = outer;
+        members?;
         Ok(decl)
     }
 
@@ -431,4 +441,19 @@ fn member_name(m: &Member) -> &Ident {
         Member::Method(m) => &m.decl.sig.name,
         Member::Constructor(c, _, _) => &c.sig.name,
     }
+}
+
+/// `C<T, U>`: what `this` is in class `decl`.
+fn instance_type(decl: &TypeDecl) -> TypeExpr {
+    let named = |id: &Ident, args: Vec<TypeExpr>| TypeExpr {
+        span: id.span,
+        kind: TypeExprKind::Named {
+            path: vec![id.clone()],
+            args,
+        },
+    };
+    let args = (decl.generics.iter())
+        .map(|g| named(&g.name, vec![]))
+        .collect();
+    named(&decl.name, args)
 }

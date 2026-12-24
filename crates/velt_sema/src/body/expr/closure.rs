@@ -54,6 +54,7 @@ impl FnCx<'_, '_> {
         escaping: bool,
     ) -> hir::Expr {
         self.note_closure_shape(e);
+        self.note_key_uses(e, None);
         if self.memo_trials > 0 {
             return self.closure_in_trial(e, exp, escaping);
         }
@@ -253,17 +254,17 @@ impl FnCx<'_, '_> {
         frame.truthy_returns =
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
+        frame.truthy_any = self.f.trap_answers.contains(&span);
+        // What the executor of a `new Promise` throws rejects the promise.
+        let open = self.open_executor == Some(span) && self.cx.sites_may_grow();
         let sort_cmp = self.cx.sort_takes_errors(span);
         frame.any_calls_kept = !self.dyn_fn.forwarding
             && !sort_cmp
             && declared_err.is_some_and(|t| self.allows_no_any(t))
-            && !exp.is_some_and(|t| self.cx.infers_any_error(t))
-            && !(self.open_executor == Some(span) && self.cx.sites_may_grow());
+            && !(open || exp.is_some_and(|t| self.cx.infers_any_error(t)));
         frame.err_fixed = declared_err.is_some_and(|t| !self.cx.mentions_err_var(t));
-        frame.proxy_kept = exp_throws.is_some()
-            && throws.is_none()
-            && !exp.is_some_and(|t| self.cx.infers_any_error(t))
-            && !declared_err.is_some_and(|t| self.allows_trap_errors(t));
+        frame.proxy_kept = throws.is_none() && !open && self.keeps_trap_errors(exp, exp_throws);
+        frame.refusals_kept = throws.is_some() && self.clause_keeps_refusals(declared_err);
         frame.tdz_kept =
             !sort_cmp && declared_err.is_some_and(|t| self.allows_no_reference_error(t));
         let saved = std::mem::replace(&mut self.f, frame);
@@ -321,6 +322,7 @@ impl FnCx<'_, '_> {
             let l = self.declare_local_mut(&name, *ty, LocalKind::Param, false);
             declared.push(l);
         }
+        self.closure_never_prologue(params, &ptys, &mut locals);
         self.default_prologue(
             params
                 .iter()
@@ -391,11 +393,8 @@ impl FnCx<'_, '_> {
         self.cx.fn_value_depth += 1;
         // Throwing only a typed proxy's trap errors where the expected type allows none: typed
         // by its body, and converted through the adapter (`proxy_trap_adapt`).
-        let declared_err =
-            match throws.is_none() && self.trap_only_closure(declared_err, exp, &frame) {
-                true => None,
-                false => declared_err,
-            };
+        let adapts = throws.is_none() && !open && self.trap_only_closure(declared_err, exp, &frame);
+        let declared_err = declared_err.filter(|_| !adapts);
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);
         }
@@ -439,7 +438,7 @@ impl FnCx<'_, '_> {
         if entry.is_some() {
             return self.mk(H::Closure(def), fn_ty, span);
         }
-        crate::body::defaults::arrow_defaults(self.cx, self.module, def, params, true);
+        self.closure_defaults(def, params);
         if hidden {
             let with_entry = entry_ok && self.hidden_entry(e, (def, fn_ty), &full, escaping);
             if !with_entry {

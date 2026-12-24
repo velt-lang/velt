@@ -1,0 +1,145 @@
+// check: no leaks
+// An absent optional field is the last key once it is written, also through `any`, a proxy's trap,
+// a view of the object, a record, an interface and generic code; one deleted and written again is
+// last too. Before, only an assignment of the type's own field did that, and `Object.keys`,
+// `JSON.stringify`, `for...in` and `console.log` listed the field where the type declares it.
+type S = { a: number; b?: string; c: number };
+
+const made = (): S => ({ a: 1, c: 2 });
+const keys = (label: string, o: object): void => {
+  console.log(label, Object.keys(o).join(), JSON.stringify(o));
+};
+
+function throughAny(): void {
+  const s = made();
+  const u: any = s;
+  u.b = "x";
+  keys("any", s);
+  delete u.b;
+  u["b"] = "y";
+  keys("any, again", s);
+  console.log(s);
+  for (const k in s) {
+    console.log(k);
+  }
+  keys("copy", { ...s });
+}
+
+function throughProxy(): void {
+  const s = made();
+  const p = new Proxy<S>(s, {
+    set(target, key, value, receiver) {
+      return Reflect.set(target, key, value, receiver);
+    },
+  });
+  p.b = "x";
+  keys("proxy", s);
+  keys("proxy itself", p);
+  delete p.b;
+  p.b = "y";
+  keys("proxy, again", s);
+}
+
+type State = { a: number; b?: string; c: number; in: { x?: number; y: number } };
+
+function reactive(target: any): any {
+  return new Proxy(target, {
+    get(t: any, k: string | symbol) {
+      const v = t[k];
+      return typeof v === "object" && v !== null ? reactive(v) : v;
+    },
+    set(t: any, k: string | symbol, v: any) {
+      t[k] = v;
+      return true;
+    },
+  });
+}
+
+function throughReactive(): void {
+  const s: State = { a: 1, c: 2, in: { y: 1 } };
+  const r = reactive(s) as State;
+  r.b = "z";
+  r.in.x = 5;
+  keys("reactive", s);
+}
+
+class Holder {
+  s: S = made();
+  give(): S {
+    return this.s;
+  }
+}
+
+// An object within one held as `any`, what a function called through `any` gives, and a proxy
+// without traps.
+function throughHeld(): void {
+  const field = new Holder();
+  const u: any = field;
+  u.s.b = "x";
+  keys("field", field.s);
+  const given = new Holder();
+  const v: any = given;
+  v.give().b = "x";
+  keys("method", given.s);
+  const s = made();
+  const give: any = () => s;
+  give().b = "x";
+  keys("function", s);
+  const t = made();
+  const plain: any = new Proxy(t, {});
+  plain.b = "x";
+  keys("plain proxy", t);
+}
+
+function throughView(): void {
+  const s: S = { a: 1, b: "x", c: 2 };
+  const v = s as unknown as { b?: string };
+  delete v.b;
+  v.b = "n";
+  keys("view", s);
+  const r = made();
+  const record = r as unknown as Record<string, unknown>;
+  record["b"] = "q";
+  keys("record", r);
+}
+
+interface Named {
+  b?: string;
+  name(): string;
+}
+
+interface HasB {
+  b?: string;
+}
+
+function mark<T extends HasB>(x: T): void {
+  x.b = "m";
+}
+
+function throughInterface(): void {
+  const o: { a: number; b?: string; c: number; name(): string } = {
+    a: 1,
+    c: 2,
+    name() {
+      return "n";
+    },
+  };
+  const named: Named = o;
+  named.b = "x";
+  console.log("interface", Object.keys(o).join());
+  const s: { a: number; b?: string; c: number; d: number } = { a: 1, c: 2, d: 3 };
+  mark(s);
+  keys("generic", s);
+}
+
+throughAny();
+throughProxy();
+throughReactive();
+throughHeld();
+throughView();
+throughInterface();
+// One written where it is declared keeps its place, and so does one that is there already.
+const there: S = { a: 1, b: "x", c: 2 };
+const held: any = there;
+held.b = "y";
+keys("there", there);

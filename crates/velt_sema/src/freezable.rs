@@ -38,6 +38,7 @@ use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
+use crate::object_copies::Seen;
 
 /// Starts the key (`Assumed::frozen`) of a type that keeps the mark only for the proxies and
 /// views of it, or it is one of (module docs).
@@ -80,12 +81,21 @@ impl Ctx<'_> {
 
     /// `Object.freeze`, `Object.isFrozen` or a write's test of a freezable `t` that may be a typed
     /// proxy or a view asks the object behind it (velt_vir `frozen_mark.rs`): the hook that finds
-    /// it.
+    /// it, and the one that names what refused a write through a proxy.
     pub(crate) fn frozen_through_proxy(&mut self, span: velt_common::Span) {
         use velt_common::std_hooks::{hook_index, HOOKS};
+        self.write_refusals = true;
         if self.program_constructs_proxies() {
             self.hook_fn(&HOOKS[hook_index::proxy_innermost], span);
+            self.set_refusal(span);
         }
+    }
+
+    /// Demands the hook that gives the message of a refused write through a proxy.
+    pub(crate) fn set_refusal(&mut self, span: velt_common::Span) {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        self.hook_fn(&HOOKS[hook_index::proxy_set_refused], span);
+        self.hook_fn(&HOOKS[hook_index::proxy_write_innermost], span);
     }
 
     /// Does the freezable type `t` keep the mark only for proxies and views (module docs)?
@@ -126,10 +136,15 @@ impl Ctx<'_> {
     }
 }
 
-/// The object types whose objects a value of the frozen type `t` may be a proxy or a view of, or
-/// that see an object of `t` so: those of values converted to `any` (`dynamic`) and those dynamic
-/// values are cast to, that share a field with `t` (module docs).
-pub(crate) fn frozen_peers(cx: &mut Ctx, t: TyId, dynamic: &[TyId]) -> Vec<TyId> {
+/// The object types whose objects a value of the frozen type `t` may be a proxy or a view of:
+/// those of values converted to `any` (`seen`) that share a field with `t`, or any where `t`
+/// requires none. And those that see an object of `t` or of one of those: converted from a
+/// dynamic value, sharing a field with it (module docs).
+pub(crate) fn frozen_peers(
+    cx: &mut Ctx,
+    t: TyId,
+    seen: &[(TyId, velt_common::Span, Seen)],
+) -> Vec<TyId> {
     let names = |cx: &Ctx, t: TyId| -> Vec<String> {
         match *cx.ty.kind(t) {
             TyKind::Adt(d, _) => (cx.adt(d).into_iter())
@@ -138,17 +153,34 @@ pub(crate) fn frozen_peers(cx: &mut Ctx, t: TyId, dynamic: &[TyId]) -> Vec<TyId>
             _ => vec![],
         }
     };
-    let own = names(cx, t);
+    let mut own = names(cx, t);
+    // Any object is a `{ name?: string }`.
+    let required = match *cx.ty.kind(t) {
+        TyKind::Adt(d, _) => cx
+            .adt(d)
+            .is_none_or(|a| a.fields.iter().any(|f| !f.optional)),
+        _ => true,
+    };
     let mut out: Vec<TyId> = vec![];
-    let casts = cx.object_impls.views.targets.clone();
-    for &x in dynamic.iter().chain(&casts) {
+    let of = |how: fn(Seen) -> bool| seen.iter().filter(move |s| how(s.2)).map(|s| s.0);
+    let mut types: Vec<TyId> = of(|h| matches!(h, Seen::Dynamic(_))).collect();
+    let objects = types.len();
+    types.extend(of(|h| h == Seen::FromDynamic));
+    types.extend(&cx.object_impls.views.targets);
+    let mut asked = FxHashSet::default();
+    for (i, x) in types.into_iter().enumerate() {
+        if i == objects {
+            asked.clear();
+            own.extend(out.iter().flat_map(|&o| names(cx, o)));
+        }
         let x = cx.ty.opt_payload(x).unwrap_or(x);
         if x != t
+            && asked.insert(x)
             && !out.contains(&x)
             && cx.may_be_freezable(x)
             && !cx.has_type_params(x)
             && !cx.declared_by_std(x)
-            && names(cx, x).iter().any(|n| own.contains(n))
+            && (!required || names(cx, x).iter().any(|n| own.contains(n)))
         {
             out.push(x);
         }

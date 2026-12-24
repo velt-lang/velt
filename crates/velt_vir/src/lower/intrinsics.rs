@@ -128,13 +128,7 @@ impl FnLower<'_, '_> {
             (I::ContextFrame | I::ContextEnter | I::ContextLeave, _) => {
                 self.context_intrinsic(i, args, ty)
             }
-            (I::GeneratorResumeWith, [g, v]) => self.gen_resume_with(g, v),
-            (I::GeneratorThrow, [g, e]) => self.gen_throw(g, e),
-            (I::YieldDelegate, [g]) => self.yield_delegate(g),
-            (I::GeneratorValue, [g]) => self.gen_value(g),
-            (I::GeneratorReturn, [g]) => self.gen_return(g),
-            (I::AsyncGeneratorValue, [g]) => self.gen_value(g),
-            (I::AsyncGeneratorDispose, [g]) => self.gen_dispose(g),
+            _ if Self::steps_generator(i) => self.generator_intrinsic(i, args),
             (I::AsyncGeneratorResume | I::AsyncGeneratorReturn, _) => {
                 crate::lower::ice("async generator resume/return outside `await`")
             }
@@ -424,6 +418,7 @@ impl FnLower<'_, '_> {
             ) => self.array_intrinsic(i, args, ty),
             // An ordering's `compareTo` call (`float_param_ordering` takes floats first).
             (I::ParamOrdering, [a]) => self.expr(a),
+            (I::WorkerInstall, [a]) => self.own_consumed(a), // copied with module state
             (I::Clone, [a]) => {
                 let v = self.expr(a);
                 let t = self.sub(a.ty);
@@ -486,7 +481,7 @@ impl FnLower<'_, '_> {
                 super::unit()
             }
             (I::Freeze, [a]) => self.freeze_object(a),
-            (I::IsFrozen, [a]) => self.is_frozen(a),
+            (I::IsFrozen, [a, write @ ..]) => self.is_frozen(a, !write.is_empty()),
             (I::IsRestWrapper, [a]) => self.is_rest_wrapper(a),
             (I::RestOf, [a]) => self.rest_of(a, ty),
             (I::MayAlias, [a]) => {
@@ -521,6 +516,8 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(fact), Ty::Bool)
             }
             (I::AnyIsList, [a]) => self.any_is_list(a),
+            (I::AnySymbolField, [a, name]) => self.any_symbol_field(a, name),
+            (I::AnyRecordSymbols, [a, like]) => self.any_record_symbols(a, like),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NativeThreads, [library]) => self.native_threads(library, ty),
@@ -534,13 +531,18 @@ impl FnLower<'_, '_> {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(self.cx.holds_dynamic(t)), Ty::Bool)
             }
+            (I::HoldsString, [a]) => {
+                let t = self.sub(a.ty);
+                let b = self.may_be_string(t);
+                Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
+            }
             (I::HoldsDynamicOrClass, [a]) => {
                 let t = self.sub(a.ty);
                 let b = self.cx.holds_dynamic_or_class(t);
                 Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
             (I::AnyTo, [a]) => self.any_to(a, ty),
-            (I::AnyTo, [a, kept]) if super::any_number::is_true(kept) => self.any_to_kept(a, ty),
+            (I::AnyTo, [a, kept]) if self.is_bool(kept) => self.any_to_kept(a, kept, ty),
             (I::AnyTo, [a, text]) => {
                 let text = match &text.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),
@@ -561,13 +563,13 @@ impl FnLower<'_, '_> {
             (I::AnyApplyThis, [f, this, text, rest @ ..]) => {
                 self.any_call(f, None, Some(this), text, rest, ty)
             }
-            (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false),
-            (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true),
+            (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false, ty),
+            (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true, ty),
             (I::AnyHas, [o, k]) => self.any_has(o, k, None),
             (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
             (I::AnyDelete, [o, k]) => self.any_delete(o, k),
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
-            (I::AnyIsPromise, [x]) => self.any_is_promise(x),
+            (I::AnyIsPromise, [_, ..]) => self.any_is_promise(args),
             (I::Identity, [x]) => self.identity_of(x),
             (I::ToAny, [x]) => self.boxed_any(x),
             (I::AnyReflectInfo, [a]) => self.any_reflect(a, super::any_reflect::OP_INFO, None, ty),
@@ -594,6 +596,9 @@ impl FnLower<'_, '_> {
                 let v = self.expr(x);
                 self.proxy_tagged(v)
             }
+            (I::KeepsKeys, [x]) => self.keeps_keys(x),
+            (I::SpreadClaims, [x, fields @ ..]) => self.spread_claims_after(x, fields),
+            (I::KeptKey, [x, k, rest @ ..]) => self.kept_key(x, k, rest.first()),
             (I::AnyIsArray, [a]) => self.any_is_array(a),
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
             (I::KeysInOrder(d), [x, names]) => self.keys_in_order(d, x, names),
@@ -652,6 +657,13 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let p = self.place_of(v, t);
                 self.hash_value(&p, t)
+            }
+            (I::HashBySecret, [a, secret]) => {
+                let t = self.sub(a.ty);
+                let v = self.expr(a);
+                let p = self.place_of(v, t);
+                let secret = self.expr(secret);
+                self.hash_by_secret(&p, t, secret)
             }
             (I::Sqrt | I::Floor | I::Ceil | I::Round | I::Trunc | I::FAbs, [a]) => self.math(i, a),
             (I::SharedNew, [a]) => self.shared_new(a, ty),

@@ -60,17 +60,17 @@ pub use fresh::{FnShape, FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
-pub use modes::{failed_conversion, Conversion, PassMode, UseMode};
+pub use modes::{failed_conversion, Conversion, PassMode, ThisUse, UseMode};
 pub use module_state::{CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
 pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,
 };
 pub use object_views::ObjectViews;
-pub use ops::{BinOp, Lit, LogicOp, UnOp};
+pub use ops::{BinOp, Lit, LitValue, LogicOp, UnOp};
 pub use pattern::{Arm, Pat, PatKind};
 pub use stmt::{Block, Stmt, StmtKind};
-pub use table::TyTable;
+pub use table::{Mentions, TyTable};
 pub use ty_op::TyOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -146,16 +146,6 @@ pub enum TyKind {
     Op(TyOp, Vec<TyId>),
 }
 
-/// The value of a literal type.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum LitValue {
-    Str(String),
-    Int(IntTy, i128),
-    /// `f64::to_bits` of the value (converted to `FloatTy` when printed).
-    Float(FloatTy, u64),
-    Bool(bool),
-}
-
 // ─────────────────────────── Program & defs ───────────────────────────
 
 #[derive(Clone, Debug)]
@@ -185,15 +175,15 @@ pub struct Program {
     /// field by field. A fact of the whole program, kept out of the definitions so a definition's
     /// checked form doesn't depend on what else the program does (#2943).
     pub assigned_objects: HashSet<DefId>,
-    /// The class fields (class, field index) that may hold nothing when read: a constructor
-    /// lets `this` escape (a closure made, a method called on it, `this` handed on) before it
-    /// assigns them, or it is a base constructor that does so while a subclass's fields are
-    /// unassigned (velt_sema `ctor_reads`). Only fields of a class instance, `Map`, function or
-    /// type parameter. Lowering tests the slot at every read of such a field, a destructuring
-    /// too, and stops with a `TypeError` where it holds nothing (a type parameter only where it
-    /// is one of those types); stores aren't tested. Every subclass's entry is listed too. A
-    /// fact of the whole program, as `assigned_objects` is. Additive.
+    /// The class fields (class, field index) that may hold nothing when read: `this` escapes a
+    /// constructor before it assigns them (velt_sema `ctor_reads`). Only fields of a class
+    /// instance, `Map`, function or type parameter, listed for every subclass too. Lowering
+    /// tests the slot at every read, and stops with a `TypeError` where it holds nothing (a
+    /// type parameter only where it is one of those types); stores aren't tested. Additive.
     pub unset_fields: HashSet<(DefId, u32)>,
+    /// Closures lent to a callee that may keep them (velt_sema `ownership/kept_closures.rs`): where
+    /// functions are compared, all it keeps of one is one function (#1417). Additive.
+    pub kept_closures: HashSet<DefId>,
     /// The object types (`Def::Adt`) whose values may be frozen at run time (#2623): a type
     /// `Object.freeze` is given a value of that the program writes, or whose values reach
     /// `Object.isFrozen`, and the types sharing its storage (`same_layout`). Each is a counted
@@ -243,6 +233,9 @@ pub struct Program {
     /// The program calls `Object.create(null)`: a record may have no prototype (its map is
     /// marked, std/prelude/map.velt `[RECORD_MARK_NULL_PROTO]`), which printing and cloning look at.
     pub null_proto_records: bool,
+    /// `R | Promise<R>` at `R = void` stays a union with a `void` member: the program writes one
+    /// beside `null`. Else it is an option of the others (velt_sema `anon_unions.rs`).
+    pub void_members_kept: bool,
     /// The program builds an object type known per instantiation with `{} as D` (a record of
     /// `any` values, hir_encodings.md "Spreads and conversions in generic bodies"): lowering's
     /// `AnyTo` of a record to an object type builds the object from the record's entries. Additive.
@@ -262,9 +255,8 @@ pub struct Program {
     /// The prelude's `unknown` interface when `any_impl` is set: `Dyn(unknown, [])` is the
     /// other dynamic type (`Dyn(impls[any_impl].iface, [])` is `any`).
     pub unknown: Option<DefId>,
-    /// The prelude's `object` and `Function` interfaces when `any_impl` is set (issue #926):
-    /// `Dyn(object, [])` and `Dyn(Function, [])` are dynamic types too, with the same
-    /// representation and tables as `any`.
+    /// The prelude's `object` and `Function` when `any_impl` is set (issue #926): dynamic types
+    /// too (`Dyn(object, [])`), with the same representation and tables as `any`.
     pub object: Option<DefId>,
     pub function: Option<DefId>,
     /// The spans of the `super.m(args)` calls (hir_encodings.md "Classes"): each is a
@@ -302,6 +294,10 @@ pub struct Program {
     /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
     /// a call through `any` by name, a generic union (`IteratorResult<T>`) isn't boxed for `any`.
     pub any_generators: bool,
+    /// A `yield*` passes on the values of a sync generator that is a value (`delegate_close.rs`):
+    /// others may hold it, so it is closed where the outer generator is closed, not where that
+    /// one is dropped. Leaving a loop over an embedded generator then closes it. Additive.
+    pub closes_delegates: bool,
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.
@@ -341,13 +337,15 @@ pub struct Program {
     /// word, a nullable reference to std's `ExtraKeys` (std/lang/hooks/extra_keys.velt), which
     /// a conversion fills with the source's other keys and the `any` slots read. Additive.
     pub extra_keys: Vec<DefId>,
-    /// The object and record types the program holds as `any`, which objects of those types may be
-    /// converted from; empty when `extra_keys` is.
+    /// The object and record types held as `any`, which objects of those types may come from.
     pub extra_sources: Vec<TyId>,
-    /// The members of the program's own types that matter where an object keeps its source's
-    /// keys (velt_vir `extra_members.rs`): each accessor, with how it uses `this`, and each
-    /// method that does. Sorted; empty when `extra_keys` is.
+    /// Value types whose promises, whatever they reject with, are one type (a type parameter: all).
+    pub any_rejecting: Vec<TyId>,
+    /// The members of the program's own types that matter where an object keeps its source's keys
+    /// (velt_vir `extra_members.rs`): the accessors, and the methods using `this`. Sorted.
     pub source_members: Vec<(DefId, ThisUse)>,
+    /// The key names of members, each with the symbol constant naming it (with `record_fills`).
+    pub symbol_members: Vec<(String, DefId)>,
     /// The impls of `extend … implements I` blocks (by index into `impls`) with the bounds on
     /// their type parameters: such an impl fits a type only where they hold, and a type without
     /// an impl of its own (or a base class's) gets the most specific that fits (A over B when
@@ -400,12 +398,12 @@ pub struct Program {
     /// (`Intrinsic::KeysInOrder`, `console.log`), as JavaScript lists an object's keys in the
     /// order they were added (#1593). Additive.
     pub key_orders: Vec<(DefId, Vec<u32>)>,
-    /// The object literals of struct and object types that write their keys in an order other
-    /// than their declaration's or leave one out: `(the literal's span, field indices in written
-    /// order)`, sorted.
-    /// A literal of a type whose objects each carry their own key order (velt_sema `key_order`)
-    /// stores the order it writes (#1593). Additive.
+    /// The object literals that write their keys out of declaration order or leave one out:
+    /// `(span, field indices in written order)`, sorted. One of a type whose objects carry their
+    /// own key order (velt_sema `key_order`) stores the order it writes (#1593). Additive.
     pub literal_orders: Vec<(Span, Vec<u32>)>,
+    /// `(arrow's span, parameter, function giving its default)`, sorted (`any_defaults::arrows`).
+    pub arrow_defaults: Vec<(Span, u32, DefId)>,
 }
 
 impl Program {
@@ -448,15 +446,6 @@ pub fn declared_fn_name(full: &str) -> &str {
         true => "",
         false => last.split('#').next().unwrap_or(last),
     }
-}
-
-/// How a method or accessor uses `this` ([`Program::source_members`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ThisUse {
-    No,
-    /// Only for fields that no type of `Program::extra_keys` has.
-    KeptKeys,
-    Yes,
 }
 
 #[derive(Clone, Debug)]

@@ -287,6 +287,12 @@ impl<'a> Printer<'a> {
         } else {
             ""
         };
+        // Not in the AST either.
+        let is_override = if has_modifier(self.src, f.span.lo, f.name.span.lo, "override") {
+            "override "
+        } else {
+            ""
+        };
         let readonly = if f.readonly { "readonly " } else { "" };
         if key_pattern(&f.name.name).is_some() {
             let ty = self.ty(&f.ty);
@@ -298,9 +304,9 @@ impl<'a> Printer<'a> {
             }
         }
         let optional = if f.optional { "?" } else { "" };
-        // `count = 0;`: the parser took the type from the initializer (its span is the
-        // initializer's), so none is written.
-        let inferred = f.default.as_ref().is_some_and(|d| d.span == f.ty.span);
+        // `count = 0;`, `m = new Map([])`: the parser took the type from the initializer (its
+        // span is in there), so none is written.
+        let inferred = (f.default.as_ref()).is_some_and(|d| d.span.lo <= f.ty.span.lo);
         let ty = if inferred {
             nil()
         } else {
@@ -310,6 +316,7 @@ impl<'a> Printer<'a> {
             private,
             is_static,
             declare,
+            is_override,
             readonly,
             self.prop_key(&f.name),
             optional,

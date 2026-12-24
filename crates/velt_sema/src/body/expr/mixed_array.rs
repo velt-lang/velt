@@ -59,6 +59,7 @@ impl FnCx<'_, '_> {
         let mut tys = vec![];
         let mut mixed = false;
         let mut kept = Some(vec![]);
+        let others = !elems.iter().all(super::is_object_literal);
         for (i, e) in elems.iter().enumerate() {
             let member = partial.and_then(|r| self.literal_member(r, e));
             let h = match (out[i].take(), member) {
@@ -66,7 +67,7 @@ impl FnCx<'_, '_> {
                 (Some(h), Some(m)) if h.ty != m => self.expr(e, Some(m), Want::Move),
                 (Some(h), _) => h,
                 (None, Some(m)) => self.expr(e, Some(m), Want::Move),
-                (None, None) => self.beside_f32s(&before, |s| s.mixed_elem(e, elem)),
+                (None, None) => self.beside_f32s(&before, |s| s.mixed_elem(e, elem, others)),
             };
             before.extend(self.f32_places(&h));
             // An `f32` beside a number is one (`number_beside_f32`).
@@ -80,8 +81,10 @@ impl FnCx<'_, '_> {
                 Some(m) if h.ty == m => m,
                 _ => self.cx.widened(h.ty),
             });
+            let own = self.own_object(e, h.ty, elem);
+            mixed |= own;
             // Converted once the type is known: with elements of several types this is an `any[]`.
-            if self.is_any(h.ty) {
+            if own || self.is_any(h.ty) {
                 hs.push(h);
                 continue;
             }
@@ -151,7 +154,7 @@ impl FnCx<'_, '_> {
             }
             let h = match slot.take() {
                 Some(h) => h,
-                None => self.mixed_elem(e, elem),
+                None => self.mixed_elem(e, elem, true),
             };
             number |= self.cx.ty.core(h.ty).unwrap_or(h.ty) == f64_;
             *slot = Some(h);
@@ -209,10 +212,20 @@ impl FnCx<'_, '_> {
     /// `elem` the first one gave. A nested array literal, or a conditional, that does not fit it
     /// is checked alone, so that it keeps its own type for the union (`[[1], ["a"]]` is a
     /// `(number[] | string[])[]`, `["x", on && "y"]` a `(string | boolean)[]`, #5619).
-    pub(super) fn mixed_elem(&mut self, e: &ast::Expr, elem: TyId) -> hir::Expr {
+    /// `beside`: the array has elements that are no object literals.
+    pub(super) fn mixed_elem(&mut self, e: &ast::Expr, elem: TyId, beside: bool) -> hir::Expr {
         let nested = matches!(&e.kind, ast::ExprKind::Array(xs) if !xs.is_empty())
             || matches!(e.kind, ast::ExprKind::NumArray(_))
             || is_conditional(e);
+        // An array of nothing but object literals joins them all (`differing_objects.rs`).
+        let nested = nested
+            || match &strip_parens(e).kind {
+                ast::ExprKind::Object(props) => beside && !self.surely_fits(props, elem),
+                _ => false,
+            };
+        // What a spread adds that `elem` lacks would be left out of an `elem` without an error.
+        let spreads = self.spreads_more(e, elem) || self.spread_apart(e, elem, e.span);
+        let nested = nested || spreads;
         // `elem` is only what the first element suggests: a narrowed module variable or field
         // that a call may have cleared is read as it is (`checked_copies`).
         if !nested && self.as_is_source(e) {
@@ -226,7 +239,7 @@ impl FnCx<'_, '_> {
             is_conditional(e) && self.cx.ty.core(elem).unwrap_or(elem) == self.cx.ty.bool_;
         // One that did not fit before doesn't now, when a literal around it is checked again:
         // each level would double the time.
-        let alone = condition || self.checked_alone.contains(&(e.span, elem));
+        let alone = condition || spreads || self.checked_alone.contains(&(e.span, elem));
         if !alone {
             let mark = Mark::here(self.cx);
             let frames = self.trial_frames();
@@ -239,6 +252,57 @@ impl FnCx<'_, '_> {
             self.checked_alone.insert((e.span, elem));
         }
         self.expr(e, None, Want::Move)
+    }
+
+    /// Is an object literal of `props` surely an `elem`, as its syntax tells: every field of it, each
+    /// a number, string or boolean as the field is? The trial of `mixed_elem` copies the function's
+    /// frame: made for each row of a table, the time would grow with the square of their number.
+    fn surely_fits(&mut self, props: &[ast::ObjectProp], elem: TyId) -> bool {
+        let elem = self.cx.ty.core(elem).unwrap_or(elem);
+        let fields = self.field_names(elem).map(|f| f.len());
+        fields == Some(props.len())
+            && props.iter().all(|p| {
+                let ast::ObjectProp::KeyValue(k, v) = p else {
+                    return false;
+                };
+                let ty = self.field_of(elem, &k.name).map(|(_, t)| t);
+                let ty = ty.map(|t| self.cx.ty.core(t).unwrap_or(t));
+                match &strip_parens(v).kind {
+                    ast::ExprKind::Lit(ast::Lit::Int { .. } | ast::Lit::Float { .. }) => {
+                        ty == Some(self.cx.ty.f64)
+                    }
+                    ast::ExprKind::Lit(ast::Lit::Str(_)) => ty == Some(self.cx.ty.str_),
+                    ast::ExprKind::Lit(ast::Lit::Bool(_)) => ty == Some(self.cx.ty.bool_),
+                    _ => false,
+                }
+            })
+    }
+
+    /// Does element `e`, checked as a `t`, hold an object literal with a field that element type
+    /// `elem` has none of there (`mixed_elem`)? It converts to that type only as a copy without the
+    /// field, which is the object's in JavaScript: it is one of the union.
+    fn own_object(&mut self, e: &ast::Expr, t: TyId, elem: TyId) -> bool {
+        if t == elem || self.cx.ty.has_error(t) || self.cx.dynamic(elem).is_some() {
+            return false;
+        }
+        let names = match strip_parens(e).kind {
+            ast::ExprKind::Object(_) => self.field_names(t),
+            _ => None,
+        };
+        let own = match names {
+            Some(own) => {
+                let core = self.cx.ty.core(elem).unwrap_or(elem);
+                let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+                !members.into_iter().any(|m| {
+                    let known = self.field_names(m).unwrap_or_default();
+                    own.iter().all(|f| known.contains(f))
+                })
+            }
+            None => false,
+        };
+        let own = own || self.own_field_lost(e, elem);
+        self.object_elems.own += u32::from(own);
+        own
     }
 
     /// The element type of `[...xs, a, b]` with no type from context, `elem` from the spread
@@ -271,14 +335,15 @@ impl FnCx<'_, '_> {
                 _ if checked.is_some() => (checked.unwrap_or_else(|| self.error_expr(span)), None),
                 true if self.never_valued(elem) => (self.expr(e, None, Want::Move), None),
                 _ if keeps => self.kept_elem(e, Some(elem)),
-                _ => (self.mixed_elem(e, elem), None),
+                _ => (self.mixed_elem(e, elem, true), None),
             };
             kept = self.kept_beside(kept, e, h.ty);
             let t = t.unwrap_or_else(|| self.cx.widened(h.ty));
             if promises && nothing_word(e).is_none() {
                 joined = joined.and_then(|j| self.join_promises(j, t));
             }
-            if !self.cx.ty.has_error(t) && !self.converts_to(t, elem) {
+            let own = self.own_object(e, t, elem);
+            if !self.cx.ty.has_error(t) && (own || !self.converts_to(t, elem)) {
                 tys.push(t);
             }
             plain[i] = Some(h);

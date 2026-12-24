@@ -354,7 +354,20 @@ impl Ctx<'_> {
                 span,
             };
             let read = g.field_access(obj, &prop, Want::Move, span)?;
-            g.try_coerce(read, want).ok()
+            let read = match g.try_coerce(read, want) {
+                Ok(h) => return Some(h),
+                Err(read) => read,
+            };
+            // A function where one that takes any arguments is expected (`(...args: any[]) =>
+            // any`): called through an `any`, which converts them.
+            let (TyKind::FnPtr { .. }, TyKind::FnPtr { .. }) =
+                (g.cx.ty.kind(read.ty), g.cx.ty.kind(want))
+            else {
+                return None;
+            };
+            let any = g.any_ty()?;
+            let boxed = g.try_coerce(read, any).ok()?;
+            g.try_coerce(boxed, want).ok()
         })
     }
 

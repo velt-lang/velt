@@ -1,0 +1,25 @@
+// Falling off the end, and `return;`, where a member of the result union allows `undefined`
+// (`R | Promise<R>` at `R = number | undefined`, #5374).
+type M<R> = R | Promise<R>;
+const h: (c: boolean) => M<number | undefined> = (c) => {
+  if (c) {
+    return 1;
+  }
+};
+const i: (c: boolean) => M<string | undefined> = (c) => {
+  if (c) {
+    return;
+  }
+  return "i";
+};
+console.log(h(true), h(false), i(true), i(false));
+
+function j(c: boolean): M<number | undefined> {
+  if (c) {
+    return Promise.resolve(2);
+  }
+}
+
+console.log(j(false), j(true) instanceof Promise);
+const n: () => M<number | null> = () => null;
+console.log(n());

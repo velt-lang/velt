@@ -4,9 +4,17 @@
 //! object type: every field of any of them, optional where one leaves it out, of the union of the
 //! types its values have (`{ id: number; name?: string }`). An absent field reads as `undefined`, is
 //! no key of the object and isn't written by `JSON.stringify`, as in JavaScript. Objects and arrays
-//! written in the same field are joined the same way.
+//! written in the same field are joined the same way, and so are arrays that are the elements
+//! (`[[{ a: 1 }], [{ a: 2, b: 3 }]]`).
 //!
-//! `c ? { a: 1 } : { a: 1, b: 2 }` has the same type.
+//! The objects list their keys in the order each was written, but for a type of more than
+//! `key_order::MAX_PER_OBJECT_KEYS` keys whose literals disagree about the order: they list them in
+//! the type's.
+//!
+//! `c ? { a: 1 } : { a: 1, b: 2 }` has the same type. The literals a function without a written
+//! result type returns stay a union, whose members a test tells apart (`"b" in r`), and a field that
+//! one of them leaves out reads as `undefined` there (`union_field`,
+//! `body::literal_unions`, #5896).
 //!
 //! Only literals join: an element that is a variable or a call keeps its own type, beside which they
 //! are one more in the array's union. An array whose first element's type fits the others has that
@@ -24,6 +32,15 @@ use crate::body::narrow::{nothing_word, Fact};
 use crate::body::recheck::Mark;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, ExprKind as H, Nothing, TyId, TyKind};
+
+/// What a body's check found about its array literals of object literals.
+#[derive(Default)]
+pub(crate) struct ObjectElems {
+    /// Those that the first element's type did not fit, by span.
+    differing: rustc_hash::FxHashSet<Span>,
+    /// How many object literals kept a type of their own in an array of another's (`own_object`).
+    pub(super) own: u32,
+}
 
 /// A value written in a literal that is joined, and what the conditions around it say where it is
 /// evaluated.
@@ -70,14 +87,12 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<hir::Expr> {
         let mut leaves = vec![];
-        let mut only = true;
-        for e in elems {
-            only &= object_leaves(e, &mut leaves);
-        }
+        let only = elem_leaves(&elems.iter().collect::<Vec<_>>(), &mut leaves);
         if leaves.len() < 2 {
             return None;
         }
         let same = (leaves[1..].iter()).map(|l| compare(leaves[0], l)).max()?;
+        let differ = same == Same::No;
         // Another element's type may take the literals (`[known, { a: 1 }, { a: 1, b: 2 }]`).
         let same = match only {
             true => same,
@@ -88,14 +103,18 @@ impl FnCx<'_, '_> {
         }
         // The first element's type may fit the others: the array is checked as any other, and by
         // the joined type only when that fails. The next check of the same literal starts there.
-        if same != Same::No && !self.differing.contains(&span) {
+        if same != Same::No && !self.object_elems.differing.contains(&span) {
             let mark = Mark::here(self.cx);
             let frames = self.trial_frames();
             let temps = self.call_temps.len();
-            self.differing.insert(span);
+            self.object_elems.differing.insert(span);
+            let own = self.object_elems.own;
             let h = self.array_lit_typed(elems, expected, span);
-            if !mark.own_failed(self.cx) {
-                self.differing.remove(&span);
+            // Literals that did not fit another element join each other, and those of an array of
+            // nothing else do where a spread adds a field.
+            let apart = (differ || only) && self.object_elems.own > own;
+            if !mark.own_failed(self.cx) && !apart {
+                self.object_elems.differing.remove(&span);
                 return Some(h);
             }
             mark.rollback(self.cx);
@@ -137,13 +156,14 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of `c ? then : els` with no type from context, when both are object literals that
-    /// differ (module docs). `facts`: what `c` says in each.
+    /// differ (module docs). `facts`: what `c` says in each. `inferred`: a type still being inferred is
+    /// expected, which the literals give as they always did but for a spread's fields.
     pub(super) fn differing_branches(
         &mut self,
-        then: &ast::Expr,
-        els: &ast::Expr,
+        (then, els): (&ast::Expr, &ast::Expr),
         facts: [&[Fact]; 2],
         span: Span,
+        inferred: bool,
     ) -> Option<TyId> {
         let mut leaves = vec![];
         if !(object_leaves(then, &mut leaves) && object_leaves(els, &mut leaves)) {
@@ -153,8 +173,10 @@ impl FnCx<'_, '_> {
             return None;
         }
         let same = (leaves[1..].iter()).map(|l| compare(leaves[0], l)).max()?;
-        match same {
-            Same::No => {
+        let differ = same == Same::No && !inferred
+            || same != Same::Yes && self.spreads_differ([then, els], facts, span);
+        match differ {
+            true => {
                 let written = |(e, facts): (_, &[Fact])| Written {
                     e: Cow::Borrowed(e),
                     facts: facts.to_vec(),
@@ -162,8 +184,20 @@ impl FnCx<'_, '_> {
                 let both = [then, els].into_iter().zip(facts).map(written).collect();
                 self.join_literals(both, span)
             }
-            _ => None,
+            false => None,
         }
+    }
+
+    /// Does either of the literals `es`, where the `facts` of each hold, have a field from a spread
+    /// that the other lacks, which the conditional at `at` is to keep (`spread_apart`)?
+    fn spreads_differ(&mut self, es: [&ast::Expr; 2], facts: [&[Fact]; 2], at: Span) -> bool {
+        [(0, 1), (1, 0)].into_iter().any(|(e, other)| {
+            if !super::spread_lost::has_spread(es[e]) {
+                return false;
+            }
+            let t = self.scoped(facts[other], |s| s.remembered_type(es[other]));
+            t.is_some_and(|t| self.scoped(facts[e], |s| s.spread_apart(es[e], t, at)))
+        })
     }
 
     /// Adds the values `w` may be to `rest`: the branches of a conditional, each where its condition
@@ -237,7 +271,7 @@ impl FnCx<'_, '_> {
             tys.push(self.cx.ty.array(elem));
         }
         for w in rest {
-            let t = self.scoped(&w.facts, |s| s.trial_type(&w.e))?;
+            let t = self.scoped(&w.facts, |s| s.remembered_type(&w.e))?;
             tys.push(self.cx.widened(t));
         }
         let t = match tys[..] {
@@ -306,7 +340,7 @@ impl FnCx<'_, '_> {
                 }
             } else {
                 // With a spread or a computed key: the fields of its own type.
-                let t = self.scoped(&w.facts, |s| s.trial_type(&w.e))?;
+                let t = self.scoped(&w.facts, |s| s.remembered_type(&w.e))?;
                 let TyKind::Adt(d, args) = self.cx.ty.kind(t).clone() else {
                     return None;
                 };
@@ -394,8 +428,38 @@ fn object_leaves<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) -> bool {
     all
 }
 
+/// [`object_leaves`] of the elements `es` of an array literal, or of the elements of those when each
+/// is an array literal itself (`[[{ a: 1 }], [{ a: 2, b: 3 }]]`).
+fn elem_leaves<'e>(es: &[&'e ast::Expr], out: &mut Vec<&'e ast::Expr>) -> bool {
+    let mut items = vec![];
+    let mut arrays = !es.is_empty();
+    for e in es {
+        branches(e, &mut |b| match &b.kind {
+            ast::ExprKind::Array(xs) if plain_array(b) => items.extend(xs),
+            _ => arrays &= nothing_word(b).is_some(),
+        });
+        if !arrays {
+            break;
+        }
+    }
+    if arrays && !items.is_empty() {
+        return elem_leaves(&items, out);
+    }
+    let mut all = true;
+    for e in es {
+        all &= object_leaves(e, out);
+    }
+    all
+}
+
 fn empty_array(e: &ast::Expr) -> bool {
     matches!(&e.kind, ast::ExprKind::Array(xs) if xs.is_empty())
+}
+
+/// Is `e` an object literal, or a conditional of them?
+pub(crate) fn is_object_literal(e: &ast::Expr) -> bool {
+    let mut leaves = vec![];
+    object_leaves(e, &mut leaves) && !leaves.is_empty()
 }
 
 /// Is `e` an array literal without a spread?

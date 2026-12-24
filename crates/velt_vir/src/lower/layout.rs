@@ -69,6 +69,11 @@ pub(super) struct Layouts {
     boxes: FxHashMap<TyId, AggId>,
     pub(super) envs: FxHashMap<(DefId, Vec<TyId>), AggId>,
     in_progress: FxHashSet<TyId>,
+    /// The types being laid out, innermost last (too_large.rs names the last one).
+    pub(super) laying: Vec<TyId>,
+    /// Whether an aggregate's layout leaves bytes out, and its scalars (zero.rs).
+    pub(super) untold: FxHashMap<AggId, bool>,
+    pub(super) scalars: FxHashMap<AggId, u32>,
     array: Option<AggId>,
     text: Option<AggId>,
     closure: Option<AggId>,
@@ -123,7 +128,7 @@ impl Cx<'_> {
 
     /// Lay out `tys` in order at natural alignment.
     pub(super) fn new_agg(&mut self, name: String, tys: &[Ty]) -> AggId {
-        let mut off = 0u32;
+        let mut off = 0u64;
         let mut align = 1u32;
         let mut fields = vec![];
         for &t in tys {
@@ -131,18 +136,14 @@ impl Cx<'_> {
                 ice(format_args!("zero-sized field in aggregate {name}"));
             }
             let (s, a) = self.size_align(t);
-            off = off.next_multiple_of(a);
+            off = off.next_multiple_of(u64::from(a));
             fields.push((t, off));
-            off += s;
+            off += u64::from(s);
             align = align.max(a);
         }
-        let size = off.max(1).next_multiple_of(align);
-        self.push_agg(AggLayout {
-            name,
-            size,
-            align,
-            fields,
-        })
+        let size = off.max(1).next_multiple_of(u64::from(align));
+        let l = self.checked_layout(name, size, align, fields);
+        self.push_agg(l)
     }
 
     /// `@align(n)`: layout `a` aligned to `n` where that is more than its own, and its size a
@@ -221,7 +222,7 @@ impl Cx<'_> {
                 self.type_name(t)
             ));
         }
-        let name = self.type_name(t);
+        self.lay.laying.push(t);
         let a = match self.kind(t) {
             TyKind::Adt(d, _) if matches!(self.hir.def(d), hir::Def::Enum(_)) => {
                 self.tagged_base(t, Ty::U32)
@@ -231,9 +232,13 @@ impl Cx<'_> {
                 // Fields, then presence flags (`Cx::presence_slot`).
                 let tys = self.part_types(t);
                 let tys = self.stored_tys(tys);
+                let name = self.type_name(t);
+                let noted = self.too_large.len();
                 let a = self.new_agg(name, &tys);
                 // A C struct's layout is C's: sema refuses `@align` on one.
-                if self.c_struct(t) {
+                if self.too_large.len() > noted {
+                    // A placeholder: the program isn't built.
+                } else if self.c_struct(t) {
                     self.assert_c_layout(t, a);
                 } else if let Some(n) = self.align_of(d) {
                     self.raise_align(a, n);
@@ -254,6 +259,7 @@ impl Cx<'_> {
             }
             k => ice(format_args!("no value aggregate for {k:?}")),
         };
+        self.lay.laying.pop();
         self.lay.in_progress.remove(&t);
         self.lay.value.insert(t, a);
         a
@@ -378,7 +384,9 @@ impl Cx<'_> {
         }
         tys.extend(self.stored_tys(fields));
         let name = format!("{}{}", self.type_name(t), crate::OBJECT_AGG_SUFFIX);
+        self.lay.laying.push(t);
         let a = self.new_agg(name, &tys);
+        self.lay.laying.pop();
         self.lay.objs.insert(t, a);
         a
     }

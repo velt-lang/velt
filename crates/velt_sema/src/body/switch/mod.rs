@@ -64,7 +64,7 @@ impl FnCx<'_, '_> {
         // Without `default`, the values no case takes skip the `switch` (TypeScript accepts a
         // switch that does not cover every member): after it they are what is left.
         let skipped = (!complete).then_some(missing);
-        let checked = self.case_bodies(&s, cases, sels, skipped);
+        let checked = self.case_bodies(&s, disc, cases, sels, skipped);
         let lp = self.exit_loop();
         stmts.extend(self.dispatch(s, checked, complete, span));
         let stmts = match (lp.has_break, lp.hir_label()) {
@@ -86,6 +86,7 @@ impl FnCx<'_, '_> {
     fn case_bodies(
         &mut self,
         s: &Scrut,
+        disc: &ast::Expr,
         cases: &[ast::SwitchCase],
         sels: Vec<(Option<Sel>, Span)>,
         skipped: Option<Vec<usize>>,
@@ -101,9 +102,15 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         let last = cases.len().saturating_sub(1);
         let mut incoming: Option<Vec<usize>> = None;
-        let name = s.local.map(|l| self.f.locals[l.0 as usize].name.clone());
+        let name = s.local.map(|l| match self.token_global_name(l) {
+            Some(n) => n.to_string(),
+            None => self.f.locals[l.0 as usize].name.clone(),
+        });
         // The state where the previous body fell through into this one.
         let mut fell: Option<super::locals::NarrowState> = None;
+        // Where the run of cases this one shares its body with starts (`case A: case B: …`), when
+        // no body falls into it.
+        let mut run = Some(0);
         let mut literals = super::narrow::literal_facts::CaseLiterals::default();
         // The state at each `break` is exact unless a `finally` runs between it and the exit.
         let exact = !cases.iter().any(|c| c.body.iter().any(has_finally));
@@ -111,10 +118,10 @@ impl FnCx<'_, '_> {
             self.restore_narrowing(&before);
             // Reached from the `switch` or by falling through: what holds on both ways in
             // (`case 1: x = null;` falling into `case 2:` undoes the narrowing of `x` there).
-            let came = fell.take();
-            let known = literals.enter(c.test.as_ref(), came.is_some());
-            if let Some(st) = came {
-                self.meet_narrowing(&st);
+            let through = fell.take();
+            let known = literals.enter(c.test.as_ref(), through.is_some());
+            if let Some(st) = &through {
+                self.meet_narrowing(st);
             }
             let mut reach: Vec<usize> = match &sel {
                 Some(sel) => sel.touched.clone(),
@@ -123,7 +130,7 @@ impl FnCx<'_, '_> {
                     .collect(),
             };
             let fell_in = incoming.take().filter(|v| !v.is_empty());
-            let entered = fell_in.is_none();
+            let entered = fell_in.is_none() && through.is_none();
             reach.extend(fell_in.unwrap_or_default());
             self.push_scope_until(c.span.hi);
             let known = self.case_literal_fact(&s.expr, known);
@@ -133,6 +140,13 @@ impl FnCx<'_, '_> {
             literals.leave(&c.body);
             if entered {
                 self.typeof_case_view(s, c.test.as_ref());
+            }
+            if let Some(f) = self.unknown_case_fact(s, &cases[..=i], &out) {
+                self.narrow(&f);
+            }
+            if let Some(start) = run {
+                self.enum_case_facts(disc, &cases[start..=i]);
+                self.chain_case_facts(disc, &cases[start..=i]);
             }
             let mut stmts = vec![];
             self.stmts_into(&c.body, &mut stmts);
@@ -169,6 +183,10 @@ impl FnCx<'_, '_> {
             if falls {
                 fell = Some(self.narrow_state());
             }
+            run = match falls {
+                true => run.filter(|_| c.body.is_empty()),
+                false => Some(i + 1),
+            };
             out.push(Case { sel, body, falls });
         }
         if let Some(skipped) = skipped {
@@ -197,7 +215,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `case "string":` on `typeof x` with `x` a `T | string`, entered only from the `switch`:
-    /// `x` reads as a `string` (`typeof_view`).
+    /// `x` reads as a `string` (`typeof_view`), as an `unknown` does after the test.
     fn typeof_case_view(&mut self, s: &Scrut, test: Option<&ast::Expr>) {
         let (ScrutKind::TypeOf, Some(l)) = (&s.kind, s.local) else {
             return;
@@ -205,14 +223,58 @@ impl FnCx<'_, '_> {
         let Some(ast::ExprKind::Lit(ast::Lit::Str(tag))) = test.map(|t| &t.kind) else {
             return;
         };
+        let ty = self.local_ty(l);
+        if self.cx.dynamic(ty).is_some() {
+            let facts = self.dynamic_tag_facts(l, tag);
+            facts.iter().for_each(|f| self.narrow(f));
+            return;
+        }
         let Some(vs) = self.allowed_members(l) else {
             return;
         };
-        let ty = self.local_ty(l);
+        let ty = self.narrowable_ty(l);
         let u = self.cx.ty.core(ty).unwrap_or(ty);
         if let Some(f) = self.typeof_view(l, u, &vs, tag) {
             self.narrow(&f);
         }
+    }
+
+    /// `case "a":` on a variable `x` of type `unknown`, or `case "string":` on `typeof x`, the last
+    /// of `cases`: in its body `x` reads as that value, or as one of the type the tag names; as one
+    /// of those of the cases without a body before it, too. Nothing when one is no value of a
+    /// primitive type, is `default`, or a body before (`done`) falls into it.
+    fn unknown_case_fact(
+        &mut self,
+        s: &Scrut,
+        cases: &[ast::SwitchCase],
+        done: &[Case],
+    ) -> Option<Fact> {
+        let l = s.local?;
+        if self.cx.dynamic(self.local_ty(l)) != Some(crate::any::Dynamic::Unknown) {
+            return None;
+        }
+        let of = |f: &mut Self, c: &ast::SwitchCase| {
+            let test = c.test.as_ref()?;
+            match s.kind {
+                ScrutKind::Plain => f.eq_value_type(test),
+                ScrutKind::TypeOf => f.typeof_value_type(test),
+                _ => None,
+            }
+        };
+        let mut t = of(self, cases.last()?)?;
+        for (c, before) in cases.iter().zip(done).rev() {
+            if !before.falls {
+                break;
+            }
+            if !c.body.is_empty() {
+                return None;
+            }
+            let u = of(self, c)?;
+            if t != u {
+                t = self.unknown_values_join(l, t, u)?;
+            }
+        }
+        Some(Fact::Class(l, t))
     }
 
     /// Narrowing of the scrutinee local in a body reached by the values of `reach` (slots).
@@ -224,7 +286,7 @@ impl FnCx<'_, '_> {
             return vec![];
         }
         let mut facts = vec![];
-        let local_ty = self.local_ty(l);
+        let local_ty = self.narrowable_ty(l);
         let inner = self.cx.ty.core(local_ty).unwrap_or(local_ty);
         if inner != local_ty && reach.iter().all(|&k| s.slots[k].member.is_some()) {
             facts.push(Fact::NonNull(l));
@@ -232,8 +294,10 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(inner).is_some() {
             let scrut = self.cx.ty.core(s.expr.ty).unwrap_or(s.expr.ty);
             if self.cx.union_def(scrut).is_some() {
-                let vs = reach.iter().filter_map(|&k| s.slots[k].variant).collect();
+                let vs: Vec<u32> = (reach.iter()).filter_map(|&k| s.slots[k].variant).collect();
+                let view = self.enum_view(l, inner, &vs);
                 facts.push(Fact::Members(l, vs));
+                facts.extend(view);
             } else if reach.is_empty() {
                 facts.push(Fact::Members(l, vec![]));
             }
@@ -534,7 +598,7 @@ fn has_break(s: &ast::Stmt) -> bool {
 }
 
 /// Does `s` contain a `try` with a `finally` block at any depth (within this function)?
-fn has_finally(s: &ast::Stmt) -> bool {
+pub(super) fn has_finally(s: &ast::Stmt) -> bool {
     use ast::StmtKind as A;
     let any = |b: &ast::Block| b.stmts.iter().any(has_finally);
     match &s.kind {

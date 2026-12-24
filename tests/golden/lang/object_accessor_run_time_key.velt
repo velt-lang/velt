@@ -1,0 +1,161 @@
+// `{ get [key]() { … }, set [key](v) { … } }` with a key known only at run time (#6005).
+function target(obj: any, key: string, write: (v: any) => void): Record<string, any> {
+  return {
+    get [key]() {
+      return obj[key];
+    },
+    set [key](v: any) {
+      write(v);
+    },
+  };
+}
+
+const st: any = { name: "a" };
+const t = target(st, "name", (v) => {
+  st.name = v + "!";
+});
+console.log(t["name"]);
+t["name"] = "b";
+console.log(st.name, t["name"], Object.keys(t).join());
+
+let n = 1;
+const log: string[] = [];
+
+function key(k: string): string {
+  log.push(k);
+  return k;
+}
+
+const o: any = {
+  before: key("v"),
+  get [key("get")]() {
+    if (n > 5) {
+      throw new RangeError("too big");
+    }
+    return n;
+  },
+  set [key("get")](v: number) {
+    if (v < 0) {
+      throw new Error("negative");
+    }
+    n = v * 2;
+  },
+  get [`only${n}`]() {
+    return "read";
+  },
+  ...{ spread: 3, before: "again" },
+  [key("plain")]: 4,
+  last: [1],
+};
+console.log(log.join(), Object.keys(o).join());
+console.log(o.get, o.only1, "get" in o, "none" in o, JSON.stringify(o));
+console.log(o);
+o.get = 2;
+o.plain++;
+o.added = true;
+console.log(n, o.get, { ...o });
+for (const k in o) {
+  console.log(k, o[k]);
+}
+console.log(Object.entries(o).length, Object.values(o).join("|"));
+const { get, ...rest } = o;
+console.log(get, Object.keys(rest).join());
+
+try {
+  o.get = -1;
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  o.only1 = 1;
+} catch (e) {
+  console.log(e instanceof TypeError);
+}
+n = 9;
+try {
+  console.log(o.get);
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+n = 1;
+
+const d = Reflect.getOwnPropertyDescriptor(o, "get");
+console.log(d?.enumerable, typeof d?.get, typeof d?.set, d?.value);
+delete o.get;
+console.log(o.get, "get" in o, Object.keys(o).join());
+
+// A later property with the key replaces the accessor, and an accessor a value.
+const k = String("x");
+const over: any = {
+  get [k]() {
+    return "gone";
+  },
+  x: "value",
+  y: "gone",
+  get [k + "y"]() {
+    return "xy";
+  },
+};
+over.x = "written";
+console.log(over.x, over.xy, over.y, Object.keys(over).join());
+
+// A symbol made at run time.
+function tagged(tag: symbol) {
+  return {
+    get [tag]() {
+      return "tagged";
+    },
+    size: 2,
+  };
+}
+
+const tag = Symbol("tag");
+const held: any = tagged(tag);
+console.log(held[tag], held.size, tag in held, Object.keys(held).join());
+
+// Keys the compiler knows beside one it doesn't, a setter without a type, and more places.
+const FIXED = "fixed";
+
+enum E {
+  A = "ea",
+}
+
+const later = String("lat") + "er";
+let last: any = null;
+
+class Maker {
+  make(k: string, n: number) {
+    return {
+      get [FIXED]() {
+        return 1;
+      },
+      get [E.A]() {
+        return 2;
+      },
+      get [k]() {
+        return n;
+      },
+      set [later](v) {
+        last = v;
+      },
+    };
+  }
+}
+
+const made: any = new Maker().make("dyn", 5);
+made.later = "set";
+console.log(made.fixed, made.ea, made.dyn, made.later, last, Object.keys(made).join());
+const list = ["a", "b"].map(
+  (k) => ({
+    get [k]() {
+      return k + "!";
+    },
+  }),
+);
+console.log(list.map((x: any) => Object.keys(x)[0] + (x.a ?? x.b)).join());
+const hidden: unknown = {
+  get [later]() {
+    return "unknown";
+  },
+};
+console.log((hidden as any).later);

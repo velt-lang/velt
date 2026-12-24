@@ -28,11 +28,14 @@
 //!   any error), creates no closure,
 //!   declares no `let` without a value or `using` one it moves, leaves by a `break` or `continue`
 //!   only where the variables around it allow it ([`FnCx::may_jump`]), and returns values that
-//!   leave the function's inferred result type as it was ([`FnCx::leaves_as`]); and
+//!   leave the function's inferred result type as it was, or widen it where the `try` has
+//!   something that raises the error itself ([`FnCx::leaves_as`]); and
 //! - the path through it reaches the code after the `try` with the facts the path through the
 //!   `try` body brings: the `try` body leaves everything as it was (`plain_try`: it assigns
-//!   no variable declared outside it without a value, moves none, makes no closure that moves
-//!   one or changes one without a value, establishes no narrowing, throws nothing), or the
+//!   no variable declared outside it without a value, moves none for good (a promise, a
+//!   `using` variable: any other move is a share where the variable is used again), makes no
+//!   closure that does or changes one without a value, establishes no narrowing, throws nothing),
+//!   or the
 //!   `catch` only leaves the function (`return`, `throw`). A throw or `return` out of it leaves
 //!   with the state its start has, which the moves check already passes on to the enclosing
 //!   `catch` and `finally` blocks for every `catch` (`moves::tries`). A variable with a value
@@ -203,7 +206,7 @@ impl FnCx<'_, '_> {
             None => {
                 let fits = match typed {
                     true => self.checks_the_same(srcs, pat, blk, (ety, te), span),
-                    false => self.takes_type_error(srcs, pat, blk, te, calls_any, span),
+                    false => self.takes_type_error(srcs, pat, blk, te, (calls_any, widens), span),
                 };
                 self.catch_choices.insert(key, fits);
                 fits
@@ -255,7 +258,8 @@ impl FnCx<'_, '_> {
                 let fits = w.fits && {
                     let mut n = self.handler_trial(srcs, pat, blk, (ety, false), span);
                     self.keep_rethrown(ety, &mut w, &mut n);
-                    self.same_throws(&w.throws, &n.throws) && self.leaves_as(&w, &n)
+                    self.same_throws(&w.throws, &n.throws)
+                        && self.leaves_as(&w, &n, blk.span, false)
                 };
                 self.catch_choices.insert(key, fits);
                 fits
@@ -276,7 +280,7 @@ impl FnCx<'_, '_> {
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
         te: TyId,
-        calls_any: AnyTry,
+        (calls_any, raises): (AnyTry, bool),
         span: Span,
     ) -> bool {
         let t = self.handler_trial(srcs, pat, blk, (te, true), span);
@@ -291,7 +295,7 @@ impl FnCx<'_, '_> {
         // A `try` body that ends every path no longer ends the statement when the `catch` goes
         // on: the code after it is reached, as TypeScript reaches it (a function whose end that
         // makes reachable without a `return` is refused, as tsc refuses it, TS2366).
-        self.same_throws(&t.throws, &n.throws) && self.leaves_as(&t, &n)
+        self.same_throws(&t.throws, &n.throws) && self.leaves_as(&t, &n, blk.span, raises)
     }
 
     /// Does the `catch` body `blk` check without a diagnostic and throw and narrow the same with
@@ -372,18 +376,41 @@ impl FnCx<'_, '_> {
     /// Does the `catch` body checked as `t`, with a `TypeError` in its variable's type, leave the
     /// code around the `try` the facts it leaves it without (`n`)? A value it returns made from
     /// a `never` variable has no type of its own there: the function's inferred result is the
-    /// same when an earlier `return` gives the type it has now, or an `any`.
-    fn leaves_as(&self, t: &Trial, n: &Trial) -> bool {
-        let earlier = self.returned_types();
-        let known = |ty: &TyId| {
-            let any = |e: &TyId| self.cx.dynamic(*e) == Some(crate::any::Dynamic::Any);
-            earlier.iter().any(|e| e == ty || any(e))
+    /// same when an earlier `return` gives the type it has now, or an `any`, or when another one
+    /// is found to (`body::late_returns`). Where the `try` has something that `raises` the error
+    /// itself, the result may become the union with the value's type, as TypeScript infers it, and
+    /// what the value was without the error doesn't matter; not where it is an error object, whose
+    /// callers would have to tell it apart. `at`: the `catch`'s block.
+    fn leaves_as(&mut self, t: &Trial, n: &Trial, at: Span, raises: bool) -> bool {
+        if t.narrow != n.narrow || t.jump_states != n.jump_states {
+            return false;
+        }
+        let plain = |cx: &Self, t: TyId| {
+            use crate::hir::TyKind::{Bool, Float, Int, Str};
+            matches!(cx.cx.ty.kind(t), Str | Bool | Float(_) | Int(_))
         };
+        if t.returns.len() != n.returns.len() {
+            let raises =
+                raises && (t.returns.iter()).all(|&a| n.returns.contains(&a) || plain(self, a));
+            return raises && self.wants_returned(at, t.returns.clone(), raises);
+        }
+        let earlier = self.returned_types();
         let never = self.cx.ty.never;
-        t.narrow == n.narrow
-            && t.jump_states == n.jump_states
-            && t.returns.len() == n.returns.len()
-            && (t.returns.iter().zip(&n.returns)).all(|(a, b)| a == b || *b == never && known(a))
+        let (mut later, mut widens) = (vec![], raises);
+        for (&a, &b) in t.returns.iter().zip(&n.returns).filter(|(a, b)| a != b) {
+            let any = |e: &TyId| self.cx.dynamic(*e) == Some(crate::any::Dynamic::Any);
+            if b == never && earlier.iter().any(|e| *e == a || any(e)) {
+                continue;
+            }
+            if !raises && !self.cx.holds_never(b) {
+                return false;
+            }
+            // `return e`: the result had no such value, and `Object.keys` and `in` take no union
+            // with an error.
+            widens &= b != never || plain(self, a);
+            later.push(a);
+        }
+        later.is_empty() || self.wants_returned(at, later, widens)
     }
 
     /// `throw e` after a test (`if (e instanceof A) return; throw e;`) may count less as thrown
@@ -443,15 +470,21 @@ impl FnCx<'_, '_> {
                 return false;
             }
         }
-        // `e.message` of a `RangeError`, which reads a union's member with the `TypeError`.
-        rest.iter().all(|(s, _)| self.proxy_field_read(s))
+        // `e.message` of a `RangeError`, which reads a union's member with the `TypeError`; and
+        // `new Set([e.name])`, whose elements have another type.
+        rest.iter()
+            .all(|(s, _)| self.proxy_field_read(s) || self.quiet_std_call(s))
     }
 
     /// Is `s` a typed proxy's field read (reached after the variable's use, or one that is
     /// none at the other type)? Its error is never a compile error (`FnCx::proxy_field_src`).
     fn proxy_field_read(&self, s: &ThrowSrc) -> bool {
-        matches!(s, ThrowSrc::Call(_, a, at)
-            if a.is_empty() && self.proxy_field_spans.contains(at))
+        match s {
+            ThrowSrc::Call(_, a, at) => a.is_empty() && self.proxy_field_spans.contains(at),
+            // The `TypeError` of a write its trap refuses (`refusal_src`).
+            ThrowSrc::Direct(_, at) => self.proxy_field_spans.contains(at),
+            _ => false,
+        }
     }
 
     /// Is `s` a call of the standard library's that throws nothing?
@@ -625,7 +658,11 @@ impl FnCx<'_, '_> {
         caps.into_iter().all(|(c, ty)| match c.mode {
             P::Copy | P::Borrow => true,
             P::BorrowMut => !self.late_local(c.outer),
-            P::Owned => c.share || (self.cx.is_copy(ty) && !self.late_local(c.outer)),
+            P::Owned => {
+                c.share
+                    || !self.late_local(c.outer)
+                        && (self.cx.is_copy(ty) || self.keeps_moved(c.outer, ty))
+            }
         })
     }
 }
@@ -676,13 +713,16 @@ fn used(blk: &ast::Block, name: &str) -> bool {
 }
 
 /// Does `blk` read or write a member (`a.b`, `a.m()`), or write an element (`a[k] = v`, whose
-/// `set` trap's `false` on a proxy is a `TypeError`, #3917), outside nested functions too?
-pub(crate) fn reads_member(blk: &ast::Block) -> bool {
-    struct Reads(bool);
+/// `set` trap's `false` on a proxy is a `TypeError`, #3917), outside nested functions too? In code
+/// of the program's (`elements`), also: does it read an element (`a[k]` of a view, whose element
+/// may not be of the view's type, #5314), or loop over a value's?
+pub(crate) fn reads_member(blk: &ast::Block, elements: bool) -> bool {
+    struct Reads(bool, bool);
     impl<'a> velt_syntax::visit::Visit<'a> for Reads {
         fn expr(&mut self, e: &'a ast::Expr) {
             match &e.kind {
                 ast::ExprKind::Member { .. } => self.0 = true,
+                ast::ExprKind::Index { .. } => self.0 |= self.1,
                 ast::ExprKind::Assign { target, .. }
                     if matches!(target.kind, ast::ExprKind::Index { .. }) =>
                 {
@@ -691,8 +731,12 @@ pub(crate) fn reads_member(blk: &ast::Block) -> bool {
                 _ => {}
             }
         }
+
+        fn stmt(&mut self, s: &'a ast::Stmt) {
+            self.0 |= self.1 && matches!(s.kind, ast::StmtKind::ForOf { .. });
+        }
     }
-    let mut r = Reads(false);
+    let mut r = Reads(false, elements);
     velt_syntax::visit::walk_expr(&wrap(blk), &mut r);
     r.0
 }

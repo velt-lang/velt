@@ -5,7 +5,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::{FnCx, Want};
-use crate::hir;
+use crate::hir::{self, TyId};
 
 impl FnCx<'_, '_> {
     /// "must return a value on every path" for non-void functions. A function whose result may
@@ -30,19 +30,9 @@ impl FnCx<'_, '_> {
             crate::flow::block_diverges(block, &self.cx.ty)
         };
         if ret != self.cx.ty.unit && !self.cx.ty.is_bottom(ret) && !ends {
-            if self
-                .cx
-                .ty
-                .nothing_of(ret)
-                .is_some_and(|n| n.has_undefined())
-            {
-                let end = Span::new(block.span.file, block.span.hi, block.span.hi);
-                let value = self.mk(hir::ExprKind::Lit(hir::Lit::Null), ret, end);
-                block.stmts.push(hir::Stmt {
-                    kind: hir::StmtKind::Return(Some(value)),
-                    span: end,
-                });
-                return;
+            let end = Span::new(block.span.file, block.span.hi, block.span.hi);
+            if let Some(value) = self.bare_return_value(ret, end) {
+                return end_with(value, block);
             }
             // A function declared to return `any`, or an arrow typed by its context to return
             // `any` or `unknown` (sigx's `WatchCallback` returns `any`), returns `undefined` at
@@ -54,13 +44,8 @@ impl FnCx<'_, '_> {
                 _ => false,
             };
             if dynamic {
-                let end = Span::new(block.span.file, block.span.hi, block.span.hi);
                 let value = self.undefined_as(ret, end);
-                block.stmts.push(hir::Stmt {
-                    kind: hir::StmtKind::Return(Some(value)),
-                    span: end,
-                });
-                return;
+                return end_with(value, block);
             }
             let rty = self.cx.display(ret);
             let short = name.rsplit("::").next().unwrap_or(name);
@@ -74,7 +59,23 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `undefined` as a `ret`, which is dynamic, at `end`.
+    /// What `return;` (at `at`), or falling off the end, gives in a function whose result `ret` may
+    /// be `undefined` (issue #930): itself, or in a member of the union (`R | Promise<R>` at `R =
+    /// number | undefined`). `None` for another result.
+    pub(super) fn bare_return_value(&mut self, ret: hir::TyId, at: Span) -> Option<hir::Expr> {
+        let allows = |cx: &crate::ctx::Ctx, t: hir::TyId| {
+            cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
+        };
+        if allows(self.cx, ret) {
+            return Some(self.mk(hir::ExprKind::Lit(hir::Lit::Null), ret, at));
+        }
+        let members = self.cx.union_members(ret).unwrap_or_default();
+        (members.iter())
+            .any(|m| allows(self.cx, *m))
+            .then(|| self.undefined_as(ret, at))
+    }
+
+    /// `undefined` as a `ret`, which takes it in a member or is dynamic, at `end`.
     pub(super) fn undefined_as(&mut self, ret: hir::TyId, end: Span) -> hir::Expr {
         let undefined = ast::Expr {
             id: ast::NodeId(u32::MAX),
@@ -83,5 +84,46 @@ impl FnCx<'_, '_> {
         };
         let value = self.expr(&undefined, Some(ret), Want::Move);
         self.coerce(value, ret)
+    }
+}
+
+/// `return value;` at the end of `block`.
+fn end_with(value: hir::Expr, block: &mut hir::Block) {
+    block.stmts.push(hir::Stmt {
+        span: value.span,
+        kind: hir::StmtKind::Return(Some(value)),
+    });
+}
+
+impl FnCx<'_, '_> {
+    /// A function declared to return `never` must not reach its end, as in TypeScript
+    /// (TS2534): its callers take it as never returning, so a reachable end would return where
+    /// nothing follows. Reports it; whether it did.
+    pub(super) fn never_end_reachable(
+        &mut self,
+        name: &str,
+        ret: TyId,
+        span: Span,
+        block: &hir::Block,
+    ) -> bool {
+        // An `async` one too (`Promise<never>`, `ret` its value type): awaited, it is taken as
+        // never settling, so code after the `await` is unreachable (#4357). As in TypeScript, an
+        // `await` of another never-settling promise doesn't end the body (#4382).
+        let reachable = ret == self.cx.ty.never
+            && self.f.yield_ty.is_none()
+            && !crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals);
+        if reachable {
+            let short = name.rsplit("::").next().unwrap_or(name);
+            self.cx.error(
+                Diagnostic::error(
+                    format!(
+                        "function `{short}` returns `never`, so it cannot have a reachable end point"
+                    ),
+                    span,
+                )
+                .with_note("throw, loop forever or call a `never` function on every path"),
+            );
+        }
+        reachable
     }
 }

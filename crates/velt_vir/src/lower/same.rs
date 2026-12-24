@@ -56,6 +56,11 @@ impl FnLower<'_, '_> {
             if self.holds_view(ty) {
                 return self.same_nothing(a, b, eq);
             }
+            // Two views of a nothing behind an interface, by the data of the two values.
+            if self.cx.is_fn_or_dyn(ty) && self.parts_hold_view(ty) {
+                let [a, b] = [a, b].map(|p| proj(p, Proj::Field(0)));
+                return self.same_nothing(&a, &b, eq);
+            }
             return eq;
         }
         match self.cx.kind(ty) {
@@ -313,6 +318,7 @@ impl FnLower<'_, '_> {
             return self.dyn_values_same(&a, &b, ty, same);
         }
         self.note_fn_compared(ty);
+        let (a, b) = (&self.kept_env(a), &self.kept_env(b));
         let code = self.word_eq(a, b, 0);
         let env = self.word_eq(a, b, 1);
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, code, env));

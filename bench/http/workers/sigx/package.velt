@@ -9,5 +9,5 @@ export const pkg: Package = {
   dependencies: { "http-server": { path: "../../../../packages/http-server" } },
   jsx: { importSource: "@sigx/runtime-core" },
   // What sigx's own build defines for a production build.
-  define: { __DEV__: "false", __SIGX_VERSION__: "\"1.0.2\"" },
+  define: { __DEV__: "false", __SIGX_VERSION__: "\"1.1.4\"" },
 };

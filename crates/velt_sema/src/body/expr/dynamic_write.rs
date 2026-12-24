@@ -34,6 +34,11 @@ impl FnCx<'_, '_> {
         &mut self,
         obj: hir::Expr,
     ) -> Result<Option<hir::Expr>, hir::Expr> {
+        // A parameter declared `never`, held as an `any`, has no members (never_params.rs).
+        if self.holds_never_param(&obj) {
+            let ty = self.cx.ty.never;
+            return Err(hir::Expr { ty, ..obj });
+        }
         match self.cx.dynamic(obj.ty) {
             None => Err(obj),
             Some(Dynamic::Unknown) => {
@@ -328,12 +333,15 @@ impl FnCx<'_, '_> {
             WriteKey::Num(k) => {
                 self.any_op(Intrinsic::AnyIndex, vec![obj.clone(), k.clone()], any, span)
             }
-            WriteKey::Sym(n, _) if !self.uses_proxy() => {
-                self.any_op(Intrinsic::AnyGet, vec![obj.clone(), n.clone()], any, span)
-            }
             WriteKey::Sym(n, k) => {
-                let (o, n, k) = (obj.clone(), n.clone(), k.clone());
-                let call = hooks::any_get_sym(ty::Any::of(o), ty::Str::of(n), ty::Symbol::of(k));
+                let (o, n, k) = (ty::Any::of(obj.clone()), ty::Str::of(n.clone()), k.clone());
+                let call = match self.uses_proxy() {
+                    true => hooks::any_get_sym(o, n, ty::Symbol::of(k)),
+                    false => {
+                        self.demand_any_sym();
+                        hooks::any_get_sym_plain(o, n, ty::Symbol::of(k))
+                    }
+                };
                 call.emit(self, any, span)
             }
             WriteKey::Keyed(k) => {
@@ -342,6 +350,29 @@ impl FnCx<'_, '_> {
                 call.emit(self, any, span)
             }
         }
+    }
+
+    /// Loads std/lang/hooks/any_sym.velt, which no program loads by default (`ON_DEMAND_MODULES`):
+    /// only a program that keys an `any` with its own symbol gets it (#5353).
+    pub(super) fn demand_any_sym(&mut self) {
+        self.cx
+            .demand_std(velt_common::std_module!(lang_hooks_any_sym));
+    }
+
+    /// The read `obj[sym]`, an `any`, of a symbol whose member's name is `key`: by `anyGetSym` for a
+    /// proxy's `get` trap, else by `anyGetSymPlain`, which looks in a record's table of symbol keys.
+    pub(super) fn any_symbol_get(
+        &mut self,
+        (obj, key, sym): (hir::Expr, hir::Expr, hir::Expr),
+        any: hir::TyId,
+        span: Span,
+    ) -> hir::Expr {
+        let (o, k, s) = (ty::Any::of(obj), ty::Str::of(key), ty::Symbol::of(sym));
+        if self.uses_proxy() {
+            return hooks::any_get_sym(o, k, s).emit(self, any, span);
+        }
+        self.demand_any_sym();
+        hooks::any_get_sym_plain(o, k, s).emit(self, any, span)
     }
 
     /// The write `obj[key] = v` (`v` boxed).
@@ -360,9 +391,11 @@ impl FnCx<'_, '_> {
                 // So may a frozen object's field (`crate::freezable`) or a property
                 // `Object.defineProperty` made on a function (velt_vir any_fn_props.rs) refuse
                 // it, with Node's `TypeError`, a runtime fault a `catch` here takes, also one
-                // typed by what its `try` throws (`expr::catch_any`).
+                // typed by what its `try` throws (`expr::catch_any`). So may a key with only a
+                // getter.
                 let objects = &self.cx.objects;
-                if !(objects.brands.added.is_empty() && objects.frozen_keys.is_empty()) {
+                let added = !objects.brands.added.is_empty();
+                if self.may_refuse_writes() || added {
                     self.note_frozen_fault();
                 }
                 self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span)
@@ -370,7 +403,18 @@ impl FnCx<'_, '_> {
             WriteKey::Num(k) => self.any_op(Intrinsic::AnySetIndex, vec![obj, k, v], unit, span),
             WriteKey::Sym(n, k) => {
                 let (o, n, k) = (ty::Any::of(obj), ty::Str::of(n), ty::Symbol::of(k));
-                hooks::any_set_sym(o, n, k, ty::Any::of(v)).emit(self, unit, span)
+                match self.uses_proxy() {
+                    true => hooks::any_set_sym(o, n, k, ty::Any::of(v)).emit(self, unit, span),
+                    false if self.may_refuse_writes() => {
+                        self.demand_any_sym();
+                        hooks::any_set_sym_fault(o, n, k, ty::Any::of(v))
+                            .emit_fault(self, unit, span)
+                    }
+                    false => {
+                        self.demand_any_sym();
+                        hooks::any_set_sym_plain(o, n, k, ty::Any::of(v)).emit(self, unit, span)
+                    }
+                }
             }
             WriteKey::Keyed(k) => {
                 let (o, k) = (ty::Any::of(obj), ty::Any::of(k));
@@ -425,7 +469,9 @@ impl FnCx<'_, '_> {
             self.note_dynamic_write(&name, index.span);
             let str_ = self.cx.ty.str_;
             let k = self.mk(H::Lit(Lit::Str(name)), str_, index.span);
-            if !self.uses_proxy() {
+            // A well-known symbol (`[Symbol.iterator]`) names a member without a proxy: no record
+            // keeps one in its table of symbol keys (#5353).
+            if !self.uses_proxy() && !own_symbol_key(&name_of(&k)) {
                 return Ok(WriteKey::Str(k));
             }
             let sym = self.expr(index, None, Want::Borrow);
@@ -557,5 +603,20 @@ impl FnCx<'_, '_> {
         };
         let t = self.cx.widened(t);
         self.cx.ty.is_numeric(t) || self.cx.ty.is_bottom(t) || self.cx.dynamic(t).is_some()
+    }
+}
+
+/// Is `name` the member name of a program's own or registered symbol (`Symbol("d")`,
+/// `Symbol.for("k")`), which a record keeps in its table of symbol keys, not a well-known one
+/// (`[Symbol.iterator]`)?
+pub(super) fn own_symbol_key(name: &str) -> bool {
+    !name.starts_with("[Symbol.")
+}
+
+/// The string of a key literal made from a symbol's member name.
+fn name_of(k: &hir::Expr) -> String {
+    match &k.kind {
+        H::Lit(Lit::Str(n)) => n.clone(),
+        _ => String::new(),
     }
 }

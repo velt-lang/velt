@@ -1,0 +1,58 @@
+// velt/lang/hooks (internal): symbol keys of the source of an object converted from an `any`
+// (#6123). Such an object keeps its source for the keys its type lacks (extra_keys.velt) and asks it
+// by the key's name. A record holds its symbol keys in a table of their own, which a name doesn't
+// find, and of two symbols with one description the name doesn't say which. So the operations of a
+// symbol key through `any` (proxy.velt), which have the symbol, note it before they use the name.
+
+import { inline, noteStdUse, stdUsed, symbolAddress, symbolAt } from "velt/lang/intrinsics";
+import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
+import { RECORD_SYM_GET, RECORD_SYM_HAS } from "velt/lang/hooks/keys";
+
+/** The symbol this thread asks for by name (its record's address: a symbol is never freed). */
+const ASKED = new ThreadLocal<usize>(0);
+
+/** Called before `o[name]`, `name in o` and `delete o[name]` where `name` is the symbol `key`'s. */
+@inline("always")
+export function askSymbol(key: symbol): void {
+  // Nothing to note in a program none of whose objects keeps a source.
+  if (stdUsed("extraSource")) {
+    // SAFETY: the address is only kept, for `symbolAt` below.
+    ASKED.set(unsafe { symbolAddress(key) });
+  }
+}
+
+/** Called where an object keeps a source. */
+@inline("always")
+export function noteSource(): void {
+  noteStdUse("extraSource");
+}
+
+/** The symbol that `key`, a key asked of the source `src`, is for a record; else `undefined`. */
+function recordSymbol(src: any, key: string): symbol | undefined {
+  const at = ASKED.get();
+  if (at === 0 || !(src instanceof Record) || key.charCodeAt(0) !== 0xffff) {
+    return undefined;
+  }
+  // SAFETY: `askSymbol` got it from a symbol, whose record is never freed.
+  const s = unsafe { symbolAt(at) };
+  // The name is that symbol's, or a numbered one's, unless the key was asked for some other way.
+  const name = `￿${String(s)}`;
+  return key === name || key.startsWith(name + " #") ? s : undefined;
+}
+
+/** `src[key]` of the source `src` of an object asked for `key`. */
+export function sourceGet(src: any, key: string): any {
+  const s = recordSymbol(src, key);
+  return s === undefined ? src[key] : src[RECORD_SYM_GET](s);
+}
+
+/** `key in src` of the source `src` of an object asked for `key`. */
+export function sourceHas(src: any, key: string): boolean {
+  const s = recordSymbol(src, key);
+  return s === undefined ? key in src : (src[RECORD_SYM_HAS](s) as boolean);
+}
+
+/** The source of the object `o` holds; `undefined` for none. */
+export function sourceOf(o: any): any {
+  return o[EXTRA_SOURCE];
+}

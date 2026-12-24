@@ -5,7 +5,8 @@
 //! `TypeError` already (its type is `Error`, `TypeError`, a union with one, or `unknown` /
 //! `any`, from what the rest of the `try` body throws). Anywhere else (no such `catch` around
 //! the call in its function, a `finally` block, glue, the standard library) it stops the
-//! process with the same message: the error never leaves the function.
+//! process with the same message: the error never leaves the function, but where the function's own
+//! error type takes that of a write a proxy's trap refuses (`leaves_with_faults`).
 
 use velt_common::Span;
 use velt_sema::hir::{self, TyId, TyKind};
@@ -13,12 +14,6 @@ use velt_sema::hir::{self, TyId, TyKind};
 use super::any_member::ST_CLASS_CALL;
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
-
-/// The message of [`FnLower::throw_type_error_text`]: a string, or one already held as an `any`.
-pub(super) enum TypeErrorText {
-    Str(Operand),
-    Boxed(Place),
-}
 
 impl FnLower<'_, '_> {
     /// `TypeError: <text> is not a function`, thrown or stopping (module docs). Ends the block.
@@ -38,27 +33,42 @@ impl FnLower<'_, '_> {
     /// `throw new TypeError(msg)` to the `catch` that takes it (module docs), ending the block;
     /// `false`, with nothing emitted, where none does.
     pub(super) fn throw_type_error(&mut self, msg: &str) -> bool {
-        let Some((d, te)) = self.type_error_routed() else {
+        let Some((_, te)) = self.type_error_routed() else {
             return false;
         };
-        let str_ty = self.cx.intern(TyKind::Str);
+        let new = self.type_error_new(msg, te);
+        self.throw(&new);
+        true
+    }
+
+    /// `new TypeError(msg)`, its class type `te`: the constructor's other parameters (`options`)
+    /// are left out.
+    pub(super) fn type_error_new(&mut self, msg: &str, te: TyId) -> hir::Expr {
+        let TyKind::Adt(def, _) = self.cx.kind(te) else {
+            super::ice("`TypeError` is not a class")
+        };
         let span = Span::DUMMY;
-        let lit = hir::Expr {
-            kind: hir::ExprKind::Lit(hir::Lit::Str(msg.to_string())),
-            ty: str_ty,
+        let lit = |lit, ty| hir::Expr {
+            kind: hir::ExprKind::Lit(lit),
+            ty,
             span,
         };
-        let new = hir::Expr {
+        let str_ty = self.cx.intern(TyKind::Str);
+        let mut args = vec![lit(hir::Lit::Str(msg.to_string()), str_ty)];
+        if let Some(ctor) = self.cx.adt_def(def).ctor {
+            // After `this` and the message.
+            let rest = self.cx.fn_def(ctor).params.iter().skip(2);
+            args.extend(rest.map(|p| lit(hir::Lit::Null, p.ty)));
+        }
+        hir::Expr {
             kind: hir::ExprKind::New {
-                def: d,
+                def,
                 type_args: vec![],
-                args: vec![lit],
+                args,
             },
             ty: te,
             span,
-        };
-        self.throw(&new);
-        true
+        }
     }
 
     /// `before` + the string at address `key` + `after`, in a fresh string local, its address,
@@ -101,15 +111,34 @@ impl FnLower<'_, '_> {
         (key, made): (&Operand, Option<vir::Local>),
         after: &str,
     ) -> bool {
-        if !self.throws_type_error_text() {
+        let hook = velt_common::std_hook!(key_type_error);
+        let Some((_, te)) = self.type_error_routed() else {
             return false;
+        };
+        let Some(h) = self.cx.std_hook_if_loaded(hook) else {
+            return false;
+        };
+        let mut lit = |text: &str| {
+            let s = self.str_lit(text);
+            self.operand_addr(s, Ty::Agg(STR_AGG))
+        };
+        let (before, after) = (lit(before), lit(after));
+        let fid = self.cx.func_for(h, vec![]);
+        // (What its signature gives; it only throws.)
+        let any = self.cx.any_ty();
+        let args = vec![before, key.clone(), after];
+        // The key is dropped on the error's way out.
+        self.push_scope(ScopeKind::Block);
+        if let Some(made) = made {
+            let str_ty = self.cx.intern(TyKind::Str);
+            self.own_place(Place::local(made), str_ty);
         }
-        let str_ty = self.cx.intern(TyKind::Str);
-        let (all, _, temps) = self.key_message(before, key, after);
-        for t in temps.into_iter().chain(made) {
-            self.drop_glue(Place::local(t), str_ty);
+        self.finish_call(Callee::Func(fid), args, any, Some(te));
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
         }
-        self.throw_type_error_text(TypeErrorText::Str(Operand::Copy(Place::local(all))))
+        self.pop_scope();
+        true
     }
 
     /// Can [`throw_type_error_text`](Self::throw_type_error_text) throw here?
@@ -118,9 +147,9 @@ impl FnLower<'_, '_> {
         self.type_error_routed().is_some() && self.cx.std_hook_if_loaded(hook).is_some()
     }
 
-    /// `throw new TypeError(msg)` of the string `msg` (taken), made at run time, to the `catch`
-    /// that takes it, ending the block; `false`, with nothing emitted, where none does.
-    pub(super) fn throw_type_error_text(&mut self, msg: TypeErrorText) -> bool {
+    /// `throw new TypeError(msg)` of the string `msg` (taken) held as `any`, made at run time, to
+    /// the `catch` that takes it, ending the block; `false`, with nothing emitted, where none does.
+    pub(super) fn throw_type_error_text(&mut self, msg: Place) -> bool {
         let Some((_, te)) = self.type_error_routed() else {
             return false;
         };
@@ -129,23 +158,13 @@ impl FnLower<'_, '_> {
         let Some(h) = self.cx.std_hook_if_loaded(hook) else {
             return false;
         };
-        let str_ty = self.cx.intern(TyKind::Str);
         let any = self.cx.any_ty();
-        let avt = self.cx.ty(any);
         // The message is dropped on the error's way out too.
         self.push_scope(ScopeKind::Block);
-        let boxed = match msg {
-            TypeErrorText::Boxed(p) => p,
-            TypeErrorText::Str(s) => {
-                let boxed = Place::local(self.temp(avt));
-                self.any_box_into(s, str_ty, &boxed);
-                boxed
-            }
-        };
-        self.own_place(boxed.clone(), any);
+        self.own_place(msg.clone(), any);
         let fid = self.cx.func_for(h, vec![]);
         let unit = self.cx.intern(TyKind::Unit);
-        let ba = self.addr(boxed);
+        let ba = self.addr(msg);
         self.finish_call(Callee::Func(fid), vec![ba], unit, Some(te));
         self.pop_scope();
         if !self.dead() {
@@ -174,7 +193,7 @@ impl FnLower<'_, '_> {
     /// can hold one as it is typed. A module state initializer's scope, or none, stops the
     /// search: the error would leave the function, which it never does (module docs). So does
     /// a `catch` that takes nothing: an outer one would skip its body.
-    fn type_error_routed(&mut self) -> Option<(hir::DefId, TyId)> {
+    pub(super) fn type_error_routed(&mut self) -> Option<(hir::DefId, TyId)> {
         if self.dead() || !(self.user_body || self.cast_routes) {
             return None;
         }
@@ -186,9 +205,19 @@ impl FnLower<'_, '_> {
             ScopeKind::Try { ty, .. } => Some(Some(*ty)),
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,
-        })??;
+        });
+        let leaves = || self.leaves_with_faults().filter(|_| self.refusing);
+        let to = to.unwrap_or_else(leaves)?;
         let (d, te) = self.type_error_def()?;
         self.takes_error(to, te).then_some((d, te))
+    }
+
+    /// The error type of this function, where the `TypeError` of a write or a `delete` a proxy's
+    /// trap refuses may leave it when no `catch` in it takes it: in a program that counts what the
+    /// traps throw, where it is part of what a function throws (velt_sema `proxy_refusals.rs`,
+    /// #5474). No other fault is.
+    pub(super) fn leaves_with_faults(&self) -> Option<TyId> {
+        self.throws.filter(|_| self.cx.hir.proxy_field_errors())
     }
 
     /// The prelude's `TypeError` class and its type (looked up once per program).

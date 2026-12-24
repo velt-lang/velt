@@ -56,7 +56,7 @@ impl FnCx<'_, '_> {
         let (diags, temps) = (self.cx.diags.len(), self.call_temps.len());
         let given = h.clone();
         let h = match call {
-            Some(_) => self.callable_as_fn(h),
+            Some(_) => self.callable_as_plain_fn(h),
             None => h,
         };
         let name = format!("#set{}", span.lo);

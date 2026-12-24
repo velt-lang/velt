@@ -63,7 +63,8 @@ impl FnLower<'_, '_> {
     fn pat_keys(&mut self, p: &Pat, ty: TyId, vt: Ty) -> Option<Vec<i128>> {
         match &p.kind {
             PatKind::Variant { variant, args, .. } if args.iter().all(catch_all) => {
-                let super::types::VariantAt::Index(variant) = self.variant_at(p.ty, *variant, ty)
+                let super::instance_unions::VariantAt::Index(variant) =
+                    self.variant_at(p.ty, *variant, ty)
                 else {
                     return None;
                 };

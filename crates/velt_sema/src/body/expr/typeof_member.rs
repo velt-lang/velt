@@ -124,19 +124,13 @@ impl FnCx<'_, '_> {
             let Fact::Members(l, vs) = fact else {
                 continue;
             };
-            let mut open = false;
             for (i, m) in members.iter().enumerate() {
-                if self.open_member(*m) {
-                    open = true;
-                    if !vs.contains(&(i as u32)) {
-                        vs.push(i as u32);
-                    }
+                if self.open_member(*m) && !vs.contains(&(i as u32)) {
+                    vs.push(i as u32);
                 }
             }
             vs.sort_unstable();
-            let view = tag
-                .filter(|_| open)
-                .and_then(|t| self.typeof_view(*l, u, vs, t));
+            let view = tag.and_then(|t| self.typeof_view(*l, u, vs, t));
             if let Some(view) = view {
                 views.push(view);
             }
@@ -160,10 +154,18 @@ impl FnCx<'_, '_> {
             .filter_map(|v| members.get(*v as usize))
             .copied()
             .collect();
-        if !live.iter().any(|m| self.open_member(*m)) {
+        // An enum's members among other strings (numbers), as thrown errors have them.
+        let base = match tag {
+            "string" => Some(self.cx.ty.str_),
+            "number" => Some(self.cx.ty.f64),
+            _ => None,
+        };
+        let several = base.is_some() && live.len() > 1;
+        let read = |s: &Self, m: TyId| s.open_member(m) || several && s.cx.enum_base(m) == base;
+        if !live.iter().any(|m| read(self, *m)) {
             return None;
         }
-        let fixed: Vec<TyId> = live.into_iter().filter(|m| !self.open_member(*m)).collect();
+        let fixed: Vec<TyId> = live.into_iter().filter(|m| !read(self, *m)).collect();
         let target = match fixed.as_slice() {
             [] => match tag {
                 "number" => self.cx.ty.f64,
@@ -175,6 +177,23 @@ impl FnCx<'_, '_> {
             _ => return None,
         };
         self.view_target(target).then_some(Fact::Class(l, target))
+    }
+
+    /// Where `l` (a local or field token of union `u`) is narrowed to members `vs`, an enum and the
+    /// `string` or `number` its members are, as thrown errors have them: the fact reading it as that.
+    pub(crate) fn enum_view(&mut self, l: LocalId, u: TyId, vs: &[u32]) -> Option<Fact> {
+        let members = self.cx.union_members(u)?;
+        let live = || vs.iter().filter_map(|v| members.get(*v as usize));
+        let base = live().find_map(|m| self.cx.enum_base(*m))?;
+        if live().any(|m| self.open_member(*m)) {
+            return None;
+        }
+        let tag = self.cx.typeof_tag(base);
+        // The cases that share a `switch` body may name a member each.
+        let mut vs = vs.to_vec();
+        vs.sort_unstable();
+        vs.dedup();
+        self.typeof_view(l, u, &vs, tag)
     }
 
     /// Is `m` a union member whose `typeof` the instantiation decides (a type parameter, `any`
@@ -195,13 +214,17 @@ impl FnCx<'_, '_> {
     /// `e`, a read of local or field token `l`, as the primitive type `target` a `typeof` test
     /// narrowed it to (`typeof_facts`), when `e` is an open member or a union of those and
     /// `target` (the members `l` is narrowed to): each open member's value converted from
-    /// `any`, checked. `Err` gives `e` back otherwise.
+    /// `any`, checked. A string or number found to be a member of enum `target` is that one
+    /// ([`Self::enum_read`]). `Err` gives `e` back otherwise.
     pub(crate) fn open_view(
         &mut self,
         l: LocalId,
         e: hir::Expr,
         target: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
+        if self.cx.enum_base(target) == Some(e.ty) {
+            return Ok(self.enum_read(l, target, e));
+        }
         if !self.view_target(target) || self.any_ty().is_none() {
             return Err(e);
         }
@@ -218,7 +241,7 @@ impl FnCx<'_, '_> {
             .unwrap_or_else(|| (0..members.len() as u32).collect());
         let fits = live.iter().all(|v| {
             let m = members[*v as usize];
-            m == target || self.open_member(m)
+            m == target || self.open_member(m) || self.cx.enum_base(m) == Some(target)
         });
         if !fits {
             return Err(e);
@@ -226,6 +249,9 @@ impl FnCx<'_, '_> {
         self.map_members_in(e, target, Some(live), &mut |s, value| {
             if value.ty == target {
                 return Some(value);
+            }
+            if s.cx.enum_base(value.ty) == Some(target) {
+                return Some(s.enum_as_base(value));
             }
             let span = value.span;
             let v = match s.cx.dynamic(value.ty) {
@@ -292,7 +318,7 @@ impl FnCx<'_, '_> {
 
 /// Replaces the wildcard for the member's value (of type `t`) inside `pat` (`Some` and variant
 /// patterns around it) with a borrowing binding of `b`. False if there is none.
-fn bind_payload(pat: &mut hir::Pat, t: TyId, b: LocalId) -> bool {
+pub(super) fn bind_payload(pat: &mut hir::Pat, t: TyId, b: LocalId) -> bool {
     match &mut pat.kind {
         P::Wildcard if pat.ty == t => {
             pat.kind = P::Binding(b, UseMode::Borrow);

@@ -12,9 +12,13 @@
 //!   `readonly` field answers `ST_KIND`: the view becomes the copy that takes it
 //!   (std/lang/hooks/any_record.velt, module docs);
 //! - a key the shape has no member for answers `ST_ABSENT`: std stops with Node's `TypeError`
-//!   for an object that takes no new keys (#4472);
+//!   for an object that takes no new keys (#4472); `ST_SLOW` where the type's objects keep keys it
+//!   lacks (#5360), which take it;
 //! - a field of a frozen object (a freezable type's mark, frozen_mark.rs) answers
 //!   `ST_FROZEN_FIELD`: the view's write site throws Node's `TypeError` (record_view.rs).
+//!
+//! For a record it is the record's own write of a value of its value type; a value that type
+//! can't hold answers `ST_MISFIT` (any_record_misfit.rs), any other `ST_UNSUPPORTED`.
 //!
 //! A record takes a value of its own type under any key the same way; another source (an array,
 //! a proxy) answers `ST_UNSUPPORTED`, and std decides. `*v` is the caller's unless the answer is
@@ -41,6 +45,9 @@ pub(super) const ST_ABSENT: i128 = 6;
 /// A field of a frozen object (`Object.freeze`, #2623): not written; the view's write site throws
 /// Node's `TypeError` (record_view.rs).
 pub(super) const ST_FROZEN_FIELD: i128 = 7;
+/// A value the source, a record of typed values, can't hold (`any_record_misfit.rs`, #5343): not
+/// written; the `TypeError`'s message is in its place, and the view's write site stops with it.
+pub(super) const ST_MISFIT: i128 = 8;
 
 impl FnLower<'_, '_> {
     /// The body of `Glue::AnyTrySet` for `ty` (module docs).
@@ -58,6 +65,7 @@ impl FnLower<'_, '_> {
             // A record takes any key: its `[RECORD_SET]`, of a value of its own type.
             if !self.cx.is_dynamic(val) {
                 if !self.holds_as_is(val) {
+                    self.record_misfit((key, v), ty, val);
                     return self.ret_status(ST_UNSUPPORTED);
                 }
                 let any = self.cx.any_ty();
@@ -66,6 +74,7 @@ impl FnLower<'_, '_> {
                 let (take, other) = (self.new_block(), self.new_block());
                 self.branch(ok, take, other);
                 self.switch_to(other);
+                self.record_misfit((key, v), ty, val);
                 self.ret_status(ST_UNSUPPORTED);
                 self.switch_to(take);
             }
@@ -145,8 +154,10 @@ impl FnLower<'_, '_> {
             self.has_names(key, b.names, ST_KIND);
             self.has_names(key, b.extra, ST_KIND);
         }
-        // A key the shape has no member for.
-        self.ret_status(ST_ABSENT);
+        // A key the shape has no member for: one of those the object keeps, or a new one of them,
+        // for a type whose objects keep keys it lacks (extra_keys.rs), which `AnySet` writes.
+        let kept = self.cx.extras_slot(ty).is_some();
+        self.ret_status(if kept { ST_SLOW } else { ST_ABSENT });
     }
 
     /// The write of the `any` at `*v` to field `i` of the `ty` at `vp` (module docs).

@@ -20,10 +20,12 @@ impl<'h> Cx<'h> {
     /// interned) and the counted types `boxing`.
     pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
+            rejecting: Default::default(),
             numbered: Default::default(),
             hir,
             prelude_proxy: None,
             view_fn: None,
+            nothing_carrier: None,
             fn_views: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),
@@ -33,6 +35,7 @@ impl<'h> Cx<'h> {
             refs: Default::default(),
             to_primitive_classes: std::cell::OnceCell::new(),
             any_call_unions: std::cell::OnceCell::new(),
+            never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
             heap_hooks: false,
             heap_checks: false,
@@ -84,12 +87,15 @@ impl<'h> Cx<'h> {
             sched_used: false,
             isolates: false,
             isolate_mark: None,
+            app_fn_values: Default::default(),
             sched_observers: Default::default(),
             sched_steps: false,
             module_hooks_declared: std::cell::OnceCell::new(),
             hook_externs: std::cell::OnceCell::new(),
             held: Some(vec![]),
             statics_table: None,
+            cycle_descs: Default::default(),
+            cycle_table: None,
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
@@ -156,6 +162,7 @@ impl<'h> Cx<'h> {
             by_mode_target: None,
             closure_parents: FxHashMap::default(),
             nothing_clashes: vec![],
+            too_large: vec![],
             atomic_copies: vec![],
             user_site: velt_common::Span::DUMMY,
             fn_sites: Default::default(),
@@ -368,6 +375,7 @@ impl<'h> Cx<'h> {
             // Its body: one of the program makes the function the program's own.
             record::asked("body", || d.say(), || Said::Content(d, true));
         }
+        record::asked("debug_info", || ().say(), || self.debug.is_some().say());
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
         if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {
@@ -486,21 +494,25 @@ impl<'h> Cx<'h> {
 
     pub(super) fn rt(&mut self, r: Rt) -> ExternId {
         let (sym, params, ret, noreturn) = r.sig();
-        if self.heap_hooks && !self.extern_map.contains_key(sym) {
-            self.heap_hook_for(r);
+        if self.heap_hooks {
+            self.heap_hook_for(r, sym);
         }
         self.extern_sym(sym, params, ret, noreturn)
     }
 
     /// With `heap_hooks`, std's hook that takes the place of the allocator call `r` once the
     /// optimizer is done (`velt_opt::heap_calls`), lowered with the first such call.
-    fn heap_hook_for(&mut self, r: Rt) {
+    fn heap_hook_for(&mut self, r: Rt, sym: &str) {
         let name = match r {
             Rt::Alloc => velt_common::std_hook!(heap_alloc),
             Rt::Realloc => velt_common::std_hook!(heap_realloc),
             Rt::Free => velt_common::std_hook!(heap_free),
         };
-        self.lower_heap_hook(name);
+        record::named("heap_hook", || name.say());
+        if !self.extern_map.contains_key(sym) {
+            let _apart = record::apart();
+            self.lower_heap_hook(name);
+        }
     }
 
     /// With `heap_checks`, std's `heapExit`, which takes the place of every call of `endProcess`

@@ -41,6 +41,88 @@ fn a_default_gives_the_parameter_its_type() {
 }
 
 #[test]
+fn a_default_gives_a_type_from_what_comes_before_it() {
+    let types = |params: &str| -> Vec<String> {
+        let m = parse_ok(&format!("function f({params}) {{}}"));
+        let ps = &func(&m, 0).sig.params;
+        ps.iter().map(|p| ty(&p.ty)).collect()
+    };
+    // A default that uses an earlier parameter runs in the function: `| undefined` at calls.
+    let of = |params: &str, t: &str| {
+        let got = types(params);
+        let want = format!("({t} | undefined)");
+        assert!(
+            got.last().is_some_and(|g| *g == want || g == t),
+            "{params}: {got:?}"
+        );
+    };
+    of("k: string, n = k.length", "number");
+    of("xs: T[], n = xs.length", "number");
+    of("a: number, b = a * 2 - 1", "number");
+    of("k: string, n: number, s = k + n", "string");
+    of("a: number, b = a > 1", "boolean");
+    of("a: T, b = a", "T");
+    of("a: number, b = a > 1 ? a : 0", "number");
+    of("a: number, p = { a, b: \"s\" }", "{a: number; b: string}");
+    of(
+        "{ digits = 2, unit = \"\" } = {}",
+        "{digits: (number | undefined); unit: (string | undefined)}",
+    );
+    // A constant's: the checker reads it (`typeof`, widened).
+    of("n = LIMIT", "typeof LIMIT");
+    of("l = Level.High", "typeof Level.High");
+    of("a: number, b = a - LIMIT", "number");
+    of("n = Infinity", "number");
+    of("[a = 1, b = 2] = []", "number[]");
+    of(
+        "{ a, b = 1 } = { a: \"s\" }",
+        "{a: string; b: (number | undefined)}",
+    );
+    // What the words don't tell for certain is still an error.
+    for params in [
+        "a: number, b = a.zz",
+        "s: string, k = s * 2",
+        "a: number, b: string, c = a || b",
+        "a: i64, b = a * 2",
+        "{ x = 1, y } = {}",
+        "{ x = g() } = {}",
+        "[a = 1, b = \"s\"] = []",
+        "{ p }: P, q = p.x",
+        "n = undefined",
+        "b = this.base",
+    ] {
+        let errs = errors(&format!("function f({params}) {{}}"));
+        assert!(
+            errs.iter().any(|e| e.contains("from its default")),
+            "{params}: {errs:?}"
+        );
+    }
+}
+
+#[test]
+fn a_default_reading_a_member_has_its_type() {
+    let m = parse_ok("class C<T> { m(b = this.base) {} constructor(c = this.x) {} }");
+    let ItemKind::Class(c) = &m.items[0].kind else {
+        panic!("expected a class")
+    };
+    assert_eq!(
+        ty(&c.methods[0].decl.sig.params[0].ty),
+        "(C<T>[\"base\"] | undefined)"
+    );
+    // The `this` of a static method is the class, and a function in a method has its own.
+    for src in [
+        "class C { static m(b = this.base) {} }",
+        "class C { m(b = this.#x) {} }",
+    ] {
+        let errs = errors(src);
+        assert!(
+            errs.iter().any(|e| e.contains("from its default")),
+            "{src}: {errs:?}"
+        );
+    }
+}
+
+#[test]
 fn arrow_parameters_may_be_patterns_and_rest() {
     let e = expr("xs.map(([k, v]) => k)");
     let ExprKind::Call { args, .. } = &e.kind else {
@@ -96,7 +178,8 @@ fn defaults_that_would_run_out_of_order_are_errors() {
         "function h({ p }: { p: number }, q: number = p + 1) {}",
         earlier,
     );
-    has("const k = (p: number, q = [p]) => q;", earlier);
+    has("const k = (p, q = [p]) => q;", earlier);
+    parse_ok("const k = (p: number, q = [p]) => q;");
     has(
         "class C { constructor([p]: number[], q: number = p) {} }",
         earlier,
@@ -151,7 +234,7 @@ fn defaults_that_cannot_run_in_the_function_say_why() {
             "before it unpacks destructured parameters",
         ),
         (
-            "const f = (a: number, b = a) => b;",
+            "const f = (a, b = a) => b;",
             "needs the parameter's written type",
         ),
         (

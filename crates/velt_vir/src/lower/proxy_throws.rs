@@ -27,6 +27,7 @@ use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 use super::any_proxy::{ProxyKey, PRELUDE_PROXY};
 use super::any_ready::Ready;
 use super::glue::VtableKey;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{ice, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
@@ -122,11 +123,20 @@ impl FnLower<'_, '_> {
         }
         let (pty, r) = self.proxy_method_ready(name)?;
         if r.throws.is_none()
-            && !(name == velt_common::std_key!(proxy_set) && self.routes_type_error())
+            && !(name == velt_common::std_key!(proxy_set) && self.routes_refusal())
         {
             return None;
         }
         Some((pty, r))
+    }
+
+    /// Does the `TypeError` of a write a proxy's trap refuses reach a `catch` here, of this
+    /// function or, leaving it, of a caller?
+    pub(super) fn routes_refusal(&mut self) -> bool {
+        let saved = std::mem::replace(&mut self.refusing, true);
+        let routes = self.routes_type_error();
+        self.refusing = saved;
+        routes
     }
 
     /// The `Proxy` class type and its method `name`, ready to call, when the program has them.
@@ -232,7 +242,7 @@ impl FnLower<'_, '_> {
 
     /// `[PROXY_SET](key, *value, receiver)` on the proxy `obj` (`value`: the address of an owned
     /// `any`); a trap answering `false` is Node's `TypeError` (module code is strict), thrown to
-    /// a `catch` of this function that takes it, else a stop.
+    /// a `catch` of this function that takes it or out of a function that throws it, else a stop.
     pub(super) fn proxy_set_direct(
         &mut self,
         (obj, pty, r): (vir::Local, TyId, &Ready),
@@ -262,12 +272,39 @@ impl FnLower<'_, '_> {
                 sa
             }
         };
-        let msg = "'set' on proxy: trap returned falsish for property '";
-        if !self.throw_type_error_key(msg, (&ka, None), "'") {
-            self.panic_with_key(&format!("TypeError: {msg}"), &ka, "'");
-            self.terminate(Terminator::Unreachable);
-        }
+        self.proxy_set_refused(obj, pty, &ka);
         self.switch_to(good);
+    }
+
+    /// Node's `TypeError` for a write of the key at address `key` that the proxy `obj` refused, as
+    /// [`Self::proxy_set_direct`] throws it. In a program that freezes objects or has a key with
+    /// only a getter, std tells whether a trap or the target refused it. Ends the block.
+    pub(super) fn proxy_set_refused(&mut self, obj: vir::Local, pty: TyId, key: &Operand) {
+        let saved = std::mem::replace(&mut self.refusing, true);
+        let hook = velt_common::std_hook!(proxy_set_refused);
+        if self.cx.write_refusals() && self.cx.std_hook_callable(hook) {
+            let any = self.cx.any_ty();
+            let p = self.proxy_receiver(obj, pty);
+            let k = self.copy_to_temp(key.clone(), Ty::Ptr);
+            let k = self.proxy_key(ProxyKey::Str(k));
+            let msg = self.temp(Ty::Agg(STR_AGG));
+            let (pa, ka) = (self.addr(p.clone()), self.addr(k.clone()));
+            hooks::proxy_set_refused(self, ty::Any::arg(pa), ty::Any::arg(ka))
+                .emit_to(self, Place::local(msg));
+            self.drop_glue(p, any);
+            self.drop_glue(k, any);
+            let text = self.addr(Place::local(msg));
+            if !self.throw_type_error_key("", (&text, Some(msg)), "") {
+                self.type_error_key_fault("", &text, "");
+            }
+        } else {
+            let msg = "'set' on proxy: trap returned falsish for property '";
+            if !self.throw_type_error_key(msg, (key, None), "'") {
+                self.panic_with_key(&format!("TypeError: {msg}"), key, "'");
+                self.terminate(Terminator::Unreachable);
+            }
+        }
+        self.refusing = saved;
     }
 
     /// `[PROXY_HAS](key)` on the proxy `obj` (`key`: the address of the key's string).

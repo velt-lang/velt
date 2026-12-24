@@ -12,6 +12,7 @@ use velt_common::Span;
 
 use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyKind};
 
+use super::super::module_installs::initializer;
 use super::super::{containers, types, unknown_callees};
 use super::{Graph, Node, To, UntypedCall, Walk, STORE, STORED};
 
@@ -249,7 +250,7 @@ impl Walk<'_, '_> {
             } => match (i, args.as_slice()) {
                 (Intrinsic::FieldAbsent, _) => true,
                 // The value converted has its own origin ([`Self::converted`]).
-                (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x]) => {
+                (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x, ..]) => {
                     types::is_dynamic(self.cx, x.ty) && types::is_dynamic(self.cx, e.ty)
                 }
                 _ => false,
@@ -292,7 +293,21 @@ impl Walk<'_, '_> {
         }
         // A function that std's generic code gives (`reduce`) is one it got or was given by a
         // callback, which the graph doesn't follow out of std.
-        if types::fn_like(self.cx, e.ty) && types::mentions_param(self.cx, ret) {
+        if !types::mentions_param(self.cx, ret) {
+            return;
+        }
+        // An array, object or promise of functions (`fns.slice()`, a record literal) has its
+        // functions only in the call's own type: std's result is of its type parameter. A local
+        // or a parameter of the program's takes that type; where the value crosses at once
+        // (`c.send({ f })`) or goes on into std's generic code (`new Mutex({ f })`), none does.
+        let untyped = match to {
+            To::Flag(..) => true,
+            To::Node(m, _) => super::super::unknown_callees::std_node(self.cx, self.g, m),
+            To::Drop => false,
+        };
+        if types::fn_like(self.cx, e.ty)
+            || untyped && !self.plain_call(f, args) && types::carries_fn(self.cx, e.ty)
+        {
             self.unknown(e, to);
         }
     }
@@ -304,6 +319,20 @@ impl Walk<'_, '_> {
             self.connect(n, to);
         }
         self.unknown(e, to);
+        // A constant of the program that is given a function, or an object of functions, is that
+        // one (`const handler = (k) => …; installOnWorkers(handler)`).
+        let cx = self.cx;
+        let program = (cx.global(d)).is_some_and(|g| !g.mutable && !cx.scopes[g.module].is_std);
+        if let (true, Some(init)) = (program, initializer(cx, d)) {
+            if let E::Closure(_) | E::FnRef(..) | E::AdtLit { .. } = init.kind {
+                // One that names itself through another is followed once.
+                if !self.g.consts.contains(&d) {
+                    self.g.consts.push(d);
+                    self.value(init, to);
+                    self.g.consts.pop();
+                }
+            }
+        }
     }
 
     /// `value` is stored in `place`, no local.

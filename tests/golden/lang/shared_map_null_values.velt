@@ -1,0 +1,84 @@
+// check: no leaks
+// A loop over a map read out of a `shared`, or over a map nothing changes, whose values may be null
+// themselves: such a value is one like any other, and only a deleted entry is skipped.
+class Item {
+  readonly name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+function filled<V>(values: V[]): Map<string, V> {
+  const m = new Map<string, V>();
+  for (let i = 0; i < values.length; i++) {
+    m.set(`key ${i}`, values[i]);
+  }
+  m.delete("key 1");
+  return m;
+}
+
+const long = "a string that is long enough for the heap";
+let strings = shared(filled<string | null>([null, "gone", long, null]));
+let missing = shared(filled<string | undefined>([undefined, "gone", long]));
+let numbers = shared(filled<number | null>([null, 1, 2.5, 0]));
+let arrays = shared(filled<number[] | null>([null, [1], [2, 3]]));
+let items = shared(filled<Item | null>([null, new Item("gone"), new Item("there")]));
+let mixed = shared(filled<string | number | null>([null, 1, 4, long]));
+let plain = shared(filled<string>(["first", "gone", long]));
+let members = shared(new Set<string | null>([null, long]));
+
+function walks(): void {
+  for (const [k, v] of strings) {
+    console.log(k, v, v === null ? 0 : v.length);
+  }
+  for (const v of strings.values()) {
+    console.log(v);
+  }
+  for (const entry of strings.entries()) {
+    console.log(entry[0], entry[1]);
+  }
+  for (const [k, v] of missing) {
+    console.log(k, v ?? "missing");
+  }
+  for (const [k, v] of numbers) {
+    console.log(k, v, v === null);
+  }
+  for (const [k, v] of arrays) {
+    console.log(k, v === null ? "none" : v.join("+"));
+  }
+  for (const [k, v] of items) {
+    console.log(k, v?.name ?? "nobody");
+  }
+  for (const [k, v] of mixed) {
+    console.log(k, v, typeof v);
+  }
+  for (const [k, v] of plain) {
+    console.log(k, v);
+  }
+  for (const v of members) {
+    console.log(v);
+  }
+}
+
+async function walked(): Promise<number> {
+  let n = 0;
+  for (const [k, v] of strings) {
+    await Promise.resolve();
+    n += v === null ? 1 : v.length;
+  }
+  return n;
+}
+
+function unchanged(m: Map<string, number[] | null>): number {
+  let n = 0;
+  for (const [k, v] of m) {
+    n += v === null ? 100 : v.length;
+  }
+  return n;
+}
+
+async function main() {
+  walks();
+  console.log(await spawn(walked()), await walked());
+  console.log(unchanged(filled<number[] | null>([null, [1], [2, 3], null])));
+}

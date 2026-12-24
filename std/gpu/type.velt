@@ -5,32 +5,105 @@ import type { GpuField } from "velt/gpu/field";
 
 /** A type in the graphics card's memory. */
 export struct GpuType {
-  /** The type in the printed text: `"f32"`, `"i32"`, `"u32"` or `"bool"`. */
+  /**
+   * The type in the printed text: `"f32"`, `"i32"`, `"u32"`, `"bool"`, `"vec3<f32>"` for a `Vec3f`
+   * or a struct's name.
+   */
   name: string;
-  /** The type it has in a buffer or a uniform block: `"u32"` for a `bool`, else `name`. */
+  /**
+   * The type it has in a buffer or a struct: `"u32"` for a `bool`, for a vector or matrix the struct
+   * of its numbers, `"velt_vec3f"`, where its own would lie otherwise than in Velt's memory,
+   * `"atomic<u32>"` or `"atomic<i32>"` for the elements of an array that several runs add to, else
+   * `name`.
+   */
   stored: string;
   /** The bytes of a `stored`. */
   size: i64;
-  /** What its place in a buffer is a multiple of. */
+  /**
+   * What its place in a buffer is a multiple of: 4, or 8 or 16 for one that holds a vector of the text's
+   * own, a `vec2<f32>` or a `vec3<f32>`.
+   */
   align: i64;
   /** The bytes from one element of an array to the next. */
   stride: i64;
   /** An array of it has the same bytes in Velt's memory, so it can be copied as it is. */
   sameInMemory: bool;
-  /** A struct's fields; empty for a number. */
+  /** The fields of a struct or a vector; empty for a number. */
   fields: GpuField[];
 }
 
-/** The type of a number or `bool` by its name in the text. */
-export function numberType(name: string): GpuType {
-  const isBool = name == "bool";
+/** The type of a number or `bool` by its name in the text, or of an atomic number. */
+export function numberType(text: string): GpuType {
+  const isBool = text == "bool";
   return {
-    name,
-    stored: isBool ? "u32" : name,
+    name: text.startsWith("atomic<") ? text.slice("atomic<".length as i64, -1) : text,
+    stored: isBool ? "u32" : text,
     size: 4,
     align: 4,
     stride: 4,
     sameInMemory: !isBool,
     fields: [],
   };
+}
+
+/** The type of a texture or sampler, which has no bytes a library copies. */
+export function handleType(name: string): GpuType {
+  return { name, stored: name, size: 0, align: 0, stride: 0, sameInMemory: false, fields: [] };
+}
+
+/** Between the words of a type the compiler hands over. */
+const WORD = "\u0002";
+
+/**
+ * The type `text` describes: a number's name, alone or in `atomic<…>`, or for a struct or vector its
+ * name in the text, the name of its bytes in memory, the number of its fields, and for each its name,
+ * its name in the text and its type. Every number has 4 bytes, so the fields lie one behind the other,
+ * there as in Velt's memory.
+ */
+export function typeOf(text: string): GpuType {
+  const words = text.split(WORD);
+  return words.length == 1 ? numberType(text) : structOf(words, 0).type;
+}
+
+/** What the place of a `stored` is a multiple of, by itself. */
+function ownAlign(stored: string): i64 {
+  return stored.startsWith("vec2<") ? 8 : stored.startsWith("vec") ? 16 : 4;
+}
+
+struct Read {
+  type: GpuType;
+  /** The place of the word behind it. */
+  next: i64;
+}
+
+/** The struct whose name is `words[at]`. */
+function structOf(words: string[], at: i64): Read {
+  const count = Number(words[at + 2]);
+  const fields: GpuField[] = [];
+  let next = at + 3;
+  let size: i64 = 0;
+  let align = ownAlign(words[at + 1]);
+  for (let k = 0; k < count; k++) {
+    const [name, symbol, of] = [words[next], words[next + 1], words[next + 2]];
+    const isNumber = ["f32", "i32", "u32"].includes(of);
+    const read: Read =
+      isNumber ? { type: numberType(of), next: next + 3 } : structOf(words, next + 2);
+    fields.push({ name, symbol, type: read.type, offset: size, memoryOffset: size });
+    size += read.type.size;
+    if (read.type.align > align) {
+      align = read.type.align;
+    }
+    next = read.next;
+  }
+  const name = words[at];
+  const type: GpuType = {
+    name,
+    stored: words[at + 1],
+    size,
+    align,
+    stride: size,
+    sameInMemory: true,
+    fields,
+  };
+  return { type, next };
 }

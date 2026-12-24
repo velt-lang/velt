@@ -250,24 +250,40 @@ freezable type is never in a lock set, so bits 61 and 62's read-mode meanings (`
 
 **Count word.** A counted object's count word holds, from the top: bit 63 `RC_WEAK` and bit 62
 `RC_GATED` (weak references, below; bit 62 and bit 61 are `LOCAL` and `STORED` of a lock-set
-type's read mode instead), bit 60 `RC_FROZEN` (above), bit 59 `RC_BUFFERED` (the cycle collector,
-below), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
+type's read mode instead), bit 60 `RC_FROZEN` (above), bit 59 `RC_BUFFERED` (reserved: no
+object carries it since the cycle collector tracks objects in sets, below), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
 (`1 << 40`, velt_vir `undefined_array.rs` `IMMORTAL`) marks a block that is never freed (static
 data, the `undefined` box, the box a string literal held as `any` shares, velt_vir `str_box.rs`):
 the cold release paths in std never write such a word (it may be read-only), and the cycle
-collector never buffers, decrements, frees or enters such a block. A static block with a count
+collector never decrements, frees or enters such a block. A static block with a count
 (a static string box) uses that count.
 
-**Cycle collector** (#3119; [cycles.md](../design/cycles.md) "The collector"; std
-`std/lang/hooks/cycles*.velt`). `RC_BUFFERED` is set while the object is a possible root in a
-task's root set (its count was left above 0 since the last collection). A uniqueness test of a
-transfer compares the whole word with 1, so a buffered object never moves to another task in
-place. The collector is reached through `cycleRelease(obj, desc) -> bool` (the cold path of a
-cycle-capable type's release, given the caller's reference: true = it was the last one of an
-unbuffered object, the caller drops and frees it; false = it was released), and finds a child's
-descriptor by its trace glue in the program's table (`cycleTableSet(at, n)`: `n` pairs `(trace,
-descriptor)` sorted by trace). A descriptor is four words: trace glue, dispose glue (0: none),
-field drop glue, free glue; the last three take the object as one 64-bit word.
+**Cycle collector** (#3119; [cycles.md](../design/cycles.md) "Tracked sets"; std
+`std/lang/hooks/cycles*.velt`). An object of a tracked cycle-capable class (velt_vir
+`boxing/cycles.rs` `tracked_class`) has the header of any counted object, one count word, and no
+marks in it: bits 0 to 34 are its count, bits 35 to 63 the number of its slot in its owner's
+tracked set, 0 in none. So a uniqueness test of such an object leaves the upper bits out, and a
+retain adds 1 as elsewhere. Allocation writes the count 1 and zeroes the payload (a collection may
+reach the object through a field before its constructor has written the others). At its release a
+count of 1 is the last reference; any other is decremented, and an object with no slot then joins the running owner's set through `cycleAdopt(obj, desc)` (cold; it notes
+that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
+called before the allocation of each `new` of a tracked class in the program's own code (never
+std's). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
+is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
+starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
+inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
+slot is two words, object and descriptor, whose upper 16 bits are a count used by collections (0 in
+an emptied one's first word). Slot `n` is at
+`T[n >> 15] + 16 * (n & 0x7fff)`, `T` a table of segments std makes: the program has a writable
+word for `T`'s address, which std sets before it hands out a number, and again when it replaces
+a full `T` by a larger copy (the old one stays allocated).
+The collector finds a child's descriptor by its trace glue in the program's table
+(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
+program's word for `T`). A descriptor is five
+words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
+glue (the last three take the object as one 64-bit word), and 1 where an object may hold
+references its trace glue does not report (a function's captures, an `any`), else 0. Not tracked,
+so a cycle through only such blocks stays allocated: cycles.md "What stays allocated".
 
 **The vtable word.** An object whose class has a vtable (its first field, which `Callee::Virtual`
 calls and the drop glue of a class with subclasses read; hir_encodings.md) gets that word from its
@@ -1223,7 +1239,14 @@ given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on e
 worker's isolate (#5224, "Isolates" above) keeps the entries of the functions its tasks make or
 copy, and its identities, in maps of its own, which only its thread reaches and so without the
 lock (std/lang/hooks/fn_props_open.velt); a function leaving it for another thread takes its entry
-to the process's map.
+to the process's map. As a worker's copy of module state is made, its copy glue
+(`_Gmodule_copy`) calls `fnPropOwned(code)` for each declared function of
+`hir::ModuleState::fns` whose value the program takes: the worker's identity of it is marked
+(the word after the environment's header), and from then on `fnPropSet` on it answers 6 there
+(the slot's 11, `ST_FN_IN_WORKER`: a `TypeError` at the write site), a definition 3 and
+`fnPropDelete` false; `fnPropIndex` answers -2 for a property the program changed after the
+snapshot (the member slot's 5, `ST_FN_CHANGED`: a `TypeError` where it is read or called), and
+`in` and `Object.keys` panic with that text (std/lang/hooks/fn_props_late.velt, #5423).
 
 ## Added properties
 
@@ -1322,6 +1345,39 @@ the field, where a type that keeps none stops with the fixed shape's `TypeError`
 was absent at the conversion comes after the source's keys). Static field reads and writes never
 read the field. The hooks are loaded where the program's own code converts an `any` to a type that
 may get such a key (`Construct::ExtraKeys`).
+
+What writes all the members of such an object goes by those keys too (velt_vir
+`lower/extra_lists.rs`). Reflection's entries of one that has kept keys are all its keys
+(`AnyReflect`'s count, names and values), so std's JSON and deep equality of an `any` see them. The
+generated writers and comparisons of a type whose objects may have some (the model's
+`Type.keepsKeys`) ask `Intrinsic::KeepsKeys(x)` first, a test of the field for null, `false` for a
+type without it, and go on with the `any` the object converts to; an object without kept keys
+keeps the generated path. `console.log` calls `extraInspect(buf, x, depth)` for its members, inside
+the depth limit and the cycle check every object has. Two things are the type's and not the
+source's: `console.log` shows no class name or `[Object: null prototype]`, and deep equality of two
+converted objects doesn't compare their prototypes.
+
+`Object.keys(x)` of the typed object, and `for…in` and `Object.hasOwn`, which use it, list the kept
+keys as the `AnyKeys` slot does (`Intrinsic::KeysInOrder`). `k in x` of a key the type lacks is
+`Intrinsic::KeptKey(x, k)`: `false` for a type whose objects keep none, else the test of the field
+and the `AnyHas` slot. A union's members are told apart by the keys their types have, so `in` on
+one looks at those alone.
+
+An object spread takes the kept keys along (velt_vir `lower/extra_spread.rs`): `{ ...t, k: v }`,
+the rest of a pattern, and an object made of another one by a conversion between object types. The
+literal lists its parts (`SpreadLit::kept`), and its type keeps keys where a source's does
+(velt_sema `extra_keys::with_spreads`). When a source has some, the new object's `ExtraKeys` is
+made part by part, in the order the literal adds the keys: `extraSpread()`, then
+`extraPlaced(e, keys)` for fields of the new type and `extraTaken(e, keys, own, fields, from)` for a
+source that has kept keys. A kept key that the new type declares and no later part gives a value
+(`extraClaims(e, key)`, asked once the object is made) gives the field its value, `extraClaim(e,
+key)`, converted as `v as X` converts an `any`: a catchable `TypeError` where it doesn't fit.
+Where no value of the literal runs code of the program (`SpreadLit::quiet`), the object is made as one
+without kept keys, and the sources' hidden fields are looked at last, or-ed in one test: an object
+that gets none costs that test. In a literal whose optional fields are set after it
+(`SpreadLit::finished_later`), `Intrinsic::SpreadClaims(x, fields...)` is the end of the object.
+The drop of the hidden field is out of line (`Glue::ExtrasDrop`) and counts its own depth, so the drop
+of an object without kept keys is that of a type that keeps none, and a test.
 
 The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
 type written on one is not seen on the other. So a member of the source's that uses `this` could

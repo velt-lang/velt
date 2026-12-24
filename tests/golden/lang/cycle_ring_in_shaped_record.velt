@@ -1,0 +1,49 @@
+// check: no leaks
+// Rings through records made by literals of three keys, whose values are in a slot array of their
+// own (#379): the collector follows them also where the program adds a key, deletes one or spreads
+// the record, which makes such arrays counted (#3119). The count of disposes shows it on targets
+// without a leak check too. Node runs no dispose at a collection: there is no Node twin.
+let gone = 0;
+
+class Node {
+  kids: Record<string, Node | null> = {};
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+function literal(): void {
+  const a = new Node();
+  const b = new Node();
+  a.kids = { other: b, none: null, last: null };
+  b.kids = { other: a, none: null, last: null };
+}
+
+function added(): void {
+  const a = new Node();
+  a.kids = { me: a, none: null, last: null };
+  a.kids["more"] = a;
+}
+
+function deleted(): void {
+  const a = new Node();
+  a.kids = { me: a, none: null, last: null };
+  delete a.kids["none"];
+}
+
+function spread(): void {
+  const a = new Node();
+  a.kids = { me: a, none: null, last: null };
+  const b = new Node();
+  b.kids = { ...a.kids, own: b };
+}
+
+function main() {
+  for (const make of [literal, added, deleted, spread]) {
+    gone = 0;
+    for (let i = 0; i < 5000; i++) {
+      make();
+    }
+    console.log(gone >= 4000);
+  }
+}

@@ -41,6 +41,9 @@ pub(super) struct LInfo {
     /// The local holds a generator's state inline (async_fn/generator.rs): `vir` is the state;
     /// dropping the local closes the generator.
     pub(super) gen: Option<async_fn::GenLocal>,
+    /// The local of a loop over a direct call of this generator holds its object: a state inside
+    /// itself has no layout.
+    pub(super) gen_object: Option<velt_sema::hir::DefId>,
     /// Nothing changes the value while the function runs: a variable of its own (not a cell,
     /// not an alias of an element) or a `Copy` param that nothing assigns (`LocalDef::mutable`
     /// false: no assignment anywhere, closures and nested functions included). A call passes

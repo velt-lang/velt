@@ -58,7 +58,7 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
         // inference and its checks run again with them, from the state before inference.
         let saved = super::any_calls::Before::save(cx);
         let groups = settle(cx, fns, None);
-        cx.std_catches_grown(&groups);
+        cx.std_types_grown(&groups);
         super::checks::check_all(cx, fns, &groups);
         let again = super::any_calls::note(cx, dead, saved.is_some());
         match saved {
@@ -67,6 +67,7 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
         }
     }
     cx.note_any_generators();
+    cx.note_held_promises();
     // The next check starts from clean seeds when this one counted the calls through `any` too
     // early (`any_calls::note`): what this one's functions throw holds that `any`, which a
     // `catch` variable thrown on would make the program's own.
@@ -165,7 +166,7 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::grou
                 }
             }
         }
-        if super::checks::seed_stored(cx, fns) {
+        if super::checks::seed_stored(cx, fns) | cx.seed_async_stores() {
             round = 0;
             changed = true;
         }

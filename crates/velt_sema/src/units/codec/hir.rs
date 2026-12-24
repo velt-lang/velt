@@ -18,7 +18,7 @@ structs! {
     }
     Param { local, ty, mode }
     Capture { outer, inner, mode, share }
-    SpreadLit { sources, finished_later, copied }
+    SpreadLit { sources, finished_later, copied, kept, quiet }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
     ExternFnDef { name, symbol, params, ret, is_async, host, c, is_decorator, span }
@@ -42,8 +42,8 @@ structs! {
     ImplDef { ty, generics, iface, iface_args, methods }
     // Bodies.
     Block { stmts, value, span }
+    // `Expr`: content.rs.
     Stmt { kind, span }
-    Expr { kind, ty, span }
     Arm { pat, guard, body }
     Pat { kind, ty, span }
     ConstArray { elem, values }
@@ -52,7 +52,8 @@ structs! {
     FnShape { name, length, wraps }
     DynMember { name, kind, def, owner, rest }
     ImplBound { param, iface, args }
-    ModuleState { ty, slots, deferred }
+    // `process` (#5224) came without a new `FORMAT`: std's unit holds no program's module state.
+    ModuleState { ty, slots, deferred, process, fns }
     Decorator { def, args, span }
     CExport { def, name, params, ret, span }
 }
@@ -655,7 +656,17 @@ enums! {
         265 => RecordShapeKeyStr,
         266 => ArrayClearPair,
         267 => DropMayDispose,
-        // Free: 175; the next new one is 268 (a tag is a `u16`, #4702).
+        175 => GeneratorClosing,
+        268 => GeneratorDispose,
+        269 => KeepsKeys,
+        270 => KeptKey,
+        271 => SpreadClaims,
+        272 => AnyRecordSymbols,
+        273 => AnySymbolField,
+        274 => HashBySecret,
+        275 => HoldsString,
+        276 => WorkerInstall,
+        // The next new one is 277 (a tag is a `u16`, #4702).
     }
 }
 

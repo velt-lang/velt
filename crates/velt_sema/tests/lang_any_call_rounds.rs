@@ -97,6 +97,9 @@ fn flagged_in_one_round_when_converted_first() {
     // What a recursion threw in a check that counted the calls too early is no `any` of the
     // program's own in the next (`infer_fns`).
     assert_eq!(rounds(&golden("any_call_rethrown_early")), (3, true));
+    // An `async` closure whose promise's errors are written, stored where the function type's
+    // own site has the `any`: its report is dropped, and no call through `any` is turned off.
+    assert_eq!(rounds(&golden("any_call_async_handler")), (3, true));
     // A program with an error of its own is not checked more often.
     let wrong = "const f: any = check;\nf(1);\nconst n: number = \"a\";\n";
     let before = velt_sema::check_rounds();
@@ -107,6 +110,41 @@ fn flagged_in_one_round_when_converted_first() {
     // conversion settles all of them at once, not one in each round.
     let generic = [5, 20, 40].map(|n| rounds(&generic_methods(n)).0);
     assert_eq!(generic, [3; 3]);
+    // What a promise rejects with goes through a chain of async functions and fields in one
+    // check, not one step in each (`throws::promise_flows`).
+    let load = "const api: any = { load: async (x: number) => check(x) };\n";
+    let from_any = "api.load(1) as Promise<number>";
+    let chains = [2, 8, 30].map(|n| rounds(&format!("{load}{}", promise_chain(n, from_any))).0);
+    assert_eq!(chains, [2; 3]);
+    let load = "async function load(x: number): Promise<number> {\n  return check(x);\n}\n";
+    let chains = [2, 8, 30].map(|n| rounds(&format!("{load}{}", promise_chain(n, "load(1)"))).0);
+    assert_eq!(chains, [2; 3]);
+    // Also from a check whose error-set variables hand their sets to the next one: that starts
+    // from what the promises of the async calls bring as well.
+    let overloaded = "const n: any = 4;\nasync function pr(x: string): Promise<string>;\nasync function pr(x: number): Promise<number>;\nasync function pr(x: any): Promise<any> {\n  return x;\n}\npr(n).then((v) => console.log(v));\n";
+    assert_eq!(rounds(overloaded), (2, true));
+}
+
+/// `n` async functions, each awaiting the promise in one class's field and stored in the next
+/// one's; the first field holds `first`.
+fn promise_chain(n: usize, first: &str) -> String {
+    let mut out = format!(
+        "class C0 {{\n  p: Promise<number>;\n  constructor() {{\n    this.p = {first};\n  }}\n}}\n"
+    );
+    for i in 1..=n {
+        let from = i - 1;
+        out += &format!(
+            "async function next{i}(c: C{from}): Promise<number> {{\n  return (await c.p) + 1;\n}}\n\
+             class C{i} {{\n  p: Promise<number>;\n  constructor(c: C{from}) {{\n    this.p = next{i}(c);\n  }}\n}}\n"
+        );
+    }
+    out += "async function main(): Promise<void> {\n  const c0 = new C0();\n";
+    for i in 1..=n {
+        out += &format!("  const c{i} = new C{i}(c{});\n", i - 1);
+    }
+    out + &format!(
+        "  try {{\n    console.log(await c{n}.p);\n  }} catch (e) {{\n    console.log(\"caught\");\n  }}\n}}\nmain();\n"
+    )
 }
 
 /// A class with `n` generic methods that throw and `n` that await a callback, each called

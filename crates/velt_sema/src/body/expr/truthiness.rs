@@ -17,6 +17,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::never_null::is_nullish;
 use crate::body::narrow::{nothing_word, Fact};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
@@ -26,7 +27,7 @@ use crate::hir::{
 
 /// How a value of some type is tested.
 #[derive(Clone, Copy, PartialEq)]
-enum Test {
+pub(super) enum Test {
     /// `bool`, a union of `bool` literals (or `never` / an error, which already reported).
     Bool,
     /// Any integer width: falsy when `0`.
@@ -56,12 +57,13 @@ enum Test {
 impl FnCx<'_, '_> {
     /// Check `e` as a condition, as a `bool`.
     pub(crate) fn cond(&mut self, e: &ast::Expr) -> hir::Expr {
+        self.note_key_use(e, super::KeyUse::Tested);
         // `if (r.issues)` that only the member decides: a test of the member's tag.
         if let Some(h) = self.presence_cond(e) {
             return h;
         }
         let b = self.cx.ty.bool_;
-        let h = self.test_operand(e, Some(b), Want::Borrow);
+        let h = self.only_tested(e, |s| s.test_operand(e, Some(b), Want::Borrow));
         self.array_used_in_place(&h);
         self.truthy(h)
     }
@@ -105,7 +107,7 @@ impl FnCx<'_, '_> {
         }
     }
 
-    fn test_of(&mut self, t: TyId) -> Test {
+    pub(super) fn test_of(&mut self, t: TyId) -> Test {
         if self.cx.dynamic(t).is_some() {
             return Test::Dynamic;
         }
@@ -334,7 +336,7 @@ impl FnCx<'_, '_> {
     /// `!operand`.
     pub(crate) fn not_expr(&mut self, operand: &ast::Expr, span: Span) -> hir::Expr {
         let b = self.cx.ty.bool_;
-        let inner = self.test_operand(operand, Some(b), Want::Borrow);
+        let inner = self.only_tested(operand, |s| s.test_operand(operand, Some(b), Want::Borrow));
         if self.rejected(inner.ty) {
             self.report_condition(&inner);
             return self.error_expr(span);
@@ -393,7 +395,9 @@ impl FnCx<'_, '_> {
         let hint = exp.filter(|t| *t == b);
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
-        let l = self.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow));
+        let l = self.only_tested(lhs, |s| {
+            s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow))
+        });
         self.null_kept_by_and = false;
         if self.rejected(l.ty) {
             self.report_condition(&l);
@@ -453,7 +457,11 @@ impl FnCx<'_, '_> {
             // that reads it where it is (`(a || b).length`, an argument that is borrowed)
             // leaves `a` its owner's, who drops it.
             let r = self.scoped(&facts, |s| s.expr(rhs, Some(l.ty), Want::Move));
-            return self.object_or(l, r, want, span);
+            let e = self.object_or(l, r, want, span);
+            return match want != Want::Move && is_nullish(lhs) {
+                true => self.value_of_its_own(e),
+                false => e,
+            };
         }
         let r = self.scoped(&facts, |s| s.expr(rhs, rhint, Want::Move));
         if test == Test::Object {

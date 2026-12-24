@@ -13,7 +13,8 @@ use super::operand::proj;
 use super::rt::Rt;
 use super::rw_calls::LockCall;
 use super::{cfunc, cint, ice, FnLower, Glue, LkMode, Work};
-use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
+use crate::atomic::{AtomicCall, Order};
+use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 use velt_sema::hir::TyId;
 
 /// Size of the count word in front of a counted object (also the block alignment).
@@ -26,6 +27,16 @@ const COUNT: i128 = 8;
 fn counted_header(align: u32) -> i128 {
     COUNT.max(i128::from(align))
 }
+
+/// A tracked cycle-capable object's count word (boxing/cycles.rs `tracked_class`): its count in
+/// the low bits, and above them the number of its slot in its owner's tracked set, 0 in none
+/// (std's cycles_slots.velt). Such a class's word has no marks.
+const SLOT_SHIFT: u32 = 35;
+const TRACKED_COUNT: i128 = (1 << SLOT_SHIFT) - 1;
+/// A slot's bytes, as a shift.
+const SLOT_BYTES: i128 = 4;
+/// The low bits of a slot's number that are its index in its segment.
+const SEGMENT_BITS: u32 = 15;
 
 /// The `LOCAL` bit of a lock-set object's count word (std's read_mode.velt), and its count
 /// without it.
@@ -88,11 +99,8 @@ impl FnLower<'_, '_> {
             None => place,
         };
         let p = self.count_ptr(Operand::Copy(ptr), t);
-        let c = self.count_place(p);
-        self.assign(
-            out.clone(),
-            Rvalue::Binary(BinOp::Eq, Operand::Copy(c), cint(1, Ty::U64)),
-        );
+        let one = self.unique_of(p, t);
+        self.assign(out.clone(), Rvalue::Use(one));
         self.goto(done);
         self.switch_to(done);
         Operand::Copy(out)
@@ -215,6 +223,14 @@ impl FnLower<'_, '_> {
         weak: bool,
         last: impl FnOnce(&mut Self),
     ) {
+        // A tracked cycle-capable class: the plain release, the collector finding its garbage
+        // among the objects it tracks from their allocation (`object_alloc`); an object in no
+        // set (sent from another task) joins this task's when it stays shared.
+        if !weak && self.cx.tracked_class(ty) {
+            let desc = self.cx.cycle_desc(ty);
+            let desc = super::glue::static_addr(desc);
+            return self.release_tracked(p, desc, last);
+        }
         if self.cx.freezable(ty) {
             // Never lock-set (boxing/locks.rs): the count compared without the frozen bit.
             return match weak {
@@ -295,11 +311,14 @@ impl FnLower<'_, '_> {
     /// an `RwLock` never sees an object it shares as unique.
     pub(super) fn unique_of(&mut self, p: Operand, ty: TyId) -> Operand {
         if !self.cx.lock_counted(ty) {
-            let c = self.count_place(p);
-            return self.rvalue_temp(
-                Ty::Bool,
-                Rvalue::Binary(BinOp::Eq, Operand::Copy(c), cint(1, Ty::U64)),
-            );
+            let c = Operand::Copy(self.count_place(p));
+            if self.cx.tracked_class(ty) {
+                let less = Rvalue::Binary(BinOp::Sub, c, cint(1, Ty::U64));
+                let less = self.rvalue_temp(Ty::U64, less);
+                return self.tracked_zero(less);
+            }
+            let one = Rvalue::Binary(BinOp::Eq, c, cint(1, Ty::U64));
+            return self.rvalue_temp(Ty::Bool, one);
         }
         let one = self.temp(Ty::U8);
         let q = p.clone();
@@ -537,6 +556,105 @@ impl FnLower<'_, '_> {
         last(self);
         self.goto(join);
         self.switch_to(join);
+    }
+
+    /// The count in the count word `c` of a tracked object, without its slot's number.
+    fn tracked_count(&mut self, c: Operand) -> Operand {
+        let k = Rvalue::Binary(BinOp::BitAnd, c, cint(TRACKED_COUNT, Ty::U64));
+        self.rvalue_temp(Ty::U64, k)
+    }
+
+    /// Whether the count in the count word `c` of a tracked object is 0: asked of the word less 1
+    /// (a count is never 0), which is one shift where a comparison with 1 needs the mask first.
+    fn tracked_zero(&mut self, c: Operand) -> Operand {
+        let k = self.tracked_count(c);
+        let zero = Rvalue::Binary(BinOp::Eq, k, cint(0, Ty::U64));
+        self.rvalue_temp(Ty::Bool, zero)
+    }
+
+    /// The release of a tracked cycle-capable object (#3119), `desc` its descriptor's address: a
+    /// count of 1 is the last reference (`last`); any other is decremented, and an object in no
+    /// tracked set (no slot number in its count word: never released while shared, or sent from
+    /// another task) joins the running task's (std's `cycleAdopt`, cold).
+    fn release_tracked(&mut self, p: Operand, desc: Operand, last: impl FnOnce(&mut Self)) {
+        let c = self.count_place(p.clone());
+        let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
+        let m = Rvalue::Binary(BinOp::Sub, n.clone(), cint(1, Ty::U64));
+        let m = self.rvalue_temp(Ty::U64, m);
+        let one = self.tracked_zero(m.clone());
+        let (last_bb, dec_bb, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(one, last_bb, dec_bb);
+        self.switch_to(dec_bb);
+        self.assign(c, Rvalue::Use(m));
+        let none = Rvalue::Binary(BinOp::Le, n, cint(TRACKED_COUNT, Ty::U64));
+        let none = self.rvalue_temp(Ty::Bool, none);
+        let adopt = self.new_block();
+        self.branch(none, adopt, join);
+        self.switch_to(adopt);
+        let obj = ty::USize::arg(self.as_usize(p));
+        let desc = ty::USize::arg(self.as_usize(desc));
+        hooks::cycle_adopt(self, Construct::Cycles, obj, desc).emit(self);
+        self.goto(join);
+        self.switch_to(last_bb);
+        last(self);
+        self.goto(join);
+        self.switch_to(join);
+    }
+
+    /// The tracked object `p` leaves its set, if it is in one: its slot's object word is
+    /// emptied (std's cycles_roots.velt `leave`), with no call and no lookup of its owner. `mark`:
+    /// the object stays allocated (sent to another task), so its count word loses the slot's
+    /// number too; an object about to be freed needs no mark.
+    pub(super) fn untrack(&mut self, p: Operand, mark: bool) {
+        let at = self.count_place(p);
+        let word = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(at.clone())));
+        let tracked = Rvalue::Binary(BinOp::Gt, word.clone(), cint(TRACKED_COUNT, Ty::U64));
+        let tracked = self.rvalue_temp(Ty::Bool, tracked);
+        let done = self.new_block();
+        self.when(tracked, done);
+        let slot = self.tracked_slot(word.clone());
+        // The slot's first word, its object (`S_OBJ`).
+        let slot = self.operand_place(slot, Ty::Ptr);
+        self.assign(
+            proj(&slot, Proj::Deref(Ty::U64)),
+            Rvalue::Use(cint(0, Ty::U64)),
+        );
+        if mark {
+            let count = self.tracked_count(word);
+            self.assign(at, Rvalue::Use(count));
+        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The slot whose number is in the count word `word`: std's cycles_slots.velt `slotAt`. Its
+    /// upper bits are its segment's index in the table at the program's `Cx::cycle_slots_word`,
+    /// which std sets before it hands out a number (a larger table is a copy); the lower ones are
+    /// its index in the segment.
+    fn tracked_slot(&mut self, word: Operand) -> Operand {
+        let op = |lw: &mut Self, op, a, b| {
+            let r = Rvalue::Binary(op, a, cint(b, Ty::U64));
+            lw.rvalue_temp(Ty::U64, r)
+        };
+        let k = i128::from(SLOT_SHIFT + SEGMENT_BITS);
+        let k = op(self, BinOp::Shr, word.clone(), k);
+        let k = op(self, BinOp::Shl, k, 3);
+        let at = op(self, BinOp::Shr, word, i128::from(SLOT_SHIFT) - SLOT_BYTES);
+        let in_segment = ((1 << SEGMENT_BITS) - 1) << SLOT_BYTES;
+        let at = op(self, BinOp::BitAnd, at, in_segment);
+        let table = Operand::Const(Const::Static(self.cx.cycle_slots_word()), Ty::Ptr);
+        let load = AtomicCall::Load {
+            bits: 64,
+            order: Order::Relaxed,
+        };
+        let table = self.atomic_call(load, vec![table]);
+        let seg = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, table, k));
+        let seg = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(seg, Ty::Ptr));
+        let seg = self.operand_place(seg, Ty::Ptr);
+        let seg = Rvalue::Use(Operand::Copy(proj(&seg, Proj::Deref(Ty::U64))));
+        let seg = self.rvalue_temp(Ty::U64, seg);
+        let slot = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, seg, at));
+        self.rvalue_temp(Ty::Ptr, Rvalue::Cast(slot, Ty::Ptr))
     }
 
     /// A new counted object holding one `layout` value (uninitialized), count 1: the payload

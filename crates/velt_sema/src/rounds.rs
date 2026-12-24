@@ -1,5 +1,5 @@
 //! The rounds of a check: the whole check runs again while what one round found changes what
-//! the program is checked with (`lib.rs` `check_timed`): grown error sets of function types
+//! the program is checked with (`whole_check.rs` `check_timed`): grown error sets of function types
 //! (`throws::fn_types`), new families of union views (`union_views`), the sharing retry, std
 //! bodies known too late (`body::lazy_std`), and doubted error-set variables (`FnSites`).
 //! Factored out so a check by units (`crate::units`) can run the rounds of one unit.
@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
+use crate::object_copies::left_out;
 use crate::{
     body, error_count, generated, generating, retry_sharing, script_locals, throws, timings,
     union_views, Checked,
@@ -72,12 +73,21 @@ pub(crate) fn run<'m>(
     // Why the errors of calls through `any` were not followed everywhere any more, and the first
     // `catch` that takes one (`throws::any_missed`).
     let mut missed = None;
+    // Where the inference hit its limit with the errors of proxies' traps, which are off since.
+    let mut at_limit = None;
     let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
             if cx.load_refused() {
                 return Err(Box::new(((None, cx.diags), Default::default())));
+            }
+            // The check stopped once it was collected: it knows the types of fields without one now.
+            if let Some(found) = crate::field_inference::next(&mut cx) {
+                assumed.borrow_mut().field_types = found;
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: field types", held, &seeds, last, &views);
+                continue;
             }
             // Views of new families (`union_views`) are checked again together with the growth of
             // the throws sets, in one round.
@@ -125,6 +135,12 @@ pub(crate) fn run<'m>(
                 // identity test may tell from them: views of them from the next round on.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: record views", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0
+                && left_out::grown(&mut cx, &mut assumed.borrow_mut().left_out)
+            {
+                // Object literals that lost a field of a spread, which the program could see.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: left out fields", held, &seeds, last, &views);
             } else if object_views {
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
@@ -133,6 +149,11 @@ pub(crate) fn run<'m>(
                 // An interface an `in` took as never made was made (`crate::never_made`).
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: made interfaces", held, &seeds, last, &views);
+            } else if body::literal_unions::grown(&mut cx, &mut assumed.borrow_mut().literal_unions)
+            {
+                // A union a field was refused in is one a function was found to return later.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: returned objects", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
                 && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
             {
@@ -154,15 +175,30 @@ pub(crate) fn run<'m>(
         // and turning them off keeps calls through `any` throwing what they throw, which a
         // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
         // without them turn those calls off.
-        let off = cx.without_proxy_fields().or_else(|| {
-            let s = cx.without_any_calls()?;
-            missed = missed.take().or_else(|| cx.missed_catch());
-            Some(s)
-        });
+        let off = give_up(&mut cx, &mut missed, &mut at_limit);
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
+            continue 'check;
+        }
+        // A view of a union made from an `any` has uses that don't compile: without them the object
+        // is refused where it converts (`union_views`), and the program compiles.
+        if error_count(&cx) > 0 {
+            if let Some(v) = cx.without_views_from_any() {
+                (seeds, views) = (Default::default(), v);
+                (view_rounds, rounds, held) = (0, 0, true);
+                (first, kept_first) = (None, false);
+                (cx, entry) = new_cx("round: no views from any", held, &seeds, false, &views);
+                continue 'check;
+            }
+        }
+        // With the types of their own of literals that lost a field, or without them again.
+        if left_out::retry(&mut cx, &mut assumed.borrow_mut().left_out) {
+            (seeds, views) = Default::default();
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            (cx, entry) = new_cx("round: left out fields", held, &seeds, false, &views);
             continue 'check;
         }
         if let Some((f, e)) = first.take().filter(|(f, _)| throws::adds_errors(f, &cx)) {
@@ -217,11 +253,7 @@ pub(crate) fn run<'m>(
                 )))
             }
         };
-        let off = cx.without_proxy_fields().or_else(|| {
-            let s = cx.without_any_calls()?;
-            missed = missed.take().or_else(|| cx.missed_catch());
-            Some(s)
-        });
+        let off = give_up(&mut cx, &mut missed, &mut at_limit);
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -242,10 +274,29 @@ pub(crate) fn run<'m>(
         }
         break generated;
     };
-    if let Some(w) = missed.and_then(|m| cx.still_missed(m)) {
+    let missed = missed.and_then(|m| cx.still_missed(m));
+    let missed = missed.or_else(|| cx.missed_by_clause());
+    if let Some(w) = missed.or(at_limit) {
         cx.diags.push(w);
     }
     Ok((cx, entry, generated))
+}
+
+/// The seeds to start over with when this check followed errors that are never a compile error (a
+/// proxy's traps', then those of calls through `any`) and has errors; first noting which `catch`
+/// misses them from then on.
+fn give_up(
+    cx: &mut Ctx,
+    missed: &mut Option<throws::any_missed::Missed>,
+    at_limit: &mut Option<velt_common::Diagnostic>,
+) -> Option<throws::FnTypeSeeds> {
+    if let Some(s) = cx.without_proxy_fields() {
+        *at_limit = at_limit.take().or_else(|| cx.missed_at_limit());
+        return Some(s);
+    }
+    let s = cx.without_any_calls()?;
+    *missed = missed.take().or_else(|| cx.missed_catch());
+    Some(s)
 }
 
 /// The round that takes views of objects found too late (`Ctx::views_changed`): one per check,
@@ -259,6 +310,19 @@ fn late_views_round(taken: bool) -> bool {
          (`Ctx::assume_views`)"
     );
     true
+}
+
+/// Starts a round with what the rounds before found, also one of the app's stage, which starts
+/// from std's unit.
+pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
+    cx.assume_views(a);
+    crate::freezable::assume(cx, &a.frozen);
+    crate::object_copies::record_views::assume(cx, &a.record_views);
+    left_out::assume(cx, &a.left_out);
+    crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
+    body::kept_literals::assume(cx, &a.kept_literals);
+    body::literal_unions::assume(cx, &a.literal_unions);
+    crate::field_inference::assume(cx, &a.field_types);
 }
 
 /// [`crate::never_made::grown`] with the rounds' record of it.

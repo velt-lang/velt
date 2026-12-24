@@ -1,0 +1,531 @@
+//! Class fields without a written type whose initializer does not state it plainly
+//! (`stats = { done: 0 }`, `max = limit(3)`, `next = (n: number) => n + 1`; velt_syntax
+//! `parser/field_types.rs` handles the plain ones). As in TypeScript, such a field has the type
+//! its initializer is checked to have, widened as a `let`'s (a `readonly` one's as a `const`'s).
+//!
+//! A class's fields are laid out while the program is collected, before any body can be checked.
+//! So a check that meets such fields collects the program with them unknown, checks their
+//! initializers alone ([`infer`]) and stops there: the check starts over with the types found
+//! (`rounds`), kept in a form that holds in another context ([`Kept`]). An initializer that reads
+//! another such field has that one checked first ([`demand`]); where it can't be, the next start
+//! knows it. A field nothing more is found for is reported.
+//!
+//! A `static` field needs none of this: it is a module constant, typed by its initializer on
+//! first use (`collect::constants`).
+
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
+use velt_common::{Diagnostic, Span};
+use velt_syntax::ast;
+
+use crate::anon::ShapeField;
+use crate::ctx::{Ctx, Item};
+use crate::defs::DefInfo;
+use crate::hir::{AdtKind, DefId, Nothing, TyId, TyKind};
+
+/// How deep initializers that need other such fields are checked in one another; one deeper is
+/// left to the next start.
+const MAX_NESTED: usize = 32;
+/// The most parts a type is kept with: one that refers to itself has no end written out.
+const MAX_PARTS: u32 = 4096;
+
+/// A type that means the same in another check of the program: named types by name, object
+/// types and unions by what they are made of.
+#[derive(Clone, Debug)]
+enum Kept {
+    /// A type with no parts (a number, a literal type, a type parameter of the class).
+    Plain(TyKind),
+    Named(String, Vec<Kept>),
+    Iface(String, Vec<Kept>),
+    Object(Vec<(ShapeField, Kept)>),
+    Union(Vec<Kept>),
+    /// The union of an alias that names itself (`crate::recursive_unions`), at these type
+    /// arguments; `whole` false: without the `null` or `undefined` the alias has. The program
+    /// declares its aliases in one order in every check.
+    Alias {
+        alias: u32,
+        args: Vec<Kept>,
+        whole: bool,
+    },
+    Array(Box<Kept>),
+    Map(Box<Kept>, Box<Kept>),
+    Tuple(Vec<Kept>),
+    Option(Box<Kept>, Nothing),
+    Promise(Box<Kept>, Box<Kept>),
+    Shared(Box<Kept>),
+    Ptr(Box<Kept>),
+    Fn {
+        params: Vec<Kept>,
+        ret: Box<Kept>,
+        throws: Box<Kept>,
+        rest: bool,
+    },
+}
+
+/// The types found by the checks before, by the span of the field's name.
+#[derive(Clone, Default)]
+pub(crate) struct Found {
+    types: Rc<FxHashMap<Span, Kept>>,
+}
+
+// std's unit is saved without: its classes have no such field.
+impl crate::units::codec::Codec for Found {
+    fn enc(&self, _: &mut crate::units::codec::Writer) {}
+    fn dec(_: &mut crate::units::codec::Reader) -> Self {
+        Found::default()
+    }
+}
+
+/// A field whose type this check doesn't know.
+#[derive(Clone)]
+struct Pending<'m> {
+    class: DefId,
+    field: &'m ast::Field,
+}
+
+/// What checking a pending field's initializer gave.
+#[derive(Clone)]
+enum Checked {
+    /// It is being checked: a field it needs that needs it has no type of its own.
+    Now,
+    Found(Kept),
+    /// No type, with what it reported.
+    Open(Vec<Diagnostic>),
+}
+
+/// This check's state (module docs).
+#[derive(Clone, Default)]
+pub(crate) struct FieldInference<'m> {
+    found: Found,
+    pending: Vec<Pending<'m>>,
+    /// While [`infer`] runs: what the pending fields' initializers gave, the one of a field not
+    /// in there is not checked yet.
+    checked: FxHashMap<Span, Checked>,
+    subclasses: Subclasses,
+    /// [`infer`] found more: the check starts over with this.
+    next: Option<Found>,
+    /// What the initializers no type was found for reported ([`report_errors`]).
+    errors: Vec<Diagnostic>,
+}
+
+/// Is `f` written without a type its initializer states? The parser gives such a field an empty
+/// type query at the initializer's place.
+pub(crate) fn unstated(f: &ast::Field) -> bool {
+    f.default.as_ref().is_some_and(|d| {
+        d.span == f.ty.span && matches!(&f.ty.kind, ast::TypeExprKind::Query(p) if p.is_empty())
+    })
+}
+
+/// Is `ty`, the type of a field of `module` with initializer `init`, the class of a `new C(…)`
+/// without type arguments (the type the parser gives such a field) that takes some? They come
+/// from the constructor's arguments (`new Map([["a", 1]])`).
+pub(crate) fn lacks_args(cx: &Ctx, module: usize, ty: &ast::TypeExpr, init: &ast::Expr) -> bool {
+    let mut init = init;
+    while let ast::ExprKind::Paren(inner) = &init.kind {
+        init = inner;
+    }
+    let (
+        ast::ExprKind::New { class, args },
+        ast::TypeExprKind::Named {
+            path,
+            args: written,
+        },
+    ) = (&init.kind, &ty.kind)
+    else {
+        return false;
+    };
+    if class.span != ty.span || args.is_empty() || !written.is_empty() {
+        return false;
+    }
+    match cx.lookup_type_path_at(module, path, ty.span) {
+        Some(Item::Def(d)) => cx.adt(d).is_some_and(|a| a.generics.len() > 0),
+        // The built-in `Map` is no definition.
+        _ => matches!(&path[..], [name] if name.name == "Map"),
+    }
+}
+
+/// The next check of the program knows the types in `found`.
+pub(crate) fn assume(cx: &mut Ctx, found: &Found) {
+    cx.field_inference.found = found.clone();
+}
+
+/// What the next check starts with, when this one stopped for it.
+pub(crate) fn next(cx: &mut Ctx) -> Option<Found> {
+    cx.field_inference.next.take()
+}
+
+/// Did this check stop to start over ([`next`])?
+pub(crate) fn starts_over(cx: &Ctx) -> bool {
+    cx.field_inference.next.is_some()
+}
+
+/// The type of field `f` of `class`, declared in `module`, from its initializer ([`unstated`],
+/// [`lacks_args`]): what the checks before found, else the error type until [`infer`].
+pub(crate) fn field_type<'m>(
+    cx: &mut Ctx<'m>,
+    class: DefId,
+    module: usize,
+    f: &'m ast::Field,
+) -> TyId {
+    let known = cx.field_inference.found.types.clone();
+    if let Some(t) = known
+        .get(&f.name.span)
+        .and_then(|k| cx.read_kept(k, module))
+    {
+        // A function field may be assigned a closure that throws, as a `let` without a type.
+        return cx.untyped_let_site(t, f.ty.span, module);
+    }
+    cx.field_inference.pending.push(Pending { class, field: f });
+    cx.ty.error
+}
+
+/// Once the program is collected: finds the types of the fields still unknown. When some were
+/// found the check is to start over ([`starts_over`]); the others are reported otherwise.
+pub(crate) fn infer(cx: &mut Ctx) {
+    if cx.field_inference.pending.is_empty() {
+        return;
+    }
+    for i in 0..cx.field_inference.pending.len() {
+        check(cx, i);
+    }
+    let pending = std::mem::take(&mut cx.field_inference.pending);
+    let mut checked = std::mem::take(&mut cx.field_inference.checked);
+    let mut types: FxHashMap<Span, Kept> = (*cx.field_inference.found.types).clone();
+    let had = types.len();
+    let mut open = vec![];
+    for p in &pending {
+        match checked.remove(&p.field.name.span) {
+            Some(Checked::Found(k)) => drop(types.insert(p.field.name.span, k)),
+            Some(Checked::Open(errors)) => open.push((p, errors)),
+            Some(Checked::Now) | None => open.push((p, vec![])),
+        }
+    }
+    // Each start finds a type at least, so there are no more of them than fields.
+    if types.len() > had {
+        cx.field_inference.next = Some(Found {
+            types: Rc::new(types),
+        });
+        return;
+    }
+    for (p, errors) in open {
+        if errors.iter().any(|d| d.is_error()) {
+            cx.field_inference.errors.extend(errors);
+            continue;
+        }
+        let name = &p.field.name.name;
+        cx.err(
+            format!(
+                "cannot infer the type of field `{name}` from its initializer; write `{name}: T = ...`"
+            ),
+            p.field.ty.span,
+        );
+    }
+}
+
+/// Checks the initializer of pending field `i`, unless it was or is being checked.
+fn check(cx: &mut Ctx, i: usize) {
+    let p = cx.field_inference.pending[i].clone();
+    let at = p.field.name.span;
+    if cx.field_inference.checked.contains_key(&at) {
+        return;
+    }
+    cx.field_inference.checked.insert(at, Checked::Now);
+    let from = cx.diags.len();
+    let depth = std::mem::take(&mut cx.fn_value_depth);
+    let found = type_of(cx, &p);
+    cx.fn_value_depth = depth;
+    // The initializer is checked again, with the type found or as one with errors.
+    let errors = cx.diags.split_off(from);
+    let result = match found {
+        Some(k) => Checked::Found(k),
+        None => Checked::Open(errors),
+    };
+    cx.field_inference.checked.insert(at, result);
+}
+
+/// An initializer [`infer`] checks, or a function it calls, reads field `name` of class `d`, whose
+/// type is not known: when it is a pending one, its own initializer is checked first. Whether the
+/// field may have a type now.
+pub(crate) fn demand(cx: &mut Ctx, d: DefId, name: &str) -> bool {
+    let nested = cx.field_inference.checked.values();
+    let nested = nested.filter(|c| matches!(c, Checked::Now)).count();
+    if nested == 0 || nested > MAX_NESTED {
+        return false;
+    }
+    let field = cx.adt(d).into_iter().flat_map(|a| &a.fields);
+    let Some(at) = field.filter(|f| f.name == name).map(|f| f.span).next() else {
+        return false;
+    };
+    let mut pending = cx.field_inference.pending.iter();
+    let Some(i) = pending.position(|p| p.field.name.span == at) else {
+        return false;
+    };
+    if cx.field_inference.checked.contains_key(&at) {
+        return false;
+    }
+    check(cx, i);
+    matches!(cx.field_inference.checked.get(&at), Some(Checked::Found(_)))
+}
+
+/// Reports the errors of initializers without a type that their check as a field's value, once
+/// the bodies are checked, did not find again (it expects a type: `[]` alone has none).
+pub(crate) fn report_errors(cx: &mut Ctx) {
+    for d in std::mem::take(&mut cx.field_inference.errors) {
+        let same = |x: &Diagnostic| {
+            let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
+            x.message == d.message && at(x) == at(&d)
+        };
+        if !cx.diags.iter().any(same) {
+            cx.diags.push(d);
+        }
+    }
+}
+
+/// The type the initializer of `p` is checked to have; the field has it for the initializers
+/// checked after it.
+fn type_of(cx: &mut Ctx, p: &Pending) -> Option<Kept> {
+    let init = p.field.default.as_ref()?;
+    let ty = crate::body::field_init_type(cx, p.class, p.field, init);
+    if cx.ty.has_error(ty) {
+        return None;
+    }
+    let kept = cx.keep_type(ty, &mut { MAX_PARTS })?;
+    let at = p.field.name.span;
+    let module = cx.adt(p.class)?.module;
+    let ty = cx.read_kept(&kept, module)?;
+    for f in (cx.adt_mut(p.class).fields.iter_mut()).filter(|f| f.span == at) {
+        (f.ty, f.declared) = (ty, ty);
+    }
+    let mut subclasses = std::mem::take(&mut cx.field_inference.subclasses);
+    subclasses.give(cx, p.class, at, ty);
+    cx.field_inference.subclasses = subclasses;
+    Some(kept)
+}
+
+/// The direct subclasses of each class. A subclass's fields were copied from its base class while
+/// their types were unknown.
+#[derive(Clone, Default)]
+struct Subclasses {
+    of: FxHashMap<DefId, Vec<DefId>>,
+    /// The definitions looked at: checking an initializer may add classes.
+    seen: usize,
+}
+
+impl Subclasses {
+    /// Gives the copies of the field at `at` below `class` its type `ty`, with the type arguments
+    /// each class has for its base class.
+    fn give(&mut self, cx: &mut Ctx, class: DefId, at: Span, ty: TyId) {
+        while self.seen < cx.info.len() {
+            let d = DefId(self.seen as u32);
+            self.seen += 1;
+            if let Some((above, _)) = cx.adt(d).and_then(|a| a.base).and_then(|b| cx.class_of(b)) {
+                self.of.entry(above).or_default().push(d);
+            }
+        }
+        let mut work = vec![(class, ty)];
+        while let Some((above, ty)) = work.pop() {
+            for &d in self.of.get(&above).into_iter().flatten() {
+                let base = cx.adt(d).and_then(|a| a.base);
+                let Some((_, args)) = base.and_then(|b| cx.class_of(b)) else {
+                    continue;
+                };
+                let ty = cx.subst(ty, &args);
+                for f in (cx.adt_mut(d).fields.iter_mut()).filter(|f| f.span == at) {
+                    (f.ty, f.declared) = (ty, ty);
+                }
+                work.push((d, ty));
+            }
+        }
+    }
+}
+
+impl Ctx<'_> {
+    /// `t` in a form another check of the program reads ([`Ctx::read_kept`]). `None`: a type
+    /// that can't be written so.
+    fn keep_type(&mut self, t: TyId, left: &mut u32) -> Option<Kept> {
+        *left = left.checked_sub(1)?;
+        if let Some(k) = self.recursive_kept(t, left) {
+            return Some(k);
+        }
+        Some(match self.ty.kind(t).clone() {
+            // What a function type's site holds is found again (`untyped_let_site`).
+            _ if self.is_err_var(t) => Kept::Plain(TyKind::Never),
+            TyKind::Error | TyKind::Op(..) | TyKind::Result(..) => return None,
+            k @ (TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Bool
+            | TyKind::Str
+            | TyKind::Unit
+            | TyKind::Never
+            | TyKind::Symbol
+            | TyKind::Simd(_)
+            | TyKind::Literal(_)
+            | TyKind::Param(_)) => Kept::Plain(k),
+            TyKind::Array(e) => Kept::Array(self.boxed(e, left)?),
+            TyKind::Map(k, v) => Kept::Map(self.boxed(k, left)?, self.boxed(v, left)?),
+            TyKind::Tuple(ts) => Kept::Tuple(self.all_kept(&ts, left)?),
+            TyKind::Option(t, n) => Kept::Option(self.boxed(t, left)?, n),
+            TyKind::Promise(v, e) => Kept::Promise(self.boxed(v, left)?, self.boxed(e, left)?),
+            TyKind::Shared(t) => Kept::Shared(self.boxed(t, left)?),
+            TyKind::Ptr(t) => Kept::Ptr(self.boxed(t, left)?),
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                rest,
+            } => Kept::Fn {
+                params: self.all_kept(&params, left)?,
+                ret: self.boxed(ret, left)?,
+                throws: self.boxed(throws, left)?,
+                rest,
+            },
+            TyKind::Closure(d) => {
+                let throws = crate::throws::throws_now(self, d, &[]);
+                let t = crate::throws::closure_type(self, d, throws);
+                self.keep_type(t, left)?
+            }
+            TyKind::Dyn(d, args) => {
+                let name = self.kept_name(d)?;
+                Kept::Iface(name, self.all_kept(&args, left)?)
+            }
+            TyKind::Adt(d, args) => {
+                if let Some(ms) = self.union_members(t) {
+                    return Some(Kept::Union(self.all_kept(&ms, left)?));
+                }
+                match self.adt(d).is_some_and(|a| a.kind == AdtKind::Anon) {
+                    true => {
+                        let fields = self.adt(d)?.fields.clone();
+                        let mut out = vec![];
+                        for f in &fields {
+                            let f = crate::anon::shape_field(f);
+                            let ty = self.subst(f.ty, &args);
+                            let k = self.keep_type(ty, left)?;
+                            out.push((f, k));
+                        }
+                        Kept::Object(out)
+                    }
+                    false => Kept::Named(self.kept_name(d)?, self.all_kept(&args, left)?),
+                }
+            }
+        })
+    }
+
+    /// `t` as the recursive union alias it is, if it is one.
+    fn recursive_kept(&mut self, t: TyId, left: &mut u32) -> Option<Kept> {
+        let union = |k: &TyKind| matches!(k, TyKind::Adt(..) | TyKind::Option(..));
+        if !union(self.ty.kind(t)) {
+            return None;
+        }
+        let plain = self.recursive_unions.iter();
+        let plain = plain.filter_map(|(&a, &u)| Some((a, vec![], u?)));
+        let generic = self.recursive_union_insts.iter();
+        let generic = generic.map(|((a, args), &u)| (*a, args.clone(), u));
+        // Two aliases of one union are one type: the first declared, in every check.
+        let (alias, args, u) = (plain.chain(generic))
+            .filter(|&(.., u)| u == t || self.ty.core(u) == Some(t))
+            .min_by_key(|&(a, _, u)| (u != t, a))?;
+        Some(Kept::Alias {
+            alias,
+            args: self.all_kept(&args, left)?,
+            whole: u == t,
+        })
+    }
+
+    fn boxed(&mut self, t: TyId, left: &mut u32) -> Option<Box<Kept>> {
+        self.keep_type(t, left).map(Box::new)
+    }
+
+    fn all_kept(&mut self, ts: &[TyId], left: &mut u32) -> Option<Vec<Kept>> {
+        ts.iter().map(|&t| self.keep_type(t, left)).collect()
+    }
+
+    /// The qualified name of type `d`. The std module of one loaded only during this check is
+    /// asked for up front: the next check collects the fields before it would load it.
+    fn kept_name(&mut self, d: DefId) -> Option<String> {
+        let (name, module) = match self.info.get(d.0 as usize)? {
+            DefInfo::Adt(a) => (a.qual_name.clone(), Some(a.module)),
+            DefInfo::Enum(e) => (e.qual_name.clone(), None),
+            DefInfo::Iface(i) => (i.qual_name.clone(), Some(i.module)),
+            _ => return None,
+        };
+        let added = (self.added_defs.iter()).any(|&(from, to)| (from..to).contains(&d.0));
+        let std = module.map(|m| &self.modules[m]).filter(|m| m.is_std);
+        if let (true, Some(m), Some(l)) = (added, std, self.loads) {
+            l.kept.refuse_served(&m.path);
+        }
+        Some(name)
+    }
+
+    /// The type kept as `k`, in this check. `None`: this check doesn't have a type it names.
+    fn read_kept(&mut self, k: &Kept, module: usize) -> Option<TyId> {
+        let kind = match k {
+            Kept::Plain(k) => k.clone(),
+            Kept::Named(n, args) => {
+                let d = self.kept_def(n, |i| matches!(i, DefInfo::Adt(_) | DefInfo::Enum(_)))?;
+                TyKind::Adt(d, self.all_read_kept(args, module)?)
+            }
+            Kept::Iface(n, args) => {
+                let d = self.kept_def(n, |i| matches!(i, DefInfo::Iface(_)))?;
+                TyKind::Dyn(d, self.all_read_kept(args, module)?)
+            }
+            Kept::Object(fields) => {
+                let mut out = vec![];
+                for (f, k) in fields {
+                    let ty = self.read_kept(k, module)?;
+                    out.push(ShapeField { ty, ..f.clone() });
+                }
+                return Some(self.anon_type_with(&out, module));
+            }
+            Kept::Union(ms) => {
+                let ms = self.all_read_kept(ms, module)?;
+                return Some(self.union_of(&ms, false, Span::DUMMY));
+            }
+            Kept::Alias { alias, args, whole } => {
+                let args = self.all_read_kept(args, module)?;
+                let t = self.recursive_union(*alias, args, Span::DUMMY)?;
+                return match whole {
+                    true => Some(t),
+                    false => self.ty.core(t),
+                };
+            }
+            Kept::Array(e) => TyKind::Array(self.read_kept(e, module)?),
+            Kept::Map(k, v) => TyKind::Map(self.read_kept(k, module)?, self.read_kept(v, module)?),
+            Kept::Tuple(ts) => TyKind::Tuple(self.all_read_kept(ts, module)?),
+            Kept::Option(t, n) => TyKind::Option(self.read_kept(t, module)?, *n),
+            Kept::Promise(v, e) => {
+                TyKind::Promise(self.read_kept(v, module)?, self.read_kept(e, module)?)
+            }
+            Kept::Shared(t) => TyKind::Shared(self.read_kept(t, module)?),
+            Kept::Ptr(t) => TyKind::Ptr(self.read_kept(t, module)?),
+            Kept::Fn {
+                params,
+                ret,
+                throws,
+                rest,
+            } => TyKind::FnPtr {
+                params: self.all_read_kept(params, module)?,
+                ret: self.read_kept(ret, module)?,
+                throws: self.read_kept(throws, module)?,
+                rest: *rest,
+            },
+        };
+        Some(self.ty.intern(kind))
+    }
+
+    fn all_read_kept(&mut self, ks: &[Kept], module: usize) -> Option<Vec<TyId>> {
+        ks.iter().map(|k| self.read_kept(k, module)).collect()
+    }
+
+    /// The type definition named `name` that `is` accepts.
+    fn kept_def(&self, name: &str, is: impl Fn(&DefInfo) -> bool) -> Option<DefId> {
+        let named = |i: &DefInfo| match i {
+            DefInfo::Adt(a) => a.qual_name == name && a.kind != AdtKind::Anon,
+            DefInfo::Enum(e) => e.qual_name == name && !e.is_union,
+            DefInfo::Iface(i) => i.qual_name == name,
+            _ => false,
+        };
+        let at = (self.info.iter()).position(|i| is(i) && named(i))?;
+        Some(DefId(at as u32))
+    }
+}

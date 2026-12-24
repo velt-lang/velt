@@ -71,11 +71,22 @@ impl FnLower<'_, '_> {
                 let s = self.share_value(v, sty);
                 self.own_value(s, sty)
             }
+            false if frozen => self.frozen_read(scrutinee),
             false => self.expr(scrutinee),
         };
         let svt = self.cx.ty(sty);
         let sp = self.place_of(v, sty);
-        let moved_local = matches!(&scrutinee.kind,
+        // What the scrutinee reads: a variable seen as another type (`T[] | undefined` as
+        // `readonly T[] | undefined`) is the same value (#6150).
+        let mut read = scrutinee;
+        while let hir::ExprKind::Upcast(x) = &read.kind {
+            let (from, to) = (self.sub(x.ty), self.sub(read.ty));
+            if self.part_copy_upcast(read) || self.upcast_slot(from, to).is_some() {
+                break;
+            }
+            read = x;
+        }
+        let moved_local = matches!(&read.kind,
             hir::ExprKind::Local(id, UseMode::Move) if self.info[id.0 as usize].droppable);
         // A part moved out of a variable that owns it (`v!` of a narrowed `T[] | U[] |
         // undefined` parameter on its last use) is the match's, as `consume` takes it: its
@@ -84,7 +95,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Local(id, _) => self.info[id.0 as usize].droppable,
             _ => false,
         };
-        let moved_part = match &scrutinee.kind {
+        let moved_part = match &read.kind {
             hir::ExprKind::UnwrapSome(x, UseMode::Move) => payload_of(x),
             hir::ExprKind::UnwrapVariant {
                 expr,
@@ -93,12 +104,17 @@ impl FnLower<'_, '_> {
             } => payload_of(expr),
             _ => false,
         };
-        let owned = moved_local || moved_part || self.take_temp(&sp);
+        let owned =
+            moved_local || moved_part || self.take_temp(&sp) || self.moves_field_out(read, sty);
         // A reference `Atomic`'s `load` is borrowed (atomic_ref.rs): what an arm binds by move
         // (`a.load()!`, `a.load() ?? d`) refers to it without owning it, and a consumer that
         // keeps it counts it (`consume`).
-        if !owned && self.is_ref_load(scrutinee) {
-            arms.iter().for_each(|a| self.borrow_bindings(&a.pat));
+        // Nor does it own what lies in a frozen value, which stays where it is: what an arm binds
+        // by move (a `string | undefined` converted to `string | null | undefined` at its last
+        // use) is frozen as well, so a consumer copies it (frozen.rs).
+        if !owned && (frozen || self.is_ref_load(scrutinee)) {
+            arms.iter()
+                .for_each(|a| self.borrow_bindings(&a.pat, frozen));
         }
         // A moved-from local may be reassigned inside an arm: match on a private copy.
         let sp = if moved_local && svt != Ty::Unit {
@@ -165,6 +181,35 @@ impl FnLower<'_, '_> {
         self.owned_result(res, ty)
     }
 
+    /// Does `x`, of type `ty`, move a field out of a variable that owns it (`"k" in o.f`, or
+    /// `o.f!`, as the last use of `o`, whose arm converts the function to an `any`)? Then it is the match's, as a part
+    /// is (#5046). What lies in a counted object, a shared cell or a frozen value stays there.
+    fn moves_field_out(&mut self, x: &hir::Expr, ty: TyId) -> bool {
+        use hir::ExprKind as K;
+        let (K::Field { mode, .. } | K::UnwrapSome(_, mode) | K::UnwrapVariant { mode, .. }) =
+            &x.kind
+        else {
+            return false;
+        };
+        if *mode != UseMode::Move {
+            return false;
+        }
+        let mut base = x;
+        while let K::Field { base: b, .. }
+        | K::UnwrapSome(b, _)
+        | K::UnwrapVariant { expr: b, .. } = &base.kind
+        {
+            base = b;
+        }
+        let K::Local(id, _) = base.kind else {
+            return false;
+        };
+        self.info[id.0 as usize].droppable
+            && !self.frozen_root(x)
+            && !self.through_counted(x, ty)
+            && !self.in_shared_cell(x)
+    }
+
     /// The rest of a matched arm (its bindings are bound, in the arm's scope): take ownership
     /// of what it moved out, evaluate the body into the result, close the scope, go to `join`.
     fn arm_body(&mut self, a: &hir::Arm, cx: &ArmCx) {
@@ -182,17 +227,25 @@ impl FnLower<'_, '_> {
         self.goto(cx.join);
     }
 
-    /// The bindings by move of `pat`, which matches a value nothing owns: they borrow it.
-    fn borrow_bindings(&mut self, pat: &Pat) {
+    /// The bindings by move of `pat`, which matches a value nothing owns: they borrow it, and are
+    /// frozen when it is.
+    fn borrow_bindings(&mut self, pat: &Pat, frozen: bool) {
         use hir::PatKind as P;
         match &pat.kind {
-            P::Binding(id, UseMode::Move) => self.info[id.0 as usize].droppable = false,
-            P::Variant { args: ps, .. } | P::Tuple(ps) | P::Or(ps) => {
-                ps.iter().for_each(|p| self.borrow_bindings(p))
+            P::Binding(id, UseMode::Move) => {
+                self.info[id.0 as usize].droppable = false;
+                if frozen {
+                    self.frozen.insert(*id);
+                }
             }
-            P::Adt { fields } => fields.iter().for_each(|(_, p)| self.borrow_bindings(p)),
-            P::Array { elems, .. } => elems.iter().for_each(|p| self.borrow_bindings(p)),
-            P::Some(p) => self.borrow_bindings(p),
+            P::Variant { args: ps, .. } | P::Tuple(ps) | P::Or(ps) => {
+                ps.iter().for_each(|p| self.borrow_bindings(p, frozen))
+            }
+            P::Adt { fields } => fields
+                .iter()
+                .for_each(|(_, p)| self.borrow_bindings(p, frozen)),
+            P::Array { elems, .. } => elems.iter().for_each(|p| self.borrow_bindings(p, frozen)),
+            P::Some(p) => self.borrow_bindings(p, frozen),
             _ => {}
         }
     }

@@ -1,0 +1,23 @@
+{ a: 2, c: 3 } 3
+true: the value of 'b' is not a number (it is a string): the object is a Record<string, number>
+wrote b
+true: the value of 'b' is not a number (it is null): the object is a Record<string, number>
+true: the value of 'q' is not a number (it is undefined): the object is a Record<string, number>
+true: the value of 'q' is not a number (it is an object): the object is a Record<string, number>
+true: the value of 'q' is not a number (it is an object): the object is a Record<string, number>
+true: the value of 'q' is not a number (it is a boolean): the object is a Record<string, number>
+{ a: 2, c: 3, b: 5 } a,c,b
+ok t
+the value of 'k' is not a string (it is a number): the object is a Record<string, string>
+the value of 'k' is not a string (it is an object): the object is a Record<string, string>
+ok 1
+the value of 'k' is not an object { v: number } (it is a string): the object is a Record<string, { v: number }>
+the value of 'k' is not an object { v: number } (it is a number): the object is a Record<string, { v: number }>
+ok 2
+the value of 'k' is not a number[] (it is a string): the object is a Record<string, number[]>
+ok 1
+ok null
+the value of 'k' is not a number | null (it is a string): the object is a Record<string, number | null>
+async true
+tmpl 5
+true false 1

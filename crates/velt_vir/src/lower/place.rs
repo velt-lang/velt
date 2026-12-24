@@ -7,11 +7,12 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, LocalId, Pat, PatKind, TyId, TyKind, UseMode};
 
+use super::array_view_index::Reach;
 use super::async_fn::BoxHold;
+use super::instance_unions::VariantAt;
 use super::operand::proj;
-use super::types::VariantAt;
 use super::{ice, unit, FnLower};
-use crate::vir::{Operand, Place, Proj, Ty};
+use crate::vir::{Operand, Place, Proj, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// Place of field `index` of a value of concrete type `ty` stored at `base`.
@@ -181,7 +182,24 @@ impl FnLower<'_, '_> {
         self.cx.is_unit(field)
     }
 
+    /// The element `base[index]`. An array of `never` has none (`xs[0]` of a `never[]`): the
+    /// read stops as one out of bounds, and an element a cast let in is no value of the type
+    /// the read is used as, so it stops too.
     pub(super) fn index_expr(&mut self, base: &hir::Expr, index: &hir::Expr) -> Operand {
+        let v = self.element(base, index);
+        let bty = self.sub(base.ty);
+        // (A shared body's placeholder stands for no `never`: that has no layout to share.)
+        let never = !self.cx.mentions_ph(bty)
+            && matches!(self.cx.kind(bty), TyKind::Array(e) if self.cx.is_never(e));
+        if !never || self.dead() {
+            return v;
+        }
+        self.panic_msg("TypeError: a value of type `never` was read");
+        self.terminate(Terminator::Unreachable);
+        unit()
+    }
+
+    fn element(&mut self, base: &hir::Expr, index: &hir::Expr) -> Operand {
         let bty = self.sub(base.ty);
         self.note_index_use(base, index, false);
         let mut pre_i = None;
@@ -208,16 +226,19 @@ impl FnLower<'_, '_> {
                 };
                 let v = self.index_base(base, index, hold, frozen);
                 let arr = self.place_of(v, bty);
-                if let Some(p) = self.view_index_elem(&arr, bty, index, None, None) {
+                if let Some(p) = self.view_index_elem(&arr, bty, index, None, Reach::Read) {
                     return Operand::Copy(p);
                 }
-                let (arr, i) = self.index_content(&arr, bty, index, None, None);
+                let (arr, i) = self.index_content(&arr, bty, index, None, Reach::Read);
                 pre_i = i;
                 arr
             }
         };
         let i = pre_i.unwrap_or_else(|| self.expr(index));
         let ity = self.vty(index.ty);
+        if self.undefined_past_end(bty) {
+            return Operand::Copy(self.elem_or_undefined(&arr, bty, i, ity));
+        }
         Operand::Copy(self.elem_place_checked(&arr, bty, i, ity))
     }
 
@@ -294,14 +315,14 @@ impl FnLower<'_, '_> {
     /// rooted at a local): a call since the test may have changed the field, so its variant is
     /// checked again, as `check_narrowed_field` checks a narrowed nullable field.
     fn check_narrowed_variant(&mut self, inner: &hir::Expr, p: &Place, ety: TyId, at: VariantAt) {
-        let VariantAt::Index(i) = at else {
+        if at == VariantAt::Whole {
             return;
-        };
+        }
         if unwrap_root(inner).is_some() || self.dead() {
             return;
         }
         let fail = self.new_block();
-        self.test_variant(i, &[], p, ety, fail);
+        self.test_variant_at(at, &[], p, ety, fail);
         let ok = self.new_block();
         self.goto(ok);
         self.switch_to(fail);
@@ -358,10 +379,7 @@ impl FnLower<'_, '_> {
         let at = self.variant_at(inner.ty, variant, ety);
         if mode == UseMode::Move && self.through_counted(inner, ety) {
             let v = self.unwrap_variant(inner, variant, UseMode::Borrow);
-            let pty = match at {
-                VariantAt::Index(i) => self.cx.variant_tys(ety, i)[0],
-                VariantAt::Whole => ety,
-            };
+            let pty = self.variant_ty(ety, at);
             let s = self.share_value(v, pty);
             return self.own_value(s, pty);
         }
@@ -373,17 +391,40 @@ impl FnLower<'_, '_> {
         let v = self.expr(inner);
         let p = self.place_of(v, ety);
         self.check_narrowed_variant(inner, &p, ety, at);
-        let (payload, pty) = match at {
-            VariantAt::Index(i) => self.variant_part(&p, ety, i, 0),
-            // The union collapsed to this member: the value itself.
-            VariantAt::Whole => (p.clone(), ety),
-        };
+        let (payload, pty) = self.variant_place(&p, ety, at);
         if self.cx.is_unit(pty) {
             // A zero-sized payload (a literal member like `"mid"`) has no field to read.
             return unit();
         }
         self.move_payload(inner, &p, &payload, pty, mode)
             .unwrap_or(Operand::Copy(payload))
+    }
+
+    /// The payload of the variant at `at` of the union `ty` at `p`, and its type.
+    fn variant_place(&mut self, p: &Place, ty: TyId, at: VariantAt) -> (Place, TyId) {
+        match at {
+            VariantAt::Index(i) => self.variant_part(p, ty, i, 0),
+            // The union collapsed to this member: the value itself.
+            VariantAt::Whole => (p.clone(), ty),
+            VariantAt::Nothing => (p.clone(), self.variant_ty(ty, at)),
+            VariantAt::Present(i) => {
+                let (payload, inner) = self.present_part(p, ty);
+                self.variant_place(&payload, inner, VariantAt::in_payload(i))
+            }
+        }
+    }
+
+    /// The type of the payload of the variant at `at` of the union `ty`.
+    fn variant_ty(&mut self, ty: TyId, at: VariantAt) -> TyId {
+        match (at, self.cx.kind(ty)) {
+            (VariantAt::Index(i), _) => self.cx.variant_tys(ty, i)[0],
+            (VariantAt::Whole, _) => ty,
+            (VariantAt::Nothing, _) => self.cx.intern(TyKind::Unit),
+            (VariantAt::Present(i), TyKind::Option(inner, _)) => {
+                self.variant_ty(inner, VariantAt::in_payload(i))
+            }
+            (VariantAt::Present(_), _) => ice("the payload of a non-option type"),
+        }
     }
 
     /// Moving the payload out of an option / union moves all it owns: a local the payload
@@ -442,7 +483,9 @@ impl FnLower<'_, '_> {
         match &e.kind {
             // A view's (or a typed proxy's) field holding an object: read once, through the
             // trap, and written into (`proxy_field_root`).
-            K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_index(e, out),
+            K::Field { .. } | K::UnwrapVariant { .. } if self.proxy_field_root(e) => {
+                self.proxy_root_index(e, out)
+            }
             K::Field { .. } if self.tuple_rest_array_indices(e, out) => {}
             K::Field { base, .. }
             | K::UnwrapSome(base, _)
@@ -482,7 +525,9 @@ impl FnLower<'_, '_> {
             K::Global(d) if self.is_static_atomic(*d) => self
                 .static_atomic(*d)
                 .unwrap_or_else(|| ice("static atomic")),
-            K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_place(e, pre),
+            K::Field { .. } | K::UnwrapVariant { .. } if self.proxy_field_root(e) => {
+                self.proxy_root_place(e, pre)
+            }
             K::Field { base, .. } if self.tuple_rest_part(base) => self.tuple_rest_place(e, pre),
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
@@ -494,10 +539,8 @@ impl FnLower<'_, '_> {
                     .then(|| self.unset_message(base, bty, *index));
                 self.note_member_use(base, bty, *index, target);
                 let bp = self.place_expr_with(base, pre);
-                if !self.captured_root(base) {
-                    self.field_target_barrier(&bp, bty, *index);
-                }
-                let fp = self.field_place(&bp, bty, *index);
+                let barrier = !self.captured_root(base);
+                let fp = self.field_target(&bp, bty, *index, barrier, target);
                 if let Some(msg) = test {
                     let fty = self.cx.member_ty(bty, *index);
                     self.test_unset(fp.clone(), fty, &msg);
@@ -513,7 +556,11 @@ impl FnLower<'_, '_> {
                 if !self.captured_root(base) {
                     self.target_barrier(&arr, bty);
                 }
-                self.index_target(&arr, bty, index, pre.pop_front(), mark, e.span)
+                let reach = match set {
+                    true => Reach::Store(mark),
+                    false => Reach::Through(mark),
+                };
+                self.index_target(&arr, bty, index, pre.pop_front(), reach, e.span)
             }
             K::UnwrapSome(inner, _) => {
                 let oty = self.sub(inner.ty);
@@ -527,14 +574,11 @@ impl FnLower<'_, '_> {
                 let p = self.place_expr_with(expr, pre);
                 let at = self.variant_at(expr.ty, *variant, ety);
                 self.check_narrowed_variant(expr, &p, ety, at);
-                match at {
-                    VariantAt::Index(i) => self.variant_part(&p, ety, i, 0).0,
-                    VariantAt::Whole => p,
-                }
+                self.variant_place(&p, ety, at).0
             }
             K::Downcast(inner) => {
                 let p = self.place_expr_with(inner, pre);
-                self.downcast_place(p, inner.ty)
+                self.downcast_place(p, (inner.ty, e.ty))
             }
             _ => {
                 let v = match pre.pop_front() {

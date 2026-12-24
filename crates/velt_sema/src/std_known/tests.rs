@@ -67,8 +67,9 @@ fn blank(file: velt_common::FileId) -> crate::SourceModule {
     crate::SourceModule {
         path: String::new(),
         is_std: false,
-        is_dependency: false,
+        package: None,
         extra: false,
+        worker_class: Default::default(),
         file,
         ast: velt_syntax::parse_file(file, "").0,
         imports: vec![],
@@ -96,8 +97,9 @@ fn load(src: &str) -> programs::Loaded {
         l.modules.push(crate::SourceModule {
             path: path.to_string(),
             is_std: true,
-            is_dependency: false,
+            package: None,
             extra: false,
+            worker_class: Default::default(),
             file,
             ast,
             imports: (import.into_iter())
@@ -306,8 +308,41 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
             "an object without a prototype",
             "function main() { const o: Record<string, number> = Object.create(null); o[\"a\"] = 1; console.log(o[\"a\"]); }",
         ),
+        (
+            "a C function that is given a function",
+            "import { CFunction } from \"velt/ffi\";\ndeclare c(\"c\") function atexit(f: CFunction<() => void>): i32;\nfunction main() {}",
+        ),
+        (
+            "a C function that gives one, in a generic type",
+            "import { CFunction, Out } from \"velt/ffi\";\ndeclare c(\"c\") function find(f: Out<CFunction<() => void> | null>): i32;\nfunction main() {}",
+        ),
+        (
+            "a C function, and a name for a pointer to a function",
+            "import { CFunction, Ptr } from \"velt/ffi\";\ndeclare c(\"c\") function put(p: Ptr<void>): i32;\nfunction main() {}",
+        ),
+        (
+            "a C function, and all of the module that has them",
+            "import * as ffi from \"velt/ffi\";\ndeclare c(\"c\") function put(p: ffi.Ptr<void>): i32;\nfunction main() {}",
+        ),
+        (
+            "a C function, and an exported one",
+            "import { export as exported, Ptr } from \"velt/ffi\";\ndeclare c(\"c\") function put(p: Ptr<void>): i32;\n@exported(\"mine\") function mine(): void {}\nfunction main() {}",
+        ),
     ] {
         assert_eq!(skipped(src, &known), Vec::<String>::new(), "{why}");
+    }
+    // What std can't come to run changes nothing.
+    for (why, src) in [
+        (
+            "an `extend` block of the program's own class",
+            "class Mine { n = 1; }\nextend Mine { twice(): number { return this.n * 2; } }\nfunction main() { console.log(new Mine().twice()); }",
+        ),
+        (
+            "C functions given numbers, pointers and places for them",
+            "import { CString, Out, Ptr } from \"velt/ffi\";\ndeclare c type db;\ndeclare c(\"c\") function open(name: CString, db: Out<Ptr<db> | null>): i32;\ndeclare c(\"c\") function step(db: Ptr<db>, n: i64): Ptr<u8> | null;\nfunction main() {}",
+        ),
+    ] {
+        assert_eq!(skipped(src, &known), all, "{why}");
     }
     // A class of the program that extends one of std's, wherever it is declared: what calls its
     // methods is looked at.

@@ -1,0 +1,70 @@
+// Disposes of cyclic garbage that give a part of it to another member: an array both then hold, and
+// a closure that captures a member. A collection does not look into either, so the objects they
+// refer to stay allocated; nothing stops the program, and no dispose runs twice. Node runs no
+// dispose for garbage: there is no Node twin.
+let runs = 0;
+let twice = 0;
+
+class Shares {
+  next: Shares | null = null;
+  xs: Shares[] = [];
+  times = 0;
+
+  [Symbol.dispose](): void {
+    runs++;
+    this.times++;
+    if (this.times > 1) {
+      twice++;
+    }
+    if (this.next !== null) {
+      this.next.xs = this.xs;
+    }
+  }
+}
+
+class Captures {
+  next: Captures | null = null;
+  n = 1;
+  f: () => number = () => 0;
+  times = 0;
+
+  [Symbol.dispose](): void {
+    runs++;
+    this.times++;
+    if (this.times > 1) {
+      twice++;
+    }
+    const other = this.next;
+    if (other !== null) {
+      this.f = () => other.n;
+    }
+  }
+}
+
+function shares(): void {
+  const a = new Shares();
+  const b = new Shares();
+  a.next = b;
+  b.next = a;
+  a.xs = [b];
+  b.xs = [a];
+}
+
+function captures(): void {
+  const a = new Captures();
+  const b = new Captures();
+  a.next = b;
+  b.next = a;
+}
+
+function main(): void {
+  for (const make of [shares, captures]) {
+    runs = 0;
+    for (let i = 0; i < 20000; i++) {
+      make();
+    }
+    console.log(runs > 0, twice);
+  }
+}
+
+main();

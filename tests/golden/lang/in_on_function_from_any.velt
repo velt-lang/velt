@@ -1,0 +1,107 @@
+// check: no leaks
+// `"key" in f` where `f` was made from an `any`: a function with properties (`Object.assign`) held as
+// `any` and converted to a function type is the one object it was, properties and identity
+// included (#5477).
+type Getter = () => unknown;
+type Key = string | Getter;
+
+function isServer(key: Key): boolean {
+  return typeof key === "function" && ("__stamp" in key || "__key" in key);
+}
+
+const conv: any = () => 5;
+const back = conv as () => number;
+console.log(back(), isServer("a"), isServer(() => 1), isServer(back));
+
+const stamped = Object.assign(() => "b", { __key: "k" });
+const held: any = stamped;
+const same: () => string = held;
+const other = held as Getter;
+console.log(
+  "__key" in same,
+  "__key" in other,
+  "nope" in other,
+  isServer(held),
+  isServer(same),
+  isServer(other),
+  same(),
+  other(),
+);
+console.log(same === held, other === held, (other as any).__key);
+
+const written: any = () => 1;
+const before = written as Getter;
+written.__stamp = true;
+console.log(isServer(before), isServer(written as () => number));
+delete written.__stamp;
+console.log(isServer(before));
+
+const list: any[] = [held, () => 1, stamped];
+console.log(list.map((f) => isServer(f as Getter)).join(), list.map((f) => isServer(f)).join());
+
+const byName = new Map<string, any>([
+  ["a", Object.assign((x: number) => x, { __key: "k" })],
+  ["b", (x: number) => x],
+]);
+for (const [name, f] of byName) {
+  const typed = f as (x: number) => number;
+  console.log(name, "__key" in typed, typed(3));
+}
+
+type Options = { key?: Key; run: Getter };
+const raw: any = {
+  key: Object.assign(() => 1, { __key: "q" }),
+  run: Object.assign(() => 2, { __stamp: 1 }),
+};
+const options = raw as Options;
+console.log(
+  options.key !== undefined && isServer(options.key),
+  "__stamp" in options.run,
+  "__key" in options.run,
+);
+
+class Holder {
+  fn: Getter;
+  constructor(f: any) {
+    this.fn = f;
+  }
+  has(): boolean {
+    return "__key" in this.fn;
+  }
+}
+
+console.log(new Holder(Object.assign(() => 1, { __key: 1 })).has(), new Holder(() => 1).has());
+
+async function load(): Promise<number> {
+  return 1;
+}
+
+const server: any = Object.assign(load, { __stamp: true });
+const call = server as () => Promise<number>;
+console.log("__stamp" in call);
+call().then((v) => console.log(v));
+
+// A function in a field of a local whose last use is the test goes with it.
+type Job = { run: () => number; name: string };
+
+function job(n: number): Job {
+  return { run: () => n, name: "job" + n };
+}
+
+function nested(n: number): boolean {
+  const o = { inner: { job: job(n) } };
+  return "__stamp" in o.inner.job.run;
+}
+
+function named(n: number): string {
+  const o = job(n);
+  const has = "__stamp" in o.run;
+  return o.name + has;
+}
+
+function first(n: number): boolean {
+  const pair: [() => number, string] = [() => n, "s" + n];
+  return "__stamp" in pair[0];
+}
+
+console.log(nested(1), named(2), first(3));

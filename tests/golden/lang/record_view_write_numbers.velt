@@ -1,0 +1,18 @@
+// A number written through a record view into a record of `f32` or `i64` values is converted.
+// check: no leaks
+const f: Record<string, f32> = { x: 1.5 };
+const fu: Record<string, unknown> = f;
+try {
+  fu.x = 2.5;
+} catch {
+  console.log("no");
+}
+console.log(f.x);
+const i: Record<string, i64> = { x: 1 };
+const iu: Record<string, unknown> = i;
+try {
+  iu.x = 7;
+} catch {
+  console.log("no");
+}
+console.log(i.x);

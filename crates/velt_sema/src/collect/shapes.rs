@@ -167,6 +167,7 @@ pub(crate) fn resolve_bounds(cx: &mut Ctx, gs: &[ast::GenericParam], env: &TyEnv
         let mut bounds = vec![];
         for b in &g.bounds {
             let ty = cx.resolve_type(b, env);
+            let ty = cx.with_enum_members(ty, b, env);
             match as_bound(cx, ty) {
                 Some(Ok(bound)) => bounds.push(bound),
                 Some(Err(ty)) => {
@@ -220,6 +221,20 @@ pub(crate) fn iface_bound(cx: &mut Ctx, t: &ast::TypeExpr, env: &TyEnv) -> Optio
     let ty = cx.resolve_type(t, env);
     match as_bound(cx, ty)? {
         Ok(b) => Some(b),
+        // TypeScript takes a class as the interface of its instances (`interface S extends
+        // Error`, `implements A`); Velt doesn't yet (#6342).
+        Err(ty) if cx.class_of(ty).is_some() => {
+            let tn = cx.display(ty);
+            let d = Diagnostic::error(
+                format!("`{tn}` is not an interface but a class: a class used as an interface is not supported yet (#6342)"),
+                t.span,
+            )
+            .with_note(format!(
+                "write the members you need out in an interface without `{tn}`, with a method, which the classes then `implements` (an interface of fields only is a data type, and no class instance is one)"
+            ));
+            cx.error(d);
+            None
+        }
         Err(ty) => {
             let tn = cx.display(ty);
             cx.err(format!("`{tn}` is not an interface"), t.span);
@@ -228,17 +243,26 @@ pub(crate) fn iface_bound(cx: &mut Ctx, t: &ast::TypeExpr, env: &TyEnv) -> Optio
     }
 }
 
-fn field_info(
-    cx: &mut Ctx,
+fn field_info<'m>(
+    cx: &mut Ctx<'m>,
     owner: DefId,
-    f: &ast::Field,
+    f: &'m ast::Field,
     env: &TyEnv,
     place: WeakPlace,
 ) -> FieldInfo {
     cx.decl_spelling += 1;
-    let (mut ty, mut weak) = cx.resolve_weak_annotation(&f.ty, env, place, &mut |cx, t, env| {
-        cx.resolve_field_type(t, env)
-    });
+    let untyped = crate::field_inference::unstated(f)
+        || (f.default.as_ref())
+            .is_some_and(|e| crate::field_inference::lacks_args(cx, env.module, &f.ty, e));
+    let (mut ty, mut weak) = match untyped {
+        true => {
+            let ty = crate::field_inference::field_type(cx, owner, env.module, f);
+            (ty, false)
+        }
+        false => cx.resolve_weak_annotation(&f.ty, env, place, &mut |cx, t, env| {
+            cx.resolve_field_type(t, env)
+        }),
+    };
     cx.decl_spelling -= 1;
     if weak && f.optional {
         cx.err("`weak` with `?` is not implemented yet (#3119)", f.ty.span);
@@ -423,14 +447,19 @@ fn base_class(cx: &mut Ctx, t: &ast::TypeExpr, kind: AdtKind, env: &TyEnv) -> Op
     Some(bt)
 }
 
-fn enum_shape(cx: &mut Ctx, d: DefId) {
-    let info = cx.enum_info(d).expect("ICE: enum");
-    let decl = info.decl.expect("ICE: enum decl");
-    let is_string = decl.variants.iter().any(|v| {
+/// Is `decl` a string enum: has a member a string value?
+pub(crate) fn is_string_enum(decl: &ast::EnumDecl) -> bool {
+    decl.variants.iter().any(|v| {
         v.discriminant
             .as_ref()
             .is_some_and(|e| const_str(e).is_some())
-    });
+    })
+}
+
+fn enum_shape(cx: &mut Ctx, d: DefId) {
+    let info = cx.enum_info(d).expect("ICE: enum");
+    let decl = info.decl.expect("ICE: enum decl");
+    let is_string = is_string_enum(decl);
     let mut variants: Vec<VariantInfo> = vec![];
     let mut next = 0i64;
     for v in &decl.variants {
@@ -546,11 +575,12 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
     let error_class = all.iter().any(|g| cx.plain_private(g.private_to, &g.name));
     let mut redefined = vec![];
     for f in own {
-        // `name` of an error class is `Error`'s accessor: a declaration `name: string;` is that
-        // (assignments go through it), one with an initializer (`name = "AppError"`) sets it
-        // with the class's other initializers.
+        // `name` of an error class is `Error`'s accessor (assignments go through it). A declaration
+        // with an initializer (`name = "AppError"`) sets it with the class's other initializers, and
+        // one without (`name: string;`) adds the property there, for the constructor to assign.
         if error_class && f.name == "name" {
-            if f.has_default && !f.optional {
+            let text = matches!(cx.ty.kind(f.declared), TyKind::Str | TyKind::Literal(_));
+            if !f.optional && (f.has_default || text) {
                 let i = all
                     .iter()
                     .position(|g| g.name == "#name" && cx.plain_private(g.private_to, &g.name))
@@ -562,9 +592,7 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                     init: None,
                     throws: vec![],
                 });
-            } else if !f.has_default
-                && !matches!(cx.ty.kind(f.declared), TyKind::Str | TyKind::Literal(_))
-            {
+            } else if !f.has_default && !text {
                 cx.err("`name` is inherited from `Error` as a `string`", f.span);
             }
             continue;
@@ -578,6 +606,16 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
             // Declared again with the same type and an initializer (`x: number = 2`): the
             // inherited field, which this class's initializer sets in its turn, as in JS.
             let g = &all[i];
+            // One field with two written types: what either takes, both do (`Promise<T>`, a
+            // function type written without `throws`).
+            let sites = (
+                cx.decl_site(f.span, f.declared),
+                cx.decl_site(g.span, g.declared),
+            );
+            if let (Some(a), Some(b)) = sites {
+                cx.site_flow(a, b);
+                cx.site_flow(b, a);
+            }
             if f.has_default
                 && !f.optional
                 && !g.optional
@@ -592,6 +630,29 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                     init: None,
                     throws: vec![],
                 });
+                continue;
+            }
+            // `constructor(public n: number)`: the constructor sets the inherited field.
+            if f.declared == g.declared
+                && g.private_to.is_none()
+                && f.private_to.is_none()
+                && is_param_property(cx, d, f.span)
+            {
+                // JavaScript defines the field first, without a value: an error's `message` is
+                // then one of its keys, as with an initializer (velt_vir `error_keys.rs`).
+                if error_class && f.name == "message" {
+                    redefined.push(crate::defs::Redefined {
+                        field: i,
+                        at: start,
+                        name: f.name.clone(),
+                        init: Some(crate::hir::Expr {
+                            kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Str(String::new())),
+                            ty: f.ty,
+                            span: f.span,
+                        }),
+                        throws: vec![],
+                    });
+                }
                 continue;
             }
             let base_ty = cx.display(g.declared);
@@ -614,6 +675,14 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
     a.own_fields_start = start;
     a.redefined = redefined;
     cx.laid_out.insert(d);
+}
+
+/// Is the field named at `span` one a parameter of class `d`'s constructor declares (the name is the
+/// parameter's)?
+fn is_param_property(cx: &Ctx, d: DefId, span: Span) -> bool {
+    let decl = cx.adt(d).and_then(|a| a.decl.get());
+    let ctor = decl.and_then(|t| t.constructor.as_ref());
+    ctor.is_some_and(|c| c.sig.params.iter().any(|p| p.name.span == span))
 }
 
 /// Type of a type definition applied to its own generic params (`Stack<T>` inside `Stack`).

@@ -52,8 +52,41 @@ function returned(x: f32): { a: number } {
   return o;
 }
 
+function mapped(xs: f32[], ns: number[]): void {
+  const v = xs.map((e) => Math.sqrt(e)).concat(ns.map((v) => v * 2));
+  const named = xs.map((e) => Math.sqrt(e)).concat(ns.map(twice));
+  console.log(v, named);
+}
+
+function twice(v: number): number {
+  return v * 2;
+}
+
+type Change = (v: number) => number;
+
+function parameter(xs: f32[], ns: number[], f: (v: number) => number): void {
+  console.log(xs.map((e) => Math.sqrt(e)).concat(ns.map(f)));
+}
+
+function aliased(xs: f32[], ns: number[], f: Change): void {
+  console.log(xs.map((e) => Math.sqrt(e)).concat(ns.map(f)));
+}
+
+function builtIn(xs: f32[], ns: number[]): void {
+  console.log(xs.map((e) => Math.sqrt(e)).concat(ns.map(Math.abs)));
+}
+
+function converted(xs: f32[], ns: number[]): void {
+  console.log(xs.map((e) => Math.sqrt(e)).concat(ns.map(Number)));
+}
+
 untouched(2, [2, 3]);
 pushed(2, 0.5, [2, 3]);
 added(2, 0.5);
 member(2, 0.5);
 console.log(returned(2));
+mapped([2, 3], [0.5]);
+parameter([2, 3], [0.5], twice);
+aliased([2, 3], [0.5], twice);
+builtIn([2, 3], [-0.5]);
+converted([2, 3], [0.5]);

@@ -224,7 +224,7 @@ impl FnLower<'_, '_> {
 
     /// The names of the fields of the object type `ty`, in the order its objects list them: a new
     /// `string[]`, which the caller drops.
-    fn own_names(&mut self, ty: TyId) -> Place {
+    pub(super) fn own_names(&mut self, ty: TyId) -> Place {
         let names: Vec<String> = match self.plain_adt(ty) {
             Some((d, _)) => (self.cx.adt_def(d).fields.iter())
                 .map(|f| f.name.clone())
@@ -695,7 +695,7 @@ impl FnLower<'_, '_> {
                 self.any_set_refuse(v, super::any_set::ST_FROZEN);
                 self.switch_to(absent);
             }
-            self.any_set_refuse(v, super::any_set::ST_MISSING);
+            self.any_set_refuse(v, super::any_set::ST_FROZEN_ADD);
             self.switch_to(no);
         }
         if !self.cx.hir.source_members().is_empty() {

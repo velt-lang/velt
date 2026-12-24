@@ -199,6 +199,66 @@ impl FnCx<'_, '_> {
         Ok(self.tested_downcast(h, &classes, target, span))
     }
 
+    /// `e as T` of a value `h` of a class that is no variable (`make() as B`, `xs[0] as B`, `o.a as
+    /// B`, #5632), where `T` is a subclass or a union of some, checked at run time as such a cast
+    /// of a variable: `h` is bound to one, another reference to it, so a field or an element stays
+    /// where it is. A nothing that `T` has too stays (`o.a as B | null`).
+    pub(super) fn any_base_class_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let core = |s: &Self, t: TyId| s.cx.ty.core(t).unwrap_or(t);
+        let (from, to) = (core(self, h.ty), core(self, target));
+        let kept = match (self.cx.ty.nothing_of(h.ty), self.cx.ty.nothing_of(target)) {
+            (None, _) => true,
+            (Some(n), Some(m)) => n == m || m == hir::Nothing::Both,
+            (Some(_), None) => false,
+        };
+        if !kept || !self.casts_down(from, to) {
+            return Err(h);
+        }
+        let h = self.share_if_place(h);
+        let mut cast = |s: &mut Self, v: hir::Expr| {
+            let down = s.with_temp("<cast>", v, span, span, |s, v| {
+                (s.class_downcast_cast(v, to, Want::Move, span))
+                    .or_else(|| s.class_union_downcast(v, to, Want::Move, span))
+                    .unwrap_or_else(|| s.error_expr(span))
+            });
+            s.try_coerce(down, target)
+        };
+        match self.cx.ty.nothing_of(h.ty) {
+            Some(_) => self.by_state_with(h, target, None, &mut cast),
+            None => cast(self, h),
+        }
+    }
+
+    /// Is `to` a subclass of class `from` that a value of it can be tested for, or a union of
+    /// such?
+    fn casts_down(&mut self, from: TyId, to: TyId) -> bool {
+        let Some((from_class, _)) = self.cx.class_of(from) else {
+            return false;
+        };
+        let union = self.cx.union_members(to);
+        let one = union.is_none();
+        union.unwrap_or_else(|| vec![to]).into_iter().all(|m| {
+            let Some((class, args)) = self.cx.class_of(m) else {
+                return false;
+            };
+            if class == from_class || !self.cx.class_extends(class, from_class) {
+                return false;
+            }
+            match self.instance_kind(from, class) {
+                Ok(Instance::Maybe(narrowed)) if narrowed == m => true,
+                Ok(Instance::Maybe(_)) if one => {
+                    self.erased_args(class, Some(from_class), &mut vec![None; args.len()])
+                }
+                _ => false,
+            }
+        })
+    }
+
     /// The class `target` is, or those of the union it is, each with its type: when each is a
     /// subclass of `from`, the class of type `ty`, which `instanceof` narrows `ty` to.
     fn subclass_members(
@@ -484,6 +544,9 @@ impl FnCx<'_, '_> {
             }
         }
         if alts.is_empty() {
+            if let Some(whole) = self.assigned_whole(&s) {
+                return self.class_test(whole, class, span);
+            }
             self.never_instance(sty, class, span);
             return None;
         }
@@ -494,8 +557,23 @@ impl FnCx<'_, '_> {
         Some(self.bool_match(s, yes, span))
     }
 
+    /// `s`, a union local read as the member assigned to it, as the whole union: TypeScript
+    /// takes a test of it for another member's class (`const y: A | B = x as A`, then
+    /// `y instanceof B`).
+    fn assigned_whole(&self, s: &hir::Expr) -> Option<hir::Expr> {
+        let hir::ExprKind::UnwrapVariant { expr, .. } = &s.kind else {
+            return None;
+        };
+        let mut root = expr;
+        while let hir::ExprKind::UnwrapSome(expr, _) = &root.kind {
+            root = expr;
+        }
+        let held = matches!(root.kind, hir::ExprKind::Local(l, _) if self.holds_assigned_member(l));
+        held.then(|| (**expr).clone())
+    }
+
     /// A generic class whose type arguments `t` does not determine.
-    fn undetermined_args(&mut self, t: TyId, class: DefId, span: Span) {
+    pub(super) fn undetermined_args(&mut self, t: TyId, class: DefId, span: Span) {
         let (cn, tn) = (self.class_def_name(class), self.cx.display(t));
         // The base class or interface `t` names, how `class` relates to it, and whether it has
         // type parameters to pass on.

@@ -533,6 +533,7 @@ impl PB {
             counted_objects: Vec::new(),
             assigned_objects: Default::default(),
             unset_fields: Default::default(),
+            kept_closures: Default::default(),
             freezable: Default::default(),
             disposed_explicitly: Default::default(),
             changes_held: Default::default(),
@@ -542,8 +543,10 @@ impl PB {
             weak_crossed: Default::default(),
             key_orders: Default::default(),
             literal_orders: Default::default(),
+            arrow_defaults: Default::default(),
             glue_bodies: Default::default(),
             null_proto_records: false,
+            void_members_kept: false,
             fn_shapes: Default::default(),
             record_fills: false,
             module_state: None,
@@ -557,6 +560,7 @@ impl PB {
             any_calls_throw: false,
             proxy_field_errors: false,
             any_generators: false,
+            closes_delegates: false,
             object: None,
             function: None,
             unknown: None,
@@ -584,7 +588,9 @@ impl PB {
             added_keys: Default::default(),
             extra_keys: Default::default(),
             extra_sources: Default::default(),
+            any_rejecting: Default::default(),
             source_members: Default::default(),
+            symbol_members: Default::default(),
         }
     }
 }

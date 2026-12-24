@@ -15,6 +15,7 @@ mod cast_types;
 mod declare_forms;
 mod decorators;
 mod default_exports;
+pub(crate) mod default_types;
 mod expr;
 mod field_types;
 mod fn_exprs;
@@ -27,8 +28,10 @@ mod items;
 mod jsx;
 mod members;
 mod namespaces;
+mod new_target;
 mod num_arrays;
-mod optional_types;
+mod object_accessors;
+pub(crate) mod optional_types;
 mod param_patterns;
 mod param_props;
 mod paren_match;
@@ -116,6 +119,9 @@ pub(crate) struct Parser<'a> {
     /// The abstract setter of the abstract property just parsed (`members::abstracts`), for
     /// the class body to add after its getter.
     abstract_setter: Option<Method>,
+    /// The name of the field just read that has `override`, for the class to check that it
+    /// extends one.
+    override_field: Option<Span>,
     /// How many `static { … }` blocks the file has had so far: each is named by its number
     /// (`static_blocks`), which formatting does not change.
     static_blocks: u32,
@@ -165,6 +171,8 @@ pub(crate) struct Parser<'a> {
     /// The `this: T` parameter of the parameter list parsed last (`parse_this_param`): its span
     /// and `T`.
     this_param: Option<(Span, TypeExpr)>,
+    /// The class whose members are being parsed, as a type, where `this` is an instance of it.
+    class_type: Option<TypeExpr>,
     /// The value of the object-literal property being parsed is a function expression
     /// (`{ get: function () { ... } }`), whose `this` TypeScript types as the literal.
     fn_in_object: bool,
@@ -173,6 +181,8 @@ pub(crate) struct Parser<'a> {
     /// The block parsed next is a function body (`parse_fn_body`): a `var` may be declared
     /// directly in it.
     fn_body_next: bool,
+    /// In a constructor's body, outside the functions in it (`new_target`).
+    in_ctor: bool,
     /// The next type reference is an expression's (`new Map<K, V>()`) or a heritage clause's
     /// (`extends Base<T>`): its type arguments may start on the next line
     /// (`parse_named_type_with`).
@@ -219,12 +229,15 @@ impl<'a> Parser<'a> {
             default_overloads: false,
             typescript: false,
             abstract_setter: None,
+            override_field: None,
             static_blocks: 0,
             accessor_type: None,
             this_param: None,
+            class_type: None,
             fn_in_object: false,
             first_this_param: None,
             fn_body_next: false,
+            in_ctor: false,
             type_args_any_line: false,
             var_ok: false,
             stmt_start: 0,

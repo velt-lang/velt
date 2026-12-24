@@ -428,8 +428,9 @@ jobs:
     strategy:
       # One failed job drops the pull request from the queue: cancel the others at once, so
       # their runners go to the next queue entries instead of finishing a result nobody uses
-      # (and `fail-fast` below for the jobs outside this matrix).
-      fail-fast: true
+      # (and `fail-fast` below for the jobs outside this matrix). A merge train's run goes on and
+      # shows every failure: several pull requests wait for its result.
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         os: ${{ fromJSON(needs.queue-plan.outputs.os) }}
     runs-on: ${{ matrix.os }}
@@ -462,7 +463,7 @@ jobs:
     if: needs.queue-plan.outputs.os != '[]'
     name: tests (${{ matrix.os }})
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         os: ${{ fromJSON(needs.queue-plan.outputs.os) }}
     permissions:
@@ -471,6 +472,8 @@ jobs:
     uses: ./.github/workflows/queue-tests.yml
     with:
       os: ${{ matrix.os }}
+      # A merge train shows every failure, not only the first.
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       shards: ${{ toJSON(fromJSON(needs.queue-plan.outputs.queue_test_shards)[matrix.os]) }}
       unit_apart: ${{ contains(fromJSON(needs.queue-plan.outputs.queue_unit_apart), matrix.os) }}
       scope: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
@@ -485,7 +488,7 @@ jobs:
     if: needs.queue-plan.outputs.os != '[]'
     name: golden (${{ matrix.os }})
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         os: ${{ fromJSON(needs.queue-plan.outputs.os) }}
     permissions:
@@ -845,9 +848,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: false
-      # libc6-dbg: memcheck needs the C library's symbols to start a program.
-      - name: valgrind
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind libc6-dbg
+      - uses: ./.github/actions/valgrind
       - name: secrets change neither the instructions executed nor a branch or an address
         env:
           VELT_CT_TESTS: "1"
@@ -909,8 +910,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: false
-      - name: valgrind
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind
+      - uses: ./.github/actions/valgrind
       - name: labels
         id: labels
         env:

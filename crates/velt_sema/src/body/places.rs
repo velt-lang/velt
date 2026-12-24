@@ -18,6 +18,13 @@ pub(crate) fn is_place(e: &hir::Expr) -> bool {
     ) || matches!(&e.kind, H::Downcast(x) if is_place(x))
 }
 
+/// Does `e` read a place, seen as another type or not (`T[] | undefined` as `readonly T[] |
+/// undefined`, an upcast)? A match on it binds a part of the place, by the mode of its read
+/// (#6150): taken by move, the place has to give it up.
+pub(crate) fn seen_place(e: &hir::Expr) -> bool {
+    is_place(e) || matches!(&e.kind, H::Upcast(x) if seen_place(x))
+}
+
 /// A variable, constant or field path of one: reading it again has no effect (unlike a getter,
 /// which is a call).
 pub(crate) fn is_path(e: &hir::Expr) -> bool {
@@ -91,6 +98,9 @@ pub(crate) fn set_place_mode(e: &mut hir::Expr, m: UseMode) {
         }
         // The same object (or the object of an interface value): the mode of the whole.
         H::Downcast(x) => set_place_mode(x, m),
+        // So is a value seen as another type when it is read or taken ([`seen_place`]). A write through one is found by the type it is written
+        // as (`ownership/exclusive/runs_code.rs`), not by the variable's mode.
+        H::Upcast(x) if m != UseMode::BorrowMut => set_place_mode(x, m),
         _ => {}
     }
 }
@@ -117,7 +127,7 @@ impl FnCx<'_, '_> {
             *e = self.intrinsic(Intrinsic::Share, vec![read], e.ty, e.span);
             return;
         }
-        if is_place(e) {
+        if seen_place(e) {
             set_place_mode(e, m);
         }
         // A module constant bound by reference (`const v = ns.K`, `Cls.K`, `K!`): taken over like

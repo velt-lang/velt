@@ -5,7 +5,7 @@ use velt_syntax::ast;
 
 use super::member::untyped_int;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     pub(crate) fn cast(
@@ -73,7 +73,20 @@ impl FnCx<'_, '_> {
             // Read (and cleared) by `type_assertion` before it checks `expr`.
             let target = self.open_element_errors(expr, ty, target);
             self.open_promise_cast = super::any_promise_cast::rejects_anything(ty);
-            return self.type_assertion(expr, (target, ty), want, span);
+            // `this.v as string | null` of a value a call may have cleared: that value.
+            let as_is = self.cast_narrowed_source(expr) && {
+                let raw = self.used_as_is(expr, |s| s.peek_ty(expr));
+                let raw = raw.and_then(|t| self.cx.ty.nothing_of(t));
+                (self.cx.ty.nothing_of(target))
+                    .is_some_and(|n| n == Nothing::Both || raw == Some(n))
+            };
+            let mark = self.as_is_spans.len();
+            if as_is {
+                self.mark_value(expr, true);
+            }
+            let h = self.type_assertion(expr, (target, ty), want, span);
+            self.as_is_spans.truncate(mark);
+            return h;
         }
         // An integer literal cast to an integer type is an exact integer first, so the cast
         // wraps it: `300 as u8` is `44`, `-1 as u8` is `255`.
@@ -143,6 +156,13 @@ impl FnCx<'_, '_> {
             }
             kind => hir::Expr { kind, ..inner },
         };
+        // `l as number` of a numeric enum's value: the number it is.
+        let inner = match self.cx.enum_base(inner.ty) == Some(self.cx.ty.f64)
+            && !self.cx.ty.is_int(target)
+        {
+            true => self.enum_number(inner),
+            false => inner,
+        };
         let src = inner.ty;
         let t = &self.cx.ty;
         let c_like = self.is_c_like_enum(src) && !self.is_string_enum(src);
@@ -197,7 +217,7 @@ impl FnCx<'_, '_> {
     /// takes the asserted shape (`[["a", 1]] as [string, u8][]`), and must then be a `T`. A
     /// literal type (or a union with one, `"c" as "a" | "c" | null`) takes a value that converts
     /// to it as it is; a wider value (a `string` as `"a" | "b"`) would need a test.
-    fn type_assertion(
+    pub(super) fn type_assertion(
         &mut self,
         expr: &ast::Expr,
         (target, written): (TyId, &ast::TypeExpr),
@@ -206,7 +226,10 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         // Taken before the operand is checked: a cast within it is its own.
         let open = std::mem::take(&mut self.open_promise_cast);
-        if let Some(h) = self.fn_through_top(expr, target, want) {
+        if self.reject_flags_cast(expr, target, span) {
+            return self.error_expr(span);
+        }
+        if let Some(h) = self.fn_through_top(expr, (target, written), want, span) {
             return h;
         }
         if let Some(h) = self.empty_as_deferred(expr, target, span) {
@@ -241,7 +264,7 @@ impl FnCx<'_, '_> {
         // field's type, as TypeScript compares the literal's type with `Product` (TS2352).
         let lit = matches!(arrow.kind, ast::ExprKind::Object(..)).then_some(arrow.span);
         let outer_lit = std::mem::replace(&mut self.asserted_lit, lit);
-        let inner = self.expr(expr, Some(hint), want);
+        let inner = self.asserted_operand(expr, hint, want);
         // `(o as any).k = v` in a `try` with a `catch`: the variable shared, not moved, as one
         // already dynamic is (`shares_in_catch`): a `try` that moves a variable declared outside
         // it keeps its `catch` from the `TypeError` the write may raise (a frozen object's
@@ -290,6 +313,7 @@ impl FnCx<'_, '_> {
             self.flow_into(&inner, site);
         }
         let outer = self.set_target(site);
+        let cast = self.cx.cast_range.replace(written.span);
         // `s as Named` of an interface `Named` extends goes first: a view of it, which it could be
         // in a program with proxies, gives the objects made as an `s` no implementation of
         // `Named`. Not in `assert_value`, which `nothing_assertion` asks about a value without
@@ -299,12 +323,14 @@ impl FnCx<'_, '_> {
             None => (self.extending_iface_cast(inner, target, span))
                 .or_else(|h| self.assert_value(h, target, span)),
         };
+        self.cx.cast_range = cast;
         self.set_target(outer);
         let h = match asserted {
             Ok(h) => h,
             Err(h) => (self.present_cast(h, target, span))
                 .or_else(|h| self.related_iface_cast(h, target, span))
                 .or_else(|h| self.fn_object_cast(h, target, span))
+                .or_else(|h| self.bounded_param_cast(h, target, span))
                 .unwrap_or_else(|h| self.cast_error(h, target, span)),
         };
         self.note_view_cast(&h);
@@ -314,6 +340,30 @@ impl FnCx<'_, '_> {
             true => hir::Expr { span, ..h },
             false => h,
         }
+    }
+
+    /// `expr` checked as the operand of an assertion, in the context of `hint`. The result of a
+    /// call or an `await` asserted to a class (`(await Promise.resolve(a)) as B`) that doesn't
+    /// check in it is checked without: its arguments may be of a base class.
+    fn asserted_operand(&mut self, expr: &ast::Expr, hint: TyId, want: Want) -> hir::Expr {
+        let core = self.cx.ty.core(hint).unwrap_or(hint);
+        let class = (self.cx.class_of(core)).and_then(|(d, _)| self.cx.adt(d)?.base);
+        let call = matches!(
+            super::object_builtins::strip_parens(expr).kind,
+            ast::ExprKind::Call { .. } | ast::ExprKind::Await(_)
+        );
+        if class.is_none() || !call {
+            return self.expr(expr, Some(hint), want);
+        }
+        let mark = crate::body::recheck::Mark::here(self.cx);
+        let (frames, errors) = (self.trial_frames(), self.cx.diags.len());
+        let h = self.expr(expr, Some(hint), want);
+        if self.cx.diags.len() == errors {
+            return h;
+        }
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        self.expr(expr, None, want)
     }
 
     /// Checked value `inner` asserted to `target` (`x as T` once `x` is checked), or `Err`
@@ -363,10 +413,12 @@ impl FnCx<'_, '_> {
             .or_else(|h| self.try_coerce(h, target))
             .or_else(|h| self.set_as_fns(h, target, true))
             .or_else(|h| self.literal_union_cast(h, target, span))
+            .or_else(|h| self.value_as_enum(h, target, span))
             .or_else(|h| self.param_as_object(h, target))
             .or_else(|h| self.param_as_object_part(h, target))
             .or_else(|h| self.narrowing_assertion(h, target, span))
             .or_else(|h| self.iface_class_cast(h, target, span))
+            .or_else(|h| self.any_base_class_cast(h, target, span))
             .or_else(|h| self.union_view_cast(h, target, span))
             .or_else(|h| self.array_view_cast(h, target, span))
             .or_else(|h| self.generic_assertion(h, target))

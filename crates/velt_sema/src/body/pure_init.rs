@@ -671,6 +671,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::ArrayTruncate
         | I::ArrayClearPair
         | I::Hash
+        | I::HashBySecret
         | I::KeyEq
         | I::KeyOf
         | I::IncludesEq
@@ -687,6 +688,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::NeedsTransfer
         | I::NeedsDrop
         | I::DropMayDispose
+        | I::GeneratorClosing
         | I::ModuleStateUsed
         | I::MayAlias
         | I::HoldsNull
@@ -701,6 +703,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::NoteStdUse
         | I::StdUsed
         | I::HoldsDynamic
+        | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FnLength

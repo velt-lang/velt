@@ -108,6 +108,8 @@ pub(crate) struct Live {
     pub(crate) finishing: bool,
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
+    /// The classes that lead to no cycle of classes ([`counted::note_class`]).
+    pub(super) acyclic: FxHashSet<DefId>,
     /// The object types (or type parameters) the program's own code converts an `any` to, and
     /// the keys live code writes through one ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,
@@ -250,6 +252,8 @@ struct Walk {
     set_read: bool,
     /// The last type added to `types` (a body repeats the same type many times in a row).
     last_type: Option<TyId>,
+    /// The next expression visited is the function `fnAddress` takes the address of.
+    fn_address: bool,
 }
 
 impl Walk {
@@ -559,9 +563,9 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     }
     // A property added to an object through `object` or `any` (`body::expr::added_props`): the
     // `any` slots of object types read std's table of them.
-    if cx.added_props {
-        cx.lazy.live.present |= Construct::AddedProps.bit();
-    }
+    let bit = |on: bool, c: Construct| if on { c.bit() } else { 0 };
+    cx.lazy.live.present |= bit(cx.added_props, Construct::AddedProps);
+    cx.lazy.live.present |= bit(cx.write_refusals, Construct::Refusals);
     if w.async_host {
         let settled = hook_class(cx, hook_index::host_settled);
         live_classes(cx, settled);
@@ -709,10 +713,7 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
         if let Some(a) = cx.adt(d) {
             todo.extend(a.fields.iter().map(|f| f.ty));
             todo.extend(a.base);
-            // A `weak` field's reads, writes and drop call the weak core's hooks (`weak_fields`).
-            if a.fields.iter().any(|f| f.weak) {
-                cx.lazy.live.present |= Construct::Weak.bit();
-            }
+            counted::note_class(cx, d);
             // The `Proxy` class: a typed proxy's view of an object (velt_vir `any_view.rs`).
             if constructs::def_name(cx, d).as_deref() == Some(constructs::PROXY_CLASS) {
                 cx.lazy.live.present |= Construct::View.bit();
@@ -777,10 +778,9 @@ mod roots;
 pub(super) use constructs::def_name;
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use constructs::{mark_hook, too_late, Assumed};
-pub(crate) use extra_keys::has_keyed_types;
+pub(crate) use extra_keys::{has_keyed_types, live_keepers};
 use impls::live_impls;
-use roots::seed;
-use roots::{kind_bit, DYNAMIC};
+use roots::{kind_bit, seed, DYNAMIC};
 #[path = "live_sets.rs"]
 mod sets;
 #[path = "live_units.rs"]
@@ -788,10 +788,12 @@ mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
 pub(crate) use units_walk::{
-    forget_walk, prepare_walk, program_walk, std_then_program, units_live_set, walk_base,
-    walk_throws, walks, UnitsWalked,
+    first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
+    walk_base, walk_throws, walks, UnitsWalked,
 };
 use walk::{defaults, walk_def};
+#[path = "live_counted.rs"]
+mod counted;
 
 #[cfg(test)]
 #[path = "live_tests.rs"]

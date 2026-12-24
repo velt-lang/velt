@@ -8,7 +8,7 @@ use super::{Builder, Reported, Val, R};
 use crate::ctx::Item;
 use crate::defs::DefInfo;
 use crate::gpu::fold;
-use crate::gpu::ir::{BinOp, Expr, FuncId, Lit, StmtKind, Ty};
+use crate::gpu::ir::{Array, BinOp, Builtin, Expr, FuncId, Lit, StmtKind, Ty};
 use crate::hir::{self, Callee, Def, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
 /// A call that is checked and not yet made.
@@ -17,6 +17,8 @@ enum Made {
     Value(Val),
     /// A call of a function that writes to a buffer or gives nothing.
     Effect(FuncId, Vec<Expr>),
+    /// What it does is a statement, which is made.
+    Done,
 }
 
 impl Builder<'_, '_> {
@@ -24,6 +26,7 @@ impl Builder<'_, '_> {
     pub(super) fn call(&mut self, callee: &Callee, args: &[hir::Expr], e: &hir::Expr) -> R<Val> {
         match self.make_call(callee, args, e)? {
             Made::Value(v) => Ok(v),
+            Made::Done => Err(Reported),
             Made::Effect(f, args) => {
                 let Some(ty) = self.program.funcs[f.0].ret else {
                     return Err(Reported);
@@ -129,9 +132,14 @@ impl Builder<'_, '_> {
     /// What messages and the text call `d`, whose qualified name is `full`: an arrow function has
     /// the name of the constant that holds it.
     pub(super) fn fn_name(&self, d: DefId, full: &str) -> String {
+        let full = crate::overloads::sig_of(full).unwrap_or(full);
         match self.arrows.get(&d) {
             Some(name) => name.clone(),
-            None => hir::declared_fn_name(full).to_string(),
+            // `Vec2.[Symbol.add]`.
+            None => match full.rfind(".[") {
+                Some(at) if full.ends_with(']') => full[at + 1..].to_string(),
+                _ => hir::declared_fn_name(full).to_string(),
+            },
         }
     }
 
@@ -142,6 +150,15 @@ impl Builder<'_, '_> {
         args: &[hir::Expr],
         e: &hir::Expr,
     ) -> R<Made> {
+        if let Some(done) = self.store_texel(d, args, e.span) {
+            return done.map(|()| Made::Done);
+        }
+        if let Some(v) = self.texture_call(d, args) {
+            return v.map(Made::Value);
+        }
+        if let Some(v) = self.vector_call(d, args, e.span) {
+            return v.map(Made::Value);
+        }
         let (params, name) = match &self.cx.defs[d.0 as usize] {
             Some(Def::Fn(f)) => (
                 f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
@@ -160,11 +177,24 @@ impl Builder<'_, '_> {
             return v.map(Made::Value);
         }
         let type_args: Vec<TyId> = type_args.iter().map(|t| self.sub(*t)).collect();
+        if let Some(k) = (params.iter()).position(|t| self.cx.ty.nothing_of(*t).is_some()) {
+            return Err(self.left_out(d, k, &name, e));
+        }
+        // A marked function that is called has `null` to give, too ([`super::discard`]).
+        let gives_null = |f: &hir::FnDef| self.cx.ty.nothing_of(f.ret).is_some();
+        if self.cx.gpu.marked.contains(&d)
+            && matches!(&self.cx.defs[d.0 as usize], Some(Def::Fn(f)) if gives_null(f))
+        {
+            return Err(self.refuse_value(e));
+        }
         // The arrays are part of which copy of the function is called; the rest is passed.
         let (mut arrays, mut rest) = (vec![], vec![]);
         for (a, ty) in args.iter().zip(&params) {
-            match self.is_array(*ty) {
-                true => arrays.push(self.array(a)?),
+            match self.is_bound(*ty) {
+                true => match self.array(a)? {
+                    Array::Local(v) => return Err(self.passes_array(v, d, &name, a.span)),
+                    array => arrays.push(array),
+                },
                 false => rest.push(a),
             }
         }
@@ -175,8 +205,15 @@ impl Builder<'_, '_> {
         let func = match made {
             Ok(f) => f,
             Err(r) => {
-                if self.frames.last().is_some_and(|f| f.is_std) {
+                if self.frames.last().is_some_and(|f| f.told_at_call) {
                     self.in_std = self.in_std.take().or(std_error);
+                } else if self.is_signature(d) && !self.called_std(d) {
+                    if std_error.is_some() {
+                        let does = format!("calls `{name}`, which has overloads");
+                        self.refuse_with(&does, e.span, |d| {
+                            d.with_note("nothing there tells the types of a value apart: write a function for each")
+                        });
+                    }
                 } else if self.called_std(d) {
                     let does = format!("calls `{name}`");
                     self.refuse_with(&does, e.span, |d| match std_error {
@@ -200,6 +237,22 @@ impl Builder<'_, '_> {
                 self.f.writes |= writes;
                 Made::Effect(func, args)
             }
+        })
+    }
+
+    /// `d`, called `name` and called by `e`, fills in its parameter `k` itself where it is left out.
+    fn left_out(&mut self, d: DefId, k: usize, name: &str, e: &hir::Expr) -> Reported {
+        if self.called_std(d) {
+            return self.refuse_value(e);
+        }
+        // With `this`, which a method's `FnInfo::params` leave out.
+        let param = match &self.cx.defs[d.0 as usize] {
+            Some(Def::Fn(f)) => &f.body.locals[f.params[k].local.0 as usize].name,
+            _ => return Reported,
+        };
+        let does = format!("calls `{name}`, whose parameter `{param}` may be left out");
+        self.refuse_with(&does, e.span, |d| {
+            d.with_note("nothing there is `undefined`: give it a type without `?` and `null`, and a default that uses no other parameter, or none")
         })
     }
 
@@ -247,7 +300,14 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn called_std(&self, d: DefId) -> bool {
+    /// Is `d` a signature of a function with overloads? Its body passes the arguments on to the
+    /// implementation ([`crate::overloads`]).
+    pub(super) fn is_signature(&self, d: DefId) -> bool {
+        let info = self.cx.try_fn(d);
+        info.is_some_and(|f| crate::overloads::sig_of(&f.name).is_some())
+    }
+
+    pub(super) fn called_std(&self, d: DefId) -> bool {
         match self.cx.info.get(d.0 as usize) {
             Some(crate::defs::DefInfo::Fn(f)) => {
                 self.cx.modules.get(f.module).is_some_and(|m| m.is_std)
@@ -292,6 +352,19 @@ impl Builder<'_, '_> {
                     return Err(Reported);
                 };
                 return self.truthy(x, e.span);
+            }
+            I::Same
+                if matches!(
+                    args.first().map(|x| self.plain_ty(x.ty)),
+                    Some(Some(Ty::Vec(_) | Ty::Ints(_)))
+                ) =>
+            {
+                let vals = self.values(args.iter())?;
+                return Ok(Val {
+                    e: Expr::Builtin(Builtin::Equal, vals.into_iter().map(|v| v.e).collect()),
+                    ty: Ty::Bool,
+                    known: None,
+                });
             }
             I::Share | I::Clone => match args {
                 [x] => return self.expr(x),
