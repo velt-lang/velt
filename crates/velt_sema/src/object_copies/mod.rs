@@ -470,7 +470,15 @@ pub(crate) fn check(cx: &mut Ctx) {
         built: &built.written,
         views: &views,
     };
-    view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses);
+    let told =
+        view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses);
+    for (c, why) in told {
+        match why {
+            Why::Write(w) => report_write(cx, c, w),
+            Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
+            Why::Viewed => {}
+        }
+    }
     if !viewed.is_empty() {
         let done = crate::object_views::convert_to_views(cx, &viewed);
         view_casts.extend(view_spreads::made(cx, &viewed, &done));
@@ -537,7 +545,10 @@ fn moved_copies(
         .filter(|c| c.record && spans.contains(&c.span))
         .map(|c| c.span)
         .collect();
-    let moved = crate::moved_copies::moved_sources(cx, &spans, &records);
+    let held: FxHashSet<(Span, TyId)> = (copies.iter().filter(|c| !c.fresh))
+        .map(|c| (c.span, c.to))
+        .collect();
+    let moved = crate::moved_copies::moved_sources(cx, &spans, &records, &held);
     for (ci, c) in copies.iter_mut().enumerate() {
         if !moved.contains(&(c.span, c.to)) {
             continue;
