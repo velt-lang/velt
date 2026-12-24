@@ -27,6 +27,7 @@ fn top_level_keys_not_yet_written() {
             "description",
             "keywords",
             "entry",
+            "private",
             "registry",
             "registries",
             "dependencies",
@@ -41,7 +42,8 @@ fn top_level_keys_not_yet_written() {
             "nativeThreads",
             "tsCompat",
             "lint",
-            "build"
+            "build",
+            "workers"
         ]
     );
     // While typing a key, including when the file does not parse.

@@ -1,0 +1,35 @@
+// E2 (#5224): an error that nothing catches ends the program, so what an `await` would wait for is
+// done by the install in a program that gets there: when the promise is awaited or returned, itself,
+// in a `Promise.all`, through `then`, or through a local used for nothing else.
+import { installOnWorkers } from "velt/task";
+
+const log: string[] = [];
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+async function put(word: string): Promise<string> {
+  await tick();
+  log.push(word);
+  return word;
+}
+function check(n: number): void { if (n > 5) throw new Error("too many"); }
+async function load(word: string): Promise<string[]> {
+  const p = put(word);
+  check(log.length - 20);
+  return await Promise.all([p, put(word + "2")]);
+}
+function start(word: string): Promise<string[]> { return load(word); }
+
+async function main() {
+  await load("await");
+  const a = load("local");
+  await a;
+  await Promise.all([load("all"), start("start")]);
+  const ps: Promise<string[]>[] = [];
+  ps.push(load("push"));
+  await Promise.all(ps);
+  const t = start("then").then((r) => r.length);
+  console.log(await t);
+  await Promise.all(["map"].map(load));
+  const inst = installOnWorkers((k: string): string => `${log.length} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")), log.length);
+}
+await main();
