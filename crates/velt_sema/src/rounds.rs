@@ -1,10 +1,12 @@
 //! The rounds of a check: the whole check runs again while what one round found changes what
-//! the program is checked with (`lib.rs` `check_timed`): grown error sets of function types
+//! the program is checked with (`whole_check.rs` `check_timed`): grown error sets of function types
 //! (`throws::fn_types`), new families of union views (`union_views`), the sharing retry, std
 //! bodies known too late (`body::lazy_std`), and doubted error-set variables (`FnSites`).
 //! Factored out so a check by units (`crate::units`) can run the rounds of one unit.
 
 use std::cell::RefCell;
+
+use velt_common::{Diagnostic, Span};
 
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
@@ -34,6 +36,10 @@ pub(crate) const FN_SITE_ROUNDS: usize = 32;
 /// the last, a use without an arm is an error.
 const VIEW_ROUNDS: usize = 4;
 
+/// What the rounds of a check give: see [`run`].
+type Rounds<'m> =
+    Result<(Ctx<'m>, Option<DefId>, generated::bind::Bound), Box<script_locals::Checked>>;
+
 /// How a round starts: its name, whether borrows are held, the error-set seeds, whether it is
 /// the last, and the union-view families assumed.
 pub(crate) type NewCx<'a, 'm> = dyn Fn(
@@ -54,13 +60,30 @@ pub(crate) fn run<'m>(
     assumed: &RefCell<Assumed>,
     recovered: bool,
     generator: Option<&generated::Generator>,
-) -> Result<(Ctx<'m>, Option<DefId>, generated::bind::Bound), Box<script_locals::Checked>> {
+) -> Rounds<'m> {
+    let run = run_from(new_cx, doubt, assumed, recovered, generator, None);
+    run.expect("ICE: only a check with everything off ends early")
+}
+
+/// The rounds of [`run`], or with `all_off` those of a check in which everything a check with
+/// errors is started over without is off from the first round: for the errors given, which may
+/// last ([`lasting_errors`]). `None` when none does: it ends there, and says nothing about the
+/// program.
+fn run_from<'m>(
+    new_cx: &NewCx<'_, 'm>,
+    doubt: &dyn Fn(&Ctx) -> bool,
+    assumed: &RefCell<Assumed>,
+    recovered: bool,
+    generator: Option<&generated::Generator>,
+    all_off: Option<&[Error]>,
+) -> Option<Rounds<'m>> {
     // Function types written without `throws` throw what the closures stored into them throw
     // (`throws::fn_types`): check again while those sets grow.
-    let mut seeds = throws::FnTypeSeeds::default();
+    let off = all_off.is_some();
+    let mut seeds = first_seeds(off);
     // Unions of interfaces made views of (`union_views`): their uses are checked again with
     // arms for the view.
-    let mut views = union_views::Families::default();
+    let mut views = first_views(off);
     let mut view_rounds = 0;
     let (mut cx, mut entry) = new_cx("round: first", true, &seeds, false, &views);
     let (mut first, mut kept_first) = (None, false);
@@ -75,12 +98,18 @@ pub(crate) fn run<'m>(
     let mut missed = None;
     // Where the inference hit its limit with the errors of proxies' traps, which are off since.
     let mut at_limit = None;
+    // What the first round started with, and the errors it reported, until they are looked at.
+    let start = assumed.borrow().clone();
+    let mut early = None;
+    // The error sets of a check without errors in which calls through `any` throw nothing. When
+    // the ones after it, in which some throw, all have errors, it is made again: from these.
+    let mut settled_sets = None;
     let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
             if cx.load_refused() {
-                return Err(Box::new(((None, cx.diags), Default::default())));
+                return Some(Err(Box::new(((None, cx.diags), Default::default()))));
             }
             // The check stopped once it was collected: it knows the types of fields without one now.
             if let Some(found) = crate::field_inference::next(&mut cx) {
@@ -101,11 +130,31 @@ pub(crate) fn run<'m>(
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
             if object_views && assumed.borrow().no_views {
                 *assumed.borrow_mut() = Assumed::without_views();
-                (seeds, views) = Default::default();
+                (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
                 (cx, entry) = new_cx("round: no views", held, &seeds, false, &views);
                 continue;
+            }
+            let early = early.get_or_insert_with(|| cx.body_errors.clone());
+            let settled = grown_views.is_none() && grown_seeds.is_none() && !object_views;
+            match all_off {
+                None if settled && !early.is_empty() => {
+                    let lasting = lasting_errors(&cx, std::mem::take(early));
+                    if !lasting.is_empty() {
+                        let kept = assumed.replace(start.clone());
+                        let off = Some(lasting.as_slice());
+                        let run = run_from(new_cx, doubt, assumed, recovered, generator, off);
+                        match run {
+                            Some(Err(s)) if have(&errors_of(&s.0 .1), &lasting) => {
+                                return Some(Err(s));
+                            }
+                            _ => drop(assumed.replace(kept)),
+                        }
+                    }
+                }
+                Some(lasting) if settled && !have(&cx.body_errors, lasting) => return None,
+                _ => {}
             }
             if grown_views.is_some() || grown_seeds.is_some() {
                 if let Some(g) = grown_views {
@@ -175,10 +224,11 @@ pub(crate) fn run<'m>(
         // and turning them off keeps calls through `any` throwing what they throw, which a
         // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
         // without them turn those calls off.
-        let off = give_up(&mut cx, &mut missed, &mut at_limit);
+        let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled_sets);
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
+            timings::started_over_for(&cx.diags);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
             continue 'check;
         }
@@ -186,7 +236,7 @@ pub(crate) fn run<'m>(
         // is refused where it converts (`union_views`), and the program compiles.
         if error_count(&cx) > 0 {
             if let Some(v) = cx.without_views_from_any() {
-                (seeds, views) = (Default::default(), v);
+                (seeds, views, settled_sets) = (Default::default(), v, None);
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
                 (cx, entry) = new_cx("round: no views from any", held, &seeds, false, &views);
@@ -195,7 +245,7 @@ pub(crate) fn run<'m>(
         }
         // With the types of their own of literals that lost a field, or without them again.
         if left_out::retry(&mut cx, &mut assumed.borrow_mut().left_out) {
-            (seeds, views) = Default::default();
+            (seeds, views, settled_sets) = Default::default();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: left out fields", held, &seeds, false, &views);
@@ -234,10 +284,10 @@ pub(crate) fn run<'m>(
                 continue 'check;
             }
             let (diags, refused) = before_kept.unwrap_or_default();
-            return Err(Box::new(((None, diags), refused)));
+            return Some(Err(Box::new(((None, diags), refused))));
         }
         if let Some(out) = generating::stopped(generator) {
-            return Err(Box::new(((out, cx.diags), Default::default())));
+            return Some(Err(Box::new(((out, cx.diags), Default::default()))));
         }
         // std's unit binds no instance: the app's stage does (`crate::units`).
         let generated = match cx.units_stage == crate::units::Stage::Std {
@@ -247,16 +297,17 @@ pub(crate) fn run<'m>(
         let generated = match generated {
             Ok(bound) => bound,
             Err(demand) => {
-                return Err(Box::new((
+                return Some(Err(Box::new((
                     (Some(Checked::Demand(demand)), cx.diags),
                     Default::default(),
-                )))
+                ))))
             }
         };
-        let off = give_up(&mut cx, &mut missed, &mut at_limit);
+        let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled_sets);
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
+            timings::started_over_for(&cx.diags);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
             continue 'check;
         }
@@ -270,25 +321,29 @@ pub(crate) fn run<'m>(
                 Some((d, refused)) => (crate::body::kept_literals::reported(d, cx.diags), refused),
                 None => (cx.diags, Default::default()),
             };
-            return Err(Box::new(((None, diags), refused)));
+            return Some(Err(Box::new(((None, diags), refused))));
         }
         break generated;
     };
     let missed = missed.and_then(|m| cx.still_missed(m));
+    // Before the search below, which takes the `catch` clauses.
+    let missed = missed.or_else(|| cx.ending_warning());
     let missed = missed.or_else(|| cx.missed_by_clause());
     if let Some(w) = missed.or(at_limit) {
         cx.diags.push(w);
     }
-    Ok((cx, entry, generated))
+    Some(Ok((cx, entry, generated)))
 }
 
 /// The seeds to start over with when this check followed errors that are never a compile error (a
 /// proxy's traps', then those of calls through `any`) and has errors; first noting which `catch`
-/// misses them from then on.
+/// misses them from then on. `settled`: the sets of the check with calls through `any` off
+/// everywhere, once there was one.
 fn give_up(
     cx: &mut Ctx,
     missed: &mut Option<throws::any_missed::Missed>,
     at_limit: &mut Option<velt_common::Diagnostic>,
+    settled: &mut Option<throws::FnTypeSeeds>,
 ) -> Option<throws::FnTypeSeeds> {
     if let Some(s) = cx.without_proxy_fields() {
         *at_limit = at_limit.take().or_else(|| cx.missed_at_limit());
@@ -296,7 +351,83 @@ fn give_up(
     }
     let s = cx.without_any_calls()?;
     *missed = missed.take().or_else(|| cx.missed_catch());
-    Some(s)
+    let now = &cx.fn_sites.seeds;
+    if now.any_calls_off_everywhere() {
+        *settled = Some(now.clone());
+    }
+    Some((settled.as_ref()).map_or(s.clone(), |sets| s.with_settled(sets)))
+}
+
+fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
+    match all_off {
+        true => throws::FnTypeSeeds::all_off(),
+        false => Default::default(),
+    }
+}
+
+fn first_views(all_off: bool) -> union_views::Families {
+    match all_off {
+        true => union_views::none_from_any(),
+        false => Default::default(),
+    }
+}
+
+/// An error by its place and message.
+pub(crate) type Error = (Option<Span>, String);
+
+/// Has `errors` one of `lasting`?
+fn have(errors: &[Error], lasting: &[Error]) -> bool {
+    lasting.iter().any(|e| errors.contains(e))
+}
+
+/// The errors among `diags` that turning things off is not for: those that say nothing about what
+/// is thrown, or an `any`. (Only a guess: a check with everything off decides.)
+pub(crate) fn plain_errors(diags: &[Diagnostic]) -> Vec<Error> {
+    let word = |c: char| !c.is_alphanumeric() && c != '_';
+    let about = |text: &String| text.contains("throw") || text.split(word).any(|w| w == "any");
+    let plain = |d: &&Diagnostic| !about(&d.message) && !d.notes.iter().any(about);
+    errors_in(diags.iter().filter(plain))
+}
+
+/// The errors among `diags`, by place and message.
+fn errors_of(diags: &[Diagnostic]) -> Vec<Error> {
+    errors_in(diags.iter())
+}
+
+fn errors_in<'a>(diags: impl Iterator<Item = &'a Diagnostic>) -> Vec<Error> {
+    (diags.filter(|d| d.is_error()))
+        .map(|d| (d.labels.first().map(|l| l.span), d.message.clone()))
+        .collect()
+}
+
+/// The errors of `early`, those of the first round, that `cx` reports too, whose error sets have
+/// settled, when a check with errors is started over with less of what throws or converts
+/// through `any` (`Ctx::without_proxy_fields`, `Ctx::without_any_calls`,
+/// `Ctx::without_views_from_any`).
+///
+/// The sets only grow, from none in the first round to all of them in `cx`, and each check that
+/// is started over has sets in between. So one of these errors that is also there with everything
+/// off is there in each of those checks, however many they are, and the check with everything off
+/// is the last one of them: its errors are the program's.
+fn lasting_errors(cx: &Ctx, early: Vec<Error>) -> Vec<Error> {
+    let starts_over = cx.fn_sites.proxy_fields_on()
+        || cx.any_calls_flagged()
+        || cx.without_views_from_any().is_some();
+    if !starts_over {
+        return vec![];
+    }
+    let now = &cx.body_errors;
+    // A retry (kept literals, `f32`s, left out fields) gives values other types.
+    let retried = body::kept_literals::retries::may_ask(cx) || left_out::may_retry(cx);
+    (early.into_iter())
+        .filter(|e| now.contains(e) && !(retried && of_value_types(&e.1)))
+        .collect()
+}
+
+/// May the error `message` come from the type of a value? Not one about a name that isn't there
+/// or something Velt doesn't have.
+fn of_value_types(message: &str) -> bool {
+    !message.starts_with("cannot find ") && !message.contains("not supported yet")
 }
 
 /// The round that takes views of objects found too late (`Ctx::views_changed`): one per check,

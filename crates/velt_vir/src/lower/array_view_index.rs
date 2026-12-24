@@ -230,7 +230,10 @@ impl FnLower<'_, '_> {
             self.branch(eq, at_len, past);
             self.switch_to(past);
         }
-        let p = self.elem_place_checked(&m, t, i, ity);
+        let p = match reach.mark().is_none() && self.undefined_past_end(t) {
+            true => self.elem_or_undefined(&m, t, i, ity),
+            false => self.elem_place_checked(&m, t, i, ity),
+        };
         let a = self.addr(p);
         self.assign(ep.clone(), Rvalue::Use(a));
         self.goto(done);

@@ -16,6 +16,7 @@
 
 mod any_call_fns;
 pub(crate) mod any_calls;
+pub(crate) mod any_endings;
 mod any_generators;
 pub(crate) mod any_missed;
 mod checks;
@@ -29,6 +30,7 @@ mod hints;
 mod infer;
 mod inits;
 mod method_sites;
+mod one_promise;
 mod own_errors;
 mod promise_flows;
 mod promise_sites;

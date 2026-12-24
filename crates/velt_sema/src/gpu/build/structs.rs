@@ -77,7 +77,7 @@ impl Builder<'_, '_> {
     /// `gpuCode` describes the structs that the marked function `d` takes as bytes a library copies:
     /// an error for one with a `bool`, which is a byte here and has no place in a block there.
     pub(super) fn no_bool_in_block(&mut self, d: DefId, func: FuncId) -> R<()> {
-        if !self.cx.gpu.calls.contains(&d) {
+        if !self.cx.gpu.calls.iter().any(|c| c.0 == d) {
             return Ok(());
         }
         let Some(Def::Fn(def)) = &self.cx.defs[d.0 as usize] else {
@@ -99,6 +99,18 @@ impl Builder<'_, '_> {
             );
             self.cx.error(Diagnostic::error(msg, span).with_note(
                 "a `bool` is a byte in Velt's memory and has no place in a uniform block there: make it a `u32`, with 0 and 1, or a parameter of its own",
+            ));
+            done = Err(Reported);
+        }
+        // What goes from corners to pixels, or into an image: `bool` itself is told by its name.
+        let ret = self.program.funcs[func.0].ret;
+        if let Some(field) = ret.and_then(|t| self.bool_field(t)) {
+            let f = self.cx.fn_info(d);
+            let (name, at) = (hir::declared_fn_name(&f.name).to_string(), f.name_span);
+            let ty = self.cx.display(f.ret);
+            let msg = format!("`gpuCode` can't describe `{name}`, which returns a `{ty}`, whose field `{field}` is a `bool`");
+            self.cx.error(Diagnostic::error(msg, at).with_note(
+                "no `bool` goes from corners to pixels or into an image there: make it a `u32`, with 0 and 1",
             ));
             done = Err(Reported);
         }
@@ -260,7 +272,7 @@ impl Builder<'_, '_> {
     }
 
     /// `e`, a struct or a field of one, of literals and constants; `None` for anything else.
-    fn written_out(&mut self, e: &hir::Expr, depth: u32) -> R<Option<Val>> {
+    pub(super) fn written_out(&mut self, e: &hir::Expr, depth: u32) -> R<Option<Val>> {
         // Constants may be made of each other.
         if depth > 16 {
             return Ok(None);
@@ -269,6 +281,9 @@ impl Builder<'_, '_> {
             return Ok(None);
         };
         if !ty.has_fields() {
+            if let H::Local(l, _) = &e.kind {
+                return Ok(self.written.get(l).cloned());
+            }
             let value = self.value(e).and_then(|v| v.to(ty));
             return value.map(|l: Lit| self.lit(l, e.span)).transpose();
         }
@@ -294,6 +309,27 @@ impl Builder<'_, '_> {
                 },
                 _ => Ok(None),
             },
+            // Fields in another order than the struct's, worked out in the one they are written in.
+            H::Block(b) => {
+                for s in &b.stmts {
+                    let hir::StmtKind::Let {
+                        local,
+                        init: Some(init),
+                    } = &s.kind
+                    else {
+                        return Ok(None);
+                    };
+                    match self.written_out(init, depth + 1)? {
+                        Some(v) => self.written.insert(*local, v),
+                        None => return Ok(None),
+                    };
+                }
+                match &b.value {
+                    Some(v) => self.written_out(v, depth + 1),
+                    None => Ok(None),
+                }
+            }
+            H::Local(l, _) => Ok(self.written.get(l).cloned()),
             H::Upcast(x) => self.written_out(x, depth + 1),
             // `vec3f(0, -9.8, 0)`.
             H::Call {
@@ -316,12 +352,4 @@ impl Builder<'_, '_> {
             _ => Ok(None),
         }
     }
-}
-
-/// The error for a call of `gpuCode` with a function that returns a struct.
-pub(in crate::gpu) fn no_struct_result(name: &str, declared: Span, at: Span) -> Diagnostic {
-    let msg = format!("`gpuCode` can't describe `{name}`, which returns a struct");
-    Diagnostic::error(msg, at)
-        .with_label(declared, "declared here")
-        .with_note("a helper it calls can: here, write the struct to an array the function takes")
 }

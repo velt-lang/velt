@@ -5,6 +5,7 @@ import { access } from "./cases/access";
 import { open } from "./cases/open";
 import { owners } from "./cases/owners";
 import { publishing } from "./cases/publishing";
+import { roots } from "./cases/roots";
 import { Client } from "./client";
 import { Run } from "./run";
 import { Target } from "./target";
@@ -44,7 +45,7 @@ async function runCases(
 
 /** Runs the cases for a registry with users `alice` and `bob`. `id` makes this run's names. */
 export async function runWithUsers(target: Target, users: Users, id: string): Promise<Failure[]> {
-  return await runCases(target, users, id, [...publishing, ...owners, ...access]);
+  return await runCases(target, users, id, [...publishing, ...owners, ...roots, ...access]);
 }
 
 /** Runs the cases for an open registry. `id` makes this run's names. */

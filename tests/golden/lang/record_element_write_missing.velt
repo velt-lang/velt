@@ -1,0 +1,6 @@
+// `lists[key][0] = v` where the record has no such key: Node's `TypeError`.
+const lists: Record<string, number[]> = { a: [1] };
+for (const key of ["a", "b"]) {
+  lists[key][0] = 2;
+  console.log(lists);
+}

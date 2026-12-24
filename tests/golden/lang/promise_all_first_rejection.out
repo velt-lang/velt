@@ -1,0 +1,11 @@
+catch t9 t8 t7 t6 t5 t4 first
+then t9 t8 t7 t6 t5 t4 first
+finally t9 t8 t7 t6 t5 t4 first
+alone t9 t8 t7 t6 t5 t4 first
+two read t9 t8 t7 t6 t5 t4 first
+the call first t9 t8 t7 t6 t5 t4 first
+fulfilled t9 t8 t7 t6 t5 t4 only
+converted t9 t8 t7 t6 t5 t4 first
+a closure t9 t8 t7 t6 t5 t4 first
+through a function t9 t8 t7 t6 t5 t4 first
+reject t9 t8 t7 t6 t5 first
