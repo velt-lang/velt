@@ -208,7 +208,7 @@ fn env_locations() -> Option<Locations> {
 /// Where the package `name` is asked for; `None` when that is a registry the editor doesn't ask
 /// ([`registry_for`]): its name is then sent to no other registry.
 fn source_of(loc: &Locations, name: &str) -> Option<Locations> {
-    let own = loc.registries.get(vpm::manifest::root_of(name));
+    let own = loc.own_registry(name);
     if own.is_some_and(|url| !vpm::url_host::is_tls_or_loopback(url)) {
         return None;
     }
@@ -223,9 +223,12 @@ fn registry_for(mut loc: Locations, manifest_text: &str, dir: Option<&Path>) -> 
         Some(Ok(ws)) => ws,
         None => None,
     };
+    let own = vpm::manifest::ide::registry::top_level_strings(manifest_text, "registries");
     loc.registries = match &workspace {
+        // A mistake (a member has none) that `velt` commands refuse too: no name goes anywhere.
+        Some(_) if !own.is_empty() => return None,
         Some(ws) => ws.registries.clone(),
-        None => vpm::manifest::ide::registry::top_level_strings(manifest_text, "registries"),
+        None => own,
     };
     if loc.remote.is_some() && !loc.remote_is_default {
         return Some(loc); // the user's own $VELT_REGISTRY
@@ -372,6 +375,9 @@ mod tests {
         let default = Locations::from_vars("/h".into(), None);
         let asked = registry_for(default.clone(), text, Some(&member)).unwrap();
         assert_eq!(asked.remote.as_deref(), Some("https://private.example"));
+        // A member that names a root's registry itself is a mistake: nothing is asked.
+        let own = "export const pkg: Package = { registries: { acme: \"https://a.example\" } };";
+        assert_eq!(registry_for(default.clone(), own, Some(&member)), None);
         // Outside the workspace: the public registry.
         let alone = registry_for(default.clone(), text, Some(&std::env::temp_dir())).unwrap();
         assert_eq!(

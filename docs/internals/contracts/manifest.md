@@ -166,13 +166,17 @@ registries: { acme: "https://packages.acme.example" },  // `acme` and `acme/…`
   rules of `registry`. Every package under the root, direct or transitive, is looked up there **only**:
   a name missing there is an error, never looked for elsewhere. So a public package can't stand in for
   a private one.
-- Only the root package's applies, or its workspace's (a member may not have the field), as with
-  `registry`. A dependency's own is ignored.
+- Roots that differ only in `-` and `_` are one root here too, and may not both be keys.
+- Only the root package's applies, or its workspace's, as with `registry`. A member that has either
+  field is refused by every command, `publish` too. A dependency's own is ignored.
 - `$VELT_REGISTRY` replaces `registry` and the default but never a mapped root's registry.
 - `add`, `install`, `update`, `publish`, `yank` and `owner` ask the registry of the name they are given;
   `search` and `login` without a URL ask `registry`. A token goes only to the registry it is stored for.
-- The lockfile's `source` stays `registry`, without a URL. The locked checksum is what refuses
-  another registry's package of the same name and version.
+- A package under a mapped root has its registry's URL in the lockfile (`"registry"`, after
+  `"source": "registry"`). When that isn't the one `registries` names now, as in a lock from before the
+  field was added, the locked copy in the cache isn't taken: the registry is asked, and must have the
+  locked version with the locked checksum, else installing fails until `velt update`. Under `--locked`
+  such a lock needs to be updated.
 
 ### Where a name goes
 `<name>` is written with its `/`s wherever it is a path, and with `.` for each `/` where it has to be

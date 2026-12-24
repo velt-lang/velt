@@ -127,6 +127,8 @@ export const FIELDS: string[] = [
   "registries: { std: \"https://r.example\" }",
   "registries: { acme: \"r.example\" }",
   "registries: { acme: 1 }",
+  "registries: { my-corp: \"https://r.example\" }",
+  "registries: { \"my-corp\": \"https://r.example\", my_corp: \"https://r.example\" }",
   "registries: \"https://r.example\"",
   "velt: \"0.5\"",
   "velt: \">=0.4, <0.6\"",

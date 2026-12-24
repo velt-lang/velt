@@ -532,6 +532,16 @@ impl Reader<'_> {
                     key.span,
                 );
             }
+            let spelled = |name: &str| name.replace('-', "_");
+            if let Some(other) = (out.keys()).find(|o: &&String| spelled(o) == spelled(&key.name)) {
+                self.error(
+                    format!(
+                        "registries `{}`: it is the same root as `{other}` (`-` and `_` count as the same)",
+                        key.name
+                    ),
+                    key.span,
+                );
+            }
             let Some(url) = self.string(v, &key.name) else {
                 continue;
             };

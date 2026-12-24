@@ -1,7 +1,7 @@
 // registry-core (internal): `registries` of `package.velt` and `velt.workspace.velt`: the registry of
 // every package under a root (docs/internals/contracts/manifest.md "Which registry a root comes from").
 
-import { isRoot } from "../names";
+import { isRoot, normalizedName } from "../names";
 import { checkRegistry } from "./checks";
 import { Data } from "./data";
 import { Problems } from "./problems";
@@ -18,6 +18,13 @@ export function decodeRegistries(p: Problems, v: Data): Map<string, string> {
       p.problems.push(
         `registries \`${root}\`: the key must be a root, the first segment of packages' names (\`acme\` of \`acme/auth\`)`,
       );
+    }
+    for (const other of out.keys()) {
+      if (normalizedName(other) == normalizedName(root)) {
+        p.problems.push(
+          `registries \`${root}\`: it is the same root as \`${other}\` (\`-\` and \`_\` count as the same)`,
+        );
+      }
     }
     const url = p.string(v.items[i], root);
     if (url != null) {

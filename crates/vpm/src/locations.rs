@@ -109,13 +109,25 @@ impl Locations {
         self
     }
 
+    /// The registry `registries` names for package `name`'s root. Roots that differ only in `-` and
+    /// `_` are one, as they are to a registry.
+    pub fn own_registry(&self, name: &str) -> Option<&str> {
+        let spelled = |root: &str| root.replace('-', "_");
+        let root = spelled(crate::manifest::root_of(name));
+        let mut own = self
+            .registries
+            .iter()
+            .filter(|(key, _)| spelled(key) == root);
+        own.next().map(|(_, url)| url.as_str())
+    }
+
     /// Where package `name` comes from: its root's registry when `registries` names one, and only
     /// that, so a public package can't stand in for a private one. Not even `$VELT_REGISTRY`
     /// replaces it.
     pub fn for_name(&self, name: &str) -> Locations {
         let mut loc = self.clone();
-        if let Some(url) = self.registries.get(crate::manifest::root_of(name)) {
-            loc.remote = Some(url.clone());
+        if let Some(url) = self.own_registry(name) {
+            loc.remote = Some(url.to_string());
             loc.remote_is_default = false;
         }
         loc
@@ -138,6 +150,11 @@ mod tests {
     fn a_roots_packages_come_from_its_registry_only() {
         let mut loc = Locations::from_vars("/h".into(), Some("https://env.example".into()));
         (loc.registries).insert("acme".into(), "https://acme.example".into());
+        (loc.registries).insert("my-corp".into(), "https://corp.example".into());
+        assert_eq!(
+            loc.own_registry("my_corp/auth"),
+            Some("https://corp.example")
+        );
         for name in ["acme", "acme/auth", "acme/auth/keys"] {
             let own = loc.for_name(name);
             assert_eq!(own.remote.as_deref(), Some("https://acme.example"));

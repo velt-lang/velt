@@ -201,6 +201,10 @@ export class Provider {
     if (locked == null || checksum == null || locked.source != REGISTRY_SOURCE) {
       return null;
     }
+    // Locked before `registries` named the root's registry, or another one: that registry is asked.
+    if (locked.registry != this.#loc.ownRegistry(name)) {
+      return null;
+    }
     const version = versionIn(locked.version);
     if (version == null || !req.matches(version)) {
       return null;

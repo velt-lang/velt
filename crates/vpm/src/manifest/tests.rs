@@ -508,6 +508,10 @@ fn registries_are_urls_by_root() {
         (r#"{ "acme/auth": "https://a.example" }"#, "must be a root"),
         (r#"{ std: "https://a.example" }"#, "must be a root"),
         (
+            r#"{ "my-corp": "https://a.example", my_corp: "https://b.example" }"#,
+            "the same root as `my-corp`",
+        ),
+        (
             r#"{ acme: "a.example" }"#,
             "must be an http:// or https:// URL",
         ),

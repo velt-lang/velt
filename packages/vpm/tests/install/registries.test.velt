@@ -12,7 +12,7 @@ import { publish } from "../../src/registry/publish";
 import { Workspace } from "../../src/workspace/workspace";
 import { fails, makePackage, plainEnv, put } from "../registry/_packages";
 import { RegistryServer } from "../registry/_server";
-import { PLAIN, World } from "./_world";
+import { LOCKED, PLAIN, UPDATE, World } from "./_world";
 
 /** A public registry, and `acme`'s own. Both have `acme/auth`; the public one's is newer. */
 class Two {
@@ -85,6 +85,55 @@ describe("a root's registry", () => {
     two.close();
   });
 
+  it("has a package locked from another registry before", async () => {
+    const two = await Two.start();
+    two.w.depends(`"acme/auth": "*"`, `registry: "${two.open.url}"`);
+    await two.w.install();
+    expect(two.w.locked("acme/auth")).toBe("9.0.0");
+    expect(two.w.lock.get("acme/auth")?.registry ?? null).toBe(null);
+    two.open.log.splice(0, two.open.log.length);
+    // The locked version is cached, but it isn't this registry's.
+    two.w.depends(`"acme/auth": "*"`, two.fields);
+    const error = await two.w.error();
+    expect(error).toContain("`acme/auth` 9.0.0 in velt.lock.json is not in the registry");
+    expect(error).toContain(two.own.url);
+    await two.w.install(UPDATE);
+    expect(two.w.locked("acme/auth")).toBe("1.0.0");
+    expect(two.w.lock.get("acme/auth")?.registry).toBe(two.own.url);
+    expect(two.told).toBe(false);
+    // Locked from there, it needs no registry again.
+    two.own.close();
+    expect((await two.w.install(LOCKED)).lockChanged).toBe(false);
+    two.close();
+  });
+
+  it("must have the locked version's contents", async () => {
+    const two = await Two.start();
+    await publish(makePackage("acme/auth", "1.0.0", `description: "not acme's"`), two.at(two.open));
+    two.w.depends(`"acme/auth": "=1.0.0"`, `registry: "${two.open.url}"`);
+    await two.w.install();
+    two.w.depends(`"acme/auth": "=1.0.0"`, two.fields);
+    expect(await two.w.error(LOCKED)).toContain("checksum mismatch for `acme/auth` 1.0.0");
+    const error = await two.w.error();
+    expect(error).toContain("checksum mismatch for `acme/auth` 1.0.0");
+    expect(error).toContain(`its registry \`${two.own.url}\` has`);
+    expect(error).toContain("run `velt update`");
+    two.close();
+  });
+
+  it("is that of a root spelled with - or _", async () => {
+    const two = await Two.start();
+    await publish(makePackage("my_corp/x", "1.0.0"), two.at(two.own));
+    two.w.depends(
+      `"my_corp/x": "1"`,
+      `registry: "${two.open.url}", registries: { "my-corp": "${two.own.url}" }`,
+    );
+    await two.w.install();
+    expect(two.w.locked("my_corp/x")).toBe("1.0.0");
+    expect(two.open.log.length).toBe(0);
+    two.close();
+  });
+
   it("is not replaced by $VELT_REGISTRY", async () => {
     const two = await Two.start();
     const loc = Locations.fromValues(join(two.w.root, "home"), two.open.url);
@@ -144,6 +193,21 @@ describe("a root's registry", () => {
     expect(await fails(async () => Workspace.load(root))).toContain(
       "`registries` is set by the workspace",
     );
+    two.close();
+  });
+
+  it("named by a member of a workspace is refused where it is published too", async () => {
+    const two = await Two.start();
+    const root = join(two.w.root, "ws");
+    const workspace = `members: ["a"], registry: "${two.open.url}"`;
+    put(root, "velt.workspace.velt", `export const workspace: Workspace = { ${workspace} };`);
+    for (const field of [`registries: { acme: "${two.own.url}" }`, `registry: "${two.own.url}"`]) {
+      makePackage("acme/secret", "1.0.0", field, join(root, "a"));
+      expect(await fails(() => publish(join(root, "a"), two.w.loc))).toContain(
+        "of a member is the workspace's: move it to velt.workspace.velt",
+      );
+    }
+    expect(two.told).toBe(false);
     two.close();
   });
 });
