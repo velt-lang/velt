@@ -101,6 +101,12 @@ impl FnCx<'_, '_> {
         if matches!(i, I::AnyGet | I::AnyIndex | I::AnySet | I::AnySetIndex) {
             self.f.any_reads += 1;
         }
+        if i == hir::Intrinsic::AnyIndex && !std {
+            // What `o[i]` is where `o` holds a string (velt_vir `any_index_body`).
+            let hook = &velt_common::std_hooks::HOOKS
+                [velt_common::std_hooks::hook_index::any_string_index];
+            self.cx.hook_fn(hook, span);
+        }
         if i == hir::Intrinsic::AnyGet {
             match args.get(1).map(|k| &k.kind) {
                 Some(H::Lit(hir::Lit::Str(name))) => self.note_named_read(&name.clone()),
