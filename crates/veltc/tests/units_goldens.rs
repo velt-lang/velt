@@ -433,3 +433,16 @@ fn a_generic_cast_s_view_is_decided_by_a_round_that_saw_the_writes() {
         "lang/generic_cast_view_slots",
     ]);
 }
+
+/// A program that keeps the `void` members of its unions (`hir::Program::void_members_kept`) and
+/// ones that don't, each beside std's unit as its own check made it: the unit kept on disk for the
+/// one is not served to the other (`units::disk::path`).
+#[test]
+fn a_programs_void_members_are_the_same_beside_stds_unit() {
+    run_by_units(&[
+        "lang/void_type_argument",
+        "lang/void_type_argument_nullable",
+        "lang/void_type_argument_async",
+        "lang/in_on_function",
+    ]);
+}

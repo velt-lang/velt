@@ -104,6 +104,10 @@ pub(crate) struct Ctx<'m> {
     /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
     /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
+    /// A function checked so far takes the arguments kept for its `never` parameters
+    /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
+    /// all of std is.
+    pub takes_never: bool,
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
@@ -122,6 +126,11 @@ pub(crate) struct Ctx<'m> {
     /// Sites of `globalThis` whose variable key is not one of the listed keys, with the key
     /// (`body::expr::checked_key`): the key's error is the site's only one.
     pub bad_key_sites: Vec<(velt_common::Span, velt_common::Span)>,
+    /// Where the program tests a function value for a key with `in`, and the key
+    /// (`body::expr::fn_keys`).
+    pub fn_key_tests: Vec<(String, velt_common::Span)>,
+    /// The program converts an `any` to a function type, which leaves its properties behind.
+    pub any_to_fn: bool,
     pub extensions: Vec<Extension>,
     /// What the check has of std's functions without their bodies, and whether it is the check
     /// of all of std that finds it (`crate::std_known`).
@@ -332,6 +341,8 @@ pub(crate) struct Ctx<'m> {
     /// unions are the spellings `union_written` prefers to a body's own types.
     pub decl_spelling: u32,
     pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
+    /// The object types and unions in those, as they are written there.
+    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, std::rc::Rc<str>>>,
     pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,
     /// and its union at each list of arguments.
@@ -440,6 +451,8 @@ pub(crate) struct Ctx<'m> {
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
     /// (`add(): this`) shows as `this`.
     pub literal_display: std::cell::RefCell<Vec<DefId>>,
+    /// How many types the message being written shows so far (`display.rs`).
+    pub types_shown: std::cell::Cell<u32>,
     /// The adapters converting generic interface values to `unknown` type arguments
     /// (`body/expr/iface_adapt.rs`), made on first use.
     pub iface_adapters: FxHashMap<
@@ -458,6 +471,12 @@ pub(crate) struct Ctx<'m> {
     /// Generator methods implementing an interface method (`Iterable.[Symbol.iterator]`) with an
     /// inferred error type, which must be `never` (the interface's is fixed; throws/checks.rs).
     pub iface_generators: Vec<(crate::hir::DefId, String)>,
+    /// The error of the signature just compared (`collect::impls`), when only its result is
+    /// wrong and may yet convert.
+    pub unless_converts: Option<velt_common::Diagnostic>,
+    /// The entries whose result converts to their own as a call's does, once bodies are checked,
+    /// and the error if it doesn't (`body::expr::converted_results`).
+    pub converted_results: Vec<(crate::hir::DefId, velt_common::Diagnostic)>,
     /// Slot methods of object literals returning the promise of a function value that never
     /// rejects, and that type: made async when their dispatch group's promises may reject
     /// (`collect::forwarders::await_forwarded`).
@@ -540,6 +559,11 @@ pub(crate) struct Ctx<'m> {
     pub overload_sets: bool,
     /// A user module calls a `throw()` method (`crate::ts_protocol::calls_throw`).
     pub gen_throw: bool,
+    /// A user module writes `R | Promise<R> | null` (`hir::Program::void_members_kept`).
+    pub void_members_kept: bool,
+    /// The keys the program tests with `in`, and whether it writes a member of that name
+    /// (`source_scans::in_keys`).
+    pub in_keys: std::collections::BTreeMap<String, bool>,
     /// Names of overloaded methods (`crate::overloads::Rewritten::methods`).
     pub overloaded_methods: FxHashSet<String>,
     /// Each JSX module's runtime, resolved on first use (`None` after its errors).

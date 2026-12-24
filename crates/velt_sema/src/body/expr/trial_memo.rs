@@ -22,8 +22,8 @@ use crate::body::cast_narrowed::tested;
 use crate::body::frame::Frame;
 use crate::body::narrow::literal_facts::Known;
 use crate::body::recheck::Mark;
-use crate::body::{FnCx, LocalId, Want};
-use crate::hir::{self, Nothing, TyId, TyKind};
+use crate::body::{Excluded, FnCx, LocalId, Want};
+use crate::hir::{self, TyId, TyKind};
 
 /// A local an expression names, as it reads at that point: what decides how the expression checks.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -33,7 +33,7 @@ pub(crate) struct NamedLocal {
     payload: bool,
     /// By a test, not only by assigning a cast (`FnCx::cast_narrowed`).
     tested: bool,
-    excluded: Vec<Nothing>,
+    excluded: Vec<Excluded>,
     members: Option<Vec<u32>>,
     class: Option<Known>,
 }
