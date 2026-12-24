@@ -45,10 +45,13 @@ impl FnCx<'_, '_> {
             return true;
         }
         for (e, to) in lost {
-            // One with an error may have none with the types of their own (`left_out::retry`).
-            let from = self.remembered_type(e).unwrap_or(to);
             let kept = self.field_names(to).unwrap_or_default();
-            (self.cx.object_copies.left_out).note((from, to), kept, at);
+            let mut gone = match &strip_parens(e).kind {
+                ast::ExprKind::Object(props) => self.spread_names(props),
+                _ => vec![],
+            };
+            gone.retain(|f| !kept.contains(f));
+            (self.cx.object_copies.left_out).note(to, (kept, gone), at);
         }
         false
     }

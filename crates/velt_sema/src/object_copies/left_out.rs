@@ -19,8 +19,9 @@ use crate::hir::TyId;
 pub(crate) struct LeftOut {
     /// The literals (or the conditional, field or array around them) whose type is their own.
     pub(super) apart: Apart,
-    /// The literals that lost a field, as copies of the value of their own type: `Copy::span` is
-    /// where the decision is made.
+    /// The literals that lost a field, as copies of an object that has more than their type (which is
+    /// not looked for: `Copy::from` is the type too): `Copy::absent` has the lost fields, and
+    /// `Copy::span` is where the decision is made.
     pub(crate) made: Vec<Copy>,
     /// Of those, the places where the program could tell.
     pub(super) shown: Vec<Span>,
@@ -68,17 +69,22 @@ impl LeftOut {
         self.apart.holds(span)
     }
 
-    /// Notes that the literal of type `from`, checked as a `to` because of the decision at `span`,
-    /// lost what `to` has no field for: it kept `fields`.
-    pub(crate) fn note(&mut self, (from, to): (TyId, TyId), fields: Vec<String>, span: Span) {
+    /// Notes that a literal checked as a `to` because of the decision at `span` kept `fields` and lost
+    /// `absent`.
+    pub(crate) fn note(
+        &mut self,
+        to: TyId,
+        (fields, absent): (Vec<String>, Vec<String>),
+        span: Span,
+    ) {
         if self.apart.off {
             return;
         }
         self.made.push(Copy {
-            from,
+            from: to,
             to,
             fields,
-            absent: vec![],
+            absent,
             span,
             source: None,
             fresh: true,
@@ -108,7 +114,7 @@ pub(super) fn find_shown(
     }
     // Literals of the same types are asked for once, as are the spreads: a program may have many.
     let mut asked = FxHashSet::default();
-    let distinct = |c: &&Copy| asked.insert((c.from, c.to));
+    let distinct = |c: &&Copy| asked.insert((c.to, c.absent.clone()));
     let copies: Vec<Copy> = left.made.iter().filter(distinct).cloned().collect();
     let mut into = FxHashSet::default();
     let spreads: Vec<derived::SpreadInto> = (spreads.iter())
@@ -118,7 +124,7 @@ pub(super) fn find_shown(
             ..*s
         })
         .collect();
-    let lost = derived::lost_of(cx, &copies);
+    let lost: Vec<Vec<String>> = copies.iter().map(|c| c.absent.clone()).collect();
     let (into, _, over) = derived::derived_targets(cx, &copies, &lost, &spreads);
     let mut shown = FxHashSet::default();
     for (i, c) in copies.iter().enumerate() {
@@ -131,10 +137,13 @@ pub(super) fn find_shown(
                 })
             });
         if sees {
-            shown.insert((c.from, c.to));
+            shown.insert((c.to, &c.absent));
         }
     }
-    let at = left.made.iter().filter(|c| shown.contains(&(c.from, c.to)));
+    let at = left
+        .made
+        .iter()
+        .filter(|c| shown.contains(&(c.to, &c.absent)));
     left.shown = at.map(|c| c.span).collect();
 }
 
