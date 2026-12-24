@@ -13,8 +13,7 @@ use crate::hir::{DefId, TyId};
 impl Ctx<'_> {
     /// Does function `d` throw only what `allowed` holds, beside what its calls through `any` and
     /// those of the functions it calls do? No where a source doesn't say: an `any` from a
-    /// promise, from a function value or from a method with other implementations may stand for
-    /// any error.
+    /// promise, from a function value or from an interface's method may stand for any error.
     pub(super) fn only_any_calls_beside(&mut self, d: DefId, allowed: Option<TyId>) -> bool {
         self.beside_any_calls(d, allowed, &mut FxHashSet::default())
     }
@@ -55,9 +54,31 @@ impl Ctx<'_> {
         match s {
             // Its sources are written in its own type parameters.
             ThrowSrc::Call(g, targs, _) if holds_any && targs.is_empty() => {
-                self.beside_any_calls(*g, allowed, seen)
+                self.call_allowed(*g, allowed, seen)
             }
             _ => false,
         }
+    }
+
+    /// `beside_any_calls` of what a call of `g` may run: `g`, or for a method that others override
+    /// or implement, any of them.
+    fn call_allowed(
+        &mut self,
+        g: DefId,
+        allowed: Option<TyId>,
+        seen: &mut FxHashSet<DefId>,
+    ) -> bool {
+        let groups = self.throw_groups();
+        let Some(i) = groups.group_of(g) else {
+            return self.beside_any_calls(g, allowed, seen);
+        };
+        let members = groups.list[i].members.clone();
+        members.into_iter().all(|m| {
+            // One that throws nothing, or has no body. (A finished unit's keeps no sources.)
+            let nothing = m.0 >= self.unit_base
+                && (self.try_fn(m))
+                    .is_some_and(|f| f.throw_srcs.is_empty() && f.declared_throws.is_none());
+            nothing || self.beside_any_calls(m, allowed, seen)
+        })
     }
 }

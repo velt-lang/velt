@@ -123,3 +123,66 @@ fn what_a_call_through_any_throws_is_not() {
         "note(\"ok\"); if (count === 0) { throw new MyErr(\"w\"); }",
     ));
 }
+
+/// Classes whose method, getter or method two levels down is overridden: `$THROWN` in the override.
+const OVERRIDDEN: &str = r#"
+class A {
+  run(): number {
+    note("ok");
+    return 1;
+  }
+  get size(): number {
+    note("ok");
+    return 1;
+  }
+}
+class B extends A {
+  override run(): number {
+    $THROWN
+    return 2;
+  }
+  override get size(): number {
+    $THROWN
+    return 2;
+  }
+}
+class C extends B {
+  override run(): number {
+    return 3;
+  }
+}
+const a: A = count === 0 ? new B() : new C();
+function through(x: A): number {
+  return x.run();
+}
+"#;
+
+fn overridden(error: &str, thrown: &str, body: &str) -> String {
+    let classes = OVERRIDDEN.replace("$THROWN", thrown);
+    program(error, body).replace("function go(", &format!("{classes}function go("))
+}
+
+#[test]
+fn one_an_override_throws_is_reported() {
+    let own = "if (count === 0) { throw new RangeError(\"override\"); }";
+    for thrown in [own.to_string(), format!("note(\"ok\"); {own}")] {
+        for body in ["a.run();", "a.size;", "through(a);"] {
+            for error in ["MyErr", "never"] {
+                let e = err_src(&overridden(error, &thrown, body));
+                assert!(
+                    e.contains("this function throws `RangeError`"),
+                    "{thrown} {body}: {e}"
+                );
+            }
+        }
+    }
+    for thrown in [
+        "",
+        "note(\"ok\");",
+        "if (count === 0) { throw new MyErr(\"w\"); }",
+    ] {
+        for body in ["a.run();", "a.size;", "through(a);"] {
+            ok_src(&overridden("MyErr", thrown, body));
+        }
+    }
+}
