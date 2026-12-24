@@ -1,14 +1,17 @@
 // registry-core (internal): who may write. On
 // an open registry (no users) anyone may, and packages have no owners. Once it has users, a
-// write needs a user's token and, for a published package, one of its owners. The first user to
-// publish a new package owns it; a published package without owners (published while the
-// registry was open, or whose owners an administrator removed) can't be changed until an
+// write needs a user's token and, for a published package, one of its owners or of its root's. The
+// first user to publish a new package owns it; a published package without owners (published while
+// the registry was open, or whose owners an administrator removed) can't be changed until an
 // administrator assigns one.
 
+import { isRoot } from "../names";
 import { PackageRecord } from "../stores/package_record";
+import { RootRecord } from "../stores/root_record";
 import { Caller } from "./caller";
 import { Refusal } from "./refusal";
 import { RegistryStores } from "./registry_stores";
+import { rootRecord } from "./roots";
 
 /** The caller of a write, or the 401 to answer. */
 export async function writer(stores: RegistryStores, req: Request): Promise<Caller> {
@@ -28,33 +31,51 @@ export async function isPublished(stores: RegistryStores, name: string): Promise
 }
 
 /**
- * Returns when `caller` may change package `name`, whose record is `record` (null when it was
- * never published); else throws the 403.
+ * Returns when `caller` may change package `name`, owned by `owners`, under a root owned by
+ * `rootOwners`; else throws the 403.
  */
-export function authorize(record: PackageRecord | null, name: string, caller: Caller): void {
+export function authorize(
+  name: string,
+  owners: string[],
+  rootOwners: string[],
+  caller: Caller,
+): void {
   const user = caller.user;
-  if (user == null || record == null) {
+  if (user == null || owners.includes(user) || rootOwners.includes(user)) {
     return;
   }
-  const owners = record.owners;
-  if (owners.includes(user)) {
-    return;
-  }
-  if (owners.length == 0) {
+  // A root's own package has the root's owners.
+  const all =
+    isRoot(name)
+      ? rootOwners
+      : [...owners, ...rootOwners.filter((o: string): bool => !owners.includes(o))];
+  if (all.length == 0) {
     throw new Refusal(
       403,
       `\`${name}\` has no owners; an administrator assigns one with \`velt registry owner add\``,
     );
   }
-  throw new Refusal(
-    403,
-    `\`${user}\` is not an owner of \`${name}\` (owners: ${owners.join(", ")})`,
-  );
+  throw new Refusal(403, `\`${user}\` is not an owner of \`${name}\` (owners: ${all.join(", ")})`);
+}
+
+/**
+ * Returns when `caller` may change package `name`, as its `record` and its `root` say; anyone may as
+ * far as this goes when it was never published (`record` null). Else throws the 403.
+ */
+export function authorizeRecord(
+  record: PackageRecord | null,
+  root: RootRecord | null,
+  name: string,
+  caller: Caller,
+): void {
+  if (record != null) {
+    authorize(name, record.owners, root?.owners ?? [], caller);
+  }
 }
 
 /** The caller of a write to package `name`, once it is known to be allowed. */
 export async function ownerOf(stores: RegistryStores, req: Request, name: string): Promise<Caller> {
   const caller = await writer(stores, req);
-  authorize(await stores.db.record(name), name, caller);
+  authorizeRecord(await stores.db.record(name), await rootRecord(stores, name), name, caller);
   return caller;
 }

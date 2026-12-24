@@ -5,6 +5,7 @@
 
 mod call;
 mod constant;
+mod discard;
 mod expr;
 mod loops;
 mod math;
@@ -28,8 +29,6 @@ use super::ir::{
 use crate::ctx::Ctx;
 use crate::hir::{self, Def, DefId, FloatTy, IntTy, LitValue, LocalId, TyId, TyKind};
 
-pub(super) use structs::no_struct_result;
-
 /// An error was reported: what depends on it is skipped.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reported;
@@ -49,6 +48,8 @@ pub(crate) struct Root {
     /// It reads a texture without a level, so it runs for pixels only, and these parameters have to
     /// be the same for all of them ([`super::level`]).
     pub pixel_only: Option<Vec<VarId>>,
+    /// It returns `null` somewhere: no colour ([`discard`]).
+    pub discards: bool,
 }
 
 /// A function on the way from the marked one to the code being checked.
@@ -102,6 +103,9 @@ struct Body {
     out: Vec<Stmt>,
     targets: Vec<Target>,
     returns: usize,
+    /// It returns a colour or `null` ([`discard`]), and whether it does return `null`.
+    colors: bool,
+    discards: bool,
     writes: bool,
     /// Where the statement being checked stands.
     at: Option<Span>,
@@ -146,6 +150,8 @@ pub(crate) struct Builder<'c, 'm> {
     arrows: FxHashMap<DefId, String>,
     /// What `root` splits, once it is checked.
     split: Option<split::Split>,
+    /// `root` returns `null` somewhere.
+    discards: bool,
     /// What an error in std's code says, for the call that led there.
     in_std: Option<String>,
 }
@@ -163,6 +169,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             touched: vec![],
             arrows: FxHashMap::default(),
             split: None,
+            discards: false,
             in_std: None,
         }
     }
@@ -179,6 +186,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             .collect();
         let span = self.cx.fn_info(d).name_span;
         self.split = None;
+        self.discards = false;
         let func = self.instance((d, vec![], arrays), span).ok()?;
         let split = self.split.take();
         self.no_bool_in_block(d, func).ok()?;
@@ -194,13 +202,28 @@ impl<'c, 'm> Builder<'c, 'm> {
             call: span,
             told_at_call: false,
         };
+        let discards = std::mem::take(&mut self.discards);
+        if discards {
+            discard::keep_pixels(&mut self.program, func);
+        }
         let runs = match (&split, index) {
             (Some(_), _) => Some("in a loop whose turns are the runs"),
             (None, Some(_)) => Some("in a function that numbers its runs with `@index`"),
             (None, None) => None,
         };
         let root = frame(self);
+        if let (true, Some(why)) = (discards, runs) {
+            let msg = format!("`{}` returns `null`, a pixel without a colour, {why}: this can't run on the graphics card", root.name);
+            let d = Diagnostic::error(msg, span).with_note(
+                "a colour, or none, is what a function for pixels gives: write to an array instead",
+            );
+            self.frames.push(root);
+            self.tell(d);
+            self.frames.pop();
+            return None;
+        }
         let pixel_only = self.pixel_only(root, func, runs).ok()?;
+        let pixel_only = pixel_only.or(discards.then(Vec::new));
         let per_run = match split.as_ref().map(|s| s.run).or(index) {
             Some(run) => {
                 let root = frame(self);
@@ -216,6 +239,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             split: split.map(|s| (s.run, s.row.map(|r| r.run), s.count)),
             per_run,
             pixel_only,
+            discards,
         })
     }
 
@@ -296,7 +320,9 @@ impl<'c, 'm> Builder<'c, 'm> {
         let run = (self.is_split(def) && !pixels).then(|| self.run_param(def));
         let pixels = pixels.then(|| self.pixel_params(def));
         let params = self.f.vars.len();
-        let ret = match self.sub(def.ret) {
+        let color = self.color_of(def.ret);
+        self.f.colors = color.is_some();
+        let ret = match self.sub(color.unwrap_or(def.ret)) {
             t if matches!(self.cx.ty.kind(t), TyKind::Unit | TyKind::Never) => Ok(None),
             t => self.ty(t, "returns something that", def.span).map(Some),
         };
@@ -312,6 +338,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         if run.is_some() || pixels.is_some() {
             self.split = self.f.split.take();
         }
+        self.discards |= self.f.discards;
         self.touched.push(std::mem::take(&mut self.f.touched));
         self.program.funcs.push(ir::Func {
             name: self.frames.last().map_or(String::new(), |f| f.name.clone()),

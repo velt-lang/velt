@@ -141,7 +141,7 @@ if (Test-Path $StdDir -PathType Container) {
     $env:VELT_BUILD_CACHE = "off"
     & (Join-Path $Out "bin\veltc.exe") cache hooks --out (Join-Path $Out "lib\hooks")
     $HooksExit = $LASTEXITCODE
-    # The host of std's JSON generators (veltc generate/shipped.rs), so that a first build using
+    # The host of std's generators (veltc generate/shipped.rs), so that a first build using
     # JSON does not compile and link one.
     if ($HooksExit -eq 0) {
         & (Join-Path $Out "bin\veltc.exe") cache generator-host --out (Join-Path $Out "lib\generate-host")

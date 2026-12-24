@@ -349,8 +349,7 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
             let mut project = install(opts.target())?;
             if let Some(name) = &args.host {
                 let package = &project.manifest.package.name;
-                // `@scope/name` → `name`.
-                let stem = package.rsplit('/').next().unwrap_or(package).to_string();
+                let stem = vpm::manifest::last_segment(package).to_string();
                 let host = super::host::resolve(
                     name,
                     Some(&project.graph),
@@ -396,6 +395,7 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
 /// Default output of a package build: `<target dir>/<name>` (`.exe` added on Windows by the
 /// driver), or `<name>.<o|obj>` for `--emit obj`.
 fn package_output(target_dir: &Path, name: &str, emit: Emit, target: &str) -> PathBuf {
+    let name = vpm::manifest::last_segment(name);
     match emit {
         Emit::Obj => target_dir.join(format!(
             "{name}.{}",
@@ -476,6 +476,11 @@ mod tests {
         let dir = Path::new("p/target/velt");
         assert_eq!(
             package_output(dir, "app", Emit::Exe, "x86_64-pc-windows-msvc"),
+            dir.join("app")
+        );
+        // A name with `/`s is called its last segment.
+        assert_eq!(
+            package_output(dir, "acme/tools/app", Emit::Exe, "x86_64-pc-windows-msvc"),
             dir.join("app")
         );
         assert_eq!(

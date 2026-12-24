@@ -188,7 +188,7 @@ impl FnLower<'_, '_> {
 
     /// `KeysInOrder`: `Object.keys(x)` of the struct or object type `d`; `names` its keys in
     /// declaration order, which this is unless the program's literals write them in another
-    /// (key_order.rs).
+    /// (key_order.rs), or the object has others its type lacks (extra_keys.rs).
     pub(super) fn keys_in_order(
         &mut self,
         d: hir::DefId,
@@ -203,6 +203,47 @@ impl FnLower<'_, '_> {
             TyKind::Adt(t, _) => t,
             _ => d,
         };
+        if self.cx.extras_slot(ty).is_none() {
+            return self.type_keys(d, x, names);
+        }
+        let xp = self.place_expr(x);
+        let Some(has) = self.has_extras(&xp, ty).filter(|_| !self.dead()) else {
+            return super::unit();
+        };
+        let vt = self.cx.ty(names.ty);
+        let out = Place::local(self.temp(vt));
+        let (all, own, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(has, all, own);
+        self.switch_to(all);
+        // `extras_list` drops what the list is made of, as in glue: the scope has no drops to emit.
+        self.push_scope(super::ScopeKind::Block);
+        let keys = self.field_keys(None, &xp, ty, d, 0);
+        self.extras_list(&xp, ty, &keys);
+        self.assign(out.clone(), Rvalue::Use(Operand::Copy(keys)));
+        self.scopes.pop();
+        self.goto(done);
+        self.switch_to(own);
+        // What the names are made of is dropped here: it is nothing on the other path.
+        self.push_scope(super::ScopeKind::Block);
+        let keys = self.type_keys(d, x, names);
+        let keys = match &keys {
+            Operand::Copy(p) if !self.take_temp(p) => self.share_value(keys, names.ty),
+            _ => keys,
+        };
+        self.assign(out.clone(), Rvalue::Use(keys));
+        self.pop_scope();
+        self.goto(done);
+        self.switch_to(done);
+        self.own_temp(out.local, names.ty);
+        Operand::Copy(out)
+    }
+
+    /// [`Self::keys_in_order`] of an object with its type's keys alone.
+    fn type_keys(&mut self, d: hir::DefId, x: &hir::Expr, names: &hir::Expr) -> Operand {
+        let ty = self.sub(x.ty);
+        if self.listed_keys(d, 0).len() < 2 {
+            return self.expr(names);
+        }
         // Each object's own order: its word (key_order_word.rs).
         let own = self.cx.per_object(d);
         if self.cx.key_order(d).is_none() && !own {
@@ -285,7 +326,7 @@ impl FnLower<'_, '_> {
 
     /// The keys of the value at `vp` of type `ty` (def `d`) from field `std_prefix` on, in the
     /// order they are listed ([`Self::listed_keys`]): a new `string[]`.
-    fn field_keys(
+    pub(super) fn field_keys(
         &mut self,
         data: Option<vir::Local>,
         vp: &Place,

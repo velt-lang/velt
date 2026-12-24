@@ -11,7 +11,7 @@ fn module(src: &str, is_std: bool) -> SourceModule {
     SourceModule {
         path: "main".into(),
         is_std,
-        is_dependency: false,
+        package: None,
         extra: false,
         file: FileId(0),
         ast,

@@ -13,4 +13,6 @@ export class RegistryLimits {
    * that serves no native libraries turns this off, so nothing is published that can't be built.
    */
   nativePackages: bool = true;
+  /** The roots whose packages may have native code where `nativePackages` is off (the host's own). */
+  nativeRoots: string[] = [];
 }

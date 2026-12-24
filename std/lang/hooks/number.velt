@@ -82,6 +82,12 @@ export function floatIndex(x: f64): usize {
       return x as usize;
     }
   }
+  refuseIndex(x);
+}
+
+// What `floatIndex` says of an index it refuses, out of line: every index is inlined, and a helper
+// that reads a few elements stays small enough to be inlined too.
+function refuseIndex(x: f64): never {
   panic(`index out of bounds: the index is ${badIndex(x)}`);
 }
 

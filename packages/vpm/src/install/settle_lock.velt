@@ -4,6 +4,7 @@ import { AllowNative, compareUtf8 } from "registry-core";
 import { relative } from "../files/paths";
 import { LockedPackage, REGISTRY_SOURCE, WORKSPACE_SOURCE } from "../lock/locked_package";
 import { LOCK_FILE, Lockfile } from "../lock/lockfile";
+import { Locations } from "../registry/locations";
 import { Override, Resolution, ResolvedPackage } from "../resolve/resolution";
 import { pinAccepts } from "../toolchain/toolchain_requirement";
 import { VpmError } from "../vpm_error";
@@ -61,16 +62,20 @@ function sortedAllowed(allowed: AllowNative[]): AllowNative[] {
   return out;
 }
 
-/** The lockfile of `resolution`, for the package or workspace in `root`. */
+/** The lockfile of `resolution`, made with `loc`, for the package or workspace in `root`. */
 export function lockfileOf(
   resolution: Resolution,
   root: string,
   members: string[],
   allowed: AllowNative[],
+  loc: Locations,
 ): Lockfile {
   const entries: LockedPackage[] = [];
   for (const pkg of resolution.packages.values()) {
     const entry = entryOf(pkg, root, members);
+    if (pkg.source.kind == "registry") {
+      entry.registry = loc.ownRegistry(pkg.name);
+    }
     const by = (resolution.overrides.get(pkg.name) ?? []).map((o: Override): string => o.by);
     entry.overrides = [...new Set(by)];
     entry.overrides.sort(compareUtf8);
@@ -128,10 +133,13 @@ function checkContents(old: Lockfile, now: Lockfile): void throws VpmError {
     }
     if (locked.checksum != pkg.checksum) {
       const sum = pkg.checksum ?? "none";
+      const moved = pkg.registry ?? null;
       const why =
-        pkg.source == REGISTRY_SOURCE
-          ? `the registry has ${sum} (the published package changed, or ${LOCK_FILE} was written against another registry: check $VELT_REGISTRY and \`registry\`)`
-          : `the fetched tree hashes to ${sum} (it changed in the cache: delete it there to fetch it again)`;
+        moved != null && locked.registry != moved
+          ? `its registry \`${moved}\` has ${sum} (it was locked from another registry: run \`velt update\` to take this one's)`
+          : pkg.source == REGISTRY_SOURCE
+            ? `the registry has ${sum} (the published package changed, or ${LOCK_FILE} was written against another registry: check $VELT_REGISTRY and \`registry\`)`
+            : `the fetched tree hashes to ${sum} (it changed in the cache: delete it there to fetch it again)`;
       throw new VpmError(
         `checksum mismatch for \`${pkg.name}\` ${pkg.version}: ${LOCK_FILE} has ${locked.checksum ?? "none"}, ${why}`,
       );

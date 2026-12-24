@@ -13,7 +13,7 @@ Using it from another package:
 
 ```sh
 velt add {{name}}                        # from the registry
-velt add {{name}} --path ../{{name}}     # or straight from a directory
+velt add {{name}} --path ../{{directory}}     # or straight from a directory
 ```
 
 ```ts
