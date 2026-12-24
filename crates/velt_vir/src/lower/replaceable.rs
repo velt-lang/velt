@@ -35,6 +35,9 @@ pub(super) struct FieldWrites {
     names: FxHashSet<String>,
     /// An element of a tuple is written.
     tuples: bool,
+    /// The fields whose only change is a move out of them, which other names of the object never
+    /// see: it is a share where the object is counted. By name, for any type.
+    moved: FxHashSet<String>,
     /// A write the scan cannot name: any field of a type with an assigned field may change.
     keyed: bool,
     /// Fields constructors write once others may see the object (ctor_writes.rs).
@@ -68,6 +71,10 @@ pub(super) struct Scan {
     classes: Vec<(DefId, String)>,
     plain: Vec<String>,
     pub(super) names: Vec<String>,
+    /// The names of the fields moved from rather than given another value.
+    pub(super) moved: Vec<String>,
+    /// The place being marked is moved from.
+    moving: bool,
     pub(super) tuples: bool,
     pub(super) keyed: bool,
     /// It calls a closure whose body is known.
@@ -104,6 +111,16 @@ impl Scan {
 impl<'h> Cx<'h> {
     /// Does some code write field `index` of a value of type `base` after it was made?
     pub(super) fn field_written(&mut self, base: TyId, index: u32) -> bool {
+        self.field_written_as(base, index, true)
+    }
+
+    /// Does some code give field `index` of a value of type `base` another value after it was
+    /// made? A move out of the field is none ([`FieldWrites::moved`]); a tuple's count.
+    pub(super) fn field_assigned(&mut self, base: TyId, index: u32) -> bool {
+        self.field_written_as(base, index, false)
+    }
+
+    fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
         if self.boxing.any_writes.get() || self.has_proxies() {
             return true;
         }
@@ -125,6 +142,9 @@ impl<'h> Cx<'h> {
                 let Some((root, name)) = self.field_root(d, index) else {
                     return true;
                 };
+                if moves && w.moved.contains(name) {
+                    return true;
+                }
                 match a.kind {
                     AdtKind::Class => {
                         w.plain.contains(name) || w.classes.contains(&(root, name.to_string()))
@@ -244,6 +264,7 @@ impl<'h> Cx<'h> {
             out.classes.extend(s.classes);
             out.plain.extend(s.plain);
             out.names.extend(s.names);
+            out.moved.extend(s.moved);
             out.tuples |= s.tuples;
             out.keyed |= s.keyed;
         }
@@ -414,14 +435,22 @@ impl<'h> Cx<'h> {
             K::Field {
                 base,
                 index,
-                mode: hir::UseMode::BorrowMut | hir::UseMode::Move,
-            } => self.mark_field(base.ty, *index, s),
-            K::UnwrapSome(base, hir::UseMode::BorrowMut | hir::UseMode::Move)
+                mode: mode @ (hir::UseMode::BorrowMut | hir::UseMode::Move),
+            } => {
+                s.moving = *mode == hir::UseMode::Move;
+                self.mark_field(base.ty, *index, s);
+                s.moving = false;
+            }
+            K::UnwrapSome(base, mode @ (hir::UseMode::BorrowMut | hir::UseMode::Move))
             | K::UnwrapVariant {
                 expr: base,
-                mode: hir::UseMode::BorrowMut | hir::UseMode::Move,
+                mode: mode @ (hir::UseMode::BorrowMut | hir::UseMode::Move),
                 ..
-            } => self.scan_place(base, s),
+            } => {
+                s.moving = *mode == hir::UseMode::Move;
+                self.scan_place(base, s);
+                s.moving = false;
+            }
             K::New { .. } | K::Await(_) => s.opaque = true,
             K::Call { callee, args } => match callee {
                 Callee::Def(def, t) => {
@@ -495,7 +524,9 @@ impl<'h> Cx<'h> {
                 self.scan_place(base, s);
             }
             K::Index { base, index, .. } => {
+                let moving = std::mem::take(&mut s.moving);
                 self.scan_expr(index, s);
+                s.moving = moving;
                 self.scan_place(base, s);
             }
             K::UnwrapSome(base, _)
@@ -504,7 +535,10 @@ impl<'h> Cx<'h> {
             | K::Upcast(base)
             | K::Cast(base) => self.scan_place(base, s),
             K::Local(..) => {}
-            _ => self.scan_expr(p, s),
+            _ => {
+                s.moving = false;
+                self.scan_expr(p, s)
+            }
         }
     }
 
@@ -520,6 +554,9 @@ impl<'h> Cx<'h> {
                     return;
                 };
                 let name = name.to_string();
+                if s.moving {
+                    return s.moved.push(name);
+                }
                 match self.hir.def(d) {
                     hir::Def::Adt(a) if a.kind == AdtKind::Class => {
                         s.classes.push((root, name.clone()))
