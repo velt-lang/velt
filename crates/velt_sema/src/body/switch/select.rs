@@ -450,6 +450,8 @@ impl FnCx<'_, '_> {
         let cur = self.mk(hir::ExprKind::Local(l, mode), ty, span);
         // `case x:` with an `any` compares as `===` does, converting nothing.
         if self.cx.dynamic(v.ty).is_some() {
+            // A share of it goes into the `any` it is compared as.
+            let cur = self.share_if_place(cur);
             return Sel {
                 pat: self.pat(P::Binding(l, mode), ty, span),
                 guard: Some(self.dynamic_eq(cur, v, true, false, span)),

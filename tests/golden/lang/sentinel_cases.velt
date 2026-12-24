@@ -65,3 +65,31 @@ console.log(node === (text as unknown as VNode), node !== (flag as unknown as VN
 console.log((counts.n as unknown as VNode) === node, [1] === (counts.n as unknown as number[]));
 const held: any = "p";
 console.log(held === (text as unknown as VNode), held === (counts.n as unknown as VNode));
+
+// The value switched on is still its owner's after the comparisons.
+class P {
+  constructor(public a: string) {}
+}
+
+function twice(v: P): string {
+  switch (v) {
+    case (null as unknown as P):
+      return "null";
+    case (undefined as unknown as P):
+      return "undefined";
+    case (text as unknown as P):
+      return "text";
+    default:
+      return "d" + v.a;
+  }
+}
+
+const kept = new P("zz".repeat(20));
+console.log(twice(kept), twice(kept), kept.a.length);
+
+// A variable that may be null, or is one of some literals.
+const maybe: string | null = counts.n > 2 ? "p" : null;
+const side: "left" | "right" = counts.n > 2 ? "left" : "right";
+const size: 1 | 2 = 1;
+console.log(kept === (maybe as unknown as P), kept !== (side as unknown as P));
+console.log(kept === (size as unknown as P), held === (maybe as unknown as P));

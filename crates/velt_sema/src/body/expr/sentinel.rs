@@ -38,14 +38,18 @@ fn is_literal(e: &ast::Expr) -> bool {
 
 impl FnCx<'_, '_> {
     /// `false as unknown` of `e` = `false as unknown as T`: for a literal, and for a variable or
-    /// a path of fields that holds a string, a number or a `boolean` where `T` is an object.
+    /// a path of fields that holds a string, a number or a `boolean` (or-null, or one of some
+    /// literals) where `T` is an object.
     pub(crate) fn sentinel<'e>(&mut self, e: &'e ast::Expr) -> Option<&'e ast::Expr> {
         let (inner, value, target) = asserted(e)?;
         if is_literal(value) {
             return Some(inner);
         }
-        let scalar = [self.cx.ty.str_, self.cx.ty.bool_, self.cx.ty.f64];
-        if !is_path(value) || !self.peek_ty(value).is_some_and(|t| scalar.contains(&t)) {
+        let held = is_path(value).then(|| self.peek_ty(value)).flatten()?;
+        let core = self.cx.ty.core(held).unwrap_or(held);
+        let core = self.cx.widened(core);
+        let ty = &self.cx.ty;
+        if core != ty.str_ && core != ty.bool_ && !ty.is_numeric(core) {
             return None;
         }
         // Resolved again (with its errors) where the assertion is checked.
@@ -54,6 +58,7 @@ impl FnCx<'_, '_> {
         self.cx.diags.truncate(mark);
         let target = self.cx.ty.core(target).unwrap_or(target);
         let object = self.cx.is_object_type(target)
+            || self.cx.class_of(target).is_some()
             || matches!(self.cx.ty.kind(target), TyKind::Array(_) | TyKind::Map(..));
         object.then_some(inner)
     }

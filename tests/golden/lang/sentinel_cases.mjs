@@ -59,3 +59,33 @@ console.log(node === text, node !== flag);
 console.log(counts.n === node, [1] === counts.n);
 const held = "p";
 console.log(held === text, held === counts.n);
+
+// The value switched on is still its owner's after the comparisons.
+class P {
+  constructor(a) {
+    this.a = a;
+  }
+}
+
+function twice(v) {
+  switch (v) {
+    case null:
+      return "null";
+    case undefined:
+      return "undefined";
+    case text:
+      return "text";
+    default:
+      return "d" + v.a;
+  }
+}
+
+const kept = new P("zz".repeat(20));
+console.log(twice(kept), twice(kept), kept.a.length);
+
+// A variable that may be null, or is one of some literals.
+const maybe = counts.n > 2 ? "p" : null;
+const side = counts.n > 2 ? "left" : "right";
+const size = 1;
+console.log(kept === maybe, kept !== side);
+console.log(kept === size, held === maybe);
