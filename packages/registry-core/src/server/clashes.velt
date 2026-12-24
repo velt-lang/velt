@@ -2,10 +2,13 @@
 // a module `auth` (`src/auth.velt`, or anything below `src/auth/`) and `acme/auth` is a package,
 // `acme/auth` names both, so whichever of the two is published second is refused. Each is held to
 // the version of the other that `velt add` picks (the newest that isn't yanked), so a package can
-// move a module out into one of its own: a version without the module first.
+// move a module out into one of its own: a version without the module first. Bringing a yanked version
+// back is checked as publishing it is. Yanking is never refused, though it may make an older version with
+// such a module the newest again: the loader refuses the pair.
 
 import { ArchiveEntry } from "../archive";
 import { readPackageArchive } from "../package_archive";
+import { PackageIndex } from "./package_index";
 import { archiveKey } from "../stores/static_files";
 import { StoreError } from "../stores/store_error";
 import { Refusal } from "./refusal";
@@ -52,24 +55,61 @@ function namesAbove(name: string): string[] {
   return out;
 }
 
-function clash(name: string, outer: string, inner: string, file: string): Refusal {
+function clash(what: string, name: string, outer: string, inner: string, file: string): Refusal {
   const other = name == outer ? inner : outer;
   return new Refusal(
     409,
-    `cannot publish \`${name}\`: \`${inner}\` would be both a package and a module of \`${outer}\` (\`${file}\`); the registry has \`${other}\``,
+    `cannot ${what} \`${name}\`: \`${inner}\` would be both a package and a module of \`${outer}\` (\`${file}\`); the registry has \`${other}\``,
   );
 }
 
-/** The clash check of one publish; what it read of other packages stays for its next try. */
+// The entries of the archive with the checksum `sum`, a version of `name`.
+async function archived(
+  stores: RegistryStores,
+  name: string,
+  sum: string,
+): Promise<ArchiveEntry[]> {
+  const bytes = await stores.blobs.get(archiveKey(sum));
+  if (bytes == null) {
+    throw new StoreError(`the archive of \`${name}\` is missing from the registry's store`);
+  }
+  return readPackageArchive(bytes);
+}
+
+/**
+ * Throws the 409 when `version` of package `name`, brought back in `index`, would share a path with a
+ * package the registry has. One that isn't the newest then changes nothing for anyone.
+ */
+export async function checkUnyank(
+  stores: RegistryStores,
+  name: string,
+  index: PackageIndex,
+  version: string,
+): Promise<void> {
+  const newest = index.newest();
+  if (newest != null && newest.version == version) {
+    const entries = await archived(stores, name, newest.checksum);
+    await new ClashCheck(stores, name, entries, "unyank").run();
+  }
+}
+
+/** The clash check of one write; what it read of other packages stays for its next try. */
 export class ClashCheck {
   private stores: RegistryStores;
   private name: string;
+  private what: string;
   private modules: Map<string, string>;
   // The module paths of the archives read, by checksum.
   private read: Map<string, Map<string, string>> = new Map();
 
-  /** For the version of `name` whose files are `entries`. */
-  constructor(stores: RegistryStores, name: string, entries: ArchiveEntry[]) {
+  /** For the version of `name` whose files are `entries`; `what` says what is done with it. */
+  constructor(
+    stores: RegistryStores,
+    name: string,
+    entries: ArchiveEntry[],
+    what: string = "publish",
+  ) {
+    this.what = what;
     this.stores = stores;
     this.name = name;
     this.modules = modulePaths(entries);
@@ -81,11 +121,7 @@ export class ClashCheck {
     if (known != null) {
       return known;
     }
-    const bytes = await this.stores.blobs.get(archiveKey(sum));
-    if (bytes == null) {
-      throw new StoreError(`the archive of \`${name}\` is missing from the registry's store`);
-    }
-    const found = modulePaths(readPackageArchive(bytes));
+    const found = modulePaths(await archived(this.stores, name, sum));
     this.read.set(sum, found);
     return found;
   }
@@ -101,13 +137,13 @@ export class ClashCheck {
       const modules = await this.modulesOf(outer, newest.checksum);
       const file = modules.get(this.name.slice(outer.length + 1));
       if (file != null) {
-        throw clash(this.name, outer, this.name, file);
+        throw clash(this.what, this.name, outer, this.name, file);
       }
     }
     for (const inner of await db.namesUnder(this.name)) {
       const file = this.modules.get(inner.slice(this.name.length + 1));
       if (file != null && ((await db.record(inner))?.index.newest() ?? null) != null) {
-        throw clash(this.name, this.name, inner, file);
+        throw clash(this.what, this.name, this.name, inner, file);
       }
     }
   }
