@@ -12,6 +12,7 @@ use velt_syntax::ast;
 use super::accessor_rmw::{binary, block, stmt};
 use super::setters::synth;
 use crate::body::assign_narrow::is_cast;
+use crate::body::narrow::literal_facts::{scope_known, Known};
 use crate::body::narrow::Fact;
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H};
@@ -103,6 +104,10 @@ impl FnCx<'_, '_> {
             }
             Fact::Members(l, _) => (self.allowed_members(*l)).map(|vs| Fact::Members(*l, vs)),
             Fact::Class(l, _) => self.narrowed_class(*l).map(|t| Fact::Class(*l, t)),
+            Fact::Literals(l, _) => match scope_known(&self.f.scopes, *l) {
+                Some(k @ Known::Literals(_)) => Some(k.fact(*l)),
+                _ => None,
+            },
         }
     }
 
