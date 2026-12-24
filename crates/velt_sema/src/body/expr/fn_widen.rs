@@ -351,13 +351,16 @@ impl FnCx<'_, '_> {
     /// Where no frame holds a hidden local: a module-level function or constant `arg` (named,
     /// it captures nothing) whose parameter types are wider than `exp`'s, or whose result type
     /// differs where `exp` returns `any` or `unknown` (a promise, a number, #4021), wrapped as
-    /// `(p…) => f(p…)` calling it by name.
+    /// `(p…) => f(p…)` calling it by name. A function a constant or a member holds (`{ handler:
+    /// api.load }`) whose result is one of the union `exp` returns is converted as
+    /// [`Self::converted_in_body`] does.
     pub(super) fn frameless_named_widened(
         &mut self,
         arg: &ast::Expr,
         exp: TyId,
     ) -> Option<hir::Expr> {
-        if !self.frameless() || !matches!(arg.kind, ast::ExprKind::Ident(_)) {
+        let member = matches!(arg.kind, ast::ExprKind::Member { .. });
+        if !self.frameless() || !super::callback::is_name(arg) {
             return None;
         }
         let fn_ty = self.cx.ty.core(exp).unwrap_or(exp);
@@ -381,6 +384,9 @@ impl FnCx<'_, '_> {
         // A module constant (not a generic function, which has no signature here either: it is
         // wrapped by name, its type arguments inferred from `exp` in the wrapper).
         let constant = sig.is_none() && self.names_module_constant(arg);
+        if member && sig.is_some() {
+            return None;
+        }
         let (own, own_rest, own_ret) = match sig {
             Some(sig) => (sig.params, sig.rest, sig.ret),
             // A module-level constant holding a function: its type, read without a trace.
@@ -398,6 +404,13 @@ impl FnCx<'_, '_> {
                 }
             }
         };
+        if (constant || member) && own_ret.is_some_and(|r| self.result_widens(r, want_ret)) {
+            let made = self.converted_in_body(arg, fn_ty)?;
+            return Some(self.after_reading(arg, made));
+        }
+        if member {
+            return None;
+        }
         let shape = Shape::of(want.len(), rest);
         // A function taking fewer parameters gets the first ones (#943).
         let fewer = !own_rest && own.len() < shape.fixed;
@@ -444,13 +457,18 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// A module constant `arg` converted to `exp`: `(() => arg)()`, the arrow typed `() => exp`,
-    /// so the conversion is made in its body, where a frame holds the hidden local, and the
-    /// value stands for the constant's function (`viaConst === typed`, as in Node, `hir::
-    /// Program::fn_wrappers`); `w`, the wrapper calling it by name, when the arrow doesn't
-    /// check. The constant is read where the value is made too, so a read before its
-    /// initializer runs is reported as for any other (`crate::module_state`, #4021).
+    /// A module constant `arg` converted to `exp` ([`Self::converted_in_body`]); `w`, the wrapper
+    /// calling it by name, when that doesn't check.
     fn wrapped_constant(&mut self, arg: &ast::Expr, exp: TyId, w: hir::Expr) -> hir::Expr {
+        let value = self.converted_in_body(arg, exp).unwrap_or(w);
+        self.after_reading(arg, value)
+    }
+
+    /// The function `arg` names converted to `exp`: `(() => arg)()`, the arrow typed `() => exp`,
+    /// so the conversion is made in its body, where a frame holds the hidden local, and the
+    /// value stands for the function named (`viaConst === typed`, as in Node, `hir::
+    /// Program::fn_wrappers`). `None` when the arrow doesn't check.
+    fn converted_in_body(&mut self, arg: &ast::Expr, exp: TyId) -> Option<hir::Expr> {
         let span = arg.span;
         let thunk = ast::Expr {
             id: ast::NodeId(u32::MAX),
@@ -470,15 +488,19 @@ impl FnCx<'_, '_> {
             throws: self.cx.ty.never,
             rest: false,
         });
-        let made = self.widen_trial(exp, |s| {
+        self.widen_trial(exp, |s| {
             let c = s.closure(&thunk, Some(thunk_ty), false);
             let call = H::Call {
                 callee: hir::Callee::Indirect(Box::new(c)),
                 args: vec![],
             };
             s.mk(call, exp, span)
-        });
-        let value = made.unwrap_or(w);
+        })
+    }
+
+    /// `value`, made of the constant `arg`, which is read where the value is made too, so a read
+    /// before its initializer runs is reported as for any other (`crate::module_state`, #4021).
+    fn after_reading(&mut self, arg: &ast::Expr, value: hir::Expr) -> hir::Expr {
         let read = self.expr(arg, None, crate::body::Want::Move);
         let (ty, span) = (value.ty, value.span);
         let block = hir::Block {
