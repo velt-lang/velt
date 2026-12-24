@@ -4,7 +4,7 @@
 // a member like any other.
 
 import { jsonFaulted, jsonThrew } from "velt/lang/hooks/json_fault";
-import { stdUsed } from "velt/lang/intrinsics";
+import { share, stdUsed } from "velt/lang/intrinsics";
 import { callOn } from "velt/lang/this_fn";
 import { entryCount, entryName } from "velt/reflect";
 import { jsonMemberValue } from "velt/encoding/json/any";
@@ -42,7 +42,7 @@ export function ownToJSON(v: any, t: RuntimeType, key: string): OwnResult | null
   try {
     if (t.hasHook("getToJSON")) {
       const f = getterValue(v);
-      return typeof f === "function" ? new OwnResult(callOn(f, v, [key])) : null;
+      return typeof f === "function" ? new OwnResult(callOn(f, share(v), [key])) : null;
     }
     // Called as a member: an object literal's method takes its `this` there alone.
     return typeof v.toJSON === "function" ? new OwnResult(v.toJSON(key)) : null;

@@ -198,6 +198,20 @@ export function jsonHookResult(v: any, key: string): any {
   return anyReflectHook(v, key);
 }
 
+/** `v` (of type `t`) as JavaScript writes it under `key`: what its `toJSON` returns, else `v`. */
+export function jsonCalledValue(v: any, t: RuntimeType, key: string): any {
+  if (stdUsed("ownToJSON")) {
+    const own = jsonOwnResult(v, t, key);
+    if (own != null) {
+      return own.value;
+    }
+  }
+  if (t.kind == "proxy" || (t.kind == "class" && t.hasHook("toJSON"))) {
+    return jsonHookResult(v, key);
+  }
+  return v;
+}
+
 /** `ownToJSON`, run as `jsonHookResult` runs a class's `toJSON`: `null` when `v` has none. */
 export function jsonOwnResult(v: any, t: RuntimeType, key: string): OwnResult | null {
   if (stdUsed("jsonKeyList")) {
