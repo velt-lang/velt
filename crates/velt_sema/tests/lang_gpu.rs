@@ -412,13 +412,49 @@ fn a_conversion_that_changes_a_number_is_kept_or_refused() {
 }
 
 #[test]
-fn a_helper_is_a_function() {
-    let got = err_in("const half = (x: f32): f32 => x / 2;", "x[i] = half(x[i]);");
-    assert!(got.contains("`f` calls a function value"), "{got}");
+fn a_helper_is_known_while_compiling() {
+    // A constant of the module that holds a function is one; what may be another later isn't.
+    ok_src(&format!(
+        "{HEAD}const half = (x: f32) => x / 2;\nconst same = half;\n\
+         @gpu\nfunction f(x: f32[]): void {{ x[0] = half(x[0]) + same(x[1]); }}\nfunction main() {{}}\n"
+    ));
+    let changes = "let half = (x: f32): f32 => x / 2;\nfunction g(): void { half = (x) => x; }";
+    let chosen = "const half = Math.random() > 0.5 ? (x: f32): f32 => x : (x: f32): f32 => x / 2;";
+    for before in [changes, chosen] {
+        let got = err_in(before, "x[i] = half(x[i]);");
+        assert!(
+            got.contains("`f` calls a function value"),
+            "{before}: {got}"
+        );
+        assert!(got.contains("write it as a `function`"), "{before}: {got}");
+    }
+    let got = err_in(
+        "const once = (x: f32): f32 => { console.log(x); return x; };",
+        "x[i] = once(x[i]);",
+    );
     assert!(
-        got.contains("write it as a `function` and call that"),
+        got.contains("`once` prints") && got.contains("called from `f`"),
         "{got}"
     );
+    let got = err_in(
+        "const down = (x: f32): f32 => x > 0 ? down(x - 1) : x;",
+        "x[i] = down(x[i]);",
+    );
+    assert!(got.contains("`down` calls itself"), "{got}");
+    let named = "function plain(x: f32, k: f32 = 2): f32 { return x * k; }\nconst half = plain;";
+    let arrow = |params: &str| format!("const half = ({params}): f32 => x;");
+    for before in [
+        &arrow("x: f32, k: f32 = 0.5"),
+        &arrow("x: f32, k?: f32"),
+        named,
+    ] {
+        for args in ["x[i]", "x[i], 2"] {
+            let got = err_in(before, &format!("x[i] = half({args});"));
+            let want = "that holds a function with a default or optional parameter";
+            assert!(got.contains(want), "{before}: {got}");
+            assert_eq!(got.matches("error:").count(), 1, "{got}");
+        }
+    }
 }
 
 #[test]
