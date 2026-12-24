@@ -391,7 +391,7 @@ pub fn ok_src_prebuilt(src: &str) -> hir::Program {
     // This check's loader serves nothing, where a build's serves on demand what the walks
     // through `any` in std's own code need (a missing walk is an internal error).
     let walks = "import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
-        import \"velt/lang/hooks/any_generators\";\n";
+        import \"velt/lang/hooks/any_generators\";\nimport \"velt/lang/hooks/any_elements\";\n";
     let mut l = load_src(&format!("{walks}{src}"));
     // Their modules are not loaded: the build links the objects instead (std's float printing,
     // and `console.log`'s line breaking with its private state).
