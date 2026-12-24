@@ -1,6 +1,7 @@
 //! `Intrinsic::PromiseWiden`: a `Promise<T, E1>` used where a `Promise<T, E2>` is expected
 //! (`E2` allows every error of `E1`; `E1` may be `never`), or a `Promise<never, E1>` where a
-//! `Promise<U, E2>` is (it gives no value). The two have different result slots
+//! `Promise<U, E2>` is (it gives no value), or a promise of a narrower value for a method that
+//! gives a wider one. The two have different result slots
 //! (`T` or `Result<T, E1>` vs `Result<T, E2>`), so the promise is boxed in a small compiled
 //! wrapper. Its state is `{ result: Result<T, E2> @0, inner: VeltFut*, polled: u8 }`; its poll
 //! polls `inner` and, once it is ready, converts the inner slot (a value becomes `Ok`, an `Err`
@@ -336,8 +337,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(done);
     }
 
-    /// The settled value `v` of type `t1` moved into `dst`, of type `t`: the same type, or
-    /// `any` / `unknown`, which it is boxed into (a promise awaited through `any`).
+    /// The settled value `v` of type `t1` moved into `dst`, of type `t`: the same type, a wider
+    /// one (a method's `Promise<Dog>` for the base method's `Promise<Animal>`, velt_sema
+    /// `covariant::promise_as`), or `any` / `unknown`, which it is boxed into (a promise awaited
+    /// through `any`).
     fn widen_value(&mut self, v: Operand, t1: TyId, t: TyId, dst: &Place) {
         // A `Promise<never, E>` widened to another value type: it gives no value, so this branch
         // never runs; the slot gets a zero value.
@@ -351,6 +354,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if self.cx.ty(t) != Ty::Unit {
                 self.assign(dst.clone(), Rvalue::Use(v));
             }
+            return;
+        }
+        // A narrower value, as an error is widened: a `Dog` as an `Animal`, a `number` as a
+        // `number | string` or a `number | null`.
+        if !self.cx.is_dynamic(t) {
+            let w = self.widen_error(v, t1, t);
+            self.assign(dst.clone(), Rvalue::Use(w));
             return;
         }
         // Boxing makes temporaries: this function has no scope of its own.

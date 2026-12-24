@@ -3,7 +3,8 @@
 //! lower a function to the same code.
 //!
 //! `VELT_ASKED=<dir>` writes a file per program, a line per function:
-//! `<symbol> <the program's own: why> <print of its code> <print of what it asked>`, and with
+//! `<symbol> <the program's own: why> <print of its code> <print of what it asked> <print of what
+//! it told the counted types>`, the code `-` in the passes that only find those types, and with
 //! `VELT_ASKED_TEXTS=1` each text by its print under `<dir>/texts` (5 MB a program).
 //! `VELT_ASKED_NAME` names the file, else its contents do. `scripts/asked.py` compares the programs.
 //! For a compiler built with debug assertions or with the cargo feature `asked`; any other refuses.
@@ -64,7 +65,14 @@ pub(in crate::driver) fn write(program: &vir::Program, asked: AskedProgram) -> R
         let code = keep(&(code.text + "\n" + &code.attrs))?;
         let questions = keep(&a.questions.join("\n"))?;
         let own = a.own.as_deref().unwrap_or("-").replace([' ', '\n'], "_");
-        let _ = writeln!(lines, "{} {own} {code} {questions}", a.symbol);
+        let told = keep(&a.told.join("\n"))?;
+        let _ = writeln!(lines, "{} {own} {code} {questions} {told}", a.symbol);
+    }
+    for a in asked.earlier.iter().flatten() {
+        let questions = keep(&a.questions.join("\n"))?;
+        let own = a.own.as_deref().unwrap_or("-").replace([' ', '\n'], "_");
+        let told = keep(&a.told.join("\n"))?;
+        let _ = writeln!(lines, "{} {own} - {questions} {told}", a.symbol);
     }
     let name = match std::env::var("VELT_ASKED_NAME") {
         Ok(name) => format!("{name}.asked"),

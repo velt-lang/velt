@@ -187,6 +187,9 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
+    /// The anonymous object types std's code made whose shape the program writes too: the
+    /// program's types as well (`any_iface_sites::std_def`).
+    pub(crate) shared_shapes: rustc_hash::FxHashSet<DefId>,
     /// What `crate::readonly::erase` replaced, once it ran.
     pub erasure: Option<crate::readonly::Erasure>,
     /// The entries of generic methods called through `any` (`crate::any_defaults::method_calls`).
@@ -200,6 +203,8 @@ pub(crate) struct Ctx<'m> {
     /// [`Self::array_twins`], [`Self::readonly_twins`] and `field_only_of` with their lengths
     /// then: the three only gain new keys, so it is made again when a length changes.
     pub(crate) erase_twins: crate::body::expr::readonly_nested::EraseTwins,
+    /// Memo of `Ctx::without_readonly`.
+    pub(crate) without_readonly: crate::readonly::WithoutReadonly,
     /// The `(from, to, out)` pairs `readonly_widens` is comparing: one met again inside itself
     /// (a recursive type, `L<T> { next: L<T> | null }`) holds, as structural relations take it.
     pub readonly_widening: Vec<(TyId, TyId, bool)>,
@@ -338,8 +343,9 @@ pub(crate) struct Ctx<'m> {
     /// unions are the spellings `union_written` prefers to a body's own types.
     pub decl_spelling: u32,
     pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
-    /// The object types and unions in those, as they are written there.
-    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, std::rc::Rc<str>>>,
+    pub(crate) open_unions: crate::recursive_unions::open_unions::OpenUnions,
+    /// The object types and unions in those, as they are written there, and the parts each has.
+    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, (std::rc::Rc<str>, u32)>>,
     pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,
     /// and its union at each list of arguments.
@@ -480,8 +486,10 @@ pub(crate) struct Ctx<'m> {
     /// wrong and may yet convert.
     pub unless_converts: Option<velt_common::Diagnostic>,
     /// The entries whose result converts to their own as a call's does, once bodies are checked,
-    /// and the error if it doesn't (`body::expr::converted_results`).
-    pub converted_results: Vec<(crate::hir::DefId, velt_common::Diagnostic)>,
+    /// (`body::expr::converted_results`).
+    pub converted_results: Vec<crate::body::expr::converted_results::ConvertedResult>,
+    /// Entries that call a method taking wider parameters (`body::expr::converted_params`).
+    pub converted_params: Vec<crate::body::expr::converted_params::WiderParams>,
     /// Slot methods of object literals returning the promise of a function value that never
     /// rejects, and that type: made async when their dispatch group's promises may reject
     /// (`collect::forwarders::await_forwarded`).
@@ -733,6 +741,8 @@ pub(crate) struct Ctx<'m> {
     /// remembers, and those its last check found.
     pub any_uses: FxHashMap<DefId, FxHashSet<Span>>,
     pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
+    /// The `catch`es of the bodies checked again for a later `return` (`body::late_returns`).
+    pub late_returns: crate::body::late_returns::Decided,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).

@@ -1,0 +1,234 @@
+//! The numbers inside an array, a tuple or a record a write or an argument passes through `any`
+//! (#5849): after `o.xs = [2.5]` on an `i32[]` field, a read of `o.xs[0]` stops with the
+//! `TypeError` of `o.n = 2.5` (any_number.rs). An `any` holding an array of another element type
+//! becomes a view of it, whose elements convert when a read reaches them (array_view.rs,
+//! tuple_view.rs, record_view.rs), and a cast's view (`x as i32[]`) truncates, as `x as i32` does.
+//! So the program read `2` where Node has `2.5`.
+//!
+//! The view such a write makes notes that it keeps its numbers (`kept` of std's `ArrayView`,
+//! `TupleView` and `RecordViewSource`), and each element it converts from then on is kept or stops
+//! ([`Numeric::ExactArg`](super::any_number::Numeric)). The note costs the write the same whatever
+//! the length: no element is read by the write (a getter among them runs when its value is read,
+//! as in Node), and one no read reaches stops nothing. A nested array or record gets its own note
+//! when the view converts it.
+//!
+//! An array has one live view per type, so a cast's view and a write's are one value: the note
+//! stays once made, and a read through the cast then stops where it truncated before. A value of
+//! the target's own type (an `i32[]`) is no view, and holds only integers.
+
+use rustc_hash::FxHashSet;
+use velt_sema::hir::{self, TyId, TyKind};
+
+use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty, HookTy};
+use super::operand::proj;
+use super::{unit, FnLower};
+use crate::vir::{self, Callee, Operand, Place, Proj, Rvalue, Terminator};
+
+/// The field `kept` of std's `TupleView` and `RecordViewSource`.
+const TUPLE_KEPT: u32 = 1;
+const RECORD_KEPT: u32 = 3;
+
+impl FnLower<'_, '_> {
+    /// `any_unbox` of the value a write or an argument passes for a `t` (the `any` at `p`, owned,
+    /// consumed here): its numbers are kept, or stop with the `TypeError`.
+    pub(super) fn any_unbox_written(&mut self, p: &Place, t: TyId) -> Operand {
+        let any = self.cx.any_ty();
+        let write = self.integer_number(t);
+        let outer = std::mem::replace(&mut self.any_write, write);
+        let v = self.any_unbox(p, any, t);
+        self.any_write = outer;
+        self.numbers_kept(v, t)
+    }
+
+    /// [`Self::any_unbox_written`] of an argument's value, whose `-0` is `0` (any_number.rs).
+    pub(super) fn any_unbox_kept(&mut self, p: &Place, t: TyId) -> Operand {
+        let outer = std::mem::replace(&mut self.any_exact_args, true);
+        let v = self.any_unbox_written(p, t);
+        self.any_exact_args = outer;
+        v
+    }
+
+    /// The element at `p` a view converts to its type `t`: [`Self::any_unbox_kept`] where `kept`
+    /// says so (asked only for a type that may hold an integer), else a cast's `any_unbox_view`.
+    pub(super) fn any_unbox_kept_if(
+        &mut self,
+        p: &Place,
+        t: TyId,
+        kept: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
+        let any = self.cx.any_ty();
+        if !self.holds_integers(t) {
+            return self.any_unbox_view(p, any, t);
+        }
+        let kept = kept(self);
+        let vt = self.cx.ty(t);
+        let out = Place::local(self.temp(vt));
+        let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(kept, yes, no);
+        self.switch_to(yes);
+        let v = self.any_unbox_kept(p, t);
+        self.assign(out.clone(), Rvalue::Use(v));
+        self.goto(done);
+        self.switch_to(no);
+        let v = self.any_unbox_view(p, any, t);
+        self.assign(out.clone(), Rvalue::Use(v));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
+    }
+
+    /// The `t` at `v`, converted from an `any` of type `from`, where it is an argument's
+    /// (any_number.rs `any_to_kept`): [`Self::numbers_kept`].
+    pub(super) fn argument_kept(&mut self, v: Operand, from: TyId, t: TyId) -> Operand {
+        match self.any_exact_args && from == self.cx.any_ty() {
+            true => self.numbers_kept(v, t),
+            false => v,
+        }
+    }
+
+    /// The value `v` of type `t`, the views in it noted to keep their numbers (module docs).
+    fn numbers_kept(&mut self, v: Operand, t: TyId) -> Operand {
+        if self.dead() || !self.holds_container(t) {
+            return v;
+        }
+        let vt = self.cx.ty(t);
+        let p = Place::local(self.copy_to_temp(v, vt));
+        // An array or a record on the spot: a few tests, where a call needs the value in memory.
+        match self.cx.kind(t) {
+            TyKind::Array(_) => self.keep_numbers(&p, t),
+            TyKind::Adt(..) if !self.cx.is_union(t) => self.keep_numbers(&p, t),
+            _ => self.numbers_kept_call(&p, t),
+        }
+        Operand::Copy(p)
+    }
+
+    fn numbers_kept_call(&mut self, p: &Place, t: TyId) {
+        let f = self.cx.late_glue(Glue::AnyNumbersKept, t);
+        let at = self.addr(p.clone());
+        self.call(Callee::Func(f), vec![at], None, false);
+    }
+
+    /// `Glue::AnyNumbersKept` of `t`, for the value at `v`.
+    pub(super) fn numbers_kept_body(&mut self, v: vir::Local, t: TyId) {
+        let p = self.deref_param(v, t);
+        self.keep_numbers(&p, t);
+        self.terminate(Terminator::Return(unit()));
+    }
+
+    fn keep_numbers(&mut self, p: &Place, t: TyId) {
+        if !self.holds_container(t) {
+            return;
+        }
+        match self.cx.kind(t) {
+            TyKind::Option(x, _) => {
+                let some = self.option_is_some(p, t);
+                let done = self.new_block();
+                self.when(some, done);
+                let payload = self.some_payload(p, t);
+                self.keep_numbers(&payload, x);
+                self.goto(done);
+                self.switch_to(done);
+            }
+            _ if self.cx.is_union(t) => self.for_each_variant_total(p, t, |lw, _, parts| {
+                for (part, pt) in parts {
+                    lw.keep_numbers(&part, pt);
+                }
+            }),
+            TyKind::Array(e) if self.cx.array_view(t) => {
+                let payload = self.cx.payload_ty(t);
+                let (is, view) = self.array_view_of_hdr(&proj(p, Proj::Deref(payload)));
+                let (first, done) = (self.new_block(), self.new_block());
+                self.when(is, done);
+                let kept = self.view_field(&view, e, "kept");
+                self.branch(Operand::Copy(kept), done, first);
+                self.switch_to(first);
+                hooks::array_view_kept(self, [e], ty::ArrayView::arg(view)).emit(self);
+                self.goto(done);
+                self.switch_to(done);
+            }
+            TyKind::Tuple(_) if self.cx.tuple_view(t) => self.keep_tuple(p, t),
+            _ if self.cx.record_view(t) => self.when_view(p, t, |lw, src, _| {
+                if let Some(kept) = lw.record_view_kept(src) {
+                    lw.assign(kept, Rvalue::Use(Self::ctrue()));
+                }
+            }),
+            _ => {}
+        }
+    }
+
+    /// [`Self::keep_numbers`] of the tuple of the view type `t` at `p`. Its elements are converted
+    /// already, so the views among them get their notes here, once (a tuple may hold itself); a
+    /// number is converted again by each read.
+    fn keep_tuple(&mut self, p: &Place, t: TyId) {
+        let payload = self.cx.payload_ty(t);
+        let hdr = proj(p, Proj::Deref(payload));
+        let (is, view) = self.tuple_view_word(&hdr);
+        let (first, done) = (self.new_block(), self.new_block());
+        self.when(is, done);
+        let kept = self.tuple_view_kept(&view);
+        self.branch(Operand::Copy(kept.clone()), done, first);
+        self.switch_to(first);
+        self.assign(kept, Rvalue::Use(Self::ctrue()));
+        for (i, e) in self.tuple_elems(t).into_iter().enumerate() {
+            if self.holds_container(e) {
+                let at = proj(&hdr, Proj::Field(self.cx.vir_field(t, i as u32)));
+                self.numbers_kept_call(&at, e);
+            }
+        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// Whether the tuple view of the view object `v` (untagged) keeps its numbers.
+    pub(super) fn tuple_view_kept(&mut self, v: &Operand) -> Place {
+        let class = self.tuple_view_class();
+        self.proxy_hot_place(v, class, TUPLE_KEPT)
+    }
+
+    /// Whether the record view whose source is `src` keeps its numbers.
+    pub(super) fn record_view_kept(&mut self, src: Operand) -> Option<Place> {
+        let class = self.cx.view_source_ty()?;
+        let src = self.record_place(src);
+        Some(self.field_place(&src, class, RECORD_KEPT))
+    }
+
+    /// May a value of type `t` be or hold an integer: is `t` an integer type, or one with an
+    /// integer type inside an array, a tuple or a record (or-null, or a union with such a member)?
+    pub(super) fn holds_integers(&mut self, t: TyId) -> bool {
+        self.integers_in(t, &mut FxHashSet::default())
+    }
+
+    /// Is `t` an array, a tuple or a record with an integer inside, one or-null, or a union with
+    /// such a member?
+    fn holds_container(&mut self, t: TyId) -> bool {
+        self.container_in(t, &mut FxHashSet::default())
+    }
+
+    fn integers_in(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        self.integer_number(t) || (seen.insert(t) && self.container_in(t, seen))
+    }
+
+    fn container_in(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        let items = match self.cx.kind(t) {
+            TyKind::Option(x, _) => return self.container_in(x, seen),
+            TyKind::Adt(d, _) if self.cx.is_union(t) => {
+                let n = self.cx.enum_def(d).variants.len() as u32;
+                let members: Vec<TyId> = (0..n).flat_map(|k| self.cx.variant_tys(t, k)).collect();
+                return members.into_iter().any(|m| self.container_in(m, seen));
+            }
+            TyKind::Array(e) => vec![e],
+            TyKind::Tuple(es) => es,
+            _ => match self.prelude_record(t) {
+                Some((k, v)) if matches!(self.cx.kind(k), TyKind::Str) => vec![v],
+                _ => return false,
+            },
+        };
+        items.into_iter().any(|e| self.integers_in(e, seen))
+    }
+
+    /// Is `e` a `bool`: the second argument of std's `anyToKept`, where another `AnyTo` has text?
+    pub(super) fn is_bool(&self, e: &hir::Expr) -> bool {
+        matches!(self.cx.kind(e.ty), TyKind::Bool)
+    }
+}
