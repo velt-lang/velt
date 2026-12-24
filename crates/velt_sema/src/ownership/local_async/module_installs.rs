@@ -13,8 +13,9 @@ use crate::ctx::Ctx;
 use crate::hir::{Block, Callee, Def, DefId, Expr, ExprKind as E, LocalId, Stmt, StmtKind as S};
 use crate::ownership::local_closures::walk::{self, Visit};
 
+use super::gives::parts;
 use super::graph::{Boundary, Graph, Node, To};
-use super::holds::{captured, parts};
+use super::holds::captured;
 use super::why::Why;
 use super::{Crossing, Propagation, ValueInstall, CROSSES};
 

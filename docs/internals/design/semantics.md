@@ -404,7 +404,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   of a variable an installed function (or another that gets there) captured, or of a module
   variable of the program the workers' code reads; or by that of a library's module variable, or
   of what a package's own installed closure captured, when some code of the program, `main`
-  included, gives a library something that can hold it. A call in a library's code runs only those
+  included, gives a library something that can hold it (for a variable of std: when code of the
+  program or a package gives std one). A call in a library's code runs only those
   that got to the library: also held by the type of what the workers' code gives a library or
   returns, or of one of the above that the library reads. A closure written where it is given
   counts as that one, not as its type. `any` and `unknown` hold every function; inside std's own

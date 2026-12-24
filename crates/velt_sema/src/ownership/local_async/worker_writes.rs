@@ -30,7 +30,8 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use crate::WorkerClass;
 
 use super::changes::{changes, in_library, Memo};
-use super::holds::{gives, library_fn, Given, Holds, To};
+use super::gives::{gives, Given, To};
+use super::holds::{library_fn, Holds};
 use super::module_installs::initializer;
 use super::reach::constructor;
 use super::targets::{self, Literals, Read};

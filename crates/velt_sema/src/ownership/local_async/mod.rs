@@ -53,6 +53,7 @@ mod containers;
 mod dyn_fields;
 mod fed;
 mod generic_closures;
+mod gives;
 mod graph;
 mod holds;
 mod instances;
