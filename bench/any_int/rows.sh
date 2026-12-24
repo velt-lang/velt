@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# What numbers passed through `any` for integers cost (#5420, #5563; Linux, valgrind):
+# What numbers passed through `any` for integers cost (#5420, #5563, #5849; Linux, valgrind):
 # instructions (cachegrind, VELT_THREADS=1) of this directory's programs, built --release by two
 # compilers, each with its own std. The runtime library is taken from beside each compiler.
 #
 #   bench/any_int/rows.sh WORKDIR BASE_VELT BASE_STD HEAD_VELT HEAD_STD [PROGRAM.ts ...]
 #
-# `map_typed_i32.ts`, `push_number.ts` and `new_number.ts` are controls: nothing in them converts
-# an `any` to an integer.
+# `map_typed_i32.ts`, `push_number.ts`, `new_number.ts` and `write_typed_array.ts` are controls:
+# nothing in them converts an `any` to an integer.
 set -uo pipefail
 [ $# -ge 5 ] || { echo "usage: bench/any_int/rows.sh WORKDIR BASE_VELT BASE_STD HEAD_VELT HEAD_STD [PROGRAM.ts ...]" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)

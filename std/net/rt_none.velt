@@ -101,6 +101,10 @@ export async function tcpDrained(s: u64, max: u64): Promise<IoStatus> {
   return noStreamStatus();
 }
 
+export async function tcpDrainedWithin(s: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  return noStream<u8>(0);
+}
+
 export async function tcpReadableWithin(s: u64, ms: i64, signal: u64): Promise<IoResult<u8>> {
   return noStream<u8>(0);
 }

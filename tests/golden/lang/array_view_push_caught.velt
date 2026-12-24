@@ -1,6 +1,7 @@
-// A `push` or `pop` through an array view whose original got a value that is not of the view's
-// type throws a `TypeError` to the `catch` of its function, and nothing is pushed (#5314). Node
-// has no such error.
+// A `push` or `pop` through an array view that converts a value of the original that is not of the
+// view's type (the one popped, or the first while the view has read none) throws a `TypeError` to
+// the `catch` of its function, and nothing is pushed (#5314). Node has no such error. One at another
+// index stops neither.
 // check: no leaks
 type T = { v: number };
 
@@ -34,12 +35,12 @@ console.log(two(["x"]));
 
 function nums(a: any[]): string {
   const xs = a as number[];
-  a.push("s");
+  a[0] = "s";
   try {
     xs.push(4);
     return "ok";
   } catch {
-    a.pop();
+    a[0] = 1;
     xs.push(5);
     return a.join() + xs.join("+");
   }
@@ -47,9 +48,9 @@ function nums(a: any[]): string {
 
 console.log(nums([1, 2]));
 
-function pop(a: any[]): string {
+function pop(a: any[], bad: i32): string {
   const xs = a as T[];
-  a[0] = null;
+  a[bad] = null;
   try {
     const p = xs.pop();
     return "popped " + p?.v;
@@ -58,7 +59,7 @@ function pop(a: any[]): string {
   }
 }
 
-console.log(pop([{ v: 1 }, { v: 2 }]));
+console.log(pop([{ v: 1 }, { v: 2 }], 1), pop([{ v: 1 }, { v: 2 }], 0));
 
 async function later(a: any[]): Promise<string> {
   const xs = a as T[];

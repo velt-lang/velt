@@ -288,6 +288,7 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
             "includes",
             "indexOf",
             "join",
+            "keys",
             "lastIndexOf",
             "map",
             "reduce",
@@ -301,6 +302,7 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
             "toSorted",
             "toSpliced",
             "toString",
+            "values",
             "with",
             // Builtins.
             "length",

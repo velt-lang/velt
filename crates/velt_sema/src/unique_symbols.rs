@@ -104,10 +104,32 @@ impl Ctx<'_> {
     }
 }
 
+/// How [`Ctx::erased`] goes through a type.
+#[derive(Clone, Copy, Default)]
+struct Erase {
+    /// A field-only interface becomes the object type of its fields, without their `readonly`.
+    ifaces: bool,
+    /// For a literal built at the type ([`Ctx::erase_unique_literal`]).
+    literal: bool,
+    /// The type is in an object type's field. For a literal, one that holds itself (`type Tree =
+    /// { kind: typeof K; kids: Tree[] }`) is left as it is there: written out it would never end,
+    /// and be no `Tree` any more. (Two types compared are both written out as far.)
+    field: bool,
+}
+
 impl Ctx<'_> {
     /// `t` with each `unique symbol` type a `symbol`, as it is once brands are erased.
     pub(crate) fn erase_unique(&mut self, t: TyId) -> TyId {
-        self.erased(t, false, 0)
+        self.erased(t, Erase::default(), 0)
+    }
+
+    /// [`Self::erase_unique`] for a literal asserted to `t`.
+    pub(crate) fn erase_unique_literal(&mut self, t: TyId) -> TyId {
+        let how = Erase {
+            literal: true,
+            ..Erase::default()
+        };
+        self.erased(t, how, 0)
     }
 
     /// Are `a` and `b`, one of them holding a brand, one type once brands are erased?
@@ -118,7 +140,11 @@ impl Ctx<'_> {
             return false;
         }
         // A field-only interface lowers as the object type of its fields.
-        self.erased(a, true, 0) == self.erased(b, true, 0)
+        let how = Erase {
+            ifaces: true,
+            ..Erase::default()
+        };
+        self.erased(a, how, 0) == self.erased(b, how, 0)
     }
 
     /// `h as target` for a union or nullable `target` with a member that erases like `h`
@@ -135,7 +161,7 @@ impl Ctx<'_> {
         (members.into_iter()).find(|&m| m != h && self.erases_alike(h, m))
     }
 
-    fn erased(&mut self, t: TyId, ifaces: bool, depth: u32) -> TyId {
+    fn erased(&mut self, t: TyId, how: Erase, depth: u32) -> TyId {
         if self.unique_symbols.is_empty() || depth > 6 {
             return t;
         }
@@ -143,10 +169,10 @@ impl Ctx<'_> {
             return self.ty.intern(TyKind::Symbol);
         }
         let d = depth + 1;
-        if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.erased(x, ifaces, d)) {
+        if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.erased(x, how, d)) {
             return r;
         }
-        let go = |cx: &mut Self, x: TyId| cx.erased(x, ifaces, d);
+        let go = |cx: &mut Self, x: TyId| cx.erased(x, how, d);
         let kind = match self.ty.kind(t).clone() {
             TyKind::Array(e) => TyKind::Array(go(self, e)),
             TyKind::Option(e, n) => TyKind::Option(go(self, e), n),
@@ -158,18 +184,18 @@ impl Ctx<'_> {
             TyKind::Adt(a, args) if !args.is_empty() => {
                 TyKind::Adt(a, args.into_iter().map(|e| go(self, e)).collect())
             }
-            _ => return self.erased_shape(t, ifaces, d),
+            _ => return self.erased_shape(t, how, d),
         };
         let out = self.ty.intern(kind);
         self.ty.keep_readonly(t, out)
     }
 
     /// [`Self::erased`] for a concrete union or an object type.
-    fn erased_shape(&mut self, t: TyId, ifaces: bool, depth: u32) -> TyId {
+    fn erased_shape(&mut self, t: TyId, how: Erase, depth: u32) -> TyId {
         if let Some(members) = self.union_members(t) {
             let mut erased: Vec<TyId> = vec![];
             for m in &members {
-                let e = self.erased(*m, ifaces, depth);
+                let e = self.erased(*m, how, depth);
                 if !erased.contains(&e) {
                     erased.push(e);
                 }
@@ -187,10 +213,15 @@ impl Ctx<'_> {
             return t;
         };
         let (module, anon) = (a.module, a.kind == AdtKind::Anon);
+        if how.literal && how.field && self.reaches_itself(d) {
+            return t;
+        }
+        let ifaces = how.ifaces;
+        let how = Erase { field: true, ..how };
         let mut fields = self.public_fields(t);
         let mut changed = ifaces && !anon;
         for f in &mut fields {
-            let e = self.erased(f.ty, ifaces, depth);
+            let e = self.erased(f.ty, how, depth);
             changed |= e != f.ty || (ifaces && f.readonly);
             f.ty = e;
             // Only in a comparison (`ifaces`): `readonly` is gone once lowered.
