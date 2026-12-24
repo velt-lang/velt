@@ -84,6 +84,10 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   function in its `wraps`, or as itself when that is only known at run time). A declared function's
   `name` comes from its qualified name, a literal's from `ast::Module::fn_names`. `console.log` of
   one through `any` writes that name.
+- `Program::arrow_defaults` (additive): `(arrow's span, parameter, function)` for each default an
+  arrow's typed callers place (`(x: number, k = 2) => …`), the function giving it. A call through
+  `any` that lacks the argument, or passes `undefined`, finds it by the code of the function value
+  (velt_vir `fn_shapes.rs`, `Glue::ArrowDefault`).
 - Errors: see "Errors" below.
 - `x ?? d`, `a?.b`, `if (x != null)` narrowing are desugared by sema into `Match` with
   `PatKind::Some/None`; narrowed uses read the payload via `ExprKind::UnwrapSome`.
