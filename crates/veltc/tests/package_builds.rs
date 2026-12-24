@@ -853,6 +853,19 @@ fn check_orders_modules_the_entry_does_not_reach_after_their_imports() {
         last,
     ]);
     s.ok("order", &["check"]);
+    // One that imports the entry itself, which then runs first.
+    package(&[
+        last,
+        (
+            "cli",
+            "import { names } from \"./lib\";\n\nexport const n = names.length;\n",
+        ),
+    ]);
+    s.write(
+        "order/src/lib.velt",
+        "export const names: string[] = [\"a\"];\n",
+    );
+    s.ok("order", &["check"]);
 }
 
 /// A circle of modules the entry doesn't reach runs as the module that imports it from outside
@@ -879,6 +892,10 @@ fn check_reports_a_circle_of_modules_the_entry_does_not_reach() {
         "order/src/user.velt",
         "import { later } from \"./b\";\n\nexport const used = later;\n",
     );
+    s.ok("order", &["check"]);
+    // Without `user`, nothing says where it is entered: where it is right, as whoever imports it
+    // has to.
+    std::fs::remove_file(s.dir.join("order/src/user.velt")).unwrap();
     s.ok("order", &["check"]);
     // Entered at `a`, `b` runs first.
     let err = s.fail("order", &["check", "src/a.velt"]);
