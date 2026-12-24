@@ -452,6 +452,7 @@ impl FnLower<'_, '_> {
     /// One more reference to the (non-null) counted object `p`.
     pub(super) fn retain(&mut self, p: Operand) {
         let c = self.count_place(p);
+        self.locals[c.local.0 as usize].counts_live = true;
         let n = self.rvalue_temp(
             Ty::U64,
             Rvalue::Binary(BinOp::Add, Operand::Copy(c.clone()), cint(1, Ty::U64)),

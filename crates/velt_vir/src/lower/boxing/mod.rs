@@ -16,6 +16,7 @@ mod cycles_scc;
 mod cycles_sites;
 mod cycles_walked;
 mod dyn_to_any;
+mod fields;
 mod kinds;
 mod locks;
 mod module_reach;

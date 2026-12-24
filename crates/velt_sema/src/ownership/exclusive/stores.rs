@@ -33,6 +33,8 @@ pub(super) struct Stores {
     /// ever read from where it was stored. Only bodies of functions say so: one in a module
     /// constant's initializer (`const o = mk((q) => …)`) may be stored without being marked.
     pub passed: FxHashSet<DefId>,
+    /// The bodies of each generated function (`runs_code::generated_bodies`), whose own is empty.
+    pub generated: FxHashMap<DefId, Vec<DefId>>,
 }
 
 /// More paths than this, or a longer path, is cut to a shorter one (which covers more).
@@ -99,6 +101,7 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
         runs: FxHashMap::default(),
         values: cx.fn_values.iter().map(|v| v.0).collect(),
         passed: FxHashSet::default(),
+        generated: super::runs_code::generated_bodies(cx),
     };
     let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
     // What each body tells `runs_code.rs`, found by the same walk.
@@ -181,10 +184,14 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
             }
         }
     }
-    (cx.runs_code, cx.reaches_writes) = super::runs_code::runs_code(cx, &runs);
+    (cx.runs_code, cx.reaches_writes) = super::runs_code::runs_code(cx, &runs, &stores.generated);
     stores.runs = runs.into_iter().collect();
     stores.values.sort_unstable();
     stores.values.dedup();
+    for (g, bodies) in &stores.generated {
+        let (runs, callees) = (false, bodies.clone());
+        stores.runs.insert(*g, Runs { runs, callees });
+    }
     stores
 }
 

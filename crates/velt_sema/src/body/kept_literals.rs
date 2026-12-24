@@ -17,7 +17,7 @@
 //! `const s = "b" as const`) goes the same way: a `string`, as an object of a `"b"` doesn't convert
 //! to one of a `string`, until a mismatch asks for the `"b"`.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Diagnostics, Span};
 
 use crate::ctx::Ctx;
@@ -221,35 +221,34 @@ fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<Vec<(Span, Vec<LitValue>)>> {
     if k.asked.is_empty() || k.candidates.is_empty() {
         return None;
     }
-    let flow = flow::Flow::of(cx);
+    let mut flow = flow::Flow::of(cx, k.candidates.iter().map(|(s, _)| *s));
     let mut out: Vec<(Span, Vec<LitValue>)> = vec![];
+    // Where each is in `out`.
+    let mut kept: FxHashMap<Span, usize> = FxHashMap::default();
     for ask in &k.asked {
         let fits = |ls: &[LitValue]| {
             ask.literals.is_empty() || ls.iter().all(|l| ask.literals.contains(l))
         };
         // Whether each is a copy of what is asked for (`[...dirs, "up" as const]`), whose own
         // type need not be the one expected.
-        let from = ask.at.map_or_else(Vec::new, |at| flow.sources(at));
-        let mut found: Vec<(Span, bool)> = vec![];
-        for (s, _) in k.candidates.iter().filter(|(_, ls)| fits(ls)) {
-            let holds = |f: &&(Span, bool)| flow::inside(*s, f.0);
-            if let Some((part, copied)) = from.iter().filter(holds).min_by_key(|f| f.1) {
-                found.push((*s, *copied || flow.copied(*s, *part)));
-            }
-        }
+        let from = ask.at.map_or_else(Vec::new, |at| flow.arrays(at));
+        let from = from
+            .into_iter()
+            .map(|(i, copied)| (&k.candidates[i], copied));
+        let mut found: Vec<(Span, bool)> = from
+            .filter(|((_, ls), _)| fits(ls))
+            .map(|((s, _), copied)| (*s, copied))
+            .collect();
         if found.is_empty() && !ask.literals.is_empty() {
             // It comes from one in a way the walk does not follow.
             let all = (k.candidates.iter()).filter(|(_, ls)| !ls.is_empty() && fits(ls));
             found = all.map(|(s, _)| (*s, false)).collect();
         }
         for (s, copied) in found {
-            let at = match out.iter().position(|(x, _)| *x == s) {
-                Some(i) => i,
-                None => {
-                    out.push((s, vec![]));
-                    out.len() - 1
-                }
-            };
+            let at = *kept.entry(s).or_insert_with(|| {
+                out.push((s, vec![]));
+                out.len() - 1
+            });
             for l in ask.literals.iter().filter(|_| ask.inside && !copied) {
                 if !out[at].1.contains(l) {
                     out[at].1.push(l.clone());

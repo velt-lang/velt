@@ -481,11 +481,24 @@ fn classes_with(cx: &Ctx, counts: impl Fn(DefId) -> bool) -> FxHashSet<DefId> {
     out
 }
 
+/// The bodies of each generated function, one per instance (`crate::generated`).
+pub(super) fn generated_bodies(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
+    let mut out: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    for ((g, _), body) in &cx.gen.binding.bound {
+        out.entry(*g).or_default().push(*body);
+    }
+    out
+}
+
 /// Every function that may run code not known where it is called, from what each walked body
 /// says ([`super::stores::Runs`], found by `param_stores`' walk of the same bodies); and every
 /// one that may run that or a function that changes what it only borrows ([`borrowed_writes`]),
 /// for lowering (`Ctx::reaches_writes`).
-pub(super) fn runs_code(cx: &Ctx, found: &[(DefId, Runs)]) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
+pub(super) fn runs_code(
+    cx: &Ctx,
+    found: &[(DefId, Runs)],
+    generated: &FxHashMap<DefId, Vec<DefId>>,
+) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
     let mut runs: FxHashSet<DefId> = FxHashSet::default();
     let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
     let mut writers: Vec<DefId> = vec![];
@@ -508,7 +521,9 @@ pub(super) fn runs_code(cx: &Ctx, found: &[(DefId, Runs)]) -> (FxHashSet<DefId>,
         }
     }
     // A function calling one that may run such code may too.
-    let spread = |set: &mut FxHashSet<DefId>, mut work: Vec<DefId>| {
+    let spread = |callers: &FxHashMap<DefId, Vec<DefId>>,
+                  set: &mut FxHashSet<DefId>,
+                  mut work: Vec<DefId>| {
         while let Some(d) = work.pop() {
             for u in callers.get(&d).into_iter().flatten() {
                 if set.insert(*u) {
@@ -518,9 +533,18 @@ pub(super) fn runs_code(cx: &Ctx, found: &[(DefId, Runs)]) -> (FxHashSet<DefId>,
         }
     };
     let found = runs.iter().copied().collect();
-    spread(&mut runs, found);
+    spread(&callers, &mut runs, found);
+    // A generated function (`JSON.stringify`'s writer) runs the body generated for each of its
+    // instances, which calls a `toJSON` of the program (#5472). For lowering only: the checks see
+    // such a call as they did.
+    for (g, bodies) in generated {
+        for b in bodies {
+            callers.entry(*b).or_default().push(*g);
+        }
+    }
     let mut reaches = runs.clone();
-    writers.retain(|d| reaches.insert(*d));
-    spread(&mut reaches, writers);
+    writers.extend(runs.iter().copied());
+    reaches.extend(writers.iter().copied());
+    spread(&callers, &mut reaches, writers);
     (runs, reaches)
 }
