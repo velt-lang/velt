@@ -65,6 +65,9 @@ pub struct ModelType {
     /// not appear there (`class P<T> extends Map<string, number> { x: T }`) is not.
     pub base: Option<u32>,
     pub subclasses: Vec<u32>,
+    /// The generic classes `subclasses` leaves out, each with `any` for its type arguments: what an
+    /// object of one holds only its own class tells (as an `any`), `instanceof` that it is one.
+    pub generic_subclasses: Vec<u32>,
     /// Members of an `enum`.
     pub members: Vec<ModelMember>,
     /// The value of a `literal` type, as JavaScript source (`"a"`, `1`, `true`); a string is
@@ -194,6 +197,13 @@ impl Builder {
     /// The sema type of model type `i`.
     pub fn ty_of(&self, i: u32) -> TyId {
         self.tys[i as usize]
+    }
+
+    /// The classes that extend class `d<args>`, into its type `m`.
+    fn subclasses_into(&mut self, cx: &mut Ctx, d: DefId, args: &[TyId], m: &mut ModelType) {
+        let (solved, generic) = subclasses(cx, d, args);
+        m.subclasses = solved.into_iter().map(|t| self.id(t)).collect();
+        m.generic_subclasses = generic.into_iter().map(|t| self.id(t)).collect();
     }
 
     fn id(&mut self, t: TyId) -> u32 {
@@ -345,10 +355,7 @@ impl Builder {
             // A `Map` or `Set` value may be a subclass's instance, which `JSON.stringify` writes
             // as that class.
             if name != "Record" {
-                for t in subclasses(cx, d, args) {
-                    let id = self.id(t);
-                    m.subclasses.push(id);
-                }
+                self.subclasses_into(cx, d, args, m);
             }
             return;
         }
@@ -483,10 +490,7 @@ impl Builder {
                     }
                 }
                 if kind == AdtKind::Class {
-                    for t in subclasses(cx, d, args) {
-                        let id = self.id(t);
-                        m.subclasses.push(id);
-                    }
+                    self.subclasses_into(cx, d, args, m);
                 }
             }
             DefInfo::Enum(e) if e.is_union => {
@@ -584,10 +588,10 @@ fn literal_getters(cx: &mut Ctx, d: DefId) -> Vec<(String, TyId)> {
 
 /// The classes of the program that extend class `d<args>`, directly or not, in definition
 /// order, at the type arguments `d<args>` gives them (`class Mid<T> extends Base<T>` is
-/// `Mid<i64>` under `Base<i64>`); a class whose type arguments do not follow from them
-/// (`class Box<T> extends Base<i64>`) is left out.
-fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
-    let mut out = vec![];
+/// `Mid<i64>` under `Base<i64>`). Apart, those whose type arguments do not follow from them
+/// (`class Box<T> extends Base<i64>`), with `any` for each.
+fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> (Vec<TyId>, Vec<TyId>) {
+    let (mut out, mut generic) = (vec![], vec![]);
     for i in 0..cx.info.len() {
         let c = DefId(i as u32);
         let n = match &cx.info[i] {
@@ -628,7 +632,10 @@ fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
                 }
             }
         }
-        let Some(solved) = solved.into_iter().collect::<Option<Vec<TyId>>>() else {
+        let open = solved.contains(&None);
+        let any = (cx.any).map(|defs| cx.ty.intern(TyKind::Dyn(defs.any, vec![])));
+        let solved = solved.into_iter().map(|s| s.or(any)).collect();
+        let Some(solved): Option<Vec<TyId>> = solved else {
             continue;
         };
         let same = pattern.len() == args.len()
@@ -637,10 +644,11 @@ fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
                 .zip(args)
                 .all(|(p, a)| cx.subst(*p, &solved) == *a);
         if same {
-            out.push(cx.ty.intern(TyKind::Adt(c, solved)));
+            let t = cx.ty.intern(TyKind::Adt(c, solved));
+            if open { &mut generic } else { &mut out }.push(t);
         }
     }
-    out
+    (out, generic)
 }
 
 impl Model {
@@ -679,7 +687,13 @@ impl Model {
             for f in &t.factories {
                 h.str(f);
             }
-            for (tag, list) in [("a", &t.args), ("u", &t.arms), ("s", &t.subclasses)] {
+            let generic = &t.generic_subclasses;
+            for (tag, list) in [
+                ("a", &t.args),
+                ("u", &t.arms),
+                ("s", &t.subclasses),
+                ("g", generic),
+            ] {
                 h.str(tag);
                 h.u32(list.len() as u32);
                 for &x in list {
@@ -752,6 +766,7 @@ impl Model {
             };
             next += 1;
             let refs = (t.args.iter().chain(&t.arms).chain(&t.subclasses))
+                .chain(&t.generic_subclasses)
                 .copied()
                 .chain(t.base)
                 .chain(t.fields.iter().flat_map(|f| [Some(f.ty), f.via]).flatten())
