@@ -451,6 +451,9 @@ with_outside_hooks! {
     /// The microtask step of an `await`: `(cx)`, the ticket; then whether its turn has come:
     /// `(ticket, cx)`.
     sched_await_tick => lang_hooks_sched, "schedAwaitTick", sig((usize) -> u64), lowered, prebuilt;
+    /// The first step of an `await Promise.all([…])` compiled in place, or the place in the queue it keeps
+    /// when an input settles before the others: `(cx, place, settled)`.
+    sched_all_tick => lang_hooks_sched, "schedAllTick", sig((usize, u64, bool) -> u64), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
     /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
     sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;
