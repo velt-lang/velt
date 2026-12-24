@@ -1,0 +1,4 @@
+F{items=["abc"]}(1 0)
+F{items=["abc","d"] chosen="d"}(2 1)
+F{items=["abcd"]}(1 0)
+F{items=[1] chosen="x"}(1 1)

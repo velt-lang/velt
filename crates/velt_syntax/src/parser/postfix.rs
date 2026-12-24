@@ -212,6 +212,10 @@ impl<'a> Parser<'a> {
                     | Tok::Kw(Kw::Null)
                     | Tok::Kw(Kw::Void)
                     | Tok::Kw(Kw::Import)
+                    | Tok::Kw(Kw::Typeof)
+                    | Tok::Kw(Kw::New)
+                    | Tok::Kw(Kw::This)
+                    | Tok::Template(_, TplPart::NoSub | TplPart::Head)
             )
     }
 

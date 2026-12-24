@@ -1,0 +1,30 @@
+// A conditional type whose branches are `null` and `undefined`, asked for `any`, where both apply:
+// `null | undefined` (#6200).
+type Asked<T> = T extends any[] ? null : undefined;
+
+function ask<T>(): boolean {
+  const plain: any = undefined as Asked<T>;
+  return plain === undefined;
+}
+
+console.log(ask<string>(), ask<any>(), ask<unknown>());
+
+function show<T>(v: Asked<T>): string {
+  return String(v);
+}
+
+console.log(
+  show<any>(null),
+  show<any>(undefined),
+  show<string>(undefined),
+  show<string | string[]>(null),
+);
+
+interface Slot<T> {
+  state: Asked<T>;
+  n: number;
+}
+
+const a: Slot<any> = { state: null, n: 1 };
+const b: Slot<any> = { state: undefined, n: 2 };
+console.log(a, b, a.state === null, b.state === null);

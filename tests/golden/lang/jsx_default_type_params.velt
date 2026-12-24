@@ -1,0 +1,46 @@
+// @jsxImportSource ./_jsx_test_provider
+
+// A component's type parameter that no prop gives a value takes its default (`V = T`), as in a call
+// (#6199); so does one that the type arguments on the tag leave out.
+import { render } from "./_jsx_test_provider/render";
+
+type Props<T, V> = { items: T[]; of?: (item: T) => V };
+
+function Count<T, V = T>(p: Props<T, V>): JSX.Element {
+  const first: V | undefined = p.of ? p.of(p.items[0]) : undefined;
+  return (
+    <p>
+      {p.items.length} {String(first)}
+    </p>
+  );
+}
+
+function Three<A, B = A[], C extends (string | number) = string>(
+  p: { a: A; b?: B; c?: C[] },
+): JSX.Element {
+  return (
+    <p>
+      {typeof p.a} {typeof p.b} {p.c?.length ?? "-"}
+    </p>
+  );
+}
+
+function None<T = number>(p: { n: number; v?: T }): JSX.Element {
+  return (
+    <p>
+      {p.n} {typeof p.v}
+    </p>
+  );
+}
+
+async function main(): Promise<void> {
+  console.log(await render(<Count items={["a", "b"]} />));
+  console.log(await render(<Count items={[1, 2]} of={(n) => `n${n}`} />));
+  console.log(await render(<Count<string> items={["x"]} />));
+  console.log(await render(<Count<string, number> items={["xyz"]} of={(s) => s.length} />));
+  console.log(await render(<Three a={1} />));
+  console.log(await render(<Three<number, string> a={1} b="s" />));
+  console.log(await render(<None n={1} />), await render(<None<string> n={2} v="s" />));
+}
+
+main();
