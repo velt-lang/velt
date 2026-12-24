@@ -244,7 +244,7 @@ impl Look<'_> {
                     });
                 }
                 match op {
-                    TextureOp::Size => of,
+                    TextureOp::Size | TextureOp::Layers | TextureOp::Samples => of,
                     _ => Depends::differs(),
                 }
             }
