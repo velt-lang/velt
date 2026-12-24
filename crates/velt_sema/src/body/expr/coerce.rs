@@ -216,7 +216,7 @@ impl FnCx<'_, '_> {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
-        let h = match self.class_bound_value(h, exp) {
+        let h = match (self.class_bound_value(h, exp)).or_else(|h| self.exact_bound_value(h, exp)) {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
@@ -335,7 +335,7 @@ impl FnCx<'_, '_> {
             h.ty = exp;
             return Ok(h);
         }
-        if self.widens_promise(h.ty, exp) {
+        if self.widens_promise(h.ty, exp) || self.rejects_any_call(&h, exp) {
             let span = h.span;
             let call = H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
