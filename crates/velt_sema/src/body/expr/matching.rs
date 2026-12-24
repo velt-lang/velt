@@ -612,35 +612,12 @@ impl FnCx<'_, '_> {
                 None => payload,
             },
         };
-        let d = self.expr(rhs, Some(hint), Want::Move);
+        // `known ?? { a: 2, ...n }`: a default with fields of its own (`spread_lost.rs`).
+        let open = exp.is_none_or(|e| e == self.cx.ty.error);
+        let apart = open && self.spread_apart(rhs, payload, rhs.span);
+        let d = self.expr(rhs, (!apart).then_some(hint), Want::Move);
         let d = self.any_right(payload, d, rhs);
-        self.nullish_match(s, (l, mode), payload, d, exp, span)
-    }
-
-    /// `s ?? rhs` where `s` is `null` or `undefined` alone (an option of `never`): `rhs`, after
-    /// `s` is evaluated.
-    fn always_nullish(
-        &mut self,
-        s: hir::Expr,
-        rhs: &ast::Expr,
-        exp: Option<TyId>,
-        span: Span,
-    ) -> hir::Expr {
-        let hint = exp.filter(|_| !super::ops::untyped(rhs));
-        let d = self.expr(rhs, hint, Want::Move);
-        if matches!(s.kind, H::Lit(_) | H::Local(..)) {
-            return d;
-        }
-        let ty = d.ty;
-        let block = hir::Block {
-            stmts: vec![hir::Stmt {
-                kind: hir::StmtKind::Expr(s),
-                span,
-            }],
-            value: Some(Box::new(d)),
-            span,
-        };
-        self.mk(H::Block(block), ty, span)
+        self.nullish_match(s, (l, mode), payload, (d, apart), exp, span)
     }
 
     /// `s ?? d` for checked HIR operands (an optional field over an earlier one in an object
@@ -658,16 +635,17 @@ impl FnCx<'_, '_> {
         if mode == UseMode::Move {
             self.force_move(&mut s);
         }
-        self.nullish_match(s, (l, mode), payload, d, None, span)
+        self.nullish_match(s, (l, mode), payload, (d, false), None, span)
     }
 
-    /// The match `s ?? d` lowers to, with `l` bound to the payload.
+    /// The match `s ?? d` lowers to, with `l` bound to the payload. `apart`: `d` has a type of its
+    /// own, which doesn't convert to the payload's without losing fields.
     fn nullish_match(
         &mut self,
         s: hir::Expr,
         (l, mode): (hir::LocalId, UseMode),
         payload: TyId,
-        d: hir::Expr,
+        (d, apart): (hir::Expr, bool),
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
@@ -681,7 +659,10 @@ impl FnCx<'_, '_> {
             v = self.mk(H::WrapSome(Box::new(v)), dty, span);
             (dty, d)
         } else {
-            let (value, d, ty) = self.nullish_join(v, d, payload, exp);
+            let (value, d, ty) = match apart {
+                true => self.join_apart(v, d, span),
+                false => self.nullish_join(v, d, payload, exp),
+            };
             v = value;
             (ty, d)
         };
@@ -760,7 +741,6 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// The nothing `e` is written as (`null`, `undefined`), if it is one of those literals.
 /// The nothing a branch of `e` is: `null` or `undefined` itself, or in an arm of `c ? a : b`.
 fn nothing_branch(e: &ast::Expr) -> Option<Nothing> {
     match &e.kind {
@@ -772,6 +752,7 @@ fn nothing_branch(e: &ast::Expr) -> Option<Nothing> {
     }
 }
 
+/// The nothing `e` is written as (`null`, `undefined`), if it is one of those literals.
 pub(super) fn nothing_lit(e: &ast::Expr) -> Option<Nothing> {
     match &e.kind {
         ast::ExprKind::Lit(ast::Lit::Null) => Some(Nothing::Null),
