@@ -204,6 +204,8 @@ export struct GpuBlock {
   size: i64;
   /** What stands between the braces of the block's struct: a line for each member. */
   members: string;
+  /** Writes `value`, that of the parameter `fields[k]`, to its place in `bytes`. */
+  write<T>(bytes: u8[], k: u32, value: T): void;
 }
 ```
 
