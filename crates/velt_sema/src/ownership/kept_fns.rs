@@ -141,12 +141,12 @@ pub(super) fn sharable(cx: &Ctx, d: DefId, f: &FnDef, l: LocalId) -> bool {
 /// callee with fixed modes.
 pub(super) fn exposed(
     cx: &Ctx,
-    f: &mut FnDef,
+    f: &FnDef,
     borrowed: &FxHashSet<LocalId>,
     to_fixed: bool,
 ) -> FxHashSet<LocalId> {
     let mut out = FxHashSet::default();
-    visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| match &e.kind {
+    visit::exprs(&f.body.block, &mut |e: &Expr| match &e.kind {
         E::Local(l, UseMode::Move) if borrowed.contains(l) => {
             out.insert(*l);
         }
@@ -193,7 +193,7 @@ pub(super) fn exposed(
 }
 
 /// The variable an argument passes (through upcasts and `Some` wrapping).
-fn local_of(e: &Expr) -> Option<LocalId> {
+pub(super) fn local_of(e: &Expr) -> Option<LocalId> {
     match &e.kind {
         E::Local(l, _) => Some(*l),
         E::Upcast(inner) | E::WrapSome(inner) => local_of(inner),
@@ -205,7 +205,7 @@ fn local_of(e: &Expr) -> Option<LocalId> {
 /// `super::validate` would report otherwise)?
 pub(super) fn any_kept(cx: &mut Ctx, fns: &[DefId]) -> bool {
     for &d in fns {
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
             continue;
         };
         // A parameter of a function with inferred modes that the body keeps is owned (the HIR
@@ -219,7 +219,7 @@ pub(super) fn any_kept(cx: &mut Ctx, fns: &[DefId]) -> bool {
             .chain(borrowed_generic_locals(cx, d, &f))
             .filter(|l| fixed || kinds.get(l.0 as usize) != Some(&LocalKind::Param))
             .collect();
-        let kept = !borrowed.is_empty() && !exposed(cx, &mut f, &borrowed, false).is_empty();
+        let kept = !borrowed.is_empty() && !exposed(cx, &f, &borrowed, false).is_empty();
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
         if kept {
             return true;
@@ -285,6 +285,16 @@ pub(super) fn force_roots(cx: &mut Ctx, d: DefId, f: &mut FnDef) -> Vec<DefId> {
 /// parameter: instantiated with a function type, they may hold a closure in a caller's frame
 /// (`forward<T>(reg: (t: T) => void, t: T) { reg(t); }`).
 fn borrowed_generic_locals(cx: &Ctx, d: DefId, f: &FnDef) -> FxHashSet<LocalId> {
+    borrowed_locals(cx, d, f, |ty| cx.has_type_params(ty))
+}
+
+/// The borrowed parameters and captures of `f` (body of `d`) whose type satisfies `is`.
+pub(super) fn borrowed_locals(
+    cx: &Ctx,
+    d: DefId,
+    f: &FnDef,
+    is: impl Fn(crate::hir::TyId) -> bool,
+) -> FxHashSet<LocalId> {
     let kinds = &cx.fn_info(d).local_kinds;
     let borrowed = |m: PassMode| matches!(m, PassMode::Borrow | PassMode::BorrowMut);
     let params = f
@@ -299,7 +309,7 @@ fn borrowed_generic_locals(cx: &Ctx, d: DefId, f: &FnDef) -> FxHashSet<LocalId> 
         .map(|c| c.inner);
     params
         .chain(caps)
-        .filter(|l| cx.has_type_params(f.body.locals[l.0 as usize].ty))
+        .filter(|l| is(f.body.locals[l.0 as usize].ty))
         .collect()
 }
 
@@ -315,18 +325,6 @@ pub(super) fn may_keep_args(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
             super::patch::call_target(cx, callee, args),
             Some(super::patch::Target::Fn(m)) if cx.fn_info(m).fixed_modes
         )
-}
-
-/// `hir::Program::kept_closures`: the closures that escape though they may be passed to a
-/// borrowed parameter, in a program where a callee with fixed modes keeps one.
-pub(crate) fn kept_closures(cx: &Ctx) -> std::collections::HashSet<DefId> {
-    if !cx.kept_fns.on {
-        return Default::default();
-    }
-    let closures = cx.fn_defs.iter().copied();
-    closures
-        .filter(|&d| cx.try_fn(d).is_some_and(|f| f.escaping))
-        .collect()
 }
 
 /// Bit `k`: argument `k` of a direct call is a function value lent to the callee

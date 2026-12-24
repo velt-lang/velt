@@ -191,7 +191,7 @@ pub struct Program {
     /// tests the slot at every read, and stops with a `TypeError` where it holds nothing (a
     /// type parameter only where it is one of those types); stores aren't tested. Additive.
     pub unset_fields: HashSet<(DefId, u32)>,
-    /// Closures lent to a callee that may keep them (velt_sema `ownership/kept_fns.rs`): where
+    /// Closures lent to a callee that may keep them (velt_sema `ownership/kept_closures.rs`): where
     /// functions are compared, all it keeps of one is one function (#1417). Additive.
     pub kept_closures: HashSet<DefId>,
     /// The object types (`Def::Adt`) whose values may be frozen at run time (#2623): a type
