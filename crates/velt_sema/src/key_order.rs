@@ -29,8 +29,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 mod plan;
 pub(crate) use plan::plan_sources;
 pub use plan::{
-    plan_parts, PlanPart, HELD_SOURCE, NO_LOCAL, PLAN_PROXY, PLAN_SOURCE, SPREAD_PLAN,
-    SPREAD_RESULT, STEP_INDEX, STEP_SOME,
+    plan_parts, PlanPart, HELD_SOURCE, KEPT_SOURCE, NO_LOCAL, ONLY_SOURCE, PLAN_PROXY, PLAN_SOURCE,
+    SPREAD_PLAN, SPREAD_RESULT, STEP_INDEX, STEP_SOME,
 };
 
 /// The types whose keys are listed in an order other than their declaration's: the field
