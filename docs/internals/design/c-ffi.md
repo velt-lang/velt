@@ -1052,8 +1052,9 @@ Every library is a logical name in `native.c`, with one source per target:
   The name is checked to be at most 64 bytes and never a linker flag or a file. Every build links
   the libraries the program's declarations name (`-lname`, `-framework Name`, `name.lib`), and
   `velt dev` opens them (`dlopen` with `RTLD_GLOBAL`, `LoadLibraryA`). The bundled linker's kits
-  have only the platform's own libraries, so another system library links with the system
-  linker.
+  have only the platform's own libraries; another one is searched on the host, after the kit
+  (`velt_link` `host_libs.rs`): in `$LIBRARY_PATH` and the distribution's directories on Linux,
+  in the SDK of the Xcode command line tools on macOS. A build for another target has none.
 - **`sources`**: `.c` files under `native/` with optional `defines` and `includes` (directories
   under `native/` searched for `#include <...>` after the package root, for vendored sources
   written for an include path: `-Inative/glfw/include`), and `platforms`: by build condition

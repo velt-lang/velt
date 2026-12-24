@@ -272,7 +272,16 @@ impl FnLower<'_, '_> {
                 if self.info[l.0 as usize].cursor == Some(true));
             let shared =
                 !frozen && !cursor && (self.through_counted(init, ty) || self.in_shared_cell(init));
-            let shared = shared || !frozen && hazard.is_some() && !self.stays_put(init);
+            // Nor where what the place starts from holds the object as long as `x` lives
+            // (lent_read.rs).
+            let held = shared && self.held_binding(pat, init);
+            let shared = shared && !held || !frozen && hazard.is_some() && !self.stays_put(init);
+            if let (true, hir::PatKind::Binding(l, _)) = (shared || held, &pat.kind) {
+                self.info[l.0 as usize].held = true;
+                if held && !shared {
+                    self.mark_lent(*l);
+                }
+            }
             let v = self.expr(init);
             if !self.dead() {
                 let p = match shared {

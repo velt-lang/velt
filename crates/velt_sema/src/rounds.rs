@@ -69,6 +69,9 @@ pub(crate) fn run<'m>(
     let mut late_views = false;
     // What the first check with errors reported, and what the ones after it are to assume.
     let mut before_kept = None;
+    // Why the errors of calls through `any` were not followed everywhere any more, and the first
+    // `catch` that takes one (`throws::any_missed`).
+    let mut missed = None;
     let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
@@ -114,6 +117,14 @@ pub(crate) fn run<'m>(
                 // checked (`crate::freezable`): their writes are checked against the mark.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
+            } else if crate::object_copies::record_views::grown(
+                &mut cx,
+                &mut assumed.borrow_mut().record_views,
+            ) {
+                // Records passed as records of a wider value type, whose copy a write or an
+                // identity test may tell from them: views of them from the next round on.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: record views", held, &seeds, last, &views);
             } else if object_views {
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
@@ -143,7 +154,12 @@ pub(crate) fn run<'m>(
         // and turning them off keeps calls through `any` throwing what they throw, which a
         // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
         // without them turn those calls off.
-        if let Some(s) = cx.without_proxy_fields().or_else(|| cx.without_any_calls()) {
+        let off = cx.without_proxy_fields().or_else(|| {
+            let s = cx.without_any_calls()?;
+            missed = missed.take().or_else(|| cx.missed_catch());
+            Some(s)
+        });
+        if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
@@ -201,7 +217,12 @@ pub(crate) fn run<'m>(
                 )))
             }
         };
-        if let Some(s) = cx.without_proxy_fields().or_else(|| cx.without_any_calls()) {
+        let off = cx.without_proxy_fields().or_else(|| {
+            let s = cx.without_any_calls()?;
+            missed = missed.take().or_else(|| cx.missed_catch());
+            Some(s)
+        });
+        if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
@@ -221,6 +242,9 @@ pub(crate) fn run<'m>(
         }
         break generated;
     };
+    if let Some(w) = missed.and_then(|m| cx.still_missed(m)) {
+        cx.diags.push(w);
+    }
     Ok((cx, entry, generated))
 }
 

@@ -59,7 +59,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `count(p) == 1` for the counted object `p`.
-    pub(super) fn count_is_one(&mut self, p: Operand) -> Operand {
+    pub(in crate::lower) fn count_is_one(&mut self, p: Operand) -> Operand {
         let c = self.count_place(p);
         self.rvalue_temp(
             Ty::Bool,

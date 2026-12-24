@@ -133,6 +133,10 @@ impl Cx<'_> {
     /// a generator of the program's, which a drop closes? Such code may read or change the
     /// container the value is dropped from.
     pub(super) fn drop_may_dispose(&mut self, t: TyId) -> bool {
+        crate::lower::record::answer("drop_may_dispose", t, || self.find_drop_may_dispose(t))
+    }
+
+    fn find_drop_may_dispose(&mut self, t: TyId) -> bool {
         if !self.needs_drop(t) {
             return false;
         }
@@ -356,7 +360,7 @@ impl FnLower<'_, '_> {
         let mut parts = vec![self.proxy_tag(v.clone())];
         for (i, e) in self.tuple_elems(ty).into_iter().enumerate() {
             let cur = self.tuple_view_at(&v, i);
-            let x = self.any_unbox(&cur, any, e);
+            let x = self.any_unbox_view(&cur, any, e);
             if !self.cx.is_unit(e) {
                 parts.push(self.owe_value(x, e, &mut owed));
             }
@@ -465,7 +469,7 @@ impl FnLower<'_, '_> {
         self.drop_glue(cur.clone(), any);
         self.goto(join);
         self.switch_to(take);
-        let x = self.any_unbox(&cur, any, e);
+        let x = self.any_unbox_view(&cur, any, e);
         let et = self.cx.ty(e);
         let x = Place::local(self.copy_to_temp(x, et));
         self.drop_glue(fp.clone(), e);
