@@ -121,7 +121,13 @@ impl FnCx<'_, '_> {
         let mut slots: Vec<Option<TyId>> = s.iface_args.iter().map(|t| Some(*t)).collect();
         slots.push(Some(recv.ty));
         slots.resize(n + 1 + own, None);
-        self.explicit_type_args(&mut slots, own, type_args, (&[], &[]), span);
+        // `opt<A = number>(…)`: what `A` is where nothing says it.
+        let mut defaults = vec![];
+        if s.method.generics.defaults.iter().any(Option::is_some) {
+            defaults.resize(n + 1, None);
+            defaults.extend(s.method.generics.defaults.iter().copied());
+        }
+        self.explicit_type_args(&mut slots, own, type_args, (&defaults, &[]), span);
         let mut slot_names: Vec<String> = (0..=n).map(|k| format!("T{k}")).collect();
         slot_names.extend(s.method.generics.names.iter().cloned());
         let mut bounds = vec![vec![]; n + 1];
@@ -164,7 +170,7 @@ impl FnCx<'_, '_> {
             positions: false,
             js_api: false,
             rest: s.rest,
-            defaults: vec![],
+            defaults,
         };
         if rest_form.is_some() && self.spreads_deferred_form(args) {
             return self.error_expr(span);

@@ -699,6 +699,9 @@ fn method_generics(
     let b = super::shapes::resolve_bounds(cx, gs, &env);
     own.bounds = b.bounds;
     own.constraints = b.constraints;
+    if gs.iter().any(|g| g.default.is_some()) {
+        own.defaults = cx.fn_param_defaults(gs, &env);
+    }
     (own, env)
 }
 
