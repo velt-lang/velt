@@ -43,6 +43,8 @@
 
 mod assign;
 mod codec;
+mod copy;
+pub(crate) use copy::Copy;
 
 use std::cell::RefCell;
 
@@ -57,6 +59,7 @@ use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_views::Why;
 
 mod call_local;
+mod call_results;
 mod sees;
 mod verdict;
 mod view_spreads;
@@ -73,35 +76,6 @@ mod record_widen;
 mod report;
 pub(crate) mod units_reached;
 use report::{look_words, report_seen, report_write, with_notes};
-
-/// One conversion that copied the fields `fields` of a `from` value into a new `to`.
-#[derive(Clone)]
-pub(crate) struct Copy {
-    pub from: TyId,
-    pub to: TyId,
-    pub fields: Vec<String>,
-    /// The optional fields of `to` the source doesn't have: the copy leaves them absent.
-    pub absent: Vec<String>,
-    pub span: Span,
-    /// The source as written (`ab`, `p.owner`), for the fix.
-    pub source: Option<String>,
-    /// The source is a literal nothing else refers to: only the copy's shape can show.
-    pub fresh: bool,
-    /// The copy has the source's fields in the source's order, of the same types: of a fresh
-    /// source, printing, serializing, listing the keys of or spreading the copy shows what the
-    /// original would (an optional field the source lacks is absent in the copy).
-    pub in_order: bool,
-    /// Made per instantiation of a generic body (`T & { tag }` as `T`, lowered from an
-    /// `Upcast`): [`CopyFlow`] does not follow it, so any value converted to a dynamic type
-    /// whose type holds `to` may be it.
-    pub generic: bool,
-    /// `x as Record<K, V>` of an object with fields: the record holds a copy of the fields, and
-    /// has no view (`FnCx::comparable_cast`).
-    pub record: bool,
-    /// Made by a generic `Object.assign` (`Ctx::reduce_assign`): the copy has the sources'
-    /// fields too, which Node's target has as well (`assign::source_seen`).
-    pub assign: bool,
-}
 
 /// An assignment to field `name` of a value of type `ty` (`None`: a type parameter's, which may
 /// be any object type, or one written through `any`; an empty `name`: a key known only at run
@@ -356,7 +330,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         .collect();
     let frozen_writes = crate::fresh_returns::reaching_writes(cx, frozen_writes);
     let writes: Vec<Write> = writes.into_iter().filter(|w| !w.view).collect();
-    let mut copies = copies;
+    let mut copies = call_results::held(cx, copies);
     let mut seen = seen;
     seen.extend(
         (type_spreads.iter()).map(|&(part, at, into, _)| (part, at, Seen::Spread(Some(into)))),
@@ -435,6 +409,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             if let Some(b) = call_local::during(cx, &mut call_local, &copies, c.span) {
                 found = verdict::verdict(cx, (c, ci), &facts, Some(&b));
             }
+        }
+        if found.is_some() && !c.callees.is_empty() {
+            call_results::found(cx, (c, ci), &facts, &mut record_views);
+            continue;
         }
         if found.is_some() && record_views.takes(cx, c) {
             match record_views::misfit(cx, c, &record_writes) {
