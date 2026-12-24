@@ -15,7 +15,6 @@ pub(super) fn moves_elements(i: Intrinsic) -> bool {
             | I::ArraySwap
             | I::ArraySwapNested
             | I::ArrayRemove
-            | I::ArrayTake
             | I::ArrayTruncate
             | I::ArraySetLen
             | I::ArrayMove
