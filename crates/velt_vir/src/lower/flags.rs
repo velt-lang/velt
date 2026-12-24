@@ -7,13 +7,14 @@
 //! - collects pattern bindings that bind by reference (`UseMode::Borrow`/`BorrowMut`): they hold a
 //!   pointer to the matched part instead of a copy.
 
+use super::whole::Whole;
 use velt_sema::hir::{self, LocalId, PassMode, UseMode};
 
 /// Decides an `if`'s condition when it is fixed per instantiation (see `FlagScan::pick`).
 pub(super) type Pick<'a> = dyn FnMut(&hir::Expr) -> Option<bool> + 'a;
 
 pub(super) struct FlagScan<'h, 'p> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     /// Which branch lowering takes of an `if` on a condition fixed per instantiation (expr.rs
     /// `const_cond`: `HoldsDynamic`, `stdUsed`, a CPU check): `Some(true)` for the `then`, `None`
     /// for a condition decided when the program runs. Without it both branches count as
@@ -25,8 +26,8 @@ pub(super) struct FlagScan<'h, 'p> {
     uninit: Vec<bool>,
     cond_move: Vec<bool>,
     cond_assign: Vec<bool>,
-    /// Moved out of in part (a field or option payload moved out of the local).
-    part_moved: Vec<bool>,
+    /// What becomes of the value each local is given (`Scan::fate`).
+    fate: Vec<u8>,
     /// A field moved out of the local inside a conditional region.
     cond_part: Vec<bool>,
     ref_bindings: Vec<LocalId>,
@@ -35,6 +36,12 @@ pub(super) struct FlagScan<'h, 'p> {
     /// An async generator's `yield` (`Intrinsic::Yield`) seen.
     yields: bool,
 }
+
+/// A part of the local is moved out of it.
+pub(super) const PARTED: u8 = 1;
+/// The local is given another value after its declaration, moved, captured by a closure, or asked
+/// for the count of its object (`isUnique`, a `using` cleanup).
+pub(super) const GOES: u8 = 2;
 
 /// Result of the pre-pass.
 pub(super) struct Scan {
@@ -45,6 +52,9 @@ pub(super) struct Scan {
     /// statically (it has a drop flag, or a field is moved in a conditional region)? See
     /// `LInfo::zero_parts`.
     pub zero_parts: Vec<bool>,
+    /// Per HIR local, whether it holds the value it is given to the end of its scope
+    /// ([`PARTED`], [`GOES`]). See lent_read.rs.
+    pub fate: Vec<u8>,
     /// Per HIR local: may it be given another value (`l = …`) after its declaration, also by a
     /// closure that borrows it?
     pub assigned: Vec<bool>,
@@ -57,7 +67,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     /// Scans `body`, only the branch lowering takes of an `if` on a condition fixed per
     /// instantiation (`pick`): the code of that branch is straight-line code of its block.
     pub(super) fn run_picking(
-        hir: &'h hir::Program,
+        hir: Whole<'h>,
         body: &hir::Body,
         pick: Option<&'p mut Pick<'p>>,
     ) -> Scan {
@@ -71,7 +81,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             uninit: vec![false; n],
             cond_move: vec![false; n],
             cond_assign: vec![false; n],
-            part_moved: vec![false; n],
+            fate: vec![0; n],
             cond_part: vec![false; n],
             ref_bindings: vec![],
             assigned: vec![false; n],
@@ -85,6 +95,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
         let zero_parts = (0..n).map(|i| flagged[i] || s.cond_part[i]).collect();
         Scan {
             flagged,
+            fate: s.fate,
             ref_bindings: s.ref_bindings,
             zero_parts,
             assigned: s.assigned,
@@ -117,6 +128,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     fn move_local(&mut self, id: LocalId) {
         let i = id.0 as usize;
         self.moved[i] = true;
+        self.fate[i] |= GOES;
         self.cond_move[i] |= self.depth > self.decl[i];
     }
 
@@ -224,7 +236,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     /// What can suspend the function while it evaluates `e`, an expression of a body with
     /// `locals` locals: does it hold an `await`, and does it hold a `yield` (not in a closure, a
     /// function of its own)?
-    pub(super) fn suspends(hir: &'h hir::Program, e: &hir::Expr, locals: usize) -> (bool, bool) {
+    pub(super) fn suspends(hir: Whole<'h>, e: &hir::Expr, locals: usize) -> (bool, bool) {
         let mut s = FlagScan {
             hir,
             pick: None,
@@ -234,7 +246,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             uninit: vec![false; locals],
             cond_move: vec![false; locals],
             cond_assign: vec![false; locals],
-            part_moved: vec![false; locals],
+            fate: vec![0; locals],
             cond_part: vec![false; locals],
             ref_bindings: vec![],
             assigned: vec![false; locals],
@@ -270,13 +282,13 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             } => {
                 if let K::Local(id, _) = base.kind {
                     let i = id.0 as usize;
-                    self.part_moved[i] = true;
+                    self.fate[i] |= PARTED;
                     self.cond_part[i] |= self.depth > self.decl[i];
                 } else if let Some(id) = super::place::member_root(base) {
                     // A field of a union member: the union value is consumed.
                     self.move_local(id);
                 } else if let Some(id) = super::place::part_root(base) {
-                    self.part_moved[id.0 as usize] = true;
+                    self.fate[id.0 as usize] |= PARTED;
                 }
                 self.expr(base);
             }
@@ -290,7 +302,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
                 if let Some(id) = super::place::unwrap_root(base) {
                     self.move_local(id);
                 } else if let Some(id) = super::place::part_root(base) {
-                    self.part_moved[id.0 as usize] = true;
+                    self.fate[id.0 as usize] |= PARTED;
                 }
                 self.expr(base);
             }
@@ -299,6 +311,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
                 match &place.kind {
                     K::Local(id, _) => {
                         let i = id.0 as usize;
+                        self.fate[i] |= GOES;
                         self.cond_assign[i] |= self.depth > self.decl[i];
                         self.assigned[i] = true;
                     }
@@ -307,8 +320,9 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             }
             K::CompoundAssign { place, value, .. } => {
                 self.expr(value);
-                if !matches!(place.kind, K::Local(..)) {
-                    self.expr(place);
+                match place.kind {
+                    K::Local(id, _) => self.fate[id.0 as usize] |= GOES,
+                    _ => self.expr(place),
                 }
             }
             K::Unary { expr, .. }
@@ -335,6 +349,11 @@ impl<'h, 'p> FlagScan<'h, 'p> {
                 self.nested(|s| s.expr(rhs));
             }
             K::Call { callee, args } => {
+                use hir::Intrinsic as I;
+                if let hir::Callee::Intrinsic(I::IsUnique | I::DropDisposed) = callee {
+                    let asked = args.first().and_then(super::place::part_root);
+                    asked.iter().for_each(|l| self.fate[l.0 as usize] |= GOES);
+                }
                 if let hir::Callee::Indirect(c) = callee {
                     self.expr(c);
                 }
@@ -381,6 +400,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     fn closure(&mut self, def: hir::DefId) {
         if let hir::Def::Fn(f) = self.hir.def(def) {
             for c in &f.captures {
+                self.fate[c.outer.0 as usize] |= GOES;
                 match c.mode {
                     PassMode::Owned => self.move_local(c.outer),
                     // One that stays in the frame writes through to the variable.

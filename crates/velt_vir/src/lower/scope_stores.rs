@@ -1,0 +1,138 @@
+//! What the rest of a block writes after a `const` or `let` that reads a field
+//! (`const p = s.p; …`), for a read that holds no count while nothing gives the field another
+//! value (lent_read.rs). Asked only for a field some code assigns: every such variable of the
+//! function is looked at then, in one walk.
+
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
+use velt_sema::hir::{self, ExprKind as K, LocalId, StmtKind as S, TyId};
+
+use super::callee_stores::Stores;
+use super::frame_envs::children;
+use super::{Cx, FnLower};
+
+/// A scope of more expressions than this counts as writing anything, so that a long function of
+/// many reads takes no time that grows with its square.
+const BUDGET: u32 = 400;
+
+/// Per variable that reads a field: what the code its scope still runs writes. One missing may
+/// write anything.
+pub(super) type ScopeStores = FxHashMap<LocalId, Rc<Stores>>;
+
+impl FnLower<'_, '_> {
+    /// May the code after the declaration of `l`, to the end of its block, give field `index` of a
+    /// value of type `base` another value?
+    pub(super) fn scope_may_write(&mut self, l: LocalId, base: TyId, index: u32) -> bool {
+        let scopes = match self.scope_stores.take() {
+            Some(s) => s,
+            None => self.all_scopes(),
+        };
+        let stores = scopes.get(&l).map(|s| &**s);
+        let written = self.cx.stores_may_write(stores, base, index);
+        self.scope_stores = Some(scopes);
+        written
+    }
+
+    fn all_scopes(&mut self) -> ScopeStores {
+        let hir = self.cx.hir;
+        let targs = self.targs.clone();
+        let mut w = Walk {
+            cx: &mut *self.cx,
+            targs,
+            out: ScopeStores::default(),
+        };
+        if let Some(hir::Def::Fn(f)) = w.cx.cur_def.map(|d| hir.def(d)) {
+            w.block(&f.body.block);
+        }
+        w.out
+    }
+}
+
+struct Walk<'a, 'h> {
+    cx: &'a mut Cx<'h>,
+    targs: Vec<TyId>,
+    out: ScopeStores,
+}
+
+impl Walk<'_, '_> {
+    fn block(&mut self, b: &hir::Block) {
+        for (i, s) in b.stmts.iter().enumerate() {
+            self.stmt(s);
+            let local = match &s.kind {
+                S::Let {
+                    local,
+                    init: Some(e),
+                } if reads_field(e) => *local,
+                S::LetPat { pat, init } if reads_field(init) => match pat.kind {
+                    hir::PatKind::Binding(l, _) => l,
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            let rest = &b.stmts[i + 1..];
+            let value = b.value.as_deref();
+            if let Some(w) = self
+                .cx
+                .stores_of_rest(rest, value, &self.targs, Some(BUDGET))
+            {
+                self.out.insert(local, w);
+            }
+        }
+        if let Some(e) = &b.value {
+            self.expr(e);
+        }
+    }
+
+    fn stmt(&mut self, s: &hir::Stmt) {
+        match &s.kind {
+            S::Let { init, .. } => init.iter().for_each(|e| self.expr(e)),
+            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => self.expr(init),
+            S::Return(None) | S::Break(_) | S::Continue(_) => {}
+            S::If { cond, then, els } => {
+                self.expr(cond);
+                self.block(then);
+                els.iter().for_each(|b| self.block(b));
+            }
+            S::While {
+                cond, body, step, ..
+            } => {
+                self.expr(cond);
+                self.block(body);
+                step.iter().for_each(|e| self.expr(e));
+            }
+            S::ForOf { iter, body, .. } => {
+                self.expr(iter);
+                self.block(body);
+            }
+            S::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                self.block(body);
+                catch.iter().for_each(|(_, b)| self.block(b));
+                finally.iter().for_each(|b| self.block(b));
+            }
+            S::Block(b) => self.block(b),
+        }
+    }
+
+    fn expr(&mut self, e: &hir::Expr) {
+        match &e.kind {
+            K::Block(b) => self.block(b),
+            _ => children(e, &mut |x| self.expr(x)),
+        }
+    }
+}
+
+/// Is `e` a place that ends in a field, or a share of one?
+fn reads_field(e: &hir::Expr) -> bool {
+    match &super::stabilize::shared_place(e).unwrap_or(e).kind {
+        K::Field { .. } => true,
+        K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
+            reads_field(base)
+        }
+        _ => false,
+    }
+}

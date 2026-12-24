@@ -53,6 +53,15 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// [`Self::may_hold_nothing`], or a union with a member that may, in a program that may have such
+    /// values.
+    pub(super) fn parts_may_hold_nothing(&mut self, t: TyId) -> bool {
+        self.may_hold_nothing(t)
+            || self.uses_proxy()
+                && (self.cx.union_members(t))
+                    .is_some_and(|ms| ms.into_iter().any(|m| self.may_hold_nothing(m)))
+    }
+
     /// `null as T`, `undefined as T`: a `T` that may not hold the nothing is `null!` at `T`.
     /// `null as any` stays the plain cast, and what converts it later may put it in a slot.
     pub(super) fn nothing_cast(

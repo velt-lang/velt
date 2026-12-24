@@ -1,0 +1,35 @@
+// A field of a literal type written through a view (#924): the write goes to the object, and one to
+// the object shows in the view, for an object, a class instance and an optional field.
+// Node twin: object_view_literal.mjs.
+type L = "a" | "b";
+class A {
+  f: L = "a";
+  n: 1 | 2 = 1;
+  g = 1;
+}
+function main(): void {
+  const o = { f: "a" as L, on: true as true | "x", g: 1, h: 0 };
+  const v = o as unknown as { f: L; on: true | "x"; g: number };
+  v.f = "b";
+  v.on = "x";
+  console.log(o.f, v.f, o.on, v.on);
+  o.f = "a";
+  v.g = 5;
+  console.log(v.f, o.g);
+
+  const a = new A();
+  const w = a as unknown as { f: L; n: 1 | 2; g: number };
+  w.f = "b";
+  w.n = 2;
+  w.g = 2;
+  console.log(a.f, a.n, a.g, w.f);
+  a.f = "a";
+  console.log(w.f);
+
+  const r: { k?: L; n: number; h: number } = { k: "a", n: 1, h: 0 };
+  const s = r as unknown as { k?: L; n: number };
+  s.k = "b";
+  s.n = 4;
+  console.log(r.k, r.n, s.k);
+}
+main();

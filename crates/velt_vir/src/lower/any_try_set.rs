@@ -277,13 +277,17 @@ impl FnLower<'_, '_> {
     }
 
     /// Does a value of type `t` held by an `any` have one test that it is a `t` as it is
-    /// (`any_holds_own`), with no conversion (not a union, an option, a string literal type,
-    /// `void`, a dynamic type or a number type but `number`)?
+    /// (`any_holds_own`), with no conversion (not a union, an option, an enum, a string literal
+    /// type, `void`, a dynamic type or a number type but `number`)?
     fn holds_as_is(&mut self, t: TyId) -> bool {
         if self.converts_number(t) {
             return false;
         }
         if self.cx.is_dynamic(t) || self.cx.is_union(t) || self.cx.ty(t) == crate::vir::Ty::Unit {
+            return false;
+        }
+        // An enum's member is held as its number or string.
+        if self.any_unboxes_enum(t).is_some() {
             return false;
         }
         !matches!(
