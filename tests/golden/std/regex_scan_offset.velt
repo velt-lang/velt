@@ -1,0 +1,33 @@
+// Where a match may start is first looked for by bytes every match has, which may be at an offset
+// in the match: the first alternative's `s` in `ms|ns|ps|us|fs`, the second character of
+// `[a-c][ab]`. The match starts before that byte, and never inside a character. Output is Node's.
+// check: no leaks
+function show(re: RegExp, texts: string[]): void {
+  console.log(String(re));
+  for (const s of texts) {
+    const all = new RegExp(re.source, re.flags + "g");
+    const m = re.exec(s);
+    const found = m === null ? "null" : m[0] + "@" + m.index;
+    console.log(" ", JSON.stringify(s), re.test(s), s.search(re), found, s.replace(all, "<$&>"));
+  }
+}
+
+const long = "the quick brown fox jumps over ";
+
+// One byte the alternatives share, at offset 1 or 2.
+show(/(?:ms|ns|ps|us|fs)/, ["ms", "10 ns", "s", "xs us", "msns", long + "ps", "éms", "日us", ""]);
+show(/(\d+)(ms|ns|ps|us|fs)/, ["10ms", "é5us", "5s 6fs"]);
+show(/^(?:ms|ns|ps|us|fs)$/, ["ms", "xms"]);
+show(/(?:1px|2px|3px|4px|5px);?/, ["1px", "px 3px;", "😀5px"]);
+show(/(?:ax|bx|cx|dx|ex)y?/i, ["AX", "éBxy", long + "EXY"]);
+
+// Two to four bytes at an offset, found from inside a character.
+show(/[a-c][ab]\w/, ["éabA", "é-abA", "日本abA", "😀abab", "ab", long + "éabA", "aéabé"]);
+show(/[a-c]([ab])+?\w+/, ["ébΣaÉabA", "éab", "ééabc"]);
+show(/[a-c][ab]/u, ["😀ab", "é😀cb"]);
+show(/[aé][bc]/, ["éb", "ébéc", "xéxb", "bé"]);
+show(/(?:éa|èa|êa|ëa|ea)/, ["éa", "aéa", "ça êa", "ea"]);
+
+// Many places the byte is at and no match starts from.
+const crowd = "éa".repeat(40);
+show(/[bcd]a\d/, [crowd, crowd + "ba1", crowd.slice(0, 31) + "ca2" + crowd]);
