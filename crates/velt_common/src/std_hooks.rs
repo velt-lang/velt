@@ -582,15 +582,20 @@ with_outside_hooks! {
     array_view_len => lang_hooks_array_view, "arrayViewLen", sig(<A>(&ArrayView(A)) -> usize), lowered;
     /// Before a read of element `i` of a view: the mirror up to date up to `i`.
     array_view_sync_at => lang_hooks_array_view, "arrayViewSyncAt", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
+    /// Before a store over element `i` of a view: the mirror has a place for it, nothing read.
+    array_view_sync_set => lang_hooks_array_view, "arrayViewSyncSet", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
     /// At a conversion to a view type whose `TypeError` a `catch` takes: the elements not in the
     /// mirror yet converted; `undefined`, or the first failure's message.
     array_view_check => lang_hooks_array_view, "arrayViewCheck", sig(<A>(&mut ArrayView(A)) -> any), lowered;
-    /// `array_view_sync_at` and `array_view_sync_len` there: whether every element converted is of
-    /// the view's type.
+    /// `array_view_sync_at`, `array_view_sync_set` and `array_view_sync_len` there: whether every
+    /// element converted is of the view's type.
     array_view_check_at => lang_hooks_array_view, "arrayViewCheckAt", sig(<A>(&mut ArrayView(A), usize) -> bool), lowered;
+    array_view_check_set => lang_hooks_array_view, "arrayViewCheckSet", sig(<A>(&mut ArrayView(A), usize) -> bool), lowered;
     array_view_check_len => lang_hooks_array_view, "arrayViewCheckLen", sig(<A>(&mut ArrayView(A), bool) -> bool), lowered;
     /// The message of the element that wasn't.
     array_view_fault => lang_hooks_array_view, "arrayViewFault", sig(<A>(&mut ArrayView(A)) -> any), lowered;
+    /// The view stops at a number its integer type can't hold from here on (`velt_vir` `any_kept.rs`).
+    array_view_kept => lang_hooks_array_view, "arrayViewKept", sig(<A>(&mut ArrayView(A)) -> void), lowered;
     /// Before a change of a view's length (`push`, `pop`): the mirror of the original's length.
     array_view_sync_len => lang_hooks_array_view, "arrayViewSyncLen", sig(<A>(&mut ArrayView(A), bool) -> void), lowered;
     /// After a write of element `i` of a view: that element written back to the original.

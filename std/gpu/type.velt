@@ -5,9 +5,12 @@ import type { GpuField } from "velt/gpu/field";
 
 /** A type in the graphics card's memory. */
 export struct GpuType {
-  /** The type in the printed text: `"f32"`, `"i32"`, `"u32"` or `"bool"`. */
+  /** The type in the printed text: `"f32"`, `"i32"`, `"u32"`, `"bool"` or a struct's name. */
   name: string;
-  /** The type it has in a buffer or a uniform block: `"u32"` for a `bool`, else `name`. */
+  /**
+   * The type it has in a buffer or a uniform block: `"u32"` for a `bool`, `"atomic<u32>"` or
+   * `"atomic<i32>"` for the elements of an array that several runs add to, else `name`.
+   */
   stored: string;
   /** The bytes of a `stored`. */
   size: i64;
@@ -21,16 +24,63 @@ export struct GpuType {
   fields: GpuField[];
 }
 
-/** The type of a number or `bool` by its name in the text. */
-export function numberType(name: string): GpuType {
-  const isBool = name == "bool";
+/** The type of a number or `bool` by its name in the text, or of an atomic number. */
+export function numberType(text: string): GpuType {
+  const isBool = text == "bool";
   return {
-    name,
-    stored: isBool ? "u32" : name,
+    name: text.startsWith("atomic<") ? text.slice("atomic<".length as i64, -1) : text,
+    stored: isBool ? "u32" : text,
     size: 4,
     align: 4,
     stride: 4,
     sameInMemory: !isBool,
     fields: [],
   };
+}
+
+/** Between the words of a type the compiler hands over. */
+const WORD = "\u0002";
+
+/**
+ * The type `text` describes: a number's name, alone or in `atomic<…>`, or for a struct its name in
+ * the text, the number of its fields, and for each its name and its type. Every number has 4 bytes,
+ * so the fields lie one behind the other, there as in Velt's memory.
+ */
+export function typeOf(text: string): GpuType {
+  const words = text.split(WORD);
+  return words.length == 1 ? numberType(text) : structOf(words, 0).type;
+}
+
+struct Read {
+  type: GpuType;
+  /** The place of the word behind it. */
+  next: i64;
+}
+
+/** The struct whose name is `words[at]`. */
+function structOf(words: string[], at: i64): Read {
+  const count = Number(words[at + 1]);
+  const fields: GpuField[] = [];
+  let next = at + 2;
+  let size: i64 = 0;
+  for (let k = 0; k < count; k++) {
+    const name = words[next];
+    const isNumber = ["f32", "i32", "u32"].includes(words[next + 1]);
+    const read: Read =
+      isNumber ? { type: numberType(words[next + 1]), next: next + 2 } : structOf(words, next + 1);
+    fields.push({ name, type: read.type, offset: size, memoryOffset: size });
+    size += read.type.size;
+    next = read.next;
+  }
+  const name = words[at];
+  const type: GpuType = {
+    name,
+    stored: name,
+    size,
+    align: 4,
+    stride: size,
+    sameInMemory: true,
+    fields,
+  };
+  return { type, next };
 }

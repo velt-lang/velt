@@ -1,0 +1,36 @@
+[
+   0.5, 1, 1.5, 2,
+  2.25, 1, 1.5, 2
+]
+[ -26, 65, -13 ] 3
+const STEP_y64je2: f32 = 0.5f;
+
+fn cells_2s10ba(count: u32, i: u32) {
+  for (var k: u32 = 0u; k < 4u; k += 1u) {
+    cells_2s10ba_out[i * 4u + k] = 0.5f * f32(k) + STEP_y64je2;
+  }
+  if ((cells_2s10ba_kinds[i] == 5u) && true) {
+    cells_2s10ba_out[i * 4u] = 1.5f * 1.5f;
+  }
+}
+
+{"target":"wgsl","name":"cells","symbol":"cells_2s10ba","params":[{"name":"out","symbol":"cells_2s10ba_out","kind":"buffer","written":true,"perRun":4,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"kinds","symbol":"cells_2s10ba_kinds","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"count","symbol":"count","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":2},"result":null,"items":[{"name":"STEP","symbol":"STEP_y64je2","text":"const STEP_y64je2: f32 = 0.5f;\n","file":"gpu_members.velt","lines":[16]},{"name":"cells","symbol":"cells_2s10ba","text":"fn cells_2s10ba(count: u32, i: u32) {\n  for (var k: u32 = 0u; k < 4u; k += 1u) {\n    cells_2s10ba_out[i * 4u + k] = 0.5f * f32(k) + STEP_y64je2;\n  }\n  if ((cells_2s10ba_kinds[i] == 5u) && true) {\n    cells_2s10ba_out[i * 4u] = 1.5f * 1.5f;\n  }\n}\n","file":"gpu_members.velt","lines":[30,33,34,33,36,37,36,30]}]}
+fn weight_k42dyb(kind: u32) -> i32 {
+  switch (kind) {
+    case 0u: {
+      return -2i;
+    }
+    case 6u: {
+      return -1i;
+    }
+    default: {
+      return 3i + 2i;
+    }
+  }
+}
+
+fn weights_ycdzhy(i: u32) {
+  weights_ycdzhy_out[i] = weight_k42dyb(weights_ycdzhy_kinds[i] & 255u) * 13i;
+}
+
+{"target":"wgsl","name":"weights","symbol":"weights_ycdzhy","params":[{"name":"out","symbol":"weights_ycdzhy_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"kinds","symbol":"weights_ycdzhy_kinds","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"weight","symbol":"weight_k42dyb","text":"fn weight_k42dyb(kind: u32) -> i32 {\n  switch (kind) {\n    case 0u: {\n      return -2i;\n    }\n    case 6u: {\n      return -1i;\n    }\n    default: {\n      return 3i + 2i;\n    }\n  }\n}\n","file":"gpu_members.velt","lines":[42,43,44,45,44,46,47,46,43,49,43,43,42]},{"name":"weights","symbol":"weights_ycdzhy","text":"fn weights_ycdzhy(i: u32) {\n  weights_ycdzhy_out[i] = weight_k42dyb(weights_ycdzhy_kinds[i] & 255u) * 13i;\n}\n","file":"gpu_members.velt","lines":[53,55,53]}]}

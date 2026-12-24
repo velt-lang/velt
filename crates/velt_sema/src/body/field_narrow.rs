@@ -27,6 +27,17 @@ pub(crate) struct FieldToken {
     pub(super) token: LocalId,
 }
 
+/// Is there an assertion on path `e` (`x!`, `x[0]!.a`)?
+pub(super) fn asserts(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::NonNull(_) => true,
+        ast::ExprKind::Paren(x)
+        | ast::ExprKind::Member { object: x, .. }
+        | ast::ExprKind::Index { object: x, .. } => asserts(x),
+        _ => false,
+    }
+}
+
 /// What holds where a test is true, and where it is false.
 type TestFacts = (Vec<super::narrow::Fact>, Vec<super::narrow::Fact>);
 
@@ -37,12 +48,19 @@ impl FnCx<'_, '_> {
         let Some((root, path)) = self.field_path(e, true) else {
             return self.nullable_global(e);
         };
-        if let Some(t) = self.find_token(root, &path) {
-            return Some(t);
+        let token = match self.find_token(root, &path) {
+            Some(t) => t,
+            None => {
+                let unit = self.cx.ty.unit;
+                let token =
+                    self.new_local("<narrowed field>", unit, false, e.span, LocalKind::Temp);
+                self.f.field_tokens.push(FieldToken { root, path, token });
+                token
+            }
+        };
+        if asserts(e) {
+            self.f.asserted_paths.insert(token);
         }
-        let unit = self.cx.ty.unit;
-        let token = self.new_local("<narrowed field>", unit, false, e.span, LocalKind::Temp);
-        self.f.field_tokens.push(FieldToken { root, path, token });
         Some(token)
     }
 
@@ -469,6 +487,10 @@ impl FnCx<'_, '_> {
     /// intersection's part (`crate::part_access`), a named one of a record's view
     /// (`crate::index_signatures`), or the element at an index (`p[0]`) of a tuple or an array.
     fn path_step_ty(&mut self, t: TyId, name: &str, owner: Option<hir::DefId>) -> Option<TyId> {
+        // An element with a `const` as its index (`key_narrow`).
+        if let (true, hir::TyKind::Array(e)) = (name.starts_with('\0'), self.cx.ty.kind(t)) {
+            return Some(*e);
+        }
         if let Ok(n) = name.parse::<usize>() {
             match self.cx.ty.kind(t) {
                 hir::TyKind::Tuple(ts) => return ts.get(n).copied(),
@@ -481,16 +503,28 @@ impl FnCx<'_, '_> {
             None => (self.iface_field_of(t, name))
                 .filter(|f| f.part)
                 .map(|f| f.ty)
-                .or_else(|| self.cx.record_view_member(t, name)),
+                .or_else(|| self.cx.record_view_member(t, name))
+                // `r["a"]` of a record.
+                .or_else(|| {
+                    let (_, v) = self.record_args(t)?;
+                    Some(match self.cx.ty.nothing_of(v) {
+                        None => self.cx.ty.option_of(v, hir::Nothing::Undefined),
+                        Some(_) => v,
+                    })
+                }),
         }
     }
 
-    /// `typeof x.f === tag` on field path `e` of a local (#1264): its token, whether its type is
+    /// `typeof x.f === tag` on field path `e` of a local (#1264), or on a module variable of a
+    /// union type or `string` (`global_narrow`): its token, whether its type is
     /// nullable, the type without the nothings, and the nothings.
     pub(super) fn field_with_members(
         &mut self,
         e: &ast::Expr,
     ) -> Option<(LocalId, bool, TyId, Option<hir::Nothing>)> {
+        if let Some(found) = self.global_with_members(e) {
+            return Some(found);
+        }
         let (root, path) = self.field_path(e, true)?;
         let mut t = self.narrowed_local_ty(root);
         for k in 0..path.len() {
@@ -514,8 +548,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The union that field path `e` is declared as, when a test narrowed it to some of the
-    /// members.
-    pub(super) fn narrowed_union_path(&mut self, e: &ast::Expr) -> Option<TyId> {
+    /// members, and whether it may be a nothing too.
+    pub(super) fn narrowed_union_path(&mut self, e: &ast::Expr) -> Option<(TyId, bool)> {
         let path = matches!(
             e.kind,
             ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
@@ -525,7 +559,7 @@ impl FnCx<'_, '_> {
         let left = self.allowed_members(token)?;
         let (_, nullable, u, _) = self.field_with_members(e)?;
         let all = self.cx.union_members(u)?.len();
-        (!nullable && left.len() < all).then_some(u)
+        (left.len() < all).then_some((u, nullable))
     }
 
     /// `Array.isArray(e)` on a field path (`Array.isArray(g.codec) ? g.codec.slice() : []`).
@@ -666,7 +700,7 @@ impl FnCx<'_, '_> {
         e: &ast::Expr,
         create: bool,
     ) -> Option<(LocalId, Vec<String>)> {
-        if let ast::ExprKind::Paren(inner) = &e.kind {
+        if let ast::ExprKind::Paren(inner) | ast::ExprKind::NonNull(inner) = &e.kind {
             return self.field_path(inner, create);
         }
         // `x["a"]` (a constant key) is the same path as `x.a`; `x[k]` has `k` on it
@@ -693,6 +727,11 @@ impl FnCx<'_, '_> {
         prop: &ast::Ident,
         create: bool,
     ) -> Option<(LocalId, Vec<String>)> {
+        // `x!.f` is a path of what `x` holds.
+        let mut object = object;
+        while let ast::ExprKind::NonNull(x) = &object.kind {
+            object = x;
+        }
         let (root, mut path) = match &object.kind {
             ast::ExprKind::Member { .. }
             | ast::ExprKind::Index { .. }

@@ -19,6 +19,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         counted_objects,        // "counted types"
         assigned_objects,       // "declarations" (a flag sema infers from every body)
         unset_fields,           // "declarations" (with `assigned_objects`)
+        kept_closures: _,       // Per function.
         freezable,              // "declarations" (with `assigned_objects`)
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
@@ -28,6 +29,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         weak_crossed: _,        // The lint's, read by no lowering.
         glue_bodies: _,         // Bodies, which summaries leave to the per-function hashes.
         null_proto_records,     // "flags"
+        void_members_kept,      // "flags"
         record_fills,           // "flags"
         fn_shapes: _,           // Per function, through its span (`Hashing::function`).
         module_state,           // "module state"
@@ -67,6 +69,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         c_callbacks,            // "flags"
         key_orders,             // "type tables"
         literal_orders: _,      // Per function.
+        arrow_defaults: _,      // Per function (`Hashing::function`).
         fn_wrappers: _,         // Per function.
         added_keys,             // "dynamic members"
         extra_keys,             // "type tables"
@@ -270,7 +273,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let decorators = finish((unordered(uses), exports));
 
     let bits = (
-        null_proto_records,
+        (null_proto_records, void_members_kept),
         record_fills,
         generator_throw,
         nothing_slots,

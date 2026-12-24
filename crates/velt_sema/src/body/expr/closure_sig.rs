@@ -5,7 +5,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Frame};
-use crate::hir::{DefId, TyId, TyKind};
+use crate::hir::{self, DefId, TyId, TyKind};
 
 /// The function type an arrow is checked against (each part `None` when unknown).
 pub(super) struct Expected {
@@ -164,6 +164,19 @@ impl FnCx<'_, '_> {
             out.append(&mut later);
         }
         out
+    }
+
+    /// The arrow `e` called where it is written; one an adapter calls in place
+    /// (`callback::immediate_wrapper`) is typed by it.
+    pub(super) fn immediate_closure(&mut self, e: &ast::Expr) -> hir::Expr {
+        let exp = match self.immediate_hint {
+            Some((span, t)) if span == e.span => {
+                self.immediate_hint = None;
+                Some(t)
+            }
+            _ => None,
+        };
+        self.closure(e, exp, false)
     }
 
     /// The closure's error type: written or expected (`declared`), else what its body is known
@@ -335,7 +348,8 @@ impl FnCx<'_, '_> {
                         .and_then(|q| velt_syntax::destructured_default_type(q, e));
                     match named {
                         Some(t) => self.resolve(&t),
-                        None => crate::body::defaults::default_type(self.cx, self.module, e),
+                        None if self.uses_surroundings(e) => self.surrounded_default_type(e),
+                        None => crate::body::defaults::untyped_param(self.cx, self.module, e),
                     }
                 }
                 (None, None) if untyped.is_some() => {

@@ -31,8 +31,10 @@
 //!   leave the function's inferred result type as it was ([`FnCx::leaves_as`]); and
 //! - the path through it reaches the code after the `try` with the facts the path through the
 //!   `try` body brings: the `try` body leaves everything as it was (`plain_try`: it assigns
-//!   no variable declared outside it without a value, moves none, makes no closure that moves
-//!   one or changes one without a value, establishes no narrowing, throws nothing), or the
+//!   no variable declared outside it without a value, moves none for good (a promise, a
+//!   `using` variable: any other move is a share where the variable is used again), makes no
+//!   closure that does or changes one without a value, establishes no narrowing, throws nothing),
+//!   or the
 //!   `catch` only leaves the function (`return`, `throw`). A throw or `return` out of it leaves
 //!   with the state its start has, which the moves check already passes on to the enclosing
 //!   `catch` and `finally` blocks for every `catch` (`moves::tries`). A variable with a value
@@ -255,7 +257,7 @@ impl FnCx<'_, '_> {
                 let fits = w.fits && {
                     let mut n = self.handler_trial(srcs, pat, blk, (ety, false), span);
                     self.keep_rethrown(ety, &mut w, &mut n);
-                    self.same_throws(&w.throws, &n.throws) && self.leaves_as(&w, &n)
+                    self.same_throws(&w.throws, &n.throws) && self.leaves_as(&w, &n, blk.span)
                 };
                 self.catch_choices.insert(key, fits);
                 fits
@@ -291,7 +293,7 @@ impl FnCx<'_, '_> {
         // A `try` body that ends every path no longer ends the statement when the `catch` goes
         // on: the code after it is reached, as TypeScript reaches it (a function whose end that
         // makes reachable without a `return` is refused, as tsc refuses it, TS2366).
-        self.same_throws(&t.throws, &n.throws) && self.leaves_as(&t, &n)
+        self.same_throws(&t.throws, &n.throws) && self.leaves_as(&t, &n, blk.span)
     }
 
     /// Does the `catch` body `blk` check without a diagnostic and throw and narrow the same with
@@ -372,18 +374,29 @@ impl FnCx<'_, '_> {
     /// Does the `catch` body checked as `t`, with a `TypeError` in its variable's type, leave the
     /// code around the `try` the facts it leaves it without (`n`)? A value it returns made from
     /// a `never` variable has no type of its own there: the function's inferred result is the
-    /// same when an earlier `return` gives the type it has now, or an `any`.
-    fn leaves_as(&self, t: &Trial, n: &Trial) -> bool {
+    /// same when an earlier `return` gives the type it has now, or an `any`, or when another one
+    /// is found to (`body::late_returns`). `at`: the `catch`'s block.
+    fn leaves_as(&mut self, t: &Trial, n: &Trial, at: Span) -> bool {
+        if t.narrow != n.narrow
+            || t.jump_states != n.jump_states
+            || t.returns.len() != n.returns.len()
+        {
+            return false;
+        }
         let earlier = self.returned_types();
-        let known = |ty: &TyId| {
-            let any = |e: &TyId| self.cx.dynamic(*e) == Some(crate::any::Dynamic::Any);
-            earlier.iter().any(|e| e == ty || any(e))
-        };
         let never = self.cx.ty.never;
-        t.narrow == n.narrow
-            && t.jump_states == n.jump_states
-            && t.returns.len() == n.returns.len()
-            && (t.returns.iter().zip(&n.returns)).all(|(a, b)| a == b || *b == never && known(a))
+        let mut later = vec![];
+        for (&a, &b) in t.returns.iter().zip(&n.returns).filter(|(a, b)| a != b) {
+            let any = |e: &TyId| self.cx.dynamic(*e) == Some(crate::any::Dynamic::Any);
+            if b == never && earlier.iter().any(|e| *e == a || any(e)) {
+                continue;
+            }
+            if !self.cx.holds_never(b) {
+                return false;
+            }
+            later.push(a);
+        }
+        later.is_empty() || self.wants_returned(at, later)
     }
 
     /// `throw e` after a test (`if (e instanceof A) return; throw e;`) may count less as thrown
@@ -629,7 +642,11 @@ impl FnCx<'_, '_> {
         caps.into_iter().all(|(c, ty)| match c.mode {
             P::Copy | P::Borrow => true,
             P::BorrowMut => !self.late_local(c.outer),
-            P::Owned => c.share || (self.cx.is_copy(ty) && !self.late_local(c.outer)),
+            P::Owned => {
+                c.share
+                    || !self.late_local(c.outer)
+                        && (self.cx.is_copy(ty) || self.keeps_moved(c.outer, ty))
+            }
         })
     }
 }

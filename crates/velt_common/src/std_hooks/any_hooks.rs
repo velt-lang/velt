@@ -58,6 +58,8 @@ macro_rules! with_any_hooks {
             /// The same outside a `try`: the error ends the program, with no `throws` for the caller.
             typed_proxy_stop => lang_typed_array_apply_list, "typedProxyStop", sig((&any, &any, move any) -> any);
             proxy_innermost => lang_proxy_traps, "proxyInnermost", sig((&any) -> any), lowered;
+            /// The message of a refused write through a proxy, in a program that freezes objects.
+            proxy_set_refused => lang_hooks_proxy_delete, "proxySetRefused", sig((&any, &any) -> string), lowered;
             /// The same in a program with `Proxy`, where reading the list can run traps.
             proxy_apply_list => lang_proxy_traps, "proxyApplyList", sig((&any, move any) -> any throws union(TypeError, RangeError));
             /// `any_join` with the arrays being joined around it, so a cycle prints as empty text.
@@ -102,6 +104,12 @@ macro_rules! with_any_hooks {
             record_shaped => lang_hooks_record_shaped, "RecordShaped", class, lowered;
             /// A record literal of the program's code with a shape (`velt_sema` `record_literal.rs`).
             record_shaped_new => lang_hooks_record_shaped, "recordShapedNew", sig(<A>(u64, move [A]) -> Record(string, A));
+            /// A string key read, written and deleted through `any` on a record in a program that can
+            /// define properties on records (`velt_vir` `any_record.rs`, `any_set.rs`, `any_delete.rs`).
+            record_defines => lang_record_defined_any, "recordDefines", sig(<A>(&Record(string, A)) -> bool), lowered;
+            record_defined_get => lang_record_defined_any, "recordDefinedGet", sig(<A>(&Record(string, A), &string) -> any), lowered;
+            record_defined_set => lang_record_defined_any, "recordDefinedSet", sig(<A>(&mut Record(string, A), &string, &any) -> void), lowered;
+            record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
             /// `KEY in x` of a record held as an `any`, with a well-known symbol (`velt_vir` `any_has.rs`).
             record_symbol_in => lang_record_symbol_in, "recordSymbolIn", sig(<A>(&Record(string, A), symbol) -> bool), lowered;
             /// The value of a symbol key of a record an object is filled from (`velt_vir` `any_record.rs`).
@@ -190,6 +198,11 @@ macro_rules! with_any_hooks {
             any_ctor_local => lang_hooks_class_object, "anyCtorLocal", sig((&string) -> any);
             /// `v.constructor` of an instance of a std class JavaScript doesn't name: an error.
             any_ctor_unsupported => lang_hooks_class_object, "anyCtorUnsupported", sig((&string) -> any);
+            // never_args.velt: loaded with a function that declares a `never` parameter it uses.
+            /// The argument a call through `any` kept for a `never` parameter (`velt_sema` `never_params.rs`, `velt_vir` `never_args.rs`).
+            never_arg => lang_hooks_never_args, "neverArg", sig(() -> any), lowered;
+            /// Keeps an argument for a `never` parameter (`velt_vir` `never_args.rs`, `velt_sema` `never_params.rs`).
+            never_pass => lang_hooks_never_args, "neverPass", sig((move any, bool) -> void), lowered;
             // json_fault.velt: loaded with `JSON.stringify`.
             /// What the program's code called by `JSON.stringify` threw, kept (`velt_vir` `any_threw.rs`).
             json_threw => lang_hooks_json_fault, "jsonThrew", sig((move any) -> void), lowered;

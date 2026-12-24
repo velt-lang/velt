@@ -845,9 +845,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: false
-      # libc6-dbg: memcheck needs the C library's symbols to start a program.
-      - name: valgrind
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind libc6-dbg
+      - uses: ./.github/actions/valgrind
       - name: secrets change neither the instructions executed nor a branch or an address
         env:
           VELT_CT_TESTS: "1"
@@ -909,8 +907,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: false
-      - name: valgrind
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind
+      - uses: ./.github/actions/valgrind
       - name: labels
         id: labels
         env:

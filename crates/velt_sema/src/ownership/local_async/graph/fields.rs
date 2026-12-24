@@ -249,7 +249,7 @@ impl Walk<'_, '_> {
             } => match (i, args.as_slice()) {
                 (Intrinsic::FieldAbsent, _) => true,
                 // The value converted has its own origin ([`Self::converted`]).
-                (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x]) => {
+                (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x, ..]) => {
                     types::is_dynamic(self.cx, x.ty) && types::is_dynamic(self.cx, e.ty)
                 }
                 _ => false,
