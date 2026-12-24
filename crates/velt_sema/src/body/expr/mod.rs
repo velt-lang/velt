@@ -49,6 +49,7 @@ mod readonly_array_cast;
 pub(crate) mod readonly_nested;
 mod record_widen;
 mod rethrow;
+mod surrounded_defaults;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
 mod attempt;
