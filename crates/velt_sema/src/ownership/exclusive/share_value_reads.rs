@@ -59,6 +59,53 @@ pub(super) fn share_value_reads(
     }
 }
 
+/// Share each argument of `args` (its uses at `uses[i + first]`) that is a class instance, an array
+/// or an interface value a later argument changes while it is evaluated, or puts another in the
+/// place of (`read(g.v, g.set(new O()).n)`, `xs.push(takeLast(xs))`), and redo its uses; whether
+/// there was one. The callee gets the object the place held, as in JavaScript, which is counted
+/// then: for a call with a conflict only.
+///
+/// Not where the callee itself changes the other argument: that conflict is about what two of its
+/// params reach.
+pub(super) fn share_changed(
+    col: &Collector<'_, '_>,
+    args: &mut [Expr],
+    uses: &mut ArgUses,
+    first: usize,
+) -> bool {
+    let mut any = false;
+    for (i, a) in args.iter_mut().enumerate() {
+        let k = i + first;
+        let clash = |p: &Place| {
+            uses[k + 1..]
+                .iter()
+                .flat_map(|(_, nested)| nested)
+                .any(|w| {
+                    w.access != Access::Shared
+                        && w.place.overlaps(p)
+                        && w.place.proj.len() <= p.proj.len()
+                })
+        };
+        if held_by_reference(col.cx, a.ty) && share_reads(col, a, true, &clash) {
+            let (mut direct, mut nested) = (vec![], vec![]);
+            col.direct(a, &mut direct, &mut nested);
+            uses[k] = (direct, nested);
+            any = true;
+        }
+    }
+    any
+}
+
+/// Is a value of type `t`, or the value it may hold, one a reference to which is the object itself,
+/// also where it is changed later?
+fn held_by_reference(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Option(x, _) => held_by_reference(cx, *x),
+        TyKind::Dyn(..) => true,
+        _ => super::conflict::by_reference(cx, t),
+    }
+}
+
 /// `((v) => { s = "x"; return v; })(s)`: a call of a closure literal, whose body changes the
 /// variables it captured while its params still point at them. Any kind of value: JavaScript's
 /// callee keeps the object too, and a class instance the closure replaces would be freed.
@@ -107,7 +154,9 @@ fn share_reads(
     clash: &dyn Fn(&Place) -> bool,
 ) -> bool {
     if let Some((p, mode)) = col.place_of(e) {
-        let take = mode == UseMode::Borrow && clash(&p);
+        // An object is the one object, also where the callee changes it.
+        let whole = identity && mode == UseMode::BorrowMut && held_by_reference(col.cx, e.ty);
+        let take = (mode == UseMode::Borrow || whole) && clash(&p);
         if take && (identity || read_by_value(col.cx, e.ty)) {
             make_share(e);
             return true;

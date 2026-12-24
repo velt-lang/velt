@@ -10,6 +10,8 @@ import { InstanceRequest, Model, Output, Type } from "velt/generate";
 import {
   className,
   dynamicArms,
+  genericTest,
+  hidden,
   isDynamic,
   isRecursive,
   rawEmpty,
@@ -17,6 +19,7 @@ import {
   writable,
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
+import { unwritten, unwrittenTest } from "velt/encoding/json/generate/unwritten";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { entryLoop, entryRead } from "velt/encoding/json/generate/entries";
 import { fieldRead, writtenFields } from "velt/encoding/json/generate/values";
@@ -92,7 +95,7 @@ function walkCall(
 /** Is a value of `t` walked as an object of its fields (once its `toJSON`, if any, has run)? */
 function hasFields(model: Model, t: Type): bool {
   const k = t.kind;
-  if (k != "object" && k != "struct" && k != "class") {
+  if (unwritten(t) || (k != "object" && k != "struct" && k != "class")) {
     return false;
   }
   return toJsonMethod(t) < 0 || !rawEmpty(model, t);
@@ -164,6 +167,11 @@ function dispatch(out: Output, model: Model, id: i64, hook: bool, w: Walk): bool
     const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
     out.line(`if (isProxy(${v})) { return ${call}; }`);
   }
+  const generic = genericTest(model, t, v);
+  if (generic.length > 0) {
+    const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
+    out.line(`if (${generic}) { return ${call}; }`);
+  }
   // A class value is walked as its dynamic class, most derived first (as `writeJson` writes it).
   for (let i = (t.subclasses.length as i64) - 1; i >= 0; i--) {
     const s = model.type(t.subclasses[i]);
@@ -219,7 +227,7 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
     k == "enum" ||
     k == "void" ||
     k == "never" ||
-    k == "function" ||
+    unwritten(t) ||
     k == "opaque" ||
     k == "date" ||
     writesEmpty(t) ||
@@ -308,7 +316,14 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
   }
   out.line(`const out = JsonValue.object();`);
   if (k == "record") {
-    entryLoop(out, v, model.type(t.args[1]), true);
+    const vt = model.type(t.args[1]);
+    entryLoop(out, v, vt, true);
+    const left = unwrittenTest(out, model, vt, "x");
+    if (left.length > 0) {
+      const name = "`${k}`";
+      const call = `jsonReplacedUnwritten(${name}, ${w.f}, ${d})`;
+      out.line(`if (${left}) { setRevived(out, ${name}, ${call}); continue; }`);
+    }
     const [ks, wid] = entryRead(out, model, model.type(t.args[0]), t.args[1]);
     const call = walkCall(out, model, wid, true, "x", ks, `view.get(${ks})`, w, d);
     out.line(`setRevived(out, ${ks}, ${call});`);
@@ -319,10 +334,18 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
     out.line(`return out;`);
     return;
   }
-  for (const f of writtenFields(model, t)) {
+  for (const f of writtenFields(model, t, true)) {
     const name = out.literal(f.name);
     const [x, test, wid] = fieldRead(out, model, f, v);
     const view = `view.get(${name})`;
+    const left = f.isGetter ? "" : unwrittenTest(out, model, model.type(f.type), x, f.optional);
+    if (left.length > 0) {
+      const call = `jsonReplacedUnwritten(${name}, ${w.f}, ${d})`;
+      out.line(`if (${left}) { setRevived(out, ${name}, ${call}); }`);
+    }
+    if (!f.isGetter && hidden(model, f)) {
+      continue;
+    }
     const call =
       wid < 0
         ? `replaceJsonAny(${x}, ${name}, ${view}, ${w.f}, ${d}, true)`

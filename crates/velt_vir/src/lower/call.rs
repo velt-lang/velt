@@ -554,6 +554,7 @@ impl FnLower<'_, '_> {
         transfer: bool,
     ) -> (Vec<Operand>, Vec<Ty>) {
         let (mut argv, mut params) = (vec![], vec![]);
+        let spread = std::mem::take(&mut self.spread_last);
         let any_mut = receiver_mut || modes.is_some_and(|m| m.contains(&PassMode::BorrowMut));
         let later = self.later_each(args);
         let outer = self.start_borrows();
@@ -606,6 +607,10 @@ impl FnLower<'_, '_> {
                 true => self.transfer_copy(v, a.ty),
                 false => v,
             };
+            if spread && i + 1 == args.len() {
+                self.push_rest_tuple(v, a.ty, &mut argv, &mut params);
+                continue;
+            }
             match t {
                 Ty::Unit => {}
                 Ty::Agg(_) => {
