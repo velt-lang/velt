@@ -93,10 +93,30 @@ impl FnLower<'_, '_> {
             Some(s) => self.expr(s),
             None => cint(0, Ty::Ptr),
         };
-        let (data, desc) = self.any_receiver(o);
+        let held = self.any_receiver(o);
         if self.dead() {
             return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         }
+        self.held_has(held, (kp, kt), (symbol, string))
+    }
+
+    /// Has the object in the `any` at `o` the string key `k`?
+    pub(super) fn any_has_key(&mut self, o: &Place, k: &hir::Expr) -> Operand {
+        self.cx.note_any_has();
+        let kt = self.sub(k.ty);
+        let kv = self.expr(k);
+        let kp = self.place_of(kv, kt);
+        let part = |i| Operand::Copy(proj(o, Proj::Field(i)));
+        self.held_has((part(0), part(1)), (kp, kt), (cint(0, Ty::Ptr), false))
+    }
+
+    /// [`Self::any_has`] of the value `data` with descriptor `desc`, for the key at `kp`.
+    fn held_has(
+        &mut self,
+        (data, desc): (Operand, Operand),
+        (kp, kt): (Place, TyId),
+        (symbol, string): (Operand, bool),
+    ) -> Operand {
         let ka = if self.cx.is_dynamic(kt) {
             // The key's string: a string as it is, a number formatted.
             let ks = self.temp(Ty::Agg(STR_AGG));

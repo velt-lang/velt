@@ -329,6 +329,9 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::NoteStdUse
         | I::StdUsed
         | I::IsTypedProxy
+        | I::KeepsKeys
+        | I::KeptKey
+        | I::SpreadClaims
         | I::Identity
         | I::ToAny
         | I::AnyReflectInfo

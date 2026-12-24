@@ -130,6 +130,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             proxy_routes: false,
             held_orders: vec![],
             spread_reads: None,
+            spreads_late: vec![],
             spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
