@@ -19,7 +19,7 @@ use velt_common::Span;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
-use crate::object_copies::{holds_by, related};
+use crate::object_copies::{holders::Holders, related};
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -233,14 +233,17 @@ impl Ctx<'_> {
         for t in crate::element_flow::rows_targets(self) {
             self.rows_in(t, &mut seen, &mut elements);
         }
-        let mut out = vec![];
+        let (mut out, mut told) = (vec![], Holders::default());
         for t in elements {
             if self.declared_by_std(t) {
                 continue;
             }
+            let known = &mut told;
             for &s in sources {
-                let written = [t, s].into_iter().any(|x| self.holds_written(x, &writes));
-                if written {
+                if [t, s]
+                    .iter()
+                    .any(|&x| self.holds_written(x, &writes, known))
+                {
                     out.push((s, t));
                 }
             }
@@ -249,11 +252,16 @@ impl Ctx<'_> {
     }
 
     /// Does an object of type `t`, or one within it, have a field one of `writes` names, of an
-    /// object of its type, through an interface or through `any`?
-    pub(crate) fn holds_written(&mut self, t: TyId, writes: &[(Option<TyId>, String)]) -> bool {
+    /// object of its type, through an interface or through `any`? `told`: what is known of others.
+    pub(crate) fn holds_written(
+        &mut self,
+        t: TyId,
+        writes: &[(Option<TyId>, String)],
+        told: &mut Holders,
+    ) -> bool {
         let mut is =
             |cx: &mut Ctx, x: TyId| writes.iter().any(|(at, name)| cx.written_at(x, *at, name));
-        !writes.is_empty() && holds_by(self, t, &mut is, &mut FxHashSet::default())
+        !writes.is_empty() && told.holds(self, t, &mut is)
     }
 
     /// Does an object of type `x` itself have the field a write names: `name` (any when empty) of

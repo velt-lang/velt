@@ -166,9 +166,8 @@ impl Ctx<'_> {
 
     /// Notes which of [`Self::told_targets`] the program looks at as a whole.
     pub(crate) fn note_looked(&mut self, seen: &[(TyId, Span, Seen)]) {
-        let mut looked = self.told_targets();
-        looked.retain(|&t| self.looked_at(t, seen));
-        self.object_impls.views.looked = looked;
+        let targets = self.told_targets();
+        self.object_impls.views.looked = self.looked_at(targets, seen);
     }
 
     /// Has object type `t`, or one within it, a field of a type that holds others: a union, a
