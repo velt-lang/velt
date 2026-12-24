@@ -274,6 +274,9 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        if let Some(h) = self.cast_literal_read((object, prop, optional), exp, want, span) {
+            return h;
+        }
         let cast = self.cast_member_read(object, prop, optional, want, span);
         if let (true, None) = (optional, &cast) {
             // `a?.b` reads `b` as a test of the path narrowed it (`typeof a?.b === "function"`

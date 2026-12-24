@@ -1,0 +1,141 @@
+// check: no leaks
+// A field of a literal type read on an assertion gives what the value holds, as in Node (#6393):
+// `as` converts nothing, so a type guard `(x as Circle).kind === "circle"` is `false` for any
+// other value. It was `true` for each, or stopped with a `TypeError`.
+interface Circle {
+  kind: "circle";
+  r: number;
+}
+
+interface Square {
+  kind: "square";
+  side: number;
+}
+
+interface Plain {
+  r: number;
+  s?: string;
+}
+
+interface V2 {
+  version: 2;
+  items: Record<string, number>;
+}
+
+interface On {
+  on: true;
+  r: number;
+}
+
+interface Either {
+  kind: "circle" | "square";
+  r: number;
+}
+
+interface Maybe {
+  kind?: "circle";
+  r: number;
+}
+
+interface Deep {
+  shape: Circle;
+}
+
+class Named {
+  kind: string;
+  constructor(kind: string) {
+    this.kind = kind;
+  }
+}
+
+const isCircle = (x: Circle | Square | Plain): boolean => (x as Circle).kind === "circle";
+const isTagged = (x: Circle | Square): boolean => (x as Circle).kind === "circle";
+const isAnyCircle = (x: any): x is Circle => (x as Circle).kind === "circle";
+const isUnknownCircle = (x: unknown): boolean => "circle" === (x as Circle).kind;
+const notCircle = (x: Plain | Circle): boolean => (x as Circle).kind !== "circle";
+const isV2 = (m: V2 | Record<string, number>): boolean => (m as V2).version === 2;
+const loose = (m: unknown): boolean => (m as V2).version == 2;
+const isOn = (x: On | Plain): string => ((x as On).on ? "on" : "off");
+const isAnyOn = (x: any): boolean => (x as On).on === true;
+const either = (x: unknown): boolean => (x as Either).kind === "square";
+const maybe = (x: Plain | Maybe): boolean => (x as Maybe).kind === "circle";
+const chained = (x: Circle | Plain | undefined): boolean => (x as Circle)?.kind === "circle";
+const anyChained = (x: any): boolean => (x as (Circle | undefined))?.kind === "circle";
+const deep = (x: any): boolean => (x as Deep).shape.kind === "circle";
+const twice = (x: Plain): boolean => (x as unknown as Circle).kind === "circle";
+const named = (x: Named): boolean => (x as unknown as Circle).kind === "circle";
+const known = (c: Circle): boolean => (c as { kind: "circle" }).kind === "circle";
+const has = (x: Circle | Plain): boolean => (x as Circle).kind !== undefined;
+const kindOf = (x: Circle | Plain): string => typeof (x as Circle).kind;
+const given = (x: Circle | Plain): unknown => (x as Circle).kind;
+const both = (x: unknown): boolean =>
+  (x as Circle).kind === "circle" || (x as Square).kind === "square";
+
+function area(x: Circle | Square | Plain): string {
+  switch ((x as Circle).kind) {
+    case "circle":
+      return "circle";
+    default:
+      return "other";
+  }
+}
+
+function side(x: Circle | Square): number {
+  switch ((x as Square).kind) {
+    case "square":
+      return (x as Square).side;
+    default:
+      return 0;
+  }
+}
+
+function checked(x: any): string {
+  try {
+    const k: "circle" = (x as Circle).kind;
+    return k;
+  } catch (e) {
+    return "not a circle";
+  }
+}
+
+const circle: Circle = { kind: "circle", r: 1 };
+const square: Square = { kind: "square", side: 2 };
+const plain: Plain = { r: 3 };
+
+console.log(isCircle(circle), isCircle(square), isCircle(plain));
+console.log(isAnyCircle(circle), isAnyCircle(square), isAnyCircle(plain), isAnyCircle({ kind: 1 }));
+console.log(isUnknownCircle(circle), isUnknownCircle(plain), notCircle(circle), notCircle(plain));
+const three: Record<string, number> = { version: 3 };
+const two: Record<string, number> = { version: 2 };
+const v2: V2 = { version: 2, items: { a: 1 } };
+console.log(isV2(v2), isV2({}), isV2(three), isV2(two));
+console.log(loose(v2), loose({}), loose({ version: "2" }));
+console.log(
+  isOn({ on: true, r: 1 }),
+  isOn(plain),
+  isAnyOn({ on: true }),
+  isAnyOn({ on: 1 }),
+  isAnyOn(plain),
+);
+console.log(
+  either(square),
+  either(circle),
+  either(plain),
+  maybe({ kind: "circle", r: 1 }),
+  maybe(plain),
+);
+console.log(
+  chained(circle),
+  chained(plain),
+  chained(undefined),
+  anyChained(circle),
+  anyChained(null),
+  anyChained(square),
+);
+console.log(deep({ shape: circle }), deep({ shape: square }), deep({ shape: {} }));
+console.log(twice(plain));
+console.log(named(new Named("circle")), named(new Named("x")), known(circle));
+console.log(has(circle), has(plain), kindOf(circle), kindOf(plain), given(circle), given(plain));
+console.log(both(circle), both(square), both(plain));
+console.log(area(circle), area(square), area(plain));
+console.log(checked(circle), isTagged(circle), isTagged(square), side(circle), side(square));
