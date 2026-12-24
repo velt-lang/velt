@@ -2,7 +2,8 @@
 // `??=` and `||=` in a constructor on a field the code before may have left unassigned, of a type
 // whose values can't say so (#4157, #4191): Node reads `undefined` there and assigns. The field's
 // zero was taken for a value: `0 ?? 3` stayed 0, and a union read as `""`. Assigned by a branch, a
-// method, a closure, another function, a destructuring, or not, with the value that is the zero.
+// method, a closure, another function, a destructuring, or not, with the value that is the zero;
+// also through an interface, a type parameter, a call's value, an element, `any` and `Reflect`.
 enum Kind {
   A,
   B,
@@ -139,6 +140,89 @@ class Generic<T> {
   }
 }
 
+interface HasN {
+  n: number;
+  way(): number;
+}
+
+const list: Paths[] = [];
+
+function viaInterface(x: HasN): void {
+  x.n = 0;
+}
+
+function viaParam<T extends HasN>(x: T): void {
+  x.n = 0;
+}
+
+function same(p: Paths): Paths {
+  return p;
+}
+
+class Paths implements HasN {
+  n: number;
+  s: string;
+  o: { x: number };
+  constructor(way: number) {
+    const me: any = this;
+    const held = { c: this };
+    list.push(this);
+    switch (way) {
+      case 0:
+        viaInterface(this);
+        break;
+      case 1:
+        viaParam(this);
+        break;
+      case 2:
+        same(this).n = 0;
+        break;
+      case 3:
+        held.c.n = 0;
+        break;
+      case 4:
+        list[list.length - 1].n = 0;
+        break;
+      case 5:
+        me.n = 0;
+        break;
+      case 6:
+        me["n"] = 0;
+        break;
+      case 7:
+        Reflect.set(this, "n", 0);
+        break;
+      case 8:
+        Object.assign(this, { n: 0 });
+        break;
+      case 9:
+        held.c.n = 1;
+        held.c.n -= 1;
+        break;
+      case 10:
+        [held.c.n] = [0];
+        break;
+      case 11:
+        held.c.s = "";
+        held.c.o = { x: 0 };
+        break;
+      case 12:
+        me.s = "";
+        me.o = { x: 0 };
+        break;
+      case 13:
+        this["n"] = 0;
+        break;
+    }
+    this.n ??= 3;
+    this.s ??= "d";
+    this.o ??= { x: 5 };
+  }
+  way(): number {
+    return this.n;
+  }
+}
+
 function main() {
   for (const c of [true, false]) {
     const a = new All(c);
@@ -152,6 +236,10 @@ function main() {
   console.log(new Generic<number>(false, 0, 2).v, new Generic<number>(true, 0, 2).v);
   console.log(JSON.stringify(new Generic<Box | string>(false, "a", new Box(2)).v));
   console.log(new Generic<Box>(false, new Box(1), new Box(4)).v.v);
+  for (let way = 0; way < 15; way++) {
+    console.log(way, JSON.stringify(new Paths(way)));
+  }
+  list.length = 0;
   const a: any = new Or(false);
   a.n = 0;
   const keys: string[] = [];

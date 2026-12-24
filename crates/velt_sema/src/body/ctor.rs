@@ -115,7 +115,7 @@ impl FnCx<'_, '_> {
             // is assigned, as in JavaScript: tsc requires neither an assignment nor one before a
             // read.
             .filter(|(_, fl)| !fl.has_default && !takes_undefined(&self.cx.ty, fl.ty))
-            .filter(|(_, fl)| !crate::set_flags::is_flag(&fl.name))
+            .filter(|(_, fl)| !hir::set_flags::is_flag(&fl.name))
             .map(|(i, fl)| ((a.own_fields_start + i) as u32, fl.name.clone()))
             .collect();
         let class = a.name.clone();
@@ -235,7 +235,7 @@ impl FnCx<'_, '_> {
     /// `f` is `this.f = v`; on a class instance, `Map` or function field, any other one is
     /// `if (FieldUnset(this.f)) this.f = v`, which is JavaScript's on the `undefined` such a slot
     /// holds before it is assigned (a value of these types is never `null`, `0` or `false`). A field
-    /// of another type is tested by the flag beside it (`crate::set_flags`), and a set one takes the
+    /// of another type is tested by the flag beside it (`collect/set_flags.rs`), and a set one takes the
     /// operator as written.
     pub(super) fn ctor_logical(
         &mut self,
@@ -271,7 +271,7 @@ impl FnCx<'_, '_> {
             _ => false,
         };
         // A value of any other type can't say that it is unset: the flag beside the field does.
-        let flagged = !slot && !and && crate::set_flags::flag_of(self.cx, &place).is_some();
+        let flagged = !slot && !and && crate::collect::set_flags::has_flag(self.cx, &place);
         if !slot && !flagged {
             return None;
         }

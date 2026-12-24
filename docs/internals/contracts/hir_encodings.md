@@ -990,8 +990,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   the array.
   A constructor's `this.f ??= v` / `||=` on a field of any other type, which code before it may
   have left unassigned, tests a flag (velt_sema `set_flags`): a private `boolean` field named `#f is
-  set` that sema gives the class beside `f` and sets after each store of `f` through a variable;
-  `Intrinsic::FieldUnset` of `f` is its negation. No other read of `f` looks at it.
+  set` that sema gives the class beside `f`. No store of it is in the HIR: lowering sets it wherever
+  it stores `f` (velt_vir `Cx::written_slot`). `Intrinsic::FieldUnset` of `f` is its negation; no
+  other read of `f` looks at it.
   Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does; for an
   `any` or `unknown` its descriptor word, as its first word may hold a primitive) at every
   read of such a field, each place formed through it and each destructuring of it, but not at

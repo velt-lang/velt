@@ -99,28 +99,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.slot_empty(p, t)
     }
 
-    /// The value of the flag beside the field `f` reads (velt_sema `set_flags`), if it has one.
+    /// The value of the flag beside the field `f` reads (`Cx::set_slot`), if it has one.
     fn field_set(&mut self, f: &hir::Expr) -> Option<Operand> {
         let hir::ExprKind::Field { base, index, .. } = &f.kind else {
             return None;
         };
         let bty = self.sub(base.ty);
-        let TyKind::Adt(d, _) = self.cx.kind(bty) else {
-            return None;
-        };
-        let fields = &self.cx.adt_def(d).fields;
-        let flag = velt_sema::set_flags::flag_name(&fields.get(*index as usize)?.name);
-        let k = fields.iter().position(|f| f.name == flag)?;
-        let flag = hir::Expr {
-            kind: hir::ExprKind::Field {
-                base: base.clone(),
-                index: k as u32,
-                mode: hir::UseMode::Copy,
-            },
-            ty: self.cx.intern(TyKind::Bool),
-            span: f.span,
-        };
-        Some(self.expr(&flag))
+        self.cx.set_slot(bty, *index)?;
+        self.unset_exempt = Some(f.span);
+        let p = self.place_expr(f);
+        self.written_place(f, &p).map(Operand::Copy)
     }
 
     /// `Intrinsic::FieldLeftUnset` of field read `f`: as [`Self::field_unset`] where the field is

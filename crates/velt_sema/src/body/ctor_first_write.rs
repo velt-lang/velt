@@ -14,7 +14,7 @@
 //!
 //! Every other `??=` / `||=` on a field reads it as it is (`ctor::logical_reads`): a class
 //! instance, `Map` or function tests its slot (`FieldUnset`) and is assigned when it holds
-//! nothing; any other type has a flag beside it that tells (`crate::set_flags`).
+//! nothing; any other type has a flag beside it that tells (`collect/set_flags.rs`).
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;

@@ -163,7 +163,7 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let vpl = self.any_out(v);
-        let plain = self.cx.presence_slot(ty, i).is_none();
+        let plain = self.cx.written_slot(ty, i).is_none();
         let dynamic = self.cx.is_dynamic(fty);
         let literal = self.str_literals(fty).is_some();
         let number = self.converts_number(fty);
@@ -227,7 +227,7 @@ impl FnLower<'_, '_> {
         let fp = self.field_place(vp, ty, i);
         let order = self.order_before_write(&fp, ty, i);
         // An optional field that keeps "absent" apart is present once written, as in `AnySet`.
-        if let Some(slot) = self.cx.presence_slot(ty, i) {
+        if let Some(slot) = self.cx.written_slot(ty, i) {
             let mut flag = fp.clone();
             if let Some(Proj::Field(x)) = flag.proj.last_mut() {
                 *x = slot;

@@ -58,6 +58,7 @@ mod program_slots;
 mod readonly_sigs;
 pub(crate) mod ret_infer;
 mod script_imports;
+pub(crate) mod set_flags;
 pub(crate) mod shapes;
 mod short_overrides;
 pub(crate) mod sigs;

@@ -687,7 +687,6 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         fcx.hand_back_returns(&mut block);
     }
     fcx.wrap_adopted(&mut block);
-    crate::set_flags::mark_stores(fcx.cx, &mut block);
     fcx.drop_unread_wholes(&fcx.f.typed_cases, &mut block);
     super::stored_all::inline_stored_joins(fcx.cx, f.is_async, &mut block);
     // The body lives through lowering: no room beyond its statements (#5249).

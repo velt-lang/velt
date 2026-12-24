@@ -599,7 +599,6 @@ impl FnCx<'_, '_> {
                     span: e.span,
                 };
                 self.wrap_adopted(&mut block);
-                crate::set_flags::mark_stores(self.cx, &mut block);
                 block
             }
             ast::ArrowBody::Block(b) => {
@@ -623,7 +622,6 @@ impl FnCx<'_, '_> {
                     !from_context,
                 );
                 self.wrap_adopted(&mut block);
-                crate::set_flags::mark_stores(self.cx, &mut block);
                 block
             }
         }

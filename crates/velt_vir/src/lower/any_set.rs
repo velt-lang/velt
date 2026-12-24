@@ -274,7 +274,7 @@ impl FnLower<'_, '_> {
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
                 // An optional field that keeps "absent" apart (`a?: T`) is present once written.
-                if let Some(slot) = self.cx.presence_slot(ty, i as u32) {
+                if let Some(slot) = self.cx.written_slot(ty, i as u32) {
                     let mut flag = fp.clone();
                     if let Some(crate::vir::Proj::Field(x)) = flag.proj.last_mut() {
                         *x = slot;

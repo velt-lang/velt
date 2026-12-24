@@ -137,6 +137,91 @@ class Generic {
         this.v ??= b;
     }
 }
+const list = [];
+function viaInterface(x) {
+    x.n = 0;
+}
+function viaParam(x) {
+    x.n = 0;
+}
+function same(p) {
+    return p;
+}
+class Paths {
+    n;
+    s;
+    o;
+    constructor(way){
+        const me = this;
+        const held = {
+            c: this
+        };
+        list.push(this);
+        switch(way){
+            case 0:
+                viaInterface(this);
+                break;
+            case 1:
+                viaParam(this);
+                break;
+            case 2:
+                same(this).n = 0;
+                break;
+            case 3:
+                held.c.n = 0;
+                break;
+            case 4:
+                list[list.length - 1].n = 0;
+                break;
+            case 5:
+                me.n = 0;
+                break;
+            case 6:
+                me["n"] = 0;
+                break;
+            case 7:
+                Reflect.set(this, "n", 0);
+                break;
+            case 8:
+                Object.assign(this, {
+                    n: 0
+                });
+                break;
+            case 9:
+                held.c.n = 1;
+                held.c.n -= 1;
+                break;
+            case 10:
+                [held.c.n] = [
+                    0
+                ];
+                break;
+            case 11:
+                held.c.s = "";
+                held.c.o = {
+                    x: 0
+                };
+                break;
+            case 12:
+                me.s = "";
+                me.o = {
+                    x: 0
+                };
+                break;
+            case 13:
+                this["n"] = 0;
+                break;
+        }
+        this.n ??= 3;
+        this.s ??= "d";
+        this.o ??= {
+            x: 5
+        };
+    }
+    way() {
+        return this.n;
+    }
+}
 function main() {
     for (const c of [
         true,
@@ -168,6 +253,10 @@ function main() {
     console.log(new Generic(false, 0, 2).v, new Generic(true, 0, 2).v);
     console.log(JSON.stringify(new Generic(false, "a", new Box(2)).v));
     console.log(new Generic(false, new Box(1), new Box(4)).v.v);
+    for(let way = 0; way < 15; way++){
+        console.log(way, JSON.stringify(new Paths(way)));
+    }
+    list.length = 0;
     const a = new Or(false);
     a.n = 0;
     const keys = [];

@@ -43,6 +43,7 @@ mod numeric;
 mod object_views;
 mod ops;
 mod pattern;
+pub mod set_flags;
 pub mod spread_lit;
 mod stmt;
 mod table;
