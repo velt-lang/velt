@@ -1,0 +1,18 @@
+// What every kind of field makes of every kind of value D1's frames hold, against the recorded table
+// beside this file (how to write it again: tests/support/print_cells.velt).
+import { readFileSync } from "velt/fs";
+import { expect, it } from "velt/test";
+import { fieldKinds } from "./support/field_kinds";
+
+it("every kind of field reads every kind of value as recorded", () => {
+  const recorded = readFileSync("tests/field_kinds.out").trimEnd().split("\n");
+  const found = fieldKinds();
+  const different: string[] = [];
+  for (let i = 0; i < recorded.length && i < found.length; i++) {
+    if (recorded[i] != found[i]) {
+      different.push(`recorded ${recorded[i]} | found ${found[i]}`);
+    }
+  }
+  expect(different).toEqual([]);
+  expect(found.length).toBe(recorded.length);
+});
