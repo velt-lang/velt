@@ -21,7 +21,6 @@
 //! 6. `main` validation, [`finalize`] into a `hir::Program`.
 //!
 //! [`ide::check_for_ide`] runs steps 1–5 with side tables recorded for editors instead.
-//!
 //! Semantic decisions other stages rely on are documented on [`body`] and the modules above.
 
 #[cfg(test)] // by its name, for the integration tests' loader (`script_locals_tests.rs`)
@@ -458,7 +457,8 @@ fn check_renaming(
         record_accessors,
         gen_throw,
     } = timings::pass("source scans", || source_scans::program(modules));
-    // What a kept check's reload compares with the edited program's (`kept::probe` stops here).
+    // What a kept check's reload compares with the edited program's (`kept::probe`), which
+    // stops here.
     let facts = kept::wants_facts(input).then(|| {
         let lifted = lifted
             .as_ref()
