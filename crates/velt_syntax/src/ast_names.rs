@@ -139,13 +139,6 @@ pub fn held_ptr_param(t: &crate::ast::TypeExpr) -> Option<(&crate::ast::TypeExpr
 /// call.
 pub const COMPUTED_KEY_FN: &str = velt_common::std_hook!(computed_key);
 
-/// The error on a getter or setter in an object literal whose key is known only at run time
-/// (`get [key]() { … }`), and its note.
-pub const RUN_TIME_ACCESSOR: &str =
-    "a getter or setter in an object literal needs a key the compiler knows";
-/// The note of [`RUN_TIME_ACCESSOR`].
-pub const RUN_TIME_ACCESSOR_NOTE: &str = "it knows a name, a module constant holding a string or a symbol (`[KEY]`) and an enum member; for a key known only at run time, make the object with `new Proxy({} as Record<string, any>, { get, set })`";
-
 /// The prelude function a getter in an object literal is written as a call of: `{ get v() {
 /// body } }` is `{ v: objectGet(() => { body }) }`, the getter as an arrow (its span starts
 /// at the name, as a method's does). The callee's span is the `get` keyword, which tells it

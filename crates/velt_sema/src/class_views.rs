@@ -186,7 +186,7 @@ fn with_views(modules: &[SourceModule], classes: &[Wider]) -> Option<Vec<SourceM
             SourceModule {
                 path: m.path.clone(),
                 is_std: m.is_std,
-                is_dependency: m.is_dependency,
+                package: m.package.clone(),
                 extra: m.extra,
                 worker_class: m.worker_class,
                 file: m.file,

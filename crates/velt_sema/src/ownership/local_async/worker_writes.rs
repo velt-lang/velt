@@ -411,7 +411,7 @@ pub(super) fn help_notes(cx: &Ctx, slot: DefId, name: &str, d: Diagnostic) -> Di
     // A dependency `workers.checked` names: `process` and `perWorker` take the package's own
     // modules.
     let package = (cx.global(slot).and_then(|g| cx.modules.get(g.module)))
-        .filter(|m| m.is_dependency)
+        .filter(|m| m.is_dependency())
         .map(|m| package_of(&m.path));
     match package {
         Some(p) => d

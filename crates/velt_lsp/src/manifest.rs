@@ -55,11 +55,10 @@ pub fn diagnostics(
     }
     let mut waiting = false;
     if let Some(loc) = locations_for(text, dir) {
-        let registry = loc.describe();
         let locked = locked(dir);
         diags.extend(reg::diagnostics(
             text,
-            &registry,
+            &|name| loc.for_name(name).describe(),
             &mut known_index(data, &loc, &mut waiting),
             &|name| locked.get(name).cloned(),
         ));

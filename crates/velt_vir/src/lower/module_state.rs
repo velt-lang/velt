@@ -15,6 +15,7 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
 use super::cint;
+use super::flags::FlagScan;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::record::{self, Say as _};
@@ -215,6 +216,14 @@ impl FnLower<'_, '_> {
         // A spread literal finished in it is told by its name (key_order_word.rs).
         let name = (e.finished_later()).then_some(velt_sema::key_order::SPREAD_RESULT);
         self.declare_init(local, e.ty, false, name);
+        // Moved on one branch alone (`Intrinsic::AnyToExact`'s fallback takes the `any`).
+        let i = local.0 as usize;
+        let ty = self.info[i].ty;
+        let flagged = self.init_flagged.get(i) == Some(&true);
+        if flagged && self.info[i].droppable && self.cx.needs_drop(ty) {
+            self.info[i].flag = Some(self.new_local(Ty::Bool, Some(format!("init.{i}.dropflag"))));
+            self.info[i].zero_parts = true;
+        }
     }
 
     /// A local a pattern binds in a global's initializer (`init_locals`: the `??`, `!` and
@@ -397,6 +406,10 @@ impl FnLower<'_, '_> {
             lw.push_scope(ScopeKind::Block);
             // An imported module's top-level statements are a call of a throwing function
             // (sema `module_scripts`), like any initializer that may throw.
+            lw.init_flagged = match velt_sema::rebase_detached_locals(&g.init, 0) {
+                Some((_, n)) => FlagScan::flagged_in(lw.cx.hir, &g.init, n as usize),
+                None => vec![],
+            };
             let v = lw.consume(&g.init);
             // A `weak` module `let`'s slot takes its value's slot (weak_globals.rs); the block
             // starts zeroed, a null slot.

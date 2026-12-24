@@ -84,7 +84,7 @@ mod tests {
         SourceModule {
             path: path.into(),
             is_std: true,
-            is_dependency: false,
+            package: None,
             worker_class: Default::default(),
             extra: false,
             file: velt_common::FileId(0),

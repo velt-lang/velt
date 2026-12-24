@@ -1,0 +1,18 @@
+string true on
+number true 2 true false
+number number 1
+case number
+string string off
+case string
+string string text
+case string
+object error error
+case other
+string number string
+number undefined string
+number string number
+number undefined object
+A B yes object undefined
+number string object
+rejected number
+awaited string true
