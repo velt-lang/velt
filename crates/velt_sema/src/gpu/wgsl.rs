@@ -279,7 +279,7 @@ fn lit(l: Lit) -> String {
 /// Does every way through `stmts` end in a `return`, as WGSL's validators see it?
 fn returns(stmts: &[Stmt]) -> bool {
     match stmts.last().map(|s| &s.kind) {
-        Some(StmtKind::Return(_)) => true,
+        Some(StmtKind::Return(_) | StmtKind::Discard { leaves: true }) => true,
         Some(StmtKind::If(_, a, b)) => returns(a) && returns(b),
         Some(StmtKind::Switch(_, cases, other)) => {
             returns(other) && cases.iter().all(|c| returns(&c.body)) && !breaks(stmts)
@@ -496,7 +496,10 @@ impl Printer<'_> {
             // What follows is never run, and some validators refuse it.
             if matches!(
                 s.kind,
-                StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue
+                StmtKind::Return(_)
+                    | StmtKind::Discard { leaves: true }
+                    | StmtKind::Break
+                    | StmtKind::Continue
             ) {
                 break;
             }
@@ -524,6 +527,13 @@ impl Printer<'_> {
             }
             StmtKind::Break => self.out.line(depth, "break;", s.span),
             StmtKind::Continue => self.out.line(depth, "continue;", s.span),
+            StmtKind::Discard { leaves } => {
+                self.out.line(depth, "discard;", s.span);
+                if let (true, Some(t)) = (*leaves, self.f.ret) {
+                    let line = format!("return {};", zero(t, self.names));
+                    self.out.line(depth, &line, s.span);
+                }
+            }
             StmtKind::Return(None) => self.out.line(depth, "return;", s.span),
             StmtKind::Return(Some(e)) => {
                 let line = format!("return {};", self.expr(e));

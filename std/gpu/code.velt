@@ -26,11 +26,17 @@ export struct GpuCode<F> {
   /** The loop whose turns are the runs, for a function that has one and no `@index`. */
   loop: GpuLoop | null;
   /**
-   * It reads a texture with `sample`, whose level comes from the pixels beside the one that is
-   * coloured: it runs for pixels only, not for vertices or in a compute pass.
+   * It runs for pixels only, not for vertices or in a compute pass: it reads a texture with `sample`,
+   * whose level comes from the pixels beside the one that is coloured, or it `discards`.
    */
   pixelOnly: bool;
-  /** What it returns, `null` for `void`. */
+  /**
+   * It returns `null` for some pixels, which get no colour (`discard` in the text). The depth of such
+   * a pixel isn't kept either, so the card can't sort out what is hidden before it runs the function:
+   * draw what has no holes with a function that never returns `null`.
+   */
+  discards: bool;
+  /** What it returns, without the `null` of one that `discards`; `null` for `void`. */
   result: GpuType | null;
   /** The structs, constants and helpers it uses, and last the function itself. */
   items: GpuItem[];
@@ -60,8 +66,8 @@ const PART = "\u0001";
 /**
  * What a call of `gpuCode` compiles to (`std_hooks` `gpu_code_of`). `parts` holds the target, the
  * function's name and symbol, its result's type (empty for `void`), the number of parameters, four
- * parts for its loop (name, symbol, count, the row's symbol), `p` if it is for pixels only, five for
- * each parameter (name, symbol, kind, `w` if written, `i` for the index or `u` for one that has to be
+ * parts for its loop (name, symbol, count, the row's symbol), `p` if it is for pixels only and `pd` if
+ * it returns `null`, too, five for each parameter (name, symbol, kind, `w` if written, `i` for the index or `u` for one that has to be
  * uniform, type), and for each item its name, symbol and text.
  * `places` has the place in Velt, `file:line:column`, of each line of the items' texts, in order;
  * `call` is the function.
@@ -111,7 +117,8 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
     symbol: all[2],
     params,
     loop,
-    pixelOnly: all[9] == "p",
+    pixelOnly: all[9] != "",
+    discards: all[9] == "pd",
     result,
     items,
     call,

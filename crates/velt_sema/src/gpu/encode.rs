@@ -69,7 +69,12 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         ]),
         None => parts.extend(vec![String::new(); 4]),
     }
-    parts.push(if root.pixel_only.is_some() { "p" } else { "" }.into());
+    let pixels = match (&root.pixel_only, root.discards) {
+        (_, true) => "pd",
+        (Some(_), false) => "p",
+        (None, false) => "",
+    };
+    parts.push(pixels.into());
     let mut number = 0..;
     let mut buffers = vec![];
     for (param, p) in (0u32..).zip(params) {
