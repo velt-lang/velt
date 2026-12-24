@@ -236,10 +236,12 @@ impl FnCx<'_, '_> {
             inner = x;
         }
         let outer = self.field_test.replace(inner.span);
+        let tested = self.tested_nullish.replace(inner.span);
         let test =
             super::expr::is_cast_member(inner).then_some((inner.span, super::expr::CastTest::AsIs));
         let cast = std::mem::replace(&mut self.cast_member_test, test);
         let h = self.chain_operand(e, |s| s.expr(e, None, Want::Borrow));
+        self.tested_nullish = tested;
         (self.field_test, self.cast_member_test) = (outer, cast);
         if test.is_some() && super::places::is_place(&h) {
             // A field read of a checked assertion (`(u as M).f` that reads no member's own
