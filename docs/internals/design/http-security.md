@@ -68,7 +68,7 @@ A change to a parser keeps to three rules:
 | Heads and bodies that arrive slowly | CVE-2007-6750 (Apache), CVE-2018-12122 (Node) | a time limit for each, then 408 | `connections` |
 | Large bodies | | 8 MiB, then 413 | `handlers`, `injection` |
 | A client that does not read its response | CVE-2019-9517, CVE-2019-9511 (HTTP/2) | **Open** (#1566) | |
-| Endless chunk extensions and trailers | CVE-2023-39326 (Go), CVE-2024-22019 (Node) | 4 KiB a line, and 16 KiB of a body's lines beyond what its data accounts for (Go's rule), then 413 | `malformed` |
+| Endless chunk extensions and trailers | CVE-2023-39326 (Go), CVE-2024-22019 (Node) | 4 KiB a line, and 16 KiB of a body's lines beyond what its data accounts for (Go's rule), then 413; `fetch`: the same for extensions, 400 KiB of trailers, then `EPROTO` | `malformed`, `fetch/strict` |
 | Keys chosen to collide in a map | CVE-2011-4815 (Ruby), CVE-2017-11499 (Node) | **Open**: the seed is fixed | |
 | Many multipart parts, long boundaries | CVE-2023-24998 (Commons FileUpload) | parts have no limit of their own: 8 MB of the smallest take 0.2 s and 42 MB; a boundary has at most 70 characters (RFC 2046) | `fetch/bodies` |
 | Many connections | | **Open**: no limit to set | |
