@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 use velt_sema::hir::{self, AdtKind, FloatTy, FnDef, TyId, TyKind};
 
+use super::record::{self, Say as _};
 use super::{ice, Cx, FnLower};
 use crate::vir::{DebugField, DebugKind, DebugTy, DebugTyId, DebugVariant, LocalDebug, SrcLoc, Ty};
 
@@ -27,10 +28,13 @@ pub(super) struct DebugTypes {
 impl Cx<'_> {
     /// The debug type of the concrete type `t`, described on first use.
     pub(super) fn debug_ty(&mut self, t: TyId) -> DebugTyId {
+        record::named("debug_type", || t.say());
         let d = self.debug_types();
         if let Some(&id) = d.memo.get(&t) {
             return id;
         }
+        let _apart = record::apart();
+        let d = self.debug_types();
         // Registered before its parts, so a type reached again through itself (a class with a
         // field of its own type) refers to this entry.
         let id = DebugTyId(d.types.len() as u32);

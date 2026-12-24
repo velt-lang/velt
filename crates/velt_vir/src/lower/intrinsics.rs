@@ -534,7 +534,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
             (I::AnyTo, [a]) => self.any_to(a, ty),
-            (I::AnyTo, [a, kept]) if super::any_number::is_true(kept) => self.any_to_kept(a, ty),
+            (I::AnyTo, [a, kept]) if self.is_bool(kept) => self.any_to_kept(a, kept, ty),
             (I::AnyTo, [a, text]) => {
                 let text = match &text.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),
@@ -555,8 +555,8 @@ impl FnLower<'_, '_> {
             (I::AnyApplyThis, [f, this, text, rest @ ..]) => {
                 self.any_call(f, None, Some(this), text, rest, ty)
             }
-            (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false),
-            (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true),
+            (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false, ty),
+            (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true, ty),
             (I::AnyHas, [o, k]) => self.any_has(o, k, None),
             (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
             (I::AnyDelete, [o, k]) => self.any_delete(o, k),

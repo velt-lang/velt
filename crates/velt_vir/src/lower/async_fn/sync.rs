@@ -24,6 +24,7 @@ use crate::lower::cleanup::Awaited;
 use crate::lower::hook_calls::{self as hooks, Construct};
 use crate::lower::module_state::Access;
 use crate::lower::operand::proj;
+use crate::lower::record::{self, Say as _};
 use crate::lower::rw_calls::LockCall;
 use crate::lower::{cint, ice, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
@@ -347,6 +348,7 @@ impl FnLower<'_, '_> {
         let by_ref = match &f.kind {
             hir::ExprKind::Closure(d) => {
                 let key = (*d, self.targs.clone());
+                record::named("by_ref_param", || key.say());
                 self.cx.by_ref_params.insert(key);
                 true
             }

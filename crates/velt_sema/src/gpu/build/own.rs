@@ -7,10 +7,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
+use super::shared::{self, Does};
 use super::{Builder, Frame, Reported, R};
 use crate::gpu::ir::{Array, BinOp, Buffer, Expr, FuncId, Lit, Ty, VarId};
 
-/// `var * by + plus`, which no `u32` cuts off while the element lies in an array: the library
+/// `var * by` and at most `plus` more, which no `u32` cuts off while the element lies in an array: the library
 /// compares `by` times the number of runs with its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Line {
@@ -46,17 +47,31 @@ struct Step {
 
 /// An element that is read or written.
 #[derive(Clone, Debug)]
-struct Access {
-    buffer: Buffer,
+pub(super) struct Access {
+    pub buffer: Buffer,
     at: Option<Line>,
-    written: bool,
-    span: Span,
+    grid: Option<Grid>,
+    pub does: Does,
+    pub span: Span,
+}
+
+impl Access {
+    fn writes(&self) -> bool {
+        self.does != Does::Read
+    }
+}
+
+/// `row * width + column`, of variables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Grid {
+    product: [VarId; 2],
+    column: VarId,
 }
 
 /// What one function of the program touches, in the order of `ir::Program::funcs`.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Touched {
-    accesses: Vec<Access>,
+    pub accesses: Vec<Access>,
     /// The functions it calls: with what, and where.
     calls: Vec<(FuncId, Vec<Option<Line>>, Span)>,
 }
@@ -73,6 +88,9 @@ struct Walk {
     own: FxHashMap<u32, u32>,
     /// The buffers that are written, with the elements for a run of the first write and its place.
     written: FxHashMap<u32, Option<(u32, Span)>>,
+    uses: shared::AllUses,
+    /// The buffers whose elements are atomic there: nobody's own.
+    shared: Vec<u32>,
     /// The name of the loop variable: tell what isn't the run's own.
     tell: Option<String>,
     bad: bool,
@@ -85,6 +103,15 @@ impl Builder<'_, '_> {
             Expr::Var(v) if !self.f.vars[v.0].mutable => Some(self.f.lines[v.0]),
             Expr::Convert(ty, x) if ty.is_int() && self.expr_ty(x).is_int() => self.line(x),
             Expr::Binary(op, a, b) if self.expr_ty(a).is_int() => {
+                if *op == BinOp::Add {
+                    // `i * 3 + k`, where `k` is below 3.
+                    let (l, n) = match (self.line(a), self.most(b)) {
+                        (Some(l), Some(n)) => (l, n),
+                        _ => (self.line(b)?, self.most(a)?),
+                    };
+                    let plus = l.plus.checked_add(n)?;
+                    return Some(Line { plus, ..l });
+                }
                 let (l, n) = match (self.line(a), self.whole_const(b)) {
                     (Some(l), Some(n)) => (l, n),
                     _ if *op == BinOp::Shl => return None,
@@ -95,10 +122,6 @@ impl Builder<'_, '_> {
                     Some(Line { by, plus, ..l }).filter(|l| l.by > 0)
                 };
                 match op {
-                    BinOp::Add => Some(Line {
-                        plus: l.plus.checked_add(n)?,
-                        ..l
-                    }),
                     BinOp::Mul => times(n),
                     BinOp::Shl => times(1u32.checked_shl(n)?),
                     _ => None,
@@ -109,7 +132,7 @@ impl Builder<'_, '_> {
     }
 
     /// The whole number from 0 that `e` is in every run.
-    fn whole_const(&self, e: &Expr) -> Option<u32> {
+    pub(super) fn whole_const(&self, e: &Expr) -> Option<u32> {
         let known = match e {
             Expr::Lit(l) => Some(*l),
             Expr::Const(c) => {
@@ -131,16 +154,43 @@ impl Builder<'_, '_> {
         if let Some(line) = self.line(e) {
             self.f.lines[v.0] = line;
         }
+        self.f.most[v.0] = self.most(e);
+        if let Some(grid) = self.grid(e) {
+            self.f.grids.insert(v, grid);
+        }
     }
 
-    /// Notes that the element of `array` at `index` is read, or `written`.
-    pub(super) fn touch(&mut self, array: Array, index: &Expr, written: bool, span: Span) {
+    fn grid(&self, e: &Expr) -> Option<Grid> {
+        let var = |e: &Expr| match e {
+            Expr::Var(v) => Some(*v),
+            _ => None,
+        };
+        let (a, b) = match e {
+            Expr::Var(v) => return self.f.grids.get(v).copied(),
+            Expr::Convert(_, x) => return self.grid(x),
+            Expr::Binary(BinOp::Add, a, b) => (a, b),
+            _ => return None,
+        };
+        let (x, y, c) = match (&**a, &**b) {
+            (Expr::Binary(BinOp::Mul, x, y), c) | (c, Expr::Binary(BinOp::Mul, x, y)) => (x, y, c),
+            _ => return None,
+        };
+        Some(Grid {
+            product: [var(x)?, var(y)?],
+            column: var(c)?,
+        })
+    }
+
+    /// Notes that the element of `array` at `index` is read or written.
+    pub(super) fn touch(&mut self, array: Array, index: &Expr, does: Does, span: Span) {
         if let Array::Buffer(buffer) = array {
             let at = self.line(index);
+            let grid = self.grid(index);
             self.f.touched.accesses.push(Access {
                 buffer,
                 at,
-                written,
+                grid,
+                does,
                 span,
             });
         }
@@ -165,8 +215,11 @@ impl Builder<'_, '_> {
         let run = |k: usize| (k == run.0).then_some(Step { by: 1, plus: 0 });
         let args: Vec<Option<Step>> = (0..params).map(run).collect();
         let mut w = Walk::default();
+        let def = root.def;
         self.frames.push(root);
         self.walk(func, args.clone(), &mut w);
+        w.shared = self.share(def, &w.uses);
+        w.own.retain(|param, _| !w.shared.contains(param));
         if name.is_some() {
             w.tell = name;
             w.seen.clear();
@@ -193,11 +246,15 @@ impl Builder<'_, '_> {
         for a in &touched.accesses {
             let param = a.buffer.param;
             let own = step(a.at).filter(|s| s.plus < s.by).map(|s| s.by);
+            if w.shared.contains(&param) {
+                continue;
+            }
+            shared::note(&mut w.uses, a, own);
             if let Some(by) = own {
                 let most = w.own.entry(param).or_insert(by);
                 *most = by.max(*most);
             }
-            if a.written {
+            if a.writes() {
                 let first = w.written.entry(param).or_insert(None);
                 *first = first.or(own.map(|by| (by, a.span)));
             }
@@ -209,7 +266,7 @@ impl Builder<'_, '_> {
                 // Only written at other places, which is told there.
                 (Some(_), None) => continue,
                 (Some(by), Some((first, at))) => self.two_steps(a, name, by, (*first, *at)),
-                _ => self.not_own(a, name),
+                _ => self.not_own(a, name, func, w.uses.get(&param)),
             }
             w.bad = true;
         }
@@ -229,16 +286,22 @@ impl Builder<'_, '_> {
     fn touches(&self, a: &Access) -> (String, &'static str) {
         let root = self.cx.fn_info(a.buffer.root);
         let array = root.params.get(a.buffer.param as usize);
-        let does = if a.written { "writes" } else { "reads" };
+        let does = if a.writes() { "writes" } else { "reads" };
         (array.map_or(String::new(), |p| p.name.clone()), does)
     }
 
-    fn not_own(&mut self, a: &Access, run: &str) {
+    fn not_own(&mut self, a: &Access, run: &str, func: FuncId, uses: Option<&shared::Uses>) {
         let (array, does) = self.touches(a);
-        let (which, note) = match a.written {
+        let sum = match self.whole_buffer(a.buffer) {
+            true => format!("; a sum or a count is `{array}[k] += …`, for any `k`"),
+            false => String::new(),
+        };
+        let rows = self.rows(a, run, func);
+        let (which, note) = match a.writes() {
+            true if rows.is_some() => ("", rows.unwrap_or_default()),
             true => (
                 "",
-                format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3, whole numbers written out or constants; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
+                format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put({array}, {run} * 4 + c)`{sum}; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
             ),
             false => (
                 ", which the loop writes,",
@@ -246,7 +309,28 @@ impl Builder<'_, '_> {
             ),
         };
         let msg = format!("this {does} `{array}`{which} at another place than `{run}`, so the loop can't be split into runs for the graphics card");
-        self.tell_access(Diagnostic::error(msg, a.span).with_note(note));
+        let d = self.why_not_shared(Diagnostic::error(msg, a.span), a, &array, uses);
+        self.tell_access(d.unwrap_or_else(|d| d.with_note(note)));
+    }
+
+    /// How the loops over rows and columns around the write `a` are one.
+    fn rows(&self, a: &Access, run: &str, func: FuncId) -> Option<String> {
+        let (f, grid) = (&self.program.funcs[func.0], a.grid?);
+        let [x, y] = grid.product;
+        // The width comes from outside: a parameter, which the run is, too.
+        let given = |v: VarId| v.0 < f.params && f.vars[v.0].name != run;
+        let (row, width) = match (given(x), given(y)) {
+            (false, true) => (x, y),
+            (true, false) => (y, x),
+            _ => return None,
+        };
+        let name = |v: VarId| &f.vars[v.0].name;
+        let (row, width, column) = (name(row), name(width), name(grid.column));
+        if row != run && column != run {
+            return None;
+        }
+        let (array, _) = self.touches(a);
+        Some(format!("the runs are the turns of one loop: for rows and columns write `for (let i: u32 = 0; i < {array}.length; i++)` with `const {row} = i / {width}` and `const {column} = i % {width}`, and `{array}[i] = …`"))
     }
 
     fn two_steps(&mut self, a: &Access, run: &str, by: u32, first: (u32, Span)) {
@@ -273,14 +357,14 @@ impl Builder<'_, '_> {
         self.tell(d);
     }
 
-    /// `i * 4 + 1` and the like as an index, where `i` is the variable of the loop that is split and
-    /// a `number`: as a `u32` it is the same element of an array.
+    /// `i * 4 + k` and the like as an index, with `number`s that count a loop's turns, as a `u32`. It
+    /// is the same element of an array: a number the `u32` cuts off is outside every array.
     pub(super) fn wide_index(&mut self, e: &crate::hir::Expr) -> Option<super::Val> {
-        let e = self.wide_line(e)?;
-        // Within what a `number` holds exactly, and a `u32` for the first run at least.
-        self.line(&e)?;
+        if !self.uses_wide_run(e) {
+            return None;
+        }
         Some(super::Val {
-            e,
+            e: self.wide_line(e)?,
             ty: Ty::U32,
             known: None,
         })
@@ -290,8 +374,13 @@ impl Builder<'_, '_> {
         use crate::hir::{BinOp as Op, ExprKind as H};
         let e = super::split::bare(self.cx, e);
         let (op, lhs, rhs) = match &e.kind {
-            H::Local(l, _) if self.is_wide_run(*l) => {
-                return self.f.split.as_ref().map(|s| Expr::Var(s.run))
+            H::Local(l, _) if self.wide_var(*l).is_some() => {
+                return self.wide_var(*l).map(Expr::Var)
+            }
+            // A `k: u32`, or an `i32`, below 0 a number that is as much too large.
+            _ if self.plain_ty(e.ty).is_some_and(Ty::is_int) && super::loops::calculates(e) => {
+                let v = self.expr(e).ok()?;
+                return self.convert(Ty::U32, v, e.span).ok().map(|v| v.e);
             }
             H::Binary { op, lhs, rhs } => (op, lhs, rhs),
             _ => return None,
@@ -307,7 +396,7 @@ impl Builder<'_, '_> {
             Some(Expr::Lit(Lit::U32(n)))
         };
         let (a, b) = match self.wide_line(lhs) {
-            Some(a) => (a, number(self, rhs)?),
+            Some(a) => (a, number(self, rhs).or_else(|| self.wide_line(rhs))?),
             None => (number(self, lhs)?, self.wide_line(rhs)?),
         };
         Some(Expr::Binary(op, Box::new(a), Box::new(b)))

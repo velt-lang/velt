@@ -1,0 +1,26 @@
+start null
+set 887 1152 1408 1 text number 28 that is long enough for the heap
+cleared null
+two null
+three 921 1184 1440 3 text number 30 that is long enough for the heap
+late 921 1184 1440 3 text number 30 that is long enough for the heap
+undefined
+none
+some text that is not short 1
+wide 1424
+wide 1440
+undefined
+gen null
+gen 887 1152 1408 1 text number 28 that is long enough for the heap
+gen null
+gen 921 1184 1440 3 text number 30 that is long enough for the heap
+true 1216
+held null
+held 989 1248 1504 7 text number 34 that is long enough for the heap
+wide 1536
+held null
+undefined
+popped 972 1232 1488 6 text number 33 that is long enough for the heap
+[ 0, 4, 0, 0 ]
+map null
+map 1006 1264 1520 8 text number 35 that is long enough for the heap

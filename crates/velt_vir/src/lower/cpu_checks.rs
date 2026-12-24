@@ -52,6 +52,10 @@ fn arch_of(target: &str) -> Option<&'static str> {
 impl Cx<'_> {
     /// The value of a call of `d` without arguments, when it is a CPU check this build answers.
     pub(super) fn cpu_check(&mut self, d: DefId) -> Option<bool> {
+        super::record::answer("cpu_check", d, || self.find_cpu_check(d))
+    }
+
+    fn find_cpu_check(&mut self, d: DefId) -> Option<bool> {
         if let Some(&known) = self.cpu_checks.known.get(&d) {
             return known;
         }
@@ -79,7 +83,7 @@ impl Cx<'_> {
             hir::ExprKind::Call {
                 callee: hir::Callee::Def(d, targs),
                 args,
-            } if args.is_empty() && targs.is_empty() => self.cpu_check(*d),
+            } if args.is_empty() && targs.is_empty() => self.find_cpu_check(*d),
             hir::ExprKind::Unary {
                 op: hir::UnOp::Not,
                 expr,

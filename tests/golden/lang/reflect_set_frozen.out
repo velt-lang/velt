@@ -1,0 +1,26 @@
+false true
+false true
+false true
+false false
+false false
+false
+{ x: 1, list: [ 1 ] } { x: 2, list: [ 2, 3 ], name: 'n1' }
+Cannot assign to read only property 'x' of object '#<Object>'
+Cannot add property name, object is not extensible
+Cannot add property other, object is not extensible
+Cannot add property 7, object is not extensible
+set x false
+'set' on proxy: trap returned falsish for property 'x'
+set x false
+'set' on proxy: trap returned falsish for property 'x'
+set x false
+false 1
+false false
+Cannot assign to read only property 'x' of object '#<Object>'
+Cannot define property Symbol(tag), object is not extensible
+Cannot assign to read only property 'x' of object '#<Object>'
+Cannot define property name, object is not extensible
+Cannot define property other, object is not extensible
+Cannot define property 7, object is not extensible
+true { x: 8, list: [ 2, 3 ], name: 'q' }
+{ x: 1, list: [ 1 ] }
