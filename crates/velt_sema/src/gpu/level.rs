@@ -308,8 +308,11 @@ impl Look<'_> {
                     }
                 }
             }
-            StmtKind::StoreTexel(_, at, color) => {
+            StmtKind::StoreTexel(_, at, layer, color) => {
                 self.expr(at, cond);
+                if let Some(layer) = layer {
+                    self.expr(layer, cond);
+                }
                 self.expr(color, cond);
             }
             StmtKind::Call(f, xs) => {

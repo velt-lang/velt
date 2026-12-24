@@ -121,6 +121,8 @@ export struct GpuLoop {
   count: u32;
   /** For pixels the parameter behind it, for the row; else `null`. */
   row: string | null;
+  /** For the pixels of an array of textures the one behind that, for the layer; else `null`. */
+  layer: string | null;
 }
 
 export struct GpuParam {
@@ -139,6 +141,8 @@ export struct GpuParam {
   perRun: u32;
   /** Marked `@index`. */
   index: bool;
+  /** The function asks for the buffer's `length`: it can't lie in uniform memory. */
+  measured: bool;
   /** It has to be the same for every pixel: a condition around a `sample` is made of it. */
   uniform: bool;
   /** A value's type; for a buffer, that of its elements. */
@@ -209,6 +213,26 @@ extension. So a `T[]` parameter is no parameter in the text: the function names 
 variable `symbol` directly. The variable is `array<stored>`. `xs.length` prints as
 `arrayLength(&symbol)`, so the library binds exactly the array's elements. An empty array can't be
 bound in WebGPU, and there is nothing to run for one.
+
+**An array in uniform memory.** A few lamps, planes or matrices that every run reads are faster there on
+some cards, and count against another limit. The function is the same: it names the variable, and the
+library declares it. `gpuUniformArray(param, 8)` gives the type for that, `array<vec4<f32>, 8>`:
+
+```wgsl
+@group(0) @binding(2) var<uniform> lit_ehc43y_planes: array<vec4<f32>, 8>;
+```
+
+The bytes are those of a storage buffer, of as many elements as are declared. It throws, and says what
+to change, for an array that
+
+- the function writes, or whose `length` it asks for (`GpuParam.measured`): only a storage buffer has one;
+- has elements whose size is no multiple of 16;
+- has structs with a vector or a struct in them at another place than uniform memory allows, 16, or 8
+  for a `Vec2f`; a `Mat3f` in one never fits;
+- takes more than the 64 KiB that WebGPU promises.
+
+An index outside is as in every array: the program stops on the processor, and there some element is
+read. So the processor's array has as many elements as are declared.
 
 **Values.** All other parameters stay parameters, in their order, and the entry point passes them.
 The usual way is one uniform block with those the caller gives. `gpuBlock` lays it out as WGSL
@@ -573,27 +597,30 @@ fn step_zk092m(wind: vec3<f32>, dt: f32, i: u32) {
 }
 ```
 
-**A `Vec4f`, `Vec4i` or `Mat4f` at a multiple of 16** in a struct whose size is one too, and one that is an
-element of an array by itself, lies there just as WGSL's own does. So it is a `vec4<f32>` or
-`mat4x4<f32>` there, read at once; with the numbers of a matrix, each vertex of an object would read
-16. A struct that holds one so begins at a multiple of 16 itself: where a larger one has it at another
-place, it is a struct of its numbers there (`Item_numbers_…`, `load_Item_…`). The bytes are Velt's in
-every case, and nothing of it shows in the program.
+**A vector lies there as WGSL's own** where that has the same bytes: one of two parts at a multiple of
+8, one of three or four and a `Mat4f` at a multiple of 16, in a struct whose size is a multiple of the
+same, or as an element of an array by itself, but for a `Vec3f`, whose elements have 12 bytes. There it
+is a `vec3<f32>` or `mat4x4<f32>`, read at once; with the numbers of a matrix, each vertex of an object
+would read 16. A struct that holds one so begins at such a multiple itself: where a larger one has it
+at another place, it is a struct of its numbers there (`Item_numbers_…`, `load_Item_…`). The bytes are
+Velt's in every case, which `velt_gpu_check` holds against naga's layout, and nothing of it shows in
+the program.
 
 For a struct that is read often: matrices and `Vec4f`s first, and a size that is a multiple of 16. A
 loop that read a matrix 16.8 million times took 2.7 to 4.7 times as long with the 16 numbers on an
 NVIDIA card, and the same on an Intel one.
 
-| Field at | In a struct of | `Vec3f` | `Vec4f` | `Mat4f` |
-|---|---|---|---|---|
-| 0, 16, 32, … | 16, 32, 48, … bytes | `velt_vec3f` | `vec4<f32>` | `mat4x4<f32>` |
-| elsewhere, or | another size | `velt_vec3f` | `velt_vec4f` | `velt_mat4f` |
+| Field at | In a struct of | `Vec2f` | `Vec3f` | `Vec4f` | `Mat4f` |
+|---|---|---|---|---|---|
+| 0, 16, 32, … | 16, 32, 48, … bytes | `vec2<f32>` | `vec3<f32>` | `vec4<f32>` | `mat4x4<f32>` |
+| 8, 24, 40, … | 8, 16, 24, … bytes | `vec2<f32>` | `velt_vec3f` | `velt_vec4f` | `velt_mat4f` |
+| elsewhere, or | another size | `velt_vec2f` | `velt_vec3f` | `velt_vec4f` | `velt_mat4f` |
 
 One part, `b.at.x`, is read without making the vector. `GpuType.name` is `vec3<f32>` and `stored`
 `velt_vec3f`, with the fields `x`, `y` and `z`; these items have no tag, as their text is the same in
-every program. In the uniform block a vector is its numbers, too, and `gpuBlock` gives
-`vec3<f32>(…)` for one. A value that holds a `vec4<f32>` has `align` 16 and begins at a multiple of it
-in the block, where that is one member. A function may return a vector, a colour.
+every program. In the uniform block a vector is what it is in memory, one member or its numbers, and
+`gpuBlock` gives `vec3<f32>(…)` for those. A value that holds a `vec4<f32>` has `align` 16 and begins
+at a multiple of it in the block. A function may return a vector, a colour.
 
 | | Text |
 |---|---|
@@ -679,6 +706,36 @@ smaller)`, and `Sampler` a struct that says how to read between them: `filter` (
 `between` two levels (`"nearest"`) and `wrap` (`"clamp"`), in brackets what each is when left out.
 `sampleLevel` works as WebGPU describes it, so a function can be tested without a graphics card. A
 program that only draws makes neither.
+
+**Arrays of textures.** A `Texture2DArray` (`texture_2d_array<f32>`) has layers of one size, and its
+methods take the number of one behind the place: `sample(s, at, layer)`, `sampleLevel(s, at, layer,
+level)` and `load(at, layer, level)`, with `size(level)` and `layers()`. A layer outside is the first or
+the last for the first two; for `load` it is as a pixel outside.
+
+A `WritableTexture2DArray` has `store(at, layer, color)`, `size()` and `layers()`. A function that takes
+one has a third loop, over the layers, around the two over the pixels:
+
+```ts
+import { gpu, vec2i, vec4f } from "velt/gpu";
+import type { WritableTexture2DArray } from "velt/gpu";
+
+/** The six faces of a cube map in one go. */
+@gpu
+function faces(out: WritableTexture2DArray, by: f32): void {
+  for (let face: i32 = 0; face < out.layers(); face++) {
+    const bright = by * (face as f32);
+    for (let y: i32 = 0; y < out.size().y; y++) {
+      for (let x: i32 = 0; x < out.size().x; x++) {
+        out.store(vec2i(x, y), face, vec4f(bright));
+      }
+    }
+  }
+}
+```
+
+Its runs are width times height times layers. `GpuLoop.layer` is the name of the last parameter then,
+behind `row`: the library passes `gpu_id.z`. A store's layer is the loop's variable, as its place is
+`vec2i(x, y)`, and a texture without layers can't be written there, as each layer's turn would.
 
 **A cube map**, `TextureCube` (`texture_cube<f32>`), is what is all around: a sky, or what a surface
 mirrors. `sampleLevel(s, towards, level)`, `sample(s, towards)` and `size(level)` are those of a
@@ -1149,7 +1206,7 @@ These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
-- **An array written pixel by pixel** in a loop over a texture, and layers of colours.
+- **An array written pixel by pixel** in a loop over a texture.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small
   buffer the library reads. That buffer is one more name beginning with `velt_`, given in `GpuCode`.

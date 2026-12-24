@@ -40,10 +40,8 @@ type R<T> = Result<T, Reported>;
 pub(crate) struct Root {
     pub def: DefId,
     pub func: FuncId,
-    /// Split at its loop: the parameter for the number of the run, the name of the loop's variable
-    /// in Velt being the parameter's, for a loop over pixels the parameter for their row beside that
-    /// for their column, and which parameter of `def` gives how many there are.
-    pub split: Option<(VarId, Option<VarId>, u32)>,
+    /// It is split at its loop.
+    pub split: Option<Runs>,
     /// The elements for each run in the arrays that have some, by their place in `def`.
     pub per_run: FxHashMap<u32, u32>,
     /// It reads a texture without a level, so it runs for pixels only, and these parameters have to
@@ -51,6 +49,17 @@ pub(crate) struct Root {
     pub pixel_only: Option<Vec<VarId>>,
     /// It returns `null` somewhere: no colour ([`discard`]).
     pub discards: bool,
+}
+
+/// The parameters of a function that is split at its loop, each named as the loop's variable.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Runs {
+    /// The number of the run; in a loop over pixels the column.
+    pub number: VarId,
+    pub row: Option<VarId>,
+    pub layer: Option<VarId>,
+    /// Which parameter of the function gives how many there are.
+    pub count: u32,
 }
 
 /// A function on the way from the marked one to the code being checked.
@@ -230,14 +239,20 @@ impl<'c, 'm> Builder<'c, 'm> {
                 let root = frame(self);
                 let name = split.as_ref().map(|s| s.name.clone());
                 let row = split.as_ref().and_then(|s| s.row.as_ref()).map(|r| r.run);
-                self.own(root, func, (run, row), name).ok()?
+                let layer = split.as_ref().and_then(|s| s.layer.as_ref()).map(|r| r.run);
+                self.own(root, func, (run, row, layer), name).ok()?
             }
             None => FxHashMap::default(),
         };
         Some(Root {
             def: d,
             func,
-            split: split.map(|s| (s.run, s.row.map(|r| r.run), s.count)),
+            split: split.map(|s| Runs {
+                number: s.run,
+                row: s.row.map(|r| r.run),
+                layer: s.layer.map(|r| r.run),
+                count: s.count,
+            }),
             per_run,
             pixel_only,
             discards,
@@ -334,7 +349,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         };
         let body = match (run, pixels) {
             (Some(run), _) => self.split_body(def, run),
-            (None, Some((x, y))) => self.pixels_body(def, x, y),
+            (None, Some(runs)) => self.pixels_body(def, runs),
             (None, None) => self.block(&def.body.block),
         };
         let (ret, body) = (ret?, body?);
