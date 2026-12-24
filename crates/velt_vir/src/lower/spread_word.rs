@@ -342,7 +342,7 @@ impl FnLower<'_, '_> {
 
     /// For a spread source read from an option (`key_order::STEP_SOME`): goes on where the option
     /// holds an object, and gives the block to go to from there and where it holds none.
-    fn source_missing(
+    pub(super) fn source_missing(
         &mut self,
         sources: &[hir::LocalId],
         local: u32,
@@ -631,7 +631,7 @@ impl FnLower<'_, '_> {
     /// field as sema saw it, found here by name, or an array element at the index in a variable.
     /// Two sources of one type (`{ ...p1, ...p2 }`, `{ ...xs[0], ...xs[1] }`) are told apart by
     /// it, as the literal's fields read only the last one's keys.
-    fn source_local(
+    pub(super) fn source_local(
         &mut self,
         sources: &[hir::LocalId],
         local: u32,

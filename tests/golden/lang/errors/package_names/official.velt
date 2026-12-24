@@ -1,0 +1,6 @@
+// A known package that isn't a dependency.
+import { serve } from "velt/net/http/server";
+import { accept } from "velt/net/http/server/websocket";
+import { page } from "velt/web/Page";
+
+function main() {}

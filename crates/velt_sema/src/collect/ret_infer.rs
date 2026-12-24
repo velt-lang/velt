@@ -92,6 +92,8 @@ pub(super) fn impl_ret(
     if !is_pending(cx, def) {
         let have = cx.fn_info(def).ret;
         let have = cx.subst(have, owner_args);
+        // A promise of a narrower value converts in the table entry (`Conv::Promise`).
+        let have = super::covariant::promise_as(cx, have, want).unwrap_or(have);
         return cx.same_result(have, want);
     }
     let identity = owner_args
