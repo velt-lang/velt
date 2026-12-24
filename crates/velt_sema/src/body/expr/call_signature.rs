@@ -9,6 +9,9 @@ use super::error_slots::error_only;
 use crate::body::FnCx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, TyId};
 
+/// How the names of velt/gpu's functions begin.
+const GPU: &str = velt_common::std_dir!(gpu);
+
 impl FnCx<'_, '_> {
     /// The signature of function `d` called at `span` (its result inferred first if needed).
     pub(crate) fn fn_callable(&mut self, d: DefId, what: String, span: Span) -> Callable {
@@ -17,7 +20,10 @@ impl FnCx<'_, '_> {
         let ret = crate::body::returns::ret_of(self.cx, d, span);
         let async_call = self.rejects_through_promise(d);
         let f = self.cx.fn_info(d);
-        let js_numbers = self.cx.scopes[f.module].is_std && !self.cx.scopes[self.module].is_std;
+        // velt/gpu's numbers are those of a graphics card, which `1.5` is no `i32` of.
+        let js_numbers = self.cx.scopes[f.module].is_std
+            && !self.cx.scopes[self.module].is_std
+            && !f.name.starts_with(GPU);
         let js_api = self.is_js_api(d);
         let positions = js_numbers && super::numbers::is_simd_method(&f.name);
         let rest = crate::body::defaults::has_rest(self.cx, d);

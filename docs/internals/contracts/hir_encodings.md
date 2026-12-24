@@ -810,7 +810,17 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   its result at `+16` as `Result<T, E>` when it can reject, else `T` — also for spawned tasks'
   join handles and the value form of `Promise.all` (which settles to `Result<T[], E>`: the first
   rejection, as soon as it happens). A `spawn(...)` in statement position (its handle is dropped
-  at once) reports a rejection as uncaught.
+  at once) reports a rejection as uncaught. In a program that may hold as `any` a promise that
+  rejects, the promises of each value type in `Program::any_rejecting` (those inside the types an
+  `any` is converted to, #5937) are one type, `Promise<T, any>`, whatever they reject with: the
+  object an `any` holds is of the type it is cast to and stays that object. Sema replaces them in
+  the finished program (`throws/one_promise.rs`, with the types that differ only in `readonly`), lowering
+  in the instances of generic code (`promise_payloads.rs`), where the async functions that make
+  them leave a `Result<T, any>` too; an `any` error that reaches a `catch` or a function of a
+  narrower error type goes on as that type (`awaited_reason.rs`). A type parameter among them (a
+  cast in a generic function) stands for every type. The futures the executor makes itself
+  (`sleep`, `promiseAt`, the async externs) leave a plain `T`: awaited in place they are read as
+  such, elsewhere wrapped (`foreign_promise.rs`). Another program has none of this.
 - `Intrinsic::Attempt` (`attempt(f)`): see `hir/intrinsic.rs`; lowering calls `f` with the Result
   ABI and converts `Ok(v)` / `Err(e)` into the call's type by widening (`T | E`), or `null` / the
   error for `E | null`.
@@ -2510,6 +2520,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   the field index of `x`'s `k`-th key (the absent declared fields after the present keys, the
   field count past the end). It also takes a class whose objects order their declared fields
   (a class's order record ranks any number of them, so it has no fixed nibble layout).
+- `Intrinsic::WorkerInstall(value)` (additive, #5224), `(owned T) -> T`, std only (velt/task
+  `installOnWorkers`): each worker gets its own copy of `value`, made with its isolate's copy of
+  module state. A boundary of its own for the ownership passes (`local_async`, `boundary`).
+
 - `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
   `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
   it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of

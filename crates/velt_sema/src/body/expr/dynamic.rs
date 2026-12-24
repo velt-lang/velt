@@ -549,6 +549,10 @@ impl FnCx<'_, '_> {
             None if self.cx.lit_value(exp).is_some() => Some(vec![exp]),
             None => None,
         };
+        // The promises it holds may reject with anything (#5937): before a union is taken apart.
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.seed_held_promises(exp, false);
+        }
         if let Some(members) = members {
             // Not in a union with a float member, which holds the number.
             let keep = self.f.keep_ints && (self.integer_or_null(exp) || self.one_list(&members));

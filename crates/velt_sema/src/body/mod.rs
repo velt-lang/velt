@@ -349,6 +349,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// the spans of those found.
     pub rethrow_types: FxHashMap<Span, TyId>,
     pub rethrow_spans: rustc_hash::FxHashSet<Span>,
+    /// How the program uses the reads by an asserted key, and the names declared from them
+    /// (`expr/key_tests.rs`).
+    pub key_uses: rustc_hash::FxHashMap<Span, expr::KeyUse>,
+    pub key_body: expr::KeyBody,
     /// The spans of the typed proxy field reads and writes counted as throwing their trap's
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
@@ -674,6 +678,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             catch_choices: FxHashMap::default(),
             rethrow_types: FxHashMap::default(),
             rethrow_spans: Default::default(),
+            key_uses: Default::default(),
+            key_body: Default::default(),
             proxy_field_spans: Default::default(),
             object_elems: Default::default(),
             arrow_scans: Default::default(),
