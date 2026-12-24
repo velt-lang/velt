@@ -51,6 +51,11 @@ impl FnCx<'_, '_> {
         let plain = self.switch_string_operand(disc);
         let disc = plain.as_ref().unwrap_or(disc);
         let mut stmts = vec![];
+        // `switch (xs[i]?.k)`: a missing element goes to `default`.
+        let chain = crate::body::expr::in_optional_chain(disc);
+        if chain && cases.iter().any(|c| c.test.is_none()) {
+            self.asks_for_element(disc);
+        }
         let s = self.scrutinee(disc, &mut stmts);
         let mut sels: Vec<(Option<Sel>, Span)> = cases
             .iter()

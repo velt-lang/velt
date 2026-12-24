@@ -429,7 +429,13 @@ impl FnCx<'_, '_> {
                 if want != Want::BorrowMut {
                     s.array_used_in_place(&v);
                 }
-                let v = s.widen_str_literals(v);
+                let mut v = s.widen_str_literals(v);
+                if s.element_asked(span) {
+                    v = match s.chained_element(v, index, span) {
+                        Ok(h) => return h,
+                        Err(v) => v,
+                    };
+                }
                 let exp = s.open_read_type(v.ty, index, exp, span);
                 // The chain's own nothing is an `undefined` too.
                 let undefined = Some(s.cx.ty.undefined());
@@ -447,6 +453,11 @@ impl FnCx<'_, '_> {
         }
         let key = self.key_const_index(object, index);
         let index = key.as_ref().unwrap_or(index);
+        if self.element_asked(span) && want != Want::BorrowMut {
+            if let Some(h) = self.element_or_undefined(object, index, span) {
+                return h;
+            }
+        }
         let h = self.process_env_index(object, index, span);
         if let Some(h) =
             h.or_else(|| self.any_as_record_index(object, (index, false), exp, want, span))

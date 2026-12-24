@@ -395,6 +395,10 @@ impl FnCx<'_, '_> {
         let hint = exp.filter(|t| *t == b);
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
+        // `xs[i] && y` is that `undefined` past the end, where the type has room for it.
+        if !is_and || self.takes_undefined(exp, span) {
+            self.asks_for_element(lhs);
+        }
         let l = self.only_tested(lhs, |s| {
             s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow))
         });

@@ -49,6 +49,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.or_cast_null(operand, object, |s, e| s.typeof_value(e, span)) {
             return h;
         }
+        self.asks_for_element(operand);
         let s = self.used_as_is(operand, |s| s.type_test_operand(operand));
         if self.reject_ptr_typeof(&s) {
             return self.error_expr(span);

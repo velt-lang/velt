@@ -92,6 +92,29 @@ impl FnCx<'_, '_> {
             return Some(h);
         }
         let object = chain_object(link)?;
+        let takes = self.takes_past_end(exp, e.span);
+        if takes {
+            if let Some((present, read)) = self.present_element(object) {
+                let r = self.past_object(e, link, &read, (true, true), exp, want)?;
+                return Some(self.where_present(present, r, e.span));
+            }
+            self.asks_for_element(object);
+        }
+        self.past_object(e, link, object, (takes, false), exp, want)
+    }
+
+    /// `short_circuit_at` of `link` with `object` as its object: as written, or (`present`) the
+    /// read of an element that is there, in a chain that may give `undefined` anyway. `takes`:
+    /// `takes_past_end` of the chain.
+    fn past_object(
+        &mut self,
+        e: &ast::Expr,
+        link: &ast::Expr,
+        object: &ast::Expr,
+        (takes, present): (bool, bool),
+        exp: Option<TyId>,
+        want: Want,
+    ) -> Option<hir::Expr> {
         let name = format!("<chain@{}>", link.span.lo);
         let rest = rewrite(e, link.span, &name, object.span);
         let span = e.span;
@@ -142,9 +165,9 @@ impl FnCx<'_, '_> {
         if let Some(live) = payload.and_then(|p| self.chain_members(object, p)) {
             self.narrow(&crate::body::narrow::Fact::Members(l, live));
         }
-        let known = payload.is_some() || dynamic;
-        if payload.is_some() {
-            self.index_reads.open = Some(rest.span);
+        let known = payload.is_some() || dynamic || present;
+        if known || takes {
+            (self.index_reads.open, self.index_reads.asked) = (Some(rest.span), payload.is_none());
         }
         let exp = if known { None } else { exp };
         let r = self.past_link(object, reads_more(&rest), |s| s.expr(&rest, exp, want));

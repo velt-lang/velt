@@ -21,8 +21,20 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let nothing = std::mem::take(&mut self.chain_nothing);
         let missing = std::mem::take(&mut self.index_reads.chain);
+        let past_end = std::mem::take(&mut self.index_reads.chain_past_end);
         if let Some((inner, prop)) = self.nothing_link_parts(object, nothing) {
             return self.nothing_link(inner, prop, span, f);
+        }
+        if past_end {
+            if let Some((present, read)) = self.present_element(object) {
+                let s = self.link_object(&read, nothing, |s| {
+                    s.test_operand(&read, None, Want::Borrow)
+                });
+                self.open_element(span);
+                let r = self.optional_chain_rest(s, Some(&read), nothing, span, f);
+                return self.where_present(present, r, span);
+            }
+            self.asks_for_element(object);
         }
         let s = self.link_object(object, nothing, |s| {
             s.test_operand(object, None, Want::Borrow)
@@ -31,6 +43,9 @@ impl FnCx<'_, '_> {
             true => self.missing_option(s),
             false => s,
         };
+        if past_end {
+            self.open_element(span);
+        }
         self.optional_chain_rest(s, Some(object), nothing, span, f)
     }
 
@@ -92,7 +107,7 @@ impl FnCx<'_, '_> {
             let bound = mode;
             let mode = self.use_mode(value.ty, Want::Borrow);
             let v = self.mk(H::Local(held, mode), value.ty, span);
-            self.index_reads.open = Some(span);
+            (self.index_reads.open, self.index_reads.asked) = (Some(span), false);
             let r = f(self, v);
             let r = self.link_block(held, value, r);
             return self.chain_match(s, l, bound, payload, r, span);
@@ -103,7 +118,7 @@ impl FnCx<'_, '_> {
             Some(live) => self.as_live(v, l, live),
             None => v,
         };
-        self.index_reads.open = Some(span);
+        (self.index_reads.open, self.index_reads.asked) = (Some(span), false);
         let mut r = f(self, v);
         self.pop_scope();
         // A binding that borrows the object (a place) does not own the payload: the rest reads
@@ -307,33 +322,39 @@ impl FnCx<'_, '_> {
         r: hir::Expr,
         span: Span,
     ) -> hir::Expr {
+        if self.cx.ty.is_bottom(r.ty) && r.ty != self.cx.ty.never {
+            return r;
+        }
+        let (ty, body) = self.chain_value(r, span);
+        self.link_match(s, (l, mode, payload), body, ty, span)
+    }
+
+    /// The value `r` of a chain that may give `undefined` instead, and the chain's type.
+    pub(super) fn chain_value(&mut self, r: hir::Expr, span: Span) -> (TyId, hir::Expr) {
         // A rest that never returns (`hook?.()` of a `() => never`): the chain gives `undefined`
         // where it stops.
         if r.ty == self.cx.ty.never {
-            let unit = self.cx.ty.unit;
-            return self.link_match(s, (l, mode, payload), r, unit, span);
-        }
-        if self.cx.ty.is_bottom(r.ty) {
-            return r;
+            return (self.cx.ty.unit, r);
         }
         // `a?.name[9]`: the chain may give `undefined` anyway.
         let r = self.missing_option(r);
         // The short-circuit gives `undefined`, on a `T | null` object too, as in JavaScript
-        // (issue #930).
-        let nothing = Nothing::Undefined;
-        let (ty, body) = if nothing == Nothing::Undefined
-            && self.cx.ty.nothing_of(r.ty) == Some(Nothing::Null)
-        {
-            // A `T | null` rest: the chain gives `T | null | undefined`.
-            let t = self.cx.ty.option_of(r.ty, Nothing::Undefined);
-            (t, self.mk(H::WrapSome(Box::new(r)), t, span))
-        } else if r.ty == self.cx.ty.unit || self.cx.ty.opt_payload(r.ty).is_some() {
-            (r.ty, r)
+        // (issue #930). A `T | null` rest: the chain gives `T | null | undefined`.
+        let null = self.cx.ty.nothing_of(r.ty) == Some(Nothing::Null);
+        if !null && (r.ty == self.cx.ty.unit || self.cx.ty.opt_payload(r.ty).is_some()) {
+            return (r.ty, r);
+        }
+        let t = self.cx.ty.option_of(r.ty, Nothing::Undefined);
+        (t, self.mk(H::WrapSome(Box::new(r)), t, span))
+    }
+
+    /// The `undefined` of a chain of type `ty` that stops.
+    pub(super) fn missing_value(&mut self, ty: TyId, span: Span) -> hir::Expr {
+        if ty == self.cx.ty.unit {
+            self.unit_expr(span)
         } else {
-            let t = self.cx.ty.option_of(r.ty, nothing);
-            (t, self.mk(H::WrapSome(Box::new(r)), t, span))
-        };
-        self.link_match(s, (l, mode, payload), body, ty, span)
+            self.mk(H::Lit(hir::Lit::Null), ty, span)
+        }
     }
 
     /// `body` (of type `ty`) where `s` holds the value that `l` binds, else `undefined`.
@@ -345,11 +366,7 @@ impl FnCx<'_, '_> {
         ty: TyId,
         span: Span,
     ) -> hir::Expr {
-        let none_body = if ty == self.cx.ty.unit {
-            self.unit_expr(span)
-        } else {
-            self.mk(H::Lit(hir::Lit::Null), ty, span)
-        };
+        let none_body = self.missing_value(ty, span);
         let sty = s.ty;
         let some = self.pat(P::Binding(l, mode), payload, span);
         let (guard, rest) = self.present_guard(sty, l, payload, span);
