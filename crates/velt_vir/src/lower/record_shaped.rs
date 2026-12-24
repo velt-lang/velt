@@ -7,7 +7,8 @@
 //!
 //! Only the *shaped types* can hold a shape: the record types `recordShapedPut` (in
 //! `recordShapedNew`, which only such literals call) is lowered for, found as facts like the
-//! record view types (record_view.rs). In any other record type `recordShapedIs` is `false` and
+//! record view types (record_view.rs); the first pass starts from the literals' types
+//! (`Cx::shaped_literals`) and has to find each. In any other record type `recordShapedIs` is `false` and
 //! the other intrinsics are no code, so a program without such literals compiles as before.
 //!
 //! A type can be a view type and a shaped type: field 4 then holds a view's source (an aligned
@@ -19,6 +20,7 @@
 use velt_sema::hir::{self, Intrinsic, TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, HookTy};
+use super::module_state::{walk_block_all, walk_expr_all};
 use super::operand::proj;
 use super::record_view::VIEW_FIELD;
 use super::{cint, unit, Cx, FnLower};
@@ -26,6 +28,8 @@ use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// The hook class a shaped record's field 4 points at (tagged).
 const SHAPED: &str = velt_common::std_hook!(record_shaped);
+/// The hook a shaped literal calls.
+const SHAPED_NEW: &str = velt_common::std_hook!(record_shaped_new);
 /// The tag of a shape in field 4 (a view's source, an object's address, has bit 0 clear).
 const SHAPE_TAG: i128 = 1;
 /// The bytes of one key in a shape: a static string's three words.
@@ -41,6 +45,61 @@ impl Cx<'_> {
     pub(super) fn close_record_shaped(&mut self, next: &mut super::boxing::Boxing) {
         let targets = self.facts.record_shaped_targets.iter().copied();
         next.record_shaped.extend(targets);
+    }
+
+    /// The shaped types that show before anything is lowered: those of the literals in the
+    /// program's own functions, but for a generic function's of its type parameters. The first pass
+    /// starts from them, so that it lowers what std does with a shaped record and finds what that
+    /// shares: found by the pass as facts, they would cost a pass more.
+    ///
+    /// Only functions the entry reaches by calls, references, closures, constructors and module
+    /// constants count: a package brings many that a program never calls, and a type taken for a shaped one that
+    /// the pass doesn't find ([`Self::shaped_found`]) costs a pass itself.
+    pub(super) fn shaped_literals(&self) -> Vec<TyId> {
+        let Some(new) = self.std_hook_if_loaded(SHAPED_NEW) else {
+            return vec![];
+        };
+        let mut found = vec![];
+        let mut todo: Vec<hir::DefId> = self.hir.entry().into_iter().collect();
+        let mut seen: rustc_hash::FxHashSet<hir::DefId> = todo.iter().copied().collect();
+        while let Some(d) = todo.pop() {
+            let mut note = |e: &hir::Expr| {
+                let used = match &e.kind {
+                    hir::ExprKind::Call {
+                        callee: hir::Callee::Def(d, _),
+                        ..
+                    } => {
+                        if *d == new && !found.contains(&e.ty) {
+                            found.push(e.ty);
+                        }
+                        Some(*d)
+                    }
+                    hir::ExprKind::FnRef(d, _)
+                    | hir::ExprKind::Closure(d)
+                    | hir::ExprKind::Global(d) => Some(*d),
+                    hir::ExprKind::New { def, .. } => match self.hir.def(*def) {
+                        hir::Def::Adt(a) => a.ctor,
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                todo.extend(used.filter(|d| seen.insert(*d)));
+            };
+            match self.hir.def(d) {
+                hir::Def::Fn(f) if !self.in_std(f) => walk_block_all(&f.body.block, &mut note),
+                hir::Def::Global(g) => walk_expr_all(&g.init, &mut note),
+                _ => {}
+            }
+        }
+        found.retain(|t| !self.mentions_params(*t));
+        found
+    }
+
+    /// Did this pass lower a literal of each of `types` ([`Self::shaped_literals`])?
+    pub(super) fn shaped_found(&self, types: &[TyId]) -> bool {
+        types
+            .iter()
+            .all(|t| self.facts.record_shaped_targets.contains(t))
     }
 
     /// Is `t` a `RecordShaped`?

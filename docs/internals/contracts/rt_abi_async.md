@@ -115,7 +115,8 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
   `schedStart`, `velt_sched_microtask`, `velt_sched_latch_open`, `schedDetach`,
   `schedRace` (both kinds), `schedAll` and has no inline `Promise.all` in
   its own (not std's) code can never make the word non-0;
-  lowering drops its checks (velt_vir `async_fn/await_order.rs`). One whose only way is an inline
+  lowering drops its checks (velt_vir `async_fn/await_order.rs`): from the pass on that follows one
+  in which nothing did, checked again by the last pass. One whose only way is an inline
   `Promise.all` keeps them, except in the entry's poll when only `velt_main` refers to it: a
   join's raise ends inside the poll that made it (it raises the word from a child's first poll on
   and lowers it before an element that awaits), and the root's poll never runs inside another
