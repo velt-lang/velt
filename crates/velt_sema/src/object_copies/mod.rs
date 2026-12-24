@@ -71,6 +71,7 @@ mod added_hidden;
 mod alike;
 mod built;
 mod derived;
+pub(crate) mod left_out;
 pub(crate) mod record_views;
 mod record_widen;
 mod report;
@@ -193,6 +194,8 @@ pub(crate) struct Copies {
     pub spread_after: FxHashMap<Span, Vec<String>>,
     /// The record copies that are views of the record instead (`record_views`).
     pub record_views: record_views::RecordViews,
+    /// The object literals that lost a field of a spread (`left_out`).
+    pub left_out: left_out::LeftOut,
 }
 
 /// A symbol brand defined on a local (`Copies::defines`): the key's span, where the local is
@@ -217,7 +220,7 @@ pub(crate) struct Frozen {
 
 impl Copies {
     /// How many of each there are now (`body::recheck::Lens`).
-    pub(crate) fn mark(&self) -> [usize; 9] {
+    pub(crate) fn mark(&self) -> [usize; 10] {
         [
             self.copies.len(),
             self.writes.len(),
@@ -228,11 +231,12 @@ impl Copies {
             self.view_casts.len(),
             self.frozen.len(),
             self.defines.len(),
+            self.left_out.made.len(),
         ]
     }
 
     /// Drop what was added since `mark`.
-    pub(crate) fn rollback(&mut self, mark: [usize; 9]) {
+    pub(crate) fn rollback(&mut self, mark: [usize; 10]) {
         self.copies.truncate(mark[0]);
         self.writes.truncate(mark[1]);
         self.seen.truncate(mark[2]);
@@ -242,6 +246,7 @@ impl Copies {
         self.view_casts.truncate(mark[6]);
         self.frozen.truncate(mark[7]);
         self.defines.truncate(mark[8]);
+        self.left_out.made.truncate(mark[9]);
     }
 
     /// The index of key `k` in `in_keys` (for `Seen::In`).
@@ -302,6 +307,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         spread_after,
         dynamic_records,
         mut record_views,
+        mut left_out,
         ..
     } = {
         let mut c = taken(cx);
@@ -377,6 +383,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic: Default::default(),
         generic: Default::default(),
     };
+    left_out::find_shown(cx, &mut left_out, (&seen, &in_keys), (&spreads, &looks));
+    cx.object_copies.left_out = left_out;
     moved_copies(cx, &mut copies, (&writes, &record_writes, &in_keys), &looks);
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
