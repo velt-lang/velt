@@ -143,7 +143,7 @@ impl FnLower<'_, '_> {
                     if let Some(g) = &a.guard {
                         self.push_scope(ScopeKind::Temps);
                         let c = self.expr(g);
-                        self.pop_scope();
+                        let c = self.pop_temps(c, Ty::Bool);
                         let ok = self.new_block();
                         self.branch(c, ok, next);
                         self.switch_to(ok);
@@ -319,11 +319,17 @@ impl FnLower<'_, '_> {
         self.push_scope(ScopeKind::Temps);
         // Each binding records whether it names a tuple (pattern.rs `bind_local`).
         let v = self.consume_read(init);
-        self.pop_scope();
+        let vt = self.cx.ty(ty);
+        let v = match in_place {
+            true => {
+                self.pop_scope();
+                v
+            }
+            false => self.pop_temps(v, vt),
+        };
         if self.dead() {
             return;
         }
-        let vt = self.cx.ty(ty);
         if vt == Ty::Unit {
             return;
         }
