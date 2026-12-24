@@ -61,10 +61,13 @@ impl FnCx<'_, '_> {
                 &shorthand
             }
         };
-        if !matches!(e.kind, ast::ExprKind::Ident(_)) {
-            return None;
+        match &e.kind {
+            ast::ExprKind::Ident(_) => self.adapted_fn_value(e, exp),
+            ast::ExprKind::Member { .. } if self.frameless() => {
+                self.frameless_result_widened(e, exp)
+            }
+            _ => None,
         }
-        self.adapted_fn_value(e, exp)
     }
 
     /// `h`, a function, as the function type `exp` whose parameters convert to its own and
@@ -351,16 +354,19 @@ impl FnCx<'_, '_> {
     /// Where no frame holds a hidden local: a module-level function or constant `arg` (named,
     /// it captures nothing) whose parameter types are wider than `exp`'s, or whose result type
     /// differs where `exp` returns `any` or `unknown` (a promise, a number, #4021), wrapped as
-    /// `(p…) => f(p…)` calling it by name. A function a constant or a member holds (`{ handler:
-    /// api.load }`) whose result is one of the union `exp` returns is converted as
-    /// [`Self::converted_in_body`] does.
+    /// `(p…) => f(p…)` calling it by name.
     pub(super) fn frameless_named_widened(
         &mut self,
         arg: &ast::Expr,
         exp: TyId,
     ) -> Option<hir::Expr> {
-        let member = matches!(arg.kind, ast::ExprKind::Member { .. });
-        if !self.frameless() || !super::callback::is_name(arg) {
+        if !self.frameless() {
+            return None;
+        }
+        if let Some(h) = self.frameless_result_widened(arg, exp) {
+            return Some(h);
+        }
+        if !matches!(arg.kind, ast::ExprKind::Ident(_)) {
             return None;
         }
         let fn_ty = self.cx.ty.core(exp).unwrap_or(exp);
@@ -384,9 +390,6 @@ impl FnCx<'_, '_> {
         // A module constant (not a generic function, which has no signature here either: it is
         // wrapped by name, its type arguments inferred from `exp` in the wrapper).
         let constant = sig.is_none() && self.names_module_constant(arg);
-        if member && sig.is_some() {
-            return None;
-        }
         let (own, own_rest, own_ret) = match sig {
             Some(sig) => (sig.params, sig.rest, sig.ret),
             // A module-level constant holding a function: its type, read without a trace.
@@ -404,13 +407,6 @@ impl FnCx<'_, '_> {
                 }
             }
         };
-        if (constant || member) && own_ret.is_some_and(|r| self.result_widens(r, want_ret)) {
-            let made = self.converted_in_body(arg, fn_ty)?;
-            return Some(self.after_reading(arg, made));
-        }
-        if member {
-            return None;
-        }
         let shape = Shape::of(want.len(), rest);
         // A function taking fewer parameters gets the first ones (#943).
         let fewer = !own_rest && own.len() < shape.fixed;
@@ -438,6 +434,53 @@ impl FnCx<'_, '_> {
             return Some(w);
         }
         Some(self.wrapped_constant(arg, fn_ty, w))
+    }
+
+    /// Where no frame holds a hidden local: a function that a constant or a member holds (`{ handler:
+    /// api.load }`), whose result is one of the union `exp` returns, converted in a body
+    /// ([`Self::converted_in_body`]).
+    fn frameless_result_widened(&mut self, arg: &ast::Expr, exp: TyId) -> Option<hir::Expr> {
+        let held = match &arg.kind {
+            ast::ExprKind::Ident(_) => self.names_module_constant(arg),
+            _ => super::callback::is_name(arg) && self.named_fn_sig(arg, false).is_none(),
+        };
+        let fn_ty = self.cx.ty.core(exp).unwrap_or(exp);
+        let (
+            true,
+            TyKind::FnPtr {
+                params, ret, rest, ..
+            },
+        ) = (held, self.cx.ty.kind(fn_ty).clone())
+        else {
+            return None;
+        };
+        // What a method throws is not known here: what the function given does.
+        let unknown = |t: &TyId| self.cx.ty.has_error(*t);
+        if params.iter().chain([&ret]).any(unknown) {
+            return None;
+        }
+        let mark = Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let have = self.expr(arg, None, crate::body::Want::Move).ty;
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        let TyKind::FnPtr {
+            ret: own, throws, ..
+        } = *self.cx.ty.kind(have)
+        else {
+            return None;
+        };
+        if self.cx.ty.has_error(own) || !self.result_widens(own, ret) {
+            return None;
+        }
+        let to = self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        });
+        let made = self.converted_in_body(arg, to)?;
+        Some(self.after_reading(arg, made))
     }
 
     /// Does `arg` name a module-level value that is no function declaration (a `const`)?
