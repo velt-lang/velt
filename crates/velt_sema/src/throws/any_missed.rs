@@ -30,7 +30,12 @@ enum Cause {
         allowed: String,
     },
     /// The check that follows the errors reports this.
-    Error { message: String, at: Span },
+    Error {
+        message: String,
+        at: Span,
+        /// The other places it names.
+        more: Vec<(Span, String)>,
+    },
 }
 
 /// A `catch` clause of the program's own code.
@@ -322,6 +327,9 @@ impl Ctx<'_> {
         let cause = Cause::Error {
             message: d.message.clone(),
             at: d.labels.first().map_or(Span::DUMMY, |l| l.span),
+            more: (d.labels.iter().skip(1))
+                .map(|l| (l.span, l.message.clone()))
+                .collect(),
         };
         Some((cause, None))
     }
@@ -356,8 +364,10 @@ impl Cause {
                 .with_note(format!(
                     "a call through `any` in {name} may throw anything, not only `{allowed}`: catch the error inside {name}, or leave out its `throws`"
                 )),
-            Cause::Error { message, at } => d
-                .with_label(*at, message.clone())
+            Cause::Error { message, at, more } => (more.iter())
+                .fold(d.with_label(*at, message.clone()), |d, (at, what)| {
+                    d.with_label(*at, what.clone())
+                })
                 .with_note(ends)
                 .with_note("a check that follows such errors reports the error marked above, so they are left out: change that code so that it compiles with them (a caught value is an `any` then: `e as MyError`)"),
         }
