@@ -242,6 +242,7 @@ impl FnCx<'_, '_> {
 /// `return C.m(this, …, x === undefined ? <C.m's default> : x, …)`. Those of the entries that
 /// convert a result (`converted_results`) are finished first.
 pub(crate) fn build_fill_bodies(cx: &mut Ctx, from: u32) {
+    super::converted_params::build(cx);
     super::converted_results::build(cx);
     let mut fills: Vec<(DefId, crate::collect::fill_defaults::Fill)> = (cx.fills.iter())
         .filter(|(d, _)| d.0 >= from)
