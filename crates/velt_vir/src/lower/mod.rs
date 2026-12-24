@@ -76,6 +76,7 @@ mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
 mod any_view;
+mod app_fn_values;
 mod append;
 mod array;
 mod array_view;

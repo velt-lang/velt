@@ -60,6 +60,8 @@ pub(super) const ST_FN_READ_ONLY: i128 = 6;
 pub(super) const ST_FN_GETTER_ONLY: i128 = 7;
 /// A definition of a function's property that is not configurable and may not change so.
 pub(super) const ST_FN_REDEFINE: i128 = 8;
+/// A write in a worker of a property of one of the app's functions (#5423): each worker has its own.
+pub(super) const ST_FN_IN_WORKER: i128 = 11;
 
 impl FnLower<'_, '_> {
     /// The body of write glue `g` (module docs) for `ty`.
