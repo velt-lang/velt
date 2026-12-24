@@ -61,8 +61,11 @@ impl Cx<'_> {
             return None;
         }
         // In a program with proxies an object converted to a proxiable type is a view of it
-        // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one.
-        if self.boxing.proxies_anywhere.get() && self.proxiable(t) && !self.hir.record_fills() {
+        // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one,
+        // and a view adds keys to the object it is of (#5791).
+        let extended = self.hir.object_views().extended.binary_search(&d).is_ok();
+        let proxies = self.boxing.proxies_anywhere.get() && self.proxiable(t);
+        if proxies && !self.hir.record_fills() && !extended {
             return None;
         }
         self.extras_ty()
