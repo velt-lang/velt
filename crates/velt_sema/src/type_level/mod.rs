@@ -127,11 +127,14 @@ pub(crate) struct State {
     pub(crate) expanded: Expanded,
 }
 
+/// What an alias is, and the sites it resolves through (`throws::site_twins`).
+pub(crate) type ExpandedType = (TyId, Vec<velt_common::Span>);
+
 /// What each alias is at its arguments, where that is the same wherever it is written
 /// (`Ctx::alias_once`).
 #[derive(Clone, Default)]
 pub(crate) struct Expanded {
-    pub(crate) types: rustc_hash::FxHashMap<(u32, Vec<TyId>), TyId>,
+    pub(crate) types: rustc_hash::FxHashMap<(u32, Vec<TyId>), ExpandedType>,
     /// How many modules there were: a std module loaded since may declare a name one uses.
     pub(crate) modules: usize,
     /// How many recursive union aliases are being resolved: their unions have no members yet.
