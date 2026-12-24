@@ -19,12 +19,13 @@ use crate::hir::{DefId, ImplDef, TyId};
 use crate::iface_writes::SetterSrc;
 
 /// `narrowed`: the entries of overrides with a narrower result (`narrow_overrides`) that wait
-/// for the implementations built here, as those of implementing methods do.
+/// for the implementations built here, as those of implementing methods do; both are returned,
+/// to be finished once the extensions' implementations are built too (`covariant::finish`).
 pub(super) fn build_impls(
     cx: &mut Ctx,
     from: super::Added,
     narrowed: Vec<super::covariant::Pending>,
-) {
+) -> Vec<super::covariant::Pending> {
     let adts: Vec<DefId> = (from.defs..cx.info.len() as u32)
         .map(DefId)
         .filter(|d| cx.adt(*d).is_some_and(|a| !a.implements.is_empty()))
@@ -48,7 +49,7 @@ pub(super) fn build_impls(
         }
     }
     override_impls(cx, (&mut getters, &mut pending), from.overrides);
-    super::covariant::finish(cx, pending);
+    pending
 }
 
 /// A class overriding a generic method of an interface that a base class implements gets an
@@ -568,10 +569,13 @@ pub(super) fn check_method_sig(
         let e = declared.and_then(|t| t.ty);
         let ret = cx.fn_info(def).ret;
         let ret = cx.with_generator_error(ret, e.unwrap_or(cx.ty.never));
-        {
-            let r = cx.subst(ret, owner_args);
-            cx.same_result(r, want_ret)
-        }
+        let r = cx.subst(ret, owner_args);
+        // `Generator<T>` for an `Iterator<T>` or `Iterable<T>`: the table entry converts it.
+        let same = cx.same_result(r, want_ret);
+        converts = !same
+            && covariant
+                .is_some_and(|imp| super::covariant::conversion(cx, imp, want_ret).is_some());
+        same || converts
     } else if promise_results_unify(cx, (def, owner_args), m, iface_args, want_ret) {
         true
     } else if covariant.is_some_and(|imp| super::covariant::conversion(cx, imp, want_ret).is_some())

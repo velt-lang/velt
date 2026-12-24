@@ -139,6 +139,8 @@ impl<'m> Ctx<'m> {
             module_scripts: Vec::new(),
             promoted_consts: FxHashSet::default(),
             asserted_rmw: FxHashSet::default(),
+            read_bases: Default::default(),
+            wider_bases: Default::default(),
             state_refused: Vec::new(),
             lazy: crate::body::lazy_std::Lazy::new(),
             global_props: Default::default(),

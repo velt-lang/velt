@@ -159,10 +159,11 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     let narrowed = classes::check_classes(cx, from.defs);
     extend_shadow::check(cx, from);
     static_this::copy_statics(cx, from.defs);
-    impls::build_impls(cx, from, narrowed);
+    let pending = impls::build_impls(cx, from, narrowed);
     ext_impls::build(cx, from.extensions);
     comparable::extension_impls(cx, from.extensions);
     iterable::extension_impls(cx, from.extensions);
+    covariant::finish(cx, pending);
     operators::check(cx, from);
 }
 
