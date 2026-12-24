@@ -446,3 +446,12 @@ fn a_programs_void_members_are_the_same_beside_stds_unit() {
         "lang/in_on_function",
     ]);
 }
+
+/// A field std's TLS code writes through `any`, which the program never reaches, is no write of the
+/// program's: it kept the copy a view sees a copy, which showed too few fields and missed a write.
+#[test]
+fn a_write_in_std_out_of_the_program_s_reach_keeps_no_copy() {
+    let golden = ["lang/object_view_of_copy"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
+}
