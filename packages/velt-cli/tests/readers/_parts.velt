@@ -157,6 +157,7 @@ export const FIELDS: string[] = [
   "entry: \"c:/x\"",
   "registry: \"ftp://x\"",
   "registry: \"http://x\"",
+  "registry: \"HTTPS://X\"",
   "dependencies: { b: \"1\" }",
   "dependencies: { b: \">=1 <2\" }",
   "dependencies: { b: \"1.2.*\" }",
