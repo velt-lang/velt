@@ -9,7 +9,7 @@ use serde_json::Value;
 
 /// `code`'s items, the buffers it names, and an entry point that calls it. `block` is what
 /// `gpuBlock` gives for its values, if the golden prints it.
-fn module(code: &Value, block: Option<&Value>) -> String {
+fn module(code: &Value, block: Option<&Value>, passed: Option<&Value>) -> String {
     let text = |v: &Value| v.as_str().expect("a string").to_string();
     let list = |v: &Value| v.as_array().expect("an array").clone();
     let mut out = String::new();
@@ -75,6 +75,9 @@ fn module(code: &Value, block: Option<&Value>) -> String {
             args.push("0u".into());
         }
     }
+    if let Some(passed) = passed {
+        return out + &passing_entry(code, &args, passed);
+    }
     if block.is_some_and(|b| b["pixelOnly"] == true) {
         return out + &pixel_entry(code, &args);
     }
@@ -107,6 +110,25 @@ fn pixel_entry(code: &Value, args: &[String]) -> String {
     )
 }
 
+/// An entry point that hands on what the function returns, by the texts `gpuPassed` gives, and a
+/// function that takes it as the one behind it would.
+fn passing_entry(code: &Value, args: &[String], passed: &Value) -> String {
+    let text = |k: &str| passed[k].as_str().expect("a string");
+    let (members, give, take) = (text("members"), text("give"), text("take"));
+    let output = give.split('(').next().expect("a name");
+    let stage = match members.contains("@builtin(position)") {
+        true => "@vertex",
+        false => "@fragment",
+    };
+    let (name, args) = (code["symbol"].as_str().expect("a string"), args.join(", "));
+    let result = code["result"]["name"].as_str().expect("a type");
+    format!(
+        "struct {output} {{\n{members}}}\n\
+         {stage} fn gpu_main() -> {output} {{ let gpu_result = {name}({args}); return {give}; }}\n\
+         fn gpu_taken(gpu_in: {output}) -> {result} {{ return {take}; }}\n"
+    )
+}
+
 fn validate(wgsl: &str) -> Result<(), String> {
     let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
     let (flags, caps) = Default::default();
@@ -126,14 +148,16 @@ fn every_printed_text_is_valid_wgsl() {
         }
         let out = std::fs::read_to_string(entry.path()).expect("a golden's output");
         let json = |line| -> Value { serde_json::from_str(line).expect("the line is JSON") };
-        let blocks: Vec<Value> = (out.lines())
-            .filter(|l| l.starts_with("{\"block\":"))
-            .map(json)
-            .collect();
+        let all = |what: &str| -> Vec<Value> {
+            let lines = out.lines().filter(|l| l.starts_with(what));
+            lines.map(json).collect()
+        };
+        let (blocks, passed) = (all("{\"block\":"), all("{\"passed\":"));
         for line in out.lines().filter(|l| l.starts_with("{\"target\":")) {
             let code = json(line);
             let block = blocks.iter().find(|b| b["block"] == code["name"]);
-            let wgsl = module(&code, block);
+            let passed = passed.iter().find(|p| p["passed"] == code["name"]);
+            let wgsl = module(&code, block, passed);
             if let Some(dir) = std::env::var_os("VELT_GPU_CHECK_KEEP") {
                 // For another validator.
                 let file = format!("{name}.{}.wgsl", code["symbol"].as_str().expect("a string"));
@@ -146,7 +170,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 45, "only {checked} texts were found");
+    assert!(checked >= 47, "only {checked} texts were found");
 }
 
 #[test]

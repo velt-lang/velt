@@ -63,3 +63,9 @@ export { Texture2D } from "velt/gpu/texture_2d";
 /** An image a `@gpu` function writes. */
 export { WritableTexture2D } from "velt/gpu/writable_texture_2d";
 export type { Sampler } from "velt/gpu/sampler";
+/** What a library writes around a struct that goes from corners to pixels, or into images. */
+export { gpuPassed } from "velt/gpu/passed";
+/** What `gpuPassed` gives. */
+export type { GpuPassed } from "velt/gpu/passed";
+/** What `gpuPassed` is told. */
+export type { GpuPassRules } from "velt/gpu/pass_rules";

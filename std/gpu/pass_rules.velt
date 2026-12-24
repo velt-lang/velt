@@ -1,0 +1,19 @@
+// velt/gpu (internal): what a library says of the struct it passes on.
+
+/** What a library knows of a struct's fields that the compiler doesn't, by their names in Velt. */
+export struct GpuPassRules {
+  /** The fields that are no `@location`: `{ place: "position" }`, or `"sample_mask"`, `"frag_depth"`. */
+  builtins: Record<string, string> = {};
+  /**
+   * How a field is mixed between corners, where not as usual: `{ normal: "perspective, centroid" }`.
+   * For a struct it is each `f32` in it. Whole numbers are those of one corner, and take `"flat"` with
+   * which: `"flat, either"`.
+   */
+  mix: Record<string, string> = {};
+  /** The name of the struct the library declares with `members`. */
+  output: string = "gpu_Passed";
+  /** What the function's result is called where `give` stands. */
+  result: string = "gpu_result";
+  /** What the entry point's parameter is called where `take` stands. */
+  input: string = "gpu_in";
+}
