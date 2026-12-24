@@ -348,6 +348,12 @@ impl FnCx<'_, '_> {
         let (l, r) = match op {
             // `kind + 1` is text.
             B::Add => (self.enum_as_text(l), self.enum_as_text(r)),
+            B::Lt | B::LtEq | B::Gt | B::GtEq => {
+                match self.text_or_number_ordering(op, l, r, span) {
+                    Ok(h) => return h,
+                    Err(lr) => *lr,
+                }
+            }
             _ => (l, r),
         };
         // A class, struct, vector or type parameter: its operator method (`operators.rs`).
