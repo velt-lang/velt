@@ -683,7 +683,7 @@ impl Walk<'_, '_> {
         if let Some(fixed) = untyped::fixed_args(i) {
             return self.untyped_call(e, i, args, fixed, to);
         }
-        if let (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x]) = (i, args) {
+        if let (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x, ..]) = (i, args) {
             return self.converted(e, x, to);
         }
         // A share of the value as an `any` (kept, as other intrinsics' arguments are).

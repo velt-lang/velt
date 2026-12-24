@@ -8,7 +8,7 @@ use crate::{emit_object, CodegenOptions};
 
 /// The stack adjustment in the prologue of `symbol` in an x86-64 ELF object: the immediate of
 /// its first `sub rsp, imm` (`48 83 ec ib` or `48 81 ec id`), 0 without one.
-fn frame_size(bytes: &[u8], symbol: &str) -> u32 {
+pub(super) fn frame_size(bytes: &[u8], symbol: &str) -> u32 {
     let file = object::File::parse(bytes).unwrap();
     let sym = file
         .symbols()

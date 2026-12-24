@@ -1,0 +1,23 @@
+rex
+RangeError: bad
+made
+RangeError: make
+made
+Lost: lost 2
+waited
+TypeError: waited
+rex
+RangeError: bad
+first
+TypeError: first
+TypeError: first
+second
+RangeError: second
+RangeError: second
+second
+RangeError: second
+Lost: lost 3
+base TypeError: base
+4 4
+same same
+Lost: lost 5 Lost: lost 5
