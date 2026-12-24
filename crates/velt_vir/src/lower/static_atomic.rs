@@ -207,6 +207,10 @@ impl super::Cx<'_> {
 
     /// The module constant whose qualified name is `name` (a process static, `std_hooks.rs`).
     fn global_def(&self, name: &str) -> Option<hir::DefId> {
+        crate::lower::record::answer("global", name, || self.find_global_def(name))
+    }
+
+    fn find_global_def(&self, name: &str) -> Option<hir::DefId> {
         let found = (self.hir.all_defs().iter())
             .position(|d| matches!(d, hir::Def::Global(g) if g.name == name));
         found.map(|i| hir::DefId(i as u32))

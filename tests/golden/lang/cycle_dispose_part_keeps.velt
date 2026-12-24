@@ -1,0 +1,42 @@
+// A dispose of an object that only cyclic garbage refers to stores a member of that garbage where the
+// program still reaches it: the program stops, as for a member's own dispose, and never sees a
+// freed object. Node runs no dispose for garbage: there is no Node twin.
+let kept: N | null = null;
+
+class H {
+  to: N | null = null;
+
+  [Symbol.dispose](): void {
+    if (this.to !== null && kept === null) {
+      kept = this.to;
+    }
+  }
+}
+
+class N {
+  h: H = new H();
+  o: N | null = null;
+  name: string;
+
+  constructor(i: number) {
+    this.name = `name, a string on the heap: ${i}`;
+  }
+}
+
+function make(i: number): void {
+  const a = new N(i);
+  const b = new N(i);
+  a.o = b;
+  b.o = a;
+  a.h.to = b;
+  b.h.to = a;
+}
+
+console.log("start");
+for (let i = 0; i < 6000; i++) {
+  make(i);
+  if (kept !== null) {
+    console.log("kept", kept.name);
+    break;
+  }
+}

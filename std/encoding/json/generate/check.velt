@@ -254,7 +254,7 @@ function subclassHook(model: Model, t: Type): i64 {
   if (!t.fields.some((f) => !f.isEsPrivate && maybeUnwritten(model, model.type(f.type)))) {
     return -1;
   }
-  for (const s of t.subclasses) {
+  for (const s of t.subclasses.concat(t.genericSubclasses)) {
     for (const f of model.type(s).fields) {
       const ft = model.type(f.type);
       if (f.name == "toJSON" && maybeUnwritten(model, ft)) {

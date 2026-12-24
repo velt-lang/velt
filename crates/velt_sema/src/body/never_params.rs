@@ -35,7 +35,7 @@ impl FnCx<'_, '_> {
             return;
         }
         // A closure made to call a function of another type (`callback_wrap.rs`) passes them on.
-        let made = self.cx.loads_fn(velt_common::std_hook!(never_arg));
+        let made = self.cx.takes_never;
         for (name, written, ty) in params {
             let takes = written.is_some() || made && name.name.starts_with("#arg");
             if ty != self.cx.ty.never || !takes || self.cx.scopes[self.module].is_std {
@@ -44,6 +44,7 @@ impl FnCx<'_, '_> {
             let Some(any) = self.any_ty() else { return };
             let module = velt_common::std_module!(lang_hooks_never_args);
             self.cx.demand_std(module);
+            self.cx.takes_never = true;
             let init = hooks::never_arg().emit(self, any, name.span);
             // In place of the parameter, whose name a `let` of the body still can't take.
             let local = self.new_local(&name.name, any, false, name.span, LocalKind::Const);
@@ -256,6 +257,7 @@ pub(crate) fn pass_on(
     let Some(any) = cx.any_type() else { return out };
     for a in args.iter_mut().filter(|a| a.ty == never) {
         cx.demand_std(velt_common::std_module!(lang_hooks_never_args));
+        cx.takes_never = true;
         let span = a.span;
         let local = LocalId(locals.len() as u32);
         locals.push(hir::LocalDef {
