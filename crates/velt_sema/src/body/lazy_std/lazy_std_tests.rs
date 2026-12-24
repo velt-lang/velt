@@ -258,7 +258,11 @@ fn every_hook_lowering_calls_is_marked_lowered() {
         hook_uses(&crates.join(c).join("src"), &mut names);
     }
     assert!(names.iter().any(|n| n == "any_loose_eq"), "{names:?}");
+    // Looked for among the calls of the checked code, which keep it live (record_shaped.rs
+    // `shaped_literals`), and not called by lowering.
+    const RECOGNIZED: &[&str] = &["record_shaped_new"];
     let unmarked: Vec<&String> = (names.iter())
+        .filter(|n| !RECOGNIZED.contains(&n.as_str()))
         .filter(|n| {
             !velt_common::std_hooks::HOOKS.iter().any(|h| {
                 let decorator = h.sig == velt_common::hook_sig::Sig::Decorator;
