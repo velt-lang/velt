@@ -1,0 +1,48 @@
+// error: E2 (#5224): what is awaited before the install is not the promise of the work that
+// changes the state: a closure gave the local another one, `reduce` gives the last callback's, and
+// an async function's promise doesn't wait for those in the array it returns.
+import { installOnWorkers } from "velt/task";
+
+let assigned = "a";
+let inPlace = "a";
+let reduced = "a";
+let listed = "a";
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+async function setAssigned(): Promise<string> {
+  await tick();
+  assigned = "b";
+  return "assigned";
+}
+async function setInPlace(): Promise<string> {
+  await tick();
+  inPlace = "b";
+  return "inPlace";
+}
+async function setReduced(): Promise<string> {
+  await tick();
+  reduced = "b";
+  return "reduced";
+}
+async function setListed(): Promise<string> {
+  await tick();
+  listed = "b";
+  return "listed";
+}
+async function other(): Promise<string> { return "o"; }
+async function start(): Promise<Promise<string>[]> { return [setListed()]; }
+
+async function main() {
+  let p = setAssigned();
+  const swap = () => { p = other(); };
+  swap();
+  await p;
+  let q = setInPlace();
+  [1].forEach(() => { q = other(); });
+  await q;
+  await ["x", "y"].reduce((acc: Promise<string>, x) => x === "x" ? setReduced() : other(), other());
+  const got = await start();
+  console.log(got.length);
+  const inst = installOnWorkers((k: string): string => `${assigned} ${inPlace} ${reduced} ${listed} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();

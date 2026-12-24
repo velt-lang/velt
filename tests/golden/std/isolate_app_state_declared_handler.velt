@@ -1,0 +1,26 @@
+// error: E1 and E2 (#5224) for handlers that are declared functions, given to the install by name, in
+// an object, or through a function of the program.
+import { installOnWorkers } from "velt/task";
+
+let named = "a";
+let stored = "a";
+let passed = "a";
+let count = 0;
+
+function byName(k: string): string { count++; return named + k; }
+function inObject(k: string): string { return stored + k; }
+function throughStart(k: string): string { return passed + k; }
+function start(f: (k: string) => string) { return installOnWorkers(f); }
+
+async function main() {
+  const a = installOnWorkers(byName);
+  const b = installOnWorkers({ fetch: inObject });
+  const c = start(throughStart);
+  named = "b";
+  stored = "b";
+  passed = "b";
+  console.log(await a.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+  console.log(await b.spawnOn(0, async (o: { fetch: (k: string) => string }): Promise<string> => o.fetch("k")));
+  console.log(await c.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")), count);
+}
+await main();

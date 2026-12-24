@@ -783,6 +783,10 @@ pub enum Intrinsic {
     /// integer literals in range (sema checks them), so they are part of the operation: lowering
     /// calls the `velt_simd_<T>_shuffle_<i0>_<i1>…` extern (`velt_vir::simd`).
     SimdShuffle(super::SimdTy, [u8; 16]),
+    /// std only: `(value: owned T) -> T` (velt/task `installOnWorkers`, #5224): each worker gets
+    /// its own copy of `value`, made with its isolate's copy of module state. A boundary of its
+    /// own for the ownership passes (`local_async`, `boundary`). Additive.
+    WorkerInstall,
     /// `(library: string) -> usize` (`nativeThreads`, velt/ffi's async C calls, #2187 step 6b):
     /// the most threads the pool of C library `library` runs as the manifests set it (the
     /// root's `nativeThreads`, else the package's `native.c.<lib>.threads`), 0 where neither

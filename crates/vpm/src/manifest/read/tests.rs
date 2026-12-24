@@ -716,3 +716,4 @@ mod host;
 mod limits;
 mod native_c;
 mod native_c_platforms;
+mod workers;

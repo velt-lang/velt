@@ -1,0 +1,62 @@
+// error: E1 (#5224): code of a class that a handler runs with no call written for it changes the
+// app's module state: field initializers, `[Symbol.dispose]()`, `toJSON`, `valueOf`, `toString`, and
+// a method called through an `any`.
+import { installOnWorkers } from "velt/task";
+
+let started = "a";
+let counted = "a";
+let direct = "a";
+let dropped = "a";
+let asJson = "a";
+let asNumber = "a";
+let asText = "a";
+let byName = "a";
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+async function setStarted(): Promise<string> {
+  await tick();
+  started = "b";
+  return "x";
+}
+function count(): number {
+  counted = "b";
+  return 1;
+}
+class Started { p: Promise<string> = setStarted(); }
+class Counted { n: number = count(); }
+class Direct { s: string = (direct = "b"); }
+class Dropped {
+  [Symbol.dispose](): void { dropped = "b"; }
+}
+class AsJson {
+  n = 1;
+  toJSON(): string {
+    asJson = "b";
+    return "j";
+  }
+}
+class AsNumber {
+  valueOf(): number {
+    asNumber = "b";
+    return 1;
+  }
+}
+class AsText {
+  toString(): string {
+    asText = "b";
+    return "t";
+  }
+}
+class ByName {
+  run(): void { byName = "b"; }
+}
+const rs = [new Dropped()];
+
+const inst = installOnWorkers((k: string): string => {
+  const made = new Started();
+  rs.pop();
+  const n: any = new AsNumber();
+  const o: any = new ByName();
+  o.run();
+  return `${new Counted().n} ${new Direct().s} ${JSON.stringify(new AsJson())} ${[new AsText()].join()} ${n + 1} ${k}`;
+});
+console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));

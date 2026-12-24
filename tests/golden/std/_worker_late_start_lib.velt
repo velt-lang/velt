@@ -1,0 +1,12 @@
+// Module state that work started by this module's top level changes later (#5224).
+let state = "a";
+
+async function load(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  state = "b";
+}
+function start(): void { const p = load(); }
+start();
+
+export function config(): string { return state; }

@@ -1,0 +1,4 @@
+isolate_app_state_late_async.velt:11:3: error: `config` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_async.velt:11:3: `config` is assigned here, after the install
+isolate_app_state_late_async.velt:16:3: error: `extra` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_async.velt:16:3: `extra` is assigned here, after the install

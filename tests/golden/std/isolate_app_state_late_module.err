@@ -1,0 +1,3 @@
+_worker_late_start_lib.velt:7:3: error: `state` changes after the handler is installed on the workers, but each worker copied it at the install
+_worker_late_start_lib.velt:7:3: `state` is assigned here, after the install
+_worker_late_start_lib.velt:9:36: this call starts that work, and nothing awaits it on every path to the install

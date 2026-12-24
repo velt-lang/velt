@@ -22,5 +22,6 @@ export type {
   LintLevel,
   Native,
   Package,
+  Workers,
 } from "./manifest";
 export type { Workspace } from "./workspace";

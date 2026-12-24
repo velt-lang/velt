@@ -2,7 +2,8 @@
 // check: also with VELT_THREADS=4
 // The tasks of a worker's isolate (#5224) share what that worker's module state holds without the
 // module lock: a closure made there that changes the variable it captured is called by the tasks
-// the isolate's task spawns, all on that worker. `main` keeps its own module state.
+// the isolate's task spawns, all on that worker. `main` keeps its own module state: the file is
+// in `workers.perWorker`, which lets each worker change its own copy (E1).
 import { installOnWorkers } from "velt/task";
 
 let made: (() => number)[] = [];

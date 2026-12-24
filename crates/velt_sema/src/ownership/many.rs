@@ -261,6 +261,9 @@ pub(crate) enum Copied {
     /// It reaches another thread inside the standard library, which runs a copy of it on each
     /// (a server's handler): `label` names the user's call it leaves through (`local_async`).
     Crossing(Span, String),
+    /// It is installed on the workers (velt/task `installOnWorkers`, #5224): each worker gets its
+    /// own copy, made once: `label` names the user's call.
+    Installed(Span, String),
 }
 
 /// Report the captures of closure `c` that each copy would duplicate although they own a
@@ -300,10 +303,16 @@ fn report(cx: &mut Ctx, span: Span, name: &str, ty: TyId, copied: &Copied) {
             span,
         )
         .with_label(*at, label.clone()),
+        Copied::Installed(at, label) => Diagnostic::error(
+            format!("this function is installed on the workers, which each get a copy of what it captures, but `{name}` can't be copied: {what}"),
+            span,
+        )
+        .with_label(*at, label.clone()),
     };
     let each = match copied {
         Copied::Shared => "each call then gets its own copy",
         Copied::Crossing(..) => "each copy then gets its own",
+        Copied::Installed(..) => "each worker then gets its own",
     };
     d = d.with_note(format!(
         "give `{pn}` a `clone()` method that duplicates the resource ({each}), or capture a shared one: `shared(new Mutex(…))`"

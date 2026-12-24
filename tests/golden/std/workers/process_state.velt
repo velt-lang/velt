@@ -1,0 +1,22 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=1
+// A module listed in `workers.process` (#5224) keeps one copy of its state for the whole process,
+// as Node does: what each worker's handler changes there, `main` and the other workers see.
+import { installOnWorkers, workerCount } from "velt/task";
+import { bump, seenCount, total } from "./_mods/counter";
+
+async function main() {
+  bump("main");
+  const inst = installOnWorkers((who: string): number => bump(who));
+  for (let w = 0; w < workerCount(); w++) {
+    await inst.spawnOn(w, async (f: (who: string) => number): Promise<number> => {
+      f("one");
+      return f("two");
+    });
+  }
+  console.log("every change seen:", total() === 1 + 2 * workerCount());
+  console.log("every name kept:", seenCount() === total());
+}
+
+await main();

@@ -1,0 +1,5 @@
+error: request handlers change `requests`, but each worker would have its own copy of it
+`requests` is assigned here, in code that runs on every worker
+main.velt:7:16: the handler is installed on the workers here
+= note: help: hold it in a value made for threads: `shared(new Mutex(...))` around what `requests` holds
+= note: help: or, if each worker may keep its own, leave `pkgx` out of `workers.checked` in package.velt

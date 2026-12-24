@@ -75,6 +75,9 @@ fn scan(
     }
 }
 
+/// How a view over a reached value, kept outside a local, is named as a change.
+pub(super) const HELD_VIEW: &str = "a view over it, held outside a local";
+
 struct Views<'a, 'm> {
     cx: &'a mut Ctx<'m>,
     taint: &'a Roots,
@@ -107,8 +110,8 @@ impl Views<'_, '_> {
 
     fn report(&mut self, root: crate::hir::LocalId, at: Span) {
         if !self.out.iter().any(|y| y.0 == root) {
-            let via = "a view over it, held outside a local".to_string();
-            self.out.push((root, at, "…".to_string(), Some(via), None));
+            let via = Some(HELD_VIEW.to_string());
+            self.out.push((root, at, "…".to_string(), via, None));
         }
     }
 

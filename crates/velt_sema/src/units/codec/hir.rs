@@ -52,7 +52,8 @@ structs! {
     FnShape { name, length, wraps }
     DynMember { name, kind, def, owner, rest }
     ImplBound { param, iface, args }
-    ModuleState { ty, slots, deferred }
+    // `process` (#5224) came without a new `FORMAT`: std's unit holds no program's module state.
+    ModuleState { ty, slots, deferred, process }
     Decorator { def, args, span }
     CExport { def, name, params, ret, span }
 }
@@ -657,7 +658,8 @@ enums! {
         267 => DropMayDispose,
         175 => GeneratorClosing,
         268 => GeneratorDispose,
-        // The next new one is 269 (a tag is a `u16`, #4702).
+        269 => WorkerInstall,
+        // The next new one is 270 (a tag is a `u16`, #4702).
     }
 }
 

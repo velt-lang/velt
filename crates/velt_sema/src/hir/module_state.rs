@@ -16,6 +16,11 @@ pub struct ModuleState {
     /// they stand among its statements (`Intrinsic::InitSlots`, #1438); `slots.len()` when the
     /// state's initializer initializes every slot. Additive.
     pub deferred: u32,
+    /// The slots of the modules `package.velt` lists in `workers.process` (#5224), ascending:
+    /// one copy for the whole process, which a worker's isolate reaches under the module lock as
+    /// `main` does, where it has its own copy of every other slot. Empty in a program without
+    /// them. Additive.
+    pub process: Vec<u32>,
 }
 
 #[derive(Clone, Debug)]

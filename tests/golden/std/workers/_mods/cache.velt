@@ -1,0 +1,16 @@
+// A `workers.perWorker` module: each worker changes its own copy of its state.
+
+const cache = new Map<string, number>();
+
+export function cached(key: string): number {
+  const old = cache.get(key);
+  if (old !== undefined) {
+    return old;
+  }
+  cache.set(key, cache.size + 1);
+  return cache.size;
+}
+
+export function cacheSize(): number {
+  return cache.size;
+}

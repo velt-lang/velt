@@ -85,6 +85,7 @@ mod tests {
             path: path.into(),
             is_std: true,
             is_dependency: false,
+            worker_class: Default::default(),
             extra: false,
             file: velt_common::FileId(0),
             ast,

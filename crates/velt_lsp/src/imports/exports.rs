@@ -111,6 +111,7 @@ pub fn of_parsed(sm: SourceMap, file: FileId, ast: ast::Module) -> ModuleExports
         path: "module".into(),
         is_std: false,
         is_dependency: false,
+        worker_class: Default::default(),
         extra: false,
         file,
         ast,

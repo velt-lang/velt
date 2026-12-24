@@ -49,6 +49,7 @@ fn check(impl_src: &str, lazy: bool) -> (String, Vec<String>, usize) {
             path: path.to_string(),
             is_std: true,
             is_dependency: false,
+            worker_class: Default::default(),
             extra: false,
             file,
             ast,

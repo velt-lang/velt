@@ -1,0 +1,139 @@
+// error: E2 (#5224): an array of promises awaited before the install waits only for what it holds
+// by then. Each block does something else with its array than `push`, which may take the promise
+// out of it, so the work it started may go on after the install.
+import { installOnWorkers } from "velt/task";
+
+let popped = "a";
+let emptied = "a";
+let replaced = "a";
+let filled = "a";
+let copied = "a";
+let turned = "a";
+let spliced = "a";
+let renamed = "a";
+let swapped = "a";
+let given = "a";
+let captured = "a";
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+async function setPopped(): Promise<string> {
+  await tick();
+  popped = "b";
+  return "popped";
+}
+async function setEmptied(): Promise<string> {
+  await tick();
+  emptied = "b";
+  return "emptied";
+}
+async function setReplaced(): Promise<string> {
+  await tick();
+  replaced = "b";
+  return "replaced";
+}
+async function setFilled(): Promise<string> {
+  await tick();
+  filled = "b";
+  return "filled";
+}
+async function setCopied(): Promise<string> {
+  await tick();
+  copied = "b";
+  return "copied";
+}
+async function setTurned(): Promise<string> {
+  await tick();
+  turned = "b";
+  return "turned";
+}
+async function setSpliced(): Promise<string> {
+  await tick();
+  spliced = "b";
+  return "spliced";
+}
+async function setRenamed(): Promise<string> {
+  await tick();
+  renamed = "b";
+  return "renamed";
+}
+async function setSwapped(): Promise<string> {
+  await tick();
+  swapped = "b";
+  return "swapped";
+}
+async function setGiven(): Promise<string> {
+  await tick();
+  given = "b";
+  return "given";
+}
+async function setCaptured(): Promise<string> {
+  await tick();
+  captured = "b";
+  return "captured";
+}
+async function other(): Promise<string> { return "o"; }
+function clear(xs: Promise<string>[]): void { xs.length = 0; }
+
+async function main() {
+  {
+    const ps = [other(), setPopped()];
+    ps.pop();
+    await Promise.all(ps);
+  }
+  {
+    const ps = [other(), setEmptied()];
+    ps.length = 0;
+    await Promise.all(ps);
+  }
+  {
+    const ps = [other(), setReplaced()];
+    ps[1] = other();
+    await Promise.all(ps);
+  }
+  {
+    const ps = [other(), setFilled()];
+    ps.fill(other());
+    await Promise.all(ps);
+  }
+  {
+    const ps = [other(), setCopied()];
+    ps.copyWithin(1, 0);
+    await Promise.all(ps);
+  }
+  {
+    const ps = [other(), setTurned()];
+    ps.reverse();
+    ps.shift();
+    await Promise.all(ps);
+  }
+  {
+    const ps = [other(), setSpliced()];
+    const gone = ps.splice(1, 1);
+    await Promise.all(ps);
+  }
+  {
+    const ps = [other(), setRenamed()];
+    const qs = ps;
+    qs.pop();
+    await Promise.all(ps);
+  }
+  {
+    const ps = [other(), setSwapped()];
+    const rest = [other()];
+    [ps[1], rest[0]] = [rest[0], ps[1]];
+    await Promise.all(ps);
+  }
+  {
+    const ps = [other(), setGiven()];
+    clear(ps);
+    await Promise.all(ps);
+  }
+  {
+    const ps = [other(), setCaptured()];
+    const drop = () => { ps.pop(); };
+    drop();
+    await Promise.all(ps);
+  }
+  const inst = installOnWorkers((k: string): string => `${popped} ${emptied} ${replaced} ${filled} ${copied} ${turned} ${spliced} ${renamed} ${swapped} ${given} ${captured} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();

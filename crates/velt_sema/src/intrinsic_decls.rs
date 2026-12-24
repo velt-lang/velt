@@ -105,6 +105,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // ownership.velt
     ("share", Op(I::Share)),
     ("transfer", Op(I::Transfer)),
+    ("workerInstall", Op(I::WorkerInstall)),
     // reflect.velt
     ("anyReflectCount", Op(I::AnyReflectCount)),
     ("anyReflectHook", Op(I::AnyReflectHook)),

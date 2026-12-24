@@ -1,0 +1,26 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// E2 (#5224): what a branch does before its install runs before it, also when the other branch
+// installs too: `fill(cache)` in the first branch is not a change after the install.
+import { installOnWorkers, workerCount } from "velt/task";
+
+const cache = new Map<string, string>();
+
+function fill(m: Map<string, string>): void {
+  m.set("k", "module");
+}
+
+async function main() {
+  if (workerCount() > 0) {
+    fill(cache);
+    const inst = installOnWorkers((k: string): string => cache.get(k) ?? "none");
+    console.log(await inst.spawnOn(0, async (g: (k: string) => string): Promise<string> => g("k")));
+  } else {
+    const local = new Map<string, string>();
+    fill(local);
+    const inst = installOnWorkers((k: string): string => local.get(k) ?? "none");
+    console.log(await inst.spawnOn(0, async (g: (k: string) => string): Promise<string> => g("k")));
+  }
+}
+
+await main();

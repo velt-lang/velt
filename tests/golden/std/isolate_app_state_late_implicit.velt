@@ -1,0 +1,67 @@
+// error: E2 (#5224): code that runs with no call written for it: the initializers of a class's
+// fields, `[Symbol.dispose]()` when a value is dropped, `toJSON`, `valueOf` and `toString` when one
+// is converted, and a method called through an `any`.
+import { installOnWorkers } from "velt/task";
+
+let started = "a";
+let counted = "a";
+let direct = "a";
+let dropped = "a";
+let asJson = "a";
+let asNumber = "a";
+let asText = "a";
+let byName = "a";
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+async function setStarted(): Promise<string> {
+  await tick();
+  started = "b";
+  return "x";
+}
+function count(): number {
+  counted = "b";
+  return 1;
+}
+class Started { p: Promise<string> = setStarted(); }
+class Counted { n: number = count(); }
+class Direct { s: string = (direct = "b"); }
+class Dropped {
+  [Symbol.dispose](): void { dropped = "b"; }
+}
+class AsJson {
+  n = 1;
+  toJSON(): string {
+    asJson = "b";
+    return "j";
+  }
+}
+class AsNumber {
+  valueOf(): number {
+    asNumber = "b";
+    return 1;
+  }
+}
+class AsText {
+  toString(): string {
+    asText = "b";
+    return "t";
+  }
+}
+class ByName {
+  run(): void { byName = "b"; }
+}
+
+async function main() {
+  const made = new Started();
+  const rs = [new Dropped()];
+  const inst = installOnWorkers((k: string): string => `${started} ${counted} ${direct} ${dropped} ${asJson} ${asNumber} ${asText} ${byName} ${k}`);
+  console.log(new Counted().n, new Direct().s);
+  rs.pop();
+  console.log(JSON.stringify(new AsJson()), [new AsText()].join());
+  const n: any = new AsNumber();
+  console.log(n + 1);
+  const o: any = new ByName();
+  o.run();
+  await made.p;
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();
