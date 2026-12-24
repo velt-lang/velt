@@ -242,17 +242,17 @@ pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS};
 pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
-pub use check_work::{check_work, CheckWork};
-pub use dispatch::{instantiation_work, InstantiationWork};
-pub use generating::{check_generating, check_generating_kept, Checked};
+pub use check_work::{CheckWork, check_work};
+pub use dispatch::{InstantiationWork, instantiation_work};
+pub use generating::{Checked, check_generating, check_generating_kept};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
 pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
-pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
 pub(crate) use rounds::FN_SITE_ROUNDS;
 pub use source_module::{SourceModule, WorkerClass};
+pub use std_load::{LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads, iteration_module};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use type_walk::Walked;
@@ -265,7 +265,7 @@ pub(crate) use whole_check::{check_on_current_thread, check_timed};
 
 mod sema_stack;
 pub(crate) use sema_stack::{
-    stack_address, FALLBACK_STACK_BUDGET, SEMA_STACK_BUDGET, SEMA_STACK_BYTES,
+    FALLBACK_STACK_BUDGET, SEMA_STACK_BUDGET, SEMA_STACK_BYTES, stack_address,
 };
 
 /// CONTRACT: check a whole program. `modules[root]` must define `main`.
