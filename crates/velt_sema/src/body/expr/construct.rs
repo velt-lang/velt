@@ -133,6 +133,7 @@ impl FnCx<'_, '_> {
                     // (`class S extends Set<string>`: `values: T[] = []`, issue #1096).
                     if let Some(e) = p.default.as_mut().filter(|_| owner != d) {
                         crate::visit::map_expr_types(e, &mut |t| self.cx.subst(t, &oargs));
+                        crate::body::defaults::inherited_default(self.cx, e, &oargs);
                     }
                 }
                 ctor_args = oargs;

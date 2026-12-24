@@ -19,6 +19,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         counted_objects,        // "counted types"
         assigned_objects,       // "declarations" (a flag sema infers from every body)
         unset_fields,           // "declarations" (with `assigned_objects`)
+        kept_closures: _,       // Per function.
         freezable,              // "declarations" (with `assigned_objects`)
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
@@ -68,11 +69,13 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         c_callbacks,            // "flags"
         key_orders,             // "type tables"
         literal_orders: _,      // Per function.
+        arrow_defaults: _,      // Per function (`Hashing::function`).
         fn_wrappers: _,         // Per function.
         added_keys,             // "dynamic members"
         extra_keys,             // "type tables"
         extra_sources,          // "type tables"
         source_members,         // "type tables"
+        symbol_members,         // "type tables"
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
     // Which object types have a field assigned: a flag of each declaration until it became a table
@@ -175,7 +178,10 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|&(d, this)| (h.name(d), this))
         .collect();
     members.sort_unstable();
-    let extra = (extra, sources, members);
+    let symbols: Vec<(&str, &str)> = (symbol_members.iter())
+        .map(|(n, d)| (n.as_str(), h.name(*d)))
+        .collect();
+    let extra = (extra, sources, members, symbols);
     let type_tables = finish((unordered(anon), unordered(unions), ops, keys, extra));
 
     let mut counted = h.tys(counted_objects);

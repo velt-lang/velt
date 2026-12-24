@@ -1,0 +1,75 @@
+//! What a pass of the lowering changed in the counted types (`VELT_LOWER_PROFILE`).
+
+use super::Boxing;
+
+impl Boxing {
+    /// The fields that differ from `next`, each with its value there and here: its number of
+    /// entries for a set, or the flag (`VELT_LOWER_PROFILE`).
+    pub(in crate::lower) fn changes(&self, next: &Boxing) -> String {
+        let mut out = vec![];
+        macro_rules! field {
+            ($($f:ident),*) => {$(
+                if self.$f != next.$f {
+                    let size = |d: String| match d.as_str() {
+                        "{}" | "[]" | "None" => "0".to_string(),
+                        _ if d.starts_with(['{', '[']) => (d.matches(", ").count() + 1).to_string(),
+                        _ => d,
+                    };
+                    out.push(format!("{} {}->{}", stringify!($f), size(format!("{:?}", self.$f)), size(format!("{:?}", next.$f))));
+                }
+            )*};
+        }
+        field!(
+            roots,
+            boxes,
+            interior,
+            identity_dyns,
+            any_identity,
+            fn_identity,
+            fn_wrappers,
+            rest_wrappers,
+            generic_any,
+            any_writes,
+            any_try_writes,
+            any_members,
+            fn_props,
+            any_has,
+            any_delete,
+            array_owners,
+            any_keys,
+            any_reflect,
+            any_number,
+            contexts,
+            any_applies,
+            set_fns,
+            any_promise_types,
+            any_call_keys,
+            any_write_keys,
+            recursive,
+            transferred,
+            weak_roots,
+            weak,
+            cycles,
+            weak_object,
+            dyn_types,
+            dyn_to_any,
+            class_instances,
+            proxy_roots,
+            proxy_types,
+            proxies_anywhere,
+            proxy_class,
+            proxy_traced,
+            array_views,
+            record_views,
+            record_shaped,
+            tuple_views,
+            frozen_arrays,
+            lock_values,
+            lock_roots,
+            lock_boxes,
+            lock_exclusive,
+            read_indirect
+        );
+        out.join(", ")
+    }
+}

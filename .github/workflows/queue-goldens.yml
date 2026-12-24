@@ -214,7 +214,7 @@ jobs:
     if: inputs.goldens
     name: shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ${{ inputs.os }}
@@ -337,7 +337,7 @@ jobs:
     if: inputs.wasm_shards != '[]'
     name: wasm shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         shard: ${{ fromJSON(inputs.wasm_shards) }}
     runs-on: ${{ inputs.os }}
@@ -380,7 +380,7 @@ jobs:
     if: inputs.identity_shards != '[]'
     name: identity shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         shard: ${{ fromJSON(inputs.identity_shards) }}
     runs-on: ${{ inputs.os }}

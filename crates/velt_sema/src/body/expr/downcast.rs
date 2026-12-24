@@ -544,6 +544,9 @@ impl FnCx<'_, '_> {
             }
         }
         if alts.is_empty() {
+            if let Some(whole) = self.assigned_whole(&s) {
+                return self.class_test(whole, class, span);
+            }
             self.never_instance(sty, class, span);
             return None;
         }
@@ -554,8 +557,23 @@ impl FnCx<'_, '_> {
         Some(self.bool_match(s, yes, span))
     }
 
+    /// `s`, a union local read as the member assigned to it, as the whole union: TypeScript
+    /// takes a test of it for another member's class (`const y: A | B = x as A`, then
+    /// `y instanceof B`).
+    fn assigned_whole(&self, s: &hir::Expr) -> Option<hir::Expr> {
+        let hir::ExprKind::UnwrapVariant { expr, .. } = &s.kind else {
+            return None;
+        };
+        let mut root = expr;
+        while let hir::ExprKind::UnwrapSome(expr, _) = &root.kind {
+            root = expr;
+        }
+        let held = matches!(root.kind, hir::ExprKind::Local(l, _) if self.holds_assigned_member(l));
+        held.then(|| (**expr).clone())
+    }
+
     /// A generic class whose type arguments `t` does not determine.
-    fn undetermined_args(&mut self, t: TyId, class: DefId, span: Span) {
+    pub(super) fn undetermined_args(&mut self, t: TyId, class: DefId, span: Span) {
         let (cn, tn) = (self.class_def_name(class), self.cx.display(t));
         // The base class or interface `t` names, how `class` relates to it, and whether it has
         // type parameters to pass on.

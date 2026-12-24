@@ -42,25 +42,6 @@ impl Dependency {
     }
 }
 
-pub(crate) fn check_dependency_name(name: &str) -> Result<(), String> {
-    if name.starts_with('@') {
-        return check_scoped_name(name, "dependency name");
-    }
-    if RESERVED_NAMES.contains(&name) {
-        return Err(reserved(name));
-    }
-    if is_windows_device_name(name) {
-        return Err(device_name(name));
-    }
-    if is_valid_package_name(name) {
-        Ok(())
-    } else {
-        Err(format!(
-            "invalid dependency name `{name}` (lowercase letters and digits, starting with a letter, with single `-` or `_` between words)"
-        ))
-    }
-}
-
 pub(crate) fn check_dependency(name: &str, dep: &Dependency) -> Result<(), String> {
     if dep.is_workspace() {
         return Ok(());

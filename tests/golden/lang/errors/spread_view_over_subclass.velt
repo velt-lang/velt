@@ -1,0 +1,17 @@
+// A spread of a view after a field that only a subclass of the object's class has: Node's spread
+// copies the object's `z` over it.
+type Style = { width?: number; height?: number };
+const made = new Proxy({}, {});
+class A {
+  height = 1;
+}
+class B extends A {
+  z = 3;
+}
+const xs: A[] = [new A(), new B()];
+for (const x of xs) {
+  const s: Style = x;
+  s.height = 7;
+  const r = { z: 9, ...s };
+  console.log(r.z);
+}

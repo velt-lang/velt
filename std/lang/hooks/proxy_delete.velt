@@ -2,14 +2,17 @@
 // `Proxy` (velt_sema `proxy.rs` `dynamic_delete`), and Node's `TypeError` messages of a refused
 // one. A program that defines properties (#2554) throws them at the delete site
 // (`anyDeleteCheckedProxy`); elsewhere the proxy's delete (`[PROXY_DELETE]`) and `anyDeleteProxy`
-// raise them as the runtime faults they are (#3917).
+// raise them as the runtime faults they are (#3917). The message of a refused write is here too
+// (`proxySetRefused`, #6119).
 
 import { Proxy } from "velt/lang/proxy";
-import { proxyKey, proxyKeyText } from "velt/lang/proxy/keys";
+import { proxyKey, proxyKeyText, symbolKeyName } from "velt/lang/proxy/keys";
 import { anyDeleteFault, anyDeleteMember, anyDeleteRefused } from "velt/lang/hooks/any_object";
 import { PROXY_DELETE, PROXY_DELETE_PROPERTY, PROXY_TARGET } from "velt/lang/hooks/keys";
 import { Reflect } from "velt/lang/proxy/reflect";
 import { arrayIndexKey } from "velt/lang/hooks/proxy";
+import { anyTrySet, noteStdUse } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
 
 /**
  * `""` when the key is gone, else the message of Node's `TypeError`: a proxy's refusal
@@ -82,4 +85,71 @@ export function deleteOrThrow(p: Proxy, k: any): void {
   if (!p[PROXY_DELETE_PROPERTY](k)) {
     throw new TypeError(proxyDeleteRefused(p, k));
   }
+}
+
+/**
+ * What a typed write through the proxy `p` reaches, for the test of its frozen mark before the write:
+ * the innermost target, or `undefined` where the write runs a `set` trap, which answers for it.
+ */
+@cold
+export function proxyWriteInnermost(p: any): any {
+  noteStdUse("frozenTarget");
+  if (!(p instanceof Proxy)) {
+    return undefined;
+  }
+  let target = p[PROXY_TARGET]();
+  if (p.handlerOf().set != null) {
+    return undefined;
+  }
+  while (target instanceof Proxy) {
+    if (target.handlerOf().set != null) {
+      return undefined;
+    }
+    target = target[PROXY_TARGET]();
+  }
+  return target;
+}
+
+/**
+ * The message of Node's `TypeError` for a refused write of `k` of the proxy `p` (strict code): its
+ * `set` trap answered `false`, or `true` for a key of a frozen object (`[PROXY_SET]`), or its
+ * `defineProperty` trap refused, or, with no such trap, the target did: a frozen object, or a key
+ * with only a getter. That refuses any write, so the one here, which asks why, changes nothing.
+ */
+@cold
+export function proxySetRefused(p: any, k: any): string {
+  noteStdUse("frozenTarget");
+  if (p instanceof Proxy) {
+    const key = proxyKeyText(proxyKey(k));
+    if (p.wroteFrozen()) {
+      return `'set' on proxy: trap returned truish for property '${key}' which exists in the proxy target as a non-configurable and non-writable data property with a different value`;
+    }
+    if (p.handlerOf().set != null) {
+      return `'set' on proxy: trap returned falsish for property '${key}'`;
+    }
+    if (p.handlerOf().defineProperty != null) {
+      return `'defineProperty' on proxy: trap returned falsish for property '${key}'`;
+    }
+    return proxySetRefused(p[PROXY_TARGET](), k);
+  }
+  // On a proxy the property is defined, not added.
+  const why =
+    typeof k === "symbol"
+      ? anyTrySet<string, string>(p, symbolKeyName(k as symbol), undefined)
+      : anyTrySet<string, any>(p, k, undefined);
+  return why.slice(0, 11) === "Cannot add " ? `Cannot define ${why.slice(11)}` : why;
+}
+
+/**
+ * Has `target`, or the innermost target of a proxy, the key `key`, a frozen object, with another
+ * value than `value`? A `set` trap may not answer `true` for it then.
+ */
+export function frozenOther(target: any, key: any, value: any): bool {
+  if (target instanceof Proxy) {
+    return frozenOther(target[PROXY_TARGET](), key, value);
+  }
+  return typeof key === "string" &&
+    "\uFFFFfrozen" in target &&
+    Object.hasOwn(target, key as string) &&
+    !Object.is(target[key], value);
 }

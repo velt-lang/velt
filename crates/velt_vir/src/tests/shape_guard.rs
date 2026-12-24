@@ -98,6 +98,11 @@ const RAW_KIND_READS: &[(&str, &str)] = &[
         "        matches!(self.types.kind(t), TyKind::Ptr(_))",
     ),
     ("type_kinds.rs", "                self.types.kind(t),"),
+    // `mentions_params`.
+    (
+        "type_kinds.rs",
+        "        let found = match self.types.kind(t) {",
+    ),
     ("type_spelling.rs", "        let kind = cx.types.kind(t);"),
 ];
 

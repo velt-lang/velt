@@ -34,7 +34,7 @@ bounded, predictable cost, never O(n) per sequential index.
 |---|---|
 | `s.length` | number of UTF-16 code units (`"😀".length` is 2) |
 | `slice`, `substring`, `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `at`, `charAt`, `charCodeAt`, `codePointAt` | positions and lengths in code units |
-| `s[i]` | `s.charAt(i)`: the code unit at `i` as a one-unit string, `""` out of range |
+| `s[i]` | `s.charAt(i)`: the code unit at `i` as a one-unit string. Out of range it is `undefined`, held as `""`, which no unit is: tested for where the program can tell the two apart (velt_sema `body/expr/str_index.rs`), `""` once passed on as a `string` |
 | `s.at(i)` | the same, or `undefined` out of range |
 | `for (const c of s)`, `[...s]` | code points (a surrogate pair is one element), as JavaScript's string iterator |
 | `split("")`, `replaceAll("", x)` | code units (a pair splits into two lone surrogates) |

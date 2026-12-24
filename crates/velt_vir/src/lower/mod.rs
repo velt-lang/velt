@@ -48,6 +48,7 @@ mod any_has_builtin;
 mod any_iface;
 mod any_index_key;
 mod any_index_match;
+mod any_kept;
 mod any_keys;
 mod any_known_source;
 mod any_length;
@@ -68,6 +69,7 @@ mod any_rest;
 mod any_set;
 mod any_set_site;
 mod any_subclass;
+mod any_symbol_fields;
 mod any_threw;
 mod any_to_record;
 mod any_try_set;
@@ -131,6 +133,7 @@ mod class_test;
 mod cleanup;
 mod closure;
 mod closure_assigns;
+mod code_cache;
 mod console;
 mod console_format;
 mod cpu_checks;
@@ -157,6 +160,7 @@ mod for_of_shared;
 mod foreign;
 mod frame_envs;
 mod keep_pretest;
+mod known_branch;
 mod known_calls;
 mod lent_read;
 mod lent_variant;
@@ -179,7 +183,9 @@ mod arg_moves;
 mod compound_assign;
 mod extern_args;
 mod extra_keys;
+mod extra_lists;
 mod extra_members;
+mod extra_spread;
 mod extra_tags;
 mod fn_rest_tuple;
 mod fn_shapes;
@@ -258,6 +264,7 @@ mod rt;
 mod rw_calls;
 mod same;
 mod saturated_int;
+mod say;
 mod scalar_ty;
 mod sequence;
 mod set_identity;
@@ -283,9 +290,11 @@ mod symbols;
 mod system_views;
 mod tables;
 mod takes_out;
+mod tell;
 mod template;
 mod this_fn;
 mod thread_local;
+mod too_large;
 mod track_caller;
 mod tracked;
 mod transfer;
@@ -317,6 +326,7 @@ mod whole;
 mod widen;
 mod work;
 mod write_effects;
+mod zero;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
@@ -442,6 +452,9 @@ struct FnLower<'c, 'h> {
     /// Converting the arguments of a program's own method called through `any`: an integer
     /// parameter takes them as a write does (any_ready.rs `any_method_params`).
     any_exact_args: bool,
+    /// The code of the function value called, whose arrow's defaults its missing arguments take
+    /// (fn_shapes.rs `arrow_default_into`).
+    any_fn_code: Option<Operand>,
     /// The view bit tests and loops lowered, for versioning (view_unswitch/mod.rs).
     view_loops: view_unswitch::ViewLoops,
     /// Where a string local's bytes are, with the number of scopes open where that was worked
@@ -612,6 +625,13 @@ struct FnLower<'c, 'h> {
     held_orders: Vec<held_order::HeldOrder>,
     /// How the spread source the next statement declares is read (spread_source.rs).
     spread_reads: Option<velt_sema::spread_sources::Reads>,
+    /// The spread literals whose kept keys an `Intrinsic::SpreadClaims` of the same span takes
+    /// (extra_spread.rs), each with its sources' hidden fields or-ed where those were read before.
+    spreads_late: Vec<(
+        velt_common::Span,
+        velt_sema::hir::spread_lit::SpreadLit,
+        Option<Operand>,
+    )>,
     /// The spreads' source variables declared so far.
     spread_vars: Vec<spread_source::SourceVar>,
     /// The body of a function of a user module or of a standard library module that calls

@@ -17,8 +17,11 @@
 //! its error is boxed into `*v` (any_threw.rs), which the write site routes as a call's, or
 //! `ST_FROZEN`: the field is one of a frozen object's (a freezable type's mark, frozen_mark.rs),
 //! left as it was, and the write site throws Node's `TypeError` (`frozen_key_fault`, a runtime
-//! fault a `catch` of that function takes), and so for `ST_FN_READ_ONLY`, `ST_FN_GETTER_ONLY` and
-//! `ST_FN_REDEFINE`: a function's property `Object.defineProperty` made refused the write. A getter without a setter stops in the slot itself with Node's `TypeError`.
+//! fault a `catch` of that function takes) or, in `Reflect.set`, answers `false` (`anyTrySet`), and so
+//! for `ST_FROZEN_ADD`, a key the frozen object lacks, and so for `ST_FN_READ_ONLY`, `ST_FN_GETTER_ONLY` and
+//! `ST_FN_REDEFINE`: a function's property `Object.defineProperty` made refused the write. A key with only a
+//! getter is `ST_REFUSED`: `*v` is the message of Node's `TypeError`; in a program that declares none (std's own classes have some), the slot
+//! stops with it.
 //!
 //! What each concrete type takes: fields of class instances and object types (not `readonly`
 //! ones, nor optional fields that keep a present `null` apart), setters, keys of a
@@ -32,6 +35,7 @@ use super::any_glue::OBJECT_PROTO;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::FnLower;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -44,6 +48,11 @@ pub(super) const ST_MISSING: i128 = 3;
 /// The field is one of a frozen object's (`Object.freeze`, #2623, frozen_mark.rs): not written;
 /// the write site throws Node's `TypeError`.
 pub(super) const ST_FROZEN: i128 = 5;
+/// As [`ST_FROZEN`], of a key the frozen object doesn't have.
+pub(super) const ST_FROZEN_ADD: i128 = 9;
+/// A key with only a getter: not written; `*v` is the message of Node's `TypeError`, for the write
+/// site to throw.
+pub(super) const ST_REFUSED: i128 = 10;
 /// A function's property that is not writable (`Object.defineProperty`, any_fn_props.rs): not
 /// written; the write site throws Node's `TypeError`.
 pub(super) const ST_FN_READ_ONLY: i128 = 6;
@@ -73,6 +82,19 @@ impl FnLower<'_, '_> {
         self.ret_status(status);
     }
 
+    /// The refusal of a write of field `i` of the frozen object of type `ty` at `vp`: one it
+    /// doesn't have (an optional field) can't be added.
+    fn any_set_refuse_frozen(&mut self, v: vir::Local, vp: &Place, ty: TyId, i: u32) {
+        if let Some(there) = self.optional_there(vp, ty, i) {
+            let absent = self.new_block();
+            self.when(there, absent);
+            self.any_set_refuse(v, ST_FROZEN);
+            self.switch_to(absent);
+            return self.any_set_refuse(v, ST_FROZEN_ADD);
+        }
+        self.any_set_refuse(v, ST_FROZEN);
+    }
+
     /// `any_set_refuse` with `ST_UNSUPPORTED`, or (`keep`) that status with `*v` left as it is.
     fn any_set_refuse_or_keep(&mut self, v: vir::Local, keep: bool) {
         match keep {
@@ -87,10 +109,7 @@ impl FnLower<'_, '_> {
         let vp = self.any_out(v);
         let avt = self.cx.ty(any);
         let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp), avt));
-        self.any_write = self.integer_number(t);
-        let val = self.any_unbox(&tmp, any, t);
-        self.any_write = false;
-        val
+        self.any_unbox_written(&tmp, t)
     }
 
     /// [`Self::any_set_value`] of a type any_fits.rs takes out of the `any` (`fit_only`); a value
@@ -223,9 +242,7 @@ impl FnLower<'_, '_> {
             let next = self.on_key(key, name);
             let fty = self.cx.member_ty(ty, i as u32);
             let writable = !readonly.contains(name) && self.cx.any_unboxable(fty);
-            if writable {
-                self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN));
-            }
+            self.unless_frozen(&frozen, |s| s.any_set_refuse_frozen(v, &vp, ty, i as u32));
             if let Some((cell, value)) = self.cx.cell_field(ty, i as u32) {
                 self.any_set_cell(v, &vp, ty, i as u32, (fty, cell, value));
                 self.switch_to(next);
@@ -323,13 +340,25 @@ impl FnLower<'_, '_> {
                     // literal's getter (its struct may be a class) is `#<Object>`'s.
                     let name = match self.literal_accessor(ty, m) {
                         true => "Object".to_string(),
-                        false => self.cx.type_name(ty),
+                        false => self.cx.type_name(m.owner),
                     };
-                    self.panic_msg(&format!(
-                        "TypeError: Cannot set property {} of #<{name}> which has only a getter",
-                        m.name
-                    ));
-                    self.terminate(Terminator::Unreachable);
+                    // A symbol's key as the program names it.
+                    let key = m.name.trim_start_matches('\u{FFFF}');
+                    let msg =
+                        format!("Cannot set property {key} of #<{name}> which has only a getter");
+                    if !self.cx.write_refusals() {
+                        self.panic_msg(&format!("TypeError: {msg}"));
+                        self.terminate(Terminator::Unreachable);
+                        self.switch_to(next);
+                        continue;
+                    }
+                    let any = self.cx.any_ty();
+                    let str_ = self.cx.str_ty();
+                    let vp = self.any_out(v);
+                    self.drop_glue(vp.clone(), any);
+                    let msg = self.str_lit(&msg);
+                    self.any_box_into(msg, str_, &vp);
+                    self.ret_status(ST_REFUSED);
                 }
                 // A method replaced by a value, and the rest, come later.
                 _ => self.any_set_refuse(v, ST_UNSUPPORTED),
@@ -339,6 +368,10 @@ impl FnLower<'_, '_> {
         // A property `defineProperty` added (any_added_props.rs).
         if self.added_props() {
             self.added_set(data, key, v, ty);
+        }
+        // Nor is a key added to a frozen object.
+        if self.cx.extras_slot(ty).is_none() {
+            self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN_ADD));
         }
         for name in OBJECT_PROTO {
             let next = self.on_key(key, name);
@@ -435,6 +468,16 @@ impl FnLower<'_, '_> {
             return self.any_set_refuse_or_keep(v, keep);
         };
         self.refuse_kept_nothing(v, val, keep);
+        if let Some((_, plain)) = self.record_defined(data, ty) {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+            let x = ty::Any::arg(Operand::Copy(Place::local(v)));
+            hooks::record_defined_set(self, [val], this, k, x).emit(self);
+            let (p, any) = (self.any_out(v), self.cx.any_ty());
+            self.drop_glue(p, any);
+            self.ret_status(ST_OK);
+            self.switch_to(plain);
+        }
         let x = self.any_set_value(v, val);
         let slot = self.param_slot(val);
         self.store(slot.clone(), x);
@@ -519,6 +562,9 @@ impl FnLower<'_, '_> {
             // a fixed shape; other values come later.
             let st = if self.plain_adt(ty).is_some() && self.prelude_record(ty).is_none() {
                 self.any_index_as_key(Glue::AnySet, (data, i, v), ty);
+                let vp = self.any_value_place(data, ty);
+                let frozen = self.frozen_test(&vp, ty);
+                self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN_ADD));
                 ST_MISSING
             } else {
                 ST_UNSUPPORTED
