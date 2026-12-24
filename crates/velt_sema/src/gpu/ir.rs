@@ -103,6 +103,36 @@ impl BinOp {
     }
 }
 
+/// A function every graphics card has, on `f32`s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Builtin {
+    Abs,
+    Acos,
+    Acosh,
+    Asin,
+    Asinh,
+    Atan,
+    Atan2,
+    Atanh,
+    Ceil,
+    Cos,
+    Cosh,
+    Exp,
+    Floor,
+    Log,
+    Log2,
+    Max,
+    Min,
+    Pow,
+    Sign,
+    Sin,
+    Sinh,
+    Sqrt,
+    Tan,
+    Tanh,
+    Trunc,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Expr {
     Lit(Lit),
@@ -121,6 +151,7 @@ pub(crate) enum Expr {
     Bits(Ty, Box<Expr>),
     /// `cond ? then : els`, neither holding a call: both may be evaluated.
     Select(Box<[Expr; 3]>),
+    Builtin(Builtin, Vec<Expr>),
     /// A call of a function that writes nothing.
     Call(FuncId, Vec<Expr>),
 }
@@ -136,6 +167,7 @@ impl Expr {
             }
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
+            Expr::Builtin(_, xs) => xs.iter().any(Expr::has_call),
             Expr::Call(..) => true,
         }
     }
@@ -271,7 +303,7 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
             visit_expr(b, v);
         }
         Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
-        Expr::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+        Expr::Builtin(_, xs) | Expr::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
     }
 }
 

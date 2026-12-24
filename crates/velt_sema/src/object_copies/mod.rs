@@ -340,6 +340,9 @@ pub(crate) fn check(cx: &mut Ctx) {
             .filter(|w| !std.contains(&w.span.file))
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
+        if !cx.object_impls.views.elements.is_empty() {
+            cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
+        }
     }
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record

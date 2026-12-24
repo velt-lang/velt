@@ -30,11 +30,12 @@ mod assign_effects;
 mod assign_local;
 pub(crate) mod assign_paths;
 mod assign_pattern;
+mod assign_start;
 mod async_defaults;
 mod atomic;
 mod bigint_call;
 mod bound_values;
-mod catch_any;
+pub(crate) mod catch_any;
 pub(crate) mod catch_kept;
 pub(super) mod concat_hint;
 mod left_out_slots;
@@ -46,6 +47,7 @@ mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
 mod record_widen;
+mod rethrow;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
 mod attempt;
@@ -127,6 +129,7 @@ mod native_callback;
 mod native_handle_args;
 mod overload_set_casts;
 mod overload_sets;
+mod plain_try;
 mod proxy_getters;
 mod static_call;
 mod storage_floats;
@@ -224,6 +227,7 @@ mod literal_union_compare;
 mod logical_stmt;
 mod logical_write;
 mod matching;
+mod math_f32;
 mod math_minmax;
 mod maybe_undefined;
 pub(crate) mod member;
@@ -275,6 +279,7 @@ mod overload_arg;
 mod overload_call;
 mod overload_parts;
 mod param_member;
+mod param_present;
 mod per_use;
 mod primitive_statics;
 mod printable;
@@ -451,6 +456,8 @@ impl FnCx<'_, '_> {
         let h = self.with_lets(temps, h);
         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
         let h = self.hand_back_want(h, want);
+        // An `f32` that the body joins with a number (`number_reads`).
+        let h = self.read_as_number(h, e.span);
         // An integer from the standard library is a number in user code (`numbers`).
         let h = self.std_number(h);
         // An `any | null` (a generic `T | undefined` with `T = any`: `Map.get`, `find`, an
