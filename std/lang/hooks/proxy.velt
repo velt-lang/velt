@@ -23,12 +23,14 @@ import { askSymbol, sourceOf } from "velt/lang/hooks/extra_source";
 import { deleteOrThrow, proxySetRefused } from "velt/lang/hooks/proxy_delete";
 import {
   proxyEntries,
+  proxyRest,
+  proxyValues,
   spreadProxy,
   spreadRecordSymbols,
   spreadSource,
 } from "velt/lang/hooks/proxy_spread_any";
 import { arrayIndex } from "velt/lang/hooks/record";
-import { noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
+import { anyTrySet, noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
 import {
   PROXY_DELETE,
   PROXY_GET,
@@ -41,7 +43,6 @@ import {
   PROXY_OWN_KEYS,
   PROXY_SELF,
   PROXY_SET,
-  RECORD_SET,
   RECORD_SET_SYM,
   RECORD_SYM_DELETE,
   RECORD_SYM_GET,
@@ -87,11 +88,7 @@ export function spreadAnySym(r: Record<string, any>, o: any, name: string, key: 
 export function restAnyProxy(o: any, taken: any): any {
   const recv: any = o;
   if (o instanceof Proxy) {
-    const r: Record<string, any> = {};
-    for (const [k, v] of proxyEntries(o, recv, taken)) {
-      r[RECORD_SET](k, v);
-    }
-    return r;
+    return proxyRest(o, recv, taken);
   }
   return restAny(o, taken);
 }
@@ -123,11 +120,7 @@ export function arrayIndexKey(o: any, key: any): boolean {
 export function anyValuesProxy(o: any): any[] {
   const recv: any = o;
   if (o instanceof Proxy) {
-    const out: any[] = [];
-    for (const [_, v] of proxyEntries(o, recv, null)) {
-      out.push(v);
-    }
-    return out;
+    return proxyValues(o, recv);
   }
   return anyValues(o);
 }
@@ -256,7 +249,13 @@ export function anySetSymOrThrow(o: any, name: string, key: symbol, v: any): voi
     }
     return;
   }
-  anySetSym(o, name, key, v);
+  if (o instanceof Record) {
+    o[RECORD_SYM_SET](key, v);
+    return;
+  }
+  if (!anyTrySet<bool, string>(o, name, v)) {
+    throw new TypeError(anyTrySet<string, string>(o, name, undefined));
+  }
 }
 
 /** `KEY in o` of an `any` `o` with a symbol constant `KEY` naming the member `name`. */

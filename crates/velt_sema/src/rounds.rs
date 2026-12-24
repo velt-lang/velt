@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
+use crate::object_copies::left_out;
 use crate::{
     body, error_count, generated, generating, retry_sharing, script_locals, throws, timings,
     union_views, Checked,
@@ -134,6 +135,12 @@ pub(crate) fn run<'m>(
                 // identity test may tell from them: views of them from the next round on.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: record views", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0
+                && left_out::grown(&mut cx, &mut assumed.borrow_mut().left_out)
+            {
+                // Object literals that lost a field of a spread, which the program could see.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: left out fields", held, &seeds, last, &views);
             } else if object_views {
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
@@ -185,6 +192,14 @@ pub(crate) fn run<'m>(
                 (cx, entry) = new_cx("round: no views from any", held, &seeds, false, &views);
                 continue 'check;
             }
+        }
+        // With the types of their own of literals that lost a field, or without them again.
+        if left_out::retry(&mut cx, &mut assumed.borrow_mut().left_out) {
+            (seeds, views) = Default::default();
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            (cx, entry) = new_cx("round: left out fields", held, &seeds, false, &views);
+            continue 'check;
         }
         if let Some((f, e)) = first.take().filter(|(f, _)| throws::adds_errors(f, &cx)) {
             (cx, entry, kept_first) = (f, e, true);
@@ -303,6 +318,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     cx.assume_views(a);
     crate::freezable::assume(cx, &a.frozen);
     crate::object_copies::record_views::assume(cx, &a.record_views);
+    left_out::assume(cx, &a.left_out);
     crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
