@@ -289,6 +289,7 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
+        self.note_target_use(target);
         if let Some(h) = self.never_receiver_write(target, Some(value), span) {
             return (h, false);
         }
@@ -649,6 +650,7 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> hir::Expr {
+        self.note_target_use(target);
         if let Some(h) = self.never_receiver_write(target, None, span) {
             return h;
         }

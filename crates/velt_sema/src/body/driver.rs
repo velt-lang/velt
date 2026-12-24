@@ -274,6 +274,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         }
         (Some(e), None) => {
             self_typed::self_typed(&mut fcx, d, e);
+            fcx.note_key_use(e, super::expr::KeyUse::Inferred);
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),

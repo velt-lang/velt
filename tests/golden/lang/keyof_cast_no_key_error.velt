@@ -10,8 +10,8 @@ function attempt(what: string, s: string): void {
     if (what === "read") {
       const n: number = o[s as Key];
       console.log(n);
-    } else if (what === "sum") {
-      console.log(o[s as Key] + 1);
+    } else if (what === "list") {
+      console.log([o[s as Key]]);
     } else if (what === "write") {
       o[s as Key] = 9;
     } else if (what === "add") {
@@ -28,7 +28,7 @@ function attempt(what: string, s: string): void {
   }
 }
 
-for (const what of ["read", "sum", "write", "add", "update", "keep"]) {
+for (const what of ["read", "list", "write", "add", "update", "keep"]) {
   attempt(what, "b");
   attempt(what, "zz");
   attempt(what, "toString");
@@ -71,5 +71,5 @@ try {
   console.log((e as Error).message, one);
 }
 
-// In a callback that may not throw, and uncaught.
-console.log(["b", "zz"].sort((x, y) => o[x as Key] - o[y as Key]));
+// Uncaught, in a callback that may not throw.
+console.log(["b", "zz"].sort((x, y) => Math.max(o[x as Key], 0) - Math.max(o[y as Key], 0)));

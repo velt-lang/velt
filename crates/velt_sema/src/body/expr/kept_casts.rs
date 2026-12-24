@@ -166,25 +166,13 @@ pub(crate) fn tested_init_cast(v: &ast::VarDecl, rest: &[ast::Stmt]) -> Option<K
         return None;
     }
     let cast = as_cast(v.init.as_ref()?)?;
-    let g = guards(v, &name.name, rest, false);
-    g.holds().then_some((cast.span, g.strict))
-}
-
-/// The uses in `rest` of the `name` that `v` declares ([`Guards`]; `key` as there).
-pub(super) fn guards<'n>(
-    v: &ast::VarDecl,
-    name: &'n str,
-    rest: &[ast::Stmt],
-    key: bool,
-) -> Guards<'n> {
     let mut g = Guards {
-        name,
+        name: &name.name,
         uses: vec![],
         guarded: vec![],
         given_up: false,
         is_let: matches!(v.kind, ast::VarKind::Let),
         strict: vec![],
-        key,
     };
     for (i, s) in rest.iter().enumerate() {
         walk_stmt(s, &mut g);
@@ -196,7 +184,8 @@ pub(super) fn guards<'n>(
             break;
         }
     }
-    g
+    let all = !g.uses.is_empty() && g.uses.iter().all(|u| g.guarded.contains(u));
+    (all && !g.given_up).then_some((cast.span, g.strict))
 }
 
 /// The uses of `name` (each `Ident`'s span) and those of them that are guarded: a test for a
@@ -205,7 +194,7 @@ pub(super) fn guards<'n>(
 /// or a use after an `if` that leaves when the name holds a nothing (`if (!x) return;`). A
 /// declaration of the same name in `rest`, or a function there that uses the name of a `let`
 /// (which a test does not narrow there), gives up.
-pub(super) struct Guards<'n> {
+struct Guards<'n> {
     name: &'n str,
     uses: Vec<Span>,
     guarded: Vec<Span>,
@@ -213,19 +202,9 @@ pub(super) struct Guards<'n> {
     is_let: bool,
     /// The nothings the name is compared with strictly (`KeptCast`).
     strict: Vec<Nothing>,
-    /// The name holds a read by an asserted key (`key_tests`): `typeof x`, an operand of any
-    /// comparison and the other uses that take the read with its `undefined` count as guarded too.
-    key: bool,
 }
 
 impl Guards<'_> {
-    /// Is every use of the name guarded?
-    pub(super) fn holds(&self) -> bool {
-        !self.uses.is_empty()
-            && !self.given_up
-            && self.uses.iter().all(|u| self.guarded.contains(u))
-    }
-
     /// The uses of the name in statement `s`.
     fn uses_in(&self, s: &ast::Stmt) -> Vec<Span> {
         let mut u = Uses(self.name, vec![]);
@@ -287,21 +266,6 @@ impl Guards<'_> {
                 op: ast::UnaryOp::Not,
                 expr,
             } => self.tests(expr).map(|p| !p),
-            _ if self.key && super::key_tests::finds_value(e, |x| is_name(x, self.name)) => {
-                Some(true)
-            }
-            // `if (x !== undefined && c)`, `if (!x || c) return;`.
-            A::Binary {
-                op: op @ (B::And | B::Or),
-                lhs,
-                rhs,
-            } if self.key => {
-                let present = *op == B::And;
-                [lhs, rhs]
-                    .iter()
-                    .any(|e| self.tests(e) == Some(present))
-                    .then_some(present)
-            }
             A::Binary { op, .. } => {
                 let present = match op {
                     B::NotEq | B::StrictNotEq => true,
@@ -361,11 +325,6 @@ impl<'a> Visit<'a> for Guards<'_> {
             self.test_use(t);
             if is_name(t, self.name) {
                 self.strict.extend(strict_nothing(e));
-            }
-        }
-        if self.key {
-            for t in super::key_tests::takes_undefined(e) {
-                self.test_use(t);
             }
         }
         // A write of a `let` may store a nothing again (module docs).

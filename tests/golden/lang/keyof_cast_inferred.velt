@@ -1,0 +1,109 @@
+// A read by a text asserted to `keyof typeof o` has the fields' type, as in TypeScript, wherever
+// a type is made from it: literals, type arguments, results, variables (#6231).
+const o = { a: 1, b: 2 };
+
+type Key = keyof typeof o;
+
+function id<T>(x: T): T {
+  return x;
+}
+
+class Box<T> {
+  constructor(public v: T) {}
+}
+
+function made(s: string): number[] {
+  const v = o[s as Key];
+  const w = { v, twice: v * 2 };
+  const box = new Box(v);
+  const xs = [v, 1].map((x) => x + 1);
+  return [id(v), w.v, w.twice, box.v + 1, ...xs];
+}
+
+console.log(made("a"), made("b"));
+
+const arrow = (s: string) => o[s as Key];
+const block = (s: string) => {
+  const v = o[s as Key];
+  return v;
+};
+
+function plain(s: string) {
+  return o[s as Key];
+}
+
+const later = async (s: string) => o[s as Key];
+
+class Reader {
+  read(s: string) {
+    return o[s as Key];
+  }
+  first = o["a" as string as Key];
+}
+
+console.log(
+  arrow("a") + 1,
+  block("b") + 1,
+  plain("a") + 1,
+  (await later("b")) + 1,
+  new Reader().read("a") + new Reader().first,
+);
+
+const names = ["a", "b"];
+console.log(
+  names.map((s) => o[s as Key]).map((x) => x + 1),
+  names.reduce((sum, s) => sum + o[s as Key], 0),
+);
+const pairs = names.map((s): [string, number] => [s, o[s as Key]]);
+console.log(pairs, Object.fromEntries(pairs), names.sort((x, y) => o[y as Key] - o[x as Key]));
+
+const v = o["a" as string as Key];
+const list: number[] = [];
+list.push(v, v);
+list[1] = v + 5;
+const seen = new Set([v]);
+console.log(
+  list,
+  seen,
+  new Map([["x", v]]).get("x")! + 1,
+  Math.max(v, 2),
+  v.toString(),
+  JSON.stringify({ v }),
+  JSON.stringify(v),
+);
+
+let count = o["b" as string as Key];
+const bump = (): void => {
+  count++;
+};
+bump();
+count += 2;
+console.log(count);
+
+// An object read this way is the one `o` holds.
+const items = { a: { n: 1, tags: ["p"] }, b: { n: 2, tags: ["q"] } };
+
+type Field = "n" | "tags";
+
+function change(s: string, f: Field): void {
+  const it = items[s as Key];
+  it.n = 5;
+  it["n"]++;
+  it.tags.push("z");
+  it.tags[0] = "y";
+  items[s as Key].tags[1] += "!";
+  const { n, ...others } = it;
+  console.log(n, others, it[f], { ...it, n: 0 }, [...it.tags], "n" in it, it === items.a);
+  for (const t of it.tags) {
+    console.log(t);
+  }
+}
+
+change("a", "n");
+change("b", "tags");
+console.log(items);
+const ops = { inc: (x: number) => x + 1, dbl: (x: number) => x * 2 };
+type Fn = (x: number) => number;
+const op = ops["dbl" as string as keyof typeof ops];
+const same: Fn = op;
+console.log(op(4), same(5), [1, 2].map(op));

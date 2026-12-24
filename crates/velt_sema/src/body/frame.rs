@@ -201,10 +201,6 @@ pub(crate) struct Frame {
     pub key_locals: FxHashMap<LocalId, std::rc::Rc<str>>,
     /// The `throw`s of a check of Velt's own (`expr/key_casts.rs`), which no program writes.
     pub fault_throws: rustc_hash::FxHashSet<velt_common::Span>,
-    /// The element reads the program tests for `undefined` (`expr/key_tests.rs`).
-    pub tested_reads: rustc_hash::FxHashSet<velt_common::Span>,
-    /// Those it orders (`<`), which take an `undefined` when they read a number or a string.
-    pub ordered_reads: rustc_hash::FxHashSet<velt_common::Span>,
     /// The `const`s declared from an asserted key that hold the string, with the type it is
     /// asserted to where it is used as a key (`expr/key_consts.rs`).
     pub key_consts: FxHashMap<LocalId, std::rc::Rc<velt_syntax::ast::TypeExpr>>,
@@ -504,8 +500,6 @@ impl Frame {
             key_reads: Default::default(),
             key_locals: Default::default(),
             fault_throws: Default::default(),
-            tested_reads: Default::default(),
-            ordered_reads: Default::default(),
             key_consts: Default::default(),
             update_target: false,
             write_target: false,

@@ -82,7 +82,6 @@ impl FnCx<'_, '_> {
                 }
                 self.kept_option_casts
                     .extend(super::expr::tested_init_cast(v, &stmts[i + 1..]));
-                self.note_tested_init(v, &stmts[i + 1..]);
                 if self.key_const_decl(v, s.span, &stmts[i + 1..], out) {
                     continue;
                 }
@@ -109,6 +108,7 @@ impl FnCx<'_, '_> {
 
     pub fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
         let _here = velt_common::ice::at(s.span);
+        self.note_stmt_key_uses(s);
         // `super(args)` only where it runs exactly once on every path (`ctor::super_sites`): a
         // statement of the constructor's body itself, or one per branch of an `if` / `else`;
         // never in a loop, `try` or a branch the other path skips.

@@ -1,9 +1,9 @@
 2
 read true type assertion failed: "zz" is not of type `Key`
 read true type assertion failed: "toString" is not of type `Key`
-3
-sum true type assertion failed: "zz" is not of type `Key`
-sum true type assertion failed: "toString" is not of type `Key`
+[ 2 ]
+list true type assertion failed: "zz" is not of type `Key`
+list true type assertion failed: "toString" is not of type `Key`
 write true type assertion failed: "zz" is not of type `Key`
 write true type assertion failed: "toString" is not of type `Key`
 add true type assertion failed: "zz" is not of type `Key`

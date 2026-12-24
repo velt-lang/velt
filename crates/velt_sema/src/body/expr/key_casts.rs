@@ -2,12 +2,11 @@
 //! assertion and keeps the string, so JavaScript reads `undefined` for a string that names no
 //! field. Velt evaluates the key once, as the string it is, and compares it with every key:
 //!
-//! - a read that finds none is `undefined` where the program takes one: a place whose type has it
-//!   (`const c: number | undefined = o[s as K]`), or a test (`?? d`, `=== undefined`, `?.`,
-//!   `typeof`, a condition; `key_tests`). It is a `V | undefined` then, noted as an open record's
-//!   read is (`record_present`);
-//! - anywhere else it is a `V`, the fields' type, as in TypeScript, and such a read throws a
-//!   `TypeError` that names the key;
+//! - a read that finds none is `undefined`: a `V | undefined` with `V` the fields' type, noted as
+//!   an open record's read is (`record_present`), so that it is a `V` for the program, and a use
+//!   as one throws a `TypeError`;
+//! - where a type is made from the read (`key_tests`) it is a `V`, and one that finds none throws
+//!   that `TypeError` itself, which names the key;
 //! - a write that finds none throws that `TypeError`, since the object can't take a new field;
 //!   Node adds one.
 //!
@@ -124,9 +123,17 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let Some((_, keys, _)) = self.cast_key(index) else {
-            return Err(obj);
+        let keys = match self.cast_key(index) {
+            Some((_, keys, _)) => keys,
+            // A key of a literal type, of an object that a missing key would have given.
+            None if self.f.key_reads.contains_key(&obj.span) => {
+                self.literal_keys(index).unwrap_or_default()
+            }
+            None => return Err(obj),
         };
+        if keys.is_empty() {
+            return Err(obj);
+        }
         let nothing = self.cx.ty.nothing_of(obj.ty).is_some();
         if nothing || !keys.iter().all(|k| self.has_key(obj.ty, k)) {
             return Err(obj);

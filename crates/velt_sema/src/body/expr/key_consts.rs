@@ -1,5 +1,5 @@
 //! `const k = s as keyof typeof o;` whose every use is as a key: `o[k]`, `k in o`, a part of a
-//! template literal, and, where the fields that each `o[k]` may read have one type, a comparison
+//! template literal or an operand of `+`, and, where the fields that each `o[k]` may read have one type, a comparison
 //! with a string or a `switch` with a `default`.
 //!
 //! An assertion of a string to literals checks the string where it is made (`literal_union_cast`)
@@ -227,6 +227,14 @@ impl<'a> Visit<'a> for KeyUses<'_, 'a> {
             }
             A::Binary { op: B::In, lhs, .. } => {
                 self.takes(lhs);
+            }
+            A::Binary {
+                op: B::Add,
+                lhs,
+                rhs,
+            } => {
+                self.takes(lhs);
+                self.takes(rhs);
             }
             A::Template { exprs, .. } => {
                 for x in exprs {
