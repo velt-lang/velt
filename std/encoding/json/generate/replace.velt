@@ -172,6 +172,10 @@ function dispatch(out: Output, model: Model, id: i64, hook: bool, w: Walk): bool
     const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
     out.line(`if (${generic}) { return ${call}; }`);
   }
+  if (t.keepsKeys) {
+    const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
+    out.line(`if (keepsKeys(${v})) { return ${call}; }`);
+  }
   // A class value is walked as its dynamic class, most derived first (as `writeJson` writes it).
   for (let i = (t.subclasses.length as i64) - 1; i >= 0; i--) {
     const s = model.type(t.subclasses[i]);

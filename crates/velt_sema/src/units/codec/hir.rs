@@ -18,7 +18,7 @@ structs! {
     }
     Param { local, ty, mode }
     Capture { outer, inner, mode, share }
-    SpreadLit { sources, finished_later, copied }
+    SpreadLit { sources, finished_later, copied, kept, quiet }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
     ExternFnDef { name, symbol, params, ret, is_async, host, c, is_decorator, span }
@@ -657,7 +657,10 @@ enums! {
         267 => DropMayDispose,
         175 => GeneratorClosing,
         268 => GeneratorDispose,
-        // The next new one is 269 (a tag is a `u16`, #4702).
+        269 => KeepsKeys,
+        270 => KeptKey,
+        271 => SpreadClaims,
+        // The next new one is 272 (a tag is a `u16`, #4702).
     }
 }
 

@@ -263,3 +263,12 @@ export function genericTest(model: Model, t: Type, a: string, b: string): string
   }
   return tests.join(" || ");
 }
+
+/**
+ * The comparison of two objects of which one has keys its type lacks: as the `any` they convert to,
+ * which lists them.
+ */
+export function keptKeysEqual(a: string, b: string, deep: bool): string {
+  const any = `equalDynamic(dynamicOf(${a}), dynamicOf(${b}), ${deep ? "true" : "false"})`;
+  return `if (keepsKeys(${a}) || keepsKeys(${b})) { return ${any}; }`;
+}
