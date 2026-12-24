@@ -74,7 +74,7 @@ function structOf(words: string[], at: i64): Read {
   const fields: GpuField[] = [];
   let next = at + 3;
   let size: i64 = 0;
-  let align: i64 = words[at + 1] == "vec4<f32>" ? 16 : 4;
+  let align: i64 = words[at + 1].startsWith("vec4<") ? 16 : 4;
   for (let k = 0; k < count; k++) {
     const name = words[next];
     const isNumber = ["f32", "i32", "u32"].includes(words[next + 1]);

@@ -227,6 +227,7 @@ impl Look<'_> {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::Ints(_, xs)
+            | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => self.list(xs, cond),
             Expr::Texture(op, _, _, xs) => {
                 let of = self.list(xs, cond);

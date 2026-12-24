@@ -5,6 +5,8 @@
 import type { Mat4f } from "velt/gpu/mat4f";
 import type { Vec2f } from "velt/gpu/vec2f";
 import type { Vec3f } from "velt/gpu/vec3f";
+import type { Vec4b } from "velt/gpu/vec4b";
+import type { Vec4i } from "velt/gpu/vec4i";
 import "velt/lang/math/exp_functions";
 
 /**
@@ -207,15 +209,78 @@ export struct Vec4f {
     const p = typeof by == "number" ? Vec4f.splat(by) : by;
     return { x: this.x ** p.x, y: this.y ** p.y, z: this.z ** p.z, w: this.w ** p.w };
   }
+
+  /** Which parts are the same as those of `o`, or one number. */
+  eq(o: Vec4f): Vec4b;
+  eq(k: f32): Vec4b;
+  eq(o: Vec4f | f32): Vec4b {
+    const v = typeof o == "number" ? Vec4f.splat(o) : o;
+    return { x: this.x == v.x, y: this.y == v.y, z: this.z == v.z, w: this.w == v.w };
+  }
+
+  /** Which parts are another than those of `o`, or one number. */
+  ne(o: Vec4f): Vec4b;
+  ne(k: f32): Vec4b;
+  ne(o: Vec4f | f32): Vec4b {
+    const v = typeof o == "number" ? Vec4f.splat(o) : o;
+    return { x: this.x != v.x, y: this.y != v.y, z: this.z != v.z, w: this.w != v.w };
+  }
+
+  /** Which parts are below those of `o`, or one number. */
+  lt(o: Vec4f): Vec4b;
+  lt(k: f32): Vec4b;
+  lt(o: Vec4f | f32): Vec4b {
+    const v = typeof o == "number" ? Vec4f.splat(o) : o;
+    return { x: this.x < v.x, y: this.y < v.y, z: this.z < v.z, w: this.w < v.w };
+  }
+
+  /** Which parts are not above those of `o`, or one number. */
+  le(o: Vec4f): Vec4b;
+  le(k: f32): Vec4b;
+  le(o: Vec4f | f32): Vec4b {
+    const v = typeof o == "number" ? Vec4f.splat(o) : o;
+    return { x: this.x <= v.x, y: this.y <= v.y, z: this.z <= v.z, w: this.w <= v.w };
+  }
+
+  /** Which parts are above those of `o`, or one number. */
+  gt(o: Vec4f): Vec4b;
+  gt(k: f32): Vec4b;
+  gt(o: Vec4f | f32): Vec4b {
+    const v = typeof o == "number" ? Vec4f.splat(o) : o;
+    return { x: this.x > v.x, y: this.y > v.y, z: this.z > v.z, w: this.w > v.w };
+  }
+
+  /** Which parts are not below those of `o`, or one number. */
+  ge(o: Vec4f): Vec4b;
+  ge(k: f32): Vec4b;
+  ge(o: Vec4f | f32): Vec4b {
+    const v = typeof o == "number" ? Vec4f.splat(o) : o;
+    return { x: this.x >= v.x, y: this.y >= v.y, z: this.z >= v.z, w: this.w >= v.w };
+  }
+
+  /** The parts of `a` where `mask` has them, and those of `b` elsewhere. */
+  static select(mask: Vec4b, a: Vec4f, b: Vec4f): Vec4f {
+    return {
+      x: mask.x ? a.x : b.x,
+      y: mask.y ? a.y : b.y,
+      z: mask.z ? a.z : b.z,
+      w: mask.w ? a.w : b.w,
+    };
+  }
 }
 
-/** The vector of `x`, `y`, `z` and `w`, or of a smaller one and the rest. */
+/** The vector of `x`, `y`, `z` and `w`, of a smaller one and the rest, or of a `Vec4i`'s parts. */
 export function vec4f(x: f32, y: f32, z: f32, w: f32): Vec4f;
 export function vec4f(xyz: Vec3f, w: f32): Vec4f;
 export function vec4f(xy: Vec2f, z: f32, w: f32): Vec4f;
-export function vec4f(a: f32 | Vec2f | Vec3f, b: f32, c?: f32, d?: f32): Vec4f {
+export function vec4f(v: Vec4i): Vec4f;
+export function vec4f(a: f32 | Vec2f | Vec3f | Vec4i, b?: f32, c?: f32, d?: f32): Vec4f {
   if (typeof a == "number") {
-    return { x: a, y: b, z: c ?? 0, w: d ?? 0 };
+    return { x: a, y: b ?? 0, z: c ?? 0, w: d ?? 0 };
+  }
+  if (b == null) {
+    const v = a as Vec4i;
+    return { x: v.x as f32, y: v.y as f32, z: v.z as f32, w: v.w as f32 };
   }
   if (c != null) {
     const xy = a as Vec2f;

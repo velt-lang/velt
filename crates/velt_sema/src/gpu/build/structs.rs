@@ -61,6 +61,9 @@ impl Builder<'_, '_> {
 
     /// The name of a `bool` in a struct, or in one it holds.
     pub(super) fn bool_field(&self, t: Ty) -> Option<String> {
+        if matches!(t, Ty::Bools(_)) {
+            return Some("x".into());
+        }
         let Ty::Struct(s) = t else {
             return None;
         };
@@ -160,7 +163,7 @@ impl Builder<'_, '_> {
     fn field_of(&self, base: Expr, ty: Ty, index: u32) -> Val {
         let s = match ty {
             Ty::Struct(s) => s,
-            Ty::Vec(_) | Ty::Ints(_) => return self.part(base, index),
+            Ty::Vec(_) | Ty::Ints(_) | Ty::Bools(_) => return self.part(base, index),
             Ty::Mat(n) => return super::vectors::column(base, n, index),
             _ => unreachable!("ICE: a field of a number"),
         };

@@ -69,6 +69,7 @@ impl Builder<'_, '_> {
             }
             Ty::Vec(n) => Expr::Vec(n, fields.into_iter().map(|v| v.e).collect()),
             Ty::Ints(n) => Expr::Ints(n, fields.into_iter().map(|v| v.e).collect()),
+            Ty::Bools(n) => Expr::Bools(n, fields.into_iter().map(|v| v.e).collect()),
             Ty::Mat(n) => Expr::Mat(n, fields.into_iter().map(|v| v.e).collect()),
             _ => unreachable!("ICE: a number has no fields"),
         };
@@ -84,6 +85,7 @@ impl Builder<'_, '_> {
         let of = |types: &[(DefId, u8)]| types.iter().find(|t| t.0 == *d).map(|t| t.1);
         let ty = (of(&gpu.vectors).map(Ty::Vec))
             .or_else(|| of(&gpu.ints).map(Ty::Ints))
+            .or_else(|| of(&gpu.masks).map(Ty::Bools))
             .or_else(|| of(&gpu.matrices).map(Ty::Mat))?;
         if let Some(a) = self.cx.adt(*d) {
             self.program.vectors.insert(ty, a.span);
@@ -104,6 +106,11 @@ impl Builder<'_, '_> {
             std_module!(gpu_vec3f) => Ty::Vec(3),
             std_module!(gpu_vec4f) => Ty::Vec(4),
             std_module!(gpu_vec2i) => Ty::Ints(2),
+            std_module!(gpu_vec3i) => Ty::Ints(3),
+            std_module!(gpu_vec4i) => Ty::Ints(4),
+            std_module!(gpu_vec2b) => Ty::Bools(2),
+            std_module!(gpu_vec3b) => Ty::Bools(3),
+            std_module!(gpu_vec4b) => Ty::Bools(4),
             std_module!(gpu_mat3f) => Ty::Mat(3),
             std_module!(gpu_mat4f) => Ty::Mat(4),
             _ => return None,
@@ -118,7 +125,16 @@ impl Builder<'_, '_> {
         self.vector_fn(d).is_some_and(|(name, _)| {
             matches!(
                 name.as_str(),
-                "vec2i" | "vec2f" | "vec3f" | "vec4f" | "splat" | "mat3f" | "mat4f" | "identity"
+                "vec2i"
+                    | "vec3i"
+                    | "vec4i"
+                    | "vec2f"
+                    | "vec3f"
+                    | "vec4f"
+                    | "splat"
+                    | "mat3f"
+                    | "mat4f"
+                    | "identity"
             )
         })
     }
@@ -160,7 +176,7 @@ impl Builder<'_, '_> {
     /// What `d` gives for the arguments `vals`.
     pub(super) fn vector_of(&mut self, d: DefId, vals: Vec<Val>, span: Span) -> Option<R<Val>> {
         let (name, vector) = self.vector_fn(d)?;
-        let (Ty::Vec(n) | Ty::Ints(n) | Ty::Mat(n)) = vector else {
+        let (Ty::Vec(n) | Ty::Ints(n) | Ty::Bools(n) | Ty::Mat(n)) = vector else {
             return None;
         };
         if name == "identity" {
@@ -180,23 +196,42 @@ impl Builder<'_, '_> {
             // The second is a matrix times a vector, a static method of the vector's.
             "[Symbol.mul]" | "static [Symbol.mul]" => Some(BinOp::Mul),
             "[Symbol.div]" => Some(BinOp::Div),
+            "[Symbol.bitAnd]" => Some(BinOp::BitAnd),
+            "[Symbol.bitOr]" => Some(BinOp::BitOr),
+            "eq" => Some(BinOp::Eq),
+            "ne" => Some(BinOp::NotEq),
+            "lt" => Some(BinOp::Lt),
+            "le" => Some(BinOp::LtEq),
+            "gt" => Some(BinOp::Gt),
+            "ge" => Some(BinOp::GtEq),
             _ => None,
         };
         let mut vals = self.at_run_time(vals);
         if let Some(op) = op {
             let [a, b] = <[Val; 2]>::try_from(vals).ok()?;
+            // A comparison has no form with one number.
+            let whole = |v: Val| match (op.compares(), v.ty) {
+                (true, Ty::F32 | Ty::I32) => Val {
+                    e: self.splatted(&v, vector),
+                    ty: vector,
+                    known: None,
+                },
+                _ => v,
+            };
+            let [a, b] = [whole(a), whole(b)];
             if op == BinOp::Div && self.has_zero(&b.e) {
                 return Some(Err(self.division_by_zero(span)));
             }
             // Beside a vector a number is all parts; beside a matrix it would be another product.
             let is_vector = |v: &Val| !matches!(v.ty, Ty::Mat(_));
             let (a, b) = match (self.one_number(&a.e), self.one_number(&b.e)) {
-                (Some(x), None) if is_vector(&b) => (x, b.e),
-                (None, Some(x)) if is_vector(&a) => (a.e, x),
+                (Some(x), None) if is_vector(&b) && !op.compares() => (x, b.e),
+                (None, Some(x)) if is_vector(&a) && !op.compares() => (a.e, x),
                 _ => (a.e, b.e),
             };
             let e = Expr::Binary(op, Box::new(a), Box::new(b));
-            return Some(Ok(value(e, vector)));
+            let ty = self.expr_ty(&e);
+            return Some(Ok(value(e, ty)));
         }
         let first = vals.first()?.clone();
         let rest = vals.split_off(1);
@@ -207,16 +242,21 @@ impl Builder<'_, '_> {
             ("zw", _) => part(2, 2),
             ("xyz", _) => part(0, 3),
             ("pow", [by]) => return Some(self.vector_power(first, by.clone(), n, span)),
+            ("not", _) => value(Expr::Unary(UnOp::Not, Box::new(first.e)), vector),
+            ("select", [a, b]) => value(
+                Expr::Select(Box::new([first.e, a.e.clone(), b.e.clone()])),
+                vector,
+            ),
             ("clamp", [low, high]) => {
                 // The language's own may give the one in the middle where `low` is above `high`.
-                let from = Expr::Builtin(Builtin::Max, vec![first.e, splatted(low, n)]);
+                let from = Expr::Builtin(Builtin::Max, vec![first.e, self.splatted(low, vector)]);
                 value(
-                    Expr::Builtin(Builtin::Min, vec![from, splatted(high, n)]),
+                    Expr::Builtin(Builtin::Min, vec![from, self.splatted(high, vector)]),
                     vector,
                 )
             }
             ("step", [edge]) => value(
-                Expr::Builtin(Builtin::Step, vec![splatted(edge, n), first.e]),
+                Expr::Builtin(Builtin::Step, vec![self.splatted(edge, vector), first.e]),
                 vector,
             ),
             // `t` may be a number there, too.
@@ -239,11 +279,13 @@ impl Builder<'_, '_> {
                     "fract" => (Builtin::Fract, vector),
                     "sqrt" => (Builtin::Sqrt, vector),
                     "exp" => (Builtin::Exp, vector),
+                    "any" => (Builtin::Any, Ty::Bool),
+                    "all" => (Builtin::All, Ty::Bool),
                     "transpose" => (Builtin::Transpose, vector),
                     _ => unreachable!("ICE: velt/gpu's vectors have no `{name}`"),
                 };
                 let mut xs = vec![first.e];
-                xs.extend(rest.iter().map(|v| splatted(v, n)));
+                xs.extend(rest.iter().map(|v| self.splatted(v, vector)));
                 value(Expr::Builtin(f, xs), ty)
             }
         };
@@ -331,6 +373,15 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// `v` as the vector `ty`, a number being all its parts.
+    fn splatted(&self, v: &Val, ty: Ty) -> Expr {
+        match (v.ty, ty) {
+            (Ty::F32, Ty::Vec(n)) => Expr::Vec(n, vec![v.e.clone()]),
+            (Ty::I32, Ty::Ints(n)) => Expr::Ints(n, vec![v.e.clone()]),
+            _ => v.e.clone(),
+        }
+    }
+
     /// Is a part of `e`, a vector of whole numbers, 0 by what is known while compiling?
     fn has_zero(&self, e: &Expr) -> bool {
         let zero = |x: &Expr| {
@@ -352,12 +403,4 @@ fn first_of(vals: &[Val]) -> &Expr {
 
 fn value(e: Expr, ty: Ty) -> Val {
     Val { e, ty, known: None }
-}
-
-/// `v` as a vector of `n` parts, a number being all of them.
-fn splatted(v: &Val, n: u8) -> Expr {
-    match v.ty {
-        Ty::F32 => Expr::Vec(n, vec![v.e.clone()]),
-        _ => v.e.clone(),
-    }
 }
