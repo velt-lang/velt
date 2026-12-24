@@ -88,6 +88,8 @@ struct Known {
     frozen: Holders,
     /// What a value that became an `any` (`Uses::to_any`) may be or hold.
     dynamic: Held,
+    /// The types whose objects a program could tell from a copy ([`Ctx::cast_told`]).
+    told: Holders,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -165,6 +167,7 @@ impl Ctx<'_> {
         let mut known = Known {
             frozen: Holders::default(),
             dynamic: Held::of(&uses.to_any),
+            told: Holders::default(),
         };
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
@@ -186,7 +189,7 @@ impl Ctx<'_> {
                 && !self.may_hold_frozen(t, &mut known);
             let mut fits = may && self.views_as(s, t, (&uses, &mut known, false), &mut seen);
             // With fields of wider types where a copy could be told from the object.
-            if may && !fits && !getter && self.cast_told(s, t) {
+            if may && !fits && !getter && self.cast_told(s, t, &mut known) {
                 seen.clear();
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
             }
