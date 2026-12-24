@@ -163,7 +163,7 @@ impl FnCx<'_, '_> {
 
     /// Is `e` a copy of an element that another may have been moved to (`moved_elements`)? Its
     /// type is what the test left, as a field path's of a local is.
-    fn names_element_copy(&mut self, e: &ast::Expr) -> bool {
+    pub(crate) fn names_element_copy(&mut self, e: &ast::Expr) -> bool {
         (self.named_local(super::switch::cases::strip_parens(e)))
             .is_some_and(|l| self.is_element_copy(l))
     }

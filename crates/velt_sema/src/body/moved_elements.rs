@@ -295,6 +295,10 @@ impl FnCx<'_, '_> {
         if self.is_local_name(&id.name) {
             return false;
         }
+        // `import * as a`: a function of that module.
+        if let Some(m) = self.cx.scopes[self.module].namespaces.get(&id.name) {
+            return self.cx.scopes[*m].is_std;
+        }
         match self.cx.lookup_item_at(self.module, &id.name, id.span) {
             Some(Item::Def(d)) => {
                 let std = |m: usize| self.cx.scopes[m].is_std;

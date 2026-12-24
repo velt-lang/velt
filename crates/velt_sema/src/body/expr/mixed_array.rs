@@ -227,8 +227,9 @@ impl FnCx<'_, '_> {
         let spreads = self.spreads_more(e, elem);
         let nested = nested || spreads;
         // `elem` is only what the first element suggests: a narrowed module variable or field
-        // that a call may have cleared is read as it is (`checked_copies`).
-        if !nested && self.as_is_source(e) {
+        // that a call may have cleared is read as it is (`checked_copies`); a copy of an element
+        // is what its test left, as the first is.
+        if !nested && self.as_is_source(e) && !self.names_element_copy(e) {
             return self.as_is_expr(e, Some(elem), Want::Move);
         }
         if !nested {

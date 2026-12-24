@@ -97,8 +97,9 @@ impl FnCx<'_, '_> {
         let span = e.span;
         // A view of a nothing (`null!`) gives `undefined` where that fits (nothing_slot.rs).
         let fits = self.undefined_fits(exp, span);
-        let s = self.link_object(object, fits, |s| s.test_operand(object, None, Want::Borrow));
-        let s = match self.takes_undefined(exp, span) {
+        let takes = self.takes_undefined(exp, span);
+        let s = self.link_object(object, fits, |s| s.chain_operand_of(object, takes));
+        let s = match takes {
             true => self.missing_option(s),
             false => s,
         };

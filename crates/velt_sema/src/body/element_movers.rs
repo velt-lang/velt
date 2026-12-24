@@ -8,6 +8,10 @@
 //! isn't the program's (but for std's below), or names one of the program's that may. Functions
 //! that share a name share the answer, and a name that also stands for something else (a
 //! parameter, a field) may be any function when it is called.
+//!
+//! What names don't settle counts as code that may: a member read by a key or by a spread may be
+//! any getter ([`ACCESSORS`]), and what is walked (`for (const x of it)`, `[...it]`, `const [a] =
+//! it`) any generator of the program ([`WALKED`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_syntax::ast::{self, ExprKind as E};
@@ -68,6 +72,12 @@ const OBJECTS: &[&str] = &["Math", "Number", "String", "console"];
 /// Methods that run without being named: where a value is converted or written.
 const UNNAMED: &[&str] = &["toJSON", "toString", "valueOf"];
 
+/// Stands for the program's getters and setters among the names.
+const ACCESSORS: &str = "<accessors>";
+
+/// Stands for the program's generators and its methods named by a symbol.
+const WALKED: &str = "<walked>";
+
 /// The functions that may move elements ([module docs](self)), by name.
 #[derive(Clone, Default)]
 pub(crate) struct Movers {
@@ -98,7 +108,13 @@ impl Movers {
                 visit::walk_module(&m.ast, &mut names);
             }
         }
-        let Names { fns, other, proxy } = names;
+        let Names {
+            fns,
+            other,
+            accessors,
+            walked,
+            proxy,
+        } = names;
         let mut may: FxHashSet<&str> = FxHashSet::default();
         let mut users: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
         for (name, code) in &fns {
@@ -106,14 +122,20 @@ impl Movers {
             let std = |n: &&str| !other.contains(*n) && cx.prelude.contains_key(*n);
             let quiet = |n: &&str| !other.contains(*n) && QUIET.contains(n);
             if code.moves
+                || !code.given.is_subset(&code.own)
                 || code.plain.iter().any(|n| other.contains(*n))
                 || code.called.iter().any(|n| unknown(n) && !std(n))
                 || code.methods.iter().any(|n| unknown(n) && !quiet(n))
             {
                 may.insert(name);
             }
-            for n in code.named.iter().filter(|n| fns.contains_key(**n)) {
+            for n in &code.named {
                 users.entry(n).or_default().push(name);
+            }
+        }
+        for (group, members) in [(ACCESSORS, &accessors), (WALKED, &walked)] {
+            for n in members {
+                users.entry(n).or_default().push(group);
             }
         }
         let mut next: Vec<&str> = may.iter().copied().collect();
@@ -121,13 +143,7 @@ impl Movers {
             let new = users.get(n).into_iter().flatten().filter(|u| may.insert(u));
             next.extend(new.copied());
         }
-        // `[Symbol.iterator]`: a loop runs it, and the `next` of what it returns.
-        let symbol = |n: &str| !n.chars().all(|c| c.is_alphanumeric() || "_$#".contains(c));
-        let iterates = fns.keys().any(|n| symbol(n));
-        let any = proxy
-            || may
-                .iter()
-                .any(|n| UNNAMED.contains(n) || symbol(n) || iterates && *n == "next");
+        let any = proxy || UNNAMED.iter().any(|n| may.contains(n));
         Self {
             fns: fns
                 .keys()
@@ -157,6 +173,9 @@ struct Code<'a> {
     methods: FxHashSet<&'a str>,
     /// The objects and methods taken for std's by their names.
     plain: FxHashSet<&'a str>,
+    /// The variables it declares, and those it gives another value.
+    own: FxHashSet<&'a str>,
+    given: FxHashSet<&'a str>,
 }
 
 /// The functions of a module, and what its other names are.
@@ -164,6 +183,8 @@ struct Code<'a> {
 struct Names<'a> {
     fns: FxHashMap<&'a str, Code<'a>>,
     other: FxHashSet<&'a str>,
+    accessors: FxHashSet<&'a str>,
+    walked: FxHashSet<&'a str>,
     proxy: bool,
 }
 
@@ -240,6 +261,9 @@ impl<'a> Visit<'a> for Names<'a> {
             }
             ast::ItemKind::Struct(t) | ast::ItemKind::Class(t) => {
                 self.other.insert(&t.name.name);
+                for m in t.methods.iter().filter(|m| m.is_getter || m.is_setter) {
+                    self.accessors.insert(&m.decl.sig.name.name);
+                }
                 for f in &t.fields {
                     match &f.default {
                         Some(e) => self.value(&f.name.name, e),
@@ -253,16 +277,24 @@ impl<'a> Visit<'a> for Names<'a> {
                 let names = i.names.iter().filter_map(|n| n.alias.as_ref());
                 (self.other).extend(names.map(|a| a.name.as_str()));
             }
+            ast::ItemKind::Extend(x) => {
+                for m in x.methods.iter().filter(|m| m.is_getter || m.is_setter) {
+                    self.accessors.insert(&m.decl.sig.name.name);
+                }
+            }
             _ => {}
         }
     }
 
     fn function(&mut self, sig: &'a ast::FnSig, body: &'a ast::Block) {
-        let code = self.fns.entry(&sig.name.name).or_default();
-        for p in &sig.params {
-            p.default.iter().for_each(|e| visit::walk_expr(e, code));
-            p.pattern.iter().for_each(|p| visit::walk_pattern(p, code));
+        // `[Symbol.iterator]`, and the `next` of what it gives.
+        let name = sig.name.name.as_str();
+        if sig.is_generator || name.starts_with('[') || name == "next" {
+            self.walked.insert(name);
         }
+        let code = self.fns.entry(name).or_default();
+        code.params(sig);
+        (sig.params.iter().flat_map(|p| &p.default)).for_each(|e| visit::walk_expr(e, code));
         visit::walk_block(body, code);
         for p in &sig.params {
             self.other.insert(&p.name.name);
@@ -317,17 +349,30 @@ impl<'a> Visit<'a> for Code<'a> {
             E::Member { prop, .. } => {
                 self.named.insert(&prop.name);
             }
+            E::Index { index, .. } if !matches!(index.kind, E::Lit(ast::Lit::Int { .. })) => {
+                self.named.insert(ACCESSORS);
+            }
+            E::Spread(_) => {
+                self.named.insert(WALKED);
+            }
             E::Object(props) | E::StructLit { props, .. } => {
                 for p in props {
-                    if let ast::ObjectProp::Shorthand(k) = p {
-                        self.named.insert(&k.name);
+                    match p {
+                        ast::ObjectProp::Shorthand(k) => {
+                            self.named.insert(&k.name);
+                        }
+                        ast::ObjectProp::Spread(_) => {
+                            self.named.insert(ACCESSORS);
+                        }
+                        _ => {}
                     }
                 }
             }
             E::Arrow { params, .. } => {
                 for p in params {
+                    self.own.insert(&p.name.name);
                     p.default.iter().for_each(|e| visit::walk_expr(e, self));
-                    p.pattern.iter().for_each(|p| visit::walk_pattern(p, self));
+                    p.pattern.iter().for_each(|p| self.pattern(p));
                 }
             }
             E::Call { callee, args, .. } => self.call(callee, args),
@@ -335,19 +380,16 @@ impl<'a> Visit<'a> for Code<'a> {
             E::New { class, .. } => match &class.kind {
                 ast::TypeExprKind::Named { path, .. } if path.len() == 1 => {
                     self.called.insert(&path[0].name);
+                    // `new Set(it)`
+                    self.named.insert(WALKED);
                 }
                 _ => self.moves = true,
             },
-            // A number or a string goes on as one; anything else may be an array.
-            E::Assign { op, target, .. } => {
-                self.moves |= super::moved_elements::writes_element(target)
-                    || op.is_none() && !matches!(target.kind, E::Ident(_));
-            }
+            E::Assign { op, target, value } => self.assign(*op, target, value),
             E::Update { target, .. } => {
                 self.moves |= super::moved_elements::writes_element(target);
             }
             E::Await(_)
-            | E::Yield { .. }
             | E::Jsx(_)
             | E::Unsafe(_)
             | E::Unary {
@@ -365,18 +407,83 @@ impl<'a> Visit<'a> for Code<'a> {
                 pattern, is_await, ..
             } => {
                 self.moves |= is_await;
-                visit::walk_pattern(pattern, self);
+                self.named.insert(WALKED);
+                self.pattern(pattern);
             }
+            ast::StmtKind::Try {
+                catch: Some((Some(p), _)),
+                ..
+            } => self.pattern(p),
             _ => {}
         }
     }
 
     fn var_decl(&mut self, v: &'a ast::VarDecl) {
-        visit::walk_pattern(&v.pattern, self);
+        self.pattern(&v.pattern);
+    }
+
+    fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
+        self.params(sig);
     }
 }
 
 impl<'a> Code<'a> {
+    fn params(&mut self, sig: &'a ast::FnSig) {
+        for p in &sig.params {
+            self.own.insert(&p.name.name);
+            p.pattern.iter().for_each(|p| self.pattern(p));
+        }
+    }
+
+    /// The variables `p` declares, the members it reads, and its defaults.
+    fn pattern(&mut self, p: &'a ast::Pattern) {
+        use ast::PatternKind as P;
+        match &p.kind {
+            P::Ident(id) => {
+                self.own.insert(&id.name);
+            }
+            P::Wildcard => {}
+            P::Object { fields, rest } => {
+                for (k, p) in fields {
+                    self.named.insert(&k.name);
+                    self.pattern(p);
+                }
+                if let Some(r) = rest {
+                    self.own.insert(&r.name);
+                    self.named.insert(ACCESSORS);
+                }
+            }
+            P::Array { elems, rest } => {
+                self.named.insert(WALKED);
+                elems.iter().for_each(|p| self.pattern(p));
+                self.own.extend(rest.iter().map(|r| r.name.as_str()));
+            }
+            P::Default { pattern, value } => {
+                self.pattern(pattern);
+                visit::walk_expr(value, self);
+            }
+        }
+    }
+
+    /// `target op= value`: another element, or another array in a variable declared elsewhere or in
+    /// a field. A number, a string or a boolean is none.
+    fn assign(&mut self, op: Option<ast::BinaryOp>, target: &'a ast::Expr, value: &'a ast::Expr) {
+        use ast::BinaryOp as B;
+        self.moves |= super::moved_elements::writes_element(target);
+        let kept = match op {
+            Some(op) => !matches!(op, B::And | B::Or | B::Nullish),
+            None => is_plain(value),
+        };
+        match &target.kind {
+            _ if kept => {}
+            E::Ident(id) => {
+                self.given.insert(&id.name);
+            }
+            // A member, or a pattern, which reads the members it names.
+            _ => self.moves = true,
+        }
+    }
+
     fn call(&mut self, callee: &'a ast::Expr, args: &'a [ast::Expr]) {
         match &callee.kind {
             E::Paren(x) | E::NonNull(x) => self.call(x, args),
@@ -411,5 +518,18 @@ impl<'a> Code<'a> {
             }
             _ => self.moves = true,
         }
+    }
+}
+
+/// Is the value of `e` a number, a string or a boolean, whatever is in it?
+fn is_plain(e: &ast::Expr) -> bool {
+    use ast::{BinaryOp as B, Lit, UnaryOp as U};
+    match &e.kind {
+        E::Paren(x) => is_plain(x),
+        E::Lit(l) => !matches!(l, Lit::Null | Lit::Undefined),
+        E::Template { .. } | E::InstanceOf { .. } | E::Update { .. } => true,
+        E::Unary { op, .. } => !matches!(op, U::Void),
+        E::Binary { op, .. } => !matches!(op, B::And | B::Or | B::Nullish),
+        _ => false,
     }
 }

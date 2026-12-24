@@ -1,0 +1,164 @@
+// check: no leaks
+// A tested element whose array a function changes in a way its names don't show: a logical
+// assignment, a getter read by a pattern or by a key, a generator that is walked, a variable that a
+// closure gives another array.
+type Q = (string | null)[];
+
+class H {
+  constructor(public items: Q) {}
+  get step(): number {
+    this.items.shift();
+    return 1;
+  }
+  swap(): void {
+    this.items &&= [null];
+  }
+}
+
+const mk = (): Q => ["a string", null];
+
+function logical(q: H): void {
+  q.items &&= [null];
+}
+
+function renamed(q: H): number {
+  const { step: k } = q;
+  return k;
+}
+
+function keyed(q: H): number {
+  return q["step"];
+}
+
+function byKey(q: H, k: "step"): number {
+  return q[k];
+}
+
+function* g(q: Q): Generator<number> {
+  yield 1;
+  q.shift();
+  yield 2;
+}
+
+function drain(q: Q, it: Generator<number>): void {
+  for (const x of it) {
+    void x;
+  }
+}
+
+function drainSpread(q: Q, it: Generator<number>): number {
+  return [...it].length;
+}
+
+function drainSet(q: Q, it: Generator<number>): number {
+  return new Set(it).size;
+}
+
+function drainPattern(q: Q, it: Generator<number>): number {
+  const [a, b] = it;
+  return a;
+}
+
+function t1(): void {
+  const h = new H(mk());
+  if (h.items[0] !== null) {
+    logical(h);
+    const v = h.items[0];
+    console.log("1", { v });
+  }
+}
+
+function t2(): void {
+  const h = new H(mk());
+  if (h.items[0] !== null) {
+    h.swap();
+    const v = h.items[0];
+    console.log("2", { v });
+  }
+}
+
+function t3(): void {
+  const h = new H(mk());
+  if (h.items[0] !== null) {
+    renamed(h);
+    const v = h.items[0];
+    console.log("3", { v });
+  }
+}
+
+function t4(): void {
+  const h = new H(mk());
+  if (h.items[0] !== null) {
+    keyed(h);
+    const v = h.items[0];
+    console.log("4", { v });
+  }
+}
+
+function t5(): void {
+  const h = new H(mk());
+  if (h.items[0] !== null) {
+    byKey(h, "step");
+    const v = h.items[0];
+    console.log("5", { v });
+  }
+}
+
+function t6(): void {
+  const q = mk();
+  if (q[0] !== null) {
+    drain(q, g(q));
+    const v = q[0];
+    console.log("6", { v });
+  }
+}
+
+function t7(): void {
+  const q = mk();
+  if (q[0] !== null) {
+    drainSpread(q, g(q));
+    const v = q[0];
+    console.log("7", { v });
+  }
+}
+
+function t8(): void {
+  const q = mk();
+  if (q[0] !== null) {
+    drainSet(q, g(q));
+    const v = q[0];
+    console.log("8", { v });
+  }
+}
+
+function t9(): void {
+  const q = mk();
+  if (q[0] !== null) {
+    drainPattern(q, g(q));
+    const v = q[0];
+    console.log("9", { v });
+  }
+}
+
+function t10(): void {
+  let ys = mk();
+  const reset = (q: Q): void => {
+    ys = [null];
+  };
+  if (ys[0] !== null) {
+    reset(ys);
+    const v = ys[0];
+    console.log("10", { v });
+  }
+}
+
+t1();
+t2();
+t3();
+t4();
+t5();
+t6();
+t7();
+t8();
+t9();
+t10();
