@@ -278,6 +278,6 @@ impl FnCx<'_, '_> {
             mark.rollback(self.cx);
             self.restore_trial_frames(frames);
         }
-        self.mixed_elem(e, first)
+        self.mixed_elem(e, first, true)
     }
 }

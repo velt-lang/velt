@@ -121,7 +121,7 @@ impl Ctx<'_> {
     /// written: an alias that names another twice, which names a third twice, … doubled the
     /// work at each (#5969). Not one that reported something (at each use), that waits for a
     /// type parameter, that meets itself, or that is part of a recursive union without members
-    /// yet.
+    /// yet. `Kind | string` is another type where enums are kept (`union_keeping_enums`).
     fn alias_once(&mut self, a: u32, args: Vec<TyId>, span: Span) -> TyId {
         let state = &mut self.type_level;
         if state.expanded.modules != self.modules.len() {
@@ -135,13 +135,14 @@ impl Ctx<'_> {
         if !same {
             return self.alias_body(a, args, span);
         }
-        let key = (a, args.clone());
-        if let Some(&t) = self.type_level.expanded.types.get(&key) {
-            return t;
+        let key = (a, self.type_level.keeps_enums, args.clone());
+        if let Some((t, sites)) = self.type_level.expanded.types.get(&key) {
+            self.fn_sites.add_resolved(sites);
+            return *t;
         }
         let (reported, met) = (self.diags.len(), self.type_level.expanded.self_uses);
         let open = std::mem::replace(&mut self.type_level.open_union, false);
-        let t = self.alias_body(a, args, span);
+        let (t, sites) = self.resolving_sites(|cx| cx.alias_body(a, args, span));
         let lost = std::mem::replace(&mut self.type_level.open_union, open);
         self.type_level.open_union |= lost;
         let as_anywhere = !lost
@@ -150,7 +151,7 @@ impl Ctx<'_> {
             && !self.has_type_params(t)
             && !self.ty.has_error(t);
         if as_anywhere {
-            self.type_level.expanded.types.insert(key, t);
+            self.type_level.expanded.types.insert(key, (t, sites));
         }
         t
     }

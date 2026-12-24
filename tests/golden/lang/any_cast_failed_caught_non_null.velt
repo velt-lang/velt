@@ -1,0 +1,104 @@
+// check: no leaks
+// A conversion out of `any` that fails, a call through `any` that finds no function and a write to
+// a frozen object reach the `catch` around them where the `try` holds a `!` too, and the function
+// goes on after it (#6078). Node checks no conversion; it raises the other two the same.
+interface Pair {
+  go(): string;
+  x(): number;
+}
+
+const half: any = { go: () => "g" };
+const text: any = "s";
+const missing: any = { a: 1 };
+
+// The value of a map literal, read back with `!`.
+function literal(): void {
+  try {
+    const m = new Map<string, Pair>([["a", half as Pair]]);
+    const r = m.get("a")!;
+    console.log(m.size, r.go());
+  } catch (e) {
+    console.log("literal", String(e));
+  }
+}
+
+// A `!` in a branch before the conversion, and one after it.
+function around(m: Map<string, number>, first: boolean): void {
+  try {
+    const before = first ? m.get("a")! : 0;
+    const n = text as number;
+    const after = m.get("b")!;
+    console.log(before, n, after);
+  } catch (e) {
+    console.log("around", String(e));
+  }
+  console.log(m.size);
+}
+
+function lists(xs: (string | null)[]): void {
+  const own = ["x", "y"];
+  try {
+    const last = own.pop()!;
+    const n = text as number;
+    console.log(last, xs[0]!, own.find((s) => s === "x")!, n);
+  } catch (e) {
+    console.log("lists", String(e));
+  }
+  console.log(own.join());
+}
+
+// `as` of a value that may be missing tests it as `!` does.
+function asserted(m: Map<string, number>): void {
+  try {
+    const n = m.get("a") as number;
+    console.log(n, text as boolean);
+  } catch (e) {
+    console.log("asserted", String(e));
+  }
+}
+
+function called(m: Map<string, number>): void {
+  try {
+    console.log(missing.nope(m.get("a")!));
+  } catch (e) {
+    console.log("called", String(e));
+  }
+}
+
+function frozen(m: Map<string, number>): void {
+  const p: { a: number } = { a: 1 };
+  Object.freeze(p);
+  try {
+    p.a = m.get("b")!;
+    console.log("written");
+  } catch (e) {
+    console.log("frozen", (e as Error).name);
+  }
+  console.log(p.a);
+}
+
+// Nothing fails: the `try` goes on, in a loop too.
+function fine(m: Map<string, number>): void {
+  let sum = 0;
+  for (const k of ["a", "b"]) {
+    try {
+      sum += m.get(k)! + (missing.a as number);
+    } catch (e) {
+      console.log("fine", String(e));
+    }
+  }
+  console.log("sum", sum);
+}
+
+const m = new Map([
+  ["a", 1],
+  ["b", 2],
+]);
+literal();
+around(m, true);
+around(m, false);
+lists(["z"]);
+asserted(m);
+called(m);
+frozen(m);
+fine(m);

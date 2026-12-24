@@ -246,6 +246,7 @@ impl FnLower<'_, '_> {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             ice("new of a non-class type")
         };
+        self.cycle_safepoint(ty);
         let obj = self.alloc_object_raw(ty);
         self.own_half_built(obj.clone(), ty);
         let ctor = self.cx.adt_def(d).ctor;
@@ -269,7 +270,7 @@ impl FnLower<'_, '_> {
             // in place, it is dropped after the statement.
             super::instance_unions::VariantAt::Whole => {
                 let v = self.consume(&args[0]);
-                if self.dead() || !self.cx.needs_drop(ty) {
+                if self.dead() || !self.cx.tracked(ty) {
                     return v;
                 }
                 let vt = self.cx.ty(ty);
@@ -377,7 +378,10 @@ impl FnLower<'_, '_> {
                 None => self.own_value(v, ty),
             },
             Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
-            _ => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            _ => match self.wrap_some_nothing(v.clone(), it, ty) {
+                Some(o) => o,
+                None => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            },
         }
     }
 
@@ -426,6 +430,9 @@ impl FnLower<'_, '_> {
             )
             && self.any_unpacks(cty);
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
+            return r;
+        }
+        if let Some(r) = self.str_lit_to_dyn(e, impl_index, ty) {
             return r;
         }
         let v = self.consume(e);

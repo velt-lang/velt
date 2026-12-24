@@ -113,8 +113,10 @@ impl<'h> Cx<'h> {
     /// `{ a: U }` at `U = string` is the generic anonymous def applied to `[string]`, while a
     /// written `{ a: string }` is a def of its own. Sema canonicalizes the types it computes
     /// (velt_sema `anon.rs`), but instantiating a generic body happens here. The type of a shape
-    /// is sema's concrete def of it when there is one, else the first one seen. The forms have
-    /// the same layout; this keeps them one type, so values flow between them unconverted.
+    /// is sema's concrete def of it when there is one, else the first one seen. A concrete def
+    /// is one of the forms too: its fields may name a generic instance that has a concrete def
+    /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). The forms have the same
+    /// layout; this keeps them one type, so values flow between them unconverted.
     pub(super) fn canon(&mut self, t: TyId) -> TyId {
         if let Some(c) = self.anon.memo.get(t) {
             return c;
@@ -165,10 +167,12 @@ impl<'h> Cx<'h> {
         let mut out = self.intern(k);
         if let TyKind::Adt(d, args) = self.kind(out) {
             let anon = match self.hir.def(d) {
-                hir::Def::Adt(a) if a.kind == AdtKind::Anon && !args.is_empty() => Some(a),
+                hir::Def::Adt(a) if a.kind == AdtKind::Anon => Some(a),
                 _ => None,
             };
-            if let Some(a) = anon.filter(|_| !self.reaches_itself(d)) {
+            if let Some(t) = self.recursive_shape(d, &args, out) {
+                out = t;
+            } else if let Some(a) = anon.filter(|_| !self.reaches_itself(d)) {
                 // The optional and presence flags are part of the shape: `{ a?: T }` and
                 // `{ a: T | null }` print and serialize differently, and `{ a?: T | null }` also
                 // has a presence flag in its layout.
@@ -200,13 +204,14 @@ impl<'h> Cx<'h> {
     /// (`interface List<T> { tail?: List<T> }`, #376)? Its instances stay as they are, as in
     /// sema (velt_sema `anon.rs`): canonicalizing one would canonicalize its own fields without
     /// end.
-    fn reaches_itself(&mut self, d: DefId) -> bool {
+    pub(super) fn reaches_itself(&mut self, d: DefId) -> bool {
         if let Some(&r) = self.anon.recursive.get(&d) {
             return r;
         }
         let hir = self.hir;
         let fields = |x: DefId| match hir.def(x) {
             hir::Def::Adt(a) if a.kind == AdtKind::Anon => a.fields.iter().map(|f| f.ty).collect(),
+            hir::Def::Enum(e) if e.is_union => e.variants.iter().map(|v| v.payload[0]).collect(),
             _ => vec![],
         };
         let mut seen = FxHashSet::default();
@@ -225,7 +230,7 @@ impl<'h> Cx<'h> {
                     stack.extend(fields(x));
                     stack.extend(args);
                 }
-                TyKind::Tuple(es) => stack.extend(es),
+                TyKind::Tuple(es) | TyKind::Op(_, es) => stack.extend(es),
                 TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => stack.push(e),
                 TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
                     stack.extend([a, b]);
@@ -404,6 +409,10 @@ impl<'h> Cx<'h> {
 
     /// Does a value of this type own resources that must be released (drop glue)?
     pub(super) fn needs_drop(&mut self, t: TyId) -> bool {
+        crate::lower::record::answer("needs_drop", t, || self.find_needs_drop(t))
+    }
+
+    fn find_needs_drop(&mut self, t: TyId) -> bool {
         let t = self.ph_rep(t);
         if let Some(&b) = self.lay.drop_memo.get(&t) {
             return b;
@@ -652,6 +661,9 @@ impl<'h> Cx<'h> {
     }
 }
 
+/// A field of a shape: its name, canonical type, and optional and presence flags.
+pub(super) type ShapeField = (String, TyId, bool, bool);
+
 /// Canonical anonymous object types (`Cx::canon`).
 #[derive(Default)]
 pub(super) struct AnonShapes {
@@ -662,6 +674,8 @@ pub(super) struct AnonShapes {
     pub(super) union_reps: FxHashMap<Vec<TyId>, TyId>,
     /// Anonymous defs that reach themselves through fields (`Cx::reaches_itself`).
     recursive: FxHashMap<DefId, bool>,
+    /// The generic instances that reach themselves, by shape (`Cx::recursive_shape`).
+    pub(super) recursive_shapes: FxHashMap<Vec<ShapeField>, TyId>,
     /// `hir::Program::type_ops` by canonical arguments (`Cx::reduce_op`), built on first miss.
     ops: Option<FxHashMap<TyId, TyId>>,
 }

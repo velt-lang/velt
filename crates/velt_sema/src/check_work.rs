@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 // Counted with a plain load and store, not an atomic add: the expression count is taken once per
 // expression checked, where a locked add would cost more than the rest of the bookkeeping. Checks
-// running at the same time may lose counts; the scaling tests run one check at a time.
+// running at the same time may lose counts; the scaling tests run one check at a time. The move
+// check runs a program's functions at the same time (par.rs), so its two counts add atomically
+// (`add_shared`): they are few, once per pass over a loop or branch.
 static TYPE_SEARCH: AtomicU64 = AtomicU64::new(0);
 static CLOSURE_CHECKS: AtomicU64 = AtomicU64::new(0);
 static EXPR_CHECKS: AtomicU64 = AtomicU64::new(0);
@@ -36,6 +38,11 @@ static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
     counter.store(counter.load(Ordering::Relaxed) + n, Ordering::Relaxed);
+}
+
+/// As [`add`], for work that threads of one check do at the same time: none is lost.
+fn add_shared(counter: &AtomicU64, n: u64) {
+    counter.fetch_add(n, Ordering::Relaxed);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -94,7 +101,7 @@ pub(crate) fn add_local_closure_steps(n: u64) {
 
 /// Adds `n` entries of the move check's state that a pass over a loop started from (`moves`).
 pub(crate) fn add_move_loop_state(n: u64) {
-    add(&MOVE_LOOP_STATE, n);
+    add_shared(&MOVE_LOOP_STATE, n);
 }
 
 /// Counts one resolution of a type alias's body (`alias_expand`).
@@ -109,7 +116,7 @@ pub(crate) fn add_move_pass() {
 
 /// Adds `n` entries of the move check's state copied for a branch (`moves`).
 pub(crate) fn add_move_branch_state(n: u64) {
-    add(&MOVE_BRANCH_STATE, n);
+    add_shared(&MOVE_BRANCH_STATE, n);
 }
 
 /// Adds `n` locals of a function copied to undo a trial (`FnCx::trial_frames`).
@@ -198,5 +205,30 @@ pub fn check_work() -> CheckWork {
         trial_locals: TRIAL_LOCALS.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
         guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The threads of one move check lose no counts: a scaling test that compares two of them
+    /// failed by chance when they did.
+    #[test]
+    fn threads_counting_at_once_lose_nothing() {
+        const EACH: u64 = 100_000;
+        let start = super::check_work();
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..EACH {
+                        super::add_move_loop_state(1);
+                        super::add_move_branch_state(1);
+                    }
+                });
+            }
+        });
+        // Other tests of this process may count too.
+        let end = super::check_work();
+        assert!(end.move_loop_state - start.move_loop_state >= 4 * EACH);
+        assert!(end.move_branch_state - start.move_branch_state >= 4 * EACH);
     }
 }

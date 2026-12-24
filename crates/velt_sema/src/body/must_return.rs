@@ -5,7 +5,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::{FnCx, Want};
-use crate::hir;
+use crate::hir::{self, TyId};
 
 impl FnCx<'_, '_> {
     /// "must return a value on every path" for non-void functions. A function whose result may
@@ -93,4 +93,37 @@ fn end_with(value: hir::Expr, block: &mut hir::Block) {
         span: value.span,
         kind: hir::StmtKind::Return(Some(value)),
     });
+}
+
+impl FnCx<'_, '_> {
+    /// A function declared to return `never` must not reach its end, as in TypeScript
+    /// (TS2534): its callers take it as never returning, so a reachable end would return where
+    /// nothing follows. Reports it; whether it did.
+    pub(super) fn never_end_reachable(
+        &mut self,
+        name: &str,
+        ret: TyId,
+        span: Span,
+        block: &hir::Block,
+    ) -> bool {
+        // An `async` one too (`Promise<never>`, `ret` its value type): awaited, it is taken as
+        // never settling, so code after the `await` is unreachable (#4357). As in TypeScript, an
+        // `await` of another never-settling promise doesn't end the body (#4382).
+        let reachable = ret == self.cx.ty.never
+            && self.f.yield_ty.is_none()
+            && !crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals);
+        if reachable {
+            let short = name.rsplit("::").next().unwrap_or(name);
+            self.cx.error(
+                Diagnostic::error(
+                    format!(
+                        "function `{short}` returns `never`, so it cannot have a reachable end point"
+                    ),
+                    span,
+                )
+                .with_note("throw, loop forever or call a `never` function on every path"),
+            );
+        }
+        reachable
+    }
 }

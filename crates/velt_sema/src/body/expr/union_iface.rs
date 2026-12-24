@@ -25,7 +25,7 @@ impl FnCx<'_, '_> {
         let Some(members) = self.cx.union_members(recv.ty) else {
             return Err(recv);
         };
-        let live: Vec<TyId> = match self.narrowed_variants(&recv) {
+        let live: Vec<TyId> = match self.typed_variants(&recv) {
             Some(vs) => vs.iter().map(|&v| members[v as usize]).collect(),
             None => members,
         };
@@ -60,6 +60,17 @@ impl FnCx<'_, '_> {
         let pick = self
             .cx
             .pick_iface(first, vec![name.to_string()], false, self.module, span);
+        // A class that doesn't implement it has its own method called
+        // ([`Self::union_member_call`]): where the program makes a `Proxy`, it would convert as a
+        // view (`assignable_view`), which has no method to call.
+        if let TyKind::Dyn(d, _) = *self.cx.ty.kind(pick) {
+            let own = |s: &mut Self, m: TyId| {
+                s.cx.class_of(m).is_some() && s.cx.find_impl(m, d).is_none()
+            };
+            if live.iter().any(|&m| own(self, m)) {
+                return Err(recv);
+            }
+        }
         self.union_to_common(recv, pick)
     }
 
@@ -120,7 +131,7 @@ impl FnCx<'_, '_> {
         let Some(members) = self.cx.union_members(recv.ty) else {
             return Err(recv);
         };
-        let narrowed = self.narrowed_variants(&recv);
+        let narrowed = self.typed_variants(&recv);
         let live: Vec<TyId> = match &narrowed {
             Some(vs) => vs.iter().map(|&v| members[v as usize]).collect(),
             None => members,

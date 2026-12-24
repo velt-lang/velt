@@ -343,6 +343,7 @@ impl FnCx<'_, '_> {
     /// A spread source that is not an array: an iterable (`[...gen()]`), else an error.
     fn spread_iterable(&mut self, h: hir::Expr, inner: &ast::Expr) -> Option<Consumable> {
         let h = self.unbrand(h);
+        let h = self.widen_str_literals(h);
         let h = match self.drained(h) {
             Ok(values) => {
                 let elem = self.cx.ty.array_elem(values.ty)?;
