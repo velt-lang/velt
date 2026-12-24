@@ -216,7 +216,7 @@ impl FnCx<'_, '_> {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
-        let h = match self.class_bound_value(h, exp) {
+        let h = match (self.class_bound_value(h, exp)).or_else(|h| self.exact_bound_value(h, exp)) {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
@@ -335,7 +335,7 @@ impl FnCx<'_, '_> {
             h.ty = exp;
             return Ok(h);
         }
-        if self.widens_promise(h.ty, exp) {
+        if self.widens_promise(h.ty, exp) || self.rejects_any_call(&h, exp) {
             let span = h.span;
             let call = H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
@@ -462,6 +462,9 @@ impl FnCx<'_, '_> {
                 }
                 None => {}
             }
+        }
+        if self.adapting && super::iface_adapt::has_member(self.cx, h.ty, exp) {
+            return self.union_as_member(h, exp);
         }
         if let Some(inner) = self.cx.ty.opt_payload(exp) {
             if self.cx.ty.opt_payload(h.ty).is_some()
@@ -622,21 +625,6 @@ impl FnCx<'_, '_> {
         // value, so it is a promise of any value type, as in TypeScript (#3644).
         let value = x == y || self.cx.ty.is_bottom(x);
         value && (e != f || x != y) && self.cx.error_outside(Some(f), Some(e)).is_none()
-    }
-
-    fn upcast(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
-        let mut cur = h.ty;
-        for _ in 0..64 {
-            match self.cx.base_of(cur) {
-                Some(b) if b == exp => {
-                    let span = h.span;
-                    return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
-                }
-                Some(b) => cur = b,
-                None => break,
-            }
-        }
-        Err(h)
     }
 
     fn dyn_value(
