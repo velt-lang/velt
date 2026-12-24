@@ -11,7 +11,8 @@
 //! 3. the same along the names of members;
 //! 4. for a value that reaches an error in a way the walk does not see: with every `f32` of the
 //!    program kept, and each one joined with a number read as one; then without the reads, which
-//!    is how a program was checked before there were any.
+//!    is how a program was checked before there were any;
+//! 5. with the mixed array literals `as const` as tuples, and what the first asks for.
 
 use velt_common::Span;
 
@@ -31,6 +32,7 @@ enum Step {
     Flow(Reach),
     All,
     AllAlone,
+    Tuples,
     Done,
 }
 
@@ -44,12 +46,15 @@ pub(crate) struct Retries {
     joined: Vec<Span>,
     /// The places that keep their `f32`s.
     places: Vec<Span>,
+    /// The program has a mixed array literal `as const`.
+    mixed: bool,
 }
 
 impl Retries {
     /// The check to make after the one that ended in `cx`, with errors: its name, and what it
     /// assumes.
     pub(crate) fn next(&mut self, cx: &mut Ctx) -> Option<(&'static str, Kept)> {
+        self.mixed |= cx.objects.kept_literals.mixed;
         loop {
             match self.step {
                 Step::Asked => {
@@ -79,11 +84,14 @@ impl Retries {
                     }
                 }
                 Step::All => {
-                    self.step = Step::Done;
+                    self.step = Step::Tuples;
                     let joined = !self.joined.is_empty();
                     self.numbers.append(&mut self.joined);
                     if self.places.is_empty() && number_reads::places(cx).is_empty() {
-                        return joined.then(|| ("round: kept literals", self.kept(&[])));
+                        if joined {
+                            return Some(("round: kept literals", self.kept(&[])));
+                        }
+                        continue;
                     }
                     if !self.numbers.is_empty() {
                         self.step = Step::AllAlone;
@@ -91,9 +99,17 @@ impl Retries {
                     return Some(("round: every f32 kept", self.kept(&[ALL_KEEP_F32S])));
                 }
                 Step::AllAlone => {
-                    self.step = Step::Done;
+                    self.step = Step::Tuples;
                     self.numbers.clear();
                     return Some(("round: every f32 kept", self.kept(&[ALL_KEEP_F32S])));
+                }
+                Step::Tuples => {
+                    self.step = Step::Done;
+                    if self.mixed {
+                        let mut kept = self.kept(&[]);
+                        kept.tuples = true;
+                        return Some(("round: tuples as const", kept));
+                    }
                 }
                 Step::Done => return None,
             }

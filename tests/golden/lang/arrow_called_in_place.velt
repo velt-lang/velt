@@ -6,7 +6,7 @@ console.log(a.value + 1);
 console.log(((x, y) => x + y.length)("a", "bcd"));
 console.log((function (n) { return n * 2; })(4));
 console.log((([p, q]) => p + q)([1, 2]), (({ k }) => k)({ k: "v" }));
-console.log(((x = 5) => x)(), ((...r) => r.length)(1, 2, 3), ((x, ...r) => x + r.join("-"))("r", 1, 2));
+console.log(((x = 5) => x)(7), ((...r) => r.length)(1, 2, 3), ((x, ...r) => x + r.join("-"))("r", 1, 2));
 
 // A parameter with a type keeps it, and the others take theirs.
 console.log(((x: number | string, y) => typeof x + y.toFixed(1))(1, 2));

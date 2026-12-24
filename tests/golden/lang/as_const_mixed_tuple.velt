@@ -1,0 +1,29 @@
+// An array literal `as const` whose elements have different types is a tuple, as in TypeScript:
+// each element has its own type (#6287).
+function call<const K extends readonly unknown[], T>(key: () => K, f: (k: K) => T): T { return f(key()); }
+console.log(call(() => ["obj", { id: 7 }] as const, (k) => k[1].id));
+
+const t = ["obj", { id: 7 }, [1, "in"]] as const;
+console.log(t[1].id + 1, t[0].toUpperCase(), t[2][0] + 1, t[2][1].length, t.length);
+const key = () => ["user", 3] as const;
+console.log(key()[1].toFixed(1), JSON.stringify(key()));
+const pass = (x: ReturnType<typeof key>): string => x[0] + x[1];
+console.log(pass(key()));
+
+// Destructured, iterated, spread, and used as an array.
+const [name, { id }] = t;
+console.log(name.length, id);
+for (const x of key()) console.log(typeof x);
+console.log([...key(), true].length, key().map((x) => String(x)).join("/"), key().indexOf(3));
+const wide: readonly (string | number)[] = key();
+console.log(wide.length, wide.includes("user"));
+const pair: readonly [string, number] = key();
+console.log(pair);
+
+// Of one type, it stays an array of it.
+const same = [{ n: 1 }, { n: 2 }] as const;
+console.log(same.map((s) => s.n).join());
+
+// The entries of a Map.
+const m = new Map([["a", 1] as const, ["b", 2] as const]);
+console.log(m.get("b"));
