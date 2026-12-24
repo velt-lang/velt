@@ -28,8 +28,6 @@ use super::ir::{
 use crate::ctx::Ctx;
 use crate::hir::{self, Def, DefId, FloatTy, IntTy, LitValue, LocalId, TyId, TyKind};
 
-pub(super) use structs::no_struct_result;
-
 /// An error was reported: what depends on it is skipped.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reported;
