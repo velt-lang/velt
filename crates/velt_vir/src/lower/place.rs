@@ -20,7 +20,7 @@ impl FnLower<'_, '_> {
             TyKind::Adt(..) if self.cx.is_class(ty) => {
                 let obj = self.cx.obj_agg(ty);
                 if self.cx.proxiable(ty) {
-                    self.proxy_guard(base);
+                    self.proxy_field_guard(base, ty, index);
                 }
                 let base = self.retained_hop(base, ty);
                 let p = proj(&base, Proj::Deref(Ty::Agg(obj)));
@@ -28,7 +28,7 @@ impl FnLower<'_, '_> {
             }
             TyKind::Adt(..) | TyKind::Tuple(_) => {
                 if self.cx.proxiable(ty) {
-                    self.proxy_guard(base);
+                    self.proxy_field_guard(base, ty, index);
                 }
                 let value = self.field_content(base, ty, index);
                 proj(&value, Proj::Field(self.cx.vir_field(ty, index)))
@@ -56,7 +56,7 @@ impl FnLower<'_, '_> {
             return self.set_fn_read(base, bty);
         }
         self.cx.note_proxy_read(bty, index);
-        if self.cx.proxiable(bty) && !self.is_spread_source(base) {
+        if self.cx.trapped_field(bty, index) && !self.is_spread_source(base) {
             return match self.is_unit_field(bty, index) {
                 true => self.proxy_unit_field_read(base, bty, index),
                 false => self.proxy_field_read(base, bty, index, mode),
@@ -261,11 +261,11 @@ impl FnLower<'_, '_> {
         } else {
             self.some_payload(&p, oty)
         };
+        let there = self.payload_there(&p, (pty, oty));
         let v =
             (self.move_payload(inner, &p, &payload, pty, mode)).unwrap_or(Operand::Copy(payload));
-        let taken = mode == UseMode::Move
-            && part_root(inner).is_some_and(|id| self.info[id.0 as usize].droppable);
-        self.unwrapped_view(v, pty, oty, taken)
+        let taken = self.takes_part(inner, mode);
+        self.or_null_view(v, there, pty, taken)
     }
 
     /// Sema unwraps a narrowed local directly (nothing can change it unseen) and a narrowed
@@ -311,6 +311,42 @@ impl FnLower<'_, '_> {
         self.switch_to(ok);
     }
 
+    /// [`Self::unwrap_variant`] of member `i` of the union `inner`, the payload of the option
+    /// `base`, where that may be a view of a nothing (view_options.rs): a view of `null` at the
+    /// member's type where the option has none.
+    fn unwrap_some_variant(
+        &mut self,
+        base: &hir::Expr,
+        inner: &hir::Expr,
+        i: u32,
+        mode: UseMode,
+    ) -> Option<Operand> {
+        let (oty, ety) = (self.sub(base.ty), self.sub(inner.ty));
+        if oty == ety || !self.parts_hold_view(ety) {
+            return None;
+        }
+        let v = self.expr(base);
+        let p = self.place_of(v, oty);
+        self.check_narrowed_field(base, &p, oty);
+        let there = self.payload_there(&p, (ety, oty));
+        let u = self.some_payload(&p, oty);
+        self.check_narrowed_variant(inner, &u, ety, VariantAt::Index(i));
+        let (payload, pty) = self.variant_part(&u, ety, i, 0);
+        if self.dead() || self.cx.is_unit(pty) {
+            return Some(unit());
+        }
+        let v =
+            (self.move_payload(base, &p, &payload, pty, mode)).unwrap_or(Operand::Copy(payload));
+        let taken = self.takes_part(base, mode);
+        Some(self.or_null_view(v, there, pty, taken))
+    }
+
+    /// Does reading a payload out of `base` in `mode` move it out of a variable?
+    fn takes_part(&self, base: &hir::Expr, mode: UseMode) -> bool {
+        mode == UseMode::Move
+            && part_root(base).is_some_and(|id| self.info[id.0 as usize].droppable)
+    }
+
     /// Payload of the (flow-narrowed) union value `inner` known to be in `variant`.
     pub(super) fn unwrap_variant(
         &mut self,
@@ -328,6 +364,11 @@ impl FnLower<'_, '_> {
             };
             let s = self.share_value(v, pty);
             return self.own_value(s, pty);
+        }
+        if let (hir::ExprKind::UnwrapSome(base, _), VariantAt::Index(i)) = (&inner.kind, at) {
+            if let Some(v) = self.unwrap_some_variant(base, inner, i, mode) {
+                return v;
+            }
         }
         let v = self.expr(inner);
         let p = self.place_of(v, ety);

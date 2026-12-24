@@ -96,7 +96,8 @@ impl Pass<'_, '_> {
             return false;
         };
         matches!(&arg.kind, E::Local(l, _) if *l == *local)
-            && arg.ty == lit.ty
+            // The join takes a `readonly` array, the same array for lowering.
+            && self.cx.ty.array_elem(arg.ty) == self.cx.ty.array_elem(lit.ty)
             && es.iter().all(|e| self.plain_call(e))
     }
 
