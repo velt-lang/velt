@@ -769,7 +769,8 @@ impl FnCx<'_, '_> {
             _ => {
                 // A narrowed union that may hold a view stays the union (`union_view`).
                 self.view_receiver = super::member::is_name(object);
-                let recv = self.member_receiver(object, prop, true);
+                let shared = self.shared_method_object(object, &prop.name);
+                let recv = shared.unwrap_or_else(|| self.member_receiver(object, prop, true));
                 self.view_receiver = false;
                 recv
             }

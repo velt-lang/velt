@@ -257,7 +257,9 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
         );
         match as_is {
-            true if path => self.as_is_spans.push(inner.span),
+            true if path || matches!(inner.kind, ast::ExprKind::NonNull(_)) => {
+                self.as_is_spans.push(inner.span)
+            }
             false if path => self.payload_spans.push(inner.span),
             _ => {}
         }
@@ -472,15 +474,28 @@ impl FnCx<'_, '_> {
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
         }
+        // `const c = xs[0]!` after a test of `xs[0]!.kind`.
+        if let ast::ExprKind::NonNull(x) = &inner.kind {
+            let token = self.existing_field_token(x);
+            if !token.is_some_and(|t| self.f.asserted_paths.contains(&t)) {
+                return;
+            }
+            inner = x;
+        }
         // `const c = st.v` after `typeof st.v === "string"`: `c` holds the union, narrowed to
         // that member, whose reads are checked (`UnwrapVariant`).
         let nullable = self.cx.ty.opt_payload(self.local_ty(local)).is_some();
         let element = self.existing_field_token(inner);
-        if element.is_some_and(|t| self.element_may_move(t)) {
+        let source = element.or_else(|| self.named_local(inner));
+        let asserted = source.is_some_and(|t| self.is_asserted(t));
+        if !asserted && element.is_some_and(|t| self.element_may_move(t)) {
             self.f.element_copies.insert(local);
         }
         if let Some(vs) = self.member_source(inner).filter(|_| !nullable) {
             self.f.checked_copies.insert(local);
+            if asserted {
+                self.f.asserted_paths.insert(local);
+            }
             self.narrow(&Fact::Members(local, vs));
             return;
         }
@@ -543,7 +558,7 @@ impl FnCx<'_, '_> {
         let token = self.existing_field_token(inner)?;
         let (root, path) = self.token_path(token)?;
         let keyed = path.iter().any(|p| p.starts_with('\0'))
-            || self.element_moved(token)
+            || self.cast_narrowed(token)
             || self.element_may_move(token);
         let module = keyed || self.token_global_ty(root).is_some();
         let vs = self.allowed_members(token)?;
