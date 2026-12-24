@@ -319,6 +319,14 @@ impl FnCx<'_, '_> {
         if let Some((operand, tag)) = typeof_compare(lhs, rhs) {
             return self.typeof_facts(operand, tag);
         }
+        // `u === "a"` of an `unknown`: that value (`==` converts, so it says nothing).
+        if strict {
+            let facts =
+                (self.unknown_eq_facts(lhs, rhs)).or_else(|| self.unknown_eq_facts(rhs, lhs));
+            if let Some(facts) = facts {
+                return (facts, vec![]);
+            }
+        }
         let (other, lit) = match (literal_of(lhs), literal_of(rhs)) {
             (None, Some(l)) => (lhs, l),
             (Some(l), None) => (rhs, l),

@@ -144,7 +144,11 @@ impl<'a> Parser<'a> {
 
     /// `new Foo<T>(args)`; the argument list is optional (`new Foo`).
     fn parse_new(&mut self) -> PResult<ExprKind> {
+        let lo = self.cur_lo();
         self.bump(); // new
+        if self.at_new_target() {
+            return Ok(self.parse_new_target(lo));
+        }
         self.type_args_any_line = true;
         let class = self.parse_named_type();
         self.type_args_any_line = false;
@@ -495,7 +499,7 @@ impl<'a> Parser<'a> {
             return self.generator_method_prop(lo, name, is_async).map(Some);
         }
         let sig = self.parse_sig_rest(lo, name, is_async, is_generator)?;
-        let body = self.parse_fn_body()?;
+        let body = self.parse_body_of(false)?;
         Ok(Some(ObjectProp::Method(Box::new(FnDecl {
             sig,
             body,
@@ -577,7 +581,7 @@ impl<'a> Parser<'a> {
             span: name.span,
         };
         let mut sig = self.parse_sig_rest(lo, anonymous, is_async, true)?;
-        let body = self.parse_fn_body()?;
+        let body = self.parse_body_of(false)?;
         self.method_this_param(lo, &mut sig.params, &body);
         let span = self.span_from(lo);
         let f = FnDecl {
@@ -661,7 +665,7 @@ impl<'a> Parser<'a> {
         } else {
             (None, None)
         };
-        let body = self.parse_fn_body()?;
+        let body = self.parse_body_of(false)?;
         self.method_this_arrow_param(lo, &mut params, &body);
         let span = self.span_from(lo);
         let arrow = self.mk_expr(
