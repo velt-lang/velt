@@ -36,6 +36,12 @@ impl FnLower<'_, '_> {
             let owned = matches!(inner.kind, K::Local(_, hir::UseMode::Move));
             return self.downcast_value(v, (inner.ty, e.ty), owned, true);
         }
+        // What the branch moves (`l` of `x ?? d` on an `x` that is no view) is the consumer's: read
+        // as a place, it would be shared, and the moved one never dropped (#6162).
+        if let Some(b) = self.known_branch(e) {
+            self.read_copy = read;
+            return self.consume(b);
+        }
         if let K::Call {
             callee: hir::Callee::Intrinsic(hir::Intrinsic::SharedRead),
             args,
@@ -172,6 +178,9 @@ impl FnLower<'_, '_> {
                 if let Some(v) = self.float_param_ordering(*op, lhs, rhs, e.ty) {
                     return v;
                 }
+                if let Some(v) = self.any_string_test(*op, lhs, rhs) {
+                    return v;
+                }
                 let later = self.later_of(rhs);
                 let l = self.expr_held(lhs, later);
                 let r = self.expr(rhs);
@@ -206,19 +215,16 @@ impl FnLower<'_, '_> {
                 v
             }
             K::Cast(inner) => self.cast_expr(inner, e.ty),
-            // The text of a type parameter's value: the branch this instantiation takes, as
-            // if it were the expression (no join temporary).
-            K::If { cond, then, els } if super::template::is_holds_dynamic(cond) => {
-                let dynamic = self.const_cond(cond) == Some(true);
-                self.expr(if dynamic { then } else { els })
-            }
-            // A view chain's test where no view can be (view_options.rs): its other branch.
-            K::If { els, cond, .. } if self.no_view_test(cond) => self.expr(els),
-            // A test for a rest wrapper where no value is one (closure/rest_unwrap.rs).
-            K::If { els, cond, .. } if self.no_rest_wrappers(cond, e.ty) => self.expr(els),
-            // `typeof` of a field no constructor leaves unset (sema type_tests.rs): its own.
-            K::If { els, cond, .. } if self.never_left_unset(cond) => self.expr(els),
-            K::If { cond, then, els } => self.if_expr(cond, then, els, e.ty),
+            K::If { cond, then, els } => match self.known_branch(e) {
+                // Moved out of its variable: a value of its own, which whoever reads it drops.
+                Some(b) if matches!(b.kind, K::Local(_, UseMode::Move)) && self.tracked(b.ty) => {
+                    let v = self.consume(b);
+                    let ty = self.sub(b.ty);
+                    self.own_value(v, ty)
+                }
+                Some(b) => self.expr(b),
+                None => self.if_expr(cond, then, els, e.ty),
+            },
             K::Block(b) => self.block_expr(b, e.ty),
             _ => self.expr_m2(e),
         }
@@ -251,7 +257,10 @@ impl FnLower<'_, '_> {
             K::ConstArray(c) => self.array_lit(&c.exprs(e.span.file), e.ty),
             K::Tuple(es) => self.tuple(es, e.ty),
             K::Closure(d) => self.closure(*d, e.ty),
-            K::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, e.ty),
+            K::Match { scrutinee, arms } => match self.instance_folded(scrutinee, arms) {
+                Some(is) => Operand::Const(vir::Const::Bool(is), Ty::Bool),
+                None => self.match_expr(scrutinee, arms, e.ty),
+            },
             K::WrapSome(inner) => self.wrap_some(inner, e.ty),
             K::UnwrapSome(inner, mode) => self.unwrap_some(inner, *mode, e.ty),
             K::UnwrapVariant {
@@ -444,6 +453,11 @@ impl FnLower<'_, '_> {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic(t))
             }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),
+                args,
+            } => self.promise_folded(args.first()?),
+            hir::ExprKind::Match { scrutinee, arms } => self.instance_folded(scrutinee, arms),
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsDynamicOrClass),
                 args,

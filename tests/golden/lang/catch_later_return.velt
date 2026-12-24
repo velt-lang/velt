@@ -1,0 +1,146 @@
+// check: no leaks
+// A function without a written result type whose `catch` returns something made from the error:
+// it takes the `TypeError` of a frozen write or of a member of `null` when a `return` after it
+// gives the type, as when one before it does.
+type O = { n: number; a?: number };
+const frozen: O = { n: 2, a: 1 };
+Object.freeze(frozen);
+const free: O = { n: 1, a: 1 };
+
+function write(o: O) {
+  try {
+    o.n = 9;
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return "wrote " + o.n;
+}
+console.log(write(free), write(frozen));
+
+function remove(o: O) {
+  try {
+    delete o.a;
+  } catch (e) {
+    const m = (e as Error).message;
+    return m;
+  }
+  return "gone";
+}
+console.log(remove(free), remove(frozen));
+
+const size = (o: O) => {
+  try {
+    o.n++;
+  } catch (e) {
+    return (e as Error).message.length;
+  }
+  return o.n;
+};
+console.log(size(free), size(frozen));
+
+function member(x: any) {
+  try {
+    return "v " + x.y.z;
+  } catch (e) {
+    return (e as Error).name;
+  }
+}
+console.log(member({ y: { z: 1 } }), member({ y: null }));
+
+function read(x: any) {
+  let r = "";
+  try {
+    r = "v " + x.y.z;
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return r;
+}
+console.log(read({ y: { z: 1 } }), read({ y: null }));
+
+async function later(o: O) {
+  await null;
+  try {
+    o.n = 7;
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return "" + o.n;
+}
+console.log(await later(free), await later(frozen));
+
+class Box {
+  constructor(public o: O) {}
+  set(v: number) {
+    try {
+      this.o.n = v;
+    } catch (e) {
+      return { ok: false, why: (e as Error).message };
+    }
+    return { ok: true, why: "" };
+  }
+  get twice() {
+    try {
+      this.o.n *= 2;
+    } catch (e) {
+      return String((e as Error).message);
+    }
+    return `${this.o.n}`;
+  }
+}
+console.log(new Box(free).set(3), new Box(frozen).set(3), new Box(free).twice, new Box(frozen).twice);
+
+// A later value that may be `undefined`, among others, or `null`.
+const words: string[] = ["w"];
+function maybe(x: any, i: number) {
+  try {
+    words.push(x.y.z);
+  } catch (e) {
+    return (e as Error).name;
+  }
+  if (i > 5) {
+    return null;
+  }
+  return i > 3 ? 4 : words.at(i);
+}
+console.log(maybe({ y: { z: "z" } }, 1), maybe(null, 1), maybe({ y: { z: "y" } }, 4));
+
+// Two of them, one in a closure in the other's function, and one that calls itself.
+function both(o: O, x: any) {
+  const inner = (y: any) => {
+    try {
+      y.k.v = 1;
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return "set";
+  };
+  try {
+    o.n = 5;
+  } catch (e) {
+    return inner(x) + "; " + (e as Error).message;
+  }
+  try {
+    x.k.v = 2;
+  } catch (e) {
+    return "second " + (e as Error).message;
+  }
+  return inner(x);
+}
+console.log(both(free, { k: { v: 0 } }));
+console.log(both(free, {}));
+console.log(both(frozen, {}));
+
+function down(o: O, k: number) {
+  if (k > 0) {
+    const s: string = down(o, k - 1);
+    return s + k;
+  }
+  try {
+    o.n = k;
+  } catch (e) {
+    return (e as Error).name;
+  }
+  return "end";
+}
+console.log(down(free, 2), down(frozen, 2));

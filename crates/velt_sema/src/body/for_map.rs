@@ -111,7 +111,7 @@ impl FnCx<'_, '_> {
     /// The hidden local of a loop over a field (`o.inner.m`) is bound by reference to it
     /// (`const_borrow`), but the body may replace the field through another name for its object
     /// (`inn.m = …`), which frees the map the loop walks: hold a share of the map instead.
-    fn own_hold(&mut self, s: &mut hir::Stmt) {
+    pub(super) fn own_hold(&mut self, s: &mut hir::Stmt) {
         let hir::StmtKind::LetPat { pat, init } = &mut s.kind else {
             return;
         };
@@ -243,7 +243,7 @@ impl FnCx<'_, '_> {
 /// Can `e` be moved into the hidden local's initializer, where it is checked again: variables,
 /// `this`, literals, and fields (getters too), elements and calls (`ms[0]`, `g.m`, `f(x)!`) of
 /// those, without optional chains, spreads or functions? Every other source iterates an array.
-fn liftable(e: &ast::Expr) -> bool {
+pub(super) fn liftable(e: &ast::Expr) -> bool {
     use ast::ExprKind as E;
     match &e.kind {
         E::Ident(_) | E::This | E::Lit(_) => true,

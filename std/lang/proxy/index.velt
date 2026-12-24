@@ -59,7 +59,7 @@ import {
   proxyOwnKeys,
   proxyReceive,
 } from "velt/lang/proxy/traps";
-import { proxyDeleteRefused } from "velt/lang/hooks/proxy_delete";
+import { frozenOther, proxyDeleteRefused } from "velt/lang/hooks/proxy_delete";
 
 export { PropertyDescriptor, ProxyHandler } from "velt/lang/proxy/descriptor";
 export { symbolKeyName } from "velt/lang/proxy/keys";
@@ -73,14 +73,13 @@ export class Proxy {
   #target: any;
   #handler: ProxyHandler<any>;
   #view: boolean;
-  // Whether this proxy's `get` trap is answering a class getter read on a class instance brand
-  // (`[PROXY_GET_GETTER]`), and the getter's key then.
+  // Whether the `get` trap is answering a brand's getter read (`[PROXY_GET_GETTER]`), and its key.
   #getterMarked: boolean;
+  #wroteFrozen: boolean; // `[PROXY_SET]` refused a `true` of the trap for a frozen key.
   #getterKey: string;
 
   /**
-   * A proxy of `target` whose operations run the traps of `handler`. A target that is no object
-   * (a number held as `any`) is Node's `TypeError`, which stops the program here.
+   * A proxy of `target` whose operations run the traps of `handler`; no object is a `TypeError`.
    */
   constructor(target: any, handler: ProxyHandler<any>) {
     if (target === null || (typeof target !== "object" && typeof target !== "function")) {
@@ -92,16 +91,15 @@ export class Proxy {
     this.#handler = handler;
     this.#view = false;
     this.#getterMarked = false;
+    this.#wroteFrozen = false;
     this.#getterKey = "";
   }
 
   /**
    * `p.twice` of a class getter on a class instance brand that is this proxy (velt_sema
-   * `proxy_getters.rs`): the `get` trap's answer, with the proxy as its receiver. While the trap
-   * runs, the read is marked on the proxy, so a trap that forwards it with
-   * `Reflect.get(target, key, receiver)` stops with a `TypeError` there (#1732): Node would run
-   * the getter with `this` the proxy, Velt runs it on the target. Without a `get` trap nothing
-   * forwards a receiver, and the read is the target's, as in Node.
+   * `proxy_getters.rs`): the `get` trap's answer, or without a trap the target's. The read is
+   * marked while the trap runs, so that one forwarding it with its receiver stops with a
+   * `TypeError` (#1732): Node runs the getter with `this` the proxy, Velt on the target.
    */
   [PROXY_GET_GETTER](key: string): any {
     const me: any = this;
@@ -127,11 +125,9 @@ export class Proxy {
   }
 
   /**
-   * A view of `target` as an object type (velt_vir `lower/any_view.rs`): an `any` holding an
-   * object of another type converted to an object type. It has no traps, so every read and
-   * write reaches the target, and converting the view back to `any` gives the target itself:
-   * to the program the view is the target, as in Node. The conversion calls this only for an
-   * object without a live view: it asks the runtime's table of views first (`any_view.rs`).
+   * A view of `target`, held by an `any`, as another object type (velt_vir `lower/any_view.rs`).
+   * It has no traps, so every read and write reaches the target, and converted back to `any` it
+   * is the target itself, as in Node. Called only for an object without a live view.
    */
   static [PROXY_VIEW](target: any): Proxy {
     if (target == null) {
@@ -143,16 +139,14 @@ export class Proxy {
   }
 
   /**
-   * A view of `null` or of `undefined` (`target`), what a `Foo` slot holds after `null!` or
-   * `null as any` (velt_vir `lower/any_view.rs`, which also makes two of them `===`). As in Node,
-   * nothing stops until a member is read or written, and that is a `TypeError`: thrown to a
-   * `catch` of the reading function by the read itself, else it stops the program here (a trap
-   * that throws would make every proxy read throwing).
+   * A view of `null` or of `undefined` (`target`), what a `Foo` slot holds after `null!` (velt_vir
+   * `lower/any_view.rs`, which makes two of them `===`). As in Node, only a read or write of a
+   * member is a `TypeError`: thrown by the read itself to a `catch` of its function, else it stops
+   * here (a trap that throws would make every proxy read throwing).
    */
   static #nothing(target: any): Proxy {
     const word = target === null ? "null" : "undefined";
-    // Made over an object, as the constructor takes no other target (Node's `TypeError`), then
-    // given the nothing it views.
+    // Made over an object, as the constructor takes no other target.
     const p = new Proxy(
       {},
       {
@@ -274,8 +268,7 @@ export class Proxy {
     return trap(this.#target, proxyKey(key), receiver);
   }
 
-  // `[PROXY_GET]` while a brand's getter read is marked (`[PROXY_GET_GETTER]`): this read is another one, so
-  // the mark is off while its trap runs.
+  // `[PROXY_GET]` while a brand's getter read is marked: off while the trap of this one runs.
   #getWhileMarked(key: any, receiver: any): any {
     const trap = this.#handler.get!;
     const outerKey = this.#getterKey;
@@ -288,11 +281,21 @@ export class Proxy {
     }
   }
 
+  // Read by `proxySetRefused`.
+  private wroteFrozen(): boolean {
+    return this.#wroteFrozen;
+  }
+
   /** `receiver[key] = value` where the write reached this proxy: the `set` trap. */
   [PROXY_SET](key: any, value: any, receiver: any): boolean {
     const trap = this.#handler.set;
     if (trap == null) {
       return Reflect.set(this.#target, key, value, receiver);
+    }
+    if (stdUsed("frozenTarget")) {
+      const done = trap(this.#target, proxyKey(key), value, receiver);
+      this.#wroteFrozen = done && frozenOther(this.#target, key, value);
+      return done && !this.#wroteFrozen;
     }
     if (typeof key === "string") {
       return trap(this.#target, key, value, receiver);

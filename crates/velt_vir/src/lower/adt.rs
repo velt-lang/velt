@@ -53,6 +53,13 @@ impl FnLower<'_, '_> {
             Some(_) => self.made_word(at, spread, fields, ty),
             None => None,
         };
+        // The keys the objects spread here have and the new one's type lacks (extra_spread.rs).
+        let kept = spread.filter(|s| !s.kept.is_empty());
+        let late = kept.is_some_and(|s| s.quiet);
+        let (extras, kept_word) = match kept {
+            Some(s) if late => (None, self.spread_kept_word(s, ty)),
+            _ => (self.spread_extras(kept, ty), None),
+        };
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = match self.unread_set_fn(ty) {
@@ -80,9 +87,20 @@ impl FnLower<'_, '_> {
         if let Some(w) = word.or_else(|| self.order_operand(ty, written.as_deref())) {
             ops.push(w);
         }
-        // A literal has no keys its type lacks (extra_keys.rs).
-        ops.extend(self.no_extras(ty));
-        self.build_agg(ty, ops)
+        // A literal has no other keys its type lacks (extra_keys.rs).
+        let made = extras.is_some();
+        ops.extend(extras.or_else(|| self.no_extras(ty)));
+        let v = self.build_agg(ty, ops);
+        match kept {
+            Some(s) if late && s.finished_later => {
+                self.spreads_late.push((at, s.clone(), kept_word))
+            }
+            Some(s) if s.finished_later => {}
+            Some(s) if late => self.spread_finish(&v, (s, kept_word), fields.len(), ty),
+            Some(s) if made => self.spread_claims(&v, s, fields.len(), ty),
+            _ => {}
+        }
+        v
     }
 
     pub(super) fn tuple(&mut self, es: &[hir::Expr], ty: TyId) -> Operand {

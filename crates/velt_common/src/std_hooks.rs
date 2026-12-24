@@ -582,15 +582,20 @@ with_outside_hooks! {
     array_view_len => lang_hooks_array_view, "arrayViewLen", sig(<A>(&ArrayView(A)) -> usize), lowered;
     /// Before a read of element `i` of a view: the mirror up to date up to `i`.
     array_view_sync_at => lang_hooks_array_view, "arrayViewSyncAt", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
+    /// Before a store over element `i` of a view: the mirror has a place for it, nothing read.
+    array_view_sync_set => lang_hooks_array_view, "arrayViewSyncSet", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
     /// At a conversion to a view type whose `TypeError` a `catch` takes: the elements not in the
     /// mirror yet converted; `undefined`, or the first failure's message.
     array_view_check => lang_hooks_array_view, "arrayViewCheck", sig(<A>(&mut ArrayView(A)) -> any), lowered;
-    /// `array_view_sync_at` and `array_view_sync_len` there: whether every element converted is of
-    /// the view's type.
+    /// `array_view_sync_at`, `array_view_sync_set` and `array_view_sync_len` there: whether every
+    /// element converted is of the view's type.
     array_view_check_at => lang_hooks_array_view, "arrayViewCheckAt", sig(<A>(&mut ArrayView(A), usize) -> bool), lowered;
+    array_view_check_set => lang_hooks_array_view, "arrayViewCheckSet", sig(<A>(&mut ArrayView(A), usize) -> bool), lowered;
     array_view_check_len => lang_hooks_array_view, "arrayViewCheckLen", sig(<A>(&mut ArrayView(A), bool) -> bool), lowered;
     /// The message of the element that wasn't.
     array_view_fault => lang_hooks_array_view, "arrayViewFault", sig(<A>(&mut ArrayView(A)) -> any), lowered;
+    /// The view stops at a number its integer type can't hold from here on (`velt_vir` `any_kept.rs`).
+    array_view_kept => lang_hooks_array_view, "arrayViewKept", sig(<A>(&mut ArrayView(A)) -> void), lowered;
     /// Before a change of a view's length (`push`, `pop`): the mirror of the original's length.
     array_view_sync_len => lang_hooks_array_view, "arrayViewSyncLen", sig(<A>(&mut ArrayView(A), bool) -> void), lowered;
     /// After a write of element `i` of a view: that element written back to the original.
@@ -702,8 +707,12 @@ with_outside_hooks! {
     proxy_new_any => lang_hooks_proxy, "proxyNewAny", sig((move any, move any) -> any);
     /// `f.call(o)` of a class's method read through `any`: a proxy `o`'s `get` would run twice.
     proxy_call_check => lang_hooks_proxy, "proxyCallCheck", sig((&any) -> void);
-    /// `{ ...o }` of an `any` that may be a proxy: its enumerable own entries.
-    spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), move any) -> void);
+    /// `{ ...o }` of an `any` that may be a proxy: its enumerable own entries, a record's with its symbol keys.
+    spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), &any) -> void);
+    /// The member a symbol constant names, of `{ ...o }` (`record_literal.rs`).
+    spread_any_sym => lang_hooks_proxy, "spreadAnySym", sig((&mut Record(string, any), &any, &string, symbol) -> void);
+    /// The symbol keys the source of `o` has, of `{ ...o }` of an object converted from it.
+    spread_any_source => lang_hooks_proxy, "spreadAnySource", sig((&mut Record(string, any), &any) -> void);
     /// `rest_any` in a program that loads `Proxy`.
     rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
 }
