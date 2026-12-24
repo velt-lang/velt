@@ -365,35 +365,65 @@ impl FnLower<'_, '_> {
         &mut self,
         drop_held: impl for<'a, 'b, 'c> Fn(&'c mut FnLower<'a, 'b>) + 'static,
     ) -> bool {
-        if self.in_std() || self.asyncx.as_ref().is_some_and(|a| a.forwarder) {
+        if !self.takes_steps() {
             return false;
         }
-        self.step(drop_held)
+        self.step(None, drop_held)
+    }
+
+    /// The first step of an inline `Promise.all` that settled: its reaction, `mark` what
+    /// `all_mark` kept of the inputs that settled before the last.
+    pub(super) fn reaction_step(
+        &mut self,
+        mark: Option<vir::Local>,
+        drop_held: impl for<'a, 'b, 'c> Fn(&'c mut FnLower<'a, 'b>) + 'static,
+    ) -> bool {
+        if !self.takes_steps() {
+            return false;
+        }
+        self.step(mark, drop_held)
+    }
+
+    /// Does an `await` here take a step (see [`await_step`](Self::await_step))?
+    pub(super) fn takes_steps(&self) -> bool {
+        !self.in_std() && !self.asyncx.as_ref().is_some_and(|a| a.forwarder)
+    }
+
+    /// Is the task's await word (`*(*cx)`) not 0: another job of the task may run first?
+    pub(super) fn others_queued(&mut self, cx: &Operand) -> Operand {
+        let cxp = self.operand_place(cx.clone(), Ty::Ptr);
+        let wp = self.copy_to_temp(Operand::Copy(proj(&cxp, Proj::Deref(Ty::Ptr))), Ty::Ptr);
+        let wpp = self.operand_place(Operand::Copy(Place::local(wp)), Ty::Ptr);
+        let w = self.copy_to_temp(Operand::Copy(proj(&wpp, Proj::Deref(Ty::U32))), Ty::U32);
+        self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(w)), cint(0, Ty::U32)),
+        )
     }
 
     /// The step itself ([`await_step`](Self::await_step)), in std code too: async generators
     /// take Node's steps in every caller (generator.rs).
     pub(super) fn step(
         &mut self,
+        mark: Option<vir::Local>,
         drop_held: impl for<'a, 'b, 'c> Fn(&'c mut FnLower<'a, 'b>) + 'static,
     ) -> bool {
         if self.dead() || self.cx.takes_no_steps() || self.entry_no_steps {
             return false;
         }
         let cx = self.poll_cx();
-        let cxp = self.operand_place(cx.clone(), Ty::Ptr);
-        let wp = self.copy_to_temp(Operand::Copy(proj(&cxp, Proj::Deref(Ty::Ptr))), Ty::Ptr);
-        let wpp = self.operand_place(Operand::Copy(Place::local(wp)), Ty::Ptr);
-        let w = self.copy_to_temp(Operand::Copy(proj(&wpp, Proj::Deref(Ty::U32))), Ty::U32);
-        let busy = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(w)), cint(0, Ty::U32)),
-        );
+        let busy = self.others_queued(&cx);
         let (slow, done) = (self.new_block(), self.new_block());
         self.branch(busy, slow, done);
         self.switch_to(slow);
         let t = self.temp(Ty::U64);
-        self.sched_job(Job::AwaitTick, vec![cx], Some(Place::local(t)));
+        match mark {
+            Some(m) => {
+                let args = vec![cx, Operand::Copy(Place::local(m)), Self::cbool(true)];
+                self.sched_job(Job::AllTick, args, Some(Place::local(t)));
+            }
+            None => self.sched_job(Job::AwaitTick, vec![cx], Some(Place::local(t))),
+        }
         let queued = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(t)), cint(0, Ty::U64)),

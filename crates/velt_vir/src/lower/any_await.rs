@@ -92,8 +92,9 @@ impl FnLower<'_, '_> {
 
     /// `Intrinsic::AnyIsPromise(x)`: is `x` a promise? A dynamic `x` by its table's class id
     /// word; a typed one by its type, a constant.
-    pub(super) fn any_is_promise(&mut self, x: &hir::Expr) -> Operand {
-        if let Some(promise) = self.promise_folded(x) {
+    pub(super) fn any_is_promise(&mut self, args: &[hir::Expr]) -> Operand {
+        let x = &args[0];
+        if let Some(promise) = self.promise_folded(args) {
             return Operand::Const(Const::Bool(promise), Ty::Bool);
         }
         let t = self.sub(x.ty);

@@ -133,21 +133,7 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
         field.default = default;
         field.default_throws = throws;
     }
-    // An inherited field given an initializer here (an error class's `name = "AppError"`).
-    let redefined = cx.adt(d).expect("ICE: adt").redefined.clone();
-    for (k, r) in redefined.iter().enumerate() {
-        let mut own = decl.fields.iter();
-        let own = own.find(|af| !af.is_static && af.name.name == r.name);
-        let Some((ast_field, e)) = own.and_then(|af| Some((af, af.default.as_ref()?))) else {
-            continue;
-        };
-        let inherited = &cx.adt(d).expect("ICE: adt").fields[r.field];
-        let init = (e, inherited.ty, inherited.span, ast_field.name.span);
-        let (h, throws) = field_init(cx, d, module, format!("{qual}.{}", r.name), init);
-        let r = &mut cx.adt_mut(d).redefined[k];
-        r.init = Some(h);
-        r.throws = throws;
-    }
+    super::redefined_inits::check(cx, d, decl, module, &qual);
     cx.display_params = saved;
 }
 
@@ -155,7 +141,7 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
 /// what it throws.
 /// Stored into the field as an assignment is: a promise's or a function's error type there takes
 /// what the initializer brings.
-fn field_init(
+pub(super) fn field_init(
     cx: &mut Ctx,
     d: DefId,
     module: usize,

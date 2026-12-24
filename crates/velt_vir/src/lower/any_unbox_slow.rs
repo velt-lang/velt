@@ -85,9 +85,11 @@ impl FnLower<'_, '_> {
     /// The call of `Glue::AnyUnbox` of `ty` for the `any` at `p`, which it takes: the value is
     /// written to `out`, then on to `done`. The glue returns only with a value.
     fn any_unbox_rest_call(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
-        let f = self
-            .cx
-            .func_direct(Work::Glue(Glue::AnyUnbox, ty), self.mode);
+        let glue = match self.keeps_members && self.builds_integers(ty) {
+            true => Glue::AnyUnboxKept,
+            false => Glue::AnyUnbox,
+        };
+        let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
         let memo = match self.any_memo {
@@ -167,9 +169,11 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        let f = self
-            .cx
-            .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
+        let glue = match self.keeps_members && self.builds_integers(ty) {
+            true => Glue::AnyUnboxTryKept,
+            false => Glue::AnyUnboxTry,
+        };
+        let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
         let memo = match self.any_memo {

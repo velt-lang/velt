@@ -530,6 +530,11 @@ impl FnLower<'_, '_> {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(self.cx.holds_dynamic(t)), Ty::Bool)
             }
+            (I::HoldsString, [a]) => {
+                let t = self.sub(a.ty);
+                let b = self.may_be_string(t);
+                Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
+            }
             (I::HoldsDynamicOrClass, [a]) => {
                 let t = self.sub(a.ty);
                 let b = self.cx.holds_dynamic_or_class(t);
@@ -563,7 +568,7 @@ impl FnLower<'_, '_> {
             (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
             (I::AnyDelete, [o, k]) => self.any_delete(o, k),
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
-            (I::AnyIsPromise, [x]) => self.any_is_promise(x),
+            (I::AnyIsPromise, [_, ..]) => self.any_is_promise(args),
             (I::Identity, [x]) => self.identity_of(x),
             (I::ToAny, [x]) => self.boxed_any(x),
             (I::AnyReflectInfo, [a]) => self.any_reflect(a, super::any_reflect::OP_INFO, None, ty),
@@ -651,6 +656,13 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let p = self.place_of(v, t);
                 self.hash_value(&p, t)
+            }
+            (I::HashBySecret, [a, secret]) => {
+                let t = self.sub(a.ty);
+                let v = self.expr(a);
+                let p = self.place_of(v, t);
+                let secret = self.expr(secret);
+                self.hash_by_secret(&p, t, secret)
             }
             (I::Sqrt | I::Floor | I::Ceil | I::Round | I::Trunc | I::FAbs, [a]) => self.math(i, a),
             (I::SharedNew, [a]) => self.shared_new(a, ty),

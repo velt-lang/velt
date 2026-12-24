@@ -80,6 +80,9 @@ export class Proxy {
   #target: any;
   #handler: ProxyHandler<any>;
   #view: boolean;
+  // Does a view stop where a read reaches a number the field's integer type can't hold (one a
+  // write through `any` made, velt_vir lower/any_kept.rs), where a cast's truncates it?
+  #kept: boolean;
   // Whether the `get` trap is answering a brand's getter read (`[PROXY_GET_GETTER]`), and its key.
   #getterMarked: boolean;
   #wroteFrozen: boolean; // `[PROXY_SET]` refused a `true` of the trap for a frozen key.
@@ -98,6 +101,7 @@ export class Proxy {
     this.#target = target;
     this.#handler = handler;
     this.#view = false;
+    this.#kept = false;
     this.#getterMarked = false;
     this.#wroteFrozen = false;
     this.#getterKey = "";

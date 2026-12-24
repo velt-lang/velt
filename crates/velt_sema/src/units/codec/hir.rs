@@ -662,7 +662,9 @@ enums! {
         271 => SpreadClaims,
         272 => AnyRecordSymbols,
         273 => AnySymbolField,
-        // The next new one is 274 (a tag is a `u16`, #4702).
+        274 => HashBySecret,
+        275 => HoldsString,
+        // The next new one is 276 (a tag is a `u16`, #4702).
     }
 }
 

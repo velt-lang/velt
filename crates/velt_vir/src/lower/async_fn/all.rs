@@ -267,6 +267,7 @@ impl FnLower<'_, '_> {
             self.assign(Place::local(f), Rvalue::Use(Self::cbool(true)));
             f
         });
+        let mark = self.settle_mark(elems);
         // What a pad of a child's poll drops: what the cancel block does.
         let (cs, ds) = (children.clone(), done.clone());
         let drop_children: Awaited = Rc::new(move |lw| lw.cancel_children(&cs, &ds, elem, slot));
@@ -340,6 +341,9 @@ impl FnLower<'_, '_> {
             self.goto(next);
             self.switch_to(next);
         }
+        if let Some(m) = &mark {
+            self.keep_mark(m, &done, all);
+        }
         let ready = self.rvalue_temp(
             Ty::U32,
             Rvalue::Cast(Operand::Copy(Place::local(all)), Ty::U32),
@@ -349,10 +353,11 @@ impl FnLower<'_, '_> {
         // Settled: Node settles the joined promise in the reaction it queued on the deciding
         // input, a microtask of its own, and the code after the `await` takes its step after
         // that one (suspend.rs `await_step`), so two steps.
-        for _ in 0..2 {
-            let (cs, ds) = (children.clone(), done.clone());
-            self.await_step(move |lw| lw.cancel_children(&cs, &ds, elem, slot));
-        }
+        let (cs, ds) = (children.clone(), done.clone());
+        let at = mark.map(|m| m.at);
+        self.reaction_step(at, move |lw| lw.cancel_children(&cs, &ds, elem, slot));
+        let (cs, ds) = (children.clone(), done.clone());
+        self.await_step(move |lw| lw.cancel_children(&cs, &ds, elem, slot));
         self.collect_results(&children, arr_ty, value, (rejects, calm))
     }
 
