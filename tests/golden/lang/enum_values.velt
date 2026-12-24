@@ -65,3 +65,43 @@ enum Neg {
   A = -1,
   B,
 }
+
+// A lower-case name, an enum in a function, more constant expressions.
+enum color {
+  red,
+  green = 7,
+}
+
+console.log(color[7], color[0], color[1], Object.values(color), color.red);
+
+function inner(n: number) {
+  enum L {
+    X = 1,
+    Y = 2,
+  }
+  enum S {
+    P = "p" + "q",
+    Q = "r",
+  }
+  const name = () => L[n];
+  return [Object.values(L).length, name(), L[L.X], Object.values(S).join(), S.P];
+}
+
+console.log(inner(2), inner(8));
+
+function other() {
+  enum L {
+    Z = 9,
+  }
+  return [Object.keys(L), L[9]];
+}
+
+console.log(other());
+
+enum More {
+  A = 2 ** 3,
+  B = -1 >>> 28,
+  C = +4,
+}
+
+console.log(Object.entries(More));

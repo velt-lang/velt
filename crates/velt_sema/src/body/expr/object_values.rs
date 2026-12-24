@@ -4,7 +4,8 @@
 //! - of an object type (`{ a: number; b: string }`, an alias of one, a literal's own): the union
 //!   of its fields' types, `(string | number)[]`. The values follow the names `Object.keys(o)`
 //!   gives, which has JavaScript's order and leaves out an absent optional field:
-//!   `Object.keys(o).map((k) => k === "a" ? o.a : o.b)`;
+//!   `Object.keys(o).map((k) => k === "a" ? o.a : o.b)`. So does a literal with accessors or
+//!   methods, whose type is an interface of its own;
 //! - of a class instance, or a value of an interface, `any[]`: TypeScript gives neither an index
 //!   signature. They are listed as those of an `any` are.
 
@@ -13,7 +14,7 @@ use velt_syntax::ast::{self, ExprKind as E};
 
 use super::setters::synth;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, AdtKind, TyKind};
+use crate::hir::{self, AdtKind, TyId, TyKind};
 
 /// The parameter of the callback: no name a program can have.
 const KEY: &str = "<key>";
@@ -45,8 +46,9 @@ impl FnCx<'_, '_> {
         if self.record_args(t).is_some() {
             return None;
         }
+        let own = self.literal_members(t, arg);
         let dynamic = match self.cx.ty.kind(t) {
-            TyKind::Dyn(..) => true,
+            TyKind::Dyn(..) => own.is_none(),
             TyKind::Adt(d, _) => {
                 let a = self.cx.adt(*d)?;
                 if self.cx.scopes[a.module].is_std && a.kind != AdtKind::Anon {
@@ -64,12 +66,18 @@ impl FnCx<'_, '_> {
             };
             return self.any_values(helper, &synth(cast, arg.span), span);
         }
-        let keys = self.object_key_names(t, arg.span)?;
-        let names: Vec<String> = keys.into_iter().map(|k| k.name).collect();
-        let mut tys = vec![];
-        for n in &names {
-            tys.push(self.field_of(t, n)?.1);
-        }
+        let (names, tys) = match own {
+            Some(own) => own,
+            None => {
+                let keys = self.object_key_names(t, arg.span)?;
+                let names: Vec<String> = keys.into_iter().map(|k| k.name).collect();
+                let mut tys = vec![];
+                for n in &names {
+                    tys.push(self.field_of(t, n)?.1);
+                }
+                (names, tys)
+            }
+        };
         let value = match tys.is_empty() {
             true => self.cx.ty.never,
             false => self.cx.union_of(&tys, false, span),
@@ -86,9 +94,49 @@ impl FnCx<'_, '_> {
             cx.expr_coerce(&call, out, Want::Move)
         }))
     }
+
+    /// The names and types of the members of `arg`, whose type `t` is the interface of an object
+    /// literal. `None` for another type, and when a member can't be read as a value (a method
+    /// using `this`, a setter without a getter).
+    fn literal_members(&mut self, t: TyId, arg: &ast::Expr) -> Option<(Vec<String>, Vec<TyId>)> {
+        if !self.own_literal_iface(t) {
+            return None;
+        }
+        let TyKind::Dyn(d, _) = *self.cx.ty.kind(t) else {
+            return None;
+        };
+        let i = self.cx.iface(d)?;
+        let fields = i.fields.iter().map(|f| &f.name);
+        let methods = i.methods.iter().map(|m| &m.name);
+        let all: Vec<&String> = fields.chain(methods).collect();
+        // The setter of `w` is `set w`: one name with its getter.
+        let mut names: Vec<String> = vec![];
+        for n in &all {
+            match n.strip_prefix("set ") {
+                Some(w) if all.iter().any(|m| *m == w) => {}
+                Some(_) => return None,
+                None => names.push(n.to_string()),
+            }
+        }
+        let mut tys = vec![];
+        for n in &names {
+            let member = E::Member {
+                object: Box::new(arg.clone()),
+                prop: ast::Ident {
+                    name: n.clone(),
+                    span: arg.span,
+                },
+                optional: false,
+            };
+            tys.push(self.trial_type(&synth(member, arg.span))?);
+        }
+        Some((names, tys))
+    }
 }
 
-/// `Object.keys(o).map((k) => k === "a" ? o.a : … : o.z)`, or with `[k, …]` for `entries`.
+/// `Object.keys(o).map((k) => k === "a" ? o.a : … : o.z)`, or with `[k, …]` for `entries`. The
+/// arrow is where the name `values` is and the list of keys where `Object.values` is: what a call
+/// and a function throw is known by where they are.
 fn by_key(
     callee: ast::Expr,
     o: &ast::Expr,
@@ -96,10 +144,18 @@ fn by_key(
     entries: bool,
     span: Span,
 ) -> ast::Expr {
-    let mk = |kind| synth(kind, span);
+    let mut keys_of = callee;
+    let keys_at = keys_of.span;
+    let mut arrow_at = span;
+    if let E::Member { prop, .. } = &mut keys_of.kind {
+        prop.name = "keys".to_string();
+        arrow_at = prop.span;
+    }
+    // In the arrow.
+    let mk = |kind| synth(kind, arrow_at);
     let ident = |name: &str| ast::Ident {
         name: name.to_string(),
-        span,
+        span: arrow_at,
     };
     let key = || mk(E::Ident(ident(KEY)));
     let field = |n: &str| {
@@ -109,19 +165,16 @@ fn by_key(
             optional: false,
         })
     };
-    let mut keys_of = callee;
-    if let E::Member { prop, .. } = &mut keys_of.kind {
-        prop.name = "keys".to_string();
-    }
-    let call = |callee: ast::Expr, args| {
-        mk(E::Call {
+    let call = |callee: ast::Expr, args, at| {
+        let call = E::Call {
             callee: Box::new(callee),
             type_args: vec![],
             args,
             optional: false,
-        })
+        };
+        synth(call, at)
     };
-    let keys = call(keys_of, vec![o.clone()]);
+    let keys = call(keys_of, vec![o.clone()], keys_at);
     let Some((last, rest)) = names.split_last() else {
         return mk(E::Array(vec![]));
     };
@@ -141,7 +194,7 @@ fn by_key(
         true => mk(E::Array(vec![key(), value])),
         false => value,
     };
-    let arrow = mk(E::Arrow {
+    let arrow = E::Arrow {
         type_params: vec![],
         params: vec![ast::ArrowParam {
             name: ident(KEY),
@@ -155,13 +208,13 @@ fn by_key(
         throws: None,
         body: ast::ArrowBody::Expr(Box::new(body)),
         is_async: false,
-    });
-    let map = mk(E::Member {
+    };
+    let map = E::Member {
         object: Box::new(keys),
         prop: ident("map"),
         optional: false,
-    });
-    call(map, vec![arrow])
+    };
+    call(synth(map, keys_at), vec![mk(arrow)], span)
 }
 
 fn named(name: &str, span: Span) -> ast::TypeExpr {

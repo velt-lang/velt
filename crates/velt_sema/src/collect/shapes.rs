@@ -508,11 +508,16 @@ fn string_member(cx: &mut Ctx, v: &ast::Variant) -> Option<String> {
     s
 }
 
-/// `"UP"`, `("UP")`.
+/// `"UP"`, `("UP")`, `"U" + "P"`.
 pub(crate) fn const_str(e: &ast::Expr) -> Option<String> {
     match &e.kind {
         ast::ExprKind::Lit(ast::Lit::Str(s)) => Some(s.clone()),
         ast::ExprKind::Paren(x) => const_str(x),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Add,
+            lhs,
+            rhs,
+        } => Some(const_str(lhs)? + &const_str(rhs)?),
         _ => None,
     }
 }

@@ -11,3 +11,9 @@ export var Tone = /*#__PURE__*/ function(Tone) {
 export function levels() {
     return Object.keys(Level).length;
 }
+var Inner = /*#__PURE__*/ function(Inner) {
+    Inner[Inner["Lo"] = 1] = "Lo";
+    Inner[Inner["Hi"] = 5] = "Hi";
+    return Inner;
+}(Inner || {});
+export { Inner as Renamed };

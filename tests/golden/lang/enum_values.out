@@ -27,3 +27,14 @@ A B C
   All: 7
 }
 8 1
+green red undefined [ 'red', 'green', 0, 7 ] 0
+[ 4, 'Y', 'X', 'pq,r', 'pq' ] [ 4, undefined, 'X', 'pq,r', 'pq' ]
+[ [ '9', 'Z' ], 'Z' ]
+[
+  [ '4', 'C' ],
+  [ '8', 'A' ],
+  [ '15', 'B' ],
+  [ 'A', 8 ],
+  [ 'B', 15 ],
+  [ 'C', 4 ]
+]

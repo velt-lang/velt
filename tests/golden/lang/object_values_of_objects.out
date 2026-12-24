@@ -24,3 +24,14 @@ true 2
 [ 'b' ]
 [ true, 1 ]
 [ 1.5, 2 ] [ [ 'x', 1.5 ], [ 'y', 2 ] ]
+caught
+caught g
+f true
+hand
+[ true, 1, 'g1', 1 ] [ [ '7', true ], [ 'b', 1 ], [ 'a', 'g2' ], [ 'w', 2 ] ] [ '7', 'b', 'a', 'w' ]
+4 true
+2 [ 'k', 'inc' ]
+1
+hi
+[ 1, undefined ]
+[ 1 ]

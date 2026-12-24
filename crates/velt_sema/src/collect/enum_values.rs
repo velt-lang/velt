@@ -44,6 +44,7 @@ fn value(x: &ast::Expr, e: &ast::EnumDecl, before: &[Option<i64>]) -> Option<i64
         },
         E::Unary { op, expr } => match op {
             U::Neg => of(expr)?.checked_neg(),
+            U::Plus => of(expr),
             U::BitNot => Some(i64::from(!int32(of(expr)?))),
             _ => None,
         },
@@ -57,6 +58,8 @@ fn value(x: &ast::Expr, e: &ast::EnumDecl, before: &[Option<i64>]) -> Option<i64
                 B::Mul => return safe(l.checked_mul(r)?),
                 B::Div => return (r != 0 && l % r == 0).then(|| l / r),
                 B::Rem => return (r != 0).then(|| l % r),
+                B::Pow => return safe(l.checked_pow(u32::try_from(r).ok()?)?),
+                B::UShr => return Some(i64::from((a as u32).wrapping_shr(b as u32))),
                 B::BitOr => a | b,
                 B::BitAnd => a & b,
                 B::BitXor => a ^ b,
@@ -96,8 +99,8 @@ mod tests {
     #[test]
     fn constant_expressions_have_javascript_s_values() {
         let src = "enum F { N, R = 1 << 0, W = 1 << 1, RW = R | W, All = ~0, X = F.RW * 2 + 1, Y, \
-                   Z = -(8 >> 1), M = 7 % 4, D = 9 / 3, Big = 1 << 33 }";
-        let want = [0, 1, 2, 3, -1, 7, 8, -4, 3, 3, 2];
+                   Z = -(8 >> 1), M = 7 % 4, D = 9 / 3, Big = 1 << 33, P = +2 ** 5, S = -1 >>> 28 }";
+        let want = [0, 1, 2, 3, -1, 7, 8, -4, 3, 3, 2, 32, 15];
         assert_eq!(values(src), want.map(Some));
     }
 

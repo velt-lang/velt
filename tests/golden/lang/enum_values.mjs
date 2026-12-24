@@ -62,3 +62,48 @@ var Neg = /*#__PURE__*/ function(Neg) {
     Neg[Neg["B"] = 0] = "B";
     return Neg;
 }(Neg || {});
+var color = /*#__PURE__*/ function(color) {
+    color[color["red"] = 0] = "red";
+    color[color["green"] = 7] = "green";
+    return color;
+}(color || {});
+console.log(color[7], color[0], color[1], Object.values(color), 0);
+function inner(n) {
+    let L = /*#__PURE__*/ function(L) {
+        L[L["X"] = 1] = "X";
+        L[L["Y"] = 2] = "Y";
+        return L;
+    }({});
+    let S = /*#__PURE__*/ function(S) {
+        S["P"] = "pq";
+        S["Q"] = "r";
+        return S;
+    }({});
+    const name = ()=>L[n];
+    return [
+        Object.values(L).length,
+        name(),
+        L[1],
+        Object.values(S).join(),
+        "pq"
+    ];
+}
+console.log(inner(2), inner(8));
+function other() {
+    let L = /*#__PURE__*/ function(L) {
+        L[L["Z"] = 9] = "Z";
+        return L;
+    }({});
+    return [
+        Object.keys(L),
+        L[9]
+    ];
+}
+console.log(other());
+var More = /*#__PURE__*/ function(More) {
+    More[More["A"] = 8] = "A";
+    More[More["B"] = 15] = "B";
+    More[More["C"] = 4] = "C";
+    return More;
+}(More || {});
+console.log(Object.entries(More));

@@ -11,3 +11,10 @@ export enum Tone {
 export function levels() {
   return Object.keys(Level).length;
 }
+
+enum Inner {
+  Lo = 1,
+  Hi = 5,
+}
+
+export { Inner as Renamed };
