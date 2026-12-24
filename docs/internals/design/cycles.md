@@ -287,7 +287,7 @@ in the executor (`sched_cycles.velt`): the executor's object is prebuilt for eve
 reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
 task's root is done and when it finishes (not at every poll), and calls the collector through the
 word after it (`T_CYCLES_END`), which the collector sets with the set. Lowering tracks the
-cycle-capable classes (`boxing/cycles.rs` `tracked_class`) that are not also weakly held,
+cycle-capable classes (`boxing/cycles.rs` `tracked_class`) that no weak map's key or value leads to,
 lock-set or freezable, whose count words carry other marks, and have no class table; the others
 keep their release, and a cycle of them stays allocated ("What stays allocated" below).
 
@@ -324,9 +324,9 @@ if c == 1      { drop the fields; empty its slot if it has one; free }   // the 
 else           { *rc = c - 1; if it has no slot { cycleAdopt(obj, desc) } }               // std, cold
 ```
 
-A tracked object is as large as any counted one: its count word holds the count in its low 35 bits
+A tracked object is as large as any counted one: its count word holds the count in its low 34 bits
 and above them the **number** of its **slot** in its set, 0 in none (rt_abi.md "Cycle collector").
-The class's word has room for it, as only weakly held, lock-set and freezable classes have marks
+The class's word has room for it, as only lock-set and freezable classes and those of weak maps have marks
 there, and those are not tracked. A word of its own for the slot made the 100,000 objects of
 `bench/typical/graph.velt` 40 bytes instead of 32, and the program 10% to 16% slower (#5544).
 
@@ -342,12 +342,12 @@ task adopts it at its own shared release). Slots are in segments that never move
 so a slot is found from its number with one load from a table of segments, on any thread and with
 no lock. A join costs no more than a slot: it adds a word of its chunk to the slot's address for
 the number, and is counted only where the chunk ends or the threshold is reached (`TS_LIMIT`). A
-chunk a set gives back serves another set; the segments stay with the process. There are 2^29 numbers, and
+chunk a set gives back serves another set; the segments stay with the process. There are 2^28 numbers, and
 an object that finds none left stays in no set. Uniqueness tests and transfers compare the count
 without the number.
 
 **Descriptors.** Each cycle-capable type gets a static descriptor
-`{ trace, dispose, drop_fields, free, hides }`: the drop glue split where `obj_drop_body`
+`{ trace, dispose, drop_fields, free, hides, gone }`: the drop glue split where `obj_drop_body`
 (`crates/velt_vir/src/lower/glue/drop.rs`) separates the dispose call from the field drops, and
 `free` knowing the block's size. The weak core's trace function is the descriptor's first field,
 so weak maps work with either. A class without a dispose has 0 there.
@@ -444,6 +444,15 @@ them all. A cycle across two owners' sets (an object that joined its thread's se
 first `await`, in a cycle with one of the task's) is kept until one owner gives its objects up
 (at its task's end), and freed by the other's next collection.
 
+**Weak references.** A class that only `WeakRef`s and `weak` fields or variables refer to is tracked like
+any other: the sign bit of its count word (`RC_WEAK`) is above the slot's number. A last release
+clears the weak references to the object before its dispose runs (std's `weakGone`), and a collection
+those to all of its garbage before the first dispose (`gone` in the descriptor, 0 for a class none refer
+to), so `deref()` never gives an object of the garbage back. A `deref()` before that is a reference like
+any other: a collection, or the check of a group between two steps, finds its object live. The classes of a
+weak map's keys and values, and what they lead to, are the weak core's, which finds the cycles
+through an entry by itself ([weak-refs.md](weak-refs.md)), and are not tracked.
+
 **A collection in steps.** `cycles` of `velt/mem` (`std/mem/cycle_control.velt`) lets a program say when its
 task collects (#6206):
 
@@ -511,7 +520,7 @@ These cycles are not freed yet (#3119 step D):
 | an interface value, `any` or `unknown` | its trace glue reports nothing here |
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
-| a lock-set or freezable class, a weakly held one (a `WeakRef` target, a weak map's key or value), and every class such a one refers to, through others too | its count word carries other marks |
+| a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
 
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it
