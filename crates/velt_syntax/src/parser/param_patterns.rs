@@ -76,10 +76,7 @@ impl Parser<'_> {
             None => known.type_of(default),
         };
         if let Some(t) = found {
-            return Ok(TypeExpr {
-                span: default.span,
-                ..t
-            });
+            return Ok(super::default_types::placed(t, default));
         }
         let msg = if name.name.starts_with('#') {
             "cannot infer the type of this parameter from its default; write `pattern: T = ...`"
@@ -284,9 +281,8 @@ pub(super) fn type_defaults_of_earlier(params: &mut [ArrowParam]) {
         let uses = first_use_of(d, &names).is_some();
         let open = p.ty.is_none() && p.pattern.is_none();
         if open && (uses || in_order && !is_constant(d)) {
-            let span = d.span;
             let found = Known::of_arrow(before).type_of(d);
-            p.ty = found.map(|t| TypeExpr { span, ..t });
+            p.ty = found.map(|t| super::default_types::placed(t, d));
         }
         in_order |= uses;
     }

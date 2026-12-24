@@ -253,11 +253,23 @@ impl FnCx<'_, '_> {
         if let Some(sel) = self.open_typeof_sel(s, &tag, span) {
             return sel;
         }
+        // The nothing of a keyed one is always `undefined` (`Scrut::keyed`).
         let found = self.slot_sel(s, span, &|cx, slot| match slot.member {
             Some(m) => cx.cx.typeof_tag(m) == tag,
+            None if s.keyed => tag == "undefined",
             None => tag == nothing_tag(slot.nothing),
         });
         found.unwrap_or_else(|| {
+            // The `null` of a cast, of a type without an object (`cast_null`).
+            if s.keyed && tag == "object" {
+                let text = P::Lit(hir::Lit::Str(tag));
+                return Sel {
+                    pat: self.pat(text, s.expr.ty, span),
+                    guard: None,
+                    touched: vec![],
+                    covered: vec![],
+                };
+            }
             // On a type that fixes the run-time `typeof` of its values, here also a union local
             // that flow narrowing reduced to one member (`let u: number | string = 5`),
             // TypeScript accepts the case, which never matches. A union none of whose members
@@ -576,22 +588,26 @@ impl FnCx<'_, '_> {
         if !self.has_open_slot(s) {
             return None;
         }
-        let l = self.new_local("<case>", ty, false, span, LocalKind::Bind);
-        let cur = self.mk(hir::ExprKind::Local(l, UseMode::Borrow), ty, span);
-        let cur = self.param_as_any(cur);
-        let guard = self.typeof_test_of(cur, tag, false, span);
+        let (pat, guard) = match s.keyed {
+            true => (P::Lit(hir::Lit::Str(tag.to_string())), None),
+            false => {
+                let l = self.new_local("<case>", ty, false, span, LocalKind::Bind);
+                let cur = self.mk(hir::ExprKind::Local(l, UseMode::Borrow), ty, span);
+                let cur = self.param_as_any(cur);
+                let guard = self.typeof_test_of(cur, tag, false, span);
+                (P::Binding(l, UseMode::Borrow), Some(guard))
+            }
+        };
         let nothing = |x: &Slot| x.member.is_none() && nothing_tag(x.nothing) == tag;
-        let slots = || s.slots.iter().enumerate();
+        let at = |of: &dyn Fn(&Slot) -> bool| -> Vec<usize> {
+            let slots = s.slots.iter().enumerate();
+            slots.filter(|(_, x)| of(x)).map(|(k, _)| k).collect()
+        };
         Some(Sel {
-            pat: self.pat(P::Binding(l, UseMode::Borrow), ty, span),
-            guard: Some(guard),
-            touched: (slots().filter(|(_, x)| x.member.is_some() || nothing(x)))
-                .map(|(k, _)| k)
-                .collect(),
-            covered: slots()
-                .filter(|(_, x)| nothing(x))
-                .map(|(k, _)| k)
-                .collect(),
+            pat: self.pat(pat, ty, span),
+            guard,
+            touched: at(&|x| x.member.is_some() || nothing(x)),
+            covered: at(&nothing),
         })
     }
 
@@ -632,6 +648,9 @@ impl FnCx<'_, '_> {
     /// The discriminant or `typeof` tag of `cur` (a value of the scrutinee's type): a `match`
     /// over the slots. `None` when the discriminants have different types.
     fn slot_key(&mut self, s: &Scrut, cur: hir::Expr, span: Span) -> Option<hir::Expr> {
+        if s.keyed {
+            return Some(cur);
+        }
         if s.kind == ScrutKind::TypeOf && self.has_open_slot(s) {
             let cur = self.param_as_any(cur);
             return Some(self.typeof_of(cur, span));

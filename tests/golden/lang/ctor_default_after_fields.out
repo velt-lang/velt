@@ -1,0 +1,17 @@
+none given: f p q body(p,q)
+one given: f q body(x,q)
+undefined given: f p body(p,y)
+maybe undefined: f p q body(p,q)
+subclass: r arg f q body(arg,q) g sub(r)
+inherited constructor: f q body(i,q) h
+properties: f p q p1
+1 q
+destructured: f whole a a5
+destructured, given: f a a7
+generic: first made name
+1 name
+1 9 3
+no number
+throws: f refuse
+in a function: in-f in-p in-p
+as a value: f p q body(p,q)
