@@ -499,7 +499,8 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
 ```
 
 - **Made** by `vec3f(x, y, z)`, of a smaller one, `vec3f(v.xy, z)`, `vec4f(v.xyz, w)`, of one number,
-  `vec3f(0)` or `Vec3f.splat(0)`, or written out, `{ x: 0, y: 1, z: 0 }`. `.xy`, `.zw` and `.xyz` read a smaller one.
+  `vec3f(0)` or `Vec3f.splat(0)`, or written out, `{ x: 0, y: 1, z: 0 }`. `.xy`, `.zw` and `.xyz` read
+  a smaller one.
 - **`+ - * /` work part by part**, as in WGSL: `a * b` is a vector, `a.dot(b)` the sum of its parts.
   With a number on either side the compiler splats it, by the rule of velt/simd: a literal takes the
   type, a variable has to be an `f32`. So there is one method for an operator, and none takes a union
@@ -507,6 +508,11 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
 - **Methods**, not functions, so one import is enough: `dot`, `cross`, `length()`, `distance`,
   `normalize`, `reflect`; and part by part `min`, `max`, `clamp`, `mix`, `step`, `pow`, each with a
   vector or a number, `abs`, `floor`, `fract`, `sqrt` and `exp`.
+- **A part by its number:** `v.component(i)`, and `v.withComponent(i, x)`, the vector with another one
+  there. Outside the vector it is the nearest part, the first or the last. WGSL promises only some
+  value for `v[i]` there, so the text says `v[min(max(i, 0i), 3i)]`, but `v[i]` where the number is
+  known to be a part's, as in a loop to 4 or for `i % 4`. The names aren't `at` and `with`, as an
+  array's `at(-1)` is its last element.
 - **In memory** they are their numbers, 8, 12 and 16 bytes aligned to 4, in an array and in another
   struct. WGSL aligns its own vectors to 8 and 16. Nothing is padded for that where a program would
   see it.
@@ -594,6 +600,7 @@ in the block, where that is one member. A function may return a vector, a colour
 | `a.clamp(low, high)` | `min(max(a, low), high)`: WGSL's `clamp` may give the one in the middle where `low` is above `high` |
 | `a.pow(b)` | each part by the rules of `Math.pow` below |
 | `a == b` | `all(a == b)` |
+| `a.withComponent(i, x)` | `select(a, vec3<f32>(x), vec3<i32>(0i, 1i, 2i) == vec3<i32>(i))` |
 | `a.mix(b, t)` | `mix(a, b, t)`, which may be `a + (b - a) * t` there: the last bits |
 | `a.normalize()`, `a.length()` | `normalize(a)`, `length(a)`, which may be right where the squares overflow on the processor |
 

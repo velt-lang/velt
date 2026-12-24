@@ -305,6 +305,7 @@ table! {
     ffi_held_lease => "ffi/held_lease",
     ffi_held_ptr => "ffi/held_ptr",
     /// `velt/gpu`: `@gpu`, `gpuCode` and what a call of it compiles to (docs/internals/design/gpu.md).
+    gpu => "gpu",
     gpu_gpu => "gpu/gpu",
     gpu_code => "gpu/code",
     gpu_vec2f => "gpu/vec2f",
