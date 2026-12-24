@@ -3,3 +3,5 @@ true the value is not a number (it is a string) { retries: 2, timeout: 'soon', n
 { retries: 2, timeout: 6, names: [ 'a', 'b' ] } 7
 true the value is not a number (it is an object) { retries: 2, timeout: [ 1 ], names: [ 'a', 'b' ] }
 { retries: 1, timeout: 10, names: [ 'z' ] }
+true the value is not a number (it is a string) { timeout: 3 }
+{ timeout: 4, names: [ 'a', 'b' ] } 4
