@@ -335,7 +335,7 @@ impl FnCx<'_, '_> {
             h.ty = exp;
             return Ok(h);
         }
-        if self.widens_promise(h.ty, exp) {
+        if self.widens_promise(h.ty, exp) || self.rejects_any_call(&h, exp) {
             let span = h.span;
             let call = H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
