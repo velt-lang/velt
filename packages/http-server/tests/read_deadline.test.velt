@@ -67,9 +67,17 @@ describe("ReadDeadline", () => {
     await c.write("x");
     expect(await wait).toBe(true);
     expect(waits.timers).toBe(1);
-    // Closed, a wait has nothing that ends it by time: the file would not end with a timer left.
+    // Closed, its timer doesn't fire any more.
+    const soon = (Date.now() as i64) + 60;
+    await c.write("x");
+    expect(await waits.readable(s, soon, stop.signal)).toBe(true);
+    const armed = waits.armedFor(soon, stop.signal);
+    expect(armed?.aborted).toBe(false);
     waits.close();
     waits.close();
+    await sleep(150); // timing: past the deadline
+    expect(armed?.aborted).toBe(false);
+    expect(waits.armedFor(soon + 1000, stop.signal)).toBe(null);
     c.close();
     s.close();
     l.close();

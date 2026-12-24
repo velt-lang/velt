@@ -58,6 +58,8 @@ export class ReadDeadline {
       clearTimeout(h);
       this.handle = null;
     }
+    this.timer = null;
+    this.signal = null;
   }
 
   /// `readable` when the timer armed cannot serve or its wait ended: re-armed for `deadline`.
@@ -78,12 +80,15 @@ export class ReadDeadline {
         // Not `AbortSignal.timeout`, which nothing can cancel.
         const left = deadline - now;
         const ms = left < LONGEST ? left : LONGEST;
-        this.handle = setTimeout(
+        const h = setTimeout(
           () => {
             w.abort();
           },
           ms,
         );
+        // As `AbortSignal.timeout`'s: it doesn't keep the process alive, the socket's wait does.
+        h.unref();
+        this.handle = h;
         t = w.signal;
         this.timer = t;
         this.armed = now + ms;
