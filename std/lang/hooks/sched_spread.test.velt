@@ -11,16 +11,21 @@ function places(round: usize, start: usize): number {
   for (let k: usize = 0; k < round; k++) {
     seen.push(false);
   }
-  for (let polls = start; polls < 20000; polls += nextLook(polls)) {
+  for (let polls = start; polls < 20000 + 100 * round; polls += nextLook(polls)) {
     seen[(polls % round) as number] = true;
   }
   return seen.filter((s) => s).length as number;
 }
 
 describe("the looks at the spread", () => {
-  it("see more than half of the places of a round, however long it is", () => {
-    const missed: usize[] = [];
+  it("see more than half of the places of a round, short or long", () => {
+    // The long ones are those that fall in step with `nextLook` most.
+    const rounds: usize[] = [512, 1024, 2048];
     for (let round: usize = 2; round < 400; round++) {
+      rounds.push(round);
+    }
+    const missed: usize[] = [];
+    for (const round of rounds) {
       for (let start: usize = 0; start < HELP; start++) {
         if (places(round, start) * 2 <= (round as number)) {
           missed.push(round);

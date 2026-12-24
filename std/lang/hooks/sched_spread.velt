@@ -67,7 +67,7 @@ export function now(): usize {
  */
 @inline("always")
 export function nextLook(polls: usize): usize {
-  return HELP - 4 + ((polls / HELP + polls / 256) & 7);
+  return HELP - 4 + ((polls / HELP + polls / 256 + polls / 4096) & 7);
 }
 
 /** Notes worker `e`'s queue lengths, input and all, in its window. */
