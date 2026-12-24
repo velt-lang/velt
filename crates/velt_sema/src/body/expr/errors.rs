@@ -85,7 +85,7 @@ impl FnCx<'_, '_> {
         // A conversion out of `any` that may fail raises its `TypeError` the same way (#4712).
         let faulted = frozen || self.f.cast_faults != casts;
         let plain = |cx: &mut Self| {
-            let closures = super::plain_try::plain_try(
+            let left = super::plain_try::plain_try(
                 &b,
                 outer,
                 cx.cx.ty.never,
@@ -94,7 +94,10 @@ impl FnCx<'_, '_> {
                 &|l| cx.late_local(l),
                 &|t| cx.rethrows_fault(t),
             );
-            closures.is_some_and(|ds| ds.into_iter().all(|d| cx.keeps_outer(d)))
+            left.is_some_and(|b| {
+                (b.moved.into_iter()).all(|(l, t)| cx.keeps_moved(l, t))
+                    && b.closures.into_iter().all(|d| cx.keeps_outer(d))
+            })
         };
         let calls_any = match calls_any || faulted {
             false => super::catch_any::AnyTry::No,
