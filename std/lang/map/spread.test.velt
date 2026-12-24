@@ -271,6 +271,83 @@ async function promiseOf(n: number): Promise<number> {
   return n;
 }
 
+interface Named {
+  hi(): string;
+}
+
+class Person implements Named {
+  constructor(readonly id: i64) {}
+  hi(): string {
+    return `hi ${this.id}`;
+  }
+}
+
+struct Point implements Named {
+  x: i64;
+  tag: string;
+  hi(): string {
+    return this.tag;
+  }
+}
+
+/** How many of 600 keys walks find in a map that has a secret, after a third of them were deleted. */
+function walked<K>(key: (i: i64) => K): string {
+  const keys: K[] = [];
+  const m = piling<K, i64 | null>();
+  for (let i: i64 = 0; i < 600; i++) {
+    keys.push(key(i));
+    m.set(keys[i as usize], null);
+  }
+  for (let i: usize = 1; i < 600; i += 3) {
+    m.delete(keys[i]);
+  }
+  let each = 0;
+  m.forEach((_, k) => {
+    each += m.has(k) ? 1 : 0;
+  });
+  let loop = 0;
+  for (const [k, v] of m) {
+    loop += m.has(k) && v == null ? 1 : 0;
+  }
+  // The newest 128 entries are deleted ones, all but the last, when the map looks at them.
+  for (let i: usize = 0; i < 600; i++) {
+    m.set(keys[i], 1);
+    if (i % 3 == 1 && i > 1) {
+      m.delete(keys[i - 3]);
+    }
+  }
+  let last = 0;
+  m.forEach((_, k) => {
+    last += m.has(k) ? 1 : 0;
+  });
+  return `${each} ${loop} ${last == m.size as number}`;
+}
+
+describe("a map with a secret and deleted keys", () => {
+  it("reads none of them, whatever the keys are", () => {
+    const right = "400 400 true";
+    expect(walked<string>((i) => `a key of some length ${i}`)).toBe(right);
+    expect(walked<string | null>((i) => i == 4 ? null : `k${i}`)).toBe(right);
+    expect(walked<string | i64>((i) => i % 2 == 0 ? `k${i}` : i)).toBe(right);
+    expect(
+      walked<Person | string | i64[]>((i) => [new Person(i), `k${i}`, [i]][(i % 3) as usize]),
+    ).toBe(right);
+    expect(walked<unknown>((i) => i % 2 == 0 ? `k${i}` : new Person(i))).toBe(right);
+    expect(walked<any>((i) => i % 2 == 0 ? (i as number) : [i])).toBe(right);
+    expect(walked<Person>((i) => new Person(i))).toBe(right);
+    expect(
+      walked<Named>((i) => i % 2 == 0 ? new Person(i) : ({ x: i, tag: `t${i}` } as Point)),
+    ).toBe(right);
+    expect(walked<Point>((i) => ({ x: i, tag: `t${i}` } as Point))).toBe(right);
+    expect(walked<[string, any]>((i) => [`k${i}`, i as number])).toBe(right);
+    expect(walked<() => i64>((i) => () => i)).toBe(right);
+    expect(walked<Promise<number>>((i) => promiseOf(i as number))).toBe(right);
+    expect(walked<Promise<number> | string>((i) => i % 2 == 0 ? promiseOf(1) : `k${i}`)).toBe(
+      right,
+    );
+  });
+});
+
 describe("a map with a secret given to a task", () => {
   it("finds its promises there", async () => {
     const m = piling<string | Promise<number>, i64 | null>();
