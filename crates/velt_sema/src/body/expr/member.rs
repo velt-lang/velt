@@ -430,10 +430,12 @@ impl FnCx<'_, '_> {
                 }
                 let v = s.widen_str_literals(v);
                 let exp = s.open_read_type(v.ty, index, exp, span);
-                match s.checked_array_read(v, index, exp, want, span) {
-                    Ok(h) => h,
-                    Err(v) => s.index_of(v, index, want, span),
-                }
+                s.past_link(object, true, |s| {
+                    match s.checked_array_read(v, index, exp, want, span) {
+                        Ok(h) => h,
+                        Err(v) => s.index_of(v, index, want, span),
+                    }
+                })
             });
         }
         let h = self.process_env_index(object, index, span);
