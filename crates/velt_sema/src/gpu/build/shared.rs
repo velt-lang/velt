@@ -1,0 +1,185 @@
+//! Whole numbers that several runs add to at once: `counts[k] += 1` for any `k`. Where everything a
+//! marked function, and those it calls, does with an array is one kind of update, nobody can tell in
+//! which order the runs did it, so the array is one of atomic numbers there ([`super::own`] asks).
+
+use rustc_hash::FxHashMap;
+use velt_common::{Diagnostic, Span};
+
+use super::own::Access;
+use super::Builder;
+use crate::gpu::ir::{visit_stmts, BinOp, Buffer, Expr, Place, Stmt, StmtKind, Ty, Visit};
+
+/// Updates whose order nobody can tell from what they leave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Group {
+    /// `+=` and `-=`.
+    Add,
+    Or,
+    And,
+    Xor,
+}
+
+impl Group {
+    fn of(op: BinOp) -> Option<Self> {
+        match op {
+            BinOp::Add | BinOp::Sub => Some(Group::Add),
+            BinOp::BitOr => Some(Group::Or),
+            BinOp::BitAnd => Some(Group::And),
+            BinOp::BitXor => Some(Group::Xor),
+            _ => None,
+        }
+    }
+
+    fn text(self) -> &'static str {
+        match self {
+            Group::Add => "+=",
+            Group::Or => "|=",
+            Group::And => "&=",
+            Group::Xor => "^=",
+        }
+    }
+}
+
+/// What is done with an element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Does {
+    Read,
+    Write,
+    /// `xs[k] += v`, a statement of its own.
+    Update(Group),
+}
+
+/// Everything that is done with one buffer.
+#[derive(Clone, Debug)]
+pub(super) struct Uses {
+    first: (Does, Span),
+    /// One that does something else than the first.
+    other: Option<(Does, Span)>,
+    /// The elements for each run, while every use is of the run's own.
+    by: Option<u32>,
+}
+
+pub(super) type AllUses = FxHashMap<u32, Uses>;
+
+/// Notes the use `a`, of one of the run's own `by` elements.
+pub(super) fn note(uses: &mut AllUses, a: &Access, by: Option<u32>) {
+    let u = uses.entry(a.buffer.param).or_insert(Uses {
+        first: (a.does, a.span),
+        other: None,
+        by,
+    });
+    u.by = u.by.filter(|b| by == Some(*b));
+    if u.first.0 != a.does {
+        u.other = u.other.or(Some((a.does, a.span)));
+    }
+}
+
+impl Uses {
+    /// Several runs may do it with one element, and in any order.
+    fn is_shared(&self) -> bool {
+        self.by.is_none() && self.other.is_none() && matches!(self.first.0, Does::Update(_))
+    }
+
+    /// A use that isn't of `group`.
+    fn beside(&self, group: Group) -> Option<(Does, Span)> {
+        let mut all = [Some(self.first), self.other].into_iter().flatten();
+        all.find(|(d, _)| *d != Does::Update(group))
+    }
+
+    fn updated(&self) -> bool {
+        let all = [Some(self.first), self.other];
+        (all.iter().flatten()).any(|(d, _)| matches!(d, Does::Update(_)))
+    }
+}
+
+/// Does it write to a buffer?
+struct Writes<'p>(&'p [crate::gpu::ir::Func], bool);
+
+impl Visit for Writes<'_> {
+    fn expr(&mut self, e: &Expr) {
+        self.1 |= matches!(e, Expr::Call(f, _) if self.0[f.0].writes);
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        self.1 |= matches!(
+            &s.kind,
+            StmtKind::Assign(Place::Elem(..), ..) | StmtKind::Call(..)
+        );
+    }
+}
+
+impl Builder<'_, '_> {
+    /// Does `place` hold the same before and after the statements made since `at`? An index that
+    /// doesn't has been kept.
+    pub(super) fn unwritten(&self, place: &Place, at: usize) -> bool {
+        let mut w = Writes(&self.program.funcs, false);
+        visit_stmts(&self.f.out[at..], &mut w);
+        matches!(place, Place::Elem(..)) && !w.1
+    }
+
+    /// The write noted as `access` is `place op= value`.
+    pub(super) fn touch_update(&mut self, access: usize, op: BinOp) {
+        if let (Some(g), Some(a)) = (Group::of(op), self.f.touched.accesses.get_mut(access)) {
+            a.does = Does::Update(g);
+        }
+    }
+
+    /// Does `b` hold whole numbers?
+    pub(super) fn whole_buffer(&self, b: Buffer) -> bool {
+        self.program
+            .buffers
+            .get(&b)
+            .is_some_and(|t: &Ty| t.is_int())
+    }
+
+    /// Makes the buffers of the marked function `root` that runs share atomic; gives their
+    /// parameters.
+    pub(super) fn share(&mut self, root: crate::hir::DefId, uses: &AllUses) -> Vec<u32> {
+        let mut shared: Vec<u32> = (uses.iter())
+            .filter(|(_, u)| u.is_shared())
+            .map(|(param, _)| *param)
+            .collect();
+        shared.retain(|param| {
+            let b = Buffer {
+                root,
+                param: *param,
+            };
+            let whole = self.whole_buffer(b);
+            if whole {
+                self.program.atomic.insert(b);
+            }
+            whole
+        });
+        shared
+    }
+
+    /// `d`, an error for the use `a` of `array` at an element that isn't the run's own, with what an array the
+    /// runs add to needs; `d` itself as an `Err` when that doesn't help.
+    pub(super) fn why_not_shared(
+        &self,
+        d: Diagnostic,
+        a: &Access,
+        array: &str,
+        uses: Option<&Uses>,
+    ) -> Result<Diagnostic, Diagnostic> {
+        let Some(uses) = uses else { return Err(d) };
+        let whole = self.whole_buffer(a.buffer);
+        match a.does {
+            Does::Update(g) if whole => {
+                let op = g.text();
+                let Some((does, span)) = uses.beside(g) else {
+                    return Err(d);
+                };
+                let what = match does {
+                    Does::Read => "read here".into(),
+                    Does::Write => "written here".into(),
+                    Does::Update(g) => format!("`{}` here", g.text()),
+                };
+                Ok(d.with_label(span, what).with_note(format!("turns may do `{array}[k] {op} …` at once for any `k` when the loop does nothing else with `{array}`: a read, another operator or a plain `=` would show which came first")))
+            }
+            Does::Update(Group::Add) => Ok(d.with_note(format!("turns can add to one element at once only in whole numbers, since the sum of `f32`s depends on their order: make `{array}` an `i32[]` and add `(x * 1024.0) as i32`"))),
+            Does::Read if whole && uses.updated() => Ok(d.with_note(format!("turns may add to `{array}` at once, but what is in it before the last one is done depends on their order: read it after the loop, where the function is called"))),
+            _ => Err(d),
+        }
+    }
+}
