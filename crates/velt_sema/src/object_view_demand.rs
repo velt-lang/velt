@@ -250,6 +250,26 @@ impl FnCx<'_, '_> {
     /// converted to an object type (or a type parameter, which may be one), a place a view may
     /// be made ([`Views::casts`]).
     pub(crate) fn note_view_cast(&mut self, h: &hir::Expr) {
+        // A union's members, each converted where its test holds (`dynamic_to_members`).
+        match &h.kind {
+            H::Block(b) => {
+                if let Some(v) = &b.value {
+                    self.note_view_cast(v);
+                }
+                return;
+            }
+            H::If { then, els, .. } => {
+                self.note_view_cast(then);
+                self.note_view_cast(els);
+                return;
+            }
+            H::Variant { args, .. } => {
+                args.iter().for_each(|a| self.note_view_cast(a));
+                return;
+            }
+            H::WrapSome(v) => return self.note_view_cast(v),
+            _ => {}
+        }
         let H::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
             args,
@@ -270,7 +290,12 @@ impl FnCx<'_, '_> {
         self.element_types(h.ty, &mut rows);
         if !rows.is_empty() {
             for row in rows {
-                self.cx.note_element_target(row);
+                // A union's object members, which the glue tells apart by their literal fields
+                // (velt_vir `any_unbox_slow/union_literal_fields.rs`).
+                let members = self.cx.union_members(row).unwrap_or_else(|| vec![row]);
+                for m in members {
+                    self.cx.note_element_target(m);
+                }
             }
             return;
         }
