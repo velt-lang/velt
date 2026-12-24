@@ -11,3 +11,5 @@ later true 1 a,Symbol(held),Symbol(vnode)
  false
 0,1 false
 0,1 false
+own undefined false false a
+own undefined false false a

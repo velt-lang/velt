@@ -73,3 +73,21 @@ for (const v of [null, undefined, 5, "ab", [1, 2]] as any[]) {
   const s: any = { ...v };
   console.log(Object.keys(s).join(), VNODE in s);
 }
+
+// A method or an accessor of a class is its prototype's: not copied, unlike its fields.
+class Reads {
+  a = 1;
+  [NOTE] = "own";
+  get [VNODE](): boolean {
+    return true;
+  }
+}
+class Calls extends Reads {
+  [OTHER](): string {
+    return "called";
+  }
+}
+for (const o of [new Reads(), new Calls()] as any[]) {
+  const c: any = { ...o };
+  console.log(c[NOTE], c[VNODE], VNODE in c, OTHER in c, Object.keys(c).join());
+}

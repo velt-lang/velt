@@ -52,3 +52,19 @@ for (const v of [null, void 0, 5, "ab", [1, 2]]) {
   const s = { ...v };
   console.log(Object.keys(s).join(), VNODE in s);
 }
+class Reads {
+  a = 1;
+  [NOTE] = "own";
+  get [VNODE]() {
+    return true;
+  }
+}
+class Calls extends Reads {
+  [OTHER]() {
+    return "called";
+  }
+}
+for (const o of [new Reads(), new Calls()]) {
+  const c = { ...o };
+  console.log(c[NOTE], c[VNODE], VNODE in c, OTHER in c, Object.keys(c).join());
+}

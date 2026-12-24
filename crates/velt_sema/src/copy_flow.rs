@@ -180,6 +180,8 @@ fn reads_receiver(i: Intrinsic) -> bool {
             | Intrinsic::AnySet
             | Intrinsic::AnySetIndex
             | Intrinsic::AnyIsList
+            | Intrinsic::AnyRecordSymbols
+            | Intrinsic::AnySymbolField
             | Intrinsic::AnyIsArray
             | Intrinsic::AnyTo
             | Intrinsic::AnyToExact

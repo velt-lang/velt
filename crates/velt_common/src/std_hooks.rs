@@ -697,6 +697,8 @@ with_outside_hooks! {
     spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), move any) -> any);
     /// The member a symbol constant names, of `{ ...o }` (`record_literal.rs`).
     spread_any_sym => lang_hooks_proxy, "spreadAnySym", sig((&mut Record(string, any), &any, &string, symbol) -> void);
+    /// The symbol keys the source of `o` has, of `{ ...o }` of an object converted from it.
+    spread_any_source => lang_hooks_proxy, "spreadAnySource", sig((&mut Record(string, any), &any) -> void);
     /// `rest_any` in a program that loads `Proxy`.
     rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
 }

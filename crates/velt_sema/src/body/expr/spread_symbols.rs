@@ -3,11 +3,14 @@
 //! and of a proxy, which hold them as keys, and gives any other object back. That one keeps such a
 //! property as a member named by the symbol constant (`crate::symbols`), and its member's name
 //! doesn't give the symbol back at run time: each constant the program's own object types, classes
-//! and literals have as a key is asked for by a call of `spreadAnySym`.
+//! and literals have as a key is asked for (`Intrinsic::AnySymbolField`), and copied by a call of
+//! `spreadAnySym` where the object's type has such a field. An object converted from a record has
+//! the record's (`spreadAnySource`).
 
 use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
+use velt_common::Span;
 use velt_syntax::ast;
 use velt_syntax::visit::{self, Visit};
 
@@ -62,7 +65,7 @@ impl<'a> Visit<'a> for Keys<'a> {
 impl Ctx<'_> {
     /// The symbol constants that name a member some type or literal of the program's own modules
     /// has, each with that name, in the order they are declared.
-    fn symbol_members(&mut self) -> Rc<Vec<(String, DefId)>> {
+    pub(crate) fn symbol_members(&mut self) -> Rc<Vec<(String, DefId)>> {
         if let Some(known) = &self.symbol_members {
             return known.clone();
         }
@@ -96,9 +99,9 @@ impl Ctx<'_> {
 }
 
 impl FnCx<'_, '_> {
-    /// `{ ...e }` of an `any` `e` into the record in temporary `t` (of type `rty`), when the program
-    /// has symbol constants to ask for (module docs): the hook's result in a temporary, then each
-    /// symbol of it. False when it has none, with nothing done.
+    /// `{ ...e }` of an `any` `e` into the record in temporary `t` (of type `rty`), in a program that
+    /// loads `Proxy` (module docs): the hook's result in a temporary, then the symbol keys of it.
+    /// False in another program, with nothing done.
     pub(super) fn spread_any_with_symbols(
         &mut self,
         (t, rty): (hir::LocalId, hir::TyId),
@@ -109,7 +112,7 @@ impl FnCx<'_, '_> {
             return false;
         }
         let symbols = self.cx.symbol_members();
-        let Some(any) = self.any_ty().filter(|_| !symbols.is_empty()) else {
+        let Some(any) = self.any_ty() else {
             return false;
         };
         // Into a record of `any` values only (another is reported: `spread_any`).
@@ -130,26 +133,62 @@ impl FnCx<'_, '_> {
             },
             span,
         });
-        let unit = self.cx.ty.unit;
-        let (str_, symbol) = (self.cx.ty.str_, self.cx.ty.intern(TyKind::Symbol));
+        let (unit, symbol) = (self.cx.ty.unit, self.cx.ty.intern(TyKind::Symbol));
+        let r = self.mk(H::Local(t, UseMode::Borrow), rty, span);
+        let from = self.mk(H::Local(o, UseMode::Borrow), any, span);
+        let call = hooks::spread_any_source(ty::Record::of(r), ty::Any::of(from));
+        let mut asked = vec![hir::Stmt {
+            kind: S::Expr(call.emit(self, unit, span)),
+            span,
+        }];
         for (name, key) in symbols.iter() {
             let r = self.mk(H::Local(t, UseMode::Borrow), rty, span);
             let from = self.mk(H::Local(o, UseMode::Borrow), any, span);
-            let name = self.mk(H::Lit(hir::Lit::Str(name.clone())), str_, span);
+            let named = self.mk(H::Lit(hir::Lit::Str(name.clone())), self.cx.ty.str_, span);
             let key = self.mk(H::Global(*key), symbol, span);
             let call = hooks::spread_any_sym(
                 ty::Record::of(r),
                 ty::Any::of(from),
-                ty::Str::of(name),
+                ty::Str::of(named),
                 ty::Symbol::of(key),
             );
-            let call = call.emit(self, unit, span);
-            stmts.push(hir::Stmt {
-                kind: S::Expr(call),
+            let call = hir::Stmt {
+                kind: S::Expr(call.emit(self, unit, span)),
                 span,
-            });
+            };
+            asked.push(self.if_symbol_field((o, any), name, vec![call], span));
         }
+        stmts.push(self.if_symbol_field((o, any), "", asked, span));
         self.note_dyn_members();
         true
+    }
+
+    /// `then`, where the object in temporary `o` may have a field named by the symbol key name
+    /// `name`, or by any symbol for `""` (`Intrinsic::AnySymbolField`).
+    fn if_symbol_field(
+        &mut self,
+        (o, any): (hir::LocalId, hir::TyId),
+        name: &str,
+        then: Vec<hir::Stmt>,
+        span: Span,
+    ) -> hir::Stmt {
+        let from = self.mk(H::Local(o, UseMode::Borrow), any, span);
+        let name = self.mk(H::Lit(hir::Lit::Str(name.into())), self.cx.ty.str_, span);
+        let field = H::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::AnySymbolField),
+            args: vec![from, name],
+        };
+        hir::Stmt {
+            kind: S::If {
+                cond: self.mk(field, self.cx.ty.bool_, span),
+                then: hir::Block {
+                    stmts: then,
+                    value: None,
+                    span,
+                },
+                els: None,
+            },
+            span,
+        }
     }
 }

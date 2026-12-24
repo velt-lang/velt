@@ -645,10 +645,8 @@ impl FnCx<'_, '_> {
             )
         };
         let (r, v) = (ty::Record::of(ident(&name)), ty::Any::of(e.clone()));
-        let call = match self.uses_proxy() {
-            true => hooks::spread_any_proxy(r, v).ast(e.span),
-            false => hooks::spread_any(r, v).ast(e.span),
-        };
+        // In a program that loads `Proxy`: `spread_any_with_symbols`.
+        let call = hooks::spread_any(r, v).ast(e.span);
         // The keys and values are read through the value's descriptor.
         self.note_dyn_members();
         Some(self.expr(&call, None, crate::body::Want::Move))

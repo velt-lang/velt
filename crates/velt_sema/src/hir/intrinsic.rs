@@ -720,6 +720,12 @@ pub enum Intrinsic {
     /// std only: `(x: borrow any) -> bool`: does `x` hold an `any[]` itself (not a view, a proxy or
     /// another array)? A comparison of its descriptor.
     AnyIsList,
+    /// std only: `(x: borrow any, like: borrow Record<string, V>) -> bool`: has the record `x` holds
+    /// a table of symbol keys? `like` gives the layout, which every record type has.
+    AnyRecordSymbols,
+    /// `(x: borrow any, name: string) -> bool`: may the object `x` holds have a field named `name`, a
+    /// symbol constant's key name (`""`: any asked for)? velt_vir `any_symbol_fields.rs`.
+    AnySymbolField,
     /// std only: `(x: borrow any) -> any`: the target of the `Proxy` `x` holds, else `x` (shared).
     AnyProxyTarget,
     /// std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`. Inline.
