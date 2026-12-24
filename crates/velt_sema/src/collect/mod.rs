@@ -59,6 +59,7 @@ mod program_slots;
 mod readonly_props;
 mod readonly_sigs;
 pub(crate) mod ret_infer;
+pub(crate) mod same_shape;
 mod script_imports;
 pub(crate) mod shapes;
 mod short_overrides;
