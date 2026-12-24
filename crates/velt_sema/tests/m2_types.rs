@@ -539,7 +539,8 @@ fn imports_exports_and_intrinsics() {
     // An initializer that may throw makes the constant module state; one whose type is an
     // error reports only that error.
     ok_src("function f(n: i64): i64 { if (n < 0) { throw new Error(\"x\"); } return n; } const D = f(1); function main() { console.log(D); }");
-    let r = err_src("const BAD: Nope = JSON.parse(\"{bad\"); function main() { console.log(BAD); }");
+    let r =
+        err_src("const BAD: Nope = JSON.parse(\"{bad\"); function main() { console.log(BAD); }");
     assert!(r.contains("cannot find type `Nope`"), "{r}");
     assert!(!r.contains("may throw"), "{r}");
     // A module-level `let` is module state; an imported one is read-only where imported.
