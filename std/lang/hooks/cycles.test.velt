@@ -35,12 +35,11 @@ import {
   FIRST_THRESHOLD,
   SLOT,
   TS_THRESHOLD,
-  dropSet,
   joins,
   newSet,
   ownSet,
-  trackedCount,
 } from "velt/lang/hooks/cycles_roots";
+import { dropSet, trackedCount } from "velt/lang/hooks/cycles_walks";
 import { ownerSet, setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
 import {
   clearsInDispose,

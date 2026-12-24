@@ -55,6 +55,7 @@ mod const_borrow;
 mod consume;
 mod ctor;
 mod ctor_first_write;
+pub(crate) use ctor_first_write::first_writes as ctor_first_writes;
 pub(crate) mod dead_code;
 pub(crate) mod defaults;
 mod detached_closures;
@@ -153,6 +154,7 @@ mod stmt;
 mod stmt_shapes;
 mod stored_all;
 mod this_patterns;
+mod tuple_cast_reads;
 mod tuple_length;
 pub(crate) use readonly_arrays::is_readonly_array;
 pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
@@ -460,6 +462,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// a number field a member lacks reads as `NaN` there, which gives what Node's `undefined`
     /// gives (`expr/cast_member.rs`).
     pub cast_member_numbers: Vec<Span>,
+    /// Operands of an equality and `switch` values that read a field of an assertion: one of a
+    /// literal type gives the value itself there (`expr/cast_literal.rs`).
+    pub cast_literal_reads: Vec<Span>,
     /// Reads that need the payload of a narrowed module variable, field path or checked copy:
     /// receivers, callees, operands of arithmetic and comparisons, spreads (`global_narrow`).
     pub payload_spans: Vec<Span>,
@@ -719,6 +724,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             link_span: None,
             cast_member_test: None,
             cast_member_numbers: vec![],
+            cast_literal_reads: vec![],
             payload_spans: vec![],
             shared_receivers: vec![],
             as_is_spans: vec![],

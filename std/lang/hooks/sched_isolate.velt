@@ -180,6 +180,7 @@ function ensure(e: usize, desc: usize): void {
   hookCall("xfer_end");
   copying(false);
   unlock();
+  ib.setReady(b, n);
   m.st(e + isoF.E_ISO_BLOCK, b);
   m.st(e + isoF.E_ISO_READY, n as usize);
   m.st(e + isoF.E_ISO_DESC, desc);

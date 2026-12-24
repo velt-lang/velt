@@ -13,6 +13,7 @@ export const pkg: Package = {
   description: "Says hello",    // optional: one line, shown by `velt search`
   keywords: ["greeting"],       // optional: search words
   entry: "src/main.velt",       // optional: the default, inside the package
+  private: true,                // optional: `velt publish` refuses the package
   registry: "https://registry.example.com",  // optional: the root package's registry
   registries: { acme: "https://packages.acme.example" },  // optional: a root's own registry
   dependencies: {
@@ -155,9 +156,10 @@ two packages.
 
 ### A package std has taken over
 A program never has half of a package from each side, so only whole packages move. When std has a
-module at a dependency's name:
+module at a dependency's name (an `index.velt`, as its other files are internal;
+`packages/vpm/src/resolve/std_modules.velt`; `velt` asks the compiler where std is):
 - a **registry** dependency, direct or transitive, is dropped by the resolver, and `velt install` says
-  so: "`velt/x` is part of std in velt <version>: the dependency isn't used and can be removed". It
+  so for the package's own and its workspace members': "`velt/x` is part of std in velt <version>: the dependency isn't used and can be removed". It
   leaves the lockfile; under `--locked` a lock that still has it needs to be updated, and that error
   gives this reason. The entry may stay in `package.velt` for older toolchains;
 - a `path`, `git` or `url` dependency is an error, since dropping a source someone chose would hide
@@ -626,6 +628,9 @@ shows that as a warning. `velt registry serve` and `velt registry user|owner` wo
 ```ts ignore
 registry: "https://registry.example.com",
 ```
+- `private: true`: `velt publish` refuses the package before it builds or reads anything of it,
+  `--native-only` too, whichever registry it would go to. A package with it can still be a `path` or
+  `git` dependency. The client checks it, not the registry.
 - A root package's `registry` URL (or `$VELT_REGISTRY` set to an `http(s)://` URL, which takes
   precedence) replaces the default registry (and a `$VELT_REGISTRY` directory) for resolution, `velt
   add`, `velt install` and `velt publish`. Protocol (`velt registry serve`,
