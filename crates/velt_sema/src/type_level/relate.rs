@@ -238,6 +238,13 @@ impl Ctx<'_> {
                     None => false,
                 }
             }
+            // A subclass's object as a class's view (`crate::class_views`).
+            (TyKind::Adt(..), TyKind::Dyn(pd, pa)) if self.is_view(pd) => {
+                match self.find_impl(s, pd) {
+                    Some((_, sa, _)) => sa.iter().zip(&pa).all(|(x, y)| self.relate(*x, *y, slots)),
+                    None => false,
+                }
+            }
             _ => false,
         }
     }

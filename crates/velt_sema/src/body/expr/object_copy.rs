@@ -41,9 +41,6 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let path = is_field_path(&h);
-        if self.detached && !path {
-            return Err(h);
-        }
         let TyKind::Adt(def, type_args) = self.cx.ty.kind(exp).clone() else {
             return Err(h);
         };
