@@ -8,23 +8,23 @@
        134, 237
 ]
 [ 14, 20 ]
-fn move_1wa6sp(dt: f32, count: u32, i: u32) {
-  var length: f32 = 0.0f;
+fn move_402zbv(dt: f32, count: u32, i: u32) {
+  var length_: f32 = 0.0f;
   for (var k: u32 = 0u; k < 3u; k += 1u) {
     let here: u32 = i * 3u + k;
-    move_1wa6sp_at[here] = move_1wa6sp_at[here] + move_1wa6sp_speed[here] * dt;
-    if ((move_1wa6sp_at[here] < 0.0f) || (move_1wa6sp_at[here] > move_1wa6sp_size[k])) {
-      move_1wa6sp_speed[here] = -move_1wa6sp_speed[here];
+    move_402zbv_at[here] = move_402zbv_at[here] + move_402zbv_speed[here] * dt;
+    if ((move_402zbv_at[here] < 0.0f) || (move_402zbv_at[here] > move_402zbv_size[k])) {
+      move_402zbv_speed[here] = -move_402zbv_speed[here];
       continue;
     }
-    length += move_1wa6sp_speed[here] * move_1wa6sp_speed[here];
+    length_ += move_402zbv_speed[here] * move_402zbv_speed[here];
   }
-  for (var k_1: u32 = 0u; (k_1 < 3u) && (length > 100.0f); k_1 += 1u) {
-    move_1wa6sp_speed[i * 3u + k_1] *= 0.5f;
+  for (var k_1: u32 = 0u; (k_1 < 3u) && (length_ > 100.0f); k_1 += 1u) {
+    move_402zbv_speed[i * 3u + k_1] *= 0.5f;
   }
 }
 
-{"target":"wgsl","name":"move","symbol":"move_1wa6sp","params":[{"name":"at","symbol":"move_1wa6sp_at","kind":"buffer","written":true,"perRun":3,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"speed","symbol":"move_1wa6sp_speed","kind":"buffer","written":true,"perRun":3,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"size","symbol":"move_1wa6sp_size","kind":"buffer","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"dt","symbol":"dt","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"count","symbol":"count","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":4},"result":null,"items":[{"name":"move","symbol":"move_1wa6sp","text":"fn move_1wa6sp(dt: f32, count: u32, i: u32) {\n  var length: f32 = 0.0f;\n  for (var k: u32 = 0u; k < 3u; k += 1u) {\n    let here: u32 = i * 3u + k;\n    move_1wa6sp_at[here] = move_1wa6sp_at[here] + move_1wa6sp_speed[here] * dt;\n    if ((move_1wa6sp_at[here] < 0.0f) || (move_1wa6sp_at[here] > move_1wa6sp_size[k])) {\n      move_1wa6sp_speed[here] = -move_1wa6sp_speed[here];\n      continue;\n    }\n    length += move_1wa6sp_speed[here] * move_1wa6sp_speed[here];\n  }\n  for (var k_1: u32 = 0u; (k_1 < 3u) && (length > 100.0f); k_1 += 1u) {\n    move_1wa6sp_speed[i * 3u + k_1] *= 0.5f;\n  }\n}\n","file":"gpu_inner_loops.velt","lines":[10,13,14,15,16,17,18,19,17,21,14,23,24,23,10]}]}
+{"target":"wgsl","name":"move","symbol":"move_402zbv","params":[{"name":"at","symbol":"move_402zbv_at","kind":"buffer","written":true,"perRun":3,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"speed","symbol":"move_402zbv_speed","kind":"buffer","written":true,"perRun":3,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"size","symbol":"move_402zbv_size","kind":"buffer","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"dt","symbol":"dt","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"count","symbol":"count","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":4},"result":null,"items":[{"name":"move","symbol":"move_402zbv","text":"fn move_402zbv(dt: f32, count: u32, i: u32) {\n  var length_: f32 = 0.0f;\n  for (var k: u32 = 0u; k < 3u; k += 1u) {\n    let here: u32 = i * 3u + k;\n    move_402zbv_at[here] = move_402zbv_at[here] + move_402zbv_speed[here] * dt;\n    if ((move_402zbv_at[here] < 0.0f) || (move_402zbv_at[here] > move_402zbv_size[k])) {\n      move_402zbv_speed[here] = -move_402zbv_speed[here];\n      continue;\n    }\n    length_ += move_402zbv_speed[here] * move_402zbv_speed[here];\n  }\n  for (var k_1: u32 = 0u; (k_1 < 3u) && (length_ > 100.0f); k_1 += 1u) {\n    move_402zbv_speed[i * 3u + k_1] *= 0.5f;\n  }\n}\n","file":"gpu_inner_loops.velt","lines":[10,13,14,15,16,17,18,19,17,21,14,23,24,23,10]}]}
 fn pairs_zw83bm() -> u32 {
   var s: u32 = 0u;
   for (var k: u32 = 0u; k < arrayLength(&tables_rkaja5_xs); k += 1u) {
