@@ -129,6 +129,7 @@ impl FnCx<'_, '_> {
         let mut args = vec![syn.name(&name)];
         args.extend(rest.iter().cloned());
         let call = self.fn_call(d, f, &[], &args, None, span);
+        self.note_range_fault(&call);
         self.pop_scope();
         self.with_lets(lets, call)
     }
