@@ -1,0 +1,25 @@
+// A class held as `any`: its own properties are any function's, and its static members, its base
+// class's too, are there for `in` (#6381).
+class Base {
+  static made = 2;
+  static make(): number {
+    return Base.made;
+  }
+}
+class Plain {
+  size = 3;
+}
+class Sub extends Base {}
+
+const base: any = Base;
+const plain: any = Plain;
+const sub: any = Sub;
+base.label = "b";
+base["two words"] = 2;
+plain.size = 4;
+console.log(base.label, base["two words"], base.none, base.name);
+console.log("label" in base, "made" in base, "make" in base, "none" in base);
+console.log("made" in sub, "make" in sub, "label" in plain);
+console.log(plain.size, Object.keys(plain), new Plain().size);
+delete base.label;
+console.log(base.label, "label" in base, Base.made, Sub.make());

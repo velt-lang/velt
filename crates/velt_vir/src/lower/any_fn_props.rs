@@ -218,6 +218,10 @@ impl FnLower<'_, '_> {
             self.any_set_refuse(v, ST_UNSUPPORTED);
             self.switch_to(next);
         }
+        if let Some(next) = self.on_class_static(data, key, ty) {
+            self.any_set_refuse(v, ST_UNSUPPORTED);
+            self.switch_to(next);
+        }
         // A function without an environment (a declared function's value) gets the identity
         // std keeps for its code, the same for every reference to the function; the
         // value this `any` holds keeps it as its environment.
@@ -282,6 +286,10 @@ impl FnLower<'_, '_> {
         let (_, absent) = self.fn_prop_find(data, key, ty);
         self.ret_status(yes);
         self.switch_to(absent);
+        if let Some(next) = self.on_class_static(data, key, ty) {
+            self.ret_status(yes);
+            self.switch_to(next);
+        }
         self.has_known(key, FN_PROTO_NAMES);
         // A declared function's own `prototype` or an arrow's none: not known here.
         self.has_names(key, FN_OWN_UNKNOWN, super::any_has::HAS_UNSUPPORTED);
@@ -297,6 +305,10 @@ impl FnLower<'_, '_> {
         ty: TyId,
         done: i128,
     ) {
+        if let Some(next) = self.on_class_static(data, key, ty) {
+            self.ret_status(super::any_delete::DEL_UNSUPPORTED);
+            self.switch_to(next);
+        }
         let env = self.fn_env(data, ty);
         let (yes, no) = (self.new_block(), self.new_block());
         let nn = self.non_null(env.clone());

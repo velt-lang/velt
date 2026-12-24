@@ -226,6 +226,10 @@ impl FnLower<'_, '_> {
                 self.ret_status(HAS_NO);
             }
             TyKind::FnPtr { .. } | TyKind::Closure(_) => {
+                if let Some(next) = self.on_class_static(data, key, ty) {
+                    self.ret_status(HAS_YES);
+                    self.switch_to(next);
+                }
                 self.has_known(key, FN_PROTO_NAMES);
                 self.has_names(key, FN_OWN_UNKNOWN, HAS_UNSUPPORTED);
                 self.has_known(key, &OBJECT_PROTO);

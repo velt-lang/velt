@@ -1,0 +1,9 @@
+// A static member read through a class held as `any` stops, also in a program that writes other
+// properties of the class's object (#6381): it was `undefined`. Node prints 3.
+class A {
+  static c = 3;
+}
+const k: any = A;
+k.other = 1;
+console.log(k.other);
+console.log(k.c);

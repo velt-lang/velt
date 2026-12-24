@@ -110,6 +110,9 @@ impl FnLower<'_, '_> {
         if self.prelude_record(ty).is_some() {
             return self.any_keys_record(data, &outp, ty);
         }
+        if self.class_with_static_fields(ty) {
+            return self.ret_status(ST_UNSUPPORTED);
+        }
         if self.fn_props(ty) {
             self.fn_prop_keys(data, &outp, ty);
             return self.ret_status(ST_OK);

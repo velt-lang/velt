@@ -11,7 +11,7 @@
 use velt_common::Span;
 use velt_sema::hir::{self, DefId, FloatTy, TyId, TyKind};
 
-use super::any_member::ST_OK;
+use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::glue::Glue;
 use super::kinds::ThunkKind;
 use super::operand::proj;
@@ -310,10 +310,14 @@ impl FnLower<'_, '_> {
         self.any_box_into(name, st, out);
         self.ret_status(ST_OK);
         self.switch_to(next);
+        if let Some(next) = self.on_class_static(data, key, ty) {
+            self.ret_status(ST_UNSUPPORTED);
+            self.switch_to(next);
+        }
     }
 
     /// The field of closure `def`'s environment that holds its capture `name`.
-    fn capture_field(&self, def: DefId, name: &str) -> Option<u32> {
+    pub(super) fn capture_field(&self, def: DefId, name: &str) -> Option<u32> {
         let f = self.cx.fn_def(def);
         let k = (f.captures.iter()).position(|c| f.body.locals[c.inner.0 as usize].name == name)?;
         Some(self.cx.env_header(def) + k as u32)

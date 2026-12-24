@@ -222,9 +222,9 @@ impl FnCx<'_, '_> {
         let key = (object, self.cx.ty.fn_ptr(vec![], tag));
         if kind != "Number" {
             let msg = format!("TypeError: calling `{kind}` through the `constructor` of a value is not supported yet (#926)");
-            let (printed, msg, name) =
-                class_object_args(&format!("[Function: {kind}]"), msg, kind, span);
-            let init = hooks::class_object(printed, msg, name).ast(span);
+            let (printed, msg, name, names) =
+                class_object_args(&format!("[Function: {kind}]"), msg, kind, "", span);
+            let init = hooks::class_object(printed, msg, name, names).ast(span);
             return self.ctor_global(key, object, init, None, Want::Move, span);
         }
         // `(s: string, ...m: ClassMarker<number>[]): any => Number(s)`: callable as `Number`,
@@ -313,12 +313,40 @@ impl FnCx<'_, '_> {
         } else {
             js_name
         };
-        let (printed, msg, name) = class_object_args(&printed, msg, &js_name, span);
+        let names = self.static_names(d);
+        let (printed, msg, name, names) = class_object_args(&printed, msg, &js_name, &names, span);
         let init = match statics && !std {
-            true => hooks::class_object_statics(printed, msg, name).ast(span),
-            false => hooks::class_object(printed, msg, name).ast(span),
+            true => hooks::class_object_statics(printed, msg, name, names).ast(span),
+            false => hooks::class_object(printed, msg, name, names).ast(span),
         };
         self.ctor_global(key, d, init, None, want, span)
+    }
+
+    /// The static fields and methods of class `d` and its base classes, as std's `classObject`
+    /// takes them (class_object.velt): a member read or written through `any` that is one stops,
+    /// as the object holds none of them (yet).
+    fn static_names(&self, d: DefId) -> String {
+        let mut names: Vec<String> = vec![];
+        let mut at = Some(d);
+        while let Some(a) = at.and_then(|d| self.cx.adt(d)) {
+            if let Some(t) = a.decl.get() {
+                let fields = t.fields.iter().filter(|f| f.is_static);
+                let methods = t.methods.iter().filter(|m| m.is_static);
+                let all = fields
+                    .map(|f| &f.name.name)
+                    .chain(methods.map(|m| &m.decl.sig.name.name));
+                for n in all {
+                    if !n.starts_with(['#', '<', '[']) && !names.contains(n) {
+                        names.push(n.clone());
+                    }
+                }
+            }
+            at = a.base.and_then(|b| self.cx.class_of(b)).map(|(b, _)| b);
+        }
+        match names.is_empty() {
+            true => String::new(),
+            false => format!("\n{}\n", names.join("\n")),
+        }
     }
 
     /// The constant under `key` in `objects.class_values`, made on first use in the module of
@@ -384,10 +412,21 @@ impl FnCx<'_, '_> {
 /// `maker(printed, msg)` (the hook `classObject` or `classObjectStatics`): a class's
 /// (or kind's) object, printed as `printed` and stopping with `msg` when called. One closure
 /// for all, so one type and one `any` descriptor whatever the number of classes.
-/// The arguments of `classObject(printed, msg, name)` / `classObjectStatics(printed, msg, name)`.
-fn class_object_args(printed: &str, msg: String, name: &str, span: Span) -> (Str, Str, Str) {
+/// The arguments of `classObject(printed, msg, name, statics)` / `classObjectStatics(…)`.
+fn class_object_args(
+    printed: &str,
+    msg: String,
+    name: &str,
+    statics: &str,
+    span: Span,
+) -> (Str, Str, Str, Str) {
     let lit = |s: String| ty::Str::of(synth(ast::ExprKind::Lit(ast::Lit::Str(s)), span));
-    (lit(printed.to_string()), lit(msg), lit(name.to_string()))
+    (
+        lit(printed.to_string()),
+        lit(msg),
+        lit(name.to_string()),
+        lit(statics.to_string()),
+    )
 }
 
 type Str = crate::hook_calls::Arg<ty::Str, ast::Expr>;

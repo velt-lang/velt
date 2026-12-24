@@ -1,0 +1,9 @@
+// A static field written through a class held as `any` stops: the class's object holds none, and
+// the write would become a property of the object, with the class's field left as it was (#6381).
+// Node prints 9.
+class A {
+  static c = 3;
+}
+const k: any = A;
+k.c = 9;
+console.log(A.c);

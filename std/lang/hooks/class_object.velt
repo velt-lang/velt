@@ -51,17 +51,20 @@ export function keyTypeError(before: string, key: string, after: string): any {
 
 /**
  * The object of a class (or a kind of values) that prints as `printed`, whose `name` is `name`
- * (Node's: `B`, `Map`, `""` for an anonymous class), stopping with `msg` when called. One closure
- * for every class, so one type and one descriptor: velt_vir reads its captures, in this order,
- * `printed` (`format.rs`), `msg` and `name` (`fn_shapes.rs`).
+ * (Node's: `B`, `Map`, `""` for an anonymous class), stopping with `msg` when called. `statics` are
+ * the names of its static fields and methods, those of its base classes too, each between two
+ * `STATIC_END`s ("" for none). One closure for every class, so one type and one descriptor: velt_vir
+ * reads its captures, in this order, `printed` (`format.rs`), `msg`, `name` (`fn_shapes.rs`) and
+ * `statics` (`any_class_statics.rs`).
  */
 export function classObject(
   printed: string,
   msg: string,
   name: string,
+  statics: string,
 ): (...m: ClassMarker<string>[]) => any {
   return (...m: ClassMarker<string>[]): any => classCall(
-    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name : msg,
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name + statics : msg,
   );
 }
 
@@ -73,10 +76,19 @@ export function classObjectStatics(
   printed: string,
   msg: string,
   name: string,
+  statics: string,
 ): (...m: ClassMarker<boolean>[]) => any {
   return (...m: ClassMarker<boolean>[]): any => classCall(
-    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name : msg,
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name + statics : msg,
   );
+}
+
+/** What ends a name in the `statics` of `classObject`: no identifier holds it. */
+const STATIC_END: string = "\n";
+
+/** Do the `statics` of a class's object (`classObject`) name `key`? */
+export function classHasStatic(statics: string, key: string): boolean {
+  return statics.length > 0 && statics.includes(STATIC_END + key + STATIC_END);
 }
 
 /**

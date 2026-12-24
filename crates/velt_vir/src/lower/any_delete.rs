@@ -28,7 +28,7 @@ pub(super) const SLOT_DELETE: i128 = 15;
 
 pub(super) const DEL_FALSE: i128 = 0;
 const DEL_TRUE: i128 = 1;
-const DEL_UNSUPPORTED: i128 = 2;
+pub(super) const DEL_UNSUPPORTED: i128 = 2;
 
 impl FnLower<'_, '_> {
     /// `AnyDelete`: `delete o[k]` with a string key on a value that is not a proxy.

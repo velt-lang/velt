@@ -31,6 +31,7 @@ mod any_builtin;
 mod any_call_field;
 mod any_cast_lacks;
 mod any_checks;
+mod any_class_statics;
 mod any_delete;
 mod any_enum;
 mod any_eq;
