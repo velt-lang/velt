@@ -42,8 +42,8 @@ structs! {
     ImplDef { ty, generics, iface, iface_args, methods }
     // Bodies.
     Block { stmts, value, span }
+    // `Expr`: content.rs.
     Stmt { kind, span }
-    Expr { kind, ty, span }
     Arm { pat, guard, body }
     Pat { kind, ty, span }
     ConstArray { elem, values }

@@ -55,7 +55,7 @@ impl FnCx<'_, '_> {
                 if let Some(t) = self.any_as_record_target(object) {
                     return t;
                 }
-                let obj = self.assign_receiver(object);
+                let obj = self.member_assign_receiver(object, &prop.name);
                 let obj = match self.dynamic_write_receiver(obj) {
                     Ok(d) => return d.map(|d| AssignTarget::Dynamic(d, None)),
                     // A class instance brand's fields are its class's (`crate::brands`).
@@ -264,6 +264,9 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
+        if let Some(h) = self.write_never_param(op.is_none(), target, value) {
+            return (h, false);
+        }
         if let Some(r) = self.logical_prelude(op, target, value, as_value, span) {
             return r;
         }

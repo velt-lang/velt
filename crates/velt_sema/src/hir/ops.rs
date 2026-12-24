@@ -1,5 +1,7 @@
 //! HIR literals and operators (moved out of `hir/mod.rs`, unchanged).
 
+use super::{FloatTy, IntTy};
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lit {
     /// Value already range-checked against `Expr::ty`; negative numbers are `Unary(Neg, ..)`.
@@ -48,4 +50,14 @@ pub enum BinOp {
 pub enum LogicOp {
     And,
     Or,
+}
+
+/// The value of a literal type.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LitValue {
+    Str(String),
+    Int(IntTy, i128),
+    /// `f64::to_bits` of the value (converted to `FloatTy` when printed).
+    Float(FloatTy, u64),
+    Bool(bool),
 }

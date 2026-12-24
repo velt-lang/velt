@@ -33,6 +33,7 @@ impl<'h> Cx<'h> {
             refs: Default::default(),
             to_primitive_classes: std::cell::OnceCell::new(),
             any_call_unions: std::cell::OnceCell::new(),
+            never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
             heap_hooks: false,
             heap_checks: false,

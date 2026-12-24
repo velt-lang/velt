@@ -1,0 +1,92 @@
+// A union compared with `false` and with `true` by checks that end the path holds no boolean after
+// them, as in TypeScript: what is left is an `object`, or one type (#6075).
+type V = { type: string };
+
+function isV(v: object): boolean {
+  return (v as any).type === "b";
+}
+
+function f(e: V | string | number | boolean | null): string {
+  if (e == null || e === false || e === true) {
+    return "none";
+  }
+  if (typeof e === "string" || typeof e === "number") {
+    return "text";
+  }
+  if (isV(e)) {
+    return "v";
+  }
+  return "other";
+}
+
+function g(e: V | string | number | boolean | null): string {
+  if (e != null && e !== false && e !== true) {
+    if (typeof e === "string" || typeof e === "number") {
+      return "text";
+    } else if (isV(e)) {
+      return "v";
+    }
+  }
+  return "none";
+}
+
+type Child = V | string | boolean | null;
+
+function separate(e: Child): string {
+  if (e === true) {
+    return "yes";
+  }
+  if (e === false) {
+    return "no";
+  }
+  if (e == null) {
+    return "nothing";
+  }
+  return typeof e === "string" ? e : e.type;
+}
+
+function negated(e: Child): string {
+  return e !== true && false !== e && e !== null && typeof e !== "string" ? e.type : "none";
+}
+
+function branches(e: string | boolean, both: boolean): string {
+  if (both) {
+    if (e === true || e === false) {
+      return "boolean";
+    }
+  } else {
+    if (e === false) {
+      return "false";
+    }
+  }
+  // `true` is still possible here.
+  return typeof e === "string" ? e.toUpperCase() : `is ${e}`;
+}
+
+function again(e: string | boolean, next: () => string | boolean): string {
+  if (e === true) {
+    return "yes";
+  }
+  e = next();
+  if (e === false) {
+    return "no";
+  }
+  return typeof e === "string" ? e.toUpperCase() : `is ${e}`;
+}
+
+console.log(f({ type: "b" }), f({ type: "c" }), f("x"), f(true), g({ type: "b" }), g(1));
+console.log(
+  separate(true),
+  separate(false),
+  separate(null),
+  separate("s"),
+  separate({ type: "t" }),
+);
+console.log(negated(true), negated(false), negated(null), negated("s"), negated({ type: "t" }));
+console.log(
+  branches(true, true),
+  branches(true, false),
+  branches(false, false),
+  branches("a", true),
+);
+console.log(again(false, () => true), again(false, () => "n"), again("x", () => false));
