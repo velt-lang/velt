@@ -15,6 +15,7 @@ import {
   anyEntries,
   anyHasOwn,
   anyValues,
+  keySpellsSymbol,
   restAny,
   restTaken,
   spreadAny,
@@ -187,7 +188,8 @@ export function anyHasKey(o: any, k: any): boolean {
     const s = k as symbol;
     return anyHasSym(o, symbolKeyName(s), s);
   }
-  return k in o;
+  // A proxy's `has` trap answers for any string.
+  return k in o && (o instanceof Proxy || !keySpellsSymbol(o, k));
 }
 
 /** `delete o[k]` of an `any` `o` with a key as `anyGetKey` takes it (strict code). */
@@ -355,18 +357,6 @@ export function proxyKeysOf(o: any): string[] {
     return o[PROXY_KEYS]();
   }
   return Object.keys(o);
-}
-
-/**
- * `{ ...x }` of a class instance or an object `x` in a program that makes proxies: a typed
- * proxy's keys are what its traps list, which a value of a fixed shape cannot follow yet.
- */
-export function proxySpreadCheck(o: any): void {
-  if (o instanceof Proxy) {
-    panic(
-      "TypeError: spreading a proxy typed as a class or object type is not supported yet (#823)",
-    );
-  }
 }
 
 /**

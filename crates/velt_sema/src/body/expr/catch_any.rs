@@ -133,6 +133,7 @@ impl FnCx<'_, '_> {
             velt_common::std_hook!(frozen_define_error),
             velt_common::std_hook!(frozen_add_error),
             velt_common::std_hook!(frozen_define_add_error),
+            velt_common::std_hook!(frozen_delete_error),
             velt_common::std_hook!(frozen_array_write),
             velt_common::std_hook!(frozen_array_fail),
         ]
@@ -605,7 +606,10 @@ pub(crate) fn plain_try(
         fn expr(&mut self, e: &mut hir::Expr) {
             use hir::ExprKind as H;
             let outer = |l: hir::LocalId| (l.0 as usize) < self.outer;
-            let fault = |e: &hir::Expr| self.faults.is_some_and(|f| fault_call(e, f));
+            // So is a conversion of an `any` to a union or an enum that holds no such value.
+            let fault = |e: &hir::Expr| {
+                e.fails_conversion() || self.faults.is_some_and(|f| fault_call(e, f))
+            };
             // A block, `if` or `match` is `never` when its paths end, in what it holds: a
             // `return`, `break` or `continue` (statements, leaving on paths the `catch`'s doesn't
             // meet) or an expression of type `never` this visit meets too.

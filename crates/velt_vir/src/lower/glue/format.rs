@@ -206,7 +206,7 @@ impl FnLower<'_, '_> {
     /// Has the program a `%o` (sema's `Construct::FormatHidden`, which demands `inspectLength`)?
     /// Only then does the glue write `%o`'s branches; without, it is as before `%o` (#4584).
     pub(in crate::lower) fn hidden_on(&self) -> bool {
-        (self.cx.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::inspect_length)
+        (self.cx.hir.hooks_demanded()).contains(velt_common::std_hooks::hook_index::inspect_length)
     }
 
     /// Node's depth of a `%o` argument ([`HIDDEN`]), as a `u32` operand.
@@ -719,7 +719,7 @@ impl FnLower<'_, '_> {
         let at = self
             .cx
             .hir
-            .defs
+            .all_defs()
             .iter()
             .position(|d| matches!(d, velt_sema::hir::Def::Fn(def) if def.name == name))?;
         Some(DefId(at as u32))

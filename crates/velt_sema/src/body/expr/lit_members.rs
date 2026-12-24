@@ -13,7 +13,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use crate::body::FnCx;
+use crate::body::{FnCx, Want};
 use crate::hir::{self, FloatTy, LitValue, PatKind as P, TyId, TyKind};
 
 /// The value of a number literal: an integer, or a float that is not one.
@@ -42,6 +42,31 @@ fn same_num(a: Num, b: Num) -> bool {
 }
 
 impl FnCx<'_, '_> {
+    /// The left operand `left` of `a && b` (`a || b`) as its value, when it is a `boolean`: it is
+    /// `false` there (`true`). As that literal where the type expected has it and no `boolean`:
+    /// `on && "y"` as a `string | false` (#5619). `left` itself otherwise.
+    pub(super) fn boolean_operand(
+        &mut self,
+        left: hir::Expr,
+        truthy: bool,
+        exp: Option<TyId>,
+    ) -> hir::Expr {
+        let b = self.cx.ty.bool_;
+        let Some(exp) = exp.filter(|_| left.ty == b) else {
+            return left;
+        };
+        let core = self.cx.ty.core(exp).unwrap_or(exp);
+        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+        let lit = self.cx.lit_type(hir::LitValue::Bool(truthy));
+        if members.contains(&b) || !members.contains(&lit) {
+            return left;
+        }
+        // As the literal written there converts.
+        let value = ast::ExprKind::Lit(ast::Lit::Bool(truthy));
+        let value = super::setters::synth(value, left.span);
+        self.expr_coerce(&value, exp, Want::Move)
+    }
+
     /// The member of union `u` a literal pattern / operand belongs to, or the note of the
     /// mismatch (naming `u`).
     pub(crate) fn lit_member(

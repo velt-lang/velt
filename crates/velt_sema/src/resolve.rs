@@ -227,7 +227,8 @@ impl Ctx<'_> {
         }
         self.join_site_twins(&members, sites);
         let u = self.union_with(&members, nothing, t.span);
-        match void && !members.is_empty() {
+        // (`undefined | void` is `undefined`.)
+        match void && !(members.is_empty() && nothing == Some(Nothing::Undefined)) {
             true => self.ty.void_union(u),
             false => u,
         }

@@ -307,10 +307,8 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
             // reaching it through the adapter throws, as converting any value to `never` does.
             TyKind::Never if param => None,
             TyKind::Promise(..) | TyKind::Unit | TyKind::Never => return false,
-            // `any` converted to an interface type is not supported yet (#924).
-            TyKind::Dyn(..) => Some(format!(
-                "a parameter of type `{t}`: converting `unknown` to an interface is not supported yet (#924)"
-            )),
+            // Checked by the call to hold an implementation, as `v as Box` of an `any` is.
+            TyKind::Dyn(..) => None,
             TyKind::FnPtr { .. } => Some(format!(
                 "a parameter of type `{t}`: converting `unknown` to a function type is not supported yet (#1185)"
             )),
