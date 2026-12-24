@@ -70,6 +70,7 @@ mod values;
 mod views;
 mod why;
 
+pub(crate) use keyed::components;
 pub(super) use types::subclass_map;
 pub(crate) use types::subclasses_from;
 
