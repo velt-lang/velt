@@ -466,6 +466,46 @@ impl FnLower<'_, '_> {
         self.hash_body(p, ty);
     }
 
+    /// `Glue::BitsEq` of the `struct` values of type `ty` at the data pointers `a` and `b` of two
+    /// `any` or interface values. The glue takes the address of a value; a counted `struct` (one
+    /// a self-referencing object type made part of a counted type, boxing/) is its box, so its
+    /// data pointer is the value itself, not its address.
+    pub(super) fn data_bits_eq(
+        &mut self,
+        a: crate::vir::Local,
+        b: crate::vir::Local,
+        ty: TyId,
+    ) -> Operand {
+        let (a, b) = (self.any_value_place(a, ty), self.any_value_place(b, ty));
+        let args = vec![self.addr(a), self.addr(b)];
+        self.call_glue(Glue::BitsEq, ty, args)
+    }
+
+    /// `Glue::BitsHash` of the `struct` value of type `ty` at the data pointer `data`, as
+    /// `data_bits_eq` finds it.
+    pub(super) fn data_bits_hash(&mut self, data: crate::vir::Local, ty: TyId) -> Operand {
+        let p = self.any_value_place(data, ty);
+        let p = self.addr(p);
+        self.call_glue(Glue::BitsHash, ty, vec![p])
+    }
+
+    /// `Glue::DataBitsEq`: `data_bits_eq` as a function, an interface table's entry.
+    pub(super) fn data_bits_eq_body(
+        &mut self,
+        a: crate::vir::Local,
+        b: crate::vir::Local,
+        ty: TyId,
+    ) {
+        let r = self.data_bits_eq(a, b, ty);
+        self.terminate(crate::vir::Terminator::Return(r));
+    }
+
+    /// `Glue::DataBitsHash`: `data_bits_hash` as a function, an interface table's entry.
+    pub(super) fn data_bits_hash_body(&mut self, data: crate::vir::Local, ty: TyId) {
+        let r = self.data_bits_hash(data, ty);
+        self.terminate(crate::vir::Terminator::Return(r));
+    }
+
     /// `Glue::KeySame`: `same_body` with floats compared by SameValueZero.
     pub(super) fn key_same_body(&mut self, pa: crate::vir::Local, pb: crate::vir::Local, ty: TyId) {
         self.key_mode = true;

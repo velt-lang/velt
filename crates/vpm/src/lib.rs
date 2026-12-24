@@ -42,5 +42,5 @@ pub mod workspace;
 
 pub use graph::PackageGraph;
 pub use locations::Locations;
-pub use manifest::{BuildConfig, Dependency, DetailedDependency, Manifest, Package};
+pub use manifest::{BuildConfig, Dependency, DetailedDependency, Manifest, Package, WorkersConfig};
 pub use record::{open, OpenOptions, Opened};

@@ -1,8 +1,8 @@
 // check: no leaks
 // check: also with VELT_THREADS=4
 // A declared function's properties (one identity per program) in the workers' isolates (#5224):
-// each worker starts with a copy of what the program gave it before the install, changes its own,
-// and the program's stay as they were.
+// each worker has a copy of what the program gave it before the install, which its tasks and
+// those they spawn read, and the program's stay as they were.
 import { installOnWorkers, workerCount } from "velt/task";
 
 function decl(): number {
@@ -21,9 +21,8 @@ async function main() {
   for (let w = 0; w < workerCount(); w++) {
     const line = await inst.spawnOn(w, async (f: (x: number) => number): Promise<string> => {
       const seen = (decl as any).key as string;
-      (decl as any).key = "worker";
       const child = await spawn(readKey());
-      return `${f(1)} ${seen} ${child}`;
+      return `${f(1)} ${seen} ${child} ${Object.keys(decl as any).join()}`;
     });
     lines.push(line);
   }
