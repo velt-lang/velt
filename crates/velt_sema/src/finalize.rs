@@ -117,6 +117,8 @@ pub(crate) fn finish_fn(cx: &mut Ctx, i: usize) {
     if cx.try_fn(d).is_some_and(|f| !f.is_async) && cx.throw_groups().in_promise_group(d) {
         crate::collect::forwarders::widen_forwarded(cx, d, throws);
         throws = None;
+    } else if crate::collect::forwarders::forwards_promise(cx, d) {
+        throws = None;
     }
     let gen_ret = match &cx.defs[i] {
         Some(Def::Fn(f)) if f.is_generator => Some(f.ret),
@@ -323,14 +325,17 @@ fn field_defaults(
         return v.clone();
     }
     let a = cx.adt(d).expect("ICE: adt");
-    let (start, base, own): (usize, Option<hir::TyId>, Vec<Option<hir::Expr>>) = (
-        a.own_fields_start,
-        a.base,
-        a.fields[a.own_fields_start..]
-            .iter()
-            .map(|f| f.default.clone())
-            .collect(),
-    );
+    let (start, base) = (a.own_fields_start, a.base);
+    let (anon, fields) = (a.kind == hir::AdtKind::Anon, a.fields[start..].to_vec());
+    let mut own: Vec<Option<hir::Expr>> = vec![];
+    for f in fields {
+        // `q?: any` of an object type (`anon::new_anon_def`), in a program with dynamic values.
+        let left_out = anon && f.optional && f.default.is_none() && cx.dynamic(f.ty).is_some();
+        own.push(match left_out && cx.any.is_some_and(|a| a.imp.is_some()) {
+            true => cx.dynamic_undefined(f.ty, f.span),
+            false => f.default,
+        });
+    }
     let mut out = vec![];
     if let Some((bd, bargs)) = base.and_then(|b| cx.class_of(b)) {
         for mut e in field_defaults(cx, bd, memo).into_iter().take(start) {

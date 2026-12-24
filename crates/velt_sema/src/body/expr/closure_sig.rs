@@ -372,6 +372,21 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// Type `t` of the default of arrow parameter `p`; an error where `p` unpacks elements the
+    /// empty array `t` says nothing about (`([a = 1, b = "s"] = []) => …`).
+    fn unpacked_default(&mut self, p: &ast::ArrowParam, t: TyId) -> TyId {
+        let binds = matches!(p.pattern.as_ref().map(|q| &q.kind),
+            Some(ast::PatternKind::Array { elems, .. }) if !elems.is_empty());
+        if !binds || self.cx.ty.array_elem(t) != Some(self.cx.ty.never) {
+            return t;
+        }
+        self.cx.error(
+            Diagnostic::error("type annotations needed for this parameter", p.name.span)
+                .with_note("its default is an empty array: write the type of the elements (`([a = 1]: number[] = []) => ...`)"),
+        );
+        self.cx.ty.error
+    }
+
     pub(super) fn closure_param_types(
         &mut self,
         params: &[ast::ArrowParam],
@@ -394,7 +409,10 @@ impl FnCx<'_, '_> {
                     match named {
                         Some(t) => self.resolve(&t),
                         None if self.uses_surroundings(e) => self.surrounded_default_type(e),
-                        None => crate::body::defaults::untyped_param(self.cx, self.module, e),
+                        None => {
+                            let t = crate::body::defaults::untyped_param(self.cx, self.module, e);
+                            self.unpacked_default(p, t)
+                        }
                     }
                 }
                 (None, None) if untyped.is_some() => {
