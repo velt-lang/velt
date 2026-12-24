@@ -3,7 +3,8 @@
 //! plain copy of the elements does the same for less. That is so when the result is only read,
 //! element by element, and nothing writes the tuple meanwhile:
 //!
-//! - an element read of the assertion itself (`(e as [T, number])[1]`);
+//! - an element read of the assertion itself (`(e as [T, number])[1]`), or its destructuring
+//!   (`const [a, n] = e as [T, number]`);
 //! - `const v = e as [T, number]` whose every use reads an element (`v[1]`), where all the code
 //!   from there to the last use only reads tuples, computes and stores to locals. Any other
 //!   function's call, a store to a field or an element, an `await` or a loop over an iterator may
@@ -16,8 +17,8 @@ use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Expr, ExprKind as E, Intrinsic, LocalId, PatKind, Stmt, StmtKind as S, TyId,
-    TyKind,
+    Block, Callee, Expr, ExprKind as E, Intrinsic, LocalId, Pat, PatKind, Stmt, StmtKind as S,
+    TyId, TyKind,
 };
 use crate::visit::{self, VisitMut};
 use crate::visit_ref;
@@ -60,6 +61,10 @@ impl VisitMut for Copies<'_, '_> {
                 finally.iter_mut().for_each(|b| self.lets(b));
             }
             S::Block(b) => self.lets(b),
+            // `const [a, n] = e as [T, number]` reads the elements at once.
+            S::LetPat { pat, init } if takes_elements(pat) && is_view(self.cx, init) => {
+                to_copy(init);
+            }
             _ => {}
         }
     }
@@ -150,9 +155,10 @@ impl Copies<'_, '_> {
                 matches!(place.kind, E::Local(..))
             }
             // Of numbers and text, by which nothing reaches a tuple.
-            E::Call { callee, args } => {
-                matches!(callee, Callee::Intrinsic(_)) && args.iter().all(|a| self.plain(a.ty))
-            }
+            E::Call {
+                callee: Callee::Intrinsic(i),
+                args,
+            } => is_quiet(i) && args.iter().all(|a| self.plain(a.ty)),
             _ => false,
         }
     }
@@ -164,6 +170,30 @@ impl Copies<'_, '_> {
             TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Str
         )
     }
+}
+
+/// Is `i`, of numbers and text, computed or printed without other code running meanwhile? (A
+/// `yield` is an intrinsic too, and whoever reads the generator may write the tuple.)
+fn is_quiet(i: &Intrinsic) -> bool {
+    use Intrinsic as I;
+    matches!(
+        i,
+        I::Print
+            | I::PrintErr
+            | I::ToString
+            | I::StrConcat
+            | I::StrLen
+            | I::StrByteLen
+            | I::StrAt
+            | I::StrCharCodeAt
+            | I::Truthy
+            | I::Sqrt
+            | I::Floor
+            | I::Ceil
+            | I::Round
+            | I::Trunc
+            | I::FAbs
+    )
 }
 
 /// What the code after a `const v` does with `v`.
@@ -251,6 +281,16 @@ fn is_view(cx: &Ctx, e: &Expr) -> bool {
         && b.stmts.iter().all(|s| matches!(s.kind, S::Expr(_)))
         && (flat(scrutinee.ty) && flat(e.ty))
         && (cx.has_type_params(scrutinee.ty) || cx.has_type_params(e.ty))
+}
+
+/// Does `p` only name elements of a tuple?
+fn takes_elements(p: &Pat) -> bool {
+    match &p.kind {
+        PatKind::Tuple(ps) => {
+            (ps.iter()).all(|p| matches!(p.kind, PatKind::Binding(..) | PatKind::Wildcard))
+        }
+        _ => false,
+    }
 }
 
 /// Makes the view `e` ([`is_view`]) the tuple of its converted elements.

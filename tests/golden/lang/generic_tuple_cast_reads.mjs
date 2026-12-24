@@ -77,6 +77,27 @@ function iterate(p, it) {
     }
     return sum;
 }
+function* yields(p) {
+    const v = p;
+    yield 1;
+    yield v[1];
+    yield v[1];
+}
+async function* later(p) {
+    const v = p;
+    yield "first";
+    yield v[1];
+}
+function pick(p) {
+    const [a, n] = p;
+    p[1] = n + 1;
+    return a === null ? 0 : n;
+}
+function* taken(p) {
+    const [, n] = p;
+    yield n;
+    yield n;
+}
 async function wait(p) {
     const v = p;
     await Promise.resolve(0);
@@ -139,5 +160,33 @@ async function main() {
     ];
     inner(n);
     console.log(JSON.stringify(n));
+    const y = [
+        1,
+        2
+    ];
+    const got = [];
+    for (const x of yields(y)){
+        got.push(x);
+        y[1] += 7;
+    }
+    for (const x of taken(y)){
+        got.push(x);
+        y[1] = 0;
+    }
+    const t = [
+        1,
+        "old"
+    ];
+    for await (const s of later(t)){
+        t[1] = "new";
+        console.log(s);
+    }
+    console.log(got.join(), pick([
+        4,
+        5
+    ]), pick([
+        "a",
+        6
+    ]));
 }
 main();

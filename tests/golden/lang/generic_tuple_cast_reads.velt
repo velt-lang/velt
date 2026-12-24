@@ -95,6 +95,31 @@ function iterate<T>(p: [T | null, number], it: Iterable<number>): number {
   return sum;
 }
 
+function* yields<T>(p: [T | null, number]): Generator<number> {
+  const v = p as [T, number];
+  yield 1;
+  yield v[1];
+  yield v[1];
+}
+
+async function* later<T>(p: [T | null, string]): AsyncGenerator<string> {
+  const v = p as [T, string];
+  yield "first";
+  yield v[1];
+}
+
+function pick<T>(p: [T | null, number]): number {
+  const [a, n] = p as [T, number];
+  p[1] = n + 1;
+  return a === null ? 0 : n;
+}
+
+function* taken<T>(p: [T | null, number]): Generator<number> {
+  const [, n] = p as [T, number];
+  yield n;
+  yield n;
+}
+
 async function wait<T>(p: [T | null, number]): Promise<number> {
   const v = p as [T, number];
   await Promise.resolve(0);
@@ -138,6 +163,22 @@ async function main() {
   const n: [[string | null, number], number] = [["s", 1], 2];
   inner<string>(n);
   console.log(JSON.stringify(n));
+  const y: [number | null, number] = [1, 2];
+  const got: number[] = [];
+  for (const x of yields<number>(y)) {
+    got.push(x);
+    y[1] += 7;
+  }
+  for (const x of taken<number>(y)) {
+    got.push(x);
+    y[1] = 0;
+  }
+  const t: [number | null, string] = [1, "old"];
+  for await (const s of later<number>(t)) {
+    t[1] = "new";
+    console.log(s);
+  }
+  console.log(got.join(), pick<number>([4, 5]), pick<string>(["a", 6]));
 }
 
 main();
