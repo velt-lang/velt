@@ -116,6 +116,11 @@ impl FnCx<'_, '_> {
             Ok(r) => return Ok(r),
             Err(h) => h,
         };
+        // A tuple where an `Iterable<T>` is expected.
+        let h = match self.tuple_as_iterable(h, exp) {
+            Ok(r) => return Ok(r),
+            Err(h) => h,
+        };
         // An instance of a class to a brand of it whose object part every instance has.
         let h = match self.instance_brand_target(exp) {
             Some(base) => match self.try_coerce(h, base) {

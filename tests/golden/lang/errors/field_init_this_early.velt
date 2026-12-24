@@ -1,0 +1,28 @@
+// What an initializer reads of `this` right away must have a value by then (TS2729, #329).
+class A {
+  b = this.c;
+  c = 1;
+  d: string;
+  e = this.d.length;
+  f = () => this.d;
+  constructor() {
+    this.d = "x";
+  }
+}
+
+class B {
+  constructor(public p: number) {}
+  q = this.p + 1;
+}
+
+class C {
+  x = this.x2();
+  x2() {
+    return this.y;
+  }
+  y = { a: 1 };
+  opt?: number;
+  o = this.opt;
+}
+
+console.log(1);

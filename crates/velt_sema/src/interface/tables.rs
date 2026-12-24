@@ -69,6 +69,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         c_callbacks,            // "flags"
         key_orders,             // "type tables"
         literal_orders: _,      // Per function.
+        arrow_defaults: _,      // Per function (`Hashing::function`).
         fn_wrappers: _,         // Per function.
         added_keys,             // "dynamic members"
         extra_keys,             // "type tables"

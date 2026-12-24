@@ -55,6 +55,8 @@ impl FnCx<'_, '_> {
         let ty = &self.cx.ty;
         if t == ty.str_ {
             let h = self.coerce(h, ty.str_);
+            // `Number(s[i])` past the end is `NaN`, as of any text that is no number.
+            let h = self.missing_text(h);
             let kind = H::Call {
                 callee: Callee::Def(d, vec![]),
                 args: vec![h],

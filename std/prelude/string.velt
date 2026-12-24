@@ -326,7 +326,9 @@ extend string {
 
   /**
    * The code unit at position `i` as a one-unit string (a surrogate pair gives one half), or ""
-   * out of range, as JS's `charAt`. `s[i]` is the same. In range, the one-unit slice is that unit
+   * out of range, as JS's `charAt`. `s[i]` compiles to it: where the program can tell, `s[i]` out
+   * of range is `undefined`, and passed on as a `string` (a parameter, a result, a field, an
+   * array's element) it is "". In range, the one-unit slice is that unit
    * (a lone half inside a pair). Compiled into the caller: in an ASCII string, the inline string of
    * the byte at `i`, the string's words read once (`asciiLen`); any other string calls std's
    * translation of the position.
