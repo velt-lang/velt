@@ -157,6 +157,7 @@ impl FnLower<'_, '_> {
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
         self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
+        self.never_code_stop(fp, fty, &params);
         let slots = self.any_method_params(None, rest, (argv, argc), &params);
         self.any_fn_code = None;
         let held = field.then(|| {
@@ -652,6 +653,13 @@ impl FnLower<'_, '_> {
     ) {
         let outp = self.any_out(out);
         match self.cx.kind(ty) {
+            // A function whose call can't be made (`(...args: never) => R`), or one with properties
+            // seen as such: no value of that type is in an `any` a program calls but as the
+            // function it is (velt_sema `never_call.rs`), and nothing is its arguments' array.
+            _ if self.cx.rest_of_never(ty) => {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
             TyKind::FnPtr { .. } => {
                 let fp = self.any_value_place(data, ty);
                 self.any_apply_rest(&fp, ty, false, (argv, argc), &outp);

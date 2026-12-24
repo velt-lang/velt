@@ -1,0 +1,25 @@
+// What the functions of two such types throw is one set (#6357).
+type W = number | ((x: number) => W);
+type V = ((x: number) => V) | number;
+const attempt = (f: () => unknown): void => {
+  try {
+    console.log(typeof f());
+  } catch (e) {
+    console.log("threw", (e as Error).message);
+  }
+};
+const w: W = (x) => {
+  if (x > 1) throw new Error("big");
+  return x;
+};
+const v: V = w;
+const call = (f: V, n: number): V => (typeof f === "function" ? f(n) : f);
+attempt(() => call(v, 1));
+attempt(() => call(v, 2));
+attempt(() => (typeof w === "function" ? w(3) : w));
+
+interface A { v: number; next: () => A | null }
+interface B { v: number; next: () => B | null }
+const a: A = { v: 1, next: () => { throw new RangeError("no next"); } };
+const b: B = a;
+attempt(() => b.next());

@@ -1,0 +1,19 @@
+// check: no leaks
+// `destructuring_assign_turns_any` in a program without generators, where an `any` is read by index.
+function rotate(xs: any): void {
+  [xs[1], xs[2], xs[0]] = xs;
+}
+
+function main(): void {
+  const xs = [1, 2, 3];
+  rotate(xs);
+  const v: any = [["a", "b"], "c", "d"];
+  [[v[0][1], v[1] = "e"], , v[0]] = v;
+  console.log(xs, v);
+  const o = { x: 0, y: 0 };
+  try {
+    [o.x, o.y] = null as any;
+  } catch (e) {
+    console.log((e as Error).name, o);
+  }
+}
