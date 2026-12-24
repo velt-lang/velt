@@ -1,0 +1,148 @@
+[ -4.25, -14.25 ]
+[ Vec3 { x: 5, y: 6, z: 7 }, Vec3 { x: -5, y: -6, z: -16 } ] 0.5
+struct Vec3_n7pm5q {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct Camera_wn0srz {
+  eye: Vec3_n7pm5q,
+  zoom: f32,
+  forward: Vec3_n7pm5q,
+  layer: u32,
+}
+
+struct Paint_w5z1g2 {
+  from_: f32,
+  _to: f32,
+  shift: i32,
+}
+
+fn dot_hhv56e(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> f32 {
+  return this_.x * o.x + this_.y * o.y + this_.z * o.z;
+}
+
+fn sub_0rkzvy(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> Vec3_n7pm5q {
+  return Vec3_n7pm5q(this_.x - o.x, this_.y - o.y, this_.z - o.z);
+}
+
+fn shade_cm434w(scale: f32, camera: Camera_wn0srz, flipped: bool, paint: Paint_w5z1g2, light: Vec3_n7pm5q, v_gpu_x: i32, i: u32) {
+  let right: f32 = dot_hhv56e(camera.forward, light);
+  let depth: f32 = dot_hhv56e(sub_0rkzvy(shade_cm434w_at[i], camera.eye), camera.forward) * camera.zoom;
+  let near: f32 = select(paint._to, paint.from_, depth < scale);
+  shade_cm434w_out[i] = select(near, -near, flipped) + right + f32(camera.layer) + f32(paint.shift + v_gpu_x);
+}
+
+{"target":"wgsl","name":"shade","symbol":"shade_cm434w","params":[{"name":"out","symbol":"shade_cm434w_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"scale","symbol":"scale","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"camera","symbol":"camera","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Camera_wn0srz","stored":"Camera_wn0srz","size":32,"align":4,"stride":32,"sameInMemory":true,"fields":[{"name":"eye","type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"zoom","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12},{"name":"forward","type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":16,"memoryOffset":16},{"name":"layer","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":28,"memoryOffset":28}]}},{"name":"flipped","symbol":"flipped","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"bool","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":false,"fields":[]}},{"name":"at","symbol":"shade_cm434w_at","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}},{"name":"paint","symbol":"paint","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Paint_w5z1g2","stored":"Paint_w5z1g2","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"from","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"$to","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"shift","type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}},{"name":"light","symbol":"light","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}},{"name":"gpu_x","symbol":"v_gpu_x","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":0},"result":null,"items":[{"name":"Vec3","symbol":"Vec3_n7pm5q","text":"struct Vec3_n7pm5q {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"gpu_struct_params.velt","lines":[8,8,8,8,8]},{"name":"Camera","symbol":"Camera_wn0srz","text":"struct Camera_wn0srz {\n  eye: Vec3_n7pm5q,\n  zoom: f32,\n  forward: Vec3_n7pm5q,\n  layer: u32,\n}\n","file":"gpu_struct_params.velt","lines":[22,22,22,22,22,22]},{"name":"Paint","symbol":"Paint_w5z1g2","text":"struct Paint_w5z1g2 {\n  from_: f32,\n  _to: f32,\n  shift: i32,\n}\n","file":"gpu_struct_params.velt","lines":[30,30,30,30,30]},{"name":"dot","symbol":"dot_hhv56e","text":"fn dot_hhv56e(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> f32 {\n  return this_.x * o.x + this_.y * o.y + this_.z * o.z;\n}\n","file":"gpu_struct_params.velt","lines":[17,18,17]},{"name":"[Symbol.sub]","symbol":"sub_0rkzvy","text":"fn sub_0rkzvy(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> Vec3_n7pm5q {\n  return Vec3_n7pm5q(this_.x - o.x, this_.y - o.y, this_.z - o.z);\n}\n","file":"gpu_struct_params.velt","lines":[13,14,13]},{"name":"shade","symbol":"shade_cm434w","text":"fn shade_cm434w(scale: f32, camera: Camera_wn0srz, flipped: bool, paint: Paint_w5z1g2, light: Vec3_n7pm5q, v_gpu_x: i32, i: u32) {\n  let right: f32 = dot_hhv56e(camera.forward, light);\n  let depth: f32 = dot_hhv56e(sub_0rkzvy(shade_cm434w_at[i], camera.eye), camera.forward) * camera.zoom;\n  let near: f32 = select(paint._to, paint.from_, depth < scale);\n  shade_cm434w_out[i] = select(near, -near, flipped) + right + f32(camera.layer) + f32(paint.shift + v_gpu_x);\n}\n","file":"gpu_struct_params.velt","lines":[41,52,54,55,56,41]}]}
+struct {
+  scale: f32,
+  gpu_camera_0: f32,
+  gpu_camera_1: f32,
+  gpu_camera_2: f32,
+  gpu_camera_3: f32,
+  gpu_camera_4: f32,
+  gpu_camera_5: f32,
+  gpu_camera_6: f32,
+  gpu_camera_7: u32,
+  flipped: u32,
+  gpu_paint_0: f32,
+  gpu_paint_1: f32,
+  gpu_paint_2: i32,
+  gpu_light_0: f32,
+  gpu_light_1: f32,
+  gpu_light_2: f32,
+  v_gpu_x: i32,
+} // 68 bytes
+scale at 0, 4 bytes, 4, true: gpu_block.scale
+camera at 4, 32 bytes, 4, true: Camera_wn0srz(Vec3_n7pm5q(gpu_block.gpu_camera_0, gpu_block.gpu_camera_1, gpu_block.gpu_camera_2), gpu_block.gpu_camera_3, Vec3_n7pm5q(gpu_block.gpu_camera_4, gpu_block.gpu_camera_5, gpu_block.gpu_camera_6), gpu_block.gpu_camera_7)
+  eye { x 4, y 8, z 12 }, zoom 16, forward { x 20, y 24, z 28 }, layer 32
+flipped at 36, 4 bytes, 4, false: gpu_block.flipped != 0u
+paint at 40, 12 bytes, 4, true: Paint_w5z1g2(gpu_block.gpu_paint_0, gpu_block.gpu_paint_1, gpu_block.gpu_paint_2)
+  from 40, $to 44, shift 48
+light at 52, 12 bytes, 4, true: Vec3_n7pm5q(gpu_block.gpu_light_0, gpu_block.gpu_light_1, gpu_block.gpu_light_2)
+  x 52, y 56, z 60
+gpu_x at 64, 4 bytes, 4, true: gpu_block.v_gpu_x
+{"block":"shade","variable":"gpu_block","fields":["gpu_block.scale","Camera_wn0srz(Vec3_n7pm5q(gpu_block.gpu_camera_0, gpu_block.gpu_camera_1, gpu_block.gpu_camera_2), gpu_block.gpu_camera_3, Vec3_n7pm5q(gpu_block.gpu_camera_4, gpu_block.gpu_camera_5, gpu_block.gpu_camera_6), gpu_block.gpu_camera_7)","gpu_block.flipped != 0u","Paint_w5z1g2(gpu_block.gpu_paint_0, gpu_block.gpu_paint_1, gpu_block.gpu_paint_2)","Vec3_n7pm5q(gpu_block.gpu_light_0, gpu_block.gpu_light_1, gpu_block.gpu_light_2)","gpu_block.v_gpu_x"],"size":68,"members":"  scale: f32,\n  gpu_camera_0: f32,\n  gpu_camera_1: f32,\n  gpu_camera_2: f32,\n  gpu_camera_3: f32,\n  gpu_camera_4: f32,\n  gpu_camera_5: f32,\n  gpu_camera_6: f32,\n  gpu_camera_7: u32,\n  flipped: u32,\n  gpu_paint_0: f32,\n  gpu_paint_1: f32,\n  gpu_paint_2: i32,\n  gpu_light_0: f32,\n  gpu_light_1: f32,\n  gpu_light_2: f32,\n  v_gpu_x: i32,\n"}
+struct Vec3_n7pm5q {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct Only_btzjfz {
+  at: Vec3_n7pm5q,
+}
+
+struct Paint_mj2cak {
+  from_: u32,
+  _to: u32,
+  shift: i32,
+}
+
+fn sub_0rkzvy(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> Vec3_n7pm5q {
+  return Vec3_n7pm5q(this_.x - o.x, this_.y - o.y, this_.z - o.z);
+}
+
+fn follow_5h5aed(to_in: Only_btzjfz, i: u32, unused: Paint_mj2cak) {
+  var to: Only_btzjfz = to_in;
+  if (i > 0u) {
+    to = Only_btzjfz(sub_0rkzvy(follow_5h5aed_out[i], to.at));
+  }
+  follow_5h5aed_out[i] = to.at;
+}
+
+{"target":"wgsl","name":"follow","symbol":"follow_5h5aed","params":[{"name":"out","symbol":"follow_5h5aed_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}},{"name":"to","symbol":"to_in","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Only_btzjfz","stored":"Only_btzjfz","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"at","type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0}]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"unused","symbol":"unused","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Paint_mj2cak","stored":"Paint_mj2cak","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"from","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"$to","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"shift","type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}}],"loop":null,"result":null,"items":[{"name":"Vec3","symbol":"Vec3_n7pm5q","text":"struct Vec3_n7pm5q {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"gpu_struct_params.velt","lines":[8,8,8,8,8]},{"name":"Only","symbol":"Only_btzjfz","text":"struct Only_btzjfz {\n  at: Vec3_n7pm5q,\n}\n","file":"gpu_struct_params.velt","lines":[36,36,36]},{"name":"Paint","symbol":"Paint_mj2cak","text":"struct Paint_mj2cak {\n  from_: u32,\n  _to: u32,\n  shift: i32,\n}\n","file":"gpu_struct_params.velt","lines":[30,30,30,30,30]},{"name":"[Symbol.sub]","symbol":"sub_0rkzvy","text":"fn sub_0rkzvy(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> Vec3_n7pm5q {\n  return Vec3_n7pm5q(this_.x - o.x, this_.y - o.y, this_.z - o.z);\n}\n","file":"gpu_struct_params.velt","lines":[13,14,13]},{"name":"follow","symbol":"follow_5h5aed","text":"fn follow_5h5aed(to_in: Only_btzjfz, i: u32, unused: Paint_mj2cak) {\n  var to: Only_btzjfz = to_in;\n  if (i > 0u) {\n    to = Only_btzjfz(sub_0rkzvy(follow_5h5aed_out[i], to.at));\n  }\n  follow_5h5aed_out[i] = to.at;\n}\n","file":"gpu_struct_params.velt","lines":[62,62,64,65,64,67,62]}]}
+struct {
+  gpu_to_in_0: f32,
+  gpu_to_in_1: f32,
+  gpu_to_in_2: f32,
+  gpu_unused_0: u32,
+  gpu_unused_1: u32,
+  gpu_unused_2: i32,
+} // 24 bytes
+to at 0, 12 bytes, 4, true: Only_btzjfz(Vec3_n7pm5q(gpu_block.gpu_to_in_0, gpu_block.gpu_to_in_1, gpu_block.gpu_to_in_2))
+  at { x 0, y 4, z 8 }
+unused at 12, 12 bytes, 4, true: Paint_mj2cak(gpu_block.gpu_unused_0, gpu_block.gpu_unused_1, gpu_block.gpu_unused_2)
+  from 12, $to 16, shift 20
+{"block":"follow","variable":"gpu_block","fields":["Only_btzjfz(Vec3_n7pm5q(gpu_block.gpu_to_in_0, gpu_block.gpu_to_in_1, gpu_block.gpu_to_in_2))","Paint_mj2cak(gpu_block.gpu_unused_0, gpu_block.gpu_unused_1, gpu_block.gpu_unused_2)"],"size":24,"members":"  gpu_to_in_0: f32,\n  gpu_to_in_1: f32,\n  gpu_to_in_2: f32,\n  gpu_unused_0: u32,\n  gpu_unused_1: u32,\n  gpu_unused_2: i32,\n"}
+struct Vec3_n7pm5q {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct Camera_wn0srz {
+  eye: Vec3_n7pm5q,
+  zoom: f32,
+  forward: Vec3_n7pm5q,
+  layer: u32,
+}
+
+fn dot_hhv56e(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> f32 {
+  return this_.x * o.x + this_.y * o.y + this_.z * o.z;
+}
+
+fn lit_152pv3(camera: Camera_wn0srz, normal: Vec3_n7pm5q) -> f32 {
+  return max(-dot_hhv56e(camera.forward, normal), 0.0f) * camera.zoom;
+}
+
+{"target":"wgsl","name":"lit","symbol":"lit_152pv3","params":[{"name":"camera","symbol":"camera","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Camera_wn0srz","stored":"Camera_wn0srz","size":32,"align":4,"stride":32,"sameInMemory":true,"fields":[{"name":"eye","type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"zoom","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12},{"name":"forward","type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":16,"memoryOffset":16},{"name":"layer","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":28,"memoryOffset":28}]}},{"name":"normal","symbol":"normal","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}}],"loop":null,"result":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"items":[{"name":"Vec3","symbol":"Vec3_n7pm5q","text":"struct Vec3_n7pm5q {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"gpu_struct_params.velt","lines":[8,8,8,8,8]},{"name":"Camera","symbol":"Camera_wn0srz","text":"struct Camera_wn0srz {\n  eye: Vec3_n7pm5q,\n  zoom: f32,\n  forward: Vec3_n7pm5q,\n  layer: u32,\n}\n","file":"gpu_struct_params.velt","lines":[22,22,22,22,22,22]},{"name":"dot","symbol":"dot_hhv56e","text":"fn dot_hhv56e(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> f32 {\n  return this_.x * o.x + this_.y * o.y + this_.z * o.z;\n}\n","file":"gpu_struct_params.velt","lines":[17,18,17]},{"name":"lit","symbol":"lit_152pv3","text":"fn lit_152pv3(camera: Camera_wn0srz, normal: Vec3_n7pm5q) -> f32 {\n  return max(-dot_hhv56e(camera.forward, normal), 0.0f) * camera.zoom;\n}\n","file":"gpu_struct_params.velt","lines":[71,73,71]}]}
+struct {
+  gpu_camera_0: f32,
+  gpu_camera_1: f32,
+  gpu_camera_2: f32,
+  gpu_camera_3: f32,
+  gpu_camera_4: f32,
+  gpu_camera_5: f32,
+  gpu_camera_6: f32,
+  gpu_camera_7: u32,
+  gpu_normal_0: f32,
+  gpu_normal_1: f32,
+  gpu_normal_2: f32,
+} // 44 bytes
+camera at 0, 32 bytes, 4, true: Camera_wn0srz(Vec3_n7pm5q(gpu_pixel.gpu_camera_0, gpu_pixel.gpu_camera_1, gpu_pixel.gpu_camera_2), gpu_pixel.gpu_camera_3, Vec3_n7pm5q(gpu_pixel.gpu_camera_4, gpu_pixel.gpu_camera_5, gpu_pixel.gpu_camera_6), gpu_pixel.gpu_camera_7)
+  eye { x 0, y 4, z 8 }, zoom 12, forward { x 16, y 20, z 24 }, layer 28
+normal at 32, 12 bytes, 4, true: Vec3_n7pm5q(gpu_pixel.gpu_normal_0, gpu_pixel.gpu_normal_1, gpu_pixel.gpu_normal_2)
+  x 32, y 36, z 40
+{"block":"lit","variable":"gpu_pixel","fields":["Camera_wn0srz(Vec3_n7pm5q(gpu_pixel.gpu_camera_0, gpu_pixel.gpu_camera_1, gpu_pixel.gpu_camera_2), gpu_pixel.gpu_camera_3, Vec3_n7pm5q(gpu_pixel.gpu_camera_4, gpu_pixel.gpu_camera_5, gpu_pixel.gpu_camera_6), gpu_pixel.gpu_camera_7)","Vec3_n7pm5q(gpu_pixel.gpu_normal_0, gpu_pixel.gpu_normal_1, gpu_pixel.gpu_normal_2)"],"size":44,"members":"  gpu_camera_0: f32,\n  gpu_camera_1: f32,\n  gpu_camera_2: f32,\n  gpu_camera_3: f32,\n  gpu_camera_4: f32,\n  gpu_camera_5: f32,\n  gpu_camera_6: f32,\n  gpu_camera_7: u32,\n  gpu_normal_0: f32,\n  gpu_normal_1: f32,\n  gpu_normal_2: f32,\n"}

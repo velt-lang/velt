@@ -1,0 +1,132 @@
+// `next(value)` gives the paused `yield` the value itself, not a copy of it, and `throw(error)`
+// the error; what it yields is the same value through `any` too (#6196).
+class Box {
+  n = 1;
+  constructor(readonly tag: string) {}
+}
+
+function* boxes(): Generator<number, void, Box> {
+  for (let i = 0; i < 2; i++) {
+    const b = yield i;
+    b.n += 5;
+  }
+}
+
+const box = new Box("a");
+const b = boxes();
+b.next();
+b.next(box);
+b.next(box);
+console.log(box.n);
+
+const kept: unknown[] = [];
+
+function* keep(): Generator<number, void, unknown> {
+  while (true) {
+    kept.push(yield kept.length);
+  }
+}
+
+const list = [1, 2];
+const map = new Map<string, number>([["a", 1]]);
+const plain = { a: { b: 1 } };
+const held: any = { ...plain, more: true };
+const k = keep();
+k.next();
+for (const v of [list, map, plain, held, box, "text", 7, null, undefined]) {
+  k.next(v);
+}
+console.log(kept.length, kept[0] === list, kept[1] === map, kept[2] === plain, kept[3] === held);
+console.log(kept[4] === box, kept[5], kept[6], kept[7], kept[8]);
+list.push(3);
+plain.a.b = 2;
+console.log(kept[0], kept[2], (kept[3] as any).a === plain.a);
+
+// A function keeps what it captured.
+type View = () => any;
+
+function* calls(): Generator<string, void, View> {
+  const f = yield "first";
+  const g = yield "second";
+  console.log(f() === plain, g(), g());
+}
+
+function counter(): View {
+  let n = 0;
+  return () => ++n;
+}
+
+const count = counter();
+const c = calls();
+c.next();
+c.next(() => plain);
+c.next(count);
+console.log(count());
+
+// Arrays, unions and optional values, written on both sides.
+function* fill(): Generator<number, void, number[] | Box | null> {
+  while (true) {
+    const x = yield 0;
+    if (Array.isArray(x)) {
+      x.push(x.length);
+    } else if (x !== null) {
+      x.n = 0;
+    }
+  }
+}
+
+const f = fill();
+f.next();
+f.next(list);
+list[0] = 10;
+f.next(null);
+f.next(box);
+f.next(list);
+console.log(list.join(), box.n);
+
+// Through `yield*`.
+function* inner(): Generator<number, void, any> {
+  console.log("inner", (yield 1) === plain);
+}
+
+function* outer(): Generator<number, void, any> {
+  yield* inner();
+  console.log("outer", (yield 2) === held);
+}
+
+const o = outer();
+o.next();
+o.next(plain);
+o.next(held);
+
+// What a generator held as `any` gives.
+function* gives(): Generator<Box, void, void> {
+  yield box;
+  yield box;
+}
+
+const g: any = gives();
+const first = g.next();
+first.value.n = 8;
+console.log(first.value === box, g.next().value === box, box.n, g.next().done);
+
+// An error thrown in.
+class Failed extends Error {
+  readonly at = { line: 3 };
+}
+
+function* tries(): Generator<number, void, void> {
+  try {
+    yield 1;
+  } catch (e) {
+    console.log(e === failed, (e as Failed).at === failed.at);
+    failed.at.line = 4;
+    console.log((e as Failed).at.line);
+  }
+  yield 2;
+}
+
+const failed = new Failed("no");
+const t = tries();
+t.next();
+console.log(t.throw(failed).value);

@@ -12,6 +12,8 @@
 //! (`recursive_aliases::members`, #5554). Anywhere else (a tuple, or the union itself) the value
 //! would contain itself, and the alias stays the error `resolve::expand_alias` reports.
 
+pub(crate) mod open_unions;
+
 use velt_common::Span;
 use velt_syntax::ast;
 
@@ -46,47 +48,6 @@ impl Ctx<'_> {
         (self.enum_info(d).filter(|e| e.is_union))
             .map(|e| e.variants.iter().map(|v| v.payload[0]).collect())
             .unwrap_or_default()
-    }
-
-    /// The recursive union in `t` (itself, or it with `null` / `undefined`) that has no members
-    /// yet: its alias is being resolved, and `t` is written in it.
-    pub(crate) fn open_union(&self, t: TyId) -> Option<TyId> {
-        let core = match *self.ty.kind(t) {
-            TyKind::Option(p, _) => p,
-            _ => t,
-        };
-        let (d, _) = self.union_def(core)?;
-        (self.enum_info(d)?.variants.is_empty()).then_some(core)
-    }
-
-    /// The union written at `span` of `open` ([`Ctx::open_union`]), `nothing` and, unless it is
-    /// `alone`, other types. Alone it is `open` or nothing; with others, which members it has is
-    /// known only once `open` has its own, so it is an error where it is written.
-    pub(crate) fn with_open_union(
-        &mut self,
-        open: TyId,
-        alone: bool,
-        nothing: Option<Nothing>,
-        span: Span,
-    ) -> TyId {
-        if alone {
-            return match nothing {
-                Some(n) => self.ty.option_of(open, n),
-                None => open,
-            };
-        }
-        // The alias's own body (`type X = string | X`) is reported as the alias's mistake.
-        let body = |a: &crate::defs::AliasInfo<'_>| a.expanding && a.decl.ty.span == span;
-        if !self.aliases.iter().any(body) {
-            let name = self.display(open);
-            let d = velt_common::Diagnostic::error(
-                format!("a union of `{name}` and other types is not supported yet in the definition of `{name}`"),
-                span,
-            )
-            .with_note(format!("the members of `{name}` are not known here; as the type of a field of an object type or an interface (`{{ value: {name} | number }}`) such a union works"));
-            self.error(d);
-        }
-        self.ty.error
     }
 
     /// Is alias `a` generic, with a union body that names it?
@@ -134,18 +95,24 @@ impl Ctx<'_> {
         let ast::TypeExprKind::Union(members) = &decl.ty.kind else {
             return None;
         };
-        // The `null` / `undefined` written among the members; when the resolved body allows
-        // more (a member alias such as `JSXElement` that includes `null`, or a type argument
-        // that allows it), it is resolved again with those. The diagnostics of the first pass
-        // stay (what it cached is not resolved again), the second pass's go.
-        let mut nothing = written_nothing(members);
+        // The `null` / `undefined` written among the members, or by an alias that is one; when the
+        // resolved body allows more (a type argument that allows it), it is resolved again with
+        // those. The diagnostics of the first pass stay (what it cached is not resolved again),
+        // the second pass's go.
+        let mut nothing = self.nothing_written(members, self.aliases[a as usize].module, 0);
         let mut again = None;
         let mut first = None;
+        let mut unused = None;
         let (d, core, body) = loop {
             let (d, core, own) = self.new_recursive_union(a, &args, nothing);
-            first.get_or_insert(d);
+            if let Some(before) = first.replace(d) {
+                self.reopen_alias(before, d);
+                unused = Some(before);
+            }
             self.remember_recursive(a, &args, own);
+            self.open_alias(d);
             self.type_level.expanded.recursions += 1;
+            self.know_members(a, &args, d, members);
             let body = self.alias_body(a, args.clone(), span);
             self.type_level.expanded.recursions -= 1;
             if again.is_some() {
@@ -167,14 +134,15 @@ impl Ctx<'_> {
         };
         if let Some(n) = again {
             self.diags.truncate(n);
-            // The first pass's union is not used: it keeps no name of the alias's.
-            if let Some(DefInfo::Enum(e)) = first.map(|f| &mut self.info[f.0 as usize]) {
+            // The first pass's union keeps no name of the alias's.
+            if let Some(DefInfo::Enum(e)) = unused.map(|f: DefId| &mut self.info[f.0 as usize]) {
                 e.qual_name.push_str("<unused>");
             }
         }
         if let Some(other) = self.holds_expanding(a, members) {
             let error = self.ty.error;
             self.remember_recursive(a, &args, error);
+            self.close_alias(d);
             let d = velt_common::Diagnostic::error(
                 format!("type alias `{name}` refers to itself"),
                 decl.name.span,
@@ -183,7 +151,16 @@ impl Ctx<'_> {
             self.error(d);
             return Some(self.ty.error);
         }
-        if self.adopt_members(d, core, body, nothing) {
+        let adopted = self.adopt_members(d, core, body, nothing);
+        self.close_alias(d);
+        if adopted {
+            // Another alias resolved during the first pass may hold its union.
+            let members = self.enum_info(d).map(|e| e.variants.clone());
+            if let (Some(before), Some(members)) = (unused, members) {
+                if let DefInfo::Enum(e) = &mut self.info[before.0 as usize] {
+                    e.variants = members;
+                }
+            }
             let own = match nothing {
                 Some(n) => self.ty.option_of(core, n),
                 None => core,
@@ -199,6 +176,35 @@ impl Ctx<'_> {
         .with_note("a union alias may refer to itself in a field of an object type, or behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[] | { [key: string]: Json }`); give any other recursive type a nominal member, such as an interface or a class");
         self.error(d);
         Some(self.ty.error)
+    }
+
+    /// [`written_nothing`] of `members`, written in `module`, with those of the union aliases
+    /// among them.
+    fn nothing_written(
+        &self,
+        members: &[ast::TypeExpr],
+        module: usize,
+        depth: u32,
+    ) -> Option<Nothing> {
+        let mut nothing = written_nothing(members);
+        for m in members {
+            let ast::TypeExprKind::Named { path, args } = &m.kind else {
+                continue;
+            };
+            if path.len() != 1 || !args.is_empty() || depth > 4 {
+                continue;
+            }
+            let Some(crate::ctx::Item::Alias(b)) = self.lookup_item(module, &path[0].name) else {
+                continue;
+            };
+            let b = &self.aliases[b as usize];
+            if let ast::TypeExprKind::Union(of) = &b.decl.ty.kind {
+                if let Some(n) = self.nothing_written(of, b.module, depth + 1) {
+                    nothing = Some(nothing.map_or(n, |m| m.join(n)));
+                }
+            }
+        }
+        nothing
     }
 
     /// Record `t` as alias `a`'s union at `args` (none for a non-generic alias).
@@ -320,6 +326,10 @@ impl Ctx<'_> {
             return false;
         }
         let n = self.body_nothing(body);
+        // `type B = string | B`: the union itself.
+        if inner == core || self.open_union_holds(inner, core) {
+            return false;
+        }
         let Some((found, args)) = self.union_def(inner) else {
             return false;
         };
@@ -359,7 +369,7 @@ impl Ctx<'_> {
 
     /// Does a value of type `t` hold a `core` by value (not behind a heap indirection)?
     fn inline_in(&self, t: TyId, core: TyId, depth: u32) -> bool {
-        if t == core {
+        if t == core || self.open_union_holds(t, core) {
             return true;
         }
         if depth > 16 {

@@ -368,6 +368,40 @@ const got = unsafe { recv(fd, data.subarray(filled, end), (end - filled) as usiz
 An unsafe `addressOf(xs, i): Ptr<T>` is deliberately absent: it would hand Velt code a raw
 address into an array that a later `push` may move.
 
+### Elements of any type: `lendArray`
+
+A C function has no type parameters, so a library that is generic over the elements, as one that
+fills a graphics card's buffers is, can't declare `const Body *` for a struct only its caller
+knows. For a C function that takes a `void *` it lends the array's own memory:
+
+```ts
+declare c("webgpu") function wgpuQueueWriteBuffer(
+  queue: Ptr<Queue>, buffer: Ptr<GpuBuffer>, offset: u64, data: Ptr<void>, size: usize): void;
+
+function write<T>(queue: Ptr<Queue>, buffer: Ptr<GpuBuffer>, xs: readonly T[]): void {
+  // SAFETY: the queue copies the bytes before it returns.
+  unsafe {
+    lendArrayReadonly(xs, (at, bytes) => wgpuQueueWriteBuffer(queue, buffer, 0, at, bytes));
+  }
+}
+```
+
+- `lendArrayReadonly(xs, use)` and `lendArray(xs, use)` (velt/ffi, `std/ffi/lend.velt`, both unsafe)
+  call `use` with the address of the first element and the number of bytes, and give what it
+  returns. Nothing is copied. The array is held until `use` returned, whatever `use` drops (the
+  functions are never inlined, so the optimizer sees a call that uses it); that
+  `use` doesn't change it and that C doesn't keep the address is the caller's promise. An empty array
+  gives an address that isn't `NULL`, and 0 bytes.
+- `lendArray` is for memory C writes: it takes no `readonly` array, and a view (an `any` converted to
+  `T[]`) gives the elements back to the array behind it, also when `use` throws. An array frozen while the program runs
+  (`Object.freeze`) is written without an error.
+- `T` is a number type or a `struct`, plain or `declare c`, whose fields are numbers or such structs. A
+  plain struct lies in memory as the same struct of C: its fields in their order, each at a multiple
+  of its alignment, and any bytes are a value of it. The bytes between fields go
+  along and may be anything, which matters to code that hashes or sends them. Any other `T` is an error where the generic
+  function is called with it (velt_sema `c_memory.rs`): C could write bytes that are no `bool`,
+  pointer or string.
+
 ### C structs
 
 ```ts

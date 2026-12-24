@@ -9,6 +9,7 @@
 import { IoError } from "velt/io";
 import { TcpStream } from "velt/net";
 import { BodyTooLarge } from "../errors";
+import { areExtensions, isFieldLine } from "./chunk_line";
 import { BODY_BUFFERED, BODY_CHUNKED, BODY_LENGTH, BODY_NONE, Head } from "./head";
 import { Parser } from "./parser";
 import { setBytes } from "../bytes";
@@ -22,6 +23,10 @@ const CHUNK_END: i64 = 2; // the CR LF after a chunk's data
 const CHUNK_TRAILERS: i64 = 3; // trailer lines up to an empty one
 const CHUNK_DONE: i64 = 4;
 
+/// How many bytes of a chunked body's lines, beyond what its data accounts for, are read: the most
+/// a head may have by default.
+const MAX_EXCESS: i64 = 16384;
+
 /// The body of the request in `head`, read from `parser` and `conn` (one per connection).
 export class BodyReader {
   private head: Head;
@@ -34,9 +39,12 @@ export class BodyReader {
   // decoding's state, whether it was read to its end.
   private left: i64 = 0;
   private chunk: i64 = CHUNK_DONE;
+  /// The bytes of its lines (sizes, extensions, trailers) beyond what its data accounts for.
+  private excess: i64 = 0;
   /// The body was read to its end, or there is none.
   ended: bool = true;
-  /// `all()` found the body larger than the server's limit (answered 413).
+  /// `all()` found the body larger than the server's limit, or its chunks' lines and trailers were
+  /// (answered 413).
   overLimit: bool = false;
   /// The body was not framed right, or cut short (answered 400, not logged).
   malformed: bool = false;
@@ -64,6 +72,7 @@ export class BodyReader {
     this.ended = h.bodyMode == BODY_NONE;
     this.left = h.bodyMode == BODY_LENGTH ? h.bodyLength : 0;
     this.chunk = h.bodyMode == BODY_CHUNKED ? CHUNK_SIZE : CHUNK_DONE;
+    this.excess = 0;
   }
 
   /// Whether all of the body is here, read or in the parser; a chunked one only once read.
@@ -191,6 +200,8 @@ export class BodyReader {
         this.chunk = CHUNK_SIZE;
       } else if (this.chunk == CHUNK_SIZE) {
         const size = this.chunkSize(lf);
+        // Go's rule: 16 bytes of a chunk's line are free, and two for each byte of its data.
+        this.count(length - 16 - 2 * (size < MAX_EXCESS ? size : MAX_EXCESS));
         this.left = size;
         this.chunk = size == 0 ? CHUNK_TRAILERS : CHUNK_DATA;
       } else if (length == 0) {
@@ -199,9 +210,11 @@ export class BodyReader {
         this.chunk = CHUNK_DONE;
         this.ended = true;
         return null;
+      } else if (!isFieldLine(p.buf, p.pos, lf - 1)) {
+        // A trailer is skipped, but what is not a field is not one: a request there would be lost.
+        throw this.bad("a bad trailer");
       } else {
-        // A trailer line: skipped, but no controls in it either.
-        this.visible(this.parser.pos, lf - 1);
+        this.count(length + 2);
       }
       this.skipLine(lf);
     }
@@ -216,13 +229,16 @@ export class BodyReader {
     return n - 1;
   }
 
-  /// Refuses controls other than TAB in [start, end).
-  private visible(start: i64, end: i64) {
-    for (let i = start; i < end; i++) {
-      const c = this.parser.byteAt(i);
-      if (c < 32 ? c != 9 : c == 127) {
-        throw this.bad("a control character");
-      }
+  /// Counts `n` more bytes of lines that carry no data (negative: data that accounts for some): a
+  /// body may not consist of them, since none is held against `maxBodySize`.
+  private count(n: i64) {
+    this.excess = this.excess + n > 0 ? this.excess + n : 0;
+    if (this.excess > MAX_EXCESS) {
+      this.overLimit = true;
+      throw new IoError(
+        "EMSGSIZE",
+        "the request body's chunk extensions or trailers are too large",
+      );
     }
   }
 
@@ -238,7 +254,7 @@ export class BodyReader {
   }
 
   /// The chunk size on the line ending at `lf` (its CR at `lf - 1`): hex digits, then only
-  /// whitespace and `;` extensions (skipped).
+  /// `;` extensions (http1/chunk_line.velt; skipped).
   private chunkSize(lf: i64): i64 {
     const p = this.parser;
     const last = lf - 1;
@@ -263,14 +279,8 @@ export class BodyReader {
     if (i == p.pos) {
       throw this.bad("no chunk size");
     }
-    while (i < last && (p.byteAt(i) == 32 || p.byteAt(i) == 9)) {
-      i++;
-    }
-    if (i < last) {
-      if (p.byteAt(i) != 59) {
-        throw this.bad("a bad chunk size");
-      }
-      this.visible(i + 1, last);
+    if (i < last && !areExtensions(p.buf, i, last)) {
+      throw this.bad("a bad chunk size");
     }
     return size;
   }

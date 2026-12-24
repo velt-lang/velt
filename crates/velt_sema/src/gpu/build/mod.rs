@@ -10,6 +10,7 @@ mod loops;
 mod math;
 mod ops;
 mod own;
+mod shared;
 mod split;
 mod stmt;
 mod structs;
@@ -25,7 +26,7 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, Def, DefId, FloatTy, IntTy, LitValue, LocalId, TyId, TyKind};
 
-pub(super) use structs::no_struct_yet;
+pub(super) use structs::no_struct_result;
 
 /// An error was reported: what depends on it is skipped.
 #[derive(Clone, Copy, Debug)]
@@ -168,6 +169,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         self.split = None;
         let func = self.instance((d, vec![], arrays), span).ok()?;
         let split = self.split.take();
+        self.no_bool_in_block(d, func).ok()?;
         // The number of the run is among the plain values, before or after them.
         let index = (self.cx.gpu.indices.iter()).find_map(|(f, k)| (*f == d).then_some(*k));
         let index = index.map(|k| {

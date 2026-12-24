@@ -99,6 +99,15 @@ impl FnCx<'_, '_> {
         self.resolve_method(recv, name).is_some()
     }
 
+    /// The class's method that a call `recv.name()` runs, or one it overrides (`None` for an
+    /// interface's).
+    pub(crate) fn class_method(&mut self, recv: TyId, name: &str) -> Option<DefId> {
+        match self.resolve_method(recv, name)? {
+            Resolved::Def { def, .. } | Resolved::Virtual { def, .. } => Some(def),
+            Resolved::Iface { .. } | Resolved::Builtin(_) => None,
+        }
+    }
+
     fn own_generic_slots(&self, def: DefId, owner_args: &[TyId]) -> Vec<Option<TyId>> {
         let n = self.cx.fn_info(def).generics.len();
         let mut slots: Vec<Option<TyId>> = owner_args.iter().map(|t| Some(*t)).collect();
