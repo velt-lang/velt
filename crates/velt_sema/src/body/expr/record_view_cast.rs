@@ -53,7 +53,7 @@ impl FnCx<'_, '_> {
 
     /// Does a value of `t` have TypeScript's implicit index signature: an object literal type,
     /// not an interface (a field-only interface is laid out as one) or a class?
-    fn implicit_index_signature(&self, t: TyId) -> bool {
+    pub(super) fn implicit_index_signature(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
             if self.cx.adt(*d).is_some_and(|a| a.kind == AdtKind::Anon)
                 && !self.cx.field_only_of.contains_key(d)
