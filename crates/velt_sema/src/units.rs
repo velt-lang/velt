@@ -275,6 +275,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         cx.move_seed_defs(cx.info.len());
         let from = crate::collect::collect_app(cx, &app);
         cx.collected_defs = cx.defs.len();
+        cx.move_hints(from.defs as usize);
         crate::decorators::check(cx, from.defs);
         crate::global_this::declare(cx);
         // What a check that expects views demands, as a whole-program check does before its
