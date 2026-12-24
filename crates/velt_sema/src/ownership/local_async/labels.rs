@@ -118,3 +118,53 @@ pub(super) fn share_fix(cx: &Ctx, name: &str, ty: TyId) -> String {
         ),
     }
 }
+
+/// "this `what` modifies captured `x`" for each capture closure `c` modifies, naming the
+/// boundary `why` it reaches.
+pub(super) fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &str) {
+    let mutated = std::mem::take(&mut cx.fn_info_mut(c).mutated_captures);
+    let closure = cx.def_spans.get(c.0 as usize).copied();
+    for (name, at) in mutated {
+        // Also through the closures that call `c` (`mutated_captures`): one change, one error.
+        if cx.reported_mutations.contains(&(name.clone(), at)) {
+            continue;
+        }
+        cx.reported_mutations.push((name.clone(), at));
+        // The capture is then moved into the closure: no second error for a later use of it.
+        if let Some(span) = closure {
+            cx.reported_captures.push((name.clone(), span));
+        }
+        let mut d = velt_common::Diagnostic::error(
+            format!("this {what} modifies captured `{name}`, so it must stay on the task that created it"),
+            at,
+        );
+        if let Some(w) = why {
+            d = with_why(cx, d, &w);
+        }
+        let runs = match why.map(|w| w.boundary) {
+            Some(Boundary::Spawn) => "the spawned task runs it on another thread",
+            Some(Boundary::Shared | Boundary::Mutex) => {
+                "every thread holding the `shared` value may call it"
+            }
+            Some(Boundary::Channel) => "the task receiving it runs it on another thread",
+            Some(Boundary::Settle) => "the task awaiting the promise may run it on another thread",
+            None => "another thread may run it",
+        };
+        // `shared` holds a number (`add`) or any value (`get`/`set`); a collection or an object
+        // is changed in place, which needs a `Mutex`.
+        let share = match capture_ty(cx, c, &name).map(|t| cx.ty.kind(t).clone()) {
+            Some(TyKind::Int(_) | TyKind::Float(_)) => format!(
+                "share it with `shared`: `const {name} = shared(...)` and `{name}.add(1)` / `{name}.set(v)`"
+            ),
+            Some(TyKind::Str | TyKind::Bool | TyKind::Literal(_)) => format!(
+                "share it with `shared`: `const {name} = shared(...)` and `{name}.get()` / `{name}.set(v)`"
+            ),
+            _ => format!(
+                "share it in a `Mutex`: `const {name} = shared(new Mutex(...))`, changed with `{name}.with(...)`"
+            ),
+        };
+        cx.error(d.with_note(format!(
+            "{runs}, with its own copy of what it captured: pass `{name}` as a parameter instead, or {share}"
+        )));
+    }
+}

@@ -6,6 +6,7 @@
 mod call;
 mod constant;
 mod expr;
+mod math;
 mod ops;
 mod own;
 mod split;
@@ -447,6 +448,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => self.stays(x),
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
+            Expr::Builtin(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),
             Expr::Elem(Array::Buffer(_), _) | Expr::Call(..) => false,
         }

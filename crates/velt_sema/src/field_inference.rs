@@ -15,7 +15,7 @@
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::anon::ShapeField;
@@ -82,6 +82,8 @@ pub(crate) struct FieldInference<'m> {
     pending: Vec<Pending<'m>>,
     /// [`infer`] found more: the check starts over with this.
     next: Option<Found>,
+    /// What the initializers no type was found for reported ([`report_errors`]).
+    errors: Vec<Diagnostic>,
 }
 
 /// Is `f` written without a type its initializer states? The parser gives such a field an empty
@@ -154,15 +156,17 @@ pub(crate) fn infer(cx: &mut Ctx) {
     if pending.is_empty() {
         return;
     }
-    let before = cx.diags.len();
     let mut types: FxHashMap<Span, Kept> = (*cx.field_inference.found.types).clone();
     let had = types.len();
     let mut open = vec![];
     for p in &pending {
         let from = cx.diags.len();
-        match type_of(cx, p) {
+        let found = type_of(cx, p);
+        // The initializer is checked again, with the type found or as one with errors.
+        let errors = cx.diags.split_off(from);
+        match found {
             Some(k) => drop(types.insert(p.field.name.span, k)),
-            None => open.push((p.clone(), cx.diags.len() > from)),
+            None => open.push((p, errors)),
         }
     }
     let starts = cx.field_inference.found.starts + 1;
@@ -173,10 +177,9 @@ pub(crate) fn infer(cx: &mut Ctx) {
         });
         return;
     }
-    // An initializer with errors of its own keeps those.
-    let own = cx.diags.len() > before;
-    for (p, reported) in open {
-        if own && reported {
+    for (p, errors) in open {
+        if errors.iter().any(|d| d.is_error()) {
+            cx.field_inference.errors.extend(errors);
             continue;
         }
         let name = &p.field.name.name;
@@ -186,6 +189,20 @@ pub(crate) fn infer(cx: &mut Ctx) {
             ),
             p.field.ty.span,
         );
+    }
+}
+
+/// Reports the errors of initializers without a type that their check as a field's value, once
+/// the bodies are checked, did not find again (it expects a type: `[]` alone has none).
+pub(crate) fn report_errors(cx: &mut Ctx) {
+    for d in std::mem::take(&mut cx.field_inference.errors) {
+        let same = |x: &Diagnostic| {
+            let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
+            x.message == d.message && at(x) == at(&d)
+        };
+        if !cx.diags.iter().any(same) {
+            cx.diags.push(d);
+        }
     }
 }
 

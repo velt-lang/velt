@@ -243,7 +243,13 @@ fn implements(cx: &mut Ctx, t: TyId, iface: DefId, args: &[TyId]) -> bool {
         let bounds = cx.adt(d).map(|a| a.implements.clone()).unwrap_or_default();
         for b in bounds.iter().filter(|b| b.iface == iface) {
             let bargs: Vec<TyId> = b.args.iter().map(|a| cx.subst(*a, &targs)).collect();
-            if cx.same_tys(&bargs, args) {
+            // An iterator of mutable arrays for one of read-only ones (`super::readonly_sigs`).
+            let protocol = cx.protocol_type(iface).is_some();
+            if cx.same_tys(&bargs, args)
+                || protocol
+                    && bargs.len() == args.len()
+                    && (bargs.iter().zip(args)).all(|(&a, &b)| cx.same_result(a, b))
+            {
                 return true;
             }
         }

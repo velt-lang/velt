@@ -88,6 +88,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
         }
         super::conventions::check_group(cx, g);
     }
+    super::slot_generators::check(cx, groups, solved);
     let mut checks = std::mem::take(&mut cx.throw_checks);
     checks.append(&mut cx.object_impls.throw_checks);
     for c in checks {

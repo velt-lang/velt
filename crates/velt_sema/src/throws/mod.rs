@@ -35,6 +35,8 @@ mod proxy_fields;
 mod recheck;
 mod sets;
 mod site_twins;
+pub(crate) mod slot_generators;
+mod slot_reads;
 mod source_sites;
 mod std_callers;
 mod std_values;
@@ -122,6 +124,7 @@ fn srcs_now_in(cx: &mut Ctx, srcs: &[ThrowSrc], visited: &mut Visited) -> Option
             ThrowSrc::Indirect(t, site, _) => cx.indirect_error(*t, *site),
             ThrowSrc::Call(g, targs, _) => {
                 let t = def_now(cx, *g, visited);
+                let t = slot_generators::sayable(cx, *g, t, targs);
                 subst_error(cx, t, targs)
             }
             ThrowSrc::Slot {

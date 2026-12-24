@@ -165,6 +165,7 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     iterable::extension_impls(cx, from.extensions);
     covariant::finish(cx, pending);
     operators::check(cx, from);
+    crate::throws::slot_generators::share(cx, from.defs);
 }
 
 /// Collect std modules `ms`, added to the check once its bodies are being reached
