@@ -12,7 +12,8 @@ use crate::hir::{DefId, TyId, TyKind};
 impl Ctx<'_> {
     /// The types of the objects converted to `any`: those noted, with the classes that inherit
     /// from a class noted (its object may be of one, #5492), a literal with accessors as the
-    /// type of its object ([`Self::literal_object`]), also where its function is instantiated.
+    /// type of its object ([`Self::literal_object`]), also where its function is instantiated, and
+    /// the objects an interface's value may be ([`Self::iface_objects`]).
     pub(crate) fn view_sources(&mut self) -> Vec<TyId> {
         let mut sources = self.object_impls.sources.clone();
         sources.extend(self.object_impls.views.classes.iter().copied());
@@ -26,12 +27,42 @@ impl Ctx<'_> {
             let held = held.into_iter().filter(|&t| literal(self, t));
             sources.extend(held.filter(|t| !sources.contains(t)).collect::<Vec<_>>());
         }
-        (sources.into_iter())
+        let mut out: Vec<TyId> = (sources.into_iter())
             .filter_map(|t| match literal(self, t) {
                 true => self.literal_object(t),
                 false => Some(t),
             })
-            .collect()
+            .collect();
+        for t in self.iface_objects() {
+            if !out.contains(&t) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    /// The object types (an object literal's hidden struct among them) that implement an interface
+    /// whose values are converted to `any`, or one that extends it: `ctx as unknown as Marked` of
+    /// a `ctx: Ctx` views the object `ctx` is.
+    fn iface_objects(&mut self) -> Vec<TyId> {
+        let ifaces: FxHashSet<DefId> = (self.object_impls.views.ifaces.iter())
+            .filter_map(|&t| match self.ty.kind(t) {
+                TyKind::Dyn(i, _) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        if ifaces.is_empty() {
+            return vec![];
+        }
+        let mut out: Vec<TyId> = vec![];
+        for m in &self.impls {
+            let object = |t: TyId| self.literal_struct(t) || self.is_object_type(t);
+            let known = m.generics == 0 && !out.contains(&m.ty) && object(m.ty);
+            if known && (ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0)) {
+                out.push(m.ty);
+            }
+        }
+        out
     }
 
     /// The program's classes that inherit from one converted to `any`: a generic one as each

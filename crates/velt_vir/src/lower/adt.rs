@@ -32,6 +32,10 @@ impl FnLower<'_, '_> {
                     None => self.store(p, v),
                 }
             }
+            // An object literal whose methods use `this`: no key its type lacks yet.
+            if let Some(slot) = self.extras_place(&obj, ty) {
+                self.store(slot, cint(0, Ty::Ptr));
+            }
             return Operand::Copy(obj);
         }
         // `new Atomic<string>(s)`: the box holding `s` (atomic_str.rs).

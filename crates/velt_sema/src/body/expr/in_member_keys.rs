@@ -81,6 +81,16 @@ impl FnCx<'_, '_> {
         Some(self.with_temp("<key>", k, lhs.span, span, |cx, k| {
             let o = cx.expr(rhs, None, Want::Borrow);
             cx.with_temp("<object>", o, rhs.span, span, |cx, o| {
+                if let (true, Some(any)) =
+                    (members.iter().any(|&m| cx.may_gain_keys(m)), cx.any_ty())
+                {
+                    // The object itself tells: a view may have added any key.
+                    let o = cx.expr(o, None, Want::Borrow);
+                    let o = cx.share_if_place(o);
+                    let o = cx.coerce(o, any);
+                    let k = cx.expr(k, None, Want::Borrow);
+                    return cx.any_has(o, k, span, span);
+                }
                 let test = key_test(k, o, &always, &tested, span);
                 let b = cx.cx.ty.bool_;
                 let test = cx.expr(&test, Some(b), Want::Move);
@@ -103,6 +113,18 @@ impl FnCx<'_, '_> {
             TyKind::Dyn(i, _) => self.cx.iface(*i).is_some_and(|x| x.methods.is_empty()),
             _ => false,
         }
+    }
+
+    /// Is `t` an interface with methods in a program where a write through a cast adds a field to
+    /// an object (`Views::extends`, #5791)? One of its objects may have a key no type of the
+    /// interface's declares.
+    pub(super) fn may_gain_keys(&self, t: TyId) -> bool {
+        self.cx.object_impls.views.extends
+            && match self.cx.ty.kind(t) {
+                TyKind::Dyn(i, _) => (self.cx.iface(*i))
+                    .is_some_and(|x| !x.methods.is_empty() && !self.cx.scopes[x.module].is_std),
+                _ => false,
+            }
     }
 
     /// The names a value of type `t` may have as members: `Object.prototype`'s, its type's,

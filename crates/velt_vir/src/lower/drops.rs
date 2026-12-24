@@ -275,6 +275,9 @@ impl FnLower<'_, '_> {
                 self.drop_glue(fp, t);
             }
         }
+        if from == 0 {
+            self.drop_extras(p, ty);
+        }
         self.object_free(Operand::Copy(p.clone()), ty);
     }
 

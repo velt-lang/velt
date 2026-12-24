@@ -73,6 +73,9 @@ pub(crate) struct Views {
     pub extends: bool,
     /// The classes whose instances are converted to `any`.
     pub classes: Vec<TyId>,
+    /// The program's interfaces whose values are converted to `any`: the objects are of the object
+    /// types that implement one (`Ctx::iface_objects`).
+    pub ifaces: Vec<TyId>,
     /// The types the program calls `Object.freeze` at.
     pub frozen: Vec<TyId>,
     /// The types of the values whose keys the program copies: spreads (`{ ...x }`, a rest
@@ -107,7 +110,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, extended, extends, classes, frozen, spreads }
+    Views { targets, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, extended, extends, classes, ifaces, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that

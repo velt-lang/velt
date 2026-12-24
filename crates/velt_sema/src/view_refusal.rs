@@ -234,7 +234,9 @@ impl Ctx<'_> {
         // through `any` yet.
         let undeletable = self.view_class(from) || self.literal_struct(from);
         for (name, have, fit) in &fits {
-            if undeletable
+            // One a view added is kept beside the object's own (`crate::extra_keys`).
+            let own = undeletable && !matches!(fit, Fit::Missing);
+            if own
                 && (uses.writes.iter()).any(|w| w.delete && (w.name.is_empty() || w.name == *name))
             {
                 return false;

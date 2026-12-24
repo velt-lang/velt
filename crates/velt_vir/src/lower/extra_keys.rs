@@ -57,7 +57,7 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return None;
         };
-        if self.is_class(t) || !self.keeps_extras(d) {
+        if !self.keeps_extras(d) {
             return None;
         }
         // In a program with proxies an object converted to a proxiable type is a view of it
@@ -119,6 +119,11 @@ impl Cx<'_> {
         let hir::Def::Adt(a) = self.hir.def(d) else {
             return None;
         };
+        // An object literal whose methods use `this`: after the last field (`Cx::vir_field`).
+        if self.is_class(t) {
+            let n = self.adt_field_tys(t).len() as u32;
+            return Some(self.vir_field(t, n));
+        }
         let flags = a.fields.iter().filter(|f| f.presence).count() as u32;
         let stored = self
             .adt_field_tys(t)
@@ -136,6 +141,10 @@ impl FnLower<'_, '_> {
         let slot = self.cx.extras_slot(ty)?;
         if self.cx.proxiable(ty) {
             self.proxy_guard(vp);
+        }
+        if self.cx.is_class(ty) {
+            let n = self.cx.adt_field_tys(ty).len() as u32;
+            return Some(self.field_place(vp, ty, n));
         }
         let value = self.content(vp, ty);
         Some(proj(&value, Proj::Field(slot)))
