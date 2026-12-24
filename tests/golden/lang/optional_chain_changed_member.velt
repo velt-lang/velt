@@ -1,0 +1,101 @@
+// A module variable or a field that tests narrowed to some members of its union, read by
+// `x?.name` after calls that set it: the members left are read, `undefined` is `undefined`, and a
+// value given to it in an argument leaves the chain the one it had.
+
+interface Named {
+  name: string;
+  sub: { note: string } | null;
+  call(x: number): string;
+}
+const make = (s: string): Named => ({
+  name: "a name for " + s,
+  sub: { note: "a note for " + s },
+  call: (x) => s + x,
+});
+
+let current: number | Named | undefined;
+function clear(): void {
+  current = undefined;
+}
+
+function kept(): string {
+  current = make("kept");
+  if (typeof current === "number") {
+    return "number";
+  }
+  const note = current?.sub?.note ?? "none";
+  return `${note} ${current?.call(3)} ${current?.name.toUpperCase()} ${current?.name[0]} ${current?.name[99]}`;
+}
+
+function cleared(): string {
+  current = make("cleared");
+  if (typeof current === "number") {
+    return "number";
+  }
+  clear();
+  return current?.name ?? "none";
+}
+
+function clearedInside(): string {
+  current = make("inside");
+  if (typeof current === "number") {
+    return "number";
+  }
+  return current?.name.concat((clear(), "!"), String(current === undefined)) ?? "none";
+}
+
+type Value = number | Named | null | string[];
+class Holder {
+  value: Value = null;
+  text: { of?: string | Named } = {};
+  set(value: Value): void {
+    this.value = value;
+  }
+  name(): string {
+    if (typeof this.value === "number" || Array.isArray(this.value)) {
+      return "other";
+    }
+    return this.value?.name ?? "null";
+  }
+  note(): string {
+    if (typeof this.value === "number") {
+      return "number";
+    }
+    const v = this.value;
+    return Array.isArray(v) ? (v[0] ?? "empty") : (v?.sub?.note ?? "null");
+  }
+  called(): string {
+    return typeof this.text.of === "string" ? this.text.of : (this.text.of?.call(1) ?? "no text");
+  }
+}
+
+console.log(kept());
+console.log(cleared());
+console.log(clearedInside());
+const h = new Holder();
+const values: Value[] = [null, 4, make("h"), ["s"], []];
+for (const v of values) {
+  h.set(v);
+  console.log(h.name(), "|", h.note());
+}
+console.log(h.called());
+h.text.of = "text";
+console.log(h.called());
+h.text.of = make("text");
+console.log(h.called());
+
+// A function that never returns, called where it is there.
+let hook: (() => never) | null = null;
+function tryHook(): string {
+  try {
+    hook?.();
+    return "no hook";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+console.log(tryHook());
+hook = () => {
+  throw new Error("hooked");
+};
+console.log(tryHook());

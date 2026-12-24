@@ -196,6 +196,21 @@ fn printing_an_any_stays_within_its_budget() {
     );
 }
 
+/// `o[i]` of a string held as `any` (std/lang/hooks/any_methods.velt `anyCharIndex`) brings the positions of
+/// non-ASCII text, about 6,400 lines. Only a program that indexes an `any` has it, not one that
+/// reads a member.
+#[test]
+fn a_member_read_brings_no_string_index() {
+    let has = |src: &str| release_ir(src).contains("cutWide");
+    assert!(!has(PRINTS_ANY));
+    assert!(!has(
+        "const a: any = \"abc\";\nif (a.length === 3) {\n  console.log(\"x\");\n}\n"
+    ));
+    assert!(has(
+        "const a: any = \"abc\";\nif (a[1] === \"b\") {\n  console.log(\"x\");\n}\n"
+    ));
+}
+
 /// std's `strEquals` (std/lang/hooks/str_key.velt) is a string's `==` in every program that
 /// compares strings, `any` tables included. The LLVM backend replaces each call with its own
 /// helper (`velt.str_eq`), so a release module leaves the Velt body (about 1,200 lines) out.
