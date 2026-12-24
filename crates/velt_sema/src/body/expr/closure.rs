@@ -245,9 +245,17 @@ impl FnCx<'_, '_> {
         frame.is_async = is_async;
         frame.return_site.ret_span = ret.filter(|_| !is_async).map(|t| t.span);
         frame.return_site.closure_at = Some(span);
+        self.cx.fn_sites.forget_closure_returns(span);
+        if let Some(at) = frame.return_site.ret_span {
+            self.cx.fn_sites.closure_rets.insert(def, at);
+        }
         // Lowered in the same instantiation, so under the same type tests.
         frame.type_guards = self.f.type_guards.clone();
         self.cx.note_written_params(params);
+        let names: Vec<(Span, bool)> = (params.iter())
+            .map(|p| (p.name.span, p.ty.is_some()))
+            .collect();
+        self.note_context_params(exp, &names);
         // A JS API callback returning a number (a comparator) may return any integer.
         frame.int_returns_number = std_callback.is_some() && ret_ty == Some(self.cx.ty.f64);
         // A JS API predicate's result is tested like a condition (`xs.filter((n) => n)`).

@@ -262,9 +262,12 @@ pub(crate) struct Frame {
     pub member_props: rustc_hash::FxHashMap<LocalId, String>,
     /// Throw sources of the enclosing `try` bodies (innermost last).
     pub tries: Vec<Vec<ThrowSrc>>,
-    /// Each `catch` variable used only as `throw e`, with the throw sources of its `try` body:
-    /// rethrowing it throws what they throw (`expr::errors`).
-    pub caught: Vec<(LocalId, Vec<ThrowSrc>)>,
+    /// Each `catch` variable with the throw sources of its `try` body, and whether it is used only
+    /// as `throw e`: rethrowing it then throws what they throw (`expr::errors`).
+    pub caught: Vec<(LocalId, Vec<ThrowSrc>, bool)>,
+    /// Where the errors that come with the values of `const` locals declared without a type come
+    /// from (`throws::value_origins`).
+    pub origins: Vec<(LocalId, crate::throws::Origins)>,
     /// The `catch` variables that are an `any`, in a program whose calls through `any` throw
     /// (`throws::any_calls`): without those the variable may have a type its uses rely on.
     pub any_caught: Vec<LocalId>,
@@ -528,6 +531,7 @@ impl Frame {
             member_props: Default::default(),
             tries: vec![],
             caught: vec![],
+            origins: vec![],
             any_caught: vec![],
             fault_catch: vec![],
             chain_texts: vec![],

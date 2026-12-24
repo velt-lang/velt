@@ -293,9 +293,22 @@ pub(crate) struct FnSites {
     /// Where the values of each site are stored (an argument read from a parameter), so what
     /// is stored into a site is stored into those too.
     pub(super) flows: FxHashMap<Span, Vec<Span>>,
-    /// The promises of async calls stored into sites: the function, its type arguments and the
-    /// site (`promise_flows`).
-    pub(super) async_stores: Vec<(DefId, Vec<TyId>, Span)>,
+    /// The values stored into sites whose errors are known to come from somewhere.
+    pub(crate) value_stores: Vec<super::value_origins::ValueStore>,
+    /// Where the types that closures' parameters have from their context are written, by the span
+    /// of the parameter's name (`value_origins`).
+    pub(super) context_params: FxHashMap<Span, Span>,
+    /// Where the function type of an assertion (`f as (x: number) => Promise<T>`) is written, by
+    /// the span of the value (`value_origins`).
+    pub(super) cast_sites: FxHashMap<Span, Span>,
+    /// Where the result types of the closures that write one are written (`value_origins`).
+    pub(crate) closure_rets: FxHashMap<DefId, Span>,
+    /// The promises that closures without a written result type return, by the closure's span:
+    /// where their errors come from and their type (`value_origins`).
+    pub(super) closure_returns: FxHashMap<Span, Vec<(super::Origins, TyId)>>,
+    /// What the values of each `let` without a type that is no site come with, by the span of its
+    /// name (`value_origins`): its type is its initializer's, so no check starts with these.
+    pub(super) let_sets: FxHashMap<Span, Vec<Portable>>,
     /// How many errors were added to `found`.
     pub added: usize,
     pub(super) last: bool,

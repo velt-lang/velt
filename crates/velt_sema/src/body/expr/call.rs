@@ -500,6 +500,7 @@ impl FnCx<'_, '_> {
             let site = self.site_of_value(&f);
             self.cx.note_value_call(span, f.ty, site);
             self.throw_src(crate::defs::ThrowSrc::Indirect(f.ty, site, span));
+            self.promise_call_throws(&f, span);
         }
         let mut f = f;
         set_place_mode(&mut f, UseMode::Borrow);

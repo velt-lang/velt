@@ -203,8 +203,9 @@ impl FnCx<'_, '_> {
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
                 let l = self.declare_local(n, ety, LocalKind::Const);
-                if only_rethrown(blk, &n.name) {
-                    self.f.caught.push((l, srcs));
+                let rethrown = only_rethrown(blk, &n.name);
+                if rethrown || !self.cx.scopes[self.module].is_std {
+                    self.f.caught.push((l, srcs, rethrown));
                 }
                 if self.cx.any_type() == Some(ety)
                     && (self.cx.any_calls_flagged() || self.cx.fn_sites.any_now.live)
@@ -243,8 +244,8 @@ impl FnCx<'_, '_> {
         let H::Local(l, _) = &h.kind else {
             return;
         };
-        let found = (self.f.caught.iter()).find(|(c, _)| c == l);
-        let Some((_, srcs)) = found.cloned() else {
+        let found = (self.f.caught.iter()).find(|(c, _, only)| c == l && *only);
+        let Some((_, srcs, _)) = found.cloned() else {
             return;
         };
         srcs.into_iter().for_each(|s| self.throw_src(s));

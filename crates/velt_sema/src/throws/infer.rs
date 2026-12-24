@@ -166,7 +166,7 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::grou
                 }
             }
         }
-        if super::checks::seed_stored(cx, fns) | cx.seed_async_stores() {
+        if super::checks::seed_stored(cx, fns) | cx.seed_value_stores() {
             round = 0;
             changed = true;
         }

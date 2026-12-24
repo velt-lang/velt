@@ -311,7 +311,7 @@ mod process;
 mod promise_array;
 mod promise_new;
 mod promise_same;
-mod promise_then;
+pub(crate) mod promise_then;
 mod promise_then_union;
 mod promise_tuple;
 mod promise_union;
