@@ -116,7 +116,7 @@ impl FnCx<'_, '_> {
                     let e = self.undefined_test(s, span);
                     return self.negated(e, !is_eq, span);
                 }
-                (false, _, Some(n)) if n.has_undefined() || union => {
+                (false, _, Some(n)) if n.has_undefined() || union || self.void_is_nothing() => {
                     let b = self.cx.ty.bool_;
                     let e = self.intrinsic(hir::Intrinsic::IsNullish, vec![s], b, span);
                     return self.negated(e, !is_eq, span);
@@ -204,7 +204,8 @@ impl FnCx<'_, '_> {
             Some((_, members)) => members,
             None => vec![core],
         };
-        members.iter().any(|m| self.instance_valued(*m))
+        // (A `void | null` holds its `undefined` as a `T | null` at `T = void` does.)
+        core == self.cx.ty.unit || members.iter().any(|m| self.instance_valued(*m))
     }
 
     /// Is `t` a type parameter, or a deferred type standing for one instantiation's value type

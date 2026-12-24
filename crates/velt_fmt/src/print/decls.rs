@@ -121,7 +121,14 @@ impl<'a> Printer<'a> {
     }
 
     pub(super) fn enum_decl(&mut self, decl: &EnumDecl) -> Doc {
-        let head = cat!["enum ", decl.name.name.clone()];
+        // `const enum N`: a plain enum to the parser.
+        let before = self.src.get(..decl.name.span.lo as usize).unwrap_or("");
+        let before = before.trim_end().strip_suffix("enum").unwrap_or("");
+        let keyword = match before.trim_end().ends_with("const") {
+            true => "const enum ",
+            false => "enum ",
+        };
+        let head = cat![keyword, decl.name.name.clone()];
         let after = decl
             .variants
             .last()
@@ -287,6 +294,12 @@ impl<'a> Printer<'a> {
         } else {
             ""
         };
+        // Not in the AST either.
+        let is_override = if has_modifier(self.src, f.span.lo, f.name.span.lo, "override") {
+            "override "
+        } else {
+            ""
+        };
         let readonly = if f.readonly { "readonly " } else { "" };
         if key_pattern(&f.name.name).is_some() {
             let ty = self.ty(&f.ty);
@@ -310,6 +323,7 @@ impl<'a> Printer<'a> {
             private,
             is_static,
             declare,
+            is_override,
             readonly,
             self.prop_key(&f.name),
             optional,

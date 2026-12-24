@@ -471,9 +471,17 @@ impl FnLower<'_, '_> {
     }
 
     /// Does the option at `p` (of type `ty`) hold a value, as a pattern and `=== null` see it.
-    /// An option never holds a view of a nothing (view_options.rs): it is the option's own test.
+    /// An option never holds a view of a nothing (view_options.rs): it is the option's own test,
+    /// but for a `void` in one with `undefined` (`T | undefined` at `T = void`), which is it.
     pub(super) fn option_present(&mut self, p: &Place, ty: TyId) -> Operand {
-        self.option_is_some(p, ty)
+        let some = self.option_is_some(p, ty);
+        match self.void_in(p, ty) {
+            Some(void) => {
+                let not = self.rvalue_temp(Ty::Bool, Rvalue::Unary(vir::UnOp::Not, void));
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, some, not))
+            }
+            None => some,
+        }
     }
 
     /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (owned) that holds none
