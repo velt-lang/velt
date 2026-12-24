@@ -577,6 +577,7 @@ fn check_override_sig(
     name: &velt_syntax::ast::Ident,
     fills: bool,
 ) -> Option<Apart> {
+    let class = d;
     super::unsafe_methods::overrides(cx, m.def, base.def());
     let (mp, mr, mg) = {
         let f = cx.fn_info(m.def);
@@ -674,6 +675,13 @@ fn check_override_sig(
             d = d.with_note(note);
         } else if let Some(note) = cx.mutable_param_note(&mp, &bp) {
             d = d.with_note(note);
+        }
+        if params_ok && mg == bg && !fills {
+            // Whether the result converts is known once bodies are checked.
+            let n = super::narrow_overrides::later(cx, (class, m.def), base.def(), br, &d);
+            if let Some(n) = n {
+                return Some(Apart::Narrower(n.taking(shorter.unwrap_or(bp.len()))));
+            }
         }
         cx.error(d);
         return None;

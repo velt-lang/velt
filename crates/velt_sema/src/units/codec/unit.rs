@@ -159,6 +159,7 @@ unit_fields! {
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
+        unless_converts, converted_results,
         in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
