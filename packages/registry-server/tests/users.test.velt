@@ -181,7 +181,7 @@ describe("the registry's lock", () => {
           await rotateToken(root, "alice");
           break;
         case "owner":
-          await setOwnerByAdmin(root, "@acme", "alice", true);
+          await setOwnerByAdmin(root, "acme", "alice", true);
           break;
         default:
           await removeUser(root, "alice", true);
@@ -189,7 +189,7 @@ describe("the registry's lock", () => {
     };
     for (const what of ["add", "token", "owner", "remove"]) {
       if (what == "owner") {
-        mkdirSync(join(root, "@acme"));
+        put(root, "acme/x/index.json", `{ "versions": [] }`);
       }
       const held = await lockRegistry(root);
       let done = shared(new Atomic(false));

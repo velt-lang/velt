@@ -36,7 +36,7 @@ velt search <text> [--json]
 velt login [<registry-url>] [--device | --token-stdin]
 velt logout [<registry-url>]
 velt yank <pkg>@<version> [--undo]
-velt owner list <pkg|@scope> | add <pkg|@scope> <user> | remove <pkg|@scope> <user>
+velt owner list <pkg> | add <pkg> <user> | remove <pkg> <user>
 velt fmt [<file|dir>...] [--check]
 velt lsp [--stdio]                     # language server (VS Code extension: editors/vscode)
 velt playground [--port <n>] [--host <addr>]   # browser playground (default 127.0.0.1:8090)
@@ -290,9 +290,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   package's registry (local, or remote: owners only). Resolution skips yanked versions unless
   `velt.lock.json` pins them; `add` without a version picks the newest stable version not yanked
   (the newest pre-release not yanked if there is no stable one).
-- `owner list|add|remove <pkg|@scope> [<user>]`: a package's owners on a registry
-  server, or with `@scope` (no `/name`) a scope's (`/api/v1/scopes/<scope>/owners`, registry-core
-  servers); `list` prints one per line on stdout; an error for a local registry.
+- `owner list|add|remove <pkg> [<user>]`: a package's owners on a registry
+  server; a name of one segment (`acme`) stands for its root, whose owners add packages under it
+  (`acme/…`); `list` prints one per line on stdout; an error for a local registry.
 - `add @scope/name[@<req>]`: the version's `@` is the one after the scope's.
 - `add <url> [--path <dir>]`: an `https://` (or `http://`) URL of a release archive (any other
   scheme is an error pointing at `git` dependencies). It downloads the archive once, writes a

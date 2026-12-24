@@ -651,12 +651,14 @@ registry: "https://registry.example.com",
   add/remove one (400 for an invalid package name, or a user name that isn't `[a-z0-9][a-z0-9_-]*`, 404
   for an unknown user or a user who isn't an owner, 409 for the last owner, 400 on a server without
   users).
-- Scopes ([packages/registry-core](../../../packages/registry-core/README.md) servers):
-  `@scope/name` packages at
-  `<url>/api/v1/@scope/name/…`. The first user to publish a package in a scope claims it; only its
-  owners add packages to it (`GET <url>/api/v1/scopes/<scope>/owners`, `PUT`/`DELETE
-  …/owners/<user>`, with the rules above). A registry directory keeps them at
-  `<dir>/@scope/name/`. `velt registry serve` (the Rust server) doesn't serve them.
+- Roots ("Who owns a name" above; `packages/registry-core/src/server/roots.velt`): the first user to
+  publish a package under a free root claims it, in the commit that publishes the package, so a
+  publish that fails claims nothing. 403 for a new package under a root the user doesn't own, for a
+  reserved root (`NameReservations`), and for one root more than the registry lets an account claim
+  (`AuthProvider.rootLimit`; `velt registry serve` has no limit). A root has one spelling (400 for
+  another). On a server without users roots have no owners.
+- Clashes ("Clashes" above; `server/clashes.velt`): a publish that would give one path to a package
+  and to a module of another is a 409.
 - Yank: index entries gain `"yanked": true` (absent when false). `PUT`/`DELETE
   <url>/api/v1/<name>/<version>/yank` set/clear it (owners). Resolution never selects a yanked
   version unless the lockfile pins it; yanked versions stay downloadable.
