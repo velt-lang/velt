@@ -358,7 +358,7 @@ impl Visit for Calls {
     }
 }
 
-/// The functions the program gives `Installed.spawnOn` (velt/task) to run: each runs in a
+/// The functions the program gives `Installed.spawnOn` and `spawnWith` (velt/task) to run: each runs in a
 /// worker's isolate, with its copy of module state. `libraries`: those a library gives it too.
 fn spawn_on_runs(cx: &mut Ctx, libraries: bool) -> Vec<DefId> {
     let mut out = vec![];
@@ -375,7 +375,7 @@ fn spawn_on_runs(cx: &mut Ctx, libraries: bool) -> Vec<DefId> {
     out
 }
 
-/// The functions a body gives `Installed.spawnOn`.
+/// The functions a body gives `Installed.spawnOn` and `spawnWith`.
 struct SpawnOn<'a, 'm> {
     cx: &'a Ctx<'m>,
     out: &'a mut Vec<DefId>,
@@ -390,12 +390,17 @@ impl Visit for SpawnOn<'_, '_> {
         else {
             return;
         };
-        let spawn_on = self.cx.try_fn(*m).is_some_and(|i| {
-            i.name == "std/task/install::Installed.spawnOn" && self.cx.modules[i.module].is_std
-        });
-        if let (true, Some(E::Closure(k) | E::FnRef(k, _))) =
-            (spawn_on, args.get(2).map(|a| &a.kind))
-        {
+        let installed = self
+            .cx
+            .try_fn(*m)
+            .filter(|i| self.cx.modules[i.module].is_std);
+        // The function comes after the object, the worker and `spawnWith`'s argument.
+        let run = match installed.map(|i| i.name.as_str()) {
+            Some("std/task/install::Installed.spawnOn") => args.get(2),
+            Some("std/task/install::Installed.spawnWith") => args.get(3),
+            _ => None,
+        };
+        if let Some(E::Closure(k) | E::FnRef(k, _)) = run.map(|a| &a.kind) {
             self.out.push(*k);
         }
     }

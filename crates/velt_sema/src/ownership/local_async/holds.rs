@@ -33,6 +33,7 @@ use super::graph::inspects_only;
 use super::reach::open;
 use super::targets::Literals;
 use super::types;
+use super::values;
 use super::worker_roots::app_fn;
 
 /// Is function `d` a library's, whose module state is not the app's to check?
@@ -599,7 +600,25 @@ impl Visit for Converts {
     }
 }
 
-/// May a function made as type `made` be a value of function type `f`?
+/// May a function made as type `made` be a value of function type `f`? One of the two may be over
+/// type parameters (a handler installed by a generic function): then their parameters say it.
 fn takes(cx: &Ctx, made: TyId, f: TyId) -> bool {
-    types::mentions_param(cx, f) || types::mentions_param(cx, made) || fits(cx, made, f)
+    if !types::mentions_param(cx, f) && !types::mentions_param(cx, made) {
+        return fits(cx, made, f);
+    }
+    match (cx.ty.kind(made), cx.ty.kind(f)) {
+        (
+            TyKind::FnPtr {
+                params: ps,
+                rest: false,
+                ..
+            },
+            TyKind::FnPtr {
+                params: want,
+                rest: false,
+                ..
+            },
+        ) => values::fits(cx, ps, want, true, false),
+        _ => true,
+    }
 }

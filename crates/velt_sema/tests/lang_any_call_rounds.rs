@@ -86,7 +86,7 @@ fn flagged_in_one_round_when_converted_first() {
     assert_eq!(rounds(held), (3, true));
     // A function installed on the workers is kept by std as an `unknown` that nothing is done
     // with: neither it nor its parameters are held as `any` (#5224).
-    let installed = "import { installOnWorkers } from \"velt/task\";\nclass Req {\n  constructor(readonly n: number) {}\n  size(): number {\n    return check(this.n);\n  }\n}\nasync function main() {\n  const inst = installOnWorkers(async (r: Req): Promise<number> => check(r.size()));\n  const f: any = (x: number) => x + 1;\n  try {\n    console.log(f(1), await inst.spawnOn(0, async (g) => await g(new Req(1))));\n  } catch (e) {\n    console.log(\"caught\");\n  }\n}\nmain();\n";
+    let installed = "import { installOnWorkers } from \"velt/task\";\nclass Req {\n  constructor(readonly n: number) {}\n  size(): number {\n    return check(this.n);\n  }\n}\nasync function main() {\n  const inst = installOnWorkers(async (r: Req): Promise<number> => check(r.size()));\n  const f: any = (x: number) => x + 1;\n  try {\n    console.log(f(1), await inst.spawnOn(0, async (g) => {\n      try {\n        return await g(new Req(1));\n      } catch (e) {\n        return 0;\n      }\n    }));\n  } catch (e) {\n    console.log(\"caught\");\n  }\n}\nmain();\n";
     assert_eq!(rounds(installed), (1, false));
     // A callback under a lock may not throw, whatever else has its shape: the flag stays
     // (`checks::clause_violation`).
