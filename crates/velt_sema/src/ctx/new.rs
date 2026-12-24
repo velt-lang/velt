@@ -91,6 +91,7 @@ impl<'m> Ctx<'m> {
             any_generic_entries: FxHashMap::default(),
             key_order_seen: None,
             erase_twins: Default::default(),
+            without_readonly: Default::default(),
             readonly_widening: vec![],
             any_unknown_views: false,
             never_call_memo: FxHashMap::default(),
