@@ -37,7 +37,14 @@ pub(crate) fn classify(
             declared: true,
         },
         None => Classified {
-            module: resolve_spec(spec, importer.parent().unwrap_or(Path::new(""))),
+            // A module of an official package that isn't a dependency (`velt/web/Page`) may have a
+            // name no std module has: what is missing is the package.
+            module: resolve_spec(spec, importer.parent().unwrap_or(Path::new(""))).map_err(|e| {
+                match bare && vpm::manifest::official_package(spec).is_some() {
+                    true => vpm::graph::not_provided(spec),
+                    false => e,
+                }
+            }),
             declared: false,
         },
     }
