@@ -224,3 +224,40 @@ console.log([
     }
     return x.y.z;
 }));
+function load(x) {
+    try {
+        x.y.z = 1;
+    } catch (e) {
+        return e;
+    }
+    return {
+        data: 1,
+        error: null
+    };
+}
+const loaded = load({
+    y: {
+        z: 0
+    }
+});
+if (typeof loaded === "object" && loaded !== null) {
+    console.log(Object.keys(loaded).join(), "error" in loaded);
+}
+function act(x) {
+    try {
+        x.y.z = 1;
+    } catch (e) {
+        return e.name;
+    }
+    return ()=>5;
+}
+const acted = act({
+    y: {
+        z: 0
+    }
+});
+if (typeof acted === "object") {
+    console.log("an object");
+} else if (typeof acted === "function") {
+    console.log(acted());
+}

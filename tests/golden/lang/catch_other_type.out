@@ -15,3 +15,5 @@ tried
 { empty: 'TypeError' } 5 TypeError
 { ok: false, error: 'TypeError' } done
 [ { bad: 'TypeError' }, 1 ]
+data,error true
+5

@@ -154,3 +154,35 @@ console.log(
     return x.y.z as number;
   }),
 );
+
+/** `return e` changes no caller: the result is an object where the `catch` isn't taken. */
+function load(x: any) {
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    return e;
+  }
+  return { data: 1, error: null };
+}
+
+const loaded = load({ y: { z: 0 } });
+if (typeof loaded === "object" && loaded !== null) {
+  console.log(Object.keys(loaded).join(), "error" in loaded);
+}
+
+/** Nor does a text beside a function. */
+function act(x: any) {
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    return (e as Error).name;
+  }
+  return () => 5;
+}
+
+const acted = act({ y: { z: 0 } });
+if (typeof acted === "object") {
+  console.log("an object");
+} else if (typeof acted === "function") {
+  console.log(acted());
+}

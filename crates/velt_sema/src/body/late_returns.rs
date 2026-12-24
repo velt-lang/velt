@@ -9,7 +9,8 @@
 //! `return { ok: true, value };`), the `catch` takes the error as well when its `try` has something
 //! that raises it ([`Wanted::raises`]), and the result becomes the union TypeScript infers. Without
 //! the error the `catch`'s value was left out of it, or was in it with a `never`; a caller that
-//! counted on that is refused, as by TypeScript. A `try` that only reads members of typed values
+//! counted on that is refused, as by TypeScript. `return e` gives the error object itself, which
+//! TypeScript has as `unknown`: the result stays what it is without it. A `try` that only reads members of typed values
 //! changes no result: its check fails only for a `null` a cast let in.
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -102,7 +103,9 @@ impl FnCx<'_, '_> {
             let others: Vec<TyId> = others.filter(|t| *t != self.cx.ty.never).collect();
             let any = |t: &TyId| self.cx.dynamic(*t) == Some(Dynamic::Any);
             // Without room for its value the result is the union with it, as TypeScript infers it.
-            let given = raises
+            // Not beside a function: `typeof` of that takes any name, of a union its members' only.
+            let function = |t: &TyId| matches!(self.cx.ty.kind(*t), TyKind::FnPtr { .. });
+            let given = raises && !others.iter().any(function)
                 || others.iter().any(any)
                 || (tys.iter()).all(|t| others.iter().any(|o| self.converts(*t, *o)));
             match (given, self.late_returns.granted.contains(&at)) {

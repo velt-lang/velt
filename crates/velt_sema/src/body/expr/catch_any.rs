@@ -379,17 +379,24 @@ impl FnCx<'_, '_> {
     /// same when an earlier `return` gives the type it has now, or an `any`, or when another one
     /// is found to (`body::late_returns`). Where the `try` has something that `raises` the error
     /// itself, the result may become the union with the value's type, as TypeScript infers it, and
-    /// what the value was without the error doesn't matter. `at`: the `catch`'s block.
+    /// what the value was without the error doesn't matter; not where it is an error object, whose
+    /// callers would have to tell it apart. `at`: the `catch`'s block.
     fn leaves_as(&mut self, t: &Trial, n: &Trial, at: Span, raises: bool) -> bool {
         if t.narrow != n.narrow || t.jump_states != n.jump_states {
             return false;
         }
+        let plain = |cx: &Self, t: TyId| {
+            use crate::hir::TyKind::{Bool, Float, Int, Str};
+            matches!(cx.cx.ty.kind(t), Str | Bool | Float(_) | Int(_))
+        };
         if t.returns.len() != n.returns.len() {
+            let raises = raises
+                && (t.returns.iter()).all(|&a| n.returns.contains(&a) || plain(self, a));
             return raises && self.wants_returned(at, t.returns.clone(), raises);
         }
         let earlier = self.returned_types();
         let never = self.cx.ty.never;
-        let mut later = vec![];
+        let (mut later, mut widens) = (vec![], raises);
         for (&a, &b) in t.returns.iter().zip(&n.returns).filter(|(a, b)| a != b) {
             let any = |e: &TyId| self.cx.dynamic(*e) == Some(crate::any::Dynamic::Any);
             if b == never && earlier.iter().any(|e| *e == a || any(e)) {
@@ -398,9 +405,12 @@ impl FnCx<'_, '_> {
             if !raises && !self.cx.holds_never(b) {
                 return false;
             }
+            // `return e`: the result had no such value, and `Object.keys` and `in` take no union
+            // with an error.
+            widens &= b != never || plain(self, a);
             later.push(a);
         }
-        later.is_empty() || self.wants_returned(at, later, raises)
+        later.is_empty() || self.wants_returned(at, later, widens)
     }
 
     /// `throw e` after a test (`if (e instanceof A) return; throw e;`) may count less as thrown
