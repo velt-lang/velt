@@ -1,4 +1,4 @@
-//! TypeScript syntax the AST keeps only in part (`let x!`, `declare` fields, `<const T>`, tuple
+//! TypeScript syntax the AST keeps only in part (`let x!`, `declare` and `override` fields, `<const T>`, tuple
 //! labels, `readonly` array and tuple types, method signatures, object-literal methods): the
 //! formatter reproduces it as written. Each case is formatted source that must come back
 //! unchanged (and keep its AST and comments, and be idempotent).
@@ -28,6 +28,16 @@ fn definite_assignment() {
 fn declare_fields() {
     round_trips(
         "class B extends A {\n  declare cause: string;\n  declare readonly n: number;\n}\n",
+    );
+}
+
+#[test]
+fn override_fields() {
+    round_trips(
+        "class B extends A {\n  override kind = \"b\";\n  override n: number = 2;\n  private override readonly x: string;\n}\n",
+    );
+    round_trips(
+        "class C extends A {\n  constructor(public override readonly kind: string) {\n    super();\n  }\n}\n",
     );
 }
 

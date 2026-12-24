@@ -1,0 +1,33 @@
+// A property narrowed by `instanceof` or a type predicate holds another object at the read: the
+// read stops with a `TypeError` instead of reading it as the class.
+class A {
+  x = 1;
+  hi() {
+    return "A" + this.x;
+  }
+}
+
+class B {
+  y = "bee";
+}
+
+class H {
+  v: unknown = new A();
+  swap() {
+    this.v = new B();
+  }
+}
+
+function isA(v: unknown): v is A {
+  return v instanceof A;
+}
+
+const h = new H();
+if (h.v instanceof A) {
+  console.log(h.v.hi());
+}
+if (isA(h.v)) {
+  console.log(h.v.hi());
+  h.swap();
+  console.log(h.v.hi());
+}

@@ -619,6 +619,14 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                 });
                 continue;
             }
+            // `constructor(public n: number)`: the constructor sets the inherited field.
+            if f.declared == g.declared
+                && g.private_to.is_none()
+                && f.private_to.is_none()
+                && is_param_property(cx, d, f.span)
+            {
+                continue;
+            }
             let base_ty = cx.display(g.declared);
             cx.error(
                 Diagnostic::error(
@@ -639,6 +647,14 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
     a.own_fields_start = start;
     a.redefined = redefined;
     cx.laid_out.insert(d);
+}
+
+/// Is the field named at `span` one a parameter of class `d`'s constructor declares (the name is the
+/// parameter's)?
+fn is_param_property(cx: &Ctx, d: DefId, span: Span) -> bool {
+    let decl = cx.adt(d).and_then(|a| a.decl.get());
+    let ctor = decl.and_then(|t| t.constructor.as_ref());
+    ctor.is_some_and(|c| c.sig.params.iter().any(|p| p.name.span == span))
 }
 
 /// Type of a type definition applied to its own generic params (`Stack<T>` inside `Stack`).

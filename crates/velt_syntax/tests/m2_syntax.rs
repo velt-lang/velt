@@ -50,6 +50,23 @@ fn override_is_still_a_name() {
 }
 
 #[test]
+fn override_fields() {
+    let m = parse_ok(
+        "class C extends A {
+           override x: i64 = 1;
+           override readonly y: string;
+           constructor(public override readonly z: string, override: i64) { super(); }
+         }",
+    );
+    let names: Vec<_> = (class(&m, 0).fields.iter())
+        .map(|f| f.name.name.as_str())
+        .collect();
+    assert_eq!(names, ["x", "y", "z"]);
+    let (_, d) = parse("interface I { override x: i64; }");
+    assert!(d[0].message.contains("or `override`"), "{:?}", d[0]);
+}
+
+#[test]
 fn inheritance_errors() {
     let (m, d) = parse("struct P extends Q { x: i64; }");
     assert!(

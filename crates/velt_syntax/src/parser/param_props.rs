@@ -63,7 +63,7 @@ impl<'a> Parser<'a> {
         Ok((params, fields))
     }
 
-    /// `public` / `private` / `protected` / `readonly` before a parameter name.
+    /// `public` / `private` / `protected` / `override` / `readonly` before a parameter name.
     fn parse_prop_mods(&mut self) -> PropMods {
         let mut m = PropMods {
             any: false,
@@ -80,7 +80,10 @@ impl<'a> Parser<'a> {
                 m.is_private = true;
             } else if self.at_kw(Kw::Readonly) {
                 m.readonly = true;
-            } else if !self.at_word("public") && !self.at_word("protected") {
+            } else if !["public", "protected", "override"]
+                .iter()
+                .any(|w| self.at_word(w))
+            {
                 break;
             }
             m.any = true;

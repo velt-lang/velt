@@ -9,6 +9,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::downcast::Instance;
 use super::setters::synth;
 use crate::any::Dynamic;
 use crate::body::narrow::Fact;
@@ -190,6 +191,24 @@ impl FnCx<'_, '_> {
         }
         let (token, _, u, _) = self.field_with_members(arg)?;
         typed(self, u).then(|| (vec![Fact::Class(token, target)], vec![]))
+    }
+
+    /// Facts of `x.f instanceof C` on a field path of type `unknown` or `object`: it reads as a
+    /// `C` where the test holds, checked again at each read (`FnCx::narrowed_field`). An `any`
+    /// reads its members as it is.
+    pub(crate) fn dynamic_instance_field(
+        &mut self,
+        e: &ast::Expr,
+        class: hir::DefId,
+    ) -> Option<(Vec<Fact>, Vec<Fact>)> {
+        let (token, _, u, _) = self.field_with_members(e)?;
+        if self.cx.dynamic(u).is_none_or(|d| d == Dynamic::Any) {
+            return None;
+        }
+        match self.instance_kind(u, class) {
+            Ok(Instance::Maybe(target)) => Some((vec![Fact::Class(token, target)], vec![])),
+            _ => None,
+        }
     }
 
     /// The type an `any` / `unknown` value `t` narrows to by `instanceof` of the generic class
