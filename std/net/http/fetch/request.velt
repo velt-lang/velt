@@ -303,7 +303,7 @@ export class Request {
   }
 
   /** `JSON.parse<T>` of the body (see `Response.json`). */
-  async json<T>(): Promise<T, IoError | AbortError | JsonError> {
+  async json<T = any>(): Promise<T, IoError | AbortError | JsonError> {
     return JSON.parse<T>(await this.text());
   }
 
