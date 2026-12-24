@@ -136,6 +136,10 @@ impl FnCx<'_, '_> {
             Ok(kept) => return kept,
             Err(h) => h,
         };
+        // `reject(e)` of a promise without a written error type: checked again with what it takes,
+        // which drops this report (`throws::promise_sites`).
+        let never = self.cx.ty.never;
+        (self.cx).storing_at(h.span, |cx| cx.seed_reject(h.ty, never));
         let f = self.cx.display(h.ty);
         let mut d = Diagnostic::error(format!("an `{f}` value cannot be a `never`"), h.span)
             .with_note("no value has type `never`");
