@@ -1,0 +1,34 @@
+// A generic function that calls itself with a type around its own, reached from the right-hand
+// side of an assignment into an object literal stored in another (`o.inner.v = g()`): the check
+// that `g` doesn't replace `o.inner` followed the calls with ever deeper type arguments,
+// for minutes.
+class Hooked {
+  constructor(readonly n: number) {}
+  [Symbol.dispose](): void {}
+}
+
+type Prim = string | number | boolean;
+
+function isPrim(v: unknown): v is Prim {
+  return typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+}
+
+function box<T extends Prim>(v: T): { value: T };
+function box<T extends object>(v: T): T;
+function box<T>(v: T): { value: T } | T {
+  if (isPrim(v)) {
+    return box({ value: v }) as unknown as { value: T };
+  }
+  const kept = { v, h: new Hooked(1) };
+  return kept.v;
+}
+
+type Inner = { v: number };
+const o: { inner: Inner } = { inner: { v: 1 } };
+
+function g(): number {
+  return box("abc").value.length;
+}
+
+o.inner.v = g();
+console.log(o.inner.v);

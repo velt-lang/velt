@@ -1,0 +1,127 @@
+// A class whose objects a `Proxy` may stand for, in a program that never makes one: everything
+// about it is as without the lines at the end (#5909). A union of an interface and a class calls
+// each member's own method, an interface value is asserted to an interface extending its own, a
+// `catch` of another error takes the `TypeError` of a call of no function, an enum is a field and
+// a union's member, a parameter's union names a class of the standard library, and a record has
+// the keys of a union.
+interface Shape {
+  area(): number;
+}
+
+interface Named extends Shape {
+  name(): string;
+}
+
+class Square implements Named {
+  s = 2;
+  area(): number {
+    return this.s * this.s;
+  }
+  name(): string {
+    return "square";
+  }
+}
+
+const lit = { area: () => 1, name: () => "literal" };
+const shapes: Shape[] = [new Square(), lit];
+for (const s of shapes) {
+  const n = s as Named;
+  console.log(n.name(), n.area(), n === s);
+}
+
+interface Disc {
+  readonly kind: "disc";
+  r: number;
+  grow(k: number): number;
+}
+
+class Ring {
+  readonly kind: "ring" = "ring";
+  r = 3;
+  grow(k: number): number {
+    this.r *= k;
+    return this.r;
+  }
+}
+
+const round: (Disc | Ring)[] = [
+  {
+    kind: "disc",
+    r: 1,
+    grow(k: number): number {
+      this.r += k;
+      return this.r;
+    },
+  },
+  new Ring(),
+];
+for (const r of round) {
+  console.log(r.kind, r.grow(2), r.grow(2));
+}
+
+const o: any = { f: (x: number): number => x + 1 };
+const never = Number(process.argv.length) > 100;
+
+function call(): string {
+  try {
+    if (never) {
+      throw new RangeError("r");
+    }
+    o.other(1);
+  } catch (e) {
+    return e.message;
+  }
+  return "";
+}
+
+console.log(call());
+
+enum Color {
+  Red,
+  Green,
+}
+
+enum Dir {
+  Up = "up",
+  Down = "down",
+}
+
+class Paint {
+  c: Color = Color.Green;
+  d: Dir = Dir.Down;
+  either: Color | string = Color.Green;
+  t: [number, number] = [0, 1];
+}
+
+const paint = new Paint();
+paint.c = Color.Red;
+paint.d = Dir.Up;
+paint.either = "x";
+console.log(paint.c, paint.d, paint.either, paint.t[1]);
+
+class Source {
+  listen(_type: string, o?: AddEventListenerOptions | boolean): string {
+    return o === undefined ? "none" : typeof o;
+  }
+}
+
+const source: any = new Source();
+console.log(source.listen("a"), new Source().listen("a", true));
+
+const limits: Record<"cpu" | "mem", number> = { cpu: 1, mem: 2 };
+console.log(JSON.stringify({ limits }));
+
+function wrap<T extends object>(t: T): T {
+  return new Proxy(t as any, { get: (o: any, k: any) => o[k] }) as T;
+}
+
+function neverMade(x: any): void {
+  wrap(x as Square);
+  wrap(x as Ring);
+  wrap(x as Paint);
+  wrap(x as Source);
+}
+
+if (performance.now() < 0) {
+  neverMade(null);
+}

@@ -109,7 +109,7 @@ impl FnCx<'_, '_> {
                     return None;
                 }
                 iface_names(self.cx, i, &mut names);
-                for d in (0..self.cx.info.len() as u32).map(DefId) {
+                for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
                     if let Some(x) = self.cx.iface(d) {
                         // Not one the program makes no value of (`crate::never_made`).
                         if !self.cx.scopes[x.module].is_std
