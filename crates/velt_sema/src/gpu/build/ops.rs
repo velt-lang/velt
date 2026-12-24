@@ -182,8 +182,8 @@ impl Builder<'_, '_> {
             Expr::Unary(_, x) => self.expr_ty(x),
             Expr::Binary(op, a, b) => match (op.compares(), self.expr_ty(a)) {
                 (true, _) => Ty::Bool,
-                // A number times a vector is one.
-                (_, Ty::F32) => self.expr_ty(b),
+                // A number or a matrix times a vector is one.
+                (_, Ty::F32 | Ty::Mat(_)) => self.expr_ty(b),
                 (_, ty) => ty,
             },
             Expr::Convert(ty, _) | Expr::Bits(ty, _) => *ty,
@@ -196,7 +196,13 @@ impl Builder<'_, '_> {
                 // `mix(a, b, t)` and `max(a, b)` give what they take.
                 _ => self.expr_ty(&xs[0]),
             },
-            Expr::Vec(n, _) | Expr::Load(n, _) | Expr::Store(n, _) => Ty::Vec(*n),
+            Expr::Vec(n, _) => Ty::Vec(*n),
+            Expr::Mat(n, _) => Ty::Mat(*n),
+            Expr::Column(x, _) => match self.expr_ty(x) {
+                Ty::Mat(n) => Ty::Vec(n),
+                ty => ty,
+            },
+            Expr::Load(t, _) | Expr::Store(t, _) => *t,
             Expr::Part(_, _, 1) => Ty::F32,
             Expr::Part(_, _, n) => Ty::Vec(*n),
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),

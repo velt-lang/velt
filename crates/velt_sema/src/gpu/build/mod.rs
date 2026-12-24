@@ -498,12 +498,13 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Convert(_, x)
             | Expr::Bits(_, x)
             | Expr::Part(x, ..)
+            | Expr::Column(x, _)
             | Expr::Load(_, x)
             | Expr::Store(_, x) => self.stays(x),
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
             Expr::Field(x, ..) => self.stays(x),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
-            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) => {
+            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) | Expr::Mat(_, xs) => {
                 xs.iter().all(|x| self.stays(x))
             }
             Expr::Elem(Array::Const(_), i) => self.stays(i),
