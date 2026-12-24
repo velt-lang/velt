@@ -934,8 +934,9 @@ A pixel that is discarded has to go on where one beside it still needs it for th
 
 - `f32`, `i32`, `u32` and `bool`, and structs of them (above); `T[]` of these but `bool`, as a
   parameter only.
-- `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break` and `continue` of the
-  innermost loop, `return`, `switch` over whole numbers (a `case` that runs on into the next is an
+- `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break` and `continue`, also of an
+  outer loop by its name (a variable says so behind the inner one, `if (leaves) { break; }`),
+  `return`, `switch` over whole numbers (a `case` that runs on into the next is an
   error), the operators, conversions with `as` between these types, and calls of functions that keep
   to the same rules, generic ones included. One with overloads isn't: nothing there tells the types
   of a value apart. velt/gpu's own are known.
@@ -1209,7 +1210,6 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
-- **Leaving an outer loop** from an inner one or a `switch`.
 - **An array written pixel by pixel** in a loop over a texture.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small
