@@ -157,7 +157,6 @@ mod module_scripts;
 mod module_state;
 mod moved_copies;
 mod moves;
-mod names_cause;
 mod namespaces;
 mod nested_closures;
 mod object_assigns;
@@ -234,8 +233,9 @@ mod weak_types;
 mod whole_check;
 mod written_types;
 
-pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
 use velt_common::{Diagnostic, Diagnostics, Span};
+
+pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS};
 
 /// The names of Node's globals `globalThis.<name>` reads (for tests).
 #[doc(hidden)]

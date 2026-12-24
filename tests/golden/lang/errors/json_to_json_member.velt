@@ -1,11 +1,6 @@
-// JavaScript calls a member `toJSON` that is a function, whatever type names it: a literal's own type,
-// an optional member, an interface with or without it, a class's field, a subclass's (#5873).
-const b = {
-  v: 1,
-  toJSON(): string {
-    return "B";
-  },
-};
+// JavaScript calls a member `toJSON` that is a function, which Velt does only for a class's method
+// yet (#5873): `JSON.stringify` of such a value is refused, where another function member is left out.
+const b = { v: 1, toJSON(): string { return "B"; } };
 console.log(JSON.stringify(b));
 console.log(JSON.stringify({ b }));
 console.log(JSON.stringify(b, (k: string, v: any): any => v));
@@ -21,13 +16,7 @@ interface Named {
   v: number;
   toJSON(): string;
 }
-
-const i: Named = {
-  v: 1,
-  toJSON() {
-    return "I";
-  },
-};
+const i: Named = { v: 1, toJSON() { return "I"; } };
 console.log(JSON.stringify(i));
 console.log(JSON.stringify({ i }));
 
@@ -35,7 +24,6 @@ class P {
   v = 1;
   toJSON: () => string = () => "P";
 }
-
 console.log(JSON.stringify(new P()));
 
 // The object has one, but the type it is held as doesn't name it.
@@ -43,14 +31,7 @@ interface HasF {
   v: number;
   go(): void;
 }
-
-const src = {
-  v: 1,
-  go() {},
-  toJSON() {
-    return "S";
-  },
-};
+const src = { v: 1, go() {}, toJSON() { return "S"; } };
 const h: HasF = src;
 console.log(JSON.stringify(h));
 console.log(JSON.stringify([h]));
@@ -61,7 +42,6 @@ class D implements HasF {
   go(): void {}
   toJSON: () => string = () => "D";
 }
-
 const d: HasF = new D();
 console.log(JSON.stringify(d));
 
@@ -69,10 +49,8 @@ class A {
   v = 1;
   f: () => number = () => 1;
 }
-
 class E extends A {
   toJSON: () => string = () => "E";
 }
-
 const l: A[] = [new A(), new E()];
 console.log(JSON.stringify(l));

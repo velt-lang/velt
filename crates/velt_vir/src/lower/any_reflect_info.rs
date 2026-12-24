@@ -9,21 +9,6 @@ use super::{Entries, ALL_MEMBERS};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
-    /// May a value of type `ty` have a member `toJSON` of its own that holds a function?
-    fn own_to_json(&mut self, ty: TyId) -> bool {
-        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
-            return false;
-        };
-        let hir::Def::Adt(a) = self.cx.hir.def(d) else {
-            return false;
-        };
-        let i = (a.fields.iter()).position(|f| f.name == velt_sema::HOOK_NAMES[0]);
-        i.is_some_and(|i| {
-            let t = self.cx.adt_field_tys(ty)[i];
-            self.may_hold_fn(t)
-        })
-    }
-
     /// `"<kind>|<repr>|<name>|<hooks>"` for a value of type `ty`, then `"|own"` for a class
     /// with a text of its own (`%s`, console_format.rs), then `"|state"` (after an empty `own`
     /// field when it has none) for a class that is or extends a std class JSON writes as `{}`
@@ -104,13 +89,6 @@ impl FnLower<'_, '_> {
         ] {
             if self.hook(ty, h).is_some() && !(std_to_json && matches!(h, Hook::ToJson)) {
                 hooks.push(name);
-            }
-        }
-        if self.own_to_json(ty) {
-            hooks.push(velt_sema::OWN_TO_JSON);
-            // Read once, as it runs code (std/encoding/json/own_hook.velt).
-            if self.holds_literal_getter(ty, to_json) {
-                hooks.push("getToJSON");
             }
         }
         // An object type (and an object literal with accessors) has no name of its own.
