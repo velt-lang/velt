@@ -10,7 +10,6 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::ctor_objects::{arrow_param, ident_expr};
 use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId};
@@ -26,8 +25,8 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
-        if let Some(made) = self.array_of_length(object, prop, args, span) {
-            return Some(self.expr(&made, exp, Want::Move));
+        if let Some(h) = self.array_of_length(object, prop, args, exp, span) {
+            return Some(h);
         }
         let (type_args, n) = new_array(object)?;
         if prop.name != "fill" || args.len() != 1 || self.own_array(object, span) {
@@ -118,18 +117,18 @@ impl FnCx<'_, '_> {
     }
 
     /// `Array(n).keys()` and `[...Array(n)].map((_, i) => e)`, with `new` or not: the empty slots
-    /// are never read, so they are `Array.from({ length: n }, (_, i) => i).keys()` and
-    /// `Array.from({ length: n }, (_, i) => e)`.
+    /// are never read, so any value may fill them, and the length is checked as for `fill`.
     fn array_of_length(
         &mut self,
         object: &ast::Expr,
         prop: &ast::Ident,
         args: &[ast::Expr],
+        exp: Option<TyId>,
         span: Span,
-    ) -> Option<ast::Expr> {
-        let (made, callback) = match (prop.name.as_str(), args) {
-            ("keys", []) => (object, None),
-            ("map", [f]) => (spread_alone(object)?, Some(f)),
+    ) -> Option<hir::Expr> {
+        let made = match (prop.name.as_str(), args) {
+            ("keys", []) => object,
+            ("map", [_]) => spread_alone(object)?,
             _ => return None,
         };
         let (_, n) = new_array(made)?;
@@ -140,46 +139,31 @@ impl FnCx<'_, '_> {
         if self.length_kind(length) != LengthKind::Number {
             return None;
         }
-        let index = || ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: ["_", "i"].map(|p| arrow_param(p, false, span)).into(),
-            ret: None,
-            throws: None,
-            body: ast::ArrowBody::Expr(Box::new(ident_expr("i", span))),
-            is_async: false,
-        };
-        let callback = callback.map_or_else(|| synth(index(), span), |f| f.clone());
-        let name = |n: &str| ast::Ident {
-            name: n.into(),
-            span,
-        };
-        let length = ast::ObjectProp::KeyValue(name("length"), n.clone());
-        let length = synth(ast::ExprKind::Object(vec![length]), span);
-        let call = |object: ast::Expr, prop: &str, args: Vec<ast::Expr>| {
-            let member = ast::ExprKind::Member {
-                object: Box::new(object),
-                prop: name(prop),
-                optional: false,
-            };
-            let call = ast::ExprKind::Call {
-                callee: Box::new(synth(member, span)),
-                type_args: vec![],
-                args,
-                optional: false,
-            };
-            synth(call, span)
-        };
-        let from = call(ident_expr("Array", span), "from", vec![length, callback]);
-        Some(match prop.name == "keys" {
-            true => call(from, "keys", vec![]),
-            false => from,
-        })
+        if let Some(f) = args.first().filter(|f| !leaves_elements(f)) {
+            self.cx.err(
+                "the elements of `Array(n)` are `undefined`: name the callback's first parameter `_` (`(_, i) => ...`)",
+                f.span,
+            );
+            return Some(self.error_expr(span));
+        }
+        let zero = ast::ExprKind::Lit(ast::Lit::Float {
+            value: 0.0,
+            suffix: None,
+        });
+        let filled = hooks::array_filled(
+            vec![],
+            ty::F64::of(as_number(n)),
+            ty::Gen::of(synth(zero, span)),
+        );
+        let filled = filled.ast(span);
+        Some(self.member_call(&filled, prop, false, &[], args, exp, span))
     }
 
-    /// Does the module declare an `Array` of its own, called at `e`?
+    /// Is the `Array` called at `e` a name of the program's own?
     fn own_array(&mut self, e: &ast::Expr, span: Span) -> bool {
         matches!(&e.kind, ast::ExprKind::Call { .. })
-            && self.cx.lookup_item_at(self.module, "Array", span).is_some()
+            && (self.is_local_name("Array")
+                || self.cx.lookup_item_at(self.module, "Array", span).is_some())
     }
 
     /// `new Array<T>(e).fill(v)` with `e` a value of the numeric enum `def`: its number is the
@@ -450,6 +434,16 @@ fn new_array(e: &ast::Expr) -> Option<(Vec<ast::TypeExpr>, &ast::Expr)> {
         } if args.len() == 1 && is_array_callee(callee) => Some((type_args.clone(), &args[0])),
         ast::ExprKind::Paren(inner) => new_array(inner),
         _ => None,
+    }
+}
+
+/// Does the callback `f` leave its elements alone: `() => e`, `(_) => e` or `(_, i) => e`?
+fn leaves_elements(f: &ast::Expr) -> bool {
+    match &f.kind {
+        ast::ExprKind::Arrow { params, .. } if params.len() == 1 => {
+            params[0].name.name.starts_with('_') && !params[0].rest
+        }
+        _ => index_only(f).is_some(),
     }
 }
 

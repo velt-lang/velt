@@ -17,4 +17,7 @@
 3 d 1.5
 { value: 0, done: false } [ 1, 2, 3 ] { value: undefined, done: true } [ 'a4', 'b', 'c', 'd' ] []
 [ 1, 2, 3, 4 ] a4
+45 string
+2
+f31k2
 second

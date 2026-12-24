@@ -37,7 +37,7 @@ console.log(
 const size = 4;
 console.log(
   [...Array(size)].map((_, i) => i * i),
-  [...new Array(size - 1)].map(() => "x").join(""),
+  [...new Array(size - 1)].map((_) => "x").join(""),
 );
 for (const i of Array(2).keys()) {
   console.log(i);
@@ -59,3 +59,14 @@ const keys = letters.keys();
 console.log(keys.next(), [...keys], keys.next(), Array.from(letters.values()), [...[].keys()]);
 const readonly: readonly string[] = letters;
 console.log([...readonly.keys()].map((i) => i + 1), readonly.values().next().value);
+{
+  // Names of the program's own are not what these forms use.
+  const Number = (x: unknown): string => typeof x;
+  const text = "4" + size;
+  console.log(+text + 1, Number(text));
+}
+const counted = (Array: number) => [...new globalThis.Array(Array).keys()].length;
+console.log(counted(2));
+const own = (Array: (n: number) => { fill(x: number): string; keys(): string }) =>
+  Array(3).fill(1) + Array(2).keys();
+console.log(own((n) => ({ fill: (x) => "f" + n + x, keys: () => "k" + n })));

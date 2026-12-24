@@ -122,13 +122,9 @@ impl FnCx<'_, '_> {
                 inner = self.unary_literal_operand(inner);
                 let number =
                     self.cx.ty.is_numeric(inner.ty) || self.cx.ty.is_storage_float(inner.ty);
-                if !number && self.plus_is_number(inner.ty) {
-                    let shared = self.share_if_place(inner);
-                    return self.with_temp("<plus>", shared, span, span, |s, v| {
-                        let number =
-                            super::ctor_objects::call_ident("Number", vec![v.clone()], span);
-                        s.expr(&number, exp, Want::Move)
-                    });
+                let to_number = self.cx.prelude_fn("Number");
+                if let Some(d) = to_number.filter(|_| !number && self.plus_is_number(inner.ty)) {
+                    return self.number_of(d, inner, span);
                 }
                 if !number && !self.cx.ty.is_bottom(inner.ty) {
                     return self.unary_error("+", inner.ty, span);
