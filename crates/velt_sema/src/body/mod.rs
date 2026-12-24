@@ -154,7 +154,7 @@ mod return_stmt;
 pub(crate) mod returns;
 mod scopes;
 mod stmt;
-mod stmt_shapes;
+pub(crate) mod stmt_shapes;
 mod stored_all;
 mod this_patterns;
 mod tuple_cast_reads;

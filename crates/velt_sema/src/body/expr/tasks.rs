@@ -290,7 +290,7 @@ impl FnCx<'_, '_> {
             if e != self.cx.ty.never {
                 self.throw_src(ThrowSrc::Direct(e, h.span));
             }
-            self.await_site(h);
+            self.await_origins(h);
         }
     }
 
