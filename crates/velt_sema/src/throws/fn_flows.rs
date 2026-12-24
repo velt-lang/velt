@@ -225,6 +225,12 @@ impl Ctx<'_> {
         self.fn_sites.closure_sites.get(&span).copied()
     }
 
+    /// Each site whose values are stored into another, with that one.
+    pub(super) fn site_flows(&self) -> impl Iterator<Item = (Span, Span)> + '_ {
+        let flows = self.fn_sites.flows.iter();
+        flows.flat_map(|(&from, to)| to.iter().map(move |&to| (from, to)))
+    }
+
     /// Closure `d` was checked against function type `exp`: when `exp`'s error type is a
     /// site's variable, `d` throws into that site (`closure_site`). Not an `async` closure,
     /// whose errors reject its promise, nor a generator, whose errors come out of `next()`:
