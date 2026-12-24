@@ -351,6 +351,10 @@ impl ir::Visit for Uses<'_> {
     fn stmt(&mut self, s: &ir::Stmt) {
         match &s.kind {
             StmtKind::Call(f, _) => self.items.push(Item::Func(*f)),
+            StmtKind::StoreTexel(b, ..) => {
+                self.written.push(*b);
+                self.buffer(*b);
+            }
             StmtKind::Assign(Place::Elem(b, _), ..) => {
                 self.written.push(*b);
                 self.buffer(*b);
