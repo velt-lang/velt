@@ -59,3 +59,23 @@ class Base {
     }
 }
 console.log(new Base().scaled(), new Base().scaled(null), new Base().scaled(5));
+// A method that overrides another applies its own default, whatever type it is called through.
+class Low extends Base {
+    scaled(by = this.size + 1) {
+        return by;
+    }
+}
+const low = new Low();
+console.log(low.scaled(), low.scaled(null));
+class Calls {
+    run(cb = () => 1) {
+        return cb ? cb() : 0;
+    }
+}
+class More extends Calls {
+    run(cb = () => 2) {
+        return cb ? cb() + 10 : -1;
+    }
+}
+const calls = new More();
+console.log(calls.run(), calls.run(null), new Calls().run());
