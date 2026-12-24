@@ -52,7 +52,7 @@ mod stubs;
 mod tuple_conversions;
 mod units_defs;
 
-use record_conversions::holds_string_record;
+use record_conversions::holds_string_record_once;
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
@@ -244,6 +244,9 @@ pub(crate) struct Lazy {
     /// or a non-std module put a value whose members, elements or values hold one into an `any`
     /// (where a member written through the `any` converts to it)?
     record_conversion: bool,
+    /// Types found to hold no record with string keys (`record_conversions::holds_string_record`):
+    /// asked again for every definition whose code has them.
+    no_string_record: FxHashSet<TyId>,
     /// Have [`RECORD_HOOKS`] been reached?
     record_hooks: bool,
     /// Have [`SCHED_HOOKS`] been reached?
@@ -313,6 +316,7 @@ impl Lazy {
             user_record: false,
             generic_any: false,
             record_conversion: false,
+            no_string_record: FxHashSet::default(),
             record_hooks: false,
             sched_hooks: false,
             module_hooks: false,
@@ -698,7 +702,7 @@ mod tests;
 crate::units::codec::structs! {
     Lazy {
         on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
-        record_conversion, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
+        record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,
