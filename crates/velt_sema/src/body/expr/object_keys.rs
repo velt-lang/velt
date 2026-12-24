@@ -9,8 +9,8 @@
 //!   `JSON.stringify` writes it: not null, or for `b?: T | null` its presence flag (a present
 //!   `null` is listed). A class field is always listed, optional or not, as TS-compiled classes
 //!   define every field.
-//! - `Object.values(r)` / `Object.entries(r)` keep one value type, so they need a `Record`
-//!   (an object literal is read as one, `record_literal.rs`).
+//! - `Object.values(r)` / `Object.entries(r)` of a `Record` (an object literal is read as one,
+//!   `record_literal.rs`), and of another object (`object_values.rs`).
 //!
 //! A value of a class with subclasses may hold a subclass instance, whose own fields JS lists
 //! too: the names are chosen by the dynamic class, testing the subclasses deepest first
@@ -26,8 +26,8 @@ use crate::ctx::Item;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, PatKind as P, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
-/// What to use instead of `Object.values` / `Object.entries` on an object that is not a record.
-const ONE_VALUE_TYPE_NOTE: &str = "they return one value type, so they need a `Record<K, V>`; list an object's keys with `Object.keys`, or keep values of different types in a `Record<string, V>` whose `V` is a union or `JsonValue`";
+/// What `Object.values` and `Object.entries` take, for a value they don't.
+const VALUES_NOTE: &str = "they take an object, a class or struct instance or a `Record`; a `Map` has `m.values()` and `m.entries()`";
 
 /// The start of the error for an `Object.keys` argument that has no keys.
 const NOT_AN_OBJECT: &str =
@@ -164,7 +164,11 @@ impl FnCx<'_, '_> {
         {
             return None;
         }
-        if !keys && (!matches!(prop.name.as_str(), "values" | "entries") || is_object_lit(arg)) {
+        if !keys && !matches!(prop.name.as_str(), "values" | "entries") {
+            return None;
+        }
+        // Read as a record, whose values have one type.
+        if !keys && is_object_lit(arg) && !self.mixed_values(arg) {
             return None;
         }
         let prelude = self.cx.prelude_adt("Object")?;
@@ -174,8 +178,10 @@ impl FnCx<'_, '_> {
             _ => return None,
         }
         if !keys {
-            if let Some(h) = self.any_values(&prop.name, arg, span) {
-                return Some(h);
+            let h = (self.any_values(&prop.name, arg, span))
+                .or_else(|| self.object_values(callee, &prop.name, arg, span));
+            if h.is_some() {
+                return h;
             }
         } else if reevaluable(arg) {
             let call = super::setters::synth(
@@ -241,10 +247,10 @@ impl FnCx<'_, '_> {
         let tn = self.cx.display(obj.ty);
         self.cx.error(
             Diagnostic::error(
-                format!("`Object.{helper}` needs a `Record`, found `{tn}`"),
+                format!("`Object.{helper}` needs an object, found `{tn}`"),
                 obj.span,
             )
-            .with_note(ONE_VALUE_TYPE_NOTE),
+            .with_note(VALUES_NOTE),
         );
         self.error_expr(span)
     }
@@ -393,7 +399,12 @@ impl FnCx<'_, '_> {
     /// `Object.values(x)` / `Object.entries(x)` (`helper`) of an `any`, `object` or `Function`
     /// `x`: the hook `anyValues(x)` / `anyEntries(x)` (an `any[]` / `[string, any][]`,
     /// as TypeScript types them). `None`: `x` is not dynamic.
-    fn any_values(&mut self, helper: &str, arg: &ast::Expr, span: Span) -> Option<hir::Expr> {
+    pub(super) fn any_values(
+        &mut self,
+        helper: &str,
+        arg: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Expr> {
         let t = self.trial_type(arg)?;
         let t = self.cx.ty.core(t).unwrap_or(t);
         let d = self.cx.dynamic(t)?;

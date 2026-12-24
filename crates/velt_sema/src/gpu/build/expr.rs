@@ -260,7 +260,7 @@ impl Builder<'_, '_> {
                 known: None,
             }),
             Array::Const(c) => {
-                let n = self.program.consts[c.0].values.len();
+                let n = self.program.consts[c.0].len();
                 self.lit(Lit::U32(n as u32), span)
             }
             Array::Local(v) => self.lit(Lit::U32(self.f.vars[v.0].len.unwrap_or(0)), span),
@@ -467,7 +467,7 @@ impl Builder<'_, '_> {
     /// The index `n`, which is an error where `array` has no such element.
     fn known_index(&mut self, array: Array, n: i128, span: Span) -> R<Val> {
         let len = match array {
-            Array::Const(c) => self.program.consts[c.0].values.len() as i128,
+            Array::Const(c) => self.program.consts[c.0].len() as i128,
             Array::Local(v) => self.f.vars[v.0].len.unwrap_or(0).into(),
             // An index of 32 bits reaches no further.
             Array::Buffer(_) => 1 << 32,
