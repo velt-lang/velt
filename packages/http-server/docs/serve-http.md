@@ -89,7 +89,8 @@ serves each connection; requests on one connection are answered in order.
   (`gzip, chunked`) gets 501. A chunked body takes CR LF line ends only, nothing after a
   chunk size but well-formed `;` extensions without whitespace around `;` and `=`, and nothing but fields after the last
   chunk; one framed otherwise, or cut short, gets 400
-  (not logged) and the connection closes.
+  (not logged) and the connection closes. Extensions and trailers may take 16 KiB beyond two bytes
+  for each byte of data; more gets 413.
 - The handler runs once a request's head has arrived; a body it does not read is skipped before
   the connection's next request (one larger than `maxBodySize` closes the connection instead).
 - A connection that waits more than `idleTimeout` milliseconds (5000, Node's `keepAliveTimeout`)

@@ -233,6 +233,44 @@ describe("malformed requests", () => {
     ]);
   });
 
+  // What Go's server allows: 16 KiB of lines beyond what a chunk's data accounts for.
+  describe("extensions and trailers", () => {
+    const big = "413 Payload Too Large";
+    const line = (n: number) => `;${"e".repeat(n - 2)}`;
+    each([
+      [
+        "of 16 KiB in all pass",
+        chunked(`${`1${line(1042)}\r\nx\r\n`.repeat(15)}0\r\n\r\n`),
+        `200 /a ${"x".repeat(15)} | 200 /next `,
+      ],
+      [
+        "of more in all are refused",
+        chunked(`${`1${line(1042)}\r\nx\r\n`.repeat(17)}0\r\n\r\n`),
+        big,
+      ],
+      [
+        "of more in all pass with data to match",
+        chunked(`${`3e8${line(1000)}\r\n${"x".repeat(1000)}\r\n`.repeat(40)}0\r\n\r\n`),
+        `200 /a ${"x".repeat(40000)} | 200 /next `,
+      ],
+      [
+        "with zeros before the size are counted",
+        chunked(`${`${"0".repeat(1041)}1\r\nx\r\n`.repeat(17)}0\r\n\r\n`),
+        big,
+      ],
+      [
+        "as many small trailers pass",
+        chunked(`1\r\nx\r\n0\r\n${"a: b\r\n".repeat(2700)}\r\n`),
+        "200 /a x | 200 /next ",
+      ],
+      [
+        "as too many small trailers are refused",
+        chunked(`1\r\nx\r\n0\r\n${"a: b\r\n".repeat(2800)}\r\n`),
+        big,
+      ],
+    ]);
+  });
+
   describe("the head", () => {
     each([
       ["a tab in the request line", "GET\t/a\tHTTP/1.1\r\nHost: x\r\n\r\n", BAD],
