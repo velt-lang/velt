@@ -8,7 +8,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::for_iter::ForOfParts;
-use super::loop_facts::{Checked, Entry, Known};
+use super::loop_facts::{Checked, Entry, Kept};
 use super::pattern::BindCtx;
 use super::places::{frozen_source, source_root};
 use super::{FnCx, LoopCx};
@@ -125,8 +125,8 @@ impl FnCx<'_, '_> {
             }
             ast::StmtKind::DoWhile { body, cond } => {
                 let entry = self.loop_entry(s, body.stmts.iter(), std::iter::once(cond));
-                let stmts = self.keeping_known(&entry, span, &mut |s, _| {
-                    s.do_while(body, cond, label, span, &entry)
+                let stmts = self.keeping_known(entry, span, &mut |s, entry, _| {
+                    s.do_while(body, cond, label, span, entry)
                 });
                 out.extend(stmts);
             }
@@ -204,8 +204,8 @@ impl FnCx<'_, '_> {
                     return self.for_of_loop(iter, parts, out);
                 }
                 self.restore_narrowing(&known);
-                let stmts = self.keeping_known(&entry, span, &mut |s, keep| {
-                    s.for_of_known(iter, parts, &entry, keep)
+                let stmts = self.keeping_known(entry, span, &mut |s, entry, keep| {
+                    s.for_of_known(iter, parts, entry, keep)
                 });
                 out.extend(stmts);
             }
@@ -247,7 +247,7 @@ impl FnCx<'_, '_> {
             self.for_of_loop(iter, p, &mut out);
             return Checked {
                 value: out,
-                holds: Known::Lost,
+                kept: Kept::default(),
                 exits: vec![],
             };
         }
@@ -264,17 +264,13 @@ impl FnCx<'_, '_> {
         let depth = self.f.scopes.len();
         let exits = self.loop_exits.take().map(|x| x.folded(depth));
         let after = self.narrow_state();
-        let mut holds = match &exits {
-            Some(_) => Known::Holds,
-            None => Known::Lost,
-        };
+        let mut kept = Kept::default();
+        if exits.is_none() {
+            kept.lost.clone_from(&entry.known);
+        }
         for st in exits.iter().flat_map(|x| &x.rounds) {
             self.restore_narrowing(st);
-            holds = match (holds, self.still_known(entry)) {
-                (Known::Lost, _) | (_, Known::Lost) => Known::Lost,
-                (Known::Holds, k) => k,
-                (Known::Unheld, _) => Known::Unheld,
-            };
+            kept = kept.and(self.still_known(entry));
         }
         self.restore_narrowing(&after);
         // The loop ends where the next element is asked for, as known as its start.
@@ -282,7 +278,7 @@ impl FnCx<'_, '_> {
         ways.push(entry.state.clone());
         Checked {
             value: out,
-            holds,
+            kept,
             exits: ways,
         }
     }
@@ -323,17 +319,13 @@ impl FnCx<'_, '_> {
             self.restore_narrowing(&tested);
         }
         when_true.iter().for_each(|f| self.narrow(f));
-        let holds = match &round {
+        let kept = match &round {
             Some(_) => self.still_known(entry),
-            None => Known::Holds,
+            None => Kept::default(),
         };
         self.pop_scope();
         self.restore_narrowing(&after);
-        let checked = |value| Checked {
-            value,
-            holds,
-            exits,
-        };
+        let checked = |value| Checked { value, kept, exits };
         let cspan = c.span;
         let t = self.true_lit(span);
         if matches!(cond.kind, ast::ExprKind::Lit(ast::Lit::Bool(true))) {
