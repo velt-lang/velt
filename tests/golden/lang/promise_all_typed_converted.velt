@@ -1,19 +1,28 @@
-// `Promise.all<T>` / `Promise.race<T>` with `T` written, of a promise that is no `Promise<T>`
-// and would be converted to one: refused (#4011). A converted promise settles a step after its
-// own, so another promise could settle or reject first where Node has this one first:
-// `Promise.race<number | string>([num(1), Promise.resolve("s")])` is `1` in Node.
-async function num(n: number): Promise<number> {
-  return n;
+// `Promise.all<T>` / `Promise.race<T>` with `T` written, of a promise that is no `Promise<T>` and
+// would be converted to one through a `then` (its value becomes an interface's or a `string`):
+// refused (#4011). Such a promise settles a step after its own, so another one could settle or
+// reject first where Node has this one first. Others convert as they settle
+// (`promise_value_converts_handlers`).
+interface Named {
+  name: string;
+  hi(): string;
 }
-async function bad(m: string): Promise<number> {
-  throw new Error(m);
+class Dog implements Named {
+  name = "dog";
+  hi(): string {
+    return "hi";
+  }
+}
+async function dog(): Promise<Dog> {
+  return new Dog();
+}
+async function kind(): Promise<"a" | "b"> {
+  return "a";
 }
 
 async function main(): Promise<void> {
-  const a = await Promise.race<number | string>([num(1), Promise.resolve("s")]);
-  const b = await Promise.all<number | null>([num(1), Promise.resolve(null)]);
-  const second: Promise<number | string> = Promise.reject(new Error("second"));
-  const c = await Promise.all<number | string>([bad("first"), second]);
-  console.log(a, b, c);
+  const a = await Promise.race<Named>([dog(), dog()]);
+  const b = await Promise.all<string>([kind(), Promise.resolve("s")]);
+  console.log(a, b);
 }
 main();
