@@ -17,6 +17,7 @@ use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
+use super::record::{self, Say as _};
 use super::whole::Whole;
 use super::{Cx, FnLower, ScopeKind, Work};
 use crate::vir::{
@@ -119,6 +120,8 @@ impl Cx<'_> {
     /// Does the program run on the executor in Velt (a task or timer hook called)? Then module
     /// state goes through its hooks.
     pub(super) fn module_sched(&self) -> bool {
+        // As the program's functions so far have it: what asks is built again.
+        super::record::own("module_sched");
         self.sched_used || self.sched_tasks
     }
 
@@ -133,9 +136,11 @@ impl Cx<'_> {
 
     /// The descriptor `{ size, align, init, drop, names }` of the program's module state.
     fn module_desc(&mut self) -> StaticId {
+        record::named("module", || ().say());
         if let Some(d) = self.module_desc {
             return d;
         }
+        let _apart = record::apart();
         let ms = self
             .hir
             .module_state()

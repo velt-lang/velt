@@ -2,12 +2,15 @@
 
 import type { GpuBlockField } from "velt/gpu/block_field";
 import type { GpuParam } from "velt/gpu/param";
+import type { GpuType } from "velt/gpu/type";
 
 /** Where the values of a call lie in one uniform block. */
 export struct GpuBlock {
   fields: GpuBlockField[];
   /** The bytes of the whole block. */
   size: i64;
+  /** What stands between the braces of the block's struct: a line for each member. */
+  members: string;
 }
 
 /** `at`, or the next multiple of `align` after it. */
@@ -17,20 +20,56 @@ function aligned(at: i64, align: i64): i64 {
 
 /**
  * Lays `params` out in one uniform block, in their order: where a struct of the graphics card's
- * language with a field `symbol` of type `type.stored` for each has them. Leave out the buffers and
- * what the entry point passes itself, as the index.
+ * language with `members` has them. A struct lies there as its numbers, one behind the other as in
+ * Velt's memory, so its bytes are copied to `offset` as they are. `variable` is the name of the
+ * block in the text. Leave out the buffers and what the entry point passes itself, as the index.
  */
-export function gpuBlock(params: readonly GpuParam[]): GpuBlock {
+export function gpuBlock(params: readonly GpuParam[], variable: string = "gpu_block"): GpuBlock {
   const fields: GpuBlockField[] = [];
+  const members: string[] = [];
   let end: i64 = 0;
   let most: i64 = 4;
   for (const param of params) {
     const offset = aligned(end, param.type.align);
-    fields.push({ param, offset });
+    // No parameter's symbol begins with `gpu_`, so these meet none.
+    const value =
+      param.type.fields.length == 0
+        ? numberIn(members, param.type, param.symbol, variable)
+        : structIn(members, members.length, param.type, `gpu_${param.symbol}`, variable);
+    fields.push({ param, offset, value });
     end = offset + param.type.size;
     if (param.type.align > most) {
       most = param.type.align;
     }
   }
-  return { fields, size: aligned(end, most) };
+  return { fields, size: aligned(end, most), members: members.join("") };
+}
+
+/** Adds the member `name` for a number or `bool`, and gives the text that reads it. */
+function numberIn(members: string[], type: GpuType, name: string, variable: string): string {
+  members.push(`  ${name}: ${type.stored},\n`);
+  return type.name == "bool" ? `${variable}.${name} != 0u` : `${variable}.${name}`;
+}
+
+/**
+ * Adds a member for each number of a struct, `<name>_0` and so on from the member `first`, and gives
+ * the text that makes the struct of them. A struct as one member would begin at a multiple of 16 and
+ * leave gaps, which Velt's memory doesn't have.
+ */
+function structIn(
+  members: string[],
+  first: usize,
+  type: GpuType,
+  name: string,
+  variable: string,
+): string {
+  const values: string[] = [];
+  for (const field of type.fields) {
+    values.push(
+      field.type.fields.length == 0
+        ? numberIn(members, field.type, `${name}_${members.length - first}`, variable)
+        : structIn(members, first, field.type, name, variable),
+    );
+  }
+  return `${type.name}(${values.join(", ")})`;
 }

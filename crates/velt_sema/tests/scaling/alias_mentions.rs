@@ -114,3 +114,68 @@ fn a_mistake_in_an_alias_is_reported_once_per_use() {
     let found = text.matches("cannot find type `Nope`").count();
     assert!((1..=2).contains(&found), "{found} times:\n{text}");
 }
+
+/// Function types that name the one before three times: matching a parameter's type with an
+/// argument's walked every mention, so fourteen levels took five seconds (#5657).
+#[test]
+fn a_match_looks_at_a_pair_of_types_once() {
+    let _serial = serial();
+    let steps = [1, 10, 20, 40].map(|n| {
+        let mut src = "type L0 = { v: number };\n".to_string();
+        for i in 1..n {
+            src += &format!("type L{i} = (a: L{p}, b: L{p}) => L{p};\n", p = i - 1);
+        }
+        src += &format!(
+            "const xs: L{l}[] = [];\nfunction f(x: L{l} | null): number {{\n  return x === null ? 1 : 2;\n}}\nfunction main() {{\n  console.log(xs.length, f(null));\n}}\n",
+            l = n - 1
+        );
+        let loaded = load_src(&src);
+        let start = check_work().match_steps;
+        let (program, diags) = loaded.check();
+        let c = check_work().match_steps - start;
+        assert!(program.is_some(), "{}", loaded.render(&diags));
+        c
+    });
+    eprintln!("functions: {steps:?} steps for 1, 10, 20 and 40 aliases");
+    let more = |i: usize| steps[i].saturating_sub(steps[0]);
+    assert!(more(3) <= 4 * more(2).max(500), "{steps:?}");
+}
+
+/// Every other walk over a type (its parameters, its spelling, what it holds): sixty levels
+/// have 2^60 mentions, so this ends only where each type is looked at once. (At thirty a walk of
+/// every mention still ended, after minutes.)
+#[test]
+fn sixty_levels_of_each_kind_of_type_are_checked() {
+    let _serial = serial();
+    for (first, body) in [
+        ("[string, number]", "[L#, L#]"),
+        ("string | number", "[L#, L#] | null"),
+        ("number", "Map<string, [L#, L#]>"),
+        ("{ v: number }", "() => Promise<[L#, L#]>"),
+        (
+            "{ xs: readonly number[] }",
+            "(a: readonly L#[], b: L#) => L#",
+        ),
+    ] {
+        let mut src = format!("type L0 = {first};\n");
+        for i in 1..60 {
+            let used = body.replace("L#", &format!("L{}", i - 1));
+            src += &format!("type L{i} = {used};\n");
+        }
+        src += "function id<T>(x: T): T { return x; }
+function f(x: L59 | null): number { return x === null ? 1 : 0; }
+async function g(): Promise<L59 | null> { return null; }
+function main() {
+  const xs: L59[] = [];
+  let u: L59 | undefined;
+  const y = id(u);
+  const h = (z: L59 | null) => f(z);
+  console.log(xs.map((q) => id(q)).length, y === undefined, h(null));
+  g().then((r) => console.log(r === null));
+}
+";
+        let loaded = load_src(&src);
+        let (program, diags) = loaded.check();
+        assert!(program.is_some(), "{body}: {}", loaded.render(&diags));
+    }
+}

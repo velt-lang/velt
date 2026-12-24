@@ -5,7 +5,7 @@
 //!
 //! An element read of an array, a string or a typed array (`xs[i]`) is the exception:
 //! JavaScript reads `undefined` past the end (`normalize(c)[0] ?? empty()`), where Velt's
-//! `xs[i]` panics (a string's gives `""`). Its test checks the index instead (`i >= 0 && i <
+//! `xs[i]` panics (a string's gives `""`, str_index.rs). Its test checks the index instead (`i >= 0 && i <
 //! xs.length`), so the result is the one Node gives.
 
 use velt_common::Span;
@@ -141,15 +141,21 @@ impl FnCx<'_, '_> {
     }
 
     /// `s == null` (`is_eq`) / `s != null` where `s` (checked from `other`) is never null or
-    /// undefined: `s` evaluated, then constant, except an array element read past the end.
+    /// undefined: `s` evaluated, then constant, except an array element read past the end, which
+    /// is `undefined` (`holds`: the test is one `undefined` passes, not `=== null`).
     pub(super) fn never_null_compare(
         &mut self,
         other: &ast::Expr,
         s: hir::Expr,
-        is_eq: bool,
+        (holds, is_eq): (bool, bool),
         span: Span,
     ) -> hir::Expr {
         if let Some((stmts, cond, _)) = self.element_test(other) {
+            if !holds {
+                let c = self.expr(&cond, Some(self.cx.ty.bool_), Want::Move);
+                let e = self.constant_test(c, !is_eq, span);
+                return self.with_temps_value(stmts, e);
+            }
             let ast = if is_eq {
                 mk(
                     E::Unary {

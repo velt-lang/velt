@@ -1,0 +1,61 @@
+// velt/ffi (internal): an array's own memory, for a C function that takes a pointer to elements of
+// any type. A library that is generic over them can't write their type in a C declaration.
+//
+// Both functions are `@noInline`: the caller of a call holds its arguments until it returns, whatever
+// the callback drops. As a part of the caller nothing would use `xs` after `use`, only a number that
+// was its address, and the optimizer would let the array go there (lang/c_lend/dropped).
+
+import {
+  arrayByteLength,
+  arrayBytesWritten,
+  arrayDataAddress,
+  arrayReadAddress,
+  noInline,
+} from "velt/lang/intrinsics";
+import { Ptr } from "velt/ffi/ptr";
+
+/** What an array without memory gives: no element is there, and C gets no `NULL`. */
+const EMPTY: usize = 16;
+
+/**
+ * Calls `use` with the address of `xs`'s elements and the number of their bytes, and gives what it
+ * returns: for a C function that reads elements of any type (`const void *`). Nothing is copied.
+ * `T` is a number type or a `struct` of numbers (and of such structs), which lies in memory as the
+ * same struct of C; what is between its fields goes along, and may be anything. An empty array
+ * gives an address that isn't `NULL`, and 0 bytes. Unsafe: C may not write there, nor keep the
+ * address after `use` returned, and `use` may not change `xs`.
+ */
+@noInline
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
+export unsafe function lendArrayReadonly<T, R, E>(
+  xs: readonly T[],
+  use: (at: Ptr<void>, bytes: usize) => R throws E,
+): R throws E {
+  // SAFETY: `xs` is borrowed until `use` returned, and the caller's promise is that C and `use`
+  // leave it as it is.
+  const at = unsafe { arrayReadAddress(xs) };
+  // SAFETY: not 0, and used as the caller promises.
+  return use(unsafe { Ptr.at<void>(at == 0 ? EMPTY : at) }, arrayByteLength(xs));
+}
+
+/**
+ * `lendArrayReadonly` for a C function that writes the elements (`void *`): `xs` has them when it
+ * returns, also when it is frozen (`Object.freeze`). Unsafe: C may write only these bytes, and not
+ * after `use` returned, and `use` may not change `xs` itself.
+ */
+@noInline
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
+export unsafe function lendArray<T, R, E>(
+  xs: T[],
+  use: (at: Ptr<void>, bytes: usize) => R throws E,
+): R throws E {
+  // SAFETY: as above; any bytes are values of numbers and of structs of them.
+  const at = unsafe { arrayDataAddress(xs) };
+  try {
+    // SAFETY: not 0, and used as the caller promises.
+    return use(unsafe { Ptr.at<void>(at == 0 ? EMPTY : at) }, arrayByteLength(xs));
+  } finally {
+    // A view of another array (an `any` converted to `T[]`) gives what C wrote to it.
+    arrayBytesWritten(xs);
+  }
+}
