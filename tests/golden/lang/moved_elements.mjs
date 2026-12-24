@@ -244,3 +244,46 @@ if (nums[0] !== null) {
     const m = nums[0];
     console.log(m);
 }
+const wide = (j) => {
+    if (j !== null) {
+        console.log(j.kind, j);
+    }
+};
+const more = (j) => (typeof j === "string" ? j : j.kind);
+function widen(js) {
+    if (js[0].kind === "a") {
+        js.shift();
+        const v = js[0];
+        wide(v);
+        console.log(more(v));
+        const w = v;
+        console.log(w);
+        const list = [v];
+        console.log(list);
+    }
+}
+widen([
+    { kind: "a", n: 1 },
+    { kind: "b", s: "x" },
+]);
+widen([
+    { kind: "a", n: 1 },
+    { kind: "a", n: 2 },
+]);
+function again(js) {
+    if (js[0].kind === "a") {
+        const v = js[0];
+        wide(v);
+        console.log(v.n, more(v));
+        js.shift();
+        wide(v);
+        if (v.kind === "a") {
+            wide(v);
+            console.log(v.n);
+        }
+    }
+}
+again([
+    { kind: "a", n: 1 },
+    { kind: "b", s: "x" },
+]);
