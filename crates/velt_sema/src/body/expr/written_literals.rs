@@ -43,14 +43,17 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `e`, the value of a property of an object literal held as an `any`, one of these, or an
-    /// object or array literal with one in it? The property is an `any` then.
+    /// object or array literal with one in it, or an object literal with a property the module
+    /// deletes? The property is an `any` then.
     pub(super) fn holds_written_literal(&mut self, e: &ast::Expr) -> bool {
         let e = strip_parens(e);
         match &e.kind {
             E::Array(xs) => self.holds_written(xs, e.span),
             E::NumArray(_) => self.written_span(e.span),
             E::Object(props) => props.iter().any(|p| match p {
-                ast::ObjectProp::KeyValue(_, v) => self.holds_written_literal(v),
+                ast::ObjectProp::KeyValue(k, v) => {
+                    self.deletes_member(&k.name) || self.holds_written_literal(v)
+                }
                 _ => false,
             }),
             _ => false,
@@ -66,6 +69,13 @@ impl FnCx<'_, '_> {
         self.written_in_module().literals.contains(&span)
     }
 
+    /// Does this module, not std's, delete a member `name` of something (`delete o.name`,
+    /// `delete o["name"]`)? A property of that name in an object literal held as an `any` may be
+    /// absent then (#6781): an object's field that is always there can't be deleted.
+    pub(super) fn deletes_member(&mut self, name: &str) -> bool {
+        !self.cx.scopes[self.module].is_std && self.written_in_module().deleted.contains(name)
+    }
+
     fn written_in_module(&mut self) -> &Written {
         let m = self.module;
         if !self.cx.written_literals.contains_key(&m) {
@@ -73,6 +83,7 @@ impl FnCx<'_, '_> {
             visit::walk_module(&self.cx.modules[m].ast, &mut found);
             let written = Written {
                 indexes: found.array_indexes(),
+                deleted: std::mem::take(&mut found.deleted),
                 literals: found.literals(),
             };
             self.cx.written_literals.insert(m, written);
@@ -94,6 +105,8 @@ pub(crate) struct Written {
     literals: FxHashSet<Span>,
     /// The indexes written of what is given an array literal ([`FnCx::is_element_index`]).
     indexes: FxHashSet<Span>,
+    /// The names of the members deleted ([`FnCx::deletes_member`]).
+    deleted: FxHashSet<String>,
 }
 
 /// What holds an array: the variable or the member of that name.
@@ -123,6 +136,7 @@ struct Found<'a> {
     properties: Vec<(&'a str, &'a ast::Expr)>,
     /// The indexes written, by what they are of.
     indexes: Vec<(Holder<'a>, Span)>,
+    deleted: FxHashSet<String>,
     /// The names of the fields declared with an array of one type.
     typed: FxHashSet<&'a str>,
 }
@@ -256,6 +270,18 @@ fn array_of_one(t: &ast::TypeExpr) -> bool {
     }
 }
 
+/// The member `e` is, by its name.
+fn member(e: &ast::Expr) -> Option<Holder<'_>> {
+    match &strip_parens(e).kind {
+        E::Member { prop, .. } => Some(Holder::Member(&prop.name)),
+        E::Index { index, .. } => match &strip_parens(index).kind {
+            E::Lit(ast::Lit::Str(key)) => Some(Holder::Member(key)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// What holds the array `e`: a variable, or a member (`this.items`, `o["items"]`), also of an
 /// element of it (`rows[0]`).
 fn holder(e: &ast::Expr) -> Option<Holder<'_>> {
@@ -305,6 +331,14 @@ impl<'a> Visit<'a> for Found<'a> {
             E::Assign { target, value, .. } => {
                 self.write(target, kind(value));
                 self.give(holder(target), value);
+            }
+            E::Unary {
+                op: ast::UnaryOp::Delete,
+                expr,
+            } => {
+                if let Some(Holder::Member(name)) = member(expr) {
+                    self.deleted.insert(name.to_string());
+                }
             }
             E::Update { target, .. } => self.write(target, Kind::Number),
             E::Object(props) => {

@@ -107,6 +107,9 @@ enum Fit {
     /// An optional field the object lacks, or a getter without a setter (its part, as in
     /// `Checked`), which no write may name.
     Unwritten(Option<(TyId, TyId)>),
+    /// One type, but the object's field may be absent and the type's isn't: every write works, and a
+    /// read of an absent one stops.
+    Present,
     /// One type, which a view can't write yet ([`Ctx::view_writes`]): no write may name it.
     Read,
     /// A type that holds the object's among others (`string | number` or `unknown` for a
@@ -300,11 +303,13 @@ impl Ctx<'_> {
                     continue;
                 }
                 Fit::Same => continue,
-                Fit::Read => &[][..],
+                Fit::Read | Fit::Present => &[][..],
                 Fit::Checked(part) | Fit::Unwritten(part) => part.as_slice(),
                 Fit::Wide(parts) => parts,
             };
             let hit = |n: &str| n.is_empty() || n == name;
+            // A field that may be absent can be deleted.
+            let absent = self.undefined_option(*have);
             for w in uses.writes.iter().filter(|w| hit(&w.name)) {
                 let here = match w.at {
                     None => true,
@@ -314,14 +319,17 @@ impl Ctx<'_> {
                 };
                 // The object may have the field always, which can't be deleted then.
                 let never = matches!(fit, Fit::Unwritten(_) | Fit::Read)
-                    || w.delete && matches!(fit, Fit::Wide(_));
+                    || w.delete && !absent && matches!(fit, Fit::Wide(_));
+                if w.delete && absent && !never {
+                    continue;
+                }
                 if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
                     return false;
                 }
             }
             // A field that holds anything takes what is written through `any`.
-            let takes_all =
-                matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
+            let takes_all = matches!(fit, Fit::Present)
+                || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
             if !takes_all
                 && uses.dynamic.iter().any(|n| hit(n))
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
@@ -359,11 +367,11 @@ impl Ctx<'_> {
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
                         None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w)?),
-                        None if wide => Fit::Wide(self.present_fit(h, w)?),
+                        None if wide => self.present_fit(h, w)?,
                         None => return None,
                     };
                     let fit = match fit {
-                        Fit::Same if unwritten => Fit::Unwritten(None),
+                        Fit::Same | Fit::Present if unwritten => Fit::Unwritten(None),
                         Fit::Checked(p) if unwritten => Fit::Unwritten(p),
                         Fit::Wide(p) if unwritten && p.is_empty() => Fit::Unwritten(None),
                         Fit::Wide(_) if unwritten => return None,

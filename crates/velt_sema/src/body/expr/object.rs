@@ -9,6 +9,7 @@ use velt_syntax::ast;
 
 use super::mixed_array::first_typed_elem;
 use super::setters::synth;
+use crate::anon::ShapeField;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::defs::FieldInfo;
@@ -405,10 +406,19 @@ impl FnCx<'_, '_> {
         for (name, value) in &ps {
             let h = self.prop_value_site(name, *value, dynamic, (fields.len(), &mut ms));
             let h = if dynamic { h } else { self.held_to_first(h) };
-            fields.push((name.name.clone(), h.ty));
+            let mut f = ShapeField::plain(&name.name, h.ty);
+            f.optional = dynamic && self.may_be_deleted(name, h.ty);
+            let h = match f.optional {
+                true => {
+                    let maybe = self.cx.ty.option_of(h.ty, hir::Nothing::Undefined);
+                    self.coerce(h, maybe)
+                }
+                false => h,
+            };
+            fields.push(f);
             hs.push(h);
         }
-        let (def, type_args) = self.anon_def(&fields);
+        let (def, type_args) = self.cx.anon_def_with(&fields, self.module);
         self.cx.note_method_field_sites(def, ms);
         self.note_anon_written(def, ps.iter().map(|(_, v)| *v));
         // Its own order, the declaration's: a field-only interface of these fields shares this
@@ -488,6 +498,21 @@ impl FnCx<'_, '_> {
     }
 
     /// The anonymous object def of this shape (generic over the type params it mentions).
+    /// Is property `name`, of type `t`, of an object literal held as an `any` one the module deletes
+    /// (`FnCx::deletes_member`), so that it may be absent? Not one that holds anything or a function,
+    /// which can't be deleted yet.
+    fn may_be_deleted(&mut self, name: &ast::Ident, t: TyId) -> bool {
+        let ty = &self.cx.ty;
+        ty.opt_payload(t).is_none()
+            && !matches!(
+                ty.kind(t),
+                TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..)
+            )
+            && !ty.is_bottom(t)
+            && self.cx.dynamic(t).is_none()
+            && self.deletes_member(&name.name)
+    }
+
     pub(super) fn anon_def(&mut self, fields: &[(String, TyId)]) -> (DefId, Vec<TyId>) {
         self.cx.anon_def(fields, self.module)
     }
