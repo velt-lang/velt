@@ -639,6 +639,12 @@ pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
     loaded
 }
 
+/// The modules lazy std loads for the program before its bodies are checked: those it starts from
+/// ([`units_loaded_modules`]) and what they import.
+pub(crate) fn first_loaded(cx: &Ctx) -> Vec<bool> {
+    import_closure(cx, &units_loaded_modules(cx))
+}
+
 /// Is `module` one of the prelude's (`std/prelude/…`) that the program loads: not a global loaded
 /// on demand that it doesn't name?
 fn in_prelude(module: &crate::SourceModule) -> bool {

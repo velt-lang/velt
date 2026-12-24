@@ -152,6 +152,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::ParamOrdering
         | I::WorkerInstall
         | I::Hash
+        | I::HashBySecret
         | I::KeyEq
         | I::KeyOf
         | I::IncludesEq
@@ -187,6 +188,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::IsNullish
         | I::MayHoldPrimitive
         | I::HoldsDynamic
+        | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FieldUnset

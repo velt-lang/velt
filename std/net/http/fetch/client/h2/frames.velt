@@ -27,6 +27,7 @@ import {
   WINDOW_UPDATE,
   ACK,
   COMPRESSION_ERROR,
+  ENHANCE_YOUR_CALM,
   errorName,
   frameLength,
   readStreamId,
@@ -46,6 +47,26 @@ import { pump, pumpAll } from "velt/net/http/fetch/client/h2/outbound";
 import { ClientStream } from "velt/net/http/fetch/client/h2/stream";
 import { applySettings } from "velt/net/http/fetch/client/h2/settings";
 import { copyBytes } from "velt/lang/bytes/copy";
+
+/// A header block may take this many CONTINUATION frames, as at the server.
+const MAX_CONTINUATIONS: i64 = 128;
+/// The most frames that bring no response further in one read, or in many while the server doesn't
+/// read what the session writes: those it answers (PING, SETTINGS: `ClientSession.unsentAnswers`), and
+/// the others (DATA without data, informational responses: `ClientSession.idleFrames`).
+const MAX_IDLE_FRAMES: i64 = 1000;
+
+/// Counts a frame that brings no response further, one the session answers or another: the
+/// connection ends when there are too many.
+function idle(s: ClientSession, answered: bool) {
+  if (answered) {
+    s.unsentAnswers++;
+  } else {
+    s.idleFrames++;
+  }
+  if (s.unsentAnswers > MAX_IDLE_FRAMES || s.idleFrames > MAX_IDLE_FRAMES) {
+    fail(s, ENHANCE_YOUR_CALM, "too many frames without a response");
+  }
+}
 
 /// Processes the complete frames in `s.rbuf[s.rpos..s.rlen)`.
 export function frames(s: ClientSession) {
@@ -83,6 +104,7 @@ export function frames(s: ClientSession) {
           fail(s, PROTOCOL_ERROR, "a malformed SETTINGS frame");
         } else if (applySettings(s, p, len)) {
           pumpAll(s);
+          idle(s, true);
         }
       }
     } else if (type == WINDOW_UPDATE) {
@@ -92,6 +114,7 @@ export function frames(s: ClientSession) {
         fail(s, FRAME_SIZE_ERROR, "PING of a length other than 8");
       } else if ((flags & ACK) == 0) {
         s.out.pingAck(b, p);
+        idle(s, true);
       }
     } else if (type == RST_STREAM) {
       const st = s.streams.get(id);
@@ -168,7 +191,12 @@ function data(s: ClientSession, flags: i64, id: i64, p: i64, len: i64) {
     return;
   }
   st.recvWindow -= len;
+  if (end == start && (flags & END_STREAM) == 0) {
+    idle(s, false);
+    return;
+  }
   if (end > start) {
+    s.idleFrames = 0;
     const sent = st.events.trySend({
       kind: EVENT_DATA,
       id: id,
@@ -230,8 +258,12 @@ function headers(s: ClientSession, type: i64, flags: i64, id: i64, p: i64, len: 
     s.blockStream = id;
     s.blockFlags = flags & END_STREAM;
     s.blockLength = 0;
+    s.blockFrames = 0;
   } else if (s.blockStream == 0) {
     fail(s, PROTOCOL_ERROR, "CONTINUATION without HEADERS");
+    return;
+  } else if (++s.blockFrames > MAX_CONTINUATIONS) {
+    fail(s, ENHANCE_YOUR_CALM, "too many CONTINUATION frames");
     return;
   }
   const n = end - start;
@@ -283,9 +315,11 @@ function block(s: ClientSession, id: i64, flags: i64) {
     }
     if (status < 200) {
       // An informational response (100, 103): the final one follows.
+      idle(s, false);
       return;
     }
     st.headSeen = true;
+    s.idleFrames = 0;
     const end = (flags & END_STREAM) != 0;
     const sent = st.events.trySend({
       kind: EVENT_HEAD,

@@ -91,6 +91,7 @@ mod atomic_held;
 mod atomic_ref;
 mod atomic_str;
 mod attempt;
+mod awaited_reason;
 mod bigint_eq;
 mod bits;
 mod boxes;
@@ -150,6 +151,7 @@ mod drops;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
+mod error_keys;
 mod error_message;
 mod errors;
 mod expr;
@@ -234,6 +236,7 @@ mod param_attrs;
 mod pattern;
 mod place;
 mod program;
+mod promise_payloads;
 mod proxy_apply;
 mod proxy_array;
 mod proxy_call;
@@ -453,6 +456,9 @@ struct FnLower<'c, 'h> {
     /// Converting the arguments of a program's own method called through `any`: an integer
     /// parameter takes them as a write does (any_ready.rs `any_method_params`).
     any_exact_args: bool,
+    /// Converting a value a write or an argument passes: an object built from another's members
+    /// keeps their numbers, or stops (any_kept.rs).
+    keeps_members: bool,
     /// The code of the function value called, whose arrow's defaults its missing arguments take
     /// (fn_shapes.rs `arrow_default_into`).
     any_fn_code: Option<Operand>,
@@ -505,6 +511,11 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The next call of the executor's own promises leaves its plain result (`awaited_leaf`).
+    raw_leaf: bool,
+    /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
+    /// `mistyped_reason`).
+    awaited_error: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
