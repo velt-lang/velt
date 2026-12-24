@@ -146,6 +146,9 @@ pub(super) struct Cx<'h> {
     /// The program installs values on the workers (velt/task `installOnWorkers`, #5224): module
     /// state goes through the isolates' hooks (module_state.rs `note_isolates`).
     pub(super) isolates: bool,
+    /// The app's declared functions whose values the program takes (app_fn_values.rs
+    /// `note_fn_value`), by the code of the value.
+    pub(super) app_fn_values: std::collections::BTreeSet<u32>,
     /// The definition whose build says so (std's `schedIsolateAsk`), once looked up.
     pub(super) isolate_mark: Option<Option<hir::DefId>>,
     /// The observers of `await` steps (await_order.rs `OBSERVERS`, by the runtime function each

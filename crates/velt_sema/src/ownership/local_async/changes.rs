@@ -44,7 +44,7 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::change_messages::{report, text};
+use super::change_messages::{report, text, written_call};
 use super::reach::{constructor, plain, reached_locals, reaches};
 use super::record::writer;
 use super::targets::{any_apply_skip, Read};
@@ -90,8 +90,8 @@ const SYMBOL_WRITERS: &[&str] = &["Delete", "Set", "Extend", "Define", "Put", "M
 /// docs). Runs after `infer_modes`.
 pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
-    let list = std::mem::take(&mut cx.crossing_callbacks);
-    super::worker_writes::check_worker_writes(cx, &list);
+    let mut list = std::mem::take(&mut cx.crossing_callbacks);
+    super::worker_writes::check_worker_writes(cx, &mut list);
     if list.is_empty() {
         return;
     }
@@ -133,6 +133,7 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
                 let name = &f.body.locals[c.inner.0 as usize].name;
                 // `#…`: a value the compiler captured, not the program's.
                 !name.starts_with('#')
+                    && !x.held.as_ref().is_some_and(|own| own.contains(&c.inner))
                     && !cx
                         .reported_captures
                         .iter()
@@ -434,18 +435,7 @@ fn call_changes(
         Callee::Def(d, _) => {
             let d = *d;
             let (name, method) = callee_name(cx, d).unwrap_or_default();
-            // A method named by a symbol of the compiler's is called for an operator: the
-            // record's `delete r[k]`, `r[k] = v`.
-            let via = match (name.split_once("Symbol(").map(|(_, s)| s), method && i == 0) {
-                (Some(s), true) if s.contains("Delete") => format!("delete {base}[…]"),
-                (Some(s), true) if s.contains("Set") => format!("{base}[…] = …"),
-                (_, true) => format!("{base}.{name}(…)"),
-                // A library's static method with its class: `Reflect.set(…)`.
-                (_, false) if in_library(cx, d) => {
-                    format!("{}(…)", qualified_name(cx, d).unwrap_or(name))
-                }
-                (_, false) => format!("{name}(…)"),
-            };
+            let via = written_call(cx, d, (&name, method && i == 0), base);
             if in_library(cx, d) {
                 // A new value (`slice()`'s array, `new Map(…)`) changed by the library is the
                 // request's: only what it holds may be captured.
@@ -780,7 +770,7 @@ fn top_mode(e: &Expr) -> Option<UseMode> {
 }
 
 /// Function `d`'s name with its class for a static method (`Reflect.set`).
-fn qualified_name(cx: &Ctx, d: DefId) -> Option<String> {
+pub(super) fn qualified_name(cx: &Ctx, d: DefId) -> Option<String> {
     let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
         return None;
     };

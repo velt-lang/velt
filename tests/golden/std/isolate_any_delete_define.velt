@@ -1,0 +1,29 @@
+// Installed code that deletes a property held as `any`, or defines one on a declared function,
+// changes its worker's copy only (#5423): an error, as for a module variable (E1).
+import { installOnWorkers } from "velt/task";
+
+const box: any = { hits: 1, old: 2 };
+
+function gone() {}
+
+function defined() {}
+
+(gone as any).hits = 1;
+
+async function main() {
+  const inst = installOnWorkers(async () => {
+    delete box.old;
+    delete (gone as any).hits;
+    Object.defineProperty(defined, "hits", { value: 1 });
+  });
+  await inst.spawnOn(0, async (f) => {
+    try {
+      await f();
+    } catch (e) {
+      console.log(`${e}`);
+    }
+  });
+  console.log(box.old, (gone as any).hits, (defined as any).hits);
+}
+
+await main();
