@@ -373,7 +373,8 @@ which order its turns ran. These are errors, each at its line with what to write
   be split, see below), or of `i` itself;
 - `break` and `return` in it. Loops inside it have theirs;
 - a statement before the loop that isn't a declaration, a second loop beside it, and anything after
-  it. What is declared before it, each run works out for itself;
+  it. What is declared before it, each run works out for itself, so it may write to no array, also not
+  in a function it calls;
 - a loop that doesn't count from 0, by one, to an array's length or a parameter: `i < y.length`,
   `i < n`, or a `const` made of either.
 
