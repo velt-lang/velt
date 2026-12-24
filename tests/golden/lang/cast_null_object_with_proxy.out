@@ -12,3 +12,10 @@ none felix
 2 2 felix
 none ann 2
 2 true
+object, a value, not undefined, a value
+object, a value, not undefined, a value
+object undefined object
+false undefined true
+true walks false
+true false undefined
+false true undefined

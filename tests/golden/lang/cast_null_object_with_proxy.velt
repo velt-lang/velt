@@ -83,3 +83,73 @@ console.log(back(undefined), back({ title: "ann", n: 1 }), (missing as Cat | nul
 const field: any = { value: undefined };
 const holder = field as { value: { a: number } | null };
 console.log(holder.value ? 1 : 2, holder.value == null);
+
+// A `switch` takes the case Node takes, on the variable, its `typeof` and the cast.
+function cases(from: Cat | null): string {
+  const x = from as Cat | undefined;
+  const out: string[] = [];
+  switch (typeof x) {
+    case "object":
+      out.push("object");
+      break;
+    default:
+      out.push("other");
+  }
+  switch (x) {
+    case undefined:
+      out.push("undefined");
+      break;
+    default:
+      out.push("a value");
+  }
+  switch (typeof (from as Cat | undefined)) {
+    case "undefined":
+      out.push("undefined");
+      break;
+    default:
+      out.push("not undefined");
+  }
+  switch (from as Cat | undefined) {
+    case undefined:
+      out.push("undefined");
+      break;
+    default:
+      out.push("a value");
+  }
+  return out.join(", ");
+}
+console.log(cases(none));
+console.log(cases(cat));
+function tag(v: any): string {
+  const x = v as Cat | undefined;
+  switch (typeof x) {
+    case "object":
+      return "object";
+    case "undefined":
+      return "undefined";
+  }
+  return "other";
+}
+console.log(tag(null), tag(undefined), tag(cat));
+
+// `instanceof`, of an interface with methods.
+interface Walk {
+  walk(): string;
+}
+class Walker implements Walk {
+  walk(): string {
+    return "walks";
+  }
+}
+const walks: (Walk | null)[] = [null, new Walker()];
+for (const w of walks) {
+  const x = w as Walk | undefined;
+  console.log(x instanceof Walker, x?.walk(), x === null);
+}
+
+// From a type that has both.
+const both = new Map<string, Cat | null>([["none", null]]);
+for (const key of ["none", "missing"]) {
+  const x = both.get(key) as Cat | undefined;
+  console.log(x === null, x === undefined, x?.title);
+}

@@ -336,6 +336,10 @@ impl FnCx<'_, '_> {
         {
             return h;
         }
+        let no = |s: &mut Self| s.bool_lit(false, span);
+        if let Some(h) = self.or_cast_null(e, no, |s, e| s.instanceof(e, ty, span)) {
+            return h;
+        }
         // A branded class instance is tested as that instance (`crate::brands`).
         let s = self.type_test_operand(e);
         let s = self.unbrand(s);

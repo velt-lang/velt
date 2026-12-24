@@ -51,14 +51,18 @@ impl FnCx<'_, '_> {
         let plain = self.switch_string_operand(disc);
         let disc = plain.as_ref().unwrap_or(disc);
         let mut stmts = vec![];
-        let s = self.scrutinee(disc, &mut stmts);
+        let mut s = self.scrutinee(disc, &mut stmts);
         let mut sels: Vec<(Option<Sel>, Span)> = cases
             .iter()
             .map(|c| (c.test.as_ref().map(|t| self.case_sel(&s, t)), c.span))
             .collect();
         self.undefined_box_cases(&s, cases, &mut sels);
         let has_default = cases.iter().any(|c| c.test.is_none());
-        let missing = Self::uncovered(&s, &sels);
+        let mut missing = Self::uncovered(&s, &sels);
+        if s.unseen.is_some_and(|k| missing == [k]) {
+            missing.clear();
+            s.partial = true;
+        }
         let complete = has_default || (!s.slots.is_empty() && missing.is_empty());
         self.enter_loop(label, true);
         // Without `default`, the values no case takes skip the `switch` (TypeScript accepts a

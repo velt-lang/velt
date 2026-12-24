@@ -1,0 +1,39 @@
+// A `null` out of an `any` cast to `T | undefined`: a `switch` on the variable, or on its `typeof`,
+// takes the case Node takes.
+interface Cat {
+  title: string;
+}
+function tag(v: any): string {
+  const x = v as Cat | undefined;
+  switch (typeof x) {
+    case "object":
+      return "object";
+    case "undefined":
+      return "undefined";
+  }
+  return "other";
+}
+function value(v: any): string {
+  const x = v as Cat | undefined;
+  switch (x) {
+    case undefined:
+      return "undefined";
+    default:
+      return "a value";
+  }
+}
+function letter(v: any): string {
+  const x = v as "a" | "b" | undefined;
+  switch (x) {
+    case "a":
+      return "A";
+    case "b":
+      return "B";
+    case undefined:
+      return "none";
+  }
+}
+for (const v of [null, undefined, { title: "tom" }]) {
+  console.log(tag(v), value(v));
+}
+console.log(letter("a"), letter("b"), letter(undefined));

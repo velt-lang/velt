@@ -89,3 +89,75 @@ const field = {
 };
 const holder = field;
 console.log(holder.value ? 1 : 2, holder.value == null);
+function cases(from) {
+    const x = from;
+    const out = [];
+    switch(typeof x){
+        case "object":
+            out.push("object");
+            break;
+        default:
+            out.push("other");
+    }
+    switch(x){
+        case undefined:
+            out.push("undefined");
+            break;
+        default:
+            out.push("a value");
+    }
+    switch(typeof from){
+        case "undefined":
+            out.push("undefined");
+            break;
+        default:
+            out.push("not undefined");
+    }
+    switch(from){
+        case undefined:
+            out.push("undefined");
+            break;
+        default:
+            out.push("a value");
+    }
+    return out.join(", ");
+}
+console.log(cases(none));
+console.log(cases(cat));
+function tag(v) {
+    const x = v;
+    switch(typeof x){
+        case "object":
+            return "object";
+        case "undefined":
+            return "undefined";
+    }
+    return "other";
+}
+console.log(tag(null), tag(undefined), tag(cat));
+class Walker {
+    walk() {
+        return "walks";
+    }
+}
+const walks = [
+    null,
+    new Walker()
+];
+for (const w of walks){
+    const x = w;
+    console.log(x instanceof Walker, x?.walk(), x === null);
+}
+const both = new Map([
+    [
+        "none",
+        null
+    ]
+]);
+for (const key of [
+    "none",
+    "missing"
+]){
+    const x = both.get(key);
+    console.log(x === null, x === undefined, x?.title);
+}

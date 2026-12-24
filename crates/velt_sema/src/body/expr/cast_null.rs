@@ -14,6 +14,8 @@
 //! |---|---|---|
 //! | `=== null`, `=== undefined`, `===` another value | what Node gives | `cast_null_compare`, `cast_null_eq` |
 //! | `typeof` | `"object"` | `or_cast_null` |
+//! | `switch` on it, or on its `typeof` | the case Node takes | `body/switch/cases.rs` |
+//! | `instanceof` | `false` | `or_cast_null` |
 //! | truthiness, `== null`, `??`, `\|\|`, `?.`, the left of `&&` in a condition | what Node gives | `null_tested` |
 //! | `console.log`, a template, `String()`, string `+` | `null` | `shown_cast_null` |
 //! | converted to an `any`, `unknown` or `T \| null \| undefined` | the `null` | `or_cast_null` |
@@ -87,9 +89,9 @@ impl FnCx<'_, '_> {
         null.then_some((expr, ty))
     }
 
-    /// Is `t` a `T | null` of an object type `T`?
+    /// Is `t` a `T | null` (or `T | null | undefined`) of an object type `T`?
     fn object_or_null(&mut self, t: TyId) -> bool {
-        self.cx.ty.nothing_of(t) == Some(Nothing::Null)
+        (self.cx.ty.nothing_of(t)).is_some_and(Nothing::has_null)
             && !self.cx.has_type_params(t)
             && (self.cx.ty.core(t))
                 .is_some_and(|c| self.cx.dynamic(c).is_none() && self.object_members(c).is_some())
@@ -144,7 +146,8 @@ impl FnCx<'_, '_> {
         };
         let held = self.expr(operand, None, Want::Move);
         // A `T | null` that is no `null` is a `T`.
-        let present = self.cx.dynamic(held.ty).is_none();
+        let present = self.cx.ty.nothing_of(held.ty) == Some(Nothing::Null)
+            && self.cx.dynamic(held.ty).is_none();
         self.hidden_local(name.clone(), held, false, out);
         let held = synth(ast::ExprKind::Ident(name), operand.span);
         let null = synth(ast::ExprKind::Lit(ast::Lit::Null), span);
@@ -472,6 +475,16 @@ impl FnCx<'_, '_> {
         };
         let h = self.expr(&synth(kind, span), None, Want::Borrow);
         Some(self.with_lets(lets, h))
+    }
+
+    /// Is `e` a cast that may take a `null`?
+    pub(crate) fn is_null_cast(&mut self, e: &ast::Expr) -> bool {
+        !self.null_flag_read && self.cast_to_undefined(e).is_some()
+    }
+
+    /// Is `e` a variable that may hold the `null` of a cast?
+    pub(crate) fn may_be_cast_null(&self, e: &ast::Expr) -> bool {
+        !self.null_flag_read && self.null_flag(e).is_some()
     }
 
     /// `f` with the reads of variables with hidden ones as they are: it asks the hidden ones.
