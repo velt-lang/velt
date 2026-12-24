@@ -21,7 +21,6 @@
 //! 6. `main` validation, [`finalize`] into a `hir::Program`.
 //!
 //! [`ide::check_for_ide`] runs steps 1–5 with side tables recorded for editors instead.
-//!
 //! Semantic decisions other stages rely on are documented on [`body`] and the modules above.
 
 #[cfg(test)] // by its name, for the integration tests' loader (`script_locals_tests.rs`)
