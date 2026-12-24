@@ -12,7 +12,8 @@ use velt_vir::vir::{
     StaticId, Stmt, Terminator,
 };
 
-/// The module state block: 32 bytes made on the first lookup; slots below `ready` may be read.
+/// The module state block: 32 bytes made on the first lookup, `ready` in the word before it; slots
+/// below `ready` may be read.
 struct Host {
     ready: u64,
     block: Option<u64>,
@@ -31,7 +32,9 @@ impl crate::interp::Host for Host {
                 match self.block {
                     Some(p) => Ok(p),
                     None => {
-                        let p = mem.alloc_heap(32, 8)?;
+                        let word = mem.alloc_heap(40, 8)?;
+                        mem.write(word, &self.ready.to_le_bytes())?;
+                        let p = word + 8;
                         mem.write(p, &[0; 32])?;
                         self.block = Some(p);
                         Ok(p)
@@ -180,13 +183,19 @@ fn a_lower_slot_after_a_higher_one_is_not_asked_again() {
     let p = optimized(&original, true);
     assert_eq!(run_main(&original, 0, u64::MAX).expect("runs").1, 2);
     assert_eq!(run_main(&p, 0, u64::MAX).expect("runs").1, 1, "{p}");
+    // The first lookup is of the highest slot, so the second one never needs the count.
+    assert!(!p.to_string().contains("ms.covers"), "{p}");
+    assert!(optimized(&two_slots(1, 3), true)
+        .to_string()
+        .contains("ms.covers"));
 }
 
 #[test]
-fn a_higher_slot_after_a_lower_one_is_checked() {
+fn a_higher_slot_after_a_lower_one_asks_again_only_when_not_initialized() {
     let original = two_slots(1, 3);
     let p = optimized(&original, true);
-    assert_eq!(run_main(&p, 0, u64::MAX).expect("runs").1, 2, "{p}");
+    assert_eq!(run_main(&p, 0, u64::MAX).expect("runs").1, 1, "{p}");
+    assert_eq!(run_main(&p, 0, 4).expect("runs").1, 1, "{p}");
     // Slot 3 is not initialized: the second access still stops.
     assert!(matches!(run_main(&p, 0, 2), Err(Trap::NoReturn(_))));
 }
