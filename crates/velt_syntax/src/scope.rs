@@ -235,7 +235,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             | T::TupleRest(x)
             | T::TupleOptional(x) => self.ty(x),
             T::GenericFunction { ty, .. } => self.ty(ty),
-            T::Tuple(xs) | T::Union(xs) | T::Intersection(xs) => {
+            T::Tuple { elems: xs, .. } | T::Union(xs) | T::Intersection(xs) => {
                 xs.iter().for_each(|x| self.ty(x));
             }
             T::Function {

@@ -259,6 +259,19 @@ impl FnCx<'_, '_> {
                 }
                 P::Wildcard
             }
+            // Its bindings are errors too, as above.
+            _ if self.cx.array_rests_union(ty) => {
+                let advice = "read its elements by index (`c[1]`) and its length (`c.length`)";
+                self.cx
+                    .array_rests_union_error("destructuring", ty, advice, span);
+                for p in elems {
+                    self.pattern(p, err, ctx);
+                }
+                if let Some(r) = rest {
+                    self.declare_local(r, err, LocalKind::Bind);
+                }
+                P::Wildcard
+            }
             _ => {
                 let tn = self.cx.display(ty);
                 self.cx.err(

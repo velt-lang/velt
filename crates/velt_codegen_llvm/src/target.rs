@@ -168,11 +168,6 @@ impl Target {
         })
     }
 
-    /// Whether the target's C library is musl (`*-linux-musl`, `*-musleabi…`).
-    pub fn is_musl(&self) -> bool {
-        self.os == Os::Linux && self.triple.contains("-musl")
-    }
-
     /// Whether code for this target must be position independent (PIE executables).
     pub fn pic(&self) -> bool {
         !matches!(self.os, Os::Windows | Os::Wasi | Os::WasmBrowser)
@@ -226,12 +221,26 @@ impl Target {
         self.triple.starts_with("x86_64") && self.cpu_features & SSE41 == 0
     }
 
+    /// Whether the target has a float minimum and maximum as JS defines them (arm64's `fmin` and
+    /// `fmax`, WebAssembly's `f32.min` and `f32.max`): x86-64's `minss` gives its second operand
+    /// for a NaN and for two zeros.
+    pub fn float_minimum(&self) -> bool {
+        !self.triple.starts_with("x86_64")
+    }
+
     /// Whether read-modify-writes call libgcc's / compiler-rt's `__aarch64_*` helpers, which use
     /// the LSE instructions when the CPU has them (clang's `-moutline-atomics`, as Rust's
     /// arm64 Linux targets): generic armv8-a has no LSE, so inline code would be LL/SC loops on
     /// every CPU. Apple arm64 always has LSE and gets the instructions inline.
     pub fn outline_atomics(&self) -> bool {
         self.os == Os::Linux && self.has_neon()
+    }
+
+    /// Whether an optimized object gets a section per function (clang's `-ffunction-sections`):
+    /// on Linux, where the release link puts the functions a program runs to start and idle first
+    /// (velt_link `startup_order`), which it can do only with a section of each function's own.
+    pub fn function_sections(&self) -> bool {
+        self.os == Os::Linux
     }
 
     /// Whether every CPU code for this target runs on has Arm's dot-product instructions

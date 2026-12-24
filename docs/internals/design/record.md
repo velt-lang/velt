@@ -101,9 +101,64 @@ cannot. Those methods are keyed by internal symbols, so programs cannot call the
 an array index marks the record unordered; the readers then sort the entries they read without
 changing the record, and a record without such keys pays one byte test per new key.
 
+**Shaped records** (#379; `crates/velt_sema/src/body/expr/record_shaped.rs`,
+`std/lang/hooks/record_shaped.velt`, `crates/velt_vir/src/lower/record_shaped.rs`). A literal of
+the program's own code that builds a `Record<string, V>` with every key written as a name or a
+string literal is `recordShapedNew(shape, slots)`, not a map filled one key at a time:
+
+- the *shape* is a static the compiler makes for the literal: the number of keys, a tag per key
+  (its byte length and its first, last and middle bytes), then the keys as static strings;
+- the values are a slot array in the shape's order;
+- both sit in a `RecordShaped` object, which the record's field 4 (`view`) holds with bit 0
+  set. The map stays empty.
+
+A literal keeps its map when a key is computed, a symbol, an array index (Node lists those
+first), `__proto__` or written twice, when it has a spread, an accessor or a method, and when it
+has no key or more than 8 (`SHAPE_MIN`, `SHAPE_MAX`; `bench/records/shape_scan.velt`). It also keeps its map when it
+initializes a variable that the same function gives another key, deletes from, writes by a
+computed key or passes to `Object.assign` (`crates/velt_sema/src/body/record_writes.rs`, by name,
+closures included): such a record would turn into a map at once, which costs more than the map.
+
+These go through the shape: a read, `in`, a write of a key the shape has, a delete,
+`Object.keys`, `for...in` and a spread of the record. A delete takes the key out of the shape
+and its value out of the slots: the record gets a shape of its own (bit 0 of the `RecordShaped`'s
+`shape` word set; a static shape is aligned), a heap block laid out as a static shape, which a
+further delete edits in place and which `[Symbol.dispose]()` frees with the record. A spread into
+a new record (`{ ...r }`, and the copy a rest pattern makes before deleting the keys it takes)
+gives the new record the same shape (a copy of it when it is the record's own) and a copy of the
+slot array: no map and no hashing (`bench/records/spread_rest.velt`, the props chain of a JSX
+runtime's component). A read masks bit 0 and is otherwise a literal's: any other state in a
+`RecordShaped` (a mask of deleted keys was measured in a field, inverted, and in the shape word's
+top bits) made reads of shaped literals 5 to 11% slower (`bench/records/shape_by_name.velt`). A
+`for...in` over a record whose shape is its own walks the list of its keys: the body may turn
+the record into a map, which frees that shape. Anything
+else first turns the record into a plain one, once, in place (`recordUnshape`): the entries
+it has are set in the shape's order, which is the literal's, and field 4 is cleared. That covers:
+
+- a write of a key outside the shape that the shape can't take: a ninth key, a key held in a heap
+  buffer (a shape holds its keys' words uncounted), one starting with a digit (it may be an array
+  index, which Node lists first) or `__proto__`. Any other new key, deleted before or not, goes last
+  in the record's own shape, as Node puts it last;
+- `Object.values` and `Object.entries`, JSON, `console.log`;
+- a copy, and a transfer to another thread.
+
+Symbol keys and accessors are in tables of their own (fields 2 and 3), so a shaped record that gets
+one stays shaped. Whatever reads a whole record must look at those tables for a shaped one too: a
+spread, a rest pattern and `Object.assign` copy its symbol keys (`lang/record_shaped_symbols`).
+
+Lowering calls `recordUnshape` where it brings a record view's mirror up to date.
+
+Only the *shaped types* pay for this, as only view types pay for views: the record types such a
+literal builds, found as facts while lowering. In any other record type the shape intrinsics are
+`false` or no code, so a program without such literals compiles to the same code as before. A
+type can be both: field 4 then holds a view's source (an object's address, bit 0 clear), a shape
+or 0.
+
 ## Runtime cost
 
-A read or write is one hash probe, the cost of `Map.get` / `Map.set`.
+A read or write is one hash probe, the cost of `Map.get` / `Map.set`. In a shaped record it is a
+scan of at most 8 tags, one word each, and a string comparison where a tag matches, until the
+record turns into a map.
 
 ## Diagnostics
 

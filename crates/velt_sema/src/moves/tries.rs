@@ -14,9 +14,11 @@
 //! A throw can leave a `try` body anywhere: its handler starts from the join of the states at
 //! entry, at the end of the body, and at the throw points recorded inside it (`throw`, every call
 //! and construction, `await`, diverging expressions, a rethrow out of a nested handler, a throw
-//! out of a nested `finally`).
+//! out of a nested `finally`). Where an operand of a call or a literal throws, the operands
+//! before it are taken already, though the state moves them only once all are evaluated
+//! (`Moves::operands`): the handler starts with them moved ([`Moves::taken`], #5762).
 
-use super::state::{join, Flow};
+use super::state::{join, Flow, MoveKind};
 use super::Moves;
 use crate::hir::{Block, LocalId};
 
@@ -37,10 +39,13 @@ pub(super) struct TryFrame {
     finally: bool,
     /// `Moves::loops.len()` when the region started: loops at lower indices are outside it.
     loops: usize,
+    /// `Moves::open.len()` when the region started: a jump through its `finally` leaves the
+    /// scopes after.
+    scopes: usize,
     /// Exits through this region's `finally`, with their state.
     exits: Vec<(Exit, Flow)>,
     /// States at which a throw leaves a nested region into this one.
-    thrown: Flow,
+    pub(super) thrown: Flow,
 }
 
 impl Moves<'_> {
@@ -53,7 +58,7 @@ impl Moves<'_> {
     ) {
         let has_finally = finally.is_some();
         let entry = st.clone();
-        let body_frame = self.region(body, has_finally, st);
+        let body_frame = self.region(body, vec![], has_finally, st);
         // Every state a throw out of the body can have.
         let body_throws = join(join(entry, st.clone()), body_frame.thrown);
         let mut exits = body_frame.exits;
@@ -64,7 +69,8 @@ impl Moves<'_> {
                     Self::init_local(*l, &mut h);
                 }
                 let h_entry = h.clone();
-                let handler_frame = self.region(handler, has_finally, &mut h);
+                let declared = local.iter().map(|l| l.0 as usize).collect();
+                let handler_frame = self.region(handler, declared, has_finally, &mut h);
                 exits.extend(handler_frame.exits);
                 let thrown = join(join(h_entry, h.clone()), handler_frame.thrown);
                 *st = join(st.take(), h);
@@ -106,23 +112,44 @@ impl Moves<'_> {
         self.report = report;
     }
 
-    /// Check `b` as a region of a `try` (its body or handler); returns what left it.
-    fn region(&mut self, b: &Block, finally: bool, st: &mut Flow) -> TryFrame {
+    /// Check `b` as a region of a `try` (its body, or its handler, which declares `declared`);
+    /// returns what left it.
+    fn region(
+        &mut self,
+        b: &Block,
+        declared: Vec<usize>,
+        finally: bool,
+        st: &mut Flow,
+    ) -> TryFrame {
         self.tries.push(TryFrame {
             finally,
             loops: self.loops.len(),
+            scopes: self.open.len(),
             exits: vec![],
             thrown: None,
         });
-        self.block(b, st);
+        self.scope(declared, st, |m, st| m.block(b, st));
         self.tries.pop().expect("ICE: try frame stack")
     }
 
     /// A throw (an explicit one, or one out of a nested `finally`) at state `st`.
     pub(super) fn record_throw(&mut self, st: &Flow) {
-        if let Some(top) = self.tries.last_mut() {
-            top.thrown = join(top.thrown.take(), st.clone());
+        let depth = self.tries.len();
+        let Some(top) = self.tries.last_mut() else {
+            return;
+        };
+        let mut thrown = st.clone();
+        if let Some(s) = &mut thrown {
+            // Those of an expression around the `try` stay here: the throw doesn't leave it.
+            for (_, l, path, span) in self.taken.iter().filter(|t| t.0 == depth) {
+                let kind = match self.soft.contains(span) {
+                    true => MoveKind::Soft,
+                    false => MoveKind::Plain,
+                };
+                s.mark_moved(l.0 as usize, path, *span, kind);
+            }
         }
+        top.thrown = join(top.thrown.take(), thrown);
     }
 
     /// `return` at state `st`: through the innermost `finally`, if any.
@@ -138,13 +165,15 @@ impl Moves<'_> {
     pub(super) fn leave_jump(&mut self, index: usize, is_break: bool, st: &mut Flow) {
         let through = self
             .tries
-            .iter_mut()
-            .rev()
-            .take_while(|f| f.loops > index)
-            .find(|f| f.finally);
+            .iter()
+            .rposition(|f| f.finally)
+            .filter(|&t| self.tries[t].loops > index);
         match through {
-            Some(frame) => {
-                frame
+            Some(t) => {
+                if let Some(s) = st {
+                    self.forget_scopes(self.tries[t].scopes, s);
+                }
+                self.tries[t]
                     .exits
                     .push((Exit::Jump { index, is_break }, st.clone()));
                 *st = None;

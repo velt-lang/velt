@@ -18,6 +18,7 @@
 //! generates code writes into the generator std's stage and the other rounds use, as rounds of
 //! one check already share the driver's. That is where a leak between rounds would come from.
 
+pub(crate) mod at;
 pub(crate) mod codec;
 pub(crate) mod disk;
 pub(crate) mod glue;
@@ -26,6 +27,8 @@ pub(crate) mod modes;
 pub(crate) mod raised;
 pub(crate) mod std_calls;
 pub(crate) mod std_facts;
+
+pub(crate) use at::stage2;
 
 use crate::ctx::Ctx;
 
@@ -136,6 +139,12 @@ pub struct Summaries {
     /// The unit's `private` methods, sorted (`any::dyn_members`, which leaves std's out of a
     /// class's `any` table without reading each method's record).
     pub(crate) private_fns: Vec<crate::hir::DefId>,
+    /// Does any of the unit's functions share a `Mutex` or `RwLock` held by value in a capture
+    /// (`lock_copies`)?
+    pub(crate) shares_lock: bool,
+    /// The unit's definitions whose code matches on a value of a union or reads it as one
+    /// member, by union: those a view made of the union concerns (`union_views::finish`).
+    pub(crate) union_uses: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
 }
 
 /// The code of a unit that uses something a program pays for when its own code, or std code it
@@ -196,7 +205,7 @@ codec::structs! {
         json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
-        generated_fns, host_fns, closures, private_fns,
+        generated_fns, host_fns, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
 }
@@ -256,6 +265,9 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
     cx.unit_sums.declared_now = cx.units_stage == Stage::App;
     crate::timings::pass("units: app", || {
         crate::script_tdz::check(cx);
+        // In one context the program's definitions may have moved since the round before: the
+        // seeds follow them before a signature reads its sets (#5340).
+        cx.move_seed_defs(cx.info.len());
         let from = crate::collect::collect_app(cx, &app);
         cx.collected_defs = cx.defs.len();
         crate::decorators::check(cx, from.defs);
@@ -300,6 +312,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // program's question: its std code's, not all of std's (`app_reads_shared`).
     cx.frozen_reads = false;
     cx.fn_sites.any_calls = false;
+    cx.fn_sites.any_promises = false;
     if let Some(a) = &mut cx.any {
         a.members = false;
     }
@@ -348,6 +361,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.is_private))
         .map(|i| crate::hir::DefId(i as u32))
         .collect();
+    cx.unit_sums.shares_lock = crate::lock_copies::in_unit(cx);
+    cx.unit_sums.union_uses = crate::union_views::uses(cx);
     cx.unit_sums.generated_fns =
         (cx.info.iter()).any(|d| matches!(d, crate::defs::DefInfo::Fn(f) if f.generator.is_some()));
     // std's own order: the app's is made anew, over the modules it links.
@@ -418,7 +433,7 @@ pub(crate) fn program_load() -> Option<std::sync::Arc<ProgramLoad>> {
 
 /// Refuse this check by units, for `why`.
 pub(crate) fn refuse_stubs(why: &str) {
-    eprintln!("velt-units: std's unit can't serve this check: {why}");
+    at::units_say(format_args!("std's unit can't serve this check: {why}"));
     STUBS_REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -446,12 +461,6 @@ pub fn units_std_modules(std_key: u64) -> Option<Vec<String>> {
 /// can be a whole-program check from the start.
 pub fn units_kept_any() -> bool {
     std_facts::any_kept()
-}
-
-/// `VELT_UNITS=2`: std checked as a check of its own (its rounds and passes), then
-/// the app's rounds from a copy of it.
-pub(crate) fn stage2() -> bool {
-    std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
 }
 
 /// The modules of a check by units in the order its contexts hold them (`VELT_UNITS=2`): std's

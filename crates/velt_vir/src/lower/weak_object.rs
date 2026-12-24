@@ -69,7 +69,7 @@ impl Cx<'_> {
         if !self.weak_keyable(t) {
             return WeakSlot::No;
         }
-        if self.traceable(t) && !self.weak_refs_of(None, t).is_empty() {
+        if self.traceable(t) && self.object_refers(t) {
             WeakSlot::Trace(Const::Func(self.func(Work::Glue(Glue::Trace, t))))
         } else {
             WeakSlot::Opaque
@@ -115,7 +115,8 @@ impl FnLower<'_, '_> {
         }
         // An `any` or `unknown` key (std's table of added properties, added_props.velt) may
         // hold any type dynamic values hold, as an `object` converted from one does.
-        let object = matches!(self.cx.kind(kt), TyKind::Dyn(d, _) if Some(d) == self.cx.hir.object);
+        let object =
+            matches!(self.cx.kind(kt), TyKind::Dyn(d, _) if Some(d) == self.cx.hir.object());
         if iface.is_none() && !object {
             self.cx.note_to_object(None);
         }
@@ -333,18 +334,10 @@ impl FnLower<'_, '_> {
         data: Operand,
         tv: (crate::vir::Local, crate::vir::Local),
     ) {
-        let mut fns: Vec<TyId> = (self.cx.boxing.dyn_types.iter().copied())
-            .filter(|&t| matches!(self.cx.kind(t), TyKind::FnPtr { .. }))
-            .collect();
-        fns.retain(|&t| {
-            !self.cx.boxed(t)
-                && !self.cx.shared_dyn_box(t)
-                && !self.cx.weak_refs_inline(None, t).is_empty()
-        });
-        fns.sort_by_key(|t| t.0);
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let fns = self.cx.held_fns();
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let done = self.new_block();
-        for c in fns {
+        for &c in fns.iter() {
             let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, c));
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
             let (yes, no) = (self.new_block(), self.new_block());
@@ -358,5 +351,23 @@ impl FnLower<'_, '_> {
         }
         self.goto(done);
         self.switch_to(done);
+    }
+}
+
+impl Cx<'_> {
+    /// The function types a dynamic value may hold in a box of its own (`trace_dyn_fn`) whose
+    /// environment the trace glue visits, sorted; found once per pass.
+    fn held_fns(&mut self) -> std::rc::Rc<[TyId]> {
+        if let Some(fns) = &self.refs.held_fns {
+            return fns.clone();
+        }
+        let mut fns: Vec<TyId> = (self.boxing.dyn_types.all().copied())
+            .filter(|&t| matches!(self.kind(t), TyKind::FnPtr { .. }))
+            .collect();
+        fns.sort_by_key(|t| t.0);
+        fns.retain(|&t| !self.boxed(t) && !self.shared_dyn_box(t) && self.refers(t));
+        let fns: std::rc::Rc<[TyId]> = fns.into();
+        self.refs.held_fns = Some(fns.clone());
+        fns
     }
 }

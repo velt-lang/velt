@@ -21,6 +21,9 @@ pub(super) struct Later {
     pub(super) only: Option<hir::LocalId>,
     /// Change memory: a call, an assignment, `new`, `await` (`velt_sema::effects`).
     pub(super) memory: bool,
+    /// Convert an `any`, which throws to a `catch` of this function when it holds another kind of
+    /// value.
+    pub(super) converts: bool,
 }
 
 impl Later {
@@ -40,12 +43,18 @@ impl Later {
             locals: writes_local(e, writes),
             only,
             memory: may_change_memory(e),
+            converts: false,
         }
     }
 
     /// Does it do anything an earlier operand must be held against?
     pub(super) fn any(self) -> bool {
         self.locals || self.memory
+    }
+
+    /// May they throw to a `catch`, past what earlier operands own?
+    pub(super) fn may_throw(self) -> bool {
+        self.memory || self.converts
     }
 
     /// Both effects.
@@ -60,6 +69,7 @@ impl Later {
             locals: self.locals || o.locals,
             only,
             memory: self.memory || o.memory,
+            converts: self.converts || o.converts,
         }
     }
 
@@ -353,6 +363,13 @@ impl FnLower<'_, '_> {
                 acc = acc || self.read_runs_code(e);
             }
         }
+        if es.len() > 1 && self.routes_type_error() {
+            let mut acc = false;
+            for (l, e) in out.iter_mut().zip(es).rev() {
+                l.converts = acc;
+                acc = acc || super::literal_moves::converts_any(e);
+            }
+        }
         out
     }
 
@@ -384,9 +401,9 @@ impl FnLower<'_, '_> {
     fn reads_proxy_or_view(&mut self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
-            K::Field { base, .. } => {
+            K::Field { base, index, .. } => {
                 let bt = self.sub(base.ty);
-                self.cx.proxiable(bt) || self.reads_proxy_or_view(base)
+                self.cx.trapped_field(bt, *index) || self.reads_proxy_or_view(base)
             }
             K::Index { base, index, .. } => {
                 let bt = self.sub(base.ty);
@@ -626,6 +643,10 @@ impl FnLower<'_, '_> {
             K::ArrayLit(es) => es.iter().any(|x| self.reaches_objects(x)),
             K::ConstArray(c) => c.elem_exprs(e.span.file).any(|x| self.reaches_objects(&x)),
             K::Field { base, .. } => self.read_runs_code(e) || self.reaches_objects(base),
+            // `xs[i]` by a number: the index is checked by a function of std's.
+            K::Index { base, index, .. } => {
+                self.read_runs_code(e) || self.reaches_objects(base) || self.reaches_objects(index)
+            }
             _ => true,
         }
     }

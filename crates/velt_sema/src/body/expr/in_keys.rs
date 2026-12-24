@@ -5,12 +5,14 @@
 //! always there. A record (`Record<string, V>`) is a dictionary: its keys are tested at run
 //! time (`r[RECORD_HAS](k)`), so a deleted key is gone, as in JavaScript. A key known only at run
 //! time works on such a record, and on the program's classes, object types and interfaces,
-//! whose values have fixed fields: it is matched on their names (in_member_keys.rs). Elsewhere
+//! whose values have fixed fields: it is matched on their names (in_member_keys.rs). A key typed
+//! `any` works on such a record only (in_any_key.rs). Elsewhere
 //! (std's types, a type parameter) it is an error.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use crate::any::Dynamic;
 use crate::body::consume::Synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
@@ -62,6 +64,8 @@ enum KeyKind {
     Symbol,
     /// A type parameter, or it may be one.
     Param,
+    /// An `any`: what it holds, converted as JavaScript converts a property key.
+    Any,
     /// Neither a string, a number nor a symbol (TypeScript's TS2322).
     Other,
 }
@@ -91,8 +95,18 @@ impl FnCx<'_, '_> {
             InKey::Symbol(k) => return self.symbol_presence(t, k, at, report),
             InKey::Str(k) => k.as_str(),
         };
+        // A string never names a symbol-keyed member; a record may have a key of its own so.
+        if crate::property_order::symbol_key(name).is_some() && self.record_args(t).is_none() {
+            return Some(Presence::No);
+        }
         if OBJECT_PROTOTYPE.contains(&name) {
-            return Some(Presence::Yes);
+            // A record may be one of a proxy, whose `has` trap answers for these too.
+            let proxied = self.uses_proxy()
+                && (self.record_args(t)).is_some_and(|(k, _)| k == self.cx.ty.str_);
+            return Some(match proxied {
+                true => Presence::Entry,
+                false => Presence::Yes,
+            });
         }
         if let Some((k, _)) = self.record_args(t) {
             return match self.record_keys(k) {
@@ -251,7 +265,7 @@ impl FnCx<'_, '_> {
         let TyKind::Dyn(i, _) = self.cx.ty.kind(t).clone() else {
             return None;
         };
-        for d in (0..self.cx.info.len() as u32).map(DefId) {
+        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
             if let Some(x) = self.cx.iface(d) {
                 if d == i || self.cx.scopes[x.module].is_std {
                     continue;
@@ -287,7 +301,7 @@ impl FnCx<'_, '_> {
         let classes: Vec<DefId> = match self.cx.ty.kind(t).clone() {
             TyKind::Adt(..) => self.class_subclasses(t).unwrap_or_default(),
             TyKind::Dyn(i, _) => {
-                let user_classes: Vec<DefId> = (0..self.cx.info.len() as u32)
+                let user_classes: Vec<DefId> = (self.cx.unit_base..self.cx.info.len() as u32)
                     .map(DefId)
                     .filter(|&d| {
                         self.cx.adt(d).is_some_and(|a| {
@@ -322,6 +336,7 @@ impl FnCx<'_, '_> {
                 _ if self.is_string_enum(m) => KeyKind::Str,
                 _ if self.is_c_like_enum(m) => KeyKind::Converted,
                 _ if matches!(self.cx.ty.kind(m), TyKind::Param(_)) => KeyKind::Param,
+                _ if self.cx.dynamic(m) == Some(Dynamic::Any) => KeyKind::Any,
                 _ => return KeyKind::Other,
             };
             kind = kind.max(k);
@@ -331,7 +346,7 @@ impl FnCx<'_, '_> {
 
     /// `k in o` where `k` is known only at run time: on a `Record<string, V>`,
     /// `recordIn(k, o)` (std/prelude/record.velt; a key that may be a number as `String(k)`,
-    /// as JavaScript converts it); on a prototype (`k in Object.prototype`), `prototypeIn(k, o)`;
+    /// as JavaScript converts it; one typed `any` in in_any_key.rs); on a prototype (`k in Object.prototype`), `prototypeIn(k, o)`;
     /// elsewhere an error.
     pub(crate) fn dynamic_key_in(
         &mut self,
@@ -345,6 +360,9 @@ impl FnCx<'_, '_> {
         let open = self
             .record_args(target)
             .is_some_and(|(k, _)| k == self.cx.ty.str_);
+        if open && kind == KeyKind::Any {
+            return self.any_key_in(lhs, rhs, span);
+        }
         let proto = self.cx.prelude_adt("ObjectPrototype");
         if kind == KeyKind::Str
             && matches!(self.cx.ty.kind(target), TyKind::Adt(d, _) if Some(*d) == proto)
@@ -442,14 +460,27 @@ impl FnCx<'_, '_> {
             KeyKind::Converted => syn.call(syn.name("String"), vec![lhs.clone()]),
             _ => lhs.clone(),
         };
+        let test = self.record_in_call(key, rhs, syn.at);
+        self.expr(&test, None, Want::Move)
+    }
+
+    /// `key in r` of a record with string keys and the string `key`.
+    pub(super) fn record_in_call(
+        &mut self,
+        key: ast::Expr,
+        r: &ast::Expr,
+        span: Span,
+    ) -> ast::Expr {
+        if let Some(call) = self.record_trap_in(&key, r, span) {
+            return call;
+        }
         // A record made by `Object.create(null)` inherits nothing (`hir::Program::null_proto_records`).
-        let (key, r) = (ty::Str::of(key), ty::Record::of(rhs.clone()));
-        let test = match self.cx.objects.null_proto_records {
+        let (key, r) = (ty::Str::of(key), ty::Record::of(r.clone()));
+        match self.cx.objects.null_proto_records {
             true => hooks::record_in_maybe_null_proto(vec![], key, r),
             false => hooks::record_in(vec![], key, r),
-        };
-        let test = test.ast(syn.at);
-        self.expr(&test, None, Want::Move)
+        }
+        .ast(span)
     }
 }
 

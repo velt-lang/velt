@@ -5,10 +5,75 @@ use crate::defs::DefInfo;
 use crate::hir::{AdtKind, TyId, TyKind};
 use crate::types::{display_key, int_name};
 
+/// The most types [`Ctx::display_short`] writes out.
+const LONG: u32 = 400;
+
+/// The arguments of an object type being written out, and those they are written with.
+struct Bound<'a> {
+    args: &'a [TyId],
+    outer: Option<&'a Bound<'a>>,
+}
+
 impl Ctx<'_> {
     /// Human-readable type for diagnostics.
     pub fn display(&self, t: TyId) -> String {
         self.display_in(t, &self.display_params)
+    }
+
+    /// [`Self::display`], or `…` for a type whose text has more parts than anyone reads
+    /// ([`LONG`]): object types that each mention the one before twice double it at every step
+    /// (#5969). For the names of definitions, which no diagnostic needs in full.
+    pub(crate) fn display_short(&self, t: TyId) -> String {
+        let mut left = LONG;
+        self.count_shown(t, None, &mut left);
+        match left {
+            0 => "…".into(),
+            _ => self.display(t),
+        }
+    }
+
+    /// Takes one from `left` for each type writing `t` out takes, down to 0; `bound`: the
+    /// arguments its type parameters stand for, each written out where one is mentioned.
+    fn count_shown(&self, t: TyId, bound: Option<&Bound>, left: &mut u32) {
+        if *left == 0 {
+            return;
+        }
+        *left -= 1;
+        if self.alias_names.contains_key(&t) {
+            return;
+        }
+        let k = self.ty.kind(t);
+        if let (TyKind::Param(i), Some(b)) = (k, bound) {
+            if let Some(&arg) = b.args.get(*i as usize) {
+                self.count_shown(arg, b.outer, left);
+            }
+            return;
+        }
+        let fields: Vec<TyId> = match k {
+            TyKind::Adt(d, _) => match &self.info[d.0 as usize] {
+                DefInfo::Adt(a) if a.kind == AdtKind::Anon => {
+                    a.fields.iter().map(|f| f.ty).collect()
+                }
+                DefInfo::Enum(e) if e.is_union => (e.variants.iter())
+                    .filter_map(|v| v.payload.first().copied())
+                    .collect(),
+                _ => vec![],
+            },
+            _ => vec![],
+        };
+        match (k, fields.is_empty()) {
+            (TyKind::Adt(_, args), false) => {
+                let inner = Bound { args, outer: bound };
+                for f in fields {
+                    self.count_shown(f, Some(&inner), left);
+                }
+            }
+            _ => {
+                for x in crate::types::children(k) {
+                    self.count_shown(x, bound, left);
+                }
+            }
+        }
     }
 
     /// Is `t` an error-set variable, or a union of them (what two sites' variables join to)?
@@ -60,6 +125,10 @@ impl Ctx<'_> {
         };
         if let Some(n) = self.alias_names.get(&t) {
             return crate::namespaces::written(n).into_owned();
+        }
+        if let Some((fixed, rest)) = self.ty.array_rest_of(t) {
+            let rest = self.array_text(*rest, names);
+            return format!("readonly [{}, ...{rest}]", list(self, fixed));
         }
         // A read-only array is its array's kind (#3061): shown as written, `readonly T[]`.
         if let (true, TyKind::Array(e)) = (self.ty.is_readonly_array(t), self.ty.kind(t)) {
@@ -151,11 +220,8 @@ impl Ctx<'_> {
                         args.iter().map(|t| self.display_in(*t, names)).collect();
                     // An overloaded function's signatures (`crate::typeof_generic`): their
                     // intersection, as TypeScript reads several call signatures.
-                    let set = !a.fields.is_empty()
-                        && (a.fields.iter().enumerate())
-                            .all(|(k, f)| f.name == crate::typeof_generic::set_field(k));
-                    if set {
-                        let parts: Vec<String> = (a.fields.iter())
+                    if let Some(n) = crate::typeof_generic::set_len(a) {
+                        let parts: Vec<String> = (a.fields[..n].iter())
                             .map(|f| format!("({})", self.display_in(f.ty, &bound)))
                             .collect();
                         return parts.join(" & ");
@@ -167,6 +233,9 @@ impl Ctx<'_> {
                         .map(|(i, f)| {
                             // A function with properties shows its call signature (#921).
                             if f.name == crate::callables::CALL_FIELD {
+                                if self.is_overload_set(f.ty) {
+                                    return self.display_in(f.ty, &bound);
+                                }
                                 if let TyKind::FnPtr { params, ret, .. } = self.ty.kind(f.ty) {
                                     let ps: Vec<String> = params
                                         .iter()

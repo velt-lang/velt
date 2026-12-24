@@ -50,6 +50,10 @@ impl FnCx<'_, '_> {
         if taken && exp.is_none() {
             return true;
         }
+        // A `C | undefined` narrowed where a `C` is expected, `C` a type parameter.
+        if exp.is_some_and(|t| t != raw && self.cx.ty.core(raw) == Some(t)) {
+            return true;
+        }
         exp.is_some_and(|t| {
             self.cx.dynamic(t).is_none()
                 && !matches!(self.cx.ty.kind(t), hir::TyKind::Param(_))
@@ -259,6 +263,9 @@ impl FnCx<'_, '_> {
     }
 
     fn printed_expr_in(&mut self, e: &ast::Expr) -> hir::Expr {
+        if let Some(h) = self.shown_cast_null(e, Self::printed_expr_in) {
+            return h;
+        }
         let views = self.uses_proxy();
         if !self.has_breakable_narrowing() {
             return self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));

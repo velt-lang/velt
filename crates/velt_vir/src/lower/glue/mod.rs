@@ -31,9 +31,11 @@
 //! | WeakRetain / WeakRelease | `(word: u64)`       | retain / release a weak map value word   |
 //! | WeakBoxTrace | `(box: ptr, visit: ptr, ctx: ptr)` | Trace of a boxed weak map value       |
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
+//! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
 //! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
+//! | CellRelease | `(p: ptr)`                       | release one reference to the captured variable's cell (holding a `ty`) at slot `p` (transfer_env.rs `own_cell`) |
 //!
 //! Class objects in a hierarchy with a vtable are dropped/cloned/formatted/transferred through
 //! their vtable (slots -1/-2/-3/-6, glue/vtable.rs), so a `Dog` held as an `Animal` releases
@@ -49,6 +51,7 @@ mod drop_depth;
 mod eq;
 mod eq_cycles;
 mod eq_numbers;
+mod eq_objects;
 mod format;
 mod format_array;
 mod format_inspect;
@@ -169,12 +172,16 @@ pub(crate) enum Glue {
     ViewSetSlow,
     AnyHas,
     AnyDelete,
+    /// `(data, key: *string) -> u8`: what a key of the type is (extra_members.rs).
+    AnyMember,
     /// A promise held as `any`: the promise that awaits it (any_await.rs).
     AnyAwait,
     AnyKeys,
     /// `(data, op, index, text, value) -> u64`: reflection (any_reflect.rs).
     AnyReflect,
     ProxyGet,
+    /// The object a spread of a proxy reads (spread_source.rs `spread_copy_glue`).
+    SpreadCopy,
     ProxySet,
     /// `(data, desc, out) -> bool`: an `any` as the interface type (any_iface.rs).
     AnyIface,
@@ -194,6 +201,12 @@ pub(crate) enum Glue {
     /// `(data, desc, out)`: as `AnyNumericOrError`, for a write through `any`: a number the
     /// integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
+    /// `(data, desc, out)`: as `AnyNumericExact`, for an argument of the program's own function
+    /// passed through `any`: `-0` converts to `0` (any_number.rs).
+    AnyNumericArg,
+    /// `(data, desc, out) -> bool`: as `AnyNumericArg`, giving `false`, the `any` kept, where
+    /// that stops: the key of a lookup (any_number.rs).
+    AnyNumericFits,
     /// `(data, desc, out, memo)`: the slow path of an `any` converted to the type, taking the
     /// `any` and writing the value or stopping with the `TypeError` (any_unbox_slow.rs); `memo`
     /// is the word of the calling conversion's memo (any_memo.velt), or null in the outermost.
@@ -202,9 +215,13 @@ pub(crate) enum Glue {
     /// `TypeError`'s message at `msg` instead of stopping, for a `catch` of the caller to take
     /// (#4712).
     AnyUnboxTry,
+    /// `(any, up) -> ok`: does the element type take each element of the array, or entry of the
+    /// object, the `any` at `any` holds (any_fits.rs)? `up`: the calls it is asked from.
+    AnyItemsFit,
     JsText,
     ViewDrop,
     MirrorDrop,
+    CellRelease,
     /// `(src, out)`: the value at `src` (taken) as an `any` at `out`; `ToAnyParam` as a type
     /// parameter's value, which an option or union unpacks into (shape/glue.rs).
     ToAny,
@@ -286,10 +303,12 @@ impl Glue {
             Glue::ViewSetSlow => "viewsetslow",
             Glue::AnyHas => "anyhas",
             Glue::AnyDelete => "anydelete",
+            Glue::AnyMember => "anymember",
             Glue::AnyAwait => "anyawait",
             Glue::AnyKeys => "anykeys",
             Glue::AnyReflect => "anyreflect",
             Glue::ProxyGet => "proxyget",
+            Glue::SpreadCopy => "spreadcopy",
             Glue::ProxySet => "proxyset",
             Glue::AnyIface => "anyiface",
             Glue::FnLength => "fnlength",
@@ -300,11 +319,15 @@ impl Glue {
             Glue::AnyNumberError => "anynumbererror",
             Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
+            Glue::AnyNumericArg => "anynumericarg",
+            Glue::AnyNumericFits => "anynumericfits",
             Glue::AnyUnbox => "anyunbox",
             Glue::AnyUnboxTry => "anyunboxtry",
+            Glue::AnyItemsFit => "anyitemsfit",
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
+            Glue::CellRelease => "cellrelease",
             Glue::ToAny => "toany",
             Glue::ToAnyParam => "toanyparam",
             Glue::FromAny => "fromany",
@@ -328,7 +351,8 @@ impl Glue {
             | Glue::ManyCheckStrict
             | Glue::ManyCheckScoped
             | Glue::ViewDrop
-            | Glue::MirrorDrop => (vec![Ptr], Unit),
+            | Glue::MirrorDrop
+            | Glue::CellRelease => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
             Glue::ToAny | Glue::ToAnyParam | Glue::FromAny | Glue::FromAnyView => {
@@ -361,18 +385,25 @@ impl Glue {
             Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
             Glue::ViewSetSlow => (vec![Ptr, Ptr, Ptr, Ptr, I32], Unit),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
-            Glue::AnyHas | Glue::AnyDelete | Glue::AnyKeys | Glue::AnyAwait => (vec![Ptr, Ptr], U8),
+            Glue::AnyHas => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnyDelete | Glue::AnyMember | Glue::AnyKeys | Glue::AnyAwait => {
+                (vec![Ptr, Ptr], U8)
+            }
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
-            Glue::AnyIface | Glue::AnyNumeric => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr], Ptr),
+            Glue::AnyIface | Glue::AnyNumeric | Glue::AnyNumericFits => (vec![Ptr, Ptr, Ptr], Bool),
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
-            Glue::AnyNumericOrError | Glue::AnyNumericExact => (vec![Ptr, Ptr, Ptr], Unit),
+            Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyNumericArg => {
+                (vec![Ptr, Ptr, Ptr], Unit)
+            }
             // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
             Glue::AnyUnbox => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
             // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
             Glue::AnyUnboxTry => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
+            Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
@@ -445,30 +476,46 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnySet | Glue::AnySetIndex | Glue::AnyTrySet => lw.any_set_glue(g, &args, ty),
             Glue::ViewSetSlow => lw.view_set_slow_body(&args, ty),
-            Glue::AnyHas => lw.any_has_glue(args[0], args[1], ty),
+            Glue::AnyHas => lw.any_has_glue((args[0], args[1], args[2]), ty),
             Glue::AnyDelete => lw.any_delete_glue(args[0], args[1], ty),
+            Glue::AnyMember => lw.any_kept_member_glue(args[0], args[1], ty),
             Glue::AnyAwait => lw.any_await_glue(args[0], args[1], ty),
             Glue::AnyKeys => lw.any_keys_glue(args[0], args[1], ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
+            Glue::SpreadCopy => lw.spread_copy_glue([args[0], args[1], args[2], args[3]], ty),
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
             Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty),
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),
             Glue::AnyNumeric => lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Asks),
+            Glue::AnyNumericFits => {
+                lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Fits)
+            }
             Glue::AnyNumericOrError => {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Stops)
             }
             Glue::AnyNumericExact => {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Exact)
             }
+            Glue::AnyNumericArg => {
+                lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::ExactArg)
+            }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty),
             Glue::AnyUnboxTry => lw.any_unbox_try_body(&args, ty),
+            Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
+            Glue::CellRelease => {
+                // As drop glue: `p` is a slot holding the cell (std's deferred releases).
+                let slot = lw.operand_place(a(0), Ty::Ptr);
+                let cell = Operand::Copy(super::operand::proj(&slot, Proj::Deref(Ty::Ptr)));
+                lw.release_cell_ptr(cell, ty);
+                lw.terminate(vir::Terminator::Return(super::unit()));
+            }
             Glue::MirrorDrop => {
                 lw.mirror_drop = true;
                 lw.drop_body(args[0], ty);
@@ -486,6 +533,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // in the caller's hot code, as `AnyUnbox`'s doesn't (#4712).
         if matches!(g, Glue::AnyUnboxTry) {
             f.inline = vir::Inline::Never;
+        }
+        // Runs for a proxy alone, out of the code that spreads a plain object (#5711).
+        if matches!(g, Glue::SpreadCopy) {
+            f.inline = vir::Inline::Never;
+            f.rare = true;
         }
         f
     }

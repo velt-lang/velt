@@ -216,16 +216,7 @@ impl Ctx<'_> {
         // `symbol & { __type?: T }`, against `symbol & { __type?: number }` binds `T = number`).
         if let Some(tag) = self.brand_tag(actual) {
             let have = self.public_fields(tag);
-            for &p in &flat {
-                if !self.is_object_type(p) {
-                    continue;
-                }
-                for f in self.public_fields(p) {
-                    if let Some(a) = have.iter().find(|a| a.name == f.name) {
-                        self.match_ty(f.ty, a.ty, slots);
-                    }
-                }
-            }
+            self.match_part_fields(&flat, &have, slots);
         }
         let whole = match self.brand_base(actual) {
             Some(base) => Some(base),
@@ -257,17 +248,7 @@ impl Ctx<'_> {
         }
         let parts = &flat[..];
         let fields = self.public_fields(actual);
-        let mut ok = true;
-        for &p in parts {
-            if !self.is_object_type(p) {
-                continue;
-            }
-            for f in self.public_fields(p) {
-                if let Some(a) = fields.iter().find(|a| a.name == f.name) {
-                    ok &= self.match_ty(f.ty, a.ty, slots);
-                }
-            }
-        }
+        let ok = self.match_part_fields(parts, &fields, slots);
         for &p in parts {
             if let TyKind::Param(i) = self.ty.kind(p) {
                 let i = *i as usize;
@@ -299,7 +280,8 @@ impl Ctx<'_> {
             }
             for f in self.public_fields(p) {
                 if let Some(a) = fields.iter().find(|a| a.name == f.name) {
-                    ok &= self.match_ty(f.ty, a.ty, slots);
+                    let from = self.inferred_from(&f, a);
+                    ok &= self.match_ty(f.ty, from, slots);
                     covered.push(f.name);
                 }
             }
@@ -429,24 +411,36 @@ impl Ctx<'_> {
         // same union at `T = i64`): every member of `actual` matches some member of `pat`.
         if let Some(actual_members) = self.union_members(actual) {
             let mut trial = slots.to_vec();
-            let all = actual_members.iter().all(|a| {
-                members.iter().any(|m| {
-                    let mut t = trial.clone();
-                    let ok = self.match_ty(*m, *a, &mut t);
-                    if ok {
-                        trial = t;
-                    }
-                    ok
-                })
-            });
+            let all = (actual_members.iter()).all(|a| self.match_one_of(&members, *a, &mut trial));
             if all {
                 slots.copy_from_slice(&trial);
                 return true;
             }
         }
-        for m in members {
+        self.match_one_of(&members, actual, slots)
+    }
+
+    /// `actual` against the first of `members` (bare type parameters last) that matches, which
+    /// binds the slots. A promise is one of `T | Promise<T>` by its value also when it rejects
+    /// with other errors than are written there: TypeScript's promises have no error type, so `T`
+    /// is the value and never the promise.
+    fn match_one_of(&mut self, members: &[TyId], actual: TyId, slots: &mut [Option<TyId>]) -> bool {
+        let bare = (members.iter())
+            .position(|m| matches!(self.ty.kind(*m), TyKind::Param(_)))
+            .unwrap_or(members.len());
+        let (typed, params) = members.split_at(bare);
+        let promise = |cx: &Self, t: TyId| match cx.ty.kind(t) {
+            TyKind::Promise(v, _) => Some(*v),
+            _ => None,
+        };
+        let mut pairs: Vec<(TyId, TyId)> = typed.iter().map(|m| (*m, actual)).collect();
+        if let Some(value) = promise(self, actual) {
+            pairs.extend((typed.iter()).filter_map(|m| Some((promise(self, *m)?, value))));
+        }
+        pairs.extend(params.iter().map(|m| (*m, actual)));
+        for (pat, value) in pairs {
             let mut trial = slots.to_vec();
-            if self.match_ty(m, actual, &mut trial) {
+            if self.match_ty(pat, value, &mut trial) {
                 slots.copy_from_slice(&trial);
                 return true;
             }
@@ -516,6 +510,8 @@ impl Ctx<'_> {
 
     /// Interface args with which `ty` (or a base class of it) implements `iface`.
     pub fn impl_args(&mut self, ty: TyId, iface: crate::hir::DefId) -> Option<Vec<TyId>> {
+        // A read-only array implements what its array does (#5960).
+        let ty = self.ty.mutable_twin(ty);
         self.find_impl(ty, iface).map(|(_, args, _)| args)
     }
 
@@ -699,9 +695,8 @@ impl Ctx<'_> {
             }
         }
         if self.ext_impls.is_empty() {
-            return self
-                .impl_args(ty, b.iface)
-                .is_some_and(|args| args == b.args);
+            let own = self.impl_args(ty, b.iface);
+            return own.is_some_and(|args| args == b.args) || self.converting_bound(ty, b);
         }
         // `extend` impls check their bounds in this scope (`fitting_impl`).
         let saved = std::mem::replace(&mut self.impl_scope, bounds.to_vec());
@@ -709,7 +704,7 @@ impl Ctx<'_> {
             .impl_args(ty, b.iface)
             .is_some_and(|args| args == b.args);
         self.impl_scope = saved;
-        ok
+        ok || self.converting_bound(ty, b)
     }
 
     /// `frozen_readable_in` of `t` with the type parameters bounded by the prelude's `Frozen` in
@@ -777,7 +772,7 @@ struct IfaceImpls {
 }
 
 impl ImplIndex {
-    fn extend(&mut self, impls: &[ImplDef]) {
+    pub(crate) fn extend(&mut self, impls: &[ImplDef]) {
         for (i, imp) in impls.iter().enumerate().skip(self.indexed) {
             let e = self.by_iface.entry(imp.iface).or_default();
             if imp.generics == 0 {
@@ -790,7 +785,7 @@ impl ImplIndex {
     }
 
     /// The non-generic impl of `iface` for `t`, and every generic impl of `iface`.
-    fn candidates(&self, iface: DefId, t: TyId) -> (Option<u32>, Vec<u32>) {
+    pub(crate) fn candidates(&self, iface: DefId, t: TyId) -> (Option<u32>, Vec<u32>) {
         match self.by_iface.get(&iface) {
             Some(e) => (e.exact.get(&t).copied(), e.generic.clone()),
             None => (None, vec![]),

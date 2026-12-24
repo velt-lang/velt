@@ -82,6 +82,8 @@ mod ffi_hooks;
 #[macro_use]
 mod fault_variant_hooks;
 #[macro_use]
+mod proxy_record_hooks;
+#[macro_use]
 mod outside_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
@@ -639,6 +641,8 @@ with_outside_hooks! {
     // (std/prelude/global/proxy.velt).
     /// `deepEqual` / `toEqual` of a pair where one side is a proxy, through its traps (#4274;
     /// std/lang/hooks/proxy_equal.velt), from std/lang/equal/generated.velt's `equalDynamic`.
+    /// `JSON.stringify` of a proxy held as `any`, from std/encoding/json/any.velt's `writeJsonAny`.
+    json_write_proxy => lang_hooks_proxy_json, "jsonWriteProxy", sig((&mut StringBuilder, move any) -> bool);
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
     any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, move any) -> bool);
@@ -689,8 +693,6 @@ with_outside_hooks! {
     proxy_new_any => lang_hooks_proxy, "proxyNewAny", sig((move any, move any) -> any);
     /// `f.call(o)` of a class's method read through `any`: a proxy `o`'s `get` would run twice.
     proxy_call_check => lang_hooks_proxy, "proxyCallCheck", sig((&any) -> void);
-    /// `{ ...x }` of an object in a program that makes proxies: a typed proxy is not supported.
-    proxy_spread_check => lang_hooks_proxy, "proxySpreadCheck", sig((&any) -> void);
     /// `{ ...o }` of an `any` that may be a proxy: its enumerable own entries.
     spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), move any) -> void);
     /// `rest_any` in a program that loads `Proxy`.

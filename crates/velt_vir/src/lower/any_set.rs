@@ -25,8 +25,9 @@
 //! `Record<string, V>` (added when missing, as in Node), and elements of an array inside its
 //! length or just past it (the array grows by one), and an array's `length` made shorter.
 
-use velt_sema::hir::{DynMember, DynMemberKind, LitValue, TyId, TyKind};
+use velt_sema::hir::{DynMember, DynMemberKind, TyId, TyKind};
 
+use super::any_fits::Fits;
 use super::any_glue::OBJECT_PROTO;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
@@ -92,11 +93,74 @@ impl FnLower<'_, '_> {
         val
     }
 
-    /// Is `t` an integer type, or that or-null?
-    fn integer_number(&self, t: TyId) -> bool {
+    /// [`Self::any_set_value`] of a type any_fits.rs takes out of the `any` (`fit_only`); a value
+    /// that doesn't fit it is refused.
+    fn any_set_fit(&mut self, v: vir::Local, t: TyId) -> Operand {
+        let vp = self.any_out(v);
+        let yes = self.new_block();
+        self.when_fits(&vp, t, Fits::Field, yes);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+        self.switch_to(yes);
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp), avt));
+        self.fit_value(&tmp, t)
+    }
+
+    /// A member, an element or a record value of type `t` that holds only `undefined` or `null`
+    /// (`{ m: undefined }`, `m` read from a variable) has no storage: any other value written to
+    /// it is refused, not lost. `keep`: a refusal leaves `*v` to the caller.
+    fn refuse_kept_nothing(&mut self, v: vir::Local, t: TyId, keep: bool) {
+        let vp = self.any_out(v);
+        let Some(kept) = self.kept_nothing(&vp, t) else {
+            return;
+        };
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(kept, yes, no);
+        self.switch_to(no);
+        self.any_set_refuse_or_keep(v, keep);
+        self.switch_to(yes);
+    }
+
+    /// The `any` at `p`, taken as a `t` that holds only `undefined` or `null` by a standard
+    /// library method (`l.push(5)`): any other value stops with a `TypeError`.
+    pub(super) fn stop_unless_nothing(&mut self, p: &Place, from: TyId, t: TyId) {
+        let Some(kept) = self.kept_nothing(p, t) else {
+            return;
+        };
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(kept, yes, no);
+        self.switch_to(no);
+        self.any_type_error_owning(p, from, t);
+        self.switch_to(yes);
+    }
+
+    /// Does the `any` at `p` hold the nothing that is all a `t` holds? `None` for another type.
+    fn kept_nothing(&mut self, p: &Place, t: TyId) -> Option<Operand> {
+        let TyKind::Option(inner, n) = self.cx.kind(t) else {
+            return None;
+        };
+        if !matches!(self.cx.kind(inner), TyKind::Never) {
+            return None;
+        }
+        let tag = self.any_tag_of(Operand::Copy(proj(p, Proj::Field(1))));
+        let (op, own) = match n {
+            velt_sema::hir::Nothing::Null => (BinOp::Eq, super::any::TAG_NULL),
+            velt_sema::hir::Nothing::Undefined => (BinOp::Eq, super::any::TAG_UNDEFINED),
+            // Both are below every other tag.
+            velt_sema::hir::Nothing::Both => (BinOp::Le, super::any::TAG_NULL),
+        };
+        let own = super::cint(own as i128, Ty::U64);
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, own)))
+    }
+
+    /// Is `t` an integer type, that or-null, or a union a number becomes an integer in
+    /// (`i32 | string`; not `i32 | number`)?
+    pub(super) fn integer_number(&mut self, t: TyId) -> bool {
         match self.cx.kind(t) {
             TyKind::Int(_) => true,
             TyKind::Option(x, _) => self.integer_number(x),
+            _ if self.cx.is_union(t) => !self.union_integers(t).is_empty(),
             _ => false,
         }
     }
@@ -129,7 +193,10 @@ impl FnLower<'_, '_> {
             let next = self.on_key(key, "length");
             self.any_set_array_length(data, v, ty, elem);
             self.switch_to(next);
-            return self.any_set_refuse(v, ST_UNSUPPORTED);
+            return self.any_set_index_text(data, key, v, ty);
+        }
+        if matches!(self.cx.kind(ty), TyKind::Tuple(_)) {
+            return self.any_set_index_text(data, key, v, ty);
         }
         let Some((d, _)) = self.plain_adt(ty) else {
             return self.any_set_refuse(v, ST_UNSUPPORTED);
@@ -167,6 +234,7 @@ impl FnLower<'_, '_> {
             if !writable {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
             } else {
+                self.refuse_kept_nothing(v, fty, false);
                 let val = self.any_set_value(v, fty);
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
@@ -213,10 +281,13 @@ impl FnLower<'_, '_> {
                     let f = self.cx.fn_def(r.def);
                     let pt = f.params.get(1).map(|p| p.ty);
                     match pt.map(|t| self.cx.subst(t, &r.targs)) {
-                        Some(pt) if self.cx.any_unboxable(pt) => {
-                            let val = self.any_set_value(v, pt);
-                            let vt = self.cx.ty(pt);
-                            let slot = Place::local(self.temp(vt));
+                        Some(pt) if self.cx.any_unboxable(pt) || self.fit_only(pt) => {
+                            self.refuse_kept_nothing(v, pt, false);
+                            let val = match self.cx.any_unboxable(pt) {
+                                true => self.any_set_value(v, pt),
+                                false => self.any_set_fit(v, pt),
+                            };
+                            let slot = self.param_slot(pt);
                             self.store(slot.clone(), val);
                             let this = self.any_this(data, ty);
                             let any = self.cx.any_ty();
@@ -273,6 +344,11 @@ impl FnLower<'_, '_> {
             let next = self.on_key(key, name);
             self.any_set_refuse(v, ST_UNSUPPORTED);
             self.switch_to(next);
+        }
+        // A key the object has that its type lacks, or a new one, when its type keeps them
+        // (extra_keys.rs); where it keeps none, the fixed shape's `TypeError` (#924).
+        if self.cx.extras_slot(ty).is_some() {
+            return self.extras_set((data, key, v), ty);
         }
         self.any_set_refuse(v, ST_MISSING);
     }
@@ -358,9 +434,9 @@ impl FnLower<'_, '_> {
         let Some(r) = ready.filter(|_| str_key && self.cx.any_unboxable(val)) else {
             return self.any_set_refuse_or_keep(v, keep);
         };
+        self.refuse_kept_nothing(v, val, keep);
         let x = self.any_set_value(v, val);
-        let vt = self.cx.ty(val);
-        let slot = Place::local(self.temp(vt));
+        let slot = self.param_slot(val);
         self.store(slot.clone(), x);
         let kvt = self.cx.ty(k);
         let kp = self.deref_param(key, k);
@@ -413,6 +489,20 @@ impl FnLower<'_, '_> {
         self.ret_status(ST_UNSUPPORTED);
     }
 
+    /// `a[key] = v` of the array or tuple `ty` with an index as a string, as a proxy's `set` trap and
+    /// `for (const k in a)` have it: what the number does. Any other key is refused.
+    fn any_set_index_text(&mut self, data: vir::Local, key: vir::Local, v: vir::Local, ty: TyId) {
+        let at = |lw: &mut Self, idx: Operand, _| {
+            let i = lw.rvalue_temp(Ty::F64, Rvalue::Cast(idx, Ty::F64));
+            let arg = |l: vir::Local| Operand::Copy(Place::local(l));
+            let st = lw.direct_glue(Glue::AnySetIndex, ty, vec![arg(data), i, arg(v)]);
+            lw.terminate(Terminator::Return(st));
+        };
+        let no_index = |lw: &mut Self| lw.any_set_refuse(v, ST_UNSUPPORTED);
+        self.on_index_key(key, super::any_get_builtin::ARRAY_INDEX_MAX, at, no_index);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+    }
+
     fn any_set_index_body(&mut self, data: vir::Local, i: vir::Local, v: vir::Local, ty: TyId) {
         if self.is_proxy(ty) {
             return self.proxy_set_body(data, ProxyKey::Num(i), v, ty);
@@ -425,8 +515,10 @@ impl FnLower<'_, '_> {
             }
         }
         let TyKind::Array(elem) = self.cx.kind(ty) else {
-            // A number key names no field of a fixed shape; other values come later.
+            // A number key names a field or a kept key of an object (any_index_key.rs), or none of
+            // a fixed shape; other values come later.
             let st = if self.plain_adt(ty).is_some() && self.prelude_record(ty).is_none() {
+                self.any_index_as_key(Glue::AnySet, (data, i, v), ty);
                 ST_MISSING
             } else {
                 ST_UNSUPPORTED
@@ -451,6 +543,7 @@ impl FnLower<'_, '_> {
         self.switch_to(w);
         self.branch(inside, yes, w_end);
         self.switch_to(yes);
+        self.refuse_kept_nothing(v, elem, false);
         let val = self.any_set_value(v, elem);
         let ep = self.elem_place(&arr, idx.clone(), elem);
         self.any_replace(ep, val, elem);
@@ -462,6 +555,7 @@ impl FnLower<'_, '_> {
         let (push, no2) = (self.new_block(), self.new_block());
         self.branch(at_end, push, no2);
         self.switch_to(push);
+        self.refuse_kept_nothing(v, elem, false);
         let val = self.any_set_value(v, elem);
         self.push_value(&arr, elem, val);
         self.ret_status(ST_OK);
@@ -504,10 +598,11 @@ impl FnLower<'_, '_> {
         });
         for (k, (&elem, b)) in elems.iter().zip(blocks).enumerate() {
             self.switch_to(b);
-            if self.cx.is_unit(elem) || !self.cx.any_unboxable(elem) {
+            if !self.cx.any_unboxable(elem) {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
                 continue;
             }
+            self.refuse_kept_nothing(v, elem, false);
             let val = self.any_set_value(v, elem);
             let ep = self.field_place(&vp, ty, k as u32);
             self.any_replace(ep, val, elem);
@@ -524,8 +619,8 @@ impl FnLower<'_, '_> {
 }
 
 impl super::Cx<'_> {
-    /// Can glue convert an `any` to a value of `t` (`any_unbox`)? Unions, literal and enum
-    /// types (which sema converts member by member) and interface values are not reached yet.
+    /// Can glue convert an `any` to a value of `t` (`any_unbox`)? The types it boxes
+    /// (`any_boxable`), other than `void`.
     pub(super) fn any_unboxable(&self, t: TyId) -> bool {
         !matches!(self.raw_kind(t), TyKind::Unit) && self.any_boxable(t)
     }
@@ -538,6 +633,8 @@ impl FnLower<'_, '_> {
     pub(super) fn any_unbox_union(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
         // A record member views an object of another type (union_record_view.rs).
         self.cx.note_inner_records(ty);
+        // Kept or refused, a number is (any_number.rs): its members' own conversions aren't.
+        let exact = std::mem::take(&mut self.any_write);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
@@ -550,16 +647,30 @@ impl FnLower<'_, '_> {
         // `string | "a" | "b"`, not its `string` one (#5045).
         let literal = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if matches!(lw.cx.kind(pt), TyKind::Literal(_)));
         let mut order: Vec<u32> = (0..n).filter(|&v| literal(self, v)).collect();
-        order.extend((0..n).filter(|&v| !literal(self, v)));
+        // A member that is a union itself (`T | X` made with a union `T`) after all others: its
+        // own conversion finds its member, or stops with the `TypeError`.
+        let is_union = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if lw.cx.is_union(pt));
+        // An enum's after the plain ones: a number is the `number` member of `Mode | number`.
+        let named = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if lw.any_unboxes_enum(pt).is_some());
+        let inner = (0..n).find(|&v| is_union(self, v));
+        order
+            .extend((0..n).filter(|&v| !literal(self, v) && !named(self, v) && !is_union(self, v)));
+        order.extend((0..n).filter(|&v| named(self, v)));
+        order.extend(inner);
         for v in order {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
                 continue;
             };
-            // An enum's members have no descriptor of the enum (sema converts them one by one).
-            if self.any_unboxes_enum(pt).is_some() {
+            // An enum with payloads (std's own): no `any` holds one.
+            let enum_def = self.any_unboxes_enum(pt);
+            let nested = self.cx.is_union(pt);
+            if self.is_enum(pt) && !nested && enum_def.is_none() {
                 continue;
             }
             let ok = match self.cx.kind(pt) {
+                _ if nested => Operand::Const(vir::Const::Bool(true), Ty::Bool),
+                // An enum's members have no descriptor of the enum: the number or string of one.
+                _ if enum_def.is_some() => self.any_holds_member(p, pt),
                 TyKind::Adt(class, args) if self.cx.is_class(pt) && args.is_empty() => {
                     let tag = self.any_tag_of(desc.clone());
                     let obj = super::cint(super::any::TAG_OBJECT as i128, Ty::U64);
@@ -580,62 +691,11 @@ impl FnLower<'_, '_> {
                     self.switch_to(join);
                     Operand::Copy(r)
                 }
-                // A string literal member (`"a" | "b"`, a key type known per instantiation):
-                // the value held is a string with that content.
-                TyKind::Literal(LitValue::Str(lit)) => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
-                    let str_ty = self.cx.str_ty();
-                    let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, str_ty));
-                    let is_str =
-                        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
-                    let r = Place::local(self.temp(Ty::Bool));
-                    let (test, no, join) = (self.new_block(), self.new_block(), self.new_block());
-                    self.branch(is_str, test, no);
-                    self.switch_to(test);
-                    let s = self.str_lit(&lit);
-                    let sa = self.operand_addr(s, Ty::Agg(vir::STR_AGG));
-                    let data = Operand::Copy(proj(p, Proj::Field(0)));
-                    let eq = self.str_eq(data, sa);
-                    self.assign(r.clone(), Rvalue::Use(eq));
-                    self.goto(join);
-                    self.switch_to(no);
-                    self.assign(
-                        r.clone(),
-                        Rvalue::Use(Operand::Const(vir::Const::Bool(false), Ty::Bool)),
-                    );
-                    self.goto(join);
-                    self.switch_to(join);
-                    Operand::Copy(r)
-                }
-                // A `true` / `false` member: the value held is that boolean.
-                TyKind::Literal(LitValue::Bool(b)) => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
-                    let bool_ty = self.cx.intern(TyKind::Bool);
-                    let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, bool_ty));
-                    let is_bool =
-                        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
-                    let r = Place::local(self.temp(Ty::Bool));
-                    let (test, no, join) = (self.new_block(), self.new_block(), self.new_block());
-                    self.branch(is_bool, test, no);
-                    self.switch_to(test);
-                    let data = Operand::Copy(proj(p, Proj::Field(0)));
-                    let dp = self.operand_place(data, Ty::Ptr);
-                    let held = Operand::Copy(proj(&dp, Proj::Deref(Ty::Bool)));
-                    let want = Operand::Const(vir::Const::Bool(b), Ty::Bool);
-                    let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, held, want));
-                    self.assign(r.clone(), Rvalue::Use(eq));
-                    self.goto(join);
-                    self.switch_to(no);
-                    self.assign(
-                        r.clone(),
-                        Rvalue::Use(Operand::Const(vir::Const::Bool(false), Ty::Bool)),
-                    );
-                    self.goto(join);
-                    self.switch_to(join);
-                    Operand::Copy(r)
-                }
+                // A literal member (`"a" | "b"`, a key type known per instantiation): the value
+                // held is that one.
+                TyKind::Literal(l) => self.any_holds_literal_member(p, &l),
                 _ => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
+                    let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));
                     self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want))
                 }
@@ -663,10 +723,14 @@ impl FnLower<'_, '_> {
             self.goto(done);
             self.switch_to(next);
         }
+        if exact {
+            self.union_number_exact(p, from, ty, &out, done);
+        }
         // An object or array of another type: a view of it as the union's member, or the
         // `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
+        self.any_write = exact;
         Operand::Copy(out)
     }
 }

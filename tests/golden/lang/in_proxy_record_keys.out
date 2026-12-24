@@ -1,0 +1,29 @@
+true
+true
+false
+false
+false
+true
+false
+string:a string:3 string:4 symbol:Symbol(s) string:null string:3 string:true
+true
+true
+false
+false
+false
+true
+false
+string:a string:b
+true
+false
+string:a string:b string:a string:b
+true
+true
+false
+string:a string:b string:a string:b string:a string:3 string:4
+true false
+string:a string:b string:a string:b string:a string:3 string:4 string:a string:b
+true
+true
+true
+true has zz, has a, has Symbol(s), has zz

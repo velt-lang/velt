@@ -1,7 +1,10 @@
 //! `key in x` on an `any` (`Intrinsic::AnyHas`; issue #823, hir_encodings.md "Proxy and
-//! Reflect"): one indirect call through slot 11 of the descriptor, `AnyHas (data, key:
-//! *string) -> u8`, present only when the program has such a test (`Boxing::any_has`). The
-//! slot answers `HAS_NO`, `HAS_YES` or `HAS_UNSUPPORTED` (a `TypeError`):
+//! Reflect"): one indirect call through slot 11 of the descriptor, `AnyHas (data, key: *string,
+//! symbol: ptr) -> u8` (`symbol`: the well-known symbol tested, whose member's name `key` is, which
+//! a record looks for among its symbol keys; null for any other key), present only when the program has such a test (`Boxing::any_has`). The
+//! slot answers `HAS_NO`, `HAS_YES`, `HAS_SYMBOL` (a member a well-known symbol names, kept as
+//! `[Symbol.iterator]`: there for the symbol, not for a string spelled so) or `HAS_UNSUPPORTED`
+//! (a `TypeError`):
 //!
 //! - a proxy: its `has` trap (`Proxy[PROXY_HAS]`, std/lang/proxy/index.velt), or the target's answer;
 //! - class instances and object types: their fields, methods and accessors, and what every
@@ -22,6 +25,7 @@ use super::any_glue::OBJECT_PROTO;
 use super::any_has_builtin::{ARRAY_PROTO, FN_OWN_UNKNOWN, FN_PROTO_NAMES, PROMISE_PROTO};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
@@ -31,11 +35,28 @@ pub(super) const SLOT_HAS: i128 = 11;
 const HAS_NO: i128 = 0;
 pub(super) const HAS_YES: i128 = 1;
 pub(super) const HAS_UNSUPPORTED: i128 = 2;
+/// Has the low bit of `HAS_YES`, which a test for a symbol's key reads.
+const HAS_SYMBOL: i128 = 3;
+
+/// The answer for the member named `name`.
+fn has_member(name: &str) -> i128 {
+    match name.starts_with("[Symbol.") {
+        true => HAS_SYMBOL,
+        false => HAS_YES,
+    }
+}
 
 impl FnLower<'_, '_> {
     /// `AnyHas`: `k in o` with a string key, or an `any` key (a number names an element by its
-    /// string). The key is evaluated before the object, as in JavaScript.
-    pub(super) fn any_has(&mut self, o: &hir::Expr, k: &hir::Expr) -> Operand {
+    /// string). The key is evaluated before the object, as in JavaScript. `kind` says more of the
+    /// key: a `bool` that a string there is one, not the name a symbol's member is kept under; a
+    /// `symbol` that the key names its member.
+    pub(super) fn any_has(
+        &mut self,
+        o: &hir::Expr,
+        k: &hir::Expr,
+        kind: Option<&hir::Expr>,
+    ) -> Operand {
         self.cx.note_any_has();
         let kt = self.sub(k.ty);
         let kv = self.expr(k);
@@ -43,6 +64,12 @@ impl FnLower<'_, '_> {
             return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         }
         let kp = self.place_of(kv, kt);
+        let symbol = kind.filter(|x| matches!(self.cx.kind(x.ty), TyKind::Symbol));
+        let string = kind.is_some() && symbol.is_none();
+        let symbol = match symbol {
+            Some(s) => self.expr(s),
+            None => cint(0, Ty::Ptr),
+        };
         let (data, desc) = self.any_receiver(o);
         if self.dead() {
             return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
@@ -96,8 +123,8 @@ impl FnLower<'_, '_> {
                 res
             },
         );
-        let args = vec![data, ka];
-        let st = self.any_slot(desc, SLOT_HAS, args, vec![Ty::Ptr; 2]);
+        let args = vec![data, ka, symbol];
+        let st = self.any_slot(desc, SLOT_HAS, args, vec![Ty::Ptr; 3]);
         let bad = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, st.clone(), cint(HAS_UNSUPPORTED, Ty::U8)),
@@ -108,6 +135,14 @@ impl FnLower<'_, '_> {
         self.panic_msg("TypeError: `in` through `any` is not supported for this value yet (#823)");
         self.terminate(Terminator::Unreachable);
         self.switch_to(ok);
+        let st = match string {
+            true => st,
+            // `HAS_YES` or `HAS_SYMBOL`.
+            false => self.rvalue_temp(
+                Ty::U8,
+                Rvalue::Binary(BinOp::BitAnd, st, cint(HAS_YES, Ty::U8)),
+            ),
+        };
         let yes = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, st, cint(HAS_YES, Ty::U8)),
@@ -141,24 +176,33 @@ impl FnLower<'_, '_> {
     }
 
     /// The body of the `has` slot (module docs) for `ty`.
-    pub(super) fn any_has_glue(&mut self, data: vir::Local, key: vir::Local, ty: TyId) {
+    pub(super) fn any_has_glue(
+        &mut self,
+        (data, key, symbol): (vir::Local, vir::Local, vir::Local),
+        ty: TyId,
+    ) {
         self.push_scope(super::ScopeKind::Block);
-        self.any_has_body(data, key, ty);
+        self.any_has_body((data, key, symbol), ty);
         self.scopes.pop();
     }
 
-    fn any_has_body(&mut self, data: vir::Local, key: vir::Local, ty: TyId) {
+    fn any_has_body(
+        &mut self,
+        (data, key, symbol): (vir::Local, vir::Local, vir::Local),
+        ty: TyId,
+    ) {
         if self.is_proxy(ty) {
             return self.proxy_has_body(data, key, ty);
         }
         if self.prelude_record(ty).is_some() {
+            self.any_has_record_symbol(data, symbol, ty);
             return self.any_has_record(data, key, ty);
         }
         if self.fn_props(ty) {
             return self.fn_prop_has(data, key, ty, HAS_YES, HAS_NO);
         }
         if let Some((d, _)) = self.plain_adt(ty) {
-            self.any_subclass_dispatch(Glue::AnyHas, ty, d, &[data, key]);
+            self.any_subclass_dispatch(Glue::AnyHas, ty, d, &[data, key, symbol]);
             return self.any_has_adt(data, key, ty, d);
         }
         match self.cx.kind(ty) {
@@ -168,28 +212,28 @@ impl FnLower<'_, '_> {
                 let n = Operand::Copy(proj(&arr, Proj::Field(1)));
                 let n = self.rvalue_temp(Ty::U64, Rvalue::Cast(n, Ty::U64));
                 // `length` first: the common test costs one comparison.
-                self.has_names(key, &["length"], HAS_YES);
+                self.has_known(key, &["length"]);
                 self.has_index_key(key, n, HAS_YES, HAS_NO);
-                self.has_names(key, ARRAY_PROTO, HAS_YES);
-                self.has_names(key, &OBJECT_PROTO, HAS_YES);
+                self.has_known(key, ARRAY_PROTO);
+                self.has_known(key, &OBJECT_PROTO);
                 self.ret_status(HAS_NO);
             }
             TyKind::Tuple(es) => {
-                self.has_names(key, &["length"], HAS_YES);
+                self.has_known(key, &["length"]);
                 self.has_index_key(key, cint(es.len() as i128, Ty::U64), HAS_YES, HAS_NO);
-                self.has_names(key, ARRAY_PROTO, HAS_YES);
-                self.has_names(key, &OBJECT_PROTO, HAS_YES);
+                self.has_known(key, ARRAY_PROTO);
+                self.has_known(key, &OBJECT_PROTO);
                 self.ret_status(HAS_NO);
             }
             TyKind::FnPtr { .. } | TyKind::Closure(_) => {
-                self.has_names(key, FN_PROTO_NAMES, HAS_YES);
+                self.has_known(key, FN_PROTO_NAMES);
                 self.has_names(key, FN_OWN_UNKNOWN, HAS_UNSUPPORTED);
-                self.has_names(key, &OBJECT_PROTO, HAS_YES);
+                self.has_known(key, &OBJECT_PROTO);
                 self.ret_status(HAS_NO);
             }
             TyKind::Promise(..) => {
-                self.has_names(key, PROMISE_PROTO, HAS_YES);
-                self.has_names(key, &OBJECT_PROTO, HAS_YES);
+                self.has_known(key, PROMISE_PROTO);
+                self.has_known(key, &OBJECT_PROTO);
                 self.ret_status(HAS_NO);
             }
             TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Symbol => {
@@ -242,8 +286,7 @@ impl FnLower<'_, '_> {
                     if let Some(Proj::Field(x)) = flag.proj.last_mut() {
                         *x = slot;
                     }
-                    let st = self.rvalue_temp(Ty::U8, Rvalue::Cast(Operand::Copy(flag), Ty::U8));
-                    self.terminate(Terminator::Return(st));
+                    self.ret_present(Operand::Copy(flag), &prop);
                 }
                 // Another optional field is there while it holds a value, as `Object.keys`
                 // lists it (it cannot tell "absent" from a present `undefined`).
@@ -262,10 +305,9 @@ impl FnLower<'_, '_> {
                     } else {
                         cint(1, Ty::Bool)
                     };
-                    let st = self.rvalue_temp(Ty::U8, Rvalue::Cast(present, Ty::U8));
-                    self.terminate(Terminator::Return(st));
+                    self.ret_present(present, &prop);
                 }
-                _ => self.ret_status(HAS_YES),
+                _ => self.ret_status(has_member(&prop)),
             }
             self.switch_to(next);
         }
@@ -283,7 +325,7 @@ impl FnLower<'_, '_> {
                 continue;
             }
             let next = self.on_key(key, &m.name);
-            self.ret_status(HAS_YES);
+            self.ret_status(has_member(&m.name));
             self.switch_to(next);
         }
         if let Some(b) = builtin {
@@ -293,15 +335,66 @@ impl FnLower<'_, '_> {
                 let n = self.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(n), Ty::U64));
                 self.has_index_key(key, n, HAS_YES, HAS_NO);
             }
-            self.has_names(key, b.names, HAS_YES);
-            self.has_names(key, b.extra, HAS_YES);
+            self.has_known(key, b.names);
+            self.has_known(key, b.extra);
         }
+        // A key the object has that its type lacks (extra_keys.rs).
+        self.extras_has((data, key), ty, HAS_YES);
         // A property `defineProperty` added (any_added_props.rs).
         if self.added_props() {
             self.added_has(data, key, HAS_YES);
         }
-        self.has_names(key, &OBJECT_PROTO, HAS_YES);
+        self.has_known(key, &OBJECT_PROTO);
         self.ret_status(HAS_NO)
+    }
+
+    /// The answer for each of `names` when `key` is it; on in a new block if it is none.
+    pub(super) fn has_known(&mut self, key: vir::Local, names: &[&str]) {
+        for name in names {
+            self.has_names(key, &[name], has_member(name));
+        }
+    }
+
+    /// The answer for the optional member `name`, there while the boolean `present` holds.
+    fn ret_present(&mut self, present: Operand, name: &str) {
+        let mut st = self.rvalue_temp(Ty::U8, Rvalue::Cast(present, Ty::U8));
+        let there = has_member(name);
+        if there != HAS_YES {
+            st = self.rvalue_temp(Ty::U8, Rvalue::Binary(BinOp::Mul, st, cint(there, Ty::U8)));
+        }
+        self.terminate(Terminator::Return(st));
+    }
+
+    /// `s in r` for a `Record<string, V>` when `symbol` holds a symbol: whether it has that symbol
+    /// key (std's `recordSymbolIn`; none where the program has no symbol keys). On in a new block
+    /// for any other key.
+    fn any_has_record_symbol(&mut self, data: vir::Local, symbol: vir::Local, ty: TyId) {
+        let Some((k, v)) = self.prelude_record(ty) else {
+            super::ice("record")
+        };
+        if !matches!(self.cx.kind(k), TyKind::Str) {
+            return;
+        }
+        let s = Operand::Copy(Place::local(symbol));
+        let none = cint(0, Ty::Ptr);
+        let named = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, s.clone(), none));
+        let (sym, next) = (self.new_block(), self.new_block());
+        self.branch(named, sym, next);
+        self.switch_to(sym);
+        let hook =
+            &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_symbol_in];
+        if self.cx.std_hook_if_loaded(&hook.qualified()).is_none() {
+            self.ret_status(HAS_NO);
+        } else {
+            let this = self.any_this(data, ty);
+            let r = ty::Record::arg(this);
+            let v = hooks::record_symbol_in(self, [v], r, ty::Symbol::arg(s))
+                .emit(self)
+                .op();
+            let st = self.rvalue_temp(Ty::U8, Rvalue::Cast(v, Ty::U8));
+            self.terminate(Terminator::Return(st));
+        }
+        self.switch_to(next);
     }
 
     /// `key in r` for a `Record<string, V>`: its `[RECORD_IN_ANY]` (its entries, and what it inherits

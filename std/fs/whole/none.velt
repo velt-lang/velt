@@ -22,7 +22,14 @@ export function readText(c: readonly u8[], path: string): Done<string> {
   return unsupported("open", path);
 }
 
-export function writeText(c: readonly u8[], path: string, data: string, append: bool): Done<bool> {
+export function writeRange(
+  c: readonly u8[],
+  path: string,
+  bytes: readonly u8[],
+  start: usize,
+  end: usize,
+  append: bool,
+): Done<bool> {
   return unsupported("open", path);
 }
 

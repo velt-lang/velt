@@ -95,6 +95,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
 fn analyze_after_bodies(cx: &mut ctx::Ctx) {
+    crate::any_defaults::method_calls::generic_entries(cx);
     generated_phase(cx);
     analyze_after_phase(cx);
 }
@@ -173,6 +174,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     let before = error_count(cx);
     generated::bind::fix_modes(cx);
     units::app_reads_shared(cx);
+    crate::gpu::share_params(cx);
     timings::pass("ownership_passes", || ownership_passes(cx));
     if cx.fn_sites.again() {
         return;
@@ -188,6 +190,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     cx.copies_checked = true;
     timings::pass("fn_hiding::check", || crate::fn_hiding::check(cx));
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
+    timings::pass("gpu::check", || crate::gpu::check(cx));
     cx.module_slots = module_state::order(cx);
     // Over the std code the program has, in one context too (`lazy_std::program_walk`, #5128).
     timings::pass("module_state::check_locked_access", || {
@@ -245,7 +248,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("atomic_copies::check", || atomic_copies::check(cx));
     timings::pass("thread_locals::check", || thread_locals::check(cx));
     timings::pass("ownership::box_cells", || {
-        ownership::box_cells(cx, &moved.boxed, &moved.per_iteration)
+        ownership::box_cells(cx, &moved.boxed)
     });
     timings::pass("ownership::check_exclusive", || {
         ownership::check_exclusive(cx)

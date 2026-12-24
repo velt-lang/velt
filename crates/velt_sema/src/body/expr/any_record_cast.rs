@@ -18,12 +18,12 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, Intrinsic, TyId};
 
 impl FnCx<'_, '_> {
-    /// `x` of the receiver `x as Record<K, V>` on an `any` `x`, and `V`; `None` for any other
-    /// receiver (nothing is checked then).
+    /// `x` of the receiver `x as Record<K, V>` on an `any` `x`, the record type and `V`; `None`
+    /// for any other receiver (nothing is checked then).
     pub(super) fn any_as_record<'e>(
         &mut self,
         object: &'e ast::Expr,
-    ) -> Option<(&'e ast::Expr, TyId)> {
+    ) -> Option<(&'e ast::Expr, TyId, TyId)> {
         let ast::ExprKind::Cast { expr, ty } = &strip_parens(object).kind else {
             return None;
         };
@@ -39,7 +39,8 @@ impl FnCx<'_, '_> {
         let t = self.trial_type(expr)?;
         // An `object` too (`(obj as Record<string, T>)[key]` with `obj: object`, #930): it holds
         // an object, read as an `any` reads it.
-        matches!(self.cx.dynamic(t), Some(Dynamic::Any | Dynamic::Object)).then_some((&**expr, v))
+        matches!(self.cx.dynamic(t), Some(Dynamic::Any | Dynamic::Object))
+            .then_some((&**expr, target, v))
     }
 
     /// The assignment target `(x as Record<K, V>)[k]` / `.name` on an `any` `x`: `x` as the
@@ -48,7 +49,7 @@ impl FnCx<'_, '_> {
         &mut self,
         object: &ast::Expr,
     ) -> Option<Option<super::assign::AssignTarget>> {
-        let (x, v) = self.any_as_record(object)?;
+        let (x, _, v) = self.any_as_record(object)?;
         let obj = self.record_receiver(x);
         match self.dynamic_write_receiver(obj) {
             Ok(d) => Some(d.map(|d| super::assign::AssignTarget::Dynamic(d, Some(v)))),
@@ -70,16 +71,23 @@ impl FnCx<'_, '_> {
         self.any_as_record_read(object, key, optional, exp, want, span)
     }
 
-    /// `(x as Record<K, V>)[k]` read on an `any` `x` (`any_as_record_read`).
+    /// `(x as Record<K, V>)[k]` (`?.[k]`: `optional`) read on an `any` `x` (`any_as_record_read`).
     pub(super) fn any_as_record_index(
         &mut self,
         object: &ast::Expr,
-        index: &ast::Expr,
+        (index, optional): (&ast::Expr, bool),
         exp: Option<TyId>,
         want: Want,
         span: Span,
     ) -> Option<hir::Expr> {
-        self.any_as_record_read(object, AnyRecordKey::Index(index), false, exp, want, span)
+        self.any_as_record_read(
+            object,
+            AnyRecordKey::Index(index),
+            optional,
+            exp,
+            want,
+            span,
+        )
     }
 
     /// `(x as Record<K, V>)[k]` / `.name` read on an `any` `x` (module docs); `None` for another
@@ -96,11 +104,26 @@ impl FnCx<'_, '_> {
         if want == Want::BorrowMut {
             return None;
         }
-        let (x, v) = self.any_as_record(object)?;
+        let (x, record, v) = self.any_as_record(object)?;
+        // A required named member next to the index signature (`{ n: number } & Record<string,
+        // unknown>`) reads as its own type.
+        let named = match &key {
+            AnyRecordKey::Name(prop) => Some(prop.name.clone()),
+            AnyRecordKey::Index(index) => self.view_key(record, index).map(|k| k.name),
+        };
+        let member = named.and_then(|n| self.cx.record_view_member(record, &n));
+        // `(x as R)?.n` also gives `undefined` for an `x` that is missing.
+        let member = match (member, optional) {
+            (Some(m), true) => Some(self.cx.ty.option_of(m, hir::Nothing::Undefined)),
+            (m, _) => m,
+        };
         let read = match (key, optional) {
-            // `(x as Record<K, V>)?.name`: `x?.name` on the `any`.
+            // `(x as Record<K, V>)?.name`: `x?.name` on the `any` (`?.[k]` too).
             (AnyRecordKey::Name(prop), true) if self.trial_type(x) == self.any_ty() => {
                 self.member(x, prop, true, None, want, span)
+            }
+            (AnyRecordKey::Index(index), true) if self.trial_type(x) == self.any_ty() => {
+                self.index_expr(x, index, true, None, want, span)
             }
             (_, true) => return None,
             (AnyRecordKey::Index(index), false) => {
@@ -123,11 +146,14 @@ impl FnCx<'_, '_> {
         // returning `T`, as TypeScript types the read): a missing key is then a `TypeError` at
         // the read.
         let ty = match self.cx.dynamic(v) {
+            _ if member.is_some() => member.unwrap_or(v),
             Some(_) => v,
             None if exp == Some(v) => v,
             None => self.cx.ty.option_of(v, hir::Nothing::Undefined),
         };
-        Some(self.intrinsic(Intrinsic::AnyTo, vec![read], ty, span))
+        let h = self.intrinsic(Intrinsic::AnyTo, vec![read], ty, span);
+        self.note_element_cast(&h);
+        Some(h)
     }
 
     /// `x` of `x as Record<K, V>`, checked, as the `any` whose members are read or written: an

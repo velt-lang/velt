@@ -99,18 +99,7 @@ export class AesGcm implements Aead {
    * throws `CryptoError`, before writing anything, unless `start <= end` and the tag fits in `buf`.
    */
   sealInPlace(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize) {
-    checkNonce(nonce);
-    checkSealRange("AES-GCM", buf, start, end);
-    gcmCheckLength((end - start) as u64);
-    if (this.keys.length > 0) {
-      this.sealOnInstructions(nonce, aad, buf, start, end);
-      return;
-    }
-    aesCtrInPlace(this.skey, this.q, this.ks, nonce, 2, buf, start, end);
-    this.tag(nonce, aad, buf, start, end);
-    for (let i: usize = 0; i < 16; i++) {
-      buf[end + i] = this.block[i];
-    }
+    gcmSealRange(this, nonce, aad, buf, start, end);
   }
 
   /**
@@ -119,22 +108,7 @@ export class AesGcm implements Aead {
    * `start <= end <= buf.length`.
    */
   openInPlace(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize): bool {
-    checkNonce(nonce);
-    checkOpenRange("AES-GCM", buf, start, end);
-    if (end < start + 16) {
-      return false;
-    }
-    const n = end - 16;
-    gcmCheckLength((n - start) as u64);
-    if (this.keys.length > 0) {
-      return this.openOnInstructions(nonce, aad, buf, start, n);
-    }
-    this.tag(nonce, aad, buf, start, n);
-    if (!tagMatches(this.block, buf, n)) {
-      return false;
-    }
-    aesCtrInPlace(this.skey, this.q, this.ks, nonce, 2, buf, start, n);
-    return true;
+    return gcmOpenRange(this, nonce, aad, buf, start, end);
   }
 
   // `sealInPlace` on the instructions (only with `keys`, which the constructor makes where the CPU
@@ -183,6 +157,64 @@ export class AesGcm implements Aead {
     g.digestInto(lens, 0);
     aesCtrInPlace(this.skey, this.q, this.ks, nonce, 1, lens, 0, 16);
   }
+}
+
+/**
+ * `AesGcm.sealInPlace`, as this class does it. TLS's records call this, not the
+ * method: what a method of `Aead` throws includes the errors of a program's own `Aead`
+ * (velt/net/tls/record_cipher).
+ */
+export function gcmSealRange(
+  aead: AesGcm,
+  nonce: u8[],
+  aad: u8[],
+  buf: u8[],
+  start: usize,
+  end: usize,
+): void throws CryptoError {
+  checkNonce(nonce);
+  checkSealRange("AES-GCM", buf, start, end);
+  gcmCheckLength((end - start) as u64);
+  if (aead.keys.length > 0) {
+    aead.sealOnInstructions(nonce, aad, buf, start, end);
+    return;
+  }
+  aesCtrInPlace(aead.skey, aead.q, aead.ks, nonce, 2, buf, start, end);
+  aead.tag(nonce, aad, buf, start, end);
+  for (let i: usize = 0; i < 16; i++) {
+    buf[end + i] = aead.block[i];
+  }
+}
+
+/**
+ * `AesGcm.openInPlace`, as this class does it. TLS's records call this, not the
+ * method: what a method of `Aead` throws includes the errors of a program's own `Aead`
+ * (velt/net/tls/record_cipher).
+ */
+export function gcmOpenRange(
+  aead: AesGcm,
+  nonce: u8[],
+  aad: u8[],
+  buf: u8[],
+  start: usize,
+  end: usize,
+): bool throws CryptoError {
+  checkNonce(nonce);
+  checkOpenRange("AES-GCM", buf, start, end);
+  if (end < start + 16) {
+    return false;
+  }
+  const n = end - 16;
+  gcmCheckLength((n - start) as u64);
+  if (aead.keys.length > 0) {
+    return aead.openOnInstructions(nonce, aad, buf, start, n);
+  }
+  aead.tag(nonce, aad, buf, start, n);
+  if (!tagMatches(aead.block, buf, n)) {
+    return false;
+  }
+  aesCtrInPlace(aead.skey, aead.q, aead.ks, nonce, 2, buf, start, n);
+  return true;
 }
 
 function checkNonce(nonce: u8[]) {

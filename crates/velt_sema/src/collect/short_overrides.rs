@@ -30,7 +30,7 @@ pub(super) fn takes_first(
     (m, mp): (DefId, &[TyId]),
     (b, bp): (DefId, &[TyId]),
 ) -> Option<usize> {
-    if mp.len() >= bp.len() || !cx.same_tys(mp, &bp[..mp.len()]) {
+    if mp.len() >= bp.len() || !cx.same_params(mp, &bp[..mp.len()]) {
         return None;
     }
     // A result of `this`: only where both hand back their receiver (`crate::hand_back`), so the
@@ -59,7 +59,7 @@ pub(super) fn implements_first(
     (m, mp): (DefId, &[TyId]),
     (im, want): (&IfaceMethod, &[TyId]),
 ) -> Option<usize> {
-    if mp.len() >= want.len() || !cx.same_tys(mp, &want[..mp.len()]) {
+    if mp.len() >= want.len() || !cx.same_params(mp, &want[..mp.len()]) {
         return None;
     }
     let class = (cx.fn_info(m).owner.and_then(|o| cx.adt(o))).is_some();
@@ -112,18 +112,7 @@ pub(super) fn adapter(
     (entry, take): (u32, usize),
 ) -> DefId {
     let owner_args = base.owner_args();
-    let (name, params, ret) = {
-        let info = cx.fn_info(base.def());
-        let short = info.name.rsplit('.').next().unwrap_or("").to_string();
-        (short, info.params.clone(), info.ret)
-    };
-    let params = (params.into_iter())
-        .map(|mut p| {
-            p.ty = cx.subst(p.ty, &owner_args);
-            p.default = None;
-            p
-        })
-        .collect();
+    let ret = cx.fn_info(base.def()).ret;
     // A result the base method takes from its body is not known yet: given once it is.
     let pending = super::ret_infer::is_pending(cx, base.def());
     let ret = match (pending, hands_back(cx, base.def())) {
@@ -133,13 +122,49 @@ pub(super) fn adapter(
         (false, false) => cx.subst(ret, &owner_args),
     };
     let pending = pending && !hands_back(cx, base.def());
+    let def = forwarding(cx, d, m, base, (entry, take), ret);
+    if pending {
+        cx.ret_checks.push(RetCheck {
+            def,
+            args: vec![],
+            want: RetWant::Given(base.def(), owner_args),
+            span: Host::adt(cx, d).span,
+            message: String::new(),
+        });
+    }
+    def
+}
+
+/// A method of class `d` with the parameters of `base` and result `ret` that calls slot `entry`,
+/// which method `m` fills, with the first `take` of them.
+pub(super) fn forwarding(
+    cx: &mut Ctx,
+    d: DefId,
+    m: DefId,
+    base: &Found,
+    (entry, take): (u32, usize),
+    ret: TyId,
+) -> DefId {
+    let owner_args = base.owner_args();
+    let (name, params) = {
+        let info = cx.fn_info(base.def());
+        let short = info.name.rsplit('.').next().unwrap_or("").to_string();
+        (short, info.params.clone())
+    };
+    let params = (params.into_iter())
+        .map(|mut p| {
+            p.ty = cx.subst(p.ty, &owner_args);
+            p.default = None;
+            p
+        })
+        .collect();
     let n = cx.adt(d).map_or(0, |a| a.generics.len());
     let self_args: Vec<TyId> = (0..n as u32).map(|i| cx.ty.param(i)).collect();
     let self_ty = cx.ty.intern(TyKind::Adt(d, self_args));
     let qual = cx.adt(d).map(|a| a.qual_name.clone()).unwrap_or_default();
     let mutates = (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut);
     let host = Host::adt(cx, d);
-    let def = synth_method(
+    synth_method(
         cx,
         &host,
         self_ty,
@@ -152,15 +177,5 @@ pub(super) fn adapter(
             def: m,
             take,
         },
-    );
-    if pending {
-        cx.ret_checks.push(RetCheck {
-            def,
-            args: vec![],
-            want: RetWant::Given(base.def(), owner_args),
-            span: host.span,
-            message: String::new(),
-        });
-    }
-    def
+    )
 }

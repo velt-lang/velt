@@ -358,6 +358,30 @@ mod tests {
         );
     }
 
+    /// The golden workflow's build job gets the pinned zig from the cache like its shards: without
+    /// it, `check` downloads zig on every run ([`provide`]).
+    #[test]
+    fn the_golden_build_has_the_pinned_zig() {
+        let text = std::fs::read_to_string(root().join(".github/workflows/queue-goldens.yml"))
+            .expect("queue-goldens.yml")
+            .replace("\r\n", "\n");
+        for (job, next, runs) in [
+            ("\n  build:\n", "\n  shard:\n", "--pack golden.tar\n"),
+            (
+                "\n  shard:\n",
+                "\n  wasm-shard:\n",
+                "--archive golden.tar\n",
+            ),
+        ] {
+            let body = text.split(job).nth(1).expect(job);
+            let body = body.split(next).next().unwrap_or_default();
+            let zig = body.find("- uses: ./.github/actions/zig\n        if: inputs.zig");
+            let zig = zig.unwrap_or_else(|| panic!("{job:?} has no zig step"));
+            let check = body.find(runs).expect("the check step");
+            assert!(zig < check, "{job:?}: zig comes after the check");
+        }
+    }
+
     /// Each program outside `packages/` that depends on a package with C `sources` is a
     /// benchmark (`bench_programs`) or one of the [`DEPENDENTS`].
     #[test]

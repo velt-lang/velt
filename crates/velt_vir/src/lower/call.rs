@@ -43,7 +43,7 @@ impl FnLower<'_, '_> {
                     }
                     // A `TypeError` of `Proxy` or `Reflect` a `catch` here takes
                     // (fault_variants.rs).
-                    if let Some(v) = self.fault_variant_call(*def, &f.name, args) {
+                    if let Some(v) = self.fault_variant_call(*def, &targs, &f.name, args) {
                         return v;
                     }
                     let v = self.call_def(*def, targs, vec![], args);
@@ -74,7 +74,12 @@ impl FnLower<'_, '_> {
                     .first()
                     .unwrap_or_else(|| ice("method call without receiver"));
                 let recv_ty = self.sub(recv.ty);
-                if let Some(slot) = self.dyn_slot_for(*iface, *slot, recv_ty) {
+                let iargs: Vec<TyId> = iface_args.iter().map(|&t| self.sub(t)).collect();
+                let own = self.cx.dyn_own_impl(*iface, &iargs, recv_ty);
+                if let Some(slot) = (!own)
+                    .then(|| self.dyn_slot_for(*iface, *slot, recv_ty))
+                    .flatten()
+                {
                     // An interface value instantiating a type parameter bound by an
                     // interface its interface is or extends (#1368): through its table.
                     return self.call_dyn(slot, method_type_args, args, ty, transfer);
@@ -100,7 +105,6 @@ impl FnLower<'_, '_> {
                     // A typed proxy's field written, its trap's error routed.
                     return v;
                 }
-                let iargs: Vec<TyId> = iface_args.iter().map(|&t| self.sub(t)).collect();
                 let (def, mut targs) = self.resolve_param_method(*iface, &iargs, *slot, recv_ty);
                 // A generic method's own type args follow its owner's.
                 targs.extend(method_type_args.iter().map(|&t| self.sub(t)));
@@ -120,6 +124,8 @@ impl FnLower<'_, '_> {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params[pre.len()..].iter().map(|p| p.mode).collect();
         let (ret, throws) = self.cx.call_sig(f);
+        let lent = self.frozen_shares_lent(args, &modes);
+        let args = lent.as_deref().unwrap_or(args);
         // Frozen counted arguments and counted tables go to an instance that never counts them.
         let tables = self.table_mask(f, &modes, args, pre.len());
         let frozen = self.frozen_mask(&modes, args, pre.len()) | tables;
@@ -209,6 +215,7 @@ impl FnLower<'_, '_> {
         let throws = throws.map(|e| self.cx.subst(e, &targs));
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
+        let routed = self.record_routed(def, &modes, args, &argv, ret);
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
@@ -218,6 +225,7 @@ impl FnLower<'_, '_> {
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             false => self.finish_call(callee, argv, ret, throws),
         };
+        let r = self.record_routed_join(routed, r, ret);
         if let Some(join) = view_sort {
             self.goto(join);
             self.switch_to(join);
@@ -421,7 +429,7 @@ impl FnLower<'_, '_> {
                     let reg = self
                         .arg_reg(callee, a.ty, *mode)
                         .unwrap_or_else(|| ice("reg"));
-                    let v = self.consume_read(a);
+                    let v = self.copy_arg(a);
                     let ops = self.reg_arg(v, &reg);
                     argv.extend(ops);
                     in_reg.push(i);
@@ -435,7 +443,7 @@ impl FnLower<'_, '_> {
                     // A fresh copy the callee now owns (Owned) or only reads (Copy structs).
                     let v = match mode {
                         PassMode::Owned => self.owned_arg(a),
-                        _ => self.consume_read(a),
+                        _ => self.copy_arg(a),
                     };
                     let tmp = self.copy_to_temp(v, t);
                     if *mode == PassMode::Owned {
@@ -450,8 +458,11 @@ impl FnLower<'_, '_> {
                     argv.push(self.pending_scalar(v, a.ty, later, &mut pending));
                 }
                 (_, m) => {
-                    let v = match m {
-                        PassMode::Borrow | PassMode::BorrowMut if how != Stabilize::No => {
+                    // A `Copy` parameter's tuple that is a counted object (boxing/tuples.rs) is
+                    // lent, as an object is.
+                    let lent = *m != PassMode::Copy || self.needs_drop(a.ty);
+                    let v = match how {
+                        _ if lent && how != Stabilize::No => {
                             let share = how != Stabilize::Facts;
                             let reach = self.arg_reach(how, args, modes, i, changed);
                             let v = self.stable_borrow_in(a, &args[i + 1..], share, reach);
@@ -516,6 +527,19 @@ impl FnLower<'_, '_> {
     /// argument (or the receiver: `receiver_mut`) is borrowed mutably, so no pointer argument
     /// aliases a `noalias` one. `transfer` (the call starts a spawned task): each argument is a
     /// copy for the task (transfer.rs).
+    /// The aggregate `a` for a `Copy` parameter, which only reads it: a share of a counted tuple
+    /// in it is this scope's.
+    fn copy_arg(&mut self, a: &hir::Expr) -> Operand {
+        let v = self.consume_read(a);
+        match self.dead() || !self.needs_drop(a.ty) {
+            true => v,
+            false => {
+                let ty = self.sub(a.ty);
+                self.own_value(v, ty)
+            }
+        }
+    }
+
     pub(super) fn borrow_args(
         &mut self,
         args: &[hir::Expr],

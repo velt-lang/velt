@@ -256,6 +256,9 @@ fn own_start(cx: &mut Ctx, d: DefId, v: &mut Visited, stack: &mut Vec<Frame>) ->
     // known yet; count what it threw in the previous check, when the program is checked again
     // for it (`Ctx::recursion_found_late`).
     let in_progress = f.state == BodyState::InProgress;
+    if in_progress {
+        crate::body::recheck::read_throws(cx, d);
+    }
     crate::body::ensure_body(cx, d);
     let Some(f) = cx.try_fn(d) else {
         return Started::Known(None);

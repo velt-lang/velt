@@ -47,7 +47,8 @@ function main(): void {
 }
 "#;
 
-/// std's string hooks `f` calls, as `"append"` or `"concat"`: the prebuilt entry
+/// std's string hooks `f` calls, as `"append"` (`strAppend`, or `strPushText`/`strPushByte` for a literal) or
+/// `"concat"`: the prebuilt entry
 /// (`velt_hook_str_append`) or std's function (`strAppend`, mangled).
 fn calls<'a>(v: &'a vir::Program, f: &'a vir::Function) -> Vec<&'static str> {
     f.blocks
@@ -67,6 +68,8 @@ fn calls<'a>(v: &'a vir::Program, f: &'a vir::Function) -> Vec<&'static str> {
             "velt_hook_str_append" => Some("append"),
             "velt_hook_str_concat" => Some("concat"),
             _ if s.contains("strAppend") => Some("append"),
+            // A literal appended inline (#5378) calls `strPushText` when it can't be.
+            _ if s.contains("strPushText") || s.contains("strPushByte") => Some("append"),
             _ if s.contains("strConcat") => Some("concat"),
             _ => None,
         })

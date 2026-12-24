@@ -196,8 +196,12 @@ impl FnLower<'_, '_> {
                 self.binop(*op, l, r, lhs.ty, e.ty)
             }
             K::Logical { op, lhs, rhs } => self.logical(*op, lhs, rhs),
-            K::Assign { place, value } => self.with_view_writes(|lw| lw.assign_expr(place, value)),
+            K::Assign { place, value } => {
+                self.refuse_tuple_rest_write(place);
+                self.with_view_writes(|lw| lw.assign_expr(place, value))
+            }
             K::CompoundAssign { op, place, value } => {
+                self.refuse_tuple_rest_write(place);
                 self.with_view_writes(|lw| lw.compound_assign(*op, place, value))
             }
             K::Call {
@@ -213,7 +217,7 @@ impl FnLower<'_, '_> {
             }
             K::Call { callee, args } => {
                 // `super.m(args)` (`Program::super_calls`), taken by `call_def`.
-                let sup = self.cx.hir.super_calls.contains(&e.span);
+                let sup = self.cx.hir.super_calls().contains(&e.span);
                 let prev = std::mem::replace(&mut self.super_call, sup);
                 let v = self.call_value(callee, args, e.ty);
                 self.super_call = prev;
@@ -249,9 +253,15 @@ impl FnLower<'_, '_> {
             K::AdtLit {
                 fields,
                 converted: c @ (hir::Conversion::Copy | hir::Conversion::ProxyOnly),
+                spread,
                 ..
-            } => self.converted_lit(e.ty, fields, *c == hir::Conversion::ProxyOnly),
-            K::AdtLit { fields, .. } => self.adt_lit(e.ty, fields, Some(e.span)),
+            } => {
+                let lit = (&fields[..], (e.span, spread.as_deref()));
+                self.converted_lit(e.ty, lit, *c == hir::Conversion::ProxyOnly)
+            }
+            K::AdtLit { fields, spread, .. } => {
+                self.adt_lit(e.ty, fields, (e.span, spread.as_deref()))
+            }
             K::Variant { variant, args, .. } => self.variant(e.ty, *variant, args),
             K::ArrayLit(es) => self.array_lit(es, e.ty),
             // Evaluated as the `ArrayLit` it stands for (a module constant read where it is not
@@ -321,7 +331,7 @@ impl FnLower<'_, '_> {
         let hir::Def::Global(g) = self.cx.hir.def(d) else {
             ice(format_args!("global reference to a non-global ({})", d.0))
         };
-        if self.cx.hir.unchecked.contains(&d) {
+        if self.cx.hir.unchecked().contains(&d) {
             ice(format_args!(
                 "`{}` was left unchecked: no checked code reaches it",
                 g.name
@@ -429,10 +439,7 @@ impl FnLower<'_, '_> {
                 args,
             } => {
                 let t = self.sub(args.first()?.ty);
-                Some(matches!(
-                    self.cx.kind(t),
-                    velt_sema::hir::TyKind::Option(..)
-                ))
+                Some(self.holds_nothing(t))
             }
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::IsExactClass),
@@ -461,6 +468,15 @@ impl FnLower<'_, '_> {
             } => {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic_or_class(t))
+            }
+            // `recordShapedIs` outside the shaped types (record_shaped.rs): their records are
+            // never shaped, and the shaped paths are not lowered.
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::RecordShapedIs),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                (!self.cx.record_shaped(t)).then_some(false)
             }
             hir::ExprKind::Unary {
                 op: hir::UnOp::Not,
@@ -555,7 +571,10 @@ impl FnLower<'_, '_> {
         self.block_stmts(b);
         let t = self.vty(ty);
         let value = match &b.value {
-            Some(v) if t != Ty::Unit => Some(self.consume(v)),
+            Some(v) if t != Ty::Unit => {
+                self.note_block_share(v);
+                Some(self.consume(v))
+            }
             Some(v) => {
                 self.expr_stmt(v);
                 None
@@ -573,6 +592,41 @@ impl FnLower<'_, '_> {
         self.pop_scope();
         let ty = self.sub(ty);
         self.owned_result(res, ty)
+    }
+
+    /// The value `v` of a block, read out of a place that keeps it (`c ??= v` as a value), is a
+    /// second name for what the place holds. A type with nothing to drop is copied without a
+    /// share, so it is noted here (`N | null` with `N = { n: number }` is one counted object where
+    /// the program compares it, #5602).
+    fn note_block_share(&mut self, v: &hir::Expr) {
+        if self.kept_after(v) {
+            let ty = self.sub(v.ty);
+            self.cx.note_share(ty);
+        }
+    }
+
+    /// Is `v` read out of a field, an element or a variable that keeps its value? Also in a
+    /// checked read, `match (c) { Some(p) => p, None => panic }`: what a closure captured is read
+    /// so (#6036). A variable of the block itself gives its value away (`UseMode::Move`).
+    fn kept_after(&self, v: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        let root = root_read(v);
+        match &root.kind {
+            K::Local(id, mode) => {
+                matches!(mode, UseMode::Borrow | UseMode::BorrowMut)
+                    || self.info[id.0 as usize].in_cell
+            }
+            K::Field { .. } | K::Index { .. } | K::Global(_) => true,
+            K::Match { scrutinee, arms } => {
+                let kept = self.kept_after(scrutinee);
+                (arms.iter()).any(|a| match &root_read(&a.body).kind {
+                    K::Local(..) => kept,
+                    _ => self.kept_after(&a.body),
+                })
+            }
+            K::If { then, els, .. } => self.kept_after(then) || self.kept_after(els),
+            _ => false,
+        }
     }
 
     /// A join/result temp: registered for dropping in the enclosing scope if it owns resources.
@@ -721,5 +775,18 @@ impl FnLower<'_, '_> {
         db.fields
             .iter()
             .all(|f| da.fields.iter().any(|g| g.name == f.name))
+    }
+}
+
+/// `e` without the casts and unwraps around the place it reads.
+fn root_read(e: &hir::Expr) -> &hir::Expr {
+    use hir::ExprKind as K;
+    match &e.kind {
+        K::UnwrapSome(x, _)
+        | K::UnwrapVariant { expr: x, .. }
+        | K::Cast(x)
+        | K::Upcast(x)
+        | K::Downcast(x) => root_read(x),
+        _ => e,
     }
 }

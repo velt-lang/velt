@@ -54,6 +54,12 @@ impl FnLower<'_, '_> {
                 let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(s.clone())));
                 self.assign(d.clone(), Rvalue::Use(obj.clone()));
                 let done = self.new_block();
+                self.extras_split((s, ty), done, |lw, src, tag, any| {
+                    let vt = lw.cx.ty(any);
+                    let out = Place::local(lw.temp(vt));
+                    lw.clone_into(src, out.clone(), any);
+                    lw.extras_put_back(d, out, tag);
+                });
                 let nn = self.non_null(obj.clone());
                 self.when(nn, done);
                 let new = if self.cx.has_header(dd) {
@@ -351,7 +357,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let name = format!("{MAP}.rehashCopied");
-        let found = self.cx.hir.defs.iter().position(|x| match x {
+        let found = self.cx.hir.all_defs().iter().position(|x| match x {
             hir::Def::Fn(f) => f.name == name && f.self_ty.is_some(),
             _ => false,
         });

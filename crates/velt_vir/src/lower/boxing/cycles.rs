@@ -447,7 +447,7 @@ impl Cx<'_> {
     /// its arguments, bound by matching the implementation's type against `t` or a base of it
     /// (callee.rs `impl_method`).
     fn impl_iface_ty(&mut self, index: u32, t: TyId) -> TyId {
-        let imp = &self.hir.impls[index as usize];
+        let imp = self.hir.imp(index);
         let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
         let iface_args = imp.iface_args.clone();
         let mut binds = vec![None; generics as usize];
@@ -500,7 +500,7 @@ impl Cx<'_> {
                 out.extend(tys.into_iter().map(Node::Ty));
                 // A function's properties (`f.self = f` through `any`) are `any` values its
                 // environment owns (std/lang/hooks/fn_props.velt).
-                if self.boxing.fn_props {
+                if self.boxing.fn_props.get() {
                     out.push(Node::Dynamics);
                 }
             }

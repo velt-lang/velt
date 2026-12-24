@@ -90,6 +90,9 @@ impl FnCx<'_, '_> {
         let Some(view) = hint.filter(|t| self.cx.record_view(*t).is_some()) else {
             return self.record_literal(d, k, v, props, span);
         };
+        // Members whose type the call still infers (`value({ v: "s" })` for an `O<T>`): what the
+        // literal gives them.
+        let mut given: Vec<(String, TyId)> = vec![];
         let pre = props
             .iter()
             .map(|p| {
@@ -102,6 +105,11 @@ impl FnCx<'_, '_> {
                     return None;
                 }
                 let m = self.cx.record_view_member(view, &name.name)?;
+                if self.cx.ty.has_error(m) {
+                    let h = self.prop_value(name, value, Some(m), true);
+                    given.push((name.name.clone(), self.cx.widened(h.ty)));
+                    return Some(self.coerce(h, v));
+                }
                 let h = self.prop_value(name, value, Some(m), true);
                 let errors = self.cx.diags.len();
                 let h = self.coerce(h, m);
@@ -113,7 +121,31 @@ impl FnCx<'_, '_> {
             })
             .collect();
         self.record_view_missing(view, props, span);
-        self.record_literal_with(d, k, v, props, pre, span)
+        let mut h = self.record_literal_with(d, k, v, props, pre, span);
+        if !given.is_empty() {
+            h.ty = self.view_given(view, &given, span).unwrap_or(h.ty);
+        }
+        h
+    }
+
+    /// Record view `view` with the types a literal `given` its members, from which a call infers
+    /// the type parameters of the ones not known yet.
+    fn view_given(&mut self, view: TyId, given: &[(String, TyId)], span: Span) -> Option<TyId> {
+        let (base, tag) = self.cx.record_view(view)?;
+        let hir::TyKind::Adt(d, args) = self.cx.ty.kind(tag).clone() else {
+            return None;
+        };
+        let mut fields: Vec<crate::anon::ShapeField> =
+            (self.cx.adt(d)?.fields.iter().map(crate::anon::shape_field)).collect();
+        for f in &mut fields {
+            let known = given.iter().find(|(n, _)| *n == f.name);
+            f.ty = match known {
+                Some((_, t)) => *t,
+                None => self.cx.subst(f.ty, &args),
+            };
+        }
+        let tag = self.cx.anon_type_with(&fields, self.module);
+        Some(self.cx.record_view_type(base, tag, self.module, span))
     }
 
     /// Reports each required named member of record view `view` that literal `props` leaves
@@ -180,12 +212,38 @@ impl FnCx<'_, '_> {
         let payload = self.cx.ty.opt_payload(read.ty).unwrap_or(read.ty);
         if self.cx.dynamic(payload).is_some() {
             let read = self.collapse_dynamic_option(read);
+            // A function: checked at the read, as an object type's member is, so that one that
+            // isn't there throws here (`cast_dynamic` would check at the call only).
+            let function = matches!(self.cx.ty.kind(member), hir::TyKind::FnPtr { .. });
+            if function && !self.cx.has_type_params(member) {
+                self.note_cast_fault();
+                self.cx.note_fn_view(member, self.module, span);
+                return Ok(self.intrinsic(hir::Intrinsic::AnyTo, vec![read], member, span));
+            }
             return Ok(self.cast_dynamic(read, member));
         }
         // `V | undefined` to the member's narrower type, checked as `read as T` is.
         Ok(self
             .narrowing_assertion(read, member, span)
             .unwrap_or_else(|h| self.cast_dynamic(h, member)))
+    }
+
+    /// `recv.name(args)` of a named member that holds a function (`{ f: (x: number) => number } &
+    /// Record<string, unknown>`): a call of the member as `recv.name` reads it. `Err(recv)` for
+    /// any other call.
+    pub(super) fn record_view_call(
+        &mut self,
+        recv: hir::Expr,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let member = self.cx.record_view_member(recv.ty, &prop.name);
+        if !member.is_some_and(|m| self.callable_value(m)) {
+            return Err(recv);
+        }
+        let f = self.record_member_read(recv, prop, span);
+        Ok(self.call_value(f, args, span))
     }
 
     /// A record of another value type where a record view is expected (`Record<string, unknown>`
@@ -212,7 +270,7 @@ impl FnCx<'_, '_> {
 impl FnCx<'_, '_> {
     /// The key of `r["name"]` (or `r[k]` with a variable `k` of a string literal type), as the
     /// identifier `r.name` would have, when `t` is a record view.
-    fn view_key(&mut self, t: TyId, index: &ast::Expr) -> Option<ast::Ident> {
+    pub(super) fn view_key(&mut self, t: TyId, index: &ast::Expr) -> Option<ast::Ident> {
         self.cx.record_view(t)?;
         if let Some(id) = literal_key(index) {
             return Some(id);

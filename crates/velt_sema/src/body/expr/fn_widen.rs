@@ -99,9 +99,22 @@ impl FnCx<'_, '_> {
                 }
                 Ok(w)
             }
-            _ => {
+            made => {
+                // Refused only for what the function throws or rejects with: those errors go
+                // where the value is stored, as those of a function value that needs no wrapper.
+                let throws = (made.ok()).filter(|w| !mark.own_failed(self.cx) && w.ty != exp);
                 mark.rollback(self.cx);
                 self.restore_trial_frames(frames);
+                let seeded = match throws {
+                    Some(w) => {
+                        self.cx.fn_throws_differ(w.ty, exp);
+                        self.cx.fn_sites.fn_value_seeded == Some(w.ty)
+                    }
+                    None => self.cx.seed_rejections(from, exp),
+                };
+                if seeded {
+                    self.cx.fn_sites.fn_value_seeded = Some(from);
+                }
                 Err(keep)
             }
         }
@@ -203,7 +216,12 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a value of type `from` convert to `to` (tried on a hidden local, rolled back)?
-    fn passed_converts(&mut self, from: TyId, to: TyId, span: velt_common::Span) -> bool {
+    pub(super) fn passed_converts(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        span: velt_common::Span,
+    ) -> bool {
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
         let l = self.new_local("#trial", from, false, span, LocalKind::Let);

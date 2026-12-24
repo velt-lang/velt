@@ -25,7 +25,7 @@
 //! | deep copy, transfer | the elements | a plain array of the mirror's elements (no longer in the table) |
 //!
 //! So a loop over a view costs a plain loop plus a conversion of each element it reaches,
-//! and a view converts only the elements a read reaches (and those before them).
+//! and a view reads and converts only the elements a read reaches.
 //!
 //! **Identity.** An array has at most one live view of each view type: std keeps a
 //! table from (the original's data pointer, the view type) to the view's box (rt_abi.md
@@ -39,7 +39,6 @@
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any_set_site::ARRAY_ID;
 use super::boxing::Boxing;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -143,6 +142,11 @@ impl Cx<'_> {
             let TyKind::Array(e) = self.raw_kind(t).clone() else {
                 continue;
             };
+            // Atomics are used where they are, and an array of anything else holds none: an
+            // `any` holds the array itself or a `TypeError` says so (#5986).
+            if self.is_atomic(e) {
+                continue;
+            }
             if next.array_views.insert(t) {
                 next.boxes.insert(t);
                 self.inner_arrays(e, &mut work, &mut seen);
@@ -226,7 +230,7 @@ impl FnLower<'_, '_> {
     }
 
     /// In `AnyTo` to the view type `ty`, of the `any` at `p` (owned) holding no `ty`: when it
-    /// holds an array (or a tuple), a view of it, moved into `out`, and on to `done`;
+    /// holds an array (or a tuple, or a proxy of one), a view of it, moved into `out`, and on to `done`;
     /// anything else goes on in the current block.
     pub(super) fn array_view_make(
         &mut self,
@@ -236,9 +240,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        let id = self.vtable_class_id(desc);
-        let want = cint(ARRAY_ID as i128, Ty::U64);
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+        let is = self.holds_array(p, desc);
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
@@ -424,13 +426,82 @@ impl FnLower<'_, '_> {
             }
             ViewFlush::Slots(at) => {
                 for i in at {
+                    let seen = self.view_field(&v, e, "seen");
+                    let kept = self.extras_aside((&seen, t), &i, e);
                     let i = ty::USize::arg(i);
                     _ = hooks::array_view_flush_at(self, [e], view(), i).emit(self);
+                    self.extras_restore(kept);
                 }
             }
         }
         self.goto(join);
         self.switch_to(join);
+    }
+
+    /// Before element `i` of the array at `seen` (of type `arr`, elements `e`), a view's mirror of
+    /// another array, is written back into that one after a write into it: its extra keys are set
+    /// aside, so that it goes back as the type's fields alone. With them it would replace the
+    /// original's element, the object they are read in, by a copy of it. What
+    /// [`Self::extras_restore`] takes: where they were, and the field's content.
+    fn extras_aside(
+        &mut self,
+        (seen, arr): (&Place, TyId),
+        i: &Operand,
+        e: TyId,
+    ) -> Option<(Place, Place)> {
+        // In code shared by element types nothing writes into an element, only over it.
+        if self.cx.is_ph(e) || self.cx.extras_slot(e).is_none() || self.cx.ty(e) != Ty::Ptr {
+            return None;
+        }
+        // The address of the field, `null` for no such element.
+        let at = Place::local(self.temp(Ty::Ptr));
+        let held = Place::local(self.temp(Ty::Ptr));
+        let null = || Rvalue::Use(cint(0, Ty::Ptr));
+        self.assign(at.clone(), null());
+        self.assign(held.clone(), null());
+        let content = self.content(seen, arr);
+        let len = Operand::Copy(proj(&content, Proj::Field(1)));
+        let inside = Rvalue::Binary(BinOp::Lt, i.clone(), len);
+        let inside = self.rvalue_temp(Ty::Bool, inside);
+        let (there, done) = (self.new_block(), self.new_block());
+        self.branch(inside, there, done);
+        self.switch_to(there);
+        let ep = self.elem_place(&content, i.clone(), e);
+        let p = Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr));
+        // An element that is a view of the original's (#5879): the write went to that object.
+        if self.cx.proxiable(e) {
+            let tagged = self.proxy_tagged(Operand::Copy(p.clone()));
+            let own = self.new_block();
+            self.branch(tagged, done, own);
+            self.switch_to(own);
+        }
+        if let Some(slot) = self.extras_place(&p, e) {
+            let a = self.addr(slot.clone());
+            self.assign(at.clone(), Rvalue::Use(a));
+            self.assign(held.clone(), Rvalue::Use(Operand::Copy(slot.clone())));
+            self.assign(slot, null());
+        }
+        self.goto(done);
+        self.switch_to(done);
+        Some((at, held))
+    }
+
+    /// The extra keys [`Self::extras_aside`] set aside, back where they were.
+    fn extras_restore(&mut self, kept: Option<(Place, Place)>) {
+        let Some((at, held)) = kept.filter(|_| !self.dead()) else {
+            return;
+        };
+        let some = Rvalue::Binary(BinOp::Ne, Operand::Copy(at.clone()), cint(0, Ty::Ptr));
+        let some = self.rvalue_temp(Ty::Bool, some);
+        let (there, done) = (self.new_block(), self.new_block());
+        self.branch(some, there, done);
+        self.switch_to(there);
+        self.assign(
+            proj(&at, Proj::Deref(Ty::Ptr)),
+            Rvalue::Use(Operand::Copy(held)),
+        );
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// About to write into the counted object of type `ty` whose pointer `p` holds, as part of
@@ -638,9 +709,7 @@ impl FnLower<'_, '_> {
             if !self.cx.array_view(pt) {
                 continue;
             }
-            let id = self.vtable_class_id(desc);
-            let want = cint(ARRAY_ID as i128, Ty::U64);
-            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+            let is = self.holds_array(p, desc);
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);

@@ -93,7 +93,8 @@ impl FnCx<'_, '_> {
         out: &mut Vec<(String, ast::Pattern)>,
     ) -> ast::Pattern {
         let ty = self.cx.ty.core(ty).unwrap_or(ty);
-        if matches!(p.kind, ast::PatternKind::Array { .. }) && self.is_consumable(ty) {
+        let by_position = self.is_consumable(ty) || self.cx.ty.array_rest_of(ty).is_some();
+        if matches!(p.kind, ast::PatternKind::Array { .. }) && by_position {
             let name = format!("<nested#{tag}.{}>", out.len());
             out.push((name.clone(), p.clone()));
             return ast::Pattern {

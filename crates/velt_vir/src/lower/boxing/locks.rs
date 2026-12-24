@@ -24,14 +24,14 @@ impl Cx<'_> {
     pub(super) fn close_locks(&mut self, next: &mut Boxing) {
         next.lock_values
             .extend(self.facts.lock_values.iter().copied());
-        let values: Vec<TyId> = next.lock_values.iter().copied().collect();
+        let values: Vec<TyId> = next.lock_values.all().copied().collect();
         // Where code in read mode calls a function value, every class hierarchy, array and
         // object type a shared read's value reaches is counted, also one nothing aliases: read
         // mode tells the store's objects from a reader's own by their count word (the write
         // barrier, `LOCAL`), and the function value may write any of them, which sema cannot
         // see. Elsewhere sema rejects the writes, and only what is shared is counted.
         next.read_indirect |= self.facts.read_indirect;
-        if next.read_indirect {
+        if next.read_indirect.get() {
             for &v in &values {
                 self.count_reached(next, v);
             }
@@ -159,7 +159,7 @@ impl Cx<'_> {
                 _ => {
                     if self.counted_in(b, t) {
                         // A frozen mark (frozen_mark.rs) shares no count word with read mode.
-                        let frozen = matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable.contains(d));
+                        let frozen = matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable().contains(d));
                         if b.weak.contains(&t) || frozen {
                             return false;
                         }
@@ -182,7 +182,7 @@ impl Cx<'_> {
             || self
                 .boxing
                 .lock_values
-                .iter()
+                .all()
                 .any(|v| !self.boxing.lock_exclusive.contains(v))
     }
 

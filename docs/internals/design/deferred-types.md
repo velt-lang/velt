@@ -100,7 +100,7 @@ a type parameter or another deferred type (`crates/velt_sema/src/hir/ty_op.rs`):
 | `TyOp` | Form |
 |---|---|
 | `Alias(n)` | a generic alias whose body (a conditional, mapped, indexed access or template literal type) needs its arguments |
-| `Inline(n)` | a conditional, mapped, indexed access, `keyof` or utility type written in a generic definition outside an alias (`Partial<T>` in a signature), over the definition's type parameters (`crates/velt_sema/src/type_level/inline.rs`) |
+| `Inline(n)` | a conditional, mapped, indexed access, `keyof` or utility type written in a generic definition outside an alias (`Partial<T>` in a signature), over the definition's type parameters up to the last one it names, so a class's `keyof M` is one type with its generic methods' (`crates/velt_sema/src/type_level/inline.rs`) |
 | `Intersect` | `A & B` with a part that is a type parameter or deferred, reduced by `crate::intersections` |
 | `Spread` | `{ ...t, $set }` with a part known only per instantiation |
 | `Convert(n)` | never a value's type: the requirement that a conversion keeps one object type at every instantiation |
@@ -143,14 +143,12 @@ intrinsics (`Uppercase`, `Lowercase`, `Capitalize`, `Uncapitalize`) are in
   allowed: it is a new record of `any` values, its keys are set through it (`r[k] = o[k]`), and
   converting it to `D` builds `D` from its entries at each instantiation, each value checked
   (`crates/velt_vir/src/lower/any_record.rs`). A missing required key is a `TypeError` that names
-  it, and so is a key `D` lacks. When `D`'s objects each carry their own key order (its
-  literals disagree on it, `crates/velt_sema/src/key_order.rs`), the object takes the order the
-  keys were set in, as Node's does. Otherwise the keys must be set in `D`'s declaration order or
-  in the order `D`'s objects list their keys (its literals'), and the object lists them in the
-  latter; keys set in another order are a `TypeError`, since printing, serializing or listing
-  the keys would differ from Node's object, which keeps the order the keys were set in. (A fill
-  in declaration order of a type its literals list in another order lists the literals' order,
-  where Node's object keeps the declaration order.)
+  it. A key `D` lacks is kept with the object, as Node's object keeps it (#5360): `D` is the
+  target of a conversion from `any`, so its objects keep the keys their type lacks in a field of
+  their own, with the order the keys were set in where that is not `D`'s (rt_abi.md "Extra
+  keys"). When `D`'s objects each carry their own key order (its literals disagree on it,
+  `crates/velt_sema/src/key_order.rs`), the object takes the order its fields' keys were set in,
+  as Node's does.
 
 ### Errors at instantiation
 
@@ -180,7 +178,6 @@ connected component of the call graph.
 | `{ a: F \| undefined }` assignable to `{ a?: F }`, and `{ a: F \| null }` to `{ a?: F \| null }` | an error suggesting `{ ...x }` | the optional field has a presence flag |
 | `x[k] = v` with a union `K` stores any member | stops with a `TypeError` when the value does not fit the field | it would store a value of the wrong type |
 | a spread of `Partial<T>` back into a `T` copies a present `undefined` into a required field | stops with a `TypeError` | the field cannot hold `undefined` |
-| `{} as Pick<T, K>` filled in another key order | a `TypeError` | the object's key order would differ from Node's |
 
 ## Alternatives considered
 

@@ -51,14 +51,26 @@ impl Forms {
 }
 
 impl Ctx<'_> {
+    /// Is `t` a deferred `keyof X`, written in place or as an alias (`type Key<M> = keyof M`)?
+    pub(crate) fn is_keyof_form(&self, t: TyId) -> bool {
+        let form = match self.ty.kind(t) {
+            TyKind::Op(TyOp::Inline(i), _) => self.type_level.inline.form_ty(*i),
+            TyKind::Op(TyOp::Alias(a), _) => &self.aliases[*a as usize].decl.ty,
+            _ => return false,
+        };
+        matches!(form.kind, ast::TypeExprKind::KeyOf(_))
+    }
+
     /// A deferred type as written: `PropsAccessor<TProps>` (`names`: as for `display_in`).
     pub(crate) fn display_op(&self, o: TyOp, args: &[TyId], names: &[String]) -> String {
         if let TyOp::ErrSite(_) = o {
             return "never".to_string(); // As written: it throws nothing (`throws::vars`).
         }
+        let part = |k: u32| args.get(k as usize).map(|p| self.ty.kind(*p));
         let args: Vec<String> = args.iter().map(|t| self.display_in(*t, names)).collect();
         if let TyOp::TupleRest(k) = o {
-            return crate::tuple_rest::shown(&args, k);
+            let array = matches!(part(k), Some(TyKind::Array(_)));
+            return crate::tuple_rest::shown(&args, k, array);
         }
         let TyOp::Alias(a) = o else {
             if let TyOp::Inline(i) = o {
@@ -199,13 +211,29 @@ impl Ctx<'_> {
     /// The deferred form `t` of `env` (a read's requirement when `access` is, a write's when
     /// it is `Some(true)`).
     fn inline_op(&mut self, t: &ast::TypeExpr, env: &TyEnv, access: Option<bool>) -> TyId {
+        // The parameters the form names; the others are `void`, so the form is known as soon
+        // as the ones it needs are (`K extends keyof T` once `T` is inferred).
+        let mut named = vec![];
+        names_in(t, &mut named);
+        // An alias declared in the body names them unseen (`AliasInfo::outer`).
+        let all = named.contains(&"*")
+            || (self.aliases.iter())
+                .any(|a| !a.outer.is_empty() && named.contains(&a.decl.name.name.as_str()));
+        let needs = |p: &String| all || named.contains(&p.as_str());
+        // Without the parameters after the last one it names: `keyof M` in a class and in the
+        // signature of its method `on<K extends keyof M>` are one form.
+        let count = match access {
+            Some(_) => env.params.len(),
+            None => env.params.iter().rposition(needs).map_or(0, |i| i + 1),
+        };
+        let params = &env.params[..count];
         // A read's requirement is its own (reported where the read is); other forms written
         // alike in one definition are one type.
         let (read, write) = (access.is_some(), access == Some(true));
         let site = access.map(|w| (w, t.span));
         let key = (
             env.module,
-            env.params.clone(),
+            params.to_vec(),
             format!("{site:?}{}", shape_key(t)),
         );
         let id = match self.type_level.inline.ids.get(&key) {
@@ -214,7 +242,7 @@ impl Ctx<'_> {
                 let id = self.type_level.inline.forms.len() as u32;
                 self.type_level.inline.forms.push(Form {
                     module: env.module,
-                    params: env.params.clone(),
+                    params: params.to_vec(),
                     this_ty: env.this_ty,
                     ty: t.clone(),
                     shown: type_text(t),
@@ -225,16 +253,8 @@ impl Ctx<'_> {
                 id
             }
         };
-        // The parameters the form names; the others are `void`, so the form is known as soon
-        // as the ones it needs are (`K extends keyof T` once `T` is inferred).
-        let mut named = vec![];
-        names_in(t, &mut named);
-        // An alias declared in the body names them unseen (`AliasInfo::outer`).
-        let all = named.contains(&"*")
-            || (self.aliases.iter())
-                .any(|a| !a.outer.is_empty() && named.contains(&a.decl.name.name.as_str()));
-        let args = (env.params.iter().enumerate())
-            .map(|(i, p)| match all || named.contains(&p.as_str()) {
+        let args = (params.iter().enumerate())
+            .map(|(i, p)| match needs(p) {
                 true => self.ty.param(i as u32),
                 false => self.ty.unit,
             })
@@ -348,7 +368,9 @@ fn closed<'t>(t: &'t ast::TypeExpr, bound: &mut Vec<&'t str>) -> bool {
             known && args.iter().all(|a| closed(a, bound))
         }
         K::Array(e) | K::KeyOf(e) => closed(e, bound),
-        K::Tuple(ts) | K::Union(ts) | K::Intersection(ts) => ts.iter().all(|x| closed(x, bound)),
+        K::Tuple { elems: ts, .. } | K::Union(ts) | K::Intersection(ts) => {
+            ts.iter().all(|x| closed(x, bound))
+        }
         K::TemplateLiteral { types, .. } => types.iter().all(|x| closed(x, bound)),
         K::Indexed { object, key } => closed(object, bound) && closed(key, bound),
         K::Object(fs) => fs.iter().all(|f| closed(&f.ty, bound)),
@@ -398,7 +420,7 @@ pub(crate) fn names_in<'t>(t: &'t ast::TypeExpr, out: &mut Vec<&'t str>) {
         | K::TupleRest(e)
         | K::TupleOptional(e)
         | K::Construct { ty: e, .. } => add(e),
-        K::Tuple(ts) | K::Union(ts) | K::Intersection(ts) => ts.iter().for_each(add),
+        K::Tuple { elems: ts, .. } | K::Union(ts) | K::Intersection(ts) => ts.iter().for_each(add),
         K::Indexed { object, key } => {
             add(object);
             add(key);

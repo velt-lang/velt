@@ -25,7 +25,7 @@ use crate::hir::{self, ExprKind as H, TyId};
 
 use super::accessor_rmw::{block, stmt};
 use super::assign::AssignTarget;
-use super::assign_paths::is_pure_value;
+use super::assign_paths::{is_hoisted, is_pure_value};
 use super::setters::synth;
 
 /// The value assigned, what an `any` one converts to, the element read by a compound
@@ -278,7 +278,7 @@ impl FnCx<'_, '_> {
         else {
             return target.clone();
         };
-        if is_pure_value(value) {
+        if is_pure_value(value) || is_hoisted(object) {
             return target.clone();
         }
         let o = self.expr(object, None, Want::Move);

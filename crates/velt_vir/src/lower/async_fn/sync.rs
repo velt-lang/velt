@@ -415,11 +415,11 @@ impl FnLower<'_, '_> {
         // never reach them (`Program::lock_free_callbacks`).
         let lock_free = match &f.kind {
             hir::ExprKind::Closure(d) | hir::ExprKind::FnRef(d, _) => {
-                self.cx.hir.lock_free_callbacks.contains(d)
+                self.cx.hir.lock_free_callbacks().contains(d)
             }
             _ => false,
         };
-        let module_took = (self.cx.boxing.fn_props && !lock_free).then(|| {
+        let module_took = (self.cx.boxing.fn_props.get() && !lock_free).then(|| {
             let took = Place::local(self.temp(Ty::U8));
             self.module_lock(Access::With, vec![], Some(took.clone()));
             took

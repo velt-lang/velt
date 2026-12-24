@@ -15,9 +15,9 @@
 mod boundary;
 mod cells;
 mod closure_names;
-mod derived;
+pub(crate) mod derived;
 mod evidence;
-mod exclusive;
+pub(crate) mod exclusive;
 pub(crate) use exclusive::code_written;
 mod finish;
 mod fn_values;
@@ -38,7 +38,7 @@ mod worklist;
 
 pub(crate) use boundary::check_boundaries;
 pub(crate) use cells::{
-    assignment_in, box_cells, enclosing_fns_in, unshareable_nested, unshareable_note, Unshareable,
+    assignment_in, box_cells, boxable_local, enclosing_fns_in, unshareable_note, Unshareable,
     NESTED_ASSIGN,
 };
 pub(crate) use exclusive::check_exclusive;
@@ -46,6 +46,7 @@ pub(crate) use hidden_entries::sync_hidden_entries;
 pub(crate) use infer::infer_modes;
 pub(crate) use kept_fns::KeptFns;
 pub(crate) use leases::check_leases;
+pub(crate) use local_async::components;
 pub(crate) use local_async::{
     check_crossing_changes, infer_local_async, record_changed_captures, subclasses_from, Crossing,
 };

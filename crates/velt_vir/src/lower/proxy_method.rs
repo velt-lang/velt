@@ -73,7 +73,7 @@ impl Cx<'_> {
         };
         let root = self.class_root(d);
         let mut tys = vec![cls];
-        for i in 0..self.hir.defs.len() as u32 {
+        for i in 0..self.hir.all_defs().len() as u32 {
             let x = DefId(i);
             let class = matches!(self.hir.def(x), hir::Def::Adt(a)
                 if a.kind == AdtKind::Class && a.generics == 0);
@@ -176,7 +176,7 @@ impl FnLower<'_, '_> {
             return;
         }
         if !self.method_readable(def, &targs) {
-            return self.proxy_method_check(recv);
+            return self.proxy_method_check(recv, (&self.method_name(def), false));
         }
         let name = self.method_name(def);
         self.proxy_method_get(recv, &name, &[(def, targs)], None);
@@ -200,7 +200,7 @@ impl FnLower<'_, '_> {
             return;
         }
         if !self.method_readable(m, &targs) {
-            return self.proxy_method_check(recv);
+            return self.proxy_method_check(recv, (&self.method_name(m), false));
         }
         let name = self.method_name(m);
         let cands = self.cx.proxy_slot_cands(cls, slot);
@@ -238,7 +238,16 @@ impl FnLower<'_, '_> {
     /// The property name of the method `def` (its name after the class's).
     fn method_name(&self, def: DefId) -> String {
         let name = &self.cx.fn_def(def).name;
-        name.rsplit('.').next().unwrap_or(name).to_string()
+        let name = name.rsplit('.').next().unwrap_or(name);
+        slot_member(name).0.to_string()
+    }
+
+    /// The property name of the method at `slot` of the class `cls`.
+    pub(super) fn slot_method_name(&self, cls: TyId, slot: u32) -> String {
+        let TyKind::Adt(d, _) = self.cx.kind(cls) else {
+            super::ice("a virtual call on a non-class")
+        };
+        self.method_name(self.cx.adt_def(d).vtable[slot as usize])
     }
 
     /// Before a call of the method `name` on the receiver `recv` of a proxiable class (module
@@ -271,7 +280,7 @@ impl FnLower<'_, '_> {
         cands: &[(DefId, Vec<TyId>)],
         entry: Option<&Operand>,
     ) {
-        self.view_member_error(&u, name, false);
+        self.view_call_error(&u, name, false);
         let pty = self.cx.proxy_class_ty();
         let TyKind::Adt(pd, _) = self.cx.kind(pty) else {
             super::ice("the `Proxy` class")
@@ -313,7 +322,7 @@ impl FnLower<'_, '_> {
             ok.clone(),
             Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
         );
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         for (def, targs) in cands {
             let Some(fty) = self.cx.method_value_ty(*def, targs) else {
                 continue;
@@ -370,20 +379,20 @@ impl FnLower<'_, '_> {
     pub(super) fn converted_lit(
         &mut self,
         ty: TyId,
-        fields: &[hir::Expr],
+        (fields, at): (&[hir::Expr], super::adt::LitAt),
         strict: bool,
     ) -> Operand {
         let Some(base) = fields.iter().find_map(copied_source) else {
-            return self.adt_lit(ty, fields, None);
+            return self.adt_lit(ty, fields, at);
         };
         let (from, to) = (self.sub(base.ty), self.sub(ty));
         self.cx.note_proxy_cast(from, to);
         if self.dead() {
-            return self.adt_lit(ty, fields, None);
+            return self.adt_lit(ty, fields, at);
         }
         if !(self.cx.proxiable(from) && self.cx.proxiable(to)) {
             if !strict {
-                return self.adt_lit(ty, fields, None);
+                return self.adt_lit(ty, fields, at);
             }
             self.refuse_copy();
             return self.zero_value(Ty::Ptr);
@@ -405,7 +414,7 @@ impl FnLower<'_, '_> {
             self.push_scope(ScopeKind::Block);
             // The copy is registered as a temporary, as `adt_lit` leaves it: moved into `out`,
             // which is registered instead once both paths meet.
-            let c = self.adt_lit(ty, fields, None);
+            let c = self.adt_lit(ty, fields, at);
             if let Operand::Copy(p) = &c {
                 self.take_temp(&p.clone());
             }
@@ -438,5 +447,16 @@ fn copied_source(f: &hir::Expr) -> Option<&hir::Expr> {
             args,
         } => args.first().and_then(copied_source),
         _ => None,
+    }
+}
+
+/// The member the interface slot (or the class's method for one) named `name` reads, and whether
+/// it sets it: `<dyn go>` is the entry for `go`, `<n>` the getter of a field, `<set n>` its setter.
+pub(super) fn slot_member(name: &str) -> (&str, bool) {
+    let inside = |p: &str| name.strip_prefix(p).and_then(|n| n.strip_suffix('>'));
+    match (inside("<dyn "), inside("<set "), inside("<")) {
+        (Some(n), ..) => (n, false),
+        (_, Some(n), _) => (n.strip_suffix("()").unwrap_or(n), true),
+        (.., n) => (n.unwrap_or(name), false),
     }
 }
