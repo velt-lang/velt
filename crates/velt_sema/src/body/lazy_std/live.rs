@@ -563,9 +563,9 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     }
     // A property added to an object through `object` or `any` (`body::expr::added_props`): the
     // `any` slots of object types read std's table of them.
-    if cx.added_props {
-        cx.lazy.live.present |= Construct::AddedProps.bit();
-    }
+    let bit = |on: bool, c: Construct| if on { c.bit() } else { 0 };
+    cx.lazy.live.present |= bit(cx.added_props, Construct::AddedProps);
+    cx.lazy.live.present |= bit(cx.write_refusals, Construct::Refusals);
     if w.async_host {
         let settled = hook_class(cx, hook_index::host_settled);
         live_classes(cx, settled);
@@ -778,7 +778,7 @@ mod roots;
 pub(super) use constructs::def_name;
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use constructs::{mark_hook, too_late, Assumed};
-pub(crate) use extra_keys::has_keyed_types;
+pub(crate) use extra_keys::{has_keyed_types, live_keepers};
 use impls::live_impls;
 use roots::{kind_bit, seed, DYNAMIC};
 #[path = "live_sets.rs"]

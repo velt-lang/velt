@@ -60,4 +60,12 @@ function last(y: f32[], width: u32, height: u32): void {
   }
 }
 
+/** The length is the `number` here, not the index. */
+@gpu
+function scaled(y: u32[], x: readonly u32[]): void {
+  for (let i = 0; i < y.length; i++) {
+    y[i] = (x[i] * x.length) as u32;
+  }
+}
+
 function main(): void {}

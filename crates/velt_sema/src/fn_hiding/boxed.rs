@@ -6,12 +6,15 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
 /// The function types of the values the program converts to a dynamic type (`ToDyn`), those in the
-/// members of an object among them (`Reflect.get` reads one), std's included: one in a generic
-/// body at each type its instantiations make (`instances`).
+/// members of an object among them (`Reflect.get` reads one), those of the std code it has
+/// included: one in a generic body at each type its instantiations make (`instances`).
 pub(super) fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
     let mut boxed = rustc_hash::FxHashSet::default();
-    for (i, d) in cx.defs.iter().enumerate() {
-        let Some(crate::hir::Def::Fn(f)) = d else {
+    // A check by units has all of std: what a function the program doesn't reach converts is
+    // no value of the program's.
+    crate::body::lazy_std::prepare_walk(cx);
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        let Some(crate::hir::Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
         crate::visit_ref::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {

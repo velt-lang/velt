@@ -36,6 +36,9 @@ use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
+/// The class of `Cx::nothing_carrier`.
+const NOTHING_CARRIER: &str = concat!(velt_common::std_module!(lang_proxy), "/array::ArrayMethod");
+
 /// The qualified name of the prelude function that makes a view.
 const PROXY_VIEW: &str = concat!(
     velt_common::std_module!(lang_proxy),
@@ -157,6 +160,9 @@ impl FnLower<'_, '_> {
             TyKind::Option(inner, _) => inner,
             _ => ty,
         };
+        if self.cx.is_union(core) {
+            return self.any_unbox_union_view(p, from, ty, core);
+        }
         let sources = self.view_sources(core);
         if sources.is_empty() {
             return self.any_unbox(p, from, ty);
@@ -165,19 +171,7 @@ impl FnLower<'_, '_> {
         let out = Place::local(self.temp(vt));
         let val = Place::local(self.temp(Ty::Ptr));
         let (made, done) = (self.new_block(), self.new_block());
-        self.for_view_sources(p, &sources, |lw| {
-            match lw.literal_members_fit(p, &sources, core) {
-                None => lw.any_view(p, core, &val, made),
-                Some(fits) => {
-                    let (view, not) = (lw.new_block(), lw.new_block());
-                    lw.branch(fits, view, not);
-                    lw.switch_to(view);
-                    lw.any_view(p, core, &val, made);
-                    lw.goto(not);
-                    lw.switch_to(not);
-                }
-            }
-        });
+        self.any_view_of_sources(p, core, &val, made);
         let v = self.any_unbox(p, from, ty);
         if !self.dead() {
             self.assign(out.clone(), Rvalue::Use(v));
@@ -190,6 +184,59 @@ impl FnLower<'_, '_> {
             Ty::Agg(a) => {
                 let some = Operand::Const(Const::Bool(true), Ty::Bool);
                 Rvalue::Aggregate(a, vec![some, v])
+            }
+            t => super::ice(format_args!("a view of type {t:?}")),
+        };
+        self.assign(out.clone(), v);
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
+    }
+
+    /// An object the `any` at `p` (owned) holds, of a type with a pair of `core`, as a view of it
+    /// into `val`, and on to `made`, unless a member of it is no value of `core`'s literal type for
+    /// it; anything else goes on in the current block.
+    pub(super) fn any_view_of_sources(
+        &mut self,
+        p: &Place,
+        core: TyId,
+        val: &Place,
+        made: vir::BlockId,
+    ) {
+        let sources = self.view_sources(core);
+        self.for_view_sources(p, &sources, |lw| {
+            match lw.literal_members_fit(p, &sources, core) {
+                None => lw.any_view(p, core, val, made),
+                Some(fits) => {
+                    let (view, not) = (lw.new_block(), lw.new_block());
+                    lw.branch(fits, view, not);
+                    lw.switch_to(view);
+                    lw.any_view(p, core, val, made);
+                    lw.goto(not);
+                    lw.switch_to(not);
+                }
+            }
+        });
+    }
+
+    /// [`Self::any_unbox_view`] at the union `core` (`ty`, or its payload): the view as the member
+    /// it is one of (any_unbox_slow/union_literal_fields.rs).
+    fn any_unbox_union_view(&mut self, p: &Place, from: TyId, ty: TyId, core: TyId) -> Operand {
+        let (vt, ct) = (self.cx.ty(ty), self.cx.ty(core));
+        let (out, val) = (Place::local(self.temp(vt)), Place::local(self.temp(ct)));
+        let (made, done) = (self.new_block(), self.new_block());
+        self.union_member_views(p, core, &val, made);
+        let v = self.any_unbox(p, from, ty);
+        if !self.dead() {
+            self.assign(out.clone(), Rvalue::Use(v));
+            self.goto(done);
+        }
+        self.switch_to(made);
+        let v = match vt {
+            _ if ty == core => Rvalue::Use(Operand::Copy(val)),
+            Ty::Agg(a) => {
+                let some = Operand::Const(Const::Bool(true), Ty::Bool);
+                Rvalue::Aggregate(a, vec![some, Operand::Copy(val)])
             }
             t => super::ice(format_args!("a view of type {t:?}")),
         };
@@ -394,12 +441,16 @@ impl FnLower<'_, '_> {
     /// The hash of the object at `p` (of type `ty`), given `h`, its identity's: a view of a
     /// nothing hashes as every other view of one, as `same_nothing` compares them.
     pub(super) fn nothing_hash(&mut self, p: &Place, ty: TyId, h: Operand) -> Operand {
-        if !self.holds_view(ty) {
+        let v = match self.cx.is_fn_or_dyn(ty) && !self.parts_hold_view(ty) {
+            true => None,
+            false => self.view_ptr(p, ty),
+        };
+        let Some(v) = v else {
             return h;
-        }
+        };
         let out = Place::local(self.temp(Ty::U64));
         self.assign(out.clone(), Rvalue::Use(h));
-        let nil = self.view_nothing(Operand::Copy(p.clone()), true);
+        let nil = self.view_nothing(v, true);
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(nil, yes, join);
         self.switch_to(yes);
@@ -621,6 +672,20 @@ impl FnLower<'_, '_> {
 }
 
 impl super::Cx<'_> {
+    /// The class of the `Proxy` module whose glue a view of a nothing behind an interface has
+    /// (view_options.rs `nothing_table_type`): any class would do, as the glue of one that may be
+    /// a proxy drops, shares and prints the view itself. No program names this one.
+    pub(super) fn nothing_carrier(&mut self) -> Option<TyId> {
+        if let Some(t) = self.nothing_carrier {
+            return t;
+        }
+        let is = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.name == NOTHING_CARRIER);
+        let found = self.hir.all_defs().iter().position(is);
+        let t = found.map(|i| self.intern(TyKind::Adt(DefId(i as u32), vec![])));
+        self.nothing_carrier = Some(t);
+        t
+    }
+
     /// The prelude's `Proxy[PROXY_VIEW]`, in a program that has loaded `Proxy`.
     pub(super) fn view_fn(&mut self) -> Option<DefId> {
         crate::lower::record::answer("view_fn", (), || self.find_view_fn())

@@ -30,9 +30,25 @@ fn field(fields: &[Vec<String>], s: StructId, k: u32) -> String {
     (fields.get(s.0)).map_or(String::new(), |f| f[k as usize].clone())
 }
 
+/// What velt/gpu's vectors and matrices need has one text in every program, and a name without a tag.
+fn vector_item(i: Item) -> Option<String> {
+    let of = |ty| match ty {
+        Ty::Vec(n) => Some((format!("vec{n}f"), format!("{n}"))),
+        Ty::Ints(n) => Some((format!("vec{n}i"), format!("{n}i"))),
+        Ty::Mat(n) => Some((format!("mat{n}f"), format!("{n}x{n}"))),
+        _ => None,
+    };
+    match i {
+        Item::Memory(t) => of(t).map(|(name, _)| format!("velt_{name}")),
+        Item::Load(t) => of(t).map(|(_, size)| format!("velt_load{size}")),
+        Item::Store(t) => of(t).map(|(_, size)| format!("velt_store{size}")),
+        _ => None,
+    }
+}
+
 impl Names for ProgramNames {
     fn item(&self, i: Item) -> String {
-        self.items.get(&i).cloned().unwrap_or_default()
+        (self.items.get(&i).cloned().or_else(|| vector_item(i))).unwrap_or_default()
     }
 
     fn buffer(&self, b: Buffer) -> String {
@@ -57,7 +73,22 @@ struct Plain<'p> {
 
 impl Names for Plain<'_> {
     fn item(&self, i: Item) -> String {
+        if let Some(name) = vector_item(i) {
+            return name;
+        }
+        if let Item::Memory(Ty::Struct(s))
+        | Item::Load(Ty::Struct(s))
+        | Item::Store(Ty::Struct(s)) = i
+        {
+            let name = self.item(Item::Struct(s));
+            return match i {
+                Item::Load(_) => format!("load_{name}"),
+                Item::Store(_) => format!("store_{name}"),
+                _ => format!("{name}_numbers"),
+            };
+        }
         word(match i {
+            Item::Memory(_) | Item::Load(_) | Item::Store(_) => unreachable!("ICE: named above"),
             Item::Struct(s) => &self.program.structs[s.0].name,
             Item::Const(c) => &self.program.consts[c.0].name,
             Item::Func(f) => &self.program.funcs[f.0].name,
@@ -96,7 +127,12 @@ pub(crate) fn name_all(
         roots: &roots,
         fields: &fields,
     };
-    let structs = (0..program.structs.len()).map(|s| Item::Struct(StructId(s)));
+    let structs = (0..program.structs.len()).flat_map(|s| {
+        let t = Ty::Struct(StructId(s));
+        let numbers = [Item::Memory(t), Item::Load(t), Item::Store(t)];
+        let numbers = numbers.into_iter().filter(move |_| program.has_numbers(t));
+        std::iter::once(Item::Struct(StructId(s))).chain(numbers)
+    });
     let consts = (0..program.consts.len()).map(|c| Item::Const(ir::ConstId(c)));
     let funcs = (0..program.funcs.len()).map(|f| Item::Func(FuncId(f)));
     let items: Vec<Item> = structs.chain(consts).chain(funcs).collect();
@@ -186,6 +222,7 @@ fn tag(h: u64, len: usize) -> String {
 /// Prints item `i` with `names`.
 pub(crate) fn print(program: &Program, target: &dyn Target, i: Item, names: &dyn Names) -> Text {
     match i {
+        Item::Memory(_) | Item::Load(_) | Item::Store(_) => target.memory(i, program, names),
         Item::Struct(s) => {
             let s = &program.structs[s.0];
             target.structure(s, &names.item(i), &field_names(s, target), names)
@@ -194,7 +231,7 @@ pub(crate) fn print(program: &Program, target: &dyn Target, i: Item, names: &dyn
         Item::Func(f) => {
             let f = &program.funcs[f.0];
             let vars = var_names(f, target);
-            target.function(f, &names.item(i), &vars, names)
+            target.function(f, &names.item(i), &vars, names, &program.atomic)
         }
     }
 }
@@ -220,8 +257,10 @@ pub(crate) fn used_by_root(program: &Program, i: Item, buffers: &[Buffer]) -> Ve
     let types = buffers.iter().filter_map(|b| program.buffers.get(b));
     let mut out: Vec<Item> = vec![];
     for t in types {
-        if let Ty::Struct(s) = t {
-            out.extend(used(program, Item::Struct(*s)));
+        match t {
+            t if program.in_buffer(*t) => out.extend(used(program, Item::Memory(*t))),
+            Ty::Struct(s) => out.extend(used(program, Item::Struct(*s))),
+            _ => {}
         }
     }
     out.extend(used(program, i));
@@ -250,7 +289,40 @@ impl Uses<'_> {
     fn buffer(&mut self, b: Buffer) {
         self.buffer = Some(b);
         if let Some(t) = self.program.and_then(|p| p.buffers.get(&b)) {
-            self.ty(*t);
+            self.lying(*t, self.program.is_some_and(|p| p.in_buffer(*t)));
+        }
+    }
+
+    /// A `t` in memory, as its `numbers` or as it is.
+    fn lying(&mut self, t: Ty, numbers: bool) {
+        match numbers {
+            true => self.items.push(Item::Memory(t)),
+            false => self.ty(t),
+        }
+    }
+
+    /// What the numbers of a `t` are declared with or, for the function `of` that makes them or
+    /// takes them, need.
+    fn numbers(&mut self, t: Ty, of: Option<fn(Ty) -> Item>) {
+        if of.is_some() {
+            self.items.push(Item::Memory(t));
+            self.ty(t);
+        }
+        match t {
+            Ty::Mat(n) => self.items.push(of.unwrap_or(Item::Memory)(Ty::Vec(n))),
+            Ty::Struct(s) => {
+                let Some(p) = self.program else { return };
+                let s = &p.structs[s.0];
+                for ((_, t), numbers) in s.fields.iter().zip(&s.numbers) {
+                    match of {
+                        None => self.lying(*t, p.has_numbers(*t)),
+                        // One that is numbers in both is passed on.
+                        Some(of) if p.has_numbers(*t) && !numbers => self.items.push(of(*t)),
+                        Some(_) => {}
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -265,9 +337,13 @@ impl ir::Visit for Uses<'_> {
     fn expr(&mut self, e: &Expr) {
         match e {
             Expr::Make(s, _) => self.items.push(Item::Struct(*s)),
+            Expr::Load(n, _) => self.items.push(Item::Load(*n)),
+            Expr::Store(n, _) => self.items.push(Item::Store(*n)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
             Expr::Call(f, _) => self.items.push(Item::Func(*f)),
-            Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) => self.buffer(*b),
+            Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) | Expr::Texture(_, b, ..) => {
+                self.buffer(*b);
+            }
             _ => {}
         }
     }
@@ -275,6 +351,10 @@ impl ir::Visit for Uses<'_> {
     fn stmt(&mut self, s: &ir::Stmt) {
         match &s.kind {
             StmtKind::Call(f, _) => self.items.push(Item::Func(*f)),
+            StmtKind::StoreTexel(b, ..) => {
+                self.written.push(*b);
+                self.buffer(*b);
+            }
             StmtKind::Assign(Place::Elem(b, _), ..) => {
                 self.written.push(*b);
                 self.buffer(*b);
@@ -290,8 +370,14 @@ fn uses(program: &Program, i: Item) -> Uses<'_> {
         ..Uses::default()
     };
     match i {
-        Item::Struct(s) => (program.structs[s.0].fields.iter()).for_each(|(_, t)| u.ty(*t)),
         Item::Const(_) => {}
+        Item::Memory(t) => u.numbers(t, None),
+        Item::Load(t) => u.numbers(t, Some(Item::Load)),
+        Item::Store(t) => u.numbers(t, Some(Item::Store)),
+        Item::Struct(s) => {
+            let s = &program.structs[s.0];
+            (s.fields.iter().zip(&s.numbers)).for_each(|((_, t), numbers)| u.lying(*t, *numbers));
+        }
         Item::Func(f) => {
             let f = &program.funcs[f.0];
             (f.vars.iter().map(|v| v.ty).chain(f.ret)).for_each(|t| u.ty(t));

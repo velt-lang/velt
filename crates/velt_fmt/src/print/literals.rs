@@ -94,35 +94,10 @@ impl<'a> Printer<'a> {
                         };
                         self.fn_decl(&f, "")
                     }
-                    // `get name() { body }` / `set name(v) { body }`, which the parser gives as
-                    // a call of `objectGet` / `objectSet` (callee span: the keyword) of
-                    // the accessor as an arrow.
-                    ExprKind::Call { callee, args, .. } if self.accessor_kw(callee).is_some() => {
-                        let kw = self.accessor_kw(callee).expect("ICE: checked above");
-                        match args.as_slice() {
-                            [Expr {
-                                kind:
-                                    ExprKind::Arrow {
-                                        type_params,
-                                        params,
-                                        ret,
-                                        throws,
-                                        body,
-                                        is_async,
-                                    },
-                                ..
-                            }] => self.arrow(
-                                type_params,
-                                params,
-                                (ret.as_ref(), throws.as_ref()),
-                                body,
-                                *is_async,
-                                Some(cat![kw, " ", doc]),
-                            ),
-                            _ => self.property(doc, value),
-                        }
-                    }
-                    _ => self.property(doc, value),
+                    _ => match self.accessor(doc.clone(), value) {
+                        Some(accessor) => accessor,
+                        None => self.property(doc, value),
+                    },
                 }
             }
             ObjectProp::Shorthand(key) => self.prop_key(key),
@@ -131,12 +106,48 @@ impl<'a> Printer<'a> {
                 // `computedKey` whose callee's span is the bracketed key.
                 Some((key, v)) => {
                     let key = cat!["[", self.expr(key), "]"];
-                    self.property(key, v)
+                    match self.accessor(key.clone(), v) {
+                        Some(accessor) => accessor,
+                        None => self.property(key, v),
+                    }
                 }
                 None => cat!["...", self.expr(value)],
             },
             ObjectProp::Method(f) => self.fn_decl(f, ""),
         }
+    }
+
+    /// `get name() { body }` / `set name(v) { body }` (`key`: the name or the bracketed key), which
+    /// the parser gives as a call of `objectGet` / `objectSet` (callee span: the keyword) of the
+    /// accessor as an arrow. `None` for another value.
+    fn accessor(&mut self, key: Doc, value: &Expr) -> Option<Doc> {
+        let ExprKind::Call { callee, args, .. } = &value.kind else {
+            return None;
+        };
+        let kw = self.accessor_kw(callee)?;
+        let [Expr {
+            kind:
+                ExprKind::Arrow {
+                    type_params,
+                    params,
+                    ret,
+                    throws,
+                    body,
+                    is_async,
+                },
+            ..
+        }] = args.as_slice()
+        else {
+            return None;
+        };
+        Some(self.arrow(
+            type_params,
+            params,
+            (ret.as_ref(), throws.as_ref()),
+            body,
+            *is_async,
+            Some(cat![kw, " ", key]),
+        ))
     }
 
     /// `"get"` / `"set"` if `callee` is the `objectGet` / `objectSet` of an accessor
