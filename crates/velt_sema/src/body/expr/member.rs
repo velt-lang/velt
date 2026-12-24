@@ -1,6 +1,7 @@
 //! Member access (fields, `length`, unit enum variants) and indexing; `as` casts are in
 //! `member_cast.rs`.
 
+use super::cast_literal::{At, FieldRead};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -282,6 +283,14 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        let read = FieldRead {
+            object,
+            at: At::Prop(prop),
+            optional,
+        };
+        if let Some(h) = self.cast_literal_read(read, exp, want, span) {
+            return h;
+        }
         let cast = self.cast_member_read(object, prop, optional, want, span);
         if let (true, None) = (optional, &cast) {
             // `a?.b` reads `b` as a test of the path narrowed it (`typeof a?.b === "function"`
@@ -420,6 +429,14 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         if let Some((o, i)) = self.enum_index(object, index) {
             return self.index_expr(&o, &i, optional, exp, want, span);
+        }
+        let read = FieldRead {
+            object,
+            at: At::Index(index),
+            optional,
+        };
+        if let Some(h) = self.cast_literal_read(read, exp, want, span) {
+            return h;
         }
         if optional {
             if let Some(h) = self.any_as_record_index(object, (index, true), exp, want, span) {
