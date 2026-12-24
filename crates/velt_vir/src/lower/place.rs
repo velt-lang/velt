@@ -12,7 +12,7 @@ use super::async_fn::BoxHold;
 use super::instance_unions::VariantAt;
 use super::operand::proj;
 use super::{ice, unit, FnLower};
-use crate::vir::{Operand, Place, Proj, Ty};
+use crate::vir::{Operand, Place, Proj, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// Place of field `index` of a value of concrete type `ty` stored at `base`.
@@ -182,7 +182,24 @@ impl FnLower<'_, '_> {
         self.cx.is_unit(field)
     }
 
+    /// The element `base[index]`. An array of `never` has none (`xs[0]` of a `never[]`): the
+    /// read stops as one out of bounds, and an element a cast let in is no value of the type
+    /// the read is used as, so it stops too.
     pub(super) fn index_expr(&mut self, base: &hir::Expr, index: &hir::Expr) -> Operand {
+        let v = self.element(base, index);
+        let bty = self.sub(base.ty);
+        // (A shared body's placeholder stands for no `never`: that has no layout to share.)
+        let never = !self.cx.mentions_ph(bty)
+            && matches!(self.cx.kind(bty), TyKind::Array(e) if self.cx.is_never(e));
+        if !never || self.dead() {
+            return v;
+        }
+        self.panic_msg("TypeError: a value of type `never` was read");
+        self.terminate(Terminator::Unreachable);
+        unit()
+    }
+
+    fn element(&mut self, base: &hir::Expr, index: &hir::Expr) -> Operand {
         let bty = self.sub(base.ty);
         self.note_index_use(base, index, false);
         let mut pre_i = None;
@@ -463,7 +480,9 @@ impl FnLower<'_, '_> {
         match &e.kind {
             // A view's (or a typed proxy's) field holding an object: read once, through the
             // trap, and written into (`proxy_field_root`).
-            K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_index(e, out),
+            K::Field { .. } | K::UnwrapVariant { .. } if self.proxy_field_root(e) => {
+                self.proxy_root_index(e, out)
+            }
             K::Field { .. } if self.tuple_rest_array_indices(e, out) => {}
             K::Field { base, .. }
             | K::UnwrapSome(base, _)
@@ -503,7 +522,9 @@ impl FnLower<'_, '_> {
             K::Global(d) if self.is_static_atomic(*d) => self
                 .static_atomic(*d)
                 .unwrap_or_else(|| ice("static atomic")),
-            K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_place(e, pre),
+            K::Field { .. } | K::UnwrapVariant { .. } if self.proxy_field_root(e) => {
+                self.proxy_root_place(e, pre)
+            }
             K::Field { base, .. } if self.tuple_rest_part(base) => self.tuple_rest_place(e, pre),
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);

@@ -19,6 +19,7 @@ impl Boxing {
             any_identity
             fn_identity
             fn_wrappers
+            callable_anys
             rest_wrappers
             generic_any
             any_writes

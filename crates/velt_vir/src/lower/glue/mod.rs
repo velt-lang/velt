@@ -221,13 +221,10 @@ pub(crate) enum Glue {
     /// `err`, then the process's end with 1: one copy per error type for the frozen writes
     /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
     Uncaught,
-    /// `(data, desc, out)`: as `AnyNumericOrError`, for a write through `any`: a number the
-    /// integer type can't hold stops too (any_number.rs).
+    /// `(data, desc, out)`: as `AnyNumericOrError`, for a write or an argument
+    /// through `any`: a number the integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
-    /// `(data, desc, out)`: as `AnyNumericExact`, for an argument of the program's own function
-    /// passed through `any`: `-0` converts to `0` (any_number.rs).
-    AnyNumericArg,
-    /// `(data, desc, out) -> bool`: as `AnyNumericArg`, giving `false`, the `any` kept, where
+    /// `(data, desc, out) -> bool`: as `AnyNumericExact`, giving `false`, the `any` kept, where
     /// that stops: the key of a lookup (any_number.rs).
     AnyNumericFits,
     /// `(data, desc, out, memo)`: the slow path of an `any` converted to the type, taking the
@@ -360,7 +357,6 @@ impl Glue {
             Glue::AnyNumberError => "anynumbererror",
             Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
-            Glue::AnyNumericArg => "anynumericarg",
             Glue::AnyNumericFits => "anynumericfits",
             Glue::AnyUnbox => "anyunbox",
             Glue::AnyUnboxTry => "anyunboxtry",
@@ -454,9 +450,7 @@ impl Glue {
             Glue::FnKind => (vec![Ptr], U8),
             Glue::ArrowDefault(_) => (vec![Ptr, Ptr], Bool),
             Glue::ArrowCode(_) => (vec![Ptr], U32),
-            Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyNumericArg => {
-                (vec![Ptr, Ptr, Ptr], Unit)
-            }
+            Glue::AnyNumericOrError | Glue::AnyNumericExact => (vec![Ptr, Ptr, Ptr], Unit),
             // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
             Glue::AnyUnbox | Glue::AnyUnboxKept => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
             // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
@@ -565,9 +559,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumericExact => {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Exact)
-            }
-            Glue::AnyNumericArg => {
-                lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::ExactArg)
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
