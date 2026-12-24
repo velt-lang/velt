@@ -19,7 +19,7 @@ use super::super::{cint, unit, FnLower, Glue, Work};
 use crate::vir::{
     self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 impl FnLower<'_, '_> {
@@ -282,10 +282,17 @@ impl super::super::Cx<'_> {
     fn cycle_blocks(&mut self, of: Vec<TyId>) -> Vec<TyId> {
         let mut seen: FxHashSet<TyId> = of.iter().copied().collect();
         let (mut work, mut blocks) = (of, vec![]);
+        // Who refers to each type, and the types not yet followed back from a tracked class.
+        let mut holders: FxHashMap<TyId, Vec<TyId>> = FxHashMap::default();
+        let mut back = vec![];
         while let Some(t) = work.pop() {
+            if self.tracked_class(t) {
+                back.push(t);
+            }
             let mut w = RefsWalk::default();
             self.walk_object_refs(None, t, &mut w);
             for f in w.found {
+                holders.entry(f).or_default().push(t);
                 if seen.insert(f) {
                     work.push(f);
                     if !self.is_class(f) && !self.lock_counted(f) {
@@ -294,27 +301,15 @@ impl super::super::Cx<'_> {
                 }
             }
         }
-        blocks.retain(|&t| self.leads_to_tracked(t));
-        blocks.sort_by_key(|t| t.0);
-        blocks
-    }
-
-    /// Does an object of the counted type `ty` lead to one of a tracked class through what trace
-    /// glue reports?
-    fn leads_to_tracked(&mut self, ty: TyId) -> bool {
-        let mut seen = FxHashSet::default();
-        let mut work = vec![ty];
-        while let Some(t) = work.pop() {
-            if self.tracked_class(t) {
-                return true;
-            }
-            if seen.insert(t) {
-                let mut w = RefsWalk::default();
-                self.walk_object_refs(None, t, &mut w);
-                work.extend(w.found);
+        let mut leads: FxHashSet<TyId> = FxHashSet::default();
+        while let Some(t) = back.pop() {
+            if leads.insert(t) {
+                back.extend(holders.remove(&t).unwrap_or_default());
             }
         }
-        false
+        blocks.retain(|t| leads.contains(t));
+        blocks.sort_by_key(|t| t.0);
+        blocks
     }
 
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
