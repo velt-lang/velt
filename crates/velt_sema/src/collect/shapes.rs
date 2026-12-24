@@ -575,11 +575,12 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
     let error_class = all.iter().any(|g| cx.plain_private(g.private_to, &g.name));
     let mut redefined = vec![];
     for f in own {
-        // `name` of an error class is `Error`'s accessor: a declaration `name: string;` is that
-        // (assignments go through it), one with an initializer (`name = "AppError"`) sets it
-        // with the class's other initializers.
+        // `name` of an error class is `Error`'s accessor (assignments go through it). A declaration
+        // with an initializer (`name = "AppError"`) sets it with the class's other initializers, and
+        // one without (`name: string;`) adds the property there, for the constructor to assign.
         if error_class && f.name == "name" {
-            if f.has_default && !f.optional {
+            let text = matches!(cx.ty.kind(f.declared), TyKind::Str | TyKind::Literal(_));
+            if !f.optional && (f.has_default || text) {
                 let i = all
                     .iter()
                     .position(|g| g.name == "#name" && cx.plain_private(g.private_to, &g.name))
@@ -591,9 +592,7 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                     init: None,
                     throws: vec![],
                 });
-            } else if !f.has_default
-                && !matches!(cx.ty.kind(f.declared), TyKind::Str | TyKind::Literal(_))
-            {
+            } else if !f.has_default && !text {
                 cx.err("`name` is inherited from `Error` as a `string`", f.span);
             }
             continue;
