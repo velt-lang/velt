@@ -24,6 +24,10 @@ extended CONNECT of RFC 8441 (the socket then runs on that one stream).
 On the server side the socket works once the handler has returned the `101`: a `send` before
 that is queued and goes out right after the response, in order, and a `receive` waits for it.
 
+A connection that breaks (its client reset it or vanished) ends as one the client closed: `receive`
+gives null and a `for await` loop ends. It is released and leaves its topics then; `close()` after
+that does nothing.
+
 A handler that throws or panics after it accepted a WebSocket (`acceptWebSocket` in a
 `serveHttp` handler, `upgradeWebSocket` in a `serve` one) gets its socket closed with code 1011
 (internal error), after what it had queued, so the client is not left waiting on a connection

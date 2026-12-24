@@ -16,10 +16,24 @@ import { WsMessage } from "velt/net/websocket/message";
 import { binaryFrame, textFrame } from "velt/net/websocket/publish";
 import { DIRECT, QUEUED, SendQueue, START } from "velt/net/websocket/queue";
 import { Reader } from "velt/net/websocket/reader";
-import { other, READ_CHUNK, ReadTurn } from "velt/net/websocket/receive";
+import { broke, other, READ_CHUNK, ReadTurn } from "velt/net/websocket/receive";
 import { BINARY, CLOSED, READ, Step } from "velt/net/websocket/step";
-import { leave, publish as publishFrame, subscribe, unsubscribe } from "velt/net/websocket/topics";
-import { closeDown, closedHandle, flush, settle, Tx, writeDirect } from "velt/net/websocket/writer";
+import {
+  leave,
+  lose,
+  publish as publishFrame,
+  subscribe,
+  unsubscribe,
+} from "velt/net/websocket/topics";
+import {
+  closeDown,
+  closedHandle,
+  flush,
+  gone,
+  settle,
+  Tx,
+  writeDirect,
+} from "velt/net/websocket/writer";
 
 // Queueing a frame, in plain functions: `send` and `receive` keep only what they await (a task
 // per connection holds their state, so its size is memory per connection), and the queue is
@@ -72,9 +86,14 @@ function firstStep(tx: Tx): Step {
   return tx.with((q) => q.next(true));
 }
 
-// What the reading task read, handed to the reader; its next step. A failed read is thrown.
-function fedStep(tx: Tx, chunk: u8[], turn: ReadTurn): Step {
+// What the reading task read, handed to the reader; its next step.
+function fedStep(ws: WebSocket, tx: Tx, chunk: u8[], turn: ReadTurn): Step {
   turn.done();
+  if (chunk.length == 0 && tx.with((q) => q.failed())) {
+    // The end of a connection a write failed on: it broke, and the write got the error.
+    lose(ws.handle, tx);
+    return new Step(CLOSED);
+  }
   return tx.with((q) => q.fed(chunk));
 }
 
@@ -91,7 +110,8 @@ function message(step: Step): WsMessage | null {
 
 /**
  * An open WebSocket connection. A handle like std/net's `TcpStream`: its copies share one
- * connection, so one task can wait in `receive` while another `send`s. Released by `close()`.
+ * connection, so one task can wait in `receive` while another `send`s. Released by `close()`,
+ * or when a `receive` finds that the connection broke.
  */
 export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
   // The connection's stream (std/net).
@@ -133,7 +153,11 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
     }
   }
 
-  /** The next message, or null once the peer has closed the connection. */
+  /**
+   * The next message, or null once the peer has closed the connection, or it broke (the peer reset
+   * it or vanished): then the handle is released already and the topics are left, `send` throws
+   * `IoError` `EPIPE`, and `close()` does nothing.
+   */
   async receive(): Promise<WsMessage | null> {
     const tx = queueOf(this);
     let step = firstStep(tx);
@@ -147,12 +171,15 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
           r = await this.handle.read(READ_CHUNK);
         } catch (e) {
           // A connection closed for its silence (`WebSocketKeepAlive`) ends as if the peer
-          // had closed it: nothing read.
+          // had closed it: nothing read. So does one that broke, which is given back here.
           if (!wasCut(tx)) {
-            throw e;
+            if (!broke(e.code)) {
+              throw e;
+            }
+            lose(this.handle, tx);
           }
         }
-        step = fedStep(tx, r, turn);
+        step = fedStep(this, tx, r, turn);
       } else {
         const handled = other(this.stream(), tx, step);
         step = await handled;
@@ -168,7 +195,7 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
   async subscribe(topic: string): Promise<void> {
     const tx = this.sending();
     if (!subscribe(this.handle, tx, topic)) {
-      throw closedHandle();
+      throw gone(tx);
     }
   }
 
@@ -204,7 +231,8 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
   }
 
   /**
-   * `for await (const m of ws)`: the messages until the peer has closed the connection.
+   * `for await (const m of ws)`: the messages until the peer has closed the connection,
+   * or it broke (`receive`).
    * Leaving the loop early leaves the connection open.
    */
   async *[Symbol.asyncIterator](): AsyncIterator<WsMessage, IoError> {

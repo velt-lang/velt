@@ -14,6 +14,26 @@ import { Tx, closedHandle, pongRoom, settleQuietly } from "velt/net/websocket/wr
 export const READ_CHUNK: u64 = 16384;
 
 /**
+ * Does a read that failed with `code` say that the connection broke, not that this side misused it?
+ * Its peer reset it, vanished or can't be reached: the messages end there, as when the peer
+ * closed it without a close frame (code 1006 in JavaScript's `close` event, never an exception).
+ */
+export function broke(code: string): bool {
+  switch (code) {
+    case "ECONNRESET":
+    case "ECONNABORTED":
+    case "EPIPE":
+    case "ENOTCONN":
+    case "ETIMEDOUT":
+    case "EHOSTUNREACH":
+    case "ENETUNREACH":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
  * Held by the task that reads from the stream (its step was `READ`): if it is dropped before
  * it handed over what it read, or its read fails, the next task may read.
  */

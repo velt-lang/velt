@@ -72,6 +72,11 @@ export class Reader {
    * that fails then is the connection's end, as the peer's close is.
    */
   cut: bool = false;
+  /**
+   * The connection broke (the peer reset it) and its handle was given back then, before
+   * `close()`: every `receive` until that call gives null, as after the peer's close.
+   */
+  lost: bool = false;
 
   constructor(fromClient: bool, prefix: u8[]) {
     this.fromClient = fromClient;
@@ -104,7 +109,7 @@ export class Reader {
   next(first: bool): Step {
     if (this.released) {
       // A receive that was waiting when the handle was released sees the connection end.
-      return new Step(first ? RELEASED : CLOSED);
+      return new Step(first && !this.lost ? RELEASED : CLOSED);
     }
     while (true) {
       if (this.done) {

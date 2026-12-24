@@ -92,7 +92,7 @@ export class SendQueue {
   // Why nothing more can be queued, or -1.
   private refusal(): i64 {
     if (this.released) {
-      return RELEASED;
+      return this.rx.lost ? CLOSED : RELEASED;
     }
     if (this.stopped != "") {
       return this.stopped == "EPIPE" ? CLOSED : FAILED;
@@ -297,8 +297,28 @@ export class SendQueue {
     this.waiters = 0;
   }
 
-  /** `close()` is done with the connection: its topics, to leave. */
+  /** A write failed, before any close frame was sent: the connection broke. */
+  failed(): bool {
+    return this.stopped != "" && !this.closing;
+  }
+
+  /**
+   * The connection broke: what is queued never goes out, and nothing more is sent or received.
+   * Its topics, to leave (none when it was released before).
+   */
+  lose(): string[] {
+    if (this.released) {
+      return [];
+    }
+    this.stop("EPIPE");
+    const topics = this.release();
+    this.rx.lost = true;
+    return topics;
+  }
+
+  /** `close()` is done with the connection, or it broke (`lose`): its topics, to leave. */
   release(): string[] {
+    this.rx.lost = false;
     this.released = true;
     this.wake();
     const ch = this.drained;
