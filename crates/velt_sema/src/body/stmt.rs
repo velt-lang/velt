@@ -446,8 +446,10 @@ impl FnCx<'_, '_> {
             // What is taken apart is the payload of a narrowed value (`checked_copies`).
             None => self.pattern_init(e, &v.pattern),
         };
-        // `const [x, ...ts] = t` of a `readonly [X, ...T[]]`: by position (`array_rest.rs`).
-        let array_rest = self.cx.ty.array_rest_of(init.ty).is_some();
+        // `const [x, ...ts] = t` of a `readonly [X, ...T[]]`: by position (`array_rest.rs`),
+        // and `const [, a] = m` of a regular expression's match.
+        let array_rest =
+            self.cx.ty.array_rest_of(init.ty).is_some() || self.is_regexp_match(init.ty);
         // `const [a, b] = v` of an `any`: read through it (`literal_patterns`).
         if (self.cx.dynamic(init.ty).is_some() || array_rest)
             && matches!(
