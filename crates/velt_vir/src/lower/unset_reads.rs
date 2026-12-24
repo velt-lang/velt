@@ -406,7 +406,6 @@ impl FnLower<'_, '_> {
             // An array's own operations std code calls on it.
             I::ArraySwap
             | I::ArrayRemove
-            | I::ArrayTake
             | I::ArrayTruncate
             | I::ArrayClearPair
             | I::ArrayMove

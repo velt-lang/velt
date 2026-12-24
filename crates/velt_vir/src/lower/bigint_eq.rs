@@ -108,10 +108,7 @@ impl FnLower<'_, '_> {
             ice("bigint_hash of a type that is not BigInt");
         };
         let hash_key = self.class_method(d, "hashKey");
-        let it = Operand::Copy(place.clone());
-        let x = self.hash_unless_zero(it.clone(), cint(0, Ty::U64), |cx| {
-            cx.call_def(hash_key, vec![], vec![it], &[])
-        });
+        let x = self.call_def(hash_key, vec![], vec![Operand::Copy(place.clone())], &[]);
         // MurmurHash3's finalizer: `hashKey`'s xor-multiply only carries bits upward, so keys
         // that differ only in a limb's high bits would share their low bits (the bucket).
         let x = self.xor_shift(x, 33);

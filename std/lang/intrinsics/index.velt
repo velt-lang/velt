@@ -54,7 +54,6 @@ export {
   arraySetLen,
   arraySwap,
   arraySwapNested,
-  arrayTake,
   arrayTruncate,
   arrayWithCapacity,
   arrayZeroed,

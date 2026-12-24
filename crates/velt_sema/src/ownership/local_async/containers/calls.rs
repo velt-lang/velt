@@ -133,7 +133,6 @@ impl Flow<'_, '_> {
                 | I::SpreadLen
                 | I::ArrayPop
                 | I::ArrayRemove
-                | I::ArrayTake
                 | I::ArrayTruncate
                 | I::ArrayClearPair
                 | I::ArraySwap

@@ -122,9 +122,7 @@ impl FnLower<'_, '_> {
         self.cx.note_any_identity();
         let data = Operand::Copy(proj(place, Proj::Field(0)));
         let desc = Operand::Copy(proj(place, Proj::Field(1)));
-        self.hash_unless_zero(desc.clone(), cint(0, Ty::U64), |cx| {
-            cx.any_slot_call(desc, SLOT_HASH, vec![data], Ty::U64)
-        })
+        self.any_slot_call(desc, SLOT_HASH, vec![data], Ty::U64)
     }
 
     /// `AnyHash` of a value of concrete type `ty` at the data pointer `data`.

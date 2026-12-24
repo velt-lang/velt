@@ -169,21 +169,6 @@ export function mapCompact<K, V>(m: Map<K, V>) {
   arrayTruncate(m.entryKeys, w);
 }
 
-/** Compacts `m`, which has more deleted entries than live ones. */
-export function mapCompactSparse<K, V>(m: Map<K, V>) {
-  // Compacting renumbers every slot, so shrink an index that has become mostly empty first: that
-  // keeps repeated compactions of a draining map proportional to its size.
-  let fit = INITIAL_SLOTS;
-  while (m._size * 8 > fit * 3) {
-    fit = fit * 2;
-  }
-  if (fit < m.slots.length) {
-    mapResize(m, fit);
-  } else {
-    mapCompact(m);
-  }
-}
-
 /**
  * `compact`'s marks where `V` includes null: one word per entry, 1 where a slot word points at
  * the entry (it is live), else 0.

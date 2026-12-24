@@ -219,11 +219,7 @@ impl FnLower<'_, '_> {
                 } else {
                     Glue::Hash
                 };
-                if !(vt == Ty::Ptr && self.cx.boxed(ty)) {
-                    return self.call_glue(g, ty, vec![a]);
-                }
-                let held = Operand::Copy(place.clone());
-                self.hash_unless_zero(held, cint(0, Ty::U64), |cx| cx.call_glue(g, ty, vec![a]))
+                self.call_glue(g, ty, vec![a])
             }
         }
     }
@@ -235,45 +231,21 @@ impl FnLower<'_, '_> {
         if !self.cx.holds_values(ty) {
             return h;
         }
-        let vt = Operand::Copy(proj(place, Proj::Field(1)));
-        self.hash_unless_zero(vt.clone(), h.clone(), |cx| {
-            let id = cx.vtable_class_id(vt.clone());
-            let lo = cint(crate::lower::class_test::VALUE_IDS as i128, Ty::U64);
-            let hi = cint((crate::lower::class_test::VALUE_IDS << 1) as i128, Ty::U64);
-            let ge = cx.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ge, id.clone(), lo));
-            let lt = cx.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, id, hi));
-            let is = cx.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, ge, lt));
-            let slot = crate::lower::glue::vtable::SLOT_VALUE_HASH;
-            cx.hash_if(is, h, |cx| cx.any_slot_call(vt, slot, vec![data], Ty::U64))
-        })
-    }
-
-    /// `hash()`, or `otherwise` where the pointer `word` of the key is null: the key of a
-    /// deleted `Map` entry is all zeros, and std hashes it to find that no slot points at it
-    /// (std/lang/map/live.velt `mapLiveNull`).
-    pub(in crate::lower) fn hash_unless_zero(
-        &mut self,
-        word: Operand,
-        otherwise: Operand,
-        hash: impl FnOnce(&mut Self) -> Operand,
-    ) -> Operand {
-        let there = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, word, cint(0, Ty::Ptr)));
-        self.hash_if(there, otherwise, hash)
-    }
-
-    /// `hash()` where `test`, else `otherwise`.
-    fn hash_if(
-        &mut self,
-        test: Operand,
-        otherwise: Operand,
-        hash: impl FnOnce(&mut Self) -> Operand,
-    ) -> Operand {
         let r = self.temp(Ty::U64);
-        self.assign(Place::local(r), Rvalue::Use(otherwise));
-        let (then, done) = (self.new_block(), self.new_block());
-        self.branch(test, then, done);
+        self.assign(Place::local(r), Rvalue::Use(h));
+        let done = self.new_block();
+        let vt = Operand::Copy(proj(place, Proj::Field(1)));
+        let id = self.vtable_class_id(vt.clone());
+        let lo = cint(crate::lower::class_test::VALUE_IDS as i128, Ty::U64);
+        let hi = cint((crate::lower::class_test::VALUE_IDS << 1) as i128, Ty::U64);
+        let ge = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ge, id.clone(), lo));
+        let lt = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, id, hi));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, ge, lt));
+        let then = self.new_block();
+        self.branch(is, then, done);
         self.switch_to(then);
-        let v = hash(self);
+        let slot = crate::lower::glue::vtable::SLOT_VALUE_HASH;
+        let v = self.any_slot_call(vt, slot, vec![data], Ty::U64);
         self.assign(Place::local(r), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(done);
