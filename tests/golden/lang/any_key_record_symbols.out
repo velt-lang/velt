@@ -1,0 +1,10 @@
+5 true true
+1 true true
+2 true true
+undefined false false
+undefined false false
+undefined false false
+3,a,true,null 10 10
+a,true,null undefined 10
+44 44 true
+undefined
