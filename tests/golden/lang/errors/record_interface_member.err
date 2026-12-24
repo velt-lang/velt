@@ -1,0 +1,1 @@
+record_interface_member.velt:4:3: error: the member `name` of type `string` is not assignable to the index signature's type `f64`
