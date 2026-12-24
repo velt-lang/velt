@@ -2,8 +2,8 @@
 // program's code (a spread: std/lang/hooks/any_values.velt): an array is walked by index, reading its length before each step as
 // JavaScript's array iterator does, and a `Map`'s or a `Set`'s iterator (or a helper, which the
 // caller tells, as only a program that makes helpers has their class) live on its own cursor, so
-// a loop left early leaves the rest; a `Map` and a `Set` live on a cursor of the loop's, so it
-// visits what is added while it runs; a string by its code points. Anything else stops the
+// a loop left early leaves the rest; a `Map` live on a cursor of the loop's, so it visits what is
+// added while it runs, and a `Set` on that of a new iterator of it; a string by its code points. Anything else stops the
 // program with a `TypeError` saying it is not supported through `any` yet (#924). A program with
 // no loop through `any` does not load this module.
 
@@ -12,9 +12,9 @@ import {
   MAP_ADVANCE,
   MAP_CURSOR,
   MAP_ENTRY_AT,
-  MAP_KEY_AT,
   MAP_STEP,
   MAP_VALUE_AT,
+  SET_WALK,
 } from "velt/lang/hooks/keys";
 
 /** What a walk gives for each place it moves to. */
@@ -23,8 +23,6 @@ enum Gives {
   Element,
   /** The value of the iterator walked. */
   Value,
-  /** The key a `Set`'s cursor is at. */
-  Key,
   /** The `[key, value]` a `Map`'s cursor is at. */
   Entry,
 }
@@ -65,8 +63,6 @@ export class AnyWalk {
     switch (this.gives) {
       case Gives.Element:
         return this.src[this.index - 1];
-      case Gives.Key:
-        return this.src[MAP_KEY_AT](this.cursor);
       case Gives.Entry:
         return this.src[MAP_ENTRY_AT](this.cursor);
       default:
@@ -100,7 +96,11 @@ export function anyWalk(x: any, helper: bool, proxied: bool): AnyWalk {
     return new AnyWalk(x, Gives.Entry, x[MAP_CURSOR]());
   }
   if (x instanceof Set) {
-    return new AnyWalk(x, Gives.Key, x[MAP_CURSOR]());
+    // A subclass may have a `[Symbol.iterator]()` of its own.
+    const it = x[SET_WALK]();
+    if (it instanceof SetIterator || it instanceof MapIterator) {
+      return new AnyWalk(it, Gives.Value, it[MAP_CURSOR]());
+    }
   }
   return panic(
     "TypeError: `for...of` through `any` iterates arrays, strings, Maps and Sets; this value is none, which is not supported yet (#924)",

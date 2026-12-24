@@ -1,0 +1,43 @@
+// check: no leaks
+// A class that extends `Set` with a `[Symbol.iterator]()` of its own, held as `any`: a loop and a
+// spread call it, as in Node. An overridden `values()` is not what they call.
+class Sevens extends Set<number> {
+  [Symbol.iterator](): SetIterator<number> {
+    return new Set([7, 8]).values();
+  }
+}
+class More extends Sevens {}
+class Values extends Set<number> {
+  override values(): SetIterator<number> {
+    return new Set([7]).values();
+  }
+}
+class Doubled extends Set<number> {
+  override add(v: number): this {
+    return super.add(v * 2);
+  }
+}
+
+const own: any = new Sevens([5]);
+for (const v of own) {
+  console.log(v);
+}
+console.log([...own], Math.max(...own), own.size);
+const more: any = new More([5]);
+for (const v of more) {
+  console.log(v);
+}
+const values: any = new Values([5]);
+for (const v of values) {
+  console.log(v);
+}
+console.log([...values]);
+
+// What is added while the loop runs is visited, also through the class's own `add`.
+const doubled: any = new Doubled([1, 2]);
+for (const v of doubled) {
+  if (v < 10) {
+    doubled.add(v + 10);
+  }
+  console.log(v);
+}
