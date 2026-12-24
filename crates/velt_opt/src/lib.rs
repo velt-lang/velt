@@ -53,7 +53,8 @@
 //! - `simplify_cfg`: jump threading, unreachable-block removal, block merging, renumbering.
 //! - `dead_funcs`: drops internal functions unreachable from exported ones.
 //! - `append_versions`: once the rounds are done, a loop around a write that may append (an
-//!   `_Garray_append_*` call) is copied, and the append leaves the original for the copy.
+//!   `_Garray_append_*` call) is copied, and the append leaves the original for the copy; of a
+//!   large loop, and of a function with such writes outside loops, only what follows the write.
 //! - `fits_pair`: once the rounds are done (inlining left `fits` as bare externs),
 //!   `fits(a, j) && fits(b, j)` with the same lane type and index becomes one test against the
 //!   smaller length, one exit test for a loop over two arrays.

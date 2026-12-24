@@ -39,8 +39,16 @@
 //! float registers for its caller, or none (x86-64 System V). An integer has registers that
 //! stay as they are over a call, so it keeps the detour.
 //!
-//! An append outside every loop is left as it is: copying what it reaches would copy most of the
-//! function, for code that runs once.
+//! **A loop too large to copy** (a matrix written element by element, inlined twice, is over
+//! 1,200 statements) gets only the second copy, of the rest of an iteration, at most
+//! [`MAX_REST`]. It goes on at the loop's own head: the loop keeps the calls, but the way through
+//! an iteration that appends nothing meets none of them, so the values it holds in registers stay
+//! there and `check_spans` can test the indexes of its writes at once.
+//!
+//! **Appends outside every loop**, [`MIN_OUTSIDE`] or more of them, are treated the same: what
+//! follows the first of them, at most [`MAX_TAIL`] and without a loop, is copied to the function's
+//! end. A function that writes a few elements is often called from a loop it isn't inlined into.
+//! One append alone is left as it is.
 //!
 //! A function grows by at most its own size or [`MAX_COPIED`], whichever is more, in
 //! statements and terminators; the loops are taken smallest first while they fit.
@@ -66,7 +74,7 @@ pub(crate) const MIN_OUTSIDE: usize = 2;
 pub(crate) const MAX_REST: usize = 4000;
 
 /// The most statements and terminators copied for appends outside every loop.
-pub(crate) const MAX_TAIL: usize = 500;
+pub(crate) const MAX_TAIL: usize = 1500;
 
 /// Per function of the program, whether it is an append (`velt_vir::ARRAY_APPEND_PREFIX`).
 pub(crate) fn appends(funcs: &[Function]) -> Vec<bool> {
