@@ -40,7 +40,7 @@ impl FnLower<'_, '_> {
 
     /// `f` in a scope of its own, which a hook call needs (glue bodies may have none); the
     /// call's result is the caller's (`call_std_hook`).
-    fn fn_props_scoped<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+    pub(super) fn fn_props_scoped<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         self.push_scope(ScopeKind::Block);
         let r = f(self);
         self.pop_scope();

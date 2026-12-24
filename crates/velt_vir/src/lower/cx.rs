@@ -283,6 +283,8 @@ pub(super) struct Cx<'h> {
     /// at `T = U | undefined`, or the reverse; types.rs `intern`), which this phase cannot
     /// represent (issue #930): reported, not lowered silently.
     pub(super) nothing_clashes: Vec<Option<DefId>>,
+    /// The layouts too large for a value (too_large.rs).
+    pub(super) too_large: Vec<super::too_large::TooLarge>,
     /// Deep copies of frozen values holding an `Atomic` (atomic.rs `note_frozen_copy`).
     pub(super) atomic_copies: Vec<velt_common::Span>,
     /// The user code being lowered (atomic.rs `user_span`), for errors found in a standard

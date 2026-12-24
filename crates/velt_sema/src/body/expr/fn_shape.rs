@@ -134,6 +134,19 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The closure `arrow` stands for the function `name` (`String`, `Date.now`).
+    pub(super) fn note_fn_name(&mut self, arrow: &ast::Expr, name: &str) {
+        let ast::ExprKind::Arrow { params, .. } = &arrow.kind else {
+            return;
+        };
+        let shape = hir::FnShape {
+            name: Some(name.to_string()),
+            length: params.len() as u32,
+            wraps: None,
+        };
+        self.cx.fn_shapes.entry(arrow.span).or_insert(shape);
+    }
+
     /// The closure `arrow` is method `prop` read as a value: it has the method's name.
     pub(super) fn note_method_value(&mut self, arrow: &ast::Expr, prop: &ast::Ident, recv: TyId) {
         let ast::ExprKind::Arrow { params, .. } = &arrow.kind else {

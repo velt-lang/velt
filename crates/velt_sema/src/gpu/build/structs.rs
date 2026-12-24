@@ -1,0 +1,272 @@
+//! Values of the program's `struct`s: made whole, read by field, passed and returned. Nobody can
+//! change a field of one, so a copy is the struct itself, on both sides. An object of an interface,
+//! a type or a class is none: a write through one name shows through another.
+
+use velt_common::{Diagnostic, Span};
+
+use super::{Builder, Reported, Slot, Val, R};
+use crate::defs::DefInfo;
+use crate::gpu::ir::{self, Expr, Lit, StmtKind, StructId, Ty};
+use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, PatKind, TyId, TyKind};
+
+impl Builder<'_, '_> {
+    /// The struct `t`, a type without the function's type parameters, when a graphics card can
+    /// hold one: of numbers, `bool`s and such structs.
+    pub(super) fn struct_id(&mut self, t: TyId) -> Option<StructId> {
+        if let Some(done) = self.structs.get(&t) {
+            return *done;
+        }
+        let fields = self.struct_fields(t)?;
+        // One that holds itself is an error of the types, and none here.
+        self.structs.insert(t, None);
+        let mut made = vec![];
+        for (name, ty) in fields {
+            made.push((name, self.plain_ty(ty)?));
+        }
+        // No language of a graphics card has an empty one.
+        if made.is_empty() {
+            return None;
+        }
+        let (name, span) = match self.cx.ty.kind(t) {
+            TyKind::Adt(d, _) => self.cx.adt(*d).map(|a| (a.name.clone(), a.span))?,
+            _ => return None,
+        };
+        let id = StructId(self.program.structs.len());
+        self.program.structs.push(ir::Struct {
+            name,
+            fields: made,
+            span,
+        });
+        self.structs.insert(t, Some(id));
+        Some(id)
+    }
+
+    /// The fields of `t`, declared with `struct`.
+    fn struct_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId)>> {
+        if !self.cx.declared_struct(t) {
+            return None;
+        }
+        let TyKind::Adt(d, args) = self.cx.ty.kind(t).clone() else {
+            return None;
+        };
+        let fields: Vec<(String, TyId)> = (self.cx.adt(d)?.fields.iter())
+            .map(|f| (f.name.clone(), f.ty))
+            .collect();
+        let with_args = |(name, ty)| (name, self.cx.subst(ty, &args));
+        Some(fields.into_iter().map(with_args).collect())
+    }
+
+    /// The name of a `bool` in a struct, or in one it holds.
+    pub(super) fn bool_field(&self, t: Ty) -> Option<String> {
+        let Ty::Struct(s) = t else {
+            return None;
+        };
+        let fields = &self.program.structs[s.0].fields;
+        (fields.iter()).find_map(|(name, t)| match t {
+            Ty::Bool => Some(name.clone()),
+            t => self.bool_field(*t).map(|inner| format!("{name}.{inner}")),
+        })
+    }
+
+    /// Why the graphics card can't hold a value of type `t`, when its name doesn't tell.
+    pub(super) fn type_note(&mut self, t: TyId) -> Option<String> {
+        if let Some(fields) = self.struct_fields(t) {
+            if fields.is_empty() {
+                return Some("a struct without fields has no form there".into());
+            }
+            let (name, ty) = (fields.into_iter()).find(|(_, t)| self.plain_ty(*t).is_none())?;
+            let what = self.type_text(ty);
+            return Some(format!("its field `{name}` {what}"));
+        }
+        if self.cx.ty.nothing_of(t).is_some() {
+            return Some(
+                "nothing there is `null` or `undefined`: say so with a `bool` beside it".into(),
+            );
+        }
+        if matches!(self.cx.ty.kind(t), TyKind::Tuple(_)) {
+            return Some("write a `struct` for the numbers: a function can return one".into());
+        }
+        // Nobody would write std's `Map` as a struct.
+        let object = match self.cx.ty.kind(t) {
+            TyKind::Adt(d, _) => {
+                let own = |a: &crate::defs::AdtInfo| {
+                    !self.cx.modules.get(a.module).is_some_and(|m| m.is_std)
+                };
+                self.cx.adt(*d).is_some_and(own) && self.cx.enum_info(*d).is_none()
+            }
+            TyKind::Dyn(..) => self.cx.dynamic(t).is_none(),
+            _ => false,
+        };
+        object.then(|| "a `struct` of numbers can be used there: its fields never change".into())
+    }
+
+    /// `{ x: 1, y: 2 }`, whose fields are in the struct's order.
+    pub(super) fn make_struct(&mut self, fields: &[hir::Expr], e: &hir::Expr) -> R<Val> {
+        let Some(Ty::Struct(s)) = self.plain_ty(e.ty) else {
+            return Err(self.refuse_value(e));
+        };
+        let vals = self.values(fields.iter())?;
+        Ok(Val {
+            e: Expr::Make(s, vals.into_iter().map(|v| v.e).collect()),
+            ty: Ty::Struct(s),
+            known: None,
+        })
+    }
+
+    /// `base.field`, by the field's place.
+    pub(super) fn field(&mut self, base: &hir::Expr, index: u32, e: &hir::Expr) -> R<Val> {
+        let Some(Ty::Struct(_)) = self.plain_ty(base.ty) else {
+            return Err(self.refuse_value(e));
+        };
+        let base = self.expr(base)?;
+        Ok(self.field_of(base.e, base.ty, index))
+    }
+
+    fn field_of(&self, base: Expr, ty: Ty, index: u32) -> Val {
+        let Ty::Struct(s) = ty else {
+            unreachable!("ICE: a field of a number")
+        };
+        let ty = self.program.structs[s.0].fields[index as usize].1;
+        let e = match base {
+            // The language evaluates what is made of constants while it makes the program, and
+            // refuses an overflow there, which the check of a constant expression has to see.
+            Expr::Make(_, mut xs) if !xs.iter().any(Expr::has_call) => {
+                xs.swap_remove(index as usize)
+            }
+            base => Expr::Field(Box::new(base), s, index),
+        };
+        let known = match &e {
+            Expr::Lit(l) => Some(*l),
+            Expr::Const(c) => self.program.consts[c.0].values.first().copied(),
+            Expr::Var(v) => self.f.known[v.0],
+            _ => None,
+        };
+        Val { e, ty, known }
+    }
+
+    /// `const { x, y: { z } } = init`: a variable for each name.
+    pub(super) fn declare_fields(&mut self, fields: &[(u32, hir::Pat)], init: &hir::Expr) -> R<()> {
+        let Some(Ty::Struct(_)) = self.plain_ty(init.ty) else {
+            return Err(self.refuse_value(init));
+        };
+        let mut whole = self.expr(init)?;
+        if !matches!(&whole.e, Expr::Var(v) if !self.f.vars[v.0].mutable) {
+            let at = self.f.out.len();
+            self.keep(&mut whole, at);
+        }
+        self.take_fields(fields, whole)
+    }
+
+    /// Until they are declared, a use of a name in `pat` is no error of its own.
+    pub(super) fn bad_names(&mut self, pat: &hir::Pat) {
+        match &pat.kind {
+            PatKind::Binding(l, _) => {
+                self.f.slots.insert(*l, Slot::Bad);
+            }
+            PatKind::Adt { fields } => fields.iter().for_each(|(_, p)| self.bad_names(p)),
+            PatKind::Tuple(pats) => pats.iter().for_each(|p| self.bad_names(p)),
+            PatKind::Array { elems, rest } => {
+                elems.iter().for_each(|p| self.bad_names(p));
+                if let Some(l) = rest {
+                    self.f.slots.insert(*l, Slot::Bad);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn take_fields(&mut self, fields: &[(u32, hir::Pat)], whole: Val) -> R<()> {
+        for (index, p) in fields {
+            let part = self.field_of(whole.e.clone(), whole.ty, *index);
+            match &p.kind {
+                PatKind::Binding(l, _) => {
+                    let local = self.f.locals[l.0 as usize].clone();
+                    let var = self.var(&local.name, part.ty, local.mutable, part.known);
+                    self.emit(StmtKind::Let(var, Some(part.e)));
+                    self.f.slots.insert(*l, Slot::Var(var));
+                }
+                PatKind::Adt { fields } if matches!(part.ty, Ty::Struct(_)) => {
+                    self.take_fields(fields, part)?;
+                }
+                PatKind::Wildcard => {}
+                _ => return Err(self.refuse("takes a value apart", p.span)),
+            }
+        }
+        Ok(())
+    }
+
+    /// The module's constant `d`, a struct, read at `span`: it is written where it is read.
+    pub(super) fn constant_struct(&mut self, d: DefId, span: Span) -> R<Val> {
+        let Some(DefInfo::Global(g)) = self.cx.info.get(d.0 as usize) else {
+            return Err(Reported);
+        };
+        let (name, mutable, init) = (g.name.clone(), g.mutable, g.init.clone());
+        if mutable {
+            let does = format!("reads `{name}`, a `let` of its module");
+            return Err(self.refuse(&does, span));
+        }
+        let made = init.ok_or(Reported)?;
+        match self.written_out(&made, 0)? {
+            Some(v) => Ok(v),
+            None => Err(self.not_written_out(&name, span)),
+        }
+    }
+
+    /// `e`, a struct or a field of one, of literals and constants; `None` for anything else.
+    fn written_out(&mut self, e: &hir::Expr, depth: u32) -> R<Option<Val>> {
+        // Constants may be made of each other.
+        if depth > 16 {
+            return Ok(None);
+        }
+        let Some(ty) = self.plain_ty(e.ty) else {
+            return Ok(None);
+        };
+        let Ty::Struct(s) = ty else {
+            let value = self.value(e).and_then(|v| v.to(ty));
+            return value.map(|l: Lit| self.lit(l, e.span)).transpose();
+        };
+        match &e.kind {
+            H::AdtLit {
+                fields,
+                spread: None,
+                ..
+            } => {
+                let mut made = vec![];
+                for f in fields {
+                    match self.written_out(f, depth + 1)? {
+                        Some(v) => made.push(v.e),
+                        None => return Ok(None),
+                    }
+                }
+                Ok(Some(Val {
+                    e: Expr::Make(s, made),
+                    ty,
+                    known: None,
+                }))
+            }
+            H::Global(d) => match self.cx.info.get(d.0 as usize) {
+                Some(DefInfo::Global(g)) if !g.mutable => match g.init.clone() {
+                    Some(init) => self.written_out(&init, depth + 1),
+                    None => Ok(None),
+                },
+                _ => Ok(None),
+            },
+            H::Upcast(x) => self.written_out(x, depth + 1),
+            H::Call {
+                callee: Callee::Intrinsic(Intrinsic::Share | Intrinsic::Clone),
+                args,
+            } if args.len() == 1 => self.written_out(&args[0], depth + 1),
+            _ => Ok(None),
+        }
+    }
+}
+
+/// The error for a call of `gpuCode` with a function that takes or gives a struct.
+pub(in crate::gpu) fn no_struct_yet(name: &str, declared: Span, at: Span) -> Diagnostic {
+    let msg = format!("`gpuCode` can't describe `{name}`, which takes or returns a struct");
+    Diagnostic::error(msg, at)
+        .with_label(declared, "declared here")
+        .with_note(
+            "a helper it calls can: take the numbers here and make the struct in the function",
+        )
+}

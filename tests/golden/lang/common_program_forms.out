@@ -1,0 +1,20 @@
+a 3 false -1 bc c
+x 2 true 1 [ 'yz' ] yz
+b 8
+3 two 2
+-2
+{ id: 1 } 2
+[ '1', '2.5' ] 3 null,true String
+true 5 true now
+true false
+1:number a:string 1,2:object yes:undefined
+v1 v1 [ '1' ]
+Shape true
+Square false
+AppError NotFound
+NotFound page
+SyntaxError
+12 x +
+1h 2 h
+20m 21 m
+kv
