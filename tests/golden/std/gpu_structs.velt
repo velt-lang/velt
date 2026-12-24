@@ -1,0 +1,122 @@
+// The code `gpuCode` (velt/gpu) prints for a program's own structs: made, read by field, passed to
+// helpers and returned by them, with methods and operators of their own. A struct's fields never
+// change, so a copy means the same as the struct itself on both sides.
+import { gpu, gpuCode, index } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Vec3 {
+  x: f32;
+  y: f32;
+  z: f32;
+
+  [Symbol.add](o: Vec3): Vec3 {
+    return { x: this.x + o.x, y: this.y + o.y, z: this.z + o.z };
+  }
+
+  [Symbol.mul](k: f32): Vec3 {
+    return { x: this.x * k, y: this.y * k, z: this.z * k };
+  }
+
+  dot(o: Vec3): f32 {
+    return this.x * o.x + this.y * o.y + this.z * o.z;
+  }
+
+  get length(): f32 {
+    return Math.sqrt(this.dot(this));
+  }
+
+  static all(v: f32): Vec3 {
+    return { x: v, y: v, z: v };
+  }
+}
+
+const DOWN: Vec3 = { x: 0, y: -9.75, z: 0 };
+
+function load(xs: readonly f32[], i: u32): Vec3 {
+  return { x: xs[i * 3], y: xs[i * 3 + 1], z: xs[i * 3 + 2] };
+}
+
+function store(xs: f32[], i: u32, v: Vec3): void {
+  xs[i * 3] = v.x;
+  xs[i * 3 + 1] = v.y;
+  xs[i * 3 + 2] = v.z;
+}
+
+struct Hit {
+  at: Vec3;
+  speed: Vec3;
+  below: bool;
+}
+
+/** Two results at once, one of them a struct in the struct. */
+function bounce(at: Vec3, speed: Vec3): Hit {
+  if (at.y >= 0.0) {
+    return { at, speed, below: false };
+  }
+  return { at: { ...at, y: 0 }, speed: { ...speed, y: -speed.y * 0.5 }, below: true };
+}
+
+@gpu
+function step(at: f32[], speed: f32[], hits: u32[], dt: f32, @index i: u32): void {
+  const v = load(speed, i) + DOWN * dt;
+  let hit = bounce(load(at, i) + v * dt, v);
+  if (hit.speed.length > 100.0) {
+    hit = { ...hit, speed: Vec3.all(0.0) };
+  }
+  const { at: p, speed: s, below } = hit;
+  store(at, i, p);
+  store(speed, i, below ? s : v);
+  hits[i] += below ? 1 : 0;
+}
+
+// Names the text can't use, a default, a generic struct, and one that a call changes on the way.
+struct Pair<T> {
+  from: T;
+  $to: T;
+  _to: T;
+}
+
+struct Counted {
+  value: u32;
+  by: i32 = -2;
+  on: bool = true;
+}
+
+function next(xs: u32[], i: u32): u32 {
+  xs[i] = xs[i] * 3 + 1;
+  return xs[i];
+}
+
+function swap<T>(p: Pair<T>): Pair<T> {
+  return { from: p._to, $to: p.$to, _to: p.from };
+}
+
+@gpu
+function words(n: u32[], @index i: u32): void {
+  // In the order they are written, each after the write of the one before.
+  const p = swap<u32>({ _to: next(n, i), from: next(n, i), $to: n[i] });
+  let c: Counted = { value: p.from };
+  for (let k: u32 = 0; k < 4; k++) {
+    c = c.value % 2 == 0 ? { ...c, value: c.value / 2, on: !c.on } : { ...c, by: c.by * 3 };
+  }
+  const both = swap<Counted>({ from: c, $to: c, _to: { value: 7 } });
+  n[i] = both.from.value + (both._to.value ^ (both._to.by as u32)) + (both.$to.on ? p.$to : p._to);
+}
+
+const [at, speed]: [f32[], f32[]] = [
+  [0, 1, 2, 3, 0.25, 5],
+  [1, -2, 3, 400, -5, 6],
+];
+const [hits, n]: [u32[], u32[]] = [
+  [0, 0],
+  [1, 2, 10, 4294967295],
+];
+for (let i: u32 = 0; i < 2; i++) {
+  step(at, speed, hits, 0.5, i);
+}
+for (let i: u32 = 0; i < 4; i++) {
+  words(n, i);
+}
+console.log(at, speed, hits, n);
+show(gpuCode(step));
+show(gpuCode(words));
