@@ -2,10 +2,11 @@
 //! told apart by: the one interface or object type member with no test of its own (several are
 //! told apart by their literal fields, dynamic_discriminants.rs), and the one function type
 //! member, told by `typeof`. A struct is told by its exact type beside another such member; alone,
-//! it is the one with no test, which also takes an object with its fields. Of several function type members (`((e: Event) => void) | (() =>
-//! void)`, std's listeners), a function converts to the one with the most parameters (two with
-//! as many are ambiguous, an error): it is called through the `any` it came from, which passes
-//! the arguments a function without them leaves alone, as in JavaScript.
+//! it is the one with no test, and its conversion takes that struct only, not an object with its
+//! fields. Of several function type members (`((e: Event) => void) | (() => void)`, std's
+//! listeners), a function converts to the one with the most parameters (two with as many are
+//! ambiguous, an error): it is called through the `any` it came from, which passes the arguments
+//! a function without them leaves alone, as in JavaScript.
 
 use velt_common::{Diagnostic, Span};
 
@@ -28,10 +29,10 @@ impl FnCx<'_, '_> {
         let span = h.span;
         let dty = h.ty;
         let init = self.share_if_place(h);
-        // `typeof` doesn't tell an integer member from a float one (`i32 | number`, where `2.5`
-        // became the `i32` 2): lowering tells them apart by the type the number is held as.
+        // `typeof` doesn't tell number members apart (`i32 | number`, where `2.5` became the `i32`
+        // 2): lowering does, by the type the number is held as and by what each member holds.
         if self.mixes_numbers(&members) {
-            return self.intrinsic(Intrinsic::AnyTo, vec![init], exp, span);
+            return self.any_to_kept(init, exp, span);
         }
         let tmp = self.new_local("<any>", dty, false, span, LocalKind::Temp);
         let name = self.cx.display(exp);
@@ -78,9 +79,13 @@ impl FnCx<'_, '_> {
                 // (dynamic_discriminants.rs).
                 _ => match self.member_test(tmp, dty, m, span) {
                     Some(t) => Some(t),
-                    None => {
-                        self.discriminated_member_test((tmp, dty), m, &members, &mut reads, span)
-                    }
+                    None => self.discriminated_member_test(
+                        (tmp, dty, exp),
+                        m,
+                        &members,
+                        &mut reads,
+                        span,
+                    ),
                 },
             };
             let Some((test, value)) = tested else {
@@ -125,17 +130,12 @@ impl FnCx<'_, '_> {
         self.mk(H::Block(block), exp, span)
     }
 
-    /// Are `members` primitives, with an integer and a float type among them?
+    /// Are `members` primitives, with several number types among them?
     fn mixes_numbers(&self, members: &[TyId]) -> bool {
-        let is = |f: fn(&TyKind) -> bool| members.iter().any(|m| f(self.cx.ty.kind(*m)));
-        is(|k| matches!(k, TyKind::Int(_)))
-            && is(|k| matches!(k, TyKind::Float(_)))
-            && !is(|k| {
-                !matches!(
-                    k,
-                    TyKind::Int(_) | TyKind::Float(_) | TyKind::Str | TyKind::Bool
-                )
-            })
+        let number = |k: &TyKind| matches!(k, TyKind::Int(_) | TyKind::Float(_));
+        let kinds = || members.iter().map(|m| self.cx.ty.kind(*m));
+        kinds().filter(|k| number(k)).count() > 1
+            && kinds().all(|k| number(k) || matches!(k, TyKind::Str | TyKind::Bool))
     }
 
     /// The function type member of `members` with the most parameters, when no other has as

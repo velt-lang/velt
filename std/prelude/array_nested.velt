@@ -74,13 +74,13 @@ extend<T> Array<T> {
    * visited are those below the length when the call starts that are still there, as in JS.
    * @throws what `f` throws.
    */
-  flatMap<U, E>(f: (x: T, i: i64) => U | U[] throws E): U[] throws E {
+  flatMap<U, E>(f: (x: T, i: i64) => U | (readonly U[]) throws E): U[] throws E {
     const out: U[] = [];
     const n = this.length;
     for (let i: usize = 0; i < n && i < this.length; i++) {
       const part = f(this[i], i as i64);
       if (Array.isArray(part)) {
-        const parts = part as U[];
+        const parts = part as readonly U[];
         for (let j: usize = 0; j < parts.length; j++) {
           out.push(share(parts[j]));
         }
