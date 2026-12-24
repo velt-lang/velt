@@ -19,3 +19,13 @@ const o = add(source, "a");
 console.log(o.a, Object.keys(o).join(), "aa" in o);
 o.aa = 5;
 console.log(source.aa, { ...o });
+const name = "top";
+function named(name2) {
+  return {
+    get [name2]() {
+      return "inner " + name2;
+    }
+  };
+}
+const inner = named("given");
+console.log(inner.given, inner[name], { [name]: 1 });

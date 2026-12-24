@@ -1,12 +1,15 @@
 //! An object literal with a getter or setter whose key is known only at run time (`{ get [key]()
 //! { … } }`, #6005). TypeScript gives it a string index signature; here it is a dynamic value, a
 //! proxy of a record with the accessors beside it (std/lang/hooks/proxy_literal.velt), which the
-//! literal is written as calls for:
+//! literal is written as a call for:
 //!
 //! ```text
 //! { a: 1, get [k]() { return x; }, ...o }
-//! new LiteralObject().value("a", 1).getter(k, () => { return x; }).spread(o).done()
+//! literalObject([0, "a", 1, 1, k, () => { return x; }, 3, undefined, o])
 //! ```
+//!
+//! One list, not a chain of calls: a call checks its receiver more than once, so a chain takes
+//! twice the time for each property.
 //!
 //! The loader loads `Proxy` for a module with such an accessor (`velt_loader`'s `globals`).
 
@@ -94,36 +97,45 @@ impl FnCx<'_, '_> {
         }
         self.cx
             .demand_std(velt_common::std_module!(lang_hooks_proxy_literal));
-        let mut made = synth(
-            ast::ExprKind::New {
-                class: named(velt_common::std_hook!(literal_object), span),
-                args: vec![],
-            },
-            span,
-        );
+        let mut steps = Vec::with_capacity(3 * props.len());
         for p in props {
-            let Some((method, args)) = self.literal_step(p) else {
+            let Some((kind, key, value)) = self.literal_step(p) else {
                 return Some(self.error_expr(span));
             };
-            made = call(made, method, args, span);
+            let kind = ast::Lit::Int {
+                value: kind,
+                suffix: None,
+            };
+            steps.extend([synth(ast::ExprKind::Lit(kind), key.span), key, value]);
         }
-        let h = self.expr(&call(made, "done", vec![], span), None, Want::Move);
+        let name = velt_common::std_hook!(literal_object);
+        let made = ast::ExprKind::Call {
+            callee: Box::new(synth(ident(name, span), span)),
+            type_args: vec![],
+            args: vec![synth(ast::ExprKind::Array(steps), span)],
+            optional: false,
+        };
+        let h = self.expr(&synth(made, span), None, Want::Move);
         Some(match target {
             Some(t) if record.is_some() || dynamic(self, t) => self.coerce(h, t),
             _ => h,
         })
     }
 
-    /// The call that adds property `p`: its method and arguments. `None` when it was reported.
-    fn literal_step(&mut self, p: &ast::ObjectProp) -> Option<(&'static str, Vec<ast::Expr>)> {
+    /// Property `p` as `literalObject` takes it: what it is (the numbers are that function's), its
+    /// key and its value. `None` when it was reported.
+    fn literal_step(&mut self, p: &ast::ObjectProp) -> Option<(u128, ast::Expr, ast::Expr)> {
         let (key, value) = match p {
             ast::ObjectProp::Spread(e) => match computed_entry(e) {
                 Some((key, value)) => (key.clone(), value),
-                None => return Some(("spread", vec![e.clone()])),
+                None => {
+                    let none = synth(ast::ExprKind::Lit(ast::Lit::Undefined), e.span);
+                    return Some((3, none, e.clone()));
+                }
             },
             ast::ObjectProp::Shorthand(k) => {
                 let value = synth(ast::ExprKind::Ident(k.clone()), k.span);
-                return Some(("value", vec![name_of(k), value]));
+                return Some((0, name_of(k), value));
             }
             ast::ObjectProp::KeyValue(k, v) => (name_of(k), v),
             ast::ObjectProp::Method(f) => {
@@ -134,10 +146,10 @@ impl FnCx<'_, '_> {
                 return None;
             }
         };
-        let (method, arrow) = match written(Some(value)) {
-            Written::Get(arrow) => ("getter", arrow),
-            Written::Set(arrow) => ("setter", arrow),
-            Written::Value(_) => ("value", value),
+        let (kind, arrow) = match written(Some(value)) {
+            Written::Get(arrow) => (1, arrow),
+            Written::Set(arrow) => (2, arrow),
+            Written::Value(_) => (0, value),
         };
         if takes_this(arrow) {
             self.cx.error(
@@ -151,12 +163,12 @@ impl FnCx<'_, '_> {
         }
         let mut value = arrow.clone();
         // A setter's parameter without a type takes any value.
-        if let ("setter", ast::ExprKind::Arrow { params, .. }) = (method, &mut value.kind) {
+        if let (2, ast::ExprKind::Arrow { params, .. }) = (kind, &mut value.kind) {
             for x in params.iter_mut().filter(|x| x.ty.is_none()) {
                 x.ty = Some(named("any", x.name.span));
             }
         }
-        Some((method, vec![key, value]))
+        Some((kind, key, value))
     }
 }
 
@@ -199,16 +211,6 @@ fn member(object: ast::Expr, prop: &str, span: Span) -> ast::Expr {
     let kind = ast::ExprKind::Member {
         object: Box::new(object),
         prop,
-        optional: false,
-    };
-    synth(kind, span)
-}
-
-fn call(object: ast::Expr, method: &str, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
-    let kind = ast::ExprKind::Call {
-        callee: Box::new(member(object, method, span)),
-        type_args: vec![],
-        args,
         optional: false,
     };
     synth(kind, span)

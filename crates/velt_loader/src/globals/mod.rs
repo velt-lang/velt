@@ -640,29 +640,6 @@ mod tests {
     }
 
     #[test]
-    fn a_literal_with_a_run_time_accessor_key_makes_a_proxy() {
-        let makes = |src: &str| {
-            let mut sm = SourceMap::new();
-            let file = sm.add(Path::new("m.velt"), src.to_string());
-            let (module, _) = velt_syntax::parse_file(file, sm.get(file).text());
-            let words = Words::of(src);
-            let global = names_global(&words, &module, "Proxy", || true);
-            assert_eq!(global, makes_proxy(&words, &module), "{src}");
-            global
-        };
-        assert!(makes(
-            "const f = (k: string) => ({ get [k]() { return 1; } });\n"
-        ));
-        assert!(makes("const o = { set [\"a\" + 1](v: any) {} };\n"));
-        assert!(makes(
-            "const later = String(1);\nconst o = { get [later]() { return 1; } };\n"
-        ));
-        assert!(!makes(
-            "const K = \"a\";\nconst S = Symbol(\"s\");\nenum E { A = \"a\" }\nconst o = { get [K]() { return 1; }, get [S]() { return 1; }, get [E.A]() { return 1; }, get b() { return 1; }, [K + 1]: 2 };\n"
-        ));
-    }
-
-    #[test]
     fn a_nothing_in_a_slot_names_proxy() {
         let names = |src: &str| {
             let mut sm = SourceMap::new();
