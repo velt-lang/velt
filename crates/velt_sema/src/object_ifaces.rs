@@ -532,7 +532,8 @@ impl Ctx<'_> {
 
     /// The number of arguments a field of type `f` takes when it fills method `m` (whose
     /// interface arguments and implementor are `full`): its parameters are the method's first
-    /// ones, it has no rest parameter, throws what the method may (anything, without a
+    /// ones or wider (`Ctx::param_takes`), those past the method's may be `undefined`, it has no
+    /// rest parameter, throws what the method may (anything, without a
     /// `throws` clause) and returns what a plain assignment takes as the method's result (in
     /// `module`; anything for a `void` method, `Ctx::assigns`).
     fn fn_fills_method(
@@ -556,12 +557,12 @@ impl Ctx<'_> {
         let throws_fit = throws == self.ty.never
             || m.throws.is_none()
             || self.ty.promise_payload(m.ret).is_some();
-        if rest || !throws_fit || params.len() > m.params.len() {
+        if rest || !throws_fit || (m.rest && params.len() > m.params.len()) {
             return None;
         }
-        for (p, want) in params.iter().zip(&m.params) {
-            let want = self.subst(want.ty, full);
-            if !self.same_ty(*p, want) {
+        for (k, p) in params.iter().enumerate() {
+            let given = m.params.get(k).map(|g| self.subst(g.ty, full));
+            if !self.param_takes(*p, given, module) {
                 return None;
             }
         }

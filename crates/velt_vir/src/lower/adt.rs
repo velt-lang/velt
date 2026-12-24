@@ -484,6 +484,9 @@ impl FnLower<'_, '_> {
         if self.cx.is_any_impl(impl_index) && self.cx.is_overload_set(cty) {
             return self.set_as_any(v, cty);
         }
+        if self.cx.unwraps_to_any(cty) && self.wraps_nothing(e) {
+            return self.value_to_dyn_boxed(v, cty, ty, impl_index);
+        }
         self.value_to_dyn(v, cty, ty, impl_index)
     }
 
@@ -519,6 +522,20 @@ impl FnLower<'_, '_> {
         {
             return self.make_dyn_any(v, cty, ty);
         }
+        if self.cx.is_any_impl(impl_index) && self.cx.unwraps_to_any(cty) {
+            return self.fn_to_any(v, cty, (ty, impl_index));
+        }
+        self.value_to_dyn_boxed(v, cty, ty, impl_index)
+    }
+
+    /// `value_to_dyn` of a value held as it is.
+    pub(super) fn value_to_dyn_boxed(
+        &mut self,
+        v: Operand,
+        cty: TyId,
+        ty: TyId,
+        impl_index: u32,
+    ) -> Operand {
         let data = if self.cx.is_class(cty) || self.cx.boxed(cty) {
             v
         } else {

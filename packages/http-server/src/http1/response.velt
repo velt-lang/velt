@@ -10,10 +10,10 @@
 // bytes are still to be sent, so a fast producer waits for a slow client (backpressure); a
 // client that went away makes it throw and aborts the request's signal (cancellation).
 
-import { BodyStream } from "velt/net/http";
+import { BodyStream, RequestController } from "velt/net/http";
 import { TcpStream } from "velt/net";
 import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
-import { AbortController, AbortSignal } from "velt/task";
+import { AbortSignal } from "velt/task";
 import { EventStream } from "../event_stream";
 import { lengthValue } from "../fields";
 import { BodySink, HttpStream } from "../http_stream";
@@ -83,8 +83,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
    * (`ClientWatch`), a write to it failing, and the server closing.
    */
   private stopped: AbortSignal;
-  private failed: AbortController = new AbortController();
-  private either: AbortSignal | null = null;
+  private aborter: RequestController | null = null;
   /** Writing to the client failed, or its connection did. */
   private gone: bool = false;
   watch: ClientWatch;
@@ -182,17 +181,17 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   }
 
   signal(): AbortSignal {
-    const either = this.either;
-    if (either != null) {
-      return either;
+    const asked = this.aborter;
+    if (asked != null) {
+      return asked.signal;
     }
-    const made = AbortSignal.any([this.failed.signal, this.stopped]);
-    this.either = made;
+    const made = new RequestController(this.stopped);
+    this.aborter = made;
     if (this.gone) {
-      this.failed.abort();
+      made.abort();
     }
     this.watch.listen(this);
-    return made;
+    return made.signal;
   }
 
   /// Throws if a response was started or the request is HTTP/1.0.
@@ -259,7 +258,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   /** The connection failed: nothing more reaches the client. */
   connectionFailed() {
     this.gone = true;
-    this.failed.abort();
+    this.aborter?.abort();
     // Runs beside the wait for the source's next chunk, which it may end.
     const ending = this.source?.end();
   }
@@ -276,21 +275,22 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
 
   /** See `ClientEnd`. */
   stillAnswering(): bool {
-    return !this.done || this.streaming || this.either != null;
+    return !this.done || this.streaming || this.aborter != null;
   }
 
   /** See `ClientEnd`. */
   listens(): bool {
-    return this.streaming || this.either != null;
+    return this.streaming || this.aborter != null;
+  }
+
+  /** The request is over, and its signal with it. */
+  endRequest() {
+    this.aborter?.end();
+    this.aborter = null;
   }
 
   /** A new request: status 200, no headers. */
   begin(keepAlive: bool, http11: bool, headOnly: bool = false) {
-    if (this.either != null) {
-      // A signal is its request's: what happens to the connection later doesn't abort it.
-      this.either = null;
-      this.failed = new AbortController();
-    }
     this.outStart = this.out.length;
     this.headOnly = headOnly;
     this.headLength = -1;

@@ -295,7 +295,6 @@ impl FnCx<'_, '_> {
                         Presence::No if added => self.added_in(obj, key.name(), span),
                         Presence::Optional(flag) => self.present_test(obj, key.name(), *flag, span),
                         Presence::Entry if self.is_function_value(m) => {
-                            self.cx.fn_key_tests.push((key.name().to_string(), span));
                             self.added_in(obj, key.name(), span)
                         }
                         Presence::Entry => {

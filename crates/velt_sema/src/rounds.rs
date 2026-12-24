@@ -1,5 +1,5 @@
 //! The rounds of a check: the whole check runs again while what one round found changes what
-//! the program is checked with (`lib.rs` `check_timed`): grown error sets of function types
+//! the program is checked with (`whole_check.rs` `check_timed`): grown error sets of function types
 //! (`throws::fn_types`), new families of union views (`union_views`), the sharing retry, std
 //! bodies known too late (`body::lazy_std`), and doubted error-set variables (`FnSites`).
 //! Factored out so a check by units (`crate::units`) can run the rounds of one unit.

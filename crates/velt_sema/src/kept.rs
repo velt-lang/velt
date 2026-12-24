@@ -420,6 +420,7 @@ impl KeptCheck {
                 path: old.path.clone(),
                 is_std: old.is_std,
                 package: old.package.clone(),
+                worker_class: old.worker_class,
                 extra: old.extra,
                 file: old.file,
                 ast,

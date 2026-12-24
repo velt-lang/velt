@@ -153,19 +153,22 @@ impl FnLower<'_, '_> {
     }
 
     /// `let l = init` of the `weak` local `l`: its slot 0, then `init`'s slot (`weak_store`). A
-    /// variable a closure shares holds the slot in its cell (cells.rs, weak_captures.rs).
-    pub(super) fn weak_let(&mut self, local: hir::LocalId, init: Option<&hir::Expr>) {
+    /// variable a closure shares holds the slot in its cell (cells.rs, weak_captures.rs). Whether the
+    /// scope owns it already (`let_cell`).
+    pub(super) fn weak_let(&mut self, local: hir::LocalId, init: Option<&hir::Expr>) -> bool {
         let (Some(read), Some(l)) = (
             self.info[local.0 as usize].weak,
             self.info[local.0 as usize].vir,
         ) else {
-            return;
+            return false;
         };
-        match self.info[local.0 as usize].cell {
-            true if !self.dead() => self.new_cell(local),
-            true => {}
-            false => self.assign(Place::local(l), Rvalue::Use(cint(0, Ty::Ptr))),
-        }
+        let owned = match self.info[local.0 as usize].cell {
+            true => self.let_cell(local, init),
+            false => {
+                self.assign(Place::local(l), Rvalue::Use(cint(0, Ty::Ptr)));
+                false
+            }
+        };
         if let Some(e) = init {
             self.push_scope(super::ScopeKind::Temps);
             let v = self.consume(e);
@@ -175,6 +178,7 @@ impl FnLower<'_, '_> {
             }
             self.pop_scope();
         }
+        owned
     }
 
     /// `x = value` of the `weak` local or module `let` `x` (`None` for another target):
