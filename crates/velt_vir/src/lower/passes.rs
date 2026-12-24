@@ -268,6 +268,7 @@ pub(super) fn lower_program_kept<'h>(
                 *asked.borrow_mut() = cx.said(record::stop(), std::mem::take(&mut asked_before));
             }
             let mut diags = cx.nothing_clash_diagnostics();
+            diags.extend(cx.too_large_diagnostics());
             diags.extend(cx.fresh_fn_diagnostics());
             diags.extend(cx.counted_atomic_diagnostics());
             diags.extend(cx.counted_lock_diagnostics());

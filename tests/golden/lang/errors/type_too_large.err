@@ -1,0 +1,3 @@
+type_too_large.velt:55:15: error: the type `{ l: P27, r: P27 }` is too large: its value takes 4294967296 bytes, and the most is 4294963200
+type_too_large.velt:34:8: error: the type `S` is too large: its value takes 4294967304 bytes, and the most is 4294963200
+type_too_large.velt:55:44: error: a tuple of 3 elements is too large: its value takes 4294967304 bytes, and the most is 4294963200

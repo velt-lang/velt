@@ -1,0 +1,7 @@
+// A member whose type is not one of the record's values (TypeScript's TS2411).
+interface Sizes extends Record<string, number> {
+  width: number;
+  name: string;
+}
+const s: Sizes = { width: 1, name: "n" };
+console.log(s.name);
