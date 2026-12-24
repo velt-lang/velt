@@ -292,7 +292,7 @@ impl super::Cx<'_> {
     fn primitive_classes(&self) -> &FxHashSet<DefId> {
         self.to_primitive_classes.get_or_init(|| {
             let mut out = FxHashSet::default();
-            for def in &self.hir.defs {
+            for def in self.hir.all_defs() {
                 let hir::Def::Fn(f) = def else { continue };
                 if !f.name.ends_with(".[Symbol.toPrimitive]") {
                     continue;

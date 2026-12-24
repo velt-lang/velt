@@ -100,7 +100,7 @@ a type parameter or another deferred type (`crates/velt_sema/src/hir/ty_op.rs`):
 | `TyOp` | Form |
 |---|---|
 | `Alias(n)` | a generic alias whose body (a conditional, mapped, indexed access or template literal type) needs its arguments |
-| `Inline(n)` | a conditional, mapped, indexed access, `keyof` or utility type written in a generic definition outside an alias (`Partial<T>` in a signature), over the definition's type parameters (`crates/velt_sema/src/type_level/inline.rs`) |
+| `Inline(n)` | a conditional, mapped, indexed access, `keyof` or utility type written in a generic definition outside an alias (`Partial<T>` in a signature), over the definition's type parameters up to the last one it names, so a class's `keyof M` is one type with its generic methods' (`crates/velt_sema/src/type_level/inline.rs`) |
 | `Intersect` | `A & B` with a part that is a type parameter or deferred, reduced by `crate::intersections` |
 | `Spread` | `{ ...t, $set }` with a part known only per instantiation |
 | `Convert(n)` | never a value's type: the requirement that a conversion keeps one object type at every instantiation |
