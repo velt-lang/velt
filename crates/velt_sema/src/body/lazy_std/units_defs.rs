@@ -35,8 +35,8 @@ pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
 }
 
 /// Is definition `d` one the program has: in the app's stage of a check by units, one of a
-/// module lazy std would have loaded ([`defs_of`]), told by the unit's summary without reading
-/// it; otherwise every definition.
+/// module lazy std would have loaded, or an object type of a shape the program writes too
+/// ([`defs_of`]), told by the unit's summary without reading it; otherwise every definition.
 pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
     if cx.units_stage != crate::units::Stage::App
         || d.0 >= cx.unit_base
@@ -45,6 +45,7 @@ pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
         return true;
     }
     match cx.unit_sums.places.get(d.0 as usize) {
+        Some(_) if cx.shared_shapes.contains(&d) => true,
         Some(&(_, m)) if m != crate::units::NO_MODULE => {
             (cx.lazy.units_loaded_memo.get(m as usize).copied()).unwrap_or(true)
         }
@@ -64,7 +65,8 @@ pub(crate) fn module_exists(cx: &Ctx, m: usize) -> bool {
 /// The definitions of kind `kind` (`units::kind`) a pass over every definition of that kind
 /// reads, in definition order. In the app's stage of a check by units: std's of the modules lazy
 /// std would have loaded for the program (found by `prepare_walk`; every one before it), by the
-/// unit's summary, then the app's. Otherwise every definition of that kind.
+/// unit's summary, and the object types of the other modules whose shape the program writes too
+/// (`Ctx::shared_shapes`), then the app's. Otherwise every definition of that kind.
 pub(crate) fn defs_of(cx: &Ctx, kind: u8) -> Vec<usize> {
     defs_of_modules(cx, kind, &|m| module_exists(cx, m))
 }
@@ -81,7 +83,10 @@ pub(crate) fn defs_of_modules(cx: &Ctx, kind: u8, keep: &dyn Fn(usize) -> bool) 
     let mut out: Vec<usize> = (0..base.min(places.len()))
         .filter(|&i| {
             let (k, m) = places[i];
-            k == kind && (m == crate::units::NO_MODULE || keep(m as usize))
+            k == kind
+                && (m == crate::units::NO_MODULE
+                    || keep(m as usize)
+                    || cx.shared_shapes.contains(&DefId(i as u32)))
         })
         .collect();
     // A unit without places (none should be): read its definitions.
