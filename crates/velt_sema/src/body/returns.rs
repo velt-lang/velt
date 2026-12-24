@@ -245,12 +245,14 @@ pub(crate) fn check_deferred(cx: &mut Ctx) {
 }
 
 impl FnCx<'_, '_> {
-    /// The value `e` returned from a body whose result type is `ret`. A callback of the JS API
-    /// returning a number (a comparator) may return an integer of any type: it converts. A
-    /// predicate of the JS API may return any value: it is tested for truthiness.
+    /// The value `e` returned from a body of result type `ret`. A comparator of the JS API may
+    /// return an integer of any type, which converts, and a predicate any value: its truthiness.
     pub(crate) fn returned(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
         if self.f.truthy_returns {
             return self.cond(e);
+        }
+        if self.f.truthy_any && ret == self.cx.ty.bool_ {
+            return self.trap_answer(e, ret);
         }
         if self.f.int_returns_number {
             // Its own type first: `x.n != y.n ? y.n - x.n : -1` with `n: i64` is an `i64`.
@@ -451,7 +453,7 @@ impl FnCx<'_, '_> {
                     .find(|t| *t != never)
             })
             .flatten()
-            .or(self.f.ret_shape);
+            .or_else(|| self.result_shape(e));
         // `return log.push(s)` gives nothing here.
         self.inferred_result(e);
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);

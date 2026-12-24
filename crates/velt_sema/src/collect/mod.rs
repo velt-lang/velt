@@ -53,6 +53,7 @@ mod lookup;
 mod narrow_overrides;
 mod nested;
 mod operators;
+pub(crate) mod optional_members;
 mod program_slots;
 mod readonly_sigs;
 pub(crate) mod ret_infer;
