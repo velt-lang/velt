@@ -143,6 +143,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
             copied_members: false,
+            string_site: false,
+            string_fill: false,
             element: None,
             any_memo: None,
             items_up: None,

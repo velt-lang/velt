@@ -47,6 +47,7 @@
 //! ([`Ctx::may_hold_frozen`]).
 
 mod lists;
+mod strings;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
