@@ -448,13 +448,14 @@ impl Types {
     /// which then asks whether it is one before it stops (a deep type that is not one is
     /// walked to its end). Cheap: it looks no deeper than the limit.
     pub(crate) fn args_too_deep(&self, args: &[TyId]) -> bool {
-        fn deeper(ty: &Types, t: TyId, budget: u32) -> bool {
-            budget == 0
-                || children(ty.kind(t))
-                    .into_iter()
-                    .any(|c| deeper(ty, c, budget - 1))
-        }
-        args.iter().any(|a| deeper(self, *a, MAX_ARG_DEPTH))
+        // Each type once per level: a type may mention another in very many places.
+        let mut level: Vec<TyId> = args.to_vec();
+        (0..MAX_ARG_DEPTH).all(|_| {
+            level = (level.iter().flat_map(|t| children(self.kind(*t)))).collect();
+            level.sort_unstable();
+            level.dedup();
+            !level.is_empty()
+        })
     }
 
     pub(crate) fn visit(&self, t: TyId, f: &mut dyn FnMut(&TyKind)) {

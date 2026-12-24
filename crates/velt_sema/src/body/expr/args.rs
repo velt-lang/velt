@@ -325,9 +325,8 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `pair(x, n)` of a `<T>(a: T, b: T)` and `[x].concat([n])`, with an `f32` `x` and a number
-    /// `n`: `T` is a number (`number_reads`). `receiver`: what gives a method's receiver its
-    /// `f32`s.
+    /// `pair(x, n)` of a `<T>(a: T, b: T)` and `[x].concat([n])`, `x` an `f32`, `n` a number: `T` is
+    /// a number (`number_reads`). `receiver`: what gives a method's receiver its `f32`s.
     fn join_args(
         &mut self,
         c: &Callable,
@@ -508,8 +507,12 @@ impl FnCx<'_, '_> {
             self.class_arg_slots((i, args), c, slots, &given);
             // `{ handler: (rq: Ctx, n: number) => … }` for `Options<S, R>` (`object_arg_infer`).
             self.infer_from_object_members(&args[i], p.ty, slots);
+            let absent = self.infer_from_elements(&args[i], p.ty, slots);
             let mut known: Vec<Option<TyId>> =
                 slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            for k in absent {
+                known[k] = known[k].or(Some(self.cx.ty.never));
+            }
             // A parameter of a type parameter that keeps literal keys (`K extends keyof T`)
             // already fixed by an earlier key: this one adds to it (`"x" | "y"`), as in TS.
             let keys = self

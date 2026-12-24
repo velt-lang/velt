@@ -21,7 +21,6 @@
 //! 6. `main` validation, [`finalize`] into a `hir::Program`.
 //!
 //! [`ide::check_for_ide`] runs steps 1–5 with side tables recorded for editors instead.
-//!
 //! Semantic decisions other stages rely on are documented on [`body`] and the modules above.
 
 #[cfg(test)] // by its name, for the integration tests' loader (`script_locals_tests.rs`)
@@ -78,6 +77,7 @@ mod discriminants;
 mod dispatch;
 mod display;
 pub mod effects;
+mod element_flow;
 mod enum_keys;
 mod error_message;
 mod expansive_types;
@@ -87,6 +87,7 @@ mod finalize;
 mod flow;
 mod fn_hiding;
 mod fn_types;
+pub mod for_head;
 mod freezable;
 mod fresh_returns;
 mod frozen_reach;
@@ -107,6 +108,7 @@ mod hooks;
 pub mod key_order;
 mod key_order_seen;
 mod key_order_shapes;
+mod key_order_writes;
 mod lock_copies;
 mod never_made;
 mod shown_accessors;
@@ -673,10 +675,8 @@ fn check_renaming(
         // A round of the app's stage starts from std's unit, not fresh: it takes them too.
         cx.assume_views(&assumed.borrow());
         freezable::assume(&mut cx, &assumed.borrow().frozen);
-        let a = assumed.borrow();
-        never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
-        body::kept_literals::assume(&mut cx, &a.kept_literals);
-        drop(a);
+        object_copies::record_views::assume(&mut cx, &assumed.borrow().record_views);
+        rounds::assume(&mut cx, &assumed.borrow());
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }

@@ -33,7 +33,7 @@ impl Ctx<'_> {
                 }
             })
             .collect();
-        let ret = self.subst(m.ret, full);
+        let ret = self.slot_ret(&m, full);
         let mut host = Host::adt(self, d);
         // The type parameters of a generic method (an object type has none itself).
         host.generics = m.generics.clone();

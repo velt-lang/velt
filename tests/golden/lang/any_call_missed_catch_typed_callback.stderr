@@ -1,0 +1,3 @@
+any_call_missed_catch_typed_callback.velt:26:1: warning: this `catch` misses what a function called through `any` throws
+this function may throw only `Failure`
+such an error ends the program as uncaught here

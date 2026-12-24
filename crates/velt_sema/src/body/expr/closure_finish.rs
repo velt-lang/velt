@@ -76,6 +76,7 @@ impl FnCx<'_, '_> {
         // A generator keeps its arguments until it is done: they are owned, like an async one's.
         let owned = is_async || generator.is_some();
         let sigs = self.declared_params(&frame, &declared, &ptys, &map, &mut params, owned, span);
+        self.cx.note_any_off_in(def, &frame);
         let info = self.cx.fn_info_mut(def);
         info.params = sigs;
         info.ret = ret;

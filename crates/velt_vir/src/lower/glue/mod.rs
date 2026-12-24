@@ -35,6 +35,7 @@
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
 //! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
+//! | CellRelease | `(p: ptr)`                       | release one reference to the captured variable's cell (holding a `ty`) at slot `p` (transfer_env.rs `own_cell`) |
 //!
 //! Class objects in a hierarchy with a vtable are dropped/cloned/formatted/transferred through
 //! their vtable (slots -1/-2/-3/-6, glue/vtable.rs), so a `Dog` held as an `Animal` releases
@@ -51,6 +52,7 @@ mod eq;
 mod eq_cycles;
 mod eq_numbers;
 mod eq_objects;
+mod eq_strings;
 mod format;
 mod format_array;
 mod format_inspect;
@@ -184,6 +186,9 @@ pub(crate) enum Glue {
     ProxySet,
     /// `(data, desc, out) -> bool`: an `any` as the interface type (any_iface.rs).
     AnyIface,
+    /// [`Glue::AnyIface`] as a member of a union told apart by literals: not from an object whose
+    /// own field of such a name may hold another value later (any_iface.rs `union_iface`).
+    AnyIfaceMember,
     /// `(data, desc, out) -> bool`: a number of another numeric type in an `any`, converted
     /// (any_number.rs).
     AnyNumeric,
@@ -220,6 +225,7 @@ pub(crate) enum Glue {
     JsText,
     ViewDrop,
     MirrorDrop,
+    CellRelease,
     /// `(src, out)`: the value at `src` (taken) as an `any` at `out`; `ToAnyParam` as a type
     /// parameter's value, which an option or union unpacks into (shape/glue.rs).
     ToAny,
@@ -309,6 +315,7 @@ impl Glue {
             Glue::SpreadCopy => "spreadcopy",
             Glue::ProxySet => "proxyset",
             Glue::AnyIface => "anyiface",
+            Glue::AnyIfaceMember => "anyifacemember",
             Glue::FnLength => "fnlength",
             Glue::FnName => "fnname",
             Glue::FnKind => "fnkind",
@@ -325,6 +332,7 @@ impl Glue {
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
+            Glue::CellRelease => "cellrelease",
             Glue::ToAny => "toany",
             Glue::ToAnyParam => "toanyparam",
             Glue::FromAny => "fromany",
@@ -348,7 +356,8 @@ impl Glue {
             | Glue::ManyCheckStrict
             | Glue::ManyCheckScoped
             | Glue::ViewDrop
-            | Glue::MirrorDrop => (vec![Ptr], Unit),
+            | Glue::MirrorDrop
+            | Glue::CellRelease => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
             Glue::ToAny | Glue::ToAnyParam | Glue::FromAny | Glue::FromAnyView => {
@@ -388,7 +397,9 @@ impl Glue {
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr], Ptr),
-            Glue::AnyIface | Glue::AnyNumeric | Glue::AnyNumericFits => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::AnyIface | Glue::AnyIfaceMember | Glue::AnyNumeric | Glue::AnyNumericFits => {
+                (vec![Ptr, Ptr, Ptr], Bool)
+            }
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
@@ -481,7 +492,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
             Glue::SpreadCopy => lw.spread_copy_glue([args[0], args[1], args[2], args[3]], ty),
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
-            Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty),
+            Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty, false),
+            Glue::AnyIfaceMember => lw.any_iface_body(args[0], args[1], args[2], ty, true),
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),
@@ -505,6 +517,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
+            Glue::CellRelease => {
+                // As drop glue: `p` is a slot holding the cell (std's deferred releases).
+                let slot = lw.operand_place(a(0), Ty::Ptr);
+                let cell = Operand::Copy(super::operand::proj(&slot, Proj::Deref(Ty::Ptr)));
+                lw.release_cell_ptr(cell, ty);
+                lw.terminate(vir::Terminator::Return(super::unit()));
+            }
             Glue::MirrorDrop => {
                 lw.mirror_drop = true;
                 lw.drop_body(args[0], ty);
