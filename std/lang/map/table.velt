@@ -19,7 +19,14 @@ import {
   share,
 } from "velt/lang/intrinsics";
 import { bitAt, place, shiftIn } from "velt/lang/map/slots";
-import { LOOK_EVERY, mapLook, mapPlace, mapWatch, ONE_SPREAD, SPREAD } from "velt/lang/map/spread";
+import {
+  LOOK_EVERY,
+  mapLook,
+  mapPlaceOf,
+  mapWatch,
+  ONE_SPREAD,
+  SPREAD,
+} from "velt/lang/map/spread";
 import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
 import { FIB, INITIAL_SLOTS, MAX_ENTRIES, MAX_SLOTS, POS_MASK } from "velt/lang/map/layout";
 
@@ -350,7 +357,7 @@ export function mapRehash<K, V>(m: Map<K, V>) {
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     const isLive = bits ? bitAt(live, e) : holdsNull(nullAs<V>()) || m.entryValues[e] != null;
     if (isLive) {
-      const p = mapPlace(m, m.entryKeys[e]);
+      const p = mapPlaceOf(m, e);
       place(slots, m.shift, (p & ~POS_MASK) | ((e + 1) as u64));
     }
   }
