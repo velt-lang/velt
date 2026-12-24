@@ -66,7 +66,7 @@ impl FnCx<'_, '_> {
         };
         let spread = |p: &&ast::ObjectProp| matches!(p, ast::ObjectProp::Spread(_));
         props.iter().any(|p| spread(&p))
-            && !(self.members_of(t).into_iter()).any(|m| self.holds_spreads(props, m))
+            && !(self.value_members(t).into_iter()).any(|m| self.holds_spreads(props, m))
     }
 
     fn lost<'e>(&mut self, e: &'e ast::Expr, t: TyId, which: Fields) -> Leaves<'e> {
@@ -87,7 +87,7 @@ impl FnCx<'_, '_> {
                 _ => vec![],
             },
             ast::ExprKind::Array(xs) => {
-                let elems = self.members_of(t).into_iter();
+                let elems = self.value_members(t).into_iter();
                 let elems: Vec<TyId> = elems.filter_map(|m| self.cx.ty.array_elem(m)).collect();
                 Self::by_all(elems, |el| {
                     let mut out = vec![];
@@ -96,7 +96,7 @@ impl FnCx<'_, '_> {
                 })
             }
             ast::ExprKind::Object(props) => {
-                let members = self.members_of(t);
+                let members = self.value_members(t);
                 // An `any`, or a record of any keys, holds every field.
                 if (members.iter())
                     .any(|m| self.cx.dynamic(*m).is_some() || self.record_args(*m).is_some())
@@ -196,7 +196,7 @@ impl FnCx<'_, '_> {
         if t == u || !(has_spread(a) || has_spread(b)) {
             return false;
         }
-        let members = self.members_of(exp);
+        let members = self.value_members(exp);
         members.contains(&t)
             && members.contains(&u)
             && (self.spread_apart(a, u, at) || self.spread_apart(b, t, at))
@@ -242,7 +242,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The members of `t`, without `null` and `undefined`: of a union, or one type.
-    fn members_of(&mut self, t: TyId) -> Vec<TyId> {
+    fn value_members(&mut self, t: TyId) -> Vec<TyId> {
         let core = self.cx.ty.core(t).unwrap_or(t);
         self.cx.union_members(core).unwrap_or_else(|| vec![core])
     }
