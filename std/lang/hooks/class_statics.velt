@@ -1,0 +1,52 @@
+// velt/lang/hooks (internal): the static members of a class held as `any` (#5478; velt_sema
+// `body/expr/class_statics.rs`, velt_vir `lower/class_statics.rs`): loaded with the first class
+// with static members that a program uses as a plain value.
+
+import { classCall, ClassMarker } from "./class_object";
+
+/**
+ * `classObject` for a class whose static members are methods, or its base class's: it prints as a
+ * class without any, and `ask` answers for them.
+ */
+export function classObjectMethods(
+  printed: string,
+  msg: string,
+  name: string,
+  ask: any,
+): (...m: ClassMarker<string[]>[]) => any {
+  return (...m: ClassMarker<string[]>[]): any => classCall(
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 || ask === null ? name : msg,
+  );
+}
+
+/** The static member `key` of the class whose function is `ask` (`classStaticHas` found it). */
+export function classStatic(ask: any, key: string): any {
+  return ask(key, 0, undefined);
+}
+
+/** Has the class whose function is `ask` a static member `key`? */
+export function classStaticHas(ask: any, key: string): boolean {
+  return ask(key, 1, undefined) as boolean;
+}
+
+/** Writes the static field `key` of the class whose function is `ask`; false for a method. */
+export function classStaticSet(ask: any, key: string, v: any): boolean {
+  return ask(key, 2, v) as boolean;
+}
+
+/** The names of the static fields of the class whose function is `ask`, which ends each with a NUL. */
+export function classStaticNames(ask: any): string[] {
+  const names = (ask("", 3, undefined) as string).split("\0");
+  names.pop();
+  return names;
+}
+
+/** After a write `v` of a static member: `true`, that it was one. */
+export function classStaticWritten(v: any): any {
+  return v === undefined || true;
+}
+
+/** A static member that `any` can't give yet: `name` is `Class.member`. */
+export function classStaticRefused(name: string): any {
+  panic(`TypeError: \`${name}\` of a class held as \`any\` is not supported yet (#5478)`);
+}

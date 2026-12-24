@@ -126,6 +126,7 @@ mod cells;
 mod cfg;
 mod class_ids;
 mod class_order;
+mod class_statics;
 mod class_test;
 mod cleanup;
 mod closure;
