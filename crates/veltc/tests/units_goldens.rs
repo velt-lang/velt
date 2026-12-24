@@ -446,3 +446,15 @@ fn a_programs_void_members_are_the_same_beside_stds_unit() {
         "lang/in_on_function",
     ]);
 }
+
+/// Which object types may keep keys they lack (#5360) is asked by std's generators, of what the
+/// program's live code converts an `any` to: by units the walk that knows had put its state away, so
+/// `JSON.stringify` and a deep comparison left such keys out.
+#[test]
+fn the_generators_know_the_types_that_keep_keys() {
+    run_by_units(&[
+        "lang/any_object_extra_keys_equal",
+        "lang/any_object_extra_keys_spread",
+        "lang/any_object_extra_keys_written",
+    ]);
+}
