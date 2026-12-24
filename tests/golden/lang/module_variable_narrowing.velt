@@ -1,0 +1,156 @@
+// Module variables narrowed by typeof, literals and type predicates, each read checked.
+type Side = "left" | "right";
+
+function turn(s: Side): Side {
+  return s === "left" ? "right" : "left";
+}
+
+const isSide = (s: string): s is Side => s === "left" || s === "right";
+const isNum = (x: string | number): x is number => typeof x === "number";
+let last: string | number = 1;
+let mode: string = ["left"][0];
+let opt: string | number | null = null;
+let arr: number[] | string = [1, 2];
+const conf = { left: 1, right: 2 };
+
+function a(): number {
+  return isNum(last) ? last + 1 : 0;
+}
+
+function b(): string {
+  return typeof last === "string" ? last.toUpperCase() : last.toFixed(1);
+}
+
+console.log(a(), b());
+last = "abc";
+console.log(a(), b());
+
+function c(): string {
+  if (isSide(mode)) {
+    return turn(mode) + conf[mode];
+  }
+  return "no " + mode;
+}
+
+console.log(c());
+mode = "zz";
+console.log(c());
+
+function d(): Side | null {
+  if (mode === "right") {
+    return mode;
+  }
+  return null;
+}
+
+console.log(d());
+mode = "right";
+console.log(d());
+
+function e(): string {
+  if (opt === null) {
+    return "null";
+  }
+  if (typeof opt === "number") {
+    return "n" + (opt + 1);
+  }
+  return "s" + opt.length;
+}
+
+console.log(e());
+opt = 4;
+console.log(e());
+opt = "four";
+console.log(e());
+
+function f(): number {
+  if (typeof arr === "string") {
+    return arr.length;
+  }
+  const xs = arr;
+  return xs.length + arr.reduce((p, q) => p + q, 0);
+}
+
+console.log(f());
+arr = "strs";
+console.log(f());
+
+function spoil(): void {
+  last = "spoiled";
+}
+
+function g(): void {
+  last = 5;
+  if (typeof last === "number") {
+    console.log(last + 1);
+    spoil();
+    console.log(last, `${last}`);
+  }
+}
+
+g();
+
+function h(): string {
+  last = 5;
+  if (isNum(last)) {
+    spoil();
+    try {
+      return "sum " + (last + 1);
+    } catch (e) {
+      return "err";
+    }
+  }
+  return "";
+}
+
+function loop(): string {
+  let out = "";
+  last = 0;
+  while (typeof last === "number") {
+    out += last;
+    last = last > 2 ? "end" : last + 1;
+  }
+  return out + last;
+}
+
+console.log(loop());
+
+interface Cat {
+  k: "cat";
+  meow: number;
+}
+
+interface Dog {
+  k: "dog";
+  bark: number;
+}
+
+let pet: Cat | Dog = { k: "cat", meow: 1 };
+
+function p(): number {
+  if (pet.k === "cat") {
+    return pet.meow;
+  }
+  return pet.bark;
+}
+
+const isCat = (x: Cat | Dog): x is Cat => x.k === "cat";
+
+function q(): number {
+  return isCat(pet) ? pet.meow * 10 : pet.bark * 10;
+}
+
+console.log(p(), q());
+pet = { k: "dog", bark: 2 };
+console.log(p(), q());
+
+async function w(): Promise<string> {
+  last = 7;
+  if (typeof last === "number") {
+    await null;
+    return "w" + (last + 1);
+  }
+  return "?";
+}
+
+w().then((s) => console.log(s));
