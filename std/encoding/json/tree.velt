@@ -13,6 +13,7 @@
 
 import { TreeObject } from "velt/encoding/json/tree_object";
 import { TapeRef } from "velt/encoding/json/tape_ref";
+import { acyclic } from "velt/lang/intrinsics/decorators";
 
 /** Node kinds, as `JsonValue` numbers them. */
 export const TREE_NULL: u32 = 1;
@@ -30,7 +31,14 @@ export const TREE_TAPE: u32 = 7;
 /** The deepest a tree nests: a subtree as high as this is stored as a tape before it goes in. */
 export const TREE_MAX_HEIGHT: u32 = 512;
 
-/** One value of a tree. */
+/**
+ * One value of a tree. `@acyclic`: a node never comes to contain itself, so the cycle collector
+ * leaves trees out (#3119). A `JsonValue` edits a node only while no other value reaches it and
+ * copies it first otherwise (json_value.velt, `isUnique`), so a node is never added below itself;
+ * its other fields hold strings, a frozen tape and the members of an object, whose values are
+ * nodes again (tree_object.velt).
+ */
+@acyclic()
 export class JsonTree {
   kind: u32;
   /** A number's value; a boolean's (1 is true). */

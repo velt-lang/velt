@@ -43,6 +43,15 @@ impl Cx<'_> {
         next.record_shaped.extend(targets);
     }
 
+    /// Is `t` a `RecordShaped`?
+    pub(super) fn is_record_shaped(&mut self, t: TyId) -> bool {
+        if self.boxing.record_shaped.is_empty() {
+            return false;
+        }
+        let shaped = self.std_hook_if_loaded(SHAPED);
+        matches!(self.kind(t), TyKind::Adt(d, _) if Some(d) == shaped)
+    }
+
     /// `RecordShaped<V>` for the record type `t` (`Record<K, V>`).
     fn shaped_ty(&mut self, t: TyId) -> Option<TyId> {
         let d = self.std_hook_if_loaded(SHAPED)?;
