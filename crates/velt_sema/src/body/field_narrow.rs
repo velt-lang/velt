@@ -562,7 +562,7 @@ impl FnCx<'_, '_> {
                 None if k + 1 == path.len() && self.cx.union_def(step).is_some() => {
                     self.trial_with(|s| s.unnarrowed(e).ty)?
                 }
-                None => return None,
+                None => self.told_key_ty(step, root, &path[..=k])?,
             };
         }
         let core = self.cx.ty.core(t).unwrap_or(t);
@@ -656,7 +656,7 @@ impl FnCx<'_, '_> {
         self.find_token(root, &path)
     }
 
-    fn member_path(
+    pub(super) fn member_path(
         &mut self,
         object: &ast::Expr,
         prop: &ast::Ident,

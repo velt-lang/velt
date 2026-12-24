@@ -561,7 +561,9 @@ impl FnCx<'_, '_> {
             });
         }
         // `t.m(…)` on a narrowed `unknown`: the member read from the value held, called.
-        if let Some(f) = self.narrowed_dynamic_member(object, prop, Want::Borrow, span) {
+        if let Some(f) = (self.narrowed_dynamic_member(object, prop, Want::Borrow, span))
+            .or_else(|| self.told_key_member(object, prop, Want::Borrow, span))
+        {
             return self.call_value(f, args, span);
         }
         let recv = match &object.kind {

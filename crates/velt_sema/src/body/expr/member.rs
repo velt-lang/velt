@@ -300,7 +300,10 @@ impl FnCx<'_, '_> {
                 s.narrowed_field(object, prop, h, want, None)
             });
         }
-        if let Some(h) = cast.or_else(|| self.narrowed_dynamic_member(object, prop, want, span)) {
+        if let Some(h) = cast
+            .or_else(|| self.narrowed_dynamic_member(object, prop, want, span))
+            .or_else(|| self.told_key_member(object, prop, want, span))
+        {
             return h;
         }
         // A union local narrowed to one member is read as the union here, so that a view it may
