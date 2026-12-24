@@ -25,6 +25,9 @@
 //! Any other field of another type would be converted at each read, so a write into it would
 //! go to a value nothing else holds.
 //!
+//! **An array** (or a tuple) is viewed at a type whose fields it has, which is `length` alone (`xs as { length:
+//! number }`): beside it only optional fields, which no write names ([`lists`]).
+//!
 //! **The writes.** A write to a field of the same type works as in a program without views. A
 //! write to one of the others must store a value of the object's own field's type
 //! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. A write through a
@@ -42,6 +45,8 @@
 //! **Frozen objects.** A view's write goes to the object through `any`, which a frozen object's
 //! own writes' test doesn't see, so no pair holding a type the program freezes is one
 //! ([`Ctx::may_hold_frozen`]).
+
+mod lists;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -137,6 +142,7 @@ impl Ctx<'_> {
             }
             pairs.extend(self.element_pairs(&sources));
         }
+        pairs.extend(self.list_pairs(&casts));
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
         if pairs.is_empty() {
@@ -156,7 +162,8 @@ impl Ctx<'_> {
                 continue;
             }
             let mut seen = FxHashSet::default();
-            if (self.view_object(s) || self.literal_struct(s) || self.view_class(s))
+            let array = self.is_list(s);
+            if (self.view_object(s) || self.literal_struct(s) || self.view_class(s) || array)
                 && self.view_object(t)
                 && !self.may_hold_frozen(s)
                 && !self.may_hold_frozen(t)
@@ -205,15 +212,17 @@ impl Ctx<'_> {
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         // A spread lists the type's fields, where Node lists the object's own keys.
-        let more = (self.view_fields(from))
-            .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
+        let array = self.is_list(from);
+        let more = array
+            || (self.view_fields(from))
+                .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
         if more && self.spread_at(to) {
             return false;
         }
         let (mut parts, mut dynamic) = (vec![], None);
         // Nothing deletes a property of a class instance or of a literal with accessors
         // through `any` yet.
-        let undeletable = self.view_class(from) || self.literal_struct(from);
+        let undeletable = array || self.view_class(from) || self.literal_struct(from);
         for (name, have, fit) in &fits {
             if undeletable
                 && (uses.writes.iter()).any(|w| w.delete && (w.name.is_empty() || w.name == *name))
@@ -518,6 +527,9 @@ impl Ctx<'_> {
 
     /// The fields of object type `t`, its type arguments put in, and which are optional.
     fn view_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId, bool)>> {
+        if self.is_list(t) {
+            return Some(vec![(lists::LENGTH.to_string(), self.ty.f64, false)]);
+        }
         let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
             return None;
         };

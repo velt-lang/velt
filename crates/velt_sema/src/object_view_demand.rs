@@ -95,6 +95,7 @@ impl Views {
         !self.targets.is_empty()
             || !self.elements.is_empty()
             || !self.pairs.is_empty()
+            || !self.casts.is_empty()
             || self.generic
     }
 }
