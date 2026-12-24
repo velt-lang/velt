@@ -9,7 +9,7 @@ use velt_syntax::ast;
 
 use super::narrow::Fact;
 use super::FnCx;
-use crate::hir::{self, ExprKind as H, LocalId, Nothing};
+use crate::hir::{self, ExprKind as H, LocalId, Nothing, TyId};
 
 impl FnCx<'_, '_> {
     /// `target = value` (`place = v` checked) narrows the target like a check would (TS): to
@@ -143,6 +143,7 @@ impl FnCx<'_, '_> {
             self.narrow(&Fact::NonNull(token));
             return;
         }
+        self.narrow_to_enum(token, v);
         let mut inner = v;
         if let H::WrapSome(x) = &v.kind {
             // On a `T | null | undefined` a `WrapSome` of a `T | null` only rules out
