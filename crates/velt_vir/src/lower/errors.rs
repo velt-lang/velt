@@ -10,6 +10,7 @@ use std::rc::Rc;
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::drops::Carried;
+use super::exit_tails::ExitEnd;
 use super::frozen_mark::UncaughtVia;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind};
@@ -50,8 +51,10 @@ impl FnLower<'_, '_> {
                 ty,
                 tag: None,
             };
-            self.emit_exit(depth + 1, Some(carried));
-            self.goto(handler);
+            if !self.exit_by_tail(depth + 1, ExitEnd::Handler(handler)) {
+                self.emit_exit(depth + 1, Some(carried));
+                self.goto(handler);
+            }
             return;
         }
         // An `any` a call through `any` threw, leaving a function whose error type does not hold
@@ -92,14 +95,13 @@ impl FnLower<'_, '_> {
         };
         let err = self.widen_error(err, from, to);
         let carried = self.write_err(err, to);
+        if self.exit_by_tail(0, ExitEnd::Return) {
+            return;
+        }
         let saved = self.save_throw_loc(0);
         self.emit_exit(0, Some(carried));
         self.restore_throw_loc(saved);
-        if self.asyncx.is_some() && !self.dead() {
-            self.finish_poll_err();
-        } else {
-            self.exit_return(unit());
-        }
+        self.error_return();
     }
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print

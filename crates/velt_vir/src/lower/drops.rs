@@ -118,12 +118,12 @@ impl FnLower<'_, '_> {
     }
 
     /// `Scope::pad_keep` of the scopes from `depth` on, before an exit edge changes them.
-    fn pad_kept(&self, depth: usize) -> Vec<usize> {
+    pub(super) fn pad_kept(&self, depth: usize) -> Vec<usize> {
         let scopes = self.scopes.get(depth..).unwrap_or_default();
         scopes.iter().map(|s| s.pad_keep).collect()
     }
 
-    fn restore_pad_kept(&mut self, depth: usize, kept: Vec<usize>) {
+    pub(super) fn restore_pad_kept(&mut self, depth: usize, kept: Vec<usize>) {
         if let Some(scopes) = self.scopes.get_mut(depth..) {
             for (s, k) in scopes.iter_mut().zip(kept) {
                 s.pad_keep = k;
