@@ -81,7 +81,8 @@ impl FnCx<'_, '_> {
     /// `Object.hasOwn(o, k)` / `Object.prototype.hasOwnProperty.call(o, k)` of an `any` or
     /// `object` `o` with a `string`, `symbol` or `string | symbol` key: the prelude's
     /// `anyHasOwn(o, k)`, which asks the value held (`None`: `o` is not one of them). A function
-    /// `o`, or a function with properties, is asked the same way, as an `any`: its own
+    /// `o`, or a function with properties, is asked the same way (an error too, whose `message` and
+    /// `stack` no key list has), as an `any`: its own
     /// properties are the ones a write gave it, and every function's `length` and `name`.
     pub(super) fn any_has_own(&mut self, args: &[ast::Expr], span: Span) -> Option<hir::Expr> {
         let [o, k] = args else {
@@ -95,7 +96,7 @@ impl FnCx<'_, '_> {
             self.cx.ty.kind(ot),
             TyKind::FnPtr { .. } | TyKind::Closure(_)
         ) || self.cx.is_callable_object(ot);
-        if !self.spreads_dynamic(ot) && !function {
+        if !self.spreads_dynamic(ot) && !function && !self.is_error_class(ot) {
             return None;
         }
         let kt = self.trial_type(k)?;

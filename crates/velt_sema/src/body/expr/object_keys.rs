@@ -274,7 +274,8 @@ impl FnCx<'_, '_> {
         // A value of a class that only declares an optional field (`declare x?: T`, a bodyless
         // `m?(): T`), or that may hold an instance of such a subclass: the dynamic class lists
         // that key while present, as the keys of an `any` do.
-        if self.declared_only_classes(obj.ty) {
+        // An error's: its own enumerable ones are the dynamic class's too (velt_vir `error_keys.rs`).
+        if self.declared_only_classes(obj.ty) || self.is_error_class(obj.ty) {
             if let Some(any) = self.any_ty() {
                 let h = self.share_if_place(obj);
                 match self.box_dynamic(h, any) {
@@ -439,6 +440,15 @@ impl FnCx<'_, '_> {
                 && declares(self.cx, d)
                 && self.holds_class(d, i)
         })
+    }
+
+    /// Is `t` the prelude's `Error` or a class that extends it?
+    pub(super) fn is_error_class(&self, t: TyId) -> bool {
+        let (Some((d, _)), Some(error)) = (self.cx.class_of(t), self.cx.prelude_adt("Error"))
+        else {
+            return false;
+        };
+        d == error || self.cx.class_extends(d, error)
     }
 
     /// The subclasses of class type `t`, deepest first (`None`: not a class, or no subclasses).
