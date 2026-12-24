@@ -121,6 +121,7 @@ impl Loader {
             path,
             is_std,
             package: None,
+            worker_class: Default::default(),
             extra: false,
             file: id,
             ast,

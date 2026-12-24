@@ -1,0 +1,88 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A function waiting for a signal that nothing can abort (a scope's that ended, a request's made
+// without one) can never go on: it is given up with what it holds, as JavaScript collects it, awaited
+// or not, in a task of its own, through `AbortSignal.any` and `then`. A signal something can still
+// abort keeps its waits.
+import { catchPanic, taskScope } from "velt/task";
+
+async function gone(s: AbortSignal, what: string): Promise<void> {
+  await s.whenAborted();
+  console.log("aborted:", what);
+}
+
+// Nothing aborts the signal of a request made without one, nor an `any` of such, or of none.
+async function never(): Promise<void> {
+  const s = new Request("http://localhost/").signal;
+  void gone(s, "own task");
+  void gone(s, "own task again");
+  void spawn(gone(s, "spawned"));
+  void s.whenAborted().then(() => console.log("aborted: then"));
+  await Promise.resolve();
+  void gone(AbortSignal.any([s]), "any of it");
+  void spawn(gone(AbortSignal.any([AbortSignal.any([s]), s]), "any of any"));
+  void gone(AbortSignal.any([]), "any of none");
+}
+
+async function scoped(): Promise<void> {
+  await taskScope(async (scope) => {
+    void spawn(gone(scope.signal, "scope"));
+    await Promise.resolve();
+  });
+}
+
+// Started while `catchPanic` runs, as in a server's handler.
+async function caught(): Promise<void> {
+  await catchPanic(async () => await never());
+  await catchPanic(async () => await scoped());
+}
+
+// One source is gone, the other aborts.
+async function half(): Promise<void> {
+  const b = new AbortController();
+  const any = AbortSignal.any([new Request("http://localhost/").signal, b.signal]);
+  const waits = gone(any, "any, by the source that is left");
+  await Promise.resolve();
+  b.abort();
+  await waits;
+}
+
+// The controller lives on in what the function kept of it, and in another task's copy.
+function keeper(waits: Promise<void>[]): () => void {
+  const c = new AbortController();
+  waits.push(gone(c.signal, "by a closure"));
+  return () => c.abort();
+}
+
+async function elsewhere(c: AbortController): Promise<void> {
+  await sleep(1);
+  c.abort();
+}
+
+async function copied(): Promise<void> {
+  let s: AbortSignal;
+  {
+    const c = new AbortController();
+    s = c.signal;
+    void spawn(elsewhere(c));
+  }
+  await gone(s, "by another task");
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    void never();
+    void scoped();
+    void spawn(caught());
+  }
+  await half();
+  const waits: Promise<void>[] = [];
+  const stop = keeper(waits);
+  await Promise.resolve();
+  stop();
+  await waits[0];
+  await copied();
+  console.log("done");
+}
+
+await main();

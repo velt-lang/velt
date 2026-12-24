@@ -142,16 +142,25 @@ impl Target for Wgsl {
         out
     }
 
-    fn constant(&self, c: &Const, name: &str) -> Text {
+    fn constant(&self, c: &Const, name: &str, names: &dyn Names) -> Text {
         let mut out = Text::default();
-        let ty = number(c.ty);
+        let ty = ty(c.ty, names);
         if !c.table {
             let value = c.values.first().map_or(String::new(), |v| lit(*v));
             out.line(0, &format!("const {name}: {ty} = {value};"), c.span);
             return out;
         }
-        let array = format!("array<{ty}, {}>", c.values.len());
-        let values: Vec<String> = c.values.iter().map(|v| lit(*v)).collect();
+        let array = array_ty(c.ty, c.len() as u32, names);
+        let mut values: Vec<String> = c.values.iter().map(|v| lit(*v)).collect();
+        // They name no variable.
+        let p = Printer {
+            atomic: &FxHashSet::default(),
+            f: &Func::default(),
+            vars: &[],
+            names,
+            out: Text::default(),
+        };
+        values.extend(c.made.iter().map(|e| p.expr(e)));
         let line = format!("const {name}: {array} = {array}({});", values.join(", "));
         if line.len() <= 100 {
             out.line(0, &line, c.span);
@@ -215,6 +224,11 @@ impl Target for Wgsl {
         p.out.line(0, "}", f.span);
         p.out
     }
+}
+
+/// An array of so many `t`s that a function makes.
+fn array_ty(t: Ty, len: u32, names: &dyn Names) -> String {
+    format!("array<{}, {len}>", ty(t, names))
 }
 
 /// The type a `t` has in memory: that of its `numbers`, or its own.
@@ -367,6 +381,7 @@ impl Printer<'_> {
         match a {
             Array::Buffer(b) => self.names.buffer(b),
             Array::Const(c) => self.names.item(Item::Const(c)),
+            Array::Local(v) => self.var(v).to_string(),
         }
     }
 
@@ -415,10 +430,17 @@ impl Printer<'_> {
             }
             Expr::Convert(t, x) => format!("{}({})", number(*t), self.expr(x)),
             Expr::Bits(t, x) => format!("bitcast<{}>({})", number(*t), self.expr(x)),
+            Expr::Held(t, xs) => {
+                format!("{}({})", self.names.item(Item::Memory(*t)), self.list(xs))
+            }
             Expr::Make(s, xs) => {
                 format!("{}({})", self.names.item(Item::Struct(*s)), self.list(xs))
             }
             Expr::Vec(n, xs) => format!("vec{n}<f32>({})", self.list(xs)),
+            Expr::List(t, xs) => {
+                let ty = array_ty(*t, xs.len() as u32, self.names);
+                format!("{ty}({})", self.list(xs))
+            }
             Expr::Bools(n, xs) => format!("vec{n}<bool>({})", self.list(xs)),
             Expr::Ints(n, xs) => format!("vec{n}<i32>({})", self.list(xs)),
             Expr::Texture(op, texture, sampler, xs) => {
@@ -429,9 +451,12 @@ impl Printer<'_> {
                 match op {
                     TextureOp::Sample => format!("textureSample({args})"),
                     TextureOp::SampleLevel => format!("textureSampleLevel({args})"),
-                    TextureOp::Load => format!("textureLoad({args})"),
+                    TextureOp::Compare => format!("textureSampleCompareLevel({args})"),
+                    TextureOp::Load | TextureOp::LoadDepth => format!("textureLoad({args})"),
                     // It gives `u32`s.
                     TextureOp::Size => format!("vec2<i32>(textureDimensions({args}))"),
+                    TextureOp::Samples => format!("i32(textureNumSamples({args}))"),
+                    TextureOp::Layers => format!("i32(textureNumLayers({args}))"),
                 }
             }
             Expr::Mat(n, xs) => format!("mat{n}x{n}<f32>({})", self.list(xs)),
@@ -440,6 +465,7 @@ impl Printer<'_> {
                 let (first, count) = (usize::from(*first), usize::from(*count));
                 format!("{}.{}", self.bracketed(x), &"xyzw"[first..first + count])
             }
+            Expr::Nth(xs) => format!("{}[{}]", self.bracketed(&xs[0]), self.expr(&xs[1])),
             Expr::Load(n, x) => format!("{}({})", self.names.item(Item::Load(*n)), self.expr(x)),
             Expr::Store(n, x) => format!("{}({})", self.names.item(Item::Store(*n)), self.expr(x)),
             Expr::Field(x, s, k) => format!("{}.{}", self.expr(x), self.names.field(*s, *k)),
@@ -566,7 +592,11 @@ impl Printer<'_> {
                 let word = if var.mutable { "var" } else { "let" };
                 let init = init.as_ref().map(|e| format!(" = {}", self.expr(e)));
                 let init = init.unwrap_or_default();
-                format!("{word} {}: {}{init}", self.var(*v), ty(var.ty, self.names))
+                let ty = match var.len {
+                    Some(n) => array_ty(var.ty, n, self.names),
+                    None => ty(var.ty, self.names),
+                };
+                format!("{word} {}: {ty}{init}", self.var(*v))
             }
             StmtKind::Assign(Place::Elem(b, i), Some(op), e) if self.atomic.contains(b) => {
                 let place = format!("&{}[{}]", self.names.buffer(*b), self.expr(i));
@@ -576,13 +606,15 @@ impl Printer<'_> {
                 let place = match place {
                     Place::Var(v) => self.var(*v).to_string(),
                     Place::Elem(b, i) => format!("{}[{}]", self.names.buffer(*b), self.expr(i)),
+                    Place::Item(v, i) => format!("{}[{}]", self.var(*v), self.expr(i)),
                 };
                 let op = op.map_or("", op_text);
                 format!("{place} {op}= {}", self.expr(e))
             }
-            StmtKind::StoreTexel(texture, at, color) => {
+            StmtKind::StoreTexel(texture, at, layer, color) => {
                 let texture = self.names.buffer(*texture);
-                format!("textureStore({texture}, {})", self.list([at, color]))
+                let args = std::iter::once(at).chain(layer).chain([color]);
+                format!("textureStore({texture}, {})", self.list(args))
             }
             StmtKind::Call(f, xs) => {
                 format!("{}({})", self.names.item(Item::Func(*f)), self.list(xs))
