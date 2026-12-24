@@ -4,6 +4,7 @@ use velt_common::FileId;
 use velt_syntax::ast;
 
 /// One parsed module handed to sema by the driver.
+#[derive(Clone)]
 pub struct SourceModule {
     /// Canonical module path: `"main"` for the root file, `"std/fs"`, `"./util"` resolved to a
     /// root-relative path like `"util"`, package modules as `"pkgname"` / `"pkgname/sub"`.

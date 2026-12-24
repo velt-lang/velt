@@ -1,6 +1,7 @@
 //! The encoding of this module's types in a finished unit (`units::codec`): every field and
 //! variant, so a new one fails to build.
 
+use super::left_out::{Apart, LeftOut};
 use super::record_views::RecordViews;
 use super::*;
 
@@ -8,14 +9,20 @@ crate::units::codec::structs! {
     Copies {
         copies, writes, seen, in_keys, in_optional, null_literals, record_writes, view_casts,
         view_pairs, proxies, dyn_sources, dyn_looks, makes_proxies, trap_proxies, dynamic_records, frozen,
-        spread_after, record_views, defines,
+        spread_after, record_views, left_out, defines,
         type_spreads,
     }
     RecordViews {
         assumed, found,
     }
+    LeftOut {
+        apart, made, shown,
+    }
+    Apart {
+        at, off,
+    }
     Copy {
-        from, to, fields, absent, span, source, fresh, in_order, generic, record, assign,
+        from, to, fields, absent, span, source, fresh, in_order, generic, record, assign, callees,
     }
     Write {
         ty, name, span, dynamic, checkable, view, iface, holder,

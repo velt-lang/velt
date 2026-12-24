@@ -40,7 +40,7 @@ impl Cx<'_> {
     pub(super) fn close_proxies(&mut self, next: &mut Boxing) {
         // The pairs of `Program::object_views` make their types hold a view; any conversion does
         // where the program makes proxies of its own.
-        let anywhere = self.facts.proxy_new || self.hir.nothing_slots();
+        let anywhere = self.facts.proxy_new.get() || self.hir.nothing_slots();
         let views = self.object_view_pairs();
         if !anywhere && views.is_empty() {
             return;
