@@ -147,6 +147,9 @@ impl FnCx<'_, '_> {
         if !self.uses_proxy() {
             return false;
         }
+        if let Some(trap) = Self::refused_by(name) {
+            self.refusal_src(trap, span);
+        }
         let m = self.cx.prelude_adt("Proxy").and_then(|p| {
             let a = self.cx.adt(p)?;
             a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)

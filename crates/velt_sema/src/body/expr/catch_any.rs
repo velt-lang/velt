@@ -450,8 +450,12 @@ impl FnCx<'_, '_> {
     /// Is `s` a typed proxy's field read (reached after the variable's use, or one that is
     /// none at the other type)? Its error is never a compile error (`FnCx::proxy_field_src`).
     fn proxy_field_read(&self, s: &ThrowSrc) -> bool {
-        matches!(s, ThrowSrc::Call(_, a, at)
-            if a.is_empty() && self.proxy_field_spans.contains(at))
+        match s {
+            ThrowSrc::Call(_, a, at) => a.is_empty() && self.proxy_field_spans.contains(at),
+            // The `TypeError` of a write its trap refuses (`refusal_src`).
+            ThrowSrc::Direct(_, at) => self.proxy_field_spans.contains(at),
+            _ => false,
+        }
     }
 
     /// Is `s` a call of the standard library's that throws nothing?
