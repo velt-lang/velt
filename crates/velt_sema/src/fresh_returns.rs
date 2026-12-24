@@ -6,8 +6,12 @@
 //! body is checked: a function returns fresh values when each `return` is a literal, `new`, a
 //! call of a function that returns fresh values (recursion assumes it does: a greatest fixpoint),
 //! or a local initialized and assigned only with such values and otherwise only read, indexed or
-//! used as the receiver of a builtin array operation (`out.push(x)`) or of a read or write of a
-//! record's keys (`out[k] = v`), never stored, passed on or captured. Anything else is reported at the widening, with the conversion to write instead.
+//! used as the receiver of a builtin array operation (`out.push(x)`) or of a method that does no
+//! more with it (`out[key] = x` of a record), also in a closure that ends with the call it is
+//! passed to (`xs.forEach((x) => { out[x] = 1; })`, [`lent`]), never stored or passed on. Anything
+//! else is reported at the widening, with the conversion to write instead.
+
+mod lent;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -15,8 +19,8 @@ use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId,
-    TyKind, UseMode,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, PatKind, Stmt,
+    StmtKind as S, TyId, TyKind, UseMode,
 };
 use crate::object_copies::Write;
 use crate::visit::{self, VisitMut};
@@ -47,6 +51,21 @@ pub(crate) fn fresh_callees(h: &Expr) -> Option<Vec<DefId>> {
         E::ToDyn { expr: x, .. } | E::Upcast(x) => fresh_callees(x),
         E::Block(b) => b.value.as_deref().and_then(fresh_callees),
         _ => None,
+    }
+}
+
+/// [`fresh_callees`] of a value of the program, where a builtin gives back what it is given
+/// (`xs.reduce((r, x) => …, {})`): what makes that.
+pub(crate) fn result_callees(cx: &Ctx, h: &Expr) -> Option<Vec<DefId>> {
+    let Some((f, init)) = lent::folded(cx, h) else {
+        return fresh_callees(h);
+    };
+    match filled_record(cx, init).map_or_else(|| fresh_callees(init), fresh_callees) {
+        Some(mut ds) => {
+            ds.push(f);
+            Some(ds)
+        }
+        None => fresh_callees(h),
     }
 }
 
@@ -126,7 +145,7 @@ pub(crate) fn record_fills(cx: &Ctx) -> FxHashSet<DefId> {
 /// keep neither the record nor what they are given?
 fn record_fill(cx: &Ctx, d: DefId) -> bool {
     matches!(
-        record_symbol(cx, d),
+        lent::record_method(cx, d),
         Some(
             "recordExtend"
                 | "recordExtendMaybe"
@@ -136,39 +155,6 @@ fn record_fill(cx: &Ctx, d: DefId) -> bool {
                 | "recordDeleteSym"
         )
     )
-}
-
-/// Is `d` one of std's `Record` methods that keep the record they are called on to themselves:
-/// those of [`record_fill`], a write of a key, or a read of one?
-fn record_keeps(cx: &Ctx, d: DefId) -> bool {
-    record_fill(cx, d)
-        || matches!(
-            record_symbol(cx, d),
-            Some(
-                "recordSet"
-                    | "recordSetKeyed"
-                    | "recordGet"
-                    | "recordGetKeyed"
-                    | "recordAt"
-                    | "recordHas"
-                    | "recordHasKeyed"
-                    | "recordSize"
-            )
-        )
-}
-
-/// The symbol that names `d`, a method of std's `Record`.
-fn record_symbol<'c>(cx: &'c Ctx, d: DefId) -> Option<&'c str> {
-    let info = cx.try_fn(d)?;
-    if !cx.scopes[info.module].is_std {
-        return None;
-    }
-    // The class's own methods (`Record.`) and those std/lang/record adds (`Record<K, V>.`).
-    let (of, method) = info.name.rsplit("::").next()?.split_once('.')?;
-    if of != "Record" && !of.starts_with("Record<") {
-        return None;
-    }
-    (method.find("Symbol(")).map(|i| method[i + 7..].trim_end_matches(')'))
 }
 
 /// Is the function named `name` what `{ ...r }` of one record calls? It gives back a new record, or
@@ -201,6 +187,11 @@ pub(crate) fn check(cx: &mut Ctx) {
     }
 }
 
+/// Is `t` a `Record<K, V>`?
+fn is_record(cx: &Ctx, t: TyId) -> bool {
+    matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.prelude_adt("Record") == Some(*d))
+}
+
 fn report(cx: &mut Ctx, d: DefId, c: &FreshCheck) {
     if let Some(e) = crate::collect::c_sig::ptr_conversion(cx, c.from, c.to, c.span) {
         cx.error(e);
@@ -223,6 +214,7 @@ fn report(cx: &mut Ctx, d: DefId, c: &FreshCheck) {
         None if matches!(cx.ty.kind(c.to), TyKind::Tuple(_)) => {
             format!("create a new `{to}` from its elements instead")
         }
+        None if is_record(cx, c.to) => format!("copy it instead: `{{ ...(…) }}` (a new `{to}`)"),
         None => format!("create a new `{to}` from its fields instead"),
     };
     cx.error(
@@ -367,12 +359,8 @@ fn own_fresh(cx: &Ctx, d: DefId) -> Option<Vec<DefId>> {
     if let Some(v) = &body.value {
         uses.returns.push((**v).clone());
     }
-    for (m, l) in std::mem::take(&mut uses.receivers) {
-        if record_keeps(cx, m) {
-            *uses.allowed.entry(l).or_insert(0) += 1;
-        }
-    }
     let mut r = Returns {
+        cx,
         callees: vec![],
         returned: FxHashMap::default(),
     };
@@ -380,7 +368,14 @@ fn own_fresh(cx: &Ctx, d: DefId) -> Option<Vec<DefId>> {
     if !returns.iter().all(|e| r.expr(e, true)) {
         return None;
     }
-    let params: FxHashSet<LocalId> = f.params.iter().map(|p| p.local).collect();
+    let mut params: FxHashSet<LocalId> = f.params.iter().map(|p| p.local).collect();
+    // `reduce`'s function (`lent::folded`): what it is given is `init`, or what it returned.
+    if cx.fn_info(d).kind == crate::defs::FnKind::Closure {
+        if let Some(acc) = f.params.get(f.captures.len()) {
+            params.remove(&acc.local);
+            uses.inits.entry(acc.local).or_default();
+        }
+    }
     // (Looking at what one holds may add the temporary of a literal it was initialized with.)
     let mut seen = FxHashSet::default();
     while let Some(l) = (r.returned.keys().copied()).find(|l| !seen.contains(l)) {
@@ -398,17 +393,15 @@ fn fresh_local(
     l: LocalId,
     params: &FxHashSet<LocalId>,
     uses: &Uses,
-    r: &mut Returns,
+    r: &mut Returns<'_, '_>,
 ) -> bool {
-    if params.contains(&l) || captured(cx, l, uses) {
+    if params.contains(&l) {
         return false;
     }
     let Some(inits) = uses.inits.get(&l) else {
         return false;
     };
-    let total = uses.total.get(&l).copied().unwrap_or(0);
-    let allowed = uses.allowed.get(&l).copied().unwrap_or(0);
-    if total != allowed + r.returned[&l] {
+    if lent::other_uses(cx, l, uses, 0) != Some(r.returned[&l]) {
         return false;
     }
     inits.iter().all(|e| r.expr(e, false))
@@ -614,14 +607,15 @@ impl VisitMut for ThisUses<'_, '_> {
 }
 
 /// The returned values of one function, checked for freshness.
-struct Returns {
+struct Returns<'c, 'm> {
+    cx: &'c Ctx<'m>,
     /// Functions whose results are returned.
     callees: Vec<DefId>,
     /// How often each local is returned.
     returned: FxHashMap<LocalId, u32>,
 }
 
-impl Returns {
+impl Returns<'_, '_> {
     /// Is `e` fresh (a returned local only provisionally, see `fresh_local`)? A local is fresh
     /// only where it is returned (`ret`), not where it initializes another.
     fn expr(&mut self, e: &Expr, ret: bool) -> bool {
@@ -629,6 +623,20 @@ impl Returns {
             E::Local(l, _) if ret => {
                 *self.returned.entry(*l).or_insert(0) += 1;
                 true
+            }
+            // A closure returns its parameter, which it borrows, as a share of it.
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::Share),
+                args,
+            } if matches!(
+                args[..],
+                [Expr {
+                    kind: E::Local(..),
+                    ..
+                }]
+            ) =>
+            {
+                self.expr(&args[0], ret)
             }
             E::If { then, els, .. } => self.expr(then, ret) && self.expr(els, ret),
             E::Match { arms, .. } => arms.iter().all(|a| self.expr(&a.body, ret)),
@@ -641,6 +649,10 @@ impl Returns {
                 self.expr(v, ret || own)
             }),
             E::Await(x) => self.expr(x, ret),
+            _ if let Some((f, init)) = lent::folded(self.cx, e) => {
+                self.callees.push(f);
+                self.expr(init, false)
+            }
             _ => match fresh_callees(e) {
                 Some(ds) => {
                     self.callees.extend(ds);
@@ -664,10 +676,17 @@ struct Uses {
     /// Occurrences that neither store nor pass on its value: read through (`xs.length`,
     /// `xs[i]`, a field), the receiver of a builtin (`xs.push(x)`), assigned to.
     allowed: FxHashMap<LocalId, u32>,
-    /// The function and first argument of each call of one given a local first (`record_keeps`).
-    receivers: Vec<(DefId, LocalId)>,
+    /// Functions each local is given to first, which use up an occurrence if they keep it to
+    /// themselves ([`keeps_this`], `lent::only_reads_record`).
+    methods: FxHashMap<LocalId, Vec<DefId>>,
+    /// Functions of two parameters given each local second (the hook of `k in r`).
+    second: FxHashMap<LocalId, Vec<DefId>>,
+    /// Locals initialized with each local, or bound to it.
+    names: FxHashMap<LocalId, Vec<LocalId>>,
     /// Closures created in the body.
     closures: Vec<DefId>,
+    /// Closures passed where they are written: to which function, as which argument.
+    given: Vec<(DefId, DefId, usize)>,
 }
 
 impl Uses {
@@ -687,7 +706,12 @@ impl VisitMut for Uses {
             S::Let {
                 local,
                 init: Some(e),
-            } => self.inits.entry(*local).or_default().push(e.clone()),
+            } => {
+                if let E::Local(l, UseMode::Borrow) = e.kind {
+                    self.names.entry(l).or_default().push(*local);
+                }
+                self.inits.entry(*local).or_default().push(e.clone());
+            }
             S::Let { local, init: None } => {
                 self.inits.entry(*local).or_default();
             }
@@ -700,6 +724,14 @@ impl VisitMut for Uses {
             E::Local(l, _) => *self.total.entry(*l).or_insert(0) += 1,
             E::Closure(c) => self.closures.push(*c),
             E::Field { base, .. } | E::Index { base, .. } => self.allow(base),
+            // The temporary of `k in l`.
+            E::Match { scrutinee, arms } => {
+                if let (E::Local(l, UseMode::Borrow), [arm]) = (&scrutinee.kind, &arms[..]) {
+                    if let PatKind::Binding(n, _) = arm.pat.kind {
+                        self.names.entry(*l).or_default().push(n);
+                    }
+                }
+            }
             E::Call {
                 callee: Callee::Intrinsic(i),
                 args,
@@ -709,11 +741,21 @@ impl VisitMut for Uses {
                 }
             }
             E::Call {
-                callee: Callee::Def(d, _),
+                callee: Callee::Def(m, _),
                 args,
             } => {
                 if let Some(E::Local(l, _)) = args.first().map(|a| &a.kind) {
-                    self.receivers.push((*d, *l));
+                    self.methods.entry(*l).or_default().push(*m);
+                }
+                if let [_, a] = &args[..] {
+                    if let E::Local(l, _) = a.kind {
+                        self.second.entry(l).or_default().push(*m);
+                    }
+                }
+                for (k, a) in args.iter().enumerate() {
+                    if let E::Closure(c) = a.kind {
+                        self.given.push((c, *m, k));
+                    }
                 }
             }
             E::Assign { place, value } => {

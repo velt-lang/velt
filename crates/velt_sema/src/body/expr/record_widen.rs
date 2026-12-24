@@ -46,7 +46,7 @@ impl FnCx<'_, '_> {
         // Values of `any` or `unknown` (either side) and generic records are left to their own
         // rules: a view through `any`, or one conversion per instantiation.
         let generic = self.cx.has_type_params(h.ty) || self.cx.has_type_params(target);
-        let callees = crate::fresh_returns::fresh_callees(&h).unwrap_or_default();
+        let callees = crate::fresh_returns::result_callees(self.cx, &h).unwrap_or_default();
         // (A call's result has no rule of its own for `any` values: `widen_fresh_record`.)
         let to_any = self.cx.dynamic(v2).is_some() && callees.is_empty();
         let dynamic = self.cx.dynamic(v1).is_some() || to_any;
