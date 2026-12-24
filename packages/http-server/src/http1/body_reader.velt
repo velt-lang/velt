@@ -235,7 +235,10 @@ export class BodyReader {
     this.excess = this.excess + n > 0 ? this.excess + n : 0;
     if (this.excess > MAX_EXCESS) {
       this.overLimit = true;
-      throw new IoError("EMSGSIZE", "the request body's chunk extensions or trailers are too large");
+      throw new IoError(
+        "EMSGSIZE",
+        "the request body's chunk extensions or trailers are too large",
+      );
     }
   }
 
