@@ -51,11 +51,10 @@ impl FnLower<'_, '_> {
             None => Operand::Const(crate::vir::Const::Unit, Ty::Unit),
         };
         let written = written.as_ref();
-        // A write must reach the object itself: an object type converted to `any` is then one
-        // counted object, never a copy (`Cx::note_dyn_identity`).
-        let any = self.cx.any_ty();
-        self.cx.note_identity(any);
-        self.cx.note_any_set();
+        self.cx.note_any_write(match &k.kind {
+            hir::ExprKind::Lit(hir::Lit::Str(name)) if !index => Some(name),
+            _ => None,
+        });
         let (data, desc) = self.any_receiver(o);
         let kt = self.sub(k.ty);
         let kv = self.expr(k);
@@ -125,9 +124,7 @@ impl FnLower<'_, '_> {
         v: &hir::Expr,
     ) -> Operand {
         let unit = Operand::Const(crate::vir::Const::Unit, Ty::Unit);
-        let any = self.cx.any_ty();
-        self.cx.note_identity(any);
-        self.cx.note_any_set();
+        self.cx.note_any_write(None);
         let vt = self.sub(v.ty);
         let vv = self.consume(v);
         if self.dead() {
