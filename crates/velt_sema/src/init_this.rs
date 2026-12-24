@@ -96,7 +96,7 @@ impl MutWalk for Rw {
 
 /// Is `f` an instance field whose initializer uses `this` or `super`?
 fn moves(f: &ast::Field) -> bool {
-    !f.is_static && f.default.as_ref().is_some_and(|e| uses_this(e))
+    !f.is_static && f.default.as_ref().is_some_and(uses_this)
 }
 
 fn uses_this(e: &ast::Expr) -> bool {
