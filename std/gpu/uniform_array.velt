@@ -1,0 +1,67 @@
+// velt/gpu (internal): an array that is read from uniform memory.
+
+import type { GpuParam } from "velt/gpu/param";
+import type { GpuType } from "velt/gpu/type";
+
+/** What WebGPU promises for one uniform buffer, in bytes. */
+const MOST: i64 = 65536;
+
+/**
+ * The type of `param`, an array of `length` elements that a library puts into a uniform buffer of its
+ * own instead of a storage buffer: `array<vec4<f32>, 8>`, to be declared as
+ * `var<uniform> ${param.symbol}: array<vec4<f32>, 8>;`. The bytes are the same as in a storage buffer.
+ * It suits a few elements that every run reads. Throws a `TypeError` that says what to change where
+ * uniform memory can't hold the array as the function uses it, and a `RangeError` for a `length` below
+ * 1 or above 64 KiB.
+ */
+export function gpuUniformArray(param: GpuParam, length: u32): string {
+  const why = param.kind == "buffer" ? hinders(param) : "it is no array";
+  if (why != null) {
+    throw new TypeError(`${param.name} can't lie in uniform memory: ${why}`);
+  }
+  const { stored, stride } = param.type;
+  if (length < 1 || (length as i64) * stride > MOST) {
+    throw new RangeError(
+      `${param.name} can't lie in uniform memory with ${length} elements of ${stride} bytes: it has room for 1 to ${MOST / stride}`,
+    );
+  }
+  return `array<${stored}, ${length}>`;
+}
+
+/** What stands in the way. */
+function hinders(param: GpuParam): string | null {
+  if (param.written) {
+    return "the function writes it, and uniform memory is only read";
+  }
+  if (param.measured) {
+    return "the function asks for its length, which only a storage buffer knows: pass the length as a parameter, or write it as a constant";
+  }
+  const { stride } = param.type;
+  if (stride % 16 != 0) {
+    return `each element has to begin at a multiple of 16 bytes there, and one has ${stride}: make it a Vec4f, or a struct whose size is a multiple of 16`;
+  }
+  return param.type.stored.endsWith(">") ? null : misplaced(param.type);
+}
+
+/** The first struct in the struct `type` that lies where uniform memory can't have one. */
+function misplaced(type: GpuType): string | null {
+  for (let k = 0; k < type.fields.length; k++) {
+    const f = type.fields[k];
+    if (f.type.fields.length == 0 || f.type.stored.endsWith(">")) {
+      continue;
+    }
+    // A struct takes whole steps of 16 bytes there.
+    const next = k + 1 < type.fields.length ? type.fields[k + 1].offset : type.size;
+    if (f.offset % 16 != 0 || next < f.offset + ((f.type.size + 15) / 16) * 16) {
+      const matrix = f.type.name.startsWith("mat3x3<");
+      return matrix
+        ? `its field ${f.name}, a Mat3f, has other bytes there: write a Mat4f, or three Vec4f`
+        : `its field ${f.name} lies where it can't there: a Vec2f begins at a multiple of 8 bytes, a Vec3f or a struct at one of 16, and a struct takes a multiple of 16. Move it, or write numbers`;
+    }
+    const inner = misplaced(f.type);
+    if (inner != null) {
+      return inner;
+    }
+  }
+  return null;
+}
