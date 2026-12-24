@@ -84,7 +84,7 @@ impl Ctx<'_> {
     /// Could the program tell a copy of an object of type `from` at type `to` from the object
     /// by a typed write or identity test (module docs)? One through `any` reaches only what is
     /// held as a dynamic value ([`Self::held_as_dynamic`]).
-    fn copy_told(&mut self, from: TyId, to: TyId) -> bool {
+    pub(crate) fn copy_told(&mut self, from: TyId, to: TyId) -> bool {
         let writes = self.object_impls.views.writes.clone();
         for (at, name, _) in writes.into_iter().filter(|w| !w.2) {
             let told = match at {
@@ -96,11 +96,7 @@ impl Ctx<'_> {
                 return true;
             }
         }
-        let seen = self.object_copies.seen.clone();
-        for (t, _, how) in seen {
-            if !matches!(how, Seen::Identity | Seen::Key) {
-                continue;
-            }
+        for t in self.object_impls.views.compared.clone() {
             for m in self.compared_parts(t, &mut FxHashSet::default()) {
                 if self.has_type_params(m) || self.either(m, from, to) {
                     return true;

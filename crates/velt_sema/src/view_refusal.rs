@@ -90,6 +90,8 @@ struct Known {
     dynamic: Held,
     /// The types whose objects a program could tell from a copy ([`Ctx::cast_told`]).
     told: Holders,
+    /// Whether a view would do but for the keys a spread copies ([`Ctx::spread_at`]) is asked.
+    spreads_pass: bool,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -122,7 +124,7 @@ impl Ctx<'_> {
         if !self.copies_checked || views.refused || !views.expected && !views.asked() {
             return false;
         }
-        let (accepted, all) = self.accepted_views();
+        let (accepted, all, copied) = self.accepted_views();
         self.object_impls.views.accepted = accepted;
         let any = !self.object_impls.views.accepted.is_empty();
         if self.object_impls.views.expected && !(any && all) {
@@ -137,13 +139,21 @@ impl Ctx<'_> {
             // The bodies weren't checked for the others either.
             self.object_impls.views.accepted.clear();
         }
+        // Without views such a cast builds the object from the members of the one the `any` holds,
+        // which are read through the member slots: the program has them from the next round on.
+        let slots = self.any.is_none_or(|a| a.members);
+        if copied && !any && !slots && !assumed.cast_copies {
+            assumed.cast_copies = true;
+            return true;
+        }
         false
     }
 
     /// The pairs (object type, view type) a cast may make a view of: those of the types cast to
     /// and the object types converted to `any`, those the getters read, and those of their
-    /// object fields. And whether every pair a getter reads is one.
-    fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool) {
+    /// object fields. Whether every pair a getter reads is one. And whether a cast copies the
+    /// object ([`Ctx::copied_for_spread`]).
+    fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool, bool) {
         let mut casts = self.object_impls.views.targets.clone();
         casts.extend(self.instantiated_view_targets());
         casts.retain(|&t| !self.declared_by_std(t));
@@ -161,14 +171,16 @@ impl Ctx<'_> {
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
         if pairs.is_empty() {
-            return (vec![], true);
+            return (vec![], true, false);
         }
         let uses = self.view_uses();
         let mut known = Known {
             frozen: Holders::default(),
             dynamic: Held::of(&uses.to_any),
             told: Holders::default(),
+            spreads_pass: false,
         };
+        let mut copied = false;
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
@@ -199,9 +211,27 @@ impl Ctx<'_> {
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
+                copied |=
+                    may && !getter && !copied && self.copied_for_spread(s, t, (&uses, &mut known));
             }
         }
-        (out, all)
+        (out, all, copied)
+    }
+
+    /// Is an object of type `from` no view at `to` only because the program spreads a `to`
+    /// ([`Ctx::spread_at`]), and could the program not tell a copy from it? Then the cast is one,
+    /// which keeps the object's other keys (`crate::extra_keys`). Another object whose view is
+    /// refused is not copied for it: the cast stops, as a write would be lost without a word.
+    fn copied_for_spread(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        (uses, known): (&Uses, &mut Known),
+    ) -> bool {
+        known.spreads_pass = true;
+        let fits = self.views_as(from, to, (uses, known, false), &mut FxHashSet::default());
+        known.spreads_pass = false;
+        fits && !self.runs_own_code(from) && !self.copy_told(from, to)
     }
 
     /// Is object type `t` (or the core of an optional one) an interface or a class of std? An
@@ -236,7 +266,7 @@ impl Ctx<'_> {
         // A spread lists the type's fields, where Node lists the object's own keys.
         let more = (self.view_fields(from))
             .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
-        if more && self.spread_at(to) {
+        if more && !known.spreads_pass && self.spread_at(to) {
             return false;
         }
         let (mut parts, mut dynamic) = (vec![], None);
@@ -283,6 +313,12 @@ impl Ctx<'_> {
             parts.extend(part);
         }
         (parts.into_iter()).all(|(h, w)| self.views_as(h, w, (uses, known, wide), seen))
+    }
+
+    /// Does the program cast a dynamic value to an object type it spreads values of?
+    pub(crate) fn casts_beside_spread(&mut self) -> bool {
+        let targets = self.object_impls.views.targets.clone();
+        (targets.into_iter()).any(|t| !self.declared_by_std(t) && self.spread_at(t))
     }
 
     /// Does the program spread a value of type `t` (`{ ...x }`)?

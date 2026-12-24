@@ -36,6 +36,9 @@ pub(crate) struct Views {
     /// Those of `members` and the `targets` with fields of wider types that the program looks at
     /// as a whole (`Ctx::note_looked`), once its bodies are checked.
     pub looked: Vec<TyId>,
+    /// The types of the values the program compares by identity, or keeps as a `Map`'s, a `Set`'s
+    /// or a weak operation's key, once its bodies are checked.
+    pub compared: Vec<TyId>,
     /// The object types the elements of an array, a tuple or a record are converted to. Reading
     /// one through a view costs more than its copy, so a pair is a view only where a write may
     /// reach such an element (`Ctx::element_pairs`).
@@ -54,6 +57,8 @@ pub(crate) struct Views {
     pub expected: bool,
     /// A round before found that the program can't have views (`Ctx::views_changed`).
     pub refused: bool,
+    /// A round before found a cast that copies its object (`Assumed::cast_copies`).
+    pub copies: bool,
     /// The pairs (field type, interface's field type) `Ctx::field_views` was asked about.
     pub pairs: Vec<(TyId, TyId)>,
     /// The names of the fields of those getters.
@@ -108,7 +113,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, looked, compared, elements, element_writes, element_casts, generic, expected, refused, copies, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -166,6 +171,11 @@ impl Ctx<'_> {
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;
+        self.object_impls.views.copies = assumed.cast_copies;
+        // By units `any` is known already; else `any::add_impl` asks.
+        if assumed.cast_copies {
+            self.note_dyn_members(None);
+        }
     }
 
     /// A dynamic value cast to object type `t` (`x as Holder` of an `x: unknown`).

@@ -97,6 +97,10 @@ pub(crate) fn copies_or_freezes(cx: &mut Ctx) -> bool {
     if !cx.object_copies.left_out.made.is_empty() {
         return true;
     }
+    // A cast that may copy its object, unless the program compares it (`Ctx::copied_for_spread`).
+    if cx.casts_beside_spread() {
+        return true;
+    }
     let r = reached(cx);
     let c = &cx.object_copies;
     // What std recorded where the program doesn't reach is not the program's.

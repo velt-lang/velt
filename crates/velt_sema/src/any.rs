@@ -89,7 +89,7 @@ pub(crate) fn add_impl(cx: &mut Ctx) {
         object,
         function,
         imp: None,
-        members: false,
+        members: cx.object_impls.views.copies,
         held_text: false,
         concat: false,
     });

@@ -1,0 +1,7 @@
+raw 1
+raw 2
+lamp 3
+own 4
+raw 1
+1 a,new
+{"name":"raw","price":1,"extra":[1,null]} {"name":"raw","price":2,"extra":[1,null]} {"id":1,"tags":["a","new"],"hidden":true}

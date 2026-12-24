@@ -1,0 +1,8 @@
+// A cast like those of any_cast_beside_spread.velt in a program that compares two of them: one
+// object in Node, which copies are not, so the cast stops as it does for a write.
+type Item = { name: string; price: number };
+const raw: any = { name: "raw", price: 1, extra: 2 };
+console.log({ ...(raw as Item), price: 3 }.price);
+const a = raw as Item;
+const b = raw as Item;
+console.log(a === b);

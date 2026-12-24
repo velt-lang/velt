@@ -1,0 +1,34 @@
+// check: no leaks
+// An `any` whose object has more keys than the object type it is cast to, in a program that also
+// spreads a value of that type: the object is built from the members it holds and keeps the
+// others.
+type Item = { name: string; price: number };
+interface Row {
+  id: number;
+  tags: string[];
+}
+
+const raw: any = { name: "raw", price: 1, extra: [1, null] };
+const item = raw as Item;
+console.log(item.name, item.price);
+
+function raise(i: Item): Item {
+  return { ...i, price: i.price + 1 };
+}
+
+function load(v: any): Row {
+  return v as Row;
+}
+
+function tag(r: Row): Row {
+  return { ...r, tags: [...r.tags, "new"] };
+}
+
+const lamp: any = { watts: 40, price: 2, name: "lamp" };
+const all = [raise(item), raise(lamp as Item), raise({ name: "own", price: 3 })];
+for (const i of all) console.log(i.name, i.price);
+const { name, ...rest } = item;
+console.log(name, rest.price);
+const row = tag(load({ id: 1, tags: ["a"], hidden: true }));
+console.log(row.id, row.tags.join());
+console.log(JSON.stringify(item), JSON.stringify(raise(item)), JSON.stringify(row));

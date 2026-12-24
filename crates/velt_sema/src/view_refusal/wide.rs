@@ -114,11 +114,19 @@ impl Ctx<'_> {
         out
     }
 
-    /// Notes which of [`Self::told_targets`] the program looks at as a whole.
+    /// Notes which of [`Self::told_targets`] the program looks at as a whole, and what it compares
+    /// by identity.
     pub(crate) fn note_looked(&mut self, seen: &[(TyId, Span, Seen)]) {
         let mut looked = self.told_targets();
         looked.retain(|&t| self.looked_at(t, seen));
         self.object_impls.views.looked = looked;
+        let mut compared: Vec<TyId> = (seen.iter())
+            .filter(|(_, _, how)| matches!(how, Seen::Identity | Seen::Key))
+            .map(|(t, ..)| *t)
+            .collect();
+        compared.sort_unstable_by_key(|t| t.0);
+        compared.dedup();
+        self.object_impls.views.compared = compared;
     }
 
     /// Has object type `t`, or one within it, a field of a type that holds others: a union, a

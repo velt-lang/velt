@@ -142,7 +142,9 @@ pub(crate) fn run<'m>(
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: left out fields", held, &seeds, last, &views);
             } else if object_views {
-                late_views = late_views_round(late_views);
+                if assumed.borrow().views {
+                    late_views = late_views_round(late_views);
+                }
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
             } else if never_made_grown(&mut cx, &mut assumed.borrow_mut()) {
