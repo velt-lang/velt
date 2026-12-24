@@ -294,7 +294,7 @@ pub(super) fn report_spread_over(cx: &mut Ctx, c: &Copy, at: Span, field: &str) 
 /// ([`derived_targets`])? Printing, serializing or listing the keys of a value holding one, an
 /// `in` test of one for a key the original has, converting a value holding one to a dynamic type,
 /// or spreading one where the result's type is not known (generic code, JSX props).
-fn shows_derived(
+pub(super) fn shows_derived(
     cx: &mut Ctx,
     (c, lost): (&Copy, &[String]),
     r: TyId,

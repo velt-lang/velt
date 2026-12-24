@@ -7,6 +7,7 @@
 
 import { clonedCopy, itemAt, itemCount, lock, propsField, pushItem, unlock } from "./fn_props_core";
 import { adopt, identityEnv, releaseIdentities } from "./fn_props_env";
+import { copied, releaseChanged } from "./fn_props_late";
 import { mapGet, mapKeys, mapSet } from "./fn_props_map";
 
 /**
@@ -29,7 +30,9 @@ export function copyIdentities(from: usize, to: usize, toProps: usize): void {
       continue;
     }
     // The items are copied without the lock: a copy may reach another function's properties.
-    const copy = identityEnv();
+    // A worker may have the function's identity already (fn_props_late.velt `ownHere`).
+    const had = mapGet(to, code);
+    const copy = had !== 0 ? had : identityEnv();
     const ce = adopt(copy);
     const n = itemCount(e);
     for (let i: usize = 0; i < n; i++) {
@@ -42,6 +45,11 @@ export function copyIdentities(from: usize, to: usize, toProps: usize): void {
   }
 }
 
+/** The snapshot of module state was taken, with the identities `copyIdentities` copied. */
+export function snapshotTaken(): void {
+  copied();
+}
+
 /**
  * At a normal end with the debug counters on (sched_isolate_blocks.velt `dropAtExit`, by address,
  * so a program without isolates loads no table of function properties there): the identities in
@@ -50,4 +58,5 @@ export function copyIdentities(from: usize, to: usize, toProps: usize): void {
  */
 export function releaseIsolate(ids: usize, props: usize, _unused: usize): void {
   releaseIdentities(ids, props === 0 ? propsField() : props);
+  releaseChanged();
 }

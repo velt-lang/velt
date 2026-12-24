@@ -148,7 +148,10 @@ impl<'h> Cx<'h> {
             TyKind::Tuple(es) => TyKind::Tuple(es.iter().map(|&a| c(self, a)).collect()),
             TyKind::Option(e, n) => TyKind::Option(c(self, e), n),
             TyKind::Result(a, b) => TyKind::Result(c(self, a), c(self, b)),
-            TyKind::Promise(v, e) => TyKind::Promise(c(self, v), c(self, e)),
+            TyKind::Promise(v, e) => {
+                let (v, e) = (c(self, v), c(self, e));
+                self.promise_type(v, e)
+            }
             TyKind::Shared(e) => TyKind::Shared(c(self, e)),
             TyKind::Ptr(e) => TyKind::Ptr(c(self, e)),
             TyKind::FnPtr {
@@ -523,12 +526,6 @@ impl<'h> Cx<'h> {
             return (!empty).then_some(t);
         }
         Some(t)
-    }
-
-    /// What calling `f<targs>` (a sync function) throws, if anything.
-    pub(super) fn fn_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = f.throws.map(|e| self.subst(e, targs));
-        self.error_ty(t)
     }
 
     pub(super) fn is_unit(&mut self, t: TyId) -> bool {

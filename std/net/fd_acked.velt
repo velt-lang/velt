@@ -27,16 +27,11 @@ export function acked(s: usize): u64 {
   const at = m.alloc(SIZE + 8);
   m.st(at + sys.ACKED_AT, 0);
   m.st32(at + SIZE, SIZE as u32);
+  const fd = m.ld(s + io.S_FD) as i32;
+  const value = m.ptr(at);
+  const length = m.ptrTo<u32>(at + SIZE);
   // SAFETY: `at` has `SIZE` bytes for the value and the length after them.
-  const rc = unsafe {
-    getsockopt(
-      m.ld(s + io.S_FD) as i32,
-      sys.ACKED_LEVEL,
-      sys.ACKED_NAME,
-      m.ptr(at),
-      m.ptrTo<u32>(at + SIZE),
-    )
-  };
+  const rc = unsafe { getsockopt(fd, sys.ACKED_LEVEL, sys.ACKED_NAME, value, length) };
   const told = rc === 0 && (m.ld32(at + SIZE) as usize) >= sys.ACKED_AT + (sys.ACKED_LEFT ? 4 : 8);
   let n = written;
   if (told) {

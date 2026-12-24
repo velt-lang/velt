@@ -65,6 +65,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cast_fail: Default::default(),
             any_write: false,
             any_exact_args: false,
+            keeps_members: false,
             any_fn_code: None,
             view_loops: Default::default(),
             str_datas: vec![],
@@ -85,6 +86,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            raw_leaf: false,
+            awaited_error: false,
             lazy_returns: vec![],
             awaited_call: false,
             awaited_result: None,
@@ -130,7 +133,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cancelling: false,
             proxy_routes: false,
             held_orders: vec![],
+            kept_now: FxHashMap::default(),
+            named_again: FxHashMap::default(),
             spread_reads: None,
+            spreads_late: vec![],
             spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
@@ -602,7 +608,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
-            self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
+            self.user_body || in_module(velt_common::std_modules::ANY_CALL_MODULES);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {
