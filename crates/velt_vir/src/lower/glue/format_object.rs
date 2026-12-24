@@ -39,10 +39,17 @@ impl FnLower<'_, '_> {
         let cut = format!("[{}]", name.as_deref().unwrap_or("Object"));
         // An object with its own key order places its separators at run time too.
         let own = self.cx.order_slot(ty).is_some();
-        let fields = |lw: &mut Self, name, child: &Operand| match own || optional.iter().any(|o| *o)
-        {
-            true => lw.format_fields_optional(buf, name, place, ty, &shown, &optional, child),
-            false => lw.format_fields(buf, name, place, ty, &shown, child),
+        let fields = |lw: &mut Self, name: Option<String>, child: &Operand| {
+            let open = name.as_ref().map(|n| format!("{n} ")).unwrap_or_default();
+            // One with keys its type lacks shows them all (extra_lists.rs).
+            lw.format_extras(buf, &open, (place, ty), child, |lw| {
+                match own || optional.iter().any(|o| *o) {
+                    true => {
+                        lw.format_fields_optional(buf, name, place, ty, &shown, &optional, child)
+                    }
+                    false => lw.format_fields(buf, name, place, ty, &shown, child),
+                }
+            });
         };
         // The depth limit and the cycle check, in std where the program has them checked: the
         // cycle check only where a live type can hold itself (velt_sema `live_constructs.rs`).

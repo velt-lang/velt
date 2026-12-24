@@ -13,6 +13,8 @@
 //! | `OP_HOOK` | `*value` = what the class's `toJSON(*text)` returns (`undefined` without one); for a proxy, the value its traps give (`Proxy[PROXY_JSON]`); for a `Map` or `Record` with string keys and `*text` = U+0001 `size`, its live entries' count | 0, or 1 when the `toJSON` or a trap threw what is in `*value` |
 //! | `OP_OPTIONAL` | | 1 when entry `index` is a field that may be absent (an object or struct type's optional field, not a class's; read from the type: no getter runs), else 0 |
 //!
+//! An object that keeps keys its type lacks (extra_lists.rs) has all its keys as entries.
+//!
 //! Entries: the fields of an object, class or struct in JavaScript's key order (ES private
 //! fields, symbol keys and functions left out; an object literal's getter is run for its
 //! value; an absent optional field is `undefined`), the elements of an array or a tuple (no
@@ -256,18 +258,22 @@ impl FnLower<'_, '_> {
         self.ret_u64(0);
         // Count.
         self.switch_to(blocks[OP_COUNT as usize]);
+        self.reflect_extras((data, index), ty, OP_COUNT, &tp);
         self.reflect_count(data, ty, &entries);
         // Name.
         self.switch_to(blocks[OP_NAME as usize]);
         self.reflect_all_members((data, index), ty, &entries, Some(&tp));
+        self.reflect_extras((data, index), ty, OP_NAME, &tp);
         self.reflect_entry(data, index, ty, &entries, Some(&tp), None);
         // Value.
         self.switch_to(blocks[OP_VALUE as usize]);
+        self.reflect_extras((data, index), ty, OP_VALUE, &vp);
         self.reflect_entry(data, index, ty, &entries, None, Some(&vp));
         // Optional: asked of a type with an optional field only (else no entry is one).
         self.switch_to(blocks[OP_OPTIONAL as usize]);
         self.reflect_all_members((data, index), ty, &entries, None);
         if self.lists_optional(&entries) {
+            self.reflect_extras((data, index), ty, OP_OPTIONAL, &tp);
             self.reflect_entry(data, index, ty, &entries, None, None);
         } else {
             self.ret_u64(0);
@@ -601,7 +607,7 @@ impl FnLower<'_, '_> {
     }
 
     /// No entry: the name `""`, the value `undefined`.
-    fn reflect_nothing(&mut self, text: Option<&Place>, value: Option<&Place>) {
+    pub(super) fn reflect_nothing(&mut self, text: Option<&Place>, value: Option<&Place>) {
         if let Some(tp) = text {
             let s = self.str_lit("");
             self.assign(tp.clone(), Rvalue::Use(s));
