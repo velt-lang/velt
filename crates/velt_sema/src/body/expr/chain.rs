@@ -132,9 +132,12 @@ impl FnCx<'_, '_> {
             .is_some_and(|d| d != crate::any::Dynamic::Unknown);
         let (l, mode) = self.option_binding(&s, payload.unwrap_or(s.ty), &name, false);
         self.note_readonly_binding(l, object, &s);
+        let checked = payload.and_then(|p| self.checked_link(object, l, p, link.span));
         self.push_scope();
         if let Some(scope) = self.f.scopes.last_mut() {
-            scope.names.insert(name, l);
+            scope
+                .names
+                .insert(name, checked.as_ref().map_or(l, |(held, _)| *held));
         }
         if let Some(live) = payload.and_then(|p| self.chain_members(object, p)) {
             self.narrow(&crate::body::narrow::Fact::Members(l, live));
@@ -146,6 +149,10 @@ impl FnCx<'_, '_> {
         let exp = if known { None } else { exp };
         let r = self.past_link(object, reads_more(&rest), |s| s.expr(&rest, exp, want));
         self.pop_scope();
+        let r = match checked {
+            Some((held, value)) => self.link_block(held, value, r),
+            None => r,
+        };
         if dynamic {
             // `a?.b.c` on an `any` `a`: `undefined` when `a` is `null` or `undefined`.
             return Some(self.dynamic_chain_match(s, l, mode, r, span));
