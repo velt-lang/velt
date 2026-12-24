@@ -128,6 +128,17 @@ impl FnCx<'_, '_> {
         facts.iter().for_each(|f| self.narrow(&f.about(l)));
     }
 
+    /// [`Self::narrow_as`] after `target` was assigned `value`, where reading `target` gives the
+    /// member written.
+    pub(super) fn narrow_written(&mut self, target: &ast::Expr, value: &ast::Expr, facts: &[Fact]) {
+        let same = !facts.is_empty()
+            && !super::assign_start::reassigns_root(target, value)
+            && self.held_in_fields(target);
+        if same {
+            self.narrow_as(target, facts);
+        }
+    }
+
     /// What is known here about the variable or path `f` is about, as a fact of the same kind.
     fn known_fact(&self, f: &Fact) -> Option<Fact> {
         match f {
