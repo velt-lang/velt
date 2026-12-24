@@ -264,6 +264,8 @@ impl FnCx<'_, '_> {
         let marks = self.outer[j].local_marks.get(&prev).copied();
         // A trusted local (`record_present`) is one in the closures that capture it too.
         let trusted = self.outer[j].trusted_locals.get(&prev).copied();
+        let key_read = self.outer[j].key_locals.get(&prev).cloned();
+        let key_const = self.outer[j].key_consts.get(&prev).cloned();
         let late = super::expr::catch_any::late_in(&self.outer[j], prev);
         for idx in j + 1..self.outer.len() {
             let f = &mut self.outer[idx];
@@ -289,6 +291,12 @@ impl FnCx<'_, '_> {
             }
             if let Some(v) = trusted {
                 f.trusted_locals.insert(prev, v);
+            }
+            if let Some(r) = &key_read {
+                f.key_locals.insert(prev, r.clone());
+            }
+            if let Some(t) = &key_const {
+                f.key_consts.insert(prev, t.clone());
             }
             if late {
                 f.unset_lets.insert(prev);
@@ -327,6 +335,12 @@ impl FnCx<'_, '_> {
         }
         if let Some(v) = trusted {
             self.f.trusted_locals.insert(inner, v);
+        }
+        if let Some(r) = key_read {
+            self.f.key_locals.insert(inner, r);
+        }
+        if let Some(t) = key_const {
+            self.f.key_consts.insert(inner, t);
         }
         self.late_lookup(Some(declared.0), declared.1, inner, name, span);
         Some(inner)

@@ -432,6 +432,12 @@ impl FnCx<'_, '_> {
                     s.array_used_in_place(&v);
                 }
                 let v = s.widen_str_literals(v);
+                // The chain's own nothing is an `undefined` too.
+                let undefined = Some(s.cx.ty.undefined());
+                let v = match s.cast_key_of_value(v, index, undefined, span) {
+                    Ok(h) => return h,
+                    Err(v) => v,
+                };
                 let exp = s.open_read_type(v.ty, index, exp, span);
                 match s.checked_array_read(v, index, exp, want, span) {
                     Ok(h) => h,
@@ -439,6 +445,8 @@ impl FnCx<'_, '_> {
                 }
             });
         }
+        let key = self.key_const_index(object, index);
+        let index = key.as_ref().unwrap_or(index);
         let h = self.process_env_index(object, index, span);
         if let Some(h) =
             h.or_else(|| self.any_as_record_index(object, (index, false), exp, want, span))
@@ -448,7 +456,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.symbol_record_read(object, index, span) {
             return h;
         }
-        if let Some(h) = self.keyed_read(object, index, want, span) {
+        if let Some(h) = self.keyed_read(object, index, exp, want, span) {
             return h;
         }
         if let Some(h) = self.generic_key_index(object, index, want, span) {
@@ -460,6 +468,10 @@ impl FnCx<'_, '_> {
         if want != Want::BorrowMut {
             self.array_used_in_place(&obj);
         }
+        let obj = match self.cast_key_of_value(obj, index, exp, span) {
+            Ok(h) => return h,
+            Err(obj) => obj,
+        };
         let r = self.in_place_receiver(object, obj);
         let read_as = self.open_read_type(r.recv.ty, index, exp, span);
         let h = match self.checked_array_read(r.recv, index, read_as, want, span) {
