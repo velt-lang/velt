@@ -568,7 +568,10 @@ impl FnLower<'_, '_> {
             (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true, ty),
             (I::AnyHas, [o, k]) => self.any_has(o, k, None),
             (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
-            (I::AnyDelete, [o, k]) => self.any_delete(o, k),
+            (I::AnyDelete, [o, k, refuses]) => {
+                let refuses = matches!(refuses.kind, hir::ExprKind::Lit(hir::Lit::Bool(true)));
+                self.any_delete(o, k, refuses)
+            }
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
             (I::AnyIsPromise, [_, ..]) => self.any_is_promise(args),
             (I::Identity, [x]) => self.identity_of(x),
