@@ -155,6 +155,9 @@ HTTP/1.0 request's expectation is ignored.
 - `body(): Promise<u8[]>`, `bodyText(): Promise<string>` (UTF-8, invalid bytes as U+FFFD): the
   whole body (what `read()` has not taken), up to `maxBodySize` (`BodyTooLarge` beyond it):
   `res.send(await req.bodyText())`.
+  A task the handler spawned may read the body as well (`spawn(save(req))`), until the handler
+  returns: a read after that fails with `ECANCELED`, and the connection closes after the response if
+  the task was in the middle of the body.
 - `bodyRead(): bool`: the body was read to its end, or there is none.
 - `keepAlive: bool`: the connection stays open after the response: HTTP/1.1 unless `close` is
   among the `Connection` tokens (`keep-alive, close` closes), HTTP/1.0 with `keep-alive` (the

@@ -63,6 +63,8 @@ export class H2Connection {
   streams: Map<i64, H2Stream> = new Map();
   /// Streams done with, for the next ones (their buffers are reused).
   pool: H2Stream[] = [];
+  /// Streams closed with some of their body unread, while their handlers run.
+  unread: H2Stream[] = [];
   /// The streams closed last.
   closed: ClosedStreams;
   /// Streams opened by the frames being processed, whose handlers start after them.
@@ -121,9 +123,8 @@ export class H2Connection {
   stopped: AbortSignal;
   /// Aborted to end a wait for input early (a draining connection whose last stream ended).
   wakeLoop: AbortController | null = null;
-  /// How writers in other tasks end that wait (h2/far_writer.velt): made with the first streamed
-  /// body handed out.
-  door: FarDoor | null = null;
+  /// How other tasks reach this one (h2/far_writer.velt, h2/far_reader.velt).
+  door: FarDoor = new FarDoor();
   /// One timer for the waits for input, and the signal of those made with streams (h2/wait.velt).
   waits: ReadDeadline = new ReadDeadline();
   busy: AbortSignal | null = null;
@@ -329,9 +330,7 @@ export class H2Connection {
 
   /// A response completed: one unit of allowance back.
   earn() {
-    if (this.budget < 1000) {
-      this.budget++;
-    }
+    this.budget += this.budget < 1000 ? 1 : 0;
   }
 
   /// Forgets a stream the protocol is done with; its object goes back to the pool once its
@@ -343,6 +342,8 @@ export class H2Connection {
       s.state = CLOSED;
       if (!s.running) {
         this.recycle(s);
+      } else if (s.buffered > 0) {
+        this.unread.push(s);
       }
     }
   }

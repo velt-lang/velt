@@ -1,0 +1,126 @@
+// http-server (internal): `BodyDesk`, where other tasks ask an HTTP/1.1 connection for the body of the
+// request being answered (`BodyAsk`).
+
+import { IoError } from "velt/io";
+import { HomeTask } from "velt/net/http";
+import { AbortController } from "velt/task";
+import { answered, BodyAsk, ended } from "../body_ask";
+import { BodyTooLarge } from "../errors";
+import { HttpRequest } from "../request";
+
+/// What the connection's task and the others share.
+class Asks {
+  /// The request whose body may be asked for (0: none).
+  now: i64 = 0;
+  waiting: BodyAsk[] = [];
+  /// Ends the wait of `serve`.
+  wake: AbortController | null = null;
+}
+
+/// One per connection.
+export class BodyDesk {
+  private home: HomeTask = new HomeTask();
+  private asks: shared<Mutex<Asks>> = shared(new Mutex<Asks>(new Asks()));
+  /// The request answered now, counted per connection, and whether its body may be asked for.
+  private request: i64 = 0;
+  private open: bool = false;
+  /// `serve` runs, and reads for another task just now.
+  private serving: bool = false;
+  private reading: bool = false;
+
+  /// A new request; `open`: with a body that is still to come.
+  begin(open: bool) {
+    this.request++;
+    this.open = open;
+    if (open) {
+      const n = this.request;
+      this.asks.with((a) => {
+        a.now = n;
+      });
+    }
+  }
+
+  /// Whether this is a copy that another task has of the request, with a body still to come.
+  elsewhere(): bool {
+    return this.open && !this.home.isHere();
+  }
+
+  /// A read by such a task.
+  async ask(whole: bool): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+    const n = this.request;
+    const ask = new BodyAsk(n, whole);
+    const reply = ask.reply;
+    let over = false;
+    const w = this.asks.with((a) => {
+      over = a.now != n;
+      if (over) {
+        return null;
+      }
+      a.waiting.push(ask);
+      return a.wake;
+    });
+    if (over) {
+      throw ended();
+    }
+    w?.abort();
+    return await answered(reply);
+  }
+
+  /// The handler waits, with some of the body to come: from now on other tasks are answered.
+  listen(req: HttpRequest) {
+    if (this.open && !this.serving) {
+      this.serving = true;
+      void this.serve(req, this.request);
+    }
+  }
+
+  /// The handler returned: no other task reads the body any more. Whether one was reading just now:
+  /// where the body ends is not known then.
+  close(): bool {
+    if (!this.open) {
+      return false;
+    }
+    this.open = false;
+    const left = this.asks.with((a) => {
+      a.now = 0;
+      const list = a.waiting;
+      a.waiting = [];
+      return list;
+    });
+    for (const ask of left) {
+      ask.refuse();
+    }
+    const w = this.asks.with((a) => {
+      const wake = a.wake;
+      a.wake = null;
+      return wake;
+    });
+    w?.abort();
+    return this.reading;
+  }
+
+  private async serve(req: HttpRequest, n: i64) {
+    while (this.open && this.request == n) {
+      const w = new AbortController();
+      const rung = w.signal;
+      const asked = this.asks.with((a) => {
+        const list = a.waiting;
+        a.waiting = [];
+        if (list.length == 0) {
+          a.wake = w;
+        }
+        return list;
+      });
+      if (asked.length == 0) {
+        await rung.whenAborted();
+        continue;
+      }
+      this.reading = true;
+      for (const ask of asked) {
+        await ask.answer(req);
+      }
+      this.reading = false;
+    }
+    this.serving = false;
+  }
+}
