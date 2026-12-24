@@ -9,8 +9,8 @@
     {
       "name": "postgres",
       "version": "0.1.0",
-      "source": "git+https://github.com/velt-lang/db?rev=f03725b79f5d1dd15efcab75d0b33217c9c4ed2f&path=packages/postgres&sparse=1#f03725b79f5d1dd15efcab75d0b33217c9c4ed2f",
-      "checksum": "sha256:4d6548c3a90e78a21a2d73e375bb455a699d7de4681f7bd111817bc2c10180f6"
+      "source": "git+https://github.com/velt-lang/db?rev=d871d45c78c52142a7f8bf9df721a8a764c14fd0&path=packages/postgres&sparse=1#d871d45c78c52142a7f8bf9df721a8a764c14fd0",
+      "checksum": "sha256:c576898edd63a80c4f3bddeae8e7ecb264c9dc50e1331f7f0eacfaff2f4c2144"
     }
   ]
 }
