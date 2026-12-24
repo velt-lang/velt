@@ -177,7 +177,7 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
-pub(crate) use defaults::{is_undefined, param_defaults};
+pub(crate) use defaults::{gives_nothing, param_defaults};
 pub(crate) use driver::{
     check_bodies, ensure_body, ensure_global, finish_bodies, holds_promise_by_value, printable,
     promise_in_state,

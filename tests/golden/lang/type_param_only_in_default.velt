@@ -26,6 +26,12 @@ function hooked<K>(n: number, hook?: (n: number) => K): boolean {
   return hook !== undefined && hook(n) !== undefined;
 }
 
+// Nor from a `null`.
+function called<K>(n: number, hook: ((n: number) => K) | null = null): number {
+  const hooks = [hook];
+  return hooks.filter((h) => h !== null).length + n;
+}
+
 class Index<T> {
   constructor(private items: T[]) {}
   size<K>(key: (x: T) => K = (x) => x as unknown as K): number {
@@ -42,6 +48,6 @@ function main(): void {
   );
   console.log(uniq([{ id: 1 }, { id: 1 }, { id: 2 }], (x) => x.id), uniq([{ id: 1 }, { id: 1 }]));
   console.log(countBy([1, 2, 1]), countBy(["x"]), countBy([1, 2, 3], (x) => x % 2));
-  console.log(hooked(1), hooked(1, (n) => n + 1));
+  console.log(hooked(1), hooked(1, (n) => n + 1), called(1), called(1, String));
   console.log(new Index(["a", "a", "b"]).size(), new Index([1, 2, 3]).size((x) => x > 1));
 }
