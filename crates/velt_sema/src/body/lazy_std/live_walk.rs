@@ -298,7 +298,8 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.formats.extend(glued);
         }
         E::Call {
-            callee: Callee::Intrinsic(i @ (I::Inspect | I::InspectNested | I::ErrorText)),
+            callee:
+                Callee::Intrinsic(i @ (I::Inspect | I::InspectNested | I::ErrorText | I::Uncaught)),
             args,
         } => {
             w.formats.extend(args.iter().map(|a| a.ty));
