@@ -189,6 +189,7 @@ impl<'a> Parser<'a> {
             if mods.is_abstract {
                 return self.abstract_property(lo, name, &mods);
             }
+            self.override_field = mods.is_override.then_some(name.span);
             return Ok(Member::Field(self.parse_field_rest(lo, name, &mods)?));
         }
         if mods.readonly {

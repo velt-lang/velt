@@ -61,7 +61,10 @@ fn override_fields() {
     let names: Vec<_> = (class(&m, 0).fields.iter())
         .map(|f| f.name.name.as_str())
         .collect();
-    assert_eq!(names, ["x", "y", "z"]);
+    // A parameter property is declared before the fields of the body.
+    assert_eq!(names, ["z", "x", "y"]);
+    let e = errors("class A { constructor(override x: i64) {} }");
+    assert!(e[0].contains("does not extend another"), "{e:?}");
     let (_, d) = parse("interface I { override x: i64; }");
     assert!(d[0].message.contains("or `override`"), "{:?}", d[0]);
 }
@@ -78,6 +81,7 @@ fn inheritance_errors() {
     assert_eq!(class(&m, 0).fields.len(), 1);
     assert!(errors("class A extends B, C {}")[0].contains("at most one class"));
     assert!(errors("class A { override x: i64; }")[0].contains("not allowed on fields"));
+    assert!(errors("class A { override x = 1; }")[0].contains("not allowed on fields"));
     assert!(errors("function f() { super; }")[0].contains("`super` must be followed"));
 }
 
