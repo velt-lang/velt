@@ -3,6 +3,7 @@
 // Functions `main` starts and doesn't await, waiting in `Promise.all`, `race`, `any` or `allSettled`
 // for promises nobody can settle, are given up with what they hold, as JavaScript collects them,
 // while `main` goes on. Joins that can still settle do.
+// timing: a timer is what lets some of them settle; nothing here depends on how long it takes.
 function never(): Promise<number> {
   return new Promise<number>((_res) => {});
 }
