@@ -36,6 +36,9 @@ use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
+/// The class of `Cx::nothing_carrier`.
+const NOTHING_CARRIER: &str = concat!(velt_common::std_module!(lang_proxy), "/array::ArrayMethod");
+
 /// The qualified name of the prelude function that makes a view.
 const PROXY_VIEW: &str = concat!(
     velt_common::std_module!(lang_proxy),
@@ -438,12 +441,16 @@ impl FnLower<'_, '_> {
     /// The hash of the object at `p` (of type `ty`), given `h`, its identity's: a view of a
     /// nothing hashes as every other view of one, as `same_nothing` compares them.
     pub(super) fn nothing_hash(&mut self, p: &Place, ty: TyId, h: Operand) -> Operand {
-        if !self.holds_view(ty) {
+        let v = match self.cx.is_fn_or_dyn(ty) && !self.parts_hold_view(ty) {
+            true => None,
+            false => self.view_ptr(p, ty),
+        };
+        let Some(v) = v else {
             return h;
-        }
+        };
         let out = Place::local(self.temp(Ty::U64));
         self.assign(out.clone(), Rvalue::Use(h));
-        let nil = self.view_nothing(Operand::Copy(p.clone()), true);
+        let nil = self.view_nothing(v, true);
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(nil, yes, join);
         self.switch_to(yes);
@@ -665,6 +672,20 @@ impl FnLower<'_, '_> {
 }
 
 impl super::Cx<'_> {
+    /// The class of the `Proxy` module whose glue a view of a nothing behind an interface has
+    /// (view_options.rs `nothing_table_type`): any class would do, as the glue of one that may be
+    /// a proxy drops, shares and prints the view itself. No program names this one.
+    pub(super) fn nothing_carrier(&mut self) -> Option<TyId> {
+        if let Some(t) = self.nothing_carrier {
+            return t;
+        }
+        let is = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.name == NOTHING_CARRIER);
+        let found = self.hir.all_defs().iter().position(is);
+        let t = found.map(|i| self.intern(TyKind::Adt(DefId(i as u32), vec![])));
+        self.nothing_carrier = Some(t);
+        t
+    }
+
     /// The prelude's `Proxy[PROXY_VIEW]`, in a program that has loaded `Proxy`.
     pub(super) fn view_fn(&mut self) -> Option<DefId> {
         crate::lower::record::answer("view_fn", (), || self.find_view_fn())
