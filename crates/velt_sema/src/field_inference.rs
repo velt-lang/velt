@@ -38,6 +38,14 @@ enum Kept {
     Iface(String, Vec<Kept>),
     Object(Vec<(ShapeField, Kept)>),
     Union(Vec<Kept>),
+    /// The union of an alias that names itself (`crate::recursive_unions`), at these type
+    /// arguments; `whole` false: without the `null` or `undefined` the alias has. The program
+    /// declares its aliases in one order in every check.
+    Alias {
+        alias: u32,
+        args: Vec<Kept>,
+        whole: bool,
+    },
     Array(Box<Kept>),
     Map(Box<Kept>, Box<Kept>),
     Tuple(Vec<Kept>),
@@ -229,6 +237,9 @@ impl Ctx<'_> {
     /// that can't be written so.
     fn to_kept(&mut self, t: TyId, left: &mut u32) -> Option<Kept> {
         *left = left.checked_sub(1)?;
+        if let Some(k) = self.recursive_kept(t, left) {
+            return Some(k);
+        }
         Some(match self.ty.kind(t).clone() {
             // What a function type's site holds is found again (`untyped_let_site`).
             _ if self.is_err_var(t) => Kept::Plain(TyKind::Never),
@@ -292,6 +303,27 @@ impl Ctx<'_> {
         })
     }
 
+    /// `t` as the recursive union alias it is, if it is one.
+    fn recursive_kept(&mut self, t: TyId, left: &mut u32) -> Option<Kept> {
+        let union = |k: &TyKind| matches!(k, TyKind::Adt(..) | TyKind::Option(..));
+        if !union(self.ty.kind(t)) {
+            return None;
+        }
+        let plain = self.recursive_unions.iter();
+        let plain = plain.filter_map(|(&a, &u)| Some((a, vec![], u?)));
+        let generic = self.recursive_union_insts.iter();
+        let generic = generic.map(|((a, args), &u)| (*a, args.clone(), u));
+        // Two aliases of one union are one type: the first declared, in every check.
+        let (alias, args, u) = (plain.chain(generic))
+            .filter(|&(.., u)| u == t || self.ty.core(u) == Some(t))
+            .min_by_key(|&(a, _, u)| (u != t, a))?;
+        Some(Kept::Alias {
+            alias,
+            args: self.all_kept(&args, left)?,
+            whole: u == t,
+        })
+    }
+
     fn boxed(&mut self, t: TyId, left: &mut u32) -> Option<Box<Kept>> {
         self.to_kept(t, left).map(Box::new)
     }
@@ -340,6 +372,14 @@ impl Ctx<'_> {
             Kept::Union(ms) => {
                 let ms = self.all_from_kept(ms, module)?;
                 return Some(self.union_of(&ms, false, Span::DUMMY));
+            }
+            Kept::Alias { alias, args, whole } => {
+                let args = self.all_from_kept(args, module)?;
+                let t = self.recursive_union(*alias, args, Span::DUMMY)?;
+                return match whole {
+                    true => Some(t),
+                    false => self.ty.core(t),
+                };
             }
             Kept::Array(e) => TyKind::Array(self.from_kept(e, module)?),
             Kept::Map(k, v) => TyKind::Map(self.from_kept(k, module)?, self.from_kept(v, module)?),
