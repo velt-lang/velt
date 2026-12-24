@@ -47,14 +47,16 @@ const SPREADS_SHIFT: u64 = 56;
 export const ONE_SPREAD: u64 = 0x100000000000000;
 
 /**
- * The scrambled hash `key` is placed by in `m`: what the operations look it up by (its hash times the
- * map's factor), but for keys that may be strings in a map with a secret, whose `lookup` sees to that.
+ * The scrambled hash the key of entry `e` is placed by in `m`: what the operations look it up by (its
+ * hash times the map's factor), but for keys that may be strings in a map with a secret, whose
+ * `lookup` sees to that. Here and below a key in the map is hashed where it lies: a promise read out
+ * of the list may be another handle, with another hash, once the map was given to a task.
  */
-export function mapPlace<K, V>(m: Map<K, V>, key: K): u64 {
+export function mapPlaceOf<K, V>(m: Map<K, V>, e: usize): u64 {
   if (m.shift >= SPREAD) {
-    return textBySecret(key, m.secret);
+    return hashBySecret(m.entryKeys[e], m.secret);
   }
-  return hash(key) * m.secret;
+  return hash(m.entryKeys[e]) * m.secret;
 }
 
 /**
@@ -75,11 +77,11 @@ export function textBySecret<K>(key: K, secret: u64): u64 {
 export function mapWatch<K, V>(m: Map<K, V>, at: usize) {
   if (m.shift >= SPREAD) {
     const e = m.slots[at] & POS_MASK;
-    m.slots[at] = (textBySecret(m.entryKeys[(e - 1) as usize], m.secret) & ~POS_MASK) | e;
+    m.slots[at] = (hashBySecret(m.entryKeys[(e - 1) as usize], m.secret) & ~POS_MASK) | e;
   }
   const n = m.entryKeys.length;
   if ((n & (LOOK_EVERY - 1)) == 0) {
-    const p = mapPlace(m, m.entryKeys[someNew(m.slots, n)]);
+    const p = mapPlaceOf(m, someNew(m.slots, n));
     if (runTooLong(m.slots, p, m.shift, m.edits)) {
       m.secret = drawSecret();
       m.shift |= SPREAD;
@@ -131,8 +133,9 @@ export function mapLook<K>(
   secret: u64,
   edits: u64,
 ): u64 {
-  const key = keys[someNew(slots, keys.length)];
-  const p = shift >= SPREAD ? textBySecret(key, secret) : hash(key) * secret;
+  // In place: a key of one literal type has no size, so no variable can hold it.
+  const e = someNew(slots, keys.length);
+  const p = shift >= SPREAD ? hashBySecret(keys[e], secret) : hash(keys[e]) * secret;
   return runTooLong(slots, p, shift, edits) ? spread(keys, slots, shift) : 0;
 }
 
@@ -147,7 +150,7 @@ function spread<K>(keys: readonly K[], slots: u64[], shift: u64): u64 {
     }
   }
   for (const e of at) {
-    const p = textBySecret(keys[(e - 1) as usize], secret);
+    const p = hashBySecret(keys[(e - 1) as usize], secret);
     place(slots, shift, (p & ~POS_MASK) | e);
   }
   return secret;
