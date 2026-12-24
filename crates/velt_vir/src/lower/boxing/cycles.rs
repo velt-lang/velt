@@ -67,6 +67,9 @@ pub(in crate::lower) struct CycleCapable {
     pub(in crate::lower) roots: FxHashSet<DefId>,
     /// Those of `roots` on a cycle the collector can walk (cycles_walked.rs): the ones it tracks.
     pub(in crate::lower) walked: FxHashSet<DefId>,
+    /// Dropping an object of one of `walked` may run code of the program (`Cx::drops_dispose`): so
+    /// may a collection, whichever objects it is about.
+    pub(in crate::lower) runs_code: bool,
     /// Other counted types: arrays, object types, boxed values.
     pub(in crate::lower) tys: FxHashSet<TyId>,
     /// The closure environments (and their captured variables' cells), by key.
@@ -122,6 +125,15 @@ impl Cx<'_> {
             && !self.lock_counted(ty)
             && !self.freezable(ty)
             && !self.weak_capable(ty)
+    }
+
+    /// May a `new` of `ty` run code of the program before its constructor: a collection that is
+    /// due starts there (`FnLower::cycle_safepoint`) and drops what it finds?
+    pub(in crate::lower) fn new_may_run_code(&mut self, ty: TyId) -> bool {
+        self.tracked_class(ty)
+            && crate::lower::record::answer("collections_run_code", (), || {
+                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.runs_code)
+            })
     }
 
     /// Does the class `ty` reach a class of its own hierarchy through the static types of its
@@ -257,6 +269,15 @@ impl Cx<'_> {
             }
         }
         out.walked = self.walked_roots(&g, &out.roots);
+        out.runs_code = g.nodes.iter().any(|n| match n {
+            Node::Ty(t) => match self.kind(*t) {
+                TyKind::Adt(d, _) if self.is_class(*t) => {
+                    out.walked.contains(&self.class_root(d)) && self.drops_dispose(*t)
+                }
+                _ => false,
+            },
+            _ => false,
+        });
         self.unreduced.truncate(mark);
         let disposed = self.disposed_parts(&g, &out.walked, &edges);
         (out, witnesses, disposed)

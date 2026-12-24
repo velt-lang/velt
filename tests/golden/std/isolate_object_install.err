@@ -1,0 +1,8 @@
+isolate_object_install.velt:12:5: error: request handlers change `hits`, but each worker would have its own copy of it
+isolate_object_install.velt:6:1: `hits` is declared here
+isolate_object_install.velt:12:5: `hits` is assigned here, in code that runs on every worker
+isolate_object_install.velt:23:16: the handler is installed on the workers here
+isolate_object_install.velt:24:3: error: `mode` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_object_install.velt:7:1: `mode` is declared here
+isolate_object_install.velt:24:3: `mode` is assigned here, after the install
+isolate_object_install.velt:23:16: the handler is installed on the workers here, and reads `mode`

@@ -65,7 +65,8 @@ class Literals {
       if (r.length == 0 || set.count(MAX_SET + 1) > MAX_SET) {
         return false;
       }
-      return !isSurrogate(r[0]) && !isSurrogate(r[r.length - 1]) && this.cross(r);
+      // Each range has at most `MAX_SET` characters, so one with a surrogate ends in one.
+      return !r.some(isSurrogate) && this.cross(r);
     }
     if (kind == CAT) {
       for (let i: usize = 0; i < n.kids.length; i++) {
