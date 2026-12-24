@@ -101,7 +101,11 @@ impl FnCx<'_, '_> {
         if matches!(i, I::AnyGet | I::AnyIndex | I::AnySet | I::AnySetIndex) {
             self.f.any_reads += 1;
         }
-        if i == hir::Intrinsic::AnyIndex && !std {
+        // A key held as `any` may be a number too.
+        let any_key = |cx: &crate::ctx::Ctx| {
+            i == I::AnyGet && args.get(1).is_some_and(|k| cx.dynamic(k.ty).is_some())
+        };
+        if !std && (i == I::AnyIndex || any_key(self.cx)) {
             // What `o[i]` is where `o` holds a string (velt_vir `any_index_body`).
             let hook = &velt_common::std_hooks::HOOKS
                 [velt_common::std_hooks::hook_index::any_string_index];

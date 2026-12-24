@@ -74,6 +74,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/stack",
     // `then`, `catch` and `finally` of a promise held as `any` (#924 step 2), demanded by sema.
     "std/lang/hooks/any_promise",
+    // `o[i]` of a string held as `any`, demanded by sema for an index through `any`.
+    "std/lang/hooks/any_char_index",
     "std/lang/hooks/unwind",
     "std/lang/hooks/inspect",
     "std/lang/hooks/inspect_cycles",
