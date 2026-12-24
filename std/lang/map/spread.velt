@@ -1,0 +1,163 @@
+// velt/lang/map (internal): a map whose keys pile up (std/prelude/map.velt, layout.velt).
+//
+// Hashes are known: a number's is its value, so that ids in a row fill the index evenly, and a
+// string's has a fixed seed, so that a literal key's is worked out at compile time. Who chooses the
+// keys (a client whose JSON or form a server reads) can therefore choose ones that have one home, or
+// homes in a row, and make each insertion walk or move all of them. So a map looks at how long its runs
+// of taken slots get. Past what a map with other keys hardly ever sees, it draws a secret from the OS
+// and places its keys again by it, and all later ones: strings (also in a map whose keys are of a union
+// or `any`) by another hash made with the secret, any other key by its hash times the secret, which gives any two different hashes one home for few of all
+// secrets. No program draws a secret that has no such map.
+//
+// Looking at each insertion would cost a tenth of its time, so a map looks at one of its newest keys
+// every `LOOK_EVERY` entries: until then, too few pile up to matter. One with objects as keys doesn't
+// look, as nobody can choose where an object is.
+//
+// Keys chosen to stay just under the limit cost each operation about six times what others do.
+//
+// A tuple, a `struct` value or a bigint has a hash made of its parts', which may be the same for
+// different keys: such keys stay together whatever the secret.
+
+import { arrayReadAddress, hash, hashBySecret, noInline } from "velt/lang/intrinsics";
+import { osRandomU64 } from "velt/lang/random/os";
+import { FIB, POS_MASK } from "velt/lang/map/layout";
+import { place } from "velt/lang/map/slots";
+import { mapRehash } from "velt/lang/map/table";
+
+/**
+ * How long a run of taken slots may be, for each bit of the index's size. With hashes spread at
+ * random the longest at 3/4 load is about 18 for each bit, so an index of up to 64 slots has none.
+ */
+const RUN_PER_BIT: u64 = 32;
+
+/**
+ * Marks in `Map.shift`, above the bits a shift reads, where the operations have it at hand, that the
+ * keys are placed by the map's secret.
+ */
+export const SPREAD: u64 = 0x100;
+
+/** Every how many entries a map looks (a power of two). */
+export const LOOK_EVERY: usize = 128;
+
+/** The shift that leaves a number under `LOOK_EVERY`. */
+const LOOK_SHIFT: u64 = 57;
+
+/** `Map.edits` counts the secrets a map drew in the five bits from this one on. */
+const SPREADS_SHIFT: u64 = 56;
+export const ONE_SPREAD: u64 = 0x100000000000000;
+
+/**
+ * The scrambled hash `key` is placed by in `m`: what the operations look it up by (its hash times the
+ * map's factor), but for keys that may be strings in a map with a secret, whose `lookup` sees to that.
+ */
+export function mapPlace<K, V>(m: Map<K, V>, key: K): u64 {
+  if (m.shift >= SPREAD) {
+    return textBySecret(key, m.secret);
+  }
+  return hash(key) * m.secret;
+}
+
+/**
+ * That of a key in a map with the secret `secret`. A call of its own that only reads, so what the
+ * optimizer knows of a map holds across it (velt_opt `map_probe` knows it by name).
+ */
+@noInline
+export function textBySecret<K>(key: K, secret: u64): u64 {
+  return hashBySecret(key, secret);
+}
+
+/**
+ * Sees to a key that may be a string, just put in slot `at`, when the map has a secret or it is time to look. With a
+ * secret, it marks the slot with the place the key has by it: `mapAppend` has the one by the known
+ * hash. When a run is too long, the map draws a secret (another one).
+ */
+@noInline
+export function mapWatch<K, V>(m: Map<K, V>, at: usize) {
+  if (m.shift >= SPREAD) {
+    const e = m.slots[at] & POS_MASK;
+    m.slots[at] = (textBySecret(m.entryKeys[(e - 1) as usize], m.secret) & ~POS_MASK) | e;
+  }
+  const n = m.entryKeys.length;
+  if ((n & (LOOK_EVERY - 1)) == 0) {
+    const p = mapPlace(m, m.entryKeys[someNew(m.slots, n)]);
+    if (runTooLong(m.slots, p, m.shift, m.edits)) {
+      m.secret = drawSecret();
+      m.shift |= SPREAD;
+      m.edits += ONE_SPREAD;
+      mapRehash(m);
+    }
+  }
+}
+
+/**
+ * The position of one of the `LOOK_EVERY` newest of `n` keys, which one nobody can tell from outside:
+ * it goes by the address the OS gave the index.
+ */
+function someNew(slots: readonly u64[], n: usize): usize {
+  // SAFETY: only the address's number is used.
+  const address = unsafe { arrayReadAddress(slots) };
+  const some = ((address ^ n) as u64) * FIB;
+  return n - 1 - ((some >> LOOK_SHIFT) as usize);
+}
+
+/** Whether the run of taken slots from the home of `p` on is too long for a map with `edits`. */
+function runTooLong(slots: readonly u64[], p: u64, shift: u64, edits: u64): bool {
+  // Twice as long for each secret the map drew: keys that have one hash stay together.
+  const drawn = (edits >> SPREADS_SHIFT) & 31;
+  const longest = ((64 - (shift & 63)) * RUN_PER_BIT) << drawn;
+  const mask = slots.length - 1;
+  let s = (p >> shift) as usize;
+  let run: u64 = 0;
+  while (slots[s] != 0) {
+    s = (s + 1) & mask;
+    run++;
+    if (run > longest) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * `mapWatch` for keys that can be no strings, when it is time to look: places the keys again by a secret
+ * when a run is too long, and returns it, else 0. `secret`: what they are placed by now. It takes the
+ * map's parts, not the map: one no call is given can stay in registers.
+ */
+@noInline
+export function mapLook<K>(
+  keys: readonly K[],
+  slots: u64[],
+  shift: u64,
+  secret: u64,
+  edits: u64,
+): u64 {
+  const key = keys[someNew(slots, keys.length)];
+  const p = shift >= SPREAD ? textBySecret(key, secret) : hash(key) * secret;
+  return runTooLong(slots, p, shift, edits) ? spread(keys, slots, shift) : 0;
+}
+
+/** Places the `keys` of `slots` again by a new secret, which it returns. */
+function spread<K>(keys: readonly K[], slots: u64[], shift: u64): u64 {
+  const secret = drawSecret();
+  const at: u64[] = [];
+  for (let s: usize = 0; s < slots.length; s++) {
+    if (slots[s] != 0) {
+      at.push(slots[s] & POS_MASK);
+      slots[s] = 0;
+    }
+  }
+  for (const e of at) {
+    const p = textBySecret(keys[(e - 1) as usize], secret);
+    place(slots, shift, (p & ~POS_MASK) | e);
+  }
+  return secret;
+}
+
+/**
+ * A secret nobody can foresee: odd, so that it is not 0 and no two hashes have one product. (What a
+ * program computes doesn't depend on it: velt's driver/outside.rs leaves it out by its name.)
+ */
+@noInline
+function drawSecret(): u64 {
+  return osRandomU64() | 1;
+}
