@@ -1,0 +1,13 @@
+s3 f true
+g5- 1 true
+g5- 1 true
+g3k [ 2 ]
+g1x g2-
+g1x g2-
+2 3
+g3- 1 5
+true false
+g1-
+checked4 no bad
+4 cap1,a,b,a
+Innerin 9 true in 4

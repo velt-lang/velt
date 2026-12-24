@@ -1,0 +1,32 @@
+true Cannot read properties of null (reading 'go')
+Cannot read properties of null (reading 'n')
+Cannot set properties of null (setting 'n')
+1
+2
+set
+9
+2
+set
+Cannot read properties of null (reading 'go')
+Cannot read properties of null (reading 's')
+9
+a1
+Cannot read properties of undefined (reading 'go')
+Cannot read properties of undefined (reading 's')
+true Cannot read properties of undefined (reading 'go')
+Cannot read properties of undefined (reading 'n')
+Cannot set properties of undefined (setting 'n')
+true true true a1
+a1 true
+[ true, true, true ] [ true, true, true ]
+null
+a1
+true true a1
+N N
+{ y: null, z: null } true true
+true
+a1
+true
+null
+2 true
+1 2

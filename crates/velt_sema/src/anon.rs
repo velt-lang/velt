@@ -166,7 +166,7 @@ impl Ctx<'_> {
         self.canon_depth(t, 0)
     }
 
-    fn canon_depth(&mut self, t: TyId, depth: u32) -> TyId {
+    pub(crate) fn canon_depth(&mut self, t: TyId, depth: u32) -> TyId {
         if let Some(&c) = (self.canon_memo.get(&t)).filter(|_| !self.type_level.open_rest) {
             return c;
         }
@@ -255,61 +255,12 @@ impl Ctx<'_> {
         if let TyKind::Adt(d, args) = self.ty.kind(out).clone() {
             if let Some(r) = self.canon_anon(d, &args, depth) {
                 out = r;
-            } else if let Some(r) = self.canon_union(d, &args, depth) {
+            } else if let Some(r) = self.keeping_enums(|cx| cx.canon_union(d, &args, depth)) {
                 out = r;
             }
         }
         self.memo_canon(t, out);
         out
-    }
-
-    /// The canonical type of union def `d` applied to (canonical) `args`: the union of the
-    /// substituted members, as if written directly (`A | B` at `A = B = string` is `string`, at
-    /// `[i64, string]` the written `string | i64`). Only when every member is a plain type: a
-    /// member that is itself a union or nullable would flatten into its parts, and lowering maps
-    /// one generic variant onto one canonical variant (velt_vir `Cx::canon`, `union_variant`).
-    fn canon_union(&mut self, d: DefId, args: &[TyId], depth: u32) -> Option<TyId> {
-        if args.is_empty() || args.iter().any(|a| self.ty.has_error(*a)) {
-            return None;
-        }
-        let t = self.ty.intern(TyKind::Adt(d, args.to_vec()));
-        self.union_def(t)?;
-        let members: Vec<TyId> = self
-            .union_members(t)?
-            .into_iter()
-            .map(|m| self.canon_depth(m, depth + 1))
-            .collect();
-        let plain = |cx: &Self, m: TyId| {
-            !matches!(
-                cx.ty.kind(m),
-                TyKind::Option(..) | TyKind::Unit | TyKind::Never | TyKind::Error
-            ) && cx.union_def(m).is_none()
-        };
-        // A dynamic member (`T | Mod<T>` at `T = unknown`) keeps the union: written, it would
-        // be that `unknown`, but lowering maps each generic variant onto one of the instance.
-        if !members
-            .iter()
-            .all(|m| plain(self, *m) && self.dynamic(*m).is_none())
-        {
-            return None;
-        }
-        // Members that are one type for lowering (`crate::readonly`: a field-only interface `A`
-        // and `{ a: number }`, `{ readonly a: number }` and `{ a: number }`) are one member, as
-        // lowering deduplicates the erased members of the instance (velt_vir `Cx::canon_union`):
-        // `T | A` at `T = { a: number }` is that object type, not a union of two variants
-        // lowering reads as one (#1447).
-        let mut cache = FxHashMap::default();
-        let mut erased: Vec<TyId> = vec![];
-        let mut kept: Vec<TyId> = vec![];
-        for m in members {
-            let e = crate::readonly::erase_ty(&mut self.ty, &self.readonly_twins, &mut cache, m);
-            if !erased.contains(&e) {
-                erased.push(e);
-                kept.push(m);
-            }
-        }
-        let u = self.union_of(&kept, false, velt_common::Span::DUMMY);
-        (u != t).then_some(u)
     }
 
     /// The canonical type of anonymous def `d` applied to (canonical) `args`, if `d` is an
@@ -350,10 +301,9 @@ impl Ctx<'_> {
         Some(self.ty.intern(TyKind::Adt(d2, args2)))
     }
 
-    /// Does anonymous def `d` reach itself through the fields of object types
-    /// (`interface List<T> { tail?: List<T> }`, #376)? Such an instance stays as it is:
-    /// canonicalizing it would canonicalize its own fields without end, and no written object
-    /// type spells its shape without naming it.
+    /// Does anonymous def `d` reach itself through the fields of object types and unions
+    /// (`interface List<T> { tail?: List<T> }`, #376)? Such an instance stays as it is: making
+    /// it canonical has no end, and no written object type has its shape without naming it.
     pub(crate) fn reaches_itself(&self, d: DefId) -> bool {
         let object = |x: DefId| {
             self.adt(x)
@@ -373,6 +323,7 @@ impl Ctx<'_> {
                 if object(*x) {
                     stack.extend(self.anon_field_tys(*x));
                 }
+                stack.extend(self.union_payloads(*x));
             }
             stack.extend(crate::types::children(k));
         }

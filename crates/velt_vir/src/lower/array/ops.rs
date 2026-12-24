@@ -97,6 +97,11 @@ impl FnLower<'_, '_> {
         } else if caller {
             self.caller_array_op(i, &args[1..], &arr, aty, ty)
         } else {
+            self.outlives_drops = match i {
+                I::ArrayTruncate => self.outlives_drops(&args[..1]),
+                I::ArrayClearPair => self.outlives_drops(args),
+                _ => false,
+            };
             self.array_op(i, &args[1..], &arr, aty, ty)
         };
         match len {
@@ -209,6 +214,7 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         use hir::Intrinsic as I;
         let arr = arr.clone();
+        let outlives = std::mem::take(&mut self.outlives_drops);
         let elem = self.elem_ty(aty);
         // The `undefined` of an unset array field (undefined_array.rs, #4320).
         if self.cx.may_be_undefined_array(aty) {
@@ -257,7 +263,7 @@ impl FnLower<'_, '_> {
             (I::ArrayTruncate, [n]) => {
                 let (nv, nt) = (self.expr(n), self.vty(n.ty));
                 let nv = self.cast_to(nv, nt, Ty::U64);
-                self.truncate(&arr, elem, nv);
+                self.truncate(&arr, elem, nv, outlives);
                 unit()
             }
             (I::ArrayClearPair, [b]) => {
@@ -265,7 +271,7 @@ impl FnLower<'_, '_> {
                 let bv = self.projection_base(b, BoxHold::No);
                 let bp = self.place_of(bv, bty);
                 let other = self.content(&bp, bty);
-                self.clear_pair((&arr, aty), (&other, bty));
+                self.clear_pair((&arr, aty), (&other, bty), outlives);
                 unit()
             }
             (I::ArraySetLen, [n]) => {

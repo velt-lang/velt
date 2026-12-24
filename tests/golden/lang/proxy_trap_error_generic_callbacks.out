@@ -1,0 +1,12 @@
+list RangeError get a
+pair RangeError get b
+opt RangeError get a
+memo class RangeError get a
+memo RangeError get a
+nested RangeError get a
+map RangeError get a
+write TypeError 'set' on proxy: trap returned falsish for property 'no'
+own SyntaxError mine
+later get b
+[ 1 ] 2 [ 1, 2, 3 ]
+fine no

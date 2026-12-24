@@ -6,8 +6,8 @@ use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, TyId, TyKind};
 
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_ready::Ready;
+use super::instance_unions::VariantAt;
 use super::operand::proj;
-use super::types::VariantAt;
 use super::{cint, ice, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -232,6 +232,12 @@ impl Cx<'_> {
     /// would only add glue, as in a program whose proxies open every method but call none by
     /// name, or one that calls a `sort` through `any` and iterates arrays.
     pub(super) fn generic_union_boxed(&self, d: DefId) -> bool {
+        crate::lower::record::answer("generic_union_boxed", d, || {
+            self.find_generic_union_boxed(d)
+        })
+    }
+
+    fn find_generic_union_boxed(&self, d: DefId) -> bool {
         if self.hir.any_generators() {
             return true;
         }

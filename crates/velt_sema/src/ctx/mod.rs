@@ -104,6 +104,10 @@ pub(crate) struct Ctx<'m> {
     /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
     /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
+    /// A function checked so far takes the arguments kept for its `never` parameters
+    /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
+    /// all of std is.
+    pub takes_never: bool,
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
@@ -122,6 +126,11 @@ pub(crate) struct Ctx<'m> {
     /// Sites of `globalThis` whose variable key is not one of the listed keys, with the key
     /// (`body::expr::checked_key`): the key's error is the site's only one.
     pub bad_key_sites: Vec<(velt_common::Span, velt_common::Span)>,
+    /// Where the program tests a function value for a key with `in`, and the key
+    /// (`body::expr::fn_keys`).
+    pub fn_key_tests: Vec<(String, velt_common::Span)>,
+    /// The program converts an `any` to a function type, which leaves its properties behind.
+    pub any_to_fn: bool,
     pub extensions: Vec<Extension>,
     /// What the check has of std's functions without their bodies, and whether it is the check
     /// of all of std that finds it (`crate::std_known`).
@@ -329,6 +338,8 @@ pub(crate) struct Ctx<'m> {
     /// unions are the spellings `union_written` prefers to a body's own types.
     pub decl_spelling: u32,
     pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
+    /// The object types and unions in those, as they are written there.
+    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, std::rc::Rc<str>>>,
     pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,
     /// and its union at each list of arguments.
@@ -369,6 +380,8 @@ pub(crate) struct Ctx<'m> {
     /// Types whose field defaults are checked (or being checked): checked up front, or on first
     /// use by a `new` or struct literal in a default checked before them.
     pub field_defaults_checked: FxHashSet<DefId>,
+    /// The class fields without a written type (`crate::field_inference`).
+    pub(crate) field_inference: crate::field_inference::FieldInference<'m>,
     /// Closure counters per top-level function name.
     pub closure_counts: FxHashMap<String, u32>,
     /// Closures a rolled-back check created, by name: the check that creates them again reuses
@@ -396,6 +409,11 @@ pub(crate) struct Ctx<'m> {
     pub cpu_targets: FxHashMap<DefId, crate::hir::CpuTargets>,
     /// Dispatch groups for error types (`crate::throws`), built on first use.
     pub groups: Option<crate::throws::Groups>,
+    /// Getters of interface fields that read a method, until their bodies are checked.
+    pub method_getters: Vec<crate::collect::optional_members::MethodGetter>,
+    /// The interface fields (by declaration) some class fills with a method: a read of one may
+    /// give a new function each time.
+    pub method_filled: rustc_hash::FxHashSet<Span>,
     /// Bodies that may hold object literals implementing interfaces (`body::literal_hosts`).
     pub literal_hosts: crate::body::literal_hosts::LiteralHosts,
     /// What the methods of the object literals being checked throw, by interface slot, before
@@ -410,11 +428,28 @@ pub(crate) struct Ctx<'m> {
     /// The closures calling a value held as `any` as a function type (`dynamic_as_fn`): what
     /// that call throws is theirs, never a dropped report (`throws::checks`).
     pub dynamic_fn_closures: FxHashSet<DefId>,
+    /// The first function (by span) whose `throws` can't take the `any` of a call through `any`,
+    /// and what it names (`throws::any_missed`).
+    pub any_calls_off_at: Option<(Span, TyId)>,
+    /// The `catch` clauses of the program's own code, in a check that follows the errors of calls
+    /// through `any` (`throws::any_missed`).
+    pub own_catches: Vec<crate::throws::any_missed::OwnCatch>,
+    /// The `try` statements in which a call through `any` throws nothing, as such calls are off
+    /// there (`throws::any_call_fns`), and the functions one leaves uncaught.
+    pub any_off_catches: FxHashSet<Span>,
+    pub any_off_fns: FxHashSet<DefId>,
+    /// The closures with a call through `any` whose error their function type can't take
+    /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
+    pub any_kept_fns: FxHashSet<DefId>,
+    /// Where the `catch` clauses checked are, but for std's.
+    pub catch_spans: FxHashSet<Span>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
     pub written_throws_fns: FxHashSet<TyId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
     /// (`add(): this`) shows as `this`.
     pub literal_display: std::cell::RefCell<Vec<DefId>>,
+    /// How many types the message being written shows so far (`display.rs`).
+    pub types_shown: std::cell::Cell<u32>,
     /// The adapters converting generic interface values to `unknown` type arguments
     /// (`body/expr/iface_adapt.rs`), made on first use.
     pub iface_adapters: FxHashMap<
@@ -433,6 +468,12 @@ pub(crate) struct Ctx<'m> {
     /// Generator methods implementing an interface method (`Iterable.[Symbol.iterator]`) with an
     /// inferred error type, which must be `never` (the interface's is fixed; throws/checks.rs).
     pub iface_generators: Vec<(crate::hir::DefId, String)>,
+    /// The error of the signature just compared (`collect::impls`), when only its result is
+    /// wrong and may yet convert.
+    pub unless_converts: Option<velt_common::Diagnostic>,
+    /// The entries whose result converts to their own as a call's does, once bodies are checked,
+    /// and the error if it doesn't (`body::expr::converted_results`).
+    pub converted_results: Vec<(crate::hir::DefId, velt_common::Diagnostic)>,
     /// Slot methods of object literals returning the promise of a function value that never
     /// rejects, and that type: made async when their dispatch group's promises may reject
     /// (`collect::forwarders::await_forwarded`).
@@ -515,6 +556,11 @@ pub(crate) struct Ctx<'m> {
     pub overload_sets: bool,
     /// A user module calls a `throw()` method (`crate::ts_protocol::calls_throw`).
     pub gen_throw: bool,
+    /// A user module writes `R | Promise<R> | null` (`hir::Program::void_members_kept`).
+    pub void_members_kept: bool,
+    /// The keys the program tests with `in`, and whether it writes a member of that name
+    /// (`source_scans::in_keys`).
+    pub in_keys: std::collections::BTreeMap<String, bool>,
     /// Names of overloaded methods (`crate::overloads::Rewritten::methods`).
     pub overloaded_methods: FxHashSet<String>,
     /// Each JSX module's runtime, resolved on first use (`None` after its errors).
@@ -661,6 +707,9 @@ pub(crate) struct Ctx<'m> {
     /// Integer types decided for locals declared from literals, by function and declaration
     /// span (`body::literal_locals`).
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
+    /// The unions of the object literals a function of the program returns, in which a field one of
+    /// them leaves out reads as `undefined`.
+    pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
     /// The `f32`s joined with numbers (`body::number_reads`).
     pub number_joins: crate::body::number_reads::NumberJoins,
     /// What the last check of a body found about those locals.

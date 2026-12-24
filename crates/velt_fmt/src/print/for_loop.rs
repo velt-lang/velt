@@ -81,6 +81,7 @@ impl<'a> Printer<'a> {
         let open = if is_await { "for await (" } else { "for (" };
         // `for (target of xs)`: a hidden `const` assigned to the target first in the body.
         if let Some((target, rest)) = for_target(pattern, body) {
+            self.note_rest_targets(target);
             let head = cat![self.expr(target), word, self.expr(iter)];
             return cat![open, head, ") ", self.block(&rest)];
         }

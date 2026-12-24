@@ -286,6 +286,16 @@ impl FnLower<'_, '_> {
     }
 
     pub(in crate::lower) fn drop_array(&mut self, arr: &Place, e: TyId) {
+        self.drop_array_then(arr, e, |lw| lw.free_buffer(arr, e));
+    }
+
+    /// Drops the elements of `arr`; `end` does what is to be done with its buffer.
+    pub(in crate::lower) fn drop_array_then(
+        &mut self,
+        arr: &Place,
+        e: TyId,
+        end: impl FnOnce(&mut Self),
+    ) {
         // A view releases its view object instead (array_view.rs).
         self.view_drop(arr, e, |lw| {
             if lw.cx.needs_drop(e) {
@@ -309,7 +319,7 @@ impl FnLower<'_, '_> {
                     lw.pads.popped.truncate(held);
                 });
             }
-            lw.free_buffer(arr, e);
+            end(lw);
         });
     }
 
@@ -355,6 +365,14 @@ impl FnLower<'_, '_> {
     /// Run the type's `[Symbol.dispose]()` hook (if it has one) on the value `this` points to (the
     /// object pointer for classes), before its fields are dropped.
     pub(super) fn call_dispose(&mut self, this: Operand, ty: TyId) {
+        self.leave_views(this.clone(), ty);
+        self.call_dispose_hook(this, ty);
+    }
+
+    /// What a value of type `ty` holds outside its fields and gives up before they drop: a view's
+    /// source, a shaped record's slots. A slot's value may run a dispose hook of the program, which
+    /// is held from collecting like any other (`call_dispose_hook`).
+    pub(super) fn leave_views(&mut self, this: Operand, ty: TyId) {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return;
         };
@@ -367,12 +385,24 @@ impl FnLower<'_, '_> {
         }
         // A shaped record releases its shape and slots (record_shaped.rs).
         if self.cx.record_shaped(ty) {
-            let r = self.record_place(this.clone());
+            let r = self.record_place(this);
             self.record_shaped_drop(&r, ty);
         }
+    }
+
+    /// The hook alone (`call_dispose`). It may allocate while the drop it is part of is under way:
+    /// no collection starts until it returns.
+    pub(super) fn call_dispose_hook(&mut self, this: Operand, ty: TyId) {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return;
+        };
         let Some(m) = self.cx.dispose_of(d) else {
             return;
         };
+        self.held_from_collecting(|lw| lw.dispose_hook_call(this, ty, m));
+    }
+
+    fn dispose_hook_call(&mut self, this: Operand, ty: TyId, m: velt_sema::hir::DefId) {
         let targs = self.cx.method_targs(m, ty);
         let fd = self.cx.fn_def(m);
         let (ret, throws) = self.cx.call_sig(fd);
