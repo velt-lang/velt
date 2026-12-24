@@ -8,6 +8,10 @@
 //! that note the same address note the same word. A slot shared by two addresses holds the last
 //! one asked for. The words' addresses are a read-only table's, since a mutable static is one word.
 //!
+//! An address has to name one function, so the linker must never fold functions with the same code
+//! (`/OPT:ICF`, `--icf=all`): two arrows that differ only in a default would answer the same. It
+//! doesn't today, where Windows's objects have one `.text`; `f.name` and `f.length` rest on it too.
+//!
 //! Not under the JIT: a session's words outlive an edit of the program, which may give an
 //! address another function or answer.
 
