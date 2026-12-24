@@ -227,9 +227,12 @@ pub(crate) fn assignment_in(cx: &mut Ctx, d: DefId, l: LocalId) -> Option<Span> 
     inner.into_iter().find_map(|(c, i)| assignment_in(cx, c, i))
 }
 
-/// Per closure: the function that creates it.
+/// Per closure: the function that creates it. In a check by units, of the program's closures and
+/// those of the std code it has (`lazy_std::walked`): reading the rest of std's unit would decode
+/// all of its bodies.
 pub(crate) fn enclosing_fns(cx: &mut Ctx) -> FxHashMap<DefId, DefId> {
-    let all: Vec<usize> = (0..cx.defs.len()).collect();
+    crate::body::lazy_std::prepare_walk(cx);
+    let all = crate::body::lazy_std::walked(cx, cx.defs.len());
     enclosing_fns_in(cx, &all)
 }
 
