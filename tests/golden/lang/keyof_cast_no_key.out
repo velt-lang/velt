@@ -1,0 +1,28 @@
+1 2 undefined undefined
+number 2 string 3 list 1 none undefined
+1 2 -1
+1 2 undefined
+x none
+h undefined undefined
+a true false 0
+b false false 3
+c false true 0
+if present less and yes number 1 1 1
+if present two and yes number 2 2 2
+not undefined no undefined undefined undefined 7
+undefined
+1 undefined
+y12 unknown zz 12
+[ 'x' ] []
+8 2 undefined
+unknown mul
+none 1
+1 undefined 2 undefined undefined 1 undefined
+1 -1 2 -1
+6
+[ 2, 3 ] [ 1, 5 ] [ 'a', 'b' ] [ 1, 'zz' ]
+2 none 2
+1 undefined undefined undefined
+4 8 undefined
+1 undefined
+1 undefined
