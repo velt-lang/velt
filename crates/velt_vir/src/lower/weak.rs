@@ -150,7 +150,7 @@ impl FnLower<'_, '_> {
                 if self.dyn_weak_key(obj) {
                     self.cx.note_weak_object();
                     if !self.cx.weak_object() {
-                        self.cx.facts.unmet = true;
+                        self.cx.facts.unmet.set();
                         let vt = self.cx.ty(t);
                         return self.zero_value(vt);
                     }
@@ -162,7 +162,7 @@ impl FnLower<'_, '_> {
                 let d = self.weakref_deref_ptr(r);
                 if self.cx.ty(t) != Ty::Ptr {
                     // The target is counted in the next pass.
-                    self.cx.facts.unmet = true;
+                    self.cx.facts.unmet.set();
                     return self.none_value(t);
                 }
                 self.own_value(d, t)
@@ -201,7 +201,7 @@ impl FnLower<'_, '_> {
             || matches!(self.cx.kind(kt), TyKind::Array(_));
         if countable {
             // Counted in the next pass.
-            self.cx.facts.unmet = true;
+            self.cx.facts.unmet.set();
         } else {
             // Sema rejects such keys where it sees them; a generic one instantiated with a
             // value that is not an object gets here.

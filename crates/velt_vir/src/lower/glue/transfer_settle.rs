@@ -20,7 +20,11 @@ impl FnLower<'_, '_> {
         let new = self.rvalue_temp(Ty::Ptr, Rvalue::Use(new));
         if self.cx.own_clone(ty).is_some() {
             let ok = self.new_block();
-            let one = self.count_is_one(new.clone());
+            // A tracked copy may have a slot's number beside its count (rc.rs `release_tracked`).
+            let one = match self.cx.tracked_class(ty) {
+                true => self.unique_of(new.clone(), ty),
+                false => self.count_is_one(new.clone()),
+            };
             self.when_not(one, ok);
             let name = self.cx.type_name(ty);
             let msg = self.str_lit(&format!(
@@ -58,7 +62,7 @@ impl FnLower<'_, '_> {
         self.switch_to(then);
     }
 
-    /// `count(p) == 1` for the counted object `p`.
+    /// `count(p) == 1` for the counted object `p`, of no tracked class.
     pub(in crate::lower) fn count_is_one(&mut self, p: Operand) -> Operand {
         let c = self.count_place(p);
         self.rvalue_temp(

@@ -17,6 +17,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::never_null::is_nullish;
 use crate::body::narrow::{nothing_word, Fact};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
@@ -61,7 +62,7 @@ impl FnCx<'_, '_> {
             return h;
         }
         let b = self.cx.ty.bool_;
-        let h = self.test_operand(e, Some(b), Want::Borrow);
+        let h = self.only_tested(e, |s| s.test_operand(e, Some(b), Want::Borrow));
         self.array_used_in_place(&h);
         self.truthy(h)
     }
@@ -334,7 +335,7 @@ impl FnCx<'_, '_> {
     /// `!operand`.
     pub(crate) fn not_expr(&mut self, operand: &ast::Expr, span: Span) -> hir::Expr {
         let b = self.cx.ty.bool_;
-        let inner = self.test_operand(operand, Some(b), Want::Borrow);
+        let inner = self.only_tested(operand, |s| s.test_operand(operand, Some(b), Want::Borrow));
         if self.rejected(inner.ty) {
             self.report_condition(&inner);
             return self.error_expr(span);
@@ -393,7 +394,9 @@ impl FnCx<'_, '_> {
         let hint = exp.filter(|t| *t == b);
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
-        let l = self.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow));
+        let l = self.only_tested(lhs, |s| {
+            s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow))
+        });
         self.null_kept_by_and = false;
         if self.rejected(l.ty) {
             self.report_condition(&l);
@@ -453,7 +456,11 @@ impl FnCx<'_, '_> {
             // that reads it where it is (`(a || b).length`, an argument that is borrowed)
             // leaves `a` its owner's, who drops it.
             let r = self.scoped(&facts, |s| s.expr(rhs, Some(l.ty), Want::Move));
-            return self.object_or(l, r, want, span);
+            let e = self.object_or(l, r, want, span);
+            return match want != Want::Move && is_nullish(lhs) {
+                true => self.value_of_its_own(e),
+                false => e,
+            };
         }
         let r = self.scoped(&facts, |s| s.expr(rhs, rhint, Want::Move));
         if test == Test::Object {
