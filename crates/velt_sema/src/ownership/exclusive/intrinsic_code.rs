@@ -150,7 +150,9 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::ArraySwapNested
         | I::Subarray
         | I::ParamOrdering
+        | I::WorkerInstall
         | I::Hash
+        | I::HashBySecret
         | I::KeyEq
         | I::KeyOf
         | I::IncludesEq
@@ -186,6 +188,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::IsNullish
         | I::MayHoldPrimitive
         | I::HoldsDynamic
+        | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FieldUnset
@@ -322,11 +325,16 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::AnyStrictEq
         | I::AnyIsPromise
         | I::AnyIsList
+        | I::AnyRecordSymbols
+        | I::AnySymbolField
         | I::AnyProxyTarget
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed
         | I::IsTypedProxy
+        | I::KeepsKeys
+        | I::KeptKey
+        | I::SpreadClaims
         | I::Identity
         | I::ToAny
         | I::AnyReflectInfo

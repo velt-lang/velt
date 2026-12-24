@@ -1,0 +1,245 @@
+// `instanceof` of a union with a type parameter and members that pass the test: those members
+// are what is left, whether the value is held in one of them or in the type parameter (#6083).
+class A {
+  x = 1;
+  s = "a";
+}
+
+class B {
+  y = 2;
+  s = "b";
+}
+
+class E1 extends Error {
+  kind = "a" as const;
+}
+
+class E2 extends Error {
+  kind = "b" as const;
+}
+
+class Base {
+  b = 1;
+}
+
+class Sub extends Base {
+  c = 2;
+}
+
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  each(f: (x: T) => void): void {
+    f(this.v);
+  }
+}
+
+class Big<T> extends Box<T> {}
+
+{
+  function f<T>(r: T | A | B): number {
+    if (r instanceof A || r instanceof B) {
+      return r instanceof A ? r.x : r.y;
+    }
+    return 0;
+  }
+  console.log(
+    f<number>(new A()),
+    f<number>(new B()),
+    f<number>(1),
+    f<A>(new A()),
+    f<A | string>(new A()),
+    f<B | string>(new B()),
+    f<string>("s"),
+    f<Sub>(new Sub()),
+  );
+}
+{
+  function f<T>(r: T | A | B): string {
+    if (r instanceof A || r instanceof B) {
+      return r.s;
+    }
+    return "-";
+  }
+  console.log(
+    f<number>(new A()),
+    f<number>(new B()),
+    f<number>(1),
+    f<A | string>(new A()),
+    f<B | string>(new B()),
+    f<B | string>("z"),
+  );
+}
+{
+  function g<T>(r: T | E1 | E2): E1 | E2 | null {
+    if (r instanceof Error) {
+      return r;
+    }
+    return null;
+  }
+  const e = new E1("m");
+  console.log(
+    g<number>(e) === e,
+    g<number>(1),
+    g<E1 | string>(e) === e,
+    g<string>(new E2("q"))?.message,
+    g<E2 | number>(new E2("w"))?.kind,
+  );
+}
+{
+  function h<T>(r: T | E1 | E2): string {
+    if (r instanceof Error) {
+      return r.kind + r.message;
+    }
+    return "v";
+  }
+  console.log(
+    h<number>(new E1("m")),
+    h<number>(1),
+    h<E1 | string>(new E1("k")),
+    h<E2 | string>(new E2("z")),
+    h<string>("s"),
+  );
+  function k<T>(r: T | E1 | E2): string {
+    if (r instanceof Error) {
+      if (r.kind === "a") {
+        return "is a " + r.message;
+      }
+      switch (r.kind) {
+        case "b":
+          return "is b " + r.message;
+      }
+    }
+    return "v";
+  }
+  console.log(
+    k<number>(new E1("m")),
+    k<E1 | number>(new E1("n")),
+    k<E2 | number>(new E2("o")),
+    k<number>(3),
+  );
+}
+{
+  function f<T>(r: T | Sub): number {
+    if (r instanceof Base) {
+      return r.c + r.b;
+    }
+    return 0;
+  }
+  console.log(f<number>(new Sub()), f<number>(1), f<Sub | string>(new Sub()), f<string>("s"));
+}
+{
+  function f<T>(r: T | Big<T>): number {
+    let n = 0;
+    if (r instanceof Box) {
+      r.each((x) => {
+        n++;
+      });
+    }
+    return n;
+  }
+  console.log(f<number>(new Big(1)), f<number>(1), f<string>("s"));
+}
+{
+  async function f<T, U>(r: T | Promise<T> | Promise<U>): Promise<T | U> {
+    if (r instanceof Promise) {
+      return await r;
+    }
+    return r;
+  }
+  async function main() {
+    console.log(
+      await f<number, string>(Promise.resolve(1)),
+      await f<number, string>(Promise.resolve("s")),
+      await f<number, string>(4),
+    );
+  }
+  await main();
+}
+{
+  class H<T> {
+    v: T | A | B;
+    constructor(v: T | A | B) {
+      this.v = v;
+    }
+    t(): string {
+      if (this.v instanceof A || this.v instanceof B) {
+        return this.v.s;
+      }
+      return "-";
+    }
+    u(): number {
+      if (this.v instanceof A) {
+        this.v.x++;
+        return this.v.x;
+      }
+      return 0;
+    }
+  }
+  console.log(
+    new H<number>(new A()).t(),
+    new H<number>(3).t(),
+    new H<A | string>(new A()).t(),
+    new H<B | string>(new B()).t(),
+    new H<A | string>(new A()).u(),
+    new H<number>(new A()).u(),
+  );
+}
+{
+  function f<T>(r: T | A | B | null): string {
+    if (r instanceof A) {
+      r.x += 5;
+      const g = () => r.x;
+      return "A" + g();
+    }
+    if (r instanceof B) {
+      return "B" + r.y;
+    }
+    return r === null ? "null" : "T";
+  }
+  const a = new A();
+  console.log(
+    f<number>(a),
+    f<A | string>(a),
+    a.x,
+    f<number>(null),
+    f<B | string>(new B()),
+    f<string>("q"),
+  );
+  function n<T>(r: T | A): string {
+    if (!(r instanceof A)) {
+      return "no";
+    }
+    let q = r;
+    q.x = 9;
+    return q.s + r.x;
+  }
+  console.log(n<number>(a), n<A | number>(a), n<number>(4));
+  function o<T>(r: T | Sub | A): string {
+    if (r instanceof Base && r.c > 1) {
+      return "sub" + r.c;
+    }
+    if (r instanceof A && r.x > 0) {
+      return "a" + r.x;
+    }
+    return "no";
+  }
+  console.log(o<number>(new Sub()), o<Sub | number>(new Sub()), o<A | number>(a), o<number>(3));
+}
+{
+  // An instantiation that is a union or may be missing: some of its values are instances.
+  function hits<T>(xs: (T | C1)[]): string {
+    return xs.map((x) => (x instanceof A ? `A${x.x}` : x instanceof C1 ? "C1" : "-")).join(" ");
+  }
+  class C1 {
+    q = 1;
+  }
+  const v = [new A(), new C1()];
+  const none: A | "none" = Math.abs(1) > 0 ? "none" : new A();
+  console.log(hits<A | "none">([v[0] as A, none, v[1] as C1]), hits<A | null>([v[0] as A, null]));
+  console.log(hits<number | undefined>([1, undefined, new C1()]), hits<string | number>(["s", 1]));
+  console.log(hits<Sub | null>([new Sub(), null]), hits<A | Sub>([v[0] as A, new Sub()]));
+  console.log(hits<A | B | undefined>([v[0] as A, new B(), undefined]));
+}

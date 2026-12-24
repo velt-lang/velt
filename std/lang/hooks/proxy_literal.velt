@@ -1,0 +1,115 @@
+// velt/lang/hooks (internal): an object literal with a getter or setter whose key is known only at
+// run time (`{ get [key]() { … } }`, #6005). A record holds values, and no accessors that are
+// listed with them, so the object is a proxy of a record: the record has every key, in order, and
+// the accessors are in a table beside it. Sema writes the literal as a list of its properties, each
+// evaluated in its place (velt_sema's `run_time_accessors.rs`).
+
+import { cold } from "velt/lang/intrinsics/decorators";
+import { PropertyDescriptor, Proxy, ProxyHandler, Reflect } from "velt/lang/proxy";
+
+/** The getter and setter of one key, which the record holds as its value. */
+class LiteralAccessor {
+  get: any = undefined;
+  set: any = undefined;
+
+  /** What `console.log` shows, which reads the record. */
+  [Symbol.for("nodejs.util.inspect.custom")](): string {
+    if (this.get === undefined) {
+      return "[Setter]";
+    }
+    return this.set === undefined ? "[Getter]" : "[Getter/Setter]";
+  }
+}
+
+type Accessors = Map<string | symbol, LiteralAccessor>;
+
+/**
+ * The object of a literal: `steps` has three elements for each property, in the order they are
+ * written: what it is, its key and its value.
+ *
+ * - 0: `key: value`, which replaces an accessor with that key before it;
+ * - 1: `get [key]() { … }`, beside a setter of that key before it;
+ * - 2: `set [key](v) { … }`, beside a getter of that key before it;
+ * - 3: `...value` (no key): each property is read, and added as 0 does.
+ */
+@cold
+export function literalObject(steps: any[]): any {
+  const typed: Record<string, any> = {};
+  const record: any = typed;
+  const accessors: Accessors = new Map();
+  for (let i = 0; i + 2 < steps.length; i += 3) {
+    const kind = steps[i] as number;
+    const value: any = steps[i + 2];
+    if (kind === 3) {
+      const own: any = { ...value };
+      for (const k of Reflect.ownKeys(own)) {
+        accessors.delete(k);
+        record[k] = own[k];
+      }
+      continue;
+    }
+    const k = propertyKey(steps[i + 1]);
+    if (kind === 0) {
+      accessors.delete(k);
+      record[k] = value;
+      continue;
+    }
+    let a = accessors.get(k);
+    if (a === undefined) {
+      a = new LiteralAccessor();
+      accessors.set(k, a);
+      record[k] = a;
+    }
+    if (kind === 1) {
+      a.get = value;
+    } else {
+      a.set = value;
+    }
+  }
+  return new Proxy(record, handlerOf(accessors));
+}
+
+function propertyKey(key: any): string | symbol {
+  return typeof key === "symbol" ? (key as symbol) : String(key);
+}
+
+function handlerOf(accessors: Accessors): ProxyHandler<any> {
+  return {
+    get: (t: any, k: string | symbol, r: any): any => {
+      const a = accessors.get(k);
+      if (a === undefined) {
+        return Reflect.get(t, k, r);
+      }
+      const get = a.get;
+      return get === undefined ? undefined : get();
+    },
+    set: (t: any, k: string | symbol, v: any, _r: any): boolean => {
+      const a = accessors.get(k);
+      if (a === undefined) {
+        t[k] = v;
+        return true;
+      }
+      const set = a.set;
+      if (set === undefined) {
+        return false;
+      }
+      set(v);
+      return true;
+    },
+    deleteProperty: (t: any, k: string | symbol): boolean => {
+      accessors.delete(k);
+      return Reflect.deleteProperty(t, k);
+    },
+    getOwnPropertyDescriptor: (t: any, k: string | symbol): PropertyDescriptor | undefined => {
+      const a = accessors.get(k);
+      if (a === undefined) {
+        return Reflect.getOwnPropertyDescriptor(t, k);
+      }
+      return { get: a.get, set: a.set, enumerable: true, configurable: true };
+    },
+    defineProperty: (t: any, k: string | symbol, d: PropertyDescriptor): boolean => {
+      accessors.delete(k);
+      return Reflect.defineProperty(t, k, d);
+    },
+  };
+}
