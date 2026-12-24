@@ -406,8 +406,7 @@ fn walk_set(cx: &mut Ctx) {
             if cx.lazy.live.seeded < cx.info.len() {
                 seed(cx);
             }
-            dynamic::bigint_root(cx);
-            collections::collections_root(cx);
+            roots::of_live_types(cx);
             assumed_live(cx);
             open(cx);
             super::hook_stubs::check_loaded_declared(cx);
@@ -788,8 +787,8 @@ mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
 pub(crate) use units_walk::{
-    forget_walk, prepare_walk, program_walk, std_then_program, units_live_set, walk_base,
-    walk_throws, walks, UnitsWalked,
+    first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
+    walk_base, walk_throws, walks, UnitsWalked,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]

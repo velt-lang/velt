@@ -134,7 +134,7 @@ fn analyze(
     let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
     let overloaded = crate::overloads::rewrite(modules);
     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
-    let inits = crate::init_this::rewrite(modules);
+    let inits = crate::enum_keys::rewrite(modules);
     let modules = inits.as_deref().unwrap_or(modules);
     let closures = crate::nested_closures::rewrite(modules);
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
@@ -446,6 +446,7 @@ mod tests {
             path: "main".into(),
             is_std: false,
             package: None,
+            worker_class: Default::default(),
             extra: false,
             file: FileId(0),
             ast,

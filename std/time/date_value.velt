@@ -65,23 +65,3 @@ export function fullYear(y: f64): f64 {
   const whole = Math.trunc(y);
   return whole >= 0.0 && whole <= 99.0 ? whole + 1900.0 : y;
 }
-
-/**
- * Is `s` a date-time without an offset (`2024-01-15T10:30`, `+275760-09-13T00:00`), which JS
- * reads as local time? The date is 10 characters, or 13 with an extended year (a sign and six
- * digits).
- */
-export function isLocalForm(s: string): bool {
-  const text = s.trim();
-  const date: usize = text.startsWith("+") || text.startsWith("-") ? 13 : 10;
-  if (text.length <= date) {
-    return false;
-  }
-  const rest = text.slice(date as i64);
-  const sep = rest.charAt(0);
-  if (sep != "T" && sep != "t" && sep != " ") {
-    return false;
-  }
-  const time = rest.slice(1);
-  return !(time.endsWith("Z") || time.endsWith("z") || time.includes("+") || time.includes("-"));
-}

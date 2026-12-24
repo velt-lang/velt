@@ -17,7 +17,7 @@ structs! {
         shares_captures, body, throws, span,
     }
     Param { local, ty, mode }
-    Capture { outer, inner, mode, share }
+    Capture { outer, inner, mode, share, counted }
     SpreadLit { sources, finished_later, copied, kept, quiet }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
@@ -52,7 +52,8 @@ structs! {
     FnShape { name, length, wraps }
     DynMember { name, kind, def, owner, rest }
     ImplBound { param, iface, args }
-    ModuleState { ty, slots, deferred }
+    // `process` (#5224) came without a new `FORMAT`: std's unit holds no program's module state.
+    ModuleState { ty, slots, deferred, process, fns }
     Decorator { def, args, span }
     CExport { def, name, params, ret, span }
 }
@@ -662,7 +663,10 @@ enums! {
         271 => SpreadClaims,
         272 => AnyRecordSymbols,
         273 => AnySymbolField,
-        // The next new one is 274 (a tag is a `u16`, #4702).
+        274 => HashBySecret,
+        275 => HoldsString,
+        276 => WorkerInstall,
+        // The next new one is 277 (a tag is a `u16`, #4702).
     }
 }
 

@@ -69,6 +69,7 @@ fn blank(file: velt_common::FileId) -> crate::SourceModule {
         is_std: false,
         package: None,
         extra: false,
+        worker_class: Default::default(),
         file,
         ast: velt_syntax::parse_file(file, "").0,
         imports: vec![],
@@ -98,6 +99,7 @@ fn load(src: &str) -> programs::Loaded {
             is_std: true,
             package: None,
             extra: false,
+            worker_class: Default::default(),
             file,
             ast,
             imports: (import.into_iter())

@@ -28,7 +28,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/symbol_in\";\nimport \"velt/lang/record/defined_any\";\nimport \"velt/lang/record/spread\";\n\
     import \"velt/lang/record/spread_takes\";\nimport \"velt/lang/record/spread_defined\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
-    import \"velt/lang/hooks/proxy_record\";\n\
+    import \"velt/lang/hooks/proxy_equal\";\nimport \"velt/lang/hooks/proxy_record\";\n\
     import \"velt/lang/hooks/proxy_json\";\n\
     import \"velt/lang/hooks/number_float\";\nimport \"velt/host\";\n\
     import \"velt/lang/hooks/tuple_elements\";\n\
@@ -45,6 +45,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
     import \"velt/lang/hooks/json_replace\";\n\
     import \"velt/lang/hooks/proxy_literal\";\n\
+    import \"velt/lang/hooks/json_revive\";\n\
     function main() {\n  const p = new Proxy({}, {});\n  const s = new Set<number>();\n  \
     const b = new Uint8Array(1);\n  const r = new RegExp(\"a\");\n  \
     const j = JSON.parse<i64>(\"1\");\n  const v: JsonValue = JsonValue.of(1);\n  \
