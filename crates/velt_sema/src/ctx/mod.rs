@@ -209,6 +209,9 @@ pub(crate) struct Ctx<'m> {
     /// Whether a value of each type holds a function with properties whose call can't be made
     /// (`never_call`), as the walks so far found: a cache, not saved with a unit.
     pub never_call_memo: FxHashMap<TyId, bool>,
+    /// The `toJSON` methods that may throw among the first so many definitions
+    /// (`body/expr/json_errors.rs`): a cache, not saved with a unit.
+    pub throwing_to_json: (usize, Vec<DefId>),
     /// The prelude classes asked for at every method call or type check, once found
     /// (`crate::known::PreludeClass`): a cache, not saved with a unit.
     pub prelude_classes: crate::known::PreludeClasses,
@@ -625,6 +628,8 @@ pub(crate) struct Ctx<'m> {
     pub symbol_keys: crate::symbols::KeyNames,
     /// The symbol constants that name members (`body/expr/spread_symbols.rs`), once asked for.
     pub(crate) symbol_members: Option<std::rc::Rc<Vec<(String, DefId)>>>,
+    /// The types known to hold one an array has the fields of, or not (`view_refusal/lists.rs`).
+    pub(crate) list_view_holders: crate::object_copies::holders::Holders,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).
     pub matching_context: bool,
     /// The [`Ctx::match_ty`] being run (`crate::infer`).
@@ -657,6 +662,11 @@ pub(crate) struct Ctx<'m> {
     pub moved_consts: FxHashMap<(crate::hir::DefId, velt_common::Span), usize>,
     /// The passes from `demote_local_closures` on reported an error (`crate::retry_sharing`).
     pub borrow_pass_errors: bool,
+    /// The errors of the passes up to the bodies' check that are not about what is thrown
+    /// (`crate::rounds::plain_errors`).
+    pub body_errors: Vec<crate::rounds::Error>,
+    /// How many errors the inference of what functions throw reported.
+    pub throws_errors: usize,
     /// Widened call results whose callees must return fresh values (`crate::fresh_returns`).
     pub fresh_checks: Vec<crate::fresh_returns::FreshCheck>,
     /// The `yield*` loops that close their generator in a `finally` of their own, by span, true
@@ -727,6 +737,9 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
+    /// The program's functions that may move elements (`body::element_movers`): found when first
+    /// asked.
+    pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.
     pub decorator_scopes: std::cell::RefCell<FxHashMap<usize, crate::decorators::Scopes>>,

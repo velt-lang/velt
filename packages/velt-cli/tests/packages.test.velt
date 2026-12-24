@@ -50,6 +50,22 @@ describe("publishing and adding", () => {
     expect(s.read("app/package.velt")).toBe(manifest);
   });
 
+  it("publishes C sources without targets, and says who builds them", async () => {
+    const s = await Sandbox.make();
+    await library(s, "fast", "1.0.0");
+    const manifest = s.read("fast/package.velt");
+    const native = `  native: { c: { fast: { sources: ["native/fast.c"], unchecked: true } } },\n  version:`;
+    s.write("fast/package.velt", manifest.replace("  version:", native));
+    s.write("fast/native/fast.c", "int fast(void) { return 1; }\n");
+    expect(await s.fails("fast", ["publish", "--native-artifacts", "built"])).toContain(
+      "has no `native.targets` in package.velt",
+    );
+    expect(await s.ok("fast", ["publish"])).toContain(
+      "sources only: whoever installs it builds them",
+    );
+    expect(s.has("home/registry/fast/1.0.0/native/fast.c")).toBe(true);
+  });
+
   it("is undone by velt remove", async () => {
     const s = await Sandbox.make();
     await library(s, "util", "0.1.0");

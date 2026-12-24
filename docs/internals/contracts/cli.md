@@ -30,7 +30,7 @@ velt install [--locked]
 velt update
 velt publish [--native-artifacts <dir>] [--native-only]
 velt manifest [--json]
-velt native build [--target <triple>]
+velt native build [--target <triple>] [--archive <dir>]
 velt native headers [--std]
 velt target list | add <triple>... [--from <file> [--unverified]] | remove <triple>...
 velt search <text> [--json]
@@ -977,16 +977,18 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   (or copies it into a local directory registry).
 - Native libraries (native_abi.md): `build`, `run`, `check`, `dev`, `test` and the LSP
   install the C libraries packages build from `sources` or a `crate` for the target (prebuilt and
-  verified, or built for path packages, and for missing targets when `VELT_NATIVE_FROM_SOURCE=1`:
+  verified, or built for path packages, and for missing targets as `$VELT_NATIVE_FROM_SOURCE` says:
   C sources with zig, a crate with cargo, which runs the crate's build scripts);
   `add`/`install`/`update` print one
   `Native: `<pkg>` <ver> runs native code (prebuilt, checksum verified, <triple>)` line per package
   with a prebuilt bundle. `native build` writes the current package's bundle
   to `<pkg>/target/velt-native/<triple>/` (default: the host). `native headers` checks the
-  package's C declarations against their headers on every target and records the result in
+  package's C declarations (its `tests/` aside) against their headers on every target and records the result in
   `c-headers.json`; `--std` checks the standard library's own and records nothing. `publish` adds
   a bundle for every `native.targets` entry, from `--native-artifacts <dir>/<triple>/` or
-  `target/velt-native/<triple>/` (built with zig when missing), and fails if one is missing;
+  `target/velt-native/<triple>/` (built with zig when missing), and fails if one is missing; without targets it publishes the
+  sources only, which whoever installs the package builds; with `native.prebuilt` the package's release
+  has them (native_abi.md);
   `--native-only` adds bundles for targets not yet published to the published version.
 - `fmt` formats in place (no paths: the package's `package.velt` and the `.velt`/`.ts`/`.tsx`
   files of `src/`, or all `.velt` under cwd outside a package; a directory path: its `.velt`

@@ -6,16 +6,23 @@
 // (or that deadline is earlier than the one it was armed for).
 
 import { TcpStream } from "velt/net";
-import { AbortSignal } from "velt/task";
+import { AbortController, AbortSignal } from "velt/task";
 
 /// No deadline (`Date.now()` never reaches it).
 export const NO_DEADLINE: i64 = 9007199254740991;
 
+/// How far ahead a timer is armed at most: `setTimeout` takes no more than 2^31 - 1 ms.
+const LONGEST: i64 = 86400000;
+
 /// The waits for input of one connection.
 export class ReadDeadline {
-  /// The deadline the timer was armed for, and the signal it aborts (with the stop signal it
-  /// was armed with).
+  /// The timer, the deadline it was armed for, and how many were armed so far: one serves the waits
+  /// with every stop signal.
+  private timer: AbortSignal | null = null;
   private armed: i64 = 0;
+  timers: i64 = 0;
+  private handle: Timer | null = null;
+  /// The signal of the waits: the timer's or `stop`'s abort.
   private signal: AbortSignal | null = null;
   private stop: AbortSignal | null = null;
 
@@ -44,21 +51,53 @@ export class ReadDeadline {
     return s != null && this.armed <= deadline && this.stop === stop ? s : null;
   }
 
+  /// The connection closes: its timer goes with it.
+  close() {
+    const h = this.handle;
+    if (h != null) {
+      clearTimeout(h);
+      this.handle = null;
+    }
+    this.timer = null;
+    this.signal = null;
+  }
+
   /// `readable` when the timer armed cannot serve or its wait ended: re-armed for `deadline`.
   async slow(conn: TcpStream, deadline: i64, stop: AbortSignal): Promise<bool> {
     while (!stop.aborted) {
       if (deadline == NO_DEADLINE) {
         return await conn.readableWithin(-1, stop);
       }
+      let t = this.timer;
       let s = this.signal;
-      if (s == null || s.aborted || this.armed > deadline || this.stop !== stop) {
+      if (t == null || t.aborted || this.armed > deadline) {
         const now = Date.now() as i64;
         if (now >= deadline) {
           return false;
         }
-        s = AbortSignal.any([stop, AbortSignal.timeout(deadline - now)]);
+        this.close();
+        const w = new AbortController();
+        // Not `AbortSignal.timeout`, which nothing can cancel.
+        const left = deadline - now;
+        const ms = left < LONGEST ? left : LONGEST;
+        const h = setTimeout(
+          () => {
+            w.abort();
+          },
+          ms,
+        );
+        // As `AbortSignal.timeout`'s: it doesn't keep the process alive, the socket's wait does.
+        h.unref();
+        this.handle = h;
+        t = w.signal;
+        this.timer = t;
+        this.armed = now + ms;
+        this.timers++;
+        s = null;
+      }
+      if (s == null || s.aborted || this.stop !== stop) {
+        s = AbortSignal.any([stop, t]);
         this.signal = s;
-        this.armed = deadline;
         this.stop = stop;
       }
       if (await conn.readableWithin(-1, s)) {

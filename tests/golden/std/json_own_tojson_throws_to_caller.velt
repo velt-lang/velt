@@ -1,0 +1,141 @@
+// What an object's own `toJSON` throws reaches the `catch` of a caller of the function that calls
+// `JSON.stringify`, as in JavaScript (#6534). No class of this program has a `toJSON` method, which
+// would hide a missing one (std/json_tojson_throws_to_caller has those).
+class Bad extends Error {
+  code = 7;
+}
+
+function save(v: unknown): string {
+  return JSON.stringify(v);
+}
+
+function pretty(v: unknown): string {
+  return JSON.stringify(v, null, 2);
+}
+
+function deep(v: unknown): string {
+  return "[" + save(v) + "]";
+}
+
+function gen<T>(v: T): string {
+  return JSON.stringify(v);
+}
+
+function check(name: string, f: () => string): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, e instanceof Bad ? "Bad " + e.code : "other " + String(e));
+  }
+}
+
+const method = {
+  toJSON(): string {
+    throw new Bad("m");
+  },
+};
+const arrow = {
+  toJSON: (): string => {
+    throw new Bad("a");
+  },
+};
+const fn = {
+  toJSON: function (): string {
+    throw new Bad("f");
+  },
+};
+
+function made(): string {
+  throw new Bad("made");
+}
+
+const elsewhere = { toJSON: made };
+
+class Field {
+  n = 1;
+  toJSON: () => string = () => {
+    throw new Bad("field");
+  };
+}
+
+interface J {
+  toJSON(): string;
+}
+
+const typed: J = {
+  toJSON() {
+    throw new Bad("typed");
+  },
+};
+const rec: Record<string, any> = {};
+rec["toJSON"] = () => {
+  throw new Bad("rec");
+};
+const fine = { toJSON: () => "fine" };
+
+class Writer {
+  body(v: unknown): string {
+    return JSON.stringify(v);
+  }
+  static of(v: unknown): string {
+    return JSON.stringify({ v });
+  }
+  get text(): string {
+    return JSON.stringify(method);
+  }
+}
+
+check("method", () => save(method));
+check("arrow", () => save(arrow));
+check("function", () => save(fn));
+check("elsewhere", () => save(elsewhere));
+check("field", () => save(new Field()));
+check("typed", () => save(typed));
+check("record", () => save(rec));
+check("array", () => save([1, method]));
+check("object", () => save({ a: { b: method } }));
+check("pretty", () => pretty(method));
+check("deep", () => deep(arrow));
+check("generic", () => gen(method));
+check("generic any", () => gen<any>(method));
+check("instance", () => new Writer().body(arrow));
+check("static", () => Writer.of(arrow));
+check("getter", () => new Writer().text);
+check("map", () => [method].map((m) => JSON.stringify(m)).join());
+check("fine", () => save(fine));
+check("fine2", () => save({ n: 1 }));
+
+function typedSave(v: { n: number; toJSON(): string }): string {
+  return JSON.stringify(v);
+}
+
+check(
+  "param",
+  () => typedSave({
+    n: 1,
+    toJSON() {
+      throw new Bad("p");
+    },
+  }),
+);
+
+async function send(v: unknown): Promise<string> {
+  await null;
+  return JSON.stringify(v);
+}
+
+send(method).catch((e) => console.log("async", e instanceof Bad));
+
+async function main() {
+  try {
+    await send(arrow);
+  } catch (e) {
+    console.log("await", e instanceof Bad);
+  } finally {
+    console.log("finally");
+  }
+}
+
+main();
+const byText = (a: unknown, b: unknown): number => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1;
+console.log([3, 1, 2].sort(byText).join());
