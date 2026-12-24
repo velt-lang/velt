@@ -314,7 +314,7 @@ impl FnCx<'_, '_> {
             1 => pats.pop().expect("ICE: one pattern"),
             _ => self.pat(P::Or(pats), u, span),
         };
-        let (uty, consume) = (obj.ty, !is_place(&obj));
+        let (uty, consume) = (obj.ty, !crate::body::places::seen_place(&obj));
         let mut test = self.bool_match(obj, Some(pat), span);
         let what = "testing a discriminant";
         let view = self.view_arm(uty, consume, span, what, &mut |s, v| {

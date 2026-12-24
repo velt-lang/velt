@@ -11,6 +11,12 @@ workers (#5224) are built? This compares, on the same pages and the same machine
 | `node` | Node 22 `cluster` with N workers, sigx 1.0.2's `renderToString` on `node:http`. |
 | `bun` | N Bun processes, `Bun.serve({ reusePort: true })`, the same bundle as Node. |
 
+**The pins are sigx 1.1.4 now; every number below was measured with 1.0.2.** 1.1.4 fixes a security
+hole of the versions before it (GHSA-92x3-2fj3-52fm): an object from user data that looks like an
+element is no longer rendered as one, so code that makes elements by hand must use `jsx()` (the
+pages here use JSX). Unpatched, it builds on Velt's main (33a22e1a1) with `BUILD_SIGX=1`, and its
+HTML, the provider's and Node's are byte-identical for both pages.
+
 ## sigx 1.0.2 itself on Velt (`velt-sigx`)
 
 sigx 1.0.2 from npm, unpatched, builds on `claude/sigx-stack` b47e3dcf2 (main 3c03cab6e with the
@@ -96,7 +102,7 @@ the same renderer.
 
 ## The pages
 
-`src/pages.tsx`, written once for every runtime (sigx 1.0.2 component API, JSX through
+`src/pages.tsx`, written once for every runtime (sigx 1.x component API, JSX through
 `@sigx/runtime-core`'s automatic runtime):
 - `/table`: js-framework-benchmark's table, 1,000 rows, each a `TableRow` component with four
   cells (237 KB of HTML).
@@ -224,7 +230,7 @@ the next targets for the single-core speed.
 
 ```sh
 cd bench/http/workers/sigx
-npm ci                                    # sigx 1.0.2, esbuild 0.25.10
+npm ci                                    # sigx 1.1.4, esbuild 0.25.10
 ./build.sh ../../../../target/release/velt ../../../../std /tmp/sigx-out
 VELT_BIN=/tmp/sigx-out/velt-provider VELT_SERVE_BIN=/tmp/sigx-out/velt-provider-serve \
   VELT_SIGX_BIN=/tmp/sigx-out/velt-sigx \
@@ -233,8 +239,8 @@ python3 -I summarize.py /tmp/sigx-out/sweep.txt
 ./run.sh velt 2 /table                    # one point
 ```
 
-`BUILD_SIGX=1 ./build.sh …` also builds the server on sigx 1.0.2 itself (`velt/_server.velt`),
-which needs a compiler with the fixes named above; its log is `<out>/velt-sigx.log`. Run it
+`BUILD_SIGX=1 ./build.sh …` also builds the server on sigx itself (`velt/_server.velt`); its log
+is `<out>/velt-sigx.log`. Run it
 with `VELT_SIGX_BIN=<out>/velt-sigx run.sh velt-sigx …`.
 
 - **`SO_REUSEPORT`**: `velt/net`'s `listen` has no option for it yet (#5224 P4), so `build.sh`

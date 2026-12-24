@@ -29,6 +29,16 @@ pub(crate) fn is_fn(cx: &Ctx, t: TyId) -> bool {
     }
 }
 
+/// Is `t` a function value, or a union (or one with nothing) that may be one?
+pub(super) fn holds_fn(cx: &mut Ctx, t: TyId) -> bool {
+    if is_fn(cx, t) {
+        return true;
+    }
+    let core = cx.ty.core(t).unwrap_or(t);
+    let members = cx.union_members(core).unwrap_or_default();
+    members.into_iter().any(|m| is_fn(cx, m))
+}
+
 /// A closure literal passed to a param that takes ownership outlives the call: it becomes
 /// escaping, so it captures by value instead of pointing into the caller's frame. Returns
 /// whether its capture modes changed.
