@@ -34,6 +34,11 @@ async function settled(p: Promise<number>): Promise<number> {
   return r.status === "fulfilled" ? r.value : -1;
 }
 
+async function settledItself(p: Promise<number>): Promise<number> {
+  const [r] = await Promise.allSettled([p]);
+  return r.status === "fulfilled" ? r.value : -1;
+}
+
 async function handsOnAndWaits(p: Promise<number>): Promise<number> {
   const q = one(p);
   void spawn(one(q));
@@ -48,7 +53,11 @@ async function counts(how: number, p: Promise<number>): Promise<void> {
       ? await raced(p)
       : how === 1
         ? await twoRaced(p)
-        : how === 2 ? await joined(p) : how === 3 ? await settled(p) : await handsOnAndWaits(p);
+        : how === 2
+          ? await joined(p)
+          : how === 3
+            ? await settled(p)
+            : how === 4 ? await settledItself(p) : await handsOnAndWaits(p);
   total.add(n as i64);
 }
 
@@ -62,13 +71,13 @@ async function gives(how: number, value: number, stays: bool): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const names = ["race", "race of two", "all", "all settled", "handed on"];
+  const names = ["race", "race of two", "all", "all settled", "itself settled", "handed on"];
   for (let how = 0; how < names.length; how++) {
     for (let i = 0; i < 20; i++) {
       void spawn(gives(how, -1, i % 2 === 0));
       void spawn(gives(how, 10, i % 2 === 0));
     }
-    const all = how === 4 ? 0 : 200;
+    const all = how === 5 ? 0 : 200;
     for (let i = 0; i < 2000 && total.load() < all; i++) {
       await sleep(1);
     }
