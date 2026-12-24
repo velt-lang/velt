@@ -2,13 +2,16 @@
 //! `Array.from({ length: n }, (_, i) => f(i))`, rewritten to the prelude's `arrayFilled` /
 //! `arrayFromLength` (one allocation each). A bare `new Array<T>(n)` would hold `n` holes
 //! (`undefined`), which Velt has no value for, so it asks for `.fill(v)`; likewise the element
-//! argument of `Array.from`'s callback is always `undefined` and must go unused.
+//! argument of `Array.from`'s callback is always `undefined` and must go unused. `Array(n)` is
+//! `new Array(n)`.
 //! `Array.from(iterable[, (v, i) => ...])` over anything `for...of` takes is a loop pushing
 //! each value (`body/consume.rs`).
 
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::ctor_objects::{arrow_param, ident_expr};
+use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId};
 use crate::hook_calls::{self as hooks, ty, HookTy};
@@ -23,8 +26,11 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
+        if let Some(made) = self.array_of_length(object, prop, args, span) {
+            return Some(self.expr(&made, exp, Want::Move));
+        }
         let (type_args, n) = new_array(object)?;
-        if prop.name != "fill" || args.len() != 1 {
+        if prop.name != "fill" || args.len() != 1 || self.own_array(object, span) {
             return None;
         }
         // `new Array(...args)` with a tuple: one element is the argument (`args[0]`, the tuple
@@ -109,6 +115,71 @@ impl FnCx<'_, '_> {
             }
         };
         Some(call.check_exp(self, exp, span))
+    }
+
+    /// `Array(n).keys()` and `[...Array(n)].map((_, i) => e)`, with `new` or not: the empty slots
+    /// are never read, so they are `Array.from({ length: n }, (_, i) => i).keys()` and
+    /// `Array.from({ length: n }, (_, i) => e)`.
+    fn array_of_length(
+        &mut self,
+        object: &ast::Expr,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> Option<ast::Expr> {
+        let (made, callback) = match (prop.name.as_str(), args) {
+            ("keys", []) => (object, None),
+            ("map", [f]) => (spread_alone(object)?, Some(f)),
+            _ => return None,
+        };
+        let (_, n) = new_array(made)?;
+        if self.own_array(made, span) {
+            return None;
+        }
+        let length = self.trial_type(n)?;
+        if self.length_kind(length) != LengthKind::Number {
+            return None;
+        }
+        let index = || ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: ["_", "i"].map(|p| arrow_param(p, false, span)).into(),
+            ret: None,
+            throws: None,
+            body: ast::ArrowBody::Expr(Box::new(ident_expr("i", span))),
+            is_async: false,
+        };
+        let callback = callback.map_or_else(|| synth(index(), span), |f| f.clone());
+        let name = |n: &str| ast::Ident {
+            name: n.into(),
+            span,
+        };
+        let length = ast::ObjectProp::KeyValue(name("length"), n.clone());
+        let length = synth(ast::ExprKind::Object(vec![length]), span);
+        let call = |object: ast::Expr, prop: &str, args: Vec<ast::Expr>| {
+            let member = ast::ExprKind::Member {
+                object: Box::new(object),
+                prop: name(prop),
+                optional: false,
+            };
+            let call = ast::ExprKind::Call {
+                callee: Box::new(synth(member, span)),
+                type_args: vec![],
+                args,
+                optional: false,
+            };
+            synth(call, span)
+        };
+        let from = call(ident_expr("Array", span), "from", vec![length, callback]);
+        Some(match prop.name == "keys" {
+            true => call(from, "keys", vec![]),
+            false => from,
+        })
+    }
+
+    /// Does the module declare an `Array` of its own, called at `e`?
+    fn own_array(&mut self, e: &ast::Expr, span: Span) -> bool {
+        matches!(&e.kind, ast::ExprKind::Call { .. })
+            && self.cx.lookup_item_at(self.module, "Array", span).is_some()
     }
 
     /// `new Array<T>(e).fill(v)` with `e` a value of the numeric enum `def`: its number is the
@@ -370,9 +441,36 @@ fn new_array(e: &ast::Expr) -> Option<(Vec<ast::TypeExpr>, &ast::Expr)> {
                 _ => None,
             }
         }
+        // `Array<T>(n)` without `new` is the same in JavaScript.
+        ast::ExprKind::Call {
+            callee,
+            type_args,
+            args,
+            optional: false,
+        } if args.len() == 1 && is_array_callee(callee) => Some((type_args.clone(), &args[0])),
         ast::ExprKind::Paren(inner) => new_array(inner),
         _ => None,
     }
+}
+
+/// `x` of `[...x]`.
+fn spread_alone(e: &ast::Expr) -> Option<&ast::Expr> {
+    match &e.kind {
+        ast::ExprKind::Paren(inner) => spread_alone(inner),
+        ast::ExprKind::Array(items) => match items.as_slice() {
+            [ast::Expr {
+                kind: ast::ExprKind::Spread(x),
+                ..
+            }] => Some(x),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `Array`, called.
+fn is_array_callee(e: &ast::Expr) -> bool {
+    matches!(&e.kind, ast::ExprKind::Ident(id) if id.name == "Array")
 }
 
 /// `Array`, or `globalThis.Array` (#4369).
