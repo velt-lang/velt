@@ -236,7 +236,7 @@ impl FnLower<'_, '_> {
         };
         let name = name.map_or_else(|| format!("init.{i}"), str::to_string);
         let vir = (t != Ty::Unit).then(|| self.new_local(t, Some(name)));
-        let droppable = vir.is_some() && !by_ref && self.cx.needs_drop(ty);
+        let droppable = vir.is_some() && !by_ref && self.cx.tracked(ty);
         let li = super::LInfo::new(vir, ty, indirect, droppable, super::LState::Uninit);
         if self.info.len() <= i {
             self.info.resize_with(i + 1, || {
@@ -270,7 +270,7 @@ impl FnLower<'_, '_> {
         let desc = self.cx.module_desc();
         if self.cx.module_sched() && self.cx.isolates && !process {
             // A worker's own copy in its isolate (sched_isolate.velt), else the shared block.
-            let (d, c) = (self.desc_arg(desc), self.copy_glue_arg());
+            let (d, c) = (self.desc_arg(desc), self.module_copy_arg());
             let b = hooks::sched_module_state_iso(
                 self,
                 ty::USize::arg(d),
@@ -323,6 +323,10 @@ impl FnLower<'_, '_> {
 
     /// The slot of global `d` when it is a module-level `let`.
     pub(super) fn slot_of(&self, d: hir::DefId) -> Option<u32> {
+        crate::lower::record::answer("slot", d, || self.find_slot_of(d))
+    }
+
+    fn find_slot_of(&self, d: hir::DefId) -> Option<u32> {
         self.cx.slot_index.get(&d).copied()
     }
 
@@ -343,6 +347,10 @@ impl FnLower<'_, '_> {
     /// nothing reassigns (a module `const`, or a `let` only changed in place) keeps its value
     /// while any call runs: only what lies inside it may be replaced.
     pub(super) fn slot_reassigned(&mut self, d: hir::DefId) -> bool {
+        crate::lower::record::answer("slot_reassigned", d, || self.find_slot_reassigned(d))
+    }
+
+    fn find_slot_reassigned(&mut self, d: hir::DefId) -> bool {
         if self.slot_of(d).is_none() {
             return false;
         }
@@ -424,7 +432,7 @@ impl FnLower<'_, '_> {
 
     /// The address of the module state's copy glue (`Work::ModuleCopy`), as a hook's `usize`
     /// argument: the isolates' hooks copy the block with it (sched_isolate.velt).
-    fn copy_glue_arg(&mut self) -> Operand {
+    fn module_copy_arg(&mut self) -> Operand {
         let f = self.cx.func(Work::ModuleCopy);
         let p = Operand::Const(Const::Func(f), Ty::Ptr);
         self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
@@ -444,7 +452,7 @@ impl FnLower<'_, '_> {
     fn block_through(&mut self) -> Operand {
         let desc = self.cx.module_desc();
         if self.cx.module_sched() && self.cx.isolates {
-            let (d, c) = (self.desc_arg(desc), self.copy_glue_arg());
+            let (d, c) = (self.desc_arg(desc), self.module_copy_arg());
             let b = hooks::sched_module_block_iso(self, ty::USize::arg(d), ty::USize::arg(c));
             let b = b.emit(self).op();
             return self.rvalue_temp(Ty::Ptr, Rvalue::Cast(b, Ty::Ptr));
@@ -533,6 +541,11 @@ pub(super) fn walk_writes(hir: Whole<'_>, f: &mut dyn FnMut(hir::DefId, &hir::Ex
 pub(super) fn walk_block_all(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
     let mut each = |e: &hir::Expr| all(e, f);
     stmts_of(b, &mut each);
+}
+
+/// [`walk_block_all`] over one expression.
+pub(super) fn walk_expr_all(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
+    all(e, f);
 }
 
 fn all(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {

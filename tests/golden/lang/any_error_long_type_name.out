@@ -1,0 +1,3 @@
+the value is not a ((arg0: number, arg1: number) => number)[] (it is an object)
+true true
+0

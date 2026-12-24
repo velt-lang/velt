@@ -28,6 +28,7 @@ function apply(f: (n: number) => number, n: number): number {
 }
 
 const later = (f: () => void): Promise<void> => new Promise<void>((resolve) => {
+  // timing: that a timer runs the callback is the subject; nothing depends on when.
   setTimeout(
     () => {
       f();

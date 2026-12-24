@@ -7,6 +7,6 @@ export function show<F>(code: GpuCode<F>): void {
   const items = code.items.map(
     (i) => ({ ...i, file: i.file.replaceAll("\\", "/").split("/").at(-1) }),
   );
-  const { target, name, symbol, params, result } = code;
-  console.log(JSON.stringify({ target, name, symbol, params, result, items }));
+  const { target, name, symbol, params, loop, result } = code;
+  console.log(JSON.stringify({ target, name, symbol, params, loop, result, items }));
 }

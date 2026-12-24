@@ -215,6 +215,13 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | interface value | the data's share entry in the vtable (`SLOT_SHARE`): count + 1 of a counted object, or of the heap box holding a primitive or a value that is never changed in place (`lower/any_borrowed.rs`) | — |
 | `shared<T>` | its own atomic count | — |
 
+A share is only recorded where a value is seen to have an owner, so lowering follows the owner of
+every value with an object in it that the program changes (`Cx::tracked`), also one of numbers,
+which owns nothing and frees nothing (`Cx::needs_drop`). Whatever keeps a value then takes it over
+from a temporary made for it or from a variable that is done with it, and anything else is a share:
+a form of expression nobody thought of counts the type instead of copying the object. Code that
+releases values asks `needs_drop`, so an object type nobody shares costs nothing.
+
 Hashing an object type or an array as a `Map` key counts it, so its pointer is the object
 wherever the map moves it. Granularity is per type: one share of `T[]` anywhere counts every
 `T[]` of the program.
@@ -268,6 +275,13 @@ object another way and replace or free what the borrow points to. Such borrows a
 - A variable held in a shared cell (`LocalDef::boxed`, shared with the escaping closures that
   capture it) is like a counted container: by-reference `const`s, destructured bindings and
   `for...of` loops over a place rooted in it are stabilized the same way.
+- `const p = s.p` takes no share where `s` holds the object as long as `p` lives
+  (`lent_read.rs`): `s` is a param or variable never assigned, moved or captured, `p` is only
+  read, and nothing gives a field on the way another value meanwhile. That is so when no code of
+  the program assigns the field, or when the rest of the block that declares `p` doesn't, with
+  what it calls directly (`scope_stores.rs`; code it can't see counts as assigning anything). What
+  a constructor writes to its own fields counts as no assignment in the first answer, so in a
+  constructor, and in a function that suspends, a field of a class needs the second.
 - A module state slot (a module-level `let`, or a module `const` evaluated once) is a cell every
   function reaches. A place inside it is stabilized, and so is the slot itself when a call may
   change what it holds: when some code reassigns it, or when it holds an array (any function may
@@ -412,7 +426,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   of a variable an installed function (or another that gets there) captured, or of a module
   variable of the program the workers' code reads; or by that of a library's module variable, or
   of what a package's own installed closure captured, when some code of the program, `main`
-  included, gives a library something that can hold it. A call in a library's code runs only those
+  included, gives a library something that can hold it (for a variable of std: when code of the
+  program or a package gives std one). A call in a library's code runs only those
   that got to the library: also held by the type of what the workers' code gives a library or
   returns, or of one of the above that the library reads. A closure written where it is given
   counts as that one, not as its type. `any` and `unknown` hold every function; inside std's own

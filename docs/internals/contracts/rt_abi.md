@@ -253,9 +253,10 @@ freezable type is never in a lock set, so bits 61 and 62's read-mode meanings (`
 type's read mode instead), bit 60 `RC_FROZEN` (above), bit 59 `RC_BUFFERED` (the cycle collector,
 below), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
 (`1 << 40`, velt_vir `undefined_array.rs` `IMMORTAL`) marks a block that is never freed (static
-data, the `undefined` box): the cold release paths in std never write such a word (it may be
-read-only), and the cycle collector never buffers, decrements, frees or enters such a block. A
-static block with a count (a static string box) uses that count.
+data, the `undefined` box, the box a string literal held as `any` shares, velt_vir `str_box.rs`):
+the cold release paths in std never write such a word (it may be read-only), and the cycle
+collector never buffers, decrements, frees or enters such a block. A static block with a count
+(a static string box) uses that count.
 
 **Cycle collector** (#3119; [cycles.md](../design/cycles.md) "The collector"; std
 `std/lang/hooks/cycles*.velt`). `RC_BUFFERED` is set while the object is a possible root in a
@@ -584,7 +585,13 @@ which rounds by MXCSR: the same bits, since Velt never changes MXCSR from round-
 that does, through a native package, changes these conversions too).
 `sqrt_f32(x: f32): f32` is not a conversion: the correctly rounded f32 square root (LLVM's
 `llvm.sqrt.f32`, Cranelift's `sqrt`), which lowering emits for `Math.sqrt(x) as f16` (or
-`as bf16`) of a value of that format, before the one narrowing (`velt_vir` `lower/half.rs`).
+`as bf16`) of a value of that format, before the one narrowing (`velt_vir` `lower/half.rs`), and
+for `Math.sqrt` of an `f32`.
+`floor_f32 ceil_f32 trunc_f32 round_f32 fabs_f32 sign_f32` (`(f32) -> f32`) and `min_f32 max_f32`
+(`(f32, f32) -> f32`) are the `Math` functions of `f32`s (#3375), as is `sqrt_f32`: each gives the
+bits of the f64 operation rounded once, computed in f32 (bench/math_f32/exhaustive.velt compares
+them on every `f32`). `min_f32` and `max_f32` are NaN if either value is, and order `-0` below `0`:
+one instruction on arm64 and WebAssembly, comparisons on x86-64.
 `fma_f64(a: f64, b: f64, c: f64): f64` is `a * b + c` rounded once (IEEE 754's
 fusedMultiplyAdd): LLVM's `llvm.fma.f64` and Cranelift's `fma`, one instruction where the target
 has FMA (arm64, x86-64 with `--cpu x86-64-v3`, a function gated on `fma-x86`) and C's `fma`
@@ -1111,9 +1118,9 @@ records a view just made, copied or transferred, unless `obj` has one already;
 `viewRemove(obj, view)` forgets the entry if it is `view`'s. A view's transfer glue removes its
 entry before its `#target` may be replaced by a copy for another thread and puts it under the new
 `#target` afterwards; its clone glue puts the copy under the copied target. One table for the
-process, behind a lock (a task moves between worker threads at an `await`): two address maps
-(std/lang/hooks/fn_props_map.velt) in static atomics' words, whose blocks are freed as they
-empty.
+process, behind a lock (a task moves between worker threads at an `await`): two maps in static
+atomics' words (this one an address map, std/lang/hooks/fn_props_map.velt; the array views' one
+below keyed by pairs, std/lang/hooks/views_map.velt), whose blocks are freed as they empty.
 
 Record views (velt_vir `lower/record_view.rs`) use the array views' table below, one per object
 and record type (records of two value types are laid out differently, so one object's views as
@@ -1126,13 +1133,14 @@ header, as `arrayViewRemove` does), before it releases the source.
 
 The `arrayView*` hooks keep a second table the same way for array views (velt_vir
 `lower/array_view.rs`, hir_encodings.md "Array views"): from (`arr`, the data pointer of the
-`any` holding the original array; `ty`, a number the compiler gives the view type, unique
-within the program) to `view`, the view's box: per array, a map of its views by `ty + 1`. A
-conversion asks it first and records the view it makes; the view's drop glue removes the entry,
-and so does a transfer that turns the view into a plain array in place. `arrayViewRemove` takes
-the view's view object (the `ArrayView`, untagged) and removes the entry if it is that object's
-view: if the entry's box header holds `object | 1`. So the view's own box is never an argument,
-and the backend need not assume that a call may change a box of a view type.
+`any` holding the original array; `ty`, a number the compiler gives the view type, unique within
+the program) to `view`, the view's box: one map for all arrays, keyed by (`arr`, `ty + 1`). The
+map keeps the size its most entries at once needed until the last one goes. A conversion asks it
+first and records the view it makes; the view's drop glue removes the entry, and so does a
+transfer that turns the view into a plain array in place. `arrayViewRemove` takes the view's
+view object (the `ArrayView`, untagged) and removes the entry if it is that object's view: if
+the entry's box header holds `object | 1`. So the view's own box is never an argument, and the
+backend need not assume that a call may change a box of a view type.
 
 Tuple views (velt_vir `lower/tuple_view.rs`, hir_encodings.md "Tuple views") use the same
 table, with the view's box as `view` and the tuple view type's number as `ty`. The box's first

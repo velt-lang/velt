@@ -1,0 +1,11 @@
+// Generic code that holds a value of a type parameter as `any` may hold any union the program
+// has, whose members no code makes (#5741).
+type A = Set<number> | number[];
+
+function held<T>(x: T): any {
+  return x;
+}
+const none: A[] = [];
+console.log(held(none).length);
+const one: { f: A } = { f: [1, 2] };
+console.log(held(one).f.length, held(one).f[1]);
