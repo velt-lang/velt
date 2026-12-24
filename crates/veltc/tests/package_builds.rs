@@ -314,7 +314,7 @@ fn import_of_undeclared_package_is_reported() {
     );
     let err = s.fail("app", &["build"]);
     assert!(
-        err.contains("package `json` is not a dependency (add it with `velt add json`)"),
+        err.contains("package `json` is not a dependency, and no npm package of that name was found (add it with `velt add json`"),
         "{err}"
     );
 }
@@ -906,4 +906,46 @@ fn check_reports_a_circle_of_modules_the_entry_does_not_reach() {
     );
     let err = s.fail("order", &["check"]);
     assert!(err.contains("is read before its initializer runs"), "{err}");
+}
+
+/// Two packages under one root are two packages: the one without a C library writes its classes'
+/// private fields as Node does, though the other keeps handles in its own.
+#[test]
+fn a_c_library_is_its_own_package_s_only() {
+    let s = sandbox();
+    let package = |dir: &str, name: &str, more: &str, file: &str, text: &str| {
+        std::fs::create_dir_all(s.dir.join(dir).join("src")).unwrap();
+        s.write(
+            &format!("{dir}/package.velt"),
+            &format!(
+                "export const pkg: Package = {{ name: \"{name}\", version: \"1.0.0\"{more} }};\n"
+            ),
+        );
+        s.write(&format!("{dir}/src/{file}"), text);
+    };
+    package(
+        "db",
+        "acme/db",
+        ", native: { c: { c: { unchecked: true } } }",
+        "lib.velt",
+        "declare c(\"c\") function abs(n: i32): i32;\n\nexport function size(): i32 {\n  // SAFETY: abs reads its argument alone.\n  return unsafe { abs(-3) };\n}\n",
+    );
+    package(
+        "box",
+        "acme/box",
+        "",
+        "lib.velt",
+        "export class Box {\n  private secret: i64 = 1;\n  open: i64 = 2;\n\n  sum(): i64 {\n    return this.secret + this.open;\n  }\n}\n",
+    );
+    package(
+        "app",
+        "app",
+        ", allowNative: [\"acme/db\"], dependencies: { \"acme/db\": { path: \"../db\" }, \"acme/box\": { path: \"../box\" } }",
+        "main.velt",
+        "import { Box } from \"acme/box\";\nimport { size } from \"acme/db\";\n\nfunction main() {\n  const box = new Box();\n  console.log(JSON.stringify(box), box.sum(), size());\n}\n",
+    );
+    let o = s.velt("app", &["run"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(out.trim_end(), "{\"secret\":1,\"open\":2} 3 3");
 }

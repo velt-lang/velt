@@ -98,6 +98,46 @@ fn builds_at_once_leave_the_cache_under_its_limit() {
     assert!(used <= limit, "{used} bytes of {limit}");
 }
 
+thread_local! {
+    /// What other builds store while this thread's next collection runs.
+    static MEANWHILE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Called by a collection between what it removes and its look at what is left.
+pub(crate) fn others_store() {
+    if let Some(store) = MEANWHILE.take() {
+        store();
+    }
+}
+
+/// What another build stores while a collection runs is not what that collection had to leave: the
+/// other build then collects, though it stored less than a quarter of the limit (#6230).
+#[test]
+fn what_is_stored_during_a_collection_is_not_what_it_left() {
+    let tmp = tempfile::tempdir().unwrap();
+    let limit = 1 << 20;
+    let build = Cache::new(tmp.path(), limit);
+    // 15 blocks take 1,044,480 bytes: just under the limit. The count is over it, as when an
+    // entry was counted twice.
+    for n in 0..15 {
+        build.put("llvm", &n.to_string().into_bytes(), &block(n));
+    }
+    limit::add(&tmp.path().join(LAYOUT), 64 << 10);
+    let other = std::rc::Rc::new(Cache::new(tmp.path(), limit));
+    let stores = other.clone();
+    MEANWHILE.set(Some(Box::new(move || {
+        stores.put("llvm", b"other", &block(15));
+    })));
+    let (found, now) = build.collect_garbage_if_due().expect("counted over");
+    assert!(
+        found.bytes <= limit && now.bytes > limit,
+        "{found:?} {now:?}"
+    );
+    assert!(other.collect_garbage_if_due().is_some(), "over the limit");
+    let used = build.usage().bytes;
+    assert!(used <= limit, "{used} bytes of {limit}");
+}
+
 /// A cache of a velt that kept no count is looked at once, by the next build that stores anything.
 #[test]
 fn a_cache_without_a_count_is_measured() {

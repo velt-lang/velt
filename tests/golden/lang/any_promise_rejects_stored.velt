@@ -1,0 +1,118 @@
+// check: no leaks
+// A promise whose executor rejects with what a function held as `any` threw, stored where a
+// `Promise<T>` is written without an error type: in fields, an array, the result of an async
+// function and of an interface's method, also when it rejects later (#6137). The Node twin is
+// any_promise_rejects_stored.mjs.
+class Q {
+  jobs: Promise<number>[] = [];
+  last: Promise<number> = Promise.resolve(0);
+  add(f: any): Promise<number> {
+    const p = new Promise<number>((ok, no) => {
+      try {
+        ok(f());
+      } catch (e) {
+        no(e);
+      }
+    });
+    this.jobs.push(p);
+    this.last = p;
+    return p;
+  }
+}
+
+async function stored() {
+  const q = new Q();
+  const a = [
+    q.add(() => 1),
+    q.add(() => {
+      throw new Error("two");
+    }),
+    q.add(() => 3),
+  ];
+  console.log(a.length);
+  for (const j of q.jobs) {
+    try {
+      console.log(await j);
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+  console.log(await q.last);
+  const r = await Promise.allSettled(q.jobs);
+  console.log(r.map((x) => x.status).join());
+}
+
+const later = (f: any, ms: number): Promise<string> => new Promise((ok, no) => {
+  setTimeout(
+    () => {
+      try {
+        ok(f());
+      } catch (e) {
+        no(e);
+      }
+    },
+    ms,
+  );
+});
+
+async function wrap(f: any): Promise<string> {
+  return await later(f, 1);
+}
+
+async function delayed() {
+  try {
+    console.log(
+      await wrap(() => {
+        throw new RangeError("r");
+      }),
+    );
+  } catch (e) {
+    console.log(e instanceof RangeError, (e as Error).message);
+  }
+  console.log(await wrap(() => "ok"));
+}
+
+interface Api {
+  get(k: string): Promise<number>;
+}
+
+class A implements Api {
+  constructor(private f: any) {}
+  get(k: string): Promise<number> {
+    return new Promise((ok, no) => {
+      try {
+        ok(this.f(k));
+      } catch (e) {
+        no(e);
+      }
+    });
+  }
+}
+
+class B implements Api {
+  async get(k: string): Promise<number> {
+    return k.length;
+  }
+}
+
+async function use(a: Api, k: string) {
+  try {
+    console.log(await a.get(k));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+async function behind() {
+  const a = new A((k: string) => {
+    if (k === "bad") {
+      throw new Error(k);
+    }
+    return 1;
+  });
+  await use(a, "bad");
+  await use(a, "x");
+  await use(new B(), "abc");
+}
+
+stored().then(delayed).then(behind);

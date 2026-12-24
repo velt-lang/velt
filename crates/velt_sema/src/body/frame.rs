@@ -29,6 +29,8 @@ pub(crate) struct Frame {
     pub loops: Vec<LoopCx>,
     /// Loops and `switch`es entered so far (numbers synthesized labels).
     pub loop_count: u32,
+    /// The next loop's `LoopCx::turns`.
+    pub next_turns: Option<super::loop_facts::Turns>,
     /// Declared/expected return type; `None` while it is inferred from the body's `return`s
     /// (recorded in `returns`).
     pub ret: Option<TyId>,
@@ -118,6 +120,9 @@ pub(crate) struct Frame {
     pub tdz_kept: bool,
     /// Body of a named generator function expression: its name (not in scope there).
     pub fn_expr_name: Option<String>,
+    /// Nesting depth of the `try` statements being checked, their `catch` and `finally` too, and of
+    /// the loops that close what they iterate: a `return` in one leaves through more code.
+    pub try_depth: u32,
     /// Nesting depth of the `finally` blocks being checked (`yield` is not allowed in them).
     pub finally_depth: u32,
     /// The promises this async function returns (`expr::tasks`, `async_returned`), awaited
@@ -191,6 +196,17 @@ pub(crate) struct Frame {
     /// undefined` to every rule that takes one, and a `T` where nothing else would do
     /// (`lazy_value_as`).
     pub lazy_reads: FxHashMap<velt_common::Span, TyId>,
+    /// The reads by a key asserted from a string that may be none (`o[s as keyof T]`) which keep
+    /// their `undefined`, and the reads of the locals declared from one (`key_locals`), with the
+    /// key's type as it is shown: `record_reads` whose missing value throws a `TypeError`
+    /// (`expr/key_casts.rs`).
+    pub key_reads: FxHashMap<velt_common::Span, std::rc::Rc<str>>,
+    pub key_locals: FxHashMap<LocalId, std::rc::Rc<str>>,
+    /// The `throw`s of a check of Velt's own (`expr/key_casts.rs`), which no program writes.
+    pub fault_throws: rustc_hash::FxHashSet<velt_common::Span>,
+    /// The `const`s declared from an asserted key that hold the string, with the type it is
+    /// asserted to where it is used as a key (`expr/key_consts.rs`).
+    pub key_consts: FxHashMap<LocalId, std::rc::Rc<velt_syntax::ast::TypeExpr>>,
     /// Checking a compound assignment or an update (`x.a += 1`, `x.a++`), which reads its
     /// target before it writes it (`field_access`).
     pub update_target: bool,
@@ -334,6 +350,9 @@ pub(crate) struct Frame {
     /// asked for where that is needed, as a value that `!` gives has the declared type
     /// (`cast_narrowed`).
     pub asserted_paths: rustc_hash::FxHashSet<LocalId>,
+    /// The tokens of tested paths of a nullable type: where tests ruled out every member, the
+    /// `null` or `undefined` is left (`exhausted_union_local`).
+    pub nullable_paths: rustc_hash::FxHashSet<LocalId>,
     /// The checked copies of elements, which are read as what the test left unless they are used
     /// as they are (`moved_elements`).
     pub element_copies: rustc_hash::FxHashSet<LocalId>,
@@ -431,6 +450,7 @@ impl Frame {
             scopes: vec![Scope::default()],
             loops: vec![],
             loop_count: 0,
+            next_turns: None,
             ret,
             ret_shape: None,
             return_site: Default::default(),
@@ -450,6 +470,7 @@ impl Frame {
             infer_yields: None,
             next_ty: None,
             catch_depth: 0,
+            try_depth: 0,
             try_kept: vec![],
             any_calls_kept: false,
             any_try_off: false,
@@ -483,6 +504,10 @@ impl Frame {
             record_reads: Default::default(),
             trusted_locals: Default::default(),
             lazy_reads: Default::default(),
+            key_reads: Default::default(),
+            key_locals: Default::default(),
+            fault_throws: Default::default(),
+            key_consts: Default::default(),
             update_target: false,
             write_target: false,
             readonly_exempt: None,
@@ -536,6 +561,7 @@ impl Frame {
             checked_copies: Default::default(),
             moved_elements: Default::default(),
             asserted_paths: Default::default(),
+            nullable_paths: Default::default(),
             element_copies: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),

@@ -28,8 +28,8 @@ describe("names", () => {
       expect(`${name} ${await status("GET", `${name}/index`)}`).toBe(`${name} 400`);
       expect(`${name} ${await status("PUT", `${name}/1.0.0`)}`).toBe(`${name} 400`);
     }
-    // A scope's two parts are checked as well.
-    for (const name of ["@../other", "@acme/..", "@acme/.auth", "@/x", "@Acme/x"]) {
+    // Every segment is checked, and a scoped name is npm's.
+    for (const name of ["acme/con", "acme/X", "Acme/x", "@acme/x", "acme//x", "std/x"]) {
       expect(`${name} ${await status("GET", `${name}/index`)}`).toBe(`${name} 400`);
     }
     expect(await status("GET", "../other/index")).toBe("404");
@@ -159,18 +159,18 @@ describe("owners", () => {
       (await registry.call("PUT", path, token)).status;
     expect(await status("lib/owners/bob", alice)).toBe(200);
     await registry.publish("solo", "1.0.0", alice);
-    await registry.publish("@acme/x", "1.0.0", alice);
+    await registry.publish("acme/x", "1.0.0", alice);
     const removed = await removeUser(registry.root, "alice", false);
-    expect(removed.owned).toEqual(["@acme", "@acme/x", "lib", "solo"]);
-    expect(removed.unowned).toEqual(["@acme", "@acme/x", "solo"]);
+    expect(removed.owned).toEqual(["acme", "acme/x", "lib", "solo"]);
+    expect(removed.unowned).toEqual(["acme", "acme/x", "solo"]);
     expect(registry.owners("lib")).toEqual(["bob"]);
     expect(registry.owners("solo")).toEqual([]);
     // A new user of that name gets nothing back.
     const again = await registry.user("alice");
-    for (const path of ["lib/1.0.0/yank", "solo/1.0.0/yank", "@acme/x/1.0.0/yank"]) {
+    for (const path of ["lib/1.0.0/yank", "solo/1.0.0/yank", "acme/x/1.0.0/yank"]) {
       expect(await status(path, again)).toBe(403);
     }
-    expect((await registry.publish("@acme/y", "1.0.0", again)).status).toBe(403);
+    expect((await registry.publish("acme/y", "1.0.0", again)).status).toBe(403);
     expect(await status("lib/1.0.0/yank", bob)).toBe(200);
     registry.close();
   });
@@ -276,45 +276,104 @@ describe("an administrator", () => {
     expect(await set("..", "alice", true)).toBe("invalid package name `..`");
     expect(await set("@..", "alice", true)).toBe("invalid package name `@..`");
     expect(registry.owners("lib")).toEqual([]);
-    expect(await fails(() => setOwnerByAdmin(root, "@acme", "bob", true))).toBe(
-      `no scope \`@acme\` in \`${root}\``,
+    expect(await fails(() => setOwnerByAdmin(root, "acme", "bob", true))).toBe(
+      `no package \`acme\` in \`${root}\``,
     );
     registry.close();
   });
 });
 
-describe("a scope", () => {
+describe("a root", () => {
   it("is its first publisher's, who decides who adds to it", async () => {
     const { registry, alice, bob } = await registryWithLib();
-    expect((await registry.publish("@acme/x", "1.0.0", alice)).status).toBe(201);
-    expect(registry.read("@acme/owners.json")).toBe(registry.read("@acme/x/owners.json"));
-    expect(registry.has("@acme/x/1.0.0/package.velt")).toBe(true);
-    expect((await registry.call("GET", "@acme/x/1.0.0")).status).toBe(200);
-    expect((await registry.call("GET", "scopes/acme/owners")).text).toBe("alice\n");
-    const refused = await registry.publish("@acme/y", "1.0.0", bob);
+    expect((await registry.publish("acme/net/x", "1.0.0", alice)).status).toBe(201);
+    expect(registry.owners("acme")).toEqual(["alice"]);
+    expect(registry.owners("acme/net/x")).toEqual(["alice"]);
+    expect(registry.has("acme/net/owners.json")).toBe(false);
+    expect(registry.has("acme/net/x/1.0.0/package.velt")).toBe(true);
+    expect((await registry.call("GET", "acme/net/x/1.0.0")).status).toBe(200);
+    expect((await registry.call("GET", "acme/owners")).text).toBe("alice\n");
+    const refused = await registry.publish("acme/y", "1.0.0", bob);
     expect(refused.status).toBe(403);
-    expect(refused.text).toContain("`bob` is not an owner of the scope `@acme`");
-    expect((await registry.call("PUT", "scopes/acme/owners/bob", bob)).status).toBe(403);
-    expect((await registry.call("PUT", "scopes/acme/owners/bob", alice)).text).toBe(
-      "owners of `@acme`: alice, bob\n",
+    expect(refused.text).toContain("`bob` is not an owner of `acme`");
+    expect((await registry.call("PUT", "acme/owners/bob", bob)).status).toBe(403);
+    expect((await registry.call("PUT", "acme/owners/bob", alice)).text).toBe(
+      "owners of `acme`: alice, bob\n",
     );
-    expect((await registry.publish("@acme/y", "1.0.0", bob)).status).toBe(201);
-    expect((await registry.publish("acme", "1.0.0", await registry.user("carol"))).status).toBe(
-      403,
-    );
+    expect((await registry.publish("acme/y", "1.0.0", bob)).status).toBe(201);
+    const carol = await registry.user("carol");
+    expect((await registry.publish("acme", "1.0.0", carol)).status).toBe(403);
     expect((await registry.send("GET", "/", {})).text).toBe(
-      "Velt package registry: 3 packages\n@acme/x\n@acme/y\nlib\n",
+      "Velt package registry: 3 packages\nacme/net/x\nacme/y\nlib\n",
     );
+    // The package of its name keeps its owners, and has them.
+    expect((await registry.publish("acme", "1.0.0", bob)).status).toBe(201);
+    expect(registry.owners("acme")).toEqual(["alice", "bob"]);
     registry.close();
   });
 
   it("whose last owner was removed gets one from an administrator", async () => {
     const { registry, alice, bob } = await registryWithLib();
-    await registry.publish("@acme/x", "1.0.0", alice);
+    await registry.publish("acme/x", "1.0.0", alice);
     await removeUser(registry.root, "alice", false);
-    expect((await registry.publish("@acme/y", "1.0.0", bob)).status).toBe(403);
-    expect(await setOwnerByAdmin(registry.root, "@acme", "bob", true)).toEqual(["bob"]);
-    expect((await registry.publish("@acme/y", "1.0.0", bob)).status).toBe(201);
+    expect((await registry.publish("acme/y", "1.0.0", bob)).status).toBe(403);
+    expect(await setOwnerByAdmin(registry.root, "acme", "bob", true)).toEqual(["bob"]);
+    expect((await registry.publish("acme/y", "1.0.0", bob)).status).toBe(201);
+    registry.close();
+  });
+
+  it("of the project's is given out by an administrator only", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    for (const name of ["velt/web", "velvet", "velvet/physics"]) {
+      const refused = await registry.publish(name, "1.0.0", alice);
+      expect(refused.status).toBe(403);
+      expect(refused.text).toContain("is reserved (Velt's own packages)");
+      expect(refused.text).toContain("`velt registry owner add ");
+    }
+    expect(registry.has("velt")).toBe(false);
+    expect((await registry.call("GET", "velt/owners")).status).toBe(404);
+    expect(await setOwnerByAdmin(registry.root, "velt", "alice", true)).toEqual(["alice"]);
+    expect((await registry.call("GET", "velt/owners")).text).toBe("alice\n");
+    expect((await registry.publish("velt/web", "1.0.0", bob)).status).toBe(403);
+    expect((await registry.publish("velt/web", "1.0.0", alice)).status).toBe(201);
+    expect(registry.owners("velt")).toEqual(["alice"]);
+    expect(await fails(() => setOwnerByAdmin(registry.root, "acme", "alice", true))).toContain(
+      "no package `acme`",
+    );
+    registry.close();
+    // Without users there is nobody to keep it from.
+    const open = await TestRegistry.start();
+    expect((await open.publish("velt/web", "1.0.0")).status).toBe(201);
+    open.close();
+  });
+
+  it("with too long a name is refused, not failed", async () => {
+    const { registry, alice } = await registryWithLib();
+    for (const name of ["a".repeat(129), "a".repeat(300)]) {
+      expect((await registry.publish(name, "1.0.0", alice)).status).toBe(400);
+      expect((await registry.call("GET", `${name}/index`)).status).toBe(400);
+      expect((await registry.call("GET", `${name}/owners`)).status).toBe(400);
+    }
+    registry.close();
+  });
+
+  it("isn't claimed by owners a publish left without its package", async () => {
+    const { registry, bob } = await registryWithLib();
+    put(registry.root, "acme/owners.json", `{ "owners": ["alice"] }`);
+    expect((await registry.call("GET", "acme/owners")).status).toBe(404);
+    expect((await registry.publish("acme/x", "1.0.0", bob)).status).toBe(201);
+    expect(registry.owners("acme")).toEqual(["bob"]);
+    registry.close();
+  });
+
+  it("whose owners take part in a library's upload", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    await registry.publish("acme/x", "1.0.0", alice);
+    const path = "acme/x/1.0.0/native/x86_64-unknown-linux-gnu";
+    expect((await registry.call("PUT", path, bob)).status).toBe(403);
+    await registry.call("PUT", "acme/owners/bob", alice);
+    // Past the check of who it is: the upload says no checksum.
+    expect((await registry.call("PUT", path, bob)).status).toBe(400);
     registry.close();
   });
 });

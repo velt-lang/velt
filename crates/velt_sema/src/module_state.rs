@@ -295,10 +295,24 @@ pub(crate) fn build(cx: &mut Ctx, entry: Option<DefId>) -> Option<hir::ModuleSta
     }
     let ty = cx.ty.intern(TyKind::Tuple(tys));
     let deferred = defer_root(cx, entry, &slots);
+    let process = (slots.iter().enumerate())
+        .filter(|(_, &d)| {
+            let m = cx.global(d).map(|g| g.module);
+            m.and_then(|m| cx.modules.get(m))
+                .is_some_and(|m| m.worker_class == crate::WorkerClass::Process)
+        })
+        .map(|(i, _)| i as u32)
+        .collect();
+    let mut fns: Vec<DefId> = (cx.unit_fns().into_iter())
+        .filter(|&d| crate::ownership::app_props(cx, d))
+        .collect();
+    fns.sort_unstable_by_key(|d| d.0);
     Some(hir::ModuleState {
         ty,
         slots,
         deferred,
+        process,
+        fns,
     })
 }
 

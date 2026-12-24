@@ -115,7 +115,18 @@ impl FnCx<'_, '_> {
             _ if dynamic(self, h.ty) && self.adopts_dynamic(ret) => {
                 Ok(self.adopt_dynamic(h, ret, span))
             }
-            _ => self.await_union_with(h, false, span, &mut |s, read, _| s.adopt(read, ret, span)),
+            _ => {
+                self.await_union_with(h, false, span, &mut |s, read, _| s.adopt(read, ret, span))
+                    .or_else(|h| {
+                        let ty = h.ty;
+                        match awaited(e) {
+                            // What an `await` gave is no promise.
+                            true => Err(h),
+                            false => self
+                                .param_returned(h, &mut |s, p| s.return_held(p, (ty, ret), span)),
+                        }
+                    })
+            }
         };
         self.f.tries = tries;
         match h {
@@ -447,7 +458,7 @@ impl FnCx<'_, '_> {
             let w = self.cx.subst(w, targs);
             srcs.push(ThrowSrc::Direct(w, span));
         }
-        self.cx.throw_checks.push(ThrowCheck {
+        self.throw_check(ThrowCheck {
             srcs,
             observed,
             exact: true,
@@ -745,4 +756,13 @@ fn floating_code(e: &ast::Expr) -> Option<String> {
     };
     let name = source_text(callee);
     (!name.contains("the value")).then(|| format!("{name}(...)"))
+}
+
+/// Is `e` an `await`, possibly parenthesized?
+fn awaited(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Await(_) => true,
+        ast::ExprKind::Paren(inner) => awaited(inner),
+        _ => false,
+    }
 }
