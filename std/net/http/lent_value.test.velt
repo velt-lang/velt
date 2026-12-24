@@ -1,3 +1,4 @@
+// velt/net/http (tests): `LentValue`: more references while a function still has the object, as many as before once it let go.
 import { LentValue } from "velt/net/http";
 import { describe, expect, it } from "velt/test";
 
