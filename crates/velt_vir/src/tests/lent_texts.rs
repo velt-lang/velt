@@ -51,3 +51,23 @@ fn a_text_the_scope_may_free_is_shared() {
         }
     }
 }
+
+#[test]
+fn a_text_is_shared_where_a_new_may_collect_and_run_a_dispose() {
+    let rings = "class Plain {\n  me: Plain | null = null;\n}\n\n\
+        class Ring {\n  me: Ring | null = null;\n  DISPOSE\n}\n\n\
+        function ring() {\n  const r = new Ring();\n  r.me = r;\n}\n\n";
+    let body = "const p = new Plain();\n  p.me = p;";
+    let program = |dispose: &str| {
+        let main = SRC
+            .replace("BODY", body)
+            .replace("  console.log(each", "  ring();\n  console.log(each");
+        lower_src(&(rings.replace("DISPOSE", dispose) + &main))
+    };
+    let writes = program("[Symbol.dispose]() {\n    drain();\n  }");
+    let nothing = program("n: i64 = 0;");
+    for f in ["each", "first"] {
+        assert!(shares(&writes, f) >= 2, "{f}:\n{writes}");
+        assert_eq!(shares(&nothing, f), 1, "{f}:\n{nothing}");
+    }
+}
