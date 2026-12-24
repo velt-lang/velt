@@ -29,7 +29,7 @@ impl Cx<'_> {
         }
         match self.kind(ty) {
             TyKind::Array(_) => TAG_ARRAY_BIT,
-            _ => 0,
+            _ => self.symbol_field_bits(ty),
         }
     }
 

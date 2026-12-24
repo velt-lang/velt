@@ -72,7 +72,7 @@ impl FnCx<'_, '_> {
                 let obj = self.expr(object, None, Want::Borrow);
                 if let Some(values) = self.cx.discriminant_values(obj.ty, &prop.name) {
                     self.rec_discriminant(prop, obj.ty);
-                    let local = self.named_local(object);
+                    let local = self.switched(object);
                     let s = self.scrut(obj, ScrutKind::Discriminant(values), local, what, pre);
                     return self.view_keyed(s, prop, pre);
                 }
@@ -88,7 +88,7 @@ impl FnCx<'_, '_> {
                     return self.value_scrut(tag, None, what, pre);
                 }
                 let x = self.expr(expr, None, Want::Borrow);
-                let local = self.named_local(expr);
+                let local = self.switched(expr);
                 self.scrut(x, ScrutKind::TypeOf, local, what, pre)
             }
             _ => {
@@ -98,10 +98,18 @@ impl FnCx<'_, '_> {
                 // literals as that union, whose cases can cover it; its variable keeps its type.
                 let (h, local) = match self.primitive_bound(h.ty) {
                     Some(_) => (self.bound_scrutinee(h), None),
-                    None => (h, self.named_local(disc)),
+                    None => (h, self.switched(disc)),
                 };
                 self.value_scrut(h, local, what, pre)
             }
+        }
+    }
+
+    /// The local or module variable (its token) `e` names, which the case bodies narrow.
+    fn switched(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        match self.named_local(e) {
+            Some(l) => Some(l),
+            None => self.switched_global(e),
         }
     }
 
@@ -293,6 +301,7 @@ impl FnCx<'_, '_> {
     fn narrowed_live(&self, s: &hir::Expr) -> Option<Vec<u32>> {
         match &s.kind {
             hir::ExprKind::Local(l, _) => self.allowed_members(*l),
+            hir::ExprKind::Global(d) => self.live_global_members(*d),
             hir::ExprKind::UnwrapSome(base, _) => self.narrowed_live(base),
             _ => None,
         }

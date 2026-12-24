@@ -3,7 +3,9 @@
 //! every lane (`v * f32x4.splat(2)`), when the vector's operator method takes the vector type
 //! (a shift takes its `u32` count as it is). A literal takes the lane type; a variable must
 //! already have it (`f32x4 * x` with `x: f64` is an error: `x as f32`), the narrowing rule of
-//! scalars.
+//! scalars. The vectors of velt/gpu, which are structs, are vectors here too
+//! (docs/internals/design/gpu.md): one method for each operator, and no union of a vector and a
+//! number for it to take apart.
 //!
 //! ```text
 //! v * k        { const <scalar> = k; v[Symbol.mul](f32x4.splat(<scalar>)) }
@@ -38,7 +40,12 @@ fn name_ref(name: &str, span: Span) -> ast::Expr {
 
 impl FnCx<'_, '_> {
     /// The static `splat(x)` of vector type `t` and the lane type it takes.
-    fn splat_of(&self, t: TyId) -> Option<(DefId, TyId)> {
+    fn splat_of(&mut self, t: TyId) -> Option<(DefId, TyId)> {
+        if let TyKind::Adt(d, _) = *self.cx.ty.kind(t) {
+            let def = self.find_static(d, "splat").ok()?.0.def;
+            let part = self.cx.fn_info(def).params.first()?.ty;
+            return Some((def, part));
+        }
         let def = self.cx.extensions.iter().find_map(|x| {
             let m = x.methods.get("splat")?;
             (x.target == t && m.is_static).then_some(m.def)
@@ -75,7 +82,13 @@ impl FnCx<'_, '_> {
         let Some(name) = operators::binary_method(op) else {
             return Err(Box::new((l, r)));
         };
-        let simd = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Simd(_));
+        let is_gpu = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Adt(d, _) if s.cx.gpu.is_vector(*d));
+        let gpu = is_gpu(self, l.ty) || is_gpu(self, r.ty);
+        // A matrix takes a vector of velt/gpu, by a method of its own.
+        if gpu && ![l.ty, r.ty].into_iter().any(|t| self.cx.ty.is_numeric(t)) {
+            return Err(Box::new((l, r)));
+        }
+        let simd = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Simd(_)) || is_gpu(s, t);
         let vector_left = match (simd(self, l.ty), simd(self, r.ty)) {
             (true, false) => true,
             (false, true) => false,

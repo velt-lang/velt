@@ -1,0 +1,57 @@
+// check: no leaks
+// requires: unwinding
+// A transfer to another task that panics (a resource without `clone()` that is still used here),
+// caught by `catchPanic`, leaves nothing open: the transfers after it copy their own values, with
+// their cycles, and not what the caught one had noted (#2438).
+import { catchPanic } from "velt/task";
+
+class Conn {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {}
+}
+
+class Tree {
+  name: string;
+  kids: Tree[] = [];
+  up: Tree | null = null;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+async function serve(c: Conn): Promise<number> {
+  return c.id;
+}
+
+async function bad(): Promise<number> {
+  const c = new Conn(1);
+  const pool = [c];
+  console.log(pool.length);
+  return await spawn(serve(c));
+}
+
+async function names(t: Tree, a: any): Promise<string> {
+  return t.name + t.kids.map((k) => k.name + (k.up === t)).join() + JSON.stringify(a);
+}
+
+async function use(i: number): Promise<string> {
+  const t = new Tree("the root of a tree with a long name " + i);
+  t.kids.push(new Tree("a kid with a name long enough " + i));
+  t.kids[0].up = t;
+  const a: any = { list: ["a long enough text for the heap here"], i };
+  const r = await spawn(names(t, a));
+  return r + t.kids.length;
+}
+
+for (let i = 0; i < 3; i++) {
+  try {
+    await catchPanic(() => bad());
+    console.log("none");
+  } catch (e) {
+    console.log("caught");
+  }
+  console.log(await use(i));
+}

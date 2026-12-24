@@ -21,7 +21,7 @@ fn synth(kind: ast::ExprKind, span: Span) -> ast::Expr {
 }
 
 /// `object["key"]`.
-fn keyed(object: &ast::Expr, key: &str, span: Span) -> ast::Expr {
+pub(super) fn keyed(object: &ast::Expr, key: &str, span: Span) -> ast::Expr {
     let index = synth(ast::ExprKind::Lit(ast::Lit::Str(key.to_string())), span);
     synth(
         ast::ExprKind::Index {
@@ -49,7 +49,7 @@ fn indexed(object: &ast::Expr, key: &ast::Expr, span: Span) -> ast::Expr {
 }
 
 /// `index === "key"`.
-fn is_key(index: &ast::Expr, key: &str) -> ast::Expr {
+pub(super) fn is_key(index: &ast::Expr, key: &str) -> ast::Expr {
     let lit = synth(
         ast::ExprKind::Lit(ast::Lit::Str(key.to_string())),
         index.span,
@@ -66,7 +66,7 @@ fn is_key(index: &ast::Expr, key: &str) -> ast::Expr {
 
 /// Can `e` be evaluated once per member without changing what the program does (a name, `this`,
 /// a field of one, a literal cast)?
-fn repeatable(e: &ast::Expr) -> bool {
+pub(super) fn repeatable(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Ident(_) | ast::ExprKind::This | ast::ExprKind::Lit(_) => true,
         ast::ExprKind::Paren(x) | ast::ExprKind::Cast { expr: x, .. } => repeatable(x),
@@ -143,9 +143,13 @@ impl FnCx<'_, '_> {
         &mut self,
         object: &ast::Expr,
         index: &ast::Expr,
+        exp: Option<TyId>,
         want: Want,
         span: Span,
     ) -> Option<hir::Expr> {
+        if let Some(h) = self.cast_key_read(object, index, exp, want, span) {
+            return Some(h);
+        }
         let redo = |s: &mut Self, key: &ast::Expr| s.expr(&indexed(object, key, span), None, want);
         self.with_union_key(object, index, span, redo, |s, keys, key| {
             if want == Want::BorrowMut {
@@ -166,6 +170,61 @@ impl FnCx<'_, '_> {
             let ty = s.cx.union_of(&tys, false, span);
             let reads = reads.into_iter().map(|h| s.coerce(h, ty)).collect();
             s.key_chain(keys, key, reads, Some(ty), span)
+        })
+    }
+
+    /// `object[index]` read by a key asserted from a string that may be none (`key_casts`).
+    fn cast_key_read(
+        &mut self,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        exp: Option<TyId>,
+        want: Want,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if want == Want::BorrowMut {
+            return None;
+        }
+        self.with_cast_key(object, index, span, |s, keys, key, of| {
+            let reads: Vec<hir::Expr> = (keys.iter())
+                .map(|k| s.expr(&keyed(object, k, span), None, want))
+                .collect();
+            let tys: Vec<TyId> = reads.iter().map(|h| h.ty).collect();
+            let v = s.cx.union_of(&tys, false, span);
+            let reads = reads.into_iter().map(|h| s.coerce(h, v)).collect();
+            let tested = s.keeps_undefined(exp, v, span);
+            s.cast_key_chain((keys, key, of), (reads, v), tested, span)
+        })
+    }
+
+    /// `object[index] = value` (or `op=`) by a key asserted from a string that may be none: such
+    /// a key throws once `value` is evaluated.
+    fn cast_key_assign(
+        &mut self,
+        op: Option<ast::BinaryOp>,
+        (object, index): (&ast::Expr, &ast::Expr),
+        at: Span,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        self.with_cast_key(object, index, span, |s, keys, key, of| {
+            let Some(fty) = s.one_field_ty(object, index, keys) else {
+                s.expr(value, None, Want::Move);
+                return s.error_expr(span);
+            };
+            let write = |s: &mut Self, v: &ast::Expr| {
+                let mut branches: Vec<hir::Expr> = (keys.iter())
+                    .map(|k| s.assign(op, &keyed(object, k, at), v, span))
+                    .collect();
+                branches.push(s.no_such_key(key, &of, span));
+                s.key_chain(keys, key, branches, None, span)
+            };
+            if op.is_some() {
+                return write(s, value);
+            }
+            let init = s.expr(value, Some(fty), Want::Move);
+            let init = s.coerce(init, fty);
+            s.with_temp("<assigned value>", init, value.span, span, write)
         })
     }
 
@@ -195,10 +254,16 @@ impl FnCx<'_, '_> {
         if !more.is_empty() {
             return None;
         }
+        if let Some(key) = self.key_const_index(object, index) {
+            return Some(self.assign(op, &indexed(object, &key, target.span), value, span));
+        }
         if op.is_none() {
             if let Some(h) = self.generic_key_write(object, index, value, span) {
                 return Some(h);
             }
+        }
+        if let Some(h) = self.cast_key_assign(op, (object, index), target.span, value, span) {
+            return Some(h);
         }
         let redo = |s: &mut Self, key: &ast::Expr| {
             s.assign(op, &indexed(object, key, target.span), value, span)
@@ -253,6 +318,26 @@ impl FnCx<'_, '_> {
         if !more.is_empty() {
             return None;
         }
+        if let Some(key) = self.key_const_index(object, index) {
+            let target = indexed(object, &key, target.span);
+            return Some(self.update(op, prefix, &target, as_value, span));
+        }
+        let cast = self.with_cast_key(object, index, span, |s, keys, key, of| {
+            if s.one_field_ty(object, index, keys).is_none() {
+                return s.error_expr(span);
+            }
+            let mut branches: Vec<hir::Expr> = (keys.iter())
+                .map(|k| {
+                    let place = keyed(object, k, target.span);
+                    s.update(op, prefix, &place, as_value, span)
+                })
+                .collect();
+            branches.push(s.no_such_key(key, &of, span));
+            s.key_chain(keys, key, branches, None, span)
+        });
+        if cast.is_some() {
+            return cast;
+        }
         let redo = |s: &mut Self, key: &ast::Expr| {
             s.update(
                 op,
@@ -284,7 +369,11 @@ impl FnCx<'_, '_> {
         let t = self.peek_ty(object)?;
         let field_tys: Vec<TyId> = keys
             .iter()
-            .map(|k| self.field_ty(t, k))
+            .map(|k| match self.record_args(t) {
+                Some((_, v)) => Some(v),
+                None => (self.field_ty(t, k))
+                    .or_else(|| self.trial_type(&keyed(object, k, object.span))),
+            })
             .collect::<Option<_>>()?;
         if field_tys.iter().all(|t| *t == field_tys[0]) {
             return Some(field_tys[0]);
@@ -307,7 +396,7 @@ impl FnCx<'_, '_> {
 
     /// `if (key === k1) b1 else if … else bn`, one branch per key, typed `ty` (or as the
     /// branches are).
-    fn key_chain(
+    pub(super) fn key_chain(
         &mut self,
         keys: &[String],
         key: &ast::Expr,
@@ -387,7 +476,9 @@ impl FnCx<'_, '_> {
             return None;
         }
         // A `string` known to be some keys is one read, converted (`literal_facts`).
-        if repeatable(index) && self.strings_of(index).is_none() {
+        // So is a module variable narrowed to some members of its union (`global_narrow`).
+        let one_read = self.strings_of(index).is_some() || self.is_narrowed_global(index);
+        if repeatable(index) && !one_read {
             let keys = self.literal_keys(index).filter(|k| k.len() > 1)?;
             if !keys.iter().all(|k| self.field_ty(t, k).is_some()) {
                 return None;
@@ -406,7 +497,7 @@ impl FnCx<'_, '_> {
         if !fields {
             return None;
         }
-        let h = self.expr(index, None, Want::Move);
+        let h = self.payload_expr(index, None, Want::Move);
         let h = self.literal_index(index, h);
         if self.cx.ty.has_error(h.ty) {
             return Some(self.error_expr(span));

@@ -5,7 +5,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Frame};
-use crate::hir::{DefId, TyId, TyKind};
+use crate::hir::{self, DefId, TyId, TyKind};
 
 /// The function type an arrow is checked against (each part `None` when unknown).
 pub(super) struct Expected {
@@ -166,6 +166,19 @@ impl FnCx<'_, '_> {
         out
     }
 
+    /// The arrow `e` called where it is written; one an adapter calls in place
+    /// (`callback::immediate_wrapper`) is typed by it.
+    pub(super) fn immediate_closure(&mut self, e: &ast::Expr) -> hir::Expr {
+        let exp = match self.immediate_hint {
+            Some((span, t)) if span == e.span => {
+                self.immediate_hint = None;
+                Some(t)
+            }
+            _ => None,
+        };
+        self.closure(e, exp, false)
+    }
+
     /// The closure's error type: written or expected (`declared`), else what its body is known
     /// to throw now (re-checked once every error type is inferred, `crate::throws`).
     pub(super) fn closure_error(
@@ -314,6 +327,21 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// Type `t` of the default of arrow parameter `p`; an error where `p` unpacks elements the
+    /// empty array `t` says nothing about (`([a = 1, b = "s"] = []) => …`).
+    fn unpacked_default(&mut self, p: &ast::ArrowParam, t: TyId) -> TyId {
+        let binds = matches!(p.pattern.as_ref().map(|q| &q.kind),
+            Some(ast::PatternKind::Array { elems, .. }) if !elems.is_empty());
+        if !binds || self.cx.ty.array_elem(t) != Some(self.cx.ty.never) {
+            return t;
+        }
+        self.cx.error(
+            Diagnostic::error("type annotations needed for this parameter", p.name.span)
+                .with_note("its default is an empty array: write the type of the elements (`([a = 1]: number[] = []) => ...`)"),
+        );
+        self.cx.ty.error
+    }
+
     pub(super) fn closure_param_types(
         &mut self,
         params: &[ast::ArrowParam],
@@ -335,7 +363,11 @@ impl FnCx<'_, '_> {
                         .and_then(|q| velt_syntax::destructured_default_type(q, e));
                     match named {
                         Some(t) => self.resolve(&t),
-                        None => crate::body::defaults::default_type(self.cx, self.module, e),
+                        None if self.uses_surroundings(e) => self.surrounded_default_type(e),
+                        None => {
+                            let t = crate::body::defaults::untyped_param(self.cx, self.module, e);
+                            self.unpacked_default(p, t)
+                        }
                     }
                 }
                 (None, None) if untyped.is_some() => {

@@ -145,7 +145,7 @@ impl FnCx<'_, '_> {
 
     /// `object`, whose method `name` is called, from the value as it is, when each member of its
     /// union has the method ([`Self::asserted_members`]: `xs[0]!.hi()` after `xs[0]! instanceof C`).
-    pub(super) fn shared_method_object(
+    pub(in crate::body) fn shared_method_object(
         &mut self,
         object: &ast::Expr,
         name: &str,
