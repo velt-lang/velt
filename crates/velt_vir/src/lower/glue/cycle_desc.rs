@@ -10,6 +10,7 @@
 
 use super::super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::super::operand::proj;
+use super::super::record::{self, Say};
 use super::super::{cint, unit, FnLower, Glue, Work};
 use crate::vir::{
     self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator,
@@ -53,7 +54,7 @@ impl FnLower<'_, '_> {
     /// once every function is built (`Cx::cycle_table_fill`). Only in a program with a
     /// cycle-capable class.
     pub(in crate::lower) fn register_cycle_table(&mut self) {
-        if !self.cx.collects_cycles() || self.cycle_roots().is_empty() {
+        if !self.cx.collects_cycles() || !self.has_cycle_roots() {
             return;
         }
         let table = self.cx.cycle_table();
@@ -90,7 +91,7 @@ impl FnLower<'_, '_> {
     /// `cycleUnhold`: a collection it started would trace the object being dropped. A panic out of
     /// it lets go too (an unwind pad). In a program without tracked classes, `run` alone.
     pub(in crate::lower) fn held_from_collecting(&mut self, run: impl FnOnce(&mut Self)) {
-        if self.dead() || !self.cx.collects_cycles() || self.cycle_roots().is_empty() {
+        if self.dead() || !self.cx.collects_cycles() || !self.has_cycle_roots() {
             return run(self);
         }
         hooks::cycle_hold(self, Construct::Cycles).emit(self);
@@ -129,8 +130,18 @@ impl FnLower<'_, '_> {
     /// The class hierarchies the last pass closed as on a cycle the collector can walk (none where
     /// the set was not computed).
     fn cycle_roots(&self) -> Vec<DefId> {
-        (self.cx.boxing.cycles.0.as_ref())
-            .map_or_else(Vec::new, |c| c.walked.iter().copied().collect())
+        record::answer("cycle_roots", (), || {
+            let mut all = (self.cx.boxing.cycles.0.as_ref())
+                .map_or_else(Vec::new, |c| c.walked.iter().copied().collect());
+            all.sort_unstable();
+            all
+        })
+    }
+
+    fn has_cycle_roots(&self) -> bool {
+        record::answer("has_cycle_roots", (), || {
+            (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
+        })
     }
 
     /// `Glue::CycleFree`: the block of `ObjDrop`, its fields gone.
@@ -145,6 +156,8 @@ impl super::super::Cx<'_> {
     /// hides }`, `dispose` 0 for a class without a `[Symbol.dispose]()`, `hides` 1 for one
     /// whose objects may hold references its trace glue does not report ([`Self::hides`]).
     pub(in crate::lower) fn cycle_desc(&mut self, ty: TyId) -> StaticId {
+        record::named("cycle_desc", || ty.say());
+        let _apart = record::apart();
         if let Some(&id) = self.cycle_descs.get(&ty) {
             return id;
         }
