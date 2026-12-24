@@ -93,7 +93,7 @@ impl Ctx<'_> {
     /// written: an alias that names another twice, which names a third twice, … doubled the
     /// work at each (#5969). Not one that reported something (at each use), that waits for a
     /// type parameter, that meets itself, or that is part of a recursive union without members
-    /// yet.
+    /// yet. `Kind | string` is another type where enums are kept (`union_keeping_enums`).
     fn alias_once(&mut self, a: u32, args: Vec<TyId>, span: Span) -> TyId {
         let state = &mut self.type_level;
         if state.expanded.modules != self.modules.len() {
@@ -107,7 +107,7 @@ impl Ctx<'_> {
         if !same {
             return self.alias_body(a, args, span);
         }
-        let key = (a, args.clone());
+        let key = (a, self.type_level.keeps_enums, args.clone());
         if let Some((t, sites)) = self.type_level.expanded.types.get(&key) {
             self.fn_sites.add_resolved(sites);
             return *t;
