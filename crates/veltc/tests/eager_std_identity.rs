@@ -460,10 +460,15 @@ fn a_module_with_every_kind_of_item_collects_in_the_check_as_up_front() {
     let rest = real
         .find("/**\n * The value of the own key")
         .expect("any_record.velt's `anyEntry` and record views");
-    let imports: String = (real.lines())
-        .filter(|l| l.starts_with("import "))
-        .map(|l| format!("{l}\n"))
-        .collect();
+    // Its imports, those over several lines too.
+    let (mut imports, mut inside) = (String::new(), false);
+    for l in real.lines() {
+        inside |= l.starts_with("import ");
+        if inside {
+            imports += &format!("{l}\n");
+        }
+        inside &= !l.ends_with(';');
+    }
     // The program's conversion is a view (velt_vir `record_view.rs`, #4809), so the rich items are
     // reached from the view's source: the source holds what `touched` returns.
     let made = "export function recordViewNew(o: any): RecordViewSource {\n  return new RecordViewSource(o);\n}";
