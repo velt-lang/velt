@@ -2,9 +2,9 @@
 //! value from a field, an element or a `let`, or a method chosen at run time. Such a call can give
 //! a field another value only when some of this code does (replaceable.rs).
 //!
-//! A function that uses of it are all calls by name is not in it by itself, nor is the entry (the
-//! modules' own statements, which run once and are not run again by what they call). Everything
-//! else is: a closure or a function used as a value, methods, accessors and constructors, which
+//! A function that is only ever called by name is not in it by itself, nor is the entry (the
+//! modules' own statements), which nothing runs a second time unless it is called or used as a
+//! value too. Everything else is: a closure or a function used as a value, methods, accessors and constructors, which
 //! dispatch, a hook (`toString`, `[Symbol.dispose]`) or `any` may run, async functions and
 //! generators, exported and decorated functions, all of std, and the first values of fields and
 //! module variables. So is what any of these calls by name.
@@ -43,7 +43,8 @@ pub(super) fn of_program(hir: Whole<'_>, scans: &[Scan]) -> Vec<bool> {
     let mut work = vec![];
     for (i, def) in defs.iter().enumerate() {
         let d = DefId(i as u32);
-        if !matches!(def, Def::Fn(f) if entry == Some(d) || by_name(d, f)) {
+        let once = entry == Some(d) && !used.contains(&d);
+        if !matches!(def, Def::Fn(f) if once || by_name(d, f)) {
             loose[i] = true;
             work.push(i);
         }
