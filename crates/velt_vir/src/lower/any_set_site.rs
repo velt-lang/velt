@@ -9,11 +9,11 @@ use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::any_set::{
     SLOT_SET, SLOT_SET_INDEX, ST_FN_GETTER_ONLY, ST_FN_READ_ONLY, ST_FN_REDEFINE, ST_FROZEN,
-    ST_MISSING,
+    ST_FROZEN_ADD, ST_MISSING,
 };
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
 /// The class id word of the `any` table of an array or tuple type (glue/vtable.rs): no class
 /// has it, so `instanceof` is false, and `Array.isArray` compares one word.
@@ -31,15 +31,26 @@ pub(super) enum SetKey {
 impl FnLower<'_, '_> {
     /// `AnySet` (`index`: `AnySetIndex`): `o[k] = v`. The receiver, the key and the value are
     /// evaluated in that order; a `null` / `undefined` receiver throws after them, as in
-    /// JavaScript.
+    /// JavaScript. Of type `bool` (`ret`; std's `anyTrySet`), whether it was written: `false` where
+    /// a frozen object refuses it.
     pub(super) fn any_set(
         &mut self,
         o: &hir::Expr,
         k: &hir::Expr,
         v: &hir::Expr,
         index: bool,
+        ret: TyId,
     ) -> Operand {
-        let unit = Operand::Const(crate::vir::Const::Unit, Ty::Unit);
+        let written = (self.cx.ty(ret) == Ty::Bool).then(|| {
+            let w = Place::local(self.temp(Ty::Bool));
+            self.assign(w.clone(), Rvalue::Use(Self::ctrue()));
+            w
+        });
+        let unit = match &written {
+            Some(w) => Operand::Copy(w.clone()),
+            None => Operand::Const(crate::vir::Const::Unit, Ty::Unit),
+        };
+        let written = written.as_ref();
         // A write must reach the object itself: an object type converted to `any` is then one
         // counted object, never a copy (`Cx::note_dyn_identity`).
         let any = self.cx.any_ty();
@@ -65,7 +76,7 @@ impl FnLower<'_, '_> {
         self.assign(buf.clone(), Rvalue::Use(vv));
         let va = self.addr(buf);
         if index {
-            self.any_set_at(&data, &desc, SetKey::Num(kv), va);
+            self.any_set_at(&data, &desc, SetKey::Num(kv), va, written);
         } else if self.cx.is_dynamic(kt) {
             // An `any` key: a string names a member, a number an element.
             let kp = self.operand_place(kv, Ty::Ptr);
@@ -86,11 +97,11 @@ impl FnLower<'_, '_> {
                 default: bad,
             });
             self.switch_to(s_bb);
-            self.any_set_at(&data, &desc, SetKey::Str(kdata), va.clone());
+            self.any_set_at(&data, &desc, SetKey::Str(kdata), va.clone(), written);
             self.goto(done);
             self.switch_to(n_bb);
             let num = self.any_key_number(&kp);
-            self.any_set_at(&data, &desc, SetKey::Num(num), va);
+            self.any_set_at(&data, &desc, SetKey::Num(num), va, written);
             self.goto(done);
             self.switch_to(bad);
             self.panic_msg(
@@ -99,7 +110,7 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Unreachable);
             self.switch_to(done);
         } else {
-            self.any_set_at(&data, &desc, SetKey::Str(kv), va);
+            self.any_set_at(&data, &desc, SetKey::Str(kv), va, written);
         }
         unit
     }
@@ -126,12 +137,20 @@ impl FnLower<'_, '_> {
         let buf = Place::local(self.temp(avt));
         self.assign(buf.clone(), Rvalue::Use(vv));
         let va = self.addr(buf);
-        self.any_set_at(data, desc, key, va);
+        self.any_set_at(data, desc, key, va, None);
         unit
     }
 
-    /// The null check, the slot call and the status check of a write with key `key`.
-    fn any_set_at(&mut self, data: &Operand, desc: &Operand, key: SetKey, v: Operand) {
+    /// The null check, the slot call and the status check of a write with key `key`. `written`: made
+    /// `false` where a frozen object refuses it, instead of the `TypeError`.
+    fn any_set_at(
+        &mut self,
+        data: &Operand,
+        desc: &Operand,
+        key: SetKey,
+        v: Operand,
+        written: Option<&Place>,
+    ) {
         let v_addr = v.clone();
         let done = self.proxy_branch(
             velt_common::std_key!(proxy_set),
@@ -173,15 +192,35 @@ impl FnLower<'_, '_> {
         self.any_threw_check(&st, &vp, true);
         // A field of a frozen object (#2623): Node's `TypeError`, a runtime fault a `catch` of
         // this function takes (frozen_mark.rs `frozen_key_fault`).
-        if let (Some(k), false) = (k, self.cx.hir.freezable.is_empty()) {
+        for status in [ST_FROZEN, ST_FROZEN_ADD] {
+            if self.cx.hir.freezable().is_empty() {
+                break;
+            }
             let frozen = self.rvalue_temp(
                 Ty::Bool,
-                Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_FROZEN, Ty::U8)),
+                Rvalue::Binary(BinOp::Eq, st.clone(), cint(status, Ty::U8)),
             );
             let (fz, rest) = (self.new_block(), self.new_block());
             self.branch(frozen, fz, rest);
             self.switch_to(fz);
-            self.frozen_key_fault(k);
+            if let Some(w) = written {
+                let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+                self.assign(w.clone(), Rvalue::Use(no));
+                self.goto(good);
+            } else {
+                let k = match &key {
+                    SetKey::Str(k) => k.clone(),
+                    SetKey::Num(i) => {
+                        let text = Place::local(self.temp(Ty::Agg(STR_AGG)));
+                        self.float_text_into(i.clone(), text.clone());
+                        self.addr(text)
+                    }
+                };
+                match status {
+                    ST_FROZEN => self.frozen_key_fault(&k),
+                    _ => self.frozen_add_fault(&k),
+                }
+            }
             self.switch_to(rest);
         }
         // A function's property `Object.defineProperty` made refused the write (any_fn_props.rs).
@@ -250,7 +289,7 @@ impl FnLower<'_, '_> {
 
     /// Is `t` TypeScript's `object` (issue #926)?
     pub(super) fn is_object_ty(&self, t: TyId) -> bool {
-        matches!(self.cx.kind(t), TyKind::Dyn(d, args) if args.is_empty() && Some(d) == self.cx.hir.object)
+        matches!(self.cx.kind(t), TyKind::Dyn(d, args) if args.is_empty() && Some(d) == self.cx.hir.object())
     }
 
     /// `Array.isArray(a)` on an `any`: its table's class id word is `ARRAY_ID`.

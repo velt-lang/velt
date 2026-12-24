@@ -1,0 +1,77 @@
+// Parts of the result of an overloaded function called with an `any` (#5817): a member, an element
+// and what a method gives have the type they have in the first signature's result where a use needs
+// one (a nullable variable, `entries()`, `...rest`), and hold what the implementation gave. The Node
+// twin is overload_any_parts.mjs.
+function box(t: string): { v: string; xs: string[]; in: { k: string }; f: (n: number) => string };
+function box(t: number): { v: number; xs: number[]; in: { k: number }; f: (n: number) => number };
+function box(t: any): any {
+  return { v: t, xs: [t, t], in: { k: t }, f: (n: number) => t };
+}
+
+const s: any = "str";
+const n: any = 4;
+let t: string | null = null;
+t = box(s).v;
+console.log(t.length);
+const b = box(s);
+t = b.v;
+console.log(t.length);
+t = box(s).xs[0]!;
+console.log(t.length);
+t = b.in.k;
+console.log(t.length);
+t = b.f(1);
+console.log(t.length);
+t = b.xs.slice(1)[0]!;
+console.log(t.length);
+t = b.xs.map((x) => x + "!")[1]!;
+console.log(t.length);
+console.log([...box(s).xs.entries()].length, new Set(b.xs).size);
+const [p, ...rest] = b.xs;
+console.log(p, rest);
+
+class C {
+  box(t: string): { v: string; xs: string[] };
+  box(t: number): { v: number; xs: number[] };
+  box(t: any): any {
+    return { v: t, xs: [t] };
+  }
+}
+
+const c = new C();
+t = c.box(s).v;
+console.log(t.length);
+
+async function rows(q: string): Promise<string[]>;
+async function rows(q: number): Promise<number>;
+async function rows(q: any): Promise<any> {
+  return typeof q === "string" ? [q, "bc"] : q;
+}
+
+const x = await rows(s);
+t = x[1]!;
+console.log(t.length);
+const m = box(n);
+console.log(
+  m.v,
+  (m.v as any) + 1,
+  m.xs,
+  m.in,
+  m.in.k,
+  m.f(2),
+  m.xs.length,
+  m.xs.map((q) => q),
+  m.v === (4 as any),
+  `${m.v}`,
+);
+const d = m.v;
+console.log(d, typeof d, [d]);
+for (const q of m.xs) {
+  console.log(q);
+}
+m.xs.push("z");
+console.log(m.xs.join("-"), m);
+(m as any).v = 9;
+b.v = "w";
+b.xs[0] = "u";
+console.log(m.v, b.v, b.xs);

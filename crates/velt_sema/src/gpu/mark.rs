@@ -4,6 +4,7 @@
 use velt_common::{std_hook, std_item, Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::ir::Handle;
 use crate::ctx::{Ctx, Item};
 use crate::defs::FnKind;
 use crate::hir::{DecoratorTarget, DefId, IntTy, TyKind};
@@ -32,6 +33,83 @@ pub(crate) fn code_role(cx: &Ctx) -> Option<DefId> {
         Some(Item::Def(d)) => Some(d),
         _ => None,
     }
+}
+
+/// velt/gpu's vectors and their numbers of parts, when the program loads them.
+pub(crate) fn vector_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+    let types = [
+        (std_item!(gpu_vec2f, "Vec2f"), 2),
+        (std_item!(gpu_vec3f, "Vec3f"), 3),
+        (std_item!(gpu_vec4f, "Vec4f"), 4),
+    ];
+    let defs = types.into_iter().filter_map(|(t, n)| match cx.std_def(t) {
+        Some(Item::Def(d)) => Some((d, n)),
+        _ => None,
+    });
+    defs.collect()
+}
+
+/// velt/gpu's vectors of `i32`s and their numbers of parts, when the program loads them.
+pub(crate) fn ints_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+    sized(
+        cx,
+        &[
+            (std_item!(gpu_vec2i, "Vec2i"), 2),
+            (std_item!(gpu_vec3i, "Vec3i"), 3),
+            (std_item!(gpu_vec4i, "Vec4i"), 4),
+        ],
+    )
+}
+
+/// The same of those of `bool`s.
+pub(crate) fn mask_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+    sized(
+        cx,
+        &[
+            (std_item!(gpu_vec2b, "Vec2b"), 2),
+            (std_item!(gpu_vec3b, "Vec3b"), 3),
+            (std_item!(gpu_vec4b, "Vec4b"), 4),
+        ],
+    )
+}
+
+/// Those of `types` that the program loads.
+fn sized(cx: &Ctx, types: &[(&str, u8)]) -> Vec<(DefId, u8)> {
+    let defs = types.iter().filter_map(|(t, n)| match cx.std_def(t) {
+        Some(Item::Def(d)) => Some((d, *n)),
+        _ => None,
+    });
+    defs.collect()
+}
+
+/// velt/gpu's texture and sampler, when the program loads them.
+pub(crate) fn handle_roles(cx: &Ctx) -> Vec<(DefId, Handle)> {
+    let types = [
+        (std_item!(gpu_texture_2d, "Texture2D"), Handle::Texture2d),
+        (std_item!(gpu_sampler, "Sampler"), Handle::Sampler),
+        (
+            std_item!(gpu_writable_texture_2d, "WritableTexture2D"),
+            Handle::Writable2d,
+        ),
+    ];
+    let defs = types.into_iter().filter_map(|(t, h)| match cx.std_def(t) {
+        Some(Item::Def(d)) => Some((d, h)),
+        _ => None,
+    });
+    defs.collect()
+}
+
+/// velt/gpu's matrices and their numbers of columns, when the program loads them.
+pub(crate) fn matrix_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+    let types = [
+        (std_item!(gpu_mat3f, "Mat3f"), 3),
+        (std_item!(gpu_mat4f, "Mat4f"), 4),
+    ];
+    let defs = types.into_iter().filter_map(|(t, n)| match cx.std_def(t) {
+        Some(Item::Def(d)) => Some((d, n)),
+        _ => None,
+    });
+    defs.collect()
 }
 
 /// Where decorator `role` stands on `target`.
@@ -64,7 +142,7 @@ pub(crate) fn check(cx: &mut Ctx, roles: Option<Roles>, d: DefId, sig: &ast::FnS
     let Some(span) = marked else {
         return;
     };
-    if let Some((p, e)) = (sig.params.iter()).find_map(|p| p.default.as_ref().map(|e| (p, e))) {
+    if let Some((p, e)) = written_default(sig) {
         let msg = format!("`{}` of a `@gpu` function has a default value", p.name.name);
         let d = Diagnostic::error(msg, e.span)
             .with_note("whoever runs the function on the graphics card gives each value: leave the default out, or give it in a function that calls this one");
@@ -90,6 +168,12 @@ pub(crate) fn check(cx: &mut Ctx, roles: Option<Roles>, d: DefId, sig: &ast::FnS
         Some(why) => cx.err(format!("`@gpu` applies to {why}"), span),
         None => cx.gpu.marked.push(d),
     }
+}
+
+/// The first parameter with a default value the program writes: `k?: u32` is a `null` one to the
+/// parser, and an error for its type.
+fn written_default(sig: &ast::FnSig) -> Option<(&ast::Param, &ast::Expr)> {
+    (sig.params.iter().filter(|p| !p.optional)).find_map(|p| Some((p, p.default.as_ref()?)))
 }
 
 /// `@index` at `at`, on parameter `param` of a function that is `marked` `@gpu` or not.

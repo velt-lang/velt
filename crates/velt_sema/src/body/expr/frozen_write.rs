@@ -4,7 +4,8 @@
 //! `catch` of the same function takes it: `catch_any.rs`, `hook_calls::Call::emit_fault`): after
 //! the value is evaluated, as in Node (`Self::frozen_after_value`). A write of an absent optional
 //! field throws Node's other message, `frozenAddError`; `Object.defineProperty`'s writes throw
-//! its own (`frozenDefineError`, `frozenDefineAddError`).
+//! its own (`frozenDefineError`, `frozenDefineAddError`), and so does a `delete` of an optional
+//! field the object has (`frozenDeleteError`).
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -30,6 +31,10 @@ impl FnCx<'_, '_> {
             return;
         }
         if !is_plain_path(object) {
+            // Not a type the program freezes itself: as without a mark (`Ctx::frozen_peer`).
+            if self.cx.frozen_peer(t) {
+                return;
+            }
             let shown = self.cx.display(t);
             self.cx.error(
                 Diagnostic::error(
@@ -43,6 +48,7 @@ impl FnCx<'_, '_> {
         // The module of the errors, which no program loads by default (`ON_DEMAND_MODULES`).
         self.cx
             .demand_std(velt_common::std_module!(lang_hooks_frozen));
+        self.cx.frozen_through_proxy(span);
         let bool_ = self.cx.ty.bool_;
         let x = self.expr(object, None, Want::Borrow);
         let cond = self.intrinsic(Intrinsic::IsFrozen, vec![x], bool_, span);
@@ -84,6 +90,47 @@ impl FnCx<'_, '_> {
         });
     }
 
+    /// Before `delete object.name` of an optional field: the test of the mark of `object` (a value
+    /// of type `t`), as [`Self::frozen_write_check`] has it for a write, which reports what can't
+    /// be tested. Deleting a field the object lacks does nothing, also in Node.
+    pub(super) fn frozen_delete_check(
+        &mut self,
+        object: &ast::Expr,
+        t: TyId,
+        name: &str,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        if !self.cx.frozen_checked(t) || !is_plain_path(object) {
+            return None;
+        }
+        let Some(Presence::Optional(flag)) = self.cx.declared_presence(t, name) else {
+            return None;
+        };
+        self.cx
+            .demand_std(velt_common::std_module!(lang_hooks_frozen));
+        let (unit, bool_) = (self.cx.ty.unit, self.cx.ty.bool_);
+        let x = self.expr(object, None, Want::Borrow);
+        let frozen = self.intrinsic(Intrinsic::IsFrozen, vec![x], bool_, span);
+        let o = self.expr(object, None, Want::Borrow);
+        let present = self.present_test(o, name, flag, span);
+        let shown = self.str_lit(name, span);
+        let error = hooks::frozen_delete_error(ty::Str::of(shown)).emit_fault(self, unit, span);
+        let cond = H::Logical {
+            op: hir::LogicOp::And,
+            lhs: Box::new(frozen),
+            rhs: Box::new(present),
+        };
+        let kind = H::If {
+            cond: Box::new(self.mk(cond, bool_, span)),
+            then: Box::new(error),
+            els: Box::new(self.unit_expr(span)),
+        };
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Expr(self.mk(kind, unit, span)),
+            span,
+        })
+    }
+
     /// The test [`Self::frozen_write_check`] put before a write of `at`, taken back.
     pub(super) fn take_frozen_guard(&mut self, at: Span) -> Option<hir::Stmt> {
         take_guard(&mut self.call_temps, at)
@@ -111,7 +158,7 @@ impl FnCx<'_, '_> {
         };
         let (vty, vspan) = (value.ty, value.span);
         // A variable moved into the temporary would keep the `try` around the write from being
-        // plain (`catch_any::plain_try`), and its `catch` from taking the write's `TypeError`:
+        // plain (`plain_try`), and its `catch` from taking the write's `TypeError`:
         // in a `try` with a `catch`, the value is shared instead, as a dynamic one is
         // (`shares_in_catch`).
         let value = match value.kind {

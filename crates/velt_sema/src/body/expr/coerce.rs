@@ -21,7 +21,10 @@ impl FnCx<'_, '_> {
         self.literal_use_as(&h, exp);
         match self.try_coerce(h, exp) {
             Ok(h) => h,
-            Err(h) => match self.native_handle_arg(h, exp) {
+            Err(h) => match self
+                .lazy_value_as(h, exp)
+                .or_else(|h| self.native_handle_arg(h, exp))
+            {
                 Ok(h) => h,
                 Err(h) => {
                     self.report_mismatch(exp, &h);
@@ -37,6 +40,7 @@ impl FnCx<'_, '_> {
             .coerce_remembering(h, exp)
             .unwrap_or_else(|h| self.try_coerce_as_is(h, exp))
             .or_else(|h| self.literal_to(h, exp))
+            .or_else(|h| self.by_mutable_form(h, exp))
         {
             Ok(h) => Ok(h),
             // An integer literal type, or a union of them, is a `number` too (#3747).
@@ -109,6 +113,11 @@ impl FnCx<'_, '_> {
             return Ok(h);
         }
         let h = match self.record_to_view(h, exp) {
+            Ok(r) => return Ok(r),
+            Err(h) => h,
+        };
+        // A tuple where an `Iterable<T>` is expected.
+        let h = match self.tuple_as_iterable(h, exp) {
             Ok(r) => return Ok(r),
             Err(h) => h,
         };
@@ -190,7 +199,7 @@ impl FnCx<'_, '_> {
             },
             false => h,
         };
-        let h = match self.fn_bound_value(h) {
+        let h = match self.fn_bound_as(h, exp) {
             Ok(f) if f.ty == exp || matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. }) => {
                 return self.try_coerce_value(f, exp)
             }
@@ -216,7 +225,7 @@ impl FnCx<'_, '_> {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
-        let h = match self.class_bound_value(h, exp) {
+        let h = match (self.class_bound_value(h, exp)).or_else(|h| self.exact_bound_value(h, exp)) {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
@@ -289,8 +298,7 @@ impl FnCx<'_, '_> {
         // callable object type at other type arguments, #379) can still take it.
         if self.cx.is_callable_object(h.ty) && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. })
         {
-            let f = self.callable_as_fn(h.clone());
-            return self.try_coerce(f, exp).map_err(|_| h);
+            return self.callable_coerced(h, exp);
         }
         // A function with properties as an object type with no call signature (`const o: O =
         // f` for `interface O { a: number }`): Velt would copy the properties into an object,
@@ -335,7 +343,7 @@ impl FnCx<'_, '_> {
             h.ty = exp;
             return Ok(h);
         }
-        if self.widens_promise(h.ty, exp) {
+        if self.widens_promise(h.ty, exp) || self.rejects_any_call(&h, exp) {
             let span = h.span;
             let call = H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
@@ -463,13 +471,16 @@ impl FnCx<'_, '_> {
                 None => {}
             }
         }
+        if self.adapting && super::iface_adapt::has_member(self.cx, h.ty, exp) {
+            return self.union_as_member(h, exp);
+        }
         if let Some(inner) = self.cx.ty.opt_payload(exp) {
             if self.cx.ty.opt_payload(h.ty).is_some()
                 && (self.cx.union_def(inner).is_some() || !self.cx.same_layout(h.ty, exp))
             {
                 // A `U | null` local narrowed to some members of `U` (`typeof x !== "number"`)
                 // converts as the narrowed union: the other variants are unreachable.
-                let members = self.narrowed_variants(&h);
+                let members = self.typed_variants(&h);
                 return self.option_to_option_narrowed(h, exp, members);
             }
             if self.cx.ty.opt_payload(h.ty).is_none() {
@@ -498,8 +509,8 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(h.ty).is_some() {
             return self.union_to_common(h, exp);
         }
-        if exp == self.cx.ty.str_ && self.is_string_enum(h.ty) {
-            return Ok(self.string_enum_to_str(h));
+        if self.cx.enum_base(h.ty) == Some(exp) {
+            return Ok(self.enum_as_base(h));
         }
         if self.cx.same_layout(h.ty, exp) {
             // Object types that differ only in `readonly`, or containers of a base and its
@@ -622,21 +633,6 @@ impl FnCx<'_, '_> {
         // value, so it is a promise of any value type, as in TypeScript (#3644).
         let value = x == y || self.cx.ty.is_bottom(x);
         value && (e != f || x != y) && self.cx.error_outside(Some(f), Some(e)).is_none()
-    }
-
-    fn upcast(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
-        let mut cur = h.ty;
-        for _ in 0..64 {
-            match self.cx.base_of(cur) {
-                Some(b) if b == exp => {
-                    let span = h.span;
-                    return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
-                }
-                Some(b) => cur = b,
-                None => break,
-            }
-        }
-        Err(h)
     }
 
     fn dyn_value(

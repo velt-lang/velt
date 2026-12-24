@@ -1,0 +1,57 @@
+// A module constant holding an arrow or a generator, and a function, that call each other: the
+// function runs once the constant has its value.
+const down: (n: number) => number = (n) => (n > 0 ? up(n - 1) : 7);
+
+function up(n: number): number {
+  return down(n);
+}
+
+console.log(down(3));
+const steps: (n: number) => Generator<number> = function* (n: number): Generator<number> {
+  yield n;
+  if (n > 0) {
+    yield* more(n - 1);
+  }
+};
+
+function more(n: number): Generator<number> {
+  return steps(n);
+}
+
+console.log([...steps(2)]);
+const count: (n: number) => Generator<number> = function* (n: number): Generator<number> {
+  yield size(n);
+};
+
+function size(n: number): number {
+  if (n > 90) {
+    throw new Error("big");
+  }
+  return n > 0 ? [...count(n - 1)].length : 0;
+}
+
+console.log([...count(2)]);
+const later: (n: number) => Promise<number> = async (n) => (n > 0 ? await soon(n - 1) : 5);
+
+function soon(n: number): Promise<number> {
+  return later(n);
+}
+
+// A promise kept in a map: the program is checked again without what the first check assumed.
+class Net extends Error {}
+
+async function load(f: () => Promise<number>): Promise<number> {
+  const p: Promise<number> = f();
+  const m: Map<string, Promise<number>> = new Map();
+  m.set("a", p);
+  return await m.get("a")!;
+}
+
+later(2)
+  .then((v) => console.log(v))
+  .then(
+    () => load(async () => {
+      throw new Net("x");
+    }),
+  )
+  .catch((e) => console.log(String(e)));

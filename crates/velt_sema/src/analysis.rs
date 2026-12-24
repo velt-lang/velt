@@ -12,6 +12,9 @@ pub(crate) fn analyze(
     opts: CheckOptions,
 ) -> Option<hir::DefId> {
     check_definitions(cx);
+    if crate::field_inference::starts_over(cx) || cx.load_refused() {
+        return None;
+    }
     // A check that keeps itself keeps this point too, once the generated code is checked: a
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
     // generated code's check only when the edit demands other instances of it.
@@ -70,6 +73,9 @@ pub(crate) fn error_count(cx: &ctx::Ctx) -> usize {
 /// throws inferred and moves checked ([`analyze_after_bodies`]).
 pub(crate) fn analyze_bodies(cx: &mut ctx::Ctx) {
     check_definitions(cx);
+    if crate::field_inference::starts_over(cx) || cx.load_refused() {
+        return;
+    }
     analyze_after_bodies(cx);
 }
 
@@ -90,12 +96,18 @@ fn check_definitions(cx: &mut ctx::Ctx) {
     timings::pass("object_view_demand", || {
         object_view_demand::demand_proxy(cx)
     });
+    timings::pass("field_inference", || crate::field_inference::infer(cx));
+    if crate::field_inference::starts_over(cx) || cx.load_refused() {
+        return;
+    }
     timings::pass("body::check_bodies", || body::check_bodies(cx));
 }
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
 fn analyze_after_bodies(cx: &mut ctx::Ctx) {
     crate::any_defaults::method_calls::generic_entries(cx);
+    // Before generated code reads the key orders.
+    key_order_writes::note_dynamic_writes(cx);
     generated_phase(cx);
     analyze_after_phase(cx);
 }
@@ -124,6 +136,9 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     cx.copies_checked = false;
     timings::pass("global_this::check_sites", || global_this::check_sites(cx));
     timings::pass("module_scripts::declare", || module_scripts::declare(cx));
+    timings::pass("any_defaults::arrows", || {
+        crate::any_defaults::arrows::default_fns(cx)
+    });
     timings::pass("make_dynamic_impls", || {
         body::expr::dynamic_fn_views::make_dynamic_impls(cx)
     });
@@ -139,6 +154,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     timings::pass("any_nested_unions::check", || {
         crate::body::expr::any_nested_unions::check(cx)
     });
+    timings::pass("fn_keys::check", || crate::body::expr::fn_keys::check(cx));
     timings::pass("check_adapter_writes", || cx.check_adapter_writes());
     timings::pass("check_adapted_array_reads", || {
         cx.check_adapted_array_reads()
@@ -174,6 +190,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     let before = error_count(cx);
     generated::bind::fix_modes(cx);
     units::app_reads_shared(cx);
+    crate::gpu::share_params(cx);
     timings::pass("ownership_passes", || ownership_passes(cx));
     if cx.fn_sites.again() {
         return;
@@ -247,7 +264,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("atomic_copies::check", || atomic_copies::check(cx));
     timings::pass("thread_locals::check", || thread_locals::check(cx));
     timings::pass("ownership::box_cells", || {
-        ownership::box_cells(cx, &moved.boxed, &moved.per_iteration)
+        ownership::box_cells(cx, &moved.boxed)
     });
     timings::pass("ownership::check_exclusive", || {
         ownership::check_exclusive(cx)

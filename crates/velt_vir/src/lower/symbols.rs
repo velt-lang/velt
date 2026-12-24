@@ -42,7 +42,7 @@ pub(super) struct SymbolRecords {
     /// The registry's records, in the order they were made.
     registered: Vec<StaticId>,
     /// The table `SymbolRegistry` gives, filled when lowering is done (`fill_registry`).
-    table: Option<StaticId>,
+    pub(super) table: Option<StaticId>,
 }
 
 impl Cx<'_> {

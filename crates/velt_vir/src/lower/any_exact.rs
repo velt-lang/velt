@@ -20,7 +20,7 @@ impl FnLower<'_, '_> {
         let (_, desc) = self.any_parts(v, t);
         let any = self.cx.any_ty();
         let list = self.cx.intern(TyKind::Array(any));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let want = self.vtable_addr(VtableKey::Impl(imp, list));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want))
     }
@@ -78,7 +78,7 @@ impl FnLower<'_, '_> {
         let out = Place::local(self.temp(Ty::I32));
         self.assign(out.clone(), Rvalue::Use(cint(0, Ty::I32)));
         let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let want = self.vtable_addr(VtableKey::Impl(imp, f64_));
         let is_f64 = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
         let (num, other, done) = (self.new_block(), self.new_block(), self.new_block());
@@ -113,7 +113,7 @@ impl FnLower<'_, '_> {
             Operand::Copy(proj(p, Proj::Field(1))),
         );
         let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let want = self.vtable_addr(VtableKey::Impl(imp, f64_));
         let is_f64 = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want.clone()));
         let (num, zero, done) = (self.new_block(), self.new_block(), self.new_block());
@@ -187,7 +187,7 @@ impl FnLower<'_, '_> {
         }
         let (data, desc) = self.any_parts(v, t);
         let out = Place::local(self.temp(vt));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let want = self.vtable_addr(VtableKey::Impl(imp, f));
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
         let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());

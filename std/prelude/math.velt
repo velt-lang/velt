@@ -14,7 +14,9 @@ import { nextF64 } from "velt/lang/random/wyrand";
 
 /**
  * Basic mathematics functionality and constants, on numbers (`f64`). Integers up to 32 bits
- * convert implicitly; a 64-bit integer does not: write `x as number`.
+ * convert implicitly; a 64-bit integer does not: write `x as number`. The functions take `f32`s
+ * too: a call whose arguments are all `f32`s, or number literals next to one, gives an `f32`, the
+ * number's result rounded to the nearest (`Math.sqrt(x as number)` gives the `number`).
  */
 export class Math {
   /** Pi. This is the ratio of the circumference of a circle to its diameter. */

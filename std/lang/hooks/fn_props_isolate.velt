@@ -1,0 +1,53 @@
+// velt/lang/hooks (internal): the properties of declared functions in a worker's isolate
+// (sched_isolate.velt, #5224). A declared function is one identity for the whole program
+// (fn_props_env.velt `identityEnv`); in an isolate its identity is the worker's own
+// (fn_props_here.velt), which starts with a copy of the properties the program gave it before
+// the worker's copy of module state was made, as the functions that module state holds get theirs
+// (fn_props_env.velt `cloneWithProps`).
+
+import { clonedCopy, itemAt, itemCount, lock, propsField, pushItem, unlock } from "./fn_props_core";
+import { adopt, identityEnv, releaseIdentities } from "./fn_props_env";
+import { mapGet, mapKeys, mapSet } from "./fn_props_map";
+
+/**
+ * The map of identities held at `to` gets a copy of each identity with properties in the map held
+ * at `from`, with copies of its properties: at the snapshot of module state (from the process's
+ * map, the module lock held: nothing changes it meanwhile), and for each worker's isolate (from
+ * the snapshot's, which nothing changes). The copies' entries go to the map held at `toProps`: the
+ * process's for the snapshot, the worker's isolate's (fn_props_open.velt) for its copy.
+ */
+export function copyIdentities(from: usize, to: usize, toProps: usize): void {
+  lock();
+  const codes = mapKeys(from);
+  unlock();
+  for (const code of codes) {
+    lock();
+    const env = mapGet(from, code);
+    const e = env === 0 ? 0 : mapGet(propsField(), env);
+    unlock();
+    if (e === 0) {
+      continue;
+    }
+    // The items are copied without the lock: a copy may reach another function's properties.
+    const copy = identityEnv();
+    const ce = adopt(copy);
+    const n = itemCount(e);
+    for (let i: usize = 0; i < n; i++) {
+      pushItem(ce, clonedCopy(itemAt(e, i)));
+    }
+    lock();
+    mapSet(to, code, copy);
+    mapSet(toProps, copy, ce);
+    unlock();
+  }
+}
+
+/**
+ * At a normal end with the debug counters on (sched_isolate_blocks.velt `dropAtExit`, by address,
+ * so a program without isolates loads no table of function properties there): the identities in
+ * the map held at `ids` are released with their properties, whose entries are in the map held at
+ * `props` (0: the process's). Three words, as `addressCall3` passes them.
+ */
+export function releaseIsolate(ids: usize, props: usize, _unused: usize): void {
+  releaseIdentities(ids, props === 0 ? propsField() : props);
+}

@@ -121,7 +121,7 @@ pub(super) fn lower_program_kept<'h>(
     keep: bool,
 ) -> Kept<'h> {
     let mut types = hir.types.clone();
-    let mut counted = boxing::Boxing::initial(hir);
+    let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = false;
     let mut entry_no_steps = false;
     let mut handed = Handed::default();
@@ -135,12 +135,14 @@ pub(super) fn lower_program_kept<'h>(
     let mut next_pass = 0;
     let mut counted_passes = 0;
     let mut seeded = false;
+    // What each function of the passes so far asked and told (`LowerOptions::asked`).
+    let mut asked_before = vec![];
     while counted_passes < MAX_PASSES {
         let pass = next_pass;
         next_pass += 1;
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
-        let mut cx = Cx::new(hir, types, counted.clone());
+        let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
@@ -155,7 +157,10 @@ pub(super) fn lower_program_kept<'h>(
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
         cx.may_sketch = facts_only && may_sketch;
-        cx.cycle_facts = opts.cycle_sites || (opts.debug_report && debug_counted());
+        // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
+        // that has it computes the set on every pass (`ClosedCycles`).
+        cx.cycle_facts =
+            opts.cycle_sites || (opts.debug_report && debug_counted()) || cx.collects_cycles();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.shapes.on = cx.shapes.wanted;
@@ -168,6 +173,9 @@ pub(super) fn lower_program_kept<'h>(
             seeded = !seed.is_empty();
             counted = cx.with_seed(counted, seed);
             cx.boxing = counted.clone();
+        }
+        if opts.asked.is_some() {
+            record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields()));
         }
         cx.seed_functions();
         cx.drain(false);
@@ -186,6 +194,9 @@ pub(super) fn lower_program_kept<'h>(
         let next = cx.close_boxing();
         if next == counted && seeded && next.locks_may_follow_seed() {
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
+        }
+        if opts.asked.is_some() && (next != counted || cx.sketches()) {
+            asked_before.push(cx.said_by_functions(record::stop()));
         }
         if next == counted && cx.sketches() {
             // Only a lock shared by value, an error, is never counted: the pass again, whole.
@@ -230,7 +241,7 @@ pub(super) fn lower_program_kept<'h>(
         }
         if next == counted {
             // A lock shared by value is never counted: it is reported below.
-            if cx.facts.unmet && cx.shared_locks.is_empty() {
+            if cx.facts.unmet.get() && cx.shared_locks.is_empty() {
                 ice("a shared type was not counted");
             }
             if opts.debug_report && debug_counted() {
@@ -253,7 +264,11 @@ pub(super) fn lower_program_kept<'h>(
             if opts.debug_report && std::env::var_os("VELT_DEBUG_PROXY").is_some() {
                 eprintln!("velt: proxiable types: {}", cx.proxiable_names().join(", "));
             }
+            if let Some(asked) = opts.asked {
+                *asked.borrow_mut() = cx.said(record::stop(), std::mem::take(&mut asked_before));
+            }
             let mut diags = cx.nothing_clash_diagnostics();
+            diags.extend(cx.too_large_diagnostics());
             diags.extend(cx.fresh_fn_diagnostics());
             diags.extend(cx.counted_atomic_diagnostics());
             diags.extend(cx.counted_lock_diagnostics());
@@ -269,7 +284,7 @@ pub(super) fn lower_program_kept<'h>(
                 .all(|s| *s == async_fn::await_order::INLINE_ALL)
                 && !cx.sched_observers.is_empty();
             let entry_poll =
-                (cx.hir.entry).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
+                (cx.hir.entry()).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
             let (program, cx) = match keep {
                 true => (cx.finish_copy(), Some(cx)),
                 false => (cx.finish(), None),

@@ -69,8 +69,14 @@ class Report {
   failed: usize = 0;
 }
 
-/** Run every file of `plan`, `plan.workers` at once, printing each report in file order. */
-export async function runPlan(plan: Plan): Promise<bool> {
+/** The runner's exit code when `--filter` matched no test (`velt test`'s too, `NO_TESTS`). */
+const NO_TESTS: i32 = 5;
+
+/**
+ * Run every file of `plan`, `plan.workers` at once, printing each report in file order; the run's
+ * exit code.
+ */
+export async function runPlan(plan: Plan): Promise<i32> {
   const paint = new Paint(plan.colorOut, plan.colorErr);
   const reports: (Report | null)[] = plan.files.map((_) => null);
   const ran: Ran[] = [];
@@ -136,16 +142,21 @@ export async function runPlan(plan: Plan): Promise<bool> {
   // Files that register their tests at run time list them only here (`velt test` says this
   // itself when no file does).
   const filter = plan.filter;
-  if (filter != null && passed + failed == 0) {
+  const unmatched = filter != null && passed + failed == 0;
+  if (unmatched) {
     console.error(`no tests match \`${filter}\``);
   }
   const results = plan.results;
   if (results != null) {
     writeFileSync(results, JSON.stringify(ran));
   }
+  // No summary of nothing.
+  if (unmatched) {
+    return NO_TESTS;
+  }
   const verdict = failed == 0 ? paint.good("ok") : paint.failed();
   console.log(`\ntest result: ${verdict}. ${passed} passed; ${failed} failed`);
-  return failed == 0;
+  return failed == 0 ? 0 : 1;
 }
 
 /** Run the tests of `f`, starting its program again after each test that ends the process. */
@@ -156,10 +167,12 @@ async function runFile(f: PlanFile, plan: Plan, paint: Paint): Promise<Report> {
     for (const t of f.tests) {
       report.lines.push(`${paint.failed()} ${t} (build failed)`);
     }
-    if (f.registers) {
+    // Without tests of its own, those of a module it imports are not known.
+    const others = f.registers || f.tests.length == 0;
+    if (others) {
       report.lines.push(`${paint.failed()} ${f.path} (build failed)`);
     }
-    report.failed = f.tests.length + (f.registers ? 1 : 0);
+    report.failed = f.tests.length + (others ? 1 : 0);
     return report;
   }
   const mark = `${MARK}${token()}:: `;

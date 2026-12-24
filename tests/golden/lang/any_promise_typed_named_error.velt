@@ -1,8 +1,7 @@
 // Where the type that takes a promise held as `any` is not known, every `Promise<number>` written
-// without an error type may reject with anything (`any_promise_typed_places`). Here that would be
-// a compile error: `x` is passed where a `Promise<number, RangeError>` is expected. The program
-// then compiles as it did without that rule, and the rejection in `reply(9)` ends it, where Node
-// catches it. With `x: Promise<number, RangeError>` it is caught.
+// without an error type may reject with anything (`any_promise_typed_places`). `x` is passed where
+// a `Promise<number, RangeError>` is expected all the same: what it rejects with goes on as a
+// `RangeError`, and the rejection in `reply(9)` is caught, as in Node.
 const api: any = {
   load: async (n: number): Promise<number> => {
     if (n > 5) throw new RangeError("load " + n);

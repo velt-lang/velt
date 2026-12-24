@@ -13,20 +13,25 @@ use std::hash::Hash;
 
 use rustc_hash::FxHashSet;
 
+use super::record::{self, Say};
+
 /// One fact of the whole program.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Known<T>(T);
 
-impl<T: Copy> Known<T> {
+impl<T: Copy + Say> Known<T> {
     #[inline]
     pub(super) fn get(&self) -> T {
+        record::asked_field(self, || ().say(), || self.0.say());
         self.0
     }
 }
 
 impl<T> Known<T> {
     /// A table of the program, whole (module docs).
+    #[track_caller]
     pub(super) fn whole(&self) -> &T {
+        record::own("a table of the counted types");
         &self.0
     }
 
@@ -35,10 +40,12 @@ impl<T> Known<T> {
     }
 }
 
-impl<K: Eq + Hash, V> Known<rustc_hash::FxHashMap<K, V>> {
+impl<K: Eq + Hash + Say, V: Say> Known<rustc_hash::FxHashMap<K, V>> {
     /// What the table has for `k`.
     pub(super) fn of(&self, k: &K) -> Option<&V> {
-        self.0.get(k)
+        let v = self.0.get(k);
+        record::asked_field(self, || k.say(), || v.say());
+        v
     }
 }
 
@@ -55,20 +62,26 @@ pub(super) struct Set<T: Eq + Hash>(FxHashSet<T>);
 
 impl<T: Eq + Hash> Set<T> {
     #[inline]
-    pub(super) fn contains<Q: Eq + Hash + ?Sized>(&self, t: &Q) -> bool
+    pub(super) fn contains<Q: Eq + Hash + Say + ?Sized>(&self, t: &Q) -> bool
     where
         T: std::borrow::Borrow<Q>,
     {
-        self.0.contains(t)
+        let yes = self.0.contains(t);
+        record::asked_field(self, || t.say(), || yes.say());
+        yes
     }
 
     #[inline]
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        let yes = self.0.is_empty();
+        record::asked_field(self, || ().say(), || yes.say());
+        yes
     }
 
     /// Every element, in no order (module docs).
+    #[track_caller]
     pub(super) fn all(&self) -> std::collections::hash_set::Iter<'_, T> {
+        record::own("every element of a set of the counted types");
         self.0.iter()
     }
 
@@ -107,20 +120,26 @@ pub(super) struct Sorted<T: Ord>(BTreeSet<T>);
 
 impl<T: Ord> Sorted<T> {
     #[inline]
-    pub(super) fn contains<Q: Ord + ?Sized>(&self, t: &Q) -> bool
+    pub(super) fn contains<Q: Ord + Say + ?Sized>(&self, t: &Q) -> bool
     where
         T: std::borrow::Borrow<Q>,
     {
-        self.0.contains(t)
+        let yes = self.0.contains(t);
+        record::asked_field(self, || t.say(), || yes.say());
+        yes
     }
 
     #[inline]
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        let yes = self.0.is_empty();
+        record::asked_field(self, || ().say(), || yes.say());
+        yes
     }
 
     /// Every element, in order (module docs).
+    #[track_caller]
     pub(super) fn all(&self) -> std::collections::btree_set::Iter<'_, T> {
+        record::own("every element of a set of the counted types");
         self.0.iter()
     }
 

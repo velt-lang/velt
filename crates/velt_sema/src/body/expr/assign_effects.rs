@@ -67,10 +67,11 @@ impl FnCx<'_, '_> {
     }
 
     /// Can't `target`, assigned `value`, be read back for the assignment's value as it is written:
-    /// no plain path, one through a narrowed value, which `value` may clear, or a member whose
-    /// object a getter gives or `value` may replace (#5549)?
+    /// no plain path, one from a variable `value` assigns, one through a narrowed value, which
+    /// `value` may clear, or a member whose object a getter gives or `value` may replace (#5549)?
     pub(super) fn not_read_back(&mut self, target: &ast::Expr, value: &ast::Expr) -> bool {
         !is_plain_path(target)
+            || super::assign_start::reassigns_root(target, value)
             || (self.has_breakable_narrowing() && self.through_narrowed(target))
             || self.member_object_changes(target, value)
     }
@@ -362,7 +363,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `e`, a pure value, checked an extra time to look at.
-    fn peeked(&mut self, e: &ast::Expr) -> hir::Expr {
+    pub(super) fn peeked(&mut self, e: &ast::Expr) -> hir::Expr {
         let mark = self.cx.diags.len();
         let h = self.expr(e, None, Want::Borrow);
         self.cx.diags.truncate(mark);

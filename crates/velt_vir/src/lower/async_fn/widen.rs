@@ -4,7 +4,9 @@
 //! (`T` or `Result<T, E1>` vs `Result<T, E2>`), so the promise is boxed in a small compiled
 //! wrapper. Its state is `{ result: Result<T, E2> @0, inner: VeltFut*, polled: u8 }`; its poll
 //! polls `inner` and, once it is ready, converts the inner slot (a value becomes `Ok`, an `Err`
-//! is widened like a rethrown error) and frees `inner`.
+//! is widened like a rethrown error) and frees `inner`. The `any` that a call through `any`
+//! threw may stand where `E2` holds less: an error `E2` holds goes on as one, any other is
+//! reported as uncaught (`any_error_into`).
 //!
 //! The wrapper stays lazy, so dropping it drops `inner` at once, like a `Promise.race` loser: a
 //! runtime leaf (a timer, a signal wait) is cancelled and a started promise keeps running. A
@@ -26,6 +28,10 @@ impl Cx<'_> {
     /// `{ result: Result<T, E2>, inner: ptr, polled: u8 }` state of the wrapper producing
     /// promise type `to`.
     fn widen_agg(&mut self, to: TyId) -> AggId {
+        crate::lower::record::answer("widen", to, || self.find_widen_agg(to))
+    }
+
+    fn find_widen_agg(&mut self, to: TyId) -> AggId {
         if let Some(&a) = self.lay.widen_boxes.get(&to) {
             return a;
         }
@@ -301,7 +307,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if scoped {
             self.push_scope(crate::lower::ScopeKind::Temps);
         }
-        let widened = self.widen_error(e, e1, e2);
+        // The `any` of a call through `any` (velt_sema `rejects_any_call`): as the errors `E2` holds.
+        let less = self.cx.hir.any_impl().is_some() && e1 == self.cx.any_ty();
+        let widened = match less && !self.takes_error(e2, e1) {
+            true => self.any_error_into(e, e2),
+            false => self.widen_error(e, e1, e2),
+        };
         if scoped {
             self.pop_scope();
         }

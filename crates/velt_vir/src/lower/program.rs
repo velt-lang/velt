@@ -7,30 +7,18 @@ use std::collections::VecDeque;
 use velt_sema::hir::{self, DefId, TyId};
 
 use super::layout::Layouts;
+pub(super) use super::numbering::Numbered;
+use super::record::{self, Said, Say};
 use super::rt::Rt;
+use super::whole::Whole;
 use super::{ice, Cx, Work};
 use crate::vir::Ty;
 use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
 
-/// What [`Cx::number_of`] numbers.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Numbered {
-    /// A type a view, an error tag or a generic function's table names.
-    Type,
-    /// A source file.
-    File,
-    /// A definition.
-    Def,
-}
-
 impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
     /// interned) and the counted types `boxing`.
-    pub(super) fn new(
-        hir: &'h hir::Program,
-        types: hir::TyTable,
-        boxing: super::boxing::Boxing,
-    ) -> Self {
+    pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
             numbered: Default::default(),
             hir,
@@ -45,6 +33,7 @@ impl<'h> Cx<'h> {
             refs: Default::default(),
             to_primitive_classes: std::cell::OnceCell::new(),
             any_call_unions: std::cell::OnceCell::new(),
+            never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
             heap_hooks: false,
             heap_checks: false,
@@ -87,19 +76,23 @@ impl<'h> Cx<'h> {
             statics: vec![],
             module_desc: None,
             static_atomics: FxHashMap::default(),
-            slot_index: (hir.module_state.iter())
+            slot_index: (hir.module_state().iter())
                 .flat_map(|m| m.slots.iter().enumerate())
                 .map(|(i, &d)| (d, i as u32))
                 .collect(),
             fut_header: None,
             sched_tasks: false,
             sched_used: false,
+            isolates: false,
+            isolate_mark: None,
             sched_observers: Default::default(),
             sched_steps: false,
             module_hooks_declared: std::cell::OnceCell::new(),
             hook_externs: std::cell::OnceCell::new(),
             held: Some(vec![]),
             statics_table: None,
+            cycle_descs: Default::default(),
+            cycle_table: None,
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
@@ -138,6 +131,7 @@ impl<'h> Cx<'h> {
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
             shapes_made: FxHashMap::default(),
+            str_box_words: FxHashMap::default(),
             symbol_records: Default::default(),
             boxing,
             facts: Default::default(),
@@ -150,6 +144,7 @@ impl<'h> Cx<'h> {
             honoured_clones: FxHashMap::default(),
             reaches_fn_memo: FxHashMap::default(),
             program_disposes: None,
+            reaches_dispose_memo: FxHashMap::default(),
             fn_replaceable_memo: FxHashMap::default(),
             reenters_memo: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
@@ -164,6 +159,7 @@ impl<'h> Cx<'h> {
             by_mode_target: None,
             closure_parents: FxHashMap::default(),
             nothing_clashes: vec![],
+            too_large: vec![],
             atomic_copies: vec![],
             user_site: velt_common::Span::DUMMY,
             fn_sites: Default::default(),
@@ -181,7 +177,7 @@ impl<'h> Cx<'h> {
     /// queued on demand by `func`, so unused functions are never lowered.
     pub(super) fn seed_functions(&mut self) {
         // An async main is reached through its poll function (entry.rs), not its constructor.
-        match self.hir.entry {
+        match self.hir.entry() {
             Some(e) if self.is_async_fn(e) => self.func(Work::Poll(e, vec![])),
             Some(e) => self.func(Work::Fn(e, vec![])),
             None => return,
@@ -265,6 +261,13 @@ impl<'h> Cx<'h> {
     }
 
     fn func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
+        let id = self.find_func_in(work, mode);
+        // Its symbol is in the code, and may say more than what it is called with here.
+        record::asked("callee", || Said::Func(id), || ().say());
+        id
+    }
+
+    fn find_func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         use super::LkMode as M;
         // At a placeholder type inside a shared instance: a dictionary entry (shape/).
         if let Some(id) = self.shape_work(&work, mode) {
@@ -284,6 +287,7 @@ impl<'h> Cx<'h> {
                 | Work::Main
                 | Work::ModuleInit(..)
                 | Work::ModuleDrop
+                | Work::ModuleCopy
                 | Work::StaticsDrop
                 | Work::CExport(_)
                 | Work::CThunk(..)
@@ -323,25 +327,17 @@ impl<'h> Cx<'h> {
         id
     }
 
-    /// A number for the type, file or definition `id`, for a symbol or a key in the program, in
-    /// the order lowering meets them: never the id itself, which depends on what sema loaded and
-    /// when, and the VIR must not (docs/internals/design/lazy-std.md "Loading on demand").
-    pub(super) fn number_of(&mut self, kind: Numbered, id: u32) -> u32 {
-        let next = self.numbered.len() as u32 + 1;
-        *self.numbered.entry((kind, id)).or_insert(next)
-    }
-
     /// `work` for an instance of a generated function built from its generated definition
     /// instead (`hir::Program::generated`; docs/internals/design/source-generators.md).
     fn generated_instance(&mut self, mut work: Work) -> Work {
-        if self.hir.generated.is_empty() {
+        if self.hir.generated().is_empty() {
             return work;
         }
         if self.generated_canon.is_none() {
             // Work items carry canonical type arguments (one type per anonymous shape), which
             // the instances' own may not be (a generic object type at its arguments).
             let hir = self.hir;
-            let entries: Vec<_> = (hir.generated.iter())
+            let entries: Vec<_> = (hir.generated().all())
                 .map(|((g, targs), body)| {
                     let targs = targs.iter().map(|t| self.canon(*t)).collect();
                     ((*g, targs), *body)
@@ -371,9 +367,15 @@ impl<'h> Cx<'h> {
             return;
         }
         self.glue_slots.enter(fid);
+        super::record::enter();
+        if let Some(d) = work_def(work) {
+            // Its body: one of the program makes the function the program's own.
+            record::asked("body", || d.say(), || Said::Content(d, true));
+        }
+        record::asked("debug_info", || ().say(), || self.debug.is_some().say());
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
-        if let Some(d) = work_def(work).filter(|d| self.hir.unchecked.contains(d)) {
+        if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {
             let name = &self.fn_def(d).name;
             ice(format_args!(
                 "`{name}` was left unchecked: no checked code reaches it"
@@ -381,6 +383,7 @@ impl<'h> Cx<'h> {
         }
         if let Some(d) = work_def(work) {
             self.assert_live(d);
+            self.note_isolates(d);
         }
         self.cur_def = work_def(work).or(outer);
         let site = self.fn_sites.get(&fid).copied();
@@ -436,6 +439,7 @@ impl<'h> Cx<'h> {
             log.push(fid);
         }
         self.building.remove(&fid);
+        super::record::leave(fid);
         self.glue_slots.leave();
         self.claim_deferred(fid, deferred_mark);
     }
@@ -448,7 +452,7 @@ impl<'h> Cx<'h> {
     pub(super) fn assert_live(&self, d: DefId) {
         if self
             .hir
-            .live
+            .live()
             .as_ref()
             .is_some_and(|live| !live.contains(&d))
         {
@@ -487,22 +491,25 @@ impl<'h> Cx<'h> {
 
     pub(super) fn rt(&mut self, r: Rt) -> ExternId {
         let (sym, params, ret, noreturn) = r.sig();
-        if self.heap_hooks && !self.extern_map.contains_key(sym) {
-            self.heap_hook_for(r);
+        if self.heap_hooks {
+            self.heap_hook_for(r, sym);
         }
         self.extern_sym(sym, params, ret, noreturn)
     }
 
     /// With `heap_hooks`, std's hook that takes the place of the allocator call `r` once the
     /// optimizer is done (`velt_opt::heap_calls`), lowered with the first such call.
-    fn heap_hook_for(&mut self, r: Rt) {
+    fn heap_hook_for(&mut self, r: Rt, sym: &str) {
         let name = match r {
             Rt::Alloc => velt_common::std_hook!(heap_alloc),
             Rt::Realloc => velt_common::std_hook!(heap_realloc),
             Rt::Free => velt_common::std_hook!(heap_free),
-            _ => return,
         };
-        self.lower_heap_hook(name);
+        record::named("heap_hook", || name.say());
+        if !self.extern_map.contains_key(sym) {
+            let _apart = record::apart();
+            self.lower_heap_hook(name);
+        }
     }
 
     /// With `heap_checks`, std's `heapExit`, which takes the place of every call of `endProcess`
@@ -513,7 +520,7 @@ impl<'h> Cx<'h> {
 
     fn lower_heap_hook(&mut self, name: &str) {
         let def = self.std_hook(name);
-        if self.hir.unchecked.contains(&def) {
+        if self.hir.unchecked().contains(&def) {
             ice(format_args!("std hook `{name}` left unchecked"))
         }
         self.func_for(def, vec![]);

@@ -1,0 +1,16 @@
+9
+c Error: net
+9
+c Error: over
+zero
+ran 0
+s2
+ran 1
+s9
+ran 9
+Error: name 0
+y
+ran 1
+y
+Error: run 9
+[ 'fulfilled', 'rejected' ]

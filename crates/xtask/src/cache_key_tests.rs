@@ -94,6 +94,18 @@ impl Repo {
         self.write(path, &text.replacen(from, to, 1));
     }
 
+    fn git(&self, args: &[&str]) {
+        let ok = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&self.0)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
     fn key(&self) -> String {
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.github/actions/setup/rust-cache-key.sh");
@@ -192,10 +204,83 @@ fn what_the_dependencies_are_built_with_moves_the_key() {
     assert!(moves(|r| r.edit("rust-toolchain.toml", "1.90.0", "1.91.0")));
 }
 
+/// A change that moves the key gets main's, to start from its entry; one that keeps it gets none.
+#[test]
+fn a_moved_key_falls_back_to_mains() {
+    let main = Repo::new();
+    let change = Repo::new();
+    // `git ls-files crates/*/Cargo.toml` takes a crate's inner manifests too.
+    for repo in [&main, &change] {
+        repo.write("crates/a/tests/inner/Cargo.toml", CRATE);
+    }
+    main.git(&["checkout", "-q", "-b", "main"]);
+    main.git(&["commit", "-q", "-m", "main"]);
+    change.git(&["remote", "add", "origin", main.0.to_str().unwrap()]);
+    let older = || {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.github/actions/setup/rust-cache-older-key.sh");
+        let out = Command::new("bash")
+            .arg(script)
+            .arg(change.key())
+            .current_dir(&change.0)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(older(), "");
+    change.edit("Cargo.lock", "1.0.0", "1.0.1");
+    assert_ne!(change.key(), main.key());
+    assert_eq!(older(), main.key());
+    // The setup action restores that entry and leaves saving to main's own key.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let setup = std::fs::read_to_string(root.join(".github/actions/setup/action.yml")).unwrap();
+    let restore = setup
+        .split("if: steps.older-rust-cache-key.outputs.key != ''")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    - ").next())
+        .expect("action.yml: the step that restores main's entry");
+    for want in [
+        "shared-key: ${{ steps.older-rust-cache-key.outputs.key }}",
+        "save-if: \"false\"",
+    ] {
+        assert!(restore.contains(want), "action.yml: `{want}`");
+    }
+}
+
+/// Cargo takes the linker into every crate's fingerprint: a job that sets one of its own after the
+/// dependency cache is restored compiles every dependency again (the Windows test build did until
+/// 2026-12-24). So the setup action sets it for all of them, and both keys name it.
+#[test]
+fn every_windows_job_links_with_the_linker_the_dependency_cache_was_made_with() {
+    let github = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github");
+    let setup = std::fs::read_to_string(github.join("actions/setup/action.yml")).unwrap();
+    let set = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld";
+    let (before, after) = setup.split_once(set).expect("setup sets the linker");
+    assert!(!before.contains("Swatinem/rust-cache@"));
+    let keys: Vec<&str> = after
+        .lines()
+        .filter(|l| l.contains("shared-key:"))
+        .collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    for key in keys {
+        assert!(
+            key.ends_with("${{ steps.cargo-linker.outputs.suffix }}"),
+            "{key}"
+        );
+    }
+    for entry in std::fs::read_dir(github.join("workflows")).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("_MSVC_LINKER"), "{}", path.display());
+    }
+}
+
 /// Every run whose jobs pack what clang compiled (clang-objects.sh) must have noted before what
 /// it restored, or it packs nothing and `main`'s entry goes stale: trains, which are dispatched
 /// runs, packed nothing until 2026-12-23. Those runs write nothing to sccache's store, where only
-/// their own branch could read it.
+/// their own branch could read it, and neither do pull requests.
 #[test]
 fn a_queue_entry_and_a_train_note_clangs_objects_and_leave_sccaches_alone() {
     let read = |p: &str| {
@@ -213,8 +298,9 @@ fn a_queue_entry_and_a_train_note_clangs_objects_and_leave_sccaches_alone() {
     let goldens = read(".github/workflows/queue-goldens.yml");
     let pack = goldens.split("clang-objects.sh pack").next().unwrap();
     assert!(pack[pack.len() - 400..].contains(both));
-    assert!(setup
-        .contains("merge_group | workflow_dispatch) echo \"SCCACHE_GHA_RW_MODE=READ_ONLY\" ;;"));
+    assert!(setup.contains(
+        "merge_group | workflow_dispatch | pull_request) echo \"SCCACHE_GHA_RW_MODE=READ_ONLY\" ;;"
+    ));
 }
 
 /// `clang-objects.sh trim`: the objects compiled last stay, up to the limit, and nothing else in

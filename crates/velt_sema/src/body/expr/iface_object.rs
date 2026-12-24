@@ -716,6 +716,10 @@ impl FnCx<'_, '_> {
                 let unknown = self.cx.ty.error;
                 self.cx.ty.promise_rejecting(v, unknown)
             }
+            // With one, that is what the promise rejects with (`collect::sigs::promise_throws`).
+            (Some(throws), TyKind::Promise(v, e)) if e == self.cx.ty.never => {
+                self.cx.ty.promise_rejecting(v, throws)
+            }
             _ => m.ret,
         };
         self.fn_type_rest(params, ret, m.throws, m.rest)
@@ -774,6 +778,9 @@ impl FnCx<'_, '_> {
                     TyKind::Promise(w, f) if w == v => self.cx.ty.promise_rejecting(v, f),
                     _ => m.ret,
                 }
+            }
+            (Some(throws), TyKind::Promise(v, e), Some(_)) if e == self.cx.ty.never => {
+                self.cx.ty.promise_rejecting(v, throws)
             }
             _ => m.ret,
         };

@@ -1,5 +1,4 @@
-// A spread of a typed proxy (#823): its keys are what its traps list, which an object of a
-// fixed shape cannot follow yet.
+// A spread of a typed proxy (#823): its entries are what its traps list.
 type Props = { a: number; b: number };
 
 function main(): void {

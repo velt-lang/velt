@@ -19,6 +19,9 @@ impl Walk<'_, '_> {
             PatKind::Binding(l, _) => {
                 let n = self.local(*l);
                 self.g.unknown[n] = true;
+                if exact.is_none() {
+                    self.g.fn_fields.loosen(n);
+                }
                 if let Some(m) = from {
                     self.g.srcs[n].push((m, None));
                 }
@@ -37,11 +40,16 @@ impl Walk<'_, '_> {
             PatKind::Tuple(args) => args.iter().for_each(|a| self.bind_from(a, from, None)),
             PatKind::Adt { fields } => {
                 for (i, a) in fields {
-                    let exact = match self.cx.ty.kind(p.ty) {
-                        crate::hir::TyKind::Adt(d, _) => self.dyn_field(*d, *i),
+                    let holder = match self.cx.ty.kind(p.ty) {
+                        crate::hir::TyKind::Adt(d, _) => Some(*d),
                         _ => None,
                     };
+                    let exact = holder.and_then(|d| self.dyn_field(d, *i));
+                    let bound = self.binds(a);
                     self.bind_from(a, from, exact);
+                    if let (Some(d), Some((l, was_loose))) = (holder, bound) {
+                        self.bound_fn(l, was_loose, d, *i);
+                    }
                 }
             }
             PatKind::Array { elems, rest } => {
@@ -49,6 +57,7 @@ impl Walk<'_, '_> {
                 if let Some(l) = rest {
                     let n = self.local(*l);
                     self.g.unknown[n] = true;
+                    self.g.fn_fields.loosen(n);
                     self.g.opaque[n] = true;
                 }
             }

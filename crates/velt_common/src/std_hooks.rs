@@ -349,6 +349,9 @@ with_outside_hooks! {
     /// the counters on (`VELT_RC_STATS=1`) and a code of 0, what the static atomics hold goes
     /// first (the table's release); then the `rc stats:` report, and the quarantine's check.
     heap_end => lang_hooks_heap, "heapEnd", sig((i32, usize) -> void), lowered;
+    /// In such a build, after a block that stays to the program's end is made (a static string
+    /// box, velt_vir `str_box.rs`): the counters take it as freed.
+    heap_kept => lang_hooks_heap, "heapKept", sig(() -> void), lowered;
     /// `endProcess`'s calls in such a build (velt_opt `heap_calls`): the report and the check of
     /// `heapEnd`, then the exit.
     heap_exit => lang_hooks_heap, "heapExit", sig((i32) -> never), lowered;
@@ -579,9 +582,20 @@ with_outside_hooks! {
     array_view_len => lang_hooks_array_view, "arrayViewLen", sig(<A>(&ArrayView(A)) -> usize), lowered;
     /// Before a read of element `i` of a view: the mirror up to date up to `i`.
     array_view_sync_at => lang_hooks_array_view, "arrayViewSyncAt", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
+    /// Before a store over element `i` of a view: the mirror has a place for it, nothing read.
+    array_view_sync_set => lang_hooks_array_view, "arrayViewSyncSet", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
     /// At a conversion to a view type whose `TypeError` a `catch` takes: the elements not in the
     /// mirror yet converted; `undefined`, or the first failure's message.
     array_view_check => lang_hooks_array_view, "arrayViewCheck", sig(<A>(&mut ArrayView(A)) -> any), lowered;
+    /// `array_view_sync_at`, `array_view_sync_set` and `array_view_sync_len` there: whether every
+    /// element converted is of the view's type.
+    array_view_check_at => lang_hooks_array_view, "arrayViewCheckAt", sig(<A>(&mut ArrayView(A), usize) -> bool), lowered;
+    array_view_check_set => lang_hooks_array_view, "arrayViewCheckSet", sig(<A>(&mut ArrayView(A), usize) -> bool), lowered;
+    array_view_check_len => lang_hooks_array_view, "arrayViewCheckLen", sig(<A>(&mut ArrayView(A), bool) -> bool), lowered;
+    /// The message of the element that wasn't.
+    array_view_fault => lang_hooks_array_view, "arrayViewFault", sig(<A>(&mut ArrayView(A)) -> any), lowered;
+    /// The view stops at a number its integer type can't hold from here on (`velt_vir` `any_kept.rs`).
+    array_view_kept => lang_hooks_array_view, "arrayViewKept", sig(<A>(&mut ArrayView(A)) -> void), lowered;
     /// Before a change of a view's length (`push`, `pop`): the mirror of the original's length.
     array_view_sync_len => lang_hooks_array_view, "arrayViewSyncLen", sig(<A>(&mut ArrayView(A), bool) -> void), lowered;
     /// After a write of element `i` of a view: that element written back to the original.
@@ -645,10 +659,10 @@ with_outside_hooks! {
     json_write_proxy => lang_hooks_proxy_json, "jsonWriteProxy", sig((&mut StringBuilder, move any) -> bool);
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
-    any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, move any) -> bool);
+    any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, &any) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any` that may be a proxy, strict code: `""`, or the
     /// message of Node's `TypeError` the site throws (`proxy.rs`).
-    any_delete_checked_proxy => lang_hooks_proxy_delete, "anyDeleteCheckedProxy", sig((&any, move any) -> string);
+    any_delete_checked_proxy => lang_hooks_proxy_delete, "anyDeleteCheckedProxy", sig((&any, &any) -> string);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
     any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool);
     /// `Object.entries(o)` of an `any` that may be a proxy.
@@ -693,8 +707,6 @@ with_outside_hooks! {
     proxy_new_any => lang_hooks_proxy, "proxyNewAny", sig((move any, move any) -> any);
     /// `f.call(o)` of a class's method read through `any`: a proxy `o`'s `get` would run twice.
     proxy_call_check => lang_hooks_proxy, "proxyCallCheck", sig((&any) -> void);
-    /// `{ ...x }` of an object in a program that makes proxies: a typed proxy is not supported.
-    proxy_spread_check => lang_hooks_proxy, "proxySpreadCheck", sig((&any) -> void);
     /// `{ ...o }` of an `any` that may be a proxy: its enumerable own entries.
     spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), move any) -> void);
     /// `rest_any` in a program that loads `Proxy`.
@@ -712,7 +724,7 @@ mod fault_variants;
 mod on_demand;
 pub mod prebuilt;
 mod text_faults;
-pub use fault_variants::{fault_variant, FAULT_VARIANTS};
+pub use fault_variants::{fault_variant, refused_trap, FAULT_VARIANTS};
 pub use on_demand::*;
 pub use text_faults::{is_json_fault, is_text_fault, TEXT_FAULTS};
 

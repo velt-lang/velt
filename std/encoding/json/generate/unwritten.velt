@@ -1,0 +1,73 @@
+// velt/encoding/json (internal): the types whose values `JSON.stringify` doesn't write, functions and
+// symbols, for its generators (write.velt, replace.velt, check.velt).
+
+import { Model, Output, Type } from "velt/generate";
+
+/**
+ * Is a value of type `t` what JavaScript's `JSON.stringify` doesn't write: a function (one with
+ * properties, a class used as a value, a set of call signatures) or a symbol? As an object's member
+ * it is left out, as an array's element it is `null`.
+ */
+export function unwritten(t: Type): bool {
+  return t.kind == "function" || t.kind == "symbol" || t.classValue || callSignatureSet(t);
+}
+
+/**
+ * Is `t` the object type Velt holds a value of several call signatures as: fields `#0`, `#1`, …
+ * (names no source can write), one per signature, and `#fn`, the function they were made from?
+ */
+export function callSignatureSet(t: Type): bool {
+  const n = t.fields.length;
+  return t.kind == "object" && n > 1 && t.fields[0].name == "#0" && t.fields[n - 1].name == "#fn";
+}
+
+/** The members of union `t` that are `unwritten` (indexes into `arms`). */
+export function unwrittenArms(model: Model, t: Type): i64[] {
+  const out: i64[] = [];
+  for (let i: i64 = 0; i < (t.arms.length as i64); i++) {
+    if (unwritten(model.type(t.arms[i]))) {
+      out.push(i);
+    }
+  }
+  return out;
+}
+
+/** What an option holds, or `t` itself. */
+export function held(model: Model, t: Type): Type {
+  return t.kind == "option" ? model.type(t.args[0]) : t;
+}
+
+/** May a value of type `t` be `unwritten`: itself, in an option or as a union's member? */
+export function maybeUnwritten(model: Model, t: Type): bool {
+  const h = held(model, t);
+  return unwritten(h) || unwrittenArms(model, h).length > 0;
+}
+
+/**
+ * The condition under which the value of type `t` in the local `x` (`optional`: read from an `x?:`
+ * member, so it may be absent) is `unwritten`, or "" when it never is.
+ */
+export function unwrittenTest(
+  out: Output,
+  model: Model,
+  t: Type,
+  x: string,
+  optional: bool = false,
+): string {
+  if (!maybeUnwritten(model, t)) {
+    return "";
+  }
+  const h = held(model, t);
+  const some = optional || t.kind == "option" ? `${x} != null` : "true";
+  if (unwritten(h)) {
+    return some;
+  }
+  const u = out.fresh("u");
+  out.line(`let ${u} = false;`);
+  out.line(`if (${some}) {`);
+  for (const i of unwrittenArms(model, h)) {
+    out.line(`if (__arm(${x}, ${i})) { ${u} = true; }`);
+  }
+  out.line(`}`);
+  return u;
+}

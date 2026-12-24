@@ -5,8 +5,9 @@
 //! its variant (the same parameters and passing modes) throws it instead. A call of the function
 //! from a program's code, where the innermost `catch` of the calling function takes everything
 //! the variant throws (the `TypeError`, and a trap's errors it passes on), calls the variant:
-//! the error reaches that `catch`. No function's error type changes, and every other call is the
-//! code it was.
+//! the error reaches that `catch`. The `TypeError` of a refused write or `delete` also leaves a
+//! function that throws it, without a `catch` of its own (`FnLower::leaves_with_faults`). Every
+//! other call is the code it was.
 
 use velt_sema::hir::{self, DefId, TyId};
 
@@ -29,7 +30,9 @@ impl FnLower<'_, '_> {
         let variant = velt_common::std_hooks::fault_variant(name)?;
         let v = self.cx.std_hook_if_loaded(variant)?;
         let throws = self.cx.call_sig(self.cx.fn_def(v)).1?;
-        let to = self.innermost_catch()?;
+        let refuses = velt_common::std_hooks::refused_trap(name).is_some();
+        let leaves = || self.leaves_with_faults().filter(|_| refuses);
+        let to = self.innermost_catch().unwrap_or_else(leaves)?;
         if !self.takes_error(to, throws) || !self.same_modes(def, v) {
             return None;
         }
@@ -37,15 +40,16 @@ impl FnLower<'_, '_> {
     }
 
     /// The error type of the innermost `catch` of this function around this point (`finally`
-    /// blocks see the scopes their edge leaves out, `type_error_routed`'s search).
-    fn innermost_catch(&mut self) -> Option<TyId> {
+    /// blocks see the scopes their edge leaves out, `type_error_routed`'s search); `Some(None)`: one
+    /// that takes nothing, `None`: none.
+    fn innermost_catch(&self) -> Option<Option<TyId>> {
         let scopes = self.scopes.iter().enumerate().rev();
         let mut inside = scopes.filter(|(i, _)| !self.left_by_edge(*i));
         inside.find_map(|(_, s)| match &s.kind {
             ScopeKind::Try { ty, .. } => Some(Some(*ty)),
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,
-        })?
+        })
     }
 
     /// Do functions `a` and `b` take their parameters the same ways (the hook table holds both

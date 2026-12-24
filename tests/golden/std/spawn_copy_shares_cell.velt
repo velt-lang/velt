@@ -1,0 +1,41 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A spawned task gets a copy of what it is given: two closures that share a variable they
+// captured (a cell) share one variable in the copy too, as they do in the original, while
+// `main` keeps its own. A value reached twice in one copy is copied once.
+
+class Pair {
+  bump: () => number;
+  read: () => number;
+  constructor(bump: () => number, read: () => number) {
+    this.bump = bump;
+    this.read = read;
+  }
+}
+
+function make(start: number): Pair {
+  let n = start;
+  return new Pair(
+    (): number => {
+      n += 1;
+      return n;
+    },
+    (): number => n,
+  );
+}
+
+async function use(p: Pair): Promise<string> {
+  const a = p.bump();
+  const b = p.bump();
+  return `${a} ${b} ${p.read()}`;
+}
+
+async function main() {
+  const p = make(10);
+  p.bump();
+  const other = await spawn(use(p));
+  console.log("task", other);
+  console.log("main", p.bump(), p.read());
+}
+
+await main();

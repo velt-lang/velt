@@ -1,0 +1,10 @@
+Symbol(k)k nb d k k k k true Symbol(k) 5
+no nb d n n n s false n undefined
+no 2 d n n n 2 false n undefined
+no nb uundefined n n n ? false n undefined
+no nb d n n n ? false n undefined
+no nb d n n n ? false n undefined
+Symbol() nb d undefined undefined undefined - false Symbol() undefined
+Symbol(k) s 2
+A num 1 yes Symbol(q) undef undefined fn null obj 1 obj 2
+2 3 -1 s1 t end

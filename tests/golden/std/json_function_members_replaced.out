@@ -1,0 +1,36 @@
+{"n":1,"f":"f","z":null,"u":"u","s":"s","e":2} [{"n":1,"f":"f","z":null,"u":"u","s":"s","e":2}]
+
+n
+f
+q
+z
+u
+s
+e
+{"n":1,"z":null,"e":2}
+{"n":1,"f":null,"z":null,"e":2}
+{"f":"f"} {}
+{"f":"f","g":2}
+{"n":1,"f":"fn f","q":"fn q","z":null,"u":"fn u","s":"sy","e":2} {"f":"fn f","g":"fn g"} {"f":"fn f","g":2,"h":"fn h"}
+[{"x":1,"cb":"fn cb","a":"fn a"},{"x":1,"cb":"fn cb","a":"fn a","last":"fn last"}] {
+ "x": 1,
+ "cb": 5,
+ "a": 7,
+ "last": "l"
+}
+{"v":{"n":1,"f":"fn f","q":"fn q","z":null,"u":"fn u","s":"sy","e":2},"r":{"f":"fn f","g":"fn g"},"list":[{"x":1,"cb":"fn cb","a":"fn a"},{"x":1,"cb":"fn cb","a":"fn a","last":"fn last"}],"h":{"only":"fn only"},"g":["fn 0"]}
+{} {"f":"fn f"} {}
+{"1":4,"2":"fn 2","b":1,"a":"fn a"} {"1":4,"b":1}
+[{"a":"fn a","b":"fn b","d":"fn d"},{"b":null}]
+{"a":"a","b":"b","d":"d"} [{},{"b":null}]
+[{"a":"a","b":"b","c":4,"e":"e","f":"f"},{},{"b":null,"c":null,"f":null},{"c":"c"}]
+[{"a":"a","b":"b","c":4,"e":"e","f":"f"},{"a":"fn a","b":"fn b","c":"fn c","e":"fn e","f":"fn f"},{"b":null,"c":null,"f":null},{"c":"c"}] [{"a":"a","b":"b","c":4,"e":"e","f":"f"},{},{"b":null,"c":null,"f":null},{"c":"c"}]
+{}
+{"u":3}
+{"a":"a"} [{"a":"a","u":"fn u"}]
+[{"b":"1","f":"fn f","a":1},{"a":1,"f":"fn f","b":"1"},{"g":"fn g","f":"fn f","n":2,"b":"2"},{"f":"fn f","b":"3"}]
+[{"b":"1","f":"fn f","a":1},{"a":1,"f":"fn f","b":"1"},{"g":"fn g","f":"fn f","n":2,"b":"2"},{"f":"fn f","b":"3"}] [{"b":"1","a":1},{"a":1,"b":"1"},{"n":2,"b":"2"},{"b":"3"}]
+:object 0:object b:string f:function a:number 1:object a:number f:function b:string 2:object g:function f:function n:number b:string 3:object f:function b:string
+{"z":1,"f":"fn f"}
+ object
+d undefined

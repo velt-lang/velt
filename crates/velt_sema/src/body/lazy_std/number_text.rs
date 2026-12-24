@@ -104,3 +104,39 @@ pub(super) fn may_hold_float(
         .into_iter()
         .any(|p| may_hold_float(cx, p, seen, depth + 1))
 }
+
+/// May lowering's text or formatting glue for a value of type `t` print an integer: is it, or
+/// may it hold, anything but a float, a boolean, a string, a symbol, `undefined` or a function?
+/// An array prints its length past 100 elements, a map its size, a class its fields (and may
+/// be a subclass's instance), an enum its discriminant; `any` and a type parameter may hold
+/// anything.
+pub(super) fn may_print_int(cx: &mut Ctx, t: TyId) -> bool {
+    if let Some(&known) = cx.lazy.live.int_text.get(&t) {
+        return known;
+    }
+    // A recursive type comes back here through its children: no integer so far.
+    cx.lazy.live.int_text.insert(t, false);
+    let kind = cx.ty.kind(t).clone();
+    let may = match &kind {
+        TyKind::Float(_)
+        | TyKind::Bool
+        | TyKind::Str
+        | TyKind::Unit
+        | TyKind::Never
+        | TyKind::Error
+        | TyKind::Symbol
+        | TyKind::FnPtr { .. }
+        | TyKind::Closure(_)
+        | TyKind::Literal(hir::LitValue::Str(_) | hir::LitValue::Bool(_)) => false,
+        TyKind::Tuple(_)
+        | TyKind::Option(..)
+        | TyKind::Result(..)
+        | TyKind::Promise(..)
+        | TyKind::Shared(_) => {
+            (crate::types::contents(&kind).into_iter()).any(|c| may_print_int(cx, c))
+        }
+        _ => true,
+    };
+    cx.lazy.live.int_text.insert(t, may);
+    may
+}

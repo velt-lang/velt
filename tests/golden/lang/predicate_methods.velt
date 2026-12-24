@@ -1,0 +1,148 @@
+// Type predicates of methods and of `const` arrows narrow as those of functions do.
+abstract class Shape {
+  abstract kind(): string;
+  isRound(s: Shape): s is Round {
+    return s instanceof Round;
+  }
+}
+
+class Round extends Shape {
+  r = 2;
+  kind(): string {
+    return "r";
+  }
+}
+
+class Sq extends Shape {
+  side = 3;
+  kind(): string {
+    return "s";
+  }
+  area(o: Shape): number {
+    return this.isRound(o) ? o.r : super.isRound(o) ? 1 : 0;
+  }
+}
+
+console.log(new Sq().area(new Round()), new Sq().area(new Sq()));
+
+class Parser {
+  private ops = ["+", "-"];
+  private isOp(t: string): t is "+" | "-" {
+    return this.ops.includes(t);
+  }
+  run(ts: string[]): string {
+    let out = "";
+    for (const t of ts) {
+      if (this.isOp(t)) {
+        const o: "+" | "-" = t;
+        out += `<${o}>`;
+      } else {
+        out += t;
+      }
+    }
+    return out;
+  }
+  lie(t: string): t is "x" {
+    return true;
+  }
+  bad(t: string): string {
+    if (this.lie(t)) {
+      const x: "x" = t;
+      return x;
+    }
+    return "n";
+  }
+}
+
+const p = new Parser();
+console.log(p.run(["1", "+", "2"]), p.bad("x"));
+
+class Chk<T> {
+  constructor(private xs: T[]) {}
+  has(x: T | null): x is T {
+    return x !== null && this.xs.includes(x);
+  }
+  str(x: unknown): x is string {
+    return typeof x === "string";
+  }
+}
+
+const ck = new Chk<number>([1]);
+const uu: unknown = "abc";
+if (ck.str(uu)) {
+  console.log(uu.length);
+}
+console.log(ck.has(1));
+const isStr = (x: unknown): x is string => typeof x === "string";
+const isNum = (x: string | number): x is number => {
+  return typeof x === "number";
+};
+
+function d(x: string | number | null): string {
+  if (x === null) {
+    return "null";
+  }
+  if (isNum(x)) {
+    return x.toFixed(1);
+  }
+  return x.toUpperCase();
+}
+
+console.log(d(2), d("a"), d(null), isStr(uu) ? uu.length : 0);
+
+class As {
+  assertNum(x: string | number): asserts x is number {
+    if (typeof x !== "number") {
+      throw new Error("nan");
+    }
+  }
+}
+
+function t(a: As, x: string | number): number {
+  a.assertNum(x);
+  return x + 1;
+}
+
+console.log(t(new As(), 4));
+try {
+  t(new As(), "q");
+} catch (e) {
+  console.log(String(e));
+}
+
+interface Cat {
+  k: "cat";
+  meow: number;
+}
+
+interface Dog {
+  k: "dog";
+  bark: number;
+}
+
+type Pet = Cat | Dog;
+
+const isCat = (p: Pet): p is Cat => p.k === "cat";
+
+class Zoo {
+  isDog(p: Pet): p is Dog {
+    return p.k === "dog";
+  }
+  n(p: Pet): number {
+    return isCat(p) ? p.meow : p.bark;
+  }
+  m(p: Pet): number {
+    if (!this.isDog(p)) {
+      return p.meow * 10;
+    }
+    return p.bark * 10;
+  }
+}
+
+const z = new Zoo();
+console.log(
+  z.n({ k: "cat", meow: 1 }),
+  z.n({ k: "dog", bark: 2 }),
+  z.m({ k: "cat", meow: 1 }),
+  z.m({ k: "dog", bark: 2 }),
+);

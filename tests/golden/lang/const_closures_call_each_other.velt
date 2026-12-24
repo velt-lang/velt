@@ -29,8 +29,8 @@ function withLet(): number {
   return first + f(2);
 }
 
-// At module level the first needs its type written, with either kind of parameters
-// (errors/module_const_closures_call_each_other.velt).
+// At module level, the first with the constant's own type written
+// (module_const_closures_call_each_other.velt has them without).
 const top: (...xs: number[]) => number = (...xs: number[]): number =>
   xs[0] <= 0 ? 0 : later(xs[0] - 1) + 1;
 const later = (n: number): number => (n <= 0 ? 0 : top(n - 1) + 1);

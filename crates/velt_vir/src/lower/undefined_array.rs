@@ -51,7 +51,7 @@ impl Cx<'_> {
     pub(super) fn undefined_array_types(&mut self) -> Vec<TyId> {
         let hir = self.hir;
         let mut out = vec![];
-        for &(d, i) in hir.unset_fields.iter() {
+        for &(d, i) in hir.unset_fields().all() {
             let velt_sema::hir::Def::Adt(a) = hir.def(d) else {
                 continue;
             };
@@ -90,7 +90,7 @@ impl Cx<'_> {
     /// Is `t` an array whose values may be the `undefined` box: a boxed array (a view type too) of
     /// an unset field's type?
     pub(super) fn may_be_undefined_array(&mut self, t: TyId) -> bool {
-        !self.hir.unset_fields.is_empty()
+        !self.hir.unset_fields().is_empty()
             && matches!(self.kind(t), TyKind::Array(_))
             && self.boxed(t)
             && self.undefined_array_types().contains(&t)

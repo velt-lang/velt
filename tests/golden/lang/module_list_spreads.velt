@@ -1,0 +1,29 @@
+// The spreads of lists at the top level of imported modules, one in a cycle: lists of numbers,
+// booleans, literal types and tuples stopped the compiler.
+import {
+  CHARS,
+  DIRS,
+  ENTRIES,
+  FLAGS,
+  FROM_NAMES,
+  fromCycle,
+  Holder,
+  ITEMS,
+  LISTS,
+  MAYBE,
+  NESTED,
+  NUMBERS,
+  PAIRS,
+  TABLE,
+  WORDS,
+} from "./_module_list_spreads/lists";
+
+console.log(NUMBERS.join(), FROM_NAMES.join(), DIRS.join());
+console.log(PAIRS, FLAGS, WORDS, ITEMS);
+console.log(LISTS, MAYBE, CHARS, ENTRIES, NESTED);
+console.log(TABLE, Holder.shared, new Holder().own, fromCycle());
+const awaited: number[] = [...(await Promise.resolve([4, 5])), ...NUMBERS];
+console.log(awaited);
+PAIRS[0][1] = 5;
+PAIRS.push(["c", 3]);
+console.log(PAIRS, ENTRIES);

@@ -1,0 +1,4 @@
+array_differing_objects_errors.velt:3:27: error: cannot find `undefinedName` in this scope
+array_differing_objects_errors.velt:6:14: error: cannot find `nope` in this scope
+array_differing_objects_errors.velt:8:47: error: no field `y` on type `{ x: f64 }`
+array_differing_objects_errors.velt:10:6: error: no field `zz` on type `{ x?: f64; y?: f64 }`

@@ -20,7 +20,13 @@ impl FnLower<'_, '_> {
         if a == b {
             return None;
         }
-        let k = self.cx.hir.upcasts.get(&a)?.iter().position(|&t| t == b)?;
+        let k = self
+            .cx
+            .hir
+            .upcasts()
+            .get(&a)?
+            .iter()
+            .position(|&t| t == b)?;
         let n = self.cx.upcast_base(a);
         Some(n + k as i128)
     }
@@ -41,7 +47,7 @@ impl super::Cx<'_> {
     /// methods of its implementations, which all have the same).
     pub(super) fn upcast_base(&self, iface: velt_sema::hir::DefId) -> i128 {
         self.hir
-            .impls
+            .all_impls()
             .iter()
             .find(|i| i.iface == iface)
             .map_or(0, |i| i.methods.len() as i128)

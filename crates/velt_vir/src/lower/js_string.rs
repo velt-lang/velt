@@ -111,7 +111,7 @@ impl FnLower<'_, '_> {
         // Another object, a `Proxy` too, as the element's type is written (`[object Object]`).
         let tag = self.object_tag(ty);
         self.push_view_text(buf, place, false, &mut |lw| match tag {
-            Some(tag) => lw.push_text(buf, tag),
+            Some(tag) => lw.push_tagged(buf, place, ty, tag),
             None => lw.push_js_string(buf, place, ty),
         });
         self.goto(done);
@@ -148,8 +148,11 @@ impl FnLower<'_, '_> {
         if !self.dead() {
             self.goto(done);
         }
+        // `other` is lowered twice, and takes the hint when it writes the object.
+        let hint = self.concat_hint;
         for b in [not_view, plain] {
             self.switch_to(b);
+            self.concat_hint = hint;
             other(self);
             self.goto(done);
         }
@@ -277,7 +280,7 @@ impl FnLower<'_, '_> {
                 .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
             _ => false,
         };
-        if self.prelude_record(ty).is_some() && self.cx.hir.null_proto_records {
+        if self.prelude_record(ty).is_some() && self.cx.hir.null_proto_records() {
             // A record made by `Object.create(null)` has no `toString` or `valueOf`: Node's
             // `TypeError` (its map is marked, std/prelude/map.velt `[RECORD_MARK_NULL_PROTO]`).
             let map_ty = self.cx.adt_field_tys(ty)[0];
@@ -429,9 +432,13 @@ const PRELUDE_ERROR: &str = velt_common::std_item!(prelude_error, "Error");
 impl super::Cx<'_> {
     /// The prelude's `Error` class, if the program has it.
     pub(super) fn prelude_error(&mut self) -> Option<hir::DefId> {
+        crate::lower::record::answer("prelude_error", (), || self.find_prelude_error())
+    }
+
+    fn find_prelude_error(&mut self) -> Option<hir::DefId> {
         let hir = self.hir;
         *self.prelude_error.get_or_insert_with(|| {
-            (0..hir.defs.len() as u32)
+            (0..hir.all_defs().len() as u32)
                 .map(hir::DefId)
                 .find(|&d| matches!(hir.def(d), hir::Def::Adt(a) if a.name == PRELUDE_ERROR))
         })

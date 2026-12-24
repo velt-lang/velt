@@ -10,6 +10,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::union_array_view::BOTH_KINDS;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, TyId, TyKind, UseMode};
 
@@ -25,7 +26,7 @@ impl FnCx<'_, '_> {
         let Some(members) = self.cx.union_members(recv.ty) else {
             return Err(recv);
         };
-        let live: Vec<TyId> = match self.narrowed_variants(&recv) {
+        let live: Vec<TyId> = match self.typed_variants(&recv) {
             Some(vs) => vs.iter().map(|&v| members[v as usize]).collect(),
             None => members,
         };
@@ -60,6 +61,17 @@ impl FnCx<'_, '_> {
         let pick = self
             .cx
             .pick_iface(first, vec![name.to_string()], false, self.module, span);
+        // A class that doesn't implement it has its own method called
+        // ([`Self::union_member_call`]): where the program makes a `Proxy`, it would convert as a
+        // view (`assignable_view`), which has no method to call.
+        if let TyKind::Dyn(d, _) = *self.cx.ty.kind(pick) {
+            let own = |s: &mut Self, m: TyId| {
+                s.cx.class_of(m).is_some() && s.cx.find_impl(m, d).is_none()
+            };
+            if live.iter().any(|&m| own(self, m)) {
+                return Err(recv);
+            }
+        }
         self.union_to_common(recv, pick)
     }
 
@@ -120,7 +132,7 @@ impl FnCx<'_, '_> {
         let Some(members) = self.cx.union_members(recv.ty) else {
             return Err(recv);
         };
-        let narrowed = self.narrowed_variants(&recv);
+        let narrowed = self.typed_variants(&recv);
         let live: Vec<TyId> = match &narrowed {
             Some(vs) => vs.iter().map(|&v| members[v as usize]).collect(),
             None => members,
@@ -133,12 +145,17 @@ impl FnCx<'_, '_> {
             .iter()
             .filter(|&&m| self.cx.class_of(m).is_some())
             .count();
+        // `includes`, `slice` … of a `string | T[]` (`union_array_view.rs`).
+        let listed = !getter
+            && BOTH_KINDS.contains(&prop.name.as_str())
+            && self.indexed_union_elems(&recv).is_some();
         let spread = args
             .iter()
             .any(|a| matches!(a.kind, ast::ExprKind::Spread(_)));
         // A getter only when every member is a class (`(s as Set<T> | Map<K, V>).size`).
         let getter_ok = !getter || classes == live.len();
-        if !getter_ok || classes == 0 || spread || !live.iter().all(|&m| has(self, m)) {
+        let all = listed || classes > 0 && live.iter().all(|&m| has(self, m));
+        if !getter_ok || spread || !all {
             return Err(recv);
         }
         let mut stmts = vec![];
@@ -200,7 +217,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `h` as a value a temporary can own: a share of a place (which keeps its value).
-    fn owned_operand(&mut self, h: hir::Expr) -> hir::Expr {
+    pub(super) fn owned_operand(&mut self, h: hir::Expr) -> hir::Expr {
         let mut h = match self.cx.is_copy(h.ty) {
             true => h,
             false => self.share_if_place(h),

@@ -100,7 +100,7 @@ impl FnLower<'_, '_> {
     /// A value of the C-like or string enum `t` (its `I64` discriminant `v`) boxed into `out` as
     /// JavaScript holds it (#1266): a numeric member as its number, a string member as its
     /// string, as sema converts a concrete enum (`enum_to_dynamic`).
-    fn any_enum_into(&mut self, v: Operand, t: TyId, out: &Place) {
+    pub(super) fn any_enum_into(&mut self, v: Operand, t: TyId, out: &Place) {
         let TyKind::Adt(d, _) = self.cx.kind(t) else {
             return self.any_box_into(v, t, out);
         };

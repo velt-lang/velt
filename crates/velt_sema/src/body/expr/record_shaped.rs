@@ -23,10 +23,12 @@ use crate::hir::{self, Callee, ExprKind as H, Intrinsic, Lit, StmtKind as S, TyI
 /// hash probe up to 8 keys and loses at 16 (bench/records/shape_scan.velt).
 pub(crate) const SHAPE_MAX: usize = 8;
 
-/// The fewest keys a literal's shape has: a smaller literal turned into a map (by a function it
-/// is passed to, which `record_writes` doesn't see) cost half again as much as the map, and its
-/// reads gain little (bench/records/grow_call2.velt).
-pub(crate) const SHAPE_MIN: usize = 3;
+/// The fewest keys a literal's shape has: one. A key a function it is passed to adds (which
+/// `record_writes` doesn't see) goes last in the record's own shape, while the shape has room
+/// (std `recordShapedAppend`), so a small literal that grows costs no map
+/// (bench/records/grow_call2.velt); JSX props of one or two keys stay shaped through the runtime's
+/// spreads and rest patterns (bench/records/spread_rest.velt).
+pub(crate) const SHAPE_MIN: usize = 1;
 
 impl FnCx<'_, '_> {
     /// The literal `props` of the program's code that `stmts` builds as a record of type `ty`

@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{AdtKind, Def, TyId, TyKind};
 
 use super::parts_of;
+use crate::lower::whole::Whole;
 use crate::lower::Cx;
 use crate::tests::std_src::check_src;
 
@@ -143,7 +144,7 @@ fn written(dice: &mut Dice, depth: usize) -> String {
 /// The types of `src`, as lowering has them, with their spellings.
 fn spelled<R>(src: &str, use_them: impl FnOnce(&mut Cx, Vec<(TyId, String)>) -> R) -> R {
     let hir = check_src(&format!("{src}function main() {{}}\n"));
-    let mut cx = Cx::new(&hir, hir.types.clone(), Default::default());
+    let mut cx = Cx::new(Whole::new(&hir), hir.types.clone(), Default::default());
     let mut all: Vec<TyId> = (0..hir.types.len() as u32)
         .map(TyId)
         .filter(|&t| !cx.mentions_params(t))

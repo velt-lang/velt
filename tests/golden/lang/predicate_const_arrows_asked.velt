@@ -1,0 +1,32 @@
+// Guards held by a constant narrow parameters and fields where the program needs it; one that takes
+// more than its type says changes nothing where it does not.
+const isNum = (x: string | number): x is number => typeof x === "number";
+const v: string | number = [4][0];
+if (isNum(v)) {
+  console.log(v + 1);
+}
+
+function f(a: string | number): number {
+  return isNum(a) ? a + 1 : 0;
+}
+
+console.log(f(3), f("x"));
+const lies = (x: string | number): x is number => true;
+
+function g(a: string | number): string {
+  return lies(a) ? `n${a}` : "no";
+}
+
+console.log(g("text"), g(1));
+
+class C {
+  constructor(public w: string | number) {}
+  m(): number {
+    return isNum(this.w) ? this.w * 2 : -1;
+  }
+}
+
+console.log(new C(4).m(), new C("q").m());
+const u: unknown = "abc";
+const isS = (x: unknown): x is string => typeof x === "string";
+console.log(isS(u) ? u.length : 0);

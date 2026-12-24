@@ -1,6 +1,5 @@
 // #220: only an interface method with a body (a default) can be `async`; a method without one
-// declares that it returns a promise. An async default returns a `Promise`, and an
-// implementation overriding a default whose promise can reject must itself be `async`.
+// declares that it returns a promise. An async default returns a `Promise`.
 class E extends Error {}
 
 interface A {

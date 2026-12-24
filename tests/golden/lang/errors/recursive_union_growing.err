@@ -1,0 +1,2 @@
+recursive_union_growing.velt:13:27: error: `Grow<T>` refers to itself at a growing type argument (`Grow<T[]>`), so a value of `{ v: f64; next: { end: true } | Grow | null } | { end: true }` cannot be compiled
+recursive_union_growing.velt:9:13: error: `Next<T>` refers to itself at a growing type argument (`Next<T[]>`), so `JSON.stringify` cannot write it

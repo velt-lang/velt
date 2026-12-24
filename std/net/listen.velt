@@ -40,11 +40,19 @@ export type ListenOptions = {
    * `EADDRINUSE`. Ignored where the OS has no such option (Windows) and under `velt dev`.
    */
   reusePort?: bool;
+  /**
+   * With `reusePort`: only where no other listener has the port, one that shares it included
+   * (`EADDRINUSE`). The first of a server's listeners sets it, so the server doesn't join the
+   * port of another program of the same user.
+   */
+  exclusive?: bool;
 };
 
 /** Listens on "host:port" (port 0 picks a free port; read it back from `.port`). */
 export async function listen(addr: string, opts?: ListenOptions): Promise<TcpListener> {
-  const handle = unwrapIo(await tcpListen(addr, opts?.reusePort ?? false));
+  const handle = unwrapIo(
+    await tcpListen(addr, opts?.reusePort ?? false, opts?.exclusive ?? false),
+  );
   return { port: tcpListenerPort(handle), handle: handle };
 }
 

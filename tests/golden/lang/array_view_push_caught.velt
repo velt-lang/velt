@@ -1,0 +1,76 @@
+// A `push` or `pop` through an array view that converts a value of the original that is not of the
+// view's type (the one popped, or the first while the view has read none) throws a `TypeError` to
+// the `catch` of its function, and nothing is pushed (#5314). Node has no such error. One at another
+// index stops neither.
+// check: no leaks
+type T = { v: number };
+
+function push(a: any[], x: T): string {
+  const xs = a as T[];
+  if (a.length > 1) {
+    a[1] = 42;
+  }
+  try {
+    xs.push(x);
+    return "pushed " + a.length + " " + xs[a.length - 1].v;
+  } catch (e) {
+    return `caught ${e instanceof TypeError} ${a.length} ${x.v}`;
+  }
+}
+
+console.log(push([{ v: 1 }, { v: 2 }], { v: 9 }), push([{ v: 1 }], { v: 8 }), push([], { v: 7 }));
+
+function two(a: any[]): string {
+  const xs = a as string[];
+  a[0] = 5;
+  try {
+    xs.push("long enough text " + a.length, "b");
+    return "ok";
+  } catch (e) {
+    return "caught " + a.length;
+  }
+}
+
+console.log(two(["x"]));
+
+function nums(a: any[]): string {
+  const xs = a as number[];
+  a[0] = "s";
+  try {
+    xs.push(4);
+    return "ok";
+  } catch {
+    a[0] = 1;
+    xs.push(5);
+    return a.join() + xs.join("+");
+  }
+}
+
+console.log(nums([1, 2]));
+
+function pop(a: any[], bad: i32): string {
+  const xs = a as T[];
+  a[bad] = null;
+  try {
+    const p = xs.pop();
+    return "popped " + p?.v;
+  } catch (e) {
+    return "pop caught " + a.length;
+  }
+}
+
+console.log(pop([{ v: 1 }, { v: 2 }], 1), pop([{ v: 1 }, { v: 2 }], 0));
+
+async function later(a: any[]): Promise<string> {
+  const xs = a as T[];
+  a[0] = true;
+  try {
+    await null;
+    xs.push({ v: 3 });
+    return "ok";
+  } catch (e) {
+    return "async caught " + a.length;
+  }
+}
+
+console.log(await later([{ v: 1 }]));

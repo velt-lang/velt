@@ -59,6 +59,30 @@ macro_rules! with_weak_hooks {
             /// A `weak T` field's or variable's reference to `(slot)` given up.
             weak_slot_drop => lang_hooks_weak, "weakSlotDrop", sig((usize) -> void), lowered,
                 constructs(Weak), prebuilt;
+            // cycles.velt: the cycle collector (#3119; design/cycles.md "The collector", rt_abi.md
+            // "Cycle collector"), a prebuilt object.
+            /// A tracked object in no set released and still shared: `(obj, descriptor)` joins the
+            /// running owner's set. It never collects.
+            cycle_adopt => lang_hooks_cycles, "cycleAdopt", sig((usize, usize) -> void), lowered,
+                constructs(Cycles), prebuilt;
+            /// The collection a safe point found due (cycles_due.velt).
+            cycle_collect_due => lang_hooks_cycles, "cycleCollectDue", sig(() -> void), prebuilt;
+            /// The normal end, module state dropped: the root set outside every task collected.
+            cycles_exit => lang_hooks_cycles, "cyclesExit", sig(() -> void), lowered,
+                constructs(Cycles), prebuilt;
+            /// The program's descriptor table: `(at, n, slots)`, `n` pairs `(trace glue,
+            /// descriptor)`, and the program's word for the address of the tracked objects' slots.
+            cycle_table_set => lang_hooks_cycles, "cycleTableSet",
+                sig((usize, usize, usize) -> void), lowered, constructs(Cycles), prebuilt;
+            // cycles_due.velt: compiled with the program, which inlines the test.
+            /// Before a `new` of a tracked class in the program's code: a due collection runs.
+            cycle_safepoint => lang_hooks_cycles_due, "cycleSafepoint", sig(() -> void), lowered,
+                constructs(Cycles);
+            /// Around code of the program a drop runs: no collection starts in between.
+            cycle_hold => lang_hooks_cycles_due, "cycleHold", sig(() -> void), lowered,
+                constructs(Cycles);
+            cycle_unhold => lang_hooks_cycles_due, "cycleUnhold", sig(() -> void), lowered,
+                constructs(Cycles);
             // fn_props.velt: the properties of function values (#924, #2196; rt_abi.md
             // "Function properties"), keyed by the function's environment (`env`), in a
             // program that writes through `any` (velt_vir `any_fn_props.rs`).

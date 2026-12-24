@@ -73,7 +73,7 @@ impl FnCx<'_, '_> {
         }
         // No result type written or expected: the yield type is inferred (`yield_infer`).
         if sig.ret.is_none() && self.expected_gen_result(exp, sig.is_async) == self.cx.ty.unit {
-            let declared = sig.throws.as_ref().map(|t| self.resolve(t));
+            let declared = sig.throws.as_ref().map(|t| self.resolve_error(t));
             let unit = self.cx.ty.unit;
             return self.gen_closure(d, (unit, unit), declared, true, span);
         }
@@ -90,7 +90,7 @@ impl FnCx<'_, '_> {
         let Some((t, e, written)) = crate::collect::expr_result_args(self.cx, ret, sig) else {
             return self.error_expr(span);
         };
-        let mut declared = sig.throws.as_ref().map(|t| self.resolve(t));
+        let mut declared = sig.throws.as_ref().map(|t| self.resolve_error(t));
         if written {
             declared = self.cx.join_errors(declared, Some(e));
         }
@@ -217,7 +217,10 @@ impl FnCx<'_, '_> {
             .as_ref()
             .or(sig.ret.as_ref())
             .map_or(span, |t| t.span);
+        // As a closure's (`closure_in`): the functions it calls run when it does.
+        self.cx.fn_value_depth += 1;
         let err = self.closure_error(def, declared, &frame, clause);
+        self.cx.fn_value_depth -= 1;
         let never = self.cx.ty.never;
         let result = self.cx.with_generator_error(ret, err.unwrap_or(never));
         let fn_ty = self.cx.ty.intern(TyKind::FnPtr {

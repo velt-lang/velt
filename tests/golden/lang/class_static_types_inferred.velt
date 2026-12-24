@@ -1,0 +1,19 @@
+// Static fields without a type have their checked initializer's, as constants do (#774).
+function point(x: number, y: number) {
+  return { x, y };
+}
+
+class D {
+  static readonly ORIGIN = point(0, 0);
+  static defaults = { a: 1, b: "z" };
+  static fn = (x: number) => x * 2;
+  static count = Math.max(3, 4);
+  static twice = D.count * 2;
+  static reg = new Map([["k", 1]]);
+}
+
+D.defaults.a++;
+D.count++;
+D.fn = (x) => x + 0.5;
+D.reg.set("z", 3);
+console.log(D.ORIGIN, D.defaults, D.fn(3), D.count, D.twice, D.reg);

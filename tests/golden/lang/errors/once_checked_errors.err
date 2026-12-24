@@ -1,0 +1,4 @@
+once_checked_errors.velt:3:23: error: mismatched types
+once_checked_errors.velt:9:18: error: mismatched types
+once_checked_errors.velt:16:25: error: mismatched types
+once_checked_errors.velt:31:18: error: mismatched types

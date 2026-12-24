@@ -5,7 +5,7 @@ use velt_common::{Diagnostic, Span};
 use super::constant::plain_op;
 use super::{Builder, Val, R};
 use crate::gpu::fold::{self, Folded, NoValue};
-use crate::gpu::ir::{BinOp, Expr, Lit, Ty, UnOp};
+use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, TextureOp, Ty, UnOp};
 use crate::hir;
 
 impl Builder<'_, '_> {
@@ -46,7 +46,13 @@ impl Builder<'_, '_> {
     pub(super) fn binary(&mut self, op: hir::BinOp, a: Val, b: Val, span: Span) -> R<Val> {
         use hir::BinOp as B;
         match (op, a.ty) {
-            (B::Pow, _) => return Err(self.refuse("uses `**`", span)),
+            (_, Ty::Struct(_)) => {
+                return Err(self.refuse_with("compares whole structs", span, |d| {
+                    d.with_note("compare their fields")
+                }))
+            }
+            (B::Pow, Ty::F32) => return self.power(a, b, span),
+            (B::Pow, _) => return Err(self.refuse("uses `**` on whole numbers", span)),
             // Shifted without its sign, the result taken as before.
             (B::UShr, Ty::I32) => {
                 let bits = self.convert(Ty::U32, a, span)?;
@@ -83,6 +89,12 @@ impl Builder<'_, '_> {
             (Some(x), Some(y)) => fold::binary(op, x, y),
             _ => None,
         };
+        if op == BinOp::Rem && a.ty == Ty::I32 {
+            return match folded {
+                Some(Ok(f)) => self.lit(f.value, span),
+                _ => Ok(self.signed_rest(a, b)),
+            };
+        }
         let (a, b) = (Box::new(a.e), Box::new(b.e));
         let made = match (op, ty) {
             // No `&` and `|` of a `bool` where one isn't evaluated: neither has an effect.
@@ -100,7 +112,38 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn division_by_zero(&mut self, span: Span) -> super::Reported {
+    /// `a % b` with a sign, as `a - b * (a / b)`: some graphics cards give another number for `%`
+    /// where one of the two is below 0, as the instruction WGSL's compilers use for it says nothing
+    /// of that case. By 0 it is 0, as WGSL's.
+    fn signed_rest(&mut self, mut a: Val, mut b: Val) -> Val {
+        for v in [&mut a, &mut b] {
+            if let (Expr::Unary(..), Some(known)) = (&v.e, v.known) {
+                v.e = Expr::Lit(known);
+            }
+            if !matches!(v.e, Expr::Var(_) | Expr::Lit(_) | Expr::Const(_)) {
+                let at = self.f.out.len();
+                self.keep(v, at);
+            }
+        }
+        let two = |op, a: &Expr, b: Expr| Expr::Binary(op, Box::new(a.clone()), Box::new(b));
+        let times = two(BinOp::Mul, &b.e, two(BinOp::Div, &a.e, b.e.clone()));
+        let rest = two(BinOp::Sub, &a.e, times);
+        let e = match b.known {
+            Some(_) => rest,
+            None => {
+                let zero = Expr::Lit(Lit::I32(0));
+                let by_zero = two(BinOp::Eq, &b.e, zero.clone());
+                Expr::Select(Box::new([by_zero, zero, rest]))
+            }
+        };
+        Val {
+            e,
+            ty: Ty::I32,
+            known: None,
+        }
+    }
+
+    pub(super) fn division_by_zero(&mut self, span: Span) -> super::Reported {
         let d = Diagnostic::error("this divides a whole number by zero", span).with_note(
             "it stops the program on the processor, and has no meaning on the graphics card",
         );
@@ -134,15 +177,50 @@ impl Builder<'_, '_> {
             Expr::Const(c) => self.program.consts[c.0].ty,
             Expr::Var(v) => self.f.vars[v.0].ty,
             Expr::Elem(Array::Const(c), _) => self.program.consts[c.0].ty,
-            Expr::Elem(Array::Buffer(b), _) => super::buffer_ty(self.cx, *b),
+            Expr::Elem(Array::Buffer(b), _) => self.program.buffers[b],
             Expr::Len(_) => Ty::U32,
             Expr::Unary(_, x) => self.expr_ty(x),
-            Expr::Binary(op, a, _) => match op.compares() {
-                true => Ty::Bool,
-                false => self.expr_ty(a),
+            Expr::Binary(op, a, b) => match (op.compares(), self.expr_ty(a)) {
+                (true, Ty::Vec(n) | Ty::Ints(n)) => Ty::Bools(n),
+                (true, _) => match self.expr_ty(b) {
+                    // `k < v`, a number for all parts.
+                    Ty::Vec(n) | Ty::Ints(n) => Ty::Bools(n),
+                    _ => Ty::Bool,
+                },
+                // A number or a matrix times a vector is one.
+                (_, Ty::F32 | Ty::I32 | Ty::Mat(_)) => self.expr_ty(b),
+                (_, ty) => ty,
             },
             Expr::Convert(ty, _) | Expr::Bits(ty, _) => *ty,
+            Expr::Make(s, _) => Ty::Struct(*s),
+            Expr::Field(_, s, k) => self.program.structs[s.0].fields[*k as usize].1,
             Expr::Select(xs) => self.expr_ty(&xs[1]),
+            Expr::Builtin(f, xs) => match f {
+                Builtin::Equal | Builtin::Any | Builtin::All => Ty::Bool,
+                Builtin::Dot | Builtin::Length | Builtin::Distance => Ty::F32,
+                // `mix(a, b, t)` and `max(a, b)` give what they take.
+                _ => self.expr_ty(&xs[0]),
+            },
+            Expr::Vec(n, _) => Ty::Vec(*n),
+            Expr::Mat(n, _) => Ty::Mat(*n),
+            Expr::Column(x, _) => match self.expr_ty(x) {
+                Ty::Mat(n) => Ty::Vec(n),
+                ty => ty,
+            },
+            Expr::Load(t, _) | Expr::Store(t, _) => *t,
+            Expr::Ints(n, _) => Ty::Ints(*n),
+            Expr::Bools(n, _) => Ty::Bools(*n),
+            Expr::Texture(op, ..) => match op {
+                TextureOp::Sample | TextureOp::SampleLevel | TextureOp::Load => Ty::Vec(4),
+                TextureOp::Size => Ty::Ints(2),
+            },
+            Expr::Part(x, _, n) => match (self.expr_ty(x), n) {
+                (Ty::Ints(_), 1) => Ty::I32,
+                (Ty::Bools(_), 1) => Ty::Bool,
+                (Ty::Ints(_), n) => Ty::Ints(*n),
+                (_, 1) => Ty::F32,
+                (_, n) => Ty::Vec(*n),
+            },
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),
         }
     }

@@ -4,9 +4,10 @@
 //!
 //! - `any`, `unknown`: every value;
 //! - `boolean`, `string`, `symbol`: a value of that type;
-//! - a number type: a number. An integer type inside another type (a union's member, an array's
-//!   element) takes only a number it holds exactly; a field of one is asked by its write
-//!   (`any_set_value`), which stops with the `TypeError`;
+//! - a number type: a number. An integer type that is a union's member takes only a number it holds
+//!   exactly; a field of one is asked by its write (`any_set_value`), which stops with the
+//!   `TypeError`, and an array's element or a record's entry by the read that reaches it
+//!   (any_kept.rs), which does the same;
 //! - a literal type: that value; an enum: the string or number of one of its members;
 //! - `T | null`, `T | undefined`: that nothing, or what `T` takes;
 //! - a union: what one of its members takes; a number its integer member doesn't hold stops the
@@ -43,6 +44,8 @@ pub(super) enum Fits {
     Field,
     /// A type inside another one.
     Inner,
+    /// An array's element, a record's entry: as `Inner`, any number for an integer type.
+    Item,
     /// A value of the type itself, its number type aside: no conversion of an object, an array or
     /// a function (the value sent into a generator).
     Own,
@@ -78,14 +81,14 @@ impl FnLower<'_, '_> {
         }
         if self.cx.is_union(t) {
             let member = match ask {
-                Fits::Own => Fits::Own,
+                Fits::Own | Fits::Item => ask,
                 _ => Fits::Inner,
             };
             for (_, pt) in self.fit_order(t) {
                 self.when_fits(vp, pt, member, yes);
             }
             // A number none of them holds goes to the write too, which stops with the `TypeError`.
-            if ask == Fits::Field && self.union_integer(t).is_some() {
+            if ask == Fits::Field && !self.union_integers(t).is_empty() {
                 let desc = Operand::Copy(proj(vp, Proj::Field(1)));
                 self.when_tag(&desc, TAG_NUMBER, yes);
             }
@@ -268,7 +271,7 @@ impl FnLower<'_, '_> {
         self.count_loop(k, len, |lw, k| {
             let p = lw.elem_place(&arr, k, any);
             let next = lw.new_block();
-            lw.when_fits(&p, e, Fits::Inner, next);
+            lw.when_fits(&p, e, Fits::Item, next);
             lw.assign(
                 ok.clone(),
                 Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
@@ -298,7 +301,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Goes to `yes` when the `any` at `vp` holds the value of the literal `l`.
-    fn when_literal(&mut self, vp: &Place, l: &LitValue, yes: BlockId) {
+    pub(super) fn when_literal(&mut self, vp: &Place, l: &LitValue, yes: BlockId) {
         let desc = Operand::Copy(proj(vp, Proj::Field(1)));
         let data = Operand::Copy(proj(vp, Proj::Field(0)));
         let (test, no) = (self.new_block(), self.new_block());
@@ -404,11 +407,7 @@ impl FnLower<'_, '_> {
     pub(super) fn fit_value(&mut self, p: &Place, t: TyId) -> Operand {
         let any = self.cx.any_ty();
         if !self.fit_only(t) {
-            let outer = self.any_write;
-            self.any_write = self.integer_number(t);
-            let v = self.any_unbox(p, any, t);
-            self.any_write = outer;
-            return v;
+            return self.any_unbox_written(p, t);
         }
         let vt = self.cx.ty(t);
         let done = self.new_block();

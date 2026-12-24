@@ -1,0 +1,16 @@
+// A `TypeError` of a member read of `null` through `any` that a `catch` throws again, with no
+// other `catch` around it, ends the program as in Node: the `catch` and the `finally` run first
+// (#5742).
+function read(z: any): string {
+  const held = "h" + String(z);
+  try {
+    return "" + z.q;
+  } catch (e) {
+    console.log("caught", (e as Error).message, held);
+    throw e;
+  } finally {
+    console.log("finally");
+  }
+}
+console.log(read({ q: 1 }));
+console.log(read(null));

@@ -89,11 +89,12 @@ const TYPE_SETS: [Option<&str>; 8] = [
 ];
 
 /// Likewise for [`CountedSeed::defs`].
-const DEF_SETS: [&str; 4] = [
+const DEF_SETS: [&str; 5] = [
     "counted",
     "counted (recursive)",
     "carrying its `any` table",
     "counted under an `RwLock`",
+    "cycle-capable (released through the cycle collector)",
 ];
 
 /// Likewise for [`CountedSeed::unseeded_types`] and [`CountedSeed::unseeded_defs`].
@@ -261,8 +262,10 @@ impl Cx<'_> {
             weak_roots,
             weak,
             weak_object,
-            // Not seeded: found again by each lowering from its own facts.
-            cycles: _,
+            // Seeded by its class hierarchies, which the allocation, release and free of a tracked
+            // class read (`Cx::tracked_class`): the rest no code reads (`ClosedCycles`). None
+            // where the build didn't compute the set.
+            cycles,
             // Not seeded: found again from each lowering's closures, like the weak sets.
             env_traced: _,
             weak_envs: _,
@@ -335,6 +338,7 @@ impl Cx<'_> {
                 defs(&mut recursive.all()),
                 defs(&mut dyn_to_any.all()),
                 defs(&mut lock_roots.all()),
+                defs(&mut cycles.0.iter().flat_map(|c| c.walked.iter())),
             ],
             flags: flags.to_vec(),
             any_call_keys: any_call_keys.all().cloned().collect(),
@@ -354,7 +358,9 @@ impl Cx<'_> {
             .filter(|&i| !stale.get(i).copied().unwrap_or(true))
             .map(|i| self.type_key(TyId(i as u32)))
             .collect();
-        known.extend((0..self.hir.defs.len()).filter_map(|i| self.seed_def_name(DefId(i as u32))));
+        known.extend(
+            (0..self.hir.all_defs().len()).filter_map(|i| self.seed_def_name(DefId(i as u32))),
+        );
         known
     }
 
@@ -370,7 +376,7 @@ impl Cx<'_> {
                 (self.type_key(t), t)
             })
             .collect();
-        let defs: FxHashMap<String, DefId> = (0..self.hir.defs.len())
+        let defs: FxHashMap<String, DefId> = (0..self.hir.all_defs().len())
             .filter_map(|i| {
                 let d = DefId(i as u32);
                 self.seed_def_name(d).map(|n| (n, d))
@@ -398,6 +404,10 @@ impl Cx<'_> {
         b.recursive.extend(d(1));
         b.dyn_to_any.extend(d(2));
         b.lock_roots.extend(d(3));
+        let cycle_roots: Vec<_> = d(4).collect();
+        if !cycle_roots.is_empty() {
+            (b.cycles.0.get_or_insert_with(Default::default).walked).extend(cycle_roots);
+        }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,
             &mut b.fn_identity,
@@ -431,7 +441,7 @@ impl Cx<'_> {
     /// (not an anonymous object type, which is structural and `recursive_objects` finds again).
     fn seed_def_name(&self, d: DefId) -> Option<String> {
         use velt_sema::hir::{AdtKind, Def};
-        match self.hir.defs.get(d.0 as usize)? {
+        match self.hir.all_defs().get(d.0 as usize)? {
             Def::Adt(a) if a.kind == AdtKind::Anon => None,
             Def::Adt(a) => Some(format!("adt {}", a.name)),
             Def::Enum(e) => Some(format!("enum {}", e.name)),

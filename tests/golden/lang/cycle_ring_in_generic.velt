@@ -1,0 +1,31 @@
+// check: no leaks
+// Rings through a field of a generic class, by its type argument, the only link of the program's one class that can close a cycle: the
+// program has the cycle collector for it, which frees them while the program runs (#3119). The
+// count of disposes shows it on targets without a leak check too. Node runs no dispose at a
+// collection: there is no Node twin.
+class Cell<T> {
+  value: T | null = null;
+}
+
+let gone = 0;
+
+class Node {
+  cell: Cell<Node> = new Cell();
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+function ring(): void {
+  const a = new Node();
+  const b = new Node();
+  a.cell.value = b;
+  b.cell.value = a;
+}
+
+function main() {
+  for (let i = 0; i < 5000; i++) {
+    ring();
+  }
+  console.log(gone >= 4000);
+}

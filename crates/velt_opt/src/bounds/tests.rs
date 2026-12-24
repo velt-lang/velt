@@ -483,6 +483,8 @@ fn padded(pad: usize, live_across: bool, counts: Counts) -> (Program, Program, B
                     ty,
                     name: None,
                     debug: None,
+                    lent: false,
+                    counts_live: false,
                 });
             }
             stmts.push(Stmt::Assign(
@@ -517,11 +519,15 @@ fn padded(pad: usize, live_across: bool, counts: Counts) -> (Program, Program, B
             ty: Ty::U64,
             name: None,
             debug: None,
+            lent: false,
+            counts_live: false,
         });
         f.locals.push(LocalDecl {
             ty: Ty::Bool,
             name: None,
             debug: None,
+            lent: false,
+            counts_live: false,
         });
     }
     for i in 0..pad as u32 {

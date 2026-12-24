@@ -347,7 +347,39 @@ impl Ctx<'_> {
     }
 
     /// The method reading `this.name` of a `recv` as a `want`; `None` when it does not convert.
-    fn part_getter(&mut self, recv: TyId, name: &str, want: TyId) -> Option<DefId> {
+    pub(crate) fn part_getter(&mut self, recv: TyId, name: &str, want: TyId) -> Option<DefId> {
+        self.made_getter(recv, name, want, |g, obj, span| {
+            let prop = ast::Ident {
+                name: name.to_string(),
+                span,
+            };
+            let read = g.field_access(obj, &prop, Want::Move, span)?;
+            let read = match g.try_coerce(read, want) {
+                Ok(h) => return Some(h),
+                Err(read) => read,
+            };
+            // A function where one that takes any arguments is expected (`(...args: any[]) =>
+            // any`): called through an `any`, which converts them.
+            let (TyKind::FnPtr { .. }, TyKind::FnPtr { .. }) =
+                (g.cx.ty.kind(read.ty), g.cx.ty.kind(want))
+            else {
+                return None;
+            };
+            let any = g.any_ty()?;
+            let boxed = g.try_coerce(read, any).ok()?;
+            g.try_coerce(boxed, want).ok()
+        })
+    }
+
+    /// The method giving member `name` of a `recv` as a `want`: what `value` makes of the
+    /// receiver; `None` when it makes nothing or reports an error.
+    pub(crate) fn made_getter(
+        &mut self,
+        recv: TyId,
+        name: &str,
+        want: TyId,
+        value: impl FnOnce(&mut FnCx, crate::hir::Expr, Span) -> Option<crate::hir::Expr>,
+    ) -> Option<DefId> {
         let (module, span, owner) = match self.adt_info_of(recv) {
             Some((d, m, s)) => (m, s, Some(d)),
             None => (0, Span::DUMMY, None),
@@ -373,12 +405,7 @@ impl Ctx<'_> {
         g.cx.checking.push(def);
         let this = g.new_local("this", recv, false, span, LocalKind::This);
         let obj = g.mk(H::Local(this, UseMode::Borrow), recv, span);
-        let prop = ast::Ident {
-            name: name.to_string(),
-            span,
-        };
-        let read = g.field_access(obj, &prop, Want::Move, span);
-        let value = read.and_then(|r| g.try_coerce(r, want).ok());
+        let value = value(&mut g, obj, span);
         g.cx.checking.pop();
         let frame = std::mem::replace(&mut g.f, Frame::new(FnKind::Method, None));
         let failed = mark.own_failed(g.cx);
@@ -393,6 +420,8 @@ impl Ctx<'_> {
         body.body.locals = frame.locals;
         if let DefInfo::Fn(i) = &mut self.info[def.0 as usize] {
             i.local_kinds = frame.kinds;
+            // The member may be a getter of the object that throws (#5583).
+            i.throw_srcs = frame.uncaught;
         }
         self.defs[def.0 as usize] = Some(Def::Fn(body));
         Some(def)

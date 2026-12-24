@@ -30,7 +30,9 @@ impl FnCx<'_, '_> {
         }
         // Rethrowing a `catch` variable whose `try` cannot throw throws nothing.
         if h.ty != self.cx.ty.never {
-            self.throw_src(ThrowSrc::Direct(h.ty, span));
+            if let Some(t) = self.beyond_faults(e, h.ty, span) {
+                self.throw_src(ThrowSrc::Direct(t, span));
+            }
         }
         self.rethrown_srcs(&h);
         self.mk(H::Throw(Box::new(h)), self.cx.ty.never, span)
@@ -54,14 +56,18 @@ impl FnCx<'_, '_> {
         if catch.is_some() {
             self.open_try_kept(outer, before.clone());
         }
-        let try_off = self.f.any_try_off;
+        let (try_off, off_seen) = (self.f.any_try_off, self.f.any_off_seen);
         if catch.is_some() {
             let off = &self.cx.fn_sites.seeds.any_calls_off_in;
             self.f.any_try_off = off.contains(&body.span);
+            self.f.any_off_seen = false;
         }
         let b = self.block(body);
         self.f.any_try_off = try_off;
         if catch.is_some() {
+            if std::mem::replace(&mut self.f.any_off_seen, off_seen) {
+                self.cx.any_off_catches.insert(span);
+            }
             self.close_try_kept();
         }
         // A member read may meet a view of a nothing (`null!` in a `Foo` slot), whose
@@ -69,7 +75,9 @@ impl FnCx<'_, '_> {
         // a read by a key through `any` (`x[k]` of a `null`).
         let called_any = self.f.any_calls != any_calls;
         let read_any = self.f.any_reads != reads;
-        let calls_any = called_any || read_any || super::catch_any::reads_member(body);
+        let calls_any = called_any
+            || read_any
+            || super::catch_any::reads_member(body, !self.cx.scopes[self.module].is_std);
         // A write of a frozen value raises its `TypeError` the same way (`emit_fault`); the
         // writes it guards (a member's or an element's) don't make the `try` any less plain.
         let frozen = self.f.frozen_faults != faults;
@@ -77,15 +85,19 @@ impl FnCx<'_, '_> {
         // A conversion out of `any` that may fail raises its `TypeError` the same way (#4712).
         let faulted = frozen || self.f.cast_faults != casts;
         let plain = |cx: &mut Self| {
-            let closures = super::catch_any::plain_try(
+            let left = super::plain_try::plain_try(
                 &b,
                 outer,
                 cx.cx.ty.never,
                 fault_defs.as_deref(),
                 cx.f.json_calls != json_calls,
                 &|l| cx.late_local(l),
+                &|t| cx.rethrows_fault(t),
             );
-            closures.is_some_and(|ds| ds.into_iter().all(|d| cx.keeps_outer(d)))
+            left.is_some_and(|b| {
+                (b.moved.into_iter()).all(|(l, t)| cx.keeps_moved(l, t))
+                    && b.closures.into_iter().all(|d| cx.keeps_outer(d))
+            })
         };
         let calls_any = match calls_any || faulted {
             false => super::catch_any::AnyTry::No,
@@ -103,8 +115,9 @@ impl FnCx<'_, '_> {
             catch.is_some() && self.f.using_tries.contains(&span) && self.catches_nothing(&srcs);
         let c = match catch.filter(|_| !dead) {
             Some((pat, blk)) => {
-                // Only a call through `any` or a runtime fault widens a typed `catch` (#4690).
-                let widens = called_any || faulted;
+                // Only an operation on an `any` or a runtime fault widens a typed `catch`
+                // (#4690), not a member read that may meet a view of a nothing.
+                let widens = called_any || read_any || faulted;
                 let calls = (calls_any, widens, self.f.json_calls != json_calls);
                 Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
             }
@@ -124,7 +137,7 @@ impl FnCx<'_, '_> {
 
     /// `catch (e) { ... }`: `e` has the union of what `srcs` throw. A binding-less `catch`
     /// still gets a local when something is caught (lowering stores the error there). `widens`: the
-    /// `try` calls through `any` or faults; `json`: it calls `JSON.stringify`.
+    /// `try` calls through `any`, reads or writes a member of one, or faults; `json`: it calls `JSON.stringify`.
     fn catch_clause(
         &mut self,
         srcs: Vec<ThrowSrc>,
@@ -133,26 +146,46 @@ impl FnCx<'_, '_> {
         (calls_any, widens, json): (super::catch_any::AnyTry, bool, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
-        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
-            let caught = &mut self.cx.unit_sums.caught;
-            caught.entry(d).or_default().extend(srcs.iter().cloned());
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.catch_spans.insert(span);
         }
-        let ety = self.catch_type(srcs.clone(), span);
+        let thrown = self.catch_type(srcs.clone(), span);
         let calls = (calls_any, widens, json);
-        let ety = self.not_fn_catch_type(ety, calls, pat, blk, &srcs, span);
+        let ety = self.not_fn_catch_type(thrown, calls, pat, blk, &srcs, span);
+        let fault = ety != thrown;
         let ety = self.proxy_call_catch_type(ety, &srcs, calls_any);
-        self.handler(srcs, pat, blk, ety, span)
+        self.handler(srcs, pat, blk, (ety, fault), span)
     }
 
     /// A `catch` clause's variable `pat` of type `ety` declared, and its body `blk` checked.
+    /// `fault`: the type holds a `TypeError` that nothing the `try` throws has
+    /// (`FnFrame::fault_catch`).
     pub(super) fn handler(
         &mut self,
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        ety: TyId,
+        (ety, fault): (TyId, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
+        // `catch ({ message }) { … }`: `catch (<caught>) { const { message } = <caught>; … }`.
+        if let Some(p) = pat.filter(|p| !matches!(p.kind, ast::PatternKind::Ident(_))) {
+            let name = ast::Ident {
+                name: "<caught>".into(),
+                span: p.span,
+            };
+            let mut stmts = vec![destructured(p, name.clone())];
+            stmts.extend(blk.stmts.iter().cloned());
+            let blk = ast::Block {
+                stmts,
+                span: blk.span,
+            };
+            let whole = ast::Pattern {
+                kind: ast::PatternKind::Ident(name),
+                ..p.clone()
+            };
+            return self.handler(srcs, Some(&whole), &blk, (ety, fault), span);
+        }
         self.push_scope_until(blk.span.hi);
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
@@ -165,12 +198,11 @@ impl FnCx<'_, '_> {
                 {
                     self.f.any_caught.push(l);
                 }
+                let user = !self.cx.scopes[self.module].is_std;
+                if fault && user && self.cx.dynamic(ety).is_none() {
+                    self.f.fault_catch.push(l);
+                }
                 Some(l)
-            }
-            Some((_, pspan)) => {
-                self.cx
-                    .err("destructuring a caught value is not supported yet", pspan);
-                None
             }
             None if ety != self.cx.ty.never => {
                 let n = ast::Ident {
@@ -179,7 +211,7 @@ impl FnCx<'_, '_> {
                 };
                 Some(self.declare_local(&n, ety, LocalKind::Const))
             }
-            None => None,
+            _ => None,
         };
         let hb = self.block(blk);
         self.pop_scope();
@@ -212,12 +244,29 @@ impl FnCx<'_, '_> {
         t.is_none_or(|t| t == self.cx.ty.never)
     }
 
+    /// Defer `check`, of a type this body gives something from what `check.srcs` throw as known
+    /// now (a `catch` variable's, the `E` of a call's `Promise<T, E>`, a function value's). std's
+    /// unit keeps those sources with the body: a program may make them throw more
+    /// (`throws::std_callers`).
+    pub(crate) fn throw_check(&mut self, check: ThrowCheck) {
+        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+            let mut srcs = (check.srcs.iter())
+                .filter(|s| !matches!(s, ThrowSrc::Direct(..)))
+                .peekable();
+            if srcs.peek().is_some() {
+                let typed = &mut self.cx.unit_sums.typed_throws;
+                typed.entry(d).or_default().extend(srcs.cloned());
+            }
+        }
+        self.cx.throw_checks.push(check);
+    }
+
     /// The union of what `srcs` throw (`never` when nothing), re-checked after inference.
     pub(super) fn catch_type(&mut self, srcs: Vec<ThrowSrc>, span: Span) -> TyId {
         let t = crate::body::returns::srcs_now(self.cx, &srcs);
         // The error-set variables in it have the sets known now (`throws::var_known`).
         let t = self.cx.assume_vars_known(t);
-        self.cx.throw_checks.push(ThrowCheck {
+        self.throw_check(ThrowCheck {
             srcs,
             observed: t,
             exact: false,
@@ -269,4 +318,21 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
     };
     velt_syntax::visit::walk_expr(&wrapped, &mut u);
     u.uses == u.thrown
+}
+
+/// `const <pattern> = <name>;`
+fn destructured(pattern: &ast::Pattern, name: ast::Ident) -> ast::Stmt {
+    let span = pattern.span;
+    ast::Stmt {
+        kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::VarKind::Const,
+            pattern: pattern.clone(),
+            ty: None,
+            init: Some(super::callback::synth(ast::ExprKind::Ident(name), span)),
+            span,
+            c_const: false,
+            c_global: None,
+        }),
+        span,
+    }
 }

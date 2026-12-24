@@ -241,7 +241,7 @@ impl FnCx<'_, '_> {
 
     /// The union bounding type parameter `t` (`A | B` for `T extends A | B`) when it has no
     /// interface bounds.
-    fn union_bound(&mut self, t: TyId) -> Option<TyId> {
+    pub(crate) fn union_bound(&mut self, t: TyId) -> Option<TyId> {
         let hir::TyKind::Param(p) = *self.cx.ty.kind(t) else {
             return None;
         };
@@ -353,7 +353,7 @@ impl FnCx<'_, '_> {
 
     /// Does a class extend class `c`?
     fn extended(&self, c: DefId) -> bool {
-        (0..self.cx.info.len() as u32).map(DefId).any(|d| {
+        (self.cx.adt_defs().iter().copied()).any(|d| {
             self.cx
                 .adt(d)
                 .and_then(|a| a.base)

@@ -1,7 +1,8 @@
 //! The rows of the hook table for operations on `any` values holding objects: their text
 //! (any_text.velt), a record view (any_record.velt), operators (any_ops.velt) and classes as
 //! values (class_object.velt), and what the program's code called by `JSON.stringify` threw
-//! (json_fault.velt); `Object.*` and spreads are object_hooks.rs's. Kept apart from
+//! (json_fault.velt), and a program's own symbol as a key of an `any` (any_sym.velt); `Object.*`
+//! and spreads are object_hooks.rs's. Kept apart from
 //! the rest of the table ([`super`]), which [`with_any_hooks`] gives on, with these rows after it,
 //! to `with_object_hooks!`.
 
@@ -56,7 +57,9 @@ macro_rules! with_any_hooks {
             typed_proxy_list => lang_typed_array_apply_list, "typedProxyList", sig((&any, &any, move any) -> any throws TypeError);
             /// The same outside a `try`: the error ends the program, with no `throws` for the caller.
             typed_proxy_stop => lang_typed_array_apply_list, "typedProxyStop", sig((&any, &any, move any) -> any);
-            proxy_innermost => lang_proxy_traps, "proxyInnermost", sig((&any) -> any);
+            proxy_innermost => lang_proxy_traps, "proxyInnermost", sig((&any) -> any), lowered;
+            /// The message of a refused write through a proxy, in a program that freezes objects.
+            proxy_set_refused => lang_hooks_proxy_delete, "proxySetRefused", sig((&any, &any) -> string), lowered;
             /// The same in a program with `Proxy`, where reading the list can run traps.
             proxy_apply_list => lang_proxy_traps, "proxyApplyList", sig((&any, move any) -> any throws union(TypeError, RangeError));
             /// `any_join` with the arrays being joined around it, so a cycle prints as empty text.
@@ -101,6 +104,12 @@ macro_rules! with_any_hooks {
             record_shaped => lang_hooks_record_shaped, "RecordShaped", class, lowered;
             /// A record literal of the program's code with a shape (`velt_sema` `record_literal.rs`).
             record_shaped_new => lang_hooks_record_shaped, "recordShapedNew", sig(<A>(u64, move [A]) -> Record(string, A));
+            /// A string key read, written and deleted through `any` on a record in a program that can
+            /// define properties on records (`velt_vir` `any_record.rs`, `any_set.rs`, `any_delete.rs`).
+            record_defines => lang_record_defined_any, "recordDefines", sig(<A>(&Record(string, A)) -> bool), lowered;
+            record_defined_get => lang_record_defined_any, "recordDefinedGet", sig(<A>(&Record(string, A), &string) -> any), lowered;
+            record_defined_set => lang_record_defined_any, "recordDefinedSet", sig(<A>(&mut Record(string, A), &string, &any) -> void), lowered;
+            record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
             /// `KEY in x` of a record held as an `any`, with a well-known symbol (`velt_vir` `any_has.rs`).
             record_symbol_in => lang_record_symbol_in, "recordSymbolIn", sig(<A>(&Record(string, A), symbol) -> bool), lowered;
             /// A shaped record turned into a plain one, before glue reads its map.
@@ -171,6 +180,8 @@ macro_rules! with_any_hooks {
             class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string, &string) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
             /// A call of a class object through `any`: Node's `TypeError` (`velt_vir` `any_not_fn.rs`).
             class_call_error => lang_hooks_class_object, "classCallError", sig((&any) -> void throws TypeError), lowered;
+            /// Node's `TypeError` naming a key known at run time, thrown (`velt_vir` `any_not_fn.rs`).
+            key_type_error => lang_hooks_class_object, "keyTypeError", sig((&string, &string, &string) -> any throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
             any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any) -> any);
             /// `r.constructor` of an `any` holding a record.
@@ -185,6 +196,11 @@ macro_rules! with_any_hooks {
             any_ctor_local => lang_hooks_class_object, "anyCtorLocal", sig((&string) -> any);
             /// `v.constructor` of an instance of a std class JavaScript doesn't name: an error.
             any_ctor_unsupported => lang_hooks_class_object, "anyCtorUnsupported", sig((&string) -> any);
+            // never_args.velt: loaded with a function that declares a `never` parameter it uses.
+            /// The argument a call through `any` kept for a `never` parameter (`velt_sema` `never_params.rs`, `velt_vir` `never_args.rs`).
+            never_arg => lang_hooks_never_args, "neverArg", sig(() -> any), lowered;
+            /// Keeps an argument for a `never` parameter (`velt_vir` `never_args.rs`, `velt_sema` `never_params.rs`).
+            never_pass => lang_hooks_never_args, "neverPass", sig((move any, bool) -> void), lowered;
             // json_fault.velt: loaded with `JSON.stringify`.
             /// What the program's code called by `JSON.stringify` threw, kept (`velt_vir` `any_threw.rs`).
             json_threw => lang_hooks_json_fault, "jsonThrew", sig((move any) -> void), lowered;
@@ -192,6 +208,18 @@ macro_rules! with_any_hooks {
             json_checked => lang_hooks_json_fault, "jsonChecked", sig((move string) -> string throws any);
             /// `JSON.stringify` throws what was kept (text_faults.rs).
             json_throw => lang_hooks_json_fault, "jsonThrow", sig(() -> never throws any);
+            // any_sym.velt: a symbol constant key of an `any` in a program without `Proxy` (#5353): a
+            // record's own table of symbol keys, else the member the symbol names.
+            /// `o[KEY]` (`dynamic_member.rs`, `dynamic_write.rs`).
+            any_get_sym_plain => lang_hooks_any_sym, "anyGetSymPlain", sig((&any, &string, symbol) -> any);
+            /// `o[KEY] = v` (`dynamic_write.rs`).
+            any_set_sym_plain => lang_hooks_any_sym, "anySetSymPlain", sig((&any, &string, symbol, move any) -> void);
+            /// `KEY in o` (`velt_sema` `dynamic_in.rs`).
+            any_has_sym_plain => lang_hooks_any_sym, "anyHasSymPlain", sig((&any, &string, symbol) -> bool);
+            /// `delete o[KEY]`, strict code, in a program that defines no properties (`dynamic_delete.rs`).
+            any_delete_sym_fault => lang_hooks_any_sym, "anyDeleteSymFault", sig((&any, move string, symbol) -> bool throws TypeError);
+            /// `delete o[KEY]`, strict code, in a program that defines properties (`dynamic_delete.rs`).
+            any_delete_sym_checked => lang_hooks_any_sym, "anyDeleteSymChecked", sig((&any, move string, symbol) -> string);
         }
     };
 }

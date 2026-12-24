@@ -330,8 +330,8 @@ impl FnCx<'_, '_> {
                 _ => None,
             })
             .collect();
-        let mut classes: Vec<(usize, DefId)> = (0..self.cx.info.len() as u32)
-            .map(DefId)
+        let adts = self.cx.adt_defs().clone();
+        let mut classes: Vec<(usize, DefId)> = (adts.into_iter())
             .filter(|&d| {
                 // By units, std's classes of modules the program doesn't load have no values.
                 crate::body::lazy_std::exists(self.cx, d)

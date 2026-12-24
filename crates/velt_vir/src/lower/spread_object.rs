@@ -450,12 +450,12 @@ impl FnLower<'_, '_> {
             return None;
         };
         let full = format!("{}.{name}", self.cx.adt_def(d).name);
-        let i = self.cx.hir.defs.iter().position(|x| match x {
+        let i = self.cx.hir.all_defs().iter().position(|x| match x {
             hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
             _ => false,
         })?;
         let def = hir::DefId(i as u32);
-        if self.cx.hir.unchecked.contains(&def) {
+        if self.cx.hir.unchecked().contains(&def) {
             return None;
         }
         let ret = self.cx.fn_def(def).ret;

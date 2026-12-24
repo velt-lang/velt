@@ -263,7 +263,7 @@ impl FnLower<'_, '_> {
         if !self.cx.is_dynamic(from) || self.frozen_root(x) {
             return None;
         }
-        let imp = self.cx.hir.any_impl?;
+        let imp = self.cx.hir.any_impl()?;
         let v = self.expr(x);
         let vt = self.cx.ty(ty);
         if self.dead() {

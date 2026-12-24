@@ -1,0 +1,32 @@
+name: valgrind
+description: >-
+  valgrind and the C library's symbols (which memcheck needs) on an Ubuntu runner, from the Actions
+  cache, so that a slow Ubuntu mirror doesn't hold the job up. Without a cache entry they are
+  downloaded with a time limit and one retry (install.sh).
+runs:
+  using: composite
+  steps:
+    # libc6-dbg fits exactly one version of libc6, so the packages bring the libc6 of their day
+    # with them. They fit an image that has the same libc6 as the one they were downloaded on: on
+    # a newer one they would put the C library back to an older version.
+    - name: the image's C library
+      id: image
+      shell: bash
+      run: |
+        . /etc/os-release
+        echo "libc=$VERSION_ID-$(dpkg --print-architecture)-$(dpkg-query -W -f '${Version}' libc6:"$(dpkg --print-architecture)")" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v4
+      id: cache
+      with:
+        path: ~/.valgrind-debs
+        key: valgrind-${{ steps.image.outputs.libc }}-${{ hashFiles('.github/actions/valgrind/install.sh') }}
+    - name: valgrind
+      shell: bash
+      run: bash .github/actions/valgrind/install.sh "$HOME/.valgrind-debs"
+    # Only on main (the nightly): no other branch could restore what a pull request or merge queue
+    # run saves.
+    - if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.valgrind-debs
+        key: ${{ steps.cache.outputs.cache-primary-key }}

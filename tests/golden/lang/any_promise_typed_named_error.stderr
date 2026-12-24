@@ -1,1 +1,0 @@
-a promise held as `any` and used as a Promise<number> rejected, which that type does not allow

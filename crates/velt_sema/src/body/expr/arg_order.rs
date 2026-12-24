@@ -4,6 +4,7 @@
 use velt_syntax::ast;
 
 use super::args::{as_arrow, deferred, Callable};
+use super::array_arg_infer::lists_arrows;
 use super::arrow_defaults::context_sensitive;
 use super::method_value::strip_parens;
 use crate::body::FnCx;
@@ -171,6 +172,9 @@ impl FnCx<'_, '_> {
             _ if context_sensitive(&args[i]) => 6,
             _ if nothing[i] => 5,
             _ if literal.get(i) == Some(&true) => 4,
+            // With the arrows: the rest arguments of `tagged(1, () => null)` are an array literal
+            // (`tagged<T>(t: T, ...bs: (() => T | null)[])`), which `1` types.
+            _ if lists_arrows(&args[i]) => 3,
             (false, _) => 0,
             (true, false) => 1,
             (true, true) => 3,

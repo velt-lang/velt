@@ -69,6 +69,11 @@ pub(super) struct Layouts {
     boxes: FxHashMap<TyId, AggId>,
     pub(super) envs: FxHashMap<(DefId, Vec<TyId>), AggId>,
     in_progress: FxHashSet<TyId>,
+    /// The types being laid out, innermost last (too_large.rs names the last one).
+    pub(super) laying: Vec<TyId>,
+    /// Whether an aggregate's layout leaves bytes out, and its scalars (zero.rs).
+    pub(super) untold: FxHashMap<AggId, bool>,
+    pub(super) scalars: FxHashMap<AggId, u32>,
     array: Option<AggId>,
     text: Option<AggId>,
     closure: Option<AggId>,
@@ -100,6 +105,8 @@ pub(super) struct Layouts {
     pub(super) slot_tables: FxHashMap<(u32, TyId, u32), crate::vir::StaticId>,
     pub(super) generic_slots: FxHashMap<super::glue::SlotKey, super::glue::GenericSlot>,
     pub(super) drop_memo: FxHashMap<TyId, bool>,
+    /// `Cx::tracked` per type.
+    pub(super) tracked_memo: FxHashMap<TyId, bool>,
     /// Foreign (runtime-facing) layouts of types containing boxed values (foreign.rs).
     pub(super) foreign: FxHashMap<TyId, Ty>,
 }
@@ -121,7 +128,7 @@ impl Cx<'_> {
 
     /// Lay out `tys` in order at natural alignment.
     pub(super) fn new_agg(&mut self, name: String, tys: &[Ty]) -> AggId {
-        let mut off = 0u32;
+        let mut off = 0u64;
         let mut align = 1u32;
         let mut fields = vec![];
         for &t in tys {
@@ -129,18 +136,14 @@ impl Cx<'_> {
                 ice(format_args!("zero-sized field in aggregate {name}"));
             }
             let (s, a) = self.size_align(t);
-            off = off.next_multiple_of(a);
+            off = off.next_multiple_of(u64::from(a));
             fields.push((t, off));
-            off += s;
+            off += u64::from(s);
             align = align.max(a);
         }
-        let size = off.max(1).next_multiple_of(align);
-        self.push_agg(AggLayout {
-            name,
-            size,
-            align,
-            fields,
-        })
+        let size = off.max(1).next_multiple_of(u64::from(align));
+        let l = self.checked_layout(name, size, align, fields);
+        self.push_agg(l)
     }
 
     /// `@align(n)`: layout `a` aligned to `n` where that is more than its own, and its size a
@@ -206,6 +209,10 @@ impl Cx<'_> {
 
     /// Aggregate of a by-value struct/anon/tuple/option/enum/result type.
     pub(super) fn value_agg(&mut self, t: TyId) -> AggId {
+        super::record::answer("layout", t, || self.find_value_agg(t))
+    }
+
+    fn find_value_agg(&mut self, t: TyId) -> AggId {
         if let Some(&a) = self.lay.value.get(&t) {
             return a;
         }
@@ -215,7 +222,7 @@ impl Cx<'_> {
                 self.type_name(t)
             ));
         }
-        let name = self.type_name(t);
+        self.lay.laying.push(t);
         let a = match self.kind(t) {
             TyKind::Adt(d, _) if matches!(self.hir.def(d), hir::Def::Enum(_)) => {
                 self.tagged_base(t, Ty::U32)
@@ -225,9 +232,13 @@ impl Cx<'_> {
                 // Fields, then presence flags (`Cx::presence_slot`).
                 let tys = self.part_types(t);
                 let tys = self.stored_tys(tys);
+                let name = self.type_name(t);
+                let noted = self.too_large.len();
                 let a = self.new_agg(name, &tys);
                 // A C struct's layout is C's: sema refuses `@align` on one.
-                if self.c_struct(t) {
+                if self.too_large.len() > noted {
+                    // A placeholder: the program isn't built.
+                } else if self.c_struct(t) {
                     self.assert_c_layout(t, a);
                 } else if let Some(n) = self.align_of(d) {
                     self.raise_align(a, n);
@@ -248,6 +259,7 @@ impl Cx<'_> {
             }
             k => ice(format_args!("no value aggregate for {k:?}")),
         };
+        self.lay.laying.pop();
         self.lay.in_progress.remove(&t);
         self.lay.value.insert(t, a);
         a
@@ -337,12 +349,20 @@ impl Cx<'_> {
 
     /// View aggregate of variant `v` of a tagged enum / result type.
     pub(super) fn view(&mut self, t: TyId, v: u32) -> AggId {
+        super::record::answer("view", (t, v), || self.find_view(t, v))
+    }
+
+    fn find_view(&mut self, t: TyId, v: u32) -> AggId {
         self.value_agg(t);
         self.lay.views.get(&t).unwrap_or_else(|| ice("enum views"))[v as usize]
     }
 
     /// Heap object layout of a concrete class type.
     pub(super) fn obj_agg(&mut self, t: TyId) -> AggId {
+        super::record::answer("object", t, || self.find_obj_agg(t))
+    }
+
+    fn find_obj_agg(&mut self, t: TyId) -> AggId {
         if let Some(&a) = self.lay.objs.get(&t) {
             return a;
         }
@@ -364,7 +384,9 @@ impl Cx<'_> {
         }
         tys.extend(self.stored_tys(fields));
         let name = format!("{}{}", self.type_name(t), crate::OBJECT_AGG_SUFFIX);
+        self.lay.laying.push(t);
         let a = self.new_agg(name, &tys);
+        self.lay.laying.pop();
         self.lay.objs.insert(t, a);
         a
     }
@@ -383,6 +405,10 @@ impl Cx<'_> {
     /// instance (what the transfer checks in transfer.rs ask) is
     /// [`has_subclasses`](Self::has_subclasses).
     pub(super) fn has_header(&mut self, d: DefId) -> bool {
+        crate::lower::record::answer("has_header", d, || self.find_has_header(d))
+    }
+
+    fn find_has_header(&mut self, d: DefId) -> bool {
         let root = self.class_root(d);
         if self.lay.headers.is_none() {
             self.lay.headers = Some(self.hierarchy_headers());
@@ -394,7 +420,7 @@ impl Cx<'_> {
     /// (scanning them per hierarchy was quadratic in the number of classes).
     fn hierarchy_headers(&self) -> FxHashSet<DefId> {
         let mut roots = FxHashSet::default();
-        for i in 0..self.hir.defs.len() {
+        for i in 0..self.hir.all_defs().len() {
             let id = DefId(i as u32);
             if let hir::Def::Adt(a) = self.hir.def(id) {
                 // A class whose dispose hook may keep `this` switches its object's table when it
@@ -413,11 +439,19 @@ impl Cx<'_> {
     /// nothing extends holds exactly its own. The answer is over the whole program, like
     /// [`has_header`](Self::has_header), which it implies.
     pub(super) fn has_subclasses(&mut self, d: DefId) -> bool {
+        super::record::answer("has_subclasses", d, || self.find_has_subclasses(d))
+    }
+
+    fn find_has_subclasses(&mut self, d: DefId) -> bool {
         self.extended().contains_key(&d)
     }
 
     /// Every class of the program that extends class `d`, directly or not.
     pub(super) fn subclasses(&mut self, d: DefId) -> Vec<DefId> {
+        super::record::answer("subclasses", d, || self.find_subclasses(d))
+    }
+
+    fn find_subclasses(&mut self, d: DefId) -> Vec<DefId> {
         self.extended().get(&d).cloned().unwrap_or_default()
     }
 
@@ -433,7 +467,7 @@ impl Cx<'_> {
 
     fn extended_classes(&self) -> FxHashMap<DefId, Vec<DefId>> {
         let mut extended: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-        for (i, def) in self.hir.defs.iter().enumerate() {
+        for (i, def) in self.hir.all_defs().iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };
             let mut base = a.base;
             while let Some(TyKind::Adt(b, _)) = base.map(|b| self.raw_kind(b)) {
@@ -459,6 +493,10 @@ impl Cx<'_> {
 
     /// `{ count: u64, value: T }` of `shared<T>`.
     pub(super) fn shared_box(&mut self, inner: TyId) -> AggId {
+        super::record::answer("shared_box", inner, || self.find_shared_box(inner))
+    }
+
+    fn find_shared_box(&mut self, inner: TyId) -> AggId {
         if let Some(&a) = self.lay.boxes.get(&inner) {
             return a;
         }
@@ -470,6 +508,10 @@ impl Cx<'_> {
 
     /// Environment layout of closure `def` instantiated with `targs`.
     pub(super) fn env_agg(&mut self, def: DefId, targs: &[TyId]) -> AggId {
+        crate::lower::record::answer("env", (def, targs), || self.find_env_agg(def, targs))
+    }
+
+    fn find_env_agg(&mut self, def: DefId, targs: &[TyId]) -> AggId {
         let key = (def, targs.to_vec());
         if let Some(&a) = self.lay.envs.get(&key) {
             return a;

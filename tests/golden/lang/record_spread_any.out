@@ -1,0 +1,8 @@
+{ z: 0, a: 1, b: 3 } ownKeys,get a,get b
+1 10
+{ x: 7, y: 6 } 5
+{ x: 5, y: 6, w: 1 } x,y
+{ only: 1 }
+ab
+{ l: [ 1, 2, 3 ] }
+true

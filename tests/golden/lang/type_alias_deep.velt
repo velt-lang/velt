@@ -1,0 +1,142 @@
+// Aliases that each name the one before twice, 60 deep (#5969): each is resolved once, where the
+// work doubled at every level, and the functions made for such a type have names of a bounded
+// length. The same through a generic alias, and an object type with many fields that holds itself.
+type T0 = { name?: string };
+type T1 = { f?: (x: T0) => T0 };
+type T2 = { f?: (x: T1) => T1 };
+type T3 = { f?: (x: T2) => T2 };
+type T4 = { f?: (x: T3) => T3 };
+type T5 = { f?: (x: T4) => T4 };
+type T6 = { f?: (x: T5) => T5 };
+type T7 = { f?: (x: T6) => T6 };
+type T8 = { f?: (x: T7) => T7 };
+type T9 = { f?: (x: T8) => T8 };
+type T10 = { f?: (x: T9) => T9 };
+type T11 = { f?: (x: T10) => T10 };
+type T12 = { f?: (x: T11) => T11 };
+type T13 = { f?: (x: T12) => T12 };
+type T14 = { f?: (x: T13) => T13 };
+type T15 = { f?: (x: T14) => T14 };
+type T16 = { f?: (x: T15) => T15 };
+type T17 = { f?: (x: T16) => T16 };
+type T18 = { f?: (x: T17) => T17 };
+type T19 = { f?: (x: T18) => T18 };
+type T20 = { f?: (x: T19) => T19 };
+type T21 = { f?: (x: T20) => T20 };
+type T22 = { f?: (x: T21) => T21 };
+type T23 = { f?: (x: T22) => T22 };
+type T24 = { f?: (x: T23) => T23 };
+type T25 = { f?: (x: T24) => T24 };
+type T26 = { f?: (x: T25) => T25 };
+type T27 = { f?: (x: T26) => T26 };
+type T28 = { f?: (x: T27) => T27 };
+type T29 = { f?: (x: T28) => T28 };
+type T30 = { f?: (x: T29) => T29 };
+type T31 = { f?: (x: T30) => T30 };
+type T32 = { f?: (x: T31) => T31 };
+type T33 = { f?: (x: T32) => T32 };
+type T34 = { f?: (x: T33) => T33 };
+type T35 = { f?: (x: T34) => T34 };
+type T36 = { f?: (x: T35) => T35 };
+type T37 = { f?: (x: T36) => T36 };
+type T38 = { f?: (x: T37) => T37 };
+type T39 = { f?: (x: T38) => T38 };
+type T40 = { f?: (x: T39) => T39 };
+type T41 = { f?: (x: T40) => T40 };
+type T42 = { f?: (x: T41) => T41 };
+type T43 = { f?: (x: T42) => T42 };
+type T44 = { f?: (x: T43) => T43 };
+type T45 = { f?: (x: T44) => T44 };
+type T46 = { f?: (x: T45) => T45 };
+type T47 = { f?: (x: T46) => T46 };
+type T48 = { f?: (x: T47) => T47 };
+type T49 = { f?: (x: T48) => T48 };
+type T50 = { f?: (x: T49) => T49 };
+type T51 = { f?: (x: T50) => T50 };
+type T52 = { f?: (x: T51) => T51 };
+type T53 = { f?: (x: T52) => T52 };
+type T54 = { f?: (x: T53) => T53 };
+type T55 = { f?: (x: T54) => T54 };
+type T56 = { f?: (x: T55) => T55 };
+type T57 = { f?: (x: T56) => T56 };
+type T58 = { f?: (x: T57) => T57 };
+type T59 = { f?: (x: T58) => T58 };
+type T60 = { f?: (x: T59) => T59 };
+const all: T60[] = [];
+all.push({ f: (x) => x });
+const inner = all[0].f?.({ f: (x) => x });
+console.log(all.length, all[0].f !== undefined, inner?.f !== undefined);
+
+type Pair<A> = { a: A; b?: A; both?: (x: A) => A };
+type P0 = Pair<number>;
+type P1 = Pair<P0>;
+type P2 = Pair<P1>;
+type P3 = Pair<P2>;
+type P4 = Pair<P3>;
+type P5 = Pair<P4>;
+type P6 = Pair<P5>;
+const p: P2 = { a: { a: { a: 1 } } };
+
+function deep(p: P6 | null): string {
+  return p === null ? "none" : typeof p.a;
+}
+
+console.log(p.a.a.a, p.b === undefined, deep(null));
+
+type Style = {
+  field0?: string | number;
+  field1?: string | number;
+  field2?: string | number;
+  field3?: string | number;
+  field4?: string | number;
+  field5?: string | number;
+  field6?: string | number;
+  field7?: string | number;
+  field8?: string | number;
+  field9?: string | number;
+  field10?: string | number;
+  field11?: string | number;
+  field12?: string | number;
+  field13?: string | number;
+  field14?: string | number;
+  field15?: string | number;
+  field16?: string | number;
+  field17?: string | number;
+  field18?: string | number;
+  field19?: string | number;
+  field20?: string | number;
+  field21?: string | number;
+  field22?: string | number;
+  field23?: string | number;
+  field24?: string | number;
+  field25?: string | number;
+  field26?: string | number;
+  field27?: string | number;
+  field28?: string | number;
+  field29?: string | number;
+  field30?: string | number;
+  field31?: string | number;
+  field32?: string | number;
+  field33?: string | number;
+  field34?: string | number;
+  field35?: string | number;
+  field36?: string | number;
+  field37?: string | number;
+  field38?: string | number;
+  field39?: string | number;
+  hover?: Style;
+  pressed?: Style;
+  with?: (s: Style) => Style;
+};
+type Props = { style?: Style; children?: Props[]; map: Map<string, Style> };
+const base: Style = {
+  field1: 1,
+  field2: "two",
+  hover: { field3: 3 },
+  with: (s) => ({ ...s, field4: "four" }),
+};
+const props: Props = { style: base, children: [{ map: new Map() }], map: new Map([["a", base]]) };
+const made = props.map.get("a")?.with?.({ field5: 5 });
+console.log(made?.field5, made?.field4, props.children?.length, props.style?.hover?.field3);
+const any: any = props;
+console.log(any.style.field2, (any as Props).map.size, any.style === base);

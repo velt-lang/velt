@@ -4,9 +4,9 @@
   "type": "module",
   "description": "sigx server rendering under load on 1..N cores: Velt processes, Node cluster, Bun",
   "dependencies": {
-    "@sigx/runtime-core": "1.0.2",
-    "@sigx/server-renderer": "1.0.2",
-    "sigx": "1.0.2"
+    "@sigx/runtime-core": "1.1.4",
+    "@sigx/server-renderer": "1.1.4",
+    "sigx": "1.1.4"
   },
   "devDependencies": {
     "esbuild": "0.25.10"

@@ -101,9 +101,12 @@ impl FnCx<'_, '_> {
     /// A keyed write or delete on a record with `string` keys, which may be a view of an object
     /// an `any` held (record_view_cast.rs; of any values, #4809): a write through `any` to that
     /// key (`note_dynamic_write`), so that an `Object.freeze` result it may reach is refused as
-    /// one written through `any` is (`object_views`).
+    /// one written through `any` is (`object_views`). A record literal's own keys go to a new
+    /// record, which is no view.
     fn note_view_write(&mut self, obj: &hir::Expr, key: &RecordKey<'_>, span: Span) {
-        if !self.record_of_strings(obj.ty) {
+        let fresh = matches!(&obj.kind, hir::ExprKind::Local(l, _)
+            if self.f.locals[l.0 as usize].name == super::record_literal::FRESH_RECORD);
+        if fresh || !self.record_of_strings(obj.ty) {
             return;
         }
         let name = match key {

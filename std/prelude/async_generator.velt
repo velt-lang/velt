@@ -5,6 +5,7 @@ import {
   asyncGeneratorResume,
   asyncGeneratorReturn,
   asyncGeneratorValue,
+  generatorClosing,
 } from "velt/lang/intrinsics";
 import { GENERATOR_RETURN_VALUE } from "velt/lang/hooks/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
@@ -177,12 +178,23 @@ declare async function velt_sched_latch_wait(latch: u64): Promise<void>;
 // error type, so the compiler passes its values through a generator of the wider type, as it
 // widens a promise. Only what the inner generator throws converts to `F` (`generatorWiden`).
 async function* asyncGeneratorWiden<T, E, F>(g: AsyncGenerator<T, E>): AsyncGenerator<T, F> {
-  while (true) {
-    const r = await asyncGeneratorWidenStep<T, E, F>(g);
-    if (r.done) {
-      return;
+  if (generatorClosing()) {
+    await g.return();
+    return;
+  }
+  try {
+    while (true) {
+      const r = await asyncGeneratorWidenStep<T, E, F>(g);
+      if (r.done) {
+        return;
+      }
+      yield r.value;
     }
-    yield r.value;
+  } finally {
+    // `g` may be held elsewhere: closed with this generator, not dropped with it.
+    if (generatorClosing()) {
+      await g.return();
+    }
   }
 }
 

@@ -109,6 +109,9 @@ pub(crate) struct Node {
     walked: Vec<Span>,
     /// Those passed on: a standard library class or a promise converts.
     passed: Vec<Span>,
+    /// Calls in an array literal passed to a method of `Promise`, for that literal's `passed`: a
+    /// promise held in an `any` is not waited for yet (#3425).
+    promises: Vec<Span>,
     /// The receiver of a method in [`NOT_THROUGH_ANY`]: an array converts.
     receiver: Option<Span>,
     /// It has an operand of such a type.
@@ -181,6 +184,13 @@ impl FnCx<'_, '_> {
         self.any_uses.seen = self.any_uses.seen.min(self.cx.diags.len());
         self.any_errors();
         let decided = &self.any_uses.decided;
+        let mut always = always;
+        let promises = &self.any_uses.node.promises;
+        always.passed.extend(
+            promises
+                .iter()
+                .filter(|p| span.file == p.file && span.lo <= p.lo && p.hi <= span.hi),
+        );
         let node = Node {
             converts: !decided.is_empty() && decided.contains(&span),
             ..always
@@ -469,6 +479,17 @@ impl FnCx<'_, '_> {
     /// `h` as `exp`, as an `any` converts, in its branches when it is written with them
     /// (any_branches.rs).
     fn any_as(&mut self, mut h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        // An overloaded function's result where another object type than the first signature's
+        // result is expected, which that converts to (one with fewer of its fields): by way of it.
+        if let Some(first) = self.cx.ty.overload_first(h.ty) {
+            if exp != first && self.cx.is_object_type(exp) {
+                if let Ok(typed) = self.any_as(h.clone(), first) {
+                    if let Ok(h) = self.try_coerce(typed, exp) {
+                        return Ok(h);
+                    }
+                }
+            }
+        }
         let remembers = self.cx.ty.any_fallbacks.contains_key(&h.ty);
         if remembers && self.cx.dynamic(exp).is_none() {
             h = match self.any_branches(h, exp) {
@@ -486,14 +507,33 @@ impl FnCx<'_, '_> {
     /// The type of `x || a` with an `any` `a`: an `any` that remembers `left`, the type of `x`.
     /// The standard library's own code converts `a` as it always did.
     pub(super) fn any_or(&mut self, any: TyId, left: TyId) -> TyId {
+        match self.remembered_type_of(left) {
+            Some(left) if !self.cx.maybe_dynamic(left) => {
+                let any = self.cx.ty.without_fallbacks(any, false);
+                self.cx.ty.any_or(any, left)
+            }
+            _ => any,
+        }
+    }
+
+    /// [`Self::any_or`] of what a call of an overloaded function gives (`expr/overload_any.rs`),
+    /// whose first signature gives a `first`.
+    pub(super) fn any_or_first(&mut self, any: TyId, first: TyId) -> TyId {
+        match self.remembered_type_of(first) {
+            Some(first) if !self.cx.maybe_dynamic(first) => {
+                let any = self.cx.ty.without_fallbacks(any, false);
+                self.cx.ty.overload_any(any, first)
+            }
+            _ => any,
+        }
+    }
+
+    /// `left` as an `any` remembers it; `None` when it says nothing.
+    fn remembered_type_of(&mut self, left: TyId) -> Option<TyId> {
         let left = self.cx.widened(left);
         let left = self.cx.ty.without_fallbacks(left, true);
         let nothing = self.cx.ty.is_bottom(left) || left == self.cx.ty.unit;
-        if nothing || self.cx.maybe_dynamic(left) {
-            return any;
-        }
-        let any = self.cx.ty.without_fallbacks(any, false);
-        self.cx.ty.any_or(any, left)
+        (!nothing).then_some(left)
     }
 }
 
@@ -508,6 +548,9 @@ pub(super) fn always_converted(e: &ast::Expr) -> Node {
             match &callee.kind {
                 E::Member { object, prop, .. } => {
                     let name = prop.name.as_str();
+                    if matches!(&object.kind, E::Ident(id) if id.name == "Promise") {
+                        node.promises = listed_calls(args);
+                    }
                     node.receiver = (NOT_THROUGH_ANY.contains(&name)).then_some(object.span);
                 }
                 // A function of the program's takes an `any` where it says so.
@@ -517,6 +560,16 @@ pub(super) fn always_converted(e: &ast::Expr) -> Node {
         _ => {}
     }
     node
+}
+
+/// The calls that are elements of the array literals in `args`.
+fn listed_calls(args: &[ast::Expr]) -> Vec<Span> {
+    let lists = args.iter().filter_map(|a| match &a.kind {
+        E::Array(es) => Some(es),
+        _ => None,
+    });
+    let calls = lists.flatten().filter(|e| matches!(e.kind, E::Call { .. }));
+    calls.map(|e| e.span).collect()
 }
 
 impl Node {

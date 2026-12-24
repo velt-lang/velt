@@ -183,6 +183,84 @@ const SQRT_F32: &str = "define internal float @velt.sqrt_f32(float %x) alwaysinl
   ret float %r
 }";
 
+/// `Math.abs` of an `f32` (`velt_math_fabs_f32`): one `andps` / `fabs s`.
+const FABS_F32_DECL: &str = "declare float @llvm.fabs.f32(float)";
+const FABS_F32: &str = "define internal float @velt.fabs_f32(float %x) alwaysinline nounwind {
+  %r = call float @llvm.fabs.f32(float %x)
+  ret float %r
+}";
+
+/// `Math.sign` of an `f32` (`velt_math_sign_f32`), without branches, so that a loop of it
+/// vectorizes: `-0` and NaN, which compare with 0 as neither, stay.
+const SIGN_F32: &str = "define internal float @velt.sign_f32(float %x) alwaysinline nounwind {
+  %below = fcmp olt float %x, 0.0
+  %rest = select i1 %below, float -1.0, float %x
+  %above = fcmp ogt float %x, 0.0
+  %r = select i1 %above, float 1.0, float %rest
+  ret float %r
+}";
+
+/// `Math.min` and `Math.max` of two `f32`s (`velt_math_min_f32`, `_max_f32`): the smaller (or
+/// larger) by an ordered comparison; of equal values the bits combined, so that `-0` is below `0`;
+/// where either is NaN their sum, a NaN. What `llvm.minimum` computes, for which x86-64 has no
+/// instruction (`simd::min_max` does the same on vectors).
+const MIN_F32: &str =
+    "define internal float @velt.min_f32(float %x, float %y) alwaysinline nounwind {
+  %xi = bitcast float %x to i32
+  %yi = bitcast float %y to i32
+  %less = fcmp olt float %x, %y
+  %picked = select i1 %less, float %x, float %y
+  %bits = or i32 %xi, %yi
+  %zeros = bitcast i32 %bits to float
+  %equal = fcmp oeq float %x, %y
+  %ordered = select i1 %equal, float %zeros, float %picked
+  %nan = fcmp uno float %x, %y
+  %sum = fadd float %x, %y
+  %r = select i1 %nan, float %sum, float %ordered
+  ret float %r
+}";
+const MAX_F32: &str =
+    "define internal float @velt.max_f32(float %x, float %y) alwaysinline nounwind {
+  %xi = bitcast float %x to i32
+  %yi = bitcast float %y to i32
+  %more = fcmp ogt float %x, %y
+  %picked = select i1 %more, float %x, float %y
+  %bits = and i32 %xi, %yi
+  %zeros = bitcast i32 %bits to float
+  %equal = fcmp oeq float %x, %y
+  %ordered = select i1 %equal, float %zeros, float %picked
+  %nan = fcmp uno float %x, %y
+  %sum = fadd float %x, %y
+  %r = select i1 %nan, float %sum, float %ordered
+  ret float %r
+}";
+/// The same where they are one instruction (`fmin s` and `fmax s` on arm64, `f32.min` and
+/// `f32.max` on WebAssembly).
+const MIN_F32_DECL: &str = "declare float @llvm.minimum.f32(float, float)";
+const MIN_F32_ONE: &str =
+    "define internal float @velt.min_f32(float %x, float %y) alwaysinline nounwind {
+  %r = call float @llvm.minimum.f32(float %x, float %y)
+  ret float %r
+}";
+const MAX_F32_DECL: &str = "declare float @llvm.maximum.f32(float, float)";
+const MAX_F32_ONE: &str =
+    "define internal float @velt.max_f32(float %x, float %y) alwaysinline nounwind {
+  %r = call float @llvm.maximum.f32(float %x, float %y)
+  ret float %r
+}";
+
+/// The helper of the `f32` minimum or maximum `op`: LLVM's intrinsic where the target has the
+/// instruction (`one`), else the comparisons (x86-64).
+pub(crate) fn min_max_f32(op: MathOp, one: bool) -> Option<InlineHelper> {
+    Some(match (op, one) {
+        (MathOp::MinF32, true) => ("@velt.min_f32", &[MIN_F32_DECL, MIN_F32_ONE]),
+        (MathOp::MinF32, false) => ("@velt.min_f32", &[MIN_F32]),
+        (MathOp::MaxF32, true) => ("@velt.max_f32", &[MAX_F32_DECL, MAX_F32_ONE]),
+        (MathOp::MaxF32, false) => ("@velt.max_f32", &[MAX_F32]),
+        _ => return None,
+    })
+}
+
 /// `a * b + c` rounded once (`velt_math_fma_f64`): `llvm.fma.f64`, one `fmadd` / `vfmadd` where
 /// the target has FMA, else C's `fma`.
 const FMA_F64_DECL: &str = "declare double @llvm.fma.f64(double, double, double)";
@@ -213,6 +291,8 @@ pub(crate) fn inline_helper(op: MathOp) -> Option<InlineHelper> {
         MathOp::F32Bits => ("@velt.f32_bits", &[F32_BITS]),
         MathOp::BitsF32 => ("@velt.bits_f32", &[BITS_F32]),
         MathOp::SqrtF32 => ("@velt.sqrt_f32", &[SQRT_F32_DECL, SQRT_F32]),
+        MathOp::AbsF32 => ("@velt.fabs_f32", &[FABS_F32_DECL, FABS_F32]),
+        MathOp::SignF32 => ("@velt.sign_f32", &[SIGN_F32]),
         MathOp::FmaF64 => ("@velt.fma_f64", &[FMA_F64_DECL, FMA_F64]),
         _ => return None,
     })
@@ -413,7 +493,8 @@ mod tests {
             let inline = math_intrinsic(op).is_some()
                 || inline_helper(op).is_some()
                 || crate::half::helper(op, crate::half::HalfNative::None).is_some()
-                || op.rounding().is_some();
+                || min_max_f32(op, false).is_some()
+                || op.rounding().or(op.rounding_f32()).is_some();
             assert!(inline, "{op:?}");
             // No helper calls a runtime function: there are none for math (#2196).
             for def in inline_helper(op).map_or(&[][..], |(_, defs)| defs) {

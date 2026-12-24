@@ -84,7 +84,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let mut subs = vec![];
-        for i in 0..self.cx.hir.defs.len() {
+        for i in 0..self.cx.hir.all_defs().len() {
             let s = DefId(i as u32);
             if let hir::Def::Adt(a) = self.cx.hir.def(s) {
                 // A `declare c type` has no class id and no subclasses (#4125).

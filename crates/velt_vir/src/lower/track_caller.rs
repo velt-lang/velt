@@ -54,6 +54,10 @@ impl Scan<'_> {
 impl Cx<'_> {
     /// Whether calls of `def` report their call site when it panics (memoized).
     pub(super) fn tracks_caller(&mut self, def: DefId) -> bool {
+        super::record::answer("tracks_caller", def, || self.find_tracks_caller(def))
+    }
+
+    fn find_tracks_caller(&mut self, def: DefId) -> bool {
         if let Some(&t) = self.tracked.get(&def) {
             return t;
         }
@@ -97,6 +101,10 @@ impl Cx<'_> {
     /// location as a parameter: a copy per call site is compiled again for each site and
     /// nothing inlines it there (8% of a generated application's VIR, #2707).
     pub(super) fn tracks_by_arg(&mut self, def: DefId) -> bool {
+        super::record::answer("tracks_by_arg", def, || self.find_tracks_by_arg(def))
+    }
+
+    fn find_tracks_by_arg(&mut self, def: DefId) -> bool {
         self.tracks_caller(def)
             && (self.shapes.wanted || self.tracked_size.get(&def).is_some_and(|&n| n > COPY_LIMIT))
     }

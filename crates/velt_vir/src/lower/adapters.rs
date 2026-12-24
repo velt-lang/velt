@@ -9,7 +9,7 @@
 //! pointer points at the struct, whose one field is the wrapped interface value. A program
 //! without adapters compiles as before.
 
-use velt_sema::hir::{AdtKind, TyId, TyKind};
+use velt_sema::hir::{self, AdtKind, TyId, TyKind};
 
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
@@ -33,7 +33,10 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(ty) else {
             return false;
         };
-        let a = self.adt_def(d);
+        // Not a union, which implements a bound's interface too (velt_sema `bound_fields`).
+        let hir::Def::Adt(a) = self.hir.def(d) else {
+            return false;
+        };
         a.kind == AdtKind::Struct
             && a.name.ends_with(" adapter")
             && a.fields.len() == 1
@@ -42,10 +45,14 @@ impl Cx<'_> {
 
     /// Does the program convert an interface value to another instance of its interface?
     pub(super) fn has_adapters(&mut self) -> bool {
+        crate::lower::record::answer("has_adapters", (), || self.find_has_adapters())
+    }
+
+    fn find_has_adapters(&mut self) -> bool {
         if let Some(b) = self.lay.adapters {
             return b;
         }
-        let b = self.hir.impls.iter().any(|i| self.is_adapter(i.ty));
+        let b = self.hir.all_impls().iter().any(|i| self.is_adapter(i.ty));
         self.lay.adapters = Some(b);
         b
     }
@@ -55,7 +62,7 @@ impl Cx<'_> {
     fn note_wrapped_identity(&mut self) {
         let wrapped: Vec<TyId> = self
             .hir
-            .impls
+            .all_impls()
             .iter()
             .filter(|i| self.is_adapter(i.ty))
             .filter_map(|i| match self.kind(i.ty) {

@@ -76,6 +76,9 @@ impl FnCx<'_, '_> {
             }
             None => {
                 self.cx.objects.is_frozen_types.push(t);
+                if self.cx.frozen_checked(t) {
+                    self.cx.frozen_through_proxy(span);
+                }
                 let frozen = self.intrinsic(Intrinsic::IsFrozen, vec![h], bool_, span);
                 match negate {
                     true => self.mk(

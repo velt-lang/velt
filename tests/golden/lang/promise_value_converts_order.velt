@@ -1,0 +1,18 @@
+// check: no leaks
+// A converted promise (`promise_value_converts`) settles when its own does, in Node's order.
+class An { name = "an"; }
+class Dog extends An { bark = 1; }
+async function step(): Promise<Dog> { await null; return new Dog(); }
+function chain(tag: string, n: number): void { let p = Promise.resolve(); for (let i = 1; i <= n; i++) p = p.then(() => console.log(tag, i)); }
+async function m(): Promise<void> {
+  const p: Promise<An> = step();
+  const o: Promise<Dog> = step();
+  p.then(() => console.log("conv"));
+  o.then(() => console.log("own"));
+  chain("t", 6);
+  const q: Promise<An> = step(); chain("u", 5);
+  await q; console.log("q done");
+  const w: Promise<number | string> = (async () => 1)(); chain("v", 3); await w; console.log("w done");
+  const r = Promise.resolve(new Dog()); const s: Promise<An> = r; s.then(() => console.log("s")); r.then(() => console.log("r"));
+}
+m();

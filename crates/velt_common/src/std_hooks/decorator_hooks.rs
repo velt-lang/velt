@@ -46,6 +46,10 @@ macro_rules! with_decorator_hooks {
             /// instance, so a subclass member of the name is never reached (`velt_sema`
             /// `decorators/own.rs`; #3792).
             decorator_own => lang_intrinsics_decorators, "own", decorator;
+            /// `@acyclic()` on a std class nothing extends: its objects are never in a reference
+            /// cycle (a copy-on-write tree), so the cycle analysis leaves it out (`velt_sema`
+            /// `decorators/acyclic.rs`, `velt_vir` `boxing/cycles.rs`; #3119).
+            decorator_acyclic => lang_intrinsics_decorators, "acyclic", decorator;
             // ffi/export.velt: `@export("c_name")`, a function C calls (#2203 step 5; `velt_sema`
             // `decorators/export.rs`, `velt_vir` lowering's `c_export.rs`).
             /// `@export("c_name")` on a top-level function: an unmangled symbol of that name with the C
@@ -58,8 +62,8 @@ macro_rules! with_decorator_hooks {
             /// `@index` on a `u32` parameter of a `@gpu` function: the number of the run.
             decorator_gpu_index => gpu_gpu, "index", decorator;
             /// What sema makes of a call `gpuCode(f)`: `GpuCode` from the printed text and the
-            /// place of each of its lines.
-            gpu_code_of => gpu_code, "gpuCodeOf", sig(<A>(&string, &[string]) -> GpuCode(A));
+            /// place of each of its lines, and the function.
+            gpu_code_of => gpu_code, "gpuCodeOf", sig(<A>(&string, &[string], move A) -> GpuCode(A));
         }
     };
 }

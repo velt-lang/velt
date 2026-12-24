@@ -1,0 +1,83 @@
+// A function read back from an `any` as a type that differs from its own in what it throws
+// alone, whose result is no type an `any` can be tested for (two array types in one union): the
+// function is taken and called directly. What it throws reaches the caller's `catch`, from an
+// async one too, and through a second `any`.
+class Item {
+  id: number = 1;
+}
+
+type Element = Item | string | number | null | undefined;
+type Part = Element | boolean | Element[];
+type Children = Element | Element[] | Part[];
+
+function boom(n: number): string {
+  if (n > 1) {
+    throw new RangeError("too many: " + n);
+  }
+  return "n" + n;
+}
+
+const call: any = boom;
+
+type Slots = {
+  plain: () => Children;
+  calls: (n: number) => Children;
+  later: (n: number) => Promise<Children>;
+};
+
+function plain(): Children {
+  const parts: Part[] = ["a", ["b"], true];
+  return parts;
+}
+
+function calls(n: number): Children {
+  const parts: Part[] = [call(n) as string, "x"];
+  return parts;
+}
+
+async function later(n: number): Promise<Children> {
+  await Promise.resolve();
+  return call(n) as string;
+}
+
+function given<T>(from: any): T {
+  return from as T;
+}
+
+async function show(name: string, slots: Slots): Promise<void> {
+  console.log(name, slots.plain());
+  for (const n of [1, 2]) {
+    try {
+      console.log(name, slots.calls(n));
+    } catch (e) {
+      console.log(name, "caught", (e as Error).message);
+    }
+    try {
+      console.log(name, await slots.later(n));
+    } catch (e) {
+      console.log(name, "caught later", (e as Error).message);
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const held: any = { plain, calls, later };
+  await show("cast", held as Slots);
+  await show("given", given<Slots>(held));
+  const one: any = calls;
+  const direct = one as (n: number) => Children;
+  try {
+    console.log("direct", direct(1), direct(2));
+  } catch (e) {
+    console.log("direct caught", (e as Error).message);
+  }
+  const again: any = given<Slots>(held);
+  await show("again", again as Slots);
+  const proxy: any = new Proxy({} as any, {
+    get: (_: any, key: string | symbol): any => held[key as string],
+  });
+  await show("proxy", proxy as Slots);
+  await show("given proxy", given<Slots>(proxy));
+}
+
+await main();

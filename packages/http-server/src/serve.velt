@@ -8,7 +8,7 @@ import { AbortController, AbortSignal, workerCount } from "velt/task";
 import { joinStop } from "velt/dev";
 import { WebSocketKeepAlive } from "velt/net/websocket";
 import { H2Options, h2Options } from "./h2/options";
-import { acceptAll, acceptEach, acceptOn, listenOwn, OwnListeners } from "./accept";
+import { acceptAll, acceptEach, acceptOn, OwnListeners } from "./accept";
 import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
 import { byteClasses } from "./http1/head_parser";
 import { HeadParts } from "./http1/head_parts";
@@ -16,6 +16,8 @@ import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 import { HttpServeOptions, MAX_BODY } from "./serve_options";
 import { HttpServer } from "./server";
+import { timeLimit } from "./time_limit";
+import { WRITE_MS } from "./unsent";
 
 const DEFAULT_HOST = "127.0.0.1";
 /// A request head (request line and headers) larger than this is refused (431), as Node's
@@ -72,17 +74,10 @@ async function servePlain<E>(
     return await serveOn(opts, handler, await listen(addr), false, "");
   }
   // A port another socket has (this program's own servers included) fails as without
-  // `reusePort`, which would let this server join the other's share of it: the port is bound
-  // without first, then again with it, once per worker.
-  const probe = await listen(addr);
-  const port = probe.port;
-  probe.close();
-  const at = `${opts.host ?? DEFAULT_HOST}:${port}`;
-  const first = await listenOwn(at);
-  if (first == null) {
-    // Taken meanwhile by a socket that shares it: one listener, as without `reusePort`.
-    return await serveOn(opts, handler, await listen(at), false, "");
-  }
+  // `reusePort`, which would let this server join the other's share of it. Not by a listener
+  // opened and closed first: it reset the clients that connected to it meanwhile.
+  const first = await listen(addr, { reusePort: true, exclusive: true });
+  const at = `${opts.host ?? DEFAULT_HOST}:${first.port}`;
   return await serveOn(opts, handler, first, false, at);
 }
 
@@ -126,10 +121,11 @@ async function serveOn<E>(
     const o = h2Options(
       maxHead,
       maxBody,
-      opts.idleTimeout ?? IDLE_MS,
-      (opts.requestTimeout ?? REQUEST_MS) as i64,
+      timeLimit(opts.idleTimeout, IDLE_MS),
+      timeLimit(opts.requestTimeout, REQUEST_MS) as i64,
     );
     o.maxConcurrentStreams = (opts.maxConcurrentStreams ?? 128) as i64;
+    o.writeTimeout = timeLimit(opts.writeTimeout, WRITE_MS);
     h2 = o;
   }
   const stop = new AbortController();
@@ -148,11 +144,12 @@ async function serveOn<E>(
     h2.webSockets = webSockets;
   }
   const maxHeaders = (opts.maxHeaders ?? MAX_HEADERS) as i64;
-  const idle = (opts.idleTimeout ?? IDLE_MS) as i64;
+  const idle = timeLimit(opts.idleTimeout, IDLE_MS) as i64;
   const limits =
     ({
-      headMs: (opts.headersTimeout ?? HEADERS_MS) as i64,
-      requestMs: (opts.requestTimeout ?? REQUEST_MS) as i64,
+      headMs: timeLimit(opts.headersTimeout, HEADERS_MS) as i64,
+      requestMs: timeLimit(opts.requestTimeout, REQUEST_MS) as i64,
+      writeMs: timeLimit(opts.writeTimeout, WRITE_MS),
       maxHeaders: maxHeaders,
       webSockets: webSockets,
       parts: shared(new HeadParts()),

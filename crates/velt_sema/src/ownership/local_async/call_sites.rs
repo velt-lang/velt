@@ -409,16 +409,9 @@ impl Visit for Named<'_> {
 /// it stays in locals, once per call (`Propagation::result_targets`); each result and flag is
 /// handled once. Returns whether a flag changed.
 fn crossing_results(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> bool {
-    // Only a result the program keeps where the graph follows it: in a local, called again
-    // (`f()()`), made dynamic, matched or returned straight on (`return f()`). An argument of
-    // another call through a function value is always taken as stored there (`Arg`), whatever
-    // that callee does with it.
     let mut todo: Vec<(usize, usize, u8)> = vec![];
     for (&m, cs) in &g.call_results {
-        if !matches!(
-            g.nodes[m],
-            Node::Local(..) | Node::Callee(_) | Node::Dyn(_) | Node::Scrut(_) | Node::Ret(_)
-        ) {
+        if !keeps_result(&g.nodes[m]) {
             continue;
         }
         for f in [CROSSES, STORED] {
@@ -444,7 +437,7 @@ fn crossing_results(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> bool {
         // Std's own calls, and a call through a generic function type (`(T) => U`, which any
         // closure may be), aren't followed this way: std's results are its own, and the
         // program's values reach std through what the graph follows.
-        if call.library || types::mentions_param(cx, call.ty) {
+        if !follows_result(cx, call.library, call.ty) {
             continue;
         }
         if !p.result_targets.contains_key(&ci) {
@@ -461,6 +454,29 @@ fn crossing_results(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> bool {
         }
     }
     changed
+}
+
+/// Does [`crossing_results`] follow the result of a call through a function value into this node?
+/// Only one the program keeps where the graph follows it: in a local, called again (`f()()`),
+/// made dynamic, matched, returned straight on (`return f()`) or stored in a field of a function
+/// type. An argument of another call through a function value is always taken as stored there
+/// (`Arg`), whatever that callee does with it.
+pub(super) fn keeps_result(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::Local(..)
+            | Node::Callee(_)
+            | Node::Dyn(_)
+            | Node::Scrut(_)
+            | Node::Ret(_)
+            | Node::FnField(_)
+    )
+}
+
+/// Does [`crossing_results`] follow the result of a call through a function value of type `ty`,
+/// made in a `library` or not?
+pub(super) fn follows_result(cx: &Ctx, library: bool, ty: TyId) -> bool {
+    !library && !types::mentions_param(cx, ty)
 }
 
 /// The `Ret` nodes of the closures and named functions call `ci` (through a function value) may

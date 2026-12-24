@@ -18,6 +18,7 @@
 //! generates code writes into the generator std's stage and the other rounds use, as rounds of
 //! one check already share the driver's. That is where a leak between rounds would come from.
 
+pub(crate) mod at;
 pub(crate) mod codec;
 pub(crate) mod disk;
 pub(crate) mod glue;
@@ -26,6 +27,8 @@ pub(crate) mod modes;
 pub(crate) mod raised;
 pub(crate) mod std_calls;
 pub(crate) mod std_facts;
+
+pub(crate) use at::stage2;
 
 use crate::ctx::Ctx;
 
@@ -57,9 +60,10 @@ pub struct Summaries {
     pub(crate) senders: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
     /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
     pub(crate) shared_readers: Users,
-    /// What the `try`s with a `catch` in each of the unit's functions throw: the program may
-    /// make it more (`throws::std_callers`), and the function is then checked again ([`glue`]).
-    pub(crate) caught: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
+    /// What each of the unit's functions gives a type an error set from (`FnCx::throw_check`: a
+    /// `catch` variable, a call's `Promise<T, E>`): the program may make it throw more
+    /// (`throws::std_callers`), and the function is then checked again ([`glue`]).
+    pub(crate) typed_throws: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
     /// The unit's functions whose bodies asked whether the program has `Proxy`: std's stage
     /// checks most as a program that doesn't load it has them (`FnCx::uses_proxy`), and a
     /// program whose answer differs checks them again ([`glue`]).
@@ -136,6 +140,12 @@ pub struct Summaries {
     /// The unit's `private` methods, sorted (`any::dyn_members`, which leaves std's out of a
     /// class's `any` table without reading each method's record).
     pub(crate) private_fns: Vec<crate::hir::DefId>,
+    /// Does any of the unit's functions share a `Mutex` or `RwLock` held by value in a capture
+    /// (`lock_copies`)?
+    pub(crate) shares_lock: bool,
+    /// The unit's definitions whose code matches on a value of a union or reads it as one
+    /// member, by union: those a view made of the union concerns (`union_views::finish`).
+    pub(crate) union_uses: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
 }
 
 /// The code of a unit that uses something a program pays for when its own code, or std code it
@@ -193,10 +203,10 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
+        json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
-        generated_fns, host_fns, closures, private_fns,
+        generated_fns, host_fns, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
 }
@@ -266,6 +276,10 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // What a check that expects views demands, as a whole-program check does before its
         // bodies (`Proxy`'s module itself is loaded by the walk, `live_units`).
         crate::object_view_demand::demand_proxy(cx);
+        crate::field_inference::infer(cx);
+        if crate::field_inference::starts_over(cx) || cx.load_refused() {
+            return;
+        }
         crate::body::check_added(cx, from);
         glue::check(cx, from.defs);
         crate::body::finish_bodies(cx, from.defs);
@@ -352,6 +366,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.is_private))
         .map(|i| crate::hir::DefId(i as u32))
         .collect();
+    cx.unit_sums.shares_lock = crate::lock_copies::in_unit(cx);
+    cx.unit_sums.union_uses = crate::union_views::uses(cx);
     cx.unit_sums.generated_fns =
         (cx.info.iter()).any(|d| matches!(d, crate::defs::DefInfo::Fn(f) if f.generator.is_some()));
     // std's own order: the app's is made anew, over the modules it links.
@@ -422,7 +438,7 @@ pub(crate) fn program_load() -> Option<std::sync::Arc<ProgramLoad>> {
 
 /// Refuse this check by units, for `why`.
 pub(crate) fn refuse_stubs(why: &str) {
-    eprintln!("velt-units: std's unit can't serve this check: {why}");
+    at::units_say(format_args!("std's unit can't serve this check: {why}"));
     STUBS_REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -450,12 +466,6 @@ pub fn units_std_modules(std_key: u64) -> Option<Vec<String>> {
 /// can be a whole-program check from the start.
 pub fn units_kept_any() -> bool {
     std_facts::any_kept()
-}
-
-/// `VELT_UNITS=2`: std checked as a check of its own (its rounds and passes), then
-/// the app's rounds from a copy of it.
-pub(crate) fn stage2() -> bool {
-    std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
 }
 
 /// The modules of a check by units in the order its contexts hold them (`VELT_UNITS=2`): std's

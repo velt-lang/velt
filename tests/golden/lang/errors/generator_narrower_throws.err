@@ -1,0 +1,5 @@
+generator_narrower_throws.velt:25:13: error: method `some` does not have the same signature as the base class method it overrides
+generator_narrower_throws.velt:36:12: error: method `all` does not have the same signature as the base class method it overrides
+generator_narrower_throws.velt:31:4: error: method `all` has a different signature than required by `Source`
+generator_narrower_throws.velt:23:5: error: this generator throws `Error`, which its result type does not declare
+generator_narrower_throws.velt:9:5: error: this generator throws `Error`, which its result type does not declare

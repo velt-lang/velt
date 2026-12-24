@@ -25,6 +25,11 @@ export function frozenDefineAddError(name: string): void {
   throw new TypeError("Cannot define property " + name + ", object is not extensible");
 }
 
+/** `delete` of optional field `name`, which a frozen object has. */
+export function frozenDeleteError(name: string): void {
+  throw new TypeError("Cannot delete property '" + name + "' of #<Object>");
+}
+
 // The writes of a frozen array (`Object.freeze` of an array, #3513): velt_sema
 // `frozen_array.rs` tests the array's frozen mark before each write of an array type the
 // program freezes and calls these. Each throws the `TypeError` of the first write Node's

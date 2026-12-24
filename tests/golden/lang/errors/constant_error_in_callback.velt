@@ -1,0 +1,9 @@
+// The error of `step` is found while `map`'s argument is looked at for its type: it was lost, and
+// the compiler stopped with an internal error (#5932).
+const steps = { run: (n: number): number => (n <= 0 ? 4 : [n - 1].map(step).length) };
+
+function step(n: number): number {
+  return n <= 0 ? 3 : steps.run(n - 1);
+}
+
+console.log(steps.run(3));

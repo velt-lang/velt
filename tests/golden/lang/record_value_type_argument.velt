@@ -1,0 +1,62 @@
+// The type argument of a `Partial<Record<string, T>>` (`Record<string, T | undefined>`) found from an object literal.
+function g<T>(r: Partial<Record<string, T>>): number {
+  return Object.keys(r).length;
+}
+
+console.log(g({ a: 1 }), g({ a: "x", b: undefined }), g({}));
+
+function vals<T>(r: Partial<Record<string, T>>): (T | undefined)[] {
+  return Object.values(r);
+}
+
+console.log(vals({ a: 1, b: 2 }), vals({ a: [1], b: undefined }));
+
+function get<T>(r: Record<string, T | null>, k: string): T | null {
+  return r[k] ?? null;
+}
+
+console.log(get({ a: 1, b: null }, "a"), get({ a: 1, b: null }, "b"), get({ q: { n: 1 } }, "q"));
+
+function h<T>(r: Partial<Record<"a" | "b", T>>): number {
+  return Object.keys(r).length;
+}
+
+console.log(h({ a: 1 }), h({ a: 1, b: 2 }));
+const src: Record<string, number> = { x: 1, y: 2 };
+console.log(g(src), vals(src));
+
+class Reg<T> {
+  constructor(private m: Partial<Record<string, T>>) {}
+  at(k: string): T | undefined {
+    return this.m[k];
+  }
+}
+
+console.log(new Reg({ a: 5 }).at("a"), new Reg({ a: "s" }).at("z"));
+
+function nest<T>(r: Record<string, Record<string, T | undefined>>): number {
+  return Object.keys(r).length;
+}
+
+console.log(nest({ a: { b: 1 } }));
+
+function arrs<T>(r: Partial<Record<string, T[]>>): number {
+  return Object.values(r).length;
+}
+
+console.log(arrs({ a: [1, 2] }), arrs({ a: [], b: ["x"] }));
+
+function fns<T>(r: Partial<Record<string, () => T>>): T | undefined {
+  return r["a"]?.();
+}
+
+console.log(fns({ a: () => 4 }), fns<string>({}));
+const base: Record<string, number> = { z: 1 };
+const kk = "dyn";
+console.log(vals({ ...base, a: 2 }), vals({ [kk]: true }), g({ base }));
+
+function g3<T>(r: Record<string, T | undefined>): number {
+  return Object.keys(r).length;
+}
+
+console.log(g3({ a: 1, b: undefined }));

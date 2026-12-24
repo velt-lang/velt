@@ -59,9 +59,9 @@ impl FnLower<'_, '_> {
             return None;
         }
         let hir = self.cx.hir;
-        let d = (hir.defs.iter())
+        let d = (hir.all_defs().iter())
             .position(|d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == BIGINT))?;
-        let imp = hir.any_impl?;
+        let imp = hir.any_impl()?;
         let t = self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![]));
         let bdesc = self.vtable_addr(VtableKey::Impl(imp, t));
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, bdesc)))
@@ -143,7 +143,7 @@ impl FnLower<'_, '_> {
     /// The `Comparable` implementation for `t` and its `compareTo` slot.
     fn compare_to_impl(&self, t: TyId) -> Option<(u32, u32)> {
         let hir = self.cx.hir;
-        hir.impls.iter().enumerate().find_map(|(k, imp)| {
+        hir.all_impls().iter().enumerate().find_map(|(k, imp)| {
             let hir::Def::Interface(i) = hir.def(imp.iface) else {
                 return None;
             };

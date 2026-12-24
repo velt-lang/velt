@@ -26,6 +26,7 @@ import {
   canHoldItself,
   comparedAs,
   extendsClass,
+  genericTest,
   inlineable,
   mayBeLeftUnset,
   member,
@@ -314,10 +315,11 @@ function dispatch(
 ): void {
   const a = ab[0];
   const b = ab[1];
-  const chain: i64[] = [];
-  for (let i = (t.subclasses.length as i64) - 1; i >= 0; i--) {
-    chain.push(t.subclasses[i]);
+  const generic = genericTest(model, t, a, b);
+  if (generic.length > 0) {
+    w.line(`if (${generic}) { return equalDynamic(dynamicOf(${a}), dynamicOf(${b}), ${deep}); }`);
   }
+  const chain = t.subclasses.toReversed();
   for (let p: i64 = 0; p < (chain.length as i64); p++) {
     const s = model.type(chain[p]);
     let test = `${b} instanceof ${s.spelling}`;

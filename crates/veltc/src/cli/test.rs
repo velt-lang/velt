@@ -6,12 +6,14 @@ use std::path::PathBuf;
 use super::build::{take_cpu, take_value};
 use super::{strings, Command};
 
-/// Parse `velt test [<file|dir>] [--release] [--locked] [--watch] [--filter <text> [--exact]]
+/// Parse `velt test [<file|dir>] [--release] [--locked] [--watch]
+/// [--filter <text> [--exact] [--pass-with-no-tests]]
 /// [--no-run [--json]] [--cpu <name>] [--jobs <n>] [--no-cache]`.
 pub(super) fn parse_test(rest: Vec<OsString>) -> Result<Command, String> {
     let (mut path, mut filter, mut cpu, mut jobs) = (None, None, None, None);
     let (mut release, mut locked, mut watch) = (false, false, false);
     let (mut exact, mut no_run, mut json, mut no_cache) = (false, false, false, false);
+    let mut pass_with_no_tests = false;
     let mut it = strings(rest)?.into_iter().map(OsString::from);
     while let Some(arg) = it.next() {
         let s = arg.to_string_lossy().into_owned();
@@ -25,6 +27,8 @@ pub(super) fn parse_test(rest: Vec<OsString>) -> Result<Command, String> {
             "--watch" => watch = true,
             "--filter" => filter = Some(take_value(inline, &mut it, "--filter")?),
             "--exact" => exact = true,
+            // Vitest's spelling too.
+            "--pass-with-no-tests" | "--passWithNoTests" => pass_with_no_tests = true,
             "--no-run" => no_run = true,
             "--json" => json = true,
             "--no-cache" => no_cache = true,
@@ -61,6 +65,7 @@ pub(super) fn parse_test(rest: Vec<OsString>) -> Result<Command, String> {
         watch,
         filter,
         exact,
+        pass_with_no_tests,
         no_run,
         json,
         cpu,
@@ -83,6 +88,7 @@ mod tests {
             watch: false,
             filter: None,
             exact: false,
+            pass_with_no_tests: false,
             no_run: false,
             json: false,
             cpu: None,
@@ -122,6 +128,16 @@ mod tests {
         assert_eq!(path, Some(PathBuf::from("tests")));
         assert!(release && locked && watch && no_cache);
         assert_eq!((cpu.as_deref(), jobs), (Some("x86-64-v3"), Some(3)));
+        for spelled in ["--pass-with-no-tests", "--passWithNoTests"] {
+            let parsed = p(&["test", "--filter", "x", spelled]).unwrap();
+            let Command::Test {
+                pass_with_no_tests, ..
+            } = parsed
+            else {
+                panic!("not `test`")
+            };
+            assert!(pass_with_no_tests, "{spelled}");
+        }
         let parsed = p(&["test", "--filter=test_add", "--exact", "--no-run", "--json"]);
         let Command::Test {
             filter,

@@ -112,8 +112,10 @@ fn check_on_current_thread(
     });
     // As in `crate::check_with`: script variables module state refused move into `main`.
     let mut analysis = crate::script_locals::check(modules, root, |m| {
-        let (analysis, _, refused) = analyze(m, root, loads, stack_budget);
-        (analysis, refused)
+        crate::class_views::check(m, |m| {
+            let (analysis, _, refused) = analyze(m, root, loads, stack_budget);
+            (analysis, refused)
+        })
     });
     analysis.late_refused = kept.take_late_refused();
     analysis
@@ -131,11 +133,15 @@ fn analyze(
     let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
     let overloaded = crate::overloads::rewrite(modules);
     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
+    let inits = crate::init_this::rewrite(modules);
+    let modules = inits.as_deref().unwrap_or(modules);
     let closures = crate::nested_closures::rewrite(modules);
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
     // The array literals that keep their literal types (`crate::body::kept_literals`).
     let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
-    let new_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
+    // The types of the class fields without one (`crate::field_inference`).
+    let fields = std::cell::RefCell::new(crate::field_inference::Found::default());
+    let one_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
         let mut cx = crate::ctx::Ctx::new(modules, root.min(modules.len().saturating_sub(1)));
         cx.fn_sites = crate::throws::FnSites::new(seeds.clone(), last);
         cx.stack_budget = stack_budget;
@@ -160,6 +166,7 @@ fn analyze(
             cx.set_closure_groups(&c.groups);
         }
         crate::body::kept_literals::assume(&mut cx, &kept.borrow());
+        crate::field_inference::assume(&mut cx, &fields.borrow());
         cx.ide = Some(Box::default());
         if !modules.is_empty() {
             crate::analyze_bodies(&mut cx);
@@ -171,6 +178,14 @@ fn analyze(
         crate::std_load::report_added(&mut cx);
         cx
     };
+    let new_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| loop {
+        let mut cx = one_cx(held_borrows, seeds, last);
+        // It stopped once collected, and starts over with the types it found.
+        match crate::field_inference::next(&mut cx) {
+            Some(found) => *fields.borrow_mut() = found,
+            None => break cx,
+        }
+    };
     // As in `crate::check_with`: the error types of function types written without `throws`.
     let mut seeds = crate::throws::FnTypeSeeds::default();
     let mut cx = new_cx(true, &seeds, false);
@@ -181,6 +196,7 @@ fn analyze(
     // As in `crate::check_with`: borrowing in held closures never rejects a program.
     let (mut rounds, mut retried) = (0, false);
     let mut before_kept: Option<(crate::ctx::Ctx, bool)> = None;
+    let mut retries = crate::body::kept_literals::retries::Retries::default();
     loop {
         if let Some(grown) = cx.fn_sites.grown() {
             rounds += 1;
@@ -193,16 +209,17 @@ fn analyze(
             (seeds, rounds, retried) = (s, 0, false);
             cx = new_cx(true, &seeds, false);
         } else {
-            let errors = crate::error_count(&cx) > 0;
-            if let Some((c, r)) = before_kept.take() {
-                // With kept literal types it has other errors: the check without them.
-                if errors && !crate::body::kept_literals::only_fewer(&c.diags, &cx.diags) {
-                    (cx, retried) = (c, r);
-                }
+            if crate::error_count(&cx) == 0 {
                 break;
             }
-            let Some(k) = (errors.then(|| crate::body::kept_literals::narrow(&mut cx))).flatten()
-            else {
+            let next = retries.next(&mut cx);
+            // It has errors the check before it hadn't: that one, without what it assumed.
+            if let Some((c, r)) = before_kept.take() {
+                if !crate::body::kept_literals::only_fewer(&c.diags, &cx.diags) {
+                    (cx, retried) = (c, r);
+                }
+            }
+            let Some((_, k)) = next else {
                 break;
             };
             *kept.borrow_mut() = k;

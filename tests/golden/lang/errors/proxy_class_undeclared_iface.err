@@ -1,0 +1,4 @@
+22:14: error: mismatched types
+expected I, found C
+`C` does not declare `implements I`
+28:6: error: mismatched types

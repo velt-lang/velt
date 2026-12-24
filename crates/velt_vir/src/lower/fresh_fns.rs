@@ -32,7 +32,7 @@ impl Cx<'_> {
             TyKind::FnPtr {
                 params, ret, rest, ..
             } => Some(FnKey::Fixed(params, ret, rest)),
-            TyKind::Closure(_) if self.hir.impls.iter().any(|i| i.ty == ty) => None,
+            TyKind::Closure(_) if self.hir.all_impls().iter().any(|i| i.ty == ty) => None,
             TyKind::Closure(d) => {
                 let f = self.fn_def(d);
                 let params = f.params.iter().map(|p| p.ty).collect();
@@ -136,7 +136,7 @@ impl Cx<'_> {
                     .any(|t| self.fn_key(*t).as_ref() == Some(k))
                     || self.facts.generic_any_keys.contains(k)
             };
-            let dynamic = self.facts.any_identity && keys.iter().any(held);
+            let dynamic = self.facts.any_identity.get() && keys.iter().any(held);
             if !typed && !dynamic {
                 continue;
             }
@@ -180,7 +180,7 @@ impl FnLower<'_, '_> {
     /// Record that closure `def` is made here: a fresh one at its instantiated type, or a
     /// conversion of function values from one type to another (`FreshClosure`).
     pub(super) fn note_closure_made(&mut self, def: DefId) {
-        match self.cx.hir.fresh_closures.get(&def) {
+        match self.cx.hir.fresh_closures().get(&def) {
             Some(&FreshClosure::New(t)) => {
                 if let Some(key) = self.instantiated_key(t) {
                     self.cx.facts.fresh_made.insert((def, key, false));

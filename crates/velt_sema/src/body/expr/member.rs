@@ -33,7 +33,14 @@ impl FnCx<'_, '_> {
     pub(crate) fn field_of(&mut self, t: TyId, name: &str) -> Option<(u32, TyId)> {
         // A class and its subclass may each have a field `#x` (`Ctx::field_seen_from`).
         let owner = self.name_owner(name);
-        self.cx.field_seen_from(t, name, owner)
+        let found = self.cx.field_seen_from(t, name, owner);
+        if found.is_some_and(|(_, f)| f == self.cx.ty.error) {
+            let class = self.cx.class_of(t).map(|(d, _)| d);
+            if class.is_some_and(|d| crate::field_inference::demand(self.cx, d, name)) {
+                return self.cx.field_seen_from(t, name, owner);
+            }
+        }
+        found
     }
 
     /// `obj.prop` as a field place used per `want`.
@@ -244,6 +251,11 @@ impl FnCx<'_, '_> {
                     }
                 }
                 if let Some(Item::Def(d)) = item {
+                    if self.cx.prelude_adt("Date") == Some(d) {
+                        if let Some(f) = self.clock_value(d, prop, exp, span) {
+                            return f;
+                        }
+                    }
                     if self.cx.enum_info(d).is_some() {
                         return self.variant_value(d, prop, &[], exp, span);
                     }
@@ -284,7 +296,11 @@ impl FnCx<'_, '_> {
         // A union local narrowed to one member is read as the union here, so that a view it may
         // hold is read through its getters (`union_view`).
         self.view_receiver = want != Want::BorrowMut && is_name(object);
-        let obj = self.receiver_expr(object);
+        let shared = self.shared_prop_object(object, prop, exp, want, span);
+        let obj = shared.unwrap_or_else(|| match want {
+            Want::BorrowMut => self.receiver_expr(object),
+            _ => self.member_receiver(object, prop, false),
+        });
         self.view_receiver = false;
         let obj = self.record_present_member(obj, &prop.name);
         if want != Want::BorrowMut && self.is_method_value(obj.ty, &prop.name) {
@@ -335,7 +351,9 @@ impl FnCx<'_, '_> {
         let obj = self.widen_literal_receiver(obj, &prop.name);
         // `xs.length` on a `number[] | string[]` (#5142): each member's own length.
         let obj = match prop.name == "length" && want != Want::BorrowMut {
-            true => match self.array_union_length(obj, span) {
+            true => match (self.array_union_length(obj, span))
+                .or_else(|obj| self.text_or_array_length(obj, prop, span))
+            {
                 Ok(h) => return h,
                 Err(obj) => obj,
             },
@@ -535,15 +553,28 @@ impl FnCx<'_, '_> {
                 self.record_index_read(obj, index, span)
             }
             TyKind::Array(elem) => self.array_index(obj, elem, index, want, span),
-            // `s[i]` is `s.charAt(i)` (a string, as in JS).
+            // `s[i]` is `s.charAt(i)`, whose `""` past the end is `undefined` (str_index.rs).
             TyKind::Str => {
                 let prop = ast::Ident {
                     name: "charAt".into(),
                     span,
                 };
-                self.method_call_on(obj, &prop, &[], std::slice::from_ref(index), None, span)
+                let args = std::slice::from_ref(index);
+                let read = self.method_call_on(obj, &prop, &[], args, None, span);
+                self.note_index_read(&read);
+                read
             }
-            TyKind::Tuple(ts) => self.tuple_index(obj, &ts, index, want, span),
+            TyKind::Tuple(ts) => {
+                let literal = matches!(index.kind, ast::ExprKind::Lit(ast::Lit::Int { .. }));
+                let obj = match literal || want == Want::BorrowMut {
+                    true => obj,
+                    false => match self.tuple_computed_index(obj, ts.len(), index, span) {
+                        Ok(h) => return h,
+                        Err(obj) => obj,
+                    },
+                };
+                self.tuple_index(obj, &ts, index, want, span)
+            }
             TyKind::Error | TyKind::Never => {
                 // Checked, and never evaluated: `obj` gives no value to index.
                 self.expr(index, None, Want::Borrow);
@@ -604,7 +635,8 @@ impl FnCx<'_, '_> {
         let usize_ = self.cx.ty.usize;
         let i = self.expr(index, Some(usize_), Want::Borrow);
         // A value of a type parameter bounded by `number` is one (#4025).
-        let mut i = self.bound_operand(i);
+        let i = self.bound_operand(i);
+        let mut i = self.enum_as_number(i);
         // A float index is a JS number (`xs[i]` with `i: number`), except a quotient: `xs[n / 2]`
         // is almost always a forgotten `Math.trunc`, so it stays an error below.
         if self.cx.ty.is_float(i.ty) && self.float_division_note(&i).is_none() {

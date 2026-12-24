@@ -66,8 +66,8 @@ on:
         default: true
       zig:
         description: >-
-          The shards get the pinned zig from the Actions cache (.github/actions/zig): the goldens
-          include programs that build a package's C `sources` (crates/xtask/src/zig.rs).
+          The build and the shards get the pinned zig from the Actions cache (.github/actions/zig):
+          the goldens include programs that build a package's C `sources` (crates/xtask/src/zig.rs).
         type: boolean
         default: false
       vir_identity:
@@ -185,6 +185,12 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: false
+      # `check` downloads the zig the goldens need where VELT_ZIG names none, which took 700 s of a
+      # macOS build when ziglang.org was slow (2026-12-23).
+      - uses: ./.github/actions/zig
+        if: inputs.zig && inputs.goldens
+        with:
+          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       - name: cargo xtask check --full --part ${{ steps.parts.outputs.parts }} --pack golden.tar
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}

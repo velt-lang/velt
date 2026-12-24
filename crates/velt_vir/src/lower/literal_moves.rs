@@ -105,7 +105,7 @@ impl FnLower<'_, '_> {
         later: Later,
         pending: &mut Vec<Place>,
     ) {
-        if !later.may_throw() || self.dead() || !self.needs_drop(ty) {
+        if !later.may_throw() || self.dead() || !self.tracked(ty) {
             return;
         }
         let ty = self.sub(ty);
@@ -122,7 +122,7 @@ impl FnLower<'_, '_> {
         later: Later,
         pending: &mut Vec<Place>,
     ) -> Operand {
-        if !later.may_throw() || self.dead() || !self.needs_drop(ty) {
+        if !later.may_throw() || self.dead() || !self.tracked(ty) {
             return v;
         }
         let vt = self.vty(ty);
@@ -142,7 +142,7 @@ impl FnLower<'_, '_> {
         pending: &mut Vec<Place>,
     ) -> Operand {
         match self.vty(ty) {
-            Ty::Agg(_) if !later.may_throw() || self.dead() || !self.needs_drop(ty) => v,
+            Ty::Agg(_) if !later.may_throw() || self.dead() || !self.tracked(ty) => v,
             vt @ Ty::Agg(_) => {
                 let tmp = self.copy_to_temp(v, vt);
                 self.pending_owned(Place::local(tmp), ty, later, pending);
@@ -216,11 +216,11 @@ impl FnLower<'_, '_> {
         match &e.kind {
             K::Field {
                 base,
+                index,
                 mode: UseMode::Move,
-                ..
             } => {
                 let bty = self.sub(base.ty);
-                if self.cx.proxiable(bty) {
+                if self.cx.trapped_field(bty, *index) {
                     return None;
                 }
                 if let K::Local(id, _) = &base.kind {

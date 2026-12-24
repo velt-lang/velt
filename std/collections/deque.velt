@@ -30,7 +30,7 @@ export class Deque<T> {
   private count: usize = 0;
 
   /** A deque holding clones of `xs` in order (front = `xs[0]`). */
-  static from(xs: T[]): Deque<T> {
+  static from(xs: readonly T[]): Deque<T> {
     const d = new Deque<T>();
     for (let i: usize = 0; i < xs.length; i++) {
       d.pushBack(xs[i].clone());

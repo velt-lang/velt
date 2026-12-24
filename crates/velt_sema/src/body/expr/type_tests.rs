@@ -48,11 +48,12 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.or_cast_null(operand, object, |s, e| s.typeof_value(e, span)) {
             return h;
         }
-        let s = self.type_test_operand(operand);
+        let s = self.used_as_is(operand, |s| s.type_test_operand(operand));
         if self.reject_ptr_typeof(&s) {
             return self.error_expr(span);
         }
         let s = self.param_as_any(s);
+        let s = self.missing_option(s);
         self.unset_typeof(s, span)
     }
 
@@ -291,7 +292,7 @@ impl FnCx<'_, '_> {
     /// (members a narrowing ruled out don't count).
     pub(super) fn primitive_member(&mut self, h: &hir::Expr) -> Option<TyId> {
         let members = self.cx.union_members(h.ty)?;
-        let allowed = self.narrowed_variants(h);
+        let allowed = self.typed_variants(h);
         let may_hold = |i: usize| allowed.as_ref().is_none_or(|vs| vs.contains(&(i as u32)));
         let members = members
             .into_iter()

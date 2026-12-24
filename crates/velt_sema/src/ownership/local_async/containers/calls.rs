@@ -53,6 +53,12 @@ impl Flow<'_, '_> {
                 if let Some(k) = self.std_call(*g, args) {
                     return k;
                 }
+                // A record literal with a static shape holds the values of its slot array.
+                if let ([_, slots], true) = (args, shaped_literal(self.cx, *g)) {
+                    if followed(self.cx, slots.ty) {
+                        return self.group(slots);
+                    }
+                }
                 match &self.cx.defs[g.0 as usize] {
                     Some(Def::Fn(f)) if !is_std(self.cx, *g) => {
                         self.pass(Some(*g), args);
@@ -214,7 +220,7 @@ impl Flow<'_, '_> {
     /// The call `v`, of a dynamic type, puts what it gives in the containers of group `k`.
     pub fn put_call(&mut self, k: usize, v: &Expr, callee: &Callee, args: &[Expr]) {
         use Intrinsic as I;
-        if let (Callee::Intrinsic(I::Share | I::Clone | I::AnyTo | I::AnyToExact), [x]) =
+        if let (Callee::Intrinsic(I::Share | I::Clone | I::AnyTo | I::AnyToExact), [x, ..]) =
             (callee, args)
         {
             if types::is_dynamic(self.cx, x.ty) {
@@ -287,6 +293,14 @@ pub(super) fn gives_element(cx: &Ctx, f: DefId, args: &[Expr]) -> bool {
 
 fn is_std(cx: &Ctx, f: DefId) -> bool {
     cx.try_fn(f).is_none_or(|i| cx.scopes[i.module].is_std)
+}
+
+/// Is `f` std's `recordShapedNew(shape, slots)`, which only record literals call
+/// (body/expr/record_shaped.rs)?
+fn shaped_literal(cx: &Ctx, f: DefId) -> bool {
+    cx.try_fn(f).is_some_and(|i| {
+        cx.scopes[i.module].is_std && i.name.rsplit("::").next() == Some("recordShapedNew")
+    })
 }
 
 /// The type and the name of std's method `f`.

@@ -1,0 +1,56 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=1
+// `installOnWorkers` (#5224): each worker gets its own copy of the program's module state and of
+// the installed value, made from a snapshot taken at the install, with the module code run once.
+// The copies of a worker share what the program shared: the box the value captures is the box
+// module state holds. `main` keeps its own state, and so does each worker, also with one worker.
+// The tasks a worker's task spawns stay in its copy.
+import { currentWorker, installOnWorkers, workerCount } from "velt/task";
+
+class Box {
+  n: number = 0;
+}
+
+let hits = 0;
+const box = new Box();
+console.log("module code runs once");
+
+async function childHits(): Promise<number> {
+  return hits;
+}
+
+async function childWorker(): Promise<i64> {
+  await yieldNow();
+  return currentWorker();
+}
+
+async function main() {
+  hits = 10;
+  // A local that holds module state's box: the value captures it.
+  const held = box;
+  const inst = installOnWorkers((k: number): Box => {
+    hits += k;
+    return held;
+  });
+  // After the install: `main`'s alone.
+  hits = 100;
+  box.n = 50;
+  const lines: string[] = [];
+  for (let w = 0; w < workerCount(); w++) {
+    const line = await inst.spawnOn(w, async (f: (k: number) => Box): Promise<string> => {
+      f(1).n += 1;
+      const b = f(1);
+      b.n += 1;
+      const child = await spawn(childHits());
+      const stays = (await spawn(childWorker())) === currentWorker();
+      return `hits ${hits}, box ${box.n}, same box ${b === box}, child sees ${child}, stays ${stays}`;
+    });
+    lines.push(line);
+  }
+  console.log(lines[0]);
+  console.log("every worker the same:", lines.every((l) => l === lines[0]));
+  console.log("main:", hits, box.n, held === box);
+}
+
+await main();

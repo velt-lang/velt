@@ -71,7 +71,7 @@
 //!   splice starts them again, as it does `fn_views`, the program's callback conversions.)
 //! - `c_symbols`, `c_globals`, `reg_slot_agg`, `fut_header`:
 //!   `declare` items and C layouts.
-//! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`, `shapes_made`,
+//! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`, `shapes_made`, `str_box_words`,
 //!   `symbol_records`, `numbered`, `callees`, `callee_ids`: tables keyed by content, which only
 //!   grow.
 //! - `cell_checks`, `heap_hooks`, `heap_checks`, `target`, `jit`, `facts_only`: the options and the pass.
@@ -85,7 +85,7 @@
 //! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (each closure's entry is written again
 //! when it is lowered again), `debug`, `map_fields`, `unwinding`. And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
-//! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `atomic_copies`, `share_sites`,
+//! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `too_large`, `atomic_copies`, `share_sites`,
 //! `shared_locks`, `share_from`, `inst`'s filled and written object types.
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -173,7 +173,7 @@ impl Cx<'_> {
     /// whole program (module docs), so that lowering the edited files again answers anew.
     pub(super) fn forget_answers(&mut self, files: &[velt_common::FileId]) -> Asked {
         let hir = self.hir;
-        let edited = |d: DefId| edited(hir, files, d);
+        let edited = |d: DefId| edited(hir.program(), files, d);
         let quiet: Vec<_> = (self.quiet.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, v)| (*k, *v))
@@ -260,7 +260,7 @@ impl Cx<'_> {
         }
         let hir = self.hir;
         let now: FxHashSet<_> = (self.by_ref_params.iter())
-            .filter(|(d, _)| edited(hir, &asked.files, *d))
+            .filter(|(d, _)| edited(hir.program(), &asked.files, *d))
             .cloned()
             .collect();
         if now != asked.by_ref {
@@ -321,7 +321,7 @@ impl Cx<'_> {
         }
         if let Some(was) = was.fn_writes {
             let now = (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir));
-            if now != was {
+            if !now.same(&was, hir) {
                 return differs("what a function stores");
             }
             self.fn_writes = Some(now);
@@ -339,7 +339,7 @@ impl Cx<'_> {
         if let Some(was) = was.value_params {
             let now = match self.value_params.take() {
                 Some(now) => now,
-                None => std::rc::Rc::new(velt_sema::value_params::of_program(hir)),
+                None => std::rc::Rc::new(velt_sema::value_params::of_program(hir.program())),
             };
             if *now != *was {
                 return differs("which params may reach a function value");

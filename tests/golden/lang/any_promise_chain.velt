@@ -1,0 +1,115 @@
+// What a promise from a call through `any` rejects with goes through a chain of async functions,
+// each awaiting the promise in one object's field and stored in the next one's (#5671): it settles
+// in one check, however long the chain, and reaches the `catch`.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("negative " + x);
+  }
+  return x;
+}
+
+const api: any = { load: async (x: number) => check(x) };
+
+class Source {
+  p: Promise<number>;
+  constructor(x: number) {
+    this.p = api.load(x) as Promise<number>;
+  }
+}
+
+async function a(s: Source): Promise<number> {
+  return (await s.p) + 1;
+}
+
+class A {
+  p: Promise<number>;
+  constructor(s: Source) {
+    this.p = a(s);
+  }
+}
+
+async function b(s: A): Promise<number> {
+  return (await s.p) + 1;
+}
+
+class B {
+  p: Promise<number>;
+  constructor(s: A) {
+    this.p = b(s);
+  }
+}
+
+async function c(s: B): Promise<number> {
+  return (await s.p) + 1;
+}
+
+class C {
+  p: Promise<number>;
+  constructor(s: B) {
+    this.p = c(s);
+  }
+}
+
+async function d(s: C): Promise<number> {
+  return (await s.p) + 1;
+}
+
+class D {
+  p: Promise<number>;
+  constructor(s: C) {
+    this.p = d(s);
+  }
+}
+
+async function e(s: D): Promise<number> {
+  return (await s.p) + 1;
+}
+
+class E {
+  p: Promise<number>;
+  constructor(s: D) {
+    this.p = e(s);
+  }
+}
+
+async function f(s: E): Promise<number> {
+  return (await s.p) + 1;
+}
+
+class F {
+  p: Promise<number>;
+  constructor(s: E) {
+    this.p = f(s);
+  }
+}
+
+async function g(s: F): Promise<number> {
+  return (await s.p) + 1;
+}
+
+class G {
+  p: Promise<number>;
+  constructor(s: F) {
+    this.p = g(s);
+  }
+}
+
+async function h(s: G): Promise<number> {
+  return (await s.p) + 1;
+}
+
+class H {
+  p: Promise<number>;
+  constructor(s: G) {
+    this.p = h(s);
+  }
+}
+
+for (const x of [1, -1]) {
+  try {
+    const last = new H(new G(new F(new E(new D(new C(new B(new A(new Source(x)))))))));
+    console.log(await last.p);
+  } catch (err) {
+    console.log("caught", (err as Error).name, (err as Error).message);
+  }
+}

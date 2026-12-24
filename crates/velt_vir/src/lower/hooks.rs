@@ -10,8 +10,9 @@ use velt_sema::hir::{self, AdtKind, DefId, PassMode, TyId, TyKind};
 use super::glue::SLOT_TO_STRING;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::operand::proj;
 use super::{ice, FnLower};
-use crate::vir::{self, Const, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// Which hook of a class.
 #[derive(Clone, Copy)]
@@ -129,13 +130,19 @@ impl FnLower<'_, '_> {
     /// a `toString()` that `ty` lacks, or for `"default"` one declaring a `valueOf()` (#4494)?
     /// An override of a hook `ty` has dispatches through the vtable.
     pub(super) fn subclass_text(&mut self, ty: TyId, hint: bool) -> bool {
+        crate::lower::record::answer("subclass_text", (ty, hint), || {
+            self.find_subclass_text(ty, hint)
+        })
+    }
+
+    fn find_subclass_text(&mut self, ty: TyId, hint: bool) -> bool {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return false;
         };
         if !self.cx.is_class(ty) || (!hint && self.hook(ty, Hook::ToString).is_some()) {
             return false;
         }
-        if !self.cx.has_subclasses(d) || !self.cx.has_header(d) || self.cx.proxiable(ty) {
+        if !self.cx.has_subclasses(d) || !self.cx.has_header(d) {
             return false;
         }
         if self.cx.lay.text_bases.is_none() {
@@ -166,7 +173,10 @@ impl FnLower<'_, '_> {
         }
         let (own, other, done) = (self.new_block(), self.new_block(), self.new_block());
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
-        let vt = self.obj_vtable(obj.clone(), ty);
+        let vt = match self.cx.proxiable(ty) {
+            true => self.proxy_text_vtable(&obj, ty, other),
+            false => self.obj_vtable(obj.clone(), ty),
+        };
         let f = self.dispatch_class_glue(vt, SLOT_TO_STRING, ty);
         let has = self.non_null(f.clone());
         let called = self.new_block();
@@ -185,6 +195,49 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// The vtable of the object `obj` of the proxiable class `cls` (proxy_typed.rs), a proxy's
+    /// its target's, whose methods run with the proxy as `this` (of a proxy of a proxy, the last
+    /// target's, #6073); on to `other` for a proxy whose target is no `cls`.
+    fn proxy_text_vtable(&mut self, obj: &Operand, cls: TyId, other: vir::BlockId) -> Operand {
+        let out = Place::local(self.temp(Ty::Ptr));
+        let (d, any) = match self.cx.kind(cls) {
+            TyKind::Adt(d, _) => (d, self.cx.any_ty()),
+            _ => ice("the text of a non-class"),
+        };
+        self.proxy_split(
+            obj,
+            |lw, u| {
+                let pty = lw.cx.proxy_class_ty();
+                let TyKind::Adt(pd, _) = lw.cx.kind(pty) else {
+                    ice("the `Proxy` class");
+                };
+                let at = lw.copy_to_temp(u, Ty::Ptr);
+                let (head, deeper, last) = (lw.new_block(), lw.new_block(), lw.new_block());
+                lw.goto(head);
+                lw.switch_to(head);
+                let target = lw.proxy_hot_place(&Operand::Copy(Place::local(at)), pty, 0);
+                let data = Operand::Copy(proj(&target, Proj::Field(0)));
+                let proxy = lw.instance_test(&target, any, pd);
+                lw.branch(proxy, deeper, last);
+                lw.switch_to(deeper);
+                lw.assign(Place::local(at), Rvalue::Use(data.clone()));
+                lw.goto(head);
+                lw.switch_to(last);
+                let ok = lw.instance_test(&target, any, d);
+                let own = lw.new_block();
+                lw.branch(ok, own, other);
+                lw.switch_to(own);
+                let vt = lw.obj_vtable(data, cls);
+                lw.assign(out.clone(), Rvalue::Use(vt));
+            },
+            |lw| {
+                let vt = lw.obj_vtable(obj.clone(), cls);
+                lw.assign(out.clone(), Rvalue::Use(vt));
+            },
+        );
+        Operand::Copy(out)
+    }
+
     /// `Glue::ObjToString`: append `String(obj)` of the class object `obj` (of type `ty`) to the
     /// string builder at `buf`, with the hint `"default"` when `hint` is true: what its
     /// `valueOf()` returns when it has one, else its `toString()`'s; with `"string"`, its
@@ -200,14 +253,19 @@ impl FnLower<'_, '_> {
         let place = Place::local(obj);
         let yes = Operand::Const(Const::Bool(true), Ty::Bool);
         let no = Operand::Const(Const::Bool(false), Ty::Bool);
-        let to_string = self.hook(ty, Hook::ToString).is_some();
+        let to_string_hook = self.hook(ty, Hook::ToString);
+        let to_string = to_string_hook.is_some();
         if let Some(m) = self.value_of(ty) {
             let (by_value, other) = (self.new_block(), self.new_block());
             self.branch(hint, by_value, other);
             self.switch_to(by_value);
+            self.proxy_text_get(obj, m, ty);
             self.push_value_of(&buf, &place, ty, m);
             self.terminate(vir::Terminator::Return(yes.clone()));
             self.switch_to(other);
+        }
+        if let Some(m) = to_string_hook {
+            self.proxy_text_get(obj, m, ty);
         }
         let wrote = match to_string {
             true => self.push_to_string(&buf, &place, ty),
@@ -252,7 +310,7 @@ impl super::Cx<'_> {
     /// (`SLOT_TO_STRING`).
     fn text_bases(&mut self) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
         let (mut to_string, mut value_of) = (FxHashSet::default(), FxHashSet::default());
-        for i in 0..self.hir.defs.len() {
+        for i in 0..self.hir.all_defs().len() {
             let c = DefId(i as u32);
             let hir::Def::Adt(a) = self.hir.def(c) else {
                 continue;
@@ -289,7 +347,7 @@ impl super::Cx<'_> {
     fn value_of_fns(&mut self) -> &FxHashMap<DefId, DefId> {
         if self.lay.value_of_fns.is_none() {
             let mut fns = FxHashMap::default();
-            for i in 0..self.hir.defs.len() {
+            for i in 0..self.hir.all_defs().len() {
                 let m = DefId(i as u32);
                 let hir::Def::Fn(f) = self.hir.def(m) else {
                     continue;
@@ -316,6 +374,10 @@ impl super::Cx<'_> {
     /// The `valueOf()` of class `d` (taking nothing but `this`), its own or the nearest base
     /// class's.
     pub(super) fn value_of_method(&mut self, d: DefId) -> Option<DefId> {
+        crate::lower::record::answer("value_of_method", d, || self.find_value_of_method(d))
+    }
+
+    fn find_value_of_method(&mut self, d: DefId) -> Option<DefId> {
         let mut cur = Some(d);
         // Bounded like the other walks up a class's bases.
         for _ in 0..64 {

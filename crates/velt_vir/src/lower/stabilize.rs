@@ -241,12 +241,12 @@ impl FnLower<'_, '_> {
                 let inner = self.sub(inner);
                 self.contents_replaceable(inner)
             }
-            hir::TyKind::Tuple(parts) => parts.into_iter().any(|p| self.cx.needs_drop(p)),
+            hir::TyKind::Tuple(parts) => parts.into_iter().any(|p| self.cx.tracked(p)),
             hir::TyKind::Adt(d, _) if matches!(self.cx.hir.def(d), hir::Def::Adt(_)) => self
                 .cx
                 .adt_field_tys(ty)
                 .into_iter()
-                .any(|f| self.cx.needs_drop(f)),
+                .any(|f| self.cx.tracked(f)),
             _ => false,
         }
     }

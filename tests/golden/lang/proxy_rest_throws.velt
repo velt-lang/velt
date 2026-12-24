@@ -1,0 +1,72 @@
+// A trap's error in a spread or a `...rest` of a typed proxy reaches the `catch` (#4711).
+type T = { a: number; b: string };
+const mk = (h: ProxyHandler<T>): T => new Proxy({ a: 1, b: "x" }, h);
+const g = mk({
+  get(t, k, r) {
+    if (k === "b") {
+      throw new Error("get b");
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+const o = mk({
+  ownKeys() {
+    throw new TypeError("keys");
+  },
+});
+const d = mk({
+  getOwnPropertyDescriptor(t, k) {
+    throw new RangeError("desc " + String(k));
+  },
+});
+for (const x of [g, o, d]) {
+  try {
+    const c = { ...x, a: 2 };
+    console.log("no", c.a);
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+  try {
+    const { a, ...r } = x;
+    console.log("no", a, r.b);
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  } finally {
+    console.log("fin");
+  }
+}
+
+function f(x: T): T {
+  return { ...x, a: 5 };
+}
+
+try {
+  f(g);
+} catch (e) {
+  console.log("f", (e as Error).message);
+}
+const { b, ...ok } = mk({
+  get(t, k, r) {
+    if (k === "b") {
+      return "bb";
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+console.log(b, ok);
+
+async function af(x: T) {
+  await null;
+  const c = { ...x };
+  return c.a;
+}
+
+af(g)
+  .catch((e) => console.log("async", (e as Error).message))
+  .then(() => af(mk({})))
+  .then((v) => console.log(v));
+try {
+  console.log([1].map((n) => ({ ...g, a: n })));
+} catch (e) {
+  console.log("map", (e as Error).message);
+}

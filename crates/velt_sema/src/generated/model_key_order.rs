@@ -21,11 +21,7 @@ impl Builder {
         };
         let n = cx.key_orders.len() + cx.anon.len();
         if self.key_orders.as_ref().is_none_or(|(m, _)| *m != n) {
-            let mut entries = [
-                &cx.key_orders[..],
-                &crate::readonly::twin_orders(cx, twin_of),
-            ]
-            .concat();
+            let mut entries = crate::alike_orders::model_orders(cx, twin_of);
             entries.extend(crate::key_order_shapes::shape_orders(cx, &entries));
             let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
             let eligible = |x: DefId| crate::key_order::may_carry_order_in(cx, x);

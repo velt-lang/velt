@@ -1,0 +1,37 @@
+// check: no leaks
+// A closure that may be called again while it runs, and changes an object that cannot be copied,
+// goes to another task with it: the function that made the closure has no part in the object any
+// more (#5571).
+import { channel, Channel } from "velt/sync";
+
+class Held {
+  #left: number = 0;
+  readonly name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  leave(f: (n: number) => number): number {
+    this.#left += f(1);
+    return this.#left;
+  }
+
+  [Symbol.dispose](): void {
+    console.log("disposed", this.name, this.#left);
+  }
+}
+
+async function run(jobs: Channel<(n: number) => number>): Promise<number> {
+  const f = await jobs.receive();
+  return f === null ? 0 : f(0) + f(1);
+}
+
+async function main() {
+  const jobs = channel<(n: number) => number>(1);
+  const sum = spawn(run(jobs));
+  const held = new Held("a job");
+  const fs = [(n: number) => n + 1, (n: number) => n + 2];
+  await jobs.send((n) => held.leave(fs[n]));
+  console.log(await sum);
+}

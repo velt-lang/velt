@@ -1,0 +1,126 @@
+// Assertions, closures, async functions and loops keep a string narrowed to literals.
+interface Conf {
+  host: string;
+  port: number;
+}
+
+const conf: Conf = { host: "h", port: 1 };
+
+function isKey(k: string): k is keyof Conf {
+  return k in conf;
+}
+
+function get(k: string): string | number | undefined {
+  return isKey(k) ? conf[k] : undefined;
+}
+
+console.log(get("host"), get("port"), get("x"));
+
+function isOne(k: string): k is "one" {
+  return k === "one";
+}
+
+function one(x: "one"): string {
+  return x + "!";
+}
+
+const o: string = ["one"][0];
+if (isOne(o)) {
+  console.log(one(o));
+}
+
+function assertSide(s: string): asserts s is "l" | "r" {
+  if (s !== "l" && s !== "r") {
+    throw new Error("bad " + s);
+  }
+}
+
+function h(s: string): "l" | "r" {
+  assertSide(s);
+  return s;
+}
+
+console.log(h("l"));
+try {
+  h("q");
+} catch (e) {
+  console.log(String(e));
+}
+const cb = (k: string) => () => isOne(k) ? one(k) : "no";
+console.log(cb("one")(), cb("t")());
+
+async function as(k: string): Promise<"one" | null> {
+  await null;
+  if (isOne(k)) {
+    await null;
+    return k;
+  }
+  return null;
+}
+
+as("one").then((x) => console.log(x));
+type Key = "x" | "y";
+
+const KEYS: readonly Key[] = ["x", "y"];
+
+function isCol(s: string): s is Key {
+  return (KEYS as readonly string[]).includes(s);
+}
+
+const tbl: { [K in Key]: number } = { x: 1, y: 2 };
+for (const k of ["x", "q", "y"]) {
+  if (!isCol(k)) {
+    console.log("skip", k);
+    continue;
+  }
+  console.log(k, tbl[k]);
+  tbl[k]++;
+}
+console.log(tbl);
+const colors = { red: 1, blue: 2 };
+
+type Color = keyof typeof colors;
+
+function isColor(s: string): s is Color {
+  return s in colors;
+}
+
+function hex(s: string): number {
+  return isColor(s) ? colors[s] : 0;
+}
+
+console.log(hex("red"), hex("g"));
+
+function isColor2(s: string): s is keyof typeof colors {
+  return Object.hasOwn(colors, s);
+}
+
+for (const s of Object.keys(colors)) {
+  if (isColor2(s)) {
+    console.log(s, colors[s]);
+  }
+}
+
+function assertColor(s: string): asserts s is Color {
+  if (!isColor(s)) {
+    throw new TypeError("no color " + s);
+  }
+}
+
+function pick(s: string): Color {
+  assertColor(s);
+  return s;
+}
+
+console.log(pick("blue"));
+try {
+  pick("zz");
+} catch (e) {
+  console.log((e as Error).message);
+}
+const env: Record<string, string | undefined> = { M: "blue" };
+const mode = env["M"];
+if (mode && isColor(mode)) {
+  const f = () => colors[mode];
+  console.log(f());
+}

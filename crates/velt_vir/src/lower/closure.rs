@@ -18,6 +18,8 @@ use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::cells::CellCheck;
 use super::operand::proj;
+use super::record::Say as _;
+use super::whole::Whole;
 use super::{cfunc, cint, FnLower, LInfo, LState, LkMode, ThunkKind, Work};
 use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -26,6 +28,7 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 pub(super) const ENV_HEADER: u32 = 3;
 
 mod fn_wrappers;
+mod kept_copy;
 mod rest_unwrap;
 
 impl super::Cx<'_> {
@@ -162,12 +165,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // A closure with a rest parameter: at an instance where it is a tuple, the closure's
         // code takes the tuple's elements, as its normalized function type does (`abi.rs`).
         if matches!(self.cx.raw_kind(ty), TyKind::FnPtr { rest: true, .. }) {
+            super::record::named("rest_closure", || def.say());
             self.cx.rest_closures.insert(def);
         }
         self.note_closure_made(def);
         self.note_wrapper_made(def);
         self.note_closure_env(def, ty);
+        // The callee may keep it, more than once (`hs.push(h); return () => h;`): what it keeps is
+        // one function (closure/kept_copy.rs).
+        let kept = borrowed && self.cx.hir.kept_closures().contains(&def);
         let f = self.cx.fn_def(def);
+        let set = self.closure_sets(def);
+        self.closure_written.extend(set);
         let targs = self.targs.clone();
         let ca = self.cx.closure_agg();
         let in_frame = self.frame_closures.contains(&def);
@@ -179,6 +188,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let callback = std::mem::take(&mut self.lock_callback);
         let read_callback = matches!(callback, Some((d, LkMode::Read)) if d == def);
         let parent = self.cx.cur_def;
+        super::record::named("closure_parent", || (def, parent, read_callback).say());
         self.cx.closure_parents.insert(def, (parent, read_callback));
         // A `read` callback plain code calls captures that code's variables only; one nested
         // in such a callback also those of the callbacks around it (leave_levels.rs). A
@@ -238,7 +248,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             // A marked one's environment holds its header: a rest entry (closure/fn_wrappers.rs).
             if self.cx.fn_identity() || self.cx.marked_wrapper(def).is_some() {
-                return self.identity_closure(def, ty, code, borrowed || in_frame);
+                return self.identity_closure(def, ty, code, borrowed || in_frame, kept);
             }
             return self.rvalue_temp(
                 Ty::Agg(ca),
@@ -300,6 +310,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             (p, d, c)
         };
         self.fill_env(def, env.clone(), (drop_fn, clone_fn), heap);
+        if !heap {
+            self.kept_copy_slot(&env, &code, ty, kept);
+        }
         let t = self.temp(Ty::Agg(ca));
         let env = self.tag_wrapper_env(def, env);
         self.assign(Place::local(t), Rvalue::Aggregate(ca, vec![code, env]));
@@ -311,9 +324,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `{ code, env }` of a closure without captures in a program that compares function
     /// values: the env holds nothing but is this evaluation's identity, as in JS, where each
     /// evaluation of an arrow is a new function. A closure only borrowed by a call gets a frame
-    /// env (no allocation; a kept copy is cloned to the heap and so is another function, as a
-    /// borrowed closure with captures is); any other one a counted heap env.
-    fn identity_closure(&mut self, def: DefId, ty: TyId, code: Operand, borrowed: bool) -> Operand {
+    /// env (no allocation; `kept`: the callee may keep it, closure/kept_copy.rs); any other one a
+    /// counted heap env.
+    fn identity_closure(
+        &mut self,
+        def: DefId,
+        ty: TyId,
+        code: Operand,
+        borrowed: bool,
+        kept: bool,
+    ) -> Operand {
         let targs = self.targs.clone();
         let ea = self.cx.env_agg(def, &targs);
         let clone_fn = cfunc(self.cx.func(Work::EnvClone(def, targs.clone())));
@@ -325,6 +345,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             (p, cfunc(self.cx.func(Work::EnvDrop(def, targs))))
         };
         self.fill_env(def, env.clone(), (drop_fn, clone_fn), !borrowed);
+        if borrowed {
+            self.kept_copy_slot(&env, &code, ty, kept);
+        }
         let ca = self.cx.closure_agg();
         let t = self.temp(Ty::Agg(ca));
         let env = self.tag_wrapper_env(def, env);
@@ -442,6 +465,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                         }
                     }
                 }
+            };
+            let own = f.body.locals[c.inner.0 as usize].boxed && c.mode == PassMode::Owned;
+            let v = match own && self.info[c.outer.0 as usize].vir.is_some() {
+                true => self.capture_cell(c.outer, v),
+                false => v,
             };
             self.assign(slot, Rvalue::Use(v));
             if c.mode == PassMode::Owned && !c.share && !self.frozen.contains(&c.outer) {
@@ -717,7 +745,7 @@ impl FnLower<'_, '_> {
     }
 }
 
-pub(super) fn closure_name(hir: &hir::Program, def: DefId) -> String {
+pub(super) fn closure_name(hir: Whole<'_>, def: DefId) -> String {
     match hir.def(def) {
         hir::Def::Fn(f) => f.name.clone(),
         _ => format!("def{}", def.0),

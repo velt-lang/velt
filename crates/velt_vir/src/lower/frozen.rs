@@ -32,6 +32,7 @@ use velt_sema::hir::{
 };
 
 use super::operand::proj;
+use super::whole::Whole;
 use super::{cfunc, FnLower, Work};
 use crate::vir::{Operand, Place, Proj, Rvalue, Ty};
 
@@ -533,12 +534,24 @@ impl FnLower<'_, '_> {
         let value = slot(self, vals);
         // The value slot is `V | null`; a live entry's holds a `V` (`[MAP_ADVANCE]` skipped the
         // others, and a `V` that holds null itself is the slot's value as it is).
+        let of = match self.cx.kind(mty) {
+            hir::TyKind::Adt(_, args) => args.get(1).copied(),
+            _ => None,
+        };
+        let of = of.map(|v| self.sub(v));
+        let holds_null = of.is_some_and(|v| matches!(self.cx.kind(v), hir::TyKind::Option(..)));
         let value = match self.cx.kind(value.ty) {
-            hir::TyKind::Option(vt, _) => mk(K::UnwrapSome(Box::new(value), UseMode::Borrow), vt),
+            hir::TyKind::Option(vt, _) if !holds_null => {
+                mk(K::UnwrapSome(Box::new(value), UseMode::Borrow), vt)
+            }
             _ => value,
         };
         let ty = self.sub(init.ty);
-        self.frozen.extend(binds.iter().copied());
+        // Also a name the pattern binds by move owns nothing here: the map keeps the entry.
+        for b in binds {
+            self.info[b.0 as usize].droppable = false;
+            self.frozen.insert(b);
+        }
         let place = match read {
             velt_common::std_key!(map_key_at) => {
                 let v = self.frozen_read(&key);
@@ -611,7 +624,7 @@ fn simple_bindings(pat: &Pat, out: &mut Vec<LocalId>) -> bool {
 /// The locals of `body` that some code may change or change something through: assigned (or
 /// the root of an assigned place), used mutably (`BorrowMut`, also as the root of a projection
 /// used so), or captured mutably by a closure.
-pub(super) fn changed_locals(hir: &hir::Program, body: &hir::Block) -> FxHashSet<LocalId> {
+pub(super) fn changed_locals(hir: Whole<'_>, body: &hir::Block) -> FxHashSet<LocalId> {
     let mut c = Changed {
         hir,
         out: FxHashSet::default(),
@@ -621,7 +634,7 @@ pub(super) fn changed_locals(hir: &hir::Program, body: &hir::Block) -> FxHashSet
 }
 
 struct Changed<'h> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     out: FxHashSet<LocalId>,
 }
 

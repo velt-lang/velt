@@ -33,6 +33,7 @@ mod rewrite;
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
+use super::record::{self, Say};
 use super::{ice, Cx, LkMode, Work};
 use crate::vir::{FuncId, StaticId};
 
@@ -48,6 +49,7 @@ const PSEUDO_BASE: u32 = 0xC000_0000;
 const SHARED: &[&str] = &[
     velt_common::std_hook!(array_view_sync),
     velt_common::std_hook!(array_view_sync_at),
+    velt_common::std_hook!(array_view_sync_set),
     velt_common::std_hook!(array_view_sync_len),
     velt_common::std_hook!(array_view_flush),
     velt_common::std_hook!(array_view_flush_from),
@@ -209,6 +211,16 @@ impl Cx<'_> {
     /// The placeholder for concrete type `t` at type-argument position `pos`, made when new;
     /// `None` when `t` is not shared (key.rs).
     fn placeholder(&mut self, t: TyId, pos: u32) -> Option<TyId> {
+        // Its name says every answer about `t` that shared code depends on.
+        let p = {
+            let _in = record::pause();
+            self.find_placeholder(t, pos)
+        };
+        record::asked("shape", || t.say(), || p.map(|p| self.ph_name(p)).say());
+        p
+    }
+
+    fn find_placeholder(&mut self, t: TyId, pos: u32) -> Option<TyId> {
         if let Some(&p) = self.shapes.ph_for.get(&(t, pos)) {
             return p;
         }
@@ -373,6 +385,8 @@ impl Cx<'_> {
         if !self.shapes.insts.contains_key(&fid) {
             return false;
         }
+        // The entries it asks its dictionaries for are appended in the order asked for.
+        record::own("a shared body");
         self.shapes.current.push(fid);
         true
     }

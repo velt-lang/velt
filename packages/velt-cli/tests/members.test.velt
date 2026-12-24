@@ -181,6 +181,24 @@ describe("selecting members", () => {
 });
 
 describe("the tests of a member", () => {
+  it("need a match of --filter in one member only", async () => {
+    const s = await repo();
+    s.write("apps/a/src/a.test.velt", "export function test_one() {}\n");
+    s.write("apps/b/src/b.test.velt", "export function test_two() {}\n");
+    const said = await s.ok("", ["test", "--filter", "two"]);
+    expect(said).toContain("3 members: 1 passed, 2 without a test that matches");
+    const none = await s.run("", ["test", "--filter", "three"]);
+    expect(none.code).toBe(5);
+    expect(none.err).toContain("3 members: 0 passed, 3 without a test that matches");
+    await s.ok("", ["test", "--filter", "three", "--pass-with-no-tests"]);
+    await s.ok("", ["test", "--filter", "three", "--passWithNoTests"]);
+    // One that fails is told, whatever the others have.
+    s.write("apps/a/src/a.test.velt", "export function test_two() {\n  assert(false);\n}\n");
+    const failed = await s.run("", ["test", "--filter", "two"]);
+    expect(failed.code).toBe(1);
+    expect(failed.err).toContain("1 passed, 1 failed (a), 1 without a test that matches");
+  });
+
   it("run again while its build can't say what it read", async () => {
     if (platform() == "win32") {
       return; // No directory has a line break in its name there.

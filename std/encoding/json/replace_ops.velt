@@ -151,6 +151,24 @@ export function jsonReplacedNull(
   return jsonReplacedMembers(r, replacer, depth);
 }
 
+/**
+ * A function or a symbol under `key`, a member of an object, replaced. JSON data has no value for
+ * one: the replacer gets a `null`, and a member it returns as it got it is left out, as in Node.
+ */
+export function jsonReplacedUnwritten(
+  key: string,
+  replacer: JsonReplacer,
+  depth: i64,
+): JsonValue | undefined {
+  jsonReplacerDepth(depth);
+  const view = jsonReplacerView(null, "null");
+  const r = replacer(key, view);
+  if (r == undefined || jsonReplacerKept(r, view)) {
+    return undefined;
+  }
+  return jsonReplacedMembers(r, replacer, depth);
+}
+
 /** `r`, the replacer's result at `depth`, with its members replaced in turn. */
 export function jsonReplacedMembers(r: JsonValue, replacer: JsonReplacer, depth: i64): JsonValue {
   if (r.isArray()) {

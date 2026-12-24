@@ -85,6 +85,10 @@ struct Graph<'a, 'h> {
 impl Cx<'_> {
     /// The spelling of `t` (module docs), e.g. `i64`, `Map<string, Point[]>`, `Box<i64>`.
     pub(super) fn spell_type(&self, t: TyId) -> String {
+        super::record::answer("spelling", t, || self.find_spelling(t))
+    }
+
+    fn find_spelling(&self, t: TyId) -> String {
         if let Some(text) = self.spellings.texts.borrow().get(&t) {
             return text.clone();
         }
@@ -124,7 +128,7 @@ impl Cx<'_> {
                 continue;
             }
             // The definitions' own types: none is a placeholder.
-            match self.hir.types.kind(t) {
+            match self.hir.types().kind(t) {
                 TyKind::Adt(x, _) if *x == d => {
                     found = true;
                     break;

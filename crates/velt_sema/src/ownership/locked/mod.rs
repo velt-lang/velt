@@ -63,6 +63,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     if found.callbacks.is_empty() && found.named.is_empty() && found.opaque.is_empty() {
         return vec![];
     }
+    crate::body::lazy_std::prepare_walk(cx);
     // An opaque callback's candidates may ask about any function: any named function with its
     // parameter types, even one never used as a value (`mutex_with_opaque_candidate`).
     let asked = found.opaque.is_empty().then(|| summary::asked(cx, &found));

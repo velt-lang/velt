@@ -4,7 +4,7 @@
 use rustc_hash::FxHashMap;
 
 use super::build::Root;
-use super::ir::{Buffer, Item, Program, Ty};
+use super::ir::{Buffer, Handle, Item, Program, Ty, VarId};
 use super::names::{self, ProgramNames};
 use super::target::Names;
 use super::wgsl::Wgsl;
@@ -56,35 +56,75 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         "wgsl".into(),
         f.name.clone(),
         names.item(item),
-        f.ret.map_or("", ty_name).into(),
+        f.ret.map_or(String::new(), |t| ty_text(t, program, names)),
         params.len().to_string(),
     ];
+    // The loop the runs are made of: its variable, and the parameter that counts them.
+    match root.split {
+        Some((run, row, count)) => parts.extend([
+            f.vars[run.0].name.clone(),
+            vars[run.0].clone(),
+            count.to_string(),
+            row.map_or(String::new(), |row| vars[row.0].clone()),
+        ]),
+        None => parts.extend(vec![String::new(); 4]),
+    }
+    parts.push(if root.pixel_only.is_some() { "p" } else { "" }.into());
+    let mut number = 0..;
+    let mut buffers = vec![];
     for (param, p) in (0u32..).zip(params) {
         parts.push(p.name.clone());
-        if matches!(cx.ty.kind(p.ty), TyKind::Array(_)) {
-            let b = Buffer {
-                root: root.def,
-                param,
+        let b = Buffer {
+            root: root.def,
+            param,
+        };
+        if let Some(handle) = program.handles.get(&b) {
+            let (kind, mode, ty) = match handle {
+                Handle::Texture2d => ("texture", "r", "texture_2d<f32>"),
+                // The format is the library's.
+                Handle::Writable2d => ("texture", "w", "texture_storage_2d<{format}, write>"),
+                Handle::Sampler => ("sampler", "r", "sampler"),
             };
-            let mode = if written.contains(&b) { "w" } else { "" };
-            let ty = super::build::buffer_ty(cx, b);
-            parts.extend([names.buffer(b), "buffer".into(), mode.into()]);
-            parts.push(ty_name(ty).into());
+            parts.extend([names.buffer(b), kind.into(), mode.into(), ty.into()]);
+        } else if matches!(cx.ty.kind(p.ty), TyKind::Array(_)) {
+            // Written or read, and the elements for each run.
+            let mode = if written.contains(&b) { "w" } else { "r" };
+            let mode = format!("{mode}{}", root.per_run.get(&param).unwrap_or(&0));
+            parts.extend([names.buffer(b), "buffer".into(), mode]);
+            let ty = program.buffers.get(&b).copied().unwrap_or(Ty::U32);
+            let ty = ty_text(ty, program, names);
+            parts.push(match program.atomic.contains(&b) {
+                true => format!("atomic<{ty}>"),
+                false => ty,
+            });
+            buffers.push(b);
         } else if let Some((v, name)) = values.next() {
             let symbol = match v.mutable {
                 true => names::param_symbol(name),
                 false => name.clone(),
             };
             let index = cx.gpu.indices.contains(&(root.def, param));
-            let mode = if index { "i" } else { "" };
+            let uniform = root.pixel_only.as_ref();
+            let here = number.next().map(VarId);
+            let mode = match uniform.is_some_and(|u| u.iter().any(|v| Some(*v) == here)) {
+                true => "u",
+                false if index => "i",
+                false => "",
+            };
             parts.extend([symbol, "value".into(), mode.into()]);
-            parts.push(ty_name(v.ty).into());
+            parts.push(ty_text(v.ty, program, names));
         }
     }
     let mut places = vec![];
-    for i in names::used(program, item) {
+    for i in names::used_by_root(program, item, &buffers) {
         let text = names::print(program, &Wgsl, i, names);
         let name = match i {
+            // The name in the text is the only one there is.
+            Item::Memory(Ty::Struct(s))
+            | Item::Load(Ty::Struct(s))
+            | Item::Store(Ty::Struct(s)) => &program.structs[s.0].name,
+            Item::Memory(_) | Item::Load(_) | Item::Store(_) => &names.item(i),
+            Item::Struct(s) => &program.structs[s.0].name,
             Item::Const(c) => &program.consts[c.0].name,
             Item::Func(f) => &program.funcs[f.0].name,
         };
@@ -103,6 +143,68 @@ fn ty_name(t: Ty) -> &'static str {
         Ty::I32 => "i32",
         Ty::U32 => "u32",
         Ty::Bool => "bool",
+        // `gpuCode` takes no function that returns one ([`super::site`]).
+        Ty::Struct(_) => "",
+        Ty::Vec(2) => "vec2<f32>",
+        Ty::Vec(3) => "vec3<f32>",
+        Ty::Vec(_) => "vec4<f32>",
+        Ty::Ints(2) => "vec2<i32>",
+        Ty::Ints(3) => "vec3<i32>",
+        Ty::Ints(_) => "vec4<i32>",
+        // Lies in no memory, and no marked function `gpuCode` takes has one.
+        Ty::Bools(_) => "",
+        Ty::Mat(3) => "mat3x3<f32>",
+        Ty::Mat(_) => "mat4x4<f32>",
+    }
+}
+
+/// Between the words of a type: a number's name, or for a struct its name in the text and the one in
+/// memory, the number of its fields, and for each its name in Velt and its type.
+const WORD: char = '\u{2}';
+
+fn ty_text(t: Ty, program: &Program, names: &ProgramNames) -> String {
+    let mut out = String::new();
+    describe(t, program.in_buffer(t), program, names, &mut out);
+    out
+}
+
+/// Adds the words of `t`, which lies in memory as its `numbers` or as it is.
+fn describe(t: Ty, numbers: bool, program: &Program, names: &ProgramNames, out: &mut String) {
+    let own = match t {
+        Ty::Struct(s) => names.item(Item::Struct(s)),
+        _ => ty_name(t).into(),
+    };
+    out.push_str(&own);
+    let fields: Vec<(&str, Ty, bool)> = match t {
+        Ty::Struct(s) => {
+            let s = &program.structs[s.0];
+            let fields = s.fields.iter().zip(&s.numbers);
+            // The numbers of a struct are its fields' numbers.
+            let held = |t: Ty, held: bool| held || numbers && program.has_numbers(t);
+            (fields.map(|((name, t), h)| (name.as_str(), *t, held(*t, *h)))).collect()
+        }
+        Ty::Mat(n) => {
+            let columns = ["c0", "c1", "c2", "c3"].into_iter().take(n.into());
+            columns.map(|f| (f, Ty::Vec(n), numbers)).collect()
+        }
+        Ty::Vec(n) => {
+            let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
+            parts.map(|f| (f, Ty::F32, false)).collect()
+        }
+        Ty::Ints(n) => {
+            let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
+            parts.map(|f| (f, Ty::I32, false)).collect()
+        }
+        Ty::F32 | Ty::I32 | Ty::U32 | Ty::Bool | Ty::Bools(_) => return,
+    };
+    let lies = match numbers {
+        true => names.item(Item::Memory(t)),
+        false => own,
+    };
+    out.push_str(&format!("{WORD}{lies}{WORD}{}", fields.len()));
+    for (name, t, numbers) in fields {
+        out.push_str(&format!("{WORD}{name}{WORD}"));
+        describe(t, numbers, program, names, out);
     }
 }
 
@@ -136,7 +238,7 @@ impl VisitMut for Fill<'_> {
         else {
             return;
         };
-        let [parts, places] = &mut args[..] else {
+        let [parts, places, _] = &mut args[..] else {
             return;
         };
         let H::Lit(hir::Lit::Str(text)) = &mut parts.kind else {

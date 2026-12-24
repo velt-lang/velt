@@ -9,8 +9,11 @@ use crate::hir::{DefId, ImplDef, TyId, TyKind, TyOp};
 
 mod ext_exists;
 mod ext_impls;
+mod unions;
+mod walk;
 
 pub(crate) use ext_exists::ExistsKey;
+pub(crate) use walk::MatchWalk;
 
 /// A found impl: its index, the interface arguments and the type it is for (`Ctx::find_impl`).
 pub(crate) type FoundImpl = (u32, Vec<TyId>, TyId);
@@ -47,13 +50,17 @@ impl Ctx<'_> {
         }
     }
 
+    /// May context `actual` be a slot's, though a part of it is unknown? One whose error types
+    /// only are, and a tuple of which a call around this one is still inferring the elements
+    /// (`new Map(pairs.map(([k, v]) => [k, v]))` expects a `[K, V][]`): an arrow's array literal
+    /// is a tuple by it.
     fn context_slot_ok(&self, actual: TyId) -> bool {
-        self.matching_context && !self.ty.has_error_outside_error_types(actual)
+        let shape = || matches!(self.ty.kind(actual), TyKind::Tuple(_));
+        self.matching_context && (shape() || !self.ty.has_error_outside_error_types(actual))
     }
 
-    /// Bind unknown slots in `pat` from `actual`. Returns false on a structural mismatch (the
-    /// caller reports mismatches later, after coercions, so the result is advisory).
-    pub fn match_ty(&mut self, pat: TyId, actual: TyId, slots: &mut [Option<TyId>]) -> bool {
+    /// One pair of a [`match_ty`](Self::match_ty), by the kinds of the two types.
+    fn match_pair(&mut self, pat: TyId, actual: TyId, slots: &mut [Option<TyId>]) -> bool {
         if self.ty.is_bottom(actual) {
             return true;
         }
@@ -399,74 +406,6 @@ impl Ctx<'_> {
         param
     }
 
-    /// A member value against a generic union pattern (`{ kind: "some"; value: 5 }` for
-    /// `Opt<T>`): the first member (a bare `T` member last) that matches binds the slots.
-    fn match_union_member(&mut self, pat: TyId, actual: TyId, slots: &mut [Option<TyId>]) -> bool {
-        if let Some(done) = self.match_union_rest(pat, actual, slots) {
-            return done;
-        }
-        let mut members = self.union_members(pat).unwrap_or_default();
-        members.sort_by_key(|m| matches!(self.ty.kind(*m), TyKind::Param(_)));
-        // A union against a union (`{ ok: true; v: T } | { ok: false; e: string }` against the
-        // same union at `T = i64`): every member of `actual` matches some member of `pat`.
-        if let Some(actual_members) = self.union_members(actual) {
-            let mut trial = slots.to_vec();
-            let all = actual_members.iter().all(|a| {
-                members.iter().any(|m| {
-                    let mut t = trial.clone();
-                    let ok = self.match_ty(*m, *a, &mut t);
-                    if ok {
-                        trial = t;
-                    }
-                    ok
-                })
-            });
-            if all {
-                slots.copy_from_slice(&trial);
-                return true;
-            }
-        }
-        for m in members {
-            let mut trial = slots.to_vec();
-            if self.match_ty(m, actual, &mut trial) {
-                slots.copy_from_slice(&trial);
-                return true;
-            }
-        }
-        false
-    }
-
-    /// `T | E` against a union `A | E`: the members of `actual` that `pat` names itself (`E`)
-    /// are matched away and the one type parameter takes the rest (`T = A`), as in TS.
-    fn match_union_rest(
-        &mut self,
-        pat: TyId,
-        actual: TyId,
-        slots: &mut [Option<TyId>],
-    ) -> Option<bool> {
-        let actual_members = self.union_members(actual)?;
-        let members = self.union_members(pat)?;
-        let (params, fixed): (Vec<TyId>, Vec<TyId>) = members
-            .into_iter()
-            .partition(|m| matches!(self.ty.kind(*m), TyKind::Param(_)));
-        let [param] = params.as_slice() else {
-            return None;
-        };
-        let rest: Vec<TyId> = actual_members
-            .iter()
-            .copied()
-            .filter(|a| !fixed.contains(a))
-            .collect();
-        if rest.is_empty() || rest.len() == actual_members.len() {
-            return None;
-        }
-        let t = match rest.as_slice() {
-            [one] => *one,
-            _ => self.union_of(&rest, false, velt_common::Span::DUMMY),
-        };
-        Some(self.match_ty(*param, t, slots))
-    }
-
     /// Interface arguments: an argument may be an error type (`E` of `Iterable<T, E>`), so
     /// `never` binds a parameter there, as in [`Self::match_error`].
     fn match_iface_args(&mut self, ps: &[TyId], as_: &[TyId], slots: &mut [Option<TyId>]) -> bool {
@@ -498,6 +437,8 @@ impl Ctx<'_> {
 
     /// Interface args with which `ty` (or a base class of it) implements `iface`.
     pub fn impl_args(&mut self, ty: TyId, iface: crate::hir::DefId) -> Option<Vec<TyId>> {
+        // A read-only array implements what its array does (#5960).
+        let ty = self.ty.mutable_twin(ty);
         self.find_impl(ty, iface).map(|(_, args, _)| args)
     }
 
@@ -681,9 +622,8 @@ impl Ctx<'_> {
             }
         }
         if self.ext_impls.is_empty() {
-            return self
-                .impl_args(ty, b.iface)
-                .is_some_and(|args| args == b.args);
+            let own = self.impl_args(ty, b.iface);
+            return own.is_some_and(|args| args == b.args) || self.converting_bound(ty, b);
         }
         // `extend` impls check their bounds in this scope (`fitting_impl`).
         let saved = std::mem::replace(&mut self.impl_scope, bounds.to_vec());
@@ -691,7 +631,7 @@ impl Ctx<'_> {
             .impl_args(ty, b.iface)
             .is_some_and(|args| args == b.args);
         self.impl_scope = saved;
-        ok
+        ok || self.converting_bound(ty, b)
     }
 
     /// `frozen_readable_in` of `t` with the type parameters bounded by the prelude's `Frozen` in

@@ -1,4 +1,4 @@
-//! Statement checking: blocks, declarations (incl. destructuring), `return`, `if` (with null
+//! Statement checking: blocks, declarations (incl. destructuring), `if` (with null
 //! narrowing), `throw`, `try`.
 
 use velt_common::{Diagnostic, Span};
@@ -6,7 +6,7 @@ use velt_syntax::ast;
 
 use super::narrow::{literal_of, Fact};
 use super::pattern::BindCtx;
-use super::stmt_shapes::{closure_def, is_empty_array, is_super_call, void_op};
+use super::stmt_shapes::{closure_def, is_super_call};
 use super::{FnCx, LocalKind, Want};
 use crate::defs::FnKind;
 use crate::hir::{self, StmtKind as S};
@@ -146,10 +146,11 @@ impl FnCx<'_, '_> {
             A::Break(label) => {
                 if let Some(i) = self.loop_target(label.as_ref(), "break", span) {
                     self.f.loops[i].has_break = true;
-                    if self.f.loops[i].is_switch {
+                    if self.f.loops[i].is_switch || self.f.loops[i].continue_states.is_some() {
                         let st = self.narrow_state_at(self.f.loops[i].depth);
                         self.f.loops[i].break_states.push(st);
                     }
+                    self.note_turns(i, true, span, out);
                     Self::push(out, S::Break(label.as_ref().map(|l| l.name.clone())), span);
                 }
             }
@@ -174,6 +175,7 @@ impl FnCx<'_, '_> {
                         None if crosses_switch => lp.hir_label(),
                         None => None,
                     };
+                    self.note_turns(i, false, span, out);
                     Self::push(out, S::Continue(target), span);
                 }
             }
@@ -446,8 +448,10 @@ impl FnCx<'_, '_> {
             // What is taken apart is the payload of a narrowed value (`checked_copies`).
             None => self.pattern_init(e, &v.pattern),
         };
-        // `const [x, ...ts] = t` of a `readonly [X, ...T[]]`: by position (`array_rest.rs`).
-        let array_rest = self.cx.ty.array_rest_of(init.ty).is_some();
+        // `const [x, ...ts] = t` of a `readonly [X, ...T[]]`: by position (`array_rest.rs`),
+        // and `const [, a] = m` of a regular expression's match.
+        let array_rest =
+            self.cx.ty.array_rest_of(init.ty).is_some() || self.is_regexp_match(init.ty);
         // `const [a, b] = v` of an `any`: read through it (`literal_patterns`).
         if (self.cx.dynamic(init.ty).is_some() || array_rest)
             && matches!(
@@ -475,7 +479,10 @@ impl FnCx<'_, '_> {
             }
         }
         // `const [a, b] = gen()`: the values the pattern needs, as an array.
-        let init = self.destructured(&v.pattern, init);
+        let init = match self.string_pattern_decl(v, init, out) {
+            Ok(()) => return,
+            Err(init) => self.destructured(&v.pattern, init),
+        };
         let place = super::places::is_place(&init);
         let ctx = BindCtx::Let {
             mutable: v.kind == ast::VarKind::Let,
@@ -491,19 +498,6 @@ impl FnCx<'_, '_> {
         if let Some((_, nested)) = split {
             self.nested_decls(v.kind, nested, out);
         }
-    }
-
-    /// An initializer of a variable without a type whose type cannot be inferred (`[]`):
-    /// reported. Shared by `let x = v` and the first assignment of `let x;` (`untyped_let`).
-    pub(super) fn reject_untyped_init(&mut self, e: &ast::Expr) -> bool {
-        if !is_empty_array(e) {
-            return false;
-        }
-        self.cx.error(
-            Diagnostic::error("cannot infer the element type of `[]`", e.span)
-                .with_note("annotate the variable, e.g. `const xs: i64[] = []`"),
-        );
-        true
     }
 
     pub(crate) fn simple_decl(
@@ -540,6 +534,7 @@ impl FnCx<'_, '_> {
             };
             return self.simple_decl(&v, name, ann, span, out);
         }
+        let (ann, never_param) = self.never_param_copy(v, ann);
         let alias = self.note_using_alias(v); // `const s = m as Sub` of a `using` `m`
         let init = match self.borrowed_const(v, name, ann, span, out) {
             Ok(()) => return,
@@ -554,7 +549,7 @@ impl FnCx<'_, '_> {
                     // Stored into the variable's site (`throws::fn_flows`).
                     let site =
                         (v.ty.as_ref()).and_then(|w| self.cx.site_in(w.span, t).or(Some(w.span)));
-                    self.stored_into(site, |s| s.expr_coerce(e, t, Want::Move))
+                    self.stored_into(site, |s| s.initial_value(e, t))
                 }
                 None => self.untyped_init(v, e, name),
             }),
@@ -638,19 +633,18 @@ impl FnCx<'_, '_> {
             }
         }
         let local = self.declare_local(name, ty, kind);
-        if late {
-            self.f.late_lets.insert(local);
-        }
+        self.f.late_lets.extend(late.then_some(local));
+        self.f.never_params.extend(never_param.then_some(local));
         self.note_trusted_local(local, ann, init.as_ref());
         self.note_this_alias((local, name.span), kind, v.ty.as_ref(), init.as_ref());
         self.note_marks(local, v.ty.as_ref(), v.init.as_ref());
-        self.note_guard_const(local, kind, v);
         if let (None, Some(e), Some(h)) = (&v.ty, &v.init, &init) {
             self.note_readonly_init(local, e, h);
         }
         self.note_as_const_array(local, v.init.as_ref());
-        if let (LocalKind::Const, Some(e), Some(h)) = (kind, &v.init, &init) {
-            self.note_held_iter(local, e, h);
+        self.note_index_local(local, v, init.as_ref());
+        if let (LocalKind::Const, Some(h)) = (kind, &init) {
+            self.note_const_init(local, v, h);
         }
         if v.kind == ast::VarKind::AwaitUsing {
             self.f.await_using.insert(local);
@@ -701,101 +695,12 @@ impl FnCx<'_, '_> {
         if v.kind == ast::VarKind::Using {
             self.check_disposable(ty, false, v.span);
         }
-        // `let u: string | number = "x"` holds a `string` until it is assigned (TS).
-        let cast = v.init.as_ref().is_some_and(super::assign_narrow::is_cast)
-            && !init.as_ref().is_some_and(|h| self.never_comes(h));
-        if let (Some(_), Some(h), false) = (ann, &init, cast) {
-            self.narrow_to_assigned(local, ty, h);
+        self.note_enum_local(local, v.ty.as_ref(), ty);
+        if let (Some(_), Some(from), Some(h)) = (ann, &v.init, &init) {
+            self.narrow_declared(local, ty, from, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
         let init = init.map(|h| self.held_in_cases(local, h, out));
         Self::push(out, S::Let { local, init }, span);
-    }
-
-    fn return_stmt(&mut self, e: Option<&ast::Expr>, span: Span, out: &mut Vec<hir::Stmt>) {
-        if self.f.before_super {
-            self.cx.error(
-                Diagnostic::error(
-                    "a constructor cannot `return` before it calls `super(...)`",
-                    span,
-                )
-                .with_note("a derived class's constructor calls `super(...)` on every path"),
-            );
-        }
-        if let (Some(e), Some(_)) = (e, self.f.yield_ty) {
-            self.cx.error(
-                Diagnostic::error("a generator cannot return a value", e.span).with_note(
-                    "TypeScript allows this (the value becomes the `value` of the result with `done: true`); Velt doesn't because a finished `IteratorResult` carries no value; write `yield value;` before `return;` to produce a last value",
-                ),
-            );
-            self.expr(e, None, Want::Move);
-            Self::push(out, S::Return(None), span);
-            return;
-        }
-        let Some(ret) = self.f.ret else {
-            let h = self.infer_return(e, span);
-            Self::push(out, S::Return(h), span);
-            return;
-        };
-        match e {
-            // `return;` in a function whose result may be `undefined` returns it (issue #930).
-            None if self
-                .cx
-                .ty
-                .nothing_of(ret)
-                .is_some_and(|n| n.has_undefined()) =>
-            {
-                let value = self.mk(hir::ExprKind::Lit(hir::Lit::Null), ret, span);
-                Self::push(out, S::Return(Some(value)), span);
-            }
-            // `return;` in a `never` function is an error too, as in TypeScript (TS2322): its
-            // callers take it as never returning.
-            None => {
-                if ret != self.cx.ty.unit && ret != self.cx.ty.error {
-                    let rn = self.cx.display(ret);
-                    self.cx.error(
-                        Diagnostic::error("mismatched types", span)
-                            .with_note(format!("expected {rn}, found void")),
-                    );
-                }
-                Self::push(out, S::Return(None), span);
-            }
-            // `return undefined;` in a `void` function is `return;`, as in TypeScript.
-            Some(e)
-                if ret == self.cx.ty.unit
-                    && crate::body::narrow::nothing_word(e) == Some("undefined") =>
-            {
-                Self::push(out, S::Return(None), span);
-            }
-            // `return void e;` (also an arrow body `(): void => void e`) in a `void` function
-            // is `e;` then `return;`, as in TypeScript.
-            Some(e) if ret == self.cx.ty.unit && void_op(e).is_some() => {
-                let h = self.expr_stmt(void_op(e).unwrap_or(e));
-                Self::push(out, S::Expr(h), span);
-                Self::push(out, S::Return(None), span);
-            }
-            // `return value;` in an arrow whose `void` result comes from its expected type.
-            Some(e) if self.f.discards_value => {
-                let h = self.expr_stmt(e);
-                self.note_dropped(h.ty);
-                Self::push(out, S::Expr(h), span);
-                Self::push(out, S::Return(None), span);
-            }
-            // A TypeScript-form overload signature returning its implementation's result.
-            Some(e) if self.signature_body().is_some() => {
-                let h = self.signature_result(e, ret);
-                Self::push(out, S::Return(Some(h)), span);
-            }
-            Some(e) => {
-                let h = self.returned_checked(e, ret);
-                if std::mem::take(&mut self.f.adopt_stmt) {
-                    // A promise to adopt: stored, then the scopes are left (`async_returned`).
-                    Self::push(out, S::Expr(h), span);
-                    return;
-                }
-                self.check_this_return(&h, ret, e.span);
-                Self::push(out, S::Return(Some(h)), span);
-            }
-        }
     }
 }

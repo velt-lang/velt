@@ -1,0 +1,128 @@
+// An object of a class that extends `Base<string>`, held as a `Base<any>`, `Base<unknown>` or a
+// `Base` of a union (#5867): in records, arrays, maps, parameters and results. It stays the same
+// object (`===`, `instanceof`, printing), its methods and fields are used through the base, and a
+// write through the base reaches it. The Node twin is generic_base_wider.mjs.
+abstract class Base<T> {
+  count = 0;
+  last: T | null = null;
+  constructor(readonly name: string, readonly def: T) {}
+  abstract parse(v: unknown): T;
+  same(v: T): boolean {
+    this.count++;
+    return v === this.def;
+  }
+  many(v: unknown): T[] {
+    return [this.parse(v), this.def];
+  }
+  optional() {
+    return false;
+  }
+  describe(s: string): this {
+    this.count += s.length;
+    return this;
+  }
+  get size(): number {
+    return this.name.length;
+  }
+}
+
+class Str extends Base<string> {
+  constructor() {
+    super("str", "d");
+  }
+  parse(v: unknown): string {
+    return (this.last = String(v));
+  }
+}
+
+class Num extends Base<number> {
+  constructor() {
+    super("num", 7);
+  }
+  parse(v: unknown): number {
+    return (this.last = Number(v));
+  }
+  override optional() {
+    return true;
+  }
+}
+
+const str = new Str();
+const shape: Record<string, Base<any>> = { a: str, b: new Num() };
+for (const [k, s] of Object.entries(shape)) {
+  console.log(k, s.parse("5"), s.last, s.optional(), s.name, s.def, s.size, s.many("6"));
+  console.log(s.same(s.def), s.describe("four").count);
+  if (s instanceof Str) {
+    console.log("a Str", s.parse(1).length, s === str);
+  }
+}
+console.log(shape, { one: shape["b"] });
+shape["a"]!.count = 10;
+console.log(str.count, str);
+
+const all: Base<unknown>[] = [new Str(), new Num()];
+console.log(all.map((s) => s.parse("1")), all, all.length);
+
+const either: Base<string | number>[] = [new Str(), new Num()];
+for (const b of either) {
+  const v = b.parse("4");
+  console.log(typeof v === "string" ? v.length : v + 1, b.last, b.same(v));
+}
+const maybe: Base<string | null> = new Str();
+console.log(maybe.parse(5)?.length);
+
+const byName = new Map<string, Base<any>>([
+  ["s", new Str()],
+  ["n", new Num()],
+]);
+console.log(byName.get("n")!.parse("8") + 1, byName);
+
+function first(b: Base<any>, other?: Base<any>): Base<any> {
+  return other ?? b;
+}
+
+console.log(first(str) === str, first(str, new Num()).parse("9"));
+
+// An object of the base class itself, at its own type arguments and at `any`.
+class Box<T> {
+  constructor(public v: T) {}
+  get() {
+    return this.v;
+  }
+  set(v: T) {
+    this.v = v;
+  }
+}
+
+class Word extends Box<string> {}
+
+class Pair<T> extends Box<T> {
+  second = 2;
+}
+
+const boxes: Box<any>[] = [new Word("w"), new Pair(5), new Box(true), new Box<any>("own")];
+for (const b of boxes) {
+  console.log(b.get(), b.v, b instanceof Word, b instanceof Box);
+}
+const pair = new Pair<number>(1);
+const wide: Box<unknown> = pair;
+pair.v = 3;
+console.log(wide.get(), wide === pair, boxes);
+
+// A class whose member is a shape of others.
+class Obj<S extends { [k: string]: Base<any> }> extends Base<{ [k: string]: any }> {
+  constructor(private shape: S) {
+    super("obj", {});
+  }
+  parse(v: unknown): { [k: string]: any } {
+    const from = v as any;
+    const out: { [k: string]: any } = {};
+    for (const k of Object.keys(this.shape)) {
+      out[k] = this.shape[k]!.parse(from[k]);
+    }
+    return out;
+  }
+}
+
+const o = new Obj({ a: new Str(), b: new Num(), c: new Str().describe("c") });
+console.log(o.parse({ a: 1, b: "2", c: true }));

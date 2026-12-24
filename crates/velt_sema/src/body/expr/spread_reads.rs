@@ -19,6 +19,7 @@ impl FnCx<'_, '_> {
             runs |= match &e.kind {
                 H::Call { callee, args } => match callee {
                     Callee::Intrinsic(Intrinsic::ArrayLen | Intrinsic::StrLen) => false,
+                    c if self.is_math_f32(c) => false,
                     Callee::Def(d, _) => {
                         let f = self.cx.fn_info(*d);
                         let index = f.name.ends_with("hooks/number::floatIndex");

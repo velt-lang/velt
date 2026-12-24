@@ -1,0 +1,1 @@
+bound_narrower_fields_write.velt:4:5: error: writing a field through `{ id: string | f64 }` is not supported yet: `{ id: f64; name: string }` implements it in a way that has no setters

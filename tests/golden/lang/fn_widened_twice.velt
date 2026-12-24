@@ -1,0 +1,70 @@
+// A function hidden in a type listing fewer parameters, widened twice (#5946): every argument reaches
+// it, and it stays one function: `===`, a `Set` and removing a listener find it. Written through
+// `any`, and hidden with types alone.
+type Ev = { x: number };
+type H1 = (e: Ev) => void;
+type H2 = (e: Ev, k: string) => void;
+const slot: { h: () => void } = { h: () => {} };
+const sa: any = slot;
+sa.h = (e: any, k: any) => console.log(e.x, k);
+
+function inner(h: H2): void {
+  h({ x: 5 }, "key");
+}
+
+function outer(h: H1): void {
+  inner(h);
+}
+
+outer(slot.h);
+const press = (e: any): void => console.log("pressed", e.x);
+const props: Record<string, () => void> = {};
+const p: any = props;
+let ls: ((e: Ev) => void)[] = [];
+
+function on(h: (e: Ev) => void): void {
+  ls.push(h);
+}
+
+function off(h: (e: Ev) => void): void {
+  ls = ls.filter((q) => q !== h);
+}
+
+p.onPress = press;
+on(props.onPress!);
+p.onPress = press;
+off(props.onPress!);
+console.log(ls.length);
+on(props.onPress!);
+const u: unknown = ls[0];
+console.log(u === press, ls[0] === ls[0]);
+const keyed = new Set<unknown>([press]);
+console.log(keyed.has(ls[0]));
+const s: { h: () => (() => void) | undefined } = { h: () => undefined };
+const a: any = s;
+a.h = (e: any) => {
+  console.log("effect", e);
+  return () => console.log("cleanup");
+};
+
+function use(h: (e: { x: number }) => (() => void) | undefined): void {
+  h({ x: 1 })?.();
+}
+
+use(s.h);
+// typed hides, twice
+const l: () => string = (x?: number, y?: number) => `${x} ${y}`;
+const l1: (x: number) => string = l;
+const l2: (x: number, y: number) => string = l1;
+console.log(l2(1, 2), l());
+
+function decl(x?: number): string {
+  return "d" + x;
+}
+
+const d1: () => string = decl;
+const d2: () => string = decl;
+const w1: (x: number) => string = d1;
+const w2: (x: number) => string = d2;
+console.log(w1 === w2, w1(3));
+console.log(l1 === (l as (x: number) => string));

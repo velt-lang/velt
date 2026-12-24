@@ -42,7 +42,7 @@ pub(super) struct Summary {
 /// for an object literal's functions a dispatched call may run).
 pub(super) struct Summaries {
     sums: FxHashMap<DefId, Summary>,
-    /// The variables each closure of the program captures (in the body making it).
+    /// The variables each closure made in a summarized body captures (in that body).
     captures: FxHashMap<DefId, Vec<LocalId>>,
     /// Object types with a field assigned somewhere (`Program::assigned_objects`, known only once
     /// sema is done): a copy of such a value can drift from the original.
@@ -72,12 +72,11 @@ impl Summaries {
                     && (info.kind != FnKind::Closure || dispatch.runs_closure(*d))
             })
             .collect();
-        let captures = (0..cx.defs.len())
-            .filter_map(|i| match &cx.defs[i] {
-                Some(Def::Fn(f)) if !f.captures.is_empty() => Some((
-                    DefId(i as u32),
-                    f.captures.iter().map(|k| k.outer).collect(),
-                )),
+        let captures = (dispatch.made.iter())
+            .filter_map(|&c| match cx.defs.get(c.0 as usize) {
+                Some(Some(Def::Fn(f))) if !f.captures.is_empty() => {
+                    Some((c, f.captures.iter().map(|k| k.outer).collect()))
+                }
                 _ => None,
             })
             .collect();
@@ -220,7 +219,7 @@ impl Summaries {
             .collect()
     }
 
-    /// The variables closure `n` captures.
+    /// The variables closure `n`, made in a summarized body, captures.
     pub(super) fn captured(&self, n: DefId) -> Vec<LocalId> {
         self.captures.get(&n).cloned().unwrap_or_default()
     }
@@ -385,6 +384,7 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
                     | Intrinsic::NeedsTransfer
                     | Intrinsic::NeedsDrop
                     | Intrinsic::DropMayDispose
+                    | Intrinsic::GeneratorClosing
                     | Intrinsic::ModuleStateUsed
                     | Intrinsic::MayAlias
                     | Intrinsic::IsUnique
@@ -624,7 +624,7 @@ pub(super) fn asked(cx: &Ctx, found: &super::callbacks::Found) -> FxHashSet<DefI
     // only keep the set right should that stop holding.
     let mut out: FxHashSet<DefId> = found.callbacks.iter().map(|c| c.0).collect();
     out.extend(found.named.iter().map(|n| n.0));
-    for &d in &cx.fn_defs {
+    for d in super::dispatch::program_fns(cx) {
         let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
             continue;
         };

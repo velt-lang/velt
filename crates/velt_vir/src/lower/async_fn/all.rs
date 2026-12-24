@@ -119,9 +119,7 @@ impl FnLower<'_, '_> {
         let later_awaits = suspends.iter().skip(1).any(|s| s.0);
         let start = !later_yields;
         if start && later_awaits && !self.in_std() {
-            self.cx
-                .sched_observers
-                .insert(super::await_order::INLINE_ALL_AWAITS);
+            self.cx.sched_does(super::await_order::INLINE_ALL_AWAITS);
         }
         let mut children: Vec<Child> = vec![];
         let mut done: Vec<Local> = vec![];
@@ -477,10 +475,8 @@ impl FnLower<'_, '_> {
         if self.dead() || self.in_std() {
             return false;
         }
-        self.cx
-            .sched_observers
-            .insert(super::await_order::INLINE_ALL);
-        if self.cx.no_await_steps {
+        self.cx.sched_does(super::await_order::INLINE_ALL);
+        if self.cx.takes_no_steps() {
             return false;
         }
         let cx = Operand::Copy(Place::local(self.actx().cx));
@@ -507,7 +503,8 @@ impl FnLower<'_, '_> {
         } = &e.kind
         {
             let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
-            let embeddable = embed && self.cx.is_async_fn(*d);
+            // An embedded call starts after the other elements: a kept value would be theirs.
+            let embeddable = embed && self.cx.is_async_fn(*d) && !self.keeps_never(args);
             if let Some(info) = embeddable.then(|| self.cx.async_info(*d, &targs)).flatten() {
                 let modes: Vec<PassMode> =
                     self.cx.fn_def(*d).params.iter().map(|p| p.mode).collect();

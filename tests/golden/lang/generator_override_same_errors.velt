@@ -1,0 +1,68 @@
+// Generators that share a vtable slot and throw the same errors, inferred or written in both
+// results, also where the base method is abstract (#5935).
+class Base {
+  *all(): Generator<string> {
+    yield "base";
+    throw new Error("from base");
+  }
+  *written(n: number): Generator<number, Error> {
+    yield n;
+  }
+}
+class Same extends Base {
+  override *all(): Generator<string> {
+    yield "same";
+    throw new Error("from same");
+  }
+  override *written(n: number): Generator<number, Error> {
+    yield n * 2;
+    if (n > 1) throw new Error("written " + n);
+  }
+}
+class Through extends Same {
+  override *all(): Generator<string> {
+    yield* super.all();
+  }
+}
+for (const b of [new Base(), new Same(), new Through()] as Base[]) {
+  try {
+    for (const x of b.all()) console.log(x);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  for (const n of [1, 2]) {
+    try {
+      for (const x of b.written(n)) console.log(x);
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+}
+
+abstract class Shape<T> {
+  abstract parts(of: T): Generator<T, Error>;
+  abstract later(): AsyncGenerator<string, Error>;
+}
+class Square extends Shape<string> {
+  *parts(of: string): Generator<string, Error> {
+    yield of + 1;
+    throw new Error("parts");
+  }
+  async *later(): AsyncGenerator<string, Error> {
+    yield "later";
+    throw new Error("rejected");
+  }
+}
+const s: Shape<string> = new Square();
+try {
+  for (const p of s.parts("p")) console.log(p);
+} catch (e) {
+  console.log((e as Error).message);
+}
+(async () => {
+  try {
+    for await (const x of s.later()) console.log(x);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+})();

@@ -1,0 +1,24 @@
+a1
+b
+a1
+b
+[ 'a1', 'b' ] [ 'a1', 'b' ]
+1
+closed
+t1x1 t1y1 t1z1
+t2x2 t2y2 t2z2
+{ value: 0, done: false } { value: 1, done: false } true
+p
+q
+t1>x1 t1>y1 t1>z1 more
+t2>x2 t2>y2 t2>z2 more
+{ value: 0, done: false } { value: 1, done: false } true
+p
+q
+one two2
+ONE TWO2
+ONE TWO2 AGAIN2
+one two2 listed
+2 { value: 'W', done: false }
+tick 1
+tick 2

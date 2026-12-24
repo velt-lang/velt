@@ -164,6 +164,15 @@ pub(crate) struct NarrowedField {
     parent: String,
 }
 
+/// A method an interface declares over an inherited one whose types differ: the parameters and the
+/// result of each, and the error if they differ in more than read-only arrays.
+#[derive(Clone)]
+pub(crate) struct NarrowedMethod {
+    own: (Vec<TyId>, TyId),
+    inherited: (Vec<TyId>, TyId),
+    err: Diagnostic,
+}
+
 /// TS2430 for a field that isn't assignable to the one it replaces. Object types are compared by
 /// their fields, so this waits until `field_only::fill` has given them theirs.
 pub(super) fn check_narrowed(cx: &mut Ctx) {
@@ -174,6 +183,16 @@ pub(super) fn check_narrowed(cx: &mut Ctx) {
                 f.name, f.parent
             );
             cx.err(message, f.span);
+        }
+    }
+    for m in std::mem::take(&mut cx.narrowed_methods) {
+        let ((ps, ret), (want_ps, want_ret)) = (m.own, m.inherited);
+        if !cx.same_params(&ps, &want_ps) || !cx.same_result(ret, want_ret) {
+            let note = cx.mutable_param_note(&ps, &want_ps);
+            cx.error(match note {
+                Some(note) => m.err.with_note(note),
+                None => m.err,
+            });
         }
     }
 }
@@ -197,24 +216,31 @@ fn inherit_method(cx: &mut Ctx, d: DefId, m: IfaceMethod, args: &[TyId], pname: 
         .find(|x| x.name == m.name)
         .cloned();
     if let Some(own) = existing {
-        let same = own.ret == ret
-            && own.is_getter == m.is_getter
-            && own
-                .params
-                .iter()
-                .map(|q| q.ty)
-                .eq(params.iter().map(|q| q.ty));
-        if !same {
-            cx.error(
-                Diagnostic::error(
-                    format!(
-                        "method `{}` must have the same signature as in `{pname}`",
-                        m.name
-                    ),
-                    own.span,
-                )
-                .with_label(m.span, "inherited from here"),
-            );
+        let tys = |ps: &[crate::defs::ParamSig]| ps.iter().map(|q| q.ty).collect::<Vec<_>>();
+        let (own_ps, ps) = (tys(&own.params), tys(&params));
+        if own.ret == ret && own.is_getter == m.is_getter && own_ps == ps {
+            return;
+        }
+        let err = Diagnostic::error(
+            format!(
+                "method `{}` must have the same signature as in `{pname}`",
+                m.name
+            ),
+            own.span,
+        )
+        .with_label(m.span, "inherited from here");
+        // A method of its own may differ from the inherited one in read-only arrays, as one of
+        // a class may (`super::readonly_sigs`): checked by `check_narrowed`.
+        let i = cx.iface(d).expect("ICE: iface");
+        let declared =
+            (i.decl.get()).is_some_and(|x| x.methods.iter().any(|x| x.sig.name.span == own.span));
+        match declared && own.is_getter == m.is_getter && cx.ty.has_readonly_arrays() {
+            true => cx.narrowed_methods.push(NarrowedMethod {
+                own: (own_ps, own.ret),
+                inherited: (ps, ret),
+                err,
+            }),
+            false => cx.error(err),
         }
         return;
     }

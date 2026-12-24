@@ -175,6 +175,18 @@ impl FnCx<'_, '_> {
                 _ => !n.has_null(),
             });
         if self.cx.ty.opt_payload(s.expr.ty).is_none() || lacks {
+            // A variable that holds another value here, of a type that has this nothing
+            // (`v = x as string` for a `string | null`): TypeScript accepts the `case`.
+            let declared = s.local.and_then(|l| {
+                let ty = self.local_ty(l);
+                self.cx.ty.nothing_of(ty)
+            });
+            if declared.is_some_and(|n| match word {
+                "undefined" => n.has_undefined(),
+                _ => n.has_null(),
+            }) {
+                return self.never_sel(s, span);
+            }
             let tn = self.cx.display(s.expr.ty);
             let mut d = Diagnostic::error(
                 format!("`case {word}` on a value of type `{tn}`, which is never {word}"),
@@ -617,6 +629,7 @@ impl FnCx<'_, '_> {
     /// operands adapt as for `===` (a `T` next to a `T | null`, an integer next to a number,
     /// literal types as their base), and a mismatch is reported once.
     fn eq_values(&mut self, l: hir::Expr, r: hir::Expr, span: Span) -> hir::Expr {
+        let (l, r) = self.enum_operands(l, r, true);
         let (l, r) = self.nullable_operands(l, r);
         let (l, r) = if l.ty != r.ty {
             (self.widen_value(l), self.widen_value(r))

@@ -22,6 +22,7 @@ import { addressLoad, noInline, strByteLen, strDataAddress } from "velt/lang/int
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import { STD_ID, taskId } from "./sched_id";
+import * as isolatePin from "./sched_isolate_pin";
 import * as r from "#reactor";
 import * as t from "./sched_task";
 
@@ -31,6 +32,9 @@ import { abortProcess } from "#sched-os";
 
 /** The owner of a guarded cell. */
 export const GUARDED: usize = 0xffff_ffff_ffff_ffff;
+
+/** The mark of an owner that is a worker's isolate (`ownerId`), its worker plus 1 below it. */
+const ISOLATE_ID: usize = 0x4000_0000_0000_0000;
 
 /** The table's header (0 until the first cell): lock word, entries, capacity, entries in use. */
 const TABLE = new Atomic<u64>(0);
@@ -261,17 +265,38 @@ function taskText(id: usize): string {
   if ((n & STD_ID) !== 0) {
     return `task ${n & ~STD_ID}`;
   }
+  if ((id & ISOLATE_ID) !== 0) {
+    return `the isolate of worker ${(id & ~ISOLATE_ID) - 1}`;
+  }
   return `runtime task ${n}`;
 }
 
 /** A new cell at `cell`, holding variable `name`, owned by this task. */
 export function schedCellNew(cell: usize, name: string): void {
-  cellNew(cell, name, taskId() as usize);
+  cellNew(cell, name, ownerId());
+}
+
+/**
+ * Who owns what this thread's task makes: the task, or for a task in a worker's isolate
+ * (sched_isolate.velt, #5224) the isolate, whose tasks all run on that worker and share its module
+ * state without the module lock. None (0) while this thread makes a worker's copy of module state
+ * from the snapshot (`isolatePin.copying`): one copy at a time, under the copies' lock, so the
+ * snapshot's cells it reaches are no task's.
+ */
+function ownerId(): usize {
+  if (isolatePin.isCopying()) {
+    return 0;
+  }
+  const e = isolatePin.isolated();
+  if (e !== 0) {
+    return ISOLATE_ID | (m.ld(e + t.E_INDEX) + 1);
+  }
+  return taskId() as usize;
 }
 
 /** This task uses `cell` (changes its count, or calls a closure assigning it). */
 export function schedCellUse(cell: usize): void {
-  const me = taskId() as usize;
+  const me = ownerId();
   const owner = cellUse(cell, me, mod.held());
   if (owner === 0) {
     return;

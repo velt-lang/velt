@@ -350,6 +350,7 @@ impl FnCx<'_, '_> {
                 out.push(self.cx.ty.error);
                 continue;
             };
+            let t = self.slot_held_to_first(c.ret, k, t);
             if t == self.cx.ty.never {
                 out.push(t); // `never` meets every bound
                 continue;
@@ -482,7 +483,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The slot of a parameter of type `T` or `T | undefined` (`t?: T`).
-    fn slot_param(&self, p: TyId) -> Option<usize> {
+    pub(super) fn slot_param(&self, p: TyId) -> Option<usize> {
         let p = self.cx.ty.opt_payload(p).unwrap_or(p);
         match *self.cx.ty.kind(p) {
             TyKind::Param(j) => Some(j as usize),

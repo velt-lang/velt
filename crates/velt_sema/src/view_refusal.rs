@@ -10,11 +10,12 @@
 //! - of an object type for an object type whose fields fit in turn, both or neither optional;
 //! - an optional field of the type of the object's, which the object always has (`x?: T` of an
 //!   `x: T`);
+//! - of literals of the type of the object's (`"a" | "b"` for a `string`), or an array of them
+//!   for its array, which no write names;
 //! - an optional field the object lacks, which no write names (at least one isn't).
 //!
-//! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a union of
-//! literals, say) is one no write names either, and one of an enum, which it can't read, fits
-//! none. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
+//! A field of the object's type that a view can't write (`Ctx::view_writes`: one of an interface,
+//! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
 //! class's `readonly` field. A view of a class instance or of a literal with accessors goes
 //! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
 //! end the process on an error: no delete may name a field of one, and no accessor of one in the
@@ -48,7 +49,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, TyId, TyKind,
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, TyId, TyKind,
 };
 use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::{holds_by, related};
@@ -129,11 +130,12 @@ impl Ctx<'_> {
         casts.retain(|&t| !self.declared_by_std(t));
         let getters = self.object_impls.views.pairs.clone();
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
-        if !casts.is_empty() {
+        if !casts.is_empty() || !self.object_impls.views.elements.is_empty() {
             let sources = self.view_sources();
             for &t in &casts {
                 pairs.extend(sources.iter().map(|&s| (s, t)));
             }
+            pairs.extend(self.element_pairs(&sources));
         }
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
@@ -295,9 +297,6 @@ impl Ctx<'_> {
     /// How a view's field of type `want` fits the object's, of type `have`, if it does.
     /// Each with whether it is optional: a field that always is there can't be deleted.
     fn view_fit(&mut self, (have, ho): (TyId, bool), (want, wo): (TyId, bool)) -> Option<Fit> {
-        if self.enum_in(have) || self.enum_in(want) {
-            return None;
-        }
         if self.one_type(have, want) {
             return (ho == wo).then_some(match self.view_writes(have) {
                 true => Fit::Same,
@@ -313,6 +312,19 @@ impl Ctx<'_> {
             (false, true) if wo && !ho && self.undefined_option(want) => true,
             _ => return None,
         };
+        // Each value of the view's type is one of the object's: `"a" | "b"` of a `string`.
+        if self.holds_literals_of(h, w) {
+            return Some(match self.view_writes(have) {
+                true => Fit::Checked(None),
+                false => Fit::Read,
+            });
+        }
+        // An array of them is a view of the object's array: read, not replaced by another.
+        if let (&TyKind::Array(h), &TyKind::Array(w)) = (self.ty.kind(h), self.ty.kind(w)) {
+            if self.holds_literals_of(h, w) {
+                return Some(Fit::Unwritten(None));
+            }
+        }
         if self.one_type(h, w) {
             return optional.then_some(match self.view_writes(have) {
                 true => Fit::Checked(None),
@@ -326,8 +338,8 @@ impl Ctx<'_> {
         (self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
     }
 
-    /// Is `t` (or its payload) an enum, or a union with one: nothing reads such a field through
-    /// `any` yet?
+    /// Is `t` (or its payload) an enum, or a union with one, whose values an `any` holds as a
+    /// number or a string?
     pub(crate) fn enum_in(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         match self.union_members(core) {
@@ -340,7 +352,7 @@ impl Ctx<'_> {
     }
 
     /// Can a view write a field of type `t` (velt_vir's `any_unboxable`)? Not one of an
-    /// interface, or a union with a literal or one.
+    /// interface, or a union with one.
     fn view_writes(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         if let Some(members) = self.union_members(core) {
@@ -350,7 +362,7 @@ impl Ctx<'_> {
             return true;
         }
         match *self.ty.kind(core) {
-            TyKind::Adt(d, _) => self.adt(d).is_some(),
+            TyKind::Adt(d, _) => self.adt(d).is_some() || self.enum_info(d).is_some(),
             TyKind::Bool
             | TyKind::Int(_)
             | TyKind::Float(_)
@@ -361,6 +373,7 @@ impl Ctx<'_> {
             | TyKind::FnPtr { .. }
             | TyKind::Promise(..)
             | TyKind::Never
+            | TyKind::Literal(_)
             | TyKind::Unit => true,
             _ => false,
         }
@@ -422,7 +435,29 @@ impl Ctx<'_> {
 
     /// Is a value of type `value` one an object's field of type `have` holds as it is?
     fn takes_write(&mut self, have: TyId, value: TyId) -> bool {
-        self.one_type(have, value)
+        if self.one_type(have, value) {
+            return true;
+        }
+        let (h, v) = (self.view_core(have), self.view_core(value));
+        let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
+        nothing && self.holds_literals_of(h, v)
+    }
+
+    /// Is `t` a literal type, or a union of them, whose values all are of the primitive type
+    /// `of`?
+    fn holds_literals_of(&mut self, of: TyId, t: TyId) -> bool {
+        match self.union_members(t) {
+            Some(members) => members.into_iter().all(|m| self.holds_literals_of(of, m)),
+            None => matches!(
+                (self.ty.kind(of), self.ty.kind(t)),
+                (TyKind::Str, TyKind::Literal(LitValue::Str(_)))
+                    | (TyKind::Bool, TyKind::Literal(LitValue::Bool(_)))
+                    | (
+                        TyKind::Float(_) | TyKind::Int(_),
+                        TyKind::Literal(LitValue::Int(..) | LitValue::Float(..))
+                    )
+            ),
+        }
     }
 
     /// Are `a` and `b` one type once lowered, so that a value of one is a value of the other?

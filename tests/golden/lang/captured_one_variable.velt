@@ -1,0 +1,177 @@
+// check: no leaks
+// A function and every closure in it see one variable: whichever of them assigns it, in a loop's
+// step, in an async function or a generator, and when several closures hold it (#5723, #5724).
+type Pair = [number, number];
+
+const keep: (() => unknown)[] = [];
+const all = (): string => keep.splice(0).map((k) => String(k())).join(" ");
+
+function run(f: () => void): void {
+  f();
+}
+
+// The variable of a loop's step, declared before the loop.
+function step(): string {
+  let i = 0;
+  let q = "a";
+  const seen: number[] = [];
+  const r = (): string => {
+    q = "b";
+    seen.push(i);
+    return "x";
+  };
+  for (; i < 3; i++) {
+    q += r();
+  }
+  let k = 0;
+  keep.push(() => k);
+  for (; k < 4; k += 2) {
+    keep.push(() => k * 10);
+  }
+  for (let own = 0; own < 2; own++) {
+    keep.push(() => own);
+  }
+  for (let [a, b] = [0, 5]; a < 2; a++, b--) {
+    keep.push(() => a * 10 + b);
+  }
+  for (let { n } = { n: 7 }; n < 9; n++) {
+    keep.push(() => n);
+  }
+  return `${seen.join()} ${q} ${k}`;
+}
+
+console.log(step(), all());
+
+// A closure and the body assign a parameter of an async function.
+async function both(q: number): Promise<number> {
+  const h = () => {
+    q++;
+  };
+  q = 7;
+  h();
+  return q;
+}
+
+async function swap(p: string, q: string): Promise<string> {
+  keep.push(() => p);
+  [p, q] = [q, p];
+  await null;
+  p += "!";
+  return p + q;
+}
+
+async function objects(p: { n: number }): Promise<number> {
+  keep.push(() => p.n);
+  run(() => {
+    p = { n: 5 };
+  });
+  await null;
+  p.n++;
+  return p.n;
+}
+
+function* counted(p: number, q: number): Generator<number, void, unknown> {
+  const h = () => {
+    p = q;
+  };
+  yield p;
+  h();
+  q = 9;
+  yield p + q;
+  keep.push(() => q + p);
+  q++;
+}
+
+async function* counting(p: number): AsyncGenerator<number, void, unknown> {
+  const h = () => {
+    p *= 2;
+  };
+  h();
+  yield p;
+  await null;
+  h();
+  yield p;
+  keep.push(() => p);
+  p++;
+}
+
+class Box {
+  async m(p: number[]): Promise<string> {
+    keep.push(() => p.join());
+    p = [1];
+    await null;
+    run(() => {
+      p = [...p, 2];
+    });
+    return p.join();
+  }
+}
+
+// A block's closure captures what a kept one holds.
+async function held(p: number, q: number): Promise<number> {
+  keep.push(() => q);
+  {
+    const h = () => {
+      p = q;
+    };
+    h();
+  }
+  run(() => {
+    q = 7;
+  });
+  return q + p;
+}
+
+function tuples(p: Pair, q: Pair): string {
+  keep.push(() => q[0]);
+  const h = () => {
+    const h2 = () => {
+      p = q;
+    };
+    h2();
+  };
+  h();
+  run(() => {
+    q = [7, 7];
+  });
+  return p.join();
+}
+
+// An element of a tuple that a closure writes, also of a `const`.
+function elements(p: Pair): string {
+  keep.push(() => {
+    p[0]++;
+    return p.join();
+  });
+  keep.push(() => p[0]);
+  p[1] = 8;
+  const c: Pair = [1, 2];
+  [3, 4].forEach((x) => {
+    c[0] += x;
+  });
+  const same = c;
+  run(() => {
+    run(() => {
+      same[1]++;
+    });
+  });
+  return `${p.join()} ${c.join()}`;
+}
+
+async function main(): Promise<void> {
+  console.log(await both(2));
+  console.log(await swap("a", "b"), all());
+  console.log(await objects({ n: 1 }), all());
+  console.log([...counted(1, 2)].join(), all());
+  const got: number[] = [];
+  for await (const v of counting(3)) {
+    got.push(v);
+  }
+  console.log(got.join(), all());
+  console.log(await new Box().m([0]), all());
+  console.log(await held(1, 2), all());
+  console.log(tuples([1, 1], [2, 2]), all());
+  console.log(elements([4, 5]), all());
+}
+
+await main();

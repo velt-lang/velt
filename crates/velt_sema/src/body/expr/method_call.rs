@@ -280,6 +280,10 @@ impl FnCx<'_, '_> {
         // (#3061). The twin is the same array for lowering.
         let mut recv = recv;
         recv.ty = self.cx.ty.mutable_twin(recv.ty);
+        let recv = match self.flat_of_tuples(recv, prop, args, span) {
+            Ok(h) => return h,
+            Err(recv) => recv,
+        };
         let Some(r) = self.resolve_method(recv.ty, &prop.name) else {
             // A method of an interface every member of a union extends.
             // `xs.slice(1)` on a `number[] | string[]` (#5142).
@@ -497,6 +501,7 @@ impl FnCx<'_, '_> {
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, stored);
         let mark = self.undefined_args.len();
         self.guard_async_defaults = self.async_fn(def);
+        self.f32_receiver = self.f32_places(&recv);
         let mut ck = self.check_call(&c, slots, args, exp, span);
         if self.cx.fn_info(def).this.is_some() {
             self.note_left_out((def, false), args, span, mark);

@@ -164,11 +164,10 @@ pub enum Intrinsic {
     /// or assigned to one (`delete o.a`): the field is absent (`null`, its presence flag clear)
     FieldAbsent,
     /// `(field: borrow T | null) -> bool`, `field` a `Field` place of a `presence` field: whether
-    /// it is present (written, or given in the literal that made the object)
+    /// it is present (written, or given in its literal; `crate::spread_sources`: a proxy's key).
     FieldPresent,
-    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of
-    /// a value made before, `v` with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's
-    /// checked writes throw (#2623)
+    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of a
+    /// value made before, its frozen mark set (`RC_FROZEN`): its type's checked writes throw (#2623)
     Freeze,
     /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, a freezable value's or array's mark (#3513);
     /// true for a primitive and for a frozen literal's type (readonly fields), else false (#2623)
@@ -199,7 +198,7 @@ pub enum Intrinsic {
     /// std only (std/prelude/array.velt): `mayAlias<T>(value: borrow T) -> bool`, a constant: can a
     /// value of type `T` that a call borrows be reached through another reference while the call
     /// runs (lowering counts the type, or borrows values of it inside counted objects)? Only then
-    /// can a callback change it. The value is not evaluated.
+    /// can a callback change it; a frozen value never changes. The value is not evaluated.
     MayAlias,
     /// std only: `isUnique<T>(value: borrow T) -> bool` (hir_encodings.md "Sharing").
     IsUnique,
@@ -559,13 +558,11 @@ pub enum Intrinsic {
     /// std only: `generatorValue<T, E>(g: Generator<T, E> (modified)): T` — move the value of the
     /// last `yield` out of the slot (once, after `GeneratorResume` returned true).
     GeneratorValue,
-    /// std only: `generatorReturn<T, E>(g: Generator<T, E> (modified)): u32` — close it: a
-    /// suspended body runs its `finally` blocks and `using` disposals as if the `yield` were a
-    /// `return`. 0: closed; 1: closed by a `return` in a `finally`; 2: running, not closed.
+    /// std only: `generatorReturn<T, E, N>(g (modified)): u32`: close it, as if its paused `yield`
+    /// were a `return`. 0: closed; 1: closed by a `return` in a `finally`; 2: running, not closed.
     GeneratorReturn,
-    /// std only: `generatorResumeWith<T, E, N>(g: Generator<T, E, N> (modified), value: N
-    /// (borrowed)): bool`, throws `E` — `next(value)`: like `GeneratorResume`, and the paused
-    /// `yield` evaluates to (a copy of) `value`; a generator that has not started ignores it.
+    /// std only: `generatorResumeWith<T, E, N>(g (modified), value: N (borrowed)): bool`, throws
+    /// `E`: `next(value)`, the paused `yield`'s value (details: hir_encodings.md).
     GeneratorResumeWith,
     /// std only: `generatorThrow<T, E, N>(g (modified), error: any (borrowed)): u32`, throws `E`:
     /// resumes the body with `error` thrown at the paused `yield` (details: hir_encodings.md).
@@ -573,9 +570,8 @@ pub enum Intrinsic {
     /// Compiler-internal: `(g: Generator<T, E, N> (modified)): bool`, throws `E`: one step of
     /// `yield* g` that passes `next(value)` and `throw(e)` on to `g` (details: hir_encodings.md).
     YieldDelegate,
-    /// Compiler-internal: `(call: owned) -> Generator<T, E>`, the initializer of the hidden local
-    /// of a `for...of` over a direct generator call (`for (x of gen(a))`): lowering keeps the
-    /// generator's state inline in that local instead of a heap object.
+    /// Compiler-internal: `(call: owned) -> Generator<T, E>`, the hidden local of a `for...of` over
+    /// a direct generator call (`for (x of gen(a))`), which holds the generator's state inline.
     GeneratorEmbed,
     // Async generators (hir_encodings.md "Async generators")
     /// std only: `asyncGeneratorResume<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<bool,
@@ -587,10 +583,13 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorReturn<T, E>(g (modified)): Promise<bool>`, only under `await`:
     /// closes `g` as if its paused `yield` were a `return` (details: hir_encodings.md).
     AsyncGeneratorReturn,
-    /// std only: `asyncGeneratorDispose<T, E>(g: AsyncGenerator<T, E> (modified))`: close it
-    /// without awaiting (its drop): as `AsyncGeneratorReturn`, except a body whose cleanup at that
-    /// `yield` would `await` is cancelled (drops only, like a cancelled async function).
+    /// std only: `asyncGeneratorDispose<T, E>(g (modified))`: `AsyncGeneratorReturn` for its drop,
+    /// which awaits nothing: cleanup that would `await` is cancelled (hir_encodings.md).
     AsyncGeneratorDispose,
+    /// std only: `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)?
+    GeneratorClosing,
+    /// std only: `generatorDispose<T, E, N>(g (modified)): u32`: `GeneratorReturn` for its drop.
+    GeneratorDispose,
     // Weak references (std/prelude/weak.velt; rt_abi.md "Weak references")
     /// std only: `weakMapSet<K, V>(m: u32, key: borrow K, value: owned V): u32` — store `value`
     /// for the object `key` in weak map `m`, creating the map first when `m` is 0 (with `K`'s and
@@ -606,8 +605,7 @@ pub enum Intrinsic {
     WeakMapDelete,
     /// std only: `weakMapValue<V>(w: u64): V`: a `WeakMapGet` word's value, taking its reference.
     WeakMapValue,
-    /// std only: `weakRefNew<T>(target: borrow T): u32` — a `WeakRef` slot of the object
-    /// `target`, which is counted and weak-capable.
+    /// std only: `weakRefNew<T>(target: borrow T): u32`: a `WeakRef` slot of a counted object.
     WeakRefNew,
     /// std only: `weakRefDeref<T>(r: u32): T | null`: the target (counted), or null once freed.
     WeakRefDeref,
@@ -646,7 +644,7 @@ pub enum Intrinsic {
     /// `TypeError` naming the expected and found types. `T`: a concrete type, a class or subclass,
     /// `U | null` (`null`, `undefined` give `null`), `any` or `unknown`. An optional literal `text:
     /// string` starts the `TypeError` (`TypeError: <text>: …`; hir_encodings.md "any and unknown").
-    /// A literal `true` in its place instead (std's `anyToKept`, #5420): a number converted to an
+    /// A `bool` in its place instead (std's `anyToKept`, #5420), where true: a number converted to an
     /// integer type is kept or stops as a write through `any` keeps it (`TypeError: the number
     /// written through `any` doesn't fit the type <t>`), not cut to an integer (`-0` is 0, as
     /// for any argument). Additive.
@@ -764,18 +762,12 @@ pub enum Intrinsic {
     /// for `null` / `undefined` or a value not supported yet. Sets `Program::dyn_members`.
     AnyKeys,
     /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
-    /// object type `def`, `keys` being its keys in declaration order (array indices first, a
-    /// present test for each optional one). The program's object literals may write the type's
-    /// keys in another order, known once every body is checked (`Program::key_orders`): lowering
-    /// builds the list from `x`'s fields in that order then, else it is `keys`. Additive (#1593).
+    /// object type `def`, `keys` being its keys in declaration order (hir_encodings.md).
+    /// Additive (#1593).
     KeysInOrder(super::DefId),
-    /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
-    /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the
-    /// number of fields in bits 0..4, the field index of the `k`-th key in bits `4 + 4k`. A type
-    /// whose objects carry no order of their own answers its declaration order. Additive (#1593).
-    /// `(x: borrow T, k: u64) -> u64` (`__keyOrder(x, k)`), also for a class whose objects
-    /// order their declared fields: the field index of the `k`-th key, the absent declared fields
-    /// after the present keys, and the field count past the end. Additive (#4866).
+    /// `(x: borrow T) -> u64` (`__keyOrder(x)`): the key order word of `x`, a value of a struct or
+    /// object type (#1593); `(x: borrow T, k: u64) -> u64` (`__keyOrder(x, k)`), also for a class:
+    /// the field index of the `k`-th key (#4866). Additive; both are in hir_encodings.md.
     KeyOrderWord,
     KeyOrderSet, // `(x: borrow T, w: u64)`: generated code's `__setKeyOrder` (hir_encodings.md).
     /// `(x: borrow any) -> i64`: the `typeof` tag of the value held, as a number (0 `undefined`, 1

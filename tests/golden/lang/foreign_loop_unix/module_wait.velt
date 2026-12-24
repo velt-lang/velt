@@ -20,8 +20,15 @@ let first = 0;
 let second = 0;
 let secondAhead = false;
 
-/** Twenty timers in turn, each a write of module state and a look at the loop's two writes. */
+/**
+ * Twenty timers in turn, each a write of module state and a look at the loop's two writes, from
+ * the loop's first frame on: on a busy machine the first thread may come to the loop later.
+ */
 async function ticker(): Promise<void> {
+  while (frames === 0) {
+    // timing: looks for the first frame, however long it takes.
+    await sleep(1);
+  }
   for (let i = 0; i < 20; i++) {
     // timing: a timer only gives the task polls of its own; `main` waits for all 20.
     await new Promise<void>((r) => setTimeout(r, 10));

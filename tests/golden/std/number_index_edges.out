@@ -1,0 +1,39 @@
+read NaN: (panic) index out of bounds: the index is NaN
+write NaN: (panic) index out of bounds: the index is NaN
+string read NaN: (panic) index out of bounds: the index is NaN
+read -0: 10
+write -0: 7,20,30
+string read -0: a
+read 0: 10
+write 0: 7,20,30
+string read 0: a
+read 0.5: (panic) index out of bounds: the index is not a whole number
+write 0.5: (panic) index out of bounds: the index is not a whole number
+string read 0.5: (panic) index out of bounds: the index is not a whole number
+read -1: (panic) index out of bounds: the index is -1
+write -1: (panic) index out of bounds: the index is -1
+string read -1: (panic) index out of bounds: the index is -1
+read 2: 30
+write 2: 10,20,7
+string read 2: c
+read 3: (panic) index out of bounds: the len is 3 but the index is 3
+write 3: 10,20,30,7
+string read 3: (panic) index out of bounds: the len is 3 but the index is 3
+read 2^53: (panic) index out of bounds: the len is 3 but the index is 9007199254740992
+write 2^53: (panic) index out of bounds: the len is 3 but the index is 9007199254740992
+string read 2^53: (panic) index out of bounds: the len is 3 but the index is 9007199254740992
+read 2^63-1024: (panic) index out of bounds: the len is 3 but the index is 9223372036854774784
+write 2^63-1024: (panic) index out of bounds: the len is 3 but the index is 9223372036854774784
+string read 2^63-1024: (panic) index out of bounds: the len is 3 but the index is 9223372036854774784
+read 2^63: (panic) index out of bounds: the len is 3 but the index is 9223372036854775808
+write 2^63: (panic) index out of bounds: the len is 3 but the index is 9223372036854775808
+string read 2^63: (panic) index out of bounds: the len is 3 but the index is 9223372036854775808
+read 2^64: (panic) index out of bounds: the index is out of the 64-bit range
+write 2^64: (panic) index out of bounds: the index is out of the 64-bit range
+string read 2^64: (panic) index out of bounds: the index is out of the 64-bit range
+read Infinity: (panic) index out of bounds: the index is Infinity
+write Infinity: (panic) index out of bounds: the index is Infinity
+string read Infinity: (panic) index out of bounds: the index is Infinity
+read -Infinity: (panic) index out of bounds: the index is -Infinity
+write -Infinity: (panic) index out of bounds: the index is -Infinity
+string read -Infinity: (panic) index out of bounds: the index is -Infinity

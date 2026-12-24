@@ -46,6 +46,26 @@ impl Cx<'_> {
         }
     }
 
+    /// Is field `index` of the class `ty` a private one (`#x`)? No trap answers for it: a proxy has
+    /// no such field, and a read or write through one is Node's `TypeError`.
+    pub(super) fn private_field(&self, ty: TyId, index: u32) -> bool {
+        match self.raw_kind(self.ph_rep(ty)) {
+            TyKind::Adt(d, _) => match self.hir.def(*d) {
+                hir::Def::Adt(a) => (a.fields.get(index as usize))
+                    .is_some_and(|f| f.name.starts_with('#') && !f.weak),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Is field `index` of a `ty` read through a trap where the value is a typed proxy or a view?
+    /// A private one is read where it is, as in a program without proxies: what the program
+    /// changes in it (`this.#xs.push(v)`) is the field, not a copy of it.
+    pub(super) fn trapped_field(&self, ty: TyId, index: u32) -> bool {
+        self.proxiable(ty) && !self.private_field(ty, index)
+    }
+
     /// Are there proxiable types at all (so an interface value's data may be a tagged proxy)?
     pub(super) fn has_proxies(&self) -> bool {
         let b = &self.boxing;
@@ -64,13 +84,20 @@ impl Cx<'_> {
 
     /// Record that the program constructs a `Proxy`. Those the `Proxy` module itself makes
     /// don't count: its views exist only in a program that has proxiable types already, and the
-    /// one an array method runs on (`arrayMethodApply`) never reaches a typed value.
+    /// one an array method runs on (`arrayMethodApply`) never reaches a typed value. Neither does
+    /// `JSON.stringify` of a proxy (`jsonWriteProxy`), which holds the one it is given as `any`:
+    /// a build by units has it in every program that writes an `any` as JSON.
     pub(super) fn note_proxy_new(&mut self) {
         let own = self.cur_def.is_some_and(|d| match self.hir.def(d) {
-            hir::Def::Fn(f) => f.name.starts_with(velt_common::std_module!(lang_proxy)),
+            hir::Def::Fn(f) => {
+                f.name.starts_with(velt_common::std_module!(lang_proxy))
+                    || (f.name).starts_with(velt_common::std_module!(lang_hooks_proxy_json))
+            }
             _ => false,
         });
-        self.facts.proxy_new |= !own;
+        if !own {
+            self.facts.proxy_new.set();
+        }
     }
 
     /// Record an `AnyTo` to the concrete type `t` (rule 1 of #823's design: in a program that
@@ -180,7 +207,7 @@ impl FnLower<'_, '_> {
     /// The `any` table of the `Proxy` class.
     pub(super) fn proxy_table(&mut self) -> Operand {
         let pty = self.cx.proxy_class_ty();
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         self.vtable_addr(super::glue::VtableKey::Impl(imp, pty))
     }
 
@@ -326,7 +353,7 @@ impl FnLower<'_, '_> {
         let val = self.temp(fvt);
         // A value that owns something lands in a slot of its own, dropped later; the slot is
         // zero (nothing to drop) when the field was read directly.
-        let slot = self.cx.needs_drop(fty).then(|| {
+        let slot = self.cx.tracked(fty).then(|| {
             let slot = self.temp(fvt);
             self.zero_slot(&Place::local(slot), fvt);
             self.own_temp(slot, fty);
@@ -427,12 +454,13 @@ impl FnLower<'_, '_> {
     }
 
     /// The vtable of the class object `obj` of the proxiable class `cls` for a virtual call: a
-    /// proxy's comes from its target (an instance of the class, or a `TypeError`).
-    pub(super) fn proxy_obj_vtable(&mut self, obj: Operand, cls: TyId) -> Operand {
+    /// proxy's comes from its target (an instance of the class, or a `TypeError`). `member`: the method.
+    pub(super) fn proxy_obj_vtable(&mut self, obj: Operand, cls: TyId, member: &str) -> Operand {
         let out = self.temp(Ty::Ptr);
         self.proxy_split(
             &obj,
             |lw, u| {
+                lw.view_call_error(&u, member, false);
                 let pty = lw.cx.proxy_class_ty();
                 let any = lw.cx.any_ty();
                 let target = lw.proxy_hot_place(&u, pty, 0);
@@ -539,7 +567,9 @@ impl FnLower<'_, '_> {
     /// `get(target, "m", proxy)` first), which needs method values as `any`: a `TypeError`
     /// until then rather than a call that skips the trap. Without a `get` trap the method
     /// runs with `this` the proxy, as in JavaScript.
-    pub(super) fn proxy_method_check(&mut self, recv: &Operand) {
+    /// The view of a nothing (`null!`) has no member `name` (`setting`: to write): Node's
+    /// `TypeError`.
+    pub(super) fn proxy_method_check(&mut self, recv: &Operand, (name, setting): (&str, bool)) {
         if self.dead() {
             return;
         }
@@ -547,6 +577,7 @@ impl FnLower<'_, '_> {
         self.proxy_split(
             &recv,
             |lw, u| {
+                lw.view_call_error(&u, name, setting);
                 let pty = lw.cx.proxy_class_ty();
                 let TyKind::Adt(d, _) = lw.cx.kind(pty) else {
                     super::ice("the `Proxy` class")
@@ -620,7 +651,24 @@ impl FnLower<'_, '_> {
     /// In `field_place` on the proxiable `ty`: a tagged pointer reached by an operation that
     /// does not run traps yet stops with a `TypeError` rather than reading the `Proxy` object.
     pub(super) fn proxy_guard(&mut self, base: &Place) {
-        if self.dead() {
+        self.proxy_refused(base, |lw| {
+            lw.panic_msg("TypeError: this operation on a proxy is not supported yet (#823)");
+            lw.terminate(Terminator::Unreachable);
+        });
+    }
+
+    /// [`Self::proxy_guard`] of field `index` of the proxiable `ty`: Node's error for a private one.
+    pub(super) fn proxy_field_guard(&mut self, base: &Place, ty: TyId, index: u32) {
+        if !self.cx.private_field(ty, index) {
+            return self.proxy_guard(base);
+        }
+        let (name, _) = self.proxy_field(ty, index);
+        self.proxy_refused(base, |lw| lw.proxy_private(&name));
+    }
+
+    /// Where `base` holds a tagged pointer, `stop` ends the program.
+    fn proxy_refused(&mut self, base: &Place, stop: impl FnOnce(&mut Self)) {
+        if self.dead() || self.is_spread_place(base) {
             return;
         }
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(base.clone())));
@@ -628,8 +676,7 @@ impl FnLower<'_, '_> {
         let (c, h) = (self.new_block(), self.new_block());
         self.branch(t, c, h);
         self.switch_to(c);
-        self.panic_msg("TypeError: this operation on a proxy is not supported yet (#823)");
-        self.terminate(Terminator::Unreachable);
+        stop(self);
         self.switch_to(h);
     }
 
@@ -695,12 +742,7 @@ impl FnLower<'_, '_> {
         self.branch(ok, good, bad);
         self.switch_to(bad);
         let ka = Operand::Copy(proj(&shown, Proj::Field(0)));
-        self.panic_with_key(
-            "TypeError: 'set' on proxy: trap returned falsish for property '",
-            &ka,
-            "'",
-        );
-        self.terminate(Terminator::Unreachable);
+        self.proxy_set_refused(data, pty, &ka);
         self.switch_to(good);
         self.drop_glue(shown, any);
         self.scopes.pop();

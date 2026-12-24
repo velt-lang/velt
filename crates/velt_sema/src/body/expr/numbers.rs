@@ -414,7 +414,8 @@ impl FnCx<'_, '_> {
         let H::Cast(x) = &found.kind else {
             return None;
         };
-        if !self.cx.ty.is_int(expected) || !self.is_std_api_value(x) {
+        let number = found.ty == self.cx.ty.f64;
+        if !number || !self.cx.ty.is_int(expected) || !self.is_std_api_value(x) {
             return None;
         }
         let e = self.cx.display(expected);

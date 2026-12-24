@@ -45,10 +45,11 @@ pub(super) fn first_conflict(
 
 /// Does `w`, a change made while another argument is evaluated, only change the inside of
 /// the value `u` hands to the callee by reference (`this.set(this.src.get(1))`, `get`
-/// modifying `this.src`)? JavaScript's callee then sees the change too: no conflict. So is a
-/// write through another reference to the passed place itself (`g(h.vs, (h.vs.length = 0))`,
-/// through a share of `h.vs`): it changes the array `h.vs` holds, not which array that is.
-/// Replacing the value or a place on its way (`f(x.arr, reset(x))`) still is one.
+/// modifying `this.src`; `a === a.bump(1)`)? JavaScript's callee then sees the change too: no
+/// conflict. So is a write through another reference to the passed place itself
+/// (`g(h.vs, (h.vs.length = 0))`, through a share of `h.vs`): it changes the array `h.vs` holds,
+/// not which array that is. Replacing the value or a place on its way (`f(x.arr, reset(x))`)
+/// still is one.
 fn changes_inside(u: &Use, w: &Use) -> bool {
     let (held, written) = (u.place.proj.len(), w.place.proj.len());
     u.identity && w.access == Access::Unique && (written > held || (w.inside && written == held))

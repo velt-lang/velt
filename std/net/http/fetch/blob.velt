@@ -21,7 +21,7 @@ export class Blob extends ByteSource {
   #bytes: u8[] = [];
   #kind: string = "";
 
-  constructor(parts: BlobPart[] = [], options?: BlobPropertyBag) {
+  constructor(parts: readonly BlobPart[] = [], options?: BlobPropertyBag) {
     super();
     this.#bytes = joined(parts);
     if (options != null) {
@@ -85,7 +85,7 @@ export class Blob extends ByteSource {
 }
 
 /** The bytes of `parts`, one after another. */
-function joined(parts: BlobPart[]): u8[] {
+function joined(parts: readonly BlobPart[]): u8[] {
   if (parts.length == 0) {
     return [];
   }

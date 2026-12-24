@@ -1,3 +1,0 @@
-exclusive_nested.velt:13:35: error: cannot modify `xs` here: it is already borrowed by this call
-exclusive_nested.velt:13:21: borrowed here
-exclusive_nested.velt:14:20: error: cannot use `xs` here: this call may modify it through another argument

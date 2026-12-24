@@ -1,0 +1,2 @@
+fn_value_breaks_bound.velt:10:27: error: the type `f64` does not implement `Sized`
+fn_value_breaks_bound.velt:11:45: error: the type `string` does not implement `Sized`

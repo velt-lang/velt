@@ -433,7 +433,8 @@ impl FnCx<'_, '_> {
         let TyKind::Dyn(i, _) = self.cx.ty.kind(t).clone() else {
             return false;
         };
-        (0..self.cx.info.len() as u32).map(DefId).any(|d| {
+        let adts = self.cx.adt_defs().clone();
+        adts.into_iter().any(|d| {
             self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
                 && declares(self.cx, d)
                 && self.holds_class(d, i)
@@ -468,7 +469,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<Vec<DefId>> {
         let mut classes = vec![];
-        for d in (0..self.cx.info.len() as u32).map(DefId) {
+        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
             let Some(a) = self.cx.adt(d) else { continue };
             if self.cx.scopes[a.module].is_std {
                 continue;

@@ -6,12 +6,35 @@ import type { GpuType } from "velt/gpu/type";
 export struct GpuParam {
   /** Its name in Velt, for messages. */
   name: string;
-  /** Its name in the text: a buffer's variable, which the library declares, or a parameter. */
+  /**
+   * Its name in the text: the variable of a buffer, texture or sampler, which the library declares,
+   * or a parameter.
+   */
   symbol: string;
-  /** `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number or `bool`, passed in the call. */
-  kind: "buffer" | "value";
-  /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
+  /**
+   * `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number, `bool` or struct, passed in the
+   * call. `"texture"` and `"sampler"`: a `Texture2D` and a `Sampler`, variables of the text as a
+   * buffer is, declared as `type.name`: `texture_2d<f32>`, `sampler`, and for a `WritableTexture2D`
+   * `texture_storage_2d<{format}, write>`, where the library puts its format for `{format}`.
+   */
+  kind: "buffer" | "value" | "texture" | "sampler";
+  /**
+   * The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. Always for a
+   * `WritableTexture2D`.
+   */
   written: bool;
+  /**
+   * The elements of a buffer that belong to each run: 1 where the function reads or writes it at the
+   * number of the run, `xs[i]`; `N` for `xs[i * N + c]` with whole numbers `c < N`. It needs as many
+   * for every run, or it would be read past its end. 0 for a value, and for a buffer that is only
+   * used at other places: a table, or one that the runs add to together.
+   */
+  perRun: u32;
+  /**
+   * It has to come from the uniform block, being part of a condition under which the function reads a
+   * texture with `sample`: from the vertices it could differ between two pixels. Always a struct.
+   */
+  uniform: bool;
   /** Marked `@index`: the graphics card gives it, not the caller. */
   index: bool;
   /** A value's type; for a buffer, that of its elements. */

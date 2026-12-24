@@ -1,0 +1,38 @@
+// A length, or another integer of the standard library, converted twice: the conversion in
+// between counts (#6000). The first one converts a number, so it saturates (#5988).
+const xs: number[] = [];
+for (let i = 0; i < 300; i++) {
+  xs.push(i);
+}
+const s = "x".repeat(300);
+const m = new Map<number, number>();
+for (const x of xs) {
+  m.set(x, x);
+}
+const st = new Set<number>(xs);
+
+console.log((xs.length as u8) as i32, (xs.length as i8) as i64, (xs.length as u8) as usize);
+console.log((s.length as u8) as i32, (m.size as u8) as u32, (st.size as i8) as i32);
+console.log((xs.push(300) as u8) as i32, (s.charCodeAt(0) as i8) as i32);
+console.log(
+  (s.indexOf("y") as u8) as i32,
+  (s.indexOf("y") as u16) as u32,
+  (s.indexOf("y") as u32) as i64,
+);
+console.log(((xs.length as i32) as u8) as i32);
+
+// In a comparison, an index and a sum.
+const one: i64 = 1;
+console.log(
+  ((xs.length as u8) as i32) == 255,
+  xs[(xs.length as u8) as usize],
+  ((xs.length as u8) as i64) + one,
+);
+
+// Through `number` the value is the same, and one conversion is as before.
+console.log(
+  (xs.length as number) as i32,
+  xs.length as i32,
+  xs.length as u8,
+  (xs.length as usize) as i32,
+);

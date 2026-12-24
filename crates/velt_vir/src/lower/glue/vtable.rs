@@ -16,6 +16,7 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 use super::{
     Glue, SLOT_CLONE, SLOT_DROP, SLOT_FORMAT, SLOT_NAME, SLOT_SHARE, SLOT_TO_STRING, SLOT_TRANSFER,
 };
+use crate::lower::record::{self, Say as _};
 use crate::lower::weak_object::WeakSlot;
 use crate::lower::{cint, ice, Cx, FnLower, Work};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty};
@@ -94,9 +95,11 @@ impl Cx<'_> {
 
     /// The table for `key` (built once).
     pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
+        record::named("table", || key.say());
         if let Some(&s) = self.lay.vtables.get(&key) {
             return s;
         }
+        let _apart = record::apart();
         if let VtableKey::ClosureAny(index, inst) = key {
             return self.closure_any_table(index, inst);
         }
@@ -125,11 +128,11 @@ impl Cx<'_> {
             VtableKey::Impl(index, ty) => {
                 self.note_vtable_type(ty);
                 if !self.is_any_impl(index) {
-                    self.note_iface_impl(self.hir.impls[index as usize].iface, index, ty);
+                    self.note_iface_impl(self.hir.imp(index).iface, index, ty);
                 }
                 let mut entries = self.impl_entries(index, ty);
-                if let Some(js) = self.hir.upcast_impls.get(&index).cloned() {
-                    let iface = self.hir.impls[index as usize].iface;
+                if let Some(js) = self.hir.upcast_impls().get(&index).cloned() {
+                    let iface = self.hir.imp(index).iface;
                     let n = self.upcast_base(iface);
                     for (k, j) in js.into_iter().enumerate() {
                         targets.push((n + k as i128, VtableKey::Impl(j, ty)));
@@ -167,7 +170,7 @@ impl Cx<'_> {
                 (entries, id)
             }
             VtableKey::Closure(index, targs) => {
-                let ty = self.hir.impls[index as usize].ty;
+                let ty = self.hir.imp(index).ty;
                 (self.closure_entries(index, ty, targs), 0)
             }
             VtableKey::ClosureAny(..) => unreachable!("ICE: made by closure_any_table"),
@@ -333,7 +336,7 @@ impl Cx<'_> {
         let TyKind::Tuple(targs) = self.kind(inst) else {
             ice("closure table without its type arguments")
         };
-        let imp = &self.hir.impls[index as usize];
+        let imp = self.hir.imp(index);
         let (iface, iargs, def) = (imp.iface, imp.iface_args.clone(), imp.methods[0]);
         let iargs: Vec<TyId> = iargs.iter().map(|&a| self.subst(a, &targs)).collect();
         let t = self.generic_slot_table(
@@ -364,10 +367,10 @@ impl Cx<'_> {
     /// with the id of the interface value type in `SLOT_GENERIC_TYPE` (the closure's own table
     /// goes into `SLOT_GENERIC_TABLE` once it is registered: `vtable`).
     fn closure_any_table(&mut self, index: u32, inst: TyId) -> StaticId {
-        self.facts.generic_any = true;
-        let imp = &self.hir.impls[index as usize];
+        self.facts.generic_any.set();
+        let imp = self.hir.imp(index);
         let (ty, iface, iargs) = (imp.ty, imp.iface, imp.iface_args.clone());
-        let any = self.hir.any_impl.unwrap_or(0);
+        let any = self.hir.any_impl().unwrap_or(0);
         let base = self.vtable(VtableKey::Impl(any, ty));
         let mut data = self.statics[base.0 as usize].clone();
         let TyKind::Tuple(targs) = self.kind(inst) else {
@@ -400,16 +403,16 @@ impl Cx<'_> {
     /// Does the program call generic method `slot` of impl `index`'s interface with type
     /// arguments of its own (`Program::generic_dyn_methods`)?
     fn generic_called(&self, index: u32, slot: u32) -> bool {
-        let iface = self.hir.impls[index as usize].iface;
+        let iface = self.hir.imp(index).iface;
         let hir::Def::Interface(i) = self.hir.def(iface) else {
             return false;
         };
         (i.methods.get(slot as usize))
-            .is_some_and(|m| self.hir.generic_dyn_methods.contains(&m.name))
+            .is_some_and(|m| self.hir.generic_dyn_methods().contains(&m.name))
     }
 
     fn impl_entries(&mut self, index: u32, ty: TyId) -> Vec<(i128, Const)> {
-        let n = self.hir.impls[index as usize].methods.len();
+        let n = self.hir.imp(index).methods.len();
         let mut entries = vec![];
         let mut tables = vec![];
         for slot in 0..n {
@@ -437,7 +440,7 @@ impl Cx<'_> {
             .collect();
         for (slot, m, targs) in tables {
             let key = (
-                self.hir.impls[index as usize].iface,
+                self.hir.imp(index).iface,
                 self.impl_iface_args(index, ty),
                 slot as u32,
             );

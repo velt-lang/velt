@@ -62,12 +62,16 @@ function devHandover(): bool {
   return socket !== undefined && socket.length > 0;
 }
 
-export async function tcpListen(addr: string, reusePort: bool = false): Promise<IoResult<u64>> {
+export async function tcpListen(
+  addr: string,
+  reusePort: bool = false,
+  exclusive: bool = false,
+): Promise<IoResult<u64>> {
   if (!io.supported()) {
     return { code: 12, message: `listen: no sockets on this OS`, value: 0 };
   }
   if (!devHandover()) {
-    return await fs.listenOn(addr, reusePort);
+    return await fs.listenOn(addr, reusePort, exclusive);
   }
   const handed = await handedOver(addr);
   if (handed.code !== 0) {
@@ -206,6 +210,12 @@ export async function tcpDrained(s: u64, max: u64): Promise<IoStatus> {
   return stdUsed("reactorTls") && isTls(s)
     ? await tlsOps.drained(s, max)
     : await fw.drained(s, max);
+}
+
+export async function tcpDrainedWithin(s: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  return stdUsed("reactorTls") && isTls(s)
+    ? await tlsOps.drainedWithin(s, max, ms)
+    : await fw.drainedWithin(s, max, ms);
 }
 
 // `tcpReadableWithin` of TLS stream `s`: readable when a `tryRead` would find something.

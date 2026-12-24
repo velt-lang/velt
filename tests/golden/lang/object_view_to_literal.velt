@@ -1,0 +1,52 @@
+// An object seen through `any` or `unknown` at a type whose fields are of literals of the object's
+// own field types (`1 | 2` of a `number`): the cast keeps the one object, so a write through either
+// is seen through the other. Node twin: object_view_to_literal.mjs.
+const o: any = { m: 2, n: 2 };
+const w = o as { m: 1 | 2; n: number };
+w.m = 1;
+console.log(o.m, w.m);
+
+type Flags = { m: true | false; k: "x" | "y" };
+function flip(u: unknown): void {
+  const v = u as Flags;
+  v.k = "y";
+  v.m = false;
+  console.log(v.k, v.m);
+}
+const p = { m: true, k: "x" };
+flip(p);
+console.log(p.k, p.m);
+
+type Part = { t?: "a" | "b"; q: number };
+function change(u: unknown): void {
+  const v = u as Part;
+  console.log(v.t);
+  v.t = "b";
+  console.log(v.t, JSON.stringify(v));
+}
+const s = { t: "a", q: 1 };
+change(s);
+console.log(s.t);
+
+class Lamp {
+  mode = "off";
+  watts = 1;
+}
+const lamp = new Lamp();
+const seen = lamp as unknown as { mode: "on" | "off" };
+seen.mode = "on";
+console.log(lamp.mode);
+lamp.mode = "off";
+console.log(seen.mode);
+
+function size(u: unknown): number {
+  const v = u as { size: 1 | 2; z: number };
+  return v.size === 2 ? 20 : 10;
+}
+console.log(size({ size: 2, z: 1, e: 3 }), size({ size: 1, z: 1, e: 3 }));
+
+const list: any = { xs: [1, 2], n: 1 };
+const narrow = list as { xs: (1 | 2)[]; n: number };
+narrow.xs[0] = 2;
+narrow.n = 5;
+console.log(list.xs[0], list.n);

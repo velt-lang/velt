@@ -104,8 +104,8 @@ fn check_golden(path: &str, units: Option<&str>) -> (bool, String) {
 fn std_s_copies_and_writes_in_code_the_program_does_not_reach_are_not_the_program_s() {
     for path in [
         "lang/errors/generic_key_constraint.velt",
-        "lang/errors/record_widen_fresh.velt",
-        "lang/errors/record_widen_spread_write.velt",
+        "lang/errors/record_widen_copy_write.velt",
+        "lang/errors/record_rest_moved_copy_kept.velt",
         // A record write in std's JSON walk, which `JSON.stringify` reaches through the code its
         // generator writes, not through a call the walk sees: it stays.
         "lang/errors/index_signature_member_copies.velt",

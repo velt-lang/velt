@@ -1,0 +1,37 @@
+// Spreads of typed proxies that may be missing, among plain ones: the keys in the order they are
+// added (#4711).
+type T = { a: number; b: string; c?: number };
+const p: T = new Proxy<T>({ b: "x", a: 1 }, { ownKeys: () => ["b", "a"] });
+const plain: T = { c: 3, b: "q", a: 2 };
+const show = (o: object) => Object.keys(o).join();
+const opt = (o: T | undefined, n: T | null) => {
+  const x = { z: 0, ...o, ...n };
+  const y = { a: 9, ...o };
+  return [show(x), show(y), String(y.a)].join(" ");
+};
+console.log(
+  opt(p, null),
+  "|",
+  opt(plain, p),
+  "|",
+  opt(undefined, plain),
+  "|",
+  opt(undefined, null),
+);
+const m = new Map<string, T>([
+  ["p", p],
+  ["q", plain],
+]);
+for (const k of ["p", "q", "none"]) {
+  const r = { ...m.get(k), k };
+  console.log(show(r), r.b);
+}
+
+interface H {
+  t?: T;
+}
+
+const h: H = { t: p };
+console.log(show({ ...h.t, w: 1 }), show({ ...({} as H).t, w: 1 }));
+const hp: H = new Proxy<H>({ t: plain }, {});
+console.log(show({ ...hp.t, w: 1 }), JSON.stringify({ ...hp.t }));

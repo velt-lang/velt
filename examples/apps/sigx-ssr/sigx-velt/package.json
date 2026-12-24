@@ -23,8 +23,8 @@
     "velt/src"
   ],
   "peerDependencies": {
-    "sigx": "^1.0.0",
+    "sigx": "^1.1.4",
     "vite": "^8.0.0",
-    "@sigx/server": "^1.0.0"
+    "@sigx/server": "^1.1.4"
   }
 }

@@ -1,0 +1,85 @@
+// A client that comes while a server starts: its connection is refused until the server listens, or
+// answered. A server that listened, closed and listened again (one listener per worker, Linux)
+// reset it in between: the client of a script or a readiness probe that retries only a refusal
+// then failed.
+import { HttpServer, serve } from "../src/lib";
+import { connect, TcpStream } from "velt/net";
+import { platform } from "velt/os";
+import { describe, expect, it } from "velt/test";
+import { workerCount } from "velt/task";
+
+// The reset came once in many starts, and only where each worker has a listener of its own (Linux).
+// Elsewhere a few rounds show that the client is answered; on Windows more would take minutes, since
+// a connection to a port nothing listens on fails there only after about two seconds.
+const ROUNDS = platform() == "linux" ? 150 : 3;
+
+// How long a client waits for the server to listen, and for each part of its answer.
+const LIMIT_MS = 30_000;
+
+async function hello(req: Request): Promise<Response> {
+  return new Response("hello");
+}
+
+// Connects to `port` as soon as something listens there, and asks it: "answered", or how it failed.
+async function firstClient(port: number, waiting: shared<Atomic<i32>>): Promise<string> {
+  waiting.store(1);
+  const end = Date.now() + LIMIT_MS;
+  let conn: TcpStream | null = null;
+  while (conn === null) {
+    try {
+      conn = await connect(`127.0.0.1:${port}`);
+    } catch (e) {
+      if (e.code != "ECONNREFUSED") {
+        return `connecting: ${e.code}`;
+      }
+      if (Date.now() > end) {
+        return "refused to the end";
+      }
+    }
+  }
+  try {
+    await conn.write("GET / HTTP/1.0\r\nHost: localhost\r\n\r\n");
+    let got = "";
+    for (;;) {
+      if (!(await conn.readableWithin(LIMIT_MS))) {
+        return `no answer after ${got.length} characters`;
+      }
+      const more = await conn.readString();
+      if (more == "") {
+        break;
+      }
+      got += more;
+    }
+    return got.endsWith("hello") ? "answered" : `got ${got.length} characters`;
+  } catch (e) {
+    return `asking: ${e.code}`;
+  } finally {
+    conn.close();
+  }
+}
+
+describe("a client of a starting server", () => {
+  it("is refused or answered, never reset", async () => {
+    if (workerCount() < 2) {
+      return;
+    }
+    const free = await serve({ port: 0 }, hello);
+    const port = free.port;
+    await free.shutdown();
+    const failed: string[] = [];
+    for (let i = 0; i < ROUNDS; i++) {
+      const waiting = shared(new Atomic<i32>(0));
+      const client = spawn(firstClient(port, waiting.clone()), { worker: 1 });
+      while (waiting.load() == 0) {
+        await Promise.resolve();
+      }
+      const server: HttpServer = await serve({ port }, hello);
+      const said = await client;
+      if (said != "answered") {
+        failed.push(said);
+      }
+      await server.shutdown();
+    }
+    expect(failed.join(", ")).toBe("");
+  });
+});

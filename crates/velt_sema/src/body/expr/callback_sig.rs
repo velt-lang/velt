@@ -22,6 +22,8 @@ pub(super) struct FnSig {
     pub rest: bool,
     /// Its result type (`None` when not asked for).
     pub ret: Option<TyId>,
+    /// It has type parameters, inferred where it is used.
+    pub generic: bool,
 }
 
 impl FnSig {
@@ -222,17 +224,62 @@ impl FnCx<'_, '_> {
                 required,
                 rest,
                 ret: Some(ret),
+                generic: false,
             });
         }
         match self.cx.lookup_item_at(self.module, &id.name, id.span)? {
-            Item::Def(d)
-                if matches!(self.cx.info[d.0 as usize], DefInfo::Fn(_))
-                    && self.cx.fn_info(d).generics.len() == 0 =>
-            {
+            Item::Def(d) if matches!(self.cx.info[d.0 as usize], DefInfo::Fn(_)) => {
                 Some(self.def_sig(d, id.span, with_ret))
+            }
+            // A module variable holding a function.
+            Item::Def(d) => {
+                let TyKind::FnPtr {
+                    params, ret, rest, ..
+                } = self.cx.ty.kind(self.cx.global(d)?.ty).clone()
+                else {
+                    return None;
+                };
+                self.takes_index(&params).then(|| FnSig {
+                    required: params.len() - usize::from(rest),
+                    params,
+                    rest,
+                    ret: Some(ret),
+                    generic: false,
+                })
             }
             _ => None,
         }
+    }
+
+    /// The type arguments of function `d` (named `name`) used as a value, from what is known of
+    /// them: one that is missing is an error, and so is one inferred here (not of `given`) that
+    /// breaks its bound (`T extends { length: number }`), as in a call. What a class or a JSX
+    /// element gives stands for a parameter nothing uses, and has no bound to meet.
+    pub(super) fn fn_value_args(
+        &mut self,
+        d: DefId,
+        name: &str,
+        (slots, given): (&[Option<TyId>], &[bool]),
+        span: velt_common::Span,
+    ) -> Vec<TyId> {
+        if slots.iter().any(Option::is_none) {
+            self.cx.error(
+                velt_common::Diagnostic::error(
+                    format!("cannot infer the type arguments of generic function `{name}`"),
+                    span,
+                )
+                .with_note("use it where a function type is expected, e.g. `const f: (x: i64) => i64 = ...`"),
+            );
+        }
+        if given.iter().all(|g| *g) {
+            return slots.iter().flatten().copied().collect();
+        }
+        let mut c = self.fn_callable(d, format!("function `{name}`"), span);
+        for (k, _) in given.iter().enumerate().filter(|(_, g)| **g) {
+            c.bounds.get_mut(k).into_iter().for_each(Vec::clear);
+            c.constraints.get_mut(k).into_iter().for_each(|b| *b = None);
+        }
+        self.solve_slots(&c, slots, true, span, &[])
     }
 
     /// The [`FnSig`] of the function `d`.
@@ -240,6 +287,7 @@ impl FnCx<'_, '_> {
         let rest = crate::body::defaults::has_rest(self.cx, d);
         let f = self.cx.fn_info(d);
         let params = f.params.iter().map(|p| p.ty).collect();
+        let generic = f.generics.len() > 0;
         let required = required(&f.params, rest);
         let ret = with_ret.then(|| self.callee_ret(d, span));
         FnSig {
@@ -247,6 +295,7 @@ impl FnCx<'_, '_> {
             required,
             rest,
             ret,
+            generic,
         }
     }
 

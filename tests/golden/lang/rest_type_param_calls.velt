@@ -1,0 +1,153 @@
+// check: no leaks
+// A function value whose rest parameter is a type parameter (`f: (...args: A) => R`, #943) is
+// called with a spread of an `A`, and a closure takes one (`(...args: A): R => …`): what `A` is
+// at an instantiation, a tuple's elements each a parameter of its own or an array.
+class Item {
+  constructor(public name: string) {}
+}
+
+function apply<A extends unknown[], R>(f: (...args: A) => R, ...args: A): R {
+  return f(...args);
+}
+
+const item = new Item("i");
+const pushed = apply(
+  (x: Item, list: Item[]) => {
+    list.push(x);
+    return x;
+  },
+  item,
+  [],
+);
+console.log(apply((a: number, b: string) => b + a, 1, "x"), apply(() => 5), pushed === item);
+
+function memoize<A extends unknown[], R>(f: (...args: A) => R): (...args: A) => R {
+  const cache = new Map<string, R>();
+  return (...args: A): R => {
+    const key = JSON.stringify(args);
+    const known = cache.get(key);
+    if (known !== undefined) {
+      return known;
+    }
+    const value = f(...args);
+    cache.set(key, value);
+    return value;
+  };
+}
+
+let calls = 0;
+const area = memoize((w: number, h: number) => {
+  calls++;
+  return w * h;
+});
+console.log(area(2, 3), area(2, 3), area(3, 2), calls);
+
+// The arguments read as an array.
+const traced = <A extends unknown[], R>(name: string, f: (...args: A) => R) => (...args: A): R => {
+  console.log(`${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`, args.length);
+  return f(...args);
+};
+console.log(traced("join", (xs: string[], sep: string) => xs.join(sep))(["a", "b"], "-"));
+console.log(traced("none", () => 3)());
+const sum = traced("sum", (...n: number[]) => n.reduce((a, b) => a + b, 0));
+console.log(sum(1, 2, 3), sum());
+
+// After fixed parameters.
+function partial<A, B extends unknown[], R>(f: (a: A, ...rest: B) => R, a: A): (...rest: B) => R {
+  return (...rest) => f(a, ...rest);
+}
+
+console.log(partial((a: number, b: string, c: boolean) => `${a}${b}${c}`, 1)("x", true));
+
+// A class's type parameter.
+class Signal<A extends unknown[]> {
+  private listeners: Set<(...args: A) => void> = new Set<(...args: A) => void>();
+  on(listener: (...args: A) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+  emit(...args: A): void {
+    for (const listener of this.listeners) {
+      listener(...args);
+    }
+  }
+  twice(...args: A): void {
+    this.emit(...args);
+    this.emit(...args);
+  }
+}
+
+const moved = new Signal<[x: number, item: Item]>();
+const off = moved.on((x, i) => console.log("moved", x + 1, i.name));
+moved.on((x) => console.log("x", x));
+moved.twice(1, item);
+off();
+moved.emit(2, item);
+const closed = new Signal<[]>();
+closed.on(() => console.log("closed"));
+closed.emit();
+const numbers = new Signal<number[]>();
+numbers.on((...n) => console.log(n));
+numbers.emit(1, 2, 3);
+numbers.emit();
+
+// Async, and through several calls.
+type Task<A extends unknown[], R> = (...args: A) => Promise<R>;
+
+async function retry<A extends unknown[], R>(f: Task<A, R>, n: number, ...args: A): Promise<R> {
+  for (let i = 1;; i++) {
+    try {
+      return await f(...args);
+    } catch (e) {
+      if (i >= n) {
+        throw e;
+      }
+    }
+  }
+}
+
+let tries = 0;
+const slow = async (s: string, k: number) => {
+  if (++tries < 3) {
+    throw new Error("no " + tries);
+  }
+  return s.repeat(k);
+};
+console.log(await retry(slow, 5, "ab", 2), tries);
+tries = 0;
+await retry(slow, 2, "x", 1).catch((e: Error) => console.log(e.message));
+
+// Evaluated once and in order.
+let order = "";
+const note = (s: string) => {
+  order += s;
+  return s;
+};
+const pair = (): [string, string] => {
+  order += "p";
+  return ["a", "b"];
+};
+
+function call<A extends unknown[], R>(f: () => (...args: A) => R, args: () => A): R {
+  return f()(...args());
+}
+
+call(
+  () => {
+    order += "f";
+    return (a: string, b: string) => {
+      order += "!" + a + b;
+    };
+  },
+  pair,
+);
+apply(
+  (a: string, b: string) => {
+    order += "|" + a + b;
+  },
+  note("1"),
+  note("2"),
+);
+console.log(order);

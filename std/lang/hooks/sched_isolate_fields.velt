@@ -1,0 +1,31 @@
+// velt/lang/hooks (internal): the task flag of isolates (sched_isolate.velt, #5224) and a worker
+// block's fields of its isolate, after those of sched_task.velt (which counts them in its
+// `E_SIZE`). The fields are read and written by the worker's thread only, and at a normal end by
+// the thread that drops the isolates.
+
+/**
+ * A task flag (sched_task.velt `T_FLAGS`, a bit no other flag has: sched_flags.test.velt): it
+ * runs in its worker's isolate. Its module state is the worker's copy, reached without the module
+ * lock, so it stays on that worker (set with `PINNED`), and the tasks it spawns do too. Set when
+ * it is made (sched_make.velt `pinned`); never cleared. Its polls leave `run`'s straight path,
+ * which pins its spawns while they run.
+ */
+export const ISOLATED: u32 = 268435456;
+
+/**
+ * The descriptor of the worker's copy of module state (0: none made yet), the copy, and how many
+ * of its slots were initialized when it was copied.
+ */
+export const E_ISO_DESC: usize = 1224;
+export const E_ISO_BLOCK: usize = 1232;
+export const E_ISO_READY: usize = 1240;
+/**
+ * The isolate's map of declared functions' identities (fn_props_here.velt; 0: empty), which its
+ * tasks' polls use in place of the process's.
+ */
+export const E_ISO_IDS: usize = 1248;
+/**
+ * The isolate's map of the entries of function properties (fn_props_open.velt; 0: empty): those of
+ * the functions its tasks made or copied, reached without the table's lock.
+ */
+export const E_ISO_PROPS: usize = 1256;

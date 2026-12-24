@@ -1,0 +1,42 @@
+// Type predicates of `const` arrows, local and at the top of the file.
+type Side = "left" | "right";
+const isSide = (s: string): s is Side => s === "left" || s === "right";
+const turn = (s: Side): Side => (s === "left" ? "right" : "left");
+const go = (s: string) => {
+  if (isSide(s)) {
+    return [1].map(() => turn(s));
+  }
+  return [];
+};
+console.log(go("left"), go("x"));
+
+function outer<T extends { id: number }>(xs: (T | string)[]): number {
+  const isT = (x: T | string): x is T => typeof x !== "string";
+  let n = 0;
+  for (const x of xs) {
+    if (isT(x)) {
+      n += x.id;
+    } else {
+      n += x.length;
+    }
+  }
+  return n;
+}
+
+console.log(outer([{ id: 5 }, "abc"]));
+const o: { a: number; b: number } = { a: 1, b: 2 };
+const has = (k: string): k is keyof typeof o => k in o;
+const total = ["a", "b", "z"].reduce((acc, k) => acc + (has(k) ? o[k] : 100), 0);
+console.log(total);
+const isNum = (x: string | number): x is number => typeof x === "number";
+const v: string | number = [4][0];
+if (isNum(v)) {
+  console.log(v + 1);
+}
+
+function f(a: string | number): number {
+  const isN = (x: string | number): x is number => typeof x === "number";
+  return isN(a) ? a + 1 : 0;
+}
+
+console.log(f(3));

@@ -318,6 +318,15 @@ impl FnCx<'_, '_> {
         {
             return Some(self.array_from(args, exp, span));
         }
+        // `Array.of(a, b)` is `[a, b]`, also of one number.
+        if (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) == ("Array", "of")
+        {
+            let list = super::setters::synth(ast::ExprKind::Array(args.to_vec()), span);
+            return Some(self.expr(&list, exp, Want::Move));
+        }
         let intr = match (
             crate::global_this::global_spelling(&ns.name),
             prop.name.as_str(),
@@ -512,6 +521,7 @@ impl FnCx<'_, '_> {
         // stored into that site (`throws::promise_sites`).
         let pushed = self.stored_arg_site(&recv, name, args);
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, pushed);
+        self.f32_receiver = self.f32_places(&recv);
         let ck = self.check_call(&c, slots, args, exp, span);
         self.cx.fn_sites.push = outer;
         match recv_param.mode {

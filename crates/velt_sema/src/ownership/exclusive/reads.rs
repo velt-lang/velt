@@ -84,13 +84,24 @@ impl Uses<'_, '_> {
         }
     }
 
-    /// Does every one of `callees` only read its argument `i`?
+    /// Does every one of `callees` only read its argument `i`? A generated function's own body is
+    /// empty: the ones generated for its instances run (`JSON.stringify` calls a `toJSON`).
     fn callee_reads(&self, callees: &[DefId], i: usize) -> bool {
-        callees.iter().all(|d| match &self.cx.defs[d.0 as usize] {
-            Some(Def::Fn(g)) => (g.params.get(g.captures.len() + i))
-                .is_some_and(|p| body_reads(self.cx, self.stores, g, p.local, self.depth + 1)),
-            _ => false,
-        })
+        let mut bodies = vec![];
+        for d in callees {
+            match self.stores.generated.get(d) {
+                Some(own) => bodies.extend(own),
+                None if self.cx.fn_info(*d).generator.is_some() => return false,
+                None => bodies.push(d),
+            }
+        }
+        bodies
+            .into_iter()
+            .all(|d| match &self.cx.defs[d.0 as usize] {
+                Some(Def::Fn(g)) => (g.params.get(g.captures.len() + i))
+                    .is_some_and(|p| body_reads(self.cx, self.stores, g, p.local, self.depth + 1)),
+                _ => false,
+            })
     }
 }
 

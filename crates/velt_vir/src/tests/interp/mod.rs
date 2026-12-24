@@ -2,8 +2,8 @@
 //! against the golden `.out` files without a backend, and detect leaks / double frees / bad frees.
 //!
 //! Memory model: one byte-addressed heap (statics + runtime allocations, never reused, freed bytes
-//! poisoned) and a stack region at `STACK_BASE` holding one slot per local; scalars are raw `u64`
-//! bits interpreted by their VIR type (arith.rs).
+//! poisoned and never accessed again) and a stack region at `STACK_BASE` holding one slot per
+//! local; scalars are raw `u64` bits interpreted by their VIR type (arith.rs).
 
 mod arith;
 mod atomic;
@@ -60,6 +60,8 @@ struct Interp<'p> {
     stack: Vec<u8>,
     statics: Vec<u64>,
     allocs: FxHashMap<u64, u64>,
+    /// The end of each freed block, by its start.
+    freed: std::collections::BTreeMap<u64, u64>,
     stdout: String,
     stderr: String,
     steps: u64,
@@ -112,6 +114,7 @@ impl<'p> Interp<'p> {
             stack: vec![],
             statics: vec![],
             allocs: FxHashMap::default(),
+            freed: Default::default(),
             stdout: String::new(),
             stderr: String::new(),
             steps: 0,
@@ -158,6 +161,7 @@ impl Interp<'_> {
             .remove(&a)
             .unwrap_or_else(|| panic!("interp: invalid or double free of {a:#x}"));
         self.heap[a as usize..(a + size) as usize].fill(0xDD);
+        self.freed.insert(a, a + size);
         self.frees += 1;
     }
 
@@ -171,6 +175,11 @@ impl Interp<'_> {
             &mut self.stack[o..o + n]
         } else {
             assert!(a != 0, "interp: null pointer access");
+            let before = self.freed.range(..=a).next_back();
+            assert!(
+                n == 0 || before.is_none_or(|(_, &end)| a >= end),
+                "interp: access to freed memory at {a:#x}"
+            );
             &mut self.heap[a as usize..a as usize + n]
         }
     }

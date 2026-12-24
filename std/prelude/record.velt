@@ -9,7 +9,7 @@
 // `"4294967294"`) first, ascending, then the others in insertion order. A key that is an array
 // index marks the record `unordered`; then the readers (`[RECORD_KEY_NAMES]`, `[RECORD_VALUES]`, `[RECORD_ENTRIES]`,
 // and the JSON and formatting glue through `[RECORD_POSITIONS]`) sort the entries they read, without
-// changing the record (they borrow it). A record without such keys pays one byte test per new
+// changing the record (they borrow it; the order is record_order.velt's). A record without such keys pays one byte test per new
 // key (`Map[MAP_NEWEST_KEY_DIGIT]`, then `arrayIndex` for a key that starts with a digit). JSON reads
 // and writes a record as an object (a decoded record is checked for such keys once,
 // `[RECORD_DECODED]`), and `console.log` shows it like one.
@@ -18,9 +18,9 @@
 
 import {
   MAP_AT,
-  MAP_IS_NULL_PROTO,
+  MAP_IS_MARKED,
   MAP_LIVE_POSITIONS,
-  MAP_MARK_NULL_PROTO,
+  MAP_MARK,
   MAP_NEWEST_KEY_DIGIT,
 } from "velt/lang/hooks/keys";
 import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
@@ -36,9 +36,13 @@ import {
   recordViewKeys,
   recordViewSet,
   recordViewSync,
+  stdUsed,
 } from "velt/lang/intrinsics";
 import {
   RecordShaped,
+  recordShapedAppend,
+  recordShapedCopy,
+  recordShapedDelete,
   recordShapedExtend,
   recordShapedFill,
   recordShapedGet,
@@ -52,6 +56,7 @@ import {
 import { mapEntries, mapKeyNames, mapKeys, mapValues } from "velt/lang/map/live";
 import { mapCopyFrom, mapDeleteFresh, mapReserveFresh } from "velt/lang/map/table";
 import { recordCopyFromView } from "velt/lang/record/view_copy";
+import { cold } from "velt/lang/intrinsics/decorators";
 import {
   RECORD_AT,
   RECORD_DECODED,
@@ -78,9 +83,7 @@ import {
   RECORD_UNSHAPE,
   RECORD_VALUES,
 } from "velt/lang/hooks/keys";
-
-// The rank of a key that is not an array index: after every index.
-const NOT_INDEX: i64 = 4294967296;
+import { DEFINES, NULL_PROTO } from "velt/lang/map/layout";
 
 /**
  * A dictionary from keys of type `K` to values of type `V`, like TypeScript's `Record<K, V>`:
@@ -164,6 +167,9 @@ export class Record<K, V> {
         recordShapedSetAt(this, at, value);
         return;
       }
+      if (recordShapedAppend(this, key, value)) {
+        return;
+      }
       recordUnshape(this);
     }
     const n = this.entries.size;
@@ -196,42 +202,6 @@ export class Record<K, V> {
   }
 
   /**
-   * The order of the live entries (indexes into `keys()` / `values()`) in JavaScript's order:
-   * array indices first, ascending, then the other keys in insertion order (a stable sort).
-   * Empty when the entries are in that order already.
-   */
-  [RECORD_PERM](): usize[] {
-    if (!this.unordered) {
-      return [];
-    }
-    const keys = mapKeys(this.entries);
-    const rank: i64[] = [];
-    let sorted = true;
-    let last: i64 = -1;
-    let other = false;
-    for (const k of keys) {
-      const i = arrayIndex(`${k}`);
-      if (i < 0) {
-        other = true;
-        rank.push(NOT_INDEX);
-      } else {
-        sorted = sorted && !other && i > last;
-        last = i;
-        rank.push(i);
-      }
-    }
-    if (sorted) {
-      return [];
-    }
-    const at: usize[] = [];
-    for (let i: usize = 0; i < keys.length; i++) {
-      at.push(i);
-    }
-    at.sort((a, b) => rank[a] - rank[b]);
-    return at;
-  }
-
-  /**
    * The positions of the map's live entries in JavaScript's order (the JSON and formatting
    * glue walk them), or empty when that is insertion order.
    */
@@ -259,7 +229,8 @@ export class Record<K, V> {
       return true;
     }
     if (recordShapedIs(this)) {
-      recordUnshape(this);
+      recordShapedDelete(this, key);
+      return true;
     }
     this.entries.delete(key);
     return true;
@@ -271,6 +242,10 @@ export class Record<K, V> {
    * a walk.
    */
   [RECORD_DELETE_FRESH](key: K) {
+    if (recordShapedIs(this)) {
+      recordShapedDelete(this, key);
+      return;
+    }
     mapDeleteFresh(this.entries, key);
   }
 
@@ -299,14 +274,27 @@ export class Record<K, V> {
   /**
    * `key in r` through `any`: the entry `key`, or a member every object inherits from
    * `Object.prototype` (none for a record made by `Object.create(null)`); for a view, `key in`
-   * its source (a class's methods too).
+   * its source (a class's methods too). In a program that defines properties, also one of them.
    */
   [RECORD_IN_ANY](key: K): bool {
     if (recordViewIs(this)) {
-      return recordViewIn(this, key);
+      return recordViewIn(this, key) || (stdUsed("recordAccessors") && this.inherits(key));
     }
-    return this[RECORD_HAS](key) ||
-      (!this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(String(key)));
+    if (this[RECORD_HAS](key)) {
+      return true;
+    }
+    if (stdUsed("recordAccessors")) {
+      const marked = this.entries[MAP_IS_MARKED](NULL_PROTO | DEFINES);
+      return marked ? this.inherits(key) : objectPrototypeKey(String(key));
+    }
+    return !this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(String(key));
+  }
+
+  /** `[RECORD_IN_ANY]` past the entries, or past a view's source, in a marked record. */
+  @cold
+  private inherits(key: K): bool {
+    return (this.accessors != null && this.accessors!.has(key)) ||
+      (!recordViewIs(this) && !this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(String(key)));
   }
 
   /** `{ ...other }`: every entry of `other`, later entries replacing earlier ones. */
@@ -315,10 +303,19 @@ export class Record<K, V> {
       recordUnshape(this);
     }
     if (recordShapedIs(other)) {
-      // From a shaped record: its entries, in its shape's order, into room made as a copy of a
-      // map makes it.
-      mapReserveFresh(this.entries, recordShapedSize(other));
-      recordShapedExtend(this, other);
+      if (
+        this.entries.size == 0 &&
+        this.symbols == null &&
+        this.accessors == null &&
+        !recordViewIs(this)
+      ) {
+        // Into a new record (`{ ...other }`, a rest pattern's copy): the same shape and keys.
+        recordShapedCopy(this, other);
+      } else {
+        // Its entries, in its shape's order, into room made as a copy of a map makes it.
+        mapReserveFresh(this.entries, recordShapedSize(other));
+        recordShapedExtend(this, other);
+      }
     } else if (recordViewIs(other)) {
       // From a view, as in Node: its own keys, then each key's descriptor, value and write.
       recordCopyFromView(this, other);
@@ -379,13 +376,19 @@ export class Record<K, V> {
 
   /** `Object.create(null)`: this record has no prototype (marked in its map). */
   [RECORD_MARK_NULL_PROTO]() {
-    this.entries[MAP_MARK_NULL_PROTO]();
+    this.entries[MAP_MARK](NULL_PROTO);
   }
 
-  /** Was this record made by `Object.create(null)`? */
+  /**
+   * Was this record made by `Object.create(null)`? A shaped record keeps its mark in its empty
+   * map, the one it fills when it turns into a plain record, so it stays shaped: `k in r` of a
+   * key it lacks asks this.
+   */
   [RECORD_IS_NULL_PROTO](): bool {
-    recordViewSync(this);
-    return this.entries[MAP_IS_NULL_PROTO]();
+    if (!recordShapedIs(this)) {
+      recordViewSync(this);
+    }
+    return this.entries[MAP_IS_MARKED](NULL_PROTO);
   }
 
   /** `Object.keys(r)`: as strings, so a string enum key is listed as its value. */

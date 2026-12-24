@@ -1,25 +1,44 @@
-// velt/lang/hooks (internal): shaped records (#379 records part 1; velt_vir
+// velt/lang/hooks (internal): shaped records (#379 records parts 1 and 3; velt_vir
 // lower/record_shaped.rs, docs/internals/design/record.md "Shaped records").
 //
 // A record literal of the program's own code whose keys are all written as names or string
-// literals (no spread, computed, integer-like or `__proto__` key, no accessor, at most
+// literals (no spread, computed, integer-like or `__proto__` key, no accessor, one to
 // `SHAPE_MAX` keys) and that builds a `Record<string, V>` is made by `recordShapedNew`: its keys
-// are a static the compiler made for the literal (the *shape*: their number, then the strings),
-// its values a slot array in the shape's order, both in a `RecordShaped` that the record's field
-// 4 (`view`) holds, tagged. The map (field 0) stays empty. Only the record types such a literal
-// builds can be shaped: in any other, `recordShapedIs` is `false` and the other intrinsics are no
-// code, so a program without such literals compiles as before.
+// are a static the compiler made for the literal (the *shape*: their number, a tag per key, then
+// the strings), its values a slot array in the shape's order, both in a `RecordShaped` that the
+// record's field 4 (`view`) holds, tagged. The map (field 0) stays empty. Only the record types
+// such a literal builds can be shaped: in any other, `recordShapedIs` is `false` and the other
+// intrinsics are no code, so a program without such literals compiles as before.
 //
-// A read, `in`, a write of a key the shape has, `Object.keys`, `for...in` and a spread of the
-// record go through the shape. Anything else turns the record into a plain one first, once, in
-// place (`recordUnshape`): its entries are set in the shape's order, which is the literal's
-// (Node's too: a shape has no integer-like key), and field 4 is cleared. That is a write of a key
-// outside the shape, a delete, a read of the whole map (`Object.values`, JSON, `console.log`,
-// a copy, a transfer to another thread: lowering calls it where it syncs a record view) and
-// every symbol or accessor operation.
+// A delete of a key the record has takes the key out of the shape and its value out of the slots:
+// the record gets a shape of its own, a block laid out as a static shape (bit 0 of the
+// `RecordShaped`'s `shape` word set; a static shape is aligned), which a further delete edits
+// and which `[Symbol.dispose]()` frees with the record. A spread of a shaped record into a new one
+// (`{ ...r }`, the copy a rest pattern makes) gives the new one the same shape (a copy of it when
+// it is the record's own) and a copy of the slots: no map, no hashing. The keys keep their order,
+// and a key written that the record lacks (a new one, or one deleted before) goes last in its own
+// shape, as Node adds it (`recordShapedAppend`: up to `SHAPE_MAX` keys, of a static or inline
+// string that can't be an array index). A read is as for a literal, with one more instruction
+// that clears bit 0: a shaped record holds no other state, which would cost every literal's reads
+// (bench/records/shape_by_name.velt).
+//
+// A read, `in`, a write, a delete, `Object.keys`, `for...in` and a spread of the record go
+// through the shape. Anything else turns the record into a plain one first, once, in place
+// (`recordUnshape`): its entries are set in the shape's order, which is the literal's (Node's
+// too: a shape has no integer-like key), and field 4 is cleared. That is a write of a key the
+// shape can't take, a read of the whole map (`Object.values`, JSON, `console.log`, a copy, a
+// transfer to another thread: lowering calls it where it syncs a record view).
+//
+// Symbol keys and accessors are in tables of their own (the record's fields 2 and 3), so a shaped
+// record that gets one stays shaped: whatever reads a whole record, a copy of it too, must look at
+// those tables for a shaped one as well.
 
 import {
+  addressLoad,
+  addressStore,
   keyEq,
+  rawAlloc,
+  rawFree,
   recordShapedIs,
   recordShapedOf,
   recordShapedPut,
@@ -30,10 +49,16 @@ import {
   share,
   strByteAt,
   strByteLen,
+  strWord0,
+  strWord1,
+  strWord2,
 } from "velt/lang/intrinsics";
 import { RECORD_SET, RECORD_UNSHAPE } from "velt/lang/hooks/keys";
 
-/** A shaped record's keys (the static `shape`) and values (`slots`, in the shape's order). */
+/**
+ * A shaped record's keys (`shape`: a static shape, or with bit 0 set the record's own, see the
+ * module docs) and values (`slots`, in the shape's order).
+ */
 export class RecordShaped<V> {
   shape: u64;
   slots: V[];
@@ -41,6 +66,18 @@ export class RecordShaped<V> {
   constructor(shape: u64, slots: V[]) {
     this.shape = shape;
     this.slots = slots;
+  }
+
+  /** Frees the record's own shape, if a delete made it one. */
+  [Symbol.dispose]() {
+    const w = this.shape;
+    if ((w & 1) != 0) {
+      this.shape = 0;
+      // SAFETY: an own shape is a block `ownShape` made, which only this record held.
+      unsafe {
+        freeOwnShape(w);
+      }
+    }
   }
 }
 
@@ -57,6 +94,77 @@ export function recordUnshape<K, V>(r: Record<K, V>) {
     return;
   }
   r[RECORD_UNSHAPE]();
+}
+
+/** The address of the shape a `RecordShaped`'s `shape` word `w` names (bit 0 cleared). */
+function shapeAt(w: u64): u64 {
+  return w & ~(1 as u64);
+}
+
+/** The bytes of a shape of `n` keys: the count, a tag per key, three words per key. */
+function shapeBytes(n: usize): usize {
+  return 8 + n * 32;
+}
+
+/**
+ * A shape of the record's own (module docs): the shape at `from` without its key `drop` (`drop`
+ * past its last key: all of them), in a block with room for `cap` keys that starts with `cap`;
+ * its `shape` word (the shape's address, bit 0 set).
+ */
+function ownShape(from: u64, drop: usize, cap: usize): u64 {
+  const n = recordShapeLen(from);
+  const m = drop < n ? n - 1 : n;
+  const p = rawAlloc(8 + shapeBytes(cap));
+  const s = p + 8;
+  const f = from as usize;
+  // SAFETY: `p` came from `rawAlloc` with room for the capacity word and a shape of `cap` keys
+  // (`m <= cap`); `from` is a shape of `n` keys, whose key words are static strings (nothing to
+  // count).
+  unsafe {
+    addressStore<u64>(p, cap as u64);
+    addressStore<u64>(s, m as u64);
+    let j: usize = 0;
+    for (let i: usize = 0; i < n; i++) {
+      if (i != drop) {
+        addressStore<u64>(s + 8 + j * 8, addressLoad<u64>(f + 8 + i * 8));
+        const src = f + 8 + n * 8 + i * 24;
+        const dst = s + 8 + m * 8 + j * 24;
+        addressStore<u64>(dst, addressLoad<u64>(src));
+        addressStore<u64>(dst + 8, addressLoad<u64>(src + 8));
+        addressStore<u64>(dst + 16, addressLoad<u64>(src + 16));
+        j++;
+      }
+    }
+  }
+  return (s as u64) | 1;
+}
+
+/**
+ * Key `drop` taken out of the shape of `n` keys at `s`, in place: the tags and keys after it move
+ * down, and so do all the keys, past one tag less. Each word moves to a lower address than any it
+ * has still to read, so a copy upwards from the start is safe. Unsafe: `s` is an own shape, which
+ * nothing else reads meanwhile.
+ */
+unsafe function removeKey(s: usize, drop: usize, n: usize) {
+  const m = n - 1;
+  for (let j = drop; j < m; j++) {
+    addressStore<u64>(s + 8 + j * 8, addressLoad<u64>(s + 16 + j * 8));
+  }
+  for (let j: usize = 0; j < m; j++) {
+    const src = s + 8 + n * 8 + (j < drop ? j : j + 1) * 24;
+    const dst = s + 8 + m * 8 + j * 24;
+    addressStore<u64>(dst, addressLoad<u64>(src));
+    addressStore<u64>(dst + 8, addressLoad<u64>(src + 8));
+    addressStore<u64>(dst + 16, addressLoad<u64>(src + 16));
+  }
+  addressStore<u64>(s, m as u64);
+}
+
+/** Frees the own shape whose `shape` word is `w`. Unsafe: nothing uses it after. */
+unsafe function freeOwnShape(w: u64) {
+  const p = (shapeAt(w) as usize) - 8;
+  const cap = addressLoad<u64>(p) as usize;
+  rawFree(p, 8 + shapeBytes(cap));
 }
 
 /**
@@ -102,7 +210,7 @@ function shapeIndex<K>(shape: u64, key: K): i64 {
 /** `r[key]` of the shaped record `r`. */
 export function recordShapedGet<K, V>(r: Record<K, V>, key: K): V | undefined {
   const s = recordShapedOf<K, V, RecordShaped<V>>(r);
-  const i = shapeIndex(s.shape, key);
+  const i = shapeIndex(shapeAt(s.shape), key);
   if (i < 0) {
     return undefined;
   }
@@ -111,13 +219,13 @@ export function recordShapedGet<K, V>(r: Record<K, V>, key: K): V | undefined {
 
 /** `key in r` of the shaped record `r`. */
 export function recordShapedHas<K, V>(r: Record<K, V>, key: K): bool {
-  return shapeIndex(recordShapedOf<K, V, RecordShaped<V>>(r).shape, key) >= 0;
+  return shapeIndex(shapeAt(recordShapedOf<K, V, RecordShaped<V>>(r).shape), key) >= 0;
 }
 
 /** Where `key` is in the shape of the shaped record `r`, or -1 (`r[key] = value`, which then
  * writes the slot with `recordShapedSetAt`, or turns `r` into a plain record). */
 export function recordShapedIndex<K, V>(r: Record<K, V>, key: K): i64 {
-  return shapeIndex(recordShapedOf<K, V, RecordShaped<V>>(r).shape, key);
+  return shapeIndex(shapeAt(recordShapedOf<K, V, RecordShaped<V>>(r).shape), key);
 }
 
 /** Slot `i` of the shaped record `r` set to `value`. */
@@ -125,31 +233,127 @@ export function recordShapedSetAt<K, V>(r: Record<K, V>, i: i64, value: V) {
   recordShapedOf<K, V, RecordShaped<V>>(r).slots[i as usize] = value;
 }
 
+/**
+ * `delete r[key]` of the shaped record `r`: the key taken out of its shape (which becomes the
+ * record's own, or is edited in place when it is already) and its value out of the slots.
+ */
+export function recordShapedDelete<K, V>(r: Record<K, V>, key: K) {
+  const s = recordShapedOf<K, V, RecordShaped<V>>(r);
+  const w = s.shape;
+  const at = shapeAt(w);
+  const i = shapeIndex(at, key);
+  if (i < 0) {
+    return;
+  }
+  const n = recordShapeLen(at);
+  if ((w & 1) == 0) {
+    s.shape = ownShape(at, i as usize, n - 1);
+  } else {
+    // SAFETY: `w` is this record's own shape, which only it holds.
+    unsafe {
+      removeKey(at as usize, i as usize, n);
+    }
+  }
+  const slots = s.slots;
+  for (let j = i as usize; j + 1 < n; j++) {
+    slots[j] = slots[j + 1];
+  }
+  slots.pop();
+}
+
+/** The most keys a shape has (velt_sema `SHAPE_MAX`): past it, a scan loses to a hash probe. */
+const SHAPE_MAX: usize = 8;
+
+/**
+ * `r[key] = value` of the shaped record `r` without `key`: the key added last to its shape (which
+ * becomes the record's own, or is edited in place when it is already and has room) and `value`
+ * to its slots, as Node adds it last; `true`. `false` when the shape can't take the key, which
+ * then turns the record into a plain one: the shape is full, the key is held in a heap buffer (a
+ * shape holds its keys' words without counting them: a static or inline string only), it may be
+ * an array index (Node lists those first: any key starting with a digit), or it is `__proto__`.
+ */
+export function recordShapedAppend<K, V>(r: Record<K, V>, key: K, value: V): bool {
+  const s = recordShapedOf<K, V, RecordShaped<V>>(r);
+  const w = s.shape;
+  const at = shapeAt(w);
+  const n = recordShapeLen(at);
+  const k = recordShapeKeyStr(key);
+  const w2 = strWord2(k);
+  const len = strByteLen(k);
+  if (
+    n >= SHAPE_MAX ||
+    (w2 != 0 && (w2 >> 63) == 0) ||
+    (len > 0 && strByteAt(k, 0) >= 48 && strByteAt(k, 0) <= 57) ||
+    k == "__proto__"
+  ) {
+    return false;
+  }
+  if ((w & 1) == 0) {
+    s.shape = ownShape(at, n, n + 1);
+  } else {
+    // SAFETY: `w` is this record's own shape, which only it holds.
+    const cap = unsafe { addressLoad<u64>((at as usize) - 8) } as usize;
+    if (cap <= n) {
+      s.shape = ownShape(at, n, n + 1);
+      // SAFETY: replaced above.
+      unsafe {
+        freeOwnShape(w);
+      }
+    }
+  }
+  // SAFETY: the record's own shape, with room for key `n` past its `n` keys: the keys move up a
+  // tag's width (from the last down, so none is overwritten before it moves), then the new tag
+  // and key are written and the count raised.
+  unsafe {
+    const p = shapeAt(s.shape) as usize;
+    for (let j = n; j > 0; j--) {
+      const src = p + 8 + n * 8 + (j - 1) * 24;
+      const dst = p + 8 + (n + 1) * 8 + (j - 1) * 24;
+      addressStore<u64>(dst + 16, addressLoad<u64>(src + 16));
+      addressStore<u64>(dst + 8, addressLoad<u64>(src + 8));
+      addressStore<u64>(dst, addressLoad<u64>(src));
+    }
+    addressStore<u64>(p + 8 + n * 8, shapeTag(k));
+    const dst = p + 8 + (n + 1) * 8 + n * 24;
+    addressStore<u64>(dst, strWord0(k));
+    addressStore<u64>(dst + 8, strWord1(k));
+    addressStore<u64>(dst + 16, w2);
+    addressStore<u64>(p, (n + 1) as u64);
+  }
+  s.slots.push(value);
+  return true;
+}
+
 /** The entries of the shaped record whose `RecordShaped` is `s`, set into its map `m` in order. */
 export function recordShapedFill<K, V>(m: Map<K, V>, s: RecordShaped<V>) {
-  const n = recordShapeLen(s.shape);
+  const shape = shapeAt(s.shape);
+  const n = recordShapeLen(shape);
   for (let i: usize = 0; i < n; i++) {
-    m.set(share(recordShapeKey<K>(s.shape, i)), share(s.slots[i]));
+    m.set(share(recordShapeKey<K>(shape, i)), share(s.slots[i]));
   }
 }
 
-/** The shape of the shaped record `r` (a static: it outlives the record's turn into a map). */
+/**
+ * The static shape of the shaped record `r` (it outlives the record's turn into a map), or 0 when
+ * the record's shape is its own (freed with it).
+ */
 export function recordShapedShape<K, V>(r: Record<K, V>): u64 {
-  return recordShapedOf<K, V, RecordShaped<V>>(r).shape;
+  const w = recordShapedOf<K, V, RecordShaped<V>>(r).shape;
+  return (w & 1) == 0 ? w : 0;
 }
 
 /** The number of entries of the shaped record `r`. */
 export function recordShapedSize<K, V>(r: Record<K, V>): usize {
-  return recordShapeLen(recordShapedOf<K, V, RecordShaped<V>>(r).shape);
+  return recordShapeLen(shapeAt(recordShapedOf<K, V, RecordShaped<V>>(r).shape));
 }
 
 /** `Object.keys(r)` of the shaped record `r`: the shape's keys. */
 export function recordShapedKeyNames<K, V>(r: Record<K, V>): string[] {
-  const s = recordShapedOf<K, V, RecordShaped<V>>(r);
-  const n = recordShapeLen(s.shape);
+  const shape = shapeAt(recordShapedOf<K, V, RecordShaped<V>>(r).shape);
+  const n = recordShapeLen(shape);
   const out: string[] = [];
   for (let i: usize = 0; i < n; i++) {
-    out.push(recordShapeKey<string>(s.shape, i));
+    out.push(recordShapeKey<string>(shape, i));
   }
   return out;
 }
@@ -157,8 +361,24 @@ export function recordShapedKeyNames<K, V>(r: Record<K, V>): string[] {
 /** `{ ...other }` into `into` of the shaped record `other`: its entries, in the shape's order. */
 export function recordShapedExtend<K, V>(into: Record<K, V>, other: Record<K, V>) {
   const s = recordShapedOf<K, V, RecordShaped<V>>(other);
-  const n = recordShapeLen(s.shape);
+  const shape = shapeAt(s.shape);
+  const n = recordShapeLen(shape);
   for (let i: usize = 0; i < n; i++) {
-    into[RECORD_SET](share(recordShapeKey<K>(s.shape, i)), share(s.slots[i]));
+    into[RECORD_SET](share(recordShapeKey<K>(shape, i)), share(s.slots[i]));
   }
+}
+
+/**
+ * `{ ...other }` of the shaped record `other` into the new record `into` (no entry, no view, no
+ * shape): `into` takes `other`'s shape (a copy of it when it is `other`'s own) and a copy of its
+ * slots.
+ */
+export function recordShapedCopy<K, V>(into: Record<K, V>, other: Record<K, V>) {
+  const s = recordShapedOf<K, V, RecordShaped<V>>(other);
+  let w = s.shape;
+  if ((w & 1) != 0) {
+    const n = recordShapeLen(shapeAt(w));
+    w = ownShape(shapeAt(w), n, n);
+  }
+  recordShapedPut(into, new RecordShaped<V>(w, s.slots.slice()));
 }

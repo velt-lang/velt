@@ -1,0 +1,2 @@
+promise_method_throws_must_be_async.velt:10:3: error: `Throws.get` must be `async`: it implements an interface method whose promise rejects with `Net`
+  = note: mark it `async get(...)`

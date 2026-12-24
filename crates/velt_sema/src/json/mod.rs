@@ -30,10 +30,9 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::dispatch::{add_work, instantiate, Converted, Dispatch, Pass, Rounds};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId};
 use crate::inst_sites::{carry_guard, constructed, guards_of, ParamCall};
 use crate::object_copies::Seen;
-use crate::types::children;
 
 pub(crate) mod handles;
 mod identity;
@@ -80,6 +79,9 @@ pub(crate) enum PtrUse {
     /// Read or written through a pointer (`Ptr.read<S>`, `Ptr.write<S>`): what it is
     /// instantiated with must be a type whose layout is C's (`Ctx::c_memory_refused`).
     Memory,
+    /// The elements of an array whose bytes C reads or writes (`lendArray`): numbers, or structs
+    /// of them (`Ctx::c_bytes_refused`).
+    Bytes,
 }
 
 /// What a body constructs: the type, its arguments, the span and the guard bits, resolved by
@@ -171,7 +173,7 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
         while k < reqs.len() {
             let (t, span, parse, guard) = reqs[k];
             k += 1;
-            if has_param(cx, t) {
+            if cx.ty.mentions_param(t) {
                 let n = needs.entry(*f).or_default();
                 if !n.contains(&(t, parse, guard)) {
                     n.push((t, parse, guard));
@@ -330,7 +332,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         .iter()
         .copied()
         .filter(|d| match &cx.info[d.0 as usize] {
-            DefInfo::Fn(f) => f.params.iter().any(|p| has_param(cx, p.ty)),
+            DefInfo::Fn(f) => f.params.iter().any(|p| cx.ty.mentions_param(p.ty)),
             _ => false,
         })
         .collect();
@@ -547,6 +549,7 @@ fn no_ptr(cx: &mut Ctx, t: TyId, span: Span, how: PtrUse) -> bool {
     let what = match how {
         PtrUse::Pointee => return cx.check_instance_pointee(t, span),
         PtrUse::Memory => return cx.c_memory_refused(t, span),
+        PtrUse::Bytes => return cx.c_bytes_refused(t, span),
         PtrUse::ToDyn if cx.ptr_in_dynamic(t) => "converted to `any`",
         PtrUse::FromDyn if cx.ptr_in_view(t) => "converted from `any`",
         PtrUse::ToText if cx.ptr_or_element(t) => "converted to text",
@@ -584,21 +587,6 @@ fn pointees(tys: &crate::types::Types, u: &mut Uses, t: TyId, span: Span) {
     }
 }
 
-/// [`has_param`] with the types at hand.
-fn param_in(tys: &crate::types::Types, t: TyId) -> bool {
-    match tys.kind(t) {
-        TyKind::Param(_) => true,
-        k => children(k).into_iter().any(|c| param_in(tys, c)),
-    }
-}
-
-fn has_param(cx: &Ctx, t: TyId) -> bool {
-    match cx.ty.kind(t) {
-        TyKind::Param(_) => true,
-        k => children(k).into_iter().any(|c| has_param(cx, c)),
-    }
-}
-
 impl Ctx<'_> {
     /// Is type definition `d` declared in a std module?
     pub(crate) fn declared_in_std(&self, d: DefId) -> bool {
@@ -626,5 +614,6 @@ crate::units::codec::enums! {
         2 => FromDyn,
         3 => Pointee,
         4 => Memory,
+        5 => Bytes,
     }
 }

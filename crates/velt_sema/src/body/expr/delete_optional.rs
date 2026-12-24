@@ -83,10 +83,12 @@ impl FnCx<'_, '_> {
         );
         let unit = self.cx.ty.unit;
         let bool_ = self.cx.ty.bool_;
+        let guard = self.frozen_delete_check(object, t, &name, span);
         let mut assigned = self.expr(&assign, Some(unit), Want::Move);
         // Absent, not a present `undefined`: a presence flag is cleared (velt_vir `assign_expr`).
         // The value is the `undefined` made above, also where a dynamic field (`a?: any`)
-        // converted it.
+        // converted it. The frozen test of an assignment, which comes with its value, goes: a
+        // `delete` has its own.
         if let H::Assign { value, .. } = &mut assigned.kind {
             value.kind = H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::FieldAbsent),
@@ -97,8 +99,9 @@ impl FnCx<'_, '_> {
             kind: hir::StmtKind::Expr(assigned),
             span,
         };
+        let stmts = guard.into_iter().chain([stmt]).collect();
         let yes = self.mk(H::Lit(hir::Lit::Bool(true)), bool_, span);
-        let plain = self.mk(H::Block(block(vec![stmt], Some(yes), span)), bool_, span);
+        let plain = self.mk(H::Block(block(stmts, Some(yes), span)), bool_, span);
         Some(self.delete_through_proxy(object, &name, t, plain, span))
     }
 

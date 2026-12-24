@@ -1,13 +1,21 @@
-//! `FnCx`'s helpers for a value's use mode, the target of a `break` or `continue`, and
+//! `FnCx`'s helpers for a local's type and kind, a value's use mode, the target of a `break` or `continue`, and
 //! what may throw at a point.
 
 use velt_common::{Diagnostic, Span};
 
-use super::{FnCx, Want};
+use super::{FnCx, LocalKind, Want};
 use crate::defs::ThrowSrc;
-use crate::hir::{TyId, UseMode};
+use crate::hir::{LocalId, TyId, UseMode};
 
 impl<'a, 'm> FnCx<'a, 'm> {
+    pub fn local_ty(&self, l: LocalId) -> TyId {
+        self.f.locals[l.0 as usize].ty
+    }
+
+    pub fn local_kind(&self, l: LocalId) -> LocalKind {
+        self.f.kinds[l.0 as usize]
+    }
+
     /// Use mode of a value of type `ty` for the given consumer (places written or mutably
     /// borrowed are `BorrowMut` even for Copy types).
     pub fn use_mode(&mut self, ty: TyId, want: Want) -> UseMode {
@@ -80,6 +88,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
     /// propagated by the function).
     pub fn throw_src(&mut self, s: ThrowSrc) {
         if self.any_calls_only_in(&s) {
+            self.note_any_off();
             return;
         }
         match self.f.tries.last_mut() {

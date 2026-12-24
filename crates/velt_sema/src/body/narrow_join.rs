@@ -1,6 +1,7 @@
 //! Joining narrowing facts (`narrow.rs`): what holds where either of two conditions does, for
 //! `||`'s true branch and `&&`'s false branch.
 
+use super::narrow::literal_facts::join_literals;
 use super::narrow::Fact;
 use super::FnCx;
 use crate::hir::{LocalId, TyId};
@@ -12,7 +13,7 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         for fa in a {
             match fa {
-                Fact::NonNull(_) | Fact::Excludes(..) => {
+                Fact::NonNull(_) | Fact::Excludes(..) | Fact::NotBool(..) => {
                     if b.contains(fa) && !out.contains(fa) {
                         out.push(fa.clone());
                     }
@@ -33,6 +34,16 @@ impl FnCx<'_, '_> {
                         out.push(Fact::Members(*l, vs));
                     }
                 }
+                Fact::Literals(l, va) => {
+                    let vb = b.iter().find_map(|f| match f {
+                        Fact::Literals(m, vs) if m == l => Some(vs),
+                        _ => None,
+                    });
+                    let done = (out.iter()).any(|f| matches!(f, Fact::Literals(m, _) if m == l));
+                    if let (Some(vb), false) = (vb, done) {
+                        out.push(Fact::Literals(*l, join_literals(va, vb)));
+                    }
+                }
                 Fact::Class(l, ta) => {
                     let tb = b.iter().find_map(|f| match f {
                         Fact::Class(m, t) if m == l => Some(*t),
@@ -48,6 +59,8 @@ impl FnCx<'_, '_> {
                         // `el instanceof HTMLElement || el instanceof SVGElement`: one of
                         // the two `lib.dom` interfaces, as under `tsc`.
                         let c = c.or_else(|| self.dom_join(*ta, tb));
+                        // `u === "a" || u === "b"` on an `unknown`: `"a" | "b"`.
+                        let c = c.or_else(|| self.unknown_values_join(*l, *ta, tb));
                         // `u instanceof Map || u instanceof Box` on an `unknown`: read through
                         // `any` either way (`dynamic_narrow`).
                         let c = c.or_else(|| self.dynamic_join(*l));

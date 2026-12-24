@@ -33,9 +33,11 @@ mod coff_run;
 mod fast_ld;
 mod hook_library;
 mod host;
+mod host_libs;
 pub mod kit;
 mod lld;
 mod macos_ld;
+mod macos_sdk;
 mod native;
 mod shared;
 mod startup_order;
@@ -257,6 +259,15 @@ fn link_with_bundled(req: &LinkRequest, b: &bundled::Bundled, os: TargetOs) -> R
         coff_run::run_coff_linker(cmd, args, req.output)?;
     } else {
         cmd.args(args);
+        // Kept to the end of the link, as `order`.
+        let host = match os {
+            TargetOs::MacOs => host_libs::macos_libs(req, &b.kit)?,
+            _ => None,
+        };
+        if let Some(host) = &host {
+            cmd.args(&host.search);
+            cmd.args(host.roots.iter().flat_map(|r| r.args()));
+        }
         let order = startup_order::file(req, os);
         if let Some(order) = &order {
             cmd.args(order.lld_args(false));

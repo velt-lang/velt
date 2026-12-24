@@ -228,10 +228,10 @@ export function testHelp(): CommandHelp {
     name: "test",
     summary: "Run the tests (`export function test_*` in *.test.velt, .ts, .tsx)",
     usage: [
-      "test [<file|dir>] [--filter <text> [--exact]] [--release] [--cpu <name>] [--locked] " +
-        "[--jobs <n>] [--watch] [--no-cache]",
-      "test [<file|dir>] [--filter <text> [--exact]] [--release] [--cpu <name>] [--locked] " +
-        "--no-run [--json]",
+      "test [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] " +
+        "[--cpu <name>] [--locked] [--jobs <n>] [--watch] [--no-cache]",
+      "test [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] " +
+        "[--cpu <name>] [--locked] --no-run [--json]",
       "test (--workspace | -p <glob>... | --affected [<base>]) [--fail-fast] [<test options>]",
     ],
     about:
@@ -247,6 +247,7 @@ export function testHelp(): CommandHelp {
       FAIL_FAST,
       ["--filter <text>", "only the tests whose name contains <text>"],
       ["--exact", "with --filter: only the test named <text>"],
+      ["--pass-with-no-tests", "with --filter: exit with 0, not 5, when no test matches"],
       ["--release", "build the tests optimized"],
       CPU,
       LOCKED,

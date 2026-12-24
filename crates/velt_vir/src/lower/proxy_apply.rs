@@ -49,7 +49,7 @@ pub(super) enum ProxyThis {
 impl FnLower<'_, '_> {
     /// Whether the `any` descriptor `desc` is a proxy's (`pty`: `Proxy`).
     pub(super) fn desc_is_proxy(&mut self, desc: Operand, pty: TyId) -> Operand {
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let pdesc = self.vtable_addr(VtableKey::Impl(imp, pty));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, pdesc))
     }
@@ -107,7 +107,7 @@ impl FnLower<'_, '_> {
                 Place::local(self.copy_to_temp(v, avt))
             }
             ProxyThis::Undefined => {
-                let imp = self.cx.hir.any_impl.unwrap_or(0);
+                let imp = self.cx.hir.any_impl().unwrap_or(0);
                 let u = self.dynamic_undefined_moved(imp, any);
                 Place::local(self.copy_to_temp(u, avt))
             }
@@ -368,7 +368,7 @@ impl FnLower<'_, '_> {
                 self.share_value(Operand::Copy(proj(&tp, Proj::Deref(avt))), any)
             }
             None => {
-                let imp = self.cx.hir.any_impl.unwrap_or(0);
+                let imp = self.cx.hir.any_impl().unwrap_or(0);
                 self.dynamic_undefined_moved(imp, any)
             }
         };
@@ -524,7 +524,7 @@ impl FnLower<'_, '_> {
         self.switch_to(found);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let u = self.dynamic_undefined_moved(imp, any);
         let op = self.operand_place(out.clone(), Ty::Ptr);
         self.assign(proj(&op, Proj::Deref(avt)), Rvalue::Use(u));

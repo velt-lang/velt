@@ -31,8 +31,9 @@ impl FnCx<'_, '_> {
             return None;
         };
         let promise = matches!(self.cx.ty.kind(ret), TyKind::Promise(..));
-        // One written without `throws` takes the error instead: its errors are inferred.
-        if f != never || e == never || promise || self.cx.infers_any_error(to) {
+        // One written without `throws` takes the error instead: its errors are inferred. In the
+        // last check it takes no more: the function is refused, not ended here without a message.
+        if f != never || e == never || promise || self.cx.infers_its_errors(to) {
             return None;
         }
         self.only_trap_errors(e).then_some(e)
@@ -48,12 +49,15 @@ impl FnCx<'_, '_> {
         traps.is_some() && self.cx.error_outside(traps, Some(e)).is_none()
     }
 
-    /// Does the error type `t` a closure is checked against hold what the `get` and `set` traps
-    /// throw, as one inferred from what is stored into the function type does once a check
-    /// before found it?
-    pub(super) fn allows_trap_errors(&mut self, t: TyId) -> bool {
+    /// Does a closure checked against function type `exp`, of errors `throws`, keep what the `get`
+    /// and `set` traps throw in it (`Frame::proxy_kept`)? Not where `exp` infers its errors, nor
+    /// where `throws` holds the traps', as one inferred does once a check before found them.
+    pub(super) fn keeps_trap_errors(&mut self, exp: Option<TyId>, throws: Option<TyId>) -> bool {
+        if throws.is_none() || exp.is_some_and(|t| self.cx.infers_any_error(t)) {
+            return false;
+        }
         let traps = self.trap_errors();
-        traps.is_some() && self.cx.error_outside(Some(t), traps).is_none()
+        traps.is_none() || self.cx.error_outside(throws, traps).is_some()
     }
 
     /// What the program's `get` and `set` traps throw, as known now.
@@ -65,6 +69,10 @@ impl FnCx<'_, '_> {
                 traps = self.cx.join_errors(traps, t);
             }
         }
+        for trap in super::proxy_refusals::REFUSING {
+            let t = self.refusal_error(trap);
+            traps = self.cx.join_errors(traps, t);
+        }
         traps
     }
 
@@ -73,17 +81,22 @@ impl FnCx<'_, '_> {
     /// `(a, b) => byRank(a, b)` passed as a comparator. Typed by what its body throws instead,
     /// so that its conversion to the expected type goes through the adapter
     /// ([`Self::adapt_trap_uncaught`]). Any other closure keeps the expected type's, and so does
-    /// one checked against a type `exp` written without `throws`, which takes the errors.
+    /// one checked against a type `exp` written without `throws`, which takes the errors (or, in the
+    /// last check, is refused for them: `Ctx::infers_its_errors`), and one
+    /// that throws the `any` of a call through `any`: lowering ends the process with it where it
+    /// is thrown (`throws::any_calls`), and a wrapper would hide the closure from the checks of
+    /// what it does under a lock (`Mutex.with`) and make it own what it only borrows.
     pub(super) fn trap_only_closure(
         &mut self,
         declared: Option<TyId>,
         exp: Option<TyId>,
         frame: &Frame,
     ) -> bool {
-        if declared != Some(self.cx.ty.never) || exp.is_some_and(|t| self.cx.infers_any_error(t)) {
+        if declared != Some(self.cx.ty.never) || exp.is_some_and(|t| self.cx.infers_its_errors(t)) {
             return false;
         }
         match self.body_error_now(frame) {
+            Some(e) if self.cx.any_calls_flagged() && self.cx.any_type() == Some(e) => false,
             Some(e) if e != self.cx.ty.never => self.only_trap_errors(e),
             _ => false,
         }

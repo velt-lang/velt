@@ -5,17 +5,45 @@
 //!
 //! An element read of an array, a string or a typed array (`xs[i]`) is the exception:
 //! JavaScript reads `undefined` past the end (`normalize(c)[0] ?? empty()`), where Velt's
-//! `xs[i]` panics (a string's gives `""`). Its test checks the index instead (`i >= 0 && i <
+//! `xs[i]` panics (a string's gives `""`, str_index.rs). Its test checks the index instead (`i >= 0 && i <
 //! xs.length`), so the result is the one Node gives.
+//!
+//! And `x ?? d` on a value that is nothing else: `d`.
 
 use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp as B, ExprKind as E};
 
 use crate::body::places::{is_path, is_place, set_place_mode};
 use crate::body::{FnCx, Want};
-use crate::hir::{self, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
+    /// `s ?? rhs` where `s` is `null` or `undefined` alone (an option of `never`): `rhs`, after
+    /// `s` is evaluated.
+    pub(super) fn always_nullish(
+        &mut self,
+        s: hir::Expr,
+        rhs: &ast::Expr,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let hint = exp.filter(|_| !super::ops::untyped(rhs));
+        let d = self.expr(rhs, hint, Want::Move);
+        if matches!(s.kind, H::Lit(_) | H::Local(..)) {
+            return d;
+        }
+        let ty = d.ty;
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(s),
+                span,
+            }],
+            value: Some(Box::new(d)),
+            span,
+        };
+        self.mk(H::Block(block), ty, span)
+    }
+
     /// `s ?? rhs` where `s` (checked from `lhs`) is never null: `s`, or for an array element
     /// read, the element when the index is in bounds and `rhs` otherwise. `exp` is the type
     /// expected of the result.
@@ -96,14 +124,19 @@ impl FnCx<'_, '_> {
     /// `s ?? rhs` where `s` is a type parameter's value (or a union with one, `param_shaped`):
     /// tested for the instantiated type (`T = number | null` may hold `null`). A default that
     /// does not convert to `s`'s type gives their union (`x ?? "d"` on a `T | Mod<T>`).
-    pub(super) fn param_nullish(
+    pub(super) fn param_nullish(&mut self, s: hir::Expr, rhs: &ast::Expr, span: Span) -> hir::Expr {
+        let d = self.expr(rhs, Some(s.ty), Want::Move);
+        self.nothing_default(s, d, span)
+    }
+
+    /// `s`, or `d` (checked) where `s` is a nothing, tested in lowering (`IsNullish`).
+    pub(super) fn nothing_default(
         &mut self,
         mut s: hir::Expr,
-        rhs: &ast::Expr,
+        d: hir::Expr,
         span: Span,
     ) -> hir::Expr {
         let (ty, b) = (s.ty, self.cx.ty.bool_);
-        let d = self.expr(rhs, Some(ty), Want::Move);
         // A field (`o.v ?? d`) is borrowed: moved out, it would be owned by no arm, and the
         // default's branch, which does not use it, would leak it.
         let field = is_place(&s) && !matches!(s.kind, hir::ExprKind::Local(..));
@@ -136,15 +169,21 @@ impl FnCx<'_, '_> {
     }
 
     /// `s == null` (`is_eq`) / `s != null` where `s` (checked from `other`) is never null or
-    /// undefined: `s` evaluated, then constant, except an array element read past the end.
+    /// undefined: `s` evaluated, then constant, except an array element read past the end, which
+    /// is `undefined` (`holds`: the test is one `undefined` passes, not `=== null`).
     pub(super) fn never_null_compare(
         &mut self,
         other: &ast::Expr,
         s: hir::Expr,
-        is_eq: bool,
+        (holds, is_eq): (bool, bool),
         span: Span,
     ) -> hir::Expr {
         if let Some((stmts, cond, _)) = self.element_test(other) {
+            if !holds {
+                let c = self.expr(&cond, Some(self.cx.ty.bool_), Want::Move);
+                let e = self.constant_test(c, !is_eq, span);
+                return self.with_temps_value(stmts, e);
+            }
             let ast = if is_eq {
                 mk(
                     E::Unary {

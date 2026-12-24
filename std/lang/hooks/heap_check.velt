@@ -240,6 +240,14 @@ function countChecked(s: usize, at: usize): void {
   }
 }
 
+/** A block that stays to the program's end (heap.velt `heapKept`): counted as freed. */
+export function blockKept(): void {
+  const w = q.mode();
+  if ((w & q.COUNTS) != 0) {
+    q.counted(q.stateOf(w), true);
+  }
+}
+
 /** `blockTrim` gives memory back: a worker going to sleep calls it (sched_trim.velt). */
 export const BLOCK_TRIMS: bool = true;
 

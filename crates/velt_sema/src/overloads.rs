@@ -438,7 +438,7 @@ fn add_sig_names(names: &mut Vec<ast::ImportName>, target: &FxHashMap<String, us
 /// - An optional parameter is passed only when it is not `null`, so the implementation's
 ///   default for it applies: `if (b == null) return f(a); return f(a, b);`.
 /// - The signature is not `async` itself (it returns the implementation's promise), unless it
-///   promises a narrower result than an `async` implementation: then it awaits the
+///   promises a narrower result than an `async` implementation (not `any`): then it awaits the
 ///   implementation's result and converts that (`return await f(a);`).
 /// - The implementation's type parameters are passed explicitly when the signature has type
 ///   parameters of the same names.
@@ -494,7 +494,8 @@ pub(crate) fn signature_fn(
     // promised results are written differently.
     let awaits = imp.is_async
         && match (promised(sig.ret.as_ref()), promised(imp.ret.as_ref())) {
-            (Some(a), Some(b)) => !same_type(a, b),
+            // The promise of an `any` is the call's own, converted (`signature_conversion`).
+            (Some(a), Some(b)) => !same_type(a, b) && !is_named(b, "any"),
             _ => false,
         };
     sig.is_async = awaits;

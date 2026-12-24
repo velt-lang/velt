@@ -1,0 +1,16 @@
+plain 1,2 1,2 true
+plain 4,2 4,2 true
+swap 4,2 100,4 false
+swap 5,4 100,5 false
+through 5,5 100,4 false
+through 6,4 100,5 false
+some 4,5 100,4 false
+some 4,4 4,4 true
+kept 5,4 5,4 true
+kept 6,4 6,4 true
+changed 6,4 6,4 true
+changed 7,4 7,4 true
+number 44,4 44,4 true
+number 45,4 45,4 true
+changed 12,4 100,6 false
+2529

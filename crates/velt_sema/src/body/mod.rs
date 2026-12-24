@@ -44,6 +44,7 @@ mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod cast_narrowed;
 mod checked_copies;
 pub(crate) mod closure_arrays;
 mod closure_assigned;
@@ -63,6 +64,7 @@ mod field_narrow;
 mod fn_cx_helpers;
 pub(crate) mod for_any;
 mod for_await;
+mod for_entries;
 mod for_helpers;
 mod for_in_nullable;
 pub(crate) mod for_in_proxy;
@@ -72,6 +74,7 @@ mod for_iter;
 mod for_map;
 mod for_map_held;
 mod for_start;
+mod for_tuple;
 mod forward_consts;
 mod forward_trials;
 mod frame;
@@ -87,10 +90,15 @@ mod joined_literal;
 pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
+pub(crate) mod late_returns;
 pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
+mod local_kind;
 mod lock_copy;
+mod loop_facts;
+use loop_facts::LoopCx;
+pub(crate) mod number_reads;
 mod type_guards;
 mod weak_copy;
 mod weak_globals;
@@ -102,16 +110,21 @@ pub(crate) use lock_copy::{
 pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_as, Held};
 mod chain_facts;
 mod literal_patterns;
+pub(crate) mod literal_unions;
 mod locals;
+mod loop_source;
 mod loops;
 pub(crate) mod moved_const;
+mod moved_elements;
 mod must_return;
 pub(crate) mod narrow;
 mod narrow_falsy;
 mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
+pub(crate) mod never_params;
 mod object_rest;
+mod once_errors;
 mod param_patterns;
 mod pattern;
 mod pattern_defaults;
@@ -129,7 +142,9 @@ pub(crate) mod recheck;
 mod recheck_parts;
 mod record_writes;
 pub(crate) mod recursion;
+mod return_stmt;
 pub(crate) mod returns;
+mod scopes;
 mod stmt;
 mod stmt_shapes;
 mod stored_all;
@@ -160,13 +175,16 @@ use crate::resolve::TyEnv;
 pub(crate) use added_bodies::check_added;
 pub(crate) use defaults::param_defaults;
 pub(crate) use driver::{
-    check_bodies, ensure_body, ensure_global, field_defaults, finish_bodies,
-    holds_promise_by_value, printable, promise_in_state,
+    check_bodies, ensure_body, ensure_global, finish_bodies, holds_promise_by_value, printable,
+    promise_in_state,
 };
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
+pub(crate) use local_kind::LocalKind;
+pub(crate) use once_errors::{field_defaults, field_init_type};
 pub(crate) use pattern_defaults::UNDEFINED_OR;
+pub(crate) use scopes::{Adopted, CaptureCx, Excluded, Scope, ADOPT_LABEL};
 
 /// What the consumer of an expression's value does with it (only matters for non-Copy types).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,108 +193,6 @@ pub(crate) enum Want {
     Borrow,
     BorrowMut,
 }
-
-/// Role of a local in its function (drives mutability and move-out rules).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LocalKind {
-    Let,
-    Const,
-    /// `using` / `await using`: a `const` that stays in place until the end of its block (it
-    /// cannot be moved out; `crate::moves`).
-    Using,
-    Param,
-    This,
-    Temp,
-    /// Pattern binding of a `match` arm or destructuring `let` (binding mode is inferred).
-    Bind,
-    /// `for...of` element binding (borrows the element).
-    Elem,
-    /// A captured variable inside a closure body.
-    Capture,
-}
-
-/// An enclosing loop or `switch` (a `break` target).
-#[derive(Clone)]
-pub(crate) struct LoopCx {
-    pub label: Option<String>,
-    pub has_continue: bool,
-    /// A `switch` (`break` exits it; `continue` skips it and targets the loop around it).
-    pub is_switch: bool,
-    /// Some `break` targets this entry.
-    pub has_break: bool,
-    /// A `continue` from inside a `switch` targets this loop: its HIR loop needs a label.
-    pub needs_label: bool,
-    /// Label given to the HIR loop when the source has none but one is needed.
-    pub synth_label: String,
-    /// The number of scopes open where the entry starts.
-    pub depth: usize,
-    /// For a `switch`: the narrowing state at each `break` that leaves it, folded into the
-    /// scopes open at the `switch` (`switch::case_bodies` joins them).
-    pub break_states: Vec<locals::NarrowState>,
-    /// What is known at each `continue` of the loop, where that is asked (`for_start`).
-    pub continue_states: Option<Vec<locals::NarrowState>>,
-}
-
-impl LoopCx {
-    /// The label of the HIR loop built for this entry.
-    pub fn hir_label(&self) -> Option<String> {
-        match &self.label {
-            Some(l) => Some(l.clone()),
-            None if self.needs_label || self.is_switch => Some(self.synth_label.clone()),
-            None => None,
-        }
-    }
-}
-
-#[derive(Default, Clone)]
-pub(crate) struct Scope {
-    pub names: FxHashMap<String, LocalId>,
-    /// Option locals narrowed to their payload inside this scope.
-    pub narrowed: Vec<LocalId>,
-    /// `T | null | undefined` locals known not to hold this nothing inside this scope.
-    pub excluded: Vec<(LocalId, crate::hir::Nothing)>,
-    /// Union locals narrowed to some of their variants inside this scope (see `narrow::Fact`).
-    pub members: Vec<(LocalId, Vec<u32>)>,
-    /// Class (or interface) locals known by `instanceof` to hold this subclass inside this scope.
-    pub classes: Vec<(LocalId, TyId)>,
-    /// Union locals that hold the member they are narrowed to because it was assigned to them
-    /// (never a view, `crate::union_views`).
-    pub held: Vec<LocalId>,
-    /// Facts not assumed inside this scope: their locals are assigned by closures
-    /// (`closure_assigned`).
-    pub refused: Vec<(LocalId, closure_assigned::Refused)>,
-    /// Source offset where the scope ends (its locals' visibility, for `crate::ide`).
-    pub hi: u32,
-}
-
-/// A captured variable of a closure frame.
-#[derive(Clone)]
-pub(crate) struct CaptureCx {
-    pub outer: LocalId,
-    pub inner: LocalId,
-    pub mutated: bool,
-    /// Where the closure first mutates it (for async closures, where that is an error).
-    pub mutated_at: Option<Span>,
-    /// The variable was narrowed where the closure was created, and the closure body starts
-    /// from that narrowing (so the body must not assign it).
-    pub narrowed: bool,
-    /// That narrowing: it holds in the whole body, also past branches that started before the
-    /// capture was made (`FnCx::restore_narrowing`).
-    pub start: locals::Narrowing,
-}
-
-/// A promise an async function returns (`expr::tasks`, `async_returned`): the `return` stores
-/// it in `slot` (`T | null`) and leaves the body's scopes with `break` [`ADOPT_LABEL`]; then
-/// `value` (reading `bind`, the promise moved out of `slot`) is returned.
-#[derive(Clone)]
-pub(crate) struct Adopted {
-    pub slot: LocalId,
-    pub bind: LocalId,
-    pub value: hir::Expr,
-}
-
-/// The label of the loop around the body of an async function that returns a promise.
-pub(crate) const ADOPT_LABEL: &str = "<adopt>";
 
 /// What an `undefined` would be given for (`FnCx::optional_slots`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -306,6 +222,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The function whose body is being checked, if it is a declared function (for a nested
     /// one, `Ctx::enclosing_class` gives the class whose body it is in).
     pub body_def: Option<DefId>,
+    /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
+    pub moves: std::cell::OnceCell<bool>,
     /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
     pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
@@ -423,10 +341,15 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
     pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
+    /// What a `throw e` of such a `catch`, at its span, counts as thrown (`keep_rethrown`), and
+    /// the spans of those found.
+    pub rethrow_types: FxHashMap<Span, TyId>,
+    pub rethrow_spans: rustc_hash::FxHashSet<Span>,
     /// The spans of the typed proxy field reads and writes counted as throwing their trap's
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
     pub proxy_field_spans: rustc_hash::FxHashSet<Span>,
+    pub object_elems: expr::ObjectElems,
     /// What scans of each arrow's syntax found (`arrow_scans`).
     pub arrow_scans: arrow_scans::ArrowScans,
     /// Checking an expression outside any body (a field initializer, a parameter default, a
@@ -467,6 +390,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
+    /// The keys the spread being checked leaves out, those an object pattern took before its
+    /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
+    pub rest_taken: Vec<String>,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -480,6 +406,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The implementation's type parameters that call left unfixed although its result
     /// mentions them (`signature_slots`).
     pub signature_unfixed: Vec<String>,
+    /// What calls of overload sets with an `any` argument keep.
+    pub overload_any: expr::OverloadAny,
     /// While a signature's call of its implementation is checked (not its result's
     /// conversion): where `signature_part` notes a mismatch of an argument.
     pub in_signature_call: bool,
@@ -492,14 +420,19 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A variable read that a null or truthiness test makes (`if (x)`, `x == null`): it reads
     /// the variable as it is, without the check `checked_narrowed_read` adds.
     pub raw_read: Option<Span>,
-    /// The `for` loops whose start value tells nothing of their variables (`for_start`).
-    pub widened_loops: rustc_hash::FxHashSet<Span>,
+    /// By loop, the variables that lose in it what was known before it (`loop_facts`).
+    pub widened_loops: rustc_hash::FxHashMap<Span, Vec<String>>,
+    /// The next loop entered leaves what its `continue`s and `break`s know in `loop_exits`.
+    pub asks_exits: bool,
+    pub loop_exits: Option<loop_facts::LoopExits>,
     /// The array elements that did not fit the type the first one gave, with that type
     /// (`mixed_elem`).
     pub checked_alone: rustc_hash::FxHashSet<(Span, TyId)>,
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
+    /// The reads `s[i]` of strings, which may be past the end.
+    pub index_reads: expr::str_index::IndexReads,
     /// The expression a condition, `!` or a ternary's test checks (`test_operand` with a `bool`
     /// expected): only its value's truthiness is used, so `undefined` fits there.
     pub test_span: Option<Span>,
@@ -522,6 +455,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Reads that need the payload of a narrowed module variable, field path or checked copy:
     /// receivers, callees, operands of arithmetic and comparisons, spreads (`global_narrow`).
     pub payload_spans: Vec<Span>,
+    /// The objects of member reads and calls every member of their union has alike
+    /// (`global_narrow::member_receiver`).
+    pub shared_receivers: Vec<Span>,
     /// Reads whose value is used as it is (`"a" + x`): not taken as a payload.
     pub as_is_spans: Vec<Span>,
     /// A field read that is the operand of a type test (`typeof o.f`, `o.f instanceof C`,
@@ -585,8 +521,13 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
+    /// What gives a method's receiver, and the values before this one, their `f32`s (`number_reads`).
+    pub f32_receiver: Vec<Span>,
+    pub f32_beside: Vec<Span>,
     /// The uses of an `any` that remembers a type (`any_fallback`).
     pub any_uses: any_fallback::AnyUses,
+    /// The `catch`es whose `return`s give a type only a later one tells (`late_returns`).
+    pub late_returns: late_returns::LateReturns,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -654,6 +595,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             value_context: FxHashMap::default(),
             owner: None,
             body_def: None,
+            moves: Default::default(),
             asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
@@ -719,7 +661,10 @@ impl<'a, 'm> FnCx<'a, 'm> {
             concat_trials: 0,
             concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
+            rethrow_types: FxHashMap::default(),
+            rethrow_spans: Default::default(),
             proxy_field_spans: Default::default(),
+            object_elems: Default::default(),
             arrow_scans: Default::default(),
             detached: false,
             immediate_hint: None,
@@ -735,17 +680,22 @@ impl<'a, 'm> FnCx<'a, 'm> {
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
+            rest_taken: vec![],
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,
             signature_unfixed: vec![],
+            overload_any: Default::default(),
             in_signature_call: false,
             optional_slots: vec![],
             refused_reads: vec![],
             raw_read: None,
             widened_loops: Default::default(),
+            asks_exits: false,
+            loop_exits: None,
             checked_alone: Default::default(),
             chain_nothing: false,
+            index_reads: Default::default(),
             test_span: None,
             chain_span: None,
             flow_spans: vec![],
@@ -753,12 +703,16 @@ impl<'a, 'm> FnCx<'a, 'm> {
             cast_member_test: None,
             cast_member_numbers: vec![],
             payload_spans: vec![],
+            shared_receivers: vec![],
             as_is_spans: vec![],
             field_test: None,
             field_retag: false,
             view_receiver: false,
             literal: Default::default(),
+            f32_receiver: vec![],
+            f32_beside: vec![],
             any_uses,
+            late_returns: Default::default(),
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,
@@ -792,13 +746,5 @@ impl<'a, 'm> FnCx<'a, 'm> {
 
     pub fn unit_expr(&self, span: Span) -> hir::Expr {
         self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.unit, span)
-    }
-
-    pub fn local_ty(&self, l: LocalId) -> TyId {
-        self.f.locals[l.0 as usize].ty
-    }
-
-    pub fn local_kind(&self, l: LocalId) -> LocalKind {
-        self.f.kinds[l.0 as usize]
     }
 }

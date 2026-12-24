@@ -2,7 +2,7 @@
 // `Symbol.iterator in x` asks in the record's `has` slot, and a proxy's operations and
 // `Reflect.has` through `any` (`r[RECORD_SYM_HAS](s)`: velt_vir `any_builtin.rs`). Loaded with
 // a record's symbol keys (std/prelude/global/record_symbols.velt); the other such functions are
-// `Reflect`'s (reflect.velt).
+// in any_syms.velt and reflect.velt.
 
 import "velt/lang/record/symbols";
 import { RECORD_HAS_SYM } from "velt/lang/hooks/keys";

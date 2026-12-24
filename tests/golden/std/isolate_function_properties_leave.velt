@@ -1,0 +1,57 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=1
+// Function properties given in a worker's isolate (#5224) are the isolate's own, kept without a
+// lock: a function made there and given a property keeps it when it leaves the isolate (the
+// result of its task, a task it spawns), a worker's change of a module-level function's property
+// stays in its copy, and a function dropped there takes its properties along.
+import { installOnWorkers, workerCount } from "velt/task";
+
+function make(name: string): (x: number) => string {
+  return (x: number): string => `${name}${x}`;
+}
+
+const listBooks = make("list");
+(listBooks as any).__key = "books/listBooks";
+
+async function tagOf(g: (x: number) => string): Promise<string> {
+  return `${(g as any).__tag} ${g(3)}`;
+}
+
+class Out {
+  line: string;
+  f: (x: number) => string;
+
+  constructor(line: string, f: (x: number) => string) {
+    this.line = line;
+    this.f = f;
+  }
+}
+
+async function main() {
+  const inst = installOnWorkers(0);
+  const tags: string[] = [];
+  for (let w = 0; w < workerCount(); w++) {
+    const out = await inst.spawnOn(w, async (_: number): Promise<Out> => {
+      // A function given a property and dropped here.
+      const gone = make("gone");
+      (gone as any).__tag = "dropped";
+      const dropped = (gone as any).__tag;
+      // The worker's copy of the module-level function changes; the program's doesn't.
+      (listBooks as any).__key = "changed in a worker";
+      // A function given a property here, read by a task it spawns, then returned.
+      const g = make("w");
+      (g as any).__tag = `made in a worker`;
+      const child = await spawn(tagOf(g.clone()));
+      const line = `${dropped} | ${child} | ${(listBooks as any).__key}`;
+      return new Out(line, g);
+    });
+    tags.push(out.line);
+    tags.push(`${(out.f as any).__tag} ${out.f(4)}`);
+  }
+  console.log(tags[0]);
+  console.log(tags[1]);
+  console.log((listBooks as any).__key);
+}
+
+await main();

@@ -1,0 +1,4 @@
+bound_narrower_fields.velt:8:6: error: the type `{ type: f64 }` does not implement `{ type: string }`
+bound_narrower_fields.velt:11:6: error: the type `Either` does not implement `{ type: string }`
+bound_narrower_fields.velt:13:6: error: the type `{ type?: string }` does not implement `{ type: string }`
+bound_narrower_fields.velt:19:6: error: the type `Hidden` does not implement `{ type: string }`

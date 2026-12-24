@@ -468,6 +468,9 @@ fn the_record_hooks_are_checked_only_for_a_program_that_may_convert_to_a_record(
         "const n: { props: Record<string, any> } = { props: {} };\n  const h: any = n;\n  h.props = { id: 1 };\n  console.log(n.props.id);",
         "const x: any = { props: { a: 1 } };\n  const n = x as { props: Record<string, number> };\n  console.log(n.props.a);",
         "const n = conv<Record<string, number>>({ a: 1 });\n  console.log(n.a);\n}\nfunction conv<T>(x: any): T {\n  return x;",
+        // A class found to hold no record before (`no_string_record`), then a type holding it
+        // and a record.
+        "console.log(new Inner().n);\n  const x: any = { inner: new Inner(), props: { a: 1 } };\n  const n = x as { inner: Inner, props: Record<string, number> };\n  console.log(n.props.a);\n}\nclass Inner {\n  n: number = 1;",
     ] {
         let p = ok_src(&format!("{load}function main() {{\n  {body}\n}}\n"));
         let names = unchecked(&p);

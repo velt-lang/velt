@@ -1,0 +1,85 @@
+// A function that changes a variable it captured, held in a `Mutex` before it is sent on a channel
+// (#6125): the receiving task would change a copy, where Node changes the variable. What the
+// `Mutex` holds may be called there; taken out and sent, it is refused as from any other
+// container. Each case has a function type of its own.
+import { channel } from "velt/sync";
+
+class A {
+  a = 0;
+}
+
+type FA = (x: A) => void;
+
+class B {
+  b = 0;
+}
+
+type FB = (x: B) => void;
+
+class C {
+  c = 0;
+}
+
+type FC = (x: C) => void;
+
+class D {
+  d = 0;
+}
+
+type FD = (x: D) => void;
+
+class E {
+  e = 0;
+}
+
+type FE = (x: E) => void;
+
+async function main() {
+  // Given to the `Mutex` in an array.
+  let a = 0;
+  const hitA: FA = () => {
+    a += 1;
+  };
+  const heldA = new Mutex<FA[]>([hitA]);
+  await channel<FA[]>(1).send(heldA.with((fs) => fs.slice()));
+
+  // In an array std made.
+  let b = 0;
+  const hitB: FB = () => {
+    b += 1;
+  };
+  const heldB = new Mutex<FB[]>([1].map(() => hitB));
+  const taken = heldB.with((fs) => fs.slice());
+  await channel<FB[]>(1).send(taken);
+
+  // Put in later, and shared.
+  let c = 0;
+  const hitC: FC = () => {
+    c += 1;
+  };
+  const heldC = shared(new Mutex<FC[]>([]));
+  heldC.with((fs) => {
+    fs.push(hitC);
+  });
+  await channel<FC[]>(1).send(heldC.with((fs) => fs.slice()));
+
+  // The function itself held, and sent from its variable.
+  let d = 0;
+  const hitD: FD = () => {
+    d += 1;
+  };
+  const heldD = new Mutex<FD>(hitD);
+  heldD.with((f) => f(new D()));
+  await channel<FD>(1).send(hitD);
+
+  // Only held: called one at a time, changing what it captured.
+  let e = 0;
+  const hitE: FE = () => {
+    e += 1;
+  };
+  const heldE = new Mutex<FE[]>([hitE]);
+  heldE.with((fs) => fs[0]!(new E()));
+  console.log(a, b, c, d, e);
+}
+
+await main();

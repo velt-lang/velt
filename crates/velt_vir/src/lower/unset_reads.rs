@@ -87,7 +87,7 @@ impl FnLower<'_, '_> {
     /// Records that the read `e` lowered next is one whose use reads through its value
     /// (`unset_read_tested`), past a share or a cast.
     pub(super) fn note_unset_deref(&mut self, e: &hir::Expr) {
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return;
         }
         let mut e = e;
@@ -110,7 +110,7 @@ impl FnLower<'_, '_> {
     /// default holds its value in (`#d2`, `<default>`), whose reads then use it as an object;
     /// a variable the source declares just holds the value.
     pub(super) fn note_let_deref(&mut self, local: hir::LocalId, init: &hir::Expr) {
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return;
         }
         // A local lowering has no VIR local for (one a closure's frame holds) has no name here.
@@ -129,13 +129,13 @@ impl FnLower<'_, '_> {
 
     /// Whether field `index` of a `bty` value is one whose reads are tested here.
     pub(super) fn unset_tested(&mut self, bty: TyId, index: u32) -> bool {
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return false;
         }
         let TyKind::Adt(d, _) = self.cx.kind(bty) else {
             return false;
         };
-        if !self.cx.hir.unset_fields.contains(&(d, index)) {
+        if !self.cx.hir.unset_fields().contains(&(d, index)) {
             return false;
         }
         let fty = self.cx.member_ty(bty, index);
@@ -178,8 +178,8 @@ impl FnLower<'_, '_> {
             TyKind::Tuple(_) | TyKind::Adt(..) => self.slot_part(t).is_some(),
             TyKind::Dyn(d, _) => {
                 let hir = self.cx.hir;
-                let any = hir.any_impl.map(|i| hir.impls[i as usize].iface);
-                Some(d) != any && Some(d) != hir.unknown
+                let any = hir.any_impl().map(|i| hir.imp(i).iface);
+                Some(d) != any && Some(d) != hir.unknown()
             }
             _ => false,
         }
@@ -348,7 +348,7 @@ impl FnLower<'_, '_> {
     /// Whether `x` is a field read whose use is worth recording (any program with tested
     /// fields).
     pub(super) fn unset_tested_base(&self, x: &hir::Expr) -> bool {
-        matches!(x.kind, hir::ExprKind::Field { .. }) && !self.cx.hir.unset_fields.is_empty()
+        matches!(x.kind, hir::ExprKind::Field { .. }) && !self.cx.hir.unset_fields().is_empty()
     }
 
     pub(super) fn unset_field_name(&mut self, ty: TyId, index: u32) -> String {
@@ -422,7 +422,7 @@ impl FnLower<'_, '_> {
     /// Records that the read `x` lowered next is used as `u` (for its message), when it is a
     /// field read.
     pub(super) fn note_unset_use(&mut self, x: &hir::Expr, u: UnsetUse) {
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return;
         }
         // The read itself, also where it is shared into the use (`p.then(f)` takes it).
@@ -441,7 +441,7 @@ impl FnLower<'_, '_> {
     /// Records how a call uses a field read as its callee (`a.f()`) or its receiver
     /// (`a.box.m()`), for its message.
     pub(super) fn note_call_use(&mut self, callee: &hir::Callee, args: &[hir::Expr]) {
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return;
         }
         // A method of an interface field (`a.shape.area()`, #4273): named by the interface.
@@ -584,7 +584,7 @@ impl FnLower<'_, '_> {
         let hir::ExprKind::Field { base, index, .. } = &e.kind else {
             return false;
         };
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return false;
         }
         let bty = self.sub(base.ty);
@@ -686,7 +686,7 @@ impl FnLower<'_, '_> {
         let hir::ExprKind::Field { base, index, .. } = &place.kind else {
             return false;
         };
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return false;
         }
         let bt = self.sub(base.ty);
@@ -694,7 +694,7 @@ impl FnLower<'_, '_> {
             return false;
         };
         let fty = self.cx.member_ty(bt, *index);
-        self.cx.hir.unset_fields.contains(&(d, *index))
+        self.cx.hir.unset_fields().contains(&(d, *index))
             && self.cx.is_dynamic(fty)
             && !self.cx.is_narrow_dynamic(fty)
     }

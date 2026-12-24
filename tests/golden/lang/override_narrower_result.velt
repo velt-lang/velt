@@ -1,0 +1,167 @@
+// An override, or a method implementing an abstract one, may give a narrower result than the
+// method it stands for, as in TypeScript (#5885): a call through the base class converts it, a
+// call on the class itself gives the narrower type.
+interface Named {
+  name: string;
+  greet(): string;
+}
+class An implements Named {
+  name = "an";
+  greet(): string {
+    return `hi ${this.name}`;
+  }
+}
+class Dog extends An {
+  bark = 1;
+}
+class Pup extends Dog {
+  age = 0;
+  override greet(): string {
+    return `yip ${this.age}`;
+  }
+}
+
+abstract class Shelter<T> {
+  abstract get(): An;
+  abstract maybe(q: boolean): An | null;
+  abstract named(): Named;
+  find(): string | null {
+    return null;
+  }
+  word(n: number): string | undefined {
+    return n > 0 ? "base" : undefined;
+  }
+  both(): number | null | undefined {
+    return undefined;
+  }
+  items(): readonly T[] | null {
+    return null;
+  }
+  all(a: number, b: string): string {
+    const an = this.maybe(false);
+    return `${this.get().name} ${an === null ? "none" : an.name} ${this.named().greet()} ${this.find() ?? "nothing"} ${this.word(a) ?? "no word"} ${this.both() ?? "neither"} ${this.items()?.length ?? -1} ${b}`;
+  }
+}
+class Kennel extends Shelter<number> {
+  made = 0;
+  get(): Dog {
+    this.made += 1;
+    return new Dog();
+  }
+  // Fewer parameters too.
+  maybe(): Dog {
+    return new Pup();
+  }
+  named(): An {
+    return new Pup();
+  }
+  override find(): string {
+    return "rex" + this.made;
+  }
+  override word(n: number): string {
+    return "w" + n;
+  }
+  override both(): number {
+    return 5;
+  }
+  override items(): number[] {
+    return [this.made, 2];
+  }
+}
+// A class further down overrides the narrower method, as it is or narrower again.
+class Small extends Kennel {
+  override get(): Pup {
+    const p = new Pup();
+    p.age = 3;
+    return p;
+  }
+  override find(): string {
+    return super.find() + "!";
+  }
+  override maybe(): Pup {
+    const p = new Pup();
+    p.name = "small";
+    return p;
+  }
+}
+const k = new Kennel();
+const s = new Small();
+console.log(k.get().bark, k.find().length, k.word(2).length, k.both() + 1, k.items().length);
+console.log(s.get().age, s.find().length, s.maybe().name);
+for (const x of [k, s]) console.log(x.all(1, "end"));
+const list: Shelter<number>[] = [k, s];
+for (const x of list) {
+  console.log(x.all(0, "end"), x.get().greet(), x.maybe(true)?.name, x.items());
+}
+const kk: Kennel = s;
+console.log(kk.get().bark, kk.find(), kk.maybe().name);
+
+// Through an interface the base class implements.
+interface Finder {
+  find(): string | null;
+  get(): An;
+}
+class Base implements Finder {
+  find(): string | null {
+    return null;
+  }
+  get(): An {
+    return new An();
+  }
+}
+class Over extends Base {
+  override find(): string {
+    return "over";
+  }
+  override get(): Dog {
+    return new Dog();
+  }
+}
+const fs: Finder[] = [new Base(), new Over()];
+for (const f of fs) console.log(f.find(), f.get() instanceof Dog);
+
+// What an override throws reaches the caller of the base class's method.
+class Loud extends Base {
+  override find(): string {
+    throw new Error("loud");
+  }
+}
+const loud: Base = new Loud();
+try {
+  loud.find();
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+// A getter, with the setter the base class has beside it, and one the class adds.
+class Cell {
+  value: string | null = null;
+  get v(): string | null {
+    return this.value;
+  }
+  set v(x: string | null) {
+    this.value = x;
+  }
+  get size(): number | undefined {
+    return undefined;
+  }
+}
+class Full extends Cell {
+  override get v(): string {
+    return this.value ?? "empty";
+  }
+  override set v(x: string | null) {
+    this.value = x === null ? null : `<${x}>`;
+  }
+  override get size(): number {
+    return this.v.length;
+  }
+}
+const full = new Full();
+const cells: Cell[] = [new Cell(), full];
+for (const c of cells) {
+  console.log(c.v, c.size);
+  c.v = "set";
+  console.log(c.v, c.size);
+}
+console.log(full.v.length, full.size + 1);

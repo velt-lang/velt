@@ -230,7 +230,8 @@ fn copy_tree(from: &Path, to: &Path) {
 /// executor's code by role (`hookCall`), and a call names it only once live code reaches it
 /// (velt_sema `lazy_std/hook_stubs.rs`), not when a body is checked. So synchronous `velt/fs`,
 /// `velt/process` and `execSync` programs, and one that only imports `velt/net/dns`, build and run
-/// with every `lang/hooks/sched*` module gone from std, and so does one that copies promises. Importing the executor's modules instead
+/// with every `lang/hooks/sched*` module gone from std, and so do one that copies promises and
+/// one with the cycle collector (worker_here.velt). Importing the executor's modules instead
 /// made `velt check` of such a program cost +56 % (notes-cli) to +305 % (`execSync`).
 #[test]
 fn programs_running_nothing_on_the_executor_load_none_of_it() {
@@ -267,8 +268,14 @@ fn programs_running_nothing_on_the_executor_load_none_of_it() {
     // (share_off.velt, #2196 J), which loads none of the executor either.
     let promises = "function copies(xs: Promise<number>[]): number {\n  const ys = xs.slice();\n  \
                     return ys.length + xs.length;\n}\nfunction main() {\n  console.log(copies([]));\n}\n";
+    // A program with the cycle collector, whose owner module asks which task runs.
+    let ring = "class Node {\n  next: Node | null = null;\n}\nfunction ring(): boolean {\n  \
+                const a = new Node();\n  a.next = new Node();\n  a.next.next = a;\n  \
+                return a.next.next === a;\n}\nfunction main() {\n  let n = 0;\n  \
+                for (let i = 0; i < 5000; i++) {\n    if (ring()) n++;\n  }\n  console.log(n);\n}\n";
     let programs = [
         ("sync_fs", fs.as_str(), "true four!\n"),
+        ("ring", ring, "5000\n"),
         ("sync_process", process, "true true\n"),
         ("dns_import", dns, "no lookup\n"),
         ("exec_sync", exec, "child\n"),

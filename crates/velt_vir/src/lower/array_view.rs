@@ -25,7 +25,7 @@
 //! | deep copy, transfer | the elements | a plain array of the mirror's elements (no longer in the table) |
 //!
 //! So a loop over a view costs a plain loop plus a conversion of each element it reaches,
-//! and a view converts only the elements a read reaches (and those before them).
+//! and a view reads and converts only the elements a read reaches.
 //!
 //! **Identity.** An array has at most one live view of each view type: std keeps a
 //! table from (the original's data pointer, the view type) to the view's box (rt_abi.md
@@ -39,7 +39,6 @@
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any_set_site::ARRAY_ID;
 use super::boxing::Boxing;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -61,6 +60,8 @@ pub(super) enum ViewSync {
     Last,
     /// The elements at these indices (`u64` operands) up to date (`arrayViewSyncAt`).
     Slots(Vec<Operand>),
+    /// A place for the element at this index, which a store replaces unread (`arrayViewSyncSet`).
+    Store(Operand),
 }
 
 /// What a change through a view writes back to the original (`view_flush`).
@@ -143,6 +144,11 @@ impl Cx<'_> {
             let TyKind::Array(e) = self.raw_kind(t).clone() else {
                 continue;
             };
+            // Atomics are used where they are, and an array of anything else holds none: an
+            // `any` holds the array itself or a `TypeError` says so (#5986).
+            if self.is_atomic(e) {
+                continue;
+            }
             if next.array_views.insert(t) {
                 next.boxes.insert(t);
                 self.inner_arrays(e, &mut work, &mut seen);
@@ -226,7 +232,7 @@ impl FnLower<'_, '_> {
     }
 
     /// In `AnyTo` to the view type `ty`, of the `any` at `p` (owned) holding no `ty`: when it
-    /// holds an array (or a tuple), a view of it, moved into `out`, and on to `done`;
+    /// holds an array (or a tuple, or a proxy of one), a view of it, moved into `out`, and on to `done`;
     /// anything else goes on in the current block.
     pub(super) fn array_view_make(
         &mut self,
@@ -236,9 +242,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        let id = self.vtable_class_id(desc);
-        let want = cint(ARRAY_ID as i128, Ty::U64);
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+        let is = self.holds_array(p, desc);
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
@@ -345,21 +349,40 @@ impl FnLower<'_, '_> {
         let here = self.addr(hdr);
         self.assign(at.clone(), Rvalue::Use(here));
         let (yes, join) = (self.new_block(), self.new_block());
-        if let ViewSync::Slots(at) = &sync {
-            if let [i] = &at[..] {
-                // A view's own header has length 0: an index below the header's length is
-                // a plain array's element, read with no test of the view bit.
-                let inb = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, i.clone(), len));
-                let test = self.new_block();
-                self.branch(inb, join, test);
-                self.switch_to(test);
-            }
+        if let Some(i) = sync.one() {
+            // A view's own header has length 0: an index below the header's length is
+            // a plain array's element, read with no test of the view bit.
+            let inb = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, i.clone(), len));
+            let test = self.new_block();
+            self.branch(inb, join, test);
+            self.switch_to(test);
         }
         self.branch(is, yes, join);
         self.switch_to(yes);
         let flag = |b| ty::Bool::arg(Operand::Const(Const::Bool(b), Ty::Bool));
         let view = || ty::ArrayView::arg(v.clone());
+        // Where a `catch` of this function takes a `TypeError`, an element that is not of the
+        // view's type throws it here (#5314); converted in std's code it would stop the program.
+        let caught = self.user_body && self.cast_error_caught();
         match sync {
+            ViewSync::Store(i) => self.view_store_sync(v.clone(), e, i, caught),
+            ViewSync::All if caught => {
+                let msg = hooks::array_view_check(self, [e], view())
+                    .emit(self)
+                    .place();
+                self.view_check_failed(msg);
+            }
+            ViewSync::Len | ViewSync::Last if caught => {
+                let last = flag(matches!(sync, ViewSync::Last));
+                let ok = hooks::array_view_check_len(self, [e], view(), last);
+                let ok = ok.emit(self).op();
+                self.view_checked(v.clone(), e, ok, |_| {});
+            }
+            ViewSync::Slots(at) if caught => {
+                for i in at {
+                    self.view_check_at(v.clone(), e, i);
+                }
+            }
             ViewSync::All => _ = hooks::array_view_sync(self, [e], view()).emit(self),
             ViewSync::Len => {
                 _ = hooks::array_view_sync_len(self, [e], view(), flag(false)).emit(self);
@@ -380,6 +403,52 @@ impl FnLower<'_, '_> {
         self.switch_to(join);
         let payload = self.cx.payload_ty(t);
         proj(&at, Proj::Deref(payload))
+    }
+
+    /// Element `i` of the view object `v` of elements `e` up to date, in a function whose `catch`
+    /// takes a `TypeError`: thrown there where the element is not an `e` (`arrayViewCheckAt`).
+    pub(super) fn view_check_at(&mut self, v: Operand, e: TyId, i: Operand) {
+        let (view, i) = (ty::ArrayView::arg(v.clone()), ty::USize::arg(i));
+        let ok = hooks::array_view_check_at(self, [e], view, i)
+            .emit(self)
+            .op();
+        self.view_checked(v, e, ok, |_| {});
+    }
+
+    /// After a check of the view object `v` of elements `e`: where not `ok`, the `TypeError` of
+    /// the element that failed is thrown here. (A read tests one flag, not a message.)
+    /// `before` releases what the access owns.
+    pub(super) fn view_checked(
+        &mut self,
+        v: Operand,
+        e: TyId,
+        ok: Operand,
+        before: impl FnOnce(&mut Self),
+    ) {
+        let (fine, failed) = (self.new_block(), self.new_block());
+        self.branch(ok, fine, failed);
+        self.switch_to(failed);
+        before(self);
+        let msg = hooks::array_view_fault(self, [e], ty::ArrayView::arg(v))
+            .emit(self)
+            .place();
+        self.cast_failed_with(msg);
+        self.switch_to(fine);
+    }
+
+    /// After a check of a view gave `msg` (an `any`, owned): `undefined`, or the message of the
+    /// `TypeError` to throw here.
+    fn view_check_failed(&mut self, msg: Place) {
+        let tag = self.any_tag_of(Operand::Copy(proj(&msg, Proj::Field(1))));
+        let undef = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
+        let ok = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undef));
+        let (fine, failed) = (self.new_block(), self.new_block());
+        self.branch(ok, fine, failed);
+        self.switch_to(failed);
+        self.cast_failed_with(msg.clone());
+        self.switch_to(fine);
+        let any = self.cx.any_ty();
+        self.drop_glue(msg, any);
     }
 
     /// Before code outside Velt writes by address into the array of the view type `t` whose box
@@ -466,6 +535,13 @@ impl FnLower<'_, '_> {
         self.switch_to(there);
         let ep = self.elem_place(&content, i.clone(), e);
         let p = Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr));
+        // An element that is a view of the original's (#5879): the write went to that object.
+        if self.cx.proxiable(e) {
+            let tagged = self.proxy_tagged(Operand::Copy(p.clone()));
+            let own = self.new_block();
+            self.branch(tagged, done, own);
+            self.switch_to(own);
+        }
         if let Some(slot) = self.extras_place(&p, e) {
             let a = self.addr(slot.clone());
             self.assign(at.clone(), Rvalue::Use(a));
@@ -700,9 +776,7 @@ impl FnLower<'_, '_> {
             if !self.cx.array_view(pt) {
                 continue;
             }
-            let id = self.vtable_class_id(desc);
-            let want = cint(ARRAY_ID as i128, Ty::U64);
-            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+            let is = self.holds_array(p, desc);
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);

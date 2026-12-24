@@ -1,0 +1,19 @@
+// What TypeScript refuses for an object-type bound stays refused, and a write through a bound's
+// wider field, which the type argument's own can't hold (#5846).
+function kind<T extends { type: string }>(t: T): string {
+  return t.type;
+}
+
+const wrong: { type: number } = { type: 1 };
+kind(wrong);
+type Either = { type: "a" } | { t: "b" };
+const lacks: Either[] = [{ t: "b" }];
+kind(lacks[0]);
+const missing: { type?: string } = { type: "a" };
+kind(missing);
+
+class Hidden {
+  private type = "p";
+}
+
+kind(new Hidden());

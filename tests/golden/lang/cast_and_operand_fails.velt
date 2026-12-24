@@ -1,0 +1,11 @@
+// The cast stops on the `false` its type doesn't allow.
+interface Point {
+  x: number;
+}
+
+function pick(c: boolean, p: Point): Point {
+  return (c && p) as Point;
+}
+
+console.log(pick(true, { x: 1 }).x);
+console.log(pick(false, { x: 1 }).x);

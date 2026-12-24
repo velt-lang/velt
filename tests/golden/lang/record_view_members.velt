@@ -1,0 +1,287 @@
+// Members of an object type joined with `Record<string, unknown>` read as their own types (#5604):
+// an optional one with `undefined`, one of a type parameter in a generic function, method or class.
+// Node twin: record_view_members.mjs.
+type M = { n?: number; g?: (x: number) => number; s: string } & Record<string, unknown>;
+const m: M = { s: "abc", n: 2, extra: true };
+const k: number = (m.n ?? 0) + 1;
+console.log(k, m.s.length, m.extra, m.g === undefined);
+m.g = (x) => x + 1;
+console.log(m.g(3), m.g?.(4), m.g ? m.g(5) : 0);
+m.n = undefined;
+console.log(m.n, m.n ?? "none");
+
+function twice(x: M): number {
+  return x.n === undefined ? -1 : x.n * 2;
+}
+
+console.log(twice({ s: "" }), twice({ s: "", n: 4, q: 1 }));
+if (m.n !== undefined) {
+  console.log(m.n + 1);
+}
+interface Bag {
+  n?: number;
+  [key: string]: unknown;
+}
+const bag: Bag = { z: 1 };
+bag.n = 3;
+console.log((bag.n ?? 0) + 1, bag.z, Object.keys(bag).join());
+type O<T> = { v: T; w?: T; tag: string } & Record<string, unknown>;
+
+function value<T>(o: O<T>): T {
+  const t: string = o.tag;
+  console.log(t);
+  return o.w ?? o.v;
+}
+
+console.log(
+  value<number>({ v: 1, tag: "x", more: 2 }),
+  value({ v: "s", w: "ww", tag: "y" }).length,
+);
+
+class Holder<T> {
+  constructor(public o: O<T>) {}
+  get(): T {
+    return this.o.v;
+  }
+  set(v: T): this {
+    this.o.v = v;
+    return this;
+  }
+  read(): T | undefined {
+    const get = (): T | undefined => this.o.w;
+    return get();
+  }
+}
+
+console.log(
+  new Holder<number>({ v: 1, tag: "" }).set(5).get() + 1,
+  new Holder({ v: "a", tag: "", w: "b" }).read(),
+);
+
+async function later<T>(o: O<T>): Promise<T> {
+  await null;
+  return o.v;
+}
+
+console.log(await later({ v: [1, 2], tag: "" }));
+
+// ---- arrays of views of a generic type, and `??=`, `||=`, `&&=`, `+=` and `typeof` on members
+type OArrays<T> = { v: T } & Record<string, unknown>;
+type MArrays = { n?: number; s?: string } & Record<string, unknown>;
+type WArrays<T> = { inner?: OArrays<T>; list: OArrays<T>[] } & Record<string, unknown>;
+
+function sizeArrays<T>(os: OArrays<T>[]): number {
+  return os.length;
+}
+
+function firstArrays<T>(os: OArrays<T>[]): T {
+  return os[0].v;
+}
+
+function wrapArrays<T>(v: T): OArrays<T> {
+  return { v, k: "extra" };
+}
+
+function wrapAllArrays<T>(vs: T[]): OArrays<T>[] {
+  return vs.map((v) => wrapArrays(v));
+}
+
+function fArrays(m: MArrays): string {
+  if (typeof m.n === "number") {
+    return "n" + (m.n + 1);
+  }
+  if (typeof m.s !== "undefined") {
+    return "s" + m.s.length;
+  }
+  return "none";
+}
+
+function arrays(): void {
+  const xs: OArrays<number>[] = [{ v: 1 }, { v: 2, z: "more" }];
+  console.log(sizeArrays<number>(xs), sizeArrays(xs), firstArrays(xs) + 1);
+  const ws = wrapAllArrays(["a", "bc"]);
+  console.log(ws.length, ws[1].v.length, ws[1]["k"]);
+  const nested: OArrays<OArrays<string>>[] = [{ v: { v: "deep" } }];
+  console.log(firstArrays(nested).v.toUpperCase(), sizeArrays(nested));
+  const w: WArrays<string> = { list: wrapAllArrays(["q"]) };
+  w.inner = wrapArrays("in");
+  console.log(w.inner.v.length, w.list[0].v.length);
+  console.log(fArrays({ n: 1 }), fArrays({ s: "abc" }), fArrays({ other: 3 }));
+  const m: MArrays = { s: "x" };
+  m.n ??= 7;
+  m.n += 1;
+  m.n++;
+  console.log(m.n, m.n.toFixed(1), Object.keys(m).join());
+  m.n ??= 1;
+  console.log(m.n);
+  const byKey: Map<string, OArrays<number>[]> = new Map([["a", xs]]);
+  for (const [k, os] of byKey) {
+    console.log(k, os.map((o) => o.v).join("-"));
+  }
+}
+
+arrays();
+
+type MCompound = {
+  n?: number;
+  s?: string;
+  on: boolean;
+  xs?: number[];
+  count: number;
+} & Record<string, unknown>;
+
+function compound(): void {
+  const m: MCompound = { on: false, count: 2 };
+  m.count += 3;
+  m.count++;
+  m.count *= 2;
+  m.s ||= "dflt";
+  console.log(m.count, m.s.length);
+  m.s += "!";
+  console.log(m.s.toUpperCase());
+  m.xs ??= [];
+  m.xs.push(4);
+  m.xs = [...m.xs, 5];
+  console.log(m.xs.length, m.xs);
+  m.n ??= Number("7");
+  m.n -= 1;
+  console.log(m.n);
+  m.on ||= true;
+  m.on &&= m.n > 100;
+  console.log(m.on, Object.keys(m).join());
+  const xs = [m];
+  let i = 0;
+  i++;
+  m.count += 1;
+  console.log(i, m.count);
+  const key = "count";
+  m["count"] += 10;
+  m["n"] ??= 3;
+  console.log(m[key], m["n"]);
+  m.extra = 5;
+  console.log(m.extra === 5);
+}
+
+compound();
+
+type MFilled = { n?: number; s: string | null; b?: { k: number } } & Record<string, unknown>;
+
+function maybeFilled(k: number): number | undefined {
+  return k > 1 ? k : undefined;
+}
+
+function filled(): void {
+  const m: MFilled = { s: null };
+  m.n ??= maybeFilled(1);
+  console.log(m.n === undefined, m.n);
+  m.n ??= maybeFilled(5);
+  if (m.n !== undefined) {
+    m.n += 1;
+    console.log(m.n);
+  }
+  m.n = undefined;
+  console.log(m.n ?? "gone", "n" in m);
+  m.s ??= "now";
+  console.log(m.s.length);
+  m.s = null;
+  console.log(m.s, m.s ?? "nul");
+  m.b ??= { k: 1 };
+  m.b.k += 4;
+  console.log(m.b.k);
+}
+
+filled();
+
+type MValues = {
+  n?: number;
+  xs?: number[];
+  s: string | null;
+  on: boolean;
+} & Record<string, unknown>;
+
+function gValues(q: MValues, k: string) {
+  q[k] ??= "dyn";
+  return q[k];
+}
+
+function values(): void {
+  const m: MValues = { s: null, on: true };
+  const a = (m.xs ??= []);
+  a.push(1);
+  console.log(m.xs.length, a === m.xs);
+  const n = (m.n ||= 4) + 1;
+  console.log(n, m.n);
+  const s = (m.s ??= "t").length;
+  console.log(s, m.s);
+  const z = (m.on &&= false);
+  console.log(z, m.on);
+  m.n &&= undefined;
+  console.log(m.n ?? "none");
+  const r: Record<string, number[]> = {};
+  r.a ??= [];
+  r.a.push(3);
+  (r.b ??= []).push(1, 2);
+  console.log(r);
+  const c: Record<string, number> = {};
+  for (const w of ["x", "y", "x"]) {
+    c[w] ??= 0;
+    c[w] += 1;
+  }
+  console.log(c);
+  console.log(gValues(m, "zz"), Object.keys(m).join());
+}
+
+values();
+
+let calls = 0;
+
+type MOnce = {
+  n?: number;
+  xs?: number[];
+  s: string | null;
+  on: boolean;
+  f?: (x: number) => number;
+} & Record<string, unknown>;
+
+function valOnce(k: number): number {
+  calls++;
+  return k;
+}
+
+function fillOnce(q: MOnce, by?: number): number | undefined {
+  q.n ??= by;
+  return q.n;
+}
+
+type AOnce = { n?: number } & Record<string, any>;
+type UOnce = { n: number; t: string; q?: string; [k: string]: number | string | undefined };
+
+function once(): void {
+  const m: MOnce = { s: null, on: false };
+  m["n"] ??= valOnce(3);
+  m["n"] ??= valOnce(4);
+  console.log(m["n"], calls);
+  m.n = undefined;
+  m.n ??= valOnce(9);
+  console.log(m.n, calls);
+  m.on ??= true;
+  m.on ||= valOnce(1) > 0;
+  console.log(m.on, calls);
+  m.f ??= (x) => x * 2;
+  console.log(m.f(4));
+  const got = (m["xs"] ??= [valOnce(1), 2]);
+  console.log(got.length, m.xs, calls);
+  console.log(fillOnce({ s: "", on: true }), fillOnce({ s: "", on: true }, 2), fillOnce(m, 5));
+  const a: AOnce = {};
+  a.n ??= 2;
+  a.z ??= "q";
+  console.log(a.n, a.z, a);
+  const u: UOnce = { n: 0, t: "" };
+  u.n ||= 6;
+  u.t ||= "tt";
+  u.n *= 2;
+  u.q ??= "qq";
+  console.log(u.n, u.t, u.q.length, u);
+}
+
+once();

@@ -1,0 +1,20 @@
+// What TypeScript refuses too: no `return` at all in a function declared `unknown` (TS2355), and a
+// bare one where `undefined` is no result (TS2322).
+function b(e: number): unknown {}
+
+const d = (e: number): unknown => {
+  console.log(e);
+};
+
+async function h(e: number): Promise<unknown> {}
+
+function i(e: number): object {
+  if (e > 1) {
+    return;
+  }
+  return {};
+}
+
+function j(e: number): {} {
+  return;
+}

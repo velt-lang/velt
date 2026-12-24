@@ -290,8 +290,10 @@ fn is_output_writer(symbol: &str) -> bool {
 /// its state and reports change nothing a generator or a test computes. Blocks are `MIMALLOC`'s.
 fn is_heap_check(symbol: &str) -> bool {
     let heap = symbol.strip_prefix("_V3stdP4langP5hooksP4heapN");
-    matches!(heap, Some("9heapStart" | "7heapEnd" | "8heapExit"))
-        || matches!(symbol, "std_heap_check_fault" | "std_heap_check_exception")
+    matches!(
+        heap,
+        Some("9heapStart" | "7heapEnd" | "8heapExit" | "8heapKept")
+    ) || matches!(symbol, "std_heap_check_fault" | "std_heap_check_exception")
         || (symbol.strip_prefix("_V3stdP4langP5hooksP"))
             .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
             .is_some_and(|name| name.starts_with("heap__check"))

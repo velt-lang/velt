@@ -224,6 +224,16 @@ impl FnCx<'_, '_> {
         }
         let f = self.expr(target, None, Want::Move);
         if !is_fn(self, f.ty) {
+            if !self.cx.ty.is_bottom(f.ty) {
+                let shown = self.cx.display(f.ty);
+                self.cx.error(
+                    Diagnostic::error(
+                        format!("a generic function (`{shown}`) cannot be given members yet"),
+                        target.span,
+                    )
+                    .with_note("write its types out (`Object.assign((x: number) => …, { … })`), or keep the members in an object of their own"),
+                );
+            }
             return Some(self.error_expr(span));
         }
         let lit = self.object_lit(members, None, span);
@@ -414,6 +424,6 @@ fn strip_assertions(e: &ast::Expr) -> &ast::Expr {
     }
 }
 
-fn is_top(t: &ast::TypeExpr) -> bool {
+pub(super) fn is_top(t: &ast::TypeExpr) -> bool {
     matches!(&t.kind, ast::TypeExprKind::Named { path, args } if args.is_empty() && path.len() == 1 && matches!(path[0].name.as_str(), "unknown" | "any"))
 }

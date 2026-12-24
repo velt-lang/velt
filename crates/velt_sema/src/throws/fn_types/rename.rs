@@ -38,6 +38,7 @@ impl FnTypeSeeds {
         };
         let sets = (self.sites.values_mut())
             .chain(self.hints.values_mut().map(|h| &mut h.1))
+            .chain(self.part_slots.values_mut())
             .chain(self.slots.values_mut().map(|h| &mut h.1));
         for p in sets.flatten().chain(self.origins.members_mut()) {
             p.move_defs(&to);

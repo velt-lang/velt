@@ -1,8 +1,9 @@
 // velt/lang/hooks (internal): the environment entries of function properties (fn_props.velt;
 // rt_abi.md "Function properties"). An environment's header is three words, its drop, clone and
 // transfer entries, called by generated code with the C calling convention. One with properties
-// has its drop and transfer entries replaced by `envDrop` and `envTransfer` (`adopt`), which keep
-// the properties with it: with the last reference the entry goes and its values are dropped; a
+// has its entries replaced by `envDrop`, `envClone` and `envTransfer` (`adopt`), which keep the
+// properties with it: with the last reference the entry goes and its values are dropped; a copy
+// of the function (`.clone()`, a worker's copy of module state, #5224) gets copies of them; a
 // function moving to another thread takes them along.
 //
 // A declared function's value has no environment of its own: the first time one is converted to
@@ -24,6 +25,8 @@ import {
   stateDrop,
 } from "velt/lang/intrinsics";
 import {
+  clonedCopy,
+  entryClone,
   entryDrop,
   entryTransfer,
   freeEntry,
@@ -39,7 +42,8 @@ import {
   transferredCopy,
   unlock,
 } from "./fn_props_core";
-import { mapAnyKey, mapGet, mapRemove, mapSet } from "./fn_props_map";
+import { mapAnyKey, mapRemove } from "./fn_props_map";
+import { addNew, addShared, close, entryIn, isMine, open, removeOpened } from "./fn_props_open";
 import { RC_COUNT, ld64, rcWord, st64 } from "./weak_mem";
 
 // As module_blocks.velt declares it: one C symbol has one signature in a program.
@@ -69,16 +73,46 @@ export function mayHaveProps(env: usize): bool {
 
 /**
  * A new entry for `env`, which gets its first property: an identity keeps its entries (its
- * properties live as long as it does); another environment drops and transfers them from now on.
+ * properties live as long as it does); another environment drops, clones and transfers them from
+ * now on.
  */
 export function adopt(env: usize): usize {
   if (isIdentity(env)) {
-    return newEntry(0, 0);
+    return newEntry(0, 0, 0);
   }
-  const e = newEntry(word(env, 0), word(env, 2));
+  const e = newEntry(word(env, 0), word(env, 1), word(env, 2));
   setWord(env, 0, (fnAddress(envDrop) as u64));
+  setWord(env, 1, (fnAddress(envClone) as u64));
   setWord(env, 2, (fnAddress(envTransfer) as u64));
   return e;
+}
+
+/**
+ * The clone entry of an environment with properties (a deep copy of the function: `.clone()`, and
+ * the copies of module state a worker's isolate gets, #5224): the copy, made by the environment's
+ * own clone entry, gets a deep copy of each property, as an object's copy gets its members'.
+ */
+function cloneWithProps(env: usize): usize {
+  const o = open(env);
+  const e = entryIn(o);
+  close(o);
+  if (e === 0) {
+    panic("ICE: a function's properties are missing");
+  }
+  const own = entryClone(e) as usize;
+  // SAFETY: the environment's own clone entry, for this environment.
+  const copy = unsafe { addressCall(own, env) };
+  if (copy === env) {
+    // Its own clone shares it (an environment holding nothing to copy): one function, as before.
+    return copy;
+  }
+  const ce = adopt(copy);
+  const n = itemCount(e);
+  for (let i: usize = 0; i < n; i++) {
+    pushItem(ce, clonedCopy(itemAt(e, i)));
+  }
+  addNew(copy, ce);
+  return copy;
 }
 
 /**
@@ -87,18 +121,20 @@ export function adopt(env: usize): usize {
  */
 function dropWithProps(env: usize): void {
   const last = (ld64(rcWord(env)) & RC_COUNT) === 1;
-  lock();
-  const e = last ? mapRemove(propsField(), env) : mapGet(propsField(), env);
+  const o = open(env);
+  const e = entryIn(o);
   if (e === 0) {
-    unlock();
+    close(o);
     panic("ICE: a function's properties are missing");
   }
   const drop = entryDrop(e);
   if (last) {
+    removeOpened(o, env);
     setWord(env, 0, drop);
+    setWord(env, 1, entryClone(e));
     setWord(env, 2, entryTransfer(e));
   }
-  unlock();
+  close(o);
   if (last) {
     const n = itemCount(e);
     for (let i: usize = 0; i < n; i++) {
@@ -126,9 +162,9 @@ function dropWithProps(env: usize): void {
  */
 function transferWithProps(env: usize): usize {
   const plain = env & ~(7 as usize);
-  lock();
-  const e = mapGet(propsField(), plain);
-  unlock();
+  const o = open(plain);
+  const e = entryIn(o);
+  close(o);
   if (e === 0) {
     panic("ICE: a function's properties are missing");
   }
@@ -149,6 +185,12 @@ function transferWithProps(env: usize): usize {
     for (let i: usize = 0; i < n; i++) {
       transferValue(itemAt(e, i));
     }
+    if (isMine(o)) {
+      // It leaves the worker's isolate (#5224): its entry goes to the process's map, which the
+      // other thread reaches.
+      removeOpened(o, plain);
+      addShared(plain, e);
+    }
     return moved;
   }
   // Shared: a copy of the function for the other thread, with copies of its properties.
@@ -164,9 +206,7 @@ function transferWithProps(env: usize): usize {
   for (let i: usize = 0; i < n; i++) {
     pushItem(ce, transferredCopy(itemAt(e, i)));
   }
-  lock();
-  mapSet(propsField(), copy, ce);
-  unlock();
+  addShared(copy, ce);
   return copy;
 }
 
@@ -224,6 +264,11 @@ function envTransfer(env: Ptr<u8>): Ptr<u8> {
   return at(transferWithProps(Ptr.addressOf(env)));
 }
 
+/** An environment with properties' clone entry (`cloneWithProps`). */
+function envClone(env: Ptr<u8>): Ptr<u8> {
+  return at(cloneWithProps(Ptr.addressOf(env)));
+}
+
 /** The drop entry of an environment holding nothing (`emptyDropAt`). */
 function emptyDrop(env: Ptr<u8>): void {
   emptyDropAt(Ptr.addressOf(env));
@@ -265,18 +310,26 @@ function at(env: usize): Ptr<u8> {
  * the counters see them freed; otherwise they are kept to the end, as in Node.
  */
 export function releaseAtExit(): void {
-  if (!counting()) {
-    return;
+  if (counting()) {
+    releaseIdentities(idsField(), propsField());
   }
+}
+
+/**
+ * Releases each identity of the map held at `field`, with its properties, and empties the map
+ * (which frees it): the process's at exit, and an isolate's (sched_isolate_blocks.velt
+ * `dropAtExit`, #5224). Nothing uses them any more.
+ */
+export function releaseIdentities(field: usize, props: usize): void {
   while (true) {
     lock();
-    const code = mapAnyKey(idsField());
+    const code = mapAnyKey(field);
     if (code === 0) {
       unlock();
       return;
     }
-    const env = mapRemove(idsField(), code);
-    const e = mapRemove(propsField(), env);
+    const env = mapRemove(field, code);
+    const e = mapRemove(props, env);
     unlock();
     if (e !== 0) {
       const n = itemCount(e);

@@ -1,0 +1,20 @@
+start 1
+a1 b2
+1
+1
+RangeError: r2
+42
+stopped1
+true no label
+start 5
+Error: stop5 false
+false no label
+start 1
+stopped1
+false no label
+c
+undefined
+undefined no label
+undefined
+t x
+true no label

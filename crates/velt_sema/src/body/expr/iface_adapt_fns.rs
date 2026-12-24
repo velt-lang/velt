@@ -28,6 +28,7 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let shape = Shape::of(params.len(), *rest);
+        self.bind_async_value(&h);
         // A `() => R` that may be a rest wrapper (`rest_wrappers.rs`).
         if !undefined && self.adapts_rest(h.ty, exp) {
             return Ok(self.unwrapping_adapter(h, exp));

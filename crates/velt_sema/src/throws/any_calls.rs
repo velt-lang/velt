@@ -92,6 +92,20 @@ pub(crate) fn type_size(cx: &Ctx, t: TyId, most: usize) -> usize {
 }
 
 impl FnCx<'_, '_> {
+    /// Is `h` a promise that rejects with the `any` of calls through `any`, where a promise of the
+    /// same value is expected that rejects with less (`(key) => load(key)` as a `(key: string) =>
+    /// Promise<T, Error>`)? Never a compile error, as where such an error leaves a function
+    /// ([`Ctx::any_call_report`]): lowering sends it on where the promise settles (velt_vir
+    /// `async_fn/widen.rs`), or reports it as uncaught.
+    pub(crate) fn rejects_any_call(&mut self, h: &hir::Expr, exp: TyId) -> bool {
+        let ty = &self.cx.ty;
+        let (&TyKind::Promise(v, e), &TyKind::Promise(w, f)) = (ty.kind(h.ty), ty.kind(exp)) else {
+            return false;
+        };
+        let less = v == w && e != f && !ty.is_bottom(f);
+        less && self.cx.any_type() == Some(e) && self.cx.any_call_report(h.span, e, Some(f))
+    }
+
     /// Call `i` through an `any` (`AnyApply`, `AnyApplyThis` or `AnyCall`): in a user module of a program that
     /// converts a throwing function to `any` (module docs), it throws `any`; so does one in a
     /// standard library module that calls through `any` on its caller's behalf
@@ -142,6 +156,8 @@ impl FnCx<'_, '_> {
                 if !list.iter().any(seen) {
                     self.throw_src(ThrowSrc::AnyCall(span));
                 }
+            } else if !off {
+                self.note_any_off();
             }
         }
         self.any_op(i, args, ty, span)
@@ -226,6 +242,13 @@ impl Ctx<'_> {
         self.fn_sites.any_now.held.push(t);
     }
 
+    /// Is the closure at `span` the comparator of a typed sort whose errors a check still finds?
+    /// It throws them rather than keep them: that check has the sort take comparators that may
+    /// throw ([`Self::any_sort_found`], #4505).
+    pub(crate) fn sort_takes_errors(&self, span: Span) -> bool {
+        !self.fn_sites.is_last() && self.fn_sites.sort_cmps.contains(&span)
+    }
+
     /// The comparator at `span` of a typed array's `sort` or `toSorted` call that sorts as
     /// before (`FnSites::sort_cmps`) throws `m`, which the comparator type of that sort does not
     /// allow: when `m` is `any` (it calls what calls through `any`), the program is checked
@@ -297,8 +320,9 @@ impl Ctx<'_> {
         if reported || Some(m) != self.any_type() {
             return false;
         }
-        if !allowed.is_none_or(|t| self.any_error_sorted(t)) {
+        if let Some(t) = allowed.filter(|&t| !self.any_error_sorted(t)) {
             self.fn_sites.found.any_calls_off = true;
+            self.any_calls_off_at.get_or_insert((key, t));
         }
         true
     }

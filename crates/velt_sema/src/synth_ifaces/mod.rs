@@ -620,7 +620,7 @@ impl Ctx<'_> {
     /// The members of interface `d` at `args` (its `Self` and its methods' own type parameters
     /// as fixed placeholders), for comparing two interfaces: per name, the field's read type
     /// and whether it is `readonly`, or the method's type.
-    fn iface_members(&mut self, d: DefId, args: &[TyId]) -> Vec<(String, Member)> {
+    pub(crate) fn iface_members(&mut self, d: DefId, args: &[TyId]) -> Vec<(String, Member)> {
         let Some(i) = self.iface(d) else {
             return vec![];
         };
@@ -664,7 +664,7 @@ const SELF_PLACEHOLDER: u32 = 100_000;
 
 /// An interface member, for comparing two interfaces.
 #[derive(PartialEq)]
-pub(super) enum Member {
+pub(crate) enum Member {
     /// A field: its read type and whether it is `readonly`.
     Field(TyId, bool),
     /// A method: parameter types, result, getter, own type parameter count.

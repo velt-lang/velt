@@ -1,0 +1,40 @@
+// An override's result has to be the overridden method's or a narrower one, as in TypeScript
+// (TS2416): a wider or another result is refused.
+class An {
+  name = "an";
+}
+class Dog extends An {
+  bark = 1;
+}
+abstract class Base {
+  abstract get(): Dog;
+  find(): string {
+    return "x";
+  }
+  maybe(): Dog | null {
+    return null;
+  }
+  num(): number | null {
+    return 1;
+  }
+  get size(): number {
+    return 1;
+  }
+}
+class Over extends Base {
+  get(): An {
+    return new An();
+  }
+  override find(): string | null {
+    return null;
+  }
+  override maybe(): Dog | undefined {
+    return undefined;
+  }
+  override num(): string {
+    return "1";
+  }
+  override get size(): number | undefined {
+    return undefined;
+  }
+}

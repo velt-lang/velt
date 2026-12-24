@@ -41,9 +41,6 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let path = is_field_path(&h);
-        if self.detached && !path {
-            return Err(h);
-        }
         let TyKind::Adt(def, type_args) = self.cx.ty.kind(exp).clone() else {
             return Err(h);
         };
@@ -77,6 +74,7 @@ impl FnCx<'_, '_> {
             generic: false,
             record: false,
             assign: false,
+            callees: vec![],
         });
         // A literal that reads no field of its source says what it is a copy of, for a view of it
         // (`crate::object_views`).

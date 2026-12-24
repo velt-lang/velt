@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::file::{Record, CLOSED, SKIPS, SLOT};
+use super::file::{Record, CLOSED, CLOSED_BEYOND, SKIPS, SKIPS_BEYOND, SLOT};
 use super::{modes_text, tag, Made};
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnKind, ThrowSrc};
@@ -27,7 +27,7 @@ pub fn take_made() -> Option<Made> {
 }
 
 /// What a function's check shows of it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Seen {
     /// The functions it runs: those it calls and its closures.
     runs: Vec<DefId>,
@@ -39,6 +39,42 @@ struct Seen {
     looks: bool,
     /// The same, in what it calls too: it starts a task, or calls through an `any`.
     starts: bool,
+    /// The modules of what it runs, and of what that runs.
+    ran: Modules,
+}
+
+/// A set of modules, a bit each.
+#[derive(Clone, Default)]
+struct Modules(Vec<u64>);
+
+impl Modules {
+    fn insert(&mut self, m: usize) {
+        if self.0.len() <= m / 64 {
+            self.0.resize(m / 64 + 1, 0);
+        }
+        self.0[m / 64] |= 1 << (m % 64);
+    }
+
+    fn has(&self, m: usize) -> bool {
+        self.0.get(m / 64).is_some_and(|w| w >> (m % 64) & 1 != 0)
+    }
+
+    /// Adds `o`; whether that brought a new one.
+    fn add(&mut self, o: &Modules) -> bool {
+        if self.0.len() < o.0.len() {
+            self.0.resize(o.0.len(), 0);
+        }
+        let mut grew = false;
+        for (w, o) in self.0.iter_mut().zip(&o.0) {
+            grew |= o & !*w != 0;
+            *w |= o;
+        }
+        grew
+    }
+
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.0.len() * 64).filter(|&m| self.has(m))
+    }
 }
 
 /// Keeps what the check of all of std `cx` found of the functions `fns`, once their errors are
@@ -50,15 +86,17 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
         let s = look(cx, d, &mut holds);
         seen.insert(d, s);
     }
-    outside_imports(cx, &mut seen);
+    let mut within = seen.clone();
     spread(cx, fns, &mut seen);
+    let beyond = run_beyond_imports(cx, &seen, &mut within);
+    spread(cx, fns, &mut within);
     let mut made = Made::default();
     let mut of_module: FxHashMap<usize, Vec<Record>> = FxHashMap::default();
     for &d in fns {
         if cx.fn_info(d).kind == FnKind::Closure {
             continue;
         }
-        if let Some((module, r)) = function(cx, d, &seen, &mut made) {
+        if let Some((module, r)) = function(cx, d, (&seen, &within), &mut made) {
             of_module.entry(module).or_default().push(r);
         }
     }
@@ -67,7 +105,9 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
     }
     for (i, m) in cx.modules.iter().enumerate().filter(|(_, m)| m.is_std) {
         let records = of_module.remove(&i).unwrap_or_default();
-        made.modules.push((m.path.clone(), m.file, records));
+        let beyond = beyond.get(&i).into_iter().flat_map(Modules::iter);
+        let beyond = beyond.map(|b| cx.modules[b].path.clone()).collect();
+        made.modules.push((m.path.clone(), m.file, records, beyond));
     }
     *MADE.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
 }
@@ -104,6 +144,12 @@ fn look(cx: &mut Ctx, d: DefId, holds: &mut HoldsCode) -> Seen {
         let owner = cx.try_fn(g).filter(|f| f.kind == FnKind::Method);
         s.classes.extend(owner.and_then(|f| f.owner));
     }
+    // One that isn't there has no body to compare.
+    s.open |= s.runs.iter().any(|&g| cx.try_fn(g).is_none());
+    let modules = s.runs.iter().filter_map(|&g| cx.try_fn(g));
+    let mut ran = Modules::default();
+    modules.for_each(|f| ran.insert(f.module));
+    s.ran = ran;
     let f = cx.fn_info(d);
     s.classes
         .extend(f.owner.filter(|_| f.kind == FnKind::Method));
@@ -170,34 +216,61 @@ impl Visit for Body<'_> {
     }
 }
 
-/// A function that runs one of a module that neither its own module's imports lead to nor those
-/// of the prelude's index, which every program loads (a hook of the language, a prelude module
-/// loaded on use), is open and looked at: a check that has the function may not have that module,
-/// and couldn't tell that it is another.
-fn outside_imports(cx: &Ctx, seen: &mut FxHashMap<DefId, Seen>) {
-    let mut reach: FxHashMap<usize, FxHashSet<usize>> = FxHashMap::default();
+/// Per module, the modules that code its closed functions run is of, or that such a module
+/// imports, but for those its own imports, or the imports of the prelude's index, which every
+/// program loads, lead to: a hook of the language, a prelude module loaded on use. A check that
+/// has the function may not have them, and couldn't tell that one is another unless it asks for the
+/// contents of its file ([`super::StdKnown::beyond`]). `within` is for a check that doesn't: there a
+/// function that runs code of such a module is open and looked at.
+fn run_beyond_imports(
+    cx: &Ctx,
+    seen: &FxHashMap<DefId, Seen>,
+    within: &mut FxHashMap<DefId, Seen>,
+) -> FxHashMap<usize, Modules> {
     let prelude = cx.modules.iter().position(|m| m.path == PRELUDE);
-    for (d, s) in seen.iter_mut() {
-        let from = cx.fn_info(*d).module;
-        let reached = reach.entry(from).or_insert_with(|| {
-            let (mut out, mut todo) = (FxHashSet::default(), vec![from]);
+    let mut reach: FxHashMap<usize, Modules> = FxHashMap::default();
+    let mut reached = |from: usize| {
+        let found = reach.entry(from).or_insert_with(|| {
+            let (mut out, mut todo) = (Modules::default(), vec![from]);
             todo.extend(prelude);
             while let Some(m) = todo.pop() {
-                if out.insert(m) {
+                if !out.has(m) {
+                    out.insert(m);
                     todo.extend(cx.import_targets[m].values().copied());
                 }
             }
             out
         });
-        let outside = |g: &DefId| cx.try_fn(*g).is_none_or(|f| !reached.contains(&f.module));
+        found.clone()
+    };
+    for (d, s) in within.iter_mut() {
+        let own = reached(cx.fn_info(*d).module);
+        let outside = |g: &DefId| cx.try_fn(*g).is_none_or(|f| !own.has(f.module));
         if s.runs.iter().any(outside) {
             (s.open, s.starts) = (true, true);
         }
     }
+    let mut ran: FxHashMap<usize, Modules> = FxHashMap::default();
+    for (d, s) in seen.iter().filter(|(_, s)| !s.open) {
+        ran.entry(cx.fn_info(*d).module).or_default().add(&s.ran);
+    }
+    (ran.into_iter())
+        .map(|(from, ran)| {
+            let own = reached(from);
+            let mut beyond = Modules::default();
+            for m in ran.iter().filter(|&m| !own.has(m)) {
+                reached(m)
+                    .iter()
+                    .filter(|&x| !own.has(x))
+                    .for_each(|x| beyond.insert(x));
+            }
+            (from, beyond)
+        })
+        .collect()
 }
 
 /// Spread along the calls what holds for a function when it holds for one it runs, and gather
-/// the classes whose methods the calls reach.
+/// the classes whose methods the calls reach and the modules their code is of.
 fn spread(cx: &Ctx, fns: &[DefId], seen: &mut FxHashMap<DefId, Seen>) {
     loop {
         let mut grew = false;
@@ -217,9 +290,14 @@ fn spread(cx: &Ctx, fns: &[DefId], seen: &mut FxHashMap<DefId, Seen>) {
                 .collect();
             classes.sort_by_key(|c| c.0);
             classes.dedup();
+            let mut ran = Modules::default();
+            for s in runs.iter().filter_map(|g| seen.get(g)) {
+                ran.add(&s.ran);
+            }
             let Some(s) = seen.get_mut(d) else {
                 continue;
             };
+            grew |= s.ran.add(&ran);
             grew |= open && !s.open || starts && !s.starts || !classes.is_empty();
             s.open |= open;
             s.starts |= starts;
@@ -235,12 +313,12 @@ fn spread(cx: &Ctx, fns: &[DefId], seen: &mut FxHashMap<DefId, Seen>) {
 fn function(
     cx: &mut Ctx,
     d: DefId,
-    seen: &FxHashMap<DefId, Seen>,
+    (seen, within): (&FxHashMap<DefId, Seen>, &FxHashMap<DefId, Seen>),
     made: &mut Made,
 ) -> Option<(usize, Record)> {
     let throws = cx.fn_throws(d);
     let throws = made.set(class_names(cx, throws)?)?;
-    let s = seen.get(&d)?;
+    let (s, w) = (seen.get(&d)?, within.get(&d)?);
     let classes = match s.open {
         true => vec![],
         false => (s.classes.iter())
@@ -250,13 +328,12 @@ fn function(
     let classes = made.set(classes)?;
     let f = cx.fn_info(d);
     let modes = u16::try_from(made.names.id(modes_text(f))).ok()?;
-    let mut flags = 0;
-    if !s.open {
-        flags |= CLOSED;
-        if !s.looks && !s.starts {
-            flags |= SKIPS;
-        }
-    }
+    let flags = |s: &Seen, closed: u16, skips: u16| match (s.open, s.looks || s.starts) {
+        (true, _) => 0,
+        (false, true) => closed,
+        (false, false) => closed | skips,
+    };
+    let flags = flags(w, CLOSED, SKIPS) | flags(s, CLOSED_BEYOND, SKIPS_BEYOND);
     let record = Record {
         position: f.name_span.lo,
         tag: tag(&f.name),

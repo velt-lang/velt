@@ -1,0 +1,8 @@
+square 4 true
+literal 1 true
+disc 3 5
+ring 6 12
+o.other is not a function
+0 up x 1
+none boolean
+{"limits":{"cpu":1,"mem":2}}

@@ -1,0 +1,13 @@
+// Promises whose values don't convert: a base class for its subclass, an array of a subclass
+// (it would be another array), and a type with nothing in common.
+class An {
+  name = "an";
+}
+class Dog extends An {
+  bark = 1;
+}
+function f(an: Promise<An>, dogs: Promise<Dog[]>): void {
+  const a: Promise<Dog> = an;
+  const b: Promise<An[]> = dogs;
+  const c: Promise<string> = an;
+}

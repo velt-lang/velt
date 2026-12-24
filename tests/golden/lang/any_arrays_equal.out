@@ -1,0 +1,20 @@
+union true true true true
+any true true true true
+other value false false false false
+other length false false false false
+empty true true true true
+base class true true true true
+other class false false false false
+null true true true true
+null, undefined false false false false
+tuple true true true true
+nested true true true true
+objects true true true true
+NaN true true true true
+-0 false false false false
+typed array false false false false
+typed arrays false false false false
+Buffer false false false false
+object false false false false
+true true true
+true

@@ -655,7 +655,71 @@ fn bundled_linker_links_and_runs() {
             .unwrap_or_else(|e| panic!("bundled link failed (release={release}):\n{e}"));
         assert_runs(&exe);
     }
+    #[cfg(unix)]
+    links_a_library_the_kit_has_not(&setup, &bundled);
     let _ = std::fs::remove_dir_all(&setup.dir);
+}
+
+/// A system library that is not the platform's own (`links: ["z"]`), which no kit has, is found in
+/// `$LIBRARY_PATH` as `cc` finds it (#5793): one built here, as no machine is sure to have another.
+#[cfg(unix)]
+fn links_a_library_the_kit_has_not(setup: &Setup, bundled: &velt_link::bundled::Bundled) {
+    let dir = setup.dir.join("hostlib");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("h.c"), "int velt_host_lib(void) { return 1; }\n").unwrap();
+    let (kind, ext) = match cfg!(target_os = "macos") {
+        true => ("-dynamiclib", "dylib"),
+        false => ("-shared", "so"),
+    };
+    let made = std::process::Command::new("cc")
+        .args([kind, "-fPIC", "h.c", "-o"])
+        .arg(dir.join(format!("libvelthostlib.{ext}")))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let objects = [setup.obj.clone()];
+    let c_libs = ["-lvelthostlib".to_string()];
+    let exe = setup.dir.join("bundled_hostlib");
+    let request = velt_link::LinkRequest {
+        c_libs: &c_libs,
+        ..setup.request(&objects, &exe, false)
+    };
+    let error = velt_link::link_bundled(&request, bundled).unwrap_err();
+    assert!(error.contains("-lvelthostlib"), "{error}");
+    let before = std::env::var_os("LIBRARY_PATH");
+    std::env::set_var("LIBRARY_PATH", &dir);
+    let linked = velt_link::link_bundled(&request, bundled);
+    match before {
+        Some(v) => std::env::set_var("LIBRARY_PATH", v),
+        None => std::env::remove_var("LIBRARY_PATH"),
+    }
+    linked.unwrap_or_else(|e| panic!("no library of $LIBRARY_PATH:\n{e}"));
+    assert_runs(&exe);
+    #[cfg(target_os = "macos")]
+    links_from_the_sdk(setup, bundled);
+}
+
+/// A library and a framework of the macOS SDK that the kit has no stub for, one of which
+/// re-exports others (Foundation: CoreFoundation and libobjc). SDKs since macOS 27's name targets
+/// in their stubs that lld doesn't know (`macos_sdk`).
+#[cfg(target_os = "macos")]
+fn links_from_the_sdk(setup: &Setup, bundled: &velt_link::bundled::Bundled) {
+    let objects = [setup.obj.clone()];
+    let c_libs = ["-lz", "-framework", "Foundation"].map(String::from);
+    let exe = setup.dir.join("bundled_sdk");
+    let request = velt_link::LinkRequest {
+        c_libs: &c_libs,
+        ..setup.request(&objects, &exe, false)
+    };
+    velt_link::link_bundled(&request, bundled)
+        .unwrap_or_else(|e| panic!("no library of the SDK:\n{e}"));
+    assert_runs(&exe);
+    assert!(!setup.dir.join("bundled_sdk.sdk").exists(), "stubs left");
 }
 
 /// `$VELT_LINKER=<program>` runs that program with the system linker's arguments.

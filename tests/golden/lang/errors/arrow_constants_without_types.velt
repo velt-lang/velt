@@ -1,0 +1,4 @@
+// The results of these need each other, as TypeScript says too (TS7022, TS7023).
+const isEven = (n: number) => (n === 0 ? true : isOdd(n - 1));
+const isOdd = (n: number) => (n === 0 ? false : isEven(n - 1));
+console.log(isEven(4));

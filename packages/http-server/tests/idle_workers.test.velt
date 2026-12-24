@@ -4,7 +4,7 @@
 // Linux only: it counts the program's threads in /proc/self/status. (A file of its own: no
 // other test may have started the workers first.)
 import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
-import { readFileSync } from "velt/fs";
+import { readDirSync, readFileSync } from "velt/fs";
 import { connect, reusePortSpreads, spreadsConnections, TcpStream } from "velt/net";
 import { workerCount } from "velt/task";
 import { describe, expect, it } from "velt/test";
@@ -17,6 +17,25 @@ function threads(): i64 {
     }
   }
   return -1;
+}
+
+// How many of the workers `serveHttp` starts run beside worker 0, by their threads' names
+// (`velt-worker-<n>`). Not the spare ones, numbered from `workerCount()` on, which the monitor
+// (std/lang/hooks/sched_monitor.velt) starts when every worker is held up, as on a loaded machine.
+function startedWorkers(): i64 {
+  let n: i64 = 0;
+  for (const id of readDirSync("/proc/self/task")) {
+    let name = "";
+    try {
+      name = readFileSync(`/proc/self/task/${id}/comm`).trim();
+    } catch {
+      continue; // The thread ended since.
+    }
+    if (name.startsWith("velt-worker-") && parseInt(name.substring(12)) < workerCount()) {
+      n++;
+    }
+  }
+  return n;
 }
 
 async function hello(req: HttpRequest, res: HttpResponse) {
@@ -50,10 +69,10 @@ describe("an idle server on several workers", () => {
       expect(threads()).toBe(2);
       expect((await get(server.port)).endsWith("hi")).toBe(true);
       // Every worker, once its listener is bound: within a few seconds at most.
-      for (let i = 0; i < 300 && threads() < (workerCount() as i64) + 1; i++) {
-        await delay(10); // timing: polls the thread count, which no event reports
+      for (let i = 0; i < 300 && startedWorkers() < (workerCount() as i64) - 1; i++) {
+        await delay(10); // timing: polls the threads, which no event reports
       }
-      expect(threads()).toBe((workerCount() as i64) + 1);
+      expect(startedWorkers()).toBe((workerCount() as i64) - 1);
       for (let i = 0; i < 16; i++) {
         expect((await get(server.port)).endsWith("hi")).toBe(true);
       }

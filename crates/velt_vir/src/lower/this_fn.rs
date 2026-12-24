@@ -30,7 +30,7 @@ impl FnLower<'_, '_> {
     /// The type of `ThisFn`, when the program has it.
     fn this_fn_ty(&mut self) -> Option<TyId> {
         let d =
-            self.cx.hir.defs.iter().position(
+            self.cx.hir.all_defs().iter().position(
                 |d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == STD_THIS_FN),
             )?;
         Some(self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![])))
@@ -118,7 +118,7 @@ impl FnLower<'_, '_> {
             self.assign(this.clone(), Rvalue::Use(Operand::Copy(first)));
             self.goto(join);
             self.switch_to(no);
-            let imp = self.cx.hir.any_impl.unwrap_or(0);
+            let imp = self.cx.hir.any_impl().unwrap_or(0);
             let u = self.dynamic_undefined_moved(imp, any);
             self.assign(this.clone(), Rvalue::Use(u));
             self.goto(join);
@@ -140,7 +140,7 @@ impl FnLower<'_, '_> {
     ) {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let u = self.dynamic_undefined_moved(imp, any);
         let this = Place::local(self.copy_to_temp(u, avt));
         let st = self.this_fn_invoke(data, ty, this, (argv, argc, out), vec![]);
@@ -163,7 +163,7 @@ impl FnLower<'_, '_> {
         let Some(t) = self.this_fn_ty() else {
             return;
         };
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let tdesc = self.vtable_addr(VtableKey::Impl(imp, t));
         let is_t = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, fdesc.clone(), tdesc));
         let (yes, no) = (self.new_block(), self.new_block());
@@ -204,7 +204,7 @@ impl FnLower<'_, '_> {
         let d = Operand::Copy(Place::local(desc));
         let this_fn = self.this_fn_ty().filter(|&t| t == ty);
         for t in this_fn.into_iter().chain(self.array_method_ty()) {
-            let imp = self.cx.hir.any_impl.unwrap_or(0);
+            let imp = self.cx.hir.any_impl().unwrap_or(0);
             let tdesc = self.vtable_addr(VtableKey::Impl(imp, t));
             let is_t = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, d.clone(), tdesc));
             let (yes, no) = (self.new_block(), self.new_block());

@@ -8,9 +8,10 @@ use crate::ctx::Ctx;
 pub(crate) struct Lens {
     pub(super) diags: usize,
     pub(super) throw_checks: usize,
+    pub(super) thread_local_uses: usize,
     pub(super) fresh_checks: usize,
     pub(super) fn_hiding: usize,
-    pub(super) object_copies: [usize; 9],
+    pub(super) object_copies: [usize; 10],
     pub(super) fn_values: usize,
     pub(super) part_sites: usize,
     pub(super) write_sites: usize,
@@ -32,6 +33,7 @@ impl Lens {
         Lens {
             diags: cx.diags.len(),
             throw_checks: cx.throw_checks.len(),
+            thread_local_uses: cx.thread_local_uses.len(),
             fresh_checks: cx.fresh_checks.len(),
             fn_hiding: cx.fn_hiding.len(),
             object_copies: cx.object_copies.mark(),
@@ -66,6 +68,7 @@ impl Lens {
         Lens {
             diags: to(&|l| l.diags),
             throw_checks: to(&|l| l.throw_checks),
+            thread_local_uses: to(&|l| l.thread_local_uses),
             fresh_checks: to(&|l| l.fresh_checks),
             fn_hiding: to(&|l| l.fn_hiding),
             object_copies: std::array::from_fn(|i| to(&|l| l.object_copies[i])),

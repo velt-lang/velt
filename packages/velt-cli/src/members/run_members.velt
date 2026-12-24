@@ -17,7 +17,11 @@ import { installWorkspace, Locations, Member, VpmError, Workspace } from "vpm";
 import { memberDependencies } from "./select";
 import { unchangedTests } from "./unchanged_tests";
 
-type State = "waiting" | "running" | "passed" | "failed";
+/** `unmatched`: none of its tests has a name `--filter` selects. */
+type State = "waiting" | "running" | "passed" | "failed" | "unmatched";
+
+/** `velt test`'s exit code when `--filter` matches no test (the compiler's `NO_TESTS`). */
+const NO_TESTS: i32 = 5;
 
 /** What a member's command printed, in order, and how it ended. */
 type Outcome = { code: i32; printed: { toStdout: bool; bytes: u8[] }[] };
@@ -59,8 +63,7 @@ export async function runMembers(
     workers.push(run.work([command, ...args], failFast));
   }
   await Promise.all(workers);
-  run.summary(command);
-  return run.code;
+  return run.summary(command);
 }
 
 /** Half the cores this process may use, at least one; one when the system can't say. */
@@ -116,11 +119,16 @@ class Runs {
       }
       this.states[next] = "running";
       const outcome = await runMember(args, this.#members[next].dir);
-      this.#report(next, outcome);
-      this.states[next] = outcome.code == 0 ? "passed" : "failed";
-      if (this.code == 0) {
-        this.code = outcome.code;
+      if (args[0] == "test" && outcome.code == NO_TESTS) {
+        // A failure only if no member has a test the filter matches.
+        this.states[next] = "unmatched";
+      } else {
+        this.states[next] = outcome.code == 0 ? "passed" : "failed";
+        if (this.code == 0) {
+          this.code = outcome.code;
+        }
       }
+      this.#report(next, outcome);
       const ended = this.#ended;
       this.#ended = Promise.withResolvers<void, never>();
       ended.resolve();
@@ -131,7 +139,7 @@ class Runs {
   #ready(): usize | null {
     for (let i: usize = 0; i < this.states.length; i++) {
       const free = this.#needs[i].every(
-        (d) => this.states[d] == "passed" || this.states[d] == "failed",
+        (d) => this.states[d] != "waiting" && this.states[d] != "running",
       );
       if (this.states[i] == "waiting" && free) {
         return i;
@@ -141,7 +149,7 @@ class Runs {
   }
 
   #report(i: usize, outcome: Outcome): void {
-    if (outcome.code == 0) {
+    if (outcome.code == 0 || this.states[i] == "unmatched") {
       status("Member", this.name(i));
     } else {
       line(`${paint("stderr", "error", "Failed".padStart(12))} ${this.name(i)}`);
@@ -155,8 +163,11 @@ class Runs {
     }
   }
 
-  /** The last line: how many passed, and the names of those that failed or never ran. */
-  summary(command: string): void {
+  /**
+   * The last line: how many passed, and the names of those that failed or never ran. The exit code:
+   * that of the first member that failed, `NO_TESTS` when `--filter` matched nothing in any, else 0.
+   */
+  summary(command: string): i32 {
     const named = (state: State): string[] => this.#members
       .filter((_, i) => this.states[i] == state)
       .map((m) => m.name);
@@ -169,11 +180,17 @@ class Runs {
     if (skipped.length > 0) {
       text += `, ${skipped.length} skipped after a failure (${skipped.join(", ")})`;
     }
-    if (failed.length == 0) {
+    const unmatched = named("unmatched").length;
+    if (unmatched > 0) {
+      text += `, ${unmatched} without a test that matches`;
+    }
+    const nothing = unmatched == this.#members.length;
+    if (failed.length == 0 && !nothing) {
       status("Finished", text);
     } else {
       error(text);
     }
+    return nothing ? NO_TESTS : this.code;
   }
 }
 

@@ -62,9 +62,9 @@ impl Cx<'_> {
     pub(in crate::lower) fn any_ty(&mut self) -> TyId {
         let i = self
             .hir
-            .any_impl
+            .any_impl()
             .unwrap_or_else(|| ice("`any` without its implementation"));
-        let iface = self.hir.impls[i as usize].iface;
+        let iface = self.hir.imp(i).iface;
         self.intern(TyKind::Dyn(iface, vec![]))
     }
 
@@ -80,7 +80,7 @@ impl Cx<'_> {
     /// or held as a value (velt/lang/proxy/array's `ArrayMethod`), which only a read can make, so
     /// a `call`, `apply` or `bind` of one comes with `array_methods_open`.
     pub(super) fn any_method_called(&self, name: &str) -> bool {
-        self.hir.array_methods_open || self.any_called(name)
+        self.hir.array_methods_open() || self.any_called(name)
     }
 
     /// `e`, when it is a call of `Intrinsic::AnyMethodCalled` or `StdUsed`: its value.
@@ -122,7 +122,7 @@ impl Cx<'_> {
 
     /// The member slots of the `any` table of `ty` (module docs), when the program has them.
     pub(super) fn any_member_entries(&mut self, ty: TyId) -> Vec<(i128, Const)> {
-        if self.hir.dyn_members.is_none() && !self.boxing.any_members.get() {
+        if self.hir.dyn_members().is_none() && !self.boxing.any_members.get() {
             return vec![];
         }
         let mut slots = vec![
@@ -151,8 +151,7 @@ impl Cx<'_> {
             .collect()
     }
 
-    /// Can glue box a value of `t` (`any_box_into`)? Types sema unpacks before boxing (unions,
-    /// literal and enum types) and generic function values are not reached yet.
+    /// Can glue box a value of `t` (`any_box_into`)? Generic function values are not reached yet.
     pub(super) fn any_boxable(&self, t: TyId) -> bool {
         if self.is_dynamic(t) {
             return true;
@@ -180,7 +179,9 @@ impl Cx<'_> {
             | TyKind::Symbol
             | TyKind::Array(_)
             | TyKind::Tuple(_)
-            | TyKind::FnPtr { .. } => true,
+            | TyKind::FnPtr { .. }
+            // The value its type names, in no storage (any_literal.rs).
+            | TyKind::Literal(_) => true,
             // A promise, boxed as it is (any_await.rs): a field, element or result read through
             // `any` (#924). Only where the executor runs: a program with no async code holds none.
             TyKind::Promise(..) => self.executor_loaded(),
@@ -188,15 +189,19 @@ impl Cx<'_> {
             // it holds.
             TyKind::Dyn(..) => !self.is_dynamic(t) && !self.is_generic_fn_value(t),
             TyKind::Adt(d, args) => match self.hir.def(*d) {
-                hir::Def::Adt(_) => true,
+                // An `Atomic` is its word, used where it is: an `any` would hold a copy (#5986).
+                hir::Def::Adt(_) => !self.is_atomic(t),
+                // A C-like or string enum: boxed as its member's number or string.
+                hir::Def::Enum(e) if !e.is_union => {
+                    !e.variants.is_empty() && e.variants.iter().all(|v| v.payload.is_empty())
+                }
                 // A union whose members are boxable (`string | symbol`, an element of the keys
                 // `Reflect.ownKeys` lists): boxed as the member it holds. A generic one
                 // (`IteratorResult<T>`, what a generator's `next()` returns) too: a member that is
                 // a type parameter is judged by its argument, and the box takes the member's
                 // type with the arguments in (`variant_tys`).
                 hir::Def::Enum(e) => {
-                    e.is_union
-                        && (args.is_empty() || self.generic_union_boxed(*d))
+                    (args.is_empty() || self.generic_union_boxed(*d))
                         && e.variants.iter().all(|v| match v.payload.as_slice() {
                             [p] => {
                                 let p = match self.raw_kind(*p) {
@@ -331,6 +336,8 @@ impl FnLower<'_, '_> {
                 let v = self.take_owned(v);
                 self.assign(out.clone(), Rvalue::Use(v));
             }
+            // An enum of numbers or strings: the member's (param_any.rs).
+            _ if self.any_unboxes_enum(t).is_some() => self.any_enum_into(v, t, out),
             _ => self.any_box_raw(v, t, out),
         }
     }
@@ -350,7 +357,7 @@ impl FnLower<'_, '_> {
             Nothing::Undefined => self.cx.undefined_box(),
             _ => self.cx.null_box(),
         };
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let data = Operand::Const(Const::Static(s), Ty::Ptr);
         let desc = self.vtable_addr(VtableKey::Impl(imp, t));
         let any = self.cx.any_ty();
@@ -385,7 +392,7 @@ impl FnLower<'_, '_> {
         } else {
             self.dyn_box_new(v, t)
         };
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, t));
         let own = table.clone();
         let (data, table) = match self.cx.proxiable(t) {
@@ -422,7 +429,7 @@ impl FnLower<'_, '_> {
         args: Vec<Operand>,
         params: Vec<Ty>,
     ) -> Operand {
-        if is_member_slot(slot) && self.cx.hir.dyn_members.is_none() {
+        if is_member_slot(slot) && self.cx.hir.dyn_members().is_none() {
             self.cx.note_any_member_call();
         }
         if slot == SLOT_APPLY {

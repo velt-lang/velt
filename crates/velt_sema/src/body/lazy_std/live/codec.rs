@@ -1,6 +1,7 @@
 //! The encoding of this module's types in a finished unit (`units::codec`): every field and
 //! variant, so a new one fails to build.
 
+use super::dynamic::{Followed, Held};
 use super::*;
 
 crate::units::codec::structs! {
@@ -8,11 +9,15 @@ crate::units::codec::structs! {
         check, seeded, live, todo, types, adts, methods, all_methods, impl_methods,
         impl_methods_of, methods_opened, text_types, texts_generic, impls, kinds, ifaces, gated,
         ref_atomic, opened,
-        waiting, texts, dynamic_classes, finishing, present, extra_targets, any_written, makes_proxies, assumed, late, demanded, int_text,
+        waiting, texts, dynamic_classes, held, finishing, present, extra_targets, any_written, makes_proxies, assumed, late, demanded, int_text,
         prints_float, prints_containers, tasks, module_state, promises, host_text, std_noted,
-        std_guarded, sets_held, sets_generic, sets_left,
+        std_guarded, acyclic, sets_held, sets_generic, sets_left,
         units, units_loaded,
     }
+}
+crate::units::codec::structs! {
+    Held { roots, targs, generic, held, dropped, from }
+    Followed { types, adts }
 }
 crate::units::codec::enums! {
     @fielded Gate {

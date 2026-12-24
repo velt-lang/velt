@@ -20,7 +20,7 @@ import {
   restTaken,
   spreadAny,
 } from "velt/lang/hooks/any_object";
-import { deleteOrThrow } from "velt/lang/hooks/proxy_delete";
+import { deleteOrThrow, proxySetRefused } from "velt/lang/hooks/proxy_delete";
 import { arrayIndex } from "velt/lang/hooks/record";
 import { noteStdUse } from "velt/lang/intrinsics";
 import {
@@ -182,6 +182,24 @@ export function anySetKey(o: any, k: any, v: any): void {
   o[k] = v;
 }
 
+/** `anySetKey` where a `catch` takes a `TypeError` (see `anySetSymOrThrow`). */
+export function anySetKeyOrThrow(o: any, k: any, v: any): void {
+  if (typeof k === "symbol") {
+    const s = k as symbol;
+    anySetSymOrThrow(o, symbolKeyName(s), s, v);
+    return;
+  }
+  if (typeof k === "string" && o instanceof Proxy) {
+    const key = k as string;
+    const recv: any = o;
+    if (!o[PROXY_SET](key, v, recv)) {
+      throw new TypeError(proxySetRefused(o, k));
+    }
+    return;
+  }
+  o[k] = v;
+}
+
 /** `k in o` of an `any` `o` with a key as `anyGetKey` takes it. */
 export function anyHasKey(o: any, k: any): boolean {
   if (typeof k === "symbol") {
@@ -206,7 +224,7 @@ export function anySetSym(o: any, name: string, key: symbol, v: any): void {
   const recv: any = o;
   if (o instanceof Proxy) {
     if (!o[PROXY_SET](key, v, recv)) {
-      panic(`TypeError: 'set' on proxy: trap returned falsish for property '${String(key)}'`);
+      panic(`TypeError: ${proxySetRefused(o, key)}`);
     }
     return;
   }
@@ -225,7 +243,7 @@ export function anySetSymOrThrow(o: any, name: string, key: symbol, v: any): voi
   const recv: any = o;
   if (o instanceof Proxy) {
     if (!o[PROXY_SET](key, v, recv)) {
-      throw new TypeError(`'set' on proxy: trap returned falsish for property '${String(key)}'`);
+      throw new TypeError(proxySetRefused(o, key));
     }
     return;
   }
@@ -357,18 +375,6 @@ export function proxyKeysOf(o: any): string[] {
     return o[PROXY_KEYS]();
   }
   return Object.keys(o);
-}
-
-/**
- * `{ ...x }` of a class instance or an object `x` in a program that makes proxies: a typed
- * proxy's keys are what its traps list, which a value of a fixed shape cannot follow yet.
- */
-export function proxySpreadCheck(o: any): void {
-  if (o instanceof Proxy) {
-    panic(
-      "TypeError: spreading a proxy typed as a class or object type is not supported yet (#823)",
-    );
-  }
 }
 
 /**

@@ -115,14 +115,15 @@ impl FnLower<'_, '_> {
         }
         // An `any` or `unknown` key (std's table of added properties, added_props.velt) may
         // hold any type dynamic values hold, as an `object` converted from one does.
-        let object = matches!(self.cx.kind(kt), TyKind::Dyn(d, _) if Some(d) == self.cx.hir.object);
+        let object =
+            matches!(self.cx.kind(kt), TyKind::Dyn(d, _) if Some(d) == self.cx.hir.object());
         if iface.is_none() && !object {
             self.cx.note_to_object(None);
         }
         let k = self.expr(key);
         let tables = iface.is_none_or(|d| self.cx.boxing.dyn_to_any.contains(&d));
         if !self.cx.weak_object() || !tables {
-            self.cx.facts.unmet = true;
+            self.cx.facts.unmet.set();
             return None;
         }
         let (data, desc) = self.any_parts(k, kt);
@@ -334,7 +335,7 @@ impl FnLower<'_, '_> {
         tv: (crate::vir::Local, crate::vir::Local),
     ) {
         let fns = self.cx.held_fns();
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let done = self.new_block();
         for &c in fns.iter() {
             let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, c));
@@ -357,6 +358,10 @@ impl Cx<'_> {
     /// The function types a dynamic value may hold in a box of its own (`trace_dyn_fn`) whose
     /// environment the trace glue visits, sorted; found once per pass.
     fn held_fns(&mut self) -> std::rc::Rc<[TyId]> {
+        crate::lower::record::answer("held_fns", (), || self.find_held_fns())
+    }
+
+    fn find_held_fns(&mut self) -> std::rc::Rc<[TyId]> {
         if let Some(fns) = &self.refs.held_fns {
             return fns.clone();
         }

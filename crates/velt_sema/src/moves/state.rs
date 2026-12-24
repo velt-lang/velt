@@ -29,10 +29,9 @@ pub(crate) struct State {
     /// branch). A use blames all of them, so each soft move used again becomes a share. Never
     /// an empty list.
     moved_at: BTreeMap<usize, Vec<MoveSite>>,
-    /// Where an escaping closure (maybe) captured each local by value (and the local holding
-    /// that closure, while it is known), and whether such a closure assigns it: assigning the
-    /// local afterwards, or reading it after a closure assigned it, needs a shared cell
-    /// (`LocalDef::boxed`), unless the closure is gone (its holder's block ended).
+    /// The escaping closures that (maybe) captured each local by value: assigning the local
+    /// afterwards, or reading it after a closure assigned it, needs a shared cell
+    /// (`LocalDef::boxed`), unless every one of them is gone (its holder's block ended).
     captured: BTreeMap<usize, Captured>,
 }
 
@@ -71,9 +70,16 @@ impl PartialEq for State {
 
 pub(crate) type Flow = Option<State>;
 
-/// An escaping closure's by-value capture of a local: where, the local holding the closure
-/// (while known), and whether the closure assigns the variable.
-pub(crate) type Captured = (Span, Option<usize>, bool);
+/// The by-value captures of a local by the escaping closures there may be.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Captured {
+    /// Where the last of them was made.
+    pub at: Span,
+    /// What holds each of them: a local, while it is known, or anything (`None`).
+    pub holders: BTreeSet<Option<usize>>,
+    /// Whether one of them assigns the variable.
+    pub writes: bool,
+}
 
 impl State {
     /// The state at a function's entry: nothing moved, uninitialized or captured. (`_locals`,
@@ -94,6 +100,11 @@ impl State {
     /// Is any part of any local moved?
     pub fn any_moved(&self) -> bool {
         !self.moved.is_empty() || !self.partial.is_empty()
+    }
+
+    /// Is local `i` moved as a whole?
+    pub fn is_moved(&self, i: usize) -> bool {
+        self.moved.contains(&i)
     }
 
     /// Is any part of `path` of local `i` moved?
@@ -122,16 +133,32 @@ impl State {
         }
     }
 
-    /// The by-value capture of local `i` by an escaping closure, if any.
-    pub fn captured(&self, i: usize) -> Option<Captured> {
-        self.captured.get(&i).copied()
+    /// The by-value captures of local `i` by escaping closures, if any.
+    pub fn captured(&self, i: usize) -> Option<&Captured> {
+        self.captured.get(&i)
     }
 
-    pub fn set_captured(&mut self, i: usize, c: Option<Captured>) {
-        match c {
-            Some(c) => self.captured.insert(i, c),
-            None => self.captured.remove(&i),
-        };
+    /// Does an escaping closure that assigns local `i` hold it?
+    pub fn closure_writes(&self, i: usize) -> bool {
+        self.captured(i).is_some_and(|c| c.writes)
+    }
+
+    /// An escaping closure made at `at`, which `holder` holds, captures local `i` by value, as the
+    /// ones before it do; `writes`: it assigns the variable.
+    pub fn capture(&mut self, i: usize, at: Span, holder: Option<usize>, writes: bool) {
+        let c = self.captured.entry(i).or_insert_with(|| Captured {
+            at,
+            holders: BTreeSet::new(),
+            writes,
+        });
+        c.at = at;
+        c.holders.insert(holder);
+        c.writes |= writes;
+    }
+
+    /// Local `i` is given a value its closures don't share with it: it is another variable now.
+    pub fn forget_captured(&mut self, i: usize) -> Option<Captured> {
+        self.captured.remove(&i)
     }
 
     pub fn clear(&mut self, i: usize) {
@@ -153,23 +180,27 @@ impl State {
         }
     }
 
-    /// Local `i` left its block: nothing reads it again (its `let` sets it anew), so what is
-    /// known of it isn't carried through every branch after the block.
+    /// Local `i` left its scope: nothing reads it again (its `let` sets it anew), so what is
+    /// known of it isn't carried through every branch after the scope (`super::scopes`).
     pub fn forget(&mut self, i: usize) {
         self.clear(i);
         self.uninit.remove(&i);
+        self.captured.remove(&i);
     }
 
     /// Local `holder` left its block: captures by the closure it held no longer count.
     pub fn drop_holder(&mut self, holder: usize) {
-        self.captured.retain(|_, (_, h, _)| *h != Some(holder));
+        self.captured.retain(|_, c| {
+            c.holders.remove(&Some(holder));
+            !c.holders.is_empty()
+        });
     }
 
     /// Local `holder` was moved: the closure it held lives on somewhere unknown.
     pub fn escape_holder(&mut self, holder: usize) {
-        for (_, h, _) in self.captured.values_mut() {
-            if *h == Some(holder) {
-                *h = None;
+        for c in self.captured.values_mut() {
+            if c.holders.remove(&Some(holder)) {
+                c.holders.insert(None);
             }
         }
     }
@@ -217,7 +248,10 @@ pub(crate) fn join(a: Flow, b: Flow) -> Flow {
             }
             for (i, y) in b.captured {
                 match a.captured.get_mut(&i) {
-                    Some(x) => x.2 |= y.2,
+                    Some(x) => {
+                        x.holders.extend(y.holders);
+                        x.writes |= y.writes;
+                    }
                     None => {
                         a.captured.insert(i, y);
                     }

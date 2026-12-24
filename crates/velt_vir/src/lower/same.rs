@@ -101,7 +101,10 @@ impl FnLower<'_, '_> {
             TyKind::Option(inner, _) => inner,
             _ => ty,
         };
-        if !self.is_enum(inner) {
+        // An enum without payloads is its number, and holds no `NaN` (#5953).
+        let union = self.is_enum(inner)
+            && matches!(self.cx.kind(inner), TyKind::Adt(d, _) if !self.cx.is_c_like_enum(d));
+        if !union {
             return same;
         }
         // A union (`f64 | u8`, `f64 | string`): two values that each hold a `NaN` in a float
@@ -310,6 +313,7 @@ impl FnLower<'_, '_> {
             return self.dyn_values_same(&a, &b, ty, same);
         }
         self.note_fn_compared(ty);
+        let (a, b) = (&self.kept_env(a), &self.kept_env(b));
         let code = self.word_eq(a, b, 0);
         let env = self.word_eq(a, b, 1);
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, code, env));
@@ -410,7 +414,38 @@ impl FnLower<'_, '_> {
             return;
         }
         self.same_mode = true;
+        self.same_box(pa, pb, ty);
         self.eq_body(pa, pb, ty);
+    }
+
+    /// Before the parts of two tuples that are each one counted object are compared: one object
+    /// is itself, and a field no constructor assigned yet, which holds none, is only another
+    /// such field. Returns there, and goes on where both have parts to compare.
+    fn same_box(&mut self, pa: crate::vir::Local, pb: crate::vir::Local, ty: TyId) {
+        if !matches!(self.cx.kind(ty), TyKind::Tuple(_)) || self.cx.ty(ty) != Ty::Ptr {
+            return;
+        }
+        let word = |p| {
+            let at = Place {
+                local: p,
+                proj: vec![Proj::Deref(Ty::Ptr)],
+            };
+            Operand::Copy(at)
+        };
+        let null = || super::cint(0, Ty::Ptr);
+        for (x, y, same) in [
+            (word(pa), word(pb), true),
+            (word(pa), null(), false),
+            (word(pb), null(), false),
+        ] {
+            let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, x, y));
+            let (done, next) = (self.new_block(), self.new_block());
+            self.branch(eq, done, next);
+            self.switch_to(done);
+            let r = Operand::Const(Const::Bool(same), Ty::Bool);
+            self.terminate(crate::vir::Terminator::Return(r));
+            self.switch_to(next);
+        }
     }
 
     /// `Glue::BitsEq`: a `struct` value's fields by content (strings by text, objects inside by
@@ -492,7 +527,7 @@ impl super::Cx<'_> {
             return false;
         };
         self.hir
-            .impls
+            .all_impls()
             .iter()
             .any(|imp| imp.iface == *iface && self.value_struct(imp.ty))
     }

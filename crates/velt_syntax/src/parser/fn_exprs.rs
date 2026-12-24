@@ -60,7 +60,7 @@ impl<'a> Parser<'a> {
             let mut sig = self.parse_sig_rest(lo, name, is_async, true)?;
             sig.this_param = None;
             let this_param = self.this_param.take();
-            let body = self.parse_fn_body()?;
+            let body = self.parse_body_of(false)?;
             if in_object && this_param.is_none() {
                 self.method_this_param(lo, &mut sig.params, &body);
             }
@@ -79,7 +79,7 @@ impl<'a> Parser<'a> {
         } else {
             (None, None)
         };
-        let body = self.parse_fn_body()?;
+        let body = self.parse_body_of(false)?;
         if !name.name.is_empty() {
             self.no_own_name(&name, &body);
             let span = self.span_from(lo);

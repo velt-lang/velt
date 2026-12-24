@@ -240,7 +240,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             PassMode::Borrow | PassMode::BorrowMut if matches!(vt, Ty::Agg(_)) => {
                 Operand::Copy(Place::local(l))
             }
-            PassMode::Owned if borrowed && self.cx.needs_drop(ty) => self.share_value(value, ty),
+            PassMode::Owned if borrowed && self.cx.tracked(ty) => self.share_value(value, ty),
             PassMode::Copy => self.capture_copy(value, ty),
             _ => value,
         }

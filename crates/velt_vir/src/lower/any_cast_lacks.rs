@@ -132,7 +132,7 @@ impl Cx<'_> {
                 return Some(format!("this program compares objects of type `{name}` by identity, where the copy is another object"));
             }
         }
-        self.facts.any_identity.then(|| {
+        self.facts.any_identity.get().then(|| {
             "this program compares values held as `any` by identity, where the copy is another object".to_string()
         })
     }
@@ -187,7 +187,7 @@ impl FnLower<'_, '_> {
             self.cx.inst.written.insert(t);
             // A part of a tuple or an object the value assigned may replace, of a type with type
             // parameters (velt_sema `replaced_holders`): this instance's is counted too.
-            if t != base.ty && self.cx.hir.counted_objects.contains(&base.ty) {
+            if t != base.ty && self.cx.hir.counted_objects().contains(&base.ty) {
                 self.cx.note_tuple_copy(t);
                 self.cx.note_share(t);
             }
@@ -228,7 +228,7 @@ impl FnLower<'_, '_> {
         // member may: the run-time conversion, through the member slots, reads it from std's
         // table of added properties (any_added_props.rs).
         let added = |n: &String| {
-            self.cx.hir.dyn_members.is_some() && self.cx.hir.added_keys.binary_search(n).is_ok()
+            self.cx.hir.dyn_members().is_some() && self.cx.hir.added_keys().sorted_has(n)
         };
         let missing: Vec<(String, bool)> = (t.fields.iter())
             .filter(|m| !m.name.starts_with('#'))
@@ -250,7 +250,7 @@ impl FnLower<'_, '_> {
                     return CastLack::Refuse(name.clone());
                 }
             }
-            if self.cx.hir.dyn_members.is_some() {
+            if self.cx.hir.dyn_members().is_some() {
                 // The run-time conversion has the member slots, getters' too (module docs).
                 return CastLack::Runtime;
             }
@@ -277,7 +277,7 @@ impl FnLower<'_, '_> {
         if let Some((name, _)) = missing.iter().find(|(_, optional)| !optional) {
             return CastLack::Refuse(name.clone());
         }
-        if self.cx.hir.dyn_members.is_some() && !self.cx.is_function_object(from) {
+        if self.cx.hir.dyn_members().is_some() && !self.cx.is_function_object(from) {
             // The run-time conversion has the member slots it builds the target from.
             return CastLack::Runtime;
         }
@@ -293,7 +293,7 @@ impl FnLower<'_, '_> {
     /// be)?
     fn class_has(&mut self, d: DefId, name: &str, fields: bool) -> bool {
         let related = |lw: &Self, s: DefId| s == d || lw.cx.extends(s, d) || lw.cx.extends(d, s);
-        for i in 0..self.cx.hir.defs.len() {
+        for i in 0..self.cx.hir.all_defs().len() {
             let s = DefId(i as u32);
             match self.cx.hir.def(s) {
                 hir::Def::Adt(a) if a.kind == hir::AdtKind::Class => {
@@ -339,7 +339,7 @@ impl FnLower<'_, '_> {
             return None;
         }
         let mut chain = vec![];
-        for i in 0..self.cx.hir.defs.len() {
+        for i in 0..self.cx.hir.all_defs().len() {
             let s = DefId(i as u32);
             let hir::Def::Fn(f) = self.cx.hir.def(s) else {
                 continue;

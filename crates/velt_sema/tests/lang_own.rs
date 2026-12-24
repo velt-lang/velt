@@ -24,13 +24,13 @@ const BASE: &str =
 
 #[test]
 fn a_subclass_member_of_the_name_overrides_nothing() {
-    // Members TypeScript accepts (the type narrowed from the base's), which Velt would reject
-    // for their signature if they were overrides.
+    // Members of another type than the base's, rejected for their signature if they were
+    // overrides (`without_own_the_subclass_member_overrides`).
     for sub in [
-        "class Sub extends Base { get v(): string { return \"sub\"; } }",
-        "class Sub extends Base { override get v(): string { return \"sub\"; } }",
-        "class Sub extends Base { get v(): string { return \"sub\"; }\n  set v(x: string | undefined) {} }",
-        "class Mid extends Base {}\nclass Sub extends Mid { override get v(): string { return \"sub\"; } }",
+        "class Sub extends Base { get v(): number { return 1; } }",
+        "class Sub extends Base { override get v(): number { return 1; } }",
+        "class Sub extends Base { get v(): number { return 1; }\n  set v(x: number) {} }",
+        "class Mid extends Base {}\nclass Sub extends Mid { override get v(): number { return 1; } }",
     ] {
         let src = format!("{BASE}{sub}\nfunction main() {{ const s: string | undefined = new Sub().v; console.log(s); }}");
         let d = std_check(&src);
@@ -40,7 +40,7 @@ fn a_subclass_member_of_the_name_overrides_nothing() {
 
 #[test]
 fn without_own_the_subclass_member_overrides() {
-    let src = "class Base {\n  get v(): string | undefined { return \"base\"; }\n}\nclass Sub extends Base { get v(): string { return \"sub\"; } }\nfunction main() { console.log(new Sub().v); }";
+    let src = "class Base {\n  get v(): string | undefined { return \"base\"; }\n}\nclass Sub extends Base { get v(): number { return 1; } }\nfunction main() { console.log(new Sub().v); }";
     let d = std_check(src);
     assert!(d.contains("does not have the same signature"), "{d}");
 }

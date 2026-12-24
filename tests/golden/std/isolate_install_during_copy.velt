@@ -1,0 +1,42 @@
+// check: only with VELT_THREADS=4
+// An install while a worker makes its copy of module state (#5224): the copy has begun, so the
+// install is refused with the install's own message, and the snapshot the copy reads stays. A
+// class's own `clone()`, which the copy calls, holds the worker's copy open until `main` has
+// tried to install (the snapshot's copy, the first call, goes through at once). It reaches the
+// atomics through its fields: module state is what the copy is making.
+import { installOnWorkers, workerCount } from "velt/task";
+
+class Slow {
+  calls: Shared<Atomic<i64>> = shared(new Atomic<i64>(0));
+  gate: Shared<Atomic<i64>> = shared(new Atomic<i64>(0));
+
+  clone(): Slow {
+    const copy = new Slow();
+    copy.calls = this.calls;
+    copy.gate = this.gate;
+    if (this.calls.add(1) === 1) {
+      // The worker's copy: `main` may install now.
+      this.gate.store(1);
+      while (this.gate.load() !== 2) {}
+    }
+    return copy;
+  }
+
+  [Symbol.dispose]() {}
+}
+
+const slow = new Slow();
+
+async function main() {
+  const gate = slow.gate;
+  const a = installOnWorkers((k: number): number => k + 1);
+  const p = a.spawnOn(workerCount() - 1, async (f: (k: number) => number): Promise<number> => f(1));
+  while (gate.load() !== 1) {
+    await yieldNow();
+  }
+  const b = installOnWorkers((k: number): number => k * 2);
+  gate.store(2);
+  console.log(await p, b !== null);
+}
+
+await main();

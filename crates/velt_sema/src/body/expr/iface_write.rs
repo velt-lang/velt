@@ -83,7 +83,8 @@ impl FnCx<'_, '_> {
                 part: false,
             });
         }
-        None
+        // `A extends Add | Undo`: a member both have.
+        self.union_bound_field(t, name)
     }
 
     /// The types the bounds of the type parameters among intersection `t`'s parts give member

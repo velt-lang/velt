@@ -31,7 +31,10 @@ impl Value {
             (Value::F64(x), Ty::I32) => Some(Lit::I32(x as i32)),
             (Value::F64(x), Ty::U32) => Some(Lit::U32(x as u32)),
             (Value::F64(x), Ty::F32) => Some(Lit::F32(x as f32)),
-            (_, Ty::Bool) => None,
+            (
+                _,
+                Ty::Bool | Ty::Vec(_) | Ty::Ints(_) | Ty::Bools(_) | Ty::Mat(_) | Ty::Struct(_),
+            ) => None,
         }
     }
 
@@ -111,7 +114,8 @@ impl Builder<'_, '_> {
                         Value::F64(x) => x,
                     })),
                     // The wide types an index passes through.
-                    TyKind::Int(IntTy::USize | IntTy::I64) => x.whole().map(Value::Wide),
+                    TyKind::Int(IntTy::I64) => x.whole().map(Value::Wide),
+                    TyKind::Int(IntTy::USize) => x.whole().filter(|n| *n >= 0).map(Value::Wide),
                     _ => None,
                 }
             }
@@ -119,6 +123,65 @@ impl Builder<'_, '_> {
                 Some(DefInfo::Global(g)) if !g.mutable => {
                     let init = g.init.clone()?;
                     self.value(&init)
+                }
+                _ => None,
+            },
+            H::Field { base, index, .. } => {
+                let member = self.member(base, *index)?;
+                self.value(&member)
+            }
+            H::Variant { def, variant, .. } => self.enum_number(*def, *variant),
+            _ => None,
+        }
+    }
+
+    /// Field `index` of `base`, a constant of the module that is an object or a struct written out,
+    /// or a field of one. Not of an object the program does more with than read its fields: it may
+    /// change, and the module keeps it for that (`crate::kept_consts`).
+    fn member(&self, base: &hir::Expr, index: u32) -> Option<hir::Expr> {
+        let object = match &base.kind {
+            H::Global(d) => match self.cx.info.get(d.0 as usize) {
+                Some(DefInfo::Global(g)) if !g.mutable => {
+                    let fixed = !g.stored || self.cx.declared_struct(g.ty);
+                    g.init.clone().filter(|_| fixed)?
+                }
+                _ => return None,
+            },
+            H::Field { base, index, .. } => self.member(base, *index)?,
+            _ => return None,
+        };
+        match object.kind {
+            H::AdtLit {
+                fields,
+                spread: None,
+                ..
+            } => fields.into_iter().nth(index as usize),
+            _ => None,
+        }
+    }
+
+    /// The number of a member of an enum of numbers.
+    fn enum_number(&self, def: DefId, variant: u32) -> Option<Value> {
+        let v = self.cx.enum_info(def)?.variants.get(variant as usize)?;
+        let number = v.str_value.is_none() && v.payload.is_empty();
+        number.then_some(Value::Wide(v.discriminant.into()))
+    }
+
+    /// The constant of the module `e` is a field of, an object written out that the program may
+    /// change, and where it is declared.
+    pub(super) fn changing_constant(&self, e: &hir::Expr) -> Option<(String, Span)> {
+        match &e.kind {
+            H::Field { base, .. } => self.changing_constant(base),
+            H::Global(d) => match self.cx.info.get(d.0 as usize) {
+                Some(DefInfo::Global(g)) if !g.mutable && g.stored => {
+                    let written = matches!(
+                        g.init,
+                        Some(hir::Expr {
+                            kind: H::AdtLit { .. },
+                            ..
+                        })
+                    );
+                    written.then(|| (g.name.clone(), g.span))
                 }
                 _ => None,
             },
@@ -218,10 +281,10 @@ impl Builder<'_, '_> {
         Ok(ConstId(self.program.consts.len() - 1))
     }
 
-    fn not_written_out(&mut self, name: &str, span: Span) -> Reported {
+    pub(super) fn not_written_out(&mut self, name: &str, span: Span) -> Reported {
         let does = format!("reads `{name}`, whose value isn't written out");
         self.refuse_with(&does, span, |d| {
-            d.with_note("a constant it reads is a number, a `bool` or an array of them, of literals and other constants")
+            d.with_note("a constant it reads is a number, a `bool`, a struct or an array of numbers or `bool`s, of literals and other constants")
         })
     }
 

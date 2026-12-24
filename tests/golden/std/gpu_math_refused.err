@@ -1,0 +1,19 @@
+gpu_math_refused.velt:6:10: error: `cubed` calls `Math.cbrt`: this can't run on the graphics card
+  = note: a graphics card has no function for it
+  = note: `cubed` is marked `@gpu`
+
+gpu_math_refused.velt:11:10: error: `drawn` calls `Math.random`: this can't run on the graphics card
+  = note: a graphics card has no function for it
+  = note: `drawn` is marked `@gpu`
+
+gpu_math_refused.velt:16:10: error: `rooted` calls `Math.sqrt` with a `number`, an `f64`: this can't run on the graphics card
+  = note: with `f32`s alone, and number literals beside them, it gives an `f32`
+  = note: `rooted` is marked `@gpu`
+
+gpu_math_refused.velt:21:10: error: `nearly` calls `Math.expm1`: this can't run on the graphics card
+  = note: a graphics card has no function for it
+  = note: `nearly` is marked `@gpu`
+
+gpu_math_refused.velt:26:10: error: `digits` calls `Math.log10`: this can't run on the graphics card
+  = note: a graphics card has no function for it
+  = note: `digits` is marked `@gpu`

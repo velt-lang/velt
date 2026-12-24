@@ -25,6 +25,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId};
 
+use super::whole::Whole;
 use super::{ice, Cx};
 
 /// std's definitions by qualified name, and the modules they come from.
@@ -66,10 +67,10 @@ fn unlisted_method(name: &str, item: &str) {
 
 impl<'h> Cx<'h> {
     fn std_defs(&self) -> &StdDefs<'h> {
-        let hir: &'h hir::Program = self.hir;
+        let hir: Whole<'h> = self.hir;
         self.prelude_defs.get_or_init(|| {
             let mut defs = StdDefs::default();
-            for (i, d) in hir.defs.iter().enumerate() {
+            for (i, d) in hir.all_defs().iter().enumerate() {
                 let name = match d {
                     hir::Def::Fn(f) => f.name.as_str(),
                     hir::Def::Adt(a) if !a.absent => a.name.as_str(),
@@ -99,11 +100,19 @@ impl<'h> Cx<'h> {
     /// if the program has one. Lowering asks for a hook through [`Self::std_hook`],
     /// [`Self::std_hook_if_loaded`] or [`Self::std_hook_live`], which say what its absence means.
     fn prelude_def(&self, name: &str) -> Option<DefId> {
+        crate::lower::record::answer("std_def", name, || self.find_prelude_def(name))
+    }
+
+    fn find_prelude_def(&self, name: &str) -> Option<DefId> {
         self.std_defs().by_name.get(name).copied()
     }
 
     /// Does the program load the module of the qualified name `name`?
     fn std_module_loaded(&self, name: &str) -> bool {
+        crate::lower::record::answer("std_module", name, || self.find_std_module_loaded(name))
+    }
+
+    fn find_std_module_loaded(&self, name: &str) -> bool {
         let module = name.split_once("::").map_or(name, |(m, _)| m);
         self.std_defs().modules.contains(module)
     }
@@ -182,6 +191,6 @@ impl<'h> Cx<'h> {
     /// [`Self::std_hook_if_loaded`], and `None` too where sema left it unchecked.
     pub(super) fn std_hook_live(&self, name: &str) -> Option<DefId> {
         self.std_hook_if_loaded(name)
-            .filter(|d| !self.hir.unchecked.contains(d))
+            .filter(|d| !self.hir.unchecked().contains(d))
     }
 }

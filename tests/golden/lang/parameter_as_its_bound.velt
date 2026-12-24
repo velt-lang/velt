@@ -1,0 +1,99 @@
+// A value of a type parameter is assignable to what the parameter is bounded by: `K extends keyof
+// M` where a `keyof M` is expected, and the same for a nullable bound and another parameter
+// (#5819).
+class Bus<M extends Record<string, any>> {
+  private listeners = new Map<keyof M, ((e: any) => void)[]>();
+  on<K extends keyof M>(key: K, listener: (e: M[K]) => void): this {
+    const list = this.listeners.get(key) ?? [];
+    list.push(listener);
+    this.listeners.set(key, list);
+    return this;
+  }
+  off<K extends keyof M>(key: K): boolean {
+    return this.listeners.delete(key);
+  }
+  emit<K extends keyof M>(key: K, event: M[K]): number {
+    const list = this.listeners.get(key);
+    if (!list) return 0;
+    for (const l of list) l(event);
+    return list.length;
+  }
+  names(): (keyof M)[] {
+    return [...this.listeners.keys()];
+  }
+}
+type Events = { click: { x: number }; key: string };
+const bus = new Bus<Events>();
+bus.on("click", (e) => console.log("click", e.x)).on("click", (e) => console.log("again", e.x + 1));
+bus.on("key", (s) => console.log(s.toUpperCase()));
+console.log(bus.emit("click", { x: 3 }), bus.emit("key", "q"), bus.names());
+console.log(bus.off("key"), bus.emit("key", "z"), bus.names());
+
+const rec = { a: 1, b: "x", c: true };
+type Rec = typeof rec;
+
+function result<M extends object, K extends keyof M>(m: M, k: K): keyof M {
+  return k;
+}
+console.log(result(rec, "b"), result(rec, "b") === "b");
+
+function uses<M extends object, K extends keyof M>(m: M, k: K, other: keyof M): void {
+  const takes = (x: keyof M): keyof M => x;
+  let x: keyof M = other;
+  x = k;
+  const field: { key: keyof M } = { key: k };
+  field.key = takes(k);
+  const maybe: keyof M | undefined = k;
+  const list: (keyof M)[] = [k, other];
+  list.push(k);
+  const set = new Set<keyof M>([k]);
+  set.add(k).add(other);
+  console.log(x, field.key, maybe, list, set.size, list.includes(k), list.indexOf(k));
+  console.log(x === k, k === other, list.filter((y) => y === k).length, true ? k : other);
+}
+uses(rec, "a", "c");
+
+const arrow = <M extends object, K extends keyof M>(m: M, k: K): (() => keyof M) => () => k;
+console.log(arrow(rec, "c")());
+async function later<M extends object, K extends keyof M>(m: M, k: K): Promise<keyof M> {
+  await null;
+  return k;
+}
+console.log(await later(rec, "a"));
+
+// Through another parameter, and from one to it.
+function chain<M extends object, J extends keyof M, K extends J>(m: M, j: J, k: K): (keyof M)[] {
+  const x: J = k;
+  return [j, k, x];
+}
+console.log(chain<Rec, "a" | "b", "a">(rec, "b", "a"));
+function narrower<A extends string, B extends A>(a: A, b: B): A[] {
+  return [a, b];
+}
+console.log(narrower<string, "p">("q", "p"));
+
+type Key<M> = keyof M;
+function named<M extends object, K extends Key<M>>(m: M, k: K): Key<M> {
+  return k;
+}
+console.log(named(rec, "a"));
+
+// Nullable bounds, also where a wider type is expected.
+function text<K extends string | null>(k: K): string | null {
+  return k;
+}
+console.log(text("t"), text(null));
+function wider<K extends number | undefined>(k: K): number | string | undefined {
+  return k;
+}
+console.log(wider(4), wider(undefined));
+class Box {
+  constructor(public n: number) {}
+}
+function box<K extends Box | null>(k: K): Box | null {
+  return k;
+}
+const b = new Box(1);
+const same = box(b);
+if (same) same.n = 7;
+console.log(b.n, same === b, box(null));

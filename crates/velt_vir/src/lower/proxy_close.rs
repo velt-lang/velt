@@ -40,14 +40,14 @@ impl Cx<'_> {
     pub(super) fn close_proxies(&mut self, next: &mut Boxing) {
         // The pairs of `Program::object_views` make their types hold a view; any conversion does
         // where the program makes proxies of its own.
-        let anywhere = self.facts.proxy_new || self.hir.nothing_slots;
+        let anywhere = self.facts.proxy_new.get() || self.hir.nothing_slots();
         let views = self.object_view_pairs();
         if !anywhere && views.is_empty() {
             return;
         }
         next.proxies_anywhere |= anywhere;
         if next.proxy_class.get().is_none() {
-            let class = (0..self.hir.defs.len() as u32)
+            let class = (0..self.hir.all_defs().len() as u32)
                 .map(DefId)
                 .find(|d| matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == PRELUDE_PROXY));
             next.proxy_class.set(class);

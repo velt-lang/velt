@@ -218,23 +218,7 @@ impl FnCx<'_, '_> {
         let rest_of = self.intrinsic(hir::Intrinsic::RestOf, vec![borrow(self)], o_ty, span);
         let callee = synth(ast::ExprKind::Ident(oname), span);
         let shape = Shape::of(fixed, false);
-        let arrow = wrapper(callee.clone(), shape, &shape.same(), false, span);
-        let mut all = self.closure(&arrow, Some(exp), true);
-        self.mark_converts(&mut all, from, exp);
-        let spread = Shape::of(1, true);
-        let entry_arrow = wrapper(callee, spread, &spread.same(), false, span);
-        let entry = match all.kind {
-            hir::ExprKind::Closure(wd) => {
-                let entry_ty = self.entry_type(all.ty);
-                self.trial_entry(&entry_arrow, entry_ty, wd, None, true)
-            }
-            _ => None,
-        };
-        let wrapped = match entry {
-            Some(e) => hir::FnWrapped::HiddenLocal(o, e),
-            None => hir::FnWrapped::Local(o),
-        };
-        self.mark_wraps(&mut all, wrapped);
+        let all = self.wrapper_with_entry(callee, o, (from, exp), shape, span);
         self.pop_scope();
         let then = self.let_then(o, rest_of, all, span);
         // Any other function: the wrapper `other` makes of it.
@@ -257,6 +241,62 @@ impl FnCx<'_, '_> {
         let mut v = v;
         self.force_move(&mut v);
         Ok(self.let_then(held, v, pick, span))
+    }
+
+    /// `(p…) => o(p…)` of function type `exp` and shape `shape`, `callee` naming local `o`, the
+    /// rest function or entry of a value of type `from`: a wrapper with the entry `(...#args) =>
+    /// o(...#args)`, which passes on every argument of a call through `any` or a wider type.
+    pub(super) fn wrapper_with_entry(
+        &mut self,
+        callee: ast::Expr,
+        o: hir::LocalId,
+        (from, exp): (TyId, TyId),
+        shape: Shape,
+        span: Span,
+    ) -> hir::Expr {
+        let arrow = wrapper(callee.clone(), shape, &shape.same(), false, span);
+        let mut all = self.closure(&arrow, Some(exp), true);
+        self.mark_converts(&mut all, from, exp);
+        let spread = Shape::of(1, true);
+        let entry_arrow = wrapper(callee, spread, &spread.same(), false, span);
+        let entry = match all.kind {
+            hir::ExprKind::Closure(wd) => {
+                let entry_ty = self.entry_type(all.ty);
+                self.trial_entry(&entry_arrow, entry_ty, wd, None, true)
+            }
+            _ => None,
+        };
+        let wrapped = match entry {
+            Some(e) => hir::FnWrapped::HiddenLocal(o, e),
+            None => hir::FnWrapped::Local(o),
+        };
+        self.mark_wraps(&mut all, wrapped);
+        all
+    }
+
+    /// The rest entry of closure `w`, which calls `held`, a local holding an `any`, with the
+    /// arguments its type lists: `(...#args) => held(...#args)`, so a widening passes every
+    /// argument on to the function held, as Node does. Made for the conversions lowering makes
+    /// inside others (`dynamic_fn_views`), where the program widens a value of its type (`dyn_fn.widened`); `None` elsewhere.
+    pub(super) fn dynamic_entry(&mut self, held: &ast::Ident, w: &hir::Expr) -> Option<DefId> {
+        let hir::ExprKind::Closure(wd) = w.kind else {
+            return None;
+        };
+        let widened = self.dyn_fn.widened.clone();
+        if !self.settled(w.ty) || !self.cx.widens_fn(&widened, w.ty) {
+            return None;
+        }
+        let callee = synth(ast::ExprKind::Ident(held.clone()), w.span);
+        let spread = Shape::of(1, true);
+        let arrow = wrapper(callee, spread, &spread.same(), false, w.span);
+        let entry_ty = self.entry_type(w.ty);
+        let outer = std::mem::replace(&mut self.dyn_fn.forwarding, true);
+        let entry = self.trial_entry(&arrow, entry_ty, wd, None, true);
+        self.dyn_fn.forwarding = outer;
+        // It throws what the closure does.
+        self.cx.dynamic_fn_closures.extend(entry);
+        self.dyn_fn.entered = entry.is_some();
+        entry
     }
 
     /// `(...args: unknown[]) => R`, of function type `t`'s result and error set.

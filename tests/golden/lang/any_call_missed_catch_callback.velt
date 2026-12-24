@@ -1,0 +1,43 @@
+// A `catch` that misses what a function called through `any` throws is named at compile time
+// (#5629). The `catch` is around a call that runs the function in a callback, handed on once.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check };
+
+interface Failure {
+  reason(): string;
+}
+
+class Large implements Failure {
+  reason(): string {
+    return "large";
+  }
+}
+
+function via(x: number): number throws Failure {
+  if (x > 10) {
+    const f: Failure = new Large();
+    throw f;
+  }
+  return table.check(x) as number;
+}
+
+function run(f: () => number): number {
+  return f();
+}
+
+function twice(f: () => number): number {
+  return run(f) + run(f);
+}
+
+try {
+  console.log(twice(() => via(1)));
+  twice(() => via(11));
+} catch (e) {
+  console.log("caught", e.reason());
+}

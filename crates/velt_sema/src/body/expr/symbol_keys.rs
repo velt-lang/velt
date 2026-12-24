@@ -239,7 +239,7 @@ impl FnCx<'_, '_> {
         let members = self.cx.union_members(sty).unwrap_or_else(|| vec![sty]);
         // The members a test narrowed the operand to (`typeof o === "object" && "k" in o`):
         // the others cannot be there, and are not asked about.
-        let live = self.narrowed_variants(&s);
+        let live = self.typed_variants(&s);
         let dead = |v: usize| live.as_ref().is_some_and(|vs| !vs.contains(&(v as u32)));
         let mut found = Vec::with_capacity(members.len());
         for (v, &m) in members.iter().enumerate() {
@@ -262,6 +262,8 @@ impl FnCx<'_, '_> {
             if dead(v) {
                 continue;
             }
+            // A field a subclass only declares (`declare x?: T`) is there once it is assigned.
+            let (held, by_value) = self.held_in(p, held, key.name());
             if *p == Presence::No {
                 if let InKey::Str(k) = &key {
                     // A copy made for a narrower object type lacks the original's other fields.
@@ -277,7 +279,7 @@ impl FnCx<'_, '_> {
             // A key the program adds with `defineProperty` (added_props.rs): asked at run time.
             let added = *p == Presence::No && self.may_be_added(m, &key);
             let (pat, body) = match p {
-                Presence::No if held.is_empty() && !added => continue,
+                Presence::No if held.is_empty() && !added && !by_value => continue,
                 Presence::Yes => {
                     let wild = self.pat(P::Wildcard, m, span);
                     (wild, self.mk(H::Lit(hir::Lit::Bool(true)), b, span))
@@ -287,8 +289,13 @@ impl FnCx<'_, '_> {
                     let bind = self.pat(P::Binding(l, mode), m, span);
                     let obj = self.mk(H::Local(l, hir::UseMode::Borrow), m, span);
                     let test = match p {
+                        _ if by_value => self.added_in(obj, key.name(), span),
                         Presence::No if added => self.added_in(obj, key.name(), span),
                         Presence::Optional(flag) => self.present_test(obj, key.name(), *flag, span),
+                        Presence::Entry if self.is_function_value(m) => {
+                            self.cx.fn_key_tests.push((key.name().to_string(), span));
+                            self.added_in(obj, key.name(), span)
+                        }
                         Presence::Entry => {
                             let lit = ast::Expr {
                                 id: ast::NodeId(u32::MAX),
@@ -360,6 +367,23 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, b, span)
+    }
+
+    /// Of the classes `held` that have `key` (`in_test`) in a type where it is `p`: those whose
+    /// instances always have it, and whether the value has to be asked for the key (as an `any`
+    /// is): an instance of one of them has it only while it is assigned, which the test of `p`
+    /// doesn't tell. (It does for a field of the type itself, declared in all of them.)
+    fn held_in<'a>(&self, p: &Presence, held: &'a [DefId], key: &str) -> (&'a [DefId], bool) {
+        let assigned = |&d: &DefId| {
+            let a = self.cx.adt(d);
+            let mut fields = a.into_iter().flat_map(|a| &a.fields);
+            fields.any(|f| f.name == key && f.declared_only)
+        };
+        match held.iter().filter(|d| assigned(d)).count() {
+            0 => (held, false),
+            n if n == held.len() && matches!(p, Presence::Optional(_)) => (&[], false),
+            _ => (&[], true),
+        }
     }
 
     /// `test`, or `true` when the value bound to `l` (type `t`) is an instance of one of the

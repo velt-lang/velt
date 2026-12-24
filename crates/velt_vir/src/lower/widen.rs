@@ -5,7 +5,7 @@
 //! a value into `any`.
 //! Unions built by substituting into generic unions may nest; members are found recursively.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower};
@@ -47,7 +47,7 @@ impl FnLower<'_, '_> {
         // conversion to `any` is (`throw(e: any)` of a generator, a `try` that throws an
         // `AppErr` and an `any`).
         if self.cx.is_dynamic(to) && !self.cx.is_dynamic(from) {
-            if let Some(i) = self.cx.hir.any_impl {
+            if let Some(i) = self.cx.hir.any_impl() {
                 // Owned by the caller: not a temporary of the statement. An error sema would
                 // unpack on its way into `any` (the `LoadError | null` of a promise one
                 // `reject(null)` also rejects) is its payload or its `null`, as an `any` assigned
@@ -70,7 +70,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The variant of union `u` that can hold an error of type `m`: `m` itself, a union member
-    /// containing it, or a base class of it.
+    /// containing it, a base class of it, or its class at other type arguments.
     pub(super) fn member_variant(&mut self, u: TyId, m: TyId) -> Option<u32> {
         let n = self.union_len(u);
         let members: Vec<TyId> = (0..n).map(|k| self.cx.variant_tys(u, k)[0]).collect();
@@ -87,10 +87,24 @@ impl FnLower<'_, '_> {
             return None;
         }
         let bases = self.cx.bases_of(m);
-        members
+        if let Some(k) = members.iter().position(|p| bases.contains(p)) {
+            return Some(k as u32);
+        }
+        // `m`'s class at other type arguments: what a function that calls itself at a growing
+        // type argument throws, behind a test no such instance passes (#1251; velt_sema
+        // throws/infer.rs). Never thrown, and taken as a class alone is ([`Self::widen_error`]).
+        let class = self.error_class(m)?;
+        let same = members
             .iter()
-            .position(|p| bases.contains(p))
-            .map(|k| k as u32)
+            .position(|&p| self.error_class(p) == Some(class));
+        same.map(|k| k as u32)
+    }
+
+    fn error_class(&mut self, t: TyId) -> Option<DefId> {
+        match self.cx.kind(t) {
+            TyKind::Adt(d, _) if self.cx.is_class(t) => Some(d),
+            _ => None,
+        }
     }
 
     /// The variant of union `u` that holds `any` / `unknown`, if one does.

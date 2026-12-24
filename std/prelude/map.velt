@@ -16,11 +16,11 @@ import {
   MAP_AT,
   MAP_CURSOR,
   MAP_ENTRY_AT,
-  MAP_IS_NULL_PROTO,
+  MAP_IS_MARKED,
   MAP_KEY_AT,
   MAP_LIVE_AT,
   MAP_LIVE_POSITIONS,
-  MAP_MARK_NULL_PROTO,
+  MAP_MARK,
   MAP_NEWEST_KEY_DIGIT,
   MAP_VALUE_AT,
 } from "velt/lang/hooks/keys";
@@ -54,7 +54,7 @@ import { MapCursor } from "velt/lang/map/cursor";
 import { mapStep } from "velt/lang/map/place";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
-import { COMPACT_MIN_DEAD, FIB, INITIAL_SLOTS, NULL_PROTO, POS_MASK } from "velt/lang/map/layout";
+import { COMPACT_MIN_DEAD, FIB, INITIAL_SLOTS, POS_MASK } from "velt/lang/map/layout";
 
 /**
  * A collection of key/value pairs that remembers insertion order, with JS `Map` semantics:
@@ -95,7 +95,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * the map shares their keys and values, like JS. `new Map(iterable)` also takes any iterable
    * of pairs (a generator, another map), which the compiler collects into an array first.
    */
-  constructor(entries: [K, V][] = []) {
+  constructor(entries: readonly (readonly [K, V])[] = []) {
     for (const [k, v] of entries) {
       this.set(k, v);
     }
@@ -286,14 +286,14 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     return new MapIterator<K>(keyWalk(share(this)), this[MAP_CURSOR]());
   }
 
-  /** Marks this map as a prototype-less record's entries (`Object.create(null)`). */
-  [MAP_MARK_NULL_PROTO]() {
-    this.edits = this.edits | NULL_PROTO;
+  /** Marks this map as the entries of a record that `mark` describes (`NULL_PROTO`, `DEFINES`). */
+  [MAP_MARK](mark: u64) {
+    this.edits = this.edits | mark;
   }
 
-  /** Was this map marked by `[MAP_MARK_NULL_PROTO]`? */
-  [MAP_IS_NULL_PROTO](): bool {
-    return (this.edits & NULL_PROTO) != 0;
+  /** Was this map marked with one of `marks`? */
+  [MAP_IS_MARKED](marks: u64): bool {
+    return (this.edits & marks) != 0;
   }
 
   /**

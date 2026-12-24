@@ -1,12 +1,20 @@
 // A closure argument that changes what it captures stays an error where the call changes it
-// too: the call would see it change under its borrow. A closure that only reads it shares it:
-// lang/closure_capture_changed_runs.velt (the call may run the closure before it returns) and
-// lang/stored_closure_captures_lender.velt (the call only keeps it).
+// too and may run the closure: the call would see it change under its borrow. A closure that only
+// reads it shares it: lang/closure_capture_changed_runs.velt; a call that only keeps the closure
+// takes one that changes it: lang/closure_stored_in_own_field.velt.
 
 type Hook = () => number;
 
+function runAndKeep(hooks: Hook[], f: Hook): void {
+  for (const h of hooks) {
+    h();
+  }
+  f();
+  hooks.push(f);
+}
+
 function changes(hooks: Hook[]): void {
-  hooks.push(() => {
+  runAndKeep(hooks, () => {
     hooks.pop();
     return 0;
   });

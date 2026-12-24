@@ -1,0 +1,217 @@
+// A write or a `delete` that a proxy's trap refuses by answering `false` is Node's `TypeError`, which
+// reaches the `catch` of a caller (#5474): from functions, methods, accessors, closures, async
+// functions and generators, through `finally` and a rethrow.
+type R = Record<string, number>;
+
+let ans = false;
+const r =
+  new Proxy({ a: 1, b: 2 } as R, {
+    get(t: any, k: string | symbol): any {
+      if (k === "boom") {
+        throw new RangeError("get " + String(k));
+      }
+      return t[k];
+    },
+    set(t: any, k: string | symbol, v: any): boolean {
+      return ans;
+    },
+  }) as R;
+
+function t(n: string, f: () => void): void {
+  try {
+    f();
+    console.log(n, "no");
+  } catch (e) {
+    console.log(n, (e as Error).name, (e as Error).message);
+  }
+}
+
+function ap<T, U>(x: T, f: (x: T) => U): U {
+  return f(x);
+}
+
+function mkw(x: R): (v: number) => void {
+  const w: (v: number) => void = (v) => {
+    x.a = v;
+  };
+  return w;
+}
+
+function mkr(x: R): () => number {
+  const g: () => number = () => x.boom;
+  return g;
+}
+
+t("ap", () => {
+  console.log(ap(r, (x) => x.boom + 0));
+});
+t("ap write", () => {
+  ap(r, (x) => {
+    x.a = 1;
+  });
+});
+t("held write", () => {
+  mkw(r)(1);
+});
+t("held read", () => {
+  console.log(mkr(r)());
+});
+
+interface Put {
+  put(v: number): void;
+}
+
+class D implements Put {
+  x: R;
+  constructor(x: R) {
+    this.x = x;
+  }
+  put(v: number): void {
+    this.x.a = v;
+  }
+  get w(): number {
+    return this.x.boom;
+  }
+  set w(v: number) {
+    this.x.a = v;
+  }
+  static s(x: R): void {
+    x.a = 1;
+  }
+}
+
+const d = new D(r);
+const p: Put = d;
+t("method", () => {
+  d.put(1);
+});
+t("iface", () => {
+  p.put(1);
+});
+t("getter", () => {
+  console.log(d.w);
+});
+t("setter", () => {
+  d.w = 1;
+});
+t("static", () => {
+  D.s(r);
+});
+
+async function aw(x: R): Promise<void> {
+  await Promise.resolve();
+  x.a = 5;
+}
+
+try {
+  await aw(r);
+  console.log("no");
+} catch (e) {
+  console.log("async", (e as Error).message);
+}
+await aw(r).catch((e) => {
+  console.log("catch", (e as Error).message);
+});
+await Promise.resolve(1)
+  .then((v) => {
+    r.a = v;
+  })
+  .catch((e) => {
+    console.log("then", (e as Error).message);
+  });
+
+function* gen(x: R): Generator<number> {
+  x.a = 1;
+  yield 1;
+}
+
+t("gen", () => {
+  for (const v of gen(r)) {
+    console.log(v);
+  }
+});
+t("forEach", () => {
+  [1, 2].forEach((v) => {
+    r.a = v;
+  });
+});
+t("map", () => {
+  console.log(
+    [1, 2].map((v) => {
+      r.a = v;
+      return v;
+    }),
+  );
+});
+
+function fin(x: R): string {
+  try {
+    x.a = 1;
+    return "a";
+  } finally {
+    console.log("finally");
+  }
+}
+
+t("finally", () => {
+  console.log(fin(r));
+});
+
+function re(x: R): void {
+  try {
+    x.a = 1;
+  } catch (e) {
+    throw e;
+  }
+}
+
+t("rethrow", () => {
+  re(r);
+});
+
+function some(x: R): void {
+  try {
+    x.a = 1;
+  } catch (e) {
+    if (e instanceof RangeError) {
+      return;
+    }
+    throw e;
+  }
+}
+
+t("some", () => {
+  some(r);
+});
+t("compound", () => {
+  r.a += 1;
+});
+t("logical", () => {
+  r.zz ??= 1;
+});
+t("destruct", () => {
+  [r.a, r.b] = [1, 2];
+});
+const h: Record<string, (x: R) => void> = {
+  f: (x) => {
+    x.a = 1;
+  },
+};
+t("table", () => {
+  h.f(r);
+});
+const any: any = r;
+t("any push", () => {
+  any.a = 1;
+});
+t("reflect", () => {
+  console.log(Reflect.set(r, "a", 1));
+});
+ans = true;
+t("fine", () => {
+  r.a = 5;
+  ap(r, (x) => {
+    x.a = 1;
+  });
+  d.put(1);
+});

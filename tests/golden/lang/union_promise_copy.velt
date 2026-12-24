@@ -1,0 +1,14 @@
+// A copy of a union with a promise among its members, where the program makes no promise.
+type A = Promise<number> | number[];
+
+const o: { a: A } = { a: [1] };
+const p = { ...o };
+console.log(p.a, o.a);
+const xs: A[] = [];
+const ys = [...xs, ...xs];
+console.log(ys.length);
+
+const a: any = o;
+console.log(a.a.length);
+const none: any = [] as (string | Promise<string>)[];
+console.log(none.length);

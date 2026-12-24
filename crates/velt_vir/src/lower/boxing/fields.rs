@@ -1,0 +1,72 @@
+//! The counted types' fields by name, for what a function asked (record.rs).
+
+use super::Boxing;
+
+impl Boxing {
+    /// The place and the name of every field, for record.rs; one that is left out doesn't compile.
+    pub(in crate::lower) fn fields(&self) -> Vec<(usize, &'static str)> {
+        macro_rules! places {
+            ($($field:ident)*) => {{
+                let Boxing { $($field),* } = self;
+                vec![$((std::ptr::from_ref($field) as usize, stringify!($field))),*]
+            }};
+        }
+        places! {
+            roots
+            boxes
+            interior
+            identity_dyns
+            any_identity
+            fn_identity
+            fn_wrappers
+            rest_wrappers
+            generic_any
+            any_writes
+            any_try_writes
+            any_members
+            fn_props
+            any_has
+            shared_fns
+            cycle_walks
+            any_delete
+            array_owners
+            any_keys
+            any_reflect
+            any_number
+            contexts
+            any_applies
+            set_fns
+            any_promise_types
+            any_call_keys
+            recursive
+            transferred
+            weak_roots
+            weak
+            cycles
+            weak_object
+            dyn_types
+            env_traced
+            built_classes
+            iface_traced
+            gen_types
+            weak_envs
+            dyn_to_any
+            class_instances
+            proxy_roots
+            proxy_types
+            proxies_anywhere
+            proxy_class
+            proxy_traced
+            array_views
+            record_views
+            record_shaped
+            tuple_views
+            frozen_arrays
+            lock_values
+            lock_roots
+            lock_boxes
+            lock_exclusive
+            read_indirect
+        }
+    }
+}

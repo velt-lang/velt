@@ -207,6 +207,7 @@ impl Ctx<'_> {
             generic: true,
             record: false,
             assign: true,
+            callees: vec![],
         });
         into
     }
@@ -294,7 +295,10 @@ impl Ctx<'_> {
         // A value of a generic body converted to a dynamic type (`never_call`): at this
         // instantiation it must not hold a function with properties seen as one whose call
         // can't be made, whose box couldn't call it.
-        if let Some(part) = self.part_iface_args(to) {
+        let part = self
+            .part_iface_args(to)
+            .or_else(|| self.union_bound_args(to).filter(|_| member.is_some()));
+        if let Some(part) = part {
             let Some(member) = member else {
                 return self.ty.error;
             };
@@ -335,6 +339,7 @@ impl Ctx<'_> {
                 generic: true,
                 record: false,
                 assign: false,
+                callees: vec![],
             });
             return to;
         }

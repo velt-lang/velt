@@ -1,12 +1,25 @@
 // What `gpuCode` gives, printed for the goldens of velt/gpu: the text, then the whole value as one
 // line of JSON, with the file of each item by its name alone.
-import type { GpuCode } from "velt/gpu";
+import type { GpuCode, GpuLoop } from "velt/gpu";
 
 export function show<F>(code: GpuCode<F>): void {
   console.log(code.text);
   const items = code.items.map(
-    (i) => ({ ...i, file: i.file.replaceAll("\\", "/").split("/").at(-1) }),
+    // Where std declares its vectors is no matter of a program's.
+    (i) => ({
+      ...i,
+      file: i.file.replaceAll("\\", "/").split("/").at(-1),
+      lines: i.symbol.startsWith("velt_") ? [] : i.lines,
+    }),
   );
-  const { target, name, symbol, params, result } = code;
-  console.log(JSON.stringify({ target, name, symbol, params, result, items }));
+  const { target, name, symbol, result } = code;
+  // Few have to be uniform.
+  const params = code.params.map(({ uniform, ...rest }) => rest);
+  const loop = code.loop?.row == null ? withoutRow(code.loop) : code.loop;
+  console.log(JSON.stringify({ target, name, symbol, params, loop, result, items }));
+}
+
+/** Most loops are over one thing. */
+function withoutRow(loop: GpuLoop | null): { name: string; symbol: string; count: u32 } | null {
+  return loop == null ? null : { name: loop.name, symbol: loop.symbol, count: loop.count };
 }

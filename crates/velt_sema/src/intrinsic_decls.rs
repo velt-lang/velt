@@ -37,6 +37,8 @@ use Intrinsic as I;
 pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // any.velt
     ("anyDelete", Op(I::AnyDelete)),
+    // An `AnySet` of type `bool`: whether it was written.
+    ("anyTrySet", Op(I::AnySet)),
     ("anyPromise", Op(I::AnyPromise)),
     ("anyIsPromise", Op(I::AnyIsPromise)),
     ("holdsDynamic", Op(I::HoldsDynamic)),
@@ -88,6 +90,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("asyncGeneratorValue", Op(I::AsyncGeneratorValue)),
     ("generatorResume", Op(I::GeneratorResume)),
     ("generatorResumeWith", Op(I::GeneratorResumeWith)),
+    ("generatorClosing", Op(I::GeneratorClosing)),
+    ("generatorDispose", Op(I::GeneratorDispose)),
     ("generatorReturn", Op(I::GeneratorReturn)),
     ("generatorThrow", Op(I::GeneratorThrow)),
     ("generatorValue", Op(I::GeneratorValue)),

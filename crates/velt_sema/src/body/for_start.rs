@@ -1,24 +1,18 @@
-//! What a `for` loop's start value tells of its variable (#5591): `for (let p: N | null = h; p; p
-//! = p.next)` starts with an `N`, so its condition is true the first time, but not once the
-//! update gave `p` its next value. The facts hold in the loop only when they hold again where
-//! it goes round: `for (let i: number | undefined = 0; i < n; i = i + 1)` keeps `i` a number.
-//!
-//! A loop whose start narrows a variable that it assigns is checked with the facts first. When
-//! one is lost at the end of the update (what the body assigns and each `continue` included),
-//! that check is undone and the loop checked without them, as a `while` loop is. Any other loop
-//! is checked once.
+//! `while` and C-style `for` loops after their start: the condition, body and update, checked
+//! with what is known of the variables they assign (`loop_facts`). A `for` loop's start value
+//! tells it too (#5591): `for (let p: N | null = h; p; p = p.next)` starts with an `N`, but `p` is
+//! that only until the update gives it its next value; `for (let i: number | undefined = 0; i < n;
+//! i++)` keeps `i` a number.
 
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::assigned::{assigned_in_expr, assigned_in_stmt, Assigned};
-use super::expr::catch_kept::implies;
-use super::locals::NarrowState;
-use super::recheck::Mark;
+use super::loop_facts::{Checked, Entry, Kept};
+use super::narrow::Fact;
 use super::FnCx;
-use crate::hir::{self, LocalId};
+use crate::hir;
 
-/// A `for` loop after its start.
+/// A `for` loop after its start, or a `while` loop (without an update).
 #[derive(Clone, Copy)]
 pub(super) struct ForLoop<'a> {
     pub cond: Option<&'a ast::Expr>,
@@ -26,6 +20,8 @@ pub(super) struct ForLoop<'a> {
     pub body: &'a ast::Block,
     pub label: Option<&'a ast::Ident>,
     pub span: Span,
+    /// The whole statement.
+    pub stmt: &'a ast::Stmt,
 }
 
 /// Its checked parts.
@@ -34,85 +30,61 @@ pub(super) struct ForParts {
     pub cond: hir::Expr,
     pub body: hir::Block,
     pub step: Option<hir::Expr>,
+    /// What holds after a `while` loop, which ends only where its condition is false.
+    pub when_false: Vec<Fact>,
 }
 
 impl FnCx<'_, '_> {
     /// Checks the condition, body and update of `lp`, with its start checked (module docs).
     pub(super) fn for_parts(&mut self, lp: ForLoop<'_>) -> ForParts {
-        let start = self.narrow_state();
-        let assigned = self.assigned_in_for(lp);
-        let known: Vec<LocalId> = (assigned.iter().copied())
-            .filter(|&l| !implies(&vec![], &start, l))
-            .collect();
-        if known.is_empty() {
-            return self.for_parts_once(lp, None, false).0;
+        let exprs = lp.cond.into_iter().chain(lp.update);
+        let entry = self.loop_entry(lp.stmt, lp.body.stmts.iter(), exprs);
+        if entry.known.is_empty() {
+            return self.for_parts_once(lp, &entry, false).value;
         }
-        if !self.widened_loops.contains(&lp.span) {
-            let mark = Mark::here(self.cx);
-            let frames = self.trial_frames();
-            let (parts, holds) = self.for_parts_once(lp, Some((&start, &known)), true);
-            if holds {
-                assigned.into_iter().for_each(|l| self.unnarrow(l));
-                return parts;
-            }
-            mark.rollback(self.cx);
-            self.restore_trial_frames(frames);
-            // A loop around this one that is checked again doesn't try this one again.
-            self.widened_loops.insert(lp.span);
-        }
-        known.into_iter().for_each(|l| self.unnarrow(l));
-        let parts = self.for_parts_once(lp, None, true).0;
-        assigned.into_iter().for_each(|l| self.unnarrow(l));
-        parts
+        self.keeping_known(entry, lp.span, &mut |s, entry, _| {
+            s.for_parts_once(lp, entry, true)
+        })
     }
 
-    /// [`Self::for_parts`] with what is known now; with `kept` (the state at the start, and the
-    /// locals to ask of), whether what it knows of them holds again where the loop goes round.
-    /// `ends`: the update starts with what holds at the end of the body and at each `continue`
-    /// (`if (!p) break;`), not only with the condition.
-    fn for_parts_once(
-        &mut self,
-        lp: ForLoop<'_>,
-        kept: Option<(&NarrowState, &[LocalId])>,
-        ends: bool,
-    ) -> (ForParts, bool) {
-        let held: Vec<LocalId> = (kept.iter().flat_map(|k| k.1).copied())
-            .filter(|&l| self.holds_assigned_member(l))
-            .collect();
-        let (when_true, _) = lp.cond.map(|c| self.narrowing(c)).unwrap_or_default();
+    /// [`Self::for_parts`] with what is known now. `ends`: the update starts with what holds at
+    /// the end of the body and at each `continue` (`if (!p) break;`), not only with the
+    /// condition, and the ways out are asked for.
+    fn for_parts_once(&mut self, lp: ForLoop<'_>, entry: &Entry, ends: bool) -> Checked<ForParts> {
+        let (when_true, when_false) = lp.cond.map(|c| self.narrowing(c)).unwrap_or_default();
         let cond = match lp.cond {
             Some(c) => self.cond(c),
             None => self.true_lit(lp.span),
         };
+        let mut exits = vec![];
+        if ends && !matches!(cond.kind, hir::ExprKind::Lit(hir::Lit::Bool(true))) {
+            let tested = self.narrow_state();
+            when_false.iter().for_each(|f| self.narrow(f));
+            exits.push(self.narrow_state());
+            self.restore_narrowing(&tested);
+        }
+        self.asks_exits = ends;
         self.enter_loop(lp.label, false);
-        if let (true, Some(entry)) = (ends, self.f.loops.last_mut()) {
-            entry.continue_states = Some(vec![]);
-        }
         let (body, ended) = self.block_narrowed_ending(lp.body, &when_true);
-        let mut entry = self.exit_loop();
-        let label = entry.hir_label();
+        let mut loop_cx = self.exit_loop();
+        let (label, has_break) = (loop_cx.hir_label(), loop_cx.has_break);
+        exits.append(&mut loop_cx.break_states);
         // The states the update starts in: the body's end, and each `continue`.
-        let mut rounds = entry.continue_states.take().unwrap_or_default();
+        let rounds = loop_cx.continue_states.take().unwrap_or_default();
         let after = self.narrow_state();
-        if ends && !crate::flow::block_diverges(&body, &self.cx.ty) {
-            ended.iter().for_each(|f| self.narrow(f));
-            rounds.push(self.narrow_state());
-            self.restore_narrowing(&after);
-        }
+        let falls = ends && !crate::flow::block_diverges(&body, &self.cx.ty);
+        let round = match ends {
+            true => self.round_state(rounds, falls.then_some(&ended)),
+            false => None,
+        };
         // A loop that never goes round keeps what its start says.
-        let goes_round = !rounds.is_empty();
+        let goes_round = round.is_some();
         self.push_scope();
-        match ends {
-            true if goes_round => {
-                let mut rounds = rounds.into_iter();
-                if let Some(first) = rounds.next() {
-                    self.restore_narrowing(&first);
-                }
-                rounds.for_each(|st| self.meet_narrowing(&st));
-            }
+        match &round {
+            Some(st) => self.restore_narrowing(st),
             // The condition still holds for what the body does not assign: `for (c = head; c;
             // c = c.next)`.
-            _ => {
+            None => {
                 when_true.iter().for_each(|f| self.narrow(f));
                 for s in &lp.body.stmts {
                     self.unnarrow_assigned_in(s);
@@ -121,36 +93,21 @@ impl FnCx<'_, '_> {
             }
         }
         let step = lp.update.map(|u| self.expr_stmt(u));
-        let holds = kept.is_some_and(|(start, known)| {
-            let end = self.narrow_state();
-            // A union variable that holds a member assigned to it, no view of one, still does.
-            let held = |l| !held.contains(&l) || self.holds_assigned_member(l);
-            !goes_round || (known.iter()).all(|&l| implies(&end, start, l) && held(l))
-        });
+        let kept = match goes_round {
+            true => self.still_known(entry),
+            false => Kept::default(),
+        };
         self.pop_scope();
         if ends {
             self.restore_narrowing(&after);
         }
-        let parts = ForParts {
+        let value = ForParts {
             label,
             cond,
             body,
             step,
+            when_false: if has_break { vec![] } else { when_false },
         };
-        (parts, holds)
-    }
-
-    /// The locals (and the tokens of module variables) that `lp` assigns after its start.
-    fn assigned_in_for(&mut self, lp: ForLoop<'_>) -> Vec<LocalId> {
-        let mut names = Assigned::default();
-        (lp.cond.into_iter().chain(lp.update)).for_each(|e| assigned_in_expr(e, &mut names));
-        (lp.body.stmts.iter()).for_each(|s| assigned_in_stmt(s, &mut names));
-        let mut out = vec![];
-        for name in names.into_keys() {
-            let scopes = self.f.scopes.iter().rev();
-            out.extend(scopes.filter_map(|s| s.names.get(name).copied()).take(1));
-            out.extend(self.global_tokens_named(name));
-        }
-        out
+        Checked { value, kept, exits }
     }
 }

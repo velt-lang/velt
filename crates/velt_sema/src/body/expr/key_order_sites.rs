@@ -9,6 +9,7 @@
 
 use velt_common::Span;
 
+use super::spread::Src;
 use crate::body::FnCx;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
@@ -18,6 +19,9 @@ pub(crate) enum PlanItem {
     Key(String),
     /// A source's keys, with the index of the source field each reads, and where the source is.
     Source(DefId, SourceAt, Vec<(String, u32)>),
+    /// The next items (so many) are a source that may be a proxy, whose entries come in an
+    /// order of their own (`spread_proxy.rs`).
+    Proxy(super::spread_proxy::ProxyOrder, usize),
 }
 
 /// Where a spread's source is, when it is a place (`h.p.q`, `xs[i].k`): the variable
@@ -35,6 +39,11 @@ impl FnCx<'_, '_> {
     /// The struct or object type field `h` reads (a spread's read of its source), as
     /// `(type, field index, where its base is)`.
     pub(super) fn source_field(&mut self, h: &hir::Expr) -> Option<(DefId, u32, SourceAt)> {
+        let h = match &h.kind {
+            // The read where the source is no proxy (`spread_proxy.rs`).
+            H::If { cond, els, .. } if matches!(cond.kind, H::Local(..)) => els,
+            _ => h,
+        };
         let h = match &h.kind {
             // A borrowed field is shared (`field_read`).
             H::Call {
@@ -133,7 +142,7 @@ impl FnCx<'_, '_> {
     /// the index of the source field each reads, and where it is; a key whose value is not such
     /// a read (a class's field, a source that may be `undefined`) in its place, in the order
     /// the spread gives the keys.
-    pub(super) fn plan_sources<T>(&mut self, fields: &[(String, hir::Expr, T)]) -> Vec<PlanItem> {
+    pub(super) fn plan_sources(&mut self, fields: &[(String, hir::Expr, Src)]) -> Vec<PlanItem> {
         let mut out: Vec<PlanItem> = vec![];
         for (n, h, _) in fields {
             let Some((d, j, at)) = self.source_field(h) else {
@@ -146,6 +155,9 @@ impl FnCx<'_, '_> {
                 Some(PlanItem::Source(_, _, keys)) => keys.push((n.clone(), j)),
                 _ => out.push(PlanItem::Source(d, at, vec![(n.clone(), j)])),
             }
+        }
+        if let Some(order) = fields.first().and_then(|f| f.2.proxy.clone()) {
+            out.insert(0, PlanItem::Proxy(order, out.len()));
         }
         out
     }
@@ -165,8 +177,8 @@ impl FnCx<'_, '_> {
         plan: &[PlanItem],
         span: Span,
     ) -> Vec<hir::LocalId> {
-        use crate::key_order::{NO_LOCAL, OPTIONAL_WRITE, PLAN_SOURCE, SPREAD_PLAN};
-        use crate::key_order::{STEP_INDEX, STEP_SOME};
+        use crate::key_order::{NO_LOCAL, OPTIONAL_WRITE, PLAN_PROXY};
+        use crate::key_order::{PLAN_SOURCE, SPREAD_PLAN, STEP_INDEX, STEP_SOME};
         let mut sources: Vec<hir::LocalId> = vec![];
         if self.in_generated_code() {
             return sources;
@@ -197,8 +209,24 @@ impl FnCx<'_, '_> {
         // The keys added so far, and those an earlier source may lack.
         let (mut added, mut maybe): (Vec<&str>, Vec<&str>) = (vec![], vec![]);
         let mut varies = false;
+        // Where a source that may be a proxy counts its parts, and its items still to come.
+        let mut proxy: Option<(usize, usize)> = None;
         for item in plan {
+            let before = out.len();
             match item {
+                PlanItem::Proxy(order, items) => {
+                    varies = true;
+                    out.extend([
+                        PLAN_PROXY,
+                        source(order.proxy.0),
+                        source(order.word.0),
+                        0,
+                        order.names.len() as u32,
+                    ]);
+                    out.extend(order.names.iter().map(|n| at(n).unwrap_or(u32::MAX)));
+                    proxy = Some((before + 3, *items));
+                    continue;
+                }
                 PlanItem::Key(n) => {
                     varies |= maybe.contains(&n.as_str());
                     added.push(n);
@@ -232,6 +260,13 @@ impl FnCx<'_, '_> {
                         out.extend([pairs.len() as u32 / 2]);
                         out.extend(pairs);
                     }
+                }
+            }
+            if let Some((count, left)) = &mut proxy {
+                out[*count] += u32::from(out.len() > before);
+                *left -= 1;
+                if *left == 0 {
+                    proxy = None;
                 }
             }
         }
@@ -319,6 +354,18 @@ impl FnCx<'_, '_> {
     /// Is this body a generated module's (module docs)?
     fn in_generated_code(&self) -> bool {
         self.cx.is_generated_module(self.module)
+    }
+}
+
+/// The object the read `h` of a spread's field is from (`source_field`).
+pub(super) fn source_base(h: &hir::Expr) -> Option<&hir::Expr> {
+    match &h.kind {
+        H::Field { base, .. } => Some(base),
+        H::Call {
+            callee: hir::Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } if args.len() == 1 => source_base(&args[0]),
+        _ => source_base(missing_source_read(h)?),
     }
 }
 

@@ -3,6 +3,11 @@ name = "velt_vir"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# Records what each function asks while it is lowered (src/lower/record.rs), also in a compiler
+# built without debug assertions.
+asked = []
+
 [dependencies]
 rustc-hash = "2.1.3"
 smallvec = "1.16.2"

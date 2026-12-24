@@ -1,7 +1,8 @@
 //! Views of objects (`Ctx::field_views`, #4705, #4709): an object cast to an object type of
 //! another layout through `unknown` or `any` is a view of that object where the pair of types
-//! is one a view works for (`crate::view_refusal`). Only casts and the getters of interface
-//! fields make views ([`Views::casts`], [`Views::getters`]).
+//! is one a view works for (`crate::view_refusal`). Only casts, also of an array, a tuple or a
+//! record with such objects, and the getters of interface fields make views ([`Views::casts`],
+//! [`Views::getters`]).
 //!
 //! Which pairs are accepted is known once every body is checked, and a program with views is
 //! checked differently (a value that may be a view takes the typed proxy paths,
@@ -10,12 +11,15 @@
 //! `crate::rounds`). A program none is accepted in is never checked so: it stays the program it
 //! is without views, down to the std modules it loads.
 
+use rustc_hash::FxHashSet;
+
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_common::Span;
 
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
+use crate::object_copies::{holds_by, related};
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -25,6 +29,16 @@ pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
 pub(crate) struct Views {
     /// The object types dynamic values are cast to (`FnCx::note_view_cast`).
     pub targets: Vec<TyId>,
+    /// The object types the elements of an array, a tuple or a record are converted to. Reading
+    /// one through a view costs more than its copy, so a pair is a view only where a write may
+    /// reach such an element (`Ctx::element_pairs`).
+    pub elements: Vec<TyId>,
+    /// The type and the field's name, as in `writes`, of those writes
+    /// (`crate::element_flow::element_writes`).
+    pub element_writes: Vec<(Option<TyId>, String)>,
+    /// Where an element is converted as it is read, by the span of the value converted
+    /// (`FnCx::note_element_cast`).
+    pub element_casts: Vec<Span>,
     /// A cast's type, or its value's, mentions type parameters (`u as Box<T>`, `a as A & B`,
     /// `v as Holder` of a `v: T`): what it becomes is found where its function is instantiated.
     pub generic: bool,
@@ -78,12 +92,15 @@ impl Views {
 
     /// Does the program have a conversion that may make a view?
     pub(crate) fn asked(&self) -> bool {
-        !self.targets.is_empty() || !self.pairs.is_empty() || self.generic
+        !self.targets.is_empty()
+            || !self.elements.is_empty()
+            || !self.pairs.is_empty()
+            || self.generic
     }
 }
 
 crate::units::codec::structs! {
-    Views { targets, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -148,6 +165,47 @@ impl Ctx<'_> {
         }
     }
 
+    /// The elements of a dynamic value are converted to `t` (`Views::elements`).
+    fn note_element_target(&mut self, t: TyId) {
+        let core = self.ty.opt_payload(t).unwrap_or(t);
+        if self.view_object(core) && !self.object_impls.views.elements.contains(&core) {
+            self.object_impls.views.elements.push(core);
+        }
+    }
+
+    /// The pairs of `sources` and the types elements are converted to (`Views::elements`) that a
+    /// write to an element, or to an object within one, tells from copies: only then is a view
+    /// made.
+    pub(crate) fn element_pairs(&mut self, sources: &[TyId]) -> Vec<(TyId, TyId)> {
+        let views = &self.object_impls.views;
+        let (elements, writes) = (views.elements.clone(), views.element_writes.clone());
+        let mut out = vec![];
+        for t in elements {
+            if self.declared_by_std(t) {
+                continue;
+            }
+            for &s in sources {
+                let written = [t, s].into_iter().any(|x| self.holds_written(x, &writes));
+                if written {
+                    out.push((s, t));
+                }
+            }
+        }
+        out
+    }
+
+    /// Does an object of type `t`, or one within it, have a field one of `writes` names, of an
+    /// object of its type, through an interface or through `any`?
+    fn holds_written(&mut self, t: TyId, writes: &[(Option<TyId>, String)]) -> bool {
+        let mut is = |cx: &mut Ctx, x: TyId| {
+            writes.iter().any(|(at, name)| match at {
+                Some(a) => related(cx, *a, x),
+                None => cx.is_object_type(x) && (name.is_empty() || cx.has_field(x, name)),
+            })
+        };
+        !writes.is_empty() && holds_by(self, t, &mut is, &mut FxHashSet::default())
+    }
+
     /// Is `t` a type a view can be made at: an object type (an anonymous one or a field-only
     /// interface's, also one with type arguments, `Box<number>`) that mentions no type
     /// parameter? Not a function with properties, which is called (velt_vir `add_proxiable`).
@@ -205,6 +263,17 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
             return;
         }
+        // The elements of an array, a tuple or a record converted (`xs as Row[]`, #5879), which its
+        // view converts one at a time (std/lang/hooks/array_view.velt): a view of each object, as
+        // one converted by itself.
+        let mut rows = vec![];
+        self.element_types(h.ty, &mut rows);
+        if !rows.is_empty() {
+            for row in rows {
+                self.cx.note_element_target(row);
+            }
+            return;
+        }
         let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
         let param = self.cx.deferred_object(core);
         if !param && !self.cx.is_object_type(core) {
@@ -220,6 +289,48 @@ impl FnCx<'_, '_> {
         }
         if !self.cx.object_impls.views.casts.contains(&value.span) {
             self.cx.object_impls.views.casts.push(value.span);
+        }
+    }
+
+    /// `h`, what `(x as Record<K, V>)[k]` of an `any` makes of the value `x[k]`: an element of
+    /// that record.
+    pub(crate) fn note_element_cast(&mut self, h: &hir::Expr) {
+        let H::Call { args, .. } = &h.kind else {
+            return;
+        };
+        let [value] = args.as_slice() else {
+            return;
+        };
+        if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
+            return;
+        }
+        self.cx.note_element_target(h.ty);
+        let views = &mut self.cx.object_impls.views;
+        views.casts.push(value.span);
+        views.element_casts.push(value.span);
+    }
+
+    /// The types of the elements of `t`, an array, a tuple or a record (or an optional one), and
+    /// of those of its elements that are one themselves; none for another type.
+    fn element_types(&self, t: TyId, out: &mut Vec<TyId>) {
+        let core = |t: TyId| self.cx.ty.opt_payload(t).unwrap_or(t);
+        let mut work = vec![core(t)];
+        // A type may hold itself (`interface Tree { [k: string]: Tree }`).
+        let mut seen: Vec<TyId> = vec![];
+        while let Some(t) = work.pop() {
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            match self.cx.ty.kind(t) {
+                TyKind::Array(e) => work.push(core(*e)),
+                TyKind::Tuple(es) => work.extend(es.iter().map(|&e| core(e))),
+                _ => match self.record_args(t) {
+                    Some((_, v)) => work.push(core(v)),
+                    None if seen.len() > 1 => out.push(t),
+                    None => {}
+                },
+            }
         }
     }
 }

@@ -22,7 +22,7 @@ use velt_common::Span;
 
 use crate::body::FnCx;
 use crate::hir::{self, TyId, TyKind};
-use crate::object_copies::Copy;
+use crate::object_copies::{Copy, ViewCast};
 
 /// How deep the comparison of member types goes before it takes them as comparable (recursive
 /// types: TypeScript assumes the same of a pair it is already comparing).
@@ -67,7 +67,7 @@ impl FnCx<'_, '_> {
             // A record of `any` or `unknown` values is a view of the object (record_view_cast.rs).
             true if self.record_of_dynamic(core) => self.cx.any_unknown_views = true,
             true => self.note_record_copy(from, core, source, span),
-            false => self.cx.object_copies.view_casts.push((span, core)),
+            false => self.note_view(from, core, span),
         }
         Ok(view)
     }
@@ -84,6 +84,49 @@ impl FnCx<'_, '_> {
     /// Is `t` a declared `struct`, or that one or `null` / `undefined`?
     pub(super) fn struct_value(&self, t: TyId) -> bool {
         self.cx.declared_struct(self.cx.ty.core(t).unwrap_or(t))
+    }
+
+    /// A cast at `span` makes a view of a `from` as a `to`.
+    fn note_view(&mut self, from: TyId, to: TyId, span: Span) {
+        let from = self.cx.ty.core(from).unwrap_or(from);
+        let mut have = vec![];
+        let known = self.own_names(from, &mut have);
+        let mut want = vec![];
+        self.own_names(to, &mut want);
+        have.retain(|n| !want.contains(n));
+        self.cx.object_copies.view_casts.push(ViewCast {
+            span,
+            from,
+            to,
+            lost: known.then_some(have),
+        });
+    }
+
+    /// The names a value of object type `t` has as its own properties: its fields, private ones
+    /// too, an object literal's methods and accessors, and an interface's members (which its
+    /// objects may have as such). `false` for a type that doesn't say.
+    fn own_names(&self, t: TyId, out: &mut Vec<String>) -> bool {
+        match self.cx.ty.kind(t) {
+            TyKind::Adt(d, _) => {
+                let Some(a) = self.cx.adt(*d) else {
+                    return false;
+                };
+                out.extend(a.fields.iter().map(|f| f.name.clone()));
+                if a.kind == hir::AdtKind::Anon {
+                    out.extend(a.methods.keys().cloned());
+                }
+                a.base.is_none_or(|b| self.own_names(b, out))
+            }
+            TyKind::Dyn(d, _) => {
+                let Some(i) = self.cx.iface(*d) else {
+                    return false;
+                };
+                out.extend(i.fields.iter().map(|f| f.name.clone()));
+                out.extend(i.methods.iter().map(|m| m.name.clone()));
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The record `to` holds a copy of the fields of a `from` (`Copy::record`).
@@ -106,6 +149,7 @@ impl FnCx<'_, '_> {
             generic: false,
             record: true,
             assign: false,
+            callees: vec![],
         });
     }
 
@@ -138,7 +182,7 @@ impl FnCx<'_, '_> {
         else {
             return Err(h);
         };
-        if self.method_seen_as_value(from, core) {
+        if self.method_seen_as_value(from, core) || self.undeclared_class(from, core) {
             return Err(h);
         }
         let weak = want.iter().all(|m| m.2);
@@ -156,7 +200,7 @@ impl FnCx<'_, '_> {
             }
         }
         let view = self.through_any(h, exp)?;
-        self.cx.object_copies.view_casts.push((span, core));
+        self.note_view(from, core, span);
         Ok(view)
     }
 
@@ -239,6 +283,18 @@ impl FnCx<'_, '_> {
                     )
                 })
         })
+    }
+
+    /// Is `from` a class that doesn't declare that it implements the interface `to`, which has
+    /// methods? No instance of it, nor a proxy of one, is a `to` when the program runs: the
+    /// conversion is the error it is in a program without proxies.
+    fn undeclared_class(&mut self, from: TyId, to: TyId) -> bool {
+        let TyKind::Dyn(iface, _) = self.cx.ty.kind(to).clone() else {
+            return false;
+        };
+        self.cx.class_of(from).is_some()
+            && self.cx.iface(iface).is_some_and(|i| !i.methods.is_empty())
+            && self.cx.find_impl(from, iface).is_none()
     }
 
     /// May a value of the object type `core` be a view of another object?
@@ -385,6 +441,12 @@ impl FnCx<'_, '_> {
             let b = s.cx.brand_base(t).unwrap_or(t);
             s.cx.widened(b)
         };
+        // Two literal types share no value: `{ kind: "some" }` is no `{ kind: "none" }`.
+        if let (TyKind::Literal(x), TyKind::Literal(y)) = (self.cx.ty.kind(a), self.cx.ty.kind(b)) {
+            if x != y {
+                return false;
+            }
+        }
         let (x, y) = (base(self, a), base(self, b));
         if x != y && self.cx.ty.is_numeric(x) && self.cx.ty.is_numeric(y) {
             return false;

@@ -77,6 +77,16 @@
 //!     backend-defined noreturn extern), which continues that unwind and never has an unwind
 //!     edge itself (checked by `verify`). The edge is a CFG successor like `next`. Backends
 //!     without unwinding treat it as absent.
+//! 15. Lent locals (additive, optional, #5633): `LocalDecl::lent` marks a pointer to a counted
+//!     object read out of another (`m = (*o).mid`) that holds no reference: `o` keeps the object
+//!     alive. An increment made through it is for what takes the value (stored, captured), never
+//!     its own. A pass that gives up a reference of `o` must see the uses of such a local as uses
+//!     of `o`; without the mark it can't tell the two apart.
+//! 16. Live counts (additive, optional, #5633): `LocalDecl::counts_live` marks the pointer to a
+//!     count word through which `retain` counts an object up (`n = add *q, 1; *q = n`). Whoever
+//!     counts holds or was lent a reference, so `*q` is not 0 there. The LLVM backend says so
+//!     (`llvm.assume`): once a function that returns a share is inlined, the caller's release
+//!     then can't find a count of 1, and the two cancel out.
 
 use std::fmt;
 
@@ -415,6 +425,12 @@ pub struct LocalDecl {
     pub name: Option<String>,
     /// The source variable this local holds, for debuggers (invariant 10).
     pub debug: Option<LocalDebug>,
+    /// A pointer to a counted object it holds no reference of: the object it was read from keeps
+    /// it alive (invariant 15).
+    pub lent: bool,
+    /// The address of the count word of an object that is alive wherever this is used to count it
+    /// up: the count it reads then is at least 1 (invariant 16).
+    pub counts_live: bool,
 }
 
 impl LocalDecl {
@@ -424,6 +440,8 @@ impl LocalDecl {
             ty,
             name,
             debug: None,
+            lent: false,
+            counts_live: false,
         }
     }
 }

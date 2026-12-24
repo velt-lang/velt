@@ -3,11 +3,11 @@
 // any other body is the loop over `Object.keys(r)`). A record that is not a view and has no
 // array-index keys is walked live, up to the entries it had when the loop started: no array of
 // its keys, and no key copied or hashed again. A shaped record (whose map is empty) is walked by
-// its shape's keys, the static strings, in order. Any other (a view, which the body's reads and
-// writes may change through its source; a record with array-index keys, which JavaScript lists
-// first) walks a list of its keys taken at the start, each tested for presence when reached.
-// Either way, as in JavaScript: a key added during the loop is not visited, and a key deleted
-// before it is reached is skipped.
+// its shape's keys, the static strings, in order, unless its shape is its own (made by a delete
+// or an added key). Any other (a view, which the body's reads and writes may change through its
+// source; a record with array-index keys, which JavaScript lists first) walks a list of its keys
+// taken at the start, each tested for presence when reached. Either way, as in JavaScript: a key
+// added during the loop is not visited, and a key deleted before it is reached is skipped.
 //
 // The walk's place is a struct of numbers the loop holds in a local and replaces at each step,
 // and the list of keys (only for a listed walk) a local of its own: a live walk allocates
@@ -43,8 +43,12 @@ extend<V> Record<string, V> {
     const m = this.entries;
     const place = mapPlace(m);
     if (recordShapedIs(this)) {
+      // A shape of the record's own (a delete or an added key made it) is freed if the body turns
+      // the record into a map: such a record walks the list of its keys.
       const shape = recordShapedShape(this);
-      return { done: false, listed: false, i: 0, place, end: recordShapeLen(shape), shape };
+      const own = shape == 0;
+      const end = own ? 0 : recordShapeLen(shape);
+      return { done: false, listed: own, i: 0, place, end, shape };
     }
     const listed = recordViewIs(this) || this.unordered;
     return { done: false, listed, i: 0, place, end: listed ? 0 : mapNextSeq(m), shape: 0 };

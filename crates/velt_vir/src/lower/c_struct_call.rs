@@ -195,6 +195,7 @@ impl FnLower<'_, '_> {
         let decl = (self.cx.locs.as_ref())
             .and_then(|m| m.loc(call.span).map(|l| m.describe(l)))
             .unwrap_or_else(|| link.to_string());
+        super::record::named("c_fn", || super::record::Say::say(&call.def));
         self.cx.c_symbols.entry(link.to_string()).or_insert(CDecl {
             span: call.span,
             at: decl.clone(),
@@ -346,6 +347,10 @@ impl FnLower<'_, '_> {
 
     /// The aggregate of C struct `t`.
     pub(super) fn agg_of(&mut self, t: TyId) -> AggId {
+        crate::lower::record::answer("c_agg", t, || self.find_agg_of(t))
+    }
+
+    fn find_agg_of(&mut self, t: TyId) -> AggId {
         match self.cx.ty(t) {
             Ty::Agg(a) => a,
             _ => ice("a C struct that isn't an aggregate"),

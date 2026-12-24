@@ -9,6 +9,7 @@
 //! The order can differ between objects of one type when its literals disagree (one writes
 //! `a, b`, another `b, a`) or when code assigns one of its optional fields (`b.p = 2`, a
 //! `delete`: an absent key that becomes present goes last, so the order depends on what ran;
+//! a write through `any` counts for the types it may reach (`crate::key_order_writes`);
 //! sema notes each such assignment as an [`OPTIONAL_WRITE`] entry). Such a type is
 //! **per-object** ([`KeyOrders::per_object`]): each object carries its own order in a hidden word
 //! lowering adds to its layout. A type that cannot carry one ([`key_orders`]' `eligible`, or more
@@ -142,7 +143,8 @@ pub fn class_order_slot_counts(hir: &crate::hir::Program) -> FxHashMap<DefId, us
         }
         _ => None,
     };
-    classes_of_ordered_roots(hir.defs.len(), class)
+    let ids: Vec<DefId> = (0..hir.defs.len() as u32).map(DefId).collect();
+    classes_of_ordered_roots(&ids, class)
 }
 
 /// [`ordered_classes`] while bodies are checked (`Ctx::ordered_classes`, found once): the same
@@ -168,7 +170,7 @@ pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
         let declared = a.fields.iter().filter(|f| f.declared_only).count();
         Some((base, a.fields.len(), declared, cx.scopes[a.module].is_std))
     };
-    classes_of_ordered_roots(cx.info.len(), class)
+    classes_of_ordered_roots(&cx.adt_defs(), class)
         .into_keys()
         .collect()
 }
@@ -178,12 +180,12 @@ pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
 /// class.
 type ClassOf = (Option<DefId>, usize, usize, bool);
 
-/// The classes of [`ordered_class_roots`]' hierarchies among the `n` definitions, `class`
+/// The classes of [`ordered_class_roots`]' hierarchies among the definitions `ids`, `class`
 /// giving what it reads of each, with their hierarchy's most rank slots. A hierarchy starts
 /// below the standard library's classes: their fields come first, as their constructors define
 /// them, and their layout stays.
 fn classes_of_ordered_roots(
-    n: usize,
+    ids: &[DefId],
     class: impl Fn(DefId) -> Option<ClassOf>,
 ) -> FxHashMap<DefId, usize> {
     let user_base = |d: DefId| {
@@ -212,7 +214,7 @@ fn classes_of_ordered_roots(
         out.reverse();
         out
     };
-    let ids = || (0..n as u32).map(DefId);
+    let ids = || ids.iter().copied();
     let roots = ordered_class_roots(ids().filter_map(|d| {
         class(d).map(|(_, _, declared, std)| ClassFacts {
             root: root(d),
@@ -428,10 +430,21 @@ pub const SPREAD_PLAN: u32 = u32::MAX - 2;
 /// A source in a [`SPREAD_PLAN`].
 pub const PLAN_SOURCE: u32 = u32::MAX - 3;
 
+/// The start of a source that may be a proxy in a [`SPREAD_PLAN`]: the variable that says
+/// whether it is one and the variable holding the order its entries come in, a key order word of
+/// key numbers (each an index in `SpreadLit::sources`), the number of following parts (the source
+/// as it is otherwise), a count and that many indices in the result, one per key number
+/// (`u32::MAX`: not in it). One variable twice is a source that says both (`crate::spread_sources`).
+pub const PLAN_PROXY: u32 = u32::MAX - 4;
+
 /// The name of the temporary a spread literal is built in when fields are set after it
 /// (`{ ...a, ...b }` with an optional field): lowering leaves the key order word of its writes
 /// alone, as the word the literal got from its plan already places those keys.
 pub const SPREAD_RESULT: &str = "<spread result>";
+
+/// The name of the variable that holds a spread's source for the plan alone, where a later part of
+/// the literal may replace it (`body/expr/held_order.rs`).
+pub const HELD_SOURCE: &str = "<held source>";
 
 /// A step of a [`PLAN_SOURCE`]'s path: an element of an array, at the index in a variable
 /// (`(STEP_INDEX, index in SpreadLit::sources)`).
@@ -445,6 +458,7 @@ pub const STEP_SOME: u32 = u32::MAX - 1;
 pub const NO_LOCAL: u32 = u32::MAX;
 
 /// The parts of a spread plan (after [`SPREAD_PLAN`]): a key, or a source with its pairs.
+#[derive(Clone, Copy)]
 pub enum PlanPart<'p> {
     Key(u32),
     Source {
@@ -456,6 +470,14 @@ pub enum PlanPart<'p> {
         path: &'p [[u32; 2]],
         /// `(index in the result, index in the source)`.
         pairs: &'p [[u32; 2]],
+    },
+    /// A source that may be a proxy ([`PLAN_PROXY`]).
+    Proxy {
+        proxy: u32,
+        word: u32,
+        /// How many of the parts after this one are the source's when it is no proxy.
+        parts: usize,
+        indices: &'p [u32],
     },
 }
 
@@ -480,7 +502,17 @@ pub fn plan_parts(mut plan: &[u32]) -> impl Iterator<Item = PlanPart<'_>> {
                 pairs,
             })
         }
-        [m, ..] if *m == PLAN_SOURCE => None,
+        [m, proxy, word, parts, count, rest @ ..] if *m == PLAN_PROXY => {
+            let (indices, rest) = rest.split_at((*count as usize).min(rest.len()));
+            plan = rest;
+            Some(PlanPart::Proxy {
+                proxy: *proxy,
+                word: *word,
+                parts: *parts as usize,
+                indices,
+            })
+        }
+        [m, ..] if *m == PLAN_SOURCE || *m == PLAN_PROXY => None,
         [i, rest @ ..] => {
             plan = rest;
             Some(PlanPart::Key(*i))
@@ -492,7 +524,7 @@ pub fn plan_parts(mut plan: &[u32]) -> impl Iterator<Item = PlanPart<'_>> {
 pub(crate) fn plan_sources(plan: &[u32]) -> impl Iterator<Item = DefId> + '_ {
     plan_parts(plan).filter_map(|p| match p {
         PlanPart::Source { def, .. } => Some(def),
-        PlanPart::Key(_) => None,
+        PlanPart::Key(_) | PlanPart::Proxy { .. } => None,
     })
 }
 
@@ -517,6 +549,8 @@ fn plan_order(
     for part in plan_parts(plan) {
         match part {
             PlanPart::Key(i) => put(i, &mut out),
+            // Its objects each carry their own order (`note_spread_plan`).
+            PlanPart::Proxy { .. } => {}
             PlanPart::Source { def: d, pairs, .. } => {
                 let declared: Vec<u32> = (0..fields(d) as u32).collect();
                 for j in orders.get(&d).unwrap_or(&declared) {
@@ -600,7 +634,7 @@ fn merged(n: usize, written: &[&[u32]]) -> Merge {
 #[cfg(test)]
 mod tests {
     use super::{key_orders, merged, Merge, NO_LOCAL, OPTIONAL_WRITE, PARSED, PLAN_SOURCE};
-    use super::{plan_parts, PlanPart, SPREAD_PLAN};
+    use super::{plan_parts, PlanPart, PLAN_PROXY, SPREAD_PLAN};
     use crate::hir::DefId;
 
     #[test]
@@ -653,6 +687,12 @@ mod tests {
             plan_parts(p)
                 .map(|part| match part {
                     PlanPart::Key(i) => format!("k{i}"),
+                    PlanPart::Proxy {
+                        proxy,
+                        word,
+                        parts,
+                        indices,
+                    } => format!("p{proxy},{word}+{parts}:{indices:?}"),
                     PlanPart::Source {
                         def,
                         local,
@@ -669,6 +709,10 @@ mod tests {
         // A source read through a field of a variable (`h.p`, field 2 of type 5).
         let p = [PLAN_SOURCE, 7, 3, 1, 5, 2, 1, 1, 0, 0];
         assert_eq!(show(&p), ["s7@3[[5, 2]]:[[1, 0]]", "k0"]);
+        // A source that may be a proxy, its one part after it.
+        let p = [PLAN_PROXY, 4, 5, 1, 2, 1, 0, PLAN_SOURCE, 7, 3, 0, 1, 0, 0];
+        assert_eq!(show(&p), ["p4,5+1:[1, 0]", "s7@3[]:[[0, 0]]"]);
+        assert_eq!(show(&[0, PLAN_PROXY, 4, 5]), ["k0"]);
         // A source cut short ends the parts.
         assert_eq!(show(&[0, PLAN_SOURCE, 7]), ["k0"]);
         assert_eq!(show(&[0, PLAN_SOURCE, 7, 3, 2, 5]), ["k0"]);

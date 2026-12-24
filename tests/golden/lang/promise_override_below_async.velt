@@ -1,0 +1,111 @@
+// Overrides that aren't async below async ones, and the other way round, beside implementations that reject (#5539).
+class Net extends Error {}
+
+interface Src {
+  get(n: number): Promise<number>;
+}
+
+class Remote implements Src {
+  async get(n: number): Promise<number> {
+    if (n > 1) {
+      throw new RangeError("remote");
+    }
+    return n;
+  }
+}
+
+class A implements Src {
+  get(n: number): Promise<number> {
+    return Promise.resolve(n);
+  }
+}
+
+class B extends A {
+  override async get(n: number): Promise<number> {
+    return (await super.get(n)) + 1;
+  }
+}
+
+class C extends B {
+  override get(n: number): Promise<number> {
+    return super.get(n).catch(() => 0);
+  }
+}
+
+class D extends C {
+  override async get(n: number): Promise<number> {
+    if (n > 1) {
+      throw new Net("d");
+    }
+    return super.get(n);
+  }
+}
+
+class F extends D {
+  override get(n: number): Promise<number> {
+    return Promise.resolve(n * 10);
+  }
+}
+
+class Machine {
+  async run(s: string): Promise<string> {
+    if (s === "") {
+      throw new Net("jammed");
+    }
+    return "run " + s;
+  }
+}
+
+class Idle extends Machine {
+  override run(s: string): Promise<string> {
+    return Promise.resolve("idle " + s);
+  }
+}
+
+class Loud extends Idle {
+  override run(s: string): Promise<string> {
+    return super.run(s).then((x) => x.toUpperCase());
+  }
+}
+
+class Source {
+  read(): Promise<string> {
+    return Promise.resolve("src");
+  }
+}
+
+class Failing extends Source {
+  override async read(): Promise<string> {
+    throw new Error("unavailable");
+  }
+}
+
+async function main() {
+  for (const s of [new Remote(), new A(), new B(), new C(), new D(), new F()] as Src[]) {
+    for (const n of [1, 2]) {
+      try {
+        console.log(await s.get(n));
+      } catch (e) {
+        console.log(String(e));
+      }
+    }
+  }
+  for (const m of [new Machine(), new Idle(), new Loud()] as Machine[]) {
+    for (const x of ["a", ""]) {
+      try {
+        console.log(await m.run(x));
+      } catch (e) {
+        console.log(String(e));
+      }
+    }
+  }
+  for (const s of [new Source(), new Failing()]) {
+    try {
+      console.log(await s.read());
+    } catch (e) {
+      console.log(String(e));
+    }
+  }
+}
+
+main();

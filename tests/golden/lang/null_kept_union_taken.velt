@@ -1,0 +1,57 @@
+// A `null!` in a union, given on as the same union with `| null` and then taken by a conversion, a
+// `? :`, a `&&`, a match or an array: it is `null` there, once, as the value it came from is.
+class C {
+  n = 1;
+}
+class E {
+  k = 2;
+}
+interface A {
+  n: number;
+}
+
+function asUnknown(x: C | string): unknown {
+  const y: C | string | null = x;
+  const u = y as unknown;
+  return u;
+}
+function chosen(x: C | E): boolean {
+  const y: C | E | null = x;
+  const u = Math.random() < 2 ? y : null;
+  return u === null;
+}
+function anded(x: A | string): boolean {
+  const y: A | string | null = x;
+  const u = Math.random() < 2 && y;
+  return u === null;
+}
+function narrowed(x: C | E): string {
+  const y: C | E | null = x;
+  if (typeof y == "object") {
+    const u = y as unknown;
+    return u === null ? "null" : "object";
+  }
+  return "other";
+}
+function twice(x: C | string[]): boolean {
+  const y: C | string[] | null = x;
+  const u = y as unknown;
+  const w: any = y;
+  return u === w;
+}
+function kept(x: C | number): number {
+  const y: C | number | null = x;
+  const m = new Map<string, unknown>();
+  m.set("a", y);
+  let last: unknown = 1;
+  last = y;
+  return m.size + [y].length + (last === null ? 10 : 0);
+}
+
+const none: C = null!;
+const noA: A = null!;
+for (const c of [none, new C(), none]) {
+  const u = asUnknown(c);
+  console.log(u === null, chosen(c), narrowed(c), twice(c), kept(c));
+}
+console.log(anded(noA), anded({ n: 1 }), anded("s"), anded(noA));

@@ -16,8 +16,13 @@
 //!   starts no task (a skipping one's);
 //! - everything it calls is closed as well, and a class whose methods it calls is extended by no
 //!   class of the program (asked per program, [`apply`]);
-//! - what it calls is in modules its own module imports or every program loads, so a check that has the function has all
-//!   of the sources its answers come from.
+//! - what it calls is in modules its own module imports or every program loads, so a check that has
+//!   the function has all of the sources its answers come from.
+//!
+//! The last leaves out what runs a hook of the language or a prelude module loaded on use. Whether
+//! such a function is closed otherwise is an answer of its own, and the table names, per module,
+//! the ones beyond its imports that those answers come from ([`StdKnown::beyond`]). A check uses
+//! them ([`StdKnown::knowing_beyond`]) once the driver has compared those too.
 //!
 //! A function that isn't closed gives a check a first guess of what it throws (the hints of
 //! `throws/hints.rs`), which the check then finds itself: a recursion needs no round of its own.
@@ -26,7 +31,9 @@
 //! changes nothing of std ([`apply::install`]), and only when every std module the check has is
 //! the one the table was made from, by the hash of its contents. The driver compares them, those
 //! demanded during the check too: one that differs is refused there, loaded up front, and the
-//! check starts again without the table. Anything else (no table, a damaged one, another
+//! check starts again without the table. The modules beyond them are compared as files, only for a
+//! program with much of std (reading them costs a small one more than the bodies); one that
+//! differs leaves the rest of the table in use. Anything else (no table, a damaged one, another
 //! compiler's, an edited std) is a check that looks at every body, never an error. A build checks
 //! every body it lowers, as before. `VELT_STD_KNOWN=off` turns it off.
 

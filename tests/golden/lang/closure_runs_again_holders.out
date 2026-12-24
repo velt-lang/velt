@@ -1,0 +1,4 @@
+a row of a param, on the heap, now field, another first row on the heap of 10
+a row of an object, on the heap, now a row of an object, on the heap of 1
+a row of a class, long enough for the heap, now class, another first row on the heap of 10
+a row of a named closure, on the heap, now name, another first row on the heap of 10

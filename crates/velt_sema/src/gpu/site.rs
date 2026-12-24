@@ -1,14 +1,19 @@
 //! A call of `gpuCode`: its first argument is the name of a marked function, and it becomes a call
-//! of velt/gpu's `gpuCodeOf` with its number, which [`super::fill`] replaces by the printed text.
-//! The function is not a value there: one that is may be called from anywhere, with one array for
-//! two parameters, and what it does would be checked for that.
+//! of velt/gpu's `gpuCodeOf` with the function and with its number, which [`super::fill`] replaces
+//! by the printed text.
+//!
+//! The function is a value there (`GpuCode.call`), which may be called from anywhere with one array
+//! for two parameters, so it is checked as if they were one. What it calls with two of its arrays
+//! has to be checked so as well, or `copy(a, b)` in it would be refused ([`share_params`]).
 
+use rustc_hash::FxHashSet;
 use velt_common::{std_hook, Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::body::FnCx;
-use crate::ctx::Item;
-use crate::hir::{self, Callee, DefId, ExprKind as H, TyKind};
+use crate::ctx::{Ctx, Item};
+use crate::defs::DefInfo;
+use crate::hir::{self, Callee, Def, DefId, ExprKind as H, TyKind};
 
 impl FnCx<'_, '_> {
     /// `gpuCode<…>(args)`, `code` being velt/gpu's `gpuCode`.
@@ -46,14 +51,23 @@ impl FnCx<'_, '_> {
         let Some(def) = self.marked(f) else {
             return self.error_expr(span);
         };
+        let f_info = self.cx.fn_info(def);
+        let is_vector =
+            matches!(self.cx.ty.kind(f_info.ret), TyKind::Adt(d, _) if self.cx.gpu.is_vector(*d));
+        if self.cx.declared_struct(f_info.ret) && !is_vector {
+            let name = hir::declared_fn_name(&f_info.name).to_string();
+            let d = super::build::no_struct_result(&name, f_info.name_span, f.span);
+            self.cx.error(d);
+            return self.error_expr(span);
+        }
         let Some(Item::Def(made)) = self.cx.std_def(std_hook!(gpu_code_of)) else {
             self.cx
                 .err("ICE: velt/gpu's `gpuCodeOf` is not loaded", span);
             return self.error_expr(span);
         };
-        let params = self.cx.fn_info(def).params.iter().map(|p| p.ty).collect();
-        let ret = crate::body::returns::ret_of(self.cx, def, f.span);
-        let fn_ty = self.fn_value_type(def, params, ret, false);
+        let name = hir::declared_fn_name(&self.cx.fn_info(def).name).to_string();
+        let value = self.fn_ref_slots(def, &name, vec![], None, f.span);
+        let fn_ty = value.ty;
         let ty = self.cx.fn_info(code).ret;
         let ty = self.cx.subst(ty, &[fn_ty]);
         self.cx.gpu.calls.push(def);
@@ -63,6 +77,7 @@ impl FnCx<'_, '_> {
         let args = vec![
             self.mk(H::Lit(hir::Lit::Str(number)), str_ty, span),
             self.mk(H::ArrayLit(vec![]), strings, span),
+            value,
         ];
         let callee = Callee::Def(made, vec![fn_ty]);
         self.mk(H::Call { callee, args }, ty, span)
@@ -115,5 +130,42 @@ impl FnCx<'_, '_> {
         };
         self.cx.error(d);
         None
+    }
+}
+
+/// Makes the functions of the program that the functions given to `gpuCode` call with two arrays or
+/// more take them as a function value does: each may be the same as another.
+pub(crate) fn share_params(cx: &mut Ctx) {
+    let mut todo = cx.gpu.calls.clone();
+    let mut seen: FxHashSet<DefId> = todo.iter().copied().collect();
+    while let Some(d) = todo.pop() {
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            continue;
+        };
+        let mut called = vec![];
+        crate::visit_ref::exprs(&f.body.block, &mut |e| {
+            if let H::Call {
+                callee: Callee::Def(g, types),
+                ..
+            } = &e.kind
+            {
+                called.push((*g, types.clone(), e.span));
+            }
+        });
+        for (g, types, span) in called {
+            let Some(DefInfo::Fn(f)) = cx.info.get(g.0 as usize) else {
+                continue;
+            };
+            let is_std = cx.modules.get(f.module).is_some_and(|m| m.is_std);
+            let arrays = (f.params.iter()).filter(|p| matches!(cx.ty.kind(p.ty), TyKind::Array(_)));
+            let shares = arrays.count() > 1;
+            if is_std || !seen.insert(g) {
+                continue;
+            }
+            if shares {
+                crate::any_defaults::note_fn_value(cx, g, &types, span);
+            }
+            todo.push(g);
+        }
     }
 }

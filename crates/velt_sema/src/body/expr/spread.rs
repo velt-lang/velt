@@ -15,6 +15,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::spread_proxy::{ProxyOrder, ProxyRead};
 use super::written_order::Part;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
@@ -27,7 +28,7 @@ pub(super) fn has_spread(props: &[ast::ObjectProp]) -> bool {
 }
 
 /// Where a spread field's value comes from.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Src {
     /// The source field is optional (`a?: T`): it may be absent.
     pub(super) optional: bool,
@@ -41,6 +42,11 @@ pub(super) struct Src {
     /// For a source that may be `undefined` or `null` itself (`...o` with `o: T | undefined`):
     /// whether the field is there (the source is present, and so is an optional field).
     pub(super) guard: Option<hir::Expr>,
+    /// For a required field of a source that may be a proxy: whether the source gives it
+    /// (`spread_proxy.rs`); an earlier value of the literal stays where it doesn't.
+    pub(super) given: Option<hir::Expr>,
+    /// The order of the spread's fields where its source is a proxy (`spread_proxy.rs`).
+    pub(super) proxy: Option<ProxyOrder>,
 }
 
 /// A field value of a spread object literal.
@@ -79,7 +85,8 @@ impl FnCx<'_, '_> {
         let mut writes: Vec<(Option<Span>, Vec<String>)> = vec![];
         // The keys in the order the literal adds them, for the order its object lists them in.
         let mut plan: Vec<super::key_order_sites::PlanItem> = vec![];
-        for p in props {
+        let mut held = vec![];
+        for (i, p) in props.iter().enumerate() {
             let new: Vec<(String, Value)> = match p {
                 ast::ObjectProp::Spread(e) => {
                     let before = lets.len();
@@ -104,13 +111,15 @@ impl FnCx<'_, '_> {
                     let seen = self.cx.object_copies.seen.len();
                     let fields = self.spread_fields(e, any, &mut lets, false);
                     // The source field each key reads, for the order the keys come in (#1593).
-                    plan.extend(self.plan_sources(&fields));
+                    let items = self.plan_sources(&fields);
+                    held.extend(self.held_sources(&fields, &items, (parts.len(), i, plan.len())));
+                    plan.extend(items);
                     looks.push((seen, self.cx.object_copies.seen.len(), e.span));
                     // Only the fields it surely sets: not an optional one, nor one of a source
                     // that may be missing (`T | undefined`, one branch of a conditional).
                     let sure = fields
                         .iter()
-                        .filter(|f| !f.2.optional && f.2.guard.is_none());
+                        .filter(|f| !f.2.optional && f.2.guard.is_none() && f.2.given.is_none());
                     writes.push((Some(e.span), sure.map(|f| f.0.clone()).collect()));
                     parts.push(self.spread_part(e.span, &lets[before..], lets.len()));
                     (fields.into_iter())
@@ -146,19 +155,12 @@ impl FnCx<'_, '_> {
                 }
                 match entries.iter_mut().find(|(n, _)| *n == name) {
                     Some(slot) => {
-                        let none = Src {
-                            optional: false,
-                            presence: false,
-                            own: false,
-                            place: None,
-                            guard: None,
-                        };
                         let prev = std::mem::replace(
                             &mut slot.1,
-                            Value::Read(self.error_expr(span), none),
+                            Value::Read(self.error_expr(span), Src::default()),
                         );
                         slot.1 = match v {
-                            Value::Read(h, src) if src.optional => {
+                            Value::Read(h, src) if src.optional || src.given.is_some() => {
                                 Value::Over(h, src, Box::new(prev))
                             }
                             v => v,
@@ -168,6 +170,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        self.hold_orders(held, props, &mut parts, &mut plan, &mut lets);
         self.order_written(parts, &mut entries, target.as_ref(), &mut lets);
         let mut lit = match target {
             Some((d, slots)) => self.spread_struct(d, slots, entries, exp, span, &mut lets),
@@ -250,8 +253,10 @@ impl FnCx<'_, '_> {
         e: &ast::Expr,
         lets: &mut Vec<hir::Stmt>,
     ) -> Vec<(String, hir::Expr, bool)> {
-        self.spread_fields(e, None, lets, true)
-            .into_iter()
+        let fields = self.spread_fields(e, None, lets, true);
+        // What runs before the caller reads them is not known here.
+        self.hold_sources(lets);
+        (fields.into_iter())
             .map(|(n, h, src)| {
                 let optional = src.optional && !(src.presence && self.is_three_state(h.ty));
                 (n, h, optional)
@@ -273,6 +278,7 @@ impl FnCx<'_, '_> {
         let e = called.as_ref().unwrap_or(e);
         let hint = hint.or_else(|| self.cond_spread_hint(e));
         let h = self.expr(e, hint, Want::Borrow);
+        let h = self.held_to_first(h);
         if !record_ok && self.record_args(h.ty).is_some() {
             let tn = self.cx.display(h.ty);
             self.cx.error(
@@ -287,14 +293,6 @@ impl FnCx<'_, '_> {
         let seen = crate::object_copies::Seen::Spread(None);
         self.cx.object_copies.observe(h.ty, e.span, seen);
         self.cx.note_copied_keys(h.ty);
-        if super::object_keys::reevaluable(e) && self.may_be_typed_proxy(h.ty) {
-            // A typed proxy's keys are what its traps list (`proxySpreadCheck`).
-            let check = self.proxy_spread_check(e, h.ty);
-            lets.push(hir::Stmt {
-                kind: hir::StmtKind::Expr(check),
-                span: e.span,
-            });
-        }
         let h = match self.optional_source(h, e.span, lets) {
             Ok(fields) => return fields,
             Err(h) => h,
@@ -331,10 +329,26 @@ impl FnCx<'_, '_> {
             // A module binding is read once, as JavaScript does (a `const` is evaluated at each
             // read), and its fields borrowed from that.
             H::Global(_) => (self.temp("<spread>", h, lets), false),
+            // A source read through a proxy (`{ ...p.q }`) runs its trap, once.
+            _ if is_place(&h) && self.may_be_typed_proxy(h.ty) && self.through_proxy(&h) => {
+                let h = self.share_if_place(h);
+                (self.temp("<spread>", h, lets), false)
+            }
             _ if is_place(&h) => (self.pin_indices(h, lets), false),
             _ => (self.temp("<spread>", h, lets), !is_class),
         };
         set_place_mode(&mut base, UseMode::Borrow);
+        // A proxy's entries are its traps' (`spread_proxy.rs`).
+        let read = self.proxy_source(&base, None, e.span, lets);
+        let moves = moves && read.is_none();
+        let (proxy, object, order) = match read {
+            Some(ProxyRead::Object(source, order)) => {
+                base = source;
+                (None, true, order)
+            }
+            Some(ProxyRead::Entries(p)) => (Some(p), false, None),
+            None => (None, false, None),
+        };
         let (fields, kind) = self
             .cx
             .adt(d)
@@ -364,14 +378,31 @@ impl FnCx<'_, '_> {
                 };
                 self.mk(field, fty, e.span)
             });
-            let src = Src {
+            let mut src = Src {
                 optional: f.optional,
                 presence,
                 own: f.optional && kind == crate::hir::AdtKind::Class && !f.declared_only,
                 place,
                 guard: None,
+                given: None,
+                proxy: None,
+            };
+            let read = match &proxy {
+                Some(p) => self.proxy_entry(p, f, read, &mut src, e.span),
+                None => {
+                    if object && !f.optional {
+                        src.given = Some(self.source_gives(&base, i as u32, fty, e.span));
+                    }
+                    read
+                }
             };
             out.push((f.name.clone(), read, src));
+        }
+        if let Some(p) = &proxy {
+            self.note_proxy_order(p, &mut out, e.span, lets);
+        }
+        if let (Some(f), Some(_)) = (out.first_mut(), &order) {
+            f.2.proxy = order;
         }
         out
     }
@@ -599,6 +630,24 @@ impl FnCx<'_, '_> {
                     }
                     prev => self.spread_value(prev, expected, watched, span, lets),
                 };
+                if let Some(given) = src.given {
+                    // The key is in the source's type, so TypeScript types the field as that
+                    // alone; an earlier value it can't hold stays only where `expected` can.
+                    let to = [Some(h.ty), expected].into_iter().flatten().find(|&to| {
+                        [prev.ty, h.ty].into_iter().all(|t| {
+                            t == to
+                                || self.cx.ty.opt_payload(to) == Some(t)
+                                || self.converts_to(t, to)
+                        })
+                    });
+                    return match to {
+                        Some(to) => {
+                            let (h, prev) = (self.coerce(h, to), self.coerce(prev, to));
+                            self.spread_if(given, h, prev, span)
+                        }
+                        None => h,
+                    };
+                }
                 if self.cx.ty.opt_payload(h.ty).is_none() {
                     return h;
                 }

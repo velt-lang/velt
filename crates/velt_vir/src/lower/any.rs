@@ -78,14 +78,15 @@ pub(super) const FOUND: [&str; 8] = [
 impl Cx<'_> {
     /// Is `t` `any`, `unknown`, `object` or `Function`?
     pub(super) fn is_dynamic(&self, t: TyId) -> bool {
-        let Some(i) = self.hir.any_impl else {
+        let Some(i) = self.hir.any_impl() else {
             return false;
         };
-        let any = self.hir.impls[i as usize].iface;
+        let any = self.hir.imp(i).iface;
         match self.raw_kind(t) {
             TyKind::Dyn(d, args) if args.is_empty() => {
                 *d == any
-                    || [self.hir.unknown, self.hir.object, self.hir.function].contains(&Some(*d))
+                    || [self.hir.unknown(), self.hir.object(), self.hir.function()]
+                        .contains(&Some(*d))
             }
             _ => false,
         }
@@ -96,7 +97,7 @@ impl Cx<'_> {
     /// static `ToString` (a `Function` is not written as a dynamic value's text)?
     pub(super) fn holds_dynamic(&mut self, t: TyId) -> bool {
         match self.raw_kind(t).clone() {
-            TyKind::Dyn(d, _) if self.hir.function == Some(d) => false,
+            TyKind::Dyn(d, _) if self.hir.function() == Some(d) => false,
             TyKind::Array(e) | TyKind::Option(e, _) => self.holds_dynamic(e),
             TyKind::Tuple(es) => es.iter().any(|e| self.holds_dynamic(*e)),
             TyKind::Adt(d, _) if matches!(self.hir.def(d), hir::Def::Enum(e) if e.is_union) => {
@@ -127,8 +128,8 @@ impl Cx<'_> {
     pub(super) fn is_narrow_dynamic(&self, t: TyId) -> bool {
         match self.raw_kind(t) {
             TyKind::Dyn(d, args) if args.is_empty() => {
-                self.hir.any_impl.is_some()
-                    && [self.hir.object, self.hir.function].contains(&Some(*d))
+                self.hir.any_impl().is_some()
+                    && [self.hir.object(), self.hir.function()].contains(&Some(*d))
             }
             _ => false,
         }
@@ -136,7 +137,7 @@ impl Cx<'_> {
 
     /// Is `index` the implementation of `any` for every type?
     pub(super) fn is_any_impl(&self, index: u32) -> bool {
-        self.hir.any_impl == Some(index)
+        self.hir.any_impl() == Some(index)
     }
 
     /// The `typeof` tag of a value of the concrete type `t` held by an `any`.
@@ -162,8 +163,8 @@ impl Cx<'_> {
     /// of its interface are converted to `any`: the `any` table of `ty`, so the conversion
     /// keeps the data pointer and swaps the table (`make_dyn_any`).
     pub(super) fn any_table_entry(&mut self, index: u32, ty: TyId) -> Option<Const> {
-        let any = self.hir.any_impl?;
-        let iface = self.hir.impls[index as usize].iface;
+        let any = self.hir.any_impl()?;
+        let iface = self.hir.imp(index).iface;
         if !self.boxing.dyn_to_any.contains(&iface) || self.is_dynamic(ty) {
             return None;
         }
@@ -379,7 +380,7 @@ impl FnLower<'_, '_> {
         let b = self.alloc(vt);
         let bp = self.operand_place(b.clone(), Ty::Ptr);
         self.store(proj(&bp, Proj::Deref(vt)), Operand::Copy(p));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let own = self.vtable_addr(VtableKey::Impl(imp, cty));
         self.assign(Place::local(d_out), Rvalue::Use(b));
         self.assign(Place::local(t_out), Rvalue::Use(own));
@@ -450,7 +451,7 @@ impl FnLower<'_, '_> {
     /// Does the `any` at `p` hold a string?
     pub(super) fn any_holds_str(&mut self, p: &Place) -> Operand {
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let str_ty = self.cx.str_ty();
         let want = self.vtable_addr(VtableKey::Impl(imp, str_ty));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want))
@@ -565,6 +566,7 @@ impl FnLower<'_, '_> {
             true => self.any_unbox_view(&p, from, ty),
             false => self.any_unbox(&p, from, ty),
         };
+        let r = self.argument_kept(r, from, ty);
         self.own_value(r, ty)
     }
 
@@ -700,7 +702,7 @@ impl FnLower<'_, '_> {
         } else {
             self.dyn_box_new(v, t)
         };
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, t));
         self.build_agg(ty, vec![data, table])
     }
@@ -713,8 +715,8 @@ impl FnLower<'_, '_> {
         if self.cx.is_union(ty) {
             return self.any_unbox_union(p, from, ty);
         }
-        if let TyKind::Literal(hir::LitValue::Str(lit)) = self.cx.kind(ty) {
-            return self.any_unbox_str_literal(p, from, ty, &lit);
+        if let TyKind::Literal(l) = self.cx.kind(ty) {
+            return self.any_unbox_literal(p, from, ty, &l);
         }
         // A C-like or string enum is boxed as its member's number or string (any_enum.rs).
         if let Some(d) = self.any_unboxes_enum(ty) {

@@ -1,0 +1,48 @@
+// Module constants holding arrows that call each other (#5932): with their types written, each has
+// its type before the other is checked, also through functions and other constants.
+const isEven = (n: number): boolean => (n === 0 ? true : isOdd(n - 1));
+const isOdd = (n: number): boolean => (n === 0 ? false : isEven(n - 1));
+console.log(isEven(4), isOdd(4));
+
+// Passed on as values.
+const down = (n: number): number => (n <= 0 ? 1 : [n - 1].map(again).length);
+const again = (n: number): number => (n <= 0 ? 3 : down(n - 1));
+console.log(down(4), again(4));
+
+// The result of one follows from the other's.
+const first = (n: number) => (n <= 0 ? "end" : second(n - 1));
+const second = (n: number): string => (n <= 0 ? "stop" : first(n - 1));
+console.log(first(3), second(3));
+
+// Through a function, with a default and an error caught on the way.
+const parse = (s: string, depth: number = 0): number => {
+  if (s === "") {
+    throw new Error(`nothing at ${depth}`);
+  }
+  return s.startsWith("(") ? group(s.slice(1), depth + 1) : s.length;
+};
+
+function group(s: string, depth: number) {
+  try {
+    return parse(s, depth) * 10;
+  } catch (e) {
+    return depth > 1 ? parse("", depth) : -1;
+  }
+}
+
+console.log(parse("((ab"), parse("("));
+try {
+  parse("");
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+// Async ones, and one whose own type is written.
+const ping = async (n: number): Promise<string> => (n <= 0 ? "ping" : await pong(n - 1));
+const pong = async (n: number): Promise<string> => (n <= 0 ? "pong" : await ping(n - 1));
+console.log(await ping(3), await pong(3));
+const twice: (n: number) => number = (n) => (n <= 0 ? 0 : 2 + once(n - 1));
+const once = (n: number): number => (n <= 0 ? 0 : 1 + twice(n - 1));
+console.log(twice(5), once(5));
+const held = once;
+console.log(held === once, once.name, typeof held);

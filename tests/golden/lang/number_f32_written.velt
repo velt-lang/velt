@@ -1,0 +1,81 @@
+// A written type stays as written where an `f32` meets a `number` (#3375, number_f32_joined.velt):
+// an `(f32 | number)[]`, and a variable that gets only `f32`s is one. An array of both without a
+// written type goes wherever one is written, inside other types too.
+interface Track {
+  points: (f32 | number)[];
+}
+
+class Box<T> {
+  constructor(public value: T) {}
+}
+
+function count(xs: (f32 | number)[]): number {
+  return xs.length;
+}
+
+function first(xs: f32[]): f32 {
+  return xs[0];
+}
+
+function main(f: f32, n: number, either: f32 | number): void {
+  const both = [f, n];
+  console.log(count(both), count([f, n]), [either, n]);
+  const own: (f32 | number)[] = [f, n];
+  own.push(f);
+  console.log(own);
+  let low = f;
+  low = f * 2;
+  const same: f32 = low;
+  const singles = [f, 0.5];
+  singles.push(f);
+  console.log(same, first(singles));
+}
+
+function join<T>(a: T[], b: T[]): T[] {
+  return [...a, ...b];
+}
+
+function above(xs: Iterable<f32 | number>, low: number): number {
+  let n = 0;
+  for (const x of xs) {
+    if (Number(x) > low) {
+      n++;
+    }
+  }
+  return n;
+}
+
+function passed(f: f32, n: number): void {
+  const l = [f, n];
+  const maybe: (f32 | number)[] | null = l;
+  const field: { a?: (f32 | number)[] } = { a: l };
+  const o = { points: l };
+  const track: Track = o;
+  const own: (f32 | number)[] = [f];
+  console.log(maybe, field, track.points, join(l, own), above(l, 2));
+  const boxed = new Box(l);
+  const box: Box<(f32 | number)[]> = boxed;
+  const table = new Map<string, Iterable<f32 | number>>([["l", l]]);
+  console.log(box.value, table.size);
+  const words = [f, n, "a"];
+  const three: (f32 | number | string)[] = words;
+  const late = [n, f, true];
+  const flags: (f32 | number | boolean)[] = late;
+  console.log(three, flags);
+}
+
+// Only the array that goes where the union is written stays one: `0.1` beside its `f32` is an
+// `f32`, and a number in the others.
+function apart(f: f32, n: number): void {
+  const l = [f, 0.1, n];
+  const kept: (f32 | number)[] | null = l;
+  if (n > 0) {
+    const l = [f, 0.1, n];
+    console.log(l, l[0] + 1);
+  }
+  console.log(kept, [f, 0.1, n]);
+}
+
+main(1.5, 2.25, 3);
+passed(1.5, 2.25);
+apart(1.5, 2.25);

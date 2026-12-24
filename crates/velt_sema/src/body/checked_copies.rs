@@ -65,7 +65,7 @@ impl FnCx<'_, '_> {
     /// `raw` (`Box | null` where a `Box | null | undefined` or a `Base | null` is expected) and
     /// each of its value's members converts to `t`'s value (`string | number` where a `string |
     /// number | null` is, `S1 | S2` subclasses where a `Base | null` is)?
-    fn fits_as_is(&mut self, raw: TyId, t: TyId) -> bool {
+    pub(super) fn fits_as_is(&mut self, raw: TyId, t: TyId) -> bool {
         if raw == t {
             return true;
         }
@@ -149,9 +149,30 @@ impl FnCx<'_, '_> {
         (expected, want): (TyId, Want),
     ) -> hir::Expr {
         match self.inferred_from_arg(e, sig, slots, expected) {
+            // `id(v)`: the result has the value's own type.
+            true if self.result_names_param(sig) && self.cast_narrowed_source(e) => {
+                self.as_is_expr(e, Some(expected), want)
+            }
             true => self.generic_arg(e, expected, want),
             false => self.expr(e, Some(expected), want),
         }
+    }
+
+    /// Is parameter type `pty` a type parameter that result type `ret` mentions?
+    fn result_names_param(&self, (pty, ret): (TyId, TyId)) -> bool {
+        let mut in_ret = vec![];
+        crate::types::collect_params(&self.cx.ty, ret, &mut in_ret);
+        matches!(self.cx.ty.kind(pty), hir::TyKind::Param(k) if in_ret.contains(k))
+    }
+
+    /// Is `e` a name or a field path that only a cast assigned to it narrowed
+    /// (`cast_narrowed`)?
+    pub(crate) fn cast_narrowed_source(&mut self, e: &ast::Expr) -> bool {
+        let mut inner = e;
+        while let ast::ExprKind::Paren(x) = &inner.kind {
+            inner = x;
+        }
+        (self.narrowed_source(inner)).is_some_and(|t| self.cast_narrowed(t))
     }
 
     /// Argument `e` of a type parameter the call infers from it, as it is; a maybe-`undefined`
@@ -172,6 +193,37 @@ impl FnCx<'_, '_> {
             || std::iter::once(&self.f)
                 .chain(self.outer.iter())
                 .any(|f| !f.checked_copies.is_empty())
+            || self.closure_narrowed()
+    }
+
+    /// Is some variable narrowed here, and does a closure assign some variable?
+    fn closure_narrowed(&self) -> bool {
+        let frames = || std::iter::once(&self.f).chain(self.outer.iter());
+        frames().any(|f| !f.closure_assigned.is_empty())
+            && frames().any(|f| f.scopes.iter().any(|s| !s.narrowed.is_empty()))
+    }
+
+    /// Is `e`, beside a `+` whose other operand a call may have cleared, a string
+    /// (`string_operand`), also as the result of a call (`s + f()`), which is checked for its type
+    /// and undone?
+    pub(crate) fn text_operand(&mut self, e: &ast::Expr) -> bool {
+        let mut inner = e;
+        while let ast::ExprKind::Paren(x) = &inner.kind {
+            inner = x;
+        }
+        if !matches!(
+            inner.kind,
+            ast::ExprKind::Call { .. } | ast::ExprKind::Await(_)
+        ) {
+            return self.string_operand(e);
+        }
+        let mark = super::recheck::Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let t = self.expr(inner, None, Want::Borrow).ty;
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        let p = self.cx.ty.core(t).unwrap_or(t);
+        self.cx.widened(p) == self.cx.ty.str_
     }
 
     /// `e` checked where its value is used as it is (`s += x` on a string): a narrowed name or
@@ -205,7 +257,9 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
         );
         match as_is {
-            true if path => self.as_is_spans.push(inner.span),
+            true if path || matches!(inner.kind, ast::ExprKind::NonNull(_)) => {
+                self.as_is_spans.push(inner.span)
+            }
             false if path => self.payload_spans.push(inner.span),
             _ => {}
         }
@@ -223,6 +277,35 @@ impl FnCx<'_, '_> {
                 self.mark_value(rhs, as_is);
             }
             _ => {}
+        }
+    }
+
+    /// `f` with `e`'s value, which `f` checks, used as it is: converted to a text or a truth value
+    /// (`String(x)`), tested by `typeof`.
+    pub(crate) fn used_as_is<R>(&mut self, e: &ast::Expr, f: impl FnOnce(&mut Self) -> R) -> R {
+        let mark = self.as_is_spans.len();
+        self.mark_value(e, true);
+        let r = f(self);
+        self.as_is_spans.truncate(mark);
+        r
+    }
+
+    /// Mark `e`'s value, and what it holds as an object or array literal, as used as it is: a
+    /// value only printed or written as JSON, whose type nothing sees.
+    pub(crate) fn mark_shown(&mut self, e: &ast::Expr) {
+        match &e.kind {
+            ast::ExprKind::Paren(x) => self.mark_shown(x),
+            ast::ExprKind::Array(items) => items.iter().for_each(|x| self.mark_shown(x)),
+            ast::ExprKind::Object(props) => {
+                for p in props {
+                    match p {
+                        ast::ObjectProp::KeyValue(_, x) => self.mark_shown(x),
+                        ast::ObjectProp::Shorthand(id) => self.as_is_spans.push(id.span),
+                        _ => {}
+                    }
+                }
+            }
+            _ => self.mark_value(e, true),
         }
     }
 
@@ -252,6 +335,13 @@ impl FnCx<'_, '_> {
     /// prints `undefined`, and no type the program sees changes. Elsewhere the chain keeps its own
     /// type, printed as it was.
     pub(crate) fn printed_expr(&mut self, e: &ast::Expr) -> hir::Expr {
+        let h = self.shown_literal(e, |s| s.text_expr(e));
+        self.missing_option(h)
+    }
+
+    /// `printed_expr` of a value written in text, where a missing `s[i]` stays one
+    /// (`missing_text`).
+    pub(crate) fn text_expr(&mut self, e: &ast::Expr) -> hir::Expr {
         let mut inner = e;
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
@@ -266,13 +356,12 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.shown_cast_null(e, Self::printed_expr_in) {
             return h;
         }
-        let views = self.uses_proxy();
         if !self.has_breakable_narrowing() {
-            return self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));
+            return self.chain_object(e, true, |s| s.expr(e, None, Want::Borrow));
         }
         let mark = self.as_is_spans.len();
-        self.mark_value(e, true);
-        let h = self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));
+        self.mark_shown(e);
+        let h = self.chain_object(e, true, |s| s.expr(e, None, Want::Borrow));
         self.as_is_spans.truncate(mark);
         h
     }
@@ -344,7 +433,11 @@ impl FnCx<'_, '_> {
                 }
         );
         // A field path of a local stays its payload, as before (`as_is_source`).
-        if !path || self.narrowed_source(inner).is_none() || !self.as_is_source(inner) {
+        let moves = (path.then(|| self.existing_field_token(inner)).flatten())
+            .is_some_and(|t| self.element_may_move(t));
+        let narrowed =
+            self.narrowed_source(inner).is_some() || moves && self.member_source(inner).is_some();
+        if !path || !narrowed || !(moves || self.as_is_source(inner)) {
             return self.expr(e, None, want);
         }
         // A function stays its payload (`const f = o.cb; f()`), as before.
@@ -381,11 +474,28 @@ impl FnCx<'_, '_> {
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
         }
+        // `const c = xs[0]!` after a test of `xs[0]!.kind`.
+        if let ast::ExprKind::NonNull(x) = &inner.kind {
+            let token = self.existing_field_token(x);
+            if !token.is_some_and(|t| self.f.asserted_paths.contains(&t)) {
+                return;
+            }
+            inner = x;
+        }
         // `const c = st.v` after `typeof st.v === "string"`: `c` holds the union, narrowed to
         // that member, whose reads are checked (`UnwrapVariant`).
         let nullable = self.cx.ty.opt_payload(self.local_ty(local)).is_some();
+        let element = self.existing_field_token(inner);
+        let source = element.or_else(|| self.named_local(inner));
+        let asserted = source.is_some_and(|t| self.is_asserted(t));
+        if !asserted && element.is_some_and(|t| self.element_may_move(t)) {
+            self.f.element_copies.insert(local);
+        }
         if let Some(vs) = self.member_source(inner).filter(|_| !nullable) {
             self.f.checked_copies.insert(local);
+            if asserted {
+                self.f.asserted_paths.insert(local);
+            }
             self.narrow(&Fact::Members(local, vs));
             return;
         }
@@ -422,15 +532,16 @@ impl FnCx<'_, '_> {
         token.filter(|t| self.is_narrowed(*t))
     }
 
-    /// The member a `typeof` test narrowed `inner` to, when it is a field path of a module
-    /// variable or an `r[k]` (a field path of a local is read as its payload, as before).
+    /// The members a test or an assignment narrowed `inner` to, when it is a module variable, a field path
+    /// of one or an `r[k]` (a field path of a local is read as its payload, as before).
     fn member_source(&mut self, inner: &ast::Expr) -> Option<Vec<u32>> {
-        // A copy of a copy (`const d = c`).
+        // A copy of a copy (`const d = c`), or of a module variable.
         if let ast::ExprKind::Ident(_) = &inner.kind {
-            let l = self
-                .named_local(inner)
-                .filter(|l| self.is_checked_copy(*l))?;
-            return self.allowed_members(l).filter(|vs| vs.len() == 1);
+            let copied = match self.named_local(inner) {
+                Some(l) => Some(l).filter(|l| self.is_checked_copy(*l)),
+                None => return self.narrowed_global_members(inner),
+            }?;
+            return self.allowed_members(copied).filter(|vs| !vs.is_empty());
         }
         if !matches!(
             inner.kind,
@@ -446,7 +557,9 @@ impl FnCx<'_, '_> {
         }
         let token = self.existing_field_token(inner)?;
         let (root, path) = self.token_path(token)?;
-        let keyed = path.iter().any(|p| p.starts_with('\0'));
+        let keyed = path.iter().any(|p| p.starts_with('\0'))
+            || self.cast_narrowed(token)
+            || self.element_may_move(token);
         let module = keyed || self.token_global_ty(root).is_some();
         let vs = self.allowed_members(token)?;
         (module && vs.len() == 1).then_some(vs)
@@ -483,6 +596,9 @@ impl FnCx<'_, '_> {
         let Some(token) = self.existing_field_token(inner) else {
             return true;
         };
+        if self.cast_narrowed(token) {
+            return true;
+        }
         match self.token_path(token) {
             Some((root, path)) => {
                 path.iter().any(|p| p.starts_with('\0')) || self.token_global_ty(root).is_some()
@@ -578,7 +694,7 @@ impl FnCx<'_, '_> {
         self.mk(kind, m, span)
     }
 
-    /// A read of checked copy `l` that does not need its payload: the value as it is.
+    /// A read of checked copy `l` (or one `cast_narrowed`, or that a closure assigns) that does not need its payload: the value as it is.
     pub(crate) fn checked_copy_read(
         &mut self,
         l: LocalId,
@@ -586,9 +702,22 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> Option<hir::Expr> {
-        if !self.is_checked_copy(l)
+        let copy = self.is_checked_copy(l) || self.cast_narrowed(l);
+        if !copy && self.closure_assignment(l).is_none()
             || !(self.is_narrowed(l) || self.allowed_members(l).is_some())
-            || self.needs_payload(span, exp, want, false, self.local_ty(l))
+        {
+            return None;
+        }
+        // A variable a closure assigns is its payload where no type is expected, as a field path; so is
+        // a copy of an element (`moved_elements`).
+        let element = self.f.element_copies.contains(&l);
+        let generic = |t: TyId| matches!(self.cx.ty.kind(t), hir::TyKind::Param(_));
+        let as_is = self.raw_read == Some(span) || self.as_is_spans.contains(&span);
+        // The receiver of a shared read is taken as it is (`global_narrow::member_receiver`).
+        let shared = self.shared_receivers.contains(&span);
+        if !shared
+            && (!copy && !as_is && exp.is_some_and(generic)
+                || self.needs_payload(span, exp, want, !copy || element, self.local_ty(l)))
         {
             return None;
         }

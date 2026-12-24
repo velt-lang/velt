@@ -1,0 +1,50 @@
+// Prelude: JavaScript's order of a `Record`'s keys (std/prelude/record.velt), a keyed method of
+// the class: array-index keys first, ascending, then the others in insertion order. A record with
+// no array-index key (not `unordered`) is in that order already; for one with such a key, the
+// readers (`[RECORD_KEY_NAMES]`, `[RECORD_VALUES]`, `[RECORD_ENTRIES]`, `[RECORD_POSITIONS]`)
+// walk the positions this gives, without changing the record.
+
+import { arrayIndex } from "velt/lang/hooks/record";
+import { mapKeys } from "velt/lang/map/live";
+import { RECORD_PERM } from "velt/lang/hooks/keys";
+
+// The rank of a key that is not an array index: after every index.
+const NOT_INDEX: i64 = 4294967296;
+
+extend<K, V> Record<K, V> {
+  /**
+   * The order of the live entries (indexes into `keys()` / `values()`) in JavaScript's order:
+   * array indices first, ascending, then the other keys in insertion order (a stable sort).
+   * Empty when the entries are in that order already.
+   */
+  [RECORD_PERM](): usize[] {
+    if (!this.unordered) {
+      return [];
+    }
+    const keys = mapKeys(this.entries);
+    const rank: i64[] = [];
+    let sorted = true;
+    let last: i64 = -1;
+    let other = false;
+    for (const k of keys) {
+      const i = arrayIndex(`${k}`);
+      if (i < 0) {
+        other = true;
+        rank.push(NOT_INDEX);
+      } else {
+        sorted = sorted && !other && i > last;
+        last = i;
+        rank.push(i);
+      }
+    }
+    if (sorted) {
+      return [];
+    }
+    const at: usize[] = [];
+    for (let i: usize = 0; i < keys.length; i++) {
+      at.push(i);
+    }
+    at.sort((a, b) => rank[a] - rank[b]);
+    return at;
+  }
+}

@@ -17,6 +17,9 @@ function unlisted(command: string): Unlisted {
     case "dev":
       // `--host` is how it starts itself.
       return { plain: ["--no-generators", "--host"], valued: ["--target", "--report"] };
+    case "test":
+      // Vitest's spelling of `--pass-with-no-tests`.
+      return { plain: ["--passWithNoTests"], valued: [] };
     default:
       return { plain: [], valued: [] };
   }
