@@ -45,10 +45,16 @@ impl FnCx<'_, '_> {
         self.ast_effects(e).0
     }
 
-    /// The [`Effects`] of reading the variable `name` (a shorthand property).
-    pub(super) fn name_effects(&mut self, name: &ast::Ident) -> Effects {
-        let e = super::setters::synth(ast::ExprKind::Ident(name.clone()), name.span);
-        self.effects(&e)
+    /// The [`Effects`] of evaluating `e`, and whether it may change something, not only throw or
+    /// ask for a length ([`changes_something`](Self::changes_something)): told apart for a name or
+    /// a member, which are checked for their effects anyway.
+    pub(super) fn prop_effects(&mut self, e: &ast::Expr) -> (Effects, bool) {
+        if super::setters::side_effect_free(e) {
+            let h = self.trial_expr(e);
+            return (self.hir_effects(&h), self.changes_something(&h));
+        }
+        let effects = self.effects(e);
+        (effects, effects == Effects::Writes)
     }
 
     /// [`effects`](Self::effects), and what the value is.
@@ -218,6 +224,11 @@ impl FnCx<'_, '_> {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
                 args,
             } => args.iter().any(|a| self.changes_something(a)),
+            // The length of an array, which a view of a `Proxy` asks its trap for.
+            H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::ArrayLen | hir::Intrinsic::StrLen),
+                args,
+            } if !self.program_makes_proxies() => args.iter().any(|a| self.changes_something(a)),
             // A number used as an index, which throws for one that is none.
             H::Call {
                 callee: hir::Callee::Def(d, _),
@@ -234,7 +245,10 @@ impl FnCx<'_, '_> {
     pub(super) fn prop_changes(&mut self, p: &ast::ObjectProp) -> bool {
         match p {
             ast::ObjectProp::KeyValue(_, v) | ast::ObjectProp::Spread(v) => self.ast_changes(v),
-            ast::ObjectProp::Shorthand(k) => self.name_effects(k) == Effects::Writes,
+            ast::ObjectProp::Shorthand(k) => {
+                self.prop_effects(&super::ctor_objects::ident_expr(&k.name, k.span))
+                    .1
+            }
             ast::ObjectProp::Method(_) => false,
         }
     }
