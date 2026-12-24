@@ -169,6 +169,9 @@ pub(super) fn lower_program_kept<'h>(
             counted = cx.with_seed(counted, seed);
             cx.boxing = counted.clone();
         }
+        if opts.asked.is_some() {
+            record::start(cx.boxing.fields().into_iter());
+        }
         cx.seed_functions();
         cx.drain(false);
         cx.build_iface_glues();
@@ -252,6 +255,9 @@ pub(super) fn lower_program_kept<'h>(
             }
             if opts.debug_report && std::env::var_os("VELT_DEBUG_PROXY").is_some() {
                 eprintln!("velt: proxiable types: {}", cx.proxiable_names().join(", "));
+            }
+            if let Some(asked) = opts.asked {
+                *asked.borrow_mut() = cx.said(record::stop());
             }
             let mut diags = cx.nothing_clash_diagnostics();
             diags.extend(cx.too_large_diagnostics());

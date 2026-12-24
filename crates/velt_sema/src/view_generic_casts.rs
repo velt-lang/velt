@@ -117,7 +117,7 @@ impl Ctx<'_> {
     }
 
     /// Does object type `t` have a field `name`?
-    fn has_field(&self, t: TyId, name: &str) -> bool {
+    pub(crate) fn has_field(&self, t: TyId, name: &str) -> bool {
         match self.ty.kind(t) {
             TyKind::Adt(d, _) => {
                 (self.adt(*d)).is_some_and(|a| a.fields.iter().any(|f| f.name == name))

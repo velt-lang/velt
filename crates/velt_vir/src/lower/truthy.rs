@@ -111,7 +111,7 @@ impl FnLower<'_, '_> {
     /// (`Cx::kind`), whose own nothing is `undefined`. A union holds a nothing through the
     /// member it holds: `T | string | undefined` at `T = number | null` is `null` when its `T`
     /// member is (#1268).
-    fn null_into(&mut self, out: &Place, p: &Place, t: TyId, loose: bool) {
+    pub(super) fn null_into(&mut self, out: &Place, p: &Place, t: TyId, loose: bool) {
         if !self.may_be_null(t, loose) {
             self.assign(out.clone(), Rvalue::Use(bool_const(false)));
             return;

@@ -46,6 +46,10 @@ impl<'h> Cx<'h> {
     /// is counted and has a vtable, and its drop runs the hook on a reference of its own, once
     /// (glue/dispose_keeps.rs).
     pub(super) fn keeps_this(&self, d: DefId) -> bool {
+        crate::lower::record::answer("keeps_this", d, || self.find_keeps_this(d))
+    }
+
+    fn find_keeps_this(&self, d: DefId) -> bool {
         let roots = self.keeps_roots.get_or_init(|| keeping_roots(self.hir));
         has_class_dispose(self.hir, d)
             && roots.contains(&super::boxing::hir_class_root(self.hir, d))
@@ -57,6 +61,10 @@ impl<'h> Cx<'h> {
     /// class of it has the slot at the same place. A kept object takes its new table from it
     /// (glue/dispose_keeps.rs) without asking which class it is.
     pub(super) fn disposed_link_slot(&self, d: DefId) -> Option<i128> {
+        crate::lower::record::answer("disposed_link_slot", d, || self.find_disposed_link_slot(d))
+    }
+
+    fn find_disposed_link_slot(&self, d: DefId) -> Option<i128> {
         if !self.keeps_this(d) {
             return None;
         }

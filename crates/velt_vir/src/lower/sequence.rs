@@ -478,7 +478,7 @@ impl FnLower<'_, '_> {
         }
         if later.memory && !self.dead() {
             let ty = self.sub(e.ty);
-            if self.cx.needs_drop(ty) && !self.through_counted(e, ty) {
+            if self.cx.tracked(ty) && !self.through_counted(e, ty) {
                 self.in_shared_cell(e);
             }
         }
@@ -530,7 +530,7 @@ impl FnLower<'_, '_> {
         if !owned && self.cx.holds_atomic(cty, &mut seen) {
             return op;
         }
-        if owned || !self.cx.needs_drop(cty) || !self.cx.shares_as_counted(cty) {
+        if owned || !self.cx.tracked(cty) || !self.cx.shares_as_counted(cty) {
             // Owned already, owning nothing, or holding an uncounted object: a later operand
             // reaches such an object only through a counted container or a shared cell, and
             // either makes its type counted, so the bitwise copy (the same object) stays valid.

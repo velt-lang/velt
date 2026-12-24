@@ -7,9 +7,10 @@
 //! canonical union of those members, so the same union written out elsewhere is the same type.
 //!
 //! The alias may only name itself behind an indirection: as the element of an array, a value of
-//! an index signature or a `Map`, or in a function type. Anywhere else (`Json | { next: Json }`,
-//! a tuple, or the union itself) the value would contain itself, and the alias stays the error
-//! `resolve::expand_alias` reports.
+//! an index signature or a `Map`, or in a function type. An object type with a field that holds
+//! it (`Json | { next: Json | null }`) is an interface by then, which is one too
+//! (`recursive_aliases::members`, #5554). Anywhere else (a tuple, or the union itself) the value
+//! would contain itself, and the alias stays the error `resolve::expand_alias` reports.
 
 pub(crate) mod open_unions;
 
@@ -40,6 +41,13 @@ impl Ctx<'_> {
             return Some(self.deferred_alias(a, args.to_vec(), span));
         }
         self.recursive_union_insts.get(&(a, args.to_vec())).copied()
+    }
+
+    /// The member types of union `d` over its own parameters (none for any other definition).
+    pub(crate) fn union_payloads(&self, d: DefId) -> Vec<TyId> {
+        (self.enum_info(d).filter(|e| e.is_union))
+            .map(|e| e.variants.iter().map(|v| v.payload[0]).collect())
+            .unwrap_or_default()
     }
 
     /// Is alias `a` generic, with a union body that names it?
@@ -165,7 +173,7 @@ impl Ctx<'_> {
             format!("type alias `{name}` refers to itself"),
             decl.name.span,
         )
-        .with_note("a union alias may refer to itself behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[] | { [key: string]: Json }`); give any other recursive type a nominal member, such as an interface or a class");
+        .with_note("a union alias may refer to itself in a field of an object type, or behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[] | { [key: string]: Json }`); give any other recursive type a nominal member, such as an interface or a class");
         self.error(d);
         Some(self.ty.error)
     }
@@ -313,6 +321,10 @@ impl Ctx<'_> {
             TyKind::Option(p, _) => p,
             _ => body,
         };
+        // Nothing but itself (`type U = U | null`): it has no members to take.
+        if inner == core {
+            return false;
+        }
         let n = self.body_nothing(body);
         // `type B = string | B`: the union itself.
         if inner == core || self.open_union_holds(inner, core) {
