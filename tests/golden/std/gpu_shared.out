@@ -1,6 +1,7 @@
 [ 1, 2, 1, 3 ] [ 719 ]
 [ 512, -256, -256 ] [ 4, 3, 4 ]
 [ 130, 8 ] [ 1 ] [ 0, 37 ] [ 0, 127 ] [ 1, 7, 35 ]
+[ 2147483648, 2147483653 ] [ 3, 251 ] [ 0, -3 ] [ 3, 0, 1 ]
 fn histogram_f2ccad(i: u32) {
   let part: u32 = u32(histogram_f2ccad_xs[i] & 255i) * arrayLength(&histogram_f2ccad_counts);
   atomicAdd(&histogram_f2ccad_counts[part / 256u], 1u);
@@ -48,3 +49,16 @@ fn votes_e1kagy(i: u32) {
 }
 
 {"target":"wgsl","name":"votes","symbol":"votes_e1kagy","params":[{"name":"counts","symbol":"votes_e1kagy_counts","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"own","symbol":"votes_e1kagy_own","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"xs","symbol":"votes_e1kagy_xs","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"votes","symbol":"votes_e1kagy","text":"fn votes_e1kagy(i: u32) {\n  atomicAdd(&votes_e1kagy_counts[votes_e1kagy_xs[i]], 1u);\n  votes_e1kagy_own[i] += 1u;\n}\n","file":"gpu_shared.velt","lines":[58,60,61,58]}]}
+fn flags_zgy4vv(i: u32) {
+  let t: u32 = flags_zgy4vv_xs[i] % 2u;
+  atomicOr(&flags_zgy4vv_set[t], 2147483648u);
+  atomicOr(&flags_zgy4vv_set[1u], 5u);
+  let t_1: u32 = flags_zgy4vv_xs[i] % 2u;
+  atomicAnd(&flags_zgy4vv_cleared[t_1], 4294967291u);
+  let t_2: u32 = flags_zgy4vv_xs[i] % 2u;
+  atomicXor(&flags_zgy4vv_signs[t_2], -8i);
+  let t_3: u32 = i;
+  flags_zgy4vv_own[t_3] &= u32(~4i);
+}
+
+{"target":"wgsl","name":"flags","symbol":"flags_zgy4vv","params":[{"name":"set","symbol":"flags_zgy4vv_set","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"cleared","symbol":"flags_zgy4vv_cleared","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"signs","symbol":"flags_zgy4vv_signs","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"i32","stored":"atomic<i32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"own","symbol":"flags_zgy4vv_own","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"xs","symbol":"flags_zgy4vv_xs","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":4},"result":null,"items":[{"name":"flags","symbol":"flags_zgy4vv","text":"fn flags_zgy4vv(i: u32) {\n  let t: u32 = flags_zgy4vv_xs[i] % 2u;\n  atomicOr(&flags_zgy4vv_set[t], 2147483648u);\n  atomicOr(&flags_zgy4vv_set[1u], 5u);\n  let t_1: u32 = flags_zgy4vv_xs[i] % 2u;\n  atomicAnd(&flags_zgy4vv_cleared[t_1], 4294967291u);\n  let t_2: u32 = flags_zgy4vv_xs[i] % 2u;\n  atomicXor(&flags_zgy4vv_signs[t_2], -8i);\n  let t_3: u32 = i;\n  flags_zgy4vv_own[t_3] &= u32(~4i);\n}\n","file":"gpu_shared.velt","lines":[65,68,68,69,70,70,71,71,72,72,65]}]}

@@ -452,6 +452,9 @@ block aligns one to 16), a table of the module, and compared as a whole.
 - Constants of the module that are a number, a `bool`, a struct, or an array of numbers or `bool`s
   written out (`const PRIMES: readonly u32[] = [2, 3, 5]`). An array prints as `const …: array<u32, 3>`. A
   constant or expression that is `NaN` or infinite is an error: WGSL can't write either.
+- A field of a constant object (`GRID.width`, `GRID.cell.size as f32`) and a member of an enum of
+  numbers (`Kind.Wall as u32`), printed as the value. The program may do nothing with the object that
+  could change it: write to it, or pass or keep it as a whole. A `struct` never changes.
 
 A marked function is top-level, not generic, and not `async` or a generator. Its parameters have no
 default values, which whoever runs it there wouldn't know, and one at most is the `@index`.
@@ -713,7 +716,7 @@ These extend the design without changing it:
 
 - **Structs as plain parameters of the marked function**, which a block aligns to 16.
 - **Vectors and matrices** of velt/gpu that print as the graphics card's own (`vec3<f32>`).
-- **Constants of an object** (`Kind.Spark`) and members of an enum, printed as their value.
+- **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
 - **Textures and samplers** as further kinds of parameters, and what a pixel function returns.
 - **Atomics, workgroup memory and barriers.**

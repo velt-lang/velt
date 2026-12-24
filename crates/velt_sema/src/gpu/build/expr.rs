@@ -502,6 +502,14 @@ impl Builder<'_, '_> {
                 let note = self.type_note(t);
                 return self.refuse_with("makes an object", e.span, |d| with_note(d, note));
             }
+            H::Field { .. } if self.changing_constant(e).is_some() => {
+                let (name, at) = self.changing_constant(e).unwrap_or_default();
+                let does = format!("reads a field of `{name}`, an object that may change");
+                return self.refuse_with(&does, e.span, |d| {
+                    d.with_label(at, "it holds an array, or the program does more with it than read its fields")
+                        .with_note(format!("make `{name}` a `struct`, or its field a constant"))
+                });
+            }
             H::Field { base, .. } => {
                 let note = self.type_note(base.ty);
                 return self.refuse_with("reads a property of an object", e.span, |d| {

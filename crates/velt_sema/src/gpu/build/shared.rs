@@ -7,7 +7,8 @@ use velt_common::{Diagnostic, Span};
 
 use super::own::Access;
 use super::Builder;
-use crate::gpu::ir::{visit_stmts, BinOp, Buffer, Expr, Place, Stmt, StmtKind, Ty, Visit};
+use crate::gpu::ir::{visit_stmts, BinOp, Buffer, Expr, Lit, Place, Stmt, StmtKind, Ty, Visit};
+use crate::hir::{self, ExprKind as H};
 
 /// Updates whose order nobody can tell from what they leave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +109,40 @@ impl Visit for Writes<'_> {
     }
 }
 
+/// Is `place = value` what sema makes of `place op= …` (body/expr/int32.rs)? Then `value` stands where
+/// all of it does, and not behind the `=`.
+pub(super) fn is_made_update(place: &hir::Expr, value: &hir::Expr) -> bool {
+    matches!(place.kind, H::Index { .. }) && value.span.lo <= place.span.lo
+}
+
+/// `value` as an update of `place` by a bit operator: `x & -5`, or for a `u32` as
+/// JavaScript calculates it, `u32(i32(x) & -5)`.
+pub(super) fn update_of(place: &Place, value: &Expr) -> Option<(BinOp, Expr)> {
+    let old = place.read();
+    let (signed, e) = match value {
+        Expr::Convert(Ty::U32, e) => (true, &**e),
+        e => (false, e),
+    };
+    let Expr::Binary(op, a, b) = e else {
+        return None;
+    };
+    let same = match (&**a, signed) {
+        (Expr::Convert(Ty::I32, a), true) => **a == old,
+        (a, false) => *a == old,
+        _ => false,
+    };
+    let bits = matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor);
+    if !same || !bits {
+        return None;
+    }
+    let by = match (&**b, signed) {
+        (Expr::Lit(Lit::I32(n)), true) => Expr::Lit(Lit::U32(*n as u32)),
+        (b, true) => Expr::Convert(Ty::U32, Box::new(b.clone())),
+        (b, false) => b.clone(),
+    };
+    Some((*op, by))
+}
+
 impl Builder<'_, '_> {
     /// Does `place` hold the same before and after the statements made since `at`? An index that
     /// doesn't has been kept.
@@ -124,6 +159,17 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// The write noted as `access` and the read behind it, of the same element, are one update.
+    pub(super) fn touch_made_update(&mut self, access: usize, op: BinOp) {
+        let accesses = &mut self.f.touched.accesses;
+        let buffer = accesses.get(access).map(|a| a.buffer);
+        let read = accesses.get(access + 1);
+        if read.is_some_and(|r| r.does == Does::Read && Some(r.buffer) == buffer) {
+            accesses.remove(access + 1);
+            self.touch_update(access, op);
+        }
+    }
+
     /// Does `b` hold whole numbers?
     pub(super) fn whole_buffer(&self, b: Buffer) -> bool {
         self.program
@@ -134,7 +180,7 @@ impl Builder<'_, '_> {
 
     /// Makes the buffers of the marked function `root` that runs share atomic; gives their
     /// parameters.
-    pub(super) fn share(&mut self, root: crate::hir::DefId, uses: &AllUses) -> Vec<u32> {
+    pub(super) fn share(&mut self, root: hir::DefId, uses: &AllUses) -> Vec<u32> {
         let mut shared: Vec<u32> = (uses.iter())
             .filter(|(_, u)| u.is_shared())
             .map(|(param, _)| *param)
