@@ -59,10 +59,10 @@ impl Builder<'_, '_> {
     /// Why the graphics card can't hold a value of type `t`, when its name doesn't tell.
     pub(super) fn type_note(&mut self, t: TyId) -> Option<String> {
         if let Some(fields) = self.struct_fields(t) {
-            let Some((name, ty)) = (fields.into_iter()).find(|(_, t)| self.plain_ty(*t).is_none())
-            else {
+            if fields.is_empty() {
                 return Some("a struct without fields has no form there".into());
-            };
+            }
+            let (name, ty) = (fields.into_iter()).find(|(_, t)| self.plain_ty(*t).is_none())?;
             let what = self.type_text(ty);
             return Some(format!("its field `{name}` {what}"));
         }

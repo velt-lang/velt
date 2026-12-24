@@ -293,7 +293,12 @@ impl<'c, 'm> Builder<'c, 'm> {
                 .with_note("a `bool` is a byte in Velt's memory and has no place in a buffer there: write `u32[]`, with 0 and 1");
             return Err(self.tell(d));
         }
-        self.ty(elem, "takes an array whose element", local.span)?;
+        if let Ty::Struct(_) = self.ty(elem, "takes an array whose element", local.span)? {
+            let does = format!("takes an array of `{}`, a struct", self.cx.display(elem));
+            return Err(self.refuse_with(&does, local.span, |d| {
+                d.with_note("that has no description for a library yet: take an array of numbers and make the struct of its elements, or an array for each field")
+            }));
+        }
         self.f.slots.insert(p.local, Slot::Array(a));
         Ok(())
     }

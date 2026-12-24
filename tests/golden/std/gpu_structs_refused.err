@@ -1,5 +1,8 @@
-gpu_structs_refused.velt:74:11: error: `gpuCode` can't describe `taken`, which takes or returns a struct
-  gpu_structs_refused.velt:69:10: declared here
+gpu_structs_refused.velt:106:5: error: cannot assign to `x`: struct fields are readonly
+  = note: a struct value never changes: replace it with a new one (`p = { ...p, x: v }`), or make the type a class
+
+gpu_structs_refused.velt:116:11: error: `gpuCode` can't describe `taken`, which takes or returns a struct
+  gpu_structs_refused.velt:111:10: declared here
   = note: a helper it calls can: take the numbers here and make the struct in the function
 
 gpu_structs_refused.velt:42:20: error: `structs` makes an object: this can't run on the graphics card
@@ -63,3 +66,23 @@ gpu_structs_refused.velt:62:7: error: `calls` calls `x.includes`, which only the
 
 gpu_structs_refused.velt:65:3: error: `calls` prints: this can't run on the graphics card
   = note: `calls` is marked `@gpu`
+
+gpu_structs_refused.velt:73:18: error: `written` takes an array of `Vec2`, a struct: this can't run on the graphics card
+  = note: that has no description for a library yet: take an array of numbers and make the struct of its elements, or an array for each field
+  = note: `written` is marked `@gpu`
+
+gpu_structs_refused.velt:78:32: error: `only_read` takes an array of `Vec2`, a struct: this can't run on the graphics card
+  = note: that has no description for a library yet: take an array of numbers and make the struct of its elements, or an array for each field
+  = note: `only_read` is marked `@gpu`
+
+gpu_structs_refused.velt:83:20: error: `passed_on` takes an array of `Vec2`, a struct: this can't run on the graphics card
+  = note: that has no description for a library yet: take an array of numbers and make the struct of its elements, or an array for each field
+  = note: `passed_on` is marked `@gpu`
+
+gpu_structs_refused.velt:98:10: error: `left_out` calls `later`, whose parameter `x` may be left out: this can't run on the graphics card
+  = note: nothing there is `undefined`: give it a type without `?` and `null`, and a default that uses no other parameter, or none
+  = note: `left_out` is marked `@gpu`
+
+gpu_structs_refused.velt:99:10: error: `left_out` calls `maybe_later`, whose parameter `x` may be left out: this can't run on the graphics card
+  = note: nothing there is `undefined`: give it a type without `?` and `null`, and a default that uses no other parameter, or none
+  = note: `left_out` is marked `@gpu`

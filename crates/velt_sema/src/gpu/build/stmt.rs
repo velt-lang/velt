@@ -353,6 +353,8 @@ impl Builder<'_, '_> {
                 self.constant(*d, p.span)?;
                 Err(self.refuse("writes to a constant", p.span))
             }
+            // Told by the check of types: the fields of a struct are readonly.
+            H::Field { base, .. } if self.cx.declared_struct(base.ty) => Err(Reported),
             _ => Err(self.refuse_value(p)),
         }
     }

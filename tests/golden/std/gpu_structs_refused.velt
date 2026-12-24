@@ -65,6 +65,48 @@ function calls(x: f32[], i: u32): void {
   console.warn(1);
 }
 
+function first(xs: readonly Vec2[]): f32 {
+  return xs[0].x;
+}
+
+@gpu
+function written(xs: Vec2[], i: u32): void {
+  xs[i] = { x: 1, y: xs[i].y };
+}
+
+@gpu
+function only_read(out: f32[], xs: readonly Vec2[], i: u32): void {
+  out[i] = xs[i].x;
+}
+
+@gpu
+function passed_on(xs: Vec2[], out: f32[]): void {
+  out[0] = first(xs);
+}
+
+// Told as what is left out, not as the call.
+function later(k: u32, x: u32 = k): u32 {
+  return x;
+}
+
+function maybe_later(k: u32, x?: u32): u32 {
+  return x == null ? k : x;
+}
+
+@gpu
+function left_out(n: u32[], i: u32): void {
+  n[0] = later(1);
+  n[1] = maybe_later(1);
+}
+
+// One error, of the types.
+@gpu
+function changed(x: f32[], i: u32): void {
+  const p = both(1.0);
+  p.x = 3.0;
+  x[0] = p.y;
+}
+
 @gpu
 function taken(v: Vec2): f32 {
   return v.x + v.y;
