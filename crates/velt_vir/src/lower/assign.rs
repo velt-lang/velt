@@ -12,6 +12,9 @@ use crate::vir::{Operand, Place, Rvalue, Ty};
 impl FnLower<'_, '_> {
     /// `place = value`: evaluate the target's indices, then the new value; drop the old, store.
     pub(super) fn assign_expr(&mut self, place: &hir::Expr, value: &hir::Expr) -> Operand {
+        if let hir::ExprKind::Local(l, _) = place.kind {
+            self.note_replaced(l);
+        }
         self.note_object_write(place);
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_assign(d, &c, value);
@@ -21,8 +24,14 @@ impl FnLower<'_, '_> {
         }
         if let hir::ExprKind::Field { base, index, .. } = &place.kind {
             let bty = self.sub(base.ty);
-            if self.cx.proxiable(bty) && !self.is_unit_field(bty, *index) {
-                return self.proxy_assign(place, base, *index, value);
+            if self.cx.proxiable(bty) {
+                if !self.is_unit_field(bty, *index) {
+                    return self.proxy_assign(place, base, *index, value);
+                }
+                let fty = self.cx.member_ty(bty, *index);
+                if let TyKind::Literal(_) = self.cx.kind(fty) {
+                    return self.proxy_assign_literal((base, bty, *index), value);
+                }
             }
             if let Some(done) = self.weak_assign((base, bty, *index), value) {
                 return done;
@@ -34,6 +43,7 @@ impl FnLower<'_, '_> {
         if let Some(done) = self.weak_local_assign(place, value) {
             return done;
         }
+        self.note_replaced_owner(place, value);
         if let Some(done) = self.str_append(place, value) {
             return done;
         }
@@ -43,7 +53,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Local(..) => None,
             _ => {
                 let later = self.later_of(value);
-                self.pin_target(place, &pre, later)
+                self.pin_target(place, &pre, (&[value], later))
             }
         };
         // Into the caller's container in a `read` callback: counted as the caller counts.

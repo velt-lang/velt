@@ -3,12 +3,22 @@
 //! (#379).
 
 use velt_common::Span;
+use velt_syntax::ast;
 
 use super::fn_types::is_call_site;
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
 impl Ctx<'_> {
+    /// Note where the types of an arrow's `params` are written (`Ctx::note_written_type`).
+    pub(crate) fn note_written_params(&mut self, params: &[ast::ArrowParam]) {
+        for p in params {
+            if let Some(t) = &p.ty {
+                self.note_written_type(p.name.span, t.span);
+            }
+        }
+    }
+
     /// The parameter declared at `iface` (an interface method's, its type written there) is
     /// implemented by the one declared at `own` (a class's method or an object literal's, each
     /// writing its own type): each site of the interface's type and the site written at the
@@ -39,9 +49,38 @@ impl Ctx<'_> {
         true
     }
 
+    /// Note where the fields of the object type written as `t`, or in it (`{ … }[]`, `Opts<T> |
+    /// null`), are written. Where a generic one is instantiated its fields are of a type of their
+    /// own, which no site is typed by: a value stored into one finds where the field's type is
+    /// written by its name ([`Self::object_field_range`]).
+    pub(crate) fn note_object_written(&mut self, t: &ast::TypeExpr) {
+        if let ast::TypeExprKind::Object(fields) = &t.kind {
+            (self.fn_sites.object_written.entry(t.span)).or_insert_with(|| {
+                (fields.iter())
+                    .map(|f| (f.name.name.clone(), f.ty.span))
+                    .collect()
+            });
+        } else if let Some(inner) = held_object(t) {
+            self.fn_sites.object_inside.insert(t.span, inner);
+        }
+    }
+
+    /// Where the type of field `name` is written in the object type written at `range`: that type
+    /// itself, one an array or a union there holds, or the body of the alias named there.
+    pub(crate) fn object_field_range(&self, mut range: Span, name: &str) -> Option<Span> {
+        for _ in 0..16 {
+            if let Some(fields) = self.fn_sites.object_written.get(&range) {
+                return (fields.iter()).find(|(n, _)| n == name).map(|(_, t)| *t);
+            }
+            range = *(self.fn_sites.object_inside.get(&range))
+                .or_else(|| self.fn_sites.alias_written.get(&range))?;
+        }
+        None
+    }
+
     /// The sites written within `range`, in the order written (a call site is its type's),
     /// with those of the aliases named there in their place.
-    fn sites_within(&self, range: Span, depth: u32) -> Vec<Span> {
+    pub(super) fn sites_within(&self, range: Span, depth: u32) -> Vec<Span> {
         let Some(ids) = self.fn_sites.by_file.get(&range.file) else {
             return vec![];
         };
@@ -117,5 +156,21 @@ impl Ctx<'_> {
                 .iter()
                 .zip(ys)
                 .all(|(x, y)| self.same_up_to_errors(*x, *y, depth + 1))
+    }
+}
+
+/// The object type (or the name of one) array type `t` has as its elements, or union `t` as its
+/// only such member.
+fn held_object(t: &ast::TypeExpr) -> Option<Span> {
+    use ast::TypeExprKind as T;
+    let holds = |t: &&ast::TypeExpr| matches!(t.kind, T::Object(_) | T::Named { .. } | T::Array(_));
+    match &t.kind {
+        T::Array(e) => Some(&**e).filter(holds).map(|e| e.span),
+        T::Union(parts) => {
+            let mut found = parts.iter().filter(holds);
+            let one = found.next()?;
+            found.next().is_none().then_some(one.span)
+        }
+        _ => None,
     }
 }
