@@ -134,6 +134,8 @@ describe("malformed requests", () => {
       ["a parameter", "chunked;q=1"],
       ["a comma after it", "chunked,"],
       ["a second, empty header", "chunked\r\nTransfer-Encoding: "],
+      ["an empty header before it", "\r\nTransfer-Encoding: chunked"],
+      ["a header of spaces before it", " \t \r\nTransfer-Encoding: chunked"],
       ["nothing", ""],
       ["a bare CR", "chunked\rX: y"],
       ["another coding", "identity"],
@@ -173,6 +175,12 @@ describe("malformed requests", () => {
       ["a space after the size", `3 \r\nabc${END}`],
       ["a tab after the size", `3\t\r\nabc${END}`],
       ["a space after an extension", `3;a=b \r\nabc${END}`],
+      ["a space before an extension", `3 ;a\r\nabc${END}`],
+      ["a space before an extension's name", `3; a\r\nabc${END}`],
+      ["a tab before an extension's name", `3;\ta\r\nabc${END}`],
+      ["a space before the =", `3;a =b\r\nabc${END}`],
+      ["a space after the =", `3;a= b\r\nabc${END}`],
+      ["a space after a quoted value", `3;a="b" ;c\r\nabc${END}`],
       ["no size", `\r\nabc${END}`],
       ["data longer than its size", `3\r\nabcd${END}`],
       ["data shorter than its size", `4\r\nabc${END}`],
@@ -195,10 +203,9 @@ describe("malformed requests", () => {
       ),
     );
     each([
-      // Node refuses the spaces, which RFC 9112 §7.1.1 allows.
       [
         "may have extensions, quoted ones too",
-        chunked(`3;a;b=c;g= ; d = "e;\\"f\\\\"\r\nabc\r\n0;last\r\n\r\n`),
+        chunked(`3;a;b=c;g=;d="e;\\"f\\\\"\r\nabc\r\n0;last\r\n\r\n`),
         "200 /a abc | 200 /next ",
       ],
       [
