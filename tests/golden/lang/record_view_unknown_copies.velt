@@ -1,11 +1,9 @@
 // check: no leaks
-// Where a `Record<string, unknown>` view of a class instance differs from Node, as the copy the
-// conversion made before views does (std/lang/hooks/any_record.velt): reading a method through
-// the view gives `undefined` (Node: the function), and writing a get-only accessor makes the view
-// the copy that holds the value, with no `TypeError` (Node throws one in strict code); later
-// writes go to that copy. A field reads and writes through the view, and a getter reads. `null`
-// written to a `number` field makes a fresh view the copy that holds it, the object keeping its
-// number (Node stores the `null` in the object).
+// Where a `Record<string, unknown>` view of a class instance differs from Node
+// (std/lang/hooks/any_record.velt): reading a method through the view gives `undefined` (Node:
+// the function), and `null` written to a `number` field is a `TypeError` (Node stores the `null`
+// in the object). Writing a get-only accessor is one in Node too. A field reads and writes
+// through the view, and a getter reads.
 class Q {
   n = 1;
   lit: "a" | "b" = "a";
@@ -26,12 +24,16 @@ let threw = false;
 try {
   r.only = 4;
 } catch (e) {
-  threw = true;
+  threw = e instanceof TypeError;
 }
 console.log(threw, r.only, x.only);
 r.n = 2;
 console.log(x.n, r.n);
 const y: any = new Q();
 const ry = y as Record<string, unknown>;
-ry.n = null;
+try {
+  ry.n = null;
+} catch (e) {
+  console.log((e as Error).message);
+}
 console.log(y.n, ry.n);

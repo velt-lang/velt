@@ -1,0 +1,35 @@
+// registry-server (internal): the roots a registry directory keeps back: the project's own, so that no
+// user of a private registry takes `velt/web` for everyone else there. An administrator gives one out
+// (`velt registry owner add velt alice`), to mirror the project's packages, say; its owners' list then
+// makes it claimed before any package is published (stored_root.velt). An open registry has no users to
+// keep them from.
+
+import { NameReservations, Reservation } from "registry-core";
+import { shownError } from "./shown_error";
+import { isOpen } from "./users";
+
+/** The roots of Velt's own packages, as `normalizedName` writes them. */
+export const PROJECT_ROOTS: string[] = ["velt", "velvet"];
+
+/** `PROJECT_ROOTS`, kept back in the registry directory `root` once it has users. */
+export class ProjectRoots implements NameReservations {
+  readonly #root: string;
+
+  constructor(root: string) {
+    this.#root = root;
+  }
+
+  async reservation(key: string): Promise<Reservation | null> {
+    try {
+      return PROJECT_ROOTS.includes(key) && !isOpen(this.#root)
+        ? new Reservation(key, "Velt's own packages")
+        : null;
+    } catch (e) {
+      throw shownError(this.#root, e);
+    }
+  }
+
+  howToRequest(name: string): string {
+    return `an administrator of this registry gives it out with \`velt registry owner add ${name} <user>\``;
+  }
+}

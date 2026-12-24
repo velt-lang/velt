@@ -72,10 +72,29 @@ export struct Vec3i {
   /** Each part between `low` and `high`; `high` where `low` is above it. */
   clamp(low: Vec3i, high: Vec3i): Vec3i;
   clamp(low: i32, high: i32): Vec3i;
+  clamp(low: i32, high: Vec3i): Vec3i;
+  clamp(low: Vec3i, high: i32): Vec3i;
   clamp(low: Vec3i | i32, high: Vec3i | i32): Vec3i {
     const least = typeof low == "number" ? Vec3i.splat(low) : low;
     const most = typeof high == "number" ? Vec3i.splat(high) : high;
     return this.max(least).min(most);
+  }
+
+  /**
+   * The part with the number `i`: 0 is `x`. Outside the vector it is the nearest one, the first or
+   * the last, on the graphics card as well; `-1` is no way to the last.
+   */
+  component(i: number): i32 {
+    return i < 1 ? this.x : i < 2 ? this.y : this.z;
+  }
+
+  /** This vector with `value` for the part `component(i)` gives. */
+  withComponent(i: number, value: i32): Vec3i {
+    return {
+      x: i < 1 ? value : this.x,
+      y: i >= 1 && i < 2 ? value : this.y,
+      z: !(i < 2) ? value : this.z,
+    };
   }
 
   /** Which parts are the same as those of `o`, or one number. */
@@ -132,11 +151,12 @@ export struct Vec3i {
   }
 }
 
-/** The vector of `x`, `y` and `z`, or of the parts of a `Vec3f`, cut off towards 0. */
+/** The vector of `x`, `y` and `z`, of one number, or of a `Vec3f`'s parts, cut off towards 0. */
 export function vec3i(x: i32, y: i32, z: i32): Vec3i;
+export function vec3i(all: i32): Vec3i;
 export function vec3i(v: Vec3f): Vec3i;
 export function vec3i(a: i32 | Vec3f, b?: i32, c?: i32): Vec3i {
   return typeof a == "number"
-    ? { x: a, y: b ?? 0, z: c ?? 0 }
+    ? { x: a, y: b ?? a, z: c ?? a }
     : { x: a.x as i32, y: a.y as i32, z: a.z as i32 };
 }

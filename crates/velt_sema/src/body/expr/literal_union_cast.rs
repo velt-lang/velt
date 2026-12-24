@@ -13,7 +13,7 @@ use velt_common::Span;
 use super::callback::synth;
 use super::discriminated_cast::lit_expr;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, ExprKind as H, Intrinsic, LitValue, TyId};
+use crate::hir::{self, ExprKind as H, LitValue, TyId};
 
 impl FnCx<'_, '_> {
     /// `h as target` for literal unions `target` and `h` (module docs); `Err(h)` for other
@@ -72,9 +72,11 @@ impl FnCx<'_, '_> {
                 let name = self.cx.display(target);
                 let msg =
                     format!("TypeError: type assertion failed: the value is not of type `{name}`");
-                let msg = self.str_lit(&msg, span);
-                let never = self.cx.ty.never;
-                Some(self.intrinsic(Intrinsic::Panic, vec![msg], never, span))
+                let msg = synth(
+                    velt_syntax::ast::ExprKind::Lit(velt_syntax::ast::Lit::Str(msg)),
+                    span,
+                );
+                Some(self.type_error_fault(msg, span))
             }
         };
         for v in kept.into_iter().rev() {

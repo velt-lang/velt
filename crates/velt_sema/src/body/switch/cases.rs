@@ -48,6 +48,9 @@ pub(super) struct Scrut {
     pub kind: ScrutKind,
     /// The local that case bodies narrow (a union / nullable local, or the object of `x.kind`).
     pub local: Option<LocalId>,
+    /// The type (without its nothings) whose members the slots count: of the object of `x.kind`
+    /// also where the value matched is the `kind` read from it (`view_keyed`).
+    pub of: TyId,
     pub slots: Vec<Slot>,
     /// Some variants were ruled out by flow narrowing (they have no slot).
     pub partial: bool,
@@ -56,9 +59,65 @@ pub(super) struct Scrut {
 }
 
 impl FnCx<'_, '_> {
+    /// [`Self::scrutinee`], where a value that a test narrowed may have changed since
+    /// (`checked_copies`): the value as it is, which goes to `default`, or past the `switch`, when
+    /// no case takes it (#6099). The bodies still read it as what the test left. Two take the checked
+    /// value: a `switch` without `default` that covers it, as nothing says what comes after another,
+    /// and one on the `typeof` of one member of a union, as the cases of the others' tags match none.
+    pub(super) fn scrutinee_as_is(
+        &mut self,
+        disc: &ast::Expr,
+        has_default: bool,
+        pre: &mut Vec<hir::Stmt>,
+    ) -> Scrut {
+        let read = match &strip_parens(disc).kind {
+            ast::ExprKind::Unary {
+                op: ast::UnaryOp::TypeOf,
+                expr,
+            } => Some(&**expr).filter(|x| !self.one_member(x)),
+            // `switch (j.kind)` of a copy `j`, which JavaScript reads of any object.
+            ast::ExprKind::Member {
+                object,
+                optional: false,
+                ..
+            } if self.one_member(object) => Some(&**object),
+            _ => Some(disc),
+        };
+        let Some(read) = read.filter(|_| self.has_breakable_narrowing()) else {
+            return self.scrutinee(disc, pre);
+        };
+        if !self.may_read_cleared(read) || !(has_default || self.is_open_value(read)) {
+            return self.scrutinee(disc, pre);
+        }
+        self.used_as_is(read, |s| s.scrutinee(disc, pre))
+    }
+
+    /// Is `e` a variable of a union that isn't nullable, narrowed to some of its members?
+    fn one_member(&mut self, e: &ast::Expr) -> bool {
+        self.named_local(e).is_some_and(|l| {
+            let ty = self.local_ty(l);
+            self.cx.union_def(ty).is_some() && self.allowed_members(l).is_some()
+        })
+    }
+
+    /// Is `e` a string or a number, whose values no cases cover?
+    fn is_open_value(&mut self, e: &ast::Expr) -> bool {
+        self.peek_ty(e).is_some_and(|t| {
+            let t = self.cx.ty.core(t).unwrap_or(t);
+            t == self.cx.ty.str_ || self.cx.lit_value(t).is_none() && self.cx.ty.is_numeric(t)
+        })
+    }
+
     /// Check the `switch` discriminant; statements storing a temporary go to `pre`.
     pub(super) fn scrutinee(&mut self, disc: &ast::Expr, pre: &mut Vec<hir::Stmt>) -> Scrut {
         let what = source_text(disc);
+        if let Some(own) = self.asserted_discriminant(disc) {
+            return self.scrutinee(&own, pre);
+        }
+        let tells = std::mem::take(&mut self.index_reads.switch);
+        if let Some(h) = self.asserted_value(disc) {
+            return self.value_scrut(h, None, what, pre);
+        }
         match &strip_parens(disc).kind {
             ast::ExprKind::Member {
                 object,
@@ -77,7 +136,8 @@ impl FnCx<'_, '_> {
                     return self.view_keyed(s, prop, pre);
                 }
                 let h = self.member_of(obj, prop, Want::Borrow, disc.span);
-                self.value_scrut(h, None, what, pre)
+                let local = self.switched_path(disc);
+                self.value_scrut(h, local, what, pre)
             }
             ast::ExprKind::Unary {
                 op: ast::UnaryOp::TypeOf,
@@ -93,6 +153,11 @@ impl FnCx<'_, '_> {
             }
             _ => {
                 let h = self.expr(disc, None, Want::Borrow);
+                // An `s[i]` that may be `undefined`, in a `switch` that can tell (#5927).
+                if tells && self.maybe_missing(&h) {
+                    let h = self.missing_option(h);
+                    return self.value_scrut(h, None, what, pre);
+                }
                 // A value of a type parameter bounded by a primitive is compared as that
                 // primitive (`case 1:` with `T extends number`, #4025), or by a union of its
                 // literals as that union, whose cases can cover it; its variable keeps its type.
@@ -105,12 +170,30 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The local or module variable (its token) `e` names, which the case bodies narrow.
+    /// The local, or the token of the module variable or field path, that `e` names and the case
+    /// bodies narrow.
     fn switched(&mut self, e: &ast::Expr) -> Option<LocalId> {
         match self.named_local(e) {
             Some(l) => Some(l),
-            None => self.switched_global(e),
+            None => (self.switched_global(e)).or_else(|| self.switched_path(e)),
         }
+    }
+
+    /// The token of field path `e` of a union type (`switch (o.shape.kind)`). A body may change
+    /// what is there (`case "idle": this.start(); return this.state.kind;`), so its reads take
+    /// the member only where the union won't do, as those of a path tested through `x!`.
+    fn switched_path(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        let path = matches!(
+            strip_parens(e).kind,
+            ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
+        );
+        if !path || self.not_a_value(e) || crate::body::expr::in_optional_chain(e) {
+            return None;
+        }
+        let (token, _, u, _) = self.field_with_members(e)?;
+        self.cx.union_def(u)?;
+        self.f.asserted_paths.insert(token);
+        Some(token)
     }
 
     /// For editors: the discriminant refers to the field of the union's first member.
@@ -183,6 +266,7 @@ impl FnCx<'_, '_> {
         let expr = self.place_scrutinee(h, pre);
         let (slots, partial) = self.slots(&expr, &kind);
         Scrut {
+            of: self.cx.ty.core(expr.ty).unwrap_or(expr.ty),
             expr,
             kind,
             local,

@@ -1,0 +1,53 @@
+// error: functions of an object literal `main` keeps that installed code runs with no call written
+// (#5423): `toString` in a template, `valueOf` of an `any`, and the iterator of a spread and of a
+// loop, also a generator.
+import { installOnWorkers } from "velt/task";
+
+async function main() {
+  let texts = 0;
+  let numbers = 0;
+  let spreads = 0;
+  let loops = 0;
+  let called = 0;
+  const text = {
+    toString: (): string => {
+      texts++;
+      return "x";
+    },
+  };
+  const num: any = {
+    valueOf: (): number => {
+      numbers++;
+      return 1;
+    },
+  };
+  const list = {
+    [Symbol.iterator](): Iterator<number> {
+      spreads++;
+      return [1][Symbol.iterator]();
+    },
+  };
+  const gen = {
+    *[Symbol.iterator](): Generator<string> {
+      loops++;
+      yield "a";
+    },
+  };
+  const made = {
+    all: function* (): Generator<boolean> {
+      called++;
+      yield true;
+    },
+  };
+  const inst = installOnWorkers((n: number): string => {
+    let s = `${text} ${num + 1} ${[...list].join()}`;
+    for (const x of gen) {
+      s += x;
+    }
+    return `${s} ${[...made.all()].join()} ${n}`;
+  });
+  console.log(await inst.spawnOn(0, async (f: (n: number) => string) => f(2)));
+  console.log(texts, numbers, spreads, loops, called);
+}
+
+main();

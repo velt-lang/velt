@@ -1,0 +1,38 @@
+gunzip 1 Cannot create a Buffer larger than 1 bytes
+inflate 1 Cannot create a Buffer larger than 1 bytes
+inflateRaw 1 Cannot create a Buffer larger than 1 bytes
+inflateHttp 1 Cannot create a Buffer larger than 1 bytes
+brotliDecompress 1 Cannot create a Buffer larger than 1 bytes
+gunzip 99999 Cannot create a Buffer larger than 99999 bytes
+inflate 99999 Cannot create a Buffer larger than 99999 bytes
+inflateRaw 99999 Cannot create a Buffer larger than 99999 bytes
+inflateHttp 99999 Cannot create a Buffer larger than 99999 bytes
+brotliDecompress 99999 Cannot create a Buffer larger than 99999 bytes
+gunzip 100000 100000
+inflate 100000 100000
+inflateRaw 100000 100000
+inflateHttp 100000 100000
+brotliDecompress 100000 100000
+gunzip 8589934592 100000
+inflate 8589934592 100000
+inflateRaw 8589934592 100000
+inflateHttp 8589934592 100000
+brotliDecompress 8589934592 100000
+limit 1.5 Cannot create a Buffer larger than 1.5 bytes
+limit 0 The value of "options.maxOutputLength" is out of range. It must be >= 1 and <= 9007199254740991. Received 0
+limit -1 The value of "options.maxOutputLength" is out of range. It must be >= 1 and <= 9007199254740991. Received -1
+limit -5000000000 The value of "options.maxOutputLength" is out of range. It must be >= 1 and <= 9007199254740991. Received -5_000_000_000
+limit 10000000000000000 The value of "options.maxOutputLength" is out of range. It must be >= 1 and <= 9007199254740991. Received 10_000_000_000_000_000
+limit NaN 100000
+limit Infinity The value of "options.maxOutputLength" is out of range. It must be a finite number. Received Infinity
+brotli, limit 9.5 Cannot create a Buffer larger than 9.5 bytes
+no limit 100000
+two members, 150000 Cannot create a Buffer larger than 150000 bytes
+two members, 200000 200000
+claims less, 5000 Cannot create a Buffer larger than 5000 bytes
+claims less, 100000 incorrect length check
+cut short unexpected end of file
+empty 0
+stored, 69999 Cannot create a Buffer larger than 69999 bytes
+stored, 70000 70000
+true

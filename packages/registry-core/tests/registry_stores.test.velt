@@ -16,6 +16,7 @@ import {
   packArchive,
   RecordingCachePurge,
   RegistryLimits,
+  RootChange,
   StoreError,
   tokenHash,
 } from "../src/lib";
@@ -35,6 +36,15 @@ class RacingDb extends MemoryMetadataDb {
       await race(this);
     }
     return await super.commit(change);
+  }
+
+  override async commitRoot(change: RootChange): Promise<bool> {
+    const race = this.race;
+    if (race != null) {
+      this.race = null;
+      await race(this);
+    }
+    return await super.commitRoot(change);
   }
 }
 

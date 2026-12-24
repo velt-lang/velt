@@ -2,8 +2,8 @@
 # run (packages/postgres and packages/redis, crates/veltc/tests/packages.rs; they do nothing without
 # their URLs) and the parser's robustness test cuts every golden at every character (pull
 # requests and the queue cut a sample), and then the differential tests
-# against Node (tests/difftest), the Cranelift compile-memory stress run (bench/compile/stress.sh,
-# stress.ps1) on Linux and Windows, the `tsc` oracle for `velt check --ts-compat`
+# against Node (tests/difftest, tests/httpdiff), the Cranelift compile-memory stress run
+# (bench/compile/stress.sh, stress.ps1) on Linux and Windows, the `tsc` oracle for `velt check --ts-compat`
 # (tests/tscompat-oracle), the benchmarks' instruction counts against the last accepted ones
 # (bench/nightly.sh), the build-speed yardstick (bench/compile/scale/yardstick.py), the
 # WebAssembly goldens on Windows and macOS, every golden by units (`golden-units`, `VELT_UNITS=2`,
@@ -175,6 +175,19 @@ jobs:
           name: difftest-out
           path: tests/difftest/out
           if-no-files-found: ignore
+      # The HTTP server against Node's on damaged requests (tests/httpdiff/README.md), then the tests
+      # with damaged input (fuzz/README.md): another seed each night.
+      - name: http with damaged input, compared with node
+        if: ${{ !cancelled() && matrix.difftest }}
+        timeout-minutes: 30
+        run: |
+          status=0
+          tests/httpdiff/run.sh 20000 || status=1
+          export VELT_FUZZ_SEED="$(date -u +%Y%m%d)"
+          velt=(cargo run --quiet -p veltc --bin velt --)
+          VELT_FUZZ_ROUNDS=20000 "${velt[@]}" test packages/http-server/tests/mutate.test.velt || status=1
+          VELT_FUZZ_ROUNDS=200000 "${velt[@]}" test std/net/damaged.test.velt || status=1
+          exit "$status"
 
   # The clang objects of the four gate shards as one cache entry, as the unsharded job saved them:
   # only when every shard passed, so an entry never lacks a shard's share. The objects (`large/`)

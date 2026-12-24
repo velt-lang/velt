@@ -1,0 +1,185 @@
+// Object.values and Object.entries of object types, class instances and interfaces, as tsc types them (#6080).
+const o = { b: 1, a: "x", c: true };
+console.log(Object.values(o), Object.entries(o));
+type P = { x: number; y: number; z?: number };
+const p: P = { y: 2, x: 1 };
+const p3: P = { x: 1, y: 2, z: 3 };
+console.log(Object.values(p), Object.entries(p), Object.values(p3));
+let sum = 0;
+for (const v of Object.values(p3)) {
+  sum += v ?? 0;
+}
+console.log(sum);
+for (const [k, v] of Object.entries(o)) {
+  console.log(k, v, typeof v);
+}
+
+class C {
+  n = 1;
+  s = "s";
+}
+
+console.log(Object.values(new C()), Object.entries(new C()));
+
+interface I {
+  q: number;
+  r: string;
+}
+
+const i: I = { q: 4, r: "r" };
+console.log(Object.values(i), Object.entries(i).length);
+console.log(Object.values({ a: 1, b: "x" }), Object.entries({ a: 1, b: 2, c: true }));
+let calls = 0;
+
+function mk() {
+  calls++;
+  return { one: 1, two: 2 };
+}
+
+console.log(Object.values(mk()).reduce((a, b) => a + b, 0), calls);
+const num = Object.entries({ x: 1, y: 2 }).map(([k, v]) => `${k}=${v}`).join("&");
+console.log(num);
+const nums: number[] = Object.values(mk());
+console.log(nums, Math.max(...Object.values(mk())));
+console.log(Object.values({ 10: "ten", 9: "nine", z: "z" }));
+const cfg = { retry: 3, name: "n", nested: { d: 1 } };
+console.log(
+  Object.values(cfg).length,
+  Object.fromEntries(
+    Object.entries({ a: 1, b: 2 }).map(([k, v]) => [k, v * 2] as [string, number]),
+  ),
+);
+const fs = { up: (s: string) => s.toUpperCase(), low: (s: string) => s.toLowerCase() };
+for (const f of Object.values(fs)) {
+  console.log(f("aB"));
+}
+type Row = { id: number; name: string; tags: string[] };
+
+function show(r: Row): string {
+  return Object.entries(r)
+    .map(([k, v]) => k + ":" + (Array.isArray(v) ? v.length : v))
+    .join(",");
+}
+
+console.log(show({ id: 1, name: "n", tags: ["a", "b"] }));
+const theme = { colors: { red: "#f00", blue: "#00f" }, sizes: { s: 1, m: 2 } };
+for (const [name, hex] of Object.entries(theme.colors)) {
+  console.log(name, hex.toUpperCase());
+}
+console.log(Object.values(theme.sizes).some((v) => v > 1), Object.values(theme).length);
+
+class Holder {
+  data = { a: [1], b: [2, 3] };
+  total() {
+    return Object.values(this.data).flat().length;
+  }
+}
+
+console.log(new Holder().total());
+const same = { a: { n: 1 }, b: { n: 2 } };
+for (const v of Object.values(same)) {
+  v.n++;
+}
+console.log(same);
+const frozen = Object.freeze({ k: 1, l: 2 });
+console.log(Object.values(frozen));
+const nullable: { a: string | null; b: string | null } = { a: null, b: "b" };
+console.log(Object.values(nullable).filter((v) => v !== null));
+
+async function f() {
+  return { ok: true, n: 1 };
+}
+
+console.log(Object.values(await f()));
+
+struct Point {
+  x: f64;
+  y: f64;
+}
+
+const pt: Point = { x: 1.5, y: 2 };
+console.log(Object.values(pt), Object.entries(pt));
+
+// Accessors and methods of a literal: read in the `try`, where what they throw is caught.
+const thrower = {
+  a: 1,
+  get b(): string {
+    throw new Error("g");
+  },
+};
+try {
+  console.log(Object.values(thrower));
+} catch (e) {
+  console.log("caught");
+}
+try {
+  console.log(Object.entries(thrower));
+} catch (e) {
+  console.log("caught", e instanceof Error && e.message);
+}
+
+function values() {
+  return Object.values(thrower);
+}
+
+try {
+  values();
+} catch (e) {
+  console.log("f", e instanceof Error);
+}
+try {
+  console.log(Object.keys(thrower).map((k) => k === "a" ? thrower.a : thrower.b));
+} catch (e) {
+  console.log("hand");
+}
+let reads = 0;
+const accessors = {
+  b: 1,
+  get a(): string {
+    reads++;
+    return "g" + reads;
+  },
+  7: true,
+  set w(v: number) {
+    reads = v;
+  },
+  get w(): number {
+    return reads;
+  },
+};
+console.log(Object.values(accessors), Object.entries(accessors), Object.keys(accessors));
+const listed: (string | number | boolean)[] = Object.values(accessors);
+console.log(listed.length, listed[0]);
+const counter = {
+  k: 1,
+  inc() {
+    this.k++;
+    return this.k;
+  },
+};
+console.log(Object.values(counter).length, Object.keys(counter));
+const greeter = {
+  k: 1,
+  hi() {
+    return "hi";
+  },
+};
+for (const v of Object.values(greeter)) {
+  console.log(typeof v === "function" ? v() : v);
+}
+const written = {
+  q: 1,
+  set only(v: number) {
+    reads = v;
+  },
+};
+console.log(Object.values(written));
+
+class Hidden {
+  x = 1;
+  get y(): string {
+    throw new Error("no");
+  }
+}
+
+console.log(Object.values(new Hidden()));

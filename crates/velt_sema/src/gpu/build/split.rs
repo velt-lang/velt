@@ -31,9 +31,18 @@ pub(super) struct Split {
     pub count: u32,
     /// The loop around it, over the rows of a texture's pixels ([`super::pixels`]).
     pub row: Option<Row>,
+    /// The one around that, over the layers of an array of textures.
+    pub layer: Option<Row>,
 }
 
-/// The loop over the rows, as [`Split`] has the one over the columns.
+impl Split {
+    /// The loops around it.
+    fn around(&self) -> impl Iterator<Item = &Row> {
+        self.row.iter().chain(&self.layer)
+    }
+}
+
+/// A loop over the rows or the layers, as [`Split`] has the one over the columns.
 #[derive(Clone, Debug)]
 pub(super) struct Row {
     pub run: VarId,
@@ -201,13 +210,29 @@ impl Builder<'_, '_> {
 
     pub(super) fn before_loop(&mut self, s: &hir::Stmt) -> R<()> {
         match &s.kind {
-            S::Let { .. } | S::LetPat { .. } => self.stmt(s),
+            S::Let { .. } | S::LetPat { .. } => self.repeated(s),
             _ => Err(
                 self.refuse_with("does more than declare variables before its loop", s.span, |d| {
                     d.with_note("each run would do it again: do it in the loop, or where the function is called")
                 }),
             ),
         }
+    }
+
+    /// A declaration outside the loop that is split: each run evaluates it again, so it may write to
+    /// nothing, itself or in a function it calls.
+    pub(super) fn repeated(&mut self, s: &hir::Stmt) -> R<()> {
+        let before = std::mem::take(&mut self.f.writes);
+        let done = self.stmt(s);
+        let writes = std::mem::replace(&mut self.f.writes, before);
+        self.f.writes |= writes;
+        done?;
+        if !writes {
+            return Ok(());
+        }
+        Err(self.refuse_with("writes to an array or a texture before its loop", s.span, |d| {
+            d.with_note("each run would do it again: do it in the loop, or where the function is called")
+        }))
     }
 
     pub(super) fn after_loop(&mut self, s: &hir::Stmt) -> R<()> {
@@ -245,7 +270,7 @@ impl Builder<'_, '_> {
                     local,
                     init: Some(init),
                 } if *local == f.local => found = Some(self.run_variable(*local, init, run)?),
-                S::Let { .. } | S::LetPat { .. } => self.stmt(l)?,
+                S::Let { .. } | S::LetPat { .. } => self.repeated(l)?,
                 _ => return Err(self.other_loop(l.span)),
             }
         }
@@ -261,6 +286,7 @@ impl Builder<'_, '_> {
             name,
             count: 0,
             row: None,
+            layer: None,
         });
         let count = self.count(def, &f)?;
         if let Some(s) = &mut self.f.split {
@@ -269,8 +295,8 @@ impl Builder<'_, '_> {
         self.f.targets.push(Target {
             label: f.label.cloned(),
             is_loop: true,
-            broken: false,
             split: true,
+            ..Target::default()
         });
         let body = self.block(f.body);
         self.f.targets.pop();
@@ -379,7 +405,7 @@ impl Builder<'_, '_> {
     /// card has.
     pub(super) fn wide_run_var(&self, l: LocalId) -> Option<VarId> {
         let s = self.f.split.as_ref()?;
-        let row = s.row.as_ref().filter(|r| r.wide && r.local == l);
+        let row = s.around().find(|r| r.wide && r.local == l);
         (row.map(|r| r.run)).or_else(|| (s.wide && s.local == l).then_some(s.run))
     }
 
@@ -432,7 +458,7 @@ impl Builder<'_, '_> {
         let Some(s) = self.f.split.as_ref().filter(|s| v.0 < s.outside) else {
             return Ok(());
         };
-        let row = s.row.as_ref().filter(|r| v == r.var || v == r.run);
+        let row = s.around().find(|r| v == r.var || v == r.run);
         if v == s.var || v == s.run || row.is_some() {
             let name = row.map_or(&s.name, |r| &r.name);
             let does = format!("changes `{name}`, which counts its runs");

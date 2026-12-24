@@ -17,6 +17,10 @@
 //! `const s = "b" as const`) goes the same way: a `string`, as an object of a `"b"` doesn't convert
 //! to one of a `string`, until a mismatch asks for the `"b"`. So does a class's field `kind = "b" as
 //! const`, which a member missing on a union of such classes asks for as well.
+//!
+//! So does an array literal of different types `as const` (`["a", { id: 7 }] as const`, #6287): an
+//! array of their union, which may be written through a cast, until errors are left after every
+//! other check; then it is TypeScript's tuple ([`Ctx::const_tuples`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Diagnostics, Span};
@@ -29,15 +33,20 @@ mod flow;
 #[path = "retries.rs"]
 pub(crate) mod retries;
 
+use super::asked_defaults::LeftOut;
 use super::asked_guards::{self, GuardCalls};
 
 /// What the next check of a program with errors assumes: the array literals that keep their
 /// literal types ([`KeptLiterals::narrowed`]), with none those `super::number_reads` reads
-/// otherwise, and the calls of type guards that narrow (`asked_guards`).
+/// otherwise, the calls of type guards that narrow (`asked_guards`), and the functions whose
+/// defaulted parameters callers may leave out (`asked_defaults`).
 #[derive(Clone, Default)]
 pub(crate) struct Kept {
     literals: Vec<(Span, Vec<LitValue>)>,
     guards: Vec<Span>,
+    /// Mixed array literals `as const` are tuples.
+    tuples: bool,
+    left_out: Vec<Span>,
 }
 
 /// How deep the types of a mismatch are compared.
@@ -55,6 +64,12 @@ pub(crate) struct KeptLiterals {
     asked: Vec<Ask>,
     /// The calls of type guards (`asked_guards`).
     pub(crate) guards: GuardCalls,
+    /// Mixed array literals `as const` are tuples in this round.
+    tuples: bool,
+    /// The program has one.
+    mixed: bool,
+    /// The functions whose callers may leave out a parameter (`asked_defaults`).
+    pub(crate) left_out: LeftOut,
 }
 
 /// A mismatch that literal types would solve.
@@ -79,8 +94,8 @@ struct Wanted {
 }
 
 crate::units::codec::structs! {
-    Kept { literals, guards, }
-    KeptLiterals { narrowed, candidates, asked, guards, }
+    Kept { literals, guards, tuples, left_out, }
+    KeptLiterals { narrowed, candidates, asked, guards, tuples, mixed, left_out, }
     Ask { at, literals, inside, }
 }
 
@@ -88,6 +103,12 @@ impl Ctx<'_> {
     /// Does the array literal at `span` keep its elements' literal types in this round?
     pub(crate) fn keeps_literals(&self, span: Span) -> bool {
         self.objects.kept_literals.at(span).is_some()
+    }
+
+    /// Is a mixed array literal `as const` a tuple in this round? Notes that the program has one.
+    pub(crate) fn const_tuples(&mut self) -> bool {
+        self.objects.kept_literals.mixed = true;
+        self.objects.kept_literals.tuples
     }
 
     /// The literal types the array literal at `span` has besides its elements'.
@@ -209,6 +230,11 @@ impl Ctx<'_> {
 }
 
 impl KeptLiterals {
+    /// May errors ask for literal types, or for the narrowing of a guard's call?
+    fn may_ask(&self) -> bool {
+        !self.asked.is_empty() || self.guards.any()
+    }
+
     fn at(&self, span: Span) -> Option<&Vec<LitValue>> {
         self.narrowed
             .iter()
@@ -219,10 +245,17 @@ impl KeptLiterals {
 
 /// What the errors of the check that ended in `cx` ask the next to assume.
 fn asked(cx: &mut Ctx) -> Kept {
-    let k = std::mem::take(&mut cx.objects.kept_literals);
+    let mut k = std::mem::take(&mut cx.objects.kept_literals);
+    cx.objects.kept_literals.guards.several = std::mem::take(&mut k.guards.several);
     let guards = asked_guards::chosen(cx, &k.guards);
     let literals = literals(cx, &k).unwrap_or_default();
-    Kept { literals, guards }
+    let left_out = k.left_out.chosen();
+    Kept {
+        literals,
+        guards,
+        left_out,
+        tuples: false,
+    }
 }
 
 /// The array literals the next check keeps the literal types of (module docs): those the values
@@ -297,6 +330,8 @@ pub(crate) fn assume(cx: &mut Ctx, kept: &Kept) {
     cx.objects.kept_literals = KeptLiterals {
         narrowed: kept.literals.clone(),
         guards: GuardCalls::assuming(kept.guards.clone()),
+        tuples: kept.tuples,
+        left_out: LeftOut::assuming(kept.left_out.clone()),
         ..KeptLiterals::default()
     };
 }
