@@ -39,6 +39,19 @@ impl FnLower<'_, '_> {
         Some(self.call_def(v, targs.to_vec(), vec![], args))
     }
 
+    /// Does the `TypeError` of a write an object refuses, through a record that views it
+    /// (velt_sema `FnCx::view_refusal_src`), reach a `catch` of this function or leave it?
+    pub(super) fn routes_view_refusal(&mut self) -> bool {
+        if !self.user_body || self.dead() {
+            return false;
+        }
+        let Some(to) = self.innermost_catch().unwrap_or(self.throws) else {
+            return false;
+        };
+        self.type_error_def()
+            .is_some_and(|(_, te)| self.takes_error(to, te))
+    }
+
     /// The error type of the innermost `catch` of this function around this point (`finally`
     /// blocks see the scopes their edge leaves out, `type_error_routed`'s search); `Some(None)`: one
     /// that takes nothing, `None`: none.
