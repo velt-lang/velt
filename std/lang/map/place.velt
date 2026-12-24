@@ -5,7 +5,8 @@
 
 import { holdsNull, inline, nullAs, share } from "velt/lang/intrinsics";
 import { mapLiveNull } from "velt/lang/map/live";
-import { mapPositionOfSeq, mapSegmentEnd, mapSegmentOf, mapSegmentOff } from "velt/lang/map/order";
+import { MAX_ENTRIES } from "velt/lang/map/layout";
+import { mapPositionOfSeq, mapSegmentAt } from "velt/lang/map/order";
 
 /** A place in a map's entries (see `MapCursor` for the fields), and whether the step found one. */
 export struct MapPlace {
@@ -52,9 +53,14 @@ export function mapStep<K, V>(m: Map<K, V>, c: MapPlace): MapPlace {
   }
   let off = c.off;
   if (e >= segEnd) {
-    const k = mapSegmentOf(m, e);
-    off = mapSegmentOff(m, k);
-    segEnd = mapSegmentEnd(m, k);
+    if (m.seqPos === null) {
+      off = 0;
+      segEnd = MAX_ENTRIES;
+    } else {
+      const s = mapSegmentAt(m, e);
+      off = s.off;
+      segEnd = s.end;
+    }
   }
   return { pos: e + 1, at: e, next: e + off + 1, renumbers, off, segEnd, found: true };
 }
