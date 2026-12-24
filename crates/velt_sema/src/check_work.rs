@@ -21,6 +21,7 @@ static TYPE_SEARCH: AtomicU64 = AtomicU64::new(0);
 static CLOSURE_CHECKS: AtomicU64 = AtomicU64::new(0);
 static EXPR_CHECKS: AtomicU64 = AtomicU64::new(0);
 static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
+static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
 static MISSED_CATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
@@ -73,6 +74,12 @@ pub(crate) fn add_expr_check() {
 /// (`literal_ifaces_via_any`).
 pub(crate) fn add_literal_slot() {
     add(&LITERAL_SLOTS, 1);
+}
+
+/// Adds `n` spreads and looks asked for one kind of literal that lost a field
+/// (`object_copies::left_out`).
+pub(crate) fn add_left_out(n: u64) {
+    add(&LEFT_OUT, n);
 }
 
 /// Adds `n` module items or export names the resolution of exports looked at.
@@ -171,6 +178,9 @@ pub struct CheckWork {
     /// Functions made for literals held as `any` to be the interfaces cast to
     /// (`literal_ifaces_via_any`).
     pub literal_slots: u64,
+    /// Spreads and looks asked for the literals that lost a field of a spread
+    /// (`object_copies::left_out`).
+    pub left_out: u64,
     /// Module items and export names the resolution of exports looked at (`export *` chains,
     /// export lists, export tables).
     pub exports: u64,
@@ -218,6 +228,7 @@ pub fn check_work() -> CheckWork {
         missed_catch_steps: MISSED_CATCH_STEPS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
         literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
+        left_out: LEFT_OUT.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
