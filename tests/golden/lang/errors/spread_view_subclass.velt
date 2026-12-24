@@ -1,0 +1,31 @@
+// An object seen as its base class or as an interface it implements may have more fields than that
+// type names: Node's spread of a view of it copies them too.
+type Style = { width?: number; height?: number };
+const made = new Proxy({}, {});
+function set(s: Style): void {
+  s.width = 2;
+}
+function spread(s: Style): Style {
+  return { ...s };
+}
+class A {
+  height = 1;
+}
+class B extends A {
+  z = 3;
+}
+const xs: A[] = [new A(), new B()];
+for (const x of xs) {
+  const r = spread(x);
+  set(r);
+  console.log(JSON.stringify(r));
+}
+interface Tall {
+  height: number;
+}
+class C implements Tall {
+  height = 2;
+  extra = 4;
+}
+const t: Tall = new C();
+console.log(JSON.stringify(spread(t)));

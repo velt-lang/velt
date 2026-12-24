@@ -41,8 +41,7 @@ export function fade(y: f32[]): void {
 }
 "#;
 
-const MIX: &str =
-    "export function mix(a: f32, b: f32, t: f32): f32 {\n  return a * (1 - t) + b * t;\n}\n";
+const MIX: &str = "export const mix = (a: f32, b: f32, t: f32): f32 => a * (1 - t) + b * t;\n";
 
 const MAIN: &str = r#"import { add, ease, fade, fract } from "easing";
 import * as easing from "easing";

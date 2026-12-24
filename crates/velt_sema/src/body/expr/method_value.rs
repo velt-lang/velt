@@ -334,10 +334,27 @@ impl FnCx<'_, '_> {
     pub(super) fn method_value_read_text(&mut self, e: &ast::Expr) -> Option<String> {
         let (object, prop) = method_value_read(e)?;
         let t = self.peek_ty(object)?;
-        if !self.is_method_value(t, &prop.name) {
+        if !self.is_method_value(t, &prop.name) && !self.reads_filled_method(t, &prop.name) {
             return None;
         }
         Some(format!("{}.{}", path_text(object)?, prop.name))
+    }
+
+    /// Is `name` a field of interface (or bounded type parameter) `t` that some class fills with
+    /// a method (`crate::collect::optional_members`)?
+    fn reads_filled_method(&self, t: TyId, name: &str) -> bool {
+        let filled = |d: hir::DefId| {
+            let fields = self.cx.iface(d).map(|i| &i.fields);
+            (fields.into_iter().flatten())
+                .any(|f| f.name == name && self.cx.method_filled.contains(&f.span))
+        };
+        match self.cx.ty.kind(self.cx.ty.core(t).unwrap_or(t)) {
+            TyKind::Dyn(d, _) => filled(*d),
+            TyKind::Param(i) => {
+                (self.bounds.get(*i as usize).into_iter().flatten()).any(|b| filled(b.iface))
+            }
+            _ => false,
+        }
     }
 
     /// Does `object` (of type `t`) name one object for as long as a method value read from it
@@ -427,7 +444,7 @@ impl FnCx<'_, '_> {
     }
 
     /// [`method_sig`](Self::method_sig)'s parameter types and result.
-    pub(super) fn method_param_tys(
+    pub(crate) fn method_param_tys(
         &mut self,
         t: TyId,
         prop: &ast::Ident,

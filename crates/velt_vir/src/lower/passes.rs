@@ -155,7 +155,10 @@ pub(super) fn lower_program_kept<'h>(
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
         cx.may_sketch = facts_only && may_sketch;
-        cx.cycle_facts = opts.cycle_sites || (opts.debug_report && debug_counted());
+        // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
+        // that has it computes the set on every pass (`ClosedCycles`).
+        cx.cycle_facts =
+            opts.cycle_sites || (opts.debug_report && debug_counted()) || cx.collects_cycles();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.shapes.on = cx.shapes.wanted;
@@ -168,6 +171,9 @@ pub(super) fn lower_program_kept<'h>(
             seeded = !seed.is_empty();
             counted = cx.with_seed(counted, seed);
             cx.boxing = counted.clone();
+        }
+        if opts.asked.is_some() {
+            record::start(cx.boxing.fields().into_iter());
         }
         cx.seed_functions();
         cx.drain(false);
@@ -253,7 +259,11 @@ pub(super) fn lower_program_kept<'h>(
             if opts.debug_report && std::env::var_os("VELT_DEBUG_PROXY").is_some() {
                 eprintln!("velt: proxiable types: {}", cx.proxiable_names().join(", "));
             }
+            if let Some(asked) = opts.asked {
+                *asked.borrow_mut() = cx.said(record::stop());
+            }
             let mut diags = cx.nothing_clash_diagnostics();
+            diags.extend(cx.too_large_diagnostics());
             diags.extend(cx.fresh_fn_diagnostics());
             diags.extend(cx.counted_atomic_diagnostics());
             diags.extend(cx.counted_lock_diagnostics());

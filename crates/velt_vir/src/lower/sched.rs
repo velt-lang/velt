@@ -91,6 +91,10 @@ impl FnLower<'_, '_> {
     /// Can lowering call module_blocks.velt's hook `name`: sema declared the hooks in the
     /// module's object (prebuilt, the module not loaded; all of them or none), or checked it?
     fn module_hook_live(&self, name: &str) -> bool {
+        crate::lower::record::answer("module_hook", name, || self.find_module_hook_live(name))
+    }
+
+    fn find_module_hook_live(&self, name: &str) -> bool {
         let declared = *self.cx.module_hooks_declared.get_or_init(|| {
             let index = velt_common::std_hooks::hook_index::module_state;
             let hook = &velt_common::std_hooks::HOOKS[index];
@@ -281,6 +285,8 @@ impl FnLower<'_, '_> {
         // A JS host's turns end the program themselves (sched_host.velt).
         if !super::host::js_host(&self.cx.target) {
             let code = self.rvalue_temp(Ty::I32, Rvalue::Use(code.clone()));
+            // It drops module state, which the disposes of cyclic garbage may read.
+            self.cycles_exit();
             hooks::sched_finish(self, ty::I32::arg(code)).emit(self);
         }
     }

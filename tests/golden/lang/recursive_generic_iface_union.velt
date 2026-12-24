@@ -1,0 +1,20 @@
+// A generic interface with a field that is a union of it and another type (#5554): making its
+// type at `number` followed the union back into itself without end, and the compiler overflowed
+// its stack.
+interface Leaf {
+  leaf: true;
+}
+interface Node2<T> {
+  v: T;
+  next: Node2<T> | Leaf | null;
+}
+const list: Node2<number> | Leaf = { v: 1, next: { v: 2, next: { leaf: true } } };
+let sum = 0;
+let at: Node2<number> | Leaf | null = list;
+while (at !== null && "v" in at) {
+  sum += at.v;
+  at = at.next;
+}
+console.log(sum, at);
+const words: Node2<string> = { v: "a", next: null };
+console.log(words);

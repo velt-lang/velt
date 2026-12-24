@@ -22,8 +22,12 @@ pub(crate) enum Fact {
     /// The `T | null` local is not null.
     NonNull(LocalId),
     /// The `T | null | undefined` local is not this nothing (`x !== undefined`, `x !== null`);
-    /// with both excluded it is narrowed as by `NonNull`.
+    /// with both excluded it is narrowed as by `NonNull`. `Nothing::Both`: a value cast to a
+    /// type without them was assigned to it (`FnCx::cast_narrowed`).
     Excludes(LocalId, Nothing),
+    /// The union local's `boolean` member is not this value (`x !== true`); with both excluded
+    /// that member is.
+    NotBool(LocalId, bool),
     /// The union local (or, for `U | null`, its payload when not null) is one of these variants.
     Members(LocalId, Vec<u32>),
     /// The class or interface local (or the union member it is narrowed to) holds an instance
@@ -32,6 +36,20 @@ pub(crate) enum Fact {
     Class(LocalId, TyId),
     /// The `string` local is one of these literals (`literal_facts`).
     Literals(LocalId, std::rc::Rc<[String]>),
+}
+
+impl Fact {
+    /// The local or token it is about.
+    pub(crate) fn local(&self) -> LocalId {
+        match self {
+            Fact::NonNull(l)
+            | Fact::Excludes(l, _)
+            | Fact::NotBool(l, _)
+            | Fact::Members(l, _)
+            | Fact::Class(l, _)
+            | Fact::Literals(l, _) => *l,
+        }
+    }
 }
 
 impl FnCx<'_, '_> {
@@ -61,6 +79,7 @@ impl FnCx<'_, '_> {
                 rhs,
             } => {
                 let (mut t, lhs_f) = self.narrowing(lhs);
+                self.soften_moved(&mut t, rhs);
                 // `n instanceof Add && n.left instanceof Num`: the right side is read as narrowed
                 // by the left one. A variable the right side assigns no longer holds what the
                 // left side tested (`x instanceof D && (x = b) && …`).
@@ -185,7 +204,8 @@ impl FnCx<'_, '_> {
                 | Fact::Members(l, _)
                 | Fact::Class(l, _)
                 | Fact::Literals(l, _)
-                | Fact::Excludes(l, _) => l,
+                | Fact::Excludes(l, _)
+                | Fact::NotBool(l, _) => l,
             };
             !gone.contains(l)
         });
@@ -299,6 +319,14 @@ impl FnCx<'_, '_> {
         if let Some((operand, tag)) = typeof_compare(lhs, rhs) {
             return self.typeof_facts(operand, tag);
         }
+        // `u === "a"` of an `unknown`: that value (`==` converts, so it says nothing).
+        if strict {
+            let facts =
+                (self.unknown_eq_facts(lhs, rhs)).or_else(|| self.unknown_eq_facts(rhs, lhs));
+            if let Some(facts) = facts {
+                return (facts, vec![]);
+            }
+        }
         let (other, lit) = match (literal_of(lhs), literal_of(rhs)) {
             (None, Some(l)) => (lhs, l),
             (Some(l), None) => (rhs, l),
@@ -306,6 +334,7 @@ impl FnCx<'_, '_> {
             _ => {
                 let facts = self.unique_symbol_facts(lhs, rhs);
                 return facts
+                    .or_else(|| self.enum_test_facts(lhs, rhs))
                     .or_else(|| self.local_eq_facts(lhs, rhs))
                     .unwrap_or_default();
             }
@@ -331,9 +360,14 @@ impl FnCx<'_, '_> {
                 _ => (vec![], vec![]),
             };
         };
+        let bool_lit = match lit.lit {
+            ast::Lit::Bool(b) => Some(b),
+            _ => None,
+        };
         let numbers = self.number_lit_members(u, &lit).filter(|f| !f.is_empty());
+        let enums = self.enum_lit_members(u, &lit);
         let mut f = vec![];
-        let vs = match numbers {
+        let mut vs: Vec<u32> = match numbers {
             // `x === 1` on `f64 | u8`: either number member may hold the 1.
             Some(found) => found.into_iter().map(|(v, ..)| v).collect(),
             None => match self.lit_member_quiet(u, lit) {
@@ -343,13 +377,21 @@ impl FnCx<'_, '_> {
                     if self.cx.lit_value(m).is_some() {
                         let n = self.cx.union_members(u).map_or(0, |ms| ms.len() as u32);
                         f.push(Fact::Members(l, (0..n).filter(|w| *w != v).collect()));
+                    } else if let (true, Some(b)) = (m == self.cx.ty.bool_, bool_lit) {
+                        f.push(Fact::NotBool(l, b));
                     }
                     vec![v]
                 }
-                None => return (vec![], vec![]),
+                None if enums.is_empty() => return (vec![], vec![]),
+                None => vec![],
             },
         };
+        // `x === "a"` on `Kind | "a"`: the enum's member may be it too.
+        vs.extend(enums.into_iter().map(|(v, ..)| v));
+        // Either way it reads as the string or number it is, as after a `typeof` test.
+        let view = self.enum_view(l, u, &vs);
         let mut t = vec![Fact::Members(l, vs)];
+        t.extend(view);
         if nullable {
             t.push(Fact::NonNull(l));
         }
@@ -363,19 +405,7 @@ impl FnCx<'_, '_> {
         }
         // `any` / `unknown`: read as the primitive type the tag names.
         if let Some(l) = self.own_dynamic_local(e) {
-            {
-                let t = match tag {
-                    "number" => self.cx.ty.f64,
-                    "string" => self.cx.ty.str_,
-                    "boolean" => self.cx.ty.bool_,
-                    // TypeScript's `Function` (issue #926): called through the descriptor.
-                    "function" => return (self.dynamic_to_function_fact(e), vec![]),
-                    // TypeScript's `object | null` (issue #926), which is `object` here.
-                    "object" => return (self.dynamic_to_object_fact(e), vec![]),
-                    _ => return (vec![], vec![]),
-                };
-                return (vec![Fact::Class(l, t)], vec![]);
-            }
+            return (self.dynamic_tag_facts(l, tag), vec![]);
         }
         let (l, nullable, u, nothing) = match self.local_with_members(e) {
             Some((l, nullable, u)) => (l, nullable, u, self.cx.ty.nothing_of(self.local_ty(l))),

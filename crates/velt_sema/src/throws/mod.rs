@@ -17,6 +17,7 @@
 mod any_call_fns;
 pub(crate) mod any_calls;
 mod any_generators;
+pub(crate) mod any_missed;
 mod checks;
 mod conventions;
 mod fn_flows;
@@ -28,6 +29,7 @@ mod hints;
 mod infer;
 mod inits;
 mod method_sites;
+mod promise_flows;
 mod promise_sites;
 mod promise_vars;
 mod proxy_field_fns;
@@ -55,6 +57,7 @@ use rustc_hash::FxHashSet;
 
 use velt_common::Span;
 
+pub(crate) use checks::closure_type;
 pub(crate) use fn_types::FnSites;
 pub(crate) use fn_types::FnTypeSeeds;
 pub(crate) use groups::Groups;
