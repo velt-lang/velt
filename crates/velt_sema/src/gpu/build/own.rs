@@ -10,7 +10,7 @@ use velt_common::{Diagnostic, Span};
 use super::{Builder, Frame, Reported, R};
 use crate::gpu::ir::{Array, BinOp, Buffer, Expr, FuncId, Lit, Ty, VarId};
 
-/// `var * by + plus`, which no `u32` cuts off while the element lies in an array: the library
+/// `var * by` and at most `plus` more, which no `u32` cuts off while the element lies in an array: the library
 /// compares `by` times the number of runs with its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Line {
@@ -85,6 +85,15 @@ impl Builder<'_, '_> {
             Expr::Var(v) if !self.f.vars[v.0].mutable => Some(self.f.lines[v.0]),
             Expr::Convert(ty, x) if ty.is_int() && self.expr_ty(x).is_int() => self.line(x),
             Expr::Binary(op, a, b) if self.expr_ty(a).is_int() => {
+                if *op == BinOp::Add {
+                    // `i * 3 + k`, where `k` is below 3.
+                    let (l, n) = match (self.line(a), self.most(b)) {
+                        (Some(l), Some(n)) => (l, n),
+                        _ => (self.line(b)?, self.most(a)?),
+                    };
+                    let plus = l.plus.checked_add(n)?;
+                    return Some(Line { plus, ..l });
+                }
                 let (l, n) = match (self.line(a), self.whole_const(b)) {
                     (Some(l), Some(n)) => (l, n),
                     _ if *op == BinOp::Shl => return None,
@@ -95,10 +104,6 @@ impl Builder<'_, '_> {
                     Some(Line { by, plus, ..l }).filter(|l| l.by > 0)
                 };
                 match op {
-                    BinOp::Add => Some(Line {
-                        plus: l.plus.checked_add(n)?,
-                        ..l
-                    }),
                     BinOp::Mul => times(n),
                     BinOp::Shl => times(1u32.checked_shl(n)?),
                     _ => None,
@@ -109,7 +114,7 @@ impl Builder<'_, '_> {
     }
 
     /// The whole number from 0 that `e` is in every run.
-    fn whole_const(&self, e: &Expr) -> Option<u32> {
+    pub(super) fn whole_const(&self, e: &Expr) -> Option<u32> {
         let known = match e {
             Expr::Lit(l) => Some(*l),
             Expr::Const(c) => {
@@ -131,6 +136,7 @@ impl Builder<'_, '_> {
         if let Some(line) = self.line(e) {
             self.f.lines[v.0] = line;
         }
+        self.f.most[v.0] = self.most(e);
     }
 
     /// Notes that the element of `array` at `index` is read, or `written`.
@@ -238,7 +244,7 @@ impl Builder<'_, '_> {
         let (which, note) = match a.written {
             true => (
                 "",
-                format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3, whole numbers written out or constants; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
+                format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
             ),
             false => (
                 ", which the loop writes,",
@@ -273,14 +279,14 @@ impl Builder<'_, '_> {
         self.tell(d);
     }
 
-    /// `i * 4 + 1` and the like as an index, where `i` is the variable of the loop that is split and
-    /// a `number`: as a `u32` it is the same element of an array.
+    /// `i * 4 + k` and the like as an index, with `number`s that count a loop's turns, as a `u32`. It
+    /// is the same element of an array: a number the `u32` cuts off is outside every array.
     pub(super) fn wide_index(&mut self, e: &crate::hir::Expr) -> Option<super::Val> {
-        let e = self.wide_line(e)?;
-        // Within what a `number` holds exactly, and a `u32` for the first run at least.
-        self.line(&e)?;
+        if !self.uses_wide_run(e) {
+            return None;
+        }
         Some(super::Val {
-            e,
+            e: self.wide_line(e)?,
             ty: Ty::U32,
             known: None,
         })
@@ -290,8 +296,13 @@ impl Builder<'_, '_> {
         use crate::hir::{BinOp as Op, ExprKind as H};
         let e = super::split::bare(self.cx, e);
         let (op, lhs, rhs) = match &e.kind {
-            H::Local(l, _) if self.is_wide_run(*l) => {
-                return self.f.split.as_ref().map(|s| Expr::Var(s.run))
+            H::Local(l, _) if self.wide_var(*l).is_some() => {
+                return self.wide_var(*l).map(Expr::Var)
+            }
+            // A `k: u32`, or an `i32`, below 0 a number that is as much too large.
+            _ if self.plain_ty(e.ty).is_some_and(Ty::is_int) && super::loops::calculates(e) => {
+                let v = self.expr(e).ok()?;
+                return self.convert(Ty::U32, v, e.span).ok().map(|v| v.e);
             }
             H::Binary { op, lhs, rhs } => (op, lhs, rhs),
             _ => return None,
@@ -307,7 +318,7 @@ impl Builder<'_, '_> {
             Some(Expr::Lit(Lit::U32(n)))
         };
         let (a, b) = match self.wide_line(lhs) {
-            Some(a) => (a, number(self, rhs)?),
+            Some(a) => (a, number(self, rhs).or_else(|| self.wide_line(rhs))?),
             None => (number(self, lhs)?, self.wide_line(rhs)?),
         };
         Some(Expr::Binary(op, Box::new(a), Box::new(b)))
