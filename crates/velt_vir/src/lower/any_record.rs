@@ -4,7 +4,6 @@
 
 use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 
-use super::any::TAG_UNDEFINED;
 use super::any_glue::OBJECT_PROTO;
 use super::any_member::{SLOT_APPLY, ST_OK, ST_UNSUPPORTED};
 use super::any_ready::Ready;
@@ -437,62 +436,59 @@ impl FnLower<'_, '_> {
         let Some(r) = self.record_get_ready(ty) else {
             return self.ret_status(ST_UNSUPPORTED);
         };
+        let (inherited, own, other) = (self.new_block(), self.new_block(), self.new_block());
+        self.when_inherited((data, key), ty, inherited, own, other);
+        self.switch_to(inherited);
+        self.ret_status(ST_UNSUPPORTED);
+        // An own key of such a name, out of the way of the reads of any other.
+        self.switch_to(own);
+        if let Some((_, v)) = self.prelude_record(ty) {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+            hooks::record_own_get(self, [v], this, k).emit_to(self, out.clone());
+        }
+        self.ret_status(ST_OK);
+        self.switch_to(other);
         if let Some((v, plain)) = self.record_defined(data, ty) {
             let this = ty::Record::arg(self.any_this(data, ty));
             let k = ty::Str::arg(Operand::Copy(Place::local(key)));
             hooks::record_defined_get(self, [v], this, k).emit_to(self, out.clone());
-            let read = self.new_block();
-            self.goto(read);
+            self.ret_status(ST_OK);
             self.switch_to(plain);
-            self.record_get_into(&r, (data, key), out, ty);
-            self.goto(read);
-            self.switch_to(read);
-        } else {
-            self.record_get_into(&r, (data, key), out, ty);
         }
-        let inherited = self.new_block();
-        self.unless_inherited((data, key), out, ty, inherited);
+        self.record_get_into(&r, (data, key), out, ty);
         self.ret_status(ST_OK);
-        self.switch_to(inherited);
-        self.ret_status(ST_UNSUPPORTED);
     }
 
-    /// Goes to `inherited` where `value`, what the record at `data` gave for the string `key`, is
-    /// `undefined` because the record has no such key and inherits a member of that name from
-    /// `Object.prototype` (none for `Object.create(null)`'s). An own key of the name is a key like
-    /// any other: `JSON.parse('{"constructor":1}')` (#6516).
-    fn unless_inherited(
+    /// Goes to `inherited` where the string `key` is a member the record at `data` inherits from
+    /// `Object.prototype`, to `own` where the record has a key of such a name itself, which is a key
+    /// like any other (`JSON.parse('{"constructor":1}')`, #6516), or inherits none
+    /// (`Object.create(null)`), and to `other` for any other key, which asks nothing more.
+    fn when_inherited(
         &mut self,
         (data, key): (vir::Local, vir::Local),
-        value: &Place,
         ty: TyId,
         inherited: vir::BlockId,
+        own: vir::BlockId,
+        other: vir::BlockId,
     ) {
-        let any = self.cx.any_ty();
-        let (_, desc) = self.any_parts(Operand::Copy(value.clone()), any);
-        let tag = self.any_tag_of(desc);
-        let undefined = cint(TAG_UNDEFINED as i128, Ty::U64);
-        let missing = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undefined));
-        let (look, named, done) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(missing, look, done);
-        self.switch_to(look);
+        let named = self.new_block();
         for name in OBJECT_PROTO {
             let next = self.on_key(key, name);
             self.goto(named);
             self.switch_to(next);
         }
-        self.goto(done);
+        self.goto(other);
         self.switch_to(named);
         match self.prelude_record(ty) {
             Some((k, v)) if matches!(self.cx.kind(k), TyKind::Str) => {
                 let this = ty::Record::arg(self.any_this(data, ty));
                 let k = ty::Str::arg(Operand::Copy(Place::local(key)));
                 let inherits = hooks::record_inherits(self, [v], this, k).emit(self).op();
-                self.branch(inherits, inherited, done);
+                self.branch(inherits, inherited, own);
             }
             _ => self.goto(inherited),
         }
-        self.switch_to(done);
     }
 
     /// In a program that can define properties on records (std/lang/record/defined_any.velt is
@@ -568,7 +564,11 @@ impl FnLower<'_, '_> {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         };
+        // The members every object has (later): one shared exit for all of them.
         let unsupported = self.new_block();
+        let own = self.new_block();
+        self.when_inherited((data, key), ty, unsupported, own, own);
+        self.switch_to(own);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let held = Place::local(self.temp(avt));
@@ -587,8 +587,6 @@ impl FnLower<'_, '_> {
             self.goto(read);
             self.switch_to(read);
         }
-        // The members every object has come later.
-        self.unless_inherited((data, key), &held, ty, unsupported);
         let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
         self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
         let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));

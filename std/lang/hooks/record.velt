@@ -9,6 +9,7 @@ import {
   PROTOTYPE_SAME_AS,
   RECORD_ENTRIES_OF,
   RECORD_FROM_MAP,
+  RECORD_GET,
   RECORD_HAS,
   RECORD_IS_NULL_PROTO,
 } from "velt/lang/hooks/keys";
@@ -79,13 +80,18 @@ export function recordInMaybeNullProto<V>(key: string, r: Record<string, V>): bo
 }
 
 /**
- * `r[key]` through `any` gave `undefined`, `key` one of `objectPrototypeKey`'s names: is it the
- * inherited member that was meant, and not an own key that holds `undefined` or a record made by
- * `Object.create(null)` (velt_vir any_record.rs)?
+ * Is `key`, one of `objectPrototypeKey`'s names, a member `r` inherits: no own key of `r`, which
+ * `Object.create(null)` didn't make (velt_vir any_record.rs)?
  */
 @cold
 export function recordInherits<V>(r: Record<string, V>, key: string): bool {
   return !(r[RECORD_HAS](key) || r[RECORD_IS_NULL_PROTO]());
+}
+
+/** The value of `key`, for which `recordInherits` is `false`, held as `any`. */
+@cold
+export function recordOwnGet<V>(r: Record<string, V>, key: string): any {
+  return r[RECORD_GET](key);
 }
 
 /**
