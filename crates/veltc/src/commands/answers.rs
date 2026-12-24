@@ -16,6 +16,8 @@ pub fn answer(question: &Question) -> Result<ExitCode, String> {
                 "version": env!("CARGO_PKG_VERSION"),
                 "releaseTag": env!("VELT_RELEASE_TAG"),
                 "host": velt_codegen_cl::host_triple(),
+                "std": velt_loader::std_root()
+                    .map_or(String::new(), |dir| dir.to_string_lossy().into_owned()),
             })
         ),
         Question::Doctor => println!("{}", doctor::report()),

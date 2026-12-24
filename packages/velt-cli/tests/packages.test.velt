@@ -185,6 +185,29 @@ describe("a locked package", () => {
   });
 });
 
+describe("a package that std has taken over", () => {
+  it("gives way to std's module, and is said to be unused", async () => {
+    const s = await Sandbox.make();
+    await library(s, "old", "1.0.0");
+    // A package from before std had `velt/path`.
+    s.edit("old/package.velt", `name: "old"`, `name: "velt/path"`);
+    s.write("old/src/lib.velt", `export const join = (a: string, b: string): string => "old";\n`);
+    await s.ok("old", ["publish"]);
+    await s.ok("", ["new", "app"]);
+    s.edit("app/package.velt", `name: "app"`, `name: "app", dependencies: { "velt/path": "1" }`);
+    s.write(
+      "app/src/main.velt",
+      `import { join } from "velt/path";\n\nconsole.log(join("a", "b"));\n`,
+    );
+    const said = await s.ok("app", ["install"]);
+    expect(said).toContain("note: `velt/path` is part of std in velt ");
+    expect(said).toContain("the dependency isn't used and can be removed");
+    expect(s.read("app/velt.lock.json")).not.toContain("velt/path");
+    expect(await s.out("app", ["run"])).toBe("a/b\n");
+    expect(await s.fails("app", ["add", "velt/path"])).toContain("is part of the standard library");
+  });
+});
+
 describe("the compiler", () => {
   it("installs what changed before it builds", async () => {
     const s = await Sandbox.make();
