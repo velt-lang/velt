@@ -7,7 +7,7 @@ use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 use super::any_glue::OBJECT_PROTO;
 use super::any_member::{SLOT_APPLY, ST_OK, ST_UNSUPPORTED};
 use super::any_ready::Ready;
-use super::glue::VtableKey;
+use super::glue::{Glue, VtableKey};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
@@ -436,18 +436,13 @@ impl FnLower<'_, '_> {
         let Some(r) = self.record_get_ready(ty) else {
             return self.ret_status(ST_UNSUPPORTED);
         };
-        let (inherited, own, other) = (self.new_block(), self.new_block(), self.new_block());
-        self.when_inherited((data, key), ty, inherited, own, other);
-        self.switch_to(inherited);
-        self.ret_status(ST_UNSUPPORTED);
-        // An own key of such a name, out of the way of the reads of any other.
-        self.switch_to(own);
-        if let Some((_, v)) = self.prelude_record(ty) {
-            let this = ty::Record::arg(self.any_this(data, ty));
-            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
-            hooks::record_own_get(self, [v], this, k).emit_to(self, out.clone());
-        }
-        self.ret_status(ST_OK);
+        let (named, other) = (self.new_block(), self.new_block());
+        self.when_named(key, named, other);
+        self.switch_to(named);
+        let mut args = [data, key].map(|l| Operand::Copy(Place::local(l))).to_vec();
+        args.push(self.addr(out.clone()));
+        let st = self.direct_glue(Glue::AnyGetNamed, ty, args);
+        self.terminate(Terminator::Return(st));
         self.switch_to(other);
         if let Some((v, plain)) = self.record_defined(data, ty) {
             let this = ty::Record::arg(self.any_this(data, ty));
@@ -460,26 +455,51 @@ impl FnLower<'_, '_> {
         self.ret_status(ST_OK);
     }
 
-    /// Goes to `inherited` where the string `key` is a member the record at `data` inherits from
-    /// `Object.prototype`, to `own` where the record has a key of such a name itself, which is a key
-    /// like any other (`JSON.parse('{"constructor":1}')`, #6516), or inherits none
-    /// (`Object.create(null)`), and to `other` for any other key, which asks nothing more.
-    fn when_inherited(
+    /// The body of `Glue::AnyGetNamed` for the record type `ty`.
+    pub(super) fn any_get_named_body(
         &mut self,
-        (data, key): (vir::Local, vir::Local),
+        data: vir::Local,
+        key: vir::Local,
+        out: vir::Local,
         ty: TyId,
-        inherited: vir::BlockId,
-        own: vir::BlockId,
-        other: vir::BlockId,
     ) {
-        let named = self.new_block();
+        self.push_scope(super::ScopeKind::Block);
+        let (inherited, own) = (self.new_block(), self.new_block());
+        self.when_inherited((data, key), ty, inherited, own);
+        self.switch_to(inherited);
+        self.ret_status(ST_UNSUPPORTED);
+        self.switch_to(own);
+        if let Some((_, v)) = self.prelude_record(ty) {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+            let out = self.any_out(out);
+            hooks::record_own_get(self, [v], this, k).emit_to(self, out);
+        }
+        self.ret_status(ST_OK);
+        self.scopes.pop();
+    }
+
+    /// Goes to `named` where the string `key` is one of `Object.prototype`'s names, else to `other`.
+    fn when_named(&mut self, key: vir::Local, named: vir::BlockId, other: vir::BlockId) {
         for name in OBJECT_PROTO {
             let next = self.on_key(key, name);
             self.goto(named);
             self.switch_to(next);
         }
         self.goto(other);
-        self.switch_to(named);
+    }
+
+    /// Goes to `inherited` where the string `key`, one of `Object.prototype`'s names, is a member the
+    /// record at `data` inherits, and to `own` where the record has the key itself, which is one like
+    /// any other (`JSON.parse('{"constructor":1}')`, #6516), or inherits none
+    /// (`Object.create(null)`).
+    fn when_inherited(
+        &mut self,
+        (data, key): (vir::Local, vir::Local),
+        ty: TyId,
+        inherited: vir::BlockId,
+        own: vir::BlockId,
+    ) {
         match self.prelude_record(ty) {
             Some((k, v)) if matches!(self.cx.kind(k), TyKind::Str) => {
                 let this = ty::Record::arg(self.any_this(data, ty));
@@ -567,7 +587,10 @@ impl FnLower<'_, '_> {
         // The members every object has (later): one shared exit for all of them.
         let unsupported = self.new_block();
         let own = self.new_block();
-        self.when_inherited((data, key), ty, unsupported, own, own);
+        let named = self.new_block();
+        self.when_named(key, named, own);
+        self.switch_to(named);
+        self.when_inherited((data, key), ty, unsupported, own);
         self.switch_to(own);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
