@@ -157,6 +157,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let buf = self.results_buffer(n.clone(), stride, align);
         let inner = self.temp(Ty::Ptr);
         let futs = Operand::Copy(proj(&ap, Proj::Field(0)));
+        self.start_joins(&futs, &n, pel);
         self.mark_handled(futs.clone(), n.clone(), pel, elem);
         let mut args = vec![futs, n.clone(), cint(stride as i128, Ty::U64), buf.clone()];
         let can_reject = self.cx.promise_error(pel).is_some();
@@ -229,6 +230,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let n = Operand::Copy(proj(&ap, Proj::Field(1)));
         let et = self.cx.ty(elem);
         let size = cint(self.cx.size_align(et).0 as i128, Ty::U64);
+        self.start_joins(&futs, &n, pel);
         self.mark_handled(futs.clone(), n.clone(), pel, elem);
         let d = self.temp(Ty::Ptr);
         if first_ok {
@@ -249,6 +251,35 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.free_buffer(&ap, pel);
         let ty = self.sub(ty);
         self.owned_result(Some(d), ty)
+    }
+
+    /// Starts the promises of `Promise.all` among the `n` at `futs` (of type `pel`) that are not
+    /// running yet, as one that cannot reject is not when it is made (kept.rs): polled by this
+    /// combinator, on no task it knows, it would settle without the microtask Node takes for it
+    /// (#6292). Their type tells them: a list, and no error.
+    fn start_joins(&mut self, futs: &Operand, n: &Operand, pel: TyId) {
+        let TyKind::Promise(of, _) = self.kind(pel) else {
+            return;
+        };
+        let list = matches!(self.cx.kind(of), TyKind::Array(_) | TyKind::Tuple(_));
+        if !list || self.cx.promise_error(pel).is_some() {
+            return;
+        }
+        let at = self.temp(Ty::Ptr);
+        self.assign(Place::local(at), Rvalue::Use(futs.clone()));
+        let k = self.temp(Ty::U64);
+        self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+        self.count_loop(k, n.clone(), |lw, k| {
+            let skip = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, k, cint(8, Ty::U64)));
+            let at = Operand::Copy(Place::local(at));
+            let slot = lw.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, at, skip));
+            let slot = lw.operand_place(slot, Ty::Ptr);
+            let f = lw.rvalue_temp(
+                Ty::Ptr,
+                Rvalue::Use(Operand::Copy(proj(&slot, Proj::Deref(Ty::Ptr)))),
+            );
+            lw.start_kept(f, pel);
+        });
     }
 
     /// The combinator handles the rejections of the `n` promises at `futs` (element type
