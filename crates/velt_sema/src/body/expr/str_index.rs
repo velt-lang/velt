@@ -23,7 +23,7 @@ use crate::hir::{self, ExprKind as H, LocalId, Nothing, TyId};
 pub(crate) struct IndexReads {
     /// Those checked so far.
     reads: FxHashSet<Span>,
-    /// Those known to be inside the string, which are never `""`.
+    /// Those known to be inside the string (`body/inside.rs`), which are never `""`.
     inside: FxHashSet<Span>,
     /// The `JSON.stringify(s[i])` that are `""` where `s[i]` is missing, which no text of one is.
     pub(super) json: FxHashSet<Span>,
@@ -47,12 +47,20 @@ impl FnCx<'_, '_> {
     pub(super) fn note_index_read(&mut self, read: &hir::Expr) {
         let program = read.ty == self.cx.ty.str_ && !self.cx.modules[self.module].is_std;
         if program {
-            let known = self.index_inside(read.span);
-            let reads = &mut self.index_reads;
-            match known {
-                true => reads.inside.insert(read.span),
-                false => reads.reads.insert(read.span),
-            };
+            self.index_reads.reads.insert(read.span);
+            if self.index_inside(read.span) {
+                self.index_reads.inside.insert(read.span);
+            }
+        }
+    }
+
+    /// Is `h` an `s[i]` known to be inside its string, or a variable that holds one? Asked where a
+    /// test would cost something; one that costs nothing stays, for the code after it knows then
+    /// that the text isn't empty.
+    pub(super) fn known_inside(&self, h: &hir::Expr) -> bool {
+        match &h.kind {
+            H::Local(l, _) => self.f.inside_locals.contains(l),
+            _ => self.index_reads.inside.contains(&h.span),
         }
     }
 
@@ -90,6 +98,9 @@ impl FnCx<'_, '_> {
             _ => 0,
         };
         if until > 0 {
+            if self.known_inside(read) {
+                self.f.inside_locals.insert(local);
+            }
             self.f.index_reads.insert(local, until);
         }
     }
@@ -345,7 +356,7 @@ impl FnCx<'_, '_> {
         let moves = left && matches!(l.kind, H::Local(..)) && crate::effects::may_change_memory(&r);
         let (read, other) = if left { (&l, &r) } else { (&r, &l) };
         let shown = bop == hir::BinOp::Eq
-            && (shows_text(other) || self.index_reads.inside.contains(&other.span));
+            && (shows_text(other) || self.known_inside(other) || self.known_inside(read));
         if !self.only_missing(read) || moves || shown {
             return Err(Box::new((l, r)));
         }
@@ -531,7 +542,8 @@ impl FnCx<'_, '_> {
     /// Before `place += x`: a variable that is missing becomes the text `undefined`, so that the
     /// append is one to the variable itself.
     pub(super) fn missing_set(&mut self, place: &hir::Expr) -> Option<hir::Stmt> {
-        if !self.maybe_missing(place) || !matches!(place.kind, H::Local(..)) {
+        let missing = self.maybe_missing(place) && !self.known_inside(place);
+        if !missing || !matches!(place.kind, H::Local(..)) {
             return None;
         }
         let (span, unit) = (place.span, self.cx.ty.unit);
@@ -567,9 +579,7 @@ impl FnCx<'_, '_> {
             H::Call { args, .. } => !args.iter().any(crate::effects::may_change_memory),
             _ => true,
         };
-        // (Tested where it is known to be there too: that it is not empty makes the append cheaper.)
-        let read = self.only_missing(&h) || self.index_reads.inside.contains(&h.span);
-        if !matches!(place.kind, H::Local(..)) || !read || !quiet {
+        if !matches!(place.kind, H::Local(..)) || !self.only_missing(&h) || !quiet {
             return Err(self.missing_text(h));
         }
         let unit = self.cx.ty.unit;

@@ -205,3 +205,28 @@ function last(t) {
   return r;
 }
 console.log(last("abc"));
+function word(s2) {
+  let i = 0;
+  let o = "";
+  while (i < s2.length && s2[i++] !== "\\") {
+    o += `[${s2[i]}]${"ab".includes(s2[i])}`;
+  }
+  return o;
+}
+function step(s2) {
+  let i = 2;
+  const r = i < s2.length && ++i > 0 ? s2[i] : "x";
+  return `${r}`;
+}
+function named(s2) {
+  const n = s2.length;
+  let out2 = "";
+  {
+    const s3 = "x";
+    for (let i = 0; i < n; i++) {
+      out2 += `${s3[i]}${"x".indexOf(s3[i])},`;
+    }
+  }
+  return out2;
+}
+console.log(word("abc"), step("aaa"), named("abc"));

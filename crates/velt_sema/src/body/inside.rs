@@ -5,7 +5,7 @@
 //! asked.
 //!
 //! A test holds in the body of its `for`, `while` or `if`, in the `?` of its choice and on the
-//! right of its `&&`, up to the first place there that assigns `i`.
+//! right of its `&&`, up to the first place that assigns `i`, in the condition too.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -26,11 +26,21 @@ struct Seen<'a> {
     writes: FxHashMap<&'a str, Vec<(Span, Write<'a>)>>,
     /// Each `s[i]` and `s[i + 1]` of two names.
     reads: Vec<(&'a str, (&'a str, u128), Span)>,
-    /// Where `i < s.length` (or `i + 1 < s.length`) holds: its two sides, and there.
-    tests: Vec<((&'a str, u128), &'a ast::Expr, Span)>,
+    tests: Vec<Test<'a>>,
     loops: Vec<Span>,
     /// Functions, whose code runs later.
     later: Vec<Span>,
+}
+
+/// `i < s.length` (or `i + 1 < s.length`).
+struct Test<'a> {
+    index: (&'a str, u128),
+    bound: &'a ast::Expr,
+    /// The test itself, and the condition it is a part of.
+    at: Span,
+    cond: Span,
+    /// Where it holds then.
+    there: Span,
 }
 
 #[derive(Clone, Copy)]
@@ -110,22 +120,28 @@ impl<'a> Seen<'a> {
         }
     }
 
-    /// The tests `cond` makes that hold in `there`.
-    fn holds(&mut self, cond: &'a ast::Expr, there: Span) {
+    /// The tests the condition `whole` makes, `cond` a part of it, that hold in `there`.
+    fn holds(&mut self, cond: &'a ast::Expr, whole: Span, there: Span) {
         let ast::ExprKind::Binary { op, lhs, rhs } = &strip_parens(cond).kind else {
             return;
         };
-        let (i, bound) = match op {
+        let (index, bound) = match op {
             ast::BinaryOp::And => {
-                self.holds(lhs, there);
-                return self.holds(rhs, there);
+                self.holds(lhs, whole, there);
+                return self.holds(rhs, whole, there);
             }
             ast::BinaryOp::Lt => (place_of(lhs), rhs),
             ast::BinaryOp::Gt => (place_of(rhs), lhs),
             _ => return,
         };
-        if let Some(i) = i {
-            self.tests.push((i, bound, there));
+        if let Some(index) = index {
+            self.tests.push(Test {
+                index,
+                bound,
+                at: cond.span,
+                cond: whole,
+                there,
+            });
         }
     }
 
@@ -143,15 +159,15 @@ impl<'a> visit::Visit<'a> for Seen<'a> {
     fn stmt(&mut self, s: &'a ast::Stmt) {
         use ast::StmtKind as S;
         match &s.kind {
-            S::If { cond, then, .. } => self.holds(cond, then.span),
+            S::If { cond, then, .. } => self.holds(cond, cond.span, then.span),
             S::While { cond, body } => {
                 self.loops.push(s.span);
-                self.holds(cond, body.span);
+                self.holds(cond, cond.span, body.span);
             }
             S::For { cond, body, .. } => {
                 self.loops.push(s.span);
                 if let Some(cond) = cond {
-                    self.holds(cond, body.span);
+                    self.holds(cond, cond.span, body.span);
                 }
             }
             S::DoWhile { .. } => self.loops.push(s.span),
@@ -178,8 +194,8 @@ impl<'a> visit::Visit<'a> for Seen<'a> {
                 op: B::And,
                 lhs,
                 rhs,
-            } => self.holds(lhs, rhs.span),
-            E::Cond { cond, then, .. } => self.holds(cond, then.span),
+            } => self.holds(lhs, lhs.span, rhs.span),
+            E::Cond { cond, then, .. } => self.holds(cond, cond.span, then.span),
             E::Index { object, index, .. } => {
                 if let (Some(s), Some(i)) = (name_of(object), place_of(index)) {
                     self.reads.push((s, i, e.span));
@@ -307,13 +323,18 @@ impl Seen<'_> {
     fn inside(&self) -> FxHashSet<Span> {
         // Tests by the names they are about, each with how far past the variable is inside too.
         let mut tests: FxHashMap<(&str, &str), Vec<(u128, Span)>> = FxHashMap::default();
-        for ((i, ahead), bound, there) in &self.tests {
-            // The string stays the one tested where nothing assigns it.
-            let s = (self.measured(bound))
-                .filter(|(s, _)| self.bound.contains_key(s) && !self.writes.contains_key(s));
-            if let Some((s, less)) = s {
+        for t in &self.tests {
+            let ((i, ahead), there) = (t.index, t.there);
+            // The string is the one tested: one variable has its name, and nothing assigns it.
+            let s = (self.measured(t.bound)).filter(|(s, _)| {
+                self.bound.get(s).is_some_and(|b| b.len() == 1) && !self.writes.contains_key(s)
+            });
+            // `i < s.length && s[i++] === "a"`: `i` is another number once the condition is done.
+            let moved = (self.writes.get(i))
+                .is_some_and(|ws| (ws.iter()).any(|(w, _)| within(*w, t.cond) && w.lo >= t.at.lo));
+            if let Some((s, less)) = s.filter(|_| !moved) {
                 let ahead = ahead.saturating_add(less);
-                tests.entry((s, i)).or_default().push((ahead, *there));
+                tests.entry((s, i)).or_default().push((ahead, there));
             }
         }
         if tests.is_empty() {

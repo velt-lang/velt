@@ -233,3 +233,33 @@ function last(t: string): string {
 }
 
 console.log(last("abc"));
+
+// The condition itself changes the index, and another string has the name.
+function word(s: string): string {
+  let i = 0;
+  let o = "";
+  while (i < s.length && s[i++] !== "\\") {
+    o += `[${s[i]}]${"ab".includes(s[i])}`;
+  }
+  return o;
+}
+
+function step(s: string): string {
+  let i = 2;
+  const r = i < s.length && ++i > 0 ? s[i] : "x";
+  return `${r}`;
+}
+
+function named(s: string): string {
+  const n = s.length;
+  let out = "";
+  {
+    const s = "x";
+    for (let i = 0; i < n; i++) {
+      out += `${s[i]}${"x".indexOf(s[i])},`;
+    }
+  }
+  return out;
+}
+
+console.log(word("abc"), step("aaa"), named("abc"));

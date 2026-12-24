@@ -39,9 +39,9 @@ impl FnCx<'_, '_> {
         else {
             return h;
         };
-        if args.len() < 2 || !self.maybe_missing(&args[1]) {
+        if args.len() < 2 || !self.needs_test(&args[1]) {
             // `s.replace(x, s[i])`.
-            if !args.iter().skip(2).any(|a| self.maybe_missing(a)) {
+            if !args.iter().skip(2).any(|a| self.needs_test(a)) {
                 return h;
             }
         }
@@ -97,12 +97,17 @@ impl FnCx<'_, '_> {
                 return self.with_temps_value(stmts, e);
             }
         }
-        if list && finds {
+        if list && finds && self.needs_test(&args[1]) {
             args[1] = self.missing_word(args[1].clone(), NOWHERE);
         } else if args[0].ty == self.cx.ty.str_ && (finds || text_method(&name)) {
             self.missing_as_text(args);
         }
         h
+    }
+
+    /// May `h` be missing, and isn't known to be there?
+    fn needs_test(&self, h: &hir::Expr) -> bool {
+        self.maybe_missing(h) && !self.known_inside(h)
     }
 
     /// The first argument of the call `e`, an `s[i]` or a variable that holds one, with the test
@@ -131,7 +136,9 @@ impl FnCx<'_, '_> {
     fn missing_as_text(&mut self, args: &mut [hir::Expr]) {
         let str_ = self.cx.ty.str_;
         for a in args[1..].iter_mut().filter(|a| a.ty == str_) {
-            *a = self.missing_text(a.clone());
+            if self.needs_test(a) {
+                *a = self.missing_text(a.clone());
+            }
         }
     }
 

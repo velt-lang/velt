@@ -348,6 +348,8 @@ pub(crate) struct Frame {
     /// The variables whose every value up to a source offset is an `s[i]` of a string, `""` where
     /// it is past the end (`expr/str_index.rs`), and that offset.
     pub index_reads: FxHashMap<LocalId, u32>,
+    /// Those of them whose `s[i]` is known to be inside its string (`inside`).
+    pub inside_locals: rustc_hash::FxHashSet<LocalId>,
     /// In a method returning `this`, the names its body assigns something other than `this`
     /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
     pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
@@ -543,6 +545,7 @@ impl Frame {
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             index_reads: Default::default(),
+            inside_locals: Default::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
             this_arrays: FxHashMap::default(),
