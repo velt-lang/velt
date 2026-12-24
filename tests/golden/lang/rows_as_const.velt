@@ -1,0 +1,54 @@
+// check: no leaks
+// Rows of a constant list `as const` (#6080): each a tuple, still read as the array it is.
+const UNITS = [
+  ["h", 3600],
+  ["m", 60],
+  ["s", 1],
+] as const;
+function duration(seconds: number): string {
+  let out = "";
+  for (const [unit, length] of UNITS) {
+    const n = Math.floor(seconds / length);
+    seconds %= length;
+    if (n > 0) {
+      out += n + unit;
+    }
+  }
+  return out;
+}
+console.log(duration(3725), UNITS.length, UNITS[1][0].toUpperCase(), UNITS[1][1] * 2);
+console.log(UNITS, new Map(UNITS).get("m"));
+const lengths = new Map<string, number>(UNITS);
+function longest(rows: readonly (readonly [string, number])[]): number {
+  return rows.reduce((a, [, n]) => Math.max(a, n), 0);
+}
+console.log(lengths.get("s"), lengths.get("d"), longest(UNITS));
+
+// As arrays.
+for (const row of UNITS) {
+  for (const x of row) {
+    console.log(x);
+  }
+  for (let i = 0; i < row.length; i++) {
+    console.log(i, row[i]);
+  }
+}
+console.log(UNITS.flat(), Array.from(UNITS[0]), new Set<string | number>(UNITS[0]).size);
+const count = (q: Iterable<string | number>) => [...q].length;
+const width = (rows: readonly (readonly (string | number)[])[]) => rows.map((r) => r.length);
+console.log(count(UNITS[0]), width(UNITS), UNITS[0].includes("h"), UNITS[2].join("="));
+const TABLE = [
+  ["x", 1, -2],
+  ["y", 3, 4],
+] as const;
+for (const [name, ...cells] of TABLE) {
+  console.log(name, cells, cells[0] + cells[1]);
+}
+{
+  const local = [
+    ["a", true],
+    ["b", false],
+  ] as const;
+  const set = new Map<string, boolean>(local);
+  console.log(set.get("b"), set.size, local.map(([k, v]) => (v ? k : "-")).join(""));
+}

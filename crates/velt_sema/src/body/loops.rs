@@ -461,6 +461,7 @@ impl FnCx<'_, '_> {
         let it = self.widen_str_literals(it);
         // `for (const x of xs)` over a `number[] | string[]` (#5142).
         let it = self.array_union_read(it, crate::body::Want::Borrow, iter.span);
+        let it = self.tuple_as_elements(it);
         // `for (const x of s)` over a `shared<T>`: the value inside (#36), whatever it iterates
         // (an array, a string, a `Map`, a `Set`, a typed array).
         let it = match *self.cx.ty.kind(it.ty) {
@@ -504,7 +505,13 @@ impl FnCx<'_, '_> {
             }
         };
         let array_pat = matches!(p.pattern.kind, ast::PatternKind::Array { .. });
-        let by_position = self.is_consumable(elem) || self.cx.ty.array_rest_of(elem).is_some();
+        // `const [n, ...ps]` of a tuple too: the rest is a tuple of the others.
+        let rest = matches!(
+            p.pattern.kind,
+            ast::PatternKind::Array { rest: Some(_), .. }
+        ) && self.tuple_elem(elem, p.span).is_some();
+        let by_position =
+            rest || self.is_consumable(elem) || self.cx.ty.array_rest_of(elem).is_some();
         if array_pat && by_position || self.split_nested(p.pattern, elem).is_some() {
             return self.for_of_destructuring(it, p, out);
         }

@@ -365,6 +365,7 @@ pub(crate) mod trial_frames;
 pub(super) mod trial_memo;
 mod truthiness;
 mod truthiness_errors;
+mod tuple_reads;
 mod tuple_rest_lit;
 mod tuple_rest_reads;
 mod tuple_text;
