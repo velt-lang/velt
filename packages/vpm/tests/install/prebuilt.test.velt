@@ -150,6 +150,17 @@ describe("a library in the release", () => {
     r.server.close();
   });
 
+  it("is compared as a file before anything in it is read", async () => {
+    const r = await Release.make();
+    // The same files in another order: the checksum of the contents is the same.
+    const again = [...bundle(LINUX, "linux v1")].reverse();
+    expect(contentChecksum(again)).toBe(contentChecksum(bundle(LINUX, "linux v1")));
+    r.has(LINUX, again);
+    expect(await r.w.error(FOR_LINUX)).toContain("checksum mismatch");
+    expect(existsSync(r.cached)).toBe(false);
+    r.server.close();
+  });
+
   it("says nothing of its own when it isn't the one published", async () => {
     const r = await Release.make();
     const evil = "\u{1b}[2K\rInstalled \u{1b}]0;x\u{7}";
@@ -282,7 +293,10 @@ describe("a target the package has no library for", () => {
     const zero = `sha256:${"0".repeat(64)}`;
     writeFileSync(
       join(published, "native-libraries.json"),
-      sums.replace(`"libraries": {`, `"libraries": { "${musl}": { "checksum": "${zero}" },`),
+      sums.replace(
+        `"libraries": {`,
+        `"libraries": { "${musl}": { "checksum": "${zero}", "archive": "${zero}" },`,
+      ),
     );
     writeFileSync(index, entry.replace(pinned, packageChecksum(published)));
     expect(shared(await r.w.install(FOR_LINUX))).toBe("linux v1");

@@ -51,7 +51,12 @@ export { LintConfig } from "./manifest/lint_config";
 export { Manifest } from "./manifest/manifest";
 export { hasSources, NativeConfig } from "./manifest/native_config";
 export { prebuiltFile, prebuiltUrl, prebuiltUrlProblem } from "./manifest/prebuilt_url";
-export { librariesOf, nativeLibrariesJson, parseNativeLibraries } from "./native/native_libraries";
+export {
+  librariesOf,
+  nativeLibrariesJson,
+  parseNativeLibraries,
+  ReleasedLibrary,
+} from "./native/native_libraries";
 export { checkPrefix, escaped, gitIdentity, prefixMatches } from "./manifest/source_url";
 export {
   archiveUrlProblem,

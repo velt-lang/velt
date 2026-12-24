@@ -10,6 +10,7 @@ import {
   Manifest,
   NATIVE_LIBRARIES_FILE,
   normalizedName,
+  ReleasedLibrary,
   Version,
 } from "registry-core";
 import { realpathSync } from "velt/fs";
@@ -158,8 +159,8 @@ function missingTarget(
     : `${missing}.\nSet ${FROM_SOURCE_VAR}=1 to build ${build}, or ask the package author to publish this target.`;
 }
 
-/** The checksums of the libraries in the release of the package in `dir`, by target. */
-function releaseChecksums(dir: string, targets: string[]): Map<string, string> throws VpmError {
+/** What is recorded of the libraries in the release of the package in `dir`, by target. */
+function released(dir: string, targets: string[]): Map<string, ReleasedLibrary> throws VpmError {
   try {
     const files = isFile(join(dir, NATIVE_LIBRARIES_FILE)) ? [NATIVE_LIBRARIES_FILE] : [];
     return librariesOf(readFiles(dir, files), targets);
@@ -196,22 +197,26 @@ async function registryLibrary(
   if (native == null || !builds(manifest, target)) {
     return null;
   }
-  const published = own == null ? served : releaseChecksums(dir, native.targets);
-  const checksum = published.get(target);
+  const inRelease =
+    own == null ? new Map<string, ReleasedLibrary>() : released(dir, native.targets);
+  const library = inRelease.get(target);
+  const checksum = own == null ? served.get(target) : library?.checksum;
   const crate = hasCrate(manifest);
   const sources = builtIn(join(loc.cachedNativeRoot(name, version), `${target}-source`));
   if (checksum == null) {
     if (!mayBuild(crate)) {
-      throw new VpmError(missingTarget(shown, target, [...published.keys()], crate));
+      throw new VpmError(
+        missingTarget(shown, target, [...(own == null ? served.keys() : inRelease.keys())], crate),
+      );
     }
     return sources;
   }
   let bundle = "";
-  if (own == null) {
+  if (own == null || library == null) {
     bundle = await fetchNative(loc, name, version, target, checksum);
   } else {
     try {
-      bundle = await fetchPrebuilt(loc, id, version, releaseUrl(loc, id, own), checksum);
+      bundle = await fetchPrebuilt(loc, id, version, releaseUrl(loc, id, own), library);
     } catch (e) {
       if (!(e instanceof Unavailable)) {
         throw e;
