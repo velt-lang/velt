@@ -13,6 +13,7 @@ use super::covariant::{conversion, converts_later, entry, Conv, Imp, Pending};
 use super::lookup::Found;
 use super::shapes::self_type;
 use super::short_overrides::{forwarding, Takes};
+use crate::body::expr::converted_results::ConvertedResult;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
@@ -137,8 +138,14 @@ pub(super) fn adapter(
         self_ty,
     };
     let e = entry(cx, (d, imp), (&of, &name), call, n.conv, pending);
-    if let Some(d) = n.unless {
-        cx.converted_results.push((e, d));
+    if let Some(unless) = n.unless {
+        let r = ConvertedResult {
+            entry: e,
+            method: m,
+            site: cx.fn_info(base.def()).ret_span,
+            unless,
+        };
+        cx.converted_results.push(r);
     }
     e
 }

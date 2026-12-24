@@ -28,7 +28,8 @@ pub(crate) fn build(cx: &mut Ctx) {
             cx.diags.truncate(before);
             // Both the parameters and the result may be waiting: one error.
             let at = |d: &velt_common::Diagnostic| d.labels.first().map(|l| l.span);
-            cx.converted_results.retain(|(_, d)| at(d) != at(&w.unless));
+            cx.converted_results
+                .retain(|r| at(&r.unless) != at(&w.unless));
             cx.error(w.unless);
         }
     }

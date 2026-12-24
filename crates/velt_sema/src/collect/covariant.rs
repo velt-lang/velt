@@ -140,11 +140,11 @@ pub(super) fn conversion(cx: &mut Ctx, imp: Imp, want: TyId) -> Option<Conv> {
 }
 
 /// Can only the check of a call's result tell whether the method's converts to `want`
-/// (`Conv::Later`)? Not while either is still inferred or in error, for a promise (its errors
-/// are its own) or `this`, nor where nothing is returned for a value.
+/// (`Conv::Later`)? Not while either is still inferred or in error, for a promise (`promise_as`)
+/// or `this`, nor where nothing is returned for a value.
 pub(super) fn converts_later(cx: &mut Ctx, imp: Imp, want: TyId) -> bool {
     let f = cx.fn_info(imp.def);
-    if f.returns_this() || f.is_async || is_pending(cx, imp.def) {
+    if f.returns_this() || is_pending(cx, imp.def) {
         return false;
     }
     if !own_generics_fit(cx, imp) || throwing_generator(cx, imp.def) {
@@ -155,11 +155,7 @@ pub(super) fn converts_later(cx: &mut Ctx, imp: Imp, want: TyId) -> bool {
         let t = cx.ty.core(t).unwrap_or(t);
         cx.ty.promise_payload(t).is_some()
     };
-    !cx.ty.has_error(have)
-        && !cx.ty.has_error(want)
-        && have != cx.ty.unit
-        && !promise(cx, have)
-        && !promise(cx, want)
+    !cx.ty.has_error(have) && !cx.ty.has_error(want) && have != cx.ty.unit && !promise(cx, want)
 }
 
 /// Is `def` a generator whose values are written to throw? Its signature keeps the result with
