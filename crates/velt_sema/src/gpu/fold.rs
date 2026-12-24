@@ -189,7 +189,8 @@ pub(crate) fn builtin(f: Builtin, args: &[f32]) -> Option<Folded> {
         | Builtin::Mix
         | Builtin::Normalize
         | Builtin::Reflect
-        | Builtin::Step => return None,
+        | Builtin::Step
+        | Builtin::Transpose => return None,
     } as f32;
     Some(Folded {
         value: Lit::F32(value),
