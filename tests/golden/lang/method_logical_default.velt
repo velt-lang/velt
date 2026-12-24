@@ -50,3 +50,39 @@ const h = new Holder(own);
 h.seam.keepAlive ??= keep;
 h.seam.keepAlive(1);
 console.log(kept, own.total);
+
+// A receiver that is nothing stops the statement, as in Node; a getter in the path runs once.
+const empty = new Holder(null!);
+try {
+  empty.seam.keepAlive ??= keep;
+  console.log("none");
+} catch (e) {
+  console.log((e as Error).message);
+}
+function variable(nothing: Seam): string {
+  try {
+    nothing.run ||= (n) => n;
+    return "none";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+console.log(variable(null!), variable(own));
+const missing = new Holder(undefined as any);
+try {
+  missing.seam.run ??= (n) => n;
+  console.log("none");
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+class Lazy {
+  reads = 0;
+  get seam(): Seam {
+    this.reads += 1;
+    return own;
+  }
+}
+const lazy = new Lazy();
+lazy.seam.keepAlive ??= keep;
+console.log(lazy.reads);
