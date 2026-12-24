@@ -160,7 +160,7 @@ impl FnLower<'_, '_> {
         match self.cx.kind(t) {
             TyKind::Int(_) => true,
             TyKind::Option(x, _) => self.integer_number(x),
-            _ if self.cx.is_union(t) => self.union_integer(t).is_some(),
+            _ if self.cx.is_union(t) => !self.union_integers(t).is_empty(),
             _ => false,
         }
     }
