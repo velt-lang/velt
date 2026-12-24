@@ -1,0 +1,5 @@
+null { app: null }
+[ null, null ] { a: { b: null } }
+Set(1) { null } Map(1) { 'k' => null }
+null | [null,{"app":null}]
+hi [ true, true ]
