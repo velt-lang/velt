@@ -1,0 +1,48 @@
+// check: no leaks
+// A ring through a shaped record that also holds objects of no cycle: the ones only it refers to
+// are disposed of with it, once each, and the one the program still reaches stays (#3119, #379).
+// Node runs no dispose at a collection: there is no Node twin.
+let nodes = 0;
+let leaves = 0;
+
+class Leaf {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+  [Symbol.dispose](): void {
+    leaves++;
+  }
+}
+
+class Node {
+  kids: Record<string, Node | Leaf | null> = {};
+  [Symbol.dispose](): void {
+    nodes++;
+  }
+}
+
+function literal(outside: Leaf): void {
+  const a = new Node();
+  a.kids = { me: a, own: new Leaf(1), out: outside };
+}
+
+function added(outside: Leaf): void {
+  const a = new Node();
+  a.kids = { me: a, own: new Leaf(1), out: outside };
+  a.kids["more"] = new Leaf(2);
+}
+
+function main() {
+  const outside = new Leaf(7);
+  for (let i = 0; i < 5000; i++) {
+    literal(outside);
+  }
+  console.log(nodes >= 4000, leaves === nodes);
+  nodes = 0;
+  leaves = 0;
+  for (let i = 0; i < 5000; i++) {
+    added(outside);
+  }
+  console.log(nodes >= 4000, leaves > nodes, outside.n);
+}

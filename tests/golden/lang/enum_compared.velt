@@ -1,0 +1,65 @@
+// Enum values beside strings and numbers (#5739).
+// check: no leaks
+enum Lv {
+  Lo = 1,
+  Hi = 2,
+}
+
+enum K {
+  A = "a",
+  B = "b",
+}
+
+const f = (n: Lv, v: number): void => {
+  console.log(n === v, v === n, n === 1, n < v, v == n, v !== n);
+  switch (v) {
+    case Lv.Lo:
+      console.log("Lo");
+      break;
+    case Lv.Hi:
+      console.log("Hi");
+  }
+  switch (n) {
+    case 1:
+      console.log("one");
+  }
+};
+f(Lv.Lo, 1);
+f(Lv.Hi, 3);
+f(Lv.Hi, 2);
+const g = (k: K, s: string): void => {
+  console.log(k === s, s === k, k != s);
+  switch (s) {
+    case K.A:
+      console.log("A");
+      break;
+    case K.B:
+      console.log("B");
+      break;
+    default:
+      console.log("d");
+  }
+};
+g(K.A, "a");
+g(K.B, "a");
+g(K.A, "q");
+const n: number = Lv.Lo;
+const twice = (x: number): number => x * 2;
+const l: Lv = Lv.Hi;
+const ns: number[] = [Lv.Lo, 5];
+console.log(
+  n,
+  twice(Lv.Hi),
+  Lv.Hi + 1,
+  l * 2,
+  l > Lv.Lo,
+  l as number,
+  ns.join(),
+  Lv.Lo | Lv.Hi,
+  `${l}`,
+);
+const ks: K[] = [K.A, K.B];
+const ls: Lv[] = [Lv.Lo];
+console.log(ks.includes(K.B), ks.indexOf(K.B), ls.includes(Lv.Hi), ls.includes(Lv.Lo));
+const e: Lv | null = [Lv.Hi][0];
+console.log(e === n, e === 2);
