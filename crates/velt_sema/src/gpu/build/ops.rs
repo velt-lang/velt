@@ -216,6 +216,8 @@ impl Builder<'_, '_> {
             Expr::Texture(op, ..) => match op {
                 TextureOp::Sample | TextureOp::SampleLevel | TextureOp::Load => Ty::Vec(4),
                 TextureOp::Size => Ty::Ints(2),
+                TextureOp::Compare | TextureOp::LoadDepth => Ty::F32,
+                TextureOp::Layers | TextureOp::Samples => Ty::I32,
             },
             Expr::Part(x, _, n) => match (self.expr_ty(x), n) {
                 (Ty::Ints(_), 1) => Ty::I32,
