@@ -1,0 +1,11 @@
+// velt/lang/hooks (internal): `o[i]` of a string held as `any`. Only an index through `any` loads it
+// (velt_sema `any_op`), while a member read alone (`o.name`) loads any_methods.velt.
+
+/** `s[i]`: the code unit at `i` as a string; `undefined` where `s` has none. */
+export function anyCharIndex(s: string, i: number): any {
+  const at = i as i64;
+  if ((at as number) !== i || at < 0 || at >= (s.length as i64)) {
+    return undefined;
+  }
+  return s.charAt(at);
+}
