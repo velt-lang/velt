@@ -17,9 +17,9 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::never_null::is_nullish;
 use crate::body::narrow::{nothing_word, Fact};
 use crate::body::{FnCx, LocalKind, Want};
-use super::never_null::is_nullish;
 use crate::hir::{
     self, BinOp, DefId, ExprKind as H, Intrinsic, LitValue, LogicOp, PatKind as P, TyId, TyKind,
     UseMode,
