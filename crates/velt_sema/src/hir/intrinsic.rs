@@ -198,7 +198,7 @@ pub enum Intrinsic {
     /// std only (std/prelude/array.velt): `mayAlias<T>(value: borrow T) -> bool`, a constant: can a
     /// value of type `T` that a call borrows be reached through another reference while the call
     /// runs (lowering counts the type, or borrows values of it inside counted objects)? Only then
-    /// can a callback change it. The value is not evaluated.
+    /// can a callback change it; a frozen value never changes. The value is not evaluated.
     MayAlias,
     /// std only: `isUnique<T>(value: borrow T) -> bool` (hir_encodings.md "Sharing").
     IsUnique,

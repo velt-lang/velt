@@ -184,6 +184,7 @@ impl Cx<'_> {
             std::mem::take(&mut self.deferred).into_iter().collect();
         all.sort_by_key(|(f, _)| f.0);
         for (fid, d) in all {
+            super::record::enter();
             let mut lw = FnLower::bare(self, d.targs);
             lw.mode = d.mode;
             lw.ref_loads = d.ref_loads;
@@ -217,6 +218,7 @@ impl Cx<'_> {
                 self.shape_rewrite(fid, &mut func);
                 self.funcs[fid.0 as usize] = Some(func);
             }
+            super::record::leave(fid);
         }
     }
 }

@@ -53,6 +53,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             unset_deref: None,
             unset_exempt: None,
             changed: None,
+            scope_stores: None,
             known_fns: FxHashMap::default(),
             frozen_binds: false,
             read_target: false,
@@ -86,8 +87,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             awaited_call: false,
             awaited_result: None,
             view_widen: false,
+            spread_last: false,
             retain_hops: false,
             pending_borrows: vec![],
+            held_atomics: vec![],
             share_binds: false,
             read_copy: false,
             binds_copy: false,
@@ -108,6 +111,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
+            closure_written: FxHashSet::default(),
+            replacing: vec![],
+            const_closures: FxHashMap::default(),
             direct_siblings: FxHashMap::default(),
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
@@ -120,6 +126,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             joins: vec![],
             cancelling: false,
             proxy_routes: false,
+            held_orders: vec![],
             spread_reads: None,
             spread_vars: vec![],
             any_call_routes: false,
@@ -128,6 +135,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             finally_left: vec![],
             carrying_exits: 0,
             held_targets: vec![],
+            for_heads: vec![],
             pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
@@ -457,7 +465,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 attrs.push(a);
                 self.new_local(pt, Some(decl.name.clone()))
             });
-            let droppable = p.mode == PassMode::Owned && self.cx.needs_drop(ty);
+            let droppable = p.mode == PassMode::Owned && self.cx.tracked(ty);
             let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Init);
             li.fixed = p.mode == PassMode::Copy && !by_ref && !decl.mutable;
             info[p.local.0 as usize] = Some(li);
@@ -509,6 +517,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(env) = env {
             let env = self.wrapper_own_env(def, env);
             self.self_env = Some(env);
+            // Of a variable in a cell, another closure or the creator may assign it.
+            let cells = f.captures.iter().map(|c| c.inner);
+            self.closure_written = cells
+                .filter(|l| f.body.locals[l.0 as usize].boxed)
+                .collect();
             self.bind_captures(def, f, env, &mut info);
         }
         if let Some(r) = rest_tuple {
@@ -535,7 +548,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let vir = (vt != Ty::Unit).then(|| self.new_local(vt, Some(ld.name.clone())));
                 let cursor = ld.cursor.then(|| self.bare_cursor(t, cell));
                 let bare = cursor == Some(true);
-                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.needs_drop(ty);
+                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.tracked(ty);
                 let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Uninit);
                 li.cursor = cursor;
                 li.cell = cell;
@@ -556,10 +569,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn declare_drop_flags(&mut self, f: &FnDef, scan: &super::flags::Scan) {
         for (i, &zero) in scan.zero_parts.iter().enumerate() {
             self.info[i].zero_parts = zero;
+            self.info[i].fate = scan.fate[i];
             self.info[i].assigned = scan.assigned[i];
         }
         for (i, &needs_flag) in scan.flagged.iter().enumerate() {
-            if self.info[i].droppable && needs_flag {
+            let ty = self.info[i].ty;
+            let frees = self.info[i].cell || self.cx.needs_drop(ty);
+            if self.info[i].droppable && needs_flag && frees {
                 let name = format!("{}.dropflag", f.body.locals[i].name);
                 let fl = self.new_local(Ty::Bool, Some(name));
                 self.info[i].flag = Some(fl);
@@ -759,6 +775,8 @@ impl LInfo {
             fixed: false,
             weak: None,
             cursor: None,
+            fate: super::flags::GOES,
+            held: false,
         }
     }
 }

@@ -78,6 +78,7 @@ mod discriminants;
 mod dispatch;
 mod display;
 pub mod effects;
+mod element_flow;
 mod enum_keys;
 mod error_message;
 mod expansive_types;
@@ -87,6 +88,7 @@ mod finalize;
 mod flow;
 mod fn_hiding;
 mod fn_types;
+pub mod for_head;
 mod freezable;
 mod fresh_returns;
 mod frozen_reach;
@@ -247,6 +249,7 @@ pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
 pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
+pub(crate) use rounds::FN_SITE_ROUNDS;
 pub use source_module::{SourceModule, WorkerClass};
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
@@ -254,8 +257,6 @@ pub use timings::check_rounds;
 pub use units::at::{units_auto, units_on_disk, units_say};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::rebase_detached_locals;
-
-pub(crate) use rounds::FN_SITE_ROUNDS;
 
 mod sema_stack;
 pub(crate) use sema_stack::{
@@ -673,6 +674,7 @@ fn check_renaming(
         // A round of the app's stage starts from std's unit, not fresh: it takes them too.
         cx.assume_views(&assumed.borrow());
         freezable::assume(&mut cx, &assumed.borrow().frozen);
+        object_copies::record_views::assume(&mut cx, &assumed.borrow().record_views);
         let a = assumed.borrow();
         never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
         body::kept_literals::assume(&mut cx, &a.kept_literals);

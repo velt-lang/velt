@@ -236,7 +236,7 @@ impl FnLower<'_, '_> {
         };
         let name = name.map_or_else(|| format!("init.{i}"), str::to_string);
         let vir = (t != Ty::Unit).then(|| self.new_local(t, Some(name)));
-        let droppable = vir.is_some() && !by_ref && self.cx.needs_drop(ty);
+        let droppable = vir.is_some() && !by_ref && self.cx.tracked(ty);
         let li = super::LInfo::new(vir, ty, indirect, droppable, super::LState::Uninit);
         if self.info.len() <= i {
             self.info.resize_with(i + 1, || {
@@ -270,7 +270,7 @@ impl FnLower<'_, '_> {
         let desc = self.cx.module_desc();
         if self.cx.module_sched() && self.cx.isolates && !process {
             // A worker's own copy in its isolate (sched_isolate.velt), else the shared block.
-            let (d, c) = (self.desc_arg(desc), self.copy_glue_arg());
+            let (d, c) = (self.desc_arg(desc), self.module_copy_arg());
             let b = hooks::sched_module_state_iso(
                 self,
                 ty::USize::arg(d),
@@ -313,7 +313,7 @@ impl FnLower<'_, '_> {
         self.slot_in(block, slot)
     }
 
-    fn slot_in(&mut self, block: Operand, slot: u32) -> Place {
+    pub(super) fn slot_in(&mut self, block: Operand, slot: u32) -> Place {
         let ty = self.cx.module_state_ty();
         let ty = ty.unwrap_or_else(|| super::ice("module state slot without module state"));
         let vt = self.cx.ty(ty);
@@ -323,6 +323,10 @@ impl FnLower<'_, '_> {
 
     /// The slot of global `d` when it is a module-level `let`.
     pub(super) fn slot_of(&self, d: hir::DefId) -> Option<u32> {
+        crate::lower::record::answer("slot", d, || self.find_slot_of(d))
+    }
+
+    fn find_slot_of(&self, d: hir::DefId) -> Option<u32> {
         self.cx.slot_index.get(&d).copied()
     }
 
@@ -343,6 +347,10 @@ impl FnLower<'_, '_> {
     /// nothing reassigns (a module `const`, or a `let` only changed in place) keeps its value
     /// while any call runs: only what lies inside it may be replaced.
     pub(super) fn slot_reassigned(&mut self, d: hir::DefId) -> bool {
+        crate::lower::record::answer("slot_reassigned", d, || self.find_slot_reassigned(d))
+    }
+
+    fn find_slot_reassigned(&mut self, d: hir::DefId) -> bool {
         if self.slot_of(d).is_none() {
             return false;
         }
@@ -424,68 +432,10 @@ impl FnLower<'_, '_> {
 
     /// The address of the module state's copy glue (`Work::ModuleCopy`), as a hook's `usize`
     /// argument: the isolates' hooks copy the block with it (sched_isolate.velt).
-    fn copy_glue_arg(&mut self) -> Operand {
+    fn module_copy_arg(&mut self) -> Operand {
         let f = self.cx.func(Work::ModuleCopy);
         let p = Operand::Const(Const::Func(f), Ty::Ptr);
         self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
-    }
-
-    /// `(dst: ptr, src: ptr, n: ptr)`: the module state's copy glue (#5224): each slot of block
-    /// `src` below `n` (its initialized ones) cloned into the same slot of block `dst`, zeroed, and
-    /// the clone transferred (its captured variables' cells its own). The
-    /// caller (sched_isolate.velt) opens one transfer around it, so a value two slots reach is
-    /// copied once. A `weak` module `let`'s slot stays empty: its value is not the copy's; so
-    /// does a `workers.process` module's slot, which every isolate reaches in `main`'s block.
-    /// With `src` 0 it drops the slots below `n` that a copy holds, in place of the block's drop
-    /// (sched_isolate_blocks.velt `dropBlock`). Its three parameters are pointer-sized, as std's
-    /// `addressCall3` passes its arguments (`n` too: on wasm32 a call by address of another type
-    /// traps).
-    pub(super) fn build_module_copy(cx: &mut Cx<'_>) -> Function {
-        let slots = (cx.hir.module_state())
-            .map(|m| m.slots.clone())
-            .unwrap_or_default();
-        let mut lw = FnLower::bare(cx, vec![]);
-        let dst = lw.new_local(Ty::Ptr, Some("dst".into()));
-        let src = lw.new_local(Ty::Ptr, Some("src".into()));
-        let n_word = lw.new_local(Ty::Ptr, Some("n".into()));
-        let (dst, src) = (
-            Operand::Copy(Place::local(dst)),
-            Operand::Copy(Place::local(src)),
-        );
-        let n = Rvalue::Cast(Operand::Copy(Place::local(n_word)), Ty::U64);
-        let n = lw.rvalue_temp(Ty::U64, n);
-        lw.push_scope(ScopeKind::Block);
-        let copied: Vec<(u32, hir::DefId)> = (slots.into_iter().enumerate())
-            .map(|(i, d)| (i as u32, d))
-            .filter(|&(i, d)| lw.cx.weak_global(d).is_none() && !lw.cx.process_slot(i))
-            .collect();
-        lw.drop_copied(dst.clone(), src.clone(), n.clone(), &copied);
-        for (i, d) in copied {
-            let hir::Def::Global(g) = lw.cx.hir.def(d) else {
-                super::ice("module state slot is not a global")
-            };
-            let gty = lw.cx.canon(g.ty);
-            let below = Rvalue::Binary(vir::BinOp::Lt, cint(i as i128, Ty::U64), n.clone());
-            let below = lw.rvalue_temp(Ty::Bool, below);
-            let (copy, next) = (lw.new_block(), lw.new_block());
-            lw.branch(below, copy, next);
-            lw.switch_to(copy);
-            let from = lw.slot_in(src.clone(), i);
-            let to = lw.slot_in(dst.clone(), i);
-            lw.clone_into(from, to.clone(), gty);
-            // A cloned closure still shares its captured variables' cells with the source:
-            // transferring the copy gives it cells of its own, as `thread_copy` does.
-            lw.transfer_in_place(to, gty);
-            lw.goto(next);
-            lw.switch_to(next);
-        }
-        lw.pop_scope();
-        lw.terminate(Terminator::Return(super::unit()));
-        lw.finish(
-            "_Gmodule_copy".into(),
-            vec![Ty::Ptr, Ty::Ptr, Ty::Ptr],
-            Ty::Unit,
-        )
     }
 
     /// The module state block, allocated and initialized on the first access, without the
@@ -502,7 +452,7 @@ impl FnLower<'_, '_> {
     fn block_through(&mut self) -> Operand {
         let desc = self.cx.module_desc();
         if self.cx.module_sched() && self.cx.isolates {
-            let (d, c) = (self.desc_arg(desc), self.copy_glue_arg());
+            let (d, c) = (self.desc_arg(desc), self.module_copy_arg());
             let b = hooks::sched_module_block_iso(self, ty::USize::arg(d), ty::USize::arg(c));
             let b = b.emit(self).op();
             return self.rvalue_temp(Ty::Ptr, Rvalue::Cast(b, Ty::Ptr));
@@ -591,6 +541,11 @@ pub(super) fn walk_writes(hir: Whole<'_>, f: &mut dyn FnMut(hir::DefId, &hir::Ex
 pub(super) fn walk_block_all(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
     let mut each = |e: &hir::Expr| all(e, f);
     stmts_of(b, &mut each);
+}
+
+/// [`walk_block_all`] over one expression.
+pub(super) fn walk_expr_all(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
+    all(e, f);
 }
 
 fn all(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
@@ -751,49 +706,5 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.cx
                 .extern_sym("velt_module_ready", vec![Ty::Ptr, Ty::U64], Ty::Unit, false);
         self.call(vir::Callee::Extern(ready), vec![state, n], None, false);
-    }
-}
-
-impl FnLower<'_, '_> {
-    /// The copy glue's drop of a copy (`src` 0, [`FnLower::build_module_copy`]): the `copied`
-    /// slots of block `dst` below `n`, dropped, then a return; else on to the copy.
-    fn drop_copied(
-        &mut self,
-        dst: Operand,
-        src: Operand,
-        n: Operand,
-        copied: &[(u32, hir::DefId)],
-    ) {
-        let zero = Rvalue::Binary(vir::BinOp::Eq, src, Operand::Const(Const::Int(0), Ty::Ptr));
-        let zero = self.rvalue_temp(Ty::Bool, zero);
-        let (drop, copy) = (self.new_block(), self.new_block());
-        self.branch(zero, drop, copy);
-        self.switch_to(drop);
-        let ty = self.cx.module_state_ty();
-        let ty = ty.unwrap_or_else(|| super::ice("module state copy without module state"));
-        let tys = match self.cx.kind(ty) {
-            hir::TyKind::Tuple(ts) => ts,
-            _ => super::ice("module state is not a tuple"),
-        };
-        for &(i, _) in copied {
-            let below = Rvalue::Binary(vir::BinOp::Lt, cint(i as i128, Ty::U64), n.clone());
-            let below = self.rvalue_temp(Ty::Bool, below);
-            let (one, next) = (self.new_block(), self.new_block());
-            self.branch(below, one, next);
-            self.switch_to(one);
-            let p = self.slot_in(dst.clone(), i);
-            self.drop_glue(p, tys[i as usize]);
-            self.goto(next);
-            self.switch_to(next);
-        }
-        self.terminate(Terminator::Return(super::unit()));
-        self.switch_to(copy);
-    }
-}
-
-impl Cx<'_> {
-    /// Is slot `slot` one of a `workers.process` module's (`hir::ModuleState::process`)?
-    pub(super) fn process_slot(&self, slot: u32) -> bool {
-        (self.hir.module_state()).is_some_and(|m| m.process.binary_search(&slot).is_ok())
     }
 }

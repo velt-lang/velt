@@ -34,6 +34,10 @@ use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, 
 impl super::Cx<'_> {
     /// The prelude's `Proxy` class type, when the program has loaded it.
     pub(super) fn prelude_proxy_ty(&mut self) -> Option<TyId> {
+        crate::lower::record::answer("prelude_proxy_ty", (), || self.find_prelude_proxy_ty())
+    }
+
+    fn find_prelude_proxy_ty(&mut self) -> Option<TyId> {
         if let Some(t) = self.prelude_proxy {
             return t;
         }
