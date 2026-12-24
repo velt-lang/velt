@@ -10,7 +10,8 @@
 //! The fields have the same names in the same order, as where the interfaces hold nothing of
 //! themselves; `readonly` doesn't count. A union on the way (`string | A` and `string | B`) is one for
 //! lowering when its members are (`crate::union_layouts`), but for one that holds itself in an array or
-//! a function without an interface between. Generic interfaces are left as they are.
+//! a function without an interface between. Generic interfaces are left as they are: two instances are
+//! one where their interfaces have one object type already and their type arguments are alike.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -164,6 +165,15 @@ impl Alike {
             (TyKind::Option(a, n), TyKind::Option(b, m)) => n == m && self.types(cx, *a, *b),
             (TyKind::Tuple(a), TyKind::Tuple(b)) => self.all(cx, a, b),
             (TyKind::Adt(a, x), TyKind::Adt(b, y)) if a == b => self.all(cx, x, y),
+            // Instances of generic interfaces are one where the interfaces are and their type
+            // arguments are (`Get<A>` and `Has<B>`).
+            (TyKind::Adt(a, x), TyKind::Adt(b, y)) if !(x.is_empty() && y.is_empty()) => {
+                let twin = |d: &DefId| cx.readonly_twins.get(d);
+                cx.field_only_of.contains_key(a)
+                    && cx.field_only_of.contains_key(b)
+                    && twin(a).is_some_and(|t| twin(b) == Some(t))
+                    && self.all(cx, x, y)
+            }
             (TyKind::Adt(a, _), TyKind::Adt(b, _)) => {
                 let object = |d: &DefId| cx.field_only_of.contains_key(d);
                 match (

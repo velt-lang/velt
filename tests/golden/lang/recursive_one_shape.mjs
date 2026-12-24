@@ -111,3 +111,23 @@ const w1 = {
 const w2 = w1;
 w2.of.push(2);
 console.log(w1.of.length, w2);
+const n1 = {
+    of: {
+        held: 7
+    },
+    up: null
+};
+const n2 = {
+    of: {
+        held: 8
+    },
+    up: n1
+};
+const s1 = {
+    of: {
+        held: "seven"
+    },
+    up: null
+};
+n1.of.held += 1;
+console.log(n2, s1, n2.up === n1, s1.of.held.length);

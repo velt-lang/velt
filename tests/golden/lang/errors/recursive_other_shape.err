@@ -8,3 +8,5 @@ recursive_other_shape.velt:42:14: error: mismatched types
   = note: expected E, found A
 recursive_other_shape.velt:43:14: error: mismatched types
   = note: expected G, found A
+recursive_other_shape.velt:65:16: error: mismatched types
+  = note: expected Str, found Num

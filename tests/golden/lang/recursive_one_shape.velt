@@ -112,3 +112,33 @@ const w1: W1 = { tag: "w", of: [1, { tag: "w", of: [] }] };
 const w2: W2 = w1;
 w2.of.push(2);
 console.log(w1.of.length, w2);
+
+/** Generic interfaces of one shape: one type at the same arguments, two at others. */
+interface Get<T> {
+  held: T;
+}
+
+interface Has<T> {
+  held: T;
+}
+
+interface Num1 {
+  of: Get<number>;
+  up: Num1 | null;
+}
+
+interface Num2 {
+  of: Has<number>;
+  up: Num2 | null;
+}
+
+interface Str {
+  of: Has<string>;
+  up: Str | null;
+}
+
+const n1: Num1 = { of: { held: 7 }, up: null };
+const n2: Num2 = { of: { held: 8 }, up: n1 };
+const s1: Str = { of: { held: "seven" }, up: null };
+n1.of.held += 1;
+console.log(n2, s1, n2.up === n1, s1.of.held.length);
