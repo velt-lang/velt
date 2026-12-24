@@ -22,6 +22,8 @@
 //!   [`Check`]): a toolchain whose std was edited builds its own host, as without a shipped one.
 //!   The files become the host's inputs ([`super::host::Host`]), so the program's build stamp and
 //!   the output cache see them as they see a built host's.
+//! - One that doesn't run (this machine can't start it) is left for a host the cache builds
+//!   ([`super::host::run`]).
 //! - Never copied into the build cache: a host the cache builds later is found there first.
 
 use std::path::{Path, PathBuf};

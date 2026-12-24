@@ -455,9 +455,8 @@ fn run_host(
     let marker = new_marker();
     input["marker"] = Value::String(marker.clone());
     let input = input.to_string();
-    let ran =
-        host::prepare(&host_root, src, &plan.entries, packages).map_err(process::RunError::Failed);
-    let ran = ran.and_then(|h| h.run(&input));
+    let verbose = sess.verbose;
+    let ran = host::run(&host_root, src, &plan.entries, packages, (&input, verbose));
     match ran {
         Ok((out, files)) => {
             if let Some(key) = &key {

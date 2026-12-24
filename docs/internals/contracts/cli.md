@@ -933,7 +933,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   installed `velt` whose build cache has no host of its own for the std generators a program needs
   runs the toolchain's when the manifest is whole, it serves all of them, its version line is this
   `velt`'s, the executable hashes as recorded and every listed file hashes as recorded; it is
-  never copied into the cache.
+  never copied into the cache. One that does not run (this machine can't start it) is left for a
+  host the build cache builds, with a line under `-v`.
 - `cache std-snapshot --out <dir>` (additive; for packaging a release, not in `velt help`):
   parses every std file this `velt` finds (`*.test.velt` left out) and writes their sources and
   parses to `<dir>/std.snapshot`, `<dir>` being a toolchain's `lib/std-snapshot`, for this

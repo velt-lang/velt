@@ -469,6 +469,43 @@ fn an_installed_toolchain_s_generator_host_is_run_until_std_changes() {
     run(&first);
     assert_eq!(cached_hosts(&first), 0, "the toolchain's host ran");
 
+    // One this machine can't start: no program, or one that ends at once (as the system's loader
+    // ends a program whose C library it doesn't have). Its hash is right, so it is tried; the
+    // program's own is built, and `-v` says why.
+    let exe = (std::fs::read_dir(&hosts[0]).unwrap().flatten())
+        .map(|e| e.path())
+        .find(|p| p.file_stem().is_some_and(|s| s == "host"))
+        .unwrap();
+    let whole = std::fs::read(&exe).unwrap();
+    let not_a_program = b"\x7fELF but no program".to_vec();
+    let ends_at_once = std::fs::read(env!("CARGO_BIN_EXE_velt")).unwrap();
+    for (i, bytes) in [not_a_program, ends_at_once].iter().enumerate() {
+        std::fs::write(&exe, bytes).unwrap();
+        let hash = |b: &[u8]| vpm::probe::content_hash(b);
+        let changed = manifest.replace(&hash(&whole), &hash(bytes));
+        assert_ne!(changed, manifest);
+        std::fs::write(hosts[0].join("manifest"), changed).unwrap();
+        let cache = tmp.path().join(format!("cache-start-{i}"));
+        let env = [("VELT_BUILD_CACHE", &*cache.to_string_lossy())];
+        let o = velt_with(&prefix, &work, &home, &["check", "-v", "a.velt"], &env);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{err}");
+        let said = "velt: the toolchain's generator host did not run, building one: ";
+        assert_eq!(err.matches(said).count(), 1, "{err}");
+        assert_eq!(cached_hosts(&cache), 1, "{err}");
+        // Nothing is said without `-v`.
+        let quiet = tmp.path().join(format!("cache-quiet-{i}"));
+        let env = [("VELT_BUILD_CACHE", &*quiet.to_string_lossy())];
+        let o = velt_with(&prefix, &work, &home, &["check", "a.velt"], &env);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(
+            o.status.success() && !err.contains("generator host"),
+            "{err}"
+        );
+    }
+    std::fs::write(&exe, &whole).unwrap();
+    std::fs::write(hosts[0].join("manifest"), &manifest).unwrap();
+
     // A std file the host's build read, edited: the cache builds its own host.
     let rel = (manifest.lines())
         .filter_map(|l| l.strip_prefix("file ")?.split_once(' ').map(|(_, rel)| rel))
