@@ -190,6 +190,7 @@ impl<'m> Ctx<'m> {
             own_catches: vec![],
             any_off_catches: Default::default(),
             any_off_fns: Default::default(),
+            any_kept_fns: Default::default(),
             catch_spans: Default::default(),
             written_throws_fns: Default::default(),
             literal_display: Default::default(),

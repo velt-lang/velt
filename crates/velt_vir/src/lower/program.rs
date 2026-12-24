@@ -141,6 +141,7 @@ impl<'h> Cx<'h> {
             honoured_clones: FxHashMap::default(),
             reaches_fn_memo: FxHashMap::default(),
             program_disposes: None,
+            reaches_dispose_memo: FxHashMap::default(),
             fn_replaceable_memo: FxHashMap::default(),
             reenters_memo: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),

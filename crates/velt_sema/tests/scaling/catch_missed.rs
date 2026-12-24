@@ -32,24 +32,82 @@ fn program(fns: usize, tries: usize) -> String {
     out + "}\nmain();\n"
 }
 
+/// `n` implementations of an interface, `n` overrides and `n` callbacks, each called in a `try` of
+/// its own through the interface, the base class and the parameter. Only the last one leads to
+/// `via`.
+fn indirect(n: usize) -> String {
+    let mut out = program(2, 0).replace("function main(): void {\n}\nmain();\n", "");
+    out += "interface Go {\n  go(x: number): number;\n}\nclass Base {\n  run(x: number): number {\n    return x;\n  }\n}\n\
+            function apply(g: (x: number) => number): number {\n  return g(1);\n}\n";
+    let mut tries = String::new();
+    for i in 0..n {
+        out += &format!(
+            "class A{i} implements Go {{\n  go(x: number): number {{\n    return x + {i};\n  }}\n}}\n\
+             class B{i} extends Base {{\n  override run(x: number): number {{\n    return x + {i};\n  }}\n}}\n"
+        );
+        for call in [
+            "a.go(1)".to_string(),
+            "b.run(1)".to_string(),
+            format!("apply((x) => x + {i})"),
+        ] {
+            tries += &format!(
+                "  try {{\n    {call};\n  }} catch (e) {{\n    console.log(\"c\");\n  }}\n"
+            );
+        }
+    }
+    out + "function calls(a: Go, b: Base): void {\n"
+        + &tries
+        + "  try {\n    via(1);\n  } catch (e) {\n    console.log(\"c\");\n  }\n}\ncalls(new A0(), new B0());\n"
+}
+
+fn warnings_and_steps(src: &str) -> (usize, u64) {
+    let before = check_work().missed_catch_steps;
+    let (_, diags) = load_src(src).check();
+    let warned = (diags.iter())
+        .filter(|d| {
+            d.message
+                .contains("misses what a function called through `any`")
+        })
+        .count();
+    (warned, check_work().missed_catch_steps - before)
+}
+
 #[test]
 fn a_missed_catch_is_looked_for_once() {
     let _serial = serial();
     for (fns, tries) in [(50, 4), (50, 40), (200, 40)] {
-        let src = program(fns, tries);
-        let before = check_work().missed_catch_steps;
-        let (_, diags) = load_src(&src).check();
-        let warned = (diags.iter())
-            .filter(|d| {
-                d.message
-                    .contains("misses what a function called through `any`")
-            })
-            .count();
-        let steps = check_work().missed_catch_steps - before;
+        let (warned, steps) = warnings_and_steps(&program(fns, tries));
         assert_eq!(warned, 1, "{fns} functions, {tries} `catch` clauses");
+        // Each function's calls once.
         assert!(
-            (1..=2 * (fns as u64 + 5)).contains(&steps),
+            (1..=2 * (3 * fns + tries + 10) as u64).contains(&steps),
             "{fns} functions, {tries} `catch` clauses: {steps} functions looked at"
         );
     }
+}
+
+#[test]
+fn what_a_call_may_run_is_looked_at_once() {
+    let _serial = serial();
+    for n in [10, 40] {
+        let (warned, steps) = warnings_and_steps(&indirect(n));
+        assert_eq!(warned, 1, "{n} of each");
+        assert!(
+            (3 * n as u64..=2 * (10 * n + 20) as u64).contains(&steps),
+            "{n} of each: {steps} functions looked at"
+        );
+    }
+}
+
+/// Closures whose `throws` takes `Error` let every such error reach the `catch`: no warning.
+#[test]
+fn a_catch_that_misses_no_error_is_not_named() {
+    let _serial = serial();
+    let src = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/golden/lang/any_call_error_clause_closures.velt"
+    ));
+    assert_eq!(warnings_and_steps(src).0, 0);
+    let narrow = src.replace("number throws Error => ", "number throws RangeError => ");
+    assert_eq!(warnings_and_steps(&narrow).0, 1);
 }
