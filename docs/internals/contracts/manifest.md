@@ -98,8 +98,8 @@ what is built today, and changes with the code.
   lowercase letter, then lowercase letters and digits, words joined by single `-` or `_`, and no
   Windows device name, in any position (`acme/con` is refused: each segment is a directory). There
   are no capitals, so no two names differ only by case.
-- A segment never starts with a digit and a version always does, which is how a path that holds both
-  is read (below).
+- A segment has no `.` and a version always has one, which is how a path that holds both is read
+  (below).
 - A name with `/` has at most 128 characters, and so has every name a registry takes.
 - `velt` and `std` alone are nobody's package, and nothing is named `std/…` (the compiler's name for
   std's own modules). `velt/…` is an ordinary name to the manifest reader; who may publish one is the
@@ -193,18 +193,29 @@ one, and a one-word name is unchanged).
 - The cache is flat because `<cache>/native/`, `git/` and `url/` are its own: a package `native/x`
   would land among the bundles.
 - In a registry directory, `<dir>/acme/` holds both the package `acme` and the directories of the
-  packages under it. They don't meet: a version starts with a digit, a segment with a letter, and the
-  registry's own files have a `.` in their names.
+  packages under it. They don't meet: a version and the registry's own files have a `.` in
+  their names, and a segment has none.
 - A package with a `/` in its name may have `native` code (`@scope/name` still can't).
 
 **Reading an API path.** The name is not percent-encoded (`%2F` in one is a 400). After `/api/v1/`:
-1. if a part starts with a digit, the first such part is the version: the name is everything before
-   it, and what follows is nothing, `yank`, `readme` or `native/<triple>`;
+1. if a part has a `.`, the first such part is the version: the name is everything before it, and what
+   follows is nothing, `yank`, `readme` or `native/<triple>`;
 2. else, if the last part is `index` (`GET`) or `owners` (`GET`), the name is everything before it;
 3. else, if the part before the last is `owners` (`PUT`, `DELETE`), the last is a user and the name is
    everything before `owners`.
 
-So `index` and `owners` may be segments: `GET /api/v1/acme/index/index` is the index of `acme/index`.
+A user's name has no `.` either, whatever it starts with (a GitHub login may start with a digit), so
+the same place in a path can't be read two ways, and `index` and `owners` may be segments:
+
+| Request | |
+|---|---|
+| `PUT /api/v1/acme/owners/4bob` | adds the user `4bob` to the owners of `acme` |
+| `PUT /api/v1/acme/owners/1.2.0` | publishes `acme/owners` 1.2.0 |
+| `PUT /api/v1/acme/owners/owners/4bob` | adds `4bob` to the owners of `acme/owners` |
+| `GET /api/v1/acme/index/index` | the index of `acme/index` |
+| `GET /api/v1/acme/owners` | the owners of `acme` |
+
+A part without a `.` where a version belongs (`GET /api/v1/acme/latest`) is a 400.
 The paths that are not a package's (`search`, `token`, `login…`) have none of these shapes. One-word
 names have the paths they always had.
 
