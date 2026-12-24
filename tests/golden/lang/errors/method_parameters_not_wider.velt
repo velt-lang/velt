@@ -1,0 +1,30 @@
+// Parameters that don't take what the interface's or base class's method is called with.
+class An {
+  name = "an";
+}
+class Dog extends An {
+  bark = 1;
+}
+interface Sink {
+  dog(x: An): void;
+  num(x: number): void;
+  both(x: number, y: string): number;
+  more(x: number): void;
+}
+class C implements Sink {
+  // TypeScript allows this for methods; an `An` that is no `Dog` would be passed as one.
+  dog(x: Dog): void {}
+  num(x: string): void {}
+  both(x: number | string, y: number): string {
+    return "";
+  }
+  more(x: number | string, y: number): void {}
+}
+abstract class Base {
+  abstract put(x: number | string): void;
+  take(x: number): void {}
+}
+class Own extends Base {
+  put(x: number): void {}
+  override take(x: boolean | string): void {}
+}
