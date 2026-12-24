@@ -167,6 +167,7 @@ pub(crate) fn resolve_bounds(cx: &mut Ctx, gs: &[ast::GenericParam], env: &TyEnv
         let mut bounds = vec![];
         for b in &g.bounds {
             let ty = cx.resolve_type(b, env);
+            let ty = cx.with_enum_members(ty, b, env);
             match as_bound(cx, ty) {
                 Some(Ok(bound)) => bounds.push(bound),
                 Some(Err(ty)) => {
@@ -423,14 +424,19 @@ fn base_class(cx: &mut Ctx, t: &ast::TypeExpr, kind: AdtKind, env: &TyEnv) -> Op
     Some(bt)
 }
 
-fn enum_shape(cx: &mut Ctx, d: DefId) {
-    let info = cx.enum_info(d).expect("ICE: enum");
-    let decl = info.decl.expect("ICE: enum decl");
-    let is_string = decl.variants.iter().any(|v| {
+/// Is `decl` a string enum: has a member a string value?
+pub(crate) fn is_string_enum(decl: &ast::EnumDecl) -> bool {
+    decl.variants.iter().any(|v| {
         v.discriminant
             .as_ref()
             .is_some_and(|e| const_str(e).is_some())
-    });
+    })
+}
+
+fn enum_shape(cx: &mut Ctx, d: DefId) {
+    let info = cx.enum_info(d).expect("ICE: enum");
+    let decl = info.decl.expect("ICE: enum decl");
+    let is_string = is_string_enum(decl);
     let mut variants: Vec<VariantInfo> = vec![];
     let mut next = 0i64;
     for v in &decl.variants {

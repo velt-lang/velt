@@ -123,6 +123,7 @@ mod dynamic_write_views;
 mod elem_from_any;
 mod element_store;
 mod element_value;
+mod enum_values;
 mod env_globals;
 mod generic_dynamic;
 mod identity_eq;
@@ -470,6 +471,8 @@ impl FnCx<'_, '_> {
         let h = self.collapse_dynamic_option(h);
         // A generic union holding `null` / `undefined` through a member, in its written form.
         let h = self.flatten_hidden_nothings(h);
+        // A string a test found to be an enum's member, where one is wanted (`enum_values`).
+        let h = self.tested_enum(e, h, exp);
         // The operand of a reflective operation sees a class instance brand's class.
         let h = match !self.instance_args.is_empty() && self.instance_args.contains(&e.id) {
             true => self.unbrand_instance(h),
