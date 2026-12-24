@@ -106,6 +106,8 @@ fn check_definitions(cx: &mut ctx::Ctx) {
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
 fn analyze_after_bodies(cx: &mut ctx::Ctx) {
     crate::any_defaults::method_calls::generic_entries(cx);
+    // Before generated code reads the key orders.
+    key_order_writes::note_dynamic_writes(cx);
     generated_phase(cx);
     analyze_after_phase(cx);
 }
@@ -258,7 +260,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("atomic_copies::check", || atomic_copies::check(cx));
     timings::pass("thread_locals::check", || thread_locals::check(cx));
     timings::pass("ownership::box_cells", || {
-        ownership::box_cells(cx, &moved.boxed, &moved.per_iteration)
+        ownership::box_cells(cx, &moved.boxed)
     });
     timings::pass("ownership::check_exclusive", || {
         ownership::check_exclusive(cx)

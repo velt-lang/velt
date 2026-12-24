@@ -90,6 +90,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
     }
     super::slot_generators::check(cx, groups, solved);
     let mut checks = std::mem::take(&mut cx.throw_checks);
+    cx.own_catches.clear();
     checks.append(&mut cx.object_impls.throw_checks);
     for c in checks {
         observed(cx, &c, &mut late);
@@ -238,7 +239,9 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         return;
     }
     // The `any` calls through `any` add (`any_calls::any_call_report`).
-    if kind != FnKind::Closure && cx.any_call_report(span, m, allowed) {
+    if kind == FnKind::Closure {
+        cx.note_clause_any(span, m, allowed);
+    } else if cx.any_call_report(span, m, allowed) {
         return;
     }
     // A `ReferenceError` of a `const` read before its declaration: checked again with those
@@ -272,9 +275,12 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
             matched &= !cx.any_calls_flagged();
         }
         // An executor that calls a function value whose set, an error-set variable, holds the
-        // `any` of calls through `any`: the promise's site takes the solved set. (Any other
-        // error is reported, and the program checked again without variables.)
-        if !matched && !sites.is_empty() && cx.any_calls_flagged() && Some(m) == cx.any_type() {
+        // `any` of calls through `any`, or an error in a program that counts what a proxy's traps
+        // throw: the promise's site takes the solved set. (Any other error is reported, and the
+        // program checked again without variables; with the traps' it would be checked again
+        // without those, `proxy_fields`.)
+        let any = cx.any_calls_flagged() && Some(m) == cx.any_type();
+        if !matched && !sites.is_empty() && (any || cx.fn_sites.proxy_fields) {
             matched = solved(cx, own).is_some_and(|own| {
                 cx.storing_at(stored_at, |cx| seed_sites(cx, d, used_as, own, &sites))
             });
@@ -595,6 +601,7 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
         let plain_obs = obs.map(|t| cx.plain_type(t));
         obs = cx.canon_error(plain_obs);
     }
+    cx.note_catch(c, fin);
     let ok = if c.exact {
         fin == obs
     } else {

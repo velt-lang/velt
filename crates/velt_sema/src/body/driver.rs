@@ -112,11 +112,9 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
         let mut throws = vec![];
         let default = match &ast_field.default {
             Some(e) => {
-                let mut fcx = detached(cx, module, &names);
-                fcx.owner = Some(d);
-                fcx.fn_name = format!("{qual}.{}", f.name);
-                let h = fcx.expr_coerce(e, f.ty, Want::Move);
-                throws = std::mem::take(&mut fcx.f.uncaught);
+                let init = (e, f.ty, f.span);
+                let h;
+                (h, throws) = field_init(cx, d, module, format!("{qual}.{}", f.name), init);
                 Some(h)
             }
             None if f.optional && cx.dynamic(f.ty).is_some() => {
@@ -146,12 +144,9 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
         else {
             continue;
         };
-        let fty = cx.adt(d).expect("ICE: adt").fields[r.field].ty;
-        let mut fcx = detached(cx, module, &names);
-        fcx.owner = Some(d);
-        fcx.fn_name = format!("{qual}.{}", r.name);
-        let h = fcx.expr_coerce(e, fty, Want::Move);
-        let throws = std::mem::take(&mut fcx.f.uncaught);
+        let inherited = &cx.adt(d).expect("ICE: adt").fields[r.field];
+        let init = (e, inherited.ty, inherited.span);
+        let (h, throws) = field_init(cx, d, module, format!("{qual}.{}", r.name), init);
         let r = &mut cx.adt_mut(d).redefined[k];
         r.init = Some(h);
         r.throws = throws;
@@ -159,22 +154,23 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
     cx.display_params = saved;
 }
 
-/// The type initializer `e` of field `f` of class `d` is checked to have, as a `let`'s (a
-/// `readonly` one's as a `const`'s): for a field without a written type
-/// (`crate::field_inference`).
-pub(crate) fn field_init_type(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::Expr) -> TyId {
-    let Some(a) = cx.adt(d) else {
-        return cx.ty.error;
-    };
-    let (module, names) = (a.module, a.generics.names.clone());
-    let qual = format!("{}.{}", a.qual_name, f.name.name);
-    let saved = std::mem::replace(&mut cx.display_params, names.clone());
+/// The initializer `e` of a field of class `d`, of type `ty` written at `at`, and what it throws.
+/// Stored into the field as an assignment is: a promise's or a function's error type there takes
+/// what the initializer brings.
+fn field_init(
+    cx: &mut Ctx,
+    d: DefId,
+    module: usize,
+    fn_name: String,
+    (e, ty, at): (&ast::Expr, TyId, velt_common::Span),
+) -> (hir::Expr, Vec<crate::defs::ThrowSrc>) {
+    let names = cx.display_params.clone();
     let mut fcx = detached(cx, module, &names);
     fcx.owner = Some(d);
-    fcx.fn_name = qual;
-    let ty = fcx.untyped_global_init(e, !f.readonly).ty;
-    cx.display_params = saved;
-    ty
+    fcx.fn_name = fn_name;
+    let site = fcx.cx.decl_site(at, ty);
+    let h = fcx.stored_into(site, |fx| fx.expr_coerce(e, ty, Want::Move));
+    (h, std::mem::take(&mut fcx.f.uncaught))
 }
 
 /// Check a module-level constant (on first use or in declaration order).
@@ -517,7 +513,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
 
 /// The body of `d`, a function of module `m`: decoded the first time when the loader kept it
 /// encoded (`crate::lazy_bodies`).
-fn decl_body<'a>(m: &'a crate::SourceModule, d: &'a ast::FnDecl) -> &'a ast::Block {
+pub(super) fn decl_body<'a>(m: &'a crate::SourceModule, d: &'a ast::FnDecl) -> &'a ast::Block {
     match m.lazy_bodies.at(d.body.span.lo) {
         Some(lazy) if d.body.stmts.is_empty() => lazy.block(m.file),
         _ => &d.body,
