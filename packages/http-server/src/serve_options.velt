@@ -35,7 +35,7 @@ export type HttpServeOptions = {
    * closed (over HTTP/2, also a stream's window kept closed, which resets the stream): a client
    * that never reads its response. One that reads slowly is not closed. The handler's write
    * throws `IoError` `ETIMEDOUT` (`ECONNRESET` for a reset stream), and `signal()` aborts. Default
-   * 60000, as nginx's `send_timeout`; 0 never closes one for that, as Node's `server.timeout`.
+   * 60000, as nginx's `send_timeout`; 0 (or `Infinity`) never closes one for that, as Node's `server.timeout`.
    */
   writeTimeout?: number;
   /**

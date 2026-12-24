@@ -77,6 +77,9 @@ export async function writeText(h: u64, data: string): Promise<IoStatus> {
   return await writeRange(h, bytes, 0, bytes.length as u64);
 }
 
+/** The longest time without progress that is one, in milliseconds (31 years): more is no limit. */
+const MAX_MS: i64 = 1000000000000;
+
 /**
  * `drained` unless the peer takes nothing for `ms` milliseconds: 1 once at most `max` buffered
  * bytes are still to send, 0 when none of them went out for that long. Each time some did, the
@@ -97,7 +100,8 @@ export async function drainedWithin(h: u64, max: u64, ms: i64): Promise<IoResult
       return value(1);
     }
     const sent = m.ld(s + io.S_WRITTEN);
-    const f = wt.waitLinked(s, h, io.K_DRAINED, max, wt.now() + (ms as u64) * 1000000);
+    const deadline = ms > MAX_MS ? 0 : wt.now() + ((ms < 0 ? 0 : ms) as u64) * 1000000;
+    const f = wt.waitLinked(s, h, io.K_DRAINED, max, deadline);
     tb.leave(s);
     // SAFETY: `waitLinked` makes a heap future, given up to the promise; its result is an i64.
     const end = await unsafe { promiseAt<i64>(f) };

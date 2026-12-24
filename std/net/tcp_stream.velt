@@ -226,7 +226,7 @@ export struct TcpStream implements TryStream {
   /**
    * `drained(max)` with a limit: true once at most `max` bytes are still to be sent, false when
    * the peer took none of them for `ms` milliseconds (a client that stopped reading). A peer that
-   * reads slowly keeps it waiting: the time starts again whenever some bytes went out. What is
+   * reads slowly keeps it waiting: the time starts again whenever some bytes went out. `Infinity` sets no limit. What is
    * still to be sent stays queued: `abort()` drops it.
    */
   async drainedWithin(max: number, ms: number): Promise<bool> {

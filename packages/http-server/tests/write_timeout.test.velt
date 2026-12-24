@@ -90,6 +90,30 @@ describe("a client that never reads its response", () => {
     why.close();
   });
 
+  it("is not closed for a limit too large to be one, as Infinity", async () => {
+    for (const writeTimeout of [Infinity, 1e300, 18446744073709.55, 0]) {
+      const server = await serveHttp({ port: 0, writeTimeout }, whole);
+      const c = await connect(`127.0.0.1:${server.port}`);
+      await c.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+      // Some of it, then the rest after a while.
+      await c.readable();
+      await sleep(50);
+      expect(await rest(c)).toBeGreaterThan(BIG);
+      c.close();
+      // Over HTTP/2, a stream that waits for window.
+      const h = await Client.open(server.port, [4, 1000]);
+      h.get(1, "/");
+      await h.flush();
+      await h.until((f) => f.type == 0);
+      await sleep(50);
+      h.frame(6, 0, 0, [1, 2, 3, 4, 5, 6, 7, 8]);
+      await h.flush();
+      expect(await h.until((f) => f.type == 6 || f.type == 3, true)).toBe("PING ack");
+      h.close();
+      await server.shutdown();
+    }
+  });
+
   it("is closed when it asks for more responses than it takes", async () => {
     // Each fits the buffers; together they don't, and no handler waits.
     const server = await serveHttp({ port: 0, writeTimeout: 100 }, async (
