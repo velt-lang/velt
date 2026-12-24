@@ -251,14 +251,15 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The type arguments of function `d` (named `name`) used as a value, from what was
-    /// inferred of them: one that is missing or breaks its bound (`T extends { length: number }`)
-    /// is an error, as in a call.
+    /// The type arguments of function `d` (named `name`) used as a value, from what is known of
+    /// them: one that is missing is an error, and so is one inferred here (not of `given`) that
+    /// breaks its bound (`T extends { length: number }`), as in a call. What a class or a JSX
+    /// element gives stands for a parameter nothing uses, and has no bound to meet.
     pub(super) fn fn_value_args(
         &mut self,
         d: DefId,
         name: &str,
-        slots: &[Option<TyId>],
+        (slots, given): (&[Option<TyId>], &[bool]),
         span: velt_common::Span,
     ) -> Vec<TyId> {
         if slots.iter().any(Option::is_none) {
@@ -270,15 +271,14 @@ impl FnCx<'_, '_> {
                 .with_note("use it where a function type is expected, e.g. `const f: (x: i64) => i64 = ...`"),
             );
         }
-        if slots.is_empty() {
-            return vec![];
+        if given.iter().all(|g| *g) {
+            return slots.iter().flatten().copied().collect();
         }
         let mut c = self.fn_callable(d, format!("function `{name}`"), span);
-        // A static method: the class's type parameters it doesn't use have no bound to meet
-        // (`const w = Box.wrap`), as in a call.
-        let owner = self.cx.fn_info(d).owner.and_then(|o| self.cx.adt(o));
-        let generics = owner.map_or(0, |a| a.generics.len());
-        self.default_unused_owner_slots(&mut c, generics);
+        for (k, _) in given.iter().enumerate().filter(|(_, g)| **g) {
+            c.bounds.get_mut(k).into_iter().for_each(Vec::clear);
+            c.constraints.get_mut(k).into_iter().for_each(|b| *b = None);
+        }
         self.solve_slots(&c, slots, true, span, &[])
     }
 

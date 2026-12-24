@@ -97,6 +97,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        let given: Vec<bool> = slots.iter().map(Option::is_some).collect();
         self.reject_unsafe_value(d, name, span);
         let (entry, ret, is_async) = self.fn_value_def(d, span);
         let params = (self.cx.fn_info(entry).params.iter())
@@ -111,7 +112,7 @@ impl FnCx<'_, '_> {
                 slots.iter_mut().for_each(|s| *s = s.or(Some(e)));
             }
         }
-        let args = self.fn_value_args(d, name, &slots, span);
+        let args = self.fn_value_args(d, name, (&slots, &given), span);
         if !slots.contains(&None) && args.contains(&self.cx.ty.error) {
             return self.error_expr(span); // a broken bound, reported
         }
