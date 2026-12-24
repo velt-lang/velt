@@ -299,6 +299,9 @@ pub struct Program {
     /// others may hold it, so it is closed where the outer generator is closed, not where that
     /// one is dropped. Leaving a loop over an embedded generator then closes it. Additive.
     pub closes_delegates: bool,
+    /// The program may give an error a `cause` (sema's `names_cause.rs` `gives_cause`). Without it
+    /// what an error keeps of one is always `null`, and no edge of the cycle graph. Additive.
+    pub gives_cause: bool,
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.
