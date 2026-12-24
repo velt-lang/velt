@@ -348,6 +348,13 @@ fn std_s_types_are_not_the_program_s() {
     ]);
 }
 
+/// A generator's `toArray()` is the `IteratorHelper`'s of std, which a check by units has from the
+/// start and loads for nothing (#6458).
+#[test]
+fn a_generator_s_to_array_alone_is_found() {
+    run_by_units(&["lang/generator_to_array_alone"]);
+}
+
 /// The passes over a unit's bodies run on std's bodies checked again for the program: without
 /// the moves of one, an object's rest was freed twice. (The second golden's std unit is loaded
 /// from disk, as the first one's check left it.)
