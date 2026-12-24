@@ -85,6 +85,7 @@ mod console_format_value;
 mod constraints;
 mod construct;
 mod conversions;
+mod converted_results;
 mod ctor_any;
 mod ctor_any_fits;
 pub(crate) mod ctor_locals;
@@ -100,6 +101,7 @@ mod division;
 mod dom_globals;
 mod dom_values;
 pub(crate) mod downcast;
+pub(crate) use differing_objects::{is_object_literal, ObjectElems};
 mod dynamic;
 mod dynamic_arith;
 mod dynamic_compare;
@@ -123,6 +125,7 @@ mod dynamic_write_views;
 mod elem_from_any;
 mod element_store;
 mod element_value;
+mod enum_values;
 mod env_globals;
 mod generic_dynamic;
 mod identity_eq;
@@ -155,7 +158,9 @@ mod errors;
 mod eval_effects;
 mod fn_array;
 mod fn_bind;
+mod fn_bounds;
 mod fn_casts;
+pub(crate) mod fn_keys;
 mod fn_refs;
 mod fn_shape;
 mod fn_union_call;
@@ -301,6 +306,7 @@ mod proxy_call;
 mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
 mod proxy_record_errors;
+mod proxy_refusals;
 mod proxy_trap_adapt;
 mod push_held;
 mod push_items;
@@ -323,6 +329,7 @@ mod rest_param_tuple;
 mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
+mod sentinel;
 mod setters;
 mod signature_part;
 mod signature_slots;
@@ -469,6 +476,8 @@ impl FnCx<'_, '_> {
         let h = self.collapse_dynamic_option(h);
         // A generic union holding `null` / `undefined` through a member, in its written form.
         let h = self.flatten_hidden_nothings(h);
+        // A string a test found to be an enum's member, where one is wanted (`enum_values`).
+        let h = self.tested_enum(e, h, exp);
         // The operand of a reflective operation sees a class instance brand's class.
         let h = match !self.instance_args.is_empty() && self.instance_args.contains(&e.id) {
             true => self.unbrand_instance(h),
@@ -636,12 +645,26 @@ impl FnCx<'_, '_> {
                 self.predicate_checked(call, span)
             }
             A::New { class, args } => {
+                let outer = self.note_never_args(args);
                 let h = self.new_expr(class, args, exp, span);
+                self.f.never_args = outer;
                 // Keys holding an overload set would compare by identity (`overload_sets.rs`).
                 match self.reject_set_keys(h.ty, span) {
                     true => self.error_expr(span),
                     false => h,
                 }
+            }
+            // `x as never` and `x!` of a parameter declared `never` (never_params.rs).
+            A::Cast { expr, .. } | A::NonNull(expr) if self.is_never_param(e) => {
+                self.expr(expr, None, want)
+            }
+            A::Member { object, prop, .. } if self.is_never_param(object) => {
+                self.never_member(&prop.name, prop.span)
+            }
+            A::Index { object, index, .. } if self.is_never_param(object) => {
+                self.cx
+                    .err("a value of type `never` has no elements", index.span);
+                self.error_expr(span)
             }
             A::Member {
                 object,

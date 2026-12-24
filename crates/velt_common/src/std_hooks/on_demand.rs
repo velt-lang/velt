@@ -119,8 +119,14 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/module_blocks",
     // The off-task hub of shared promises (#2196 J): a native program with a promise in live code.
     "std/lang/hooks/share_off",
+    // The cycle collector (#3119) and its test at each `new`, demanded where live code has a
+    // class on a cycle of class types (`Construct::Cycles`).
+    "std/lang/hooks/cycles",
+    "std/lang/hooks/cycles_due",
     // The weak core (#3145), demanded by a weak collection's intrinsic (`Construct::Weak`).
     "std/lang/hooks/weak",
+    // The arguments kept for parameters declared `never` (#5414), demanded by a function with one.
+    "std/lang/hooks/never_args",
     // The table of function properties (#2196), demanded by a write through `any`
     // (`Construct::FnProps`).
     "std/lang/hooks/fn_props",

@@ -244,6 +244,11 @@ impl FnCx<'_, '_> {
                     }
                 }
                 if let Some(Item::Def(d)) = item {
+                    if self.cx.prelude_adt("Date") == Some(d) {
+                        if let Some(f) = self.clock_value(d, prop, exp, span) {
+                            return f;
+                        }
+                    }
                     if self.cx.enum_info(d).is_some() {
                         return self.variant_value(d, prop, &[], exp, span);
                     }
@@ -336,7 +341,9 @@ impl FnCx<'_, '_> {
         let obj = self.widen_literal_receiver(obj, &prop.name);
         // `xs.length` on a `number[] | string[]` (#5142): each member's own length.
         let obj = match prop.name == "length" && want != Want::BorrowMut {
-            true => match self.array_union_length(obj, span) {
+            true => match (self.array_union_length(obj, span))
+                .or_else(|obj| self.text_or_array_length(obj, prop, span))
+            {
                 Ok(h) => return h,
                 Err(obj) => obj,
             },
@@ -605,7 +612,8 @@ impl FnCx<'_, '_> {
         let usize_ = self.cx.ty.usize;
         let i = self.expr(index, Some(usize_), Want::Borrow);
         // A value of a type parameter bounded by `number` is one (#4025).
-        let mut i = self.bound_operand(i);
+        let i = self.bound_operand(i);
+        let mut i = self.enum_as_number(i);
         // A float index is a JS number (`xs[i]` with `i: number`), except a quotient: `xs[n / 2]`
         // is almost always a forgotten `Math.trunc`, so it stays an error below.
         if self.cx.ty.is_float(i.ty) && self.float_division_note(&i).is_none() {

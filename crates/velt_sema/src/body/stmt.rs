@@ -146,7 +146,7 @@ impl FnCx<'_, '_> {
             A::Break(label) => {
                 if let Some(i) = self.loop_target(label.as_ref(), "break", span) {
                     self.f.loops[i].has_break = true;
-                    if self.f.loops[i].is_switch {
+                    if self.f.loops[i].is_switch || self.f.loops[i].continue_states.is_some() {
                         let st = self.narrow_state_at(self.f.loops[i].depth);
                         self.f.loops[i].break_states.push(st);
                     }
@@ -446,8 +446,10 @@ impl FnCx<'_, '_> {
             // What is taken apart is the payload of a narrowed value (`checked_copies`).
             None => self.pattern_init(e, &v.pattern),
         };
-        // `const [x, ...ts] = t` of a `readonly [X, ...T[]]`: by position (`array_rest.rs`).
-        let array_rest = self.cx.ty.array_rest_of(init.ty).is_some();
+        // `const [x, ...ts] = t` of a `readonly [X, ...T[]]`: by position (`array_rest.rs`),
+        // and `const [, a] = m` of a regular expression's match.
+        let array_rest =
+            self.cx.ty.array_rest_of(init.ty).is_some() || self.is_regexp_match(init.ty);
         // `const [a, b] = v` of an `any`: read through it (`literal_patterns`).
         if (self.cx.dynamic(init.ty).is_some() || array_rest)
             && matches!(
@@ -540,6 +542,7 @@ impl FnCx<'_, '_> {
             };
             return self.simple_decl(&v, name, ann, span, out);
         }
+        let (ann, never_param) = self.never_param_copy(v, ann);
         let alias = self.note_using_alias(v); // `const s = m as Sub` of a `using` `m`
         let init = match self.borrowed_const(v, name, ann, span, out) {
             Ok(()) => return,
@@ -638,9 +641,8 @@ impl FnCx<'_, '_> {
             }
         }
         let local = self.declare_local(name, ty, kind);
-        if late {
-            self.f.late_lets.insert(local);
-        }
+        self.f.late_lets.extend(late.then_some(local));
+        self.f.never_params.extend(never_param.then_some(local));
         self.note_trusted_local(local, ann, init.as_ref());
         self.note_this_alias((local, name.span), kind, v.ty.as_ref(), init.as_ref());
         self.note_marks(local, v.ty.as_ref(), v.init.as_ref());
@@ -700,11 +702,9 @@ impl FnCx<'_, '_> {
         if v.kind == ast::VarKind::Using {
             self.check_disposable(ty, false, v.span);
         }
-        // `let u: string | number = "x"` holds a `string` until it is assigned (TS).
-        let cast = v.init.as_ref().is_some_and(super::assign_narrow::is_cast)
-            && !init.as_ref().is_some_and(|h| self.never_comes(h));
-        if let (Some(_), Some(h), false) = (ann, &init, cast) {
-            self.narrow_to_assigned(local, ty, h);
+        self.note_enum_local(local, v.ty.as_ref(), ty);
+        if let (Some(_), Some(from), Some(h)) = (ann, &v.init, &init) {
+            self.narrow_declared(local, ty, from, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
         let init = init.map(|h| self.held_in_cases(local, h, out));

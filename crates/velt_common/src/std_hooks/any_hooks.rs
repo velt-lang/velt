@@ -102,6 +102,12 @@ macro_rules! with_any_hooks {
             record_shaped => lang_hooks_record_shaped, "RecordShaped", class, lowered;
             /// A record literal of the program's code with a shape (`velt_sema` `record_literal.rs`).
             record_shaped_new => lang_hooks_record_shaped, "recordShapedNew", sig(<A>(u64, move [A]) -> Record(string, A));
+            /// A string key read, written and deleted through `any` on a record in a program that can
+            /// define properties on records (`velt_vir` `any_record.rs`, `any_set.rs`, `any_delete.rs`).
+            record_defines => lang_record_defined_any, "recordDefines", sig(<A>(&Record(string, A)) -> bool), lowered;
+            record_defined_get => lang_record_defined_any, "recordDefinedGet", sig(<A>(&Record(string, A), &string) -> any), lowered;
+            record_defined_set => lang_record_defined_any, "recordDefinedSet", sig(<A>(&mut Record(string, A), &string, &any) -> void), lowered;
+            record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
             /// `KEY in x` of a record held as an `any`, with a well-known symbol (`velt_vir` `any_has.rs`).
             record_symbol_in => lang_record_symbol_in, "recordSymbolIn", sig(<A>(&Record(string, A), symbol) -> bool), lowered;
             /// A shaped record turned into a plain one, before glue reads its map.
@@ -172,6 +178,8 @@ macro_rules! with_any_hooks {
             class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string, &string) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
             /// A call of a class object through `any`: Node's `TypeError` (`velt_vir` `any_not_fn.rs`).
             class_call_error => lang_hooks_class_object, "classCallError", sig((&any) -> void throws TypeError), lowered;
+            /// Node's `TypeError` naming a key known at run time, thrown (`velt_vir` `any_not_fn.rs`).
+            key_type_error => lang_hooks_class_object, "keyTypeError", sig((&string, &string, &string) -> any throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
             any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any) -> any);
             /// `r.constructor` of an `any` holding a record.
@@ -186,6 +194,11 @@ macro_rules! with_any_hooks {
             any_ctor_local => lang_hooks_class_object, "anyCtorLocal", sig((&string) -> any);
             /// `v.constructor` of an instance of a std class JavaScript doesn't name: an error.
             any_ctor_unsupported => lang_hooks_class_object, "anyCtorUnsupported", sig((&string) -> any);
+            // never_args.velt: loaded with a function that declares a `never` parameter it uses.
+            /// The argument a call through `any` kept for a `never` parameter (`velt_sema` `never_params.rs`, `velt_vir` `never_args.rs`).
+            never_arg => lang_hooks_never_args, "neverArg", sig(() -> any), lowered;
+            /// Keeps an argument for a `never` parameter (`velt_vir` `never_args.rs`, `velt_sema` `never_params.rs`).
+            never_pass => lang_hooks_never_args, "neverPass", sig((move any, bool) -> void), lowered;
             // json_fault.velt: loaded with `JSON.stringify`.
             /// What the program's code called by `JSON.stringify` threw, kept (`velt_vir` `any_threw.rs`).
             json_threw => lang_hooks_json_fault, "jsonThrew", sig((move any) -> void), lowered;
