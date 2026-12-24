@@ -81,7 +81,7 @@ impl Env {
         let (tag, owns) = (fb.local(I64), fb.local(Bool));
         fb.assign(b, old, Rvalue::Use(copy_place(self.name(p))));
         self.set_name(fb, b, p, int(0, U64));
-        fb.assign(b, q, Rvalue::AddrOf(place(old)));
+        fb.assign(b, q, Rvalue::AddrOf(Place::local(old)));
         between(fb, b, q);
         let word = Place {
             local: old,
@@ -90,7 +90,7 @@ impl Env {
         fb.assign(b, tag, Rvalue::Cast(copy_place(word), I64));
         fb.assign(b, owns, bin(BinOp::Gt, copy_local(tag), int(0, I64)));
         let (then, end) = (fb.block(), fb.block());
-        fb.branch(b, copy_local(owns), then, end);
+        fb.branch(b, owns, then, end);
         let after = fb.call(then, Callee::Extern(self.drop), vec![copy_local(q)], None);
         fb.goto(after, end);
         (end, owns)
