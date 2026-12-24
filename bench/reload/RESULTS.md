@@ -46,7 +46,9 @@ All three runs on 2026-10-01, compiler commit not recorded:
 the edits are): the median time in ms from writing the file until the running program shows the new
 code, and what `velt dev -v` says each phase took. Main e4593ea1c6, release `velt`, Linux x86_64, 4
 vCPUs, nothing else running, `VELT_DEV_WARM=1`; 5 saves each (`large` and `views`: 3) after a first
-one that isn't counted.
+one that isn't counted. The phases left out (interfaces, verify, optimize) are what a row lacks to its
+sum: 6 to 111 ms. "Outside the phases" includes, before a cold build, what the warm front end took
+until it gave up.
 
 | Program (lines) | Edit | Visible | sema | lower | jit | parse | outside the phases | Front end |
 |---|---|---:|---:|---:|---:|---:|---:|---|
