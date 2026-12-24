@@ -67,7 +67,7 @@ fn velt_at(item: u32, check: u32, i: u32, length: u32) -> u32 {
   if (i < length) {
     return i;
   }
-  if (atomicCompareExchangeWeak(&velt_faults[0], 0u, 1u).exchanged) {
+  if (atomicMax(&velt_faults[0], 1u) == 0u) {
     atomicStore(&velt_faults[1], item);
     atomicStore(&velt_faults[2], check);
     atomicStore(&velt_faults[3], i);

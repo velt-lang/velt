@@ -282,7 +282,7 @@ fn gpu_code_takes_a_marked_function_by_name() {
         ),
         (
             "gpuCode()",
-            "takes the name of a `@gpu` function and the target's name",
+            "takes the name of a `@gpu` function, the target's name and options",
         ),
         ("gpuCode(f, \"metal\")", "target is written `\"wgsl\"`"),
         ("gpuCode<number>(f)", "leave the type argument out"),
