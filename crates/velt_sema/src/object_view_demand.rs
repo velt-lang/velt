@@ -39,6 +39,9 @@ pub(crate) struct Views {
     pub given: Vec<(TyId, Span)>,
     /// The program's own code deletes a key through an `any` (`delete a.k`).
     pub deletes: bool,
+    /// The program writes, through an `any`, a key known only at run time that isn't a number: one
+    /// that is names an element of an array (`o.list[i] = v`), and no field of an object.
+    pub unknown_keys: bool,
     /// Those of `members` and the `targets` with fields of wider types that the program looks at
     /// as a whole (`Ctx::note_looked`), once its bodies are checked.
     pub looked: Vec<TyId>,
@@ -127,7 +130,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, given, deletes, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, given, deletes, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that

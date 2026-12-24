@@ -158,11 +158,12 @@ impl Ctx<'_> {
         let mut given: Vec<TyId> = sites.iter().map(|s| s.0).collect();
         given.sort_unstable();
         given.dedup();
-        let deletes = views.deletes;
+        let (deletes, unknown_keys) = (views.deletes, views.unknown_keys);
         let (mut writes, mut dynamic) = (vec![], vec![]);
         for (at, name, any) in &views.writes {
             writes.push((*at, name.clone()));
-            if *any {
+            // An element's index is no key of an object (`Views::unknown_keys`).
+            if *any && (unknown_keys || !name.is_empty()) {
                 dynamic.push(name.clone());
             }
         }

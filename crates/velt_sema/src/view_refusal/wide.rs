@@ -99,7 +99,9 @@ impl Ctx<'_> {
             return None;
         };
         if matches!(self.ty.kind(h), TyKind::Never) || self.dynamic(h).is_some() {
-            return self.array_of_objects(want).then(Vec::new);
+            // An array of anything holds each value a view of it at `number[]` is given.
+            let plain = self.dynamic(h).is_some() && self.only_primitives(w);
+            return (plain || self.array_of_objects(want)).then(Vec::new);
         }
         if let Some(parts) = self.element_parts(h, w) {
             return Some(parts);

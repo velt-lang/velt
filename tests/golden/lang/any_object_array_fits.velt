@@ -1,0 +1,28 @@
+// check: no leaks
+// Where the program writes only numbers into an array of numbers of an object held as `any`, the
+// array stays one of numbers (#6449): the object is one of the type it is given to, and still takes
+// a new key.
+type Nums = { nums: number[]; n: number };
+
+function raise(r: Nums): void {
+  r.n += 1;
+  r.nums.push(6);
+}
+
+const own: any = { nums: [1, 2], n: 1 };
+own.nums.push(3);
+own.nums[0] = -4;
+raise(own);
+own.extra = 5;
+console.log(JSON.stringify(own));
+
+// A value whose type isn't known here, beside the type above that has an array under the name.
+function add(o: any, x: any): void {
+  o.nums.push(x);
+}
+
+const more: any = { nums: [1], n: 1 };
+add(more, 2);
+raise(more);
+more.extra = 6;
+console.log(JSON.stringify(more));

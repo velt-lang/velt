@@ -4,21 +4,25 @@
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
-use crate::hir::{self, TyId};
+use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// The value of field `name` of an object literal of its own type. Converted to an `any`
     /// or `unknown` (`dynamic`: `const u: unknown = { a: null }`), a `null` field (TypeScript's
     /// type `null`) is an `any` holding `null`, and so is one in a nested object or array
     /// literal (`{ b: { c: null } }`, `{ a: [null, 1] }`). A conditional, `&&`, `||` or `??`
-    /// with an `any` value is an `any` there too (`{ q: c ? 1 : a.q }`, `any_join`).
+    /// with an `any` value is an `any` there too (`{ q: c ? 1 : a.q }`, `any_join`), and so is an
+    /// array whose elements are written through the property (`written_literals.rs`).
     pub(super) fn anon_prop_value(
         &mut self,
         name: &ast::Ident,
         value: Option<&ast::Expr>,
         dynamic: bool,
     ) -> hir::Expr {
-        let any = match value.is_some_and(|v| dynamic && super::any_hints::dynamic_hinted(v)) {
+        let hinted = value.is_some_and(|v| {
+            dynamic && (super::any_hints::dynamic_hinted(v) || self.holds_written_literal(v))
+        });
+        let any = match hinted {
             true => self.any_ty(),
             false => None,
         };
@@ -54,12 +58,22 @@ impl FnCx<'_, '_> {
         // `{ m: a }` (or `{ a }`) of a value of widening literals: a `string` field, unless
         // under `as const`.
         let h = self.prop_value(name, value, any, true);
+        // An array of anything is the field's value as an `any`: a field that holds anything is one
+        // a view of the object can have at `number[]` (`crate::view_refusal`).
+        let h = match any {
+            Some(t) if hinted && self.array_of_any(h.ty) => self.coerce(h, t),
+            _ => h,
+        };
         match (any, value) {
             _ if self.in_as_const => h,
             (None, Some(v)) => self.widened_ref(v, h),
             (None, None) if self.widening_name(name) => self.widen_value(h),
             _ => h,
         }
+    }
+
+    fn array_of_any(&self, t: TyId) -> bool {
+        matches!(*self.cx.ty.kind(t), TyKind::Array(e) if self.is_any(e))
     }
 
     /// The generic function of this module's scope (not a local) `id` names.

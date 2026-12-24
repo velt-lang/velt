@@ -407,6 +407,7 @@ impl FnCx<'_, '_> {
             ];
             if changes.contains(&name) {
                 self.note_dynamic_write("", span);
+                self.cx.object_impls.views.unknown_keys |= !self.cx.scopes[self.module].is_std;
             }
         }
     }

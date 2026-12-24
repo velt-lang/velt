@@ -1,0 +1,8 @@
+{"list":[{"a":1},"s",2.5,2,"x",null],"kept":[7,8]}
+{"a":{"b":{"list":[1,"z","z",false]}},"m":[[1,"q"],["r"]]}
+{"rows":[{"cells":[1]},{"cells":[2,"c"]}]} [{"cells":[1,"d"]}]
+[{"items":[1,"a"],"meta":{"ids":["b"]}},{"tags":["a",1],"n":1},{"tags":["a",4]},{"items":[4,1,"a",null],"meta":{"ids":["b"]}}]
+3 4 14 true
+{"list":[7,8,9],"n":3} 3
+{"items":[null,1,0],"n":1}
+18 false x
