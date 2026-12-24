@@ -200,6 +200,15 @@ impl FnLower<'_, '_> {
         Some(Operand::Copy(out))
     }
 
+    /// Whether a variable whose type is a type parameter, boxed only to ask it (`x instanceof
+    /// Promise`, sema's `open_instance_test`), holds a promise, when the instantiation's type
+    /// says so. `None` when the box must be asked.
+    pub(super) fn promise_folded(&mut self, a: &hir::Expr) -> Option<bool> {
+        let t = self.sub(boxed_local(a)?.ty);
+        self.static_typeof(t)?;
+        Some(matches!(self.cx.kind(t), TyKind::Promise(..)))
+    }
+
     /// The `typeof` of every value of the concrete type `t`, if the type fixes it.
     fn static_typeof(&self, t: TyId) -> Option<&'static str> {
         match self.cx.kind(t) {

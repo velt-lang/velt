@@ -470,6 +470,9 @@ impl FnCx<'_, '_> {
             }
             t = p;
         }
+        if let Some(view) = self.open_instance_ty(l, t) {
+            return view;
+        }
         if let Some(members) = self.cx.union_members(t) {
             match self.allowed_members(l).as_deref() {
                 Some([v]) => t = members[*v as usize],
