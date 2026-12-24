@@ -72,7 +72,7 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   version's index entry names it (`readme`), so a static site reads it from the static files;
   `GET` answers it. Beyond what vpm
   checks, a publish is refused for paths a client couldn't unpack faithfully on Windows or
-  macOS (twice, out of order, differing only in case, control characters, device names,
+  macOS (twice, out of order, differing only in case, characters that aren't printable ASCII, device names,
   characters Windows refuses, a trailing dot or space), for `target` directories and `.git`
   under any spelling, above a size and file-count limit, and for native code where the host
   takes none, or only under roots of its own (`RegistryLimits`). Requests for native libraries answer 501: registry-core does not

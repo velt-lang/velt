@@ -227,7 +227,7 @@ pub(crate) fn print(program: &Program, target: &dyn Target, i: Item, names: &dyn
             let s = &program.structs[s.0];
             target.structure(s, &names.item(i), &field_names(s, target), names)
         }
-        Item::Const(c) => target.constant(&program.consts[c.0], &names.item(i)),
+        Item::Const(c) => target.constant(&program.consts[c.0], &names.item(i), names),
         Item::Func(f) => {
             let f = &program.funcs[f.0];
             let vars = var_names(f, target);
@@ -276,12 +276,20 @@ pub(crate) fn written(program: &Program, i: Item) -> FxHashSet<Buffer> {
         .collect()
 }
 
+/// The buffers whose length `i`, or a function it uses, asks for.
+pub(crate) fn measured(program: &Program, i: Item) -> FxHashSet<Buffer> {
+    (used(program, i).into_iter())
+        .flat_map(|u| uses(program, u).measured)
+        .collect()
+}
+
 #[derive(Default)]
 struct Uses<'p> {
     program: Option<&'p Program>,
     /// In the order they are first named.
     items: Vec<Item>,
     written: Vec<Buffer>,
+    measured: Vec<Buffer>,
     buffer: Option<Buffer>,
 }
 
@@ -337,11 +345,16 @@ impl ir::Visit for Uses<'_> {
     fn expr(&mut self, e: &Expr) {
         match e {
             Expr::Make(s, _) => self.items.push(Item::Struct(*s)),
+            Expr::Held(t, _) => self.items.push(Item::Memory(*t)),
             Expr::Load(n, _) => self.items.push(Item::Load(*n)),
             Expr::Store(n, _) => self.items.push(Item::Store(*n)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
             Expr::Call(f, _) => self.items.push(Item::Func(*f)),
-            Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) | Expr::Texture(_, b, ..) => {
+            Expr::Len(b) => {
+                self.measured.push(*b);
+                self.buffer(*b);
+            }
+            Expr::Elem(Array::Buffer(b), _) | Expr::Texture(_, b, ..) => {
                 self.buffer(*b);
             }
             _ => {}
@@ -370,7 +383,11 @@ fn uses(program: &Program, i: Item) -> Uses<'_> {
         ..Uses::default()
     };
     match i {
-        Item::Const(_) => {}
+        Item::Const(c) => {
+            let c = &program.consts[c.0];
+            u.ty(c.ty);
+            c.made.iter().for_each(|e| ir::visit_expr(e, &mut u));
+        }
         Item::Memory(t) => u.numbers(t, None),
         Item::Load(t) => u.numbers(t, Some(Item::Load)),
         Item::Store(t) => u.numbers(t, Some(Item::Store)),
