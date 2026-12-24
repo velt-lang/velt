@@ -159,6 +159,7 @@ mod for_of_shared;
 mod foreign;
 mod frame_envs;
 mod keep_pretest;
+mod known_branch;
 mod known_calls;
 mod lent_read;
 mod lent_variant;
