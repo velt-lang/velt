@@ -58,9 +58,11 @@ impl FnLower<'_, '_> {
         let src = self.copy_to_temp(v, fvt);
         let out = self.temp(vt);
         let args = vec![self.addr(Place::local(src)), self.addr(Place::local(out))];
-        let glue = match self.cx.view_site(a.span) {
-            true => Glue::FromAnyView,
-            false => Glue::FromAny,
+        let glue = match (self.cx.view_site(a.span), self.any_exact_args) {
+            (true, true) => Glue::FromAnyViewKept,
+            (false, true) => Glue::FromAnyKept,
+            (true, false) => Glue::FromAnyView,
+            (false, false) => Glue::FromAny,
         };
         let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         self.call(Callee::Func(f), args, None, false);
@@ -118,6 +120,8 @@ impl FnLower<'_, '_> {
         self.push_scope(ScopeKind::Temps);
         let r = match glue {
             Glue::FromAnyView => self.any_unbox_view(&p, any, ty),
+            Glue::FromAnyKept => self.any_unbox_written(&p, ty),
+            Glue::FromAnyViewKept => self.any_unbox_view_kept(&p, ty),
             _ => self.any_unbox(&p, any, ty),
         };
         if !self.dead() {

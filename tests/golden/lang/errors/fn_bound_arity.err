@@ -1,0 +1,8 @@
+fn_bound_arity.velt:8:10: error: this function takes 1 argument but 0 arguments were supplied
+fn_bound_arity.velt:12:10: error: this function takes 1 argument but 0 arguments were supplied
+fn_bound_arity.velt:16:10: error: this function takes 2 arguments but 1 argument was supplied
+fn_bound_arity.velt:44:7: error: the type `(f64, f64) => f64` does not satisfy the constraint `(f64) => any`
+fn_bound_arity.velt:45:7: error: the type `(f64, f64, f64) => f64` does not satisfy the constraint `(f64) => any`
+fn_bound_arity.velt:46:7: error: the type `(string, f64) => string` does not satisfy the constraint `(f64) => any`
+fn_bound_arity.velt:47:39: error: the type `(f64, f64) => f64` does not satisfy the constraint `(f64) => any`
+fn_bound_arity.velt:23:12: error: this function takes 2 arguments but 0 arguments were supplied

@@ -257,3 +257,104 @@ console.log(side() + " " + typed + " " + __DEV__);
         "true\ntrue\ntrue\n1\n2\nfalse\nfalse\nlocal versioned\nserver true false\n"
     );
 }
+
+/// An app with the npm package `greet` in `node_modules`, and a Velt package of that name beside it.
+fn greeting(root: &Path, main: &str, dependencies: &str) {
+    let manifest = |name: &str, more: &str| {
+        format!(
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"{name}\",\n  version: \"0.1.0\",\n{more}}};\n"
+        )
+    };
+    let more = format!("  entry: \"{main}\",\n  dependencies: {{ {dependencies} }},\n");
+    write(root, "apps/web/package.velt", &manifest("web", &more));
+    write(
+        root,
+        &format!("apps/web/{main}"),
+        "import { hello } from \"greet\";\nimport { bye } from \"greet/parting\";\n\nfunction main() {\n  console.log(hello());\n  console.log(bye());\n}\n\nmain();\n",
+    );
+    write(
+        root,
+        "apps/web/node_modules/greet/package.json",
+        r#"{ "name": "greet", "exports": { ".": "./index.ts", "./parting": "./parting.ts" } }"#,
+    );
+    write(
+        root,
+        "apps/web/node_modules/greet/index.ts",
+        "export function hello(): string {\n  return \"npm hello\";\n}\n",
+    );
+    write(
+        root,
+        "apps/web/node_modules/greet/parting.ts",
+        "export function bye(): string {\n  return \"npm bye\";\n}\n",
+    );
+    write(root, "greet/package.velt", &manifest("greet", ""));
+    write(
+        root,
+        "greet/src/lib.velt",
+        "export function hello(): string {\n  return \"velt hello\";\n}\n",
+    );
+    write(
+        root,
+        "greet/src/parting.velt",
+        "export function bye(): string {\n  return \"velt bye\";\n}\n",
+    );
+}
+
+/// What `velt run` in the app prints, and what it says.
+fn run_app(root: &Path) -> (String, String) {
+    let o = velt(&root.join("apps/web"), &["run"]);
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.success(), "{err}");
+    let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
+    (out, err)
+}
+
+/// A `.ts` file with npm imports goes on working when it is renamed to `.velt` (#6262).
+#[test]
+fn npm_imports_are_the_same_in_a_renamed_file() {
+    for main in ["src/main.ts", "src/main.velt"] {
+        let tmp = test_dir::TestDir::new();
+        greeting(tmp.path(), main, "");
+        if main.ends_with(".velt") {
+            // A Velt program calls `main` itself.
+            let file = tmp.path().join("apps/web").join(main);
+            let text = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(&file, text.replace("\nmain();\n", "")).unwrap();
+        }
+        let (out, err) = run_app(tmp.path());
+        assert_eq!(out, "npm hello\nnpm bye\n", "{main}");
+        assert!(!err.contains("warning"), "{main}: {err}");
+    }
+}
+
+/// A Velt dependency wins over an npm package that has the same module, and the compiler says so,
+/// once (#2619).
+#[test]
+fn a_dependency_wins_over_an_npm_package_with_a_warning() {
+    let tmp = test_dir::TestDir::new();
+    let root = tmp.path();
+    greeting(root, "src/main.velt", "greet: { path: \"../../greet\" }");
+    let file = root.join("apps/web/src/main.velt");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("\nmain();\n", "")).unwrap();
+    let (out, err) = run_app(root);
+    assert_eq!(out, "velt hello\nvelt bye\n");
+    let said = "`greet` comes from the dependency `greet` in package.velt; the npm package at `";
+    assert_eq!(err.matches(said).count(), 1, "{err}");
+    assert_eq!(err.matches("is not used").count(), 1, "{err}");
+    // The Velt package's own directory, with a `package.json` too, is no other package.
+    std::fs::remove_dir_all(root.join("apps/web/node_modules")).unwrap();
+    write(
+        root,
+        "package.json",
+        r#"{ "name": "all", "workspaces": ["greet", "apps/*"] }"#,
+    );
+    write(
+        root,
+        "greet/package.json",
+        r#"{ "name": "greet", "main": "./src/lib.velt" }"#,
+    );
+    let (out, err) = run_app(root);
+    assert_eq!(out, "velt hello\nvelt bye\n");
+    assert!(!err.contains("is not used"), "{err}");
+}

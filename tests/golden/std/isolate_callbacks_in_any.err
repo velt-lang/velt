@@ -1,0 +1,15 @@
+isolate_callbacks_in_any.velt:51:5: error: this code runs on every worker and calls `f1`, which changes `written`
+isolate_callbacks_in_any.velt:18:7: `written` is changed here
+isolate_callbacks_in_any.velt:49:16: but it is stored in a `{ cb: (string) => void }`, which is installed on the workers here, and each worker runs its own copy
+isolate_callbacks_in_any.velt:53:5: error: this code runs on every worker and calls `f2`, which changes `generic`
+isolate_callbacks_in_any.velt:23:7: `generic` is changed here
+isolate_callbacks_in_any.velt:49:16: but it is stored in a `{ cb: (f64) => void }`, which is installed on the workers here, and each worker runs its own copy
+isolate_callbacks_in_any.velt:61:5: error: this code runs on every worker and calls `f6`, which changes `thrown`
+isolate_callbacks_in_any.velt:43:9: `thrown` is changed here
+isolate_callbacks_in_any.velt:49:16: but it is stored in a `{ cb: (boolean, boolean) => void }`, which is installed on the workers here, and each worker runs its own copy
+isolate_callbacks_in_any.velt:27:5: error: this closure changes captured `rest`, but each worker runs its own copy of it
+isolate_callbacks_in_any.velt:49:16: what the workers run is installed here, and may call it
+isolate_callbacks_in_any.velt:32:7: error: this closure changes captured `assigned`, but each worker runs its own copy of it
+isolate_callbacks_in_any.velt:49:16: what the workers run is installed here, and may call it
+isolate_callbacks_in_any.velt:37:5: error: this closure changes captured `listed`, but each worker runs its own copy of it
+isolate_callbacks_in_any.velt:49:16: what the workers run is installed here, and may call it
