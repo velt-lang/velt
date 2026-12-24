@@ -390,7 +390,7 @@ impl FnLower<'_, '_> {
         let info = &self.info[id.0 as usize];
         let (ty, flag, state) = (info.ty, info.flag, info.state);
         let moved = info.moved_fields.clone();
-        let gen = info.gen.clone();
+        let (gen, gen_object) = (info.gen.clone(), info.gen_object);
         let place = self.local_place(id);
         // What the caller made, held by a variable of a `read` callback (stmt.rs `let_stmt`):
         // released by the counts outside read mode and freed after the reads.
@@ -402,7 +402,12 @@ impl FnLower<'_, '_> {
                 lw.drop_glue(place, ty);
                 lw.mode = mode;
             }
-            None => lw.drop_glue(place, ty),
+            None => {
+                if let Some(def) = gen_object {
+                    lw.close_gen_object(&place, ty, def);
+                }
+                lw.drop_glue(place, ty)
+            }
         };
         if let Some(flag) = flag {
             let drop_bb = self.new_block();

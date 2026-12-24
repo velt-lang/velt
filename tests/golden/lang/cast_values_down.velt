@@ -1,0 +1,125 @@
+// check: no leaks
+// `e as B` of a value of a base class that is no variable: a call, a field, an element, an awaited
+// value, one that may be missing; to a subclass, a generic one, a union of some (#5632). The cast
+// is the same object, checked at run time.
+class A {
+  a = 1;
+  m(): A {
+    return this;
+  }
+}
+
+class B extends A {
+  b = 2;
+  add(n: number): number {
+    this.b += n;
+    return this.b;
+  }
+}
+
+class C extends B {
+  c = 3;
+}
+
+class D extends A {
+  d = 4;
+}
+
+interface I {
+  a: number;
+}
+
+class G<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+}
+
+class H<T> extends G<T> {
+  h = 9;
+}
+
+function g(k = 0): A {
+  return k ? new D() : new B();
+}
+
+function id<T>(x: T): T {
+  return x;
+}
+
+const o: { x: A; y?: A; z: A | null; arr: A[][] } = {
+  x: new B(),
+  y: new C(),
+  z: new B(),
+  arr: [[new C()]],
+};
+const b = o.x as B;
+b.b = 7;
+console.log((o.x as B).b, (o.x as B).add(3), b.b, (o.x as B) === o.x);
+(o.x as B).b = 20;
+(o.x as B).b++;
+console.log(b.b, (o.y as C).c, (o.y! as C).c, (o.z as B).b, (o.arr[0]![0] as C).c);
+
+async function h(): Promise<string> {
+  const r = (await Promise.resolve<A>(g())) as B;
+  const s = (await Promise.resolve(g())) as B;
+  return `${r.b} ${s.b} ${(id(g()) as B).b} ${(id<A>(g()) as B).b}`;
+}
+
+const n: A | null = null as A | null;
+const nb = (n as B | null);
+const ob = (o.z as B | null);
+const un = o.y as (C | undefined);
+console.log(nb, ob === null ? "none" : ob.b, un?.c);
+console.log(
+  (new H("q") as G<string> as H<string>).h,
+  ((): G<number> => new H(1))().v,
+  (((): G<number> => new H(1))() as H<number>).h,
+);
+const x = (g().m() as B);
+x.add(1);
+console.log(x.b, ((g() as B) as A as B).b, (g(1) as (B | D)) instanceof D);
+const u = [g(), g(1)].map((q) => (q instanceof B ? (q as B).b : (q as D).d));
+console.log(u);
+const s = new Set<A>([new C()]);
+console.log(([...s][0] as C).c, ([...s].pop()! as C).c);
+
+class Holder {
+  private cur: A = new C();
+  get(): A {
+    return this.cur;
+  }
+  c(): number {
+    return (this.cur as C).c + (this.get() as C).c;
+  }
+}
+
+console.log(new Holder().c());
+h().then((v) => {
+  console.log(v);
+});
+const list: A[] = [new B(), new C()];
+const maybe: A | null = new B() as A | null;
+const holder = { x: new C() as A, f: (): A => new B() };
+console.log(
+  (g() as B).b,
+  (list[0]! as B).b,
+  (maybe! as B).b,
+  (list[1] as C).c,
+  (holder.x as C).c,
+  (holder.f() as B).b,
+);
+const m = new Map<string, A>([["k", new B()]]);
+console.log(
+  (m.get("k") as B).b,
+  (m.get("k")! as B).b,
+  (list.find((y) => y instanceof C) as C).c,
+  (list.pop() as C).c,
+);
+
+async function viaAwait(): Promise<void> {
+  console.log(((await Promise.resolve(g())) as B).b);
+}
+
+viaAwait();

@@ -60,7 +60,7 @@ pub use fresh::{FnShape, FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
-pub use modes::{failed_conversion, Conversion, PassMode, UseMode};
+pub use modes::{failed_conversion, Conversion, PassMode, ThisUse, UseMode};
 pub use module_state::{CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
 pub use numeric::{
@@ -302,6 +302,10 @@ pub struct Program {
     /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
     /// a call through `any` by name, a generic union (`IteratorResult<T>`) isn't boxed for `any`.
     pub any_generators: bool,
+    /// A `yield*` passes on the values of a sync generator that is a value (`delegate_close.rs`):
+    /// others may hold it, so it is closed where the outer generator is closed, not where that
+    /// one is dropped. Leaving a loop over an embedded generator then closes it. Additive.
+    pub closes_delegates: bool,
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.
@@ -448,15 +452,6 @@ pub fn declared_fn_name(full: &str) -> &str {
         true => "",
         false => last.split('#').next().unwrap_or(last),
     }
-}
-
-/// How a method or accessor uses `this` ([`Program::source_members`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ThisUse {
-    No,
-    /// Only for fields that no type of `Program::extra_keys` has.
-    KeptKeys,
-    Yes,
 }
 
 #[derive(Clone, Debug)]
