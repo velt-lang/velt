@@ -217,7 +217,10 @@ impl FnCx<'_, '_> {
             .as_ref()
             .or(sig.ret.as_ref())
             .map_or(span, |t| t.span);
+        // As a closure's (`closure_in`): the functions it calls run when it does.
+        self.cx.fn_value_depth += 1;
         let err = self.closure_error(def, declared, &frame, clause);
+        self.cx.fn_value_depth -= 1;
         let never = self.cx.ty.never;
         let result = self.cx.with_generator_error(ret, err.unwrap_or(never));
         let fn_ty = self.cx.ty.intern(TyKind::FnPtr {
