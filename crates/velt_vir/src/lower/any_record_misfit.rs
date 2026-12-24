@@ -142,8 +142,7 @@ impl FnLower<'_, '_> {
         let msg = proj(&self.operand_place(v.clone(), Ty::Ptr), Proj::Deref(avt));
         before(self);
         let boxed = Place::local(self.copy_to_temp(Operand::Copy(msg), avt));
-        let text = super::any_not_fn::TypeErrorText::Boxed(boxed.clone());
-        if !self.throw_type_error_text(text) {
+        if !self.throw_type_error_text(boxed.clone()) {
             let str_ty = self.cx.str_ty();
             let msg = self.any_unbox(&boxed, any, str_ty);
             let m = Place::local(self.copy_to_temp(msg, Ty::Agg(STR_AGG)));
