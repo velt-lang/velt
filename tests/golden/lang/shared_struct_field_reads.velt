@@ -1,0 +1,84 @@
+// check: no leaks
+// A `Map` and a `string[]` in a struct in a `shared` box, read through a `shared<Tape>` parameter:
+// the same value in every function and chain of calls, a class's field included (#3112). And a box
+// made from a value whose arrays have another owner copies them: a later `push` of the owner
+// doesn't reach the box, and the program ends.
+type Tape = { words: number[]; ordered?: Map<number, number[]>; decoded?: string[] };
+
+function read1(t: shared<Tape>, v: number): number[] {
+  return t.ordered!.get(v)!;
+}
+
+function read2(t: shared<Tape>, v: number): number {
+  return t.ordered!.get(v)!.length;
+}
+
+function str(t: shared<Tape>, p: number): string {
+  return t.decoded![p];
+}
+
+function via(t: shared<Tape>, p: number): string {
+  const s = str(t, p);
+  return s + "/" + t.decoded![p];
+}
+
+class Reader {
+  t: shared<Tape>;
+  constructor(t: shared<Tape>) {
+    this.t = t;
+  }
+  list(v: number): number[] {
+    return read1(this.t, v);
+  }
+  own(v: number): number[] {
+    return this.t.ordered!.get(v)!;
+  }
+  text(p: number): string {
+    return via(this.t, p) + "|" + this.t.decoded![p];
+  }
+}
+
+function deep(t: shared<Tape>, n: number): string {
+  if (n > 0) {
+    return deep(t, n - 1);
+  }
+  const o = t.ordered!;
+  return JSON.stringify(o.get(7)!) + str(t, 1) + read2(t, 7);
+}
+
+function make(): Tape {
+  const m = new Map<number, number[]>();
+  m.set(7, [1, 2, 3]);
+  return { words: [1, 2], ordered: m, decoded: ["zero", "a longer string that lives on the heap"] };
+}
+
+function fields() {
+  const t = shared(make());
+  const r = new Reader(t);
+  console.log(
+    read1(t, 7),
+    read2(t, 7),
+    str(t, 1),
+    via(t, 1),
+    r.list(7),
+    r.own(7),
+    r.text(1),
+    deep(t, 3),
+  );
+}
+
+type Lists = { words: number[]; names: string[] };
+
+function owned() {
+  const words = [1, 2, 3];
+  const names = ["one", "two"];
+  const lists: Lists = { words, names };
+  const kept = [words];
+  const box = shared(lists);
+  words.push(4);
+  names.push("three");
+  console.log(box.words.length, box.names.length, words.length, names.length, kept[0].length);
+}
+
+fields();
+owned();
