@@ -253,9 +253,10 @@ freezable type is never in a lock set, so bits 61 and 62's read-mode meanings (`
 type's read mode instead), bit 60 `RC_FROZEN` (above), bit 59 `RC_BUFFERED` (the cycle collector,
 below), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
 (`1 << 40`, velt_vir `undefined_array.rs` `IMMORTAL`) marks a block that is never freed (static
-data, the `undefined` box): the cold release paths in std never write such a word (it may be
-read-only), and the cycle collector never buffers, decrements, frees or enters such a block. A
-static block with a count (a static string box) uses that count.
+data, the `undefined` box, the box a string literal held as `any` shares, velt_vir `str_box.rs`):
+the cold release paths in std never write such a word (it may be read-only), and the cycle
+collector never buffers, decrements, frees or enters such a block. A static block with a count
+(a static string box) uses that count.
 
 **Cycle collector** (#3119; [cycles.md](../design/cycles.md) "The collector"; std
 `std/lang/hooks/cycles*.velt`). `RC_BUFFERED` is set while the object is a possible root in a
