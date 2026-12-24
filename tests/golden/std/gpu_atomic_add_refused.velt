@@ -1,5 +1,5 @@
 // What keeps `out[slot]` from being the turn's own element, and where `atomicAdd` can't be.
-import { atomicAdd, gpu, index, Vec4f, vec4f } from "velt/gpu";
+import { atomicAdd, gpu, index, Vec4f, vec4f, WritableTexture2D } from "velt/gpu";
 
 @gpu
 function more(count: u32[], out: f32[], xs: readonly f32[]): void {
@@ -86,5 +86,47 @@ function own(xs: f32[]): void {
   for (let i = 0; i < xs.length; i++) {
     const mine: u32[] = [0, 0];
     xs[i] = atomicAdd(mine, 0, 1) as f32;
+  }
+}
+
+function take(count: u32[]): u32 {
+  return atomicAdd(count, 0, 1);
+}
+
+@gpu
+function inHelper(count: u32[], out: f32[], xs: readonly f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[take(count)] = xs[i];
+  }
+}
+
+// What stands before the loop is evaluated by each run.
+@gpu
+function before(count: u32[], out: f32[]): void {
+  const first = atomicAdd(count, 0, 1);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = first as f32;
+  }
+}
+
+function bump(count: u32[]): u32 {
+  count[0] += 1;
+  return 1;
+}
+
+@gpu
+function beforeInHelper(count: u32[], out: f32[]): void {
+  for (let i = 0, by = bump(count); i < out.length; i++) {
+    out[i] = by as f32;
+  }
+}
+
+@gpu
+function eachRow(count: u32[], to: WritableTexture2D): void {
+  for (let y: i32 = 0; y < to.size().y; y++) {
+    const row = bump(count);
+    for (let x: i32 = 0; x < to.size().x; x++) {
+      to.store({ x, y }, vec4f(row as f32));
+    }
   }
 }

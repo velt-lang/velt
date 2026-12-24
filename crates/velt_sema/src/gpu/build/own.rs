@@ -454,14 +454,16 @@ impl Builder<'_, '_> {
         let takes = &self.touched[func.0].takes;
         let take = takes.get(&a.at.map_or(VarId(usize::MAX), |l| l.var));
         let msg = format!("this {does} `{array}`{which} at another place than `{run}`, so the loop can't be split into runs for the graphics card");
-        let (take, takes) = (take.cloned(), !takes.is_empty());
+        let called = self.touched[func.0].calls.iter();
+        let called = called.map(|c| &self.touched[c.0 .0].takes);
+        let (take, takes) = (take.cloned(), called.chain([takes]).any(|t| !t.is_empty()));
         let d = Diagnostic::error(msg, a.span);
         if let Some(d) = take.map(|t| self.why_not_taken(d.clone(), &t, &w.changes)) {
             return self.tell_access(d);
         }
         let d = self.why_not_shared(d, a, &array, w.uses.get(&a.buffer.param));
         self.tell_access(d.unwrap_or_else(|d| match takes && a.writes() {
-            true => d.with_note("a place from `atomicAdd` is held in a `const` and used as it is"),
+            true => d.with_note("a place from `atomicAdd` is held in a `const` of the function that calls it, and used as it is"),
             false => d.with_note(note),
         }));
     }
