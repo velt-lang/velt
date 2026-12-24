@@ -111,6 +111,7 @@ mod locals;
 mod loop_source;
 mod loops;
 pub(crate) mod moved_const;
+mod moved_elements;
 mod must_return;
 pub(crate) mod narrow;
 mod narrow_falsy;
@@ -216,6 +217,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The function whose body is being checked, if it is a declared function (for a nested
     /// one, `Ctx::enclosing_class` gives the class whose body it is in).
     pub body_def: Option<DefId>,
+    /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
+    pub moves: std::cell::OnceCell<bool>,
     /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
     pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
@@ -582,6 +585,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             value_context: FxHashMap::default(),
             owner: None,
             body_def: None,
+            moves: Default::default(),
             asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
