@@ -718,6 +718,9 @@ pub enum Intrinsic {
     /// std only: `(x: borrow any) -> bool`: does `x` hold an `any[]` itself (not a view, a proxy or
     /// another array)? A comparison of its descriptor.
     AnyIsList,
+    /// std only: `(x: borrow any, like: borrow Record<string, V>) -> bool`: velt_vir `any_exact.rs`.
+    AnyRecordSymbols,
+    AnySymbolField, // `(x: borrow any, name: string) -> bool`: velt_vir `any_symbol_fields.rs`.
     /// std only: `(x: borrow any) -> any`: the target of the `Proxy` `x` holds, else `x` (shared).
     AnyProxyTarget,
     AnyZeroSign, // std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`.
