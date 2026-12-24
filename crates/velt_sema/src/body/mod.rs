@@ -44,6 +44,7 @@ mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod cast_narrowed;
 mod checked_copies;
 pub(crate) mod closure_arrays;
 mod closure_assigned;
@@ -92,6 +93,8 @@ pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
 mod local_kind;
 mod lock_copy;
+mod loop_facts;
+use loop_facts::LoopCx;
 pub(crate) mod number_reads;
 mod type_guards;
 mod weak_copy;
@@ -175,7 +178,7 @@ pub(crate) use generated_bodies::check_generated;
 pub(crate) use local_kind::LocalKind;
 pub(crate) use once_errors::field_defaults;
 pub(crate) use pattern_defaults::UNDEFINED_OR;
-pub(crate) use scopes::{Adopted, CaptureCx, LoopCx, Scope, ADOPT_LABEL};
+pub(crate) use scopes::{Adopted, CaptureCx, Scope, ADOPT_LABEL};
 
 /// What the consumer of an expression's value does with it (only matters for non-Copy types).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -413,6 +416,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub raw_read: Option<Span>,
     /// The `for` loops whose start value tells nothing of their variables (`for_start`).
     pub widened_loops: rustc_hash::FxHashSet<Span>,
+    /// The next loop entered leaves what its `continue`s and `break`s know in `loop_exits`.
+    pub asks_exits: bool,
+    pub loop_exits: Option<loop_facts::LoopExits>,
     /// The array elements that did not fit the type the first one gave, with that type
     /// (`mixed_elem`).
     pub checked_alone: rustc_hash::FxHashSet<(Span, TyId)>,
@@ -671,6 +677,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             refused_reads: vec![],
             raw_read: None,
             widened_loops: Default::default(),
+            asks_exits: false,
+            loop_exits: None,
             checked_alone: Default::default(),
             chain_nothing: false,
             test_span: None,
