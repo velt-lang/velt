@@ -56,6 +56,7 @@ mod ctor;
 mod ctor_first_write;
 pub(crate) mod dead_code;
 pub(crate) mod defaults;
+mod detached_closures;
 mod discriminant_facts;
 mod driver;
 mod eq_local_facts;
