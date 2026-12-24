@@ -46,6 +46,9 @@ impl FnLower<'_, '_> {
         arms: &[hir::Arm],
         ty: TyId,
     ) -> Operand {
+        if let Some(v) = self.checked_place(scrutinee, arms) {
+            return v;
+        }
         let sty = self.sub(scrutinee.ty);
         self.push_scope(ScopeKind::Temps);
         // Through a counted object (or a shared cell) other owners may replace the scrutinee

@@ -19,6 +19,33 @@ pub(crate) struct Assigns {
     /// `expr/str_index.rs`); `None` when one is anything else, or where the function declares
     /// that name after the variable, so that an assignment may mean another `s`.
     pub indexed: Option<String>,
+    /// Every assignment.
+    each: Vec<Assigned>,
+}
+
+/// One assignment of a variable.
+#[derive(Clone)]
+struct Assigned {
+    /// Where it ends.
+    end: u32,
+    /// Where the loops around it start, the outermost first.
+    loops: Vec<u32>,
+    /// What the value is an element of (as [`Assigns::indexed`]).
+    path: Option<String>,
+}
+
+impl Assigns {
+    /// The source offset where the first assignment of anything but an element of `path` ends, for
+    /// the variable declared at `at`: before it the variable holds what it was declared with, or
+    /// such an element. In a loop that the declaration is not in, that is where the outermost of
+    /// them starts, as its next round runs after the assignment. An assignment to another variable
+    /// of the name further down counts too.
+    pub fn first_other(&self, at: u32, path: Option<&str>) -> u32 {
+        let others = (self.each.iter())
+            .filter(|a| a.end > at && (a.path.is_none() || a.path.as_deref() != path));
+        let ends = others.map(|a| *a.loops.iter().find(|lo| **lo > at).unwrap_or(&a.end));
+        ends.min().unwrap_or(u32::MAX)
+    }
 }
 
 /// The assignments of each variable, by name.
@@ -29,21 +56,31 @@ pub(crate) fn assignment_ends<'a>(
     let mut w = Walk {
         out: FxHashMap::default(),
         loop_hi: None,
+        loops: vec![],
         value: None,
         declared: vec![],
+        ends: 0,
     };
     exprs.into_iter().for_each(|e| w.expr(e));
     stmts.iter().for_each(|s| w.stmt(s));
     for (name, a) in &mut w.out {
-        let Some(path) = &a.indexed else { continue };
-        let root = path.split('.').next().unwrap_or(path);
         let at = |n: &str| -> Vec<u32> {
             let named = w.declared.iter().filter(|(d, _)| *d == n);
             named.map(|(_, at)| *at).collect()
         };
+        // One declared after the variable may be another `s`.
         let first = at(name).into_iter().min().unwrap_or(0);
-        if at(root).into_iter().any(|at| at > first) {
+        let unclear = |path: &Option<String>| {
+            let root = path.as_ref().and_then(|p| p.split('.').next());
+            root.is_some_and(|root| at(root).into_iter().any(|at| at > first))
+        };
+        if unclear(&a.indexed) {
             a.indexed = None;
+        }
+        for one in &mut a.each {
+            if unclear(&one.path) {
+                one.path = None;
+            }
         }
     }
     w.out
@@ -53,10 +90,14 @@ struct Walk<'a> {
     out: FxHashMap<String, Assigns>,
     /// The end of the outermost loop being walked.
     loop_hi: Option<u32>,
+    /// Where the loops being walked start, the outermost first: a `for`'s after its declarations.
+    loops: Vec<u32>,
     /// What the value being assigned is an element of ([`Assigns::indexed`]).
     value: Option<String>,
     /// The names declared, and where.
     declared: Vec<(&'a str, u32)>,
+    /// Where the assignment being walked ends.
+    ends: u32,
 }
 
 impl<'a> Walk<'a> {
@@ -73,10 +114,12 @@ impl<'a> Walk<'a> {
                 self.block(then);
                 els.iter().for_each(|e| self.stmt(e));
             }
-            S::While { cond, body } | S::DoWhile { body, cond } => self.in_loop(s, |w| {
-                w.expr(cond);
-                w.block(body);
-            }),
+            S::While { cond, body } | S::DoWhile { body, cond } => {
+                self.in_loop(s, s.span.lo, |w| {
+                    w.expr(cond);
+                    w.block(body);
+                })
+            }
             S::For {
                 init,
                 cond,
@@ -84,7 +127,8 @@ impl<'a> Walk<'a> {
                 body,
             } => {
                 init.iter().for_each(|i| self.stmt(i));
-                self.in_loop(s, |w| {
+                let lo = init.as_ref().map_or(s.span.lo, |i| i.span.hi);
+                self.in_loop(s, lo, |w| {
                     cond.iter().chain(update).for_each(|e| w.expr(e));
                     w.block(body);
                 });
@@ -96,7 +140,7 @@ impl<'a> Walk<'a> {
                 ..
             } => {
                 self.expr(iter);
-                self.in_loop(s, |w| {
+                self.in_loop(s, s.span.lo, |w| {
                     w.pattern(pattern);
                     w.block(body);
                 });
@@ -138,10 +182,13 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn in_loop(&mut self, s: &'a ast::Stmt, f: impl FnOnce(&mut Self)) {
+    /// `f` in the loop `s`, whose rounds start at `lo`.
+    fn in_loop(&mut self, s: &'a ast::Stmt, lo: u32, f: impl FnOnce(&mut Self)) {
         let outer = self.loop_hi;
         self.loop_hi = Some(outer.unwrap_or(s.span.hi));
+        self.loops.push(lo);
         f(self);
+        self.loops.pop();
         self.loop_hi = outer;
     }
 
@@ -164,7 +211,7 @@ impl<'a> Walk<'a> {
     }
 
     fn expr(&mut self, e: &'a ast::Expr) {
-        use ast::ExprKind as E;
+        use ast::{BinaryOp as B, ExprKind as E};
         match &e.kind {
             // A closure's own assignments are `closure_assigned`'s.
             E::Arrow { .. } | E::Function(_) => return,
@@ -176,16 +223,19 @@ impl<'a> Walk<'a> {
                 }
                 return;
             }
-            E::Assign {
-                op: None,
-                target,
-                value,
-            } if matches!(target.kind, E::Ident(_)) => {
+            E::Assign { op, target, value }
+                if matches!(target.kind, E::Ident(_))
+                    && matches!(op, None | Some(B::And | B::Or | B::Nullish)) =>
+            {
                 self.value = super::expr::str_index::indexed_path(value);
+                self.ends = e.span.hi;
                 self.target(target, e.span.lo);
                 self.value = None;
             }
-            E::Assign { target, .. } | E::Update { target, .. } => self.target(target, e.span.lo),
+            E::Assign { target, .. } | E::Update { target, .. } => {
+                self.ends = e.span.hi;
+                self.target(target, e.span.lo)
+            }
             _ => {}
         }
         crate::ast_walk::children(e, &mut |c| self.expr(c));
@@ -218,16 +268,19 @@ impl<'a> Walk<'a> {
     fn assigned(&mut self, name: &str, at: u32) {
         let end = self.loop_hi.unwrap_or(at);
         let indexed = self.value.clone();
-        match self.out.get_mut(name) {
-            Some(a) => {
-                a.end = a.end.max(end);
-                if a.indexed != indexed {
-                    a.indexed = None;
-                }
-            }
-            None => {
-                self.out.insert(name.to_string(), Assigns { end, indexed });
-            }
+        let a = (self.out.entry(name.to_string())).or_insert_with(|| Assigns {
+            end,
+            indexed: indexed.clone(),
+            each: vec![],
+        });
+        a.end = a.end.max(end);
+        a.each.push(Assigned {
+            end: self.ends,
+            loops: self.loops.clone(),
+            path: indexed.clone(),
+        });
+        if a.indexed != indexed {
+            a.indexed = None;
         }
     }
 }
