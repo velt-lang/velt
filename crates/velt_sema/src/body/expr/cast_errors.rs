@@ -76,6 +76,30 @@ impl FnCx<'_, '_> {
         Ok(self.intrinsic(hir::Intrinsic::AnyTo, vec![a, text], target, span))
     }
 
+    /// `v as T` where `T extends string | number` and `v` is a value of that union (or of one
+    /// `T`'s bound holds): checked at run time as `v as unknown as T` is, against what `T` is at
+    /// an instantiation. `Err(h)` where TypeScript sees no overlap.
+    pub(super) fn bounded_param_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let TyKind::Param(n) = *self.cx.ty.kind(target) else {
+            return Err(h);
+        };
+        let Some(bound) = self.cx.constraint_of(n) else {
+            return Err(h);
+        };
+        let overlaps = self.cx.union_def(h.ty).is_some()
+            && (self.cx.form_assignable(bound, h.ty) || self.cx.form_assignable(h.ty, bound));
+        let Some(any) = self.any_ty().filter(|_| overlaps) else {
+            return Err(h);
+        };
+        let a = self.coerce(h.clone(), any);
+        self.assert_value(a, target, span).map_err(|_| h)
+    }
+
     /// The error of `h as target` that does not assert (`Self::assert_value`).
     pub(super) fn cast_error(&mut self, h: hir::Expr, target: TyId, span: Span) -> hir::Expr {
         let nothings = (self.cx.ty.nothing_of(h.ty), self.cx.ty.nothing_of(target));

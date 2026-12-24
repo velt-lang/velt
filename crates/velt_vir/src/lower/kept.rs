@@ -230,7 +230,11 @@ impl Cx<'_> {
         let last = |w: &Work| {
             matches!(
                 w,
-                Work::StaticsDrop | Work::Glue(super::Glue::FnLength | super::Glue::FnName, _)
+                Work::StaticsDrop
+                    | Work::Glue(
+                        super::Glue::FnLength | super::Glue::FnName | super::Glue::ArrowCode(_),
+                        _
+                    )
             )
         };
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())

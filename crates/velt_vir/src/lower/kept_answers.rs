@@ -321,7 +321,7 @@ impl Cx<'_> {
         }
         if let Some(was) = was.fn_writes {
             let now = (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir));
-            if now != was {
+            if !now.same(&was, hir) {
                 return differs("what a function stores");
             }
             self.fn_writes = Some(now);

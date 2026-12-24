@@ -95,6 +95,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         counted_objects,
         assigned_objects,
         unset_fields,
+        kept_closures,
         freezable,
         disposed_explicitly,
         changes_held,
@@ -144,6 +145,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         c_callbacks,
         key_orders,
         literal_orders,
+        arrow_defaults,
         fn_wrappers,
         added_keys,
         extra_keys,
@@ -162,6 +164,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("counted_objects", one(counted_objects)),
         ("assigned_objects", set(assigned_objects)),
         ("unset_fields", set(unset_fields)),
+        ("kept_closures", set(kept_closures)),
         ("freezable", set(freezable)),
         ("disposed_explicitly", set(disposed_explicitly)),
         ("changes_held", set(changes_held)),
@@ -208,6 +211,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("c_callbacks", one(c_callbacks)),
         ("key_orders", one(key_orders)),
         ("literal_orders", one(literal_orders)),
+        ("arrow_defaults", one(arrow_defaults)),
         ("fn_wrappers", set(fn_wrappers)),
         ("added_keys", one(added_keys)),
         ("extra_keys", one(extra_keys)),
@@ -266,6 +270,7 @@ fn build(
         _ => None,
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
+    let kept_closures = crate::ownership::kept_closures(&cx);
     let ctx::Ctx {
         ty,
         defs,
@@ -308,6 +313,7 @@ fn build(
         counted_objects,
         assigned_objects: assigned_objects.into_iter().collect(),
         unset_fields: unset_fields.into_iter().collect(),
+        kept_closures,
         freezable: objects.freezable.iter().copied().collect(),
         disposed_explicitly: disposed_explicitly.into_iter().collect(),
         changes_held: changes_held.into_iter().collect(),
@@ -369,6 +375,12 @@ fn build(
             let mut k = cx.added_hidden.clone();
             k.sort_unstable();
             k
+        },
+        arrow_defaults: {
+            let mut l = std::mem::take(&mut cx.arrow_defaults);
+            l.sort_unstable_by_key(|(s, i, _)| (s.file.0, s.lo, s.hi, *i));
+            l.dedup_by_key(|(s, i, _)| (*s, *i));
+            l
         },
         literal_orders: {
             let mut l = std::mem::take(&mut cx.literal_orders);

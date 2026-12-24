@@ -1,0 +1,63 @@
+// What the errors of a `@gpu` function say to write instead, where it is what one would write
+// without a graphics card in mind.
+import { gpu } from "velt/gpu";
+
+struct Grain {
+  x: f32;
+  y: f32;
+  id: u32;
+}
+
+@gpu
+function spread(gs: Grain[], dt: f32): void {
+  for (let i = 0; i < gs.length; i++) {
+    const g = gs[i];
+    const next = { ...g, x: g.x + dt };
+    gs[i] = next;
+  }
+}
+
+/** Only `h` has the wrong type: `i` is an index. */
+@gpu
+function half(y: f32[], x: readonly f32[]): void {
+  for (let i = 0; i < y.length; i++) {
+    const h = 0.5;
+    y[i] = x[i] * h;
+  }
+}
+
+@gpu
+function counted(y: f32[]): void {
+  for (let i = 0; i < y.length; i++) {
+    y[i] = i * 0.5;
+  }
+}
+
+@gpu
+function rows(y: f32[], width: u32, height: u32): void {
+  for (let row = 0; row < height; row++) {
+    for (let column = 0; column < width; column++) {
+      y[row * width + column] = 1;
+    }
+  }
+}
+
+@gpu
+function columns(y: f32[], width: u32, height: u32): void {
+  for (let x: u32 = 0; x < width; x++) {
+    for (let r: u32 = 0; r < height; r++) {
+      const at = x + width * r;
+      y[at] = 1;
+    }
+  }
+}
+
+/** No rows and columns: `height` isn't what the loop counts. */
+@gpu
+function last(y: f32[], width: u32, height: u32): void {
+  for (let x: u32 = 0; x < width; x++) {
+    y[height * width + x] = 1;
+  }
+}
+
+function main(): void {}
