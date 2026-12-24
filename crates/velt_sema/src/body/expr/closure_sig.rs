@@ -348,7 +348,7 @@ impl FnCx<'_, '_> {
                         .and_then(|q| velt_syntax::destructured_default_type(q, e));
                     match named {
                         Some(t) => self.resolve(&t),
-                        None => crate::body::defaults::default_type(self.cx, self.module, e),
+                        None => crate::body::defaults::untyped_param(self.cx, self.module, e),
                     }
                 }
                 (None, None) if untyped.is_some() => {
