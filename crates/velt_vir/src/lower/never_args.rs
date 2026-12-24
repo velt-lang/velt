@@ -12,8 +12,22 @@ impl FnLower<'_, '_> {
     /// Is `t` the type of a parameter whose argument is kept, in a program whose functions take
     /// one?
     pub(super) fn takes_never(&mut self, t: TyId) -> bool {
-        let hook = velt_common::std_hook!(never_pass);
-        matches!(self.cx.kind(t), TyKind::Never) && self.cx.std_hook_if_loaded(hook).is_some()
+        matches!(self.cx.kind(t), TyKind::Never) && self.never_taken()
+    }
+
+    /// Does a function of the program take kept arguments, at the start of its body? Not whether
+    /// the hooks are there, which a check of all of std up front has in every program.
+    fn never_taken(&self) -> bool {
+        let hook = velt_common::std_hook!(never_arg);
+        let Some(hook) = self.cx.std_hook_if_loaded(hook) else {
+            return false;
+        };
+        *self.cx.never_taken.get_or_init(|| {
+            (self.cx.hir.all_defs().iter()).any(|d| {
+                matches!(d, hir::Def::Fn(f)
+                    if f.body.block.stmts.first().is_some_and(|s| takes_kept(s, hook)))
+            })
+        })
     }
 
     /// Which `params` of a call through `any` take their numbers as written (`any_method_params`):
@@ -110,11 +124,7 @@ impl FnLower<'_, '_> {
         let Some(hook) = self.cx.std_hook_if_loaded(hook) else {
             return 0;
         };
-        let takes = |s: &hir::Stmt| {
-            matches!(&s.kind, hir::StmtKind::Let { init: Some(e), .. }
-                if matches!(e.kind, hir::ExprKind::Call { callee: hir::Callee::Def(d, _), .. } if d == hook))
-        };
-        let n = stmts.iter().take_while(|s| takes(s)).count();
+        let n = stmts.iter().take_while(|s| takes_kept(s, hook)).count();
         for s in &stmts[..n] {
             self.stmt(s);
         }
@@ -135,4 +145,10 @@ impl FnLower<'_, '_> {
             self.call(Callee::Func(f), vec![at, first], None, false);
         }
     }
+}
+
+/// Is `s` the `let` of a kept argument, a call of the hook `hook` (velt_sema `never_params.rs`)?
+fn takes_kept(s: &hir::Stmt, hook: hir::DefId) -> bool {
+    matches!(&s.kind, hir::StmtKind::Let { init: Some(e), .. }
+        if matches!(e.kind, hir::ExprKind::Call { callee: hir::Callee::Def(d, _), .. } if d == hook))
 }
