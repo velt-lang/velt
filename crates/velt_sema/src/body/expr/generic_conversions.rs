@@ -62,12 +62,14 @@ impl FnCx<'_, '_> {
         let frames = self.trial_frames();
         let diags = self.cx.diags.len();
         let span = h.span;
+        self.dyn_fn.entered = false;
         let g = self.exact_or_forwarding(h.clone(), exp, n);
         if !mark.own_failed(self.cx) {
             self.report_dynamic_throws(exp, span);
             self.cx.seed_dynamic_rejection(exp);
             // It may hold a function taking more parameters (`crate::fn_hiding`).
-            self.cx.note_dynamic_fn(exp, h.span);
+            let entered = std::mem::take(&mut self.dyn_fn.entered);
+            self.cx.note_dynamic_fn(exp, h.span, entered);
             return Ok(g);
         }
         self.cx.diags.truncate(diags);
@@ -187,6 +189,7 @@ impl FnCx<'_, '_> {
     /// holding one: recorded, so a use of `g` as a function of fixed types is that function
     /// (`named_fn_of`).
     pub(in crate::body) fn note_named_fn(&mut self, v: &ast::VarDecl, name: &ast::Ident) {
+        self.note_overload_any(v, name);
         let Some(ast::ExprKind::Ident(init)) = v.init.as_ref().map(|e| &e.kind) else {
             return;
         };
@@ -484,7 +487,7 @@ impl FnCx<'_, '_> {
     /// `{ const g = h; (a0, …) => g(a0, …) }` as a value of `exp`, the arrow made by `make`:
     /// `n` parameters (the last a rest one if `rest`), as many of them passed as `h` takes (a
     /// function value may take fewer parameters than its type gives).
-    fn forwarding(
+    pub(super) fn forwarding(
         &mut self,
         h: hir::Expr,
         exp: TyId,
@@ -562,7 +565,7 @@ impl FnCx<'_, '_> {
             span,
         };
         let call = mk(ast::ExprKind::Call {
-            callee: Box::new(mk(ast::ExprKind::Ident(held))),
+            callee: Box::new(mk(ast::ExprKind::Ident(held.clone()))),
             type_args: vec![],
             args,
             optional: false,
@@ -577,7 +580,11 @@ impl FnCx<'_, '_> {
         });
         let mut value = make(self, &arrow, exp);
         // The wrapper of a dynamic value stands for the function it holds (lowering looks).
-        self.mark_wraps(&mut value, hir::FnWrapped::Local(l));
+        let wrapped = match self.dynamic_entry(&held, &value) {
+            Some(entry) => hir::FnWrapped::HiddenLocal(l, entry),
+            None => hir::FnWrapped::Local(l),
+        };
+        self.mark_wraps(&mut value, wrapped);
         self.pop_scope();
         let value = self.coerce(value, exp);
         let block = hir::Block {

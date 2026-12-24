@@ -85,7 +85,7 @@ impl FnLower<'_, '_> {
                 self.when_fits(vp, pt, member, yes);
             }
             // A number none of them holds goes to the write too, which stops with the `TypeError`.
-            if ask == Fits::Field && self.union_integer(t).is_some() {
+            if ask == Fits::Field && !self.union_integers(t).is_empty() {
                 let desc = Operand::Copy(proj(vp, Proj::Field(1)));
                 self.when_tag(&desc, TAG_NUMBER, yes);
             }
@@ -323,45 +323,6 @@ impl FnLower<'_, '_> {
         };
         self.branch(ok, yes, no);
         self.switch_to(no);
-    }
-
-    /// The `any` at `p` (owned, of type `from`) as the literal type `ty` (`k: 1`, `ready: true`):
-    /// only its own value `l` is one.
-    pub(super) fn any_unbox_literal(
-        &mut self,
-        p: &Place,
-        from: TyId,
-        ty: TyId,
-        l: &LitValue,
-    ) -> Operand {
-        if let LitValue::Str(s) = l {
-            return self.any_unbox_str_literal(p, from, ty, s);
-        }
-        let holds = self.holds_literal(p, l);
-        let (ok, bad) = (self.new_block(), self.new_block());
-        self.branch(holds, ok, bad);
-        self.switch_to(bad);
-        self.any_type_error_owning(p, from, ty);
-        self.switch_to(ok);
-        self.drop_glue(p.clone(), from);
-        super::unit()
-    }
-
-    /// Does the `any` at `vp` hold the value of the literal `l`?
-    pub(super) fn holds_literal(&mut self, vp: &Place, l: &LitValue) -> Operand {
-        let r = Place::local(self.temp(Ty::Bool));
-        let (yes, join) = (self.new_block(), self.new_block());
-        self.when_literal(vp, l, yes);
-        for (b, v) in [(None, false), (Some(yes), true)] {
-            if let Some(b) = b {
-                self.switch_to(b);
-            }
-            let v = Operand::Const(Const::Bool(v), Ty::Bool);
-            self.assign(r.clone(), Rvalue::Use(v));
-            self.goto(join);
-        }
-        self.switch_to(join);
-        Operand::Copy(r)
     }
 
     /// Is the string of the `any` data `data` the text `s`?

@@ -401,9 +401,9 @@ impl FnLower<'_, '_> {
     fn reads_proxy_or_view(&mut self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
-            K::Field { base, .. } => {
+            K::Field { base, index, .. } => {
                 let bt = self.sub(base.ty);
-                self.cx.proxiable(bt) || self.reads_proxy_or_view(base)
+                self.cx.trapped_field(bt, *index) || self.reads_proxy_or_view(base)
             }
             K::Index { base, index, .. } => {
                 let bt = self.sub(base.ty);

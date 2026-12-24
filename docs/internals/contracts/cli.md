@@ -11,8 +11,8 @@ velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|revi
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
 velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--locked] [-v] [--timings] [-- <program args>...]
-velt test  [<file|dir>] [--filter <text> [--exact]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--watch]
-velt test  [<file|dir>] [--filter <text> [--exact]] [--release] [--cpu <name>] [--locked] --no-run [--json]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--watch]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
 velt init  [--template <t>] [--name <name>] [--force]
 velt init  --editor vscode [--dir <d>] # only .vscode/launch.json + extensions.json, kept if present
@@ -83,14 +83,16 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   members it depends on, output captured and printed per member under `Member <name> (<dir>)` /
   `Failed …`, then `Finished `velt <cmd>` on <n> members: <p> passed`; with failures the line
   starts with `error:` instead and adds `, <f> failed (<names>)[, <s> skipped after a failure
-  (<names>)]`. A failure stops starting further members only with `--fail-fast`. Exit code: the first failed member's, else 0. `build` skips members with no entry
+  (<names>)]`, and `, <u> without a test that matches` for a `test --filter`. A failure stops starting further members only with `--fail-fast`. Exit code: the first failed member's, else 0. `build` skips members with no entry
   (libraries). `--affected` takes `git diff --name-only --relative <base>` plus untracked files
   below the workspace root, each owned by its innermost member except under its `target/` (the
   workspace file or lockfile: every member), plus the members that depend on them; without a base,
   `git merge-base HEAD @{upstream}`, and an error when `CI` is set.
 - `test --filter <text>`: only the tests whose name contains `<text>` run (`--exact`: only the
-  test named `<text>`; a file with none is skipped; no match at all prints ``no tests match
-  `<text>` `` and exits 0). `test --no-run`: builds each test file's harness without running it,
+  test named `<text>`; a file with none is skipped, unless it or a module it
+  imports may register tests with `velt/test`, which only running it lists; no match at all prints
+  ``no tests match `<text>` `` and exits 5, or 0 with `--pass-with-no-tests`, also spelled
+  `--passWithNoTests`; on several members, only when none of them has a match). `test --no-run`: builds each test file's harness without running it,
   into `target/velt/test/debug/` (with variables for debuggers, as `velt build`), and prints the
   executables' paths; with `--json`, one document on stdout: `{"harnesses": [{"file",
   "executable", "tests", "env", "debugInfo"}], "lldbScript", "diagnostics", "errors", "warnings"}`
