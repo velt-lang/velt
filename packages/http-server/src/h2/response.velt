@@ -367,14 +367,13 @@ export class H2Response extends HttpResponse implements BodySink {
     const c = this.c;
     const s = this.s;
     if (!c.inBatch) {
-      const q = c.flush();
-      if (q > QUEUED) {
-        try {
+      try {
+        if (c.flush() > QUEUED) {
           await taken(c.conn, QUEUED as number, c.opts.writeTimeout);
-        } catch (e) {
-          this.lost = true;
-          throw clientGone(e.code);
         }
+      } catch (e) {
+        this.lost = true;
+        throw clientGone(e.code);
       }
     }
     while (s.pending > QUEUED && !s.reset) {

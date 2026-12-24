@@ -42,7 +42,7 @@ import { frames } from "./inbound";
 import { expire, startHandlers } from "./streams";
 import { linger } from "../linger";
 import { taken, takenOrDropped } from "../unsent";
-import { ReadDeadline } from "../read_deadline";
+import { NO_DEADLINE, ReadDeadline } from "../read_deadline";
 import { waitForInput } from "./wait";
 import { copyBytes } from "../bytes";
 
@@ -50,8 +50,6 @@ import { copyBytes } from "../bytes";
 /// of it: a peer that sends PINGs or requests but does not read the answers gets no more.
 const MAX_QUEUED: number = 1048576;
 const RESUME_QUEUED: number = 262144;
-/// No deadline.
-const MAX_TIME: i64 = 9007199254740991;
 
 /// One HTTP/2 connection.
 export class H2Connection {
@@ -74,8 +72,8 @@ export class H2Connection {
   /// limit counts these).
   inUse: i64 = 0;
   /// The earliest deadline of a request body still arriving, or of a response body waiting for
-  /// window (`MAX_TIME`: none).
-  nextDeadline: i64 = MAX_TIME;
+  /// window (`NO_DEADLINE`: none).
+  nextDeadline: i64 = NO_DEADLINE;
   /// The handler of each request: what it throws is answered inside it (`serveH2`).
   handler: (req: H2Request, res: H2Response) => Promise<void, never>;
 
@@ -284,20 +282,24 @@ export class H2Connection {
   /// `writeTimeout` (`expire`), which a wait for input under way is told.
   windowAwaited(s: H2Stream) {
     const limit = this.opts.writeTimeout;
-    s.windowBy = limit > 0 ? (Date.now() as i64) + (limit as i64) : MAX_TIME;
+    s.windowBy = limit > 0 ? (Date.now() as i64) + (limit as i64) : NO_DEADLINE;
     if (s.windowBy < this.nextDeadline) {
       this.nextDeadline = s.windowBy;
-      const w = this.wakeLoop;
-      if (w != null && !this.inBatch) {
-        w.abort();
+      if (!this.inBatch) {
+        this.wakeLoop?.abort();
       }
     }
   }
 
-  /// After a handler wrote frames outside a batch: they are queued now.
+  /// After a handler wrote frames outside a batch: they are queued now. A client that is gone is the
+  /// connection's to find (`run`), which then resets every stream.
   written() {
     if (!this.inBatch) {
-      this.flush();
+      try {
+        this.flush();
+      } catch (e) {
+        // `run` ends.
+      }
     }
   }
 
@@ -356,10 +358,7 @@ export class H2Connection {
       this.pool.push(s);
     }
     if (this.inUse == 0) {
-      const w = this.wakeLoop;
-      if (w != null) {
-        w.abort();
-      }
+      this.wakeLoop?.abort();
     }
   }
 

@@ -42,6 +42,21 @@ async function sends(s: EventStream, ended: Channel<string>): Promise<string> {
   }
 }
 
+// Reads a body its client never finishes.
+async function reads(req: HttpRequest, ended: Channel<string>): Promise<number> {
+  let n = 0;
+  try {
+    let piece = await req.read();
+    while (piece != null) {
+      n += piece.length;
+      piece = await req.read();
+    }
+    return n;
+  } finally {
+    ended.trySend("read");
+  }
+}
+
 // What it caught, thrown again as an `unknown`: still that error.
 async function again(s: HttpStream, ended: Channel<string>): Promise<void> {
   try {
@@ -76,13 +91,18 @@ async function server(ended: Channel<string>): Promise<HttpServer> {
       case "/kept/sse":
         void sends(await res.sse(), ended);
         break;
+      case "/upload":
+        spawn(reads(req, ended));
+        break;
+      case "/kept/upload":
+        void reads(req, ended);
+        break;
       default:
         res.send("still here");
         return;
     }
+    // Returns at once then: the task finds out by itself.
     await signal.whenAborted();
-    // The task finds out by itself.
-    await sleep(1); // timing: the handler stays while the task writes to a client that is gone
   });
 }
 
@@ -115,6 +135,48 @@ describe("a response written by a spawned task whose client leaves", () => {
     ended.close();
   });
 
+  it("ends a task that reads the body, over HTTP/1.1", async () => {
+    const ended = channel<string>(8);
+    const s = await server(ended);
+    for (const path of ["/upload", "/kept/upload"]) {
+      for (const head of ["content-length: 9", "transfer-encoding: chunked"]) {
+        const c = await connect(`127.0.0.1:${s.port}`);
+        await c.write(`POST ${path} HTTP/1.1\r\nhost: x\r\n${head}\r\n\r\n3\r\n`);
+        await sleep(1); // timing: the task may be reading when the client leaves, or not yet
+        c.close();
+        expect(await timeout(ended.receive(), LIMIT)).toBe("read");
+      }
+    }
+    expect(await (await fetch(`http://127.0.0.1:${s.port}/`)).text()).toBe("still here");
+    await s.shutdown();
+    ended.close();
+  });
+
+  it("ends a promise that reads the body, over HTTP/2", async () => {
+    const ended = channel<string>(8);
+    const s = await server(ended);
+    for (const reset of [true, false]) {
+      const c = await Client.open(s.port);
+      const head = [":method", "POST", ":scheme", "http", ":path", "/kept/upload"];
+      c.headers(1, head.concat([":authority", "x", "expect", "100-continue"]), false);
+      await c.flush();
+      // Its 100: the handler reads.
+      await c.until((f) => f.type == 1);
+      if (reset) {
+        c.frame(3, 0, 1, [0, 0, 0, 8]);
+      }
+      await c.flush();
+      if (!reset) {
+        c.close();
+      }
+      expect(await timeout(ended.receive(), LIMIT)).toBe("read");
+      c.close();
+    }
+    expect(await (await fetch(`http://127.0.0.1:${s.port}/`)).text()).toBe("still here");
+    await s.shutdown();
+    ended.close();
+  });
+
   // Over HTTP/2 a response belongs to its connection's task: written by a promise nobody awaits.
   it("ends the promise and not the server, over HTTP/2", async () => {
     const ended = channel<string>(8);
@@ -123,12 +185,23 @@ describe("a response written by a spawned task whose client leaves", () => {
       const c = await Client.open(s.port);
       c.get(1, path);
       await c.flush();
-      await c.next();
+      await c.until((f) => f.type == 1);
       // RST_STREAM (type 3) with CANCEL (8).
       c.frame(3, 0, 1, [0, 0, 0, 8]);
       await c.flush();
       expect(await timeout(ended.receive(), LIMIT)).toBe(said);
       c.close();
+    }
+    // The whole connection goes, while the writer goes on at once.
+    for (let i = 0; i < 10; i++) {
+      for (const [path, said] of KEPT) {
+        const c = await Client.open(s.port);
+        c.get(1, path);
+        await c.flush();
+        await c.until((f) => f.type == 1);
+        c.close();
+        expect(await timeout(ended.receive(), LIMIT)).toBe(said);
+      }
     }
     expect(await (await fetch(`http://127.0.0.1:${s.port}/`)).text()).toBe("still here");
     await s.shutdown();

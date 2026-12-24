@@ -1,7 +1,7 @@
 //! std's `ClientGoneError` (std/net/http/client_gone.velt), what a server's write fails with once the
 //! client left. Uncaught in a task or a started promise it ends only that, without a report: a
 //! rejection nobody claims is asked for its class before it is reported (start.rs
-//! `build_unclaimed`), and a detached task whose error may be one keeps its slot for that (spawn.rs).
+//! `build_unclaimed`, and value.rs `build_value_poll` for a detached task, which has no slot).
 //! Every other uncaught error ends the program.
 
 use velt_sema::hir::{DefId, TyId, TyKind};
