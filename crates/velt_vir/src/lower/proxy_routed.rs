@@ -57,7 +57,8 @@ impl FnLower<'_, '_> {
         let res = Place::local(self.temp(avt));
         let out = self.addr(res.clone());
         self.proxy_get_direct((obj, pty, &r), ProxyKey::Str(key), out);
-        let v = self.any_unbox_view(&res, any, fty);
+        let u = Operand::Copy(Place::local(obj));
+        let v = self.any_unbox_kept_if(&res, fty, |lw| lw.object_view_kept(&u));
         if !self.dead() {
             self.assign(dest.clone(), Rvalue::Use(v));
         }
@@ -125,7 +126,13 @@ impl FnLower<'_, '_> {
         self.proxy_get_direct((data, pty, &r), ProxyKey::Str(key), ra);
         self.scopes.pop();
         self.push_scope(ScopeKind::Block);
-        let v = self.any_unbox_view(&res, any, fty);
+        let v = match fty == any {
+            true => Operand::Copy(res),
+            false => {
+                let u = Operand::Copy(Place::local(data));
+                self.any_unbox_kept_if(&res, fty, |lw| lw.object_view_kept(&u))
+            }
+        };
         let to = self.deref_param(out, fty);
         self.store(to, v);
         self.scopes.pop();

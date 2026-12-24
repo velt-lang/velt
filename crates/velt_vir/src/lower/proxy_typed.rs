@@ -704,7 +704,8 @@ impl FnLower<'_, '_> {
         ) {
             super::ice("the `Proxy` class without `[PROXY_GET]`");
         }
-        let v = self.any_unbox_view(&res, any, fty);
+        let u = Operand::Copy(Place::local(data));
+        let v = self.any_unbox_kept_if(&res, fty, |lw| lw.object_view_kept(&u));
         let op = self.deref_param(out, fty);
         self.store(op, v);
         self.scopes.pop();

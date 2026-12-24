@@ -1,0 +1,95 @@
+// `const k = s as keyof typeof o` of a text that is no key: `o[k]` is `undefined`, `k in o` is
+// `false` and a `switch` goes to its `default` (#6231).
+const o = { a: 1, b: 2 };
+
+type Key = keyof typeof o;
+
+function get(s: string): number | undefined {
+  const k = s as Key;
+  return o[k];
+}
+
+console.log(get("a"), get("b"), get("zz"));
+
+function label(s: string): string {
+  const k = s as Key;
+  const v = o[k];
+  if (v === undefined) {
+    return `unknown ${k}`;
+  }
+  return `${k}=${v}`;
+}
+
+console.log(label("a"), label("zz"));
+
+function has(s: string): string {
+  const k = s as Key;
+  if (!(k in o)) {
+    return "no";
+  }
+  return "yes " + o[k];
+}
+
+console.log(has("b"), has("zz"));
+
+function pick(s: string): string {
+  const k = s as Key;
+  switch (k) {
+    case "a":
+      return "A" + o[k];
+    case "b":
+      return "B" + o[k];
+    default:
+      return "?";
+  }
+}
+
+console.log(pick("a"), pick("b"), pick("zz"));
+
+// In a closure, of an `any`, and with two objects.
+const late = (s: string): () => number => {
+  const k = s as Key;
+  return () => o[k] ?? 0;
+};
+console.log(late("a")(), late("zz")());
+
+function dynamic(s: any): number {
+  const k = s as Key;
+  return o[k] ?? 0;
+}
+
+console.log(dynamic("b"), dynamic(7), dynamic(null));
+const names: Record<Key, string> = { a: "A", b: "B" };
+const more: Record<string, number> = { a: 10 };
+
+function all(s: string): string {
+  const k = s as Key;
+  return `${o[k]} ${names[k]} ${more[k]}`;
+}
+
+console.log(all("a"), all("b"), all("zz"));
+
+// Writes behind a test.
+function set(s: string, n: number): void {
+  const k = s as Key;
+  if (o[k] === undefined) {
+    return;
+  }
+  o[k] = n;
+  o[k]++;
+  o[k] += 10;
+}
+
+set("a", 5);
+set("zz", 6);
+console.log(o);
+
+// Used as the key's type too: a key is itself.
+const show = (k: Key): string => "key " + k;
+
+function both(s: string): string {
+  const k = s as Key;
+  return show(k) + " " + o[k];
+}
+
+console.log(both("b"));

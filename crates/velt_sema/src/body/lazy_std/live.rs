@@ -406,8 +406,7 @@ fn walk_set(cx: &mut Ctx) {
             if cx.lazy.live.seeded < cx.info.len() {
                 seed(cx);
             }
-            dynamic::bigint_root(cx);
-            collections::collections_root(cx);
+            roots::of_live_types(cx);
             assumed_live(cx);
             open(cx);
             super::hook_stubs::check_loaded_declared(cx);
@@ -563,9 +562,9 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     }
     // A property added to an object through `object` or `any` (`body::expr::added_props`): the
     // `any` slots of object types read std's table of them.
-    if cx.added_props {
-        cx.lazy.live.present |= Construct::AddedProps.bit();
-    }
+    let bit = |on: bool, c: Construct| if on { c.bit() } else { 0 };
+    cx.lazy.live.present |= bit(cx.added_props, Construct::AddedProps);
+    cx.lazy.live.present |= bit(cx.write_refusals, Construct::Refusals);
     if w.async_host {
         let settled = hook_class(cx, hook_index::host_settled);
         live_classes(cx, settled);
@@ -778,7 +777,7 @@ mod roots;
 pub(super) use constructs::def_name;
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use constructs::{mark_hook, too_late, Assumed};
-pub(crate) use extra_keys::has_keyed_types;
+pub(crate) use extra_keys::{has_keyed_types, live_keepers};
 use impls::live_impls;
 use roots::{kind_bit, seed, DYNAMIC};
 #[path = "live_sets.rs"]
@@ -788,8 +787,8 @@ mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
 pub(crate) use units_walk::{
-    forget_walk, prepare_walk, program_walk, std_then_program, units_live_set, walk_base,
-    walk_throws, walks, UnitsWalked,
+    first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
+    walk_base, walk_throws, walks, UnitsWalked,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]

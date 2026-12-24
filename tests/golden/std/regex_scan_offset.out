@@ -1,0 +1,71 @@
+/(?:ms|ns|ps|us|fs)/
+  "ms" true 0 ms@0 <ms>
+  "10 ns" true 3 ns@3 10 <ns>
+  "s" false -1 null s
+  "xs us" true 3 us@3 xs <us>
+  "msns" true 0 ms@0 <ms><ns>
+  "the quick brown fox jumps over ps" true 23 ps@23 the quick brown fox jum<ps> over <ps>
+  "éms" true 1 ms@1 é<ms>
+  "日us" true 1 us@1 日<us>
+  "" false -1 null 
+/(\d+)(ms|ns|ps|us|fs)/
+  "10ms" true 0 10ms@0 <10ms>
+  "é5us" true 1 5us@1 é<5us>
+  "5s 6fs" true 3 6fs@3 5s <6fs>
+/^(?:ms|ns|ps|us|fs)$/
+  "ms" true 0 ms@0 <ms>
+  "xms" false -1 null xms
+/(?:1px|2px|3px|4px|5px);?/
+  "1px" true 0 1px@0 <1px>
+  "px 3px;" true 3 3px;@3 px <3px;>
+  "😀5px" true 2 5px@2 😀<5px>
+/(?:ax|bx|cx|dx|ex)y?/i
+  "AX" true 0 AX@0 <AX>
+  "éBxy" true 1 Bxy@1 é<Bxy>
+  "the quick brown fox jumps over EXY" true 31 EXY@31 the quick brown fox jumps over <EXY>
+/[a-c][ab]\w/
+  "éabA" true 1 abA@1 é<abA>
+  "é-abA" true 2 abA@2 é-<abA>
+  "日本abA" true 2 abA@2 日本<abA>
+  "😀abab" true 2 aba@2 😀<aba>b
+  "ab" false -1 null ab
+  "the quick brown fox jumps over éabA" true 32 abA@32 the quick brown fox jumps over é<abA>
+  "aéabé" false -1 null aéabé
+/[a-c]([ab])+?\w+/
+  "ébΣaÉabA" true 5 abA@5 ébΣaÉ<abA>
+  "éab" false -1 null éab
+  "ééabc" true 2 abc@2 éé<abc>
+/[a-c][ab]/u
+  "😀ab" true 2 ab@2 😀<ab>
+  "é😀cb" true 3 cb@3 é😀<cb>
+/[aé][bc]/
+  "éb" true 0 éb@0 <éb>
+  "ébéc" true 0 éb@0 <éb><éc>
+  "xéxb" false -1 null xéxb
+  "bé" false -1 null bé
+/(?:éa|èa|êa|ëa|ea)/
+  "éa" true 0 éa@0 <éa>
+  "aéa" true 1 éa@1 a<éa>
+  "ça êa" true 3 êa@3 ça <êa>
+  "ea" true 0 ea@0 <ea>
+/[bcd]a\d/
+  "éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéa" false -1 null éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéa
+  "éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaba1" true 80 ba1@80 éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéa<ba1>
+  "éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéca2éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéa" true 31 ca2@31 éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaé<ca2>éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéa
+/[\udc00-\udfff]a/
+  "😀a" true 1 �a@1 �<�a>
+  "x😀a" true 2 �a@2 x�<�a>
+  "😀b 😀a" true 5 �a@5 😀b �<�a>
+/(?:\ude00a|\ude00b|\ude01a|\ude01c|\ude02d)/
+  "😀a" true 1 �a@1 �<�a>
+  "é😁c" true 2 �c@2 é�<�c>
+  "the quick brown fox jumps over 😂d" true 32 �d@32 the quick brown fox jumps over �<�d>
+/(?:xa|ya|za|wa|\ude00a)/
+  "😀a" true 1 �a@1 �<�a>
+  "éxa" true 1 xa@1 é<xa>
+  "😁a" false -1 null 😁a
+/[a\ude00\uffff]b/
+  "😀b" true 1 �b@1 �<�b>
+  "ab" true 0 ab@0 <ab>
+  "x￿b" true 1 ￿b@1 x<￿b>
+  "é😀b" true 2 �b@2 é�<�b>

@@ -63,8 +63,11 @@ impl FnLower<'_, '_> {
         // that leaves it out: `any_call_report`): an error of a class the type holds goes on
         // as one (the callee's own `throw`, in a union with the `any`), any other is reported
         // as uncaught, as in a program whose calls through `any` throw nothing.
-        // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`).
-        let leaves_any = (self.cx.hir.any_calls_throw() || self.cx.hir.proxy_field_errors())
+        // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`), and
+        // what a promise rejects with that is held as an `any` (promise_payloads.rs).
+        let leaves_any = (self.cx.hir.any_calls_throw()
+            || self.cx.hir.proxy_field_errors()
+            || !self.cx.rejecting.is_empty())
             && self.cx.hir.any_impl().is_some()
             && from == self.cx.any_ty();
         let (err, from) = match leaves_any {
