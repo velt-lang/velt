@@ -440,6 +440,7 @@ impl Printer<'_> {
                 let (first, count) = (usize::from(*first), usize::from(*count));
                 format!("{}.{}", self.bracketed(x), &"xyzw"[first..first + count])
             }
+            Expr::Nth(xs) => format!("{}[{}]", self.bracketed(&xs[0]), self.expr(&xs[1])),
             Expr::Load(n, x) => format!("{}({})", self.names.item(Item::Load(*n)), self.expr(x)),
             Expr::Store(n, x) => format!("{}({})", self.names.item(Item::Store(*n)), self.expr(x)),
             Expr::Field(x, s, k) => format!("{}.{}", self.expr(x), self.names.field(*s, *k)),
