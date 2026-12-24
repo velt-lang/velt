@@ -613,6 +613,8 @@ pub(crate) struct Ctx<'m> {
     pub symbol_keys: crate::symbols::KeyNames,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).
     pub matching_context: bool,
+    /// The [`Ctx::match_ty`] being run (`crate::infer`).
+    pub(crate) match_walk: crate::infer::MatchWalk,
     /// Bodies being checked, outermost first (inferring one on it is recursion: `body::returns`).
     pub checking: Vec<DefId>,
     /// Signature comparisons waiting for inferred result types (`body::returns`).
