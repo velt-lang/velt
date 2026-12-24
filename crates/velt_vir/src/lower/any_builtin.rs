@@ -18,7 +18,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 use super::any_member::{ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_ready::Ready;
 use super::FnLower;
-use crate::vir::{self, Operand, Place, Ty};
+use crate::vir::{self, Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// The receiver of std's methods for values of the concrete type `ty`, if it has built-in
@@ -107,6 +107,9 @@ impl FnLower<'_, '_> {
                 }
                 _ => self.builtin_this(data, ty, def),
             };
+            if let (TyKind::Array(e), Some(from)) = (self.cx.kind(ty), new_elements(name)) {
+                self.refuse_elements((argv, argc), from, e, &outp);
+            }
             self.call_builtin(def, &targs, this, (argv, argc), &outp, None);
             self.switch_to(next);
         }
@@ -121,7 +124,63 @@ impl FnLower<'_, '_> {
     }
 }
 
+/// The first argument of the array method `name` that is a new element, for the methods that
+/// convert theirs to the array's element type.
+fn new_elements(name: &str) -> Option<u64> {
+    match name {
+        "push" | "unshift" => Some(0),
+        "splice" => Some(2),
+        _ => None,
+    }
+}
+
 impl FnLower<'_, '_> {
+    /// In a program that takes refused writes (#6622): the arguments of `argv` past the first `from`,
+    /// new elements of an array of `elem`, each converted before std's method runs, which then finds
+    /// a value of the element's own type; one that doesn't convert leaves the slot as `ST_REFUSED`,
+    /// the array as it was. One that is of that type already costs a comparison.
+    fn refuse_elements(
+        &mut self,
+        (argv, argc): (vir::Local, vir::Local),
+        from: u64,
+        elem: TyId,
+        outp: &Place,
+    ) {
+        let converts = self.cx.any_unboxable(elem) && self.cx.any_boxable(elem);
+        if !self.cx.write_refusals() || self.cx.is_dynamic(elem) || !converts {
+            return;
+        }
+        // The types with a descriptor of their own, which `any_holds_own` compares.
+        let own = !matches!(self.cx.kind(elem), TyKind::Option(..) | TyKind::Literal(_))
+            && !self.cx.is_union(elem)
+            && self.any_unboxes_enum(elem).is_none();
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        self.refusing_args((argv, argc), outp, |lw| {
+            let k = lw.temp(Ty::U64);
+            let start = Rvalue::Use(super::cint(from as i128, Ty::U64));
+            lw.assign(Place::local(k), start);
+            lw.count_loop(k, Operand::Copy(Place::local(argc)), |lw, k| {
+                let ap = lw.any_arg_place(argv, k);
+                let done = lw.new_block();
+                if own {
+                    let is = lw.any_holds_own(&ap, any, elem);
+                    let other = lw.new_block();
+                    lw.branch(is, done, other);
+                    lw.switch_to(other);
+                }
+                let held = Place::local(lw.copy_to_temp(Operand::Copy(ap.clone()), avt));
+                // Every argument is still the call's to drop: this one is `undefined` meanwhile.
+                lw.any_nothing_into(hir::Nothing::Undefined, &ap);
+                lw.converting_arg(super::cint(0, Ty::U64), |_| ());
+                let v = lw.any_unbox_written(&held, elem);
+                lw.any_into(v, elem, any, &ap);
+                lw.goto(done);
+                lw.switch_to(done);
+            });
+        });
+    }
+
     /// The `AnyCall` slot body of a `Record<string, V>`: std's methods of a record, the hook
     /// table's `Receiver::Rec` rows (std/lang/record/reflect.velt's `anyRec_<name>`), each called
     /// for the key of std's symbol `record<Name>` (std/lang/hooks/keys.velt: `r[RECORD_SYM_GET](s)`,

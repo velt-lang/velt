@@ -721,7 +721,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(r)));
         self.goto(made);
         self.switch_to(made);
-        if self.cast_error_caught() && self.cx.view_record_value(ty).is_some() {
+        if self.checks_views() && self.cx.view_record_value(ty).is_some() {
             self.record_view_checked(out, p, ty);
         }
         self.goto(done);

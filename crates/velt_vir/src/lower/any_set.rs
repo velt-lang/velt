@@ -105,13 +105,29 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The value of type `t` the `any` at `*v` holds (taken from it), checked.
+    /// The value of type `t` the `any` at `*v` holds (taken from it), checked. In a program that
+    /// takes refused writes, one of another type leaves the slot as [`ST_REFUSED`], the message of
+    /// its `TypeError` in `*v` (#6622).
     pub(super) fn any_set_value(&mut self, v: vir::Local, t: TyId) -> Operand {
         let any = self.cx.any_ty();
         let vp = self.any_out(v);
         let avt = self.cx.ty(any);
-        let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp), avt));
-        self.any_unbox_written(&tmp, t)
+        let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp.clone()), avt));
+        if !self.cx.write_refusals() {
+            return self.any_unbox_written(&tmp, t);
+        }
+        let outer = std::mem::replace(
+            &mut self.cast_fail,
+            super::any_errors::CastFail {
+                msg: Some(vp),
+                status: Some(ST_REFUSED),
+                written: true,
+                ..Default::default()
+            },
+        );
+        let val = self.any_unbox_written(&tmp, t);
+        self.cast_fail = outer;
+        val
     }
 
     /// [`Self::any_set_value`] of a type any_fits.rs takes out of the `any` (`fit_only`); a value

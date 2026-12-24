@@ -99,6 +99,8 @@ impl FnCx<'_, '_> {
     pub(crate) fn note_any_call(&mut self) {
         if !self.cx.scopes[self.module].is_std {
             self.f.any_calls += 1;
+            // An argument that is no value of its parameter's type (#6622), as a write's.
+            self.cx.write_refusals |= self.f.catch_depth > 0;
         }
     }
 
@@ -137,6 +139,16 @@ impl FnCx<'_, '_> {
             || velt_common::std_modules::CAST_CATCH_MODULES.contains(&path)
         {
             self.f.cast_faults += 1;
+        }
+    }
+
+    /// A write through `any` was made here: a value of another type than the member's raises a
+    /// `TypeError` (#6622), a fault like a conversion's. One in a `try` with a `catch` makes the
+    /// write slots hand it back (`Construct::Refusals`) instead of stopping with it.
+    pub(crate) fn note_write_fault(&mut self) {
+        if !self.cx.scopes[self.module].is_std {
+            self.f.cast_faults += 1;
+            self.cx.write_refusals |= self.f.catch_depth > 0;
         }
     }
 

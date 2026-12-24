@@ -144,7 +144,7 @@ impl FnLower<'_, '_> {
                 self.drop_glue(q, t);
             }
         }
-        self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
+        self.cast_returned();
     }
 
     /// As [`Self::any_unbox_try_pass`] for a lookup's key (any_errors.rs `cast_missed`): one that
@@ -170,6 +170,7 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         let glue = match self.keeps_members && self.builds_integers(ty) {
+            _ if self.cast_fail.written => Glue::AnyUnboxTryWritten,
             true => Glue::AnyUnboxTryKept,
             false => Glue::AnyUnboxTry,
         };

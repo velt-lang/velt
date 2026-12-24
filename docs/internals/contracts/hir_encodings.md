@@ -1034,10 +1034,17 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `false` there instead. A key with only a getter refuses a write the same way (#6177). Of type `string`
   it is the message. The test before a typed write is
   `IsFrozen(o, true)`: `false` for a proxy with a `set` trap, which the write then runs. A trap may not
-  answer `true` for another value of a key a frozen target has: Node's `TypeError` too. The code for
-  refusals is in a program whose own code freezes objects or has a key with only a getter
-  (`Construct::Refusals`). A write through a proxy that such a target refuses, or a `set` trap, throws
-  the message std's `proxySetRefused` gives.
+  answer `true` for another value of a key a frozen target has: Node's `TypeError` too. So does a
+  write through `any` of a value that is not one of the member's type, and a call through `any` with
+  an argument that is not one of its parameter's (Velt's own check: Node has no such types). The slot
+  gives back `ST_REFUSED` with the message in the place of the value (of a call: of its result),
+  having dropped the arguments and changed nothing, and the site throws it as a runtime fault of
+  its function (`any_set.rs`, `any_errors.rs` `refusing_args`). An array, a tuple or a record of other
+  element types is still taken as a view, whose values are checked when they are read. The code for
+  refusals is in a program whose own code freezes objects, has a key with only a getter, or writes
+  or calls through `any` in a `try` with a `catch` (`Construct::Refusals`); in another the slot stops
+  the program with the `TypeError`. A write through a proxy that such a target refuses, or a `set`
+  trap, throws the message std's `proxySetRefused` gives.
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
   `Intrinsic::IsFrozen(value)` (additive, tag 231; `(borrow T) -> bool`, `T` an object type):

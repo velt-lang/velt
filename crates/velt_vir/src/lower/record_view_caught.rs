@@ -41,7 +41,7 @@ impl FnLower<'_, '_> {
             return arm;
         };
         let rty = self.sub(recv.ty);
-        if !self.cx.record_view(rty) || !self.cast_error_caught() {
+        if !self.cx.record_view(rty) || !self.checks_views() {
             return arm;
         }
         let any = self.cx.any_ty();

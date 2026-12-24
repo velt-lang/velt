@@ -247,7 +247,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         let v = self.array_view_new(p, ty);
-        if self.cast_error_caught() {
+        if self.checks_views() {
             self.array_view_checked(&v, p, ty);
         }
         self.assign(out.clone(), Rvalue::Use(v));

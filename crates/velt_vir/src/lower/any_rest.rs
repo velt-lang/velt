@@ -45,9 +45,14 @@ impl FnLower<'_, '_> {
                 Ty::U64,
                 Rvalue::Binary(BinOp::Add, k.clone(), cint(from as i128, Ty::U64)),
             );
-            let ap = lw.any_arg_place(argv, i);
+            let ap = lw.any_arg_place(argv, i.clone());
             let avt = lw.cx.ty(any);
             let ap = Place::local(lw.copy_to_temp(vir::Operand::Copy(ap), avt));
+            if lw.cast_fail.args.is_some() {
+                let next = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, i, cint(1, Ty::U64)));
+                let filled = (Place::local(t), elem, k.clone());
+                lw.converting_arg(next, |a| a.rest = Some(filled));
+            }
             // A number in an integer element is taken as a fixed parameter takes it
             // (`any_method_params`).
             let v = match lw.any_exact_args {
