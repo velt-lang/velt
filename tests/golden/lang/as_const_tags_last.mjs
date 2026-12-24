@@ -78,3 +78,27 @@ const part4 = ()=>{
     console.log(all.length, w.t, w2.t);
 };
 part4();
+const part5 = ()=>{
+    const mixed = [
+        "a",
+        {
+            id: 7
+        }
+    ];
+    const id = mixed[1].id;
+    function r(k) {
+        if (k) {
+            return {
+                ok: "y",
+                v: 1
+            };
+        }
+        return {
+            ok: "n",
+            e: "no"
+        };
+    }
+    const x = r(true);
+    console.log(id, mixed[0].toUpperCase(), x.ok === "y" ? x.v : x.e);
+};
+part5();

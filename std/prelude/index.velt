@@ -46,6 +46,7 @@ import "./string";
 import "./string_iterator";
 import "./sync";
 import "./thread_local";
+import "./timer_callback";
 import "./timers";
 import "./type_tests";
 import "./weak";

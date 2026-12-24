@@ -83,7 +83,9 @@ impl FnCx<'_, '_> {
                 h
             }
             // A narrowed module variable or field is read as it is (`mixed_elem`).
-            _ if hint.is_some() && self.as_is_source(e) => self.as_is_expr(e, hint, Want::Move),
+            _ if hint.is_some() && self.as_is_source(e) && !self.names_element_copy(e) => {
+                self.as_is_expr(e, hint, Want::Move)
+            }
             _ => self.expr(e, lit.or(hint), Want::Move),
         };
         let keeps = self.cx.widened(h.ty) != h.ty && !self.widening_expr(e);

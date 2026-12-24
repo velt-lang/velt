@@ -14,9 +14,10 @@
 //! 4. for a value that reaches an error in a way the walk does not see: with every `f32` of the
 //!    program kept, and each one joined with a number read as one; then without the reads, which
 //!    is how a program was checked before there were any;
-//! 5. as the first, and with the literal types of the tags that a test could tell a union apart by
-//!    (`tag_tests`), then of every tag of those names. These come last: a tag of a literal type may
-//!    be what another line of the program can't take.
+//! 5. with the mixed array literals `as const` as tuples, and what the first asks for;
+//! 6. as the first, and with the literal types of the tags that a test could tell a union apart by
+//!    (`tag_tests`), then of every tag of those names, then also with the tuples. These come last: a
+//!    tag of a literal type may be what another line of the program can't take.
 
 use velt_common::Span;
 
@@ -38,8 +39,11 @@ enum Step {
     Flow(Reach),
     All,
     AllAlone,
+    Tuples,
     /// With the tags that are tested, then with every one of a name tested (0, 1).
     Tags(usize),
+    /// With every one of a name tested, and the tuples.
+    TagsAndTuples,
     Done,
 }
 
@@ -57,12 +61,22 @@ pub(crate) struct Retries {
     joined: Vec<Span>,
     /// The places that keep their `f32`s.
     places: Vec<Span>,
+    /// The program has a mixed array literal `as const`.
+    mixed: bool,
+    /// A check with tags has been made.
+    tagged: bool,
+}
+
+/// Did the check that ended in `cx` note anything that a check after it could read otherwise?
+pub(crate) fn may_ask(cx: &Ctx) -> bool {
+    cx.objects.kept_literals.may_ask() || number_reads::noted(cx)
 }
 
 impl Retries {
     /// The check to make after the one that ended in `cx`, with errors: its name, and what it
     /// assumes.
     pub(crate) fn next(&mut self, cx: &mut Ctx) -> Option<(&'static str, Kept)> {
+        self.mixed |= cx.objects.kept_literals.mixed;
         loop {
             match self.step {
                 Step::Asked => {
@@ -102,14 +116,14 @@ impl Retries {
                     }
                 }
                 Step::All => {
-                    self.step = Step::Tags(0);
+                    self.step = Step::Tuples;
                     let joined = !self.joined.is_empty();
                     self.numbers.append(&mut self.joined);
                     if self.places.is_empty() && number_reads::places(cx).is_empty() {
-                        if !joined {
-                            continue;
+                        if joined {
+                            return Some(("round: kept literals", self.kept(&[])));
                         }
-                        return Some(("round: kept literals", self.kept(&[])));
+                        continue;
                     }
                     if !self.numbers.is_empty() {
                         self.step = Step::AllAlone;
@@ -117,14 +131,14 @@ impl Retries {
                     return Some(("round: every f32 kept", self.kept(&[ALL_KEEP_F32S])));
                 }
                 Step::AllAlone => {
-                    self.step = Step::Tags(0);
+                    self.step = Step::Tuples;
                     self.numbers.clear();
                     return Some(("round: every f32 kept", self.kept(&[ALL_KEEP_F32S])));
                 }
                 Step::Tags(i) => {
                     self.step = match i {
                         0 => Step::Tags(1),
-                        _ => Step::Done,
+                        _ => Step::TagsAndTuples,
                     };
                     let tags = std::mem::take(&mut self.tags[i]);
                     if tags.literals.len() > self.asked.literals.len() {
@@ -132,7 +146,24 @@ impl Retries {
                         let guards = std::mem::take(&mut self.asked.guards);
                         self.asked = Kept { guards, ..tags };
                         self.numbers = self.asked_numbers.clone();
+                        self.tagged = true;
                         return Some(("round: tags", self.kept(&[])));
+                    }
+                }
+                Step::TagsAndTuples => {
+                    self.step = Step::Done;
+                    if self.mixed && self.tagged {
+                        let mut kept = self.kept(&[]);
+                        kept.tuples = true;
+                        return Some(("round: tags and tuples as const", kept));
+                    }
+                }
+                Step::Tuples => {
+                    self.step = Step::Tags(0);
+                    if self.mixed {
+                        let mut kept = self.kept(&[]);
+                        kept.tuples = true;
+                        return Some(("round: tuples as const", kept));
                     }
                 }
                 Step::Done => return None,

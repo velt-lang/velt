@@ -1,11 +1,9 @@
 // check: no leaks
 // Writes through `Record<string, unknown>` views of a class instance of values its members may
-// not hold (velt_vir lower/any_try_set.rs): a string of a literal type's (written to the object),
+// not hold (velt_vir lower/any_try_set.rs): a string of a literal type's is written to the object;
 // one that isn't, `null` and `undefined` into a `number` field, `null` and an object literal into
-// a class field, `null` into a `Map` and a function field, a function into one, a method
-// replaced, `constructor`, a `readonly` field, and an index of a typed array. Each fresh view
-// reads back what was written, as in Node; where the object can't hold it, the view became the
-// copy that has it, never a stop.
+// a class field, `null` into a `Map` and a function field, a method replaced, `constructor` and a `readonly` field are each a `TypeError` that leaves the object as
+// it was (Node writes them). So is, for now, an element of a typed array (#924).
 class In {
   v = 1;
 }
@@ -22,39 +20,34 @@ class Q {
   }
 }
 
-function view(): Record<string, unknown> {
-  const x: any = new Q();
-  return x as Record<string, unknown>;
+const x: any = new Q();
+const r = x as Record<string, unknown>;
+
+function write(k: string, v: unknown): void {
+  try {
+    r[k] = v;
+    console.log(k, "written");
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message);
+  }
 }
 
-const xa: any = new Q();
-const a = xa as Record<string, unknown>;
-a.lit = "b";
-const b = view();
-b.lit = "c";
-const c = view();
-c.n = null;
-const d = view();
-d.n = undefined;
-const e = view();
-e.in = null;
-const f = view();
-f.in = { v: 4 };
-const g = view();
-g.m = null;
-const h = view();
-h.f = null;
-const i = view();
-i.f = () => 1;
-const j = view();
-j.meth = () => "new";
-const k = view();
-k["construct" + "or"] = 1;
-const l = view();
-l.ro = 6;
-console.log(xa.lit, a.lit, b.lit, c.n, d.n, e.in, (f.in as any).v, g.m, h.f);
-console.log(typeof i.f, typeof j.meth, k["construct" + "or"], l.ro);
+write("lit", "b");
+write("lit", "c");
+write("n", null);
+write("n", undefined);
+write("in", null);
+write("in", { v: "4" });
+write("m", null);
+write("f", null);
+write("meth", () => "new");
+write("constructor", 1);
+write("ro", 6);
+console.log(x.lit, x.n, x.in.v, x.m.size, x.f(1), x.meth(), x.ro);
 const u: any = new Uint8Array(3);
 const ru = u as Record<string, unknown>;
-ru["0"] = 9;
-console.log(ru["0"]);
+try {
+  ru["0"] = 9;
+} catch (e) {
+  console.log((e as Error).message);
+}

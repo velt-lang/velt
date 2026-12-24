@@ -96,6 +96,38 @@ impl FnCx<'_, '_> {
         self.mk(kind, unit, span)
     }
 
+    /// What is known here about the field path or variable `e`.
+    pub(super) fn facts_about(&mut self, e: &ast::Expr) -> Vec<Fact> {
+        let Some(l) = self.known_token(e) else {
+            return vec![];
+        };
+        let class = self.narrowed_class(l);
+        let kinds = [
+            Fact::NonNull(l),
+            Fact::Excludes(l, hir::Nothing::Null),
+            Fact::Excludes(l, hir::Nothing::Undefined),
+            Fact::NotBool(l, true),
+            Fact::NotBool(l, false),
+            Fact::Members(l, vec![]),
+            Fact::Literals(l, [].into()),
+        ];
+        let facts = kinds.iter().filter_map(|f| self.known_fact(f));
+        facts.chain(class.map(|t| Fact::Class(l, t))).collect()
+    }
+
+    /// The path `target` is, or was written, with the object it is a member of held in a
+    /// temporary, as reading that twice could run a proxy's trap twice (`read_twice`): what is
+    /// known of the member there (`facts`) is known of the path as it is written.
+    pub(super) fn narrow_as(&mut self, target: &ast::Expr, facts: &[Fact]) {
+        if facts.is_empty() {
+            return;
+        }
+        let Some(l) = self.field_token(target) else {
+            return;
+        };
+        facts.iter().for_each(|f| self.narrow(&f.about(l)));
+    }
+
     /// What is known here about the variable or path `f` is about, as a fact of the same kind.
     fn known_fact(&self, f: &Fact) -> Option<Fact> {
         match f {

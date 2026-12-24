@@ -88,8 +88,11 @@ export function transfer(f: usize, glue: usize, hdrPoll: usize): bool {
     (stdUsed("handedRejections") && firstFromState(n))
   ) {
     // The first hand-over: its glue is the node's from now on (the word is read only with the
-    // flag set, so a node never handed over pays no store for it).
-    m.st(x.make(n) + x.X_TRANSFER, glue);
+    // flag set, so a node never handed over pays no store for it, nor one with nothing to
+    // transfer for the block it is in).
+    if (glue !== 0) {
+      m.st(x.make(n) + x.X_TRANSFER, glue);
+    }
     const now = m.load32(n + nd.N_FLAGS);
     if (glue !== 0 && (now & (nd.FINISHED | nd.DELIVERED)) === nd.FINISHED) {
       // Finished before: only its result's transfer is left (`finished` ran at the finish).
@@ -101,6 +104,19 @@ export function transfer(f: usize, glue: usize, hdrPoll: usize): bool {
     al.forget(n);
   }
   return true;
+}
+
+/**
+ * [`transfer`] of node `n`, a promise of this task's, with nothing to transfer: in line for one that
+ * is in no list and stands for no other promise.
+ */
+@inline("always")
+export function handPlain(n: usize): void {
+  if ((m.load32(n + nd.N_FLAGS) & (ls.WAITS | lt.LISTED | al.ALIASED | HANDED_OVER)) === 0) {
+    m.or32(n + nd.N_FLAGS, HANDED_OVER);
+  } else {
+    transfer(n + nd.N_HEAD, 0, fnAddress(nd.nodePoll));
+  }
 }
 
 /**
@@ -168,7 +184,8 @@ function finishedRare(n: usize, fl: u32): void {
   if (w !== 0 && m.ld32(w + t.E_SOLO) === 0) {
     wk.publishPrinted(w);
   }
-  if ((fl & (HANDED_OVER | nd.PANICKED | nd.DETACHED)) === HANDED_OVER) {
+  // (The glue, when there is one, is in the side block: `transfer`.)
+  if ((fl & (HANDED_OVER | x.EXT | nd.PANICKED | nd.DETACHED)) === (HANDED_OVER | x.EXT)) {
     transferResult(n);
   }
 }

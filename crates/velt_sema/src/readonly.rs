@@ -42,6 +42,7 @@ pub(crate) fn erase(
         && cx.brands.is_empty()
         && cx.fn_sites.vars.is_empty()
         && !cx.any_unknown_views
+        && cx.recursive.same.is_empty()
         && cx.fn_sites.rejecting.is_empty()
     {
         return unique_names(named);
@@ -109,8 +110,10 @@ pub(crate) fn erase(
     let mut cands = crate::body::lazy_std::defs_of(cx, crate::units::kind::ENUM);
     cands.extend(crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT));
     cands.sort_unstable();
-    let mut plan =
-        crate::union_layouts::plan(&mut cx.ty, &twins, &mut cache, &cx.defs, &cands, &solved);
+    let same = std::mem::take(&mut cx.recursive.same);
+    let mut plan = crate::union_layouts::plan(
+        &mut cx.ty, &twins, &mut cache, &cx.defs, &cands, &solved, &same,
+    );
     let merged = std::mem::take(&mut plan.merged);
     // So are the orders noted for an object type merged into another.
     let objects: FxHashMap<DefId, DefId> = plan.objects.iter().copied().collect();

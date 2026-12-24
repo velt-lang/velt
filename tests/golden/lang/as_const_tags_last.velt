@@ -54,3 +54,17 @@ const part4 = (): void => {
   console.log(all.length, w.t, w2.t);
 };
 part4();
+// A mixed array literal that has to be a tuple, beside tags that have to be told apart.
+const part5 = (): void => {
+  const mixed = ["a", { id: 7 }] as const;
+  const id: number = mixed[1].id;
+  function r(k: boolean) {
+    if (k) {
+      return { ok: "y" as const, v: 1 };
+    }
+    return { ok: "n" as const, e: "no" };
+  }
+  const x = r(true);
+  console.log(id, mixed[0].toUpperCase(), x.ok === "y" ? x.v : x.e);
+};
+part5();
