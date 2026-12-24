@@ -8,7 +8,7 @@
 //! - it is a variable's first value, every use of which reads a member;
 //! - it is the argument of a function called by name, whose parameter is used so.
 //!
-//! Anywhere else the conversion stops the program with a `TypeError`, as one of a number does.
+//! Nowhere at a type the program spreads (`{ ...v }`, `const { ...r } = v`). Anywhere else the conversion stops the program with a `TypeError`, as one of a number does.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -19,6 +19,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::hir::{
     Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, Stmt, StmtKind,
+    TyId,
 };
 use crate::visit_ref::{self as visit, Visit};
 
@@ -47,7 +48,12 @@ impl Body<'_, '_> {
         };
         let to = matches!(callee, Callee::Intrinsic(Intrinsic::AnyTo));
         let cx = self.cx.filter(|_| to)?;
-        cx.list_view_type(e.ty)?;
+        let t = cx.list_view_type(e.ty)?;
+        // A copy of its members is made of reads: `{ ...v }` of a string has its characters.
+        let copied = |&s: &TyId| cx.ty.opt_payload(s).unwrap_or(s) == t;
+        if cx.object_impls.views.spreads.iter().any(copied) {
+            return None;
+        }
         args.first().map(|a| a.span).filter(|&s| s != Span::DUMMY)
     }
 }
