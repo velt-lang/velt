@@ -1,23 +1,23 @@
 {
   "version": 1,
   "allowNative": [
-    "postgres",
-    "redis",
-    "sqlite"
+    "velt/db/postgres",
+    "velt/db/redis",
+    "velt/db/sqlite"
   ],
   "packages": [
     {
-      "name": "postgres",
+      "name": "velt/db/postgres",
       "version": "0.1.0",
       "source": "path+../../../packages/postgres"
     },
     {
-      "name": "redis",
+      "name": "velt/db/redis",
       "version": "0.1.0",
       "source": "path+../../../packages/redis"
     },
     {
-      "name": "sqlite",
+      "name": "velt/db/sqlite",
       "version": "0.2.0",
       "source": "path+../../../packages/sqlite"
     }

@@ -20,7 +20,7 @@ The goal is that a save that edits the program's own code reaches the running pr
 
 The cold front end is a pure function of the sources, run from scratch per save. Nearly all of
 its work is std and the packages, which do not change during a session: on
-`examples/http_hello.velt` (about 20 lines of program code over std and the `http-server`
+`examples/http_hello.velt` (about 20 lines of program code over std and the `velt/net/http/server`
 package), sema's whole-program passes, `check_bodies` and lowering together take several hundred
 milliseconds per save, while the program's own code is a few functions. `VELT_SEMA_TIMINGS`
 prints sema's time per pass; `velt dev -v` prints the time of each stage of a reload.

@@ -1,7 +1,7 @@
 // Handing the render context to an interface method that an object literal implements (#854):
 // the literal's `render` changes only the context's own `out`, so the call changes nothing
 // captured. Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

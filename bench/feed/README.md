@@ -5,7 +5,7 @@ on a fixed SQLite schema, HS256 auth, byte-exact JSON) as a Velt program, to com
 request costs with other implementations of the same API. The challenge scores how many users
 one vCPU serves, so CPU per request is the number that decides it.
 
-- `velt/server.velt`: the server on the `http-server` and `sqlite` packages, written the way an
+- `velt/server.velt`: the server on the `velt/net/http/server` and `velt/db/sqlite` packages, written the way an
   application would be. It passes the challenge's `test/test.sh`.
 - `measure.py`: runs each server with one worker on a fresh copy of the seed database, loads it
   with wrk per endpoint and for the load test's mix, and reports server CPU per request.
@@ -24,7 +24,7 @@ per-thread read connections, a writer thread with group commit).
 
 Apple M4, macOS, wrk on the same machine, one server worker, best of 5 rounds, 2026-10-13, on the
 runtime of #1060 (merged as 802ba2b83: SQLite rows read without a JSON text round trip). The Velt
-server then ran on the runtime's HTTP server, not the `http-server` package. The machine was
+server then ran on the runtime's HTTP server, not the `velt/net/http/server` package. The machine was
 busy, so only server CPU per request is worth reading, and only to about ±10%.
 
 | test | Rust axum | Velt |

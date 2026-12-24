@@ -1,7 +1,7 @@
 // http_handler_callback_holder_order.velt with an unrelated class declared between `Widget` and
 // `Input`: the types are numbered differently, and the note still names `Input` for both
 // callbacks, not whichever holder the analysis happens to find first.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Widget {
   set: (v: string) => void throws RangeError = (v) => {};

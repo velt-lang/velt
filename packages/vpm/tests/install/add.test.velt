@@ -79,6 +79,21 @@ describe("velt add", () => {
     );
   });
 
+  it("tells an official package's new name when its old one isn't there", async () => {
+    const w = new World();
+    const add = (name: string): Promise<string> => fails(() => latestVersion(w.loc, name));
+    const missing = (
+      name: string,
+    ): string => `package \`${name}\` is not in the registry \`${w.loc.registry}\``;
+    expect(await add("http-server")).toBe(
+      `${missing("http-server")}; Velt's package of that name is now \`velt/net/http/server\``,
+    );
+    expect(await add("sqlite")).toContain("`velt/db/sqlite`");
+    // A registry's own package of the name is that package.
+    await w.publish("sqlite", "1.0.0");
+    expect(await latestVersion(w.loc, "sqlite")).toBe("1.0.0");
+  });
+
   it("pins the package of an archive, downloading it once", async () => {
     plainEnv();
     const w = new World();

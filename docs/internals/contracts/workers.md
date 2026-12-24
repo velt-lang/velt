@@ -32,7 +32,8 @@ that serves through `velt:worker` (packages/http-server's JS-host variant, condi
   object and stamps), `velt_web.mjs` (the core glue every browser build gets), `velt_serve.mjs` (the
   server core below), `velt_modules.mjs` (generated: `export const modules = { ["<module>"]: <its
   default export>, … }` with computed keys, so `__proto__` is a key), the host modules of packages
-  under `hosts/<package>/<path below src/>`, the host package's `entry` under its file name (every
+  under `hosts/<package>/<path below src/>` (`.` for each `/` in the package's name:
+  `hosts/velt.cloudflare/`), the host package's `entry` under its file name (every
   build writes these), each `scaffold` file only when absent (`{{name}}` replaced by the program's
   name: lowercase letters, digits and `-`, at most 63), and `.velt-host`. A build without
   `--release` warns.
@@ -76,7 +77,7 @@ export default {
   request's context as the platform has it; `platform.waitUntil(p)` (optional) keeps the
   request's handler alive after its answer, for platforms that end it with the answer.
   `platform.remoteAddr` (optional) is the client's address as the platform gives it (a host name
-  or `host:port`; host-cloudflare's: `cf-connecting-ip`), which `velt:worker`.`remoteAddr` reports.
+  or `host:port`; velt/cloudflare/host's: `cf-connecting-ip`), which `velt:worker`.`remoteAddr` reports.
   `modules` maps each package host module's name to its file's default export, a function
   called once per instance with `host`, whose properties are those of the `context` of the
   request whose context runs the program now (packages/host-cloudflare's: `host.env`,
@@ -112,7 +113,7 @@ export default {
   (`loadVelt`'s `setTimer`): the newest request not answered yet, else the newest request; it moves
   when that changes (its timeout is cleared in the pump that set it), and a turn asking for the same
   deadline keeps it. A queued request whose client went away (`request.signal`, which Workers abort
-  only with the compatibility flag `enable_request_signal`, set by host-cloudflare's scaffolded
+  only with the compatibility flag `enable_request_signal`, set by velt/cloudflare/host's scaffolded
   `wrangler.toml`) leaves the queue and is answered 499.
 - A pump runs its jobs in order without waiting for their I/O (a read waiting for the client, a
   write under backpressure): it lives while one is in flight, and a timer it holds or an answer

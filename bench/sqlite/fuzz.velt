@@ -9,8 +9,8 @@
 //        fuzz <seed> 0 <sql>...         both engines' rows of these queries on the seed's data
 // Env: SQLITE3 (default /usr/bin/sqlite3).
 
-import { open } from "sqlite";
-import { openDatabase, Database, BLOB, REAL, quote } from "sqlite/engine";
+import { open } from "velt/db/sqlite";
+import { openDatabase, Database, BLOB, REAL, quote } from "velt/db/sqlite/engine";
 import { hexEncode } from "velt/encoding";
 import { args } from "velt/process";
 import { tmpdir } from "velt/os";

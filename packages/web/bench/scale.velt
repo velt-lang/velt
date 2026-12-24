@@ -1,6 +1,6 @@
 // A request's cost must not grow with the number of routes: `velt run --release bench/scale.velt 3`
 // and `… 3000`, then compare the requests per second. A captured table would be copied per request.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { App } from "../src/lib";
 
 type Vars = { user: string };

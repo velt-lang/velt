@@ -1,4 +1,4 @@
-// Times a `velt build --host host-cloudflare` directory under node
+// Times a `velt build --host velt/cloudflare/host` directory under node
 // (crates/veltc/tests/workerd.rs): `node cpu.mjs <worker dir> <requests>` imports its `worker.mjs`
 // as Workers do (the `.wasm` import is the compiled module) and prints one JSON object: `startup`,
 // the CPU milliseconds (process.cpuUsage, user and system, all of node's threads) from importing it

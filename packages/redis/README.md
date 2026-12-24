@@ -1,6 +1,6 @@
-# redis
+# velt/db/redis
 
-`import { connect, subscribe, psubscribe, RedisClient, RedisError, ZMember } from "redis"`. A
+`import { connect, subscribe, psubscribe, RedisClient, RedisError, ZMember } from "velt/db/redis"`. A
 Redis client close to ioredis, written in Velt on `velt/net`, with no native code: strings with expiry, counters, hashes, lists, sets, sorted sets,
 pipelines, `MULTI`/`EXEC` transactions and pub/sub, over `redis://` or `rediss://` (TLS). One
 `RedisClient` is one multiplexed connection: commands from any number of tasks are pipelined on
@@ -10,12 +10,12 @@ it in order, so it already works as a connection pool (there is no separate `cre
 // package.velt
 dependencies: {
   // From the Velt repository (there is no public registry yet):
-  redis: {
+  "velt/db/redis": {
     git: "https://github.com/velt-lang/velt",
     branch: "main",
     path: "packages/redis",
   },
-  // Or a checkout: redis: { path: "../velt/packages/redis" },
+  // Or a checkout: "velt/db/redis": { path: "../velt/packages/redis" },
 },
 ```
 
@@ -72,7 +72,7 @@ The full guide: https://veltlang.com/docs/packages/redis/.
   (`"ECONNREFUSED"`, `"ECONNRESET"`, `"ETIMEDOUT"`, `"EINVAL"` for a bad URL or argument).
 
 ```ts
-import { connect, subscribe } from "redis";
+import { connect, subscribe } from "velt/db/redis";
 
 async function main() {
   const redis = await connect("redis://127.0.0.1:6379/0");

@@ -5,8 +5,8 @@
 // `point`). Usage: engine [feed|post|both|scan|point] [rounds]. `scan` reads all 2000 posts into
 // structs per round, `point` one post by its rowid (10 a round).
 
-import { open } from "sqlite";
-import { openDatabase } from "sqlite/engine";
+import { open } from "velt/db/sqlite";
+import { openDatabase } from "velt/db/sqlite/engine";
 import { args } from "velt/process";
 import { tmpdir } from "velt/os";
 import { removeSync } from "velt/fs";

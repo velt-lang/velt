@@ -10,7 +10,7 @@ import { line } from "../terminal/style";
 import { compilerPath } from "../toolchain/compiler";
 import { ServerArgs } from "../args/server_address";
 import { shareDir } from "../toolchain/share";
-import { HttpServer, serve } from "http-server";
+import { HttpServer, serve } from "velt/net/http/server";
 import { readFileBytesSync, readFileSync, writeFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { exec, execSync } from "velt/process/child";

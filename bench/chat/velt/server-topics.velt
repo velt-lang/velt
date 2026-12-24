@@ -4,13 +4,13 @@
 // Usage: server [port]; env PORT, HOST (127.0.0.1), DB (chat.db), TLS_CERT and TLS_KEY (PEM
 // files: serve HTTPS/WSS instead of HTTP/WS when both are set).
 
-import { serve, HttpServeOptions } from "http-server";
+import { serve, HttpServeOptions } from "velt/net/http/server";
 import { TlsListenOptions } from "velt/net";
 import { WebSocket, WsMessage, publish } from "velt/net/websocket";
-import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { isWebSocketRequest, upgradeWebSocket } from "velt/net/http/server/websocket";
 import { hmacSha256 } from "velt/crypto";
 import { hexEncode, utf8Encode } from "velt/encoding";
-import { open, Database } from "sqlite";
+import { open, Database } from "velt/db/sqlite";
 import { args } from "velt/process";
 import { existsSync, readFileSync, removeSync } from "velt/fs";
 

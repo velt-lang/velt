@@ -1,7 +1,7 @@
 import type { Package } from "velt/package";
 
 export const pkg: Package = {
-  name: "redis",
+  name: "velt/db/redis",
   version: "0.1.0",
   description: "A Redis client (RESP2, multiplexed): commands, pipelines, transactions, pub/sub",
 };

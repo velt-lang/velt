@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Programs for the compile cost of the check of stores by key (#854): N classes and N function
 values, as `crates/velt_sema/tests/scaling.rs` generates them, with the HTTP server's `serve` as the
-crossing. Compile with `velt check` from a directory whose package depends on `http-server`
+crossing. Compile with `velt check` from a directory whose package depends on `velt/net/http/server`
 (tests/golden/lang/errors/http_server has one).
 
     gen.py <shape> <n> <c> > program.velt
@@ -125,7 +125,7 @@ def program(shape, n, c):
         "L": lambda: latent_shape(n, c),
     }.get(shape, lambda: store_shape(shape, n, c))()
     return "\n".join(
-        ['import { serve } from "http-server";', "class App { plugins: string[] = []; }"]
+        ['import { serve } from "velt/net/http/server";', "class App { plugins: string[] = []; }"]
         + body
         + [
             "async function main() {",

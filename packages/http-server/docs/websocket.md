@@ -1,6 +1,6 @@
-# `http-server/websocket`
+# `velt/net/http/server/websocket`
 
-`import { isWebSocketRequest, upgradeWebSocket, acceptWebSocket } from "http-server/websocket"`.
+`import { isWebSocketRequest, upgradeWebSocket, acceptWebSocket } from "velt/net/http/server/websocket"`.
 Accepting WebSockets (RFC 6455) on the server: each is a
 [velt/net/websocket](https://veltlang.com/docs/std/net/websocket/) `WebSocket` (sending, receiving, topics) once
 its handshake is answered, over an HTTP/1.1 `Upgrade`
@@ -33,9 +33,9 @@ ends the program, as an uncaught error does in Node, so it closes its sockets to
 A chat room: every message a client sends goes to everyone else in the room.
 
 ```ts
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { WebSocket } from "velt/net/websocket";
-import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { isWebSocketRequest, upgradeWebSocket } from "velt/net/http/server/websocket";
 
 async function member(ws: WebSocket): Promise<void> {
   await ws.subscribe("room");

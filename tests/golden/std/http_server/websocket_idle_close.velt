@@ -7,8 +7,8 @@
 // no pings the answering client is closed too, with no idle timeout the silent one is pinged
 // and stays open, with both off it is neither. The test runs on the close events, not on
 // sleeps: once the silent client is closed, the others must still answer.
-import { serve } from "http-server";
-import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { serve } from "velt/net/http/server";
+import { isWebSocketRequest, upgradeWebSocket } from "velt/net/http/server/websocket";
 import { connectWebSocket, WebSocket } from "velt/net/websocket";
 import { connect, TcpStream } from "velt/net";
 import { utf8Decode, utf8Encode } from "velt/encoding";

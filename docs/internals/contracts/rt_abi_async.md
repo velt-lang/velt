@@ -1196,10 +1196,10 @@ No callbacks are stored (§13.5).
 ### 14.10 HTML escaping, databases and HTTP
 
 These have no runtime functions. `escapeHtml` and std/jsx's escaping are Velt code
-(`std/text/html.velt`). The SQLite, Redis and PostgreSQL clients are packages: `sqlite`
+(`std/text/html.velt`). The SQLite, Redis and PostgreSQL clients are packages: `velt/db/sqlite`
 (`packages/sqlite`, which calls SQLite through `declare c`,
-[c-ffi.md](../design/c-ffi.md)), `redis` (`packages/redis`, plain Velt on `velt/net`) and
-`postgres` (`packages/postgres`, plain Velt on `velt/net` and its TLS client). The HTTP server
+[c-ffi.md](../design/c-ffi.md)), `velt/db/redis` (`packages/redis`, plain Velt on `velt/net`) and
+`velt/db/postgres` (`packages/postgres`, plain Velt on `velt/net` and its TLS client). The HTTP server
 and client are Velt code (§7).
 
 ### 14.11 Fast random numbers

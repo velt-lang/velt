@@ -105,6 +105,9 @@ describe("resolution", () => {
     expect(await w.error(`nope: "1"`)).toBe(
       `package \`nope\` is not in the registry \`${w.loc.registry}\` (required by app 0.1.0)`,
     );
+    expect(await w.error(`redis: "0.1"`)).toContain(
+      "(required by app 0.1.0); Velt's package of that name is now `velt/db/redis`",
+    );
     expect(await w.error(`b: "^3"`)).toBe(
       "no version of `b` matches `b ^3` (required by app 0.1.0); available: 1.0.0, 2.0.0",
     );

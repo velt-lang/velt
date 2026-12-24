@@ -23,7 +23,9 @@ use worker_size::within_budget;
 const TRIPLE: &str = "wasm32-unknown-unknown";
 
 /// The host package the fixtures depend on (copied beside them).
-const HOST: &str = "host-cloudflare";
+const HOST: &str = "velt/cloudflare/host";
+/// Its folder below `packages/`, and beside the fixtures.
+const HOST_DIR: &str = "host-cloudflare";
 
 /// The most a release Worker of `hello.velt` may weigh, its files gzipped one by one (what
 /// Cloudflare's limit measures, 3 MB on the Free plan): 1.5 times its 59,872 bytes.
@@ -47,7 +49,7 @@ fn fixtures(name: &str) -> Option<(PathBuf, PathBuf)> {
         work_dir::work_dir(&root, "workers-work").join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     copy_dir(&root.join("crates/veltc/tests/workers"), &work);
-    copy_dir(&root.join("packages").join(HOST), &work.join(HOST));
+    copy_dir(&root.join("packages").join(HOST_DIR), &work.join(HOST_DIR));
     // packages/http-server's sources (not its build output or tests).
     let server = root.join("packages/http-server");
     std::fs::create_dir_all(work.join("http-server")).expect("http-server dir");
@@ -209,7 +211,7 @@ fn a_host_module_nothing_provides_is_an_error() {
     assert!(!o.status.success(), "{err}");
     assert!(
         err.contains(
-            "the `--host host-cloudflare` build has no JavaScript for host module `nowhere`"
+            "the `--host velt/cloudflare/host` build has no JavaScript for host module `nowhere`"
         ) && err.contains("missing.velt:4:")
             && err.contains("list it in `single`'s package.velt"),
         "{err}"
@@ -246,7 +248,7 @@ fn host_option_errors() {
         (
             &dir,
             &["build", "--host", HOST, "--target", "wasm32-wasip1", "hello.velt"][..],
-            "`--host host-cloudflare` builds for `wasm32-unknown-unknown`: leave out `--target wasm32-wasip1`",
+            "`--host velt/cloudflare/host` builds for `wasm32-unknown-unknown`: leave out `--target wasm32-wasip1`",
         ),
         (&dir, &["build", "--host", "nope", "hello.velt"], "no package `nope` among the build's dependencies"),
         (&dir, &["build", "--host", "single", "hello.velt"], "package `single` is not a host package"),

@@ -5,7 +5,7 @@ not supported (["What SQL runs"](#what-sql-runs)). The design is
 [sqlite-engine.md](../../../docs/internals/design/sqlite-engine.md); the work is tracked in
 [#1726](https://github.com/velt-lang/velt/issues/1726).
 
-`import { openDatabase, Database, Statement, SqliteError } from "sqlite/engine"`. Queries
+`import { openDatabase, Database, Statement, SqliteError } from "velt/db/sqlite/engine"`. Queries
 over a SQLite database file, with no C library: the file format, the SQL parser, the planner
 and the execution are Velt (`src/engine/`: `format`, `cursor` and `btree_*`, `schema/*`,
 `sql/*`, `exec/*`). Answers are
@@ -23,7 +23,7 @@ for its bare columns.
 - `Database.prepare(sql): Statement` parses and plans one SELECT (a trailing `;` is fine).
   Plans are cached by their text (the 200 used last), so preparing the same SQL again is a
   lookup. SQL the engine can't run fails here with a message naming it.
-- `Statement`, as in the driver (`sqlite`): `all<T>(): T[]`, `get<T>(): T | null` (stops after the first
+- `Statement`, as in the driver (`velt/db/sqlite`): `all<T>(): T[]`, `get<T>(): T | null` (stops after the first
   row), `allWith<T>(params)`, `getWith<T>(params)`; also `columns(): string[]` and
   `values()` / `valuesWith(params)`, every value as a `Val` (`src/engine/exec/value/val.velt`),
   `columns().length` a row; `plan(): string[]`, how each FROM item is read, in the words of
@@ -45,8 +45,8 @@ for its bare columns.
   (`no such column: x`, `misuse of aggregate: count()`).
 
 ```ts
-import { open } from "sqlite";
-import { openDatabase } from "sqlite/engine";
+import { open } from "velt/db/sqlite";
+import { openDatabase } from "velt/db/sqlite/engine";
 
 struct Post {
   id: i64;

@@ -1,5 +1,5 @@
 // A counter in a desktop window: `velt run` on Linux with an X server (packages/gui).
-import { App } from "gui";
+import { App } from "velt/gui";
 import { count } from "./counter";
 
 async function main() {

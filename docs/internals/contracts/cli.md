@@ -860,7 +860,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   and a test. `cli`: std/cli argument parsing, subcommands, `--help`, usage errors → exit 2. `api`:
   JSON HTTP API (routes, validation, `ApiError` subclasses → status codes, `shared<Mutex<…>>`
   state), tests with `fetch` against a server on port 0. `websocket`: chat server + terminal
-  client (`serve`/`connect`). `api` and `websocket` depend on the `http-server` package as a git
+  client (`serve`/`connect`). `api` and `websocket` depend on the `velt/net/http/server` package as a git
   dependency on the Velt repository, at the toolchain's release tag (on `main` for a toolchain
   built from another commit). `lib`: `src/lib.velt` exports with `/** */` doc comments for `velt
   doc`, and a manifest with a `description` to edit. Templates are in the toolchain's

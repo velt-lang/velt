@@ -15,8 +15,8 @@ use crate::hir::{self, DefId, TyId, TyKind};
 /// ([`super::class_methods`]). A dependency package's definitions are live, as std's,
 /// once live code reaches them (they are checked whole either way), but for the functions C calls
 /// (`@export`), which lowering builds whatever the program calls: so what a package can do and
-/// the program never asks of it (`http-server`'s TLS server for options without `tls`) loads no
-/// std module.
+/// the program never asks of it (`velt/net/http/server`'s TLS server for options without `tls`)
+/// loads no std module.
 pub(super) fn seed(cx: &mut Ctx) {
     let from = std::mem::replace(&mut cx.lazy.live.seeded, cx.info.len());
     // Generated code may add methods.

@@ -1,7 +1,7 @@
 // A store by key through an optional interface value (`const o: any = this.peer`, with
 // `peer: Holder | null`) feeds the field of the class implementing the interface (#854), so a
 // change to that field through the handler's object is an error.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

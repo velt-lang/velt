@@ -2,7 +2,7 @@
 // resource (its fetched body's connection) without `clone()`: capturing one is refused, and the
 // error names `Response`, not a type inside it the program cannot change (std/net/http/fetch
 // response_cell.velt).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 async function main() {
   const r = new Response("x");

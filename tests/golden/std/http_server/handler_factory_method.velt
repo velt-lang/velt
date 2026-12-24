@@ -1,6 +1,6 @@
 // A handler may change what a captured factory's method makes (#854): `fac.make()` returns a new
 // object, so `c.n++` changes nothing captured.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Ctx {
   n: number = 0;

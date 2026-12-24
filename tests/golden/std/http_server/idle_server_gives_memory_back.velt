@@ -9,7 +9,7 @@
 // the allocator give the emptied pages back to the system (std/lang/hooks/sched_trim.velt).
 // Linux only: the figure is the process's anonymous resident pages there; other systems count
 // memory given back this way differently.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { connect, TcpStream } from "velt/net";
 import { platform } from "velt/os";
 import { delay } from "velt/time";

@@ -3,7 +3,7 @@
 // unless the registry is open. The server speaks plain HTTP: beyond this machine it belongs behind a
 // TLS reverse proxy, so that no token travels where others can read it.
 
-import { HttpServer, serve } from "http-server";
+import { HttpServer, serve } from "velt/net/http/server";
 import { joinName, Registry, RegistryLimits } from "registry-core";
 import { absolute, VpmError } from "vpm";
 import { FolderAuth } from "./folder_auth";

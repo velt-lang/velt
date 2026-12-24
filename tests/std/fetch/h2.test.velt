@@ -1,7 +1,7 @@
 // `fetch` over HTTP/2: ALPN "h2" on https, one connection shared by concurrent requests
 // (multiplexing), bodies both ways larger than the windows, redirects, compressed bodies, an
 // abort, and HTTP/1.1 for a server that does not offer HTTP/2.
-import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
 import { AbortController, timeout } from "velt/task";
 import { describe, expect, it } from "velt/test";
 import { delay } from "velt/time";

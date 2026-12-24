@@ -6,7 +6,7 @@
 // `any` and called (`const f = r.run; f(app)`), also one of an object a converted value holds
 // (`const f = h.inner.run; f(app, 1)`). Each change goes to the request's copy, where Node
 // changes the shared object, so each is an error.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

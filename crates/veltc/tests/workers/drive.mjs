@@ -1,4 +1,4 @@
-// Drives a `velt build --host host-cloudflare` directory under node as Workers run it
+// Drives a `velt build --host velt/cloudflare/host` directory under node as Workers run it
 // (crates/veltc/tests/workers.rs): `node drive.mjs <worker dir> <scenario>` imports the
 // directory's `worker.mjs` (its `.wasm` import is the compiled module, as on Workers), sends the
 // scenario's `Request`s to its `fetch` with a fake `env` and a `ctx` that records `waitUntil`,

@@ -1,21 +1,21 @@
-# cloudflare
+# velt/cloudflare
 
 Cloudflare's bindings for Velt programs on [Workers](https://developers.cloudflare.com/workers/):
 [R2](https://developers.cloudflare.com/r2/), [D1](https://developers.cloudflare.com/d1/),
 [KV](https://developers.cloudflare.com/kv/), the
 [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) and
 [Durable Object](https://developers.cloudflare.com/durable-objects/) stubs, shaped like the Workers
-API. Use it with [host-cloudflare](../host-cloudflare/README.md):
+API. Use it with [velt/cloudflare/host](../host-cloudflare/README.md):
 
 ```sh
-velt add cloudflare host-cloudflare
-velt build --release --host host-cloudflare
+velt add velt/cloudflare velt/cloudflare/host
+velt build --release --host velt/cloudflare/host
 ```
 
 A binding is named as in the Worker's env (`binding = "BUCKET"` in `wrangler.toml`):
 
 ```ts ignore
-import { caches, d1Database, durableObjectNamespace, kvNamespace, r2Bucket } from "cloudflare";
+import { caches, d1Database, durableObjectNamespace, kvNamespace, r2Bucket } from "velt/cloudflare";
 
 const bucket = r2Bucket("BUCKET");
 const db = d1Database("DB");

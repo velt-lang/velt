@@ -5,7 +5,7 @@
 import { HostRef } from "velt/host";
 import { IoError } from "velt/io";
 import { BodyStream } from "velt/net/http";
-import { r2Info, r2Read } from "./host";
+import { r2Info, r2Read } from "./host_functions";
 import { R2Object, R2ObjectInfo } from "./r2_object";
 
 /** An object and its body (Cloudflare's `R2ObjectBody`): what `get` gives. */

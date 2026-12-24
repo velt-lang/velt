@@ -1,7 +1,7 @@
 // Array views whose helpers are shared by shape in debug builds (shape-sharing.md): a reload
 // that adds an element type and edits the handler gives the new version's dictionaries to the
 // shared code, swapped in or restarted.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 type A = { a: number; b: string };
 type B = { c: string; d: number };

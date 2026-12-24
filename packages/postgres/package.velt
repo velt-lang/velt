@@ -1,7 +1,7 @@
 import type { Package } from "velt/package";
 
 export const pkg: Package = {
-  name: "postgres",
+  name: "velt/db/postgres",
   version: "0.1.0",
   description:
     "A PostgreSQL client (the wire protocol in Velt): connections, a pool, transactions, COPY, batches",

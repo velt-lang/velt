@@ -32,11 +32,11 @@ const res = await fetch(`http://127.0.0.1:${port}/health`, { redirect: "manual" 
 ```
 
 can never take that path, but the checker sees one `fetch` function, and the call of the TLS
-client in it is live. The same holds for `http-server`'s `serve`, which binds with `listenTls`
+client in it is live. The same holds for `velt/net/http/server`'s `serve`, which binds with `listenTls`
 when its options carry `tls`:
 
 ```ts
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 const server = await serve({ port: 8080 }, (req: Request) => new Response("hi"));
 ```

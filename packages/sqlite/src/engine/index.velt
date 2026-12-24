@@ -2,7 +2,7 @@
 // file's bytes, with the statement API of the driver. Read-only for now: SELECT with joins,
 // subqueries, CTEs, aggregates and compound selects.
 //
-//   import { openDatabase } from "sqlite/engine";
+//   import { openDatabase } from "velt/db/sqlite/engine";
 //   const db = openDatabase("app.db");
 //   const users: User[] = db.prepare("SELECT id, name FROM users").all();
 

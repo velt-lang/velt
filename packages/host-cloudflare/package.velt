@@ -1,9 +1,9 @@
 import type { Package } from "velt/package";
 
 export const pkg: Package = {
-  name: "host-cloudflare",
+  name: "velt/cloudflare/host",
   version: "0.1.0",
-  description: "Runs Velt programs on Cloudflare Workers: `velt build --host host-cloudflare`",
+  description: "Runs Velt programs on Cloudflare Workers: `velt build --host velt/cloudflare/host`",
   host: {
     target: "wasm32-unknown-unknown",
     condition: "workers",

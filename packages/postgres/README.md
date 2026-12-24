@@ -1,6 +1,6 @@
-# postgres
+# velt/db/postgres
 
-`import { connect, createPool, Client, Pool, PgError } from "postgres"`. A PostgreSQL client
+`import { connect, createPool, Client, Pool, PgError } from "velt/db/postgres"`. A PostgreSQL client
 written in plain Velt on `velt/net`, with an API close to node-postgres. Every call that talks to
 the server is async.
 
@@ -8,12 +8,12 @@ the server is async.
 // package.velt
 dependencies: {
   // From the Velt repository (there is no public registry yet):
-  postgres: {
+  "velt/db/postgres": {
     git: "https://github.com/velt-lang/velt",
     branch: "main",
     path: "packages/postgres",
   },
-  // Or a checkout: postgres: { path: "../velt/packages/postgres" },
+  // Or a checkout: "velt/db/postgres": { path: "../velt/packages/postgres" },
 },
 ```
 
@@ -138,7 +138,7 @@ The full guide: https://veltlang.com/docs/packages/postgres/.
   socket options, and a socket made in Velt with `declare c` can't become a `TcpStream`.
 
 ```ts
-import { connect, createPool } from "postgres";
+import { connect, createPool } from "velt/db/postgres";
 
 class User {
   id: i64;
@@ -185,7 +185,7 @@ an open `COPY`'s reader or writer then fails with `"ECONNRESET"`.
 
 A task that stops waiting (`timeout`, a lost `Promise.race`) is not dropped in Velt: its statement,
 or `pool.transaction`'s body, runs on to its end, and the connection goes back then. A task that
-panics under `catchPanic` (what `http-server` does with a handler that panics) is abandoned with
+panics under `catchPanic` (what `velt/net/http/server` does with a handler that panics) is abandoned with
 nothing it held dropped, so a connection it held, from `pool.connect()`, `pool.transaction` or a
 one-statement call, never goes back: the pool has one connection less until `end()`. Should the
 runtime drop a task (nothing does today), its values are dropped and neither its `catch` nor its

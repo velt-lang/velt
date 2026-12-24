@@ -2,7 +2,7 @@
 // nested object (`plugin.server?.setup?.(ctx)`), as SSR renderers call them (#854): every function
 // that can be stored there is the program's, and none changes what the render context holds,
 // so its own `out` stays the request's. Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

@@ -8,6 +8,6 @@ export const pkg: Package = {
   dependencies: {
     probe: { path: "../probe" },
     // packages/host-cloudflare, copied beside the fixtures by the test.
-    "host-cloudflare": { path: "../host-cloudflare" },
+    "velt/cloudflare/host": { path: "../host-cloudflare" },
   },
 };

@@ -1,6 +1,6 @@
 # Database clients — Velt vs Node and Rust
 
-Inserts and queries per second through Velt's `sqlite`, `redis` and `postgres` packages
+Inserts and queries per second through Velt's `velt/db/sqlite`, `velt/db/redis` and `velt/db/postgres` packages
 (`packages/`, path dependencies of `velt/package.velt`),
 against the usual Node drivers (`better-sqlite3`, `ioredis`, `pg`) and Rust crates (`rusqlite`,
 `redis`, `tokio-postgres` + `deadpool-postgres`). Run everything with `bench/db/run.sh` (see

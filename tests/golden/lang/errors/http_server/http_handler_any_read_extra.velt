@@ -1,5 +1,5 @@
 // A function read from an `any` and given more arguments than it has parameters (#854).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = [];

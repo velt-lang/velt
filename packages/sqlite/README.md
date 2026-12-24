@@ -1,20 +1,20 @@
-# sqlite
+# velt/db/sqlite
 
-`import { open, Database, Statement, SqliteError } from "sqlite"`. The real SQLite engine,
+`import { open, Database, Statement, SqliteError } from "velt/db/sqlite"`. The real SQLite engine,
 called through `declare c` from plain Velt, with an API close to better-sqlite3. The package also
-holds a SQLite engine written in Velt, `sqlite/engine`, which reads databases
+holds a SQLite engine written in Velt, `velt/db/sqlite/engine`, which reads databases
 ([docs/engine.md](docs/engine.md)).
 
 ```ts ignore
 // package.velt
 dependencies: {
   // From the Velt repository (there is no public registry yet):
-  sqlite: {
+  "velt/db/sqlite": {
     git: "https://github.com/velt-lang/velt",
     branch: "main",
     path: "packages/sqlite",
   },
-  // Or a checkout: sqlite: { path: "../velt/packages/sqlite" },
+  // Or a checkout: "velt/db/sqlite": { path: "../velt/packages/sqlite" },
 },
 ```
 
@@ -70,7 +70,7 @@ pool and back would cost. Run a long query inside `spawn(...)`.
   `"SQLITE_MISUSE"` (closed handle, several statements passed to `prepare`).
 
 ```ts
-import { open } from "sqlite";
+import { open } from "velt/db/sqlite";
 
 class User {
   id: i64;

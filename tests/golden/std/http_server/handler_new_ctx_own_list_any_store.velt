@@ -2,7 +2,7 @@
 // library's proxy `set` trap makes) reaches only objects converted to `any` (#854): `RenderCtx`
 // never is, so its own `out` stays the request's, and `ctx.out.push(…)` changes nothing
 // captured. Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

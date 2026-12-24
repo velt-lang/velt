@@ -5,7 +5,7 @@
 // is an error, and so are a package's function in a route table and a generic function stored
 // as a value of a concrete type. A function value that only reads what it is given compiles
 // (`show`).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { touch } from "effects-helpers";
 
 class Counter {

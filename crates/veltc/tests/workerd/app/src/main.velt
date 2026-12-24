@@ -6,8 +6,8 @@
 import { utf8Encode } from "velt/encoding";
 import { IoError } from "velt/io";
 import { BodyStream } from "velt/net/http";
-import { serve } from "http-server";
-import { caches, d1Database, durableObjectNamespace, kvNamespace, r2Bucket } from "cloudflare";
+import { serve } from "velt/net/http/server";
+import { caches, d1Database, durableObjectNamespace, kvNamespace, r2Bucket } from "velt/cloudflare";
 
 class Oops extends Error {}
 

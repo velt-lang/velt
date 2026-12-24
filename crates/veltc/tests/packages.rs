@@ -493,14 +493,14 @@ fn a_closed_redis_client_lets_the_program_end() {
     std::fs::write(
         app.join("package.velt"),
         format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"app\",\n  version: \"0.1.0\",\n  allowNative: [\"redis\"],\n  dependencies: {{ redis: {{ path: \"{dep}\" }} }},\n}};\n"
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"app\",\n  version: \"0.1.0\",\n  allowNative: [\"velt/db/redis\"],\n  dependencies: {{ \"velt/db/redis\": {{ path: \"{dep}\" }} }},\n}};\n"
         ),
     )
     .unwrap();
     std::fs::write(
         app.join("src/main.velt"),
         format!(
-            "import {{ connect }} from \"redis\";\n\nasync function main() {{\n  const c = await connect(\"redis://127.0.0.1:{port}\");\n  console.log(await c.ping());\n  c.close();\n  console.log(\"closed\");\n}}\n"
+            "import {{ connect }} from \"velt/db/redis\";\n\nasync function main() {{\n  const c = await connect(\"redis://127.0.0.1:{port}\");\n  console.log(await c.ping());\n  c.close();\n  console.log(\"closed\");\n}}\n"
         ),
     )
     .unwrap();

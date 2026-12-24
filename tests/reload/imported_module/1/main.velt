@@ -1,4 +1,4 @@
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { greeting } from "./greeting";
 
 async function main() {

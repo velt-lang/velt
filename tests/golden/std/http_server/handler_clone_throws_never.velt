@@ -1,7 +1,7 @@
 // check: no leaks
 // A handler that captures a resource runs on a copy of it on each worker, made by the resource's
 // `clone()`: one that says it throws nothing (`throws never`) counts, as one without a clause does.
-import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
 
 class Handle {
   constructor(public id: number) {}

@@ -1,7 +1,7 @@
 // A generic function stored as a value of a concrete function type (`popAll<T>` in a
 // `Map<string, (xs: string[], v: string) => void>`) is among what a call through that type may
 // run (#854): its `T[]` unifies with `string[]`, and it changes the captured list.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

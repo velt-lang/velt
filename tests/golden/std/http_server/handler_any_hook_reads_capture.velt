@@ -4,7 +4,7 @@
 // http-server package's own two-argument handlers (`(hreq, out) => …`) are made as their own
 // types and are never in `hooks`, so they are not among what the call may run. Prints what
 // Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = ["a", "b"];

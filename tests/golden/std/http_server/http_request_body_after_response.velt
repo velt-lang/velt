@@ -3,7 +3,7 @@
 // request's body on the connection. The panic ends that promise only: the next request's body comes
 // back whole, and the server keeps serving.
 import { connect } from "velt/net";
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { channel } from "velt/sync";
 
 /// One turn of the event loop.

@@ -1,7 +1,7 @@
 # `serveHttp`: the server's lower-level API
 
 `import { serveHttp, HttpRequest, HttpResponse, HttpServer, HttpStream, EventStream } from
-"http-server"`. The HTTP/1.1 and [HTTP/2](#http2) server [`serve`](../README.md) runs on, written in
+"velt/net/http/server"`. The HTTP/1.1 and [HTTP/2](#http2) server [`serve`](../README.md) runs on, written in
 Velt on [velt/net](https://veltlang.com/docs/std/net/), built to be fast: keep-alive and pipelining, each
 request parsed in place in its connection's read buffer (nothing is copied or allocated for a
 request unless the handler asks for a string), and every response to the requests one read brought
@@ -20,7 +20,7 @@ A handler reads the request through `HttpRequest` and writes the response throug
 protocol's request and response extend.
 
 ```ts
-import { serveHttp, HttpRequest, HttpResponse } from "http-server";
+import { serveHttp, HttpRequest, HttpResponse } from "velt/net/http/server";
 
 async function main() {
   const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
@@ -218,7 +218,7 @@ either (and 204 no `Content-Length` or default `Content-Type`).
 A proxy streams a body through without collecting it:
 
 ```ts
-import { serveHttp, HttpRequest, HttpResponse } from "http-server";
+import { serveHttp, HttpRequest, HttpResponse } from "velt/net/http/server";
 
 async function main() {
   const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
@@ -244,7 +244,7 @@ HTTP/1.1: RFC 9113 deprecates that upgrade, and browsers use HTTP/2 only over TL
 connection whose handlers run at once.
 
 ```ts
-import { serveHttp, HttpRequest, HttpResponse } from "http-server";
+import { serveHttp, HttpRequest, HttpResponse } from "velt/net/http/server";
 
 async function main() {
   const server = await serveHttp({ port: 0, maxConcurrentStreams: 256 }, async (
@@ -273,7 +273,7 @@ write. What differs from HTTP/1.1, for a handler:
   announces SETTINGS_ENABLE_CONNECT_PROTOCOL), and `upgrade(protocol)` answers it 200 and
   returns a `TcpStream` that carries the protocol over that one stream (one end of a
   `streamPair`, velt/net), within the stream's flow control both ways. `acceptWebSocket` of
-  [`http-server/websocket`](websocket.md) does this by itself, so a WebSocket server works over
+  [`velt/net/http/server/websocket`](websocket.md) does this by itself, so a WebSocket server works over
   HTTP/1.1 and HTTP/2 alike.
 - Bodies have flow control: a request body arrives as fast as the handler reads it (up to
   256 KiB a stream may send ahead), and a response body is sent as fast as the client's

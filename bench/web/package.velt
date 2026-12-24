@@ -6,9 +6,9 @@ export const pkg: Package = {
   name: "web-bench",
   version: "0.1.0",
   // Packages with native code run with no safety net, so the program lists the ones it trusts.
-  allowNative: ["postgres"],
+  allowNative: ["velt/db/postgres"],
   dependencies: {
-    "http-server": { path: "../../packages/http-server" },
-    postgres: { path: "../../packages/postgres" },
+    "velt/net/http/server": { path: "../../packages/http-server" },
+    "velt/db/postgres": { path: "../../packages/postgres" },
   },
 };

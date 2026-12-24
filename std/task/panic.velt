@@ -47,7 +47,7 @@ async function awaited<T, E>(p: Promise<T, E>): Promise<T> throws E {
  * `afterFirstRun`, when given, is called once the body ran up to its first wait or to its end
  * (where `body()` returns in JavaScript), also when that run panicked, before `catchPanic`
  * waits for the rest: a server starts watching for a client that goes away there, for a handler
- * that waits (`http-server`). A body that panics before it makes its promise (a non-async body,
+ * that waits (`velt/net/http/server`). A body that panics before it makes its promise (a non-async body,
  * below) isn't caught, and `afterFirstRun` isn't called. A panic in `afterFirstRun` itself is
  * caught as one of the body's when the first run ended at the step of an `await` with nothing
  * else queued (the body doesn't go on then); otherwise it is raised where `catchPanic` is
@@ -58,7 +58,7 @@ async function awaited<T, E>(p: Promise<T, E>): Promise<T> throws E {
  * was reading may stay held for reading), and an object it was changing keeps the change half
  * made. The thread itself leaves the `read` callbacks the panic was in, so it can start tasks
  * and lock again. Use it at a boundary where the work can be thrown away, such as one request
- * of a server (`http-server` answers 500). The body may return its promise as `Promise<any>`
+ * of a server (`velt/net/http/server` answers 500). The body may return its promise as `Promise<any>`
  * or return a spawned task's handle; a task it spawns catches, its panic raised again where it
  * is joined. Three shapes don't catch yet (#3223): a body that panics before it makes its
  * promise (a non-async body), one that returns a promise made before `catchPanic` was called

@@ -1,7 +1,7 @@
 // A conditional that converts a function next to another conversion of it (`pick`): the arm that
 // narrows from `any` is called with a shared count on its argument, which is still the same object.
 // The store feeds `k7`; the handler changes only `other`, its own, so this compiles.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Lists {
   plugins: string[] = ["a"];

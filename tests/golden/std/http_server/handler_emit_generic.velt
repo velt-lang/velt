@@ -2,7 +2,7 @@
 // resolved at each caller against the hooks it passes, so a closure of another type that
 // changes its argument (`bump`) does not make the render context's hooks count as changing
 // what it holds. Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

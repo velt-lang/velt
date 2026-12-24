@@ -2,7 +2,7 @@
 // src/cloudflare.mjs (the package's `hostModules`). A binding is named by the string it has in
 // the Worker's `env`; the JavaScript looks it up when called. The async functions reject with an
 // `IoError` (code "ENOENT" for a binding the env lacks, else the name of what Cloudflare threw).
-// Callable in `velt build --host host-cloudflare` builds only: on a native target a call of one
+// Callable in `velt build --host velt/cloudflare/host` builds only: on a native target a call of one
 // is a compile error.
 
 import { HostRef } from "velt/host";

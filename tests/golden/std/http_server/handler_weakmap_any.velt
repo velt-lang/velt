@@ -3,7 +3,7 @@
 // reason in a locked cell, and kept it as an `any`, so the program was refused with errors in
 // std. The reason is a string or an `AbortError` (a `TimeoutError` is one), and kept as that.
 // Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 const seen: any[] = [];
 

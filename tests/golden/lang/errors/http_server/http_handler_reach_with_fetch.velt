@@ -1,7 +1,7 @@
 // With `fetch` in the program (its HTTP/2 client spawns sessions holding an
 // `onClose: (() => void) | null`), a callback the HTTP handler does reach is still an error
 // (#873), named at the `serve` call that hands the handler over.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Holder {
   cb: (() => void) | null = null;

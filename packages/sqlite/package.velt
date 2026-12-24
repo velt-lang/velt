@@ -1,7 +1,7 @@
 import type { Package } from "velt/package";
 
 export const pkg: Package = {
-  name: "sqlite",
+  name: "velt/db/sqlite",
   version: "0.2.0",
   description: "Embedded SQLite through declare c, and a SQLite engine written in Velt",
   native: {

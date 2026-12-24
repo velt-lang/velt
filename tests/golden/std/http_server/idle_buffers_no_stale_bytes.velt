@@ -9,7 +9,7 @@
 // CR LF lies just past where the second client's first part ends, within the 16 bytes the end
 // of a head is looked for in; the second client's request must have only its own headers, and
 // its response only its own bytes.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { connect, TcpStream } from "velt/net";
 import { delay } from "velt/time";
 

@@ -61,7 +61,7 @@ binary and scheduler as `velt`.
 Measured on 2026-10-10 with `vm/bench_chat.py`: Go 1.27.1; the Node and Bun versions and the Velt
 commit were not recorded (`up.sh` pins Bun 1.4.2, and `bench_chat.py` writes the versions as the
 first line of each results file). The Velt server then ran on the runtime's HTTP server and its
-schedulers; it has not been measured on the `http-server` package and the executor in Velt yet.
+schedulers; it has not been measured on the `velt/net/http/server` package and the executor in Velt yet.
 In the results files, `velt-shards` is a prototype per-core scheduler build, and `velt-fgckpt` /
 `+yield` rows are builds with experimental runtime changes that were not kept.
 

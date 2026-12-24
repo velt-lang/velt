@@ -6,9 +6,9 @@ export const pkg: Package = {
   name: "chat-bench",
   version: "0.1.0",
   // Packages with native code run with no safety net, so the program lists the ones it trusts.
-  allowNative: ["sqlite"],
+  allowNative: ["velt/db/sqlite"],
   dependencies: {
-    "http-server": { path: "../../../packages/http-server" },
-    sqlite: { path: "../../../packages/sqlite" },
+    "velt/net/http/server": { path: "../../../packages/http-server" },
+    "velt/db/sqlite": { path: "../../../packages/sqlite" },
   },
 };

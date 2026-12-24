@@ -33,7 +33,7 @@ export const pkg: Package = {
   build: { cpu: "x86-64-v3" },  // optional: how the root package's program is built
   jsx: { importSource: "velt/jsx" },  // optional: the JSX runtime
   define: { __DEV__: "false" }, // optional: build-time constants (root package only)
-  allowNative: ["sqlite"],      // optional: packages whose native code the program allows
+  allowNative: ["velt/db/sqlite"],      // optional: packages whose native code the program allows
   nativeThreads: { tiny: 2 },   // optional: C libraries' pool sizes (root package only)
   imports: {                    // optional conditional imports
     "#io": { js: "./src/io/js.velt", default: "./src/io/native.velt" },

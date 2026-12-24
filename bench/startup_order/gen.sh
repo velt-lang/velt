@@ -24,7 +24,7 @@ import type { Package } from "velt/package";
 export const pkg: Package = {
   name: "startup-order",
   version: "0.1.0",
-  dependencies: { "http-server": { path: "$repo/packages/http-server" } },
+  dependencies: { "velt/net/http/server": { path: "$repo/packages/http-server" } },
 };
 EOF
 sed "s/port: 8080/port: $port/" examples/http_hello.velt > "$work/main.velt"

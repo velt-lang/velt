@@ -1,5 +1,5 @@
 // sqlite: embedded SQLite, with an API close to better-sqlite3 (README.md). The driver is plain Velt
-// on the real SQLite engine, through `declare c` (src/sqlite3.velt); `sqlite/engine` is a SQLite
+// on the real SQLite engine, through `declare c` (src/sqlite3.velt); `velt/db/sqlite/engine` is a SQLite
 // engine written in Velt (read-only for now; docs/engine.md).
 //
 // Synchronous by design: a typical query takes microseconds, less than handing it to a

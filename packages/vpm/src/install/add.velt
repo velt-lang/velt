@@ -12,6 +12,7 @@ import { manifestAt } from "../manifest/manifest_at";
 import { readIndex } from "../registry/client";
 import { Locations } from "../registry/locations";
 import { entryFor } from "../url/url_checkout";
+import { renamedNote } from "../manifest/official";
 import { UrlSpec } from "../url/url_spec";
 import { VpmError } from "../vpm_error";
 import { Installed, InstallOptions } from "./installed";
@@ -28,7 +29,7 @@ export async function latestVersion(loc: Locations, name: string): Promise<strin
   const index: PackageIndex | null = await readIndex(loc, name);
   if (index == null) {
     throw new VpmError(
-      `package \`${name}\` is not in the registry \`${loc.forName(name).describe()}\``,
+      `package \`${name}\` is not in the registry \`${loc.forName(name).describe()}\`${renamedNote(name)}`,
     );
   }
   let newest: IndexEntry | null = null;

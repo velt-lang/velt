@@ -3,7 +3,7 @@
 // where it holds the type converted to: the conversion tells the types it knows by their tables
 // (#5360, #5220).
 import { channel } from "velt/sync";
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 interface Narrow {
   a?: number;

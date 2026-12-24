@@ -1,9 +1,10 @@
-// http-server: an HTTP server written in Velt on velt/net's TCP and TLS streams (README.md):
+// velt/net/http/server: an HTTP server written in Velt on velt/net's TCP and TLS streams (README.md):
 // HTTP/1.1, HTTP/2 (ALPN over TLS, h2c with prior knowledge) and graceful stops. `serve` takes
 // web-standard handlers, `(req: Request) => Response` as in Deno and Bun; `serveHttp` the
 // lower-level `HttpRequest` and `HttpResponse`, which read the request in place and write the
 // response straight into the connection's buffer. Files: `serveFile` (conditional requests,
-// `Range`, HEAD) and `resolveUnder` (a URL path under a root). WebSockets: `http-server/websocket`.
+// `Range`, HEAD) and `resolveUnder` (a URL path under a root). WebSockets:
+// `velt/net/http/server/websocket`.
 
 export { BodyTooLarge } from "./errors";
 export { EventStream } from "./event_stream";

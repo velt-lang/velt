@@ -4,12 +4,12 @@ Status: partly implemented. Issue: [#1726](https://github.com/velt-lang/velt/iss
 
 ## Summary
 
-`sqlite/engine`, in the `sqlite` package (`packages/sqlite/src/engine/`, user documentation in
+`velt/db/sqlite/engine`, in the `velt/db/sqlite` package (`packages/sqlite/src/engine/`, user documentation in
 [packages/sqlite/docs/engine.md](../../../packages/sqlite/docs/engine.md)), is a SQLite engine
 written in Velt. It reads SQLite 3 database files and answers SELECT statements the way C SQLite
 does, with the statement API of the package's driver. The design extends it to write the same
 files, to share one page cache between readers on many threads, and to split one query across
-cores, so that the `sqlite` package needs no C library.
+cores, so that the `velt/db/sqlite` package needs no C library.
 
 The engine contains no Rust and adds nothing to `velt_rt`. Where Velt cannot express something,
 or cannot express it fast enough, the fix is a language or compiler feature, which then helps

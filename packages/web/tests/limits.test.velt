@@ -1,5 +1,5 @@
 // `rateLimit` and `bodyLimit`: state requests share, and what a client sees over `serve`.
-import { serve, ServeInfo } from "http-server";
+import { serve, ServeInfo } from "velt/net/http/server";
 import { connect } from "velt/net";
 import { BodyStream } from "velt/net/http";
 import { describe, expect, it } from "velt/test";

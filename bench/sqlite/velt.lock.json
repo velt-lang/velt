@@ -1,11 +1,11 @@
 {
   "version": 1,
   "allowNative": [
-    "sqlite"
+    "velt/db/sqlite"
   ],
   "packages": [
     {
-      "name": "sqlite",
+      "name": "velt/db/sqlite",
       "version": "0.2.0",
       "source": "path+../../packages/sqlite"
     }

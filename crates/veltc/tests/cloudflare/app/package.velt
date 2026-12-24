@@ -6,7 +6,7 @@ export const pkg: Package = {
   version: "0.1.0",
   dependencies: {
     // packages/cloudflare and packages/host-cloudflare, copied beside the fixtures by the test.
-    cloudflare: { path: "../cloudflare" },
-    "host-cloudflare": { path: "../host-cloudflare" },
+    "velt/cloudflare": { path: "../cloudflare" },
+    "velt/cloudflare/host": { path: "../host-cloudflare" },
   },
 };

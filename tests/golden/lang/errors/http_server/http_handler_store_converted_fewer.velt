@@ -1,5 +1,5 @@
 // A function of fewer parameters than the place's type: nothing gives it the value, it reads one (#854).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = ["a"];

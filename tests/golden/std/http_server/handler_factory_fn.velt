@@ -1,6 +1,6 @@
 // A handler may change what a factory makes from a captured value (#854): `makeCtx(cfg)` returns
 // `new Ctx(cfg.title)`, a new object holding only a string, so `c.n++` changes nothing captured.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Cfg {
   title: string = "home";

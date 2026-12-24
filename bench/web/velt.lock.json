@@ -1,18 +1,18 @@
 {
   "version": 1,
   "allowNative": [
-    "postgres"
+    "velt/db/postgres"
   ],
   "packages": [
     {
-      "name": "http-server",
-      "version": "0.1.0",
-      "source": "path+../../packages/http-server"
-    },
-    {
-      "name": "postgres",
+      "name": "velt/db/postgres",
       "version": "0.1.0",
       "source": "path+../../packages/postgres"
+    },
+    {
+      "name": "velt/net/http/server",
+      "version": "0.1.0",
+      "source": "path+../../packages/http-server"
     }
   ]
 }

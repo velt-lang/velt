@@ -2,7 +2,7 @@
 // that changes what it captured: a `Record`'s accessor slot holds closures only in a program that
 // defines accessors (`Object.defineProperty`), so it does not make every closure of that shape a
 // handler's (the sigx-ssr example was refused, "stored in a `Record<string, string>`").
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Sig {
   subs: number[] = [];
