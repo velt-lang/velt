@@ -400,7 +400,10 @@ impl Ctx<'_> {
         // A trap of std/proxy gets a variable in every check with variables, unless the previous
         // check seeded its set; the program's own sites only in a check without seeds.
         let gets_var = match self.scopes.get(env.module).is_some_and(|s| s.is_std) {
-            true => self.fn_sites.use_vars && !self.fn_sites.seeds.sites.contains_key(&span),
+            true => {
+                self.fn_sites.use_vars && !self.fn_sites.seeds.sites.contains_key(&span)
+                    || self.frozen_trap_var(span)
+            }
             false => self.fn_sites.user_vars,
         };
         // A `Promise<T>` result written without an error type has a variable of its own

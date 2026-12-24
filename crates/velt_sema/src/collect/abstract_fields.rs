@@ -9,7 +9,6 @@ use velt_common::{Diagnostic, Span};
 use super::abstracts::implements_abstract;
 use super::forwarders::{synth_method, Host, Target};
 use super::getters::{field_getter, field_setter};
-use super::hidden_accessors;
 use super::lookup::{lookup_method, Found};
 use crate::ctx::Ctx;
 use crate::defs::{member_key, MethodRef};
@@ -23,7 +22,7 @@ pub(super) fn field_impls(cx: &Ctx, d: DefId) -> Vec<(String, usize)> {
         for setter in [false, true] {
             let key = member_key(&f.name, setter);
             let own = a.methods.get(&key).is_some_and(|m| !m.is_static);
-            if !own && (implements_abstract(cx, d, &key) || hidden_accessors::hides(cx, d, &key)) {
+            if !own && implements_abstract(cx, d, &key) {
                 out.push((key, i));
             }
         }
@@ -50,17 +49,6 @@ pub(super) fn field_methods(cx: &mut Ctx, d: DefId) -> Vec<(String, DefId)> {
         let Some(base) = abstract_member(cx, d, &key) else {
             continue;
         };
-        if hidden_accessors::hides(cx, d, &key) {
-            if let Some(def) = hidden_accessors::method(cx, d, self_ty, i, &base, &key) {
-                let r = MethodRef {
-                    def,
-                    is_static: false,
-                };
-                cx.adt_mut(d).methods.insert(key.clone(), r);
-                out.push((key, def));
-            }
-            continue;
-        }
         let f = &cx.adt(d).expect("ICE: adt").fields[i];
         let (fty, fname, fspan) = (f.ty, f.name.clone(), f.span);
         let args = base.owner_args();
