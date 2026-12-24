@@ -53,6 +53,7 @@ mod lookup;
 mod narrow_overrides;
 mod nested;
 mod operators;
+pub(crate) mod optional_members;
 mod program_slots;
 mod readonly_sigs;
 pub(crate) mod ret_infer;
@@ -159,11 +160,13 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     let narrowed = classes::check_classes(cx, from.defs);
     extend_shadow::check(cx, from);
     static_this::copy_statics(cx, from.defs);
-    impls::build_impls(cx, from, narrowed);
+    let pending = impls::build_impls(cx, from, narrowed);
     ext_impls::build(cx, from.extensions);
     comparable::extension_impls(cx, from.extensions);
     iterable::extension_impls(cx, from.extensions);
+    covariant::finish(cx, pending);
     operators::check(cx, from);
+    crate::throws::slot_generators::share(cx, from.defs);
 }
 
 /// Collect std modules `ms`, added to the check once its bodies are being reached

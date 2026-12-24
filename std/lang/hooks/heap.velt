@@ -19,6 +19,7 @@ import {
   blockFree,
   blockRealloc,
   blockStart,
+  blockKept,
 } from "#heap-c";
 import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 import { endProcess } from "./exit";
@@ -144,6 +145,16 @@ export function heapStart(): void {
  */
 export function heapEnd(code: i32, table: usize): void {
   blockEnd(code, table);
+}
+
+/**
+ * A block just made stays until the program ends, as static data does (the box a string literal
+ * held as `any` shares, velt_vir `str_box.rs`): the counters take it as given back, however the
+ * program ends. Called only in a build with the checking variant.
+ */
+@noInline
+export function heapKept(): void {
+  blockKept();
 }
 
 /**

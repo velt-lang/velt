@@ -489,6 +489,7 @@ impl FnCx<'_, '_> {
             // A freezable type's value (`crate::freezable`): its mark set.
             if self.cx.frozen_checked(h.ty) {
                 let t = h.ty;
+                self.cx.frozen_through_proxy(span);
                 return self.intrinsic(Intrinsic::Freeze, vec![h], t, span);
             }
             return h;

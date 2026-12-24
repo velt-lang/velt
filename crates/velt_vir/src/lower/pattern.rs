@@ -480,9 +480,14 @@ impl FnLower<'_, '_> {
 
     /// The variable of a `for…of` that is a whole element, a tuple, which stays where it is or
     /// which the loop holds for the iteration: the variable holds no share of its own, unless it
-    /// is given another value, which it releases.
+    /// is given another value, which it releases. One of a loop in an initializer outside every
+    /// body (`[...xs, ...ys]` at the top level of an imported module) is declared only when it is
+    /// bound (`bind_parts`), and holds a share.
     pub(super) fn lend_element(&mut self, binding: &Pat) {
         if let PatKind::Binding(id, UseMode::Copy) = binding.kind {
+            if self.init_local(id) {
+                return;
+            }
             let info = &mut self.info[id.0 as usize];
             info.droppable &= info.cell || info.assigned;
         }

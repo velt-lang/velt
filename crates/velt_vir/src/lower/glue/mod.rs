@@ -31,9 +31,11 @@
 //! | WeakRetain / WeakRelease | `(word: u64)`       | retain / release a weak map value word   |
 //! | WeakBoxTrace | `(box: ptr, visit: ptr, ctx: ptr)` | Trace of a boxed weak map value       |
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
+//! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
 //! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
+//! | CellRelease | `(p: ptr)`                       | release one reference to the captured variable's cell (holding a `ty`) at slot `p` (transfer_env.rs `own_cell`) |
 //!
 //! Class objects in a hierarchy with a vtable are dropped/cloned/formatted/transferred through
 //! their vtable (slots -1/-2/-3/-6, glue/vtable.rs), so a `Dog` held as an `Animal` releases
@@ -179,6 +181,8 @@ pub(crate) enum Glue {
     /// `(data, op, index, text, value) -> u64`: reflection (any_reflect.rs).
     AnyReflect,
     ProxyGet,
+    /// The object a spread of a proxy reads (spread_source.rs `spread_copy_glue`).
+    SpreadCopy,
     ProxySet,
     /// `(data, desc, out) -> bool`: an `any` as the interface type (any_iface.rs).
     AnyIface,
@@ -218,6 +222,7 @@ pub(crate) enum Glue {
     JsText,
     ViewDrop,
     MirrorDrop,
+    CellRelease,
     /// `(src, out)`: the value at `src` (taken) as an `any` at `out`; `ToAnyParam` as a type
     /// parameter's value, which an option or union unpacks into (shape/glue.rs).
     ToAny,
@@ -304,6 +309,7 @@ impl Glue {
             Glue::AnyKeys => "anykeys",
             Glue::AnyReflect => "anyreflect",
             Glue::ProxyGet => "proxyget",
+            Glue::SpreadCopy => "spreadcopy",
             Glue::ProxySet => "proxyset",
             Glue::AnyIface => "anyiface",
             Glue::FnLength => "fnlength",
@@ -322,6 +328,7 @@ impl Glue {
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
+            Glue::CellRelease => "cellrelease",
             Glue::ToAny => "toany",
             Glue::ToAnyParam => "toanyparam",
             Glue::FromAny => "fromany",
@@ -345,7 +352,8 @@ impl Glue {
             | Glue::ManyCheckStrict
             | Glue::ManyCheckScoped
             | Glue::ViewDrop
-            | Glue::MirrorDrop => (vec![Ptr], Unit),
+            | Glue::MirrorDrop
+            | Glue::CellRelease => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
             Glue::ToAny | Glue::ToAnyParam | Glue::FromAny | Glue::FromAnyView => {
@@ -384,6 +392,7 @@ impl Glue {
             }
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
+            Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr], Ptr),
             Glue::AnyIface | Glue::AnyNumeric | Glue::AnyNumericFits => (vec![Ptr, Ptr, Ptr], Bool),
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
@@ -475,6 +484,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyKeys => lw.any_keys_glue(args[0], args[1], ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
+            Glue::SpreadCopy => lw.spread_copy_glue([args[0], args[1], args[2], args[3]], ty),
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
             Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty),
             Glue::FnLength => lw.fn_length_body(args[0]),
@@ -500,6 +510,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
+            Glue::CellRelease => {
+                // As drop glue: `p` is a slot holding the cell (std's deferred releases).
+                let slot = lw.operand_place(a(0), Ty::Ptr);
+                let cell = Operand::Copy(super::operand::proj(&slot, Proj::Deref(Ty::Ptr)));
+                lw.release_cell_ptr(cell, ty);
+                lw.terminate(vir::Terminator::Return(super::unit()));
+            }
             Glue::MirrorDrop => {
                 lw.mirror_drop = true;
                 lw.drop_body(args[0], ty);
@@ -517,6 +534,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // in the caller's hot code, as `AnyUnbox`'s doesn't (#4712).
         if matches!(g, Glue::AnyUnboxTry) {
             f.inline = vir::Inline::Never;
+        }
+        // Runs for a proxy alone, out of the code that spreads a plain object (#5711).
+        if matches!(g, Glue::SpreadCopy) {
+            f.inline = vir::Inline::Never;
+            f.rare = true;
         }
         f
     }

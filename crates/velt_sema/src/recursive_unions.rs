@@ -7,9 +7,10 @@
 //! canonical union of those members, so the same union written out elsewhere is the same type.
 //!
 //! The alias may only name itself behind an indirection: as the element of an array, a value of
-//! an index signature or a `Map`, or in a function type. Anywhere else (`Json | { next: Json }`,
-//! a tuple, or the union itself) the value would contain itself, and the alias stays the error
-//! `resolve::expand_alias` reports.
+//! an index signature or a `Map`, or in a function type. An object type with a field that holds
+//! it (`Json | { next: Json | null }`) is an interface by then, which is one too
+//! (`recursive_aliases::members`, #5554). Anywhere else (a tuple, or the union itself) the value
+//! would contain itself, and the alias stays the error `resolve::expand_alias` reports.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -38,6 +39,54 @@ impl Ctx<'_> {
             return Some(self.deferred_alias(a, args.to_vec(), span));
         }
         self.recursive_union_insts.get(&(a, args.to_vec())).copied()
+    }
+
+    /// The member types of union `d` over its own parameters (none for any other definition).
+    pub(crate) fn union_payloads(&self, d: DefId) -> Vec<TyId> {
+        (self.enum_info(d).filter(|e| e.is_union))
+            .map(|e| e.variants.iter().map(|v| v.payload[0]).collect())
+            .unwrap_or_default()
+    }
+
+    /// The recursive union in `t` (itself, or it with `null` / `undefined`) that has no members
+    /// yet: its alias is being resolved, and `t` is written in it.
+    pub(crate) fn open_union(&self, t: TyId) -> Option<TyId> {
+        let core = match *self.ty.kind(t) {
+            TyKind::Option(p, _) => p,
+            _ => t,
+        };
+        let (d, _) = self.union_def(core)?;
+        (self.enum_info(d)?.variants.is_empty()).then_some(core)
+    }
+
+    /// The union written at `span` of `open` ([`Ctx::open_union`]), `nothing` and, unless it is
+    /// `alone`, other types. Alone it is `open` or nothing; with others, which members it has is
+    /// known only once `open` has its own, so it is an error where it is written.
+    pub(crate) fn with_open_union(
+        &mut self,
+        open: TyId,
+        alone: bool,
+        nothing: Option<Nothing>,
+        span: Span,
+    ) -> TyId {
+        if alone {
+            return match nothing {
+                Some(n) => self.ty.option_of(open, n),
+                None => open,
+            };
+        }
+        // The alias's own body (`type X = string | X`) is reported as the alias's mistake.
+        let body = |a: &crate::defs::AliasInfo<'_>| a.expanding && a.decl.ty.span == span;
+        if !self.aliases.iter().any(body) {
+            let name = self.display(open);
+            let d = velt_common::Diagnostic::error(
+                format!("a union of `{name}` and other types is not supported yet in the definition of `{name}`"),
+                span,
+            )
+            .with_note(format!("the members of `{name}` are not known here; as the type of a field of an object type or an interface (`{{ value: {name} | number }}`) such a union works"));
+            self.error(d);
+        }
+        self.ty.error
     }
 
     /// Is alias `a` generic, with a union body that names it?
@@ -96,7 +145,9 @@ impl Ctx<'_> {
             let (d, core, own) = self.new_recursive_union(a, &args, nothing);
             first.get_or_insert(d);
             self.remember_recursive(a, &args, own);
+            self.type_level.expanded.recursions += 1;
             let body = self.alias_body(a, args.clone(), span);
+            self.type_level.expanded.recursions -= 1;
             if again.is_some() {
                 break (d, core, body);
             }
@@ -145,7 +196,7 @@ impl Ctx<'_> {
             format!("type alias `{name}` refers to itself"),
             decl.name.span,
         )
-        .with_note("a union alias may refer to itself behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[] | { [key: string]: Json }`); give any other recursive type a nominal member, such as an interface or a class");
+        .with_note("a union alias may refer to itself in a field of an object type, or behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[] | { [key: string]: Json }`); give any other recursive type a nominal member, such as an interface or a class");
         self.error(d);
         Some(self.ty.error)
     }
@@ -264,6 +315,10 @@ impl Ctx<'_> {
             TyKind::Option(p, _) => p,
             _ => body,
         };
+        // Nothing but itself (`type U = U | null`): it has no members to take.
+        if inner == core {
+            return false;
+        }
         let n = self.body_nothing(body);
         let Some((found, args)) = self.union_def(inner) else {
             return false;

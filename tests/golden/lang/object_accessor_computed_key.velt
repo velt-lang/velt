@@ -1,0 +1,70 @@
+// Getters and setters with a computed key in an object literal, where the compiler knows the key:
+// a module constant holding a string or a symbol, an enum member, a literal (#6005).
+
+const NAME = "title";
+const TAG = Symbol("tag");
+
+enum Key {
+  Size = "size",
+}
+
+interface Named {
+  title: string;
+  show(): string;
+}
+
+function main() {
+  const st = { v: "a", n: 1 };
+  const o = {
+    get [NAME]() {
+      return st.v;
+    },
+    set [NAME](x: string) {
+      st.v = x + "!";
+    },
+    get ["plain"]() {
+      return st.n;
+    },
+  };
+  console.log(o.title, o[NAME], o.plain);
+  o.title = "b";
+  o[NAME] += "c";
+  console.log(st.v, o.title);
+  console.log(Object.keys(o).join(), "title" in o);
+
+  const s = {
+    get [TAG]() {
+      return st.n * 2;
+    },
+    set [TAG](x: number) {
+      st.n = x;
+    },
+  };
+  s[TAG] = 5;
+  console.log(st.n, s[TAG]);
+
+  // Where an interface or `any` is expected.
+  const named: Named = {
+    get [NAME]() {
+      return "n:" + st.v;
+    },
+    set [NAME](x: string) {
+      st.v = x;
+    },
+    show() {
+      return `<${st.v}>`;
+    },
+  };
+  named.title = "z";
+  console.log(named.title, named.show());
+  const a: any = {
+    id: 1,
+    get [Key.Size]() {
+      return st.n;
+    },
+  };
+  st.n = 9;
+  console.log(a.size, a.id, JSON.stringify(a));
+}
+
+main();

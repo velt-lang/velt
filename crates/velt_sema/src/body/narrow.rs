@@ -13,13 +13,17 @@ use velt_syntax::ast;
 use super::FnCx;
 use crate::hir::{DefId, LocalId, Nothing, TyId};
 
+#[path = "literal_facts.rs"]
+pub(crate) mod literal_facts;
+
 /// What a condition establishes about a local.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Fact {
     /// The `T | null` local is not null.
     NonNull(LocalId),
     /// The `T | null | undefined` local is not this nothing (`x !== undefined`, `x !== null`);
-    /// with both excluded it is narrowed as by `NonNull`.
+    /// with both excluded it is narrowed as by `NonNull`. `Nothing::Both`: a value cast to a
+    /// type without them was assigned to it (`FnCx::cast_narrowed`).
     Excludes(LocalId, Nothing),
     /// The union local (or, for `U | null`, its payload when not null) is one of these variants.
     Members(LocalId, Vec<u32>),
@@ -27,6 +31,21 @@ pub(crate) enum Fact {
     /// of this class type (`instanceof` on a base class or interface value; read through
     /// `ExprKind::Downcast`).
     Class(LocalId, TyId),
+    /// The `string` local is one of these literals (`literal_facts`).
+    Literals(LocalId, std::rc::Rc<[String]>),
+}
+
+impl Fact {
+    /// The local or token it is about.
+    pub(crate) fn local(&self) -> LocalId {
+        match self {
+            Fact::NonNull(l)
+            | Fact::Excludes(l, _)
+            | Fact::Members(l, _)
+            | Fact::Class(l, _)
+            | Fact::Literals(l, _) => *l,
+        }
+    }
 }
 
 impl FnCx<'_, '_> {
@@ -56,6 +75,7 @@ impl FnCx<'_, '_> {
                 rhs,
             } => {
                 let (mut t, lhs_f) = self.narrowing(lhs);
+                self.soften_moved(&mut t, rhs);
                 // `n instanceof Add && n.left instanceof Num`: the right side is read as narrowed
                 // by the left one. A variable the right side assigns no longer holds what the
                 // left side tested (`x instanceof D && (x = b) && …`).
@@ -179,6 +199,7 @@ impl FnCx<'_, '_> {
                 Fact::NonNull(l)
                 | Fact::Members(l, _)
                 | Fact::Class(l, _)
+                | Fact::Literals(l, _)
                 | Fact::Excludes(l, _) => l,
             };
             !gone.contains(l)
@@ -321,7 +342,10 @@ impl FnCx<'_, '_> {
                 .filter(|(_, _, u)| self.cx.union_def(*u).is_some()),
         };
         let Some((l, nullable, u)) = found else {
-            return (vec![], vec![]);
+            return match &lit.lit {
+                ast::Lit::Str(s) => (self.string_literal_facts(other, s), vec![]),
+                _ => (vec![], vec![]),
+            };
         };
         let numbers = self.number_lit_members(u, &lit).filter(|f| !f.is_empty());
         let enums = self.enum_lit_members(u, &lit);
@@ -362,19 +386,7 @@ impl FnCx<'_, '_> {
         }
         // `any` / `unknown`: read as the primitive type the tag names.
         if let Some(l) = self.own_dynamic_local(e) {
-            {
-                let t = match tag {
-                    "number" => self.cx.ty.f64,
-                    "string" => self.cx.ty.str_,
-                    "boolean" => self.cx.ty.bool_,
-                    // TypeScript's `Function` (issue #926): called through the descriptor.
-                    "function" => return (self.dynamic_to_function_fact(e), vec![]),
-                    // TypeScript's `object | null` (issue #926), which is `object` here.
-                    "object" => return (self.dynamic_to_object_fact(e), vec![]),
-                    _ => return (vec![], vec![]),
-                };
-                return (vec![Fact::Class(l, t)], vec![]);
-            }
+            return (self.dynamic_tag_facts(l, tag), vec![]);
         }
         let (l, nullable, u, nothing) = match self.local_with_members(e) {
             Some((l, nullable, u)) => (l, nullable, u, self.cx.ty.nothing_of(self.local_ty(l))),

@@ -88,7 +88,9 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
         }
         super::conventions::check_group(cx, g);
     }
+    super::slot_generators::check(cx, groups, solved);
     let mut checks = std::mem::take(&mut cx.throw_checks);
+    cx.own_catches.clear();
     checks.append(&mut cx.object_impls.throw_checks);
     for c in checks {
         observed(cx, &c, &mut late);
@@ -237,7 +239,9 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         return;
     }
     // The `any` calls through `any` add (`any_calls::any_call_report`).
-    if kind != FnKind::Closure && cx.any_call_report(span, m, allowed) {
+    if kind == FnKind::Closure {
+        cx.note_clause_any(span, m, allowed);
+    } else if cx.any_call_report(span, m, allowed) {
         return;
     }
     // A `ReferenceError` of a `const` read before its declaration: checked again with those
@@ -259,13 +263,24 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         let site = sites.first().copied();
         let own = own_final(cx, d);
         let stored_at = cx.fn_info(d).span;
+        let before = cx.fn_sites.added;
         let mut matched = own.is_some_and(|own| {
             cx.storing_at(stored_at, |cx| seed_sites(cx, d, used_as, own, &sites))
         });
+        // With no site of its own it goes by the type's shape. Where that adds nothing, the type
+        // takes no more in the next check either: a callback that may not throw (`Mutex.with`),
+        // whose shape another function type of the program has. An `any` of calls through `any`
+        // is then dropped, as where no type has the shape.
+        if sites.is_empty() && cx.fn_sites.added == before && Some(m) == cx.any_type() {
+            matched &= !cx.any_calls_flagged();
+        }
         // An executor that calls a function value whose set, an error-set variable, holds the
-        // `any` of calls through `any`: the promise's site takes the solved set. (Any other
-        // error is reported, and the program checked again without variables.)
-        if !matched && !sites.is_empty() && cx.any_calls_flagged() && Some(m) == cx.any_type() {
+        // `any` of calls through `any`, or an error in a program that counts what a proxy's traps
+        // throw: the promise's site takes the solved set. (Any other error is reported, and the
+        // program checked again without variables; with the traps' it would be checked again
+        // without those, `proxy_fields`.)
+        let any = cx.any_calls_flagged() && Some(m) == cx.any_type();
+        if !matched && !sites.is_empty() && (any || cx.fn_sites.proxy_fields) {
             matched = solved(cx, own).is_some_and(|own| {
                 cx.storing_at(stored_at, |cx| seed_sites(cx, d, used_as, own, &sites))
             });
@@ -474,7 +489,7 @@ fn seed_sites(cx: &mut Ctx, d: DefId, used_as: TyId, own: TyId, sites: &[Span]) 
 }
 
 /// The function type closure `d` has (with the errors it may throw).
-fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
+pub(super) fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
     let f = cx.fn_info(d);
     let (params, ret, is_async) = (
         f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
@@ -586,6 +601,7 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
         let plain_obs = obs.map(|t| cx.plain_type(t));
         obs = cx.canon_error(plain_obs);
     }
+    cx.note_catch(c, fin);
     let ok = if c.exact {
         fin == obs
     } else {

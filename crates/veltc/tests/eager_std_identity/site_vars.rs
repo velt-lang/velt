@@ -131,7 +131,28 @@ const KNOWN: &[(&str, Kind)] = &[
     // `catch` around a call takes either).
     (
         "golden/lang/proxy_record_throws_nowhere.velt",
-        Kind::Vir("main::{closure#9} env"),
+        Kind::Vir("Result<OptionU<f64>, std/prelude/errors::Error>::Ok"),
+    ),
+    // Callbacks of generic functions whose closures throw what a proxy's trap throws, a refused
+    // write's `TypeError` or an error of their own (#5474): with variables each function's
+    // callback type holds what its own closures throw; the one set found without them holds all
+    // three (the output is the same).
+    (
+        "golden/lang/proxy_trap_error_generic_callbacks.velt",
+        Kind::Vir("tuple"),
+    ),
+    // Closures stored in optional fields of object types and in the arms of a generic interface,
+    // one of which throws (`reduce`'s `TypeError`, an arm's `Error`; #5474): with variables each
+    // function type holds what its own closures throw, for the others nothing; without them all of
+    // the same shape hold that error, so there are more types and conversions (the output is the
+    // same).
+    (
+        "golden/lang/closure_in_literal_argument.velt",
+        Kind::Vir("fns::{closure#2} env"),
+    ),
+    (
+        "golden/lang/any_to_iface_generic_method.velt",
+        Kind::Vir("Result<Option<string>, std/prelude/errors::TypeError>::Ok"),
     ),
     (
         "golden/std/bigint_errors.velt",
@@ -211,6 +232,13 @@ const KNOWN: &[(&str, Kind)] = &[
         Kind::Vir(
             "Result<Promise<f64, dyn std/prelude/dynamic::any>, dyn std/prelude/dynamic::any>::Ok",
         ),
+    ),
+    // Promises held as `any` that a program stores as a `Promise<number>` where no site is known
+    // (#5489): without variables a promise that rejects with `unknown` is made too, so there are
+    // more layouts (#2602; every rejection is caught, the output is the same).
+    (
+        "golden/lang/any_promise_typed_places.velt",
+        Kind::Vir("cx"),
     ),
 ];
 

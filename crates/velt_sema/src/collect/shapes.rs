@@ -378,6 +378,7 @@ fn adt_shape(cx: &mut Ctx, d: DefId) {
 /// The class an `extends` clause names, if it may be extended.
 fn base_class(cx: &mut Ctx, t: &ast::TypeExpr, kind: AdtKind, env: &TyEnv) -> Option<TyId> {
     let bt = cx.resolve_type(t, env);
+    let bt = cx.viewed_class(bt);
     if kind != AdtKind::Class {
         cx.err("only classes can `extends` another class", t.span);
         return None;
@@ -583,6 +584,16 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
             // Declared again with the same type and an initializer (`x: number = 2`): the
             // inherited field, which this class's initializer sets in its turn, as in JS.
             let g = &all[i];
+            // One field with two written types: what either takes, both do (`Promise<T>`, a
+            // function type written without `throws`).
+            let sites = (
+                cx.decl_site(f.span, f.declared),
+                cx.decl_site(g.span, g.declared),
+            );
+            if let (Some(a), Some(b)) = sites {
+                cx.site_flow(a, b);
+                cx.site_flow(b, a);
+            }
             if f.has_default
                 && !f.optional
                 && !g.optional

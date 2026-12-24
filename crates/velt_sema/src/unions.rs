@@ -117,6 +117,12 @@ impl Ctx<'_> {
         for &m in members {
             self.flatten_member(m, &mut flat, &mut nothing);
         }
+        if let Some(open) = members.iter().find_map(|&m| self.open_union(m)) {
+            let one = members
+                .iter()
+                .all(|&m| self.open_union(m).is_none_or(|o| o == open));
+            return self.with_open_union(open, one && flat.is_empty(), nothing, span);
+        }
         if flat.contains(&self.ty.error) {
             return self.ty.error;
         }
@@ -468,6 +474,11 @@ impl Ctx<'_> {
         let mut parts: Vec<String> = (members.iter())
             .map(|t| self.display_applied(*t, &names))
             .collect();
+        // The members of a recursive alias shown by its name: once.
+        if self.in_recursive_member() {
+            let mut seen = rustc_hash::FxHashSet::default();
+            parts.retain(|p| seen.insert(p.clone()));
+        }
         // A union of named types (an error set: `RangeError | TypeError`) is shown sorted by
         // name, so the same type reads the same from every entry file.
         if members.iter().all(|t| self.is_named_ty(*t)) {

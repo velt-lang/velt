@@ -65,6 +65,7 @@ impl Ctx<'_> {
         let (module, decl) = (info.module, info.decl);
         let outer: Vec<TyId> = args.drain(..info.outer.len().min(args.len())).collect();
         if self.aliases[a as usize].expanding {
+            self.type_level.expanded.self_uses += 1;
             // With its defaults (`type D<T = number> = string | T | D[]`).
             let own = self.with_defaults(DefaultsOf::Alias(a), module, &decl.generics, args);
             let full = [outer, own].concat();
@@ -85,7 +86,46 @@ impl Ctx<'_> {
         if let Some(own) = self.recursive_union(a, args.clone(), t.span) {
             return own;
         }
-        self.alias_body(a, args, t.span)
+        self.alias_once(a, args, t.span)
+    }
+
+    /// [`Self::alias_body`], resolved once where the alias is the same type wherever it is
+    /// written: an alias that names another twice, which names a third twice, … doubled the
+    /// work at each (#5969). Not one that reported something (at each use), that waits for a
+    /// type parameter, that meets itself, or that is part of a recursive union without members
+    /// yet.
+    fn alias_once(&mut self, a: u32, args: Vec<TyId>, span: Span) -> TyId {
+        let state = &mut self.type_level;
+        if state.expanded.modules != self.modules.len() {
+            state.expanded.modules = self.modules.len();
+            state.expanded.types.clear();
+        }
+        let same = state.expanded.recursions == 0
+            && state.callable_params.is_empty()
+            && !self.checking_unused_aliases
+            && !args.iter().any(|&x| self.has_type_params(x));
+        if !same {
+            return self.alias_body(a, args, span);
+        }
+        let key = (a, args.clone());
+        if let Some((t, sites)) = self.type_level.expanded.types.get(&key) {
+            self.fn_sites.add_resolved(sites);
+            return *t;
+        }
+        let (reported, met) = (self.diags.len(), self.type_level.expanded.self_uses);
+        let open = std::mem::replace(&mut self.type_level.open_union, false);
+        let (t, sites) = self.resolving_sites(|cx| cx.alias_body(a, args, span));
+        let lost = std::mem::replace(&mut self.type_level.open_union, open);
+        self.type_level.open_union |= lost;
+        let as_anywhere = !lost
+            && self.diags.len() == reported
+            && self.type_level.expanded.self_uses == met
+            && !self.has_type_params(t)
+            && !self.ty.has_error(t);
+        if as_anywhere {
+            self.type_level.expanded.types.insert(key, (t, sites));
+        }
+        t
     }
 
     /// The body of alias `a` (with as many `args` as it has parameters) at `args`, used at
