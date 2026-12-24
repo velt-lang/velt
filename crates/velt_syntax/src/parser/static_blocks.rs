@@ -21,7 +21,7 @@ impl Parser<'_> {
         let n = self.static_blocks;
         self.static_blocks += 1;
         self.bump(); // static
-        let body = self.parse_fn_body()?;
+        let body = self.parse_body_of(false)?;
         for r in returns(&body.stmts) {
             // TS18041; a SyntaxError in JavaScript.
             self.error("a `return` cannot be used inside a class static block", r);
