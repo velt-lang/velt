@@ -66,14 +66,9 @@ impl FnCx<'_, '_> {
         Some(self.unnarrowed(object))
     }
 
-    /// `object`, whose method `name` is called, from the value as it is, when each member of its
-    /// union has the method and only a test through an assertion narrowed it (`xs[0]!.hi()` after
-    /// `xs[0]! instanceof C`).
-    pub(super) fn shared_method_object(
-        &mut self,
-        object: &ast::Expr,
-        name: &str,
-    ) -> Option<hir::Expr> {
+    /// The union that `object`, `x!` of a path, holds when only a test through an assertion
+    /// narrowed it (`xs[0]!.kind === "a"`).
+    fn asserted_union(&mut self, object: &ast::Expr) -> Option<TyId> {
         if self.f.asserted_paths.is_empty() {
             return None;
         }
@@ -81,13 +76,40 @@ impl FnCx<'_, '_> {
             return None;
         };
         let token = self.existing_field_token(path)?;
-        if !self.f.asserted_paths.contains(&token) {
-            return None;
-        }
         let (u, _) = self.narrowed_union_path(strip_parens(path))?;
+        self.f.asserted_paths.contains(&token).then_some(u)
+    }
+
+    /// `object`, whose method `name` is called, from the value as it is, when each member of its
+    /// union has the method ([`Self::asserted_union`]: `xs[0]!.hi()` after `xs[0]! instanceof C`).
+    pub(super) fn shared_method_object(
+        &mut self,
+        object: &ast::Expr,
+        name: &str,
+    ) -> Option<hir::Expr> {
+        let u = self.asserted_union(object)?;
         let members = self.cx.union_members(u)?;
         let all = members.iter().all(|&m| self.is_method_value(m, name));
         all.then(|| self.unnarrowed(object))
+    }
+
+    /// `e`, which pattern `p` takes apart, from the value as it is, when each member of its union
+    /// has the properties taken ([`Self::asserted_union`]: `const { kind } = xs[0]!`).
+    pub(super) fn shared_pattern_object(
+        &mut self,
+        e: &ast::Expr,
+        p: &ast::Pattern,
+    ) -> Option<hir::Expr> {
+        let ast::PatternKind::Object { fields, rest: None } = &p.kind else {
+            return None;
+        };
+        let u = self.asserted_union(e)?;
+        let members = self.cx.union_members(u)?;
+        let all = (fields.iter()).all(|(name, _)| {
+            let has = |&m: &TyId| self.cx.field_seen_from(m, &name.name, None).is_some();
+            members.iter().all(has)
+        });
+        all.then(|| self.unnarrowed(e))
     }
 
     /// The operand `inner` of the assertion `inner!` at `span`, borrowed. A path that a test
@@ -109,6 +131,8 @@ impl FnCx<'_, '_> {
             return self.expr(inner, None, Want::Borrow);
         };
         let soft = self.cast_narrowed(token);
+        // A type parameter this argument is still to give (`JSON.stringify(xs[0]!)`) asks for none.
+        let exp = exp.filter(|t| !self.cx.ty.has_error(*t));
         if !self.needs_payload(span, exp, want, !soft, u) {
             return self.unnarrowed(inner);
         }
