@@ -1,69 +1,89 @@
-// Node twin of any_object_extra_keys_listed.velt: its .out is this program's output.
-
-function pass(x) {
-  return x;
+const src = ()=>({
+        x: "a",
+        d: 1,
+        y: [
+            1,
+            2
+        ]
+    });
+function keys() {
+    const t = src();
+    const own = {
+        q: "s",
+        d: 2
+    };
+    const r = src();
+    const one = {
+        d: 4
+    };
+    console.log(Object.keys(t), Object.keys(own), Object.keys(r), Object.keys(one));
+    for (const x of [
+        t,
+        own
+    ]){
+        let o = "";
+        for(const k in x){
+            o += `${k} `;
+        }
+        console.log(o, Object.keys(x).length);
+    }
 }
-
-const s = Object.create(null);
-s.z = 1;
-s.a = 2;
-s["7"] = 3;
-s.y = 4;
-const t = pass(s);
-console.log(Object.keys(t), Object.hasOwn(t, "z"), Object.hasOwn(t, "q"), Object.hasOwn(t, "a"));
-for (const k in t) {
-  console.log(k, t[k]);
+function tests() {
+    const t = src();
+    const own = {
+        q: "s",
+        d: 2
+    };
+    const r = src();
+    console.log("x" in t, "x" in own, "y" in r, "d" in t, "q" in t, "x" in src());
+    for (const k of [
+        "x",
+        "z",
+        "d",
+        "toString"
+    ]){
+        console.log(k, k in t, k in own, k in r);
+    }
+    console.log(Object.hasOwn(t, "x"), Object.hasOwn(own, "x"), Object.hasOwn(t, "toString"));
+    console.log(Object.prototype.hasOwnProperty.call(r, "y"));
 }
-t.w = 9;
-t[3] = "three";
-delete t.z;
-t.z = 10;
-console.log(Object.keys(t), Object.values(t));
-
-class C {
-  a = 1;
-  b = 2;
-  m() {
-    return 1;
-  }
+function branch(v) {
+    if (v === null) {
+        return "null";
+    }
+    if ("x" in v) {
+        return `x of ${Object.keys(v).join()}`;
+    }
+    return `none of ${Object.keys(v).join()}`;
 }
-
-const c = pass(new C());
-console.log(Object.keys(c), Object.hasOwn(c, "m"), "m" in c, Object.entries(c));
-const lit = pass({ b: 1, a: 2 });
-console.log(Object.keys(lit), Object.keys(pass({ a: 1 })));
-
-function again(x) {
-  return x;
+function changed() {
+    const t = src();
+    const a = t;
+    a.added = 1;
+    console.log(Object.keys(t), "added" in t);
+    delete a.x;
+    console.log(Object.keys(t), "x" in t);
 }
-
-const q = again(t);
-console.log(Object.keys(q), q.w, q.y, "c" in q);
-
-const mixed = Object.create(null);
-for (const k of [
-  "b",
-  "10",
-  "9",
-  "a",
-  "07",
-  "0",
-  "4294967294",
-  "4294967295",
-  "1.5",
-  "-1",
-  "é",
-  "",
-  "2",
-]) {
-  mixed[k] = 1;
+async function later(t) {
+    let o = "";
+    for(const k in t){
+        o += k;
+        await null;
+    }
+    return o;
 }
-const m = pass(mixed);
-console.log(JSON.stringify(Object.keys(m)));
-m["11"] = 1;
-m["é2"] = 2;
-delete m["9"];
-delete m["zz"];
-delete m.b;
-m.b = 1;
-console.log(JSON.stringify(Object.keys(m)));
+const area = (s)=>"r" in s ? s.r * 3 : s.side * s.side;
+keys();
+tests();
+console.log(branch(src()), branch({
+    d: 1
+}), branch(null));
+changed();
+console.log(await later(src()));
+console.log(area({
+    kind: "circle",
+    r: 2
+}), area({
+    kind: "square",
+    side: 3
+}));

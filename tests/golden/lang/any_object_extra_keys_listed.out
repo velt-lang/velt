@@ -1,11 +1,15 @@
-[ '7', 'z', 'a', 'y' ] true false true
-7 3
-z 1
-a 2
-y 4
-[ '3', '7', 'a', 'y', 'w', 'z' ] [ 'three', 3, 2, 4, 9, 10 ]
-[ 'a', 'b' ] false true [ [ 'a', 1 ], [ 'b', 2 ] ]
-[ 'b', 'a' ] [ 'a' ]
-[ '3', '7', 'a', 'y', 'w', 'z' ] 9 4 false
-["0","2","9","10","4294967294","b","a","07","4294967295","1.5","-1","é",""]
-["0","2","10","11","4294967294","a","07","4294967295","1.5","-1","é","","é2","b"]
+[ 'x', 'd', 'y' ] [ 'q', 'd' ] [ 'x', 'd', 'y' ] [ 'd' ]
+x d y  3
+q d  2
+true false true true false true
+x true false true
+z false false false
+d true true true
+toString true true true
+true false false
+true
+x of x,d,y none of d null
+[ 'x', 'd', 'y', 'added' ] true
+[ 'd', 'y', 'added' ] false
+xdy
+6 9
