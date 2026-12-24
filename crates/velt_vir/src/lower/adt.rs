@@ -347,7 +347,10 @@ impl FnLower<'_, '_> {
                 None => self.own_value(v, ty),
             },
             Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
-            _ => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            _ => match self.wrap_some_nothing(v.clone(), it, ty) {
+                Some(o) => o,
+                None => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            },
         }
     }
 
