@@ -141,6 +141,7 @@ mod debug_vars;
 mod decorators;
 mod deferred_versions;
 mod dispatch;
+mod disposes;
 mod drops;
 mod entry;
 mod entry_foreign;
@@ -419,6 +420,9 @@ struct FnLower<'c, 'h> {
     /// The field read lowered next is about to be changed in place, reached by running code
     /// (caller_stores.rs `owner_barrier`): it puts the barrier on its owner.
     owner_write: bool,
+    /// The array operation lowered next is on an array that is still there once the elements it
+    /// drops have run a dispose (`array/clear.rs`).
+    outlives_drops: bool,
     /// While an assignment is lowered: the box pointers of the array views its target goes
     /// through, written back after the store (array_view.rs), each with the element index
     /// written when the target is an element of it (only that element is written back).
