@@ -159,6 +159,7 @@ impl Writes {
                 | I::AsyncGeneratorResume
                 | I::AsyncGeneratorReturn
                 | I::AsyncGeneratorDispose
+                | I::GeneratorDispose
         );
         if runs || velt_sema::effects::runs_user_code(i) {
             self.all = true;

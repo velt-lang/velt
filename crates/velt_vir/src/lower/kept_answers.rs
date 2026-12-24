@@ -85,7 +85,7 @@
 //! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (each closure's entry is written again
 //! when it is lowered again), `debug`, `map_fields`, `unwinding`. And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
-//! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `atomic_copies`, `share_sites`,
+//! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `too_large`, `atomic_copies`, `share_sites`,
 //! `shared_locks`, `share_from`, `inst`'s filled and written object types.
 
 use rustc_hash::{FxHashMap, FxHashSet};

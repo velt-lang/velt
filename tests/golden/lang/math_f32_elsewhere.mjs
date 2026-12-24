@@ -12,3 +12,8 @@ const o = { f: 0.5, set(v) {} };
 console.log(o, { f: r(sqrt(2)) });
 console.log(r(sqrt(2)));
 console.log({ a: sqrt(2) });
+console.log([sqrt(2), sqrt(3), 1], [sqrt(2), sqrt(3), 1]);
+console.log([sqrt(2), sqrt(3), 1]);
+console.log([sqrt(2), sqrt(3), 1]);
+console.log([sqrt(2), sqrt(3), 0.5]);
+console.log([sqrt(2), sqrt(3), 0.5]);

@@ -313,6 +313,7 @@ impl FnLower<'_, '_> {
             return self.dyn_values_same(&a, &b, ty, same);
         }
         self.note_fn_compared(ty);
+        let (a, b) = (&self.kept_env(a), &self.kept_env(b));
         let code = self.word_eq(a, b, 0);
         let env = self.word_eq(a, b, 1);
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, code, env));
