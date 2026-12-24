@@ -715,7 +715,11 @@ fn dynamic_reaches(cx: &mut Ctx, (c, ci): (&Copy, usize), looks: &Dynamic) -> bo
 /// Are `a` and `b` one object type, as conversions see it?
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
     crate::check_work::add_related();
-    a == b || cx.canon(a) == cx.canon(b) || cx.same_layout(a, b) || alike::one_but_throws(cx, a, b)
+    a == b
+        || !alike::other_names(cx, a, b)
+            && (cx.canon(a) == cx.canon(b)
+                || cx.same_layout(a, b)
+                || alike::one_but_throws(cx, a, b))
 }
 
 /// The object types a `===` operand of type `t` may be: `t` itself, the payload of `T | null`

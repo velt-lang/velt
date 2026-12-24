@@ -705,29 +705,37 @@ fn nested_argument_trials_grow_linearly() {
 }
 
 /// `n` functions that each convert an object to a type of its own and that to another, and write
-/// the last, beside a `Proxy`, where such conversions may be views.
-fn objects_converted_twice(n: usize) -> String {
+/// the last, beside a `Proxy`, where such conversions may be views. `shared`: the objects are of
+/// one type.
+fn objects_converted_twice(n: usize, shared: bool) -> String {
     let mut src = "const px: any = new Proxy({ q: 1 }, {});\nconsole.log(px.q);\n".to_string();
     for i in 0..n {
+        let a = match shared {
+            true => "h".to_string(),
+            false => format!("a{i}"),
+        };
         src.push_str(&format!(
-            "type A{i} = {{ a{i}: number; b{i}?: number }};\n\
-             type B{i} = {{ b{i}?: number; a{i}?: number }};\n\
-             function f{i}(k: number): number {{\n  const s = {{ a{i}: k }};\n  \
-             const m: A{i} = s;\n  const t: B{i} = m;\n  t.a{i} = k + 1;\n  return s.a{i};\n}}\n\
-             console.log(f{i}(1));\n"
+            "type A{i} = {{ {a}: number; b{i}?: number }};\n\
+             type B{i} = {{ b{i}?: number; {a}?: number }};\n\
+             function f{i}(k: number): number {{\n  const s = {{ {a}: k }};\n  \
+             const m: A{i} = s;\n  const t: B{i} = m;\n  t.{a} = k + 1;\n  \
+             return s.{a};\n}}\nconsole.log(f{i}(1));\n"
         ));
     }
     src
 }
 
 /// Which conversions a view sees is told by the types they join, not by comparing each with all
-/// the others: 300 such functions took two thirds more work than without that (#6612). Checking
-/// them isn't linear by itself, so the test counts the types compared for this alone.
+/// the others: 300 such functions took two thirds more work than without that, and a fifth more
+/// where the objects are of one type (#6612). Checking them isn't linear by itself, so the test
+/// counts the types compared for this alone.
 #[test]
 fn objects_converted_twice_grow_linearly() {
-    let load = |n| load_src(&objects_converted_twice(n));
-    let steps = || [check_work().view_copy_steps];
-    assert_linear_counted(&[50, 200], load, ["view_copies"], steps, 1.2);
+    for shared in [false, true] {
+        let load = |n| load_src(&objects_converted_twice(n, shared));
+        let steps = || [check_work().view_copy_steps];
+        assert_linear_counted(&[50, 200], load, ["view_copies"], steps, 1.2);
+    }
 }
 
 /// An array literal, an object literal and a call of a rest parameter, each holding one chain

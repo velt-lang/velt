@@ -18,7 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use super::derived::{self, derived_targets, SpreadInto};
-use super::kin::Kin;
+use super::kin::{Kin, UsesOf};
 use super::{look_words, related, Copy, Dynamic, Seen, Write};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
@@ -161,7 +161,7 @@ pub(super) struct Uses<'a, 'w> {
 
 /// Adds to `viewed` the copies whose objects a view sees as another type, also through further
 /// copies, of those nothing found yet (`flagged`) that can be views, where what the program does
-/// with the types an object is seen as ([`Kin::seen_as`]) tells the copy from its source
+/// with the types an object is seen as ([`Kin::round`]) tells the copy from its source
 /// ([`told_through`]). One stays a copy where the program spreads its type in generic code or
 /// converts it to a record, which is refused of a view, or writes a field its object lacks, which
 /// only the copy has room for (#5788).
@@ -197,29 +197,21 @@ pub(super) fn copies_seen_through_views<'c>(
     let able = may.clone();
     let mut told = vec![];
     loop {
+        let round = kin.round(cx, &may, (uses, &*flagged));
         // Whether `c` stays a copy, and what tells it from its source where a write keeps it one.
         let stays = |cx: &mut Ctx, c: &Copy| -> (bool, Option<Why<'c>>) {
-            let types = kin.seen_as(c.to, &may, false);
-            let source = kin.seen_as(c.from, &may, true);
-            let stays = |i: usize| !may[i] && !flagged[i];
-            let lacks = |cx: &mut Ctx, f: &str| {
-                (std::iter::once(&c.from).chain(&source))
-                    .any(|&t| !names(cx, t, f) && kin.made(t, &stays))
-            };
-            let mut near = [c.from, c.to]
-                .into_iter()
-                .chain(types.iter().chain(&source).copied());
+            let (types, source) = (round.seen_as(cx, c.to, uses), round.group(c.from));
+            let seen = (&*types, &*source);
             // Conversions that only see each other are no view's.
-            if !near.any(|t| kin.of_view(t))
-                || !told_through(cx, c, (&types, &source), (uses, &kin))
-            {
+            let of_view = types.of_view || source.of_view || kin.of_view(c.to);
+            if !of_view || !told_through(cx, c, seen, (uses, &kin)) {
                 return (true, None);
             }
             // A write of a key known only at run time may be one the object lacks: where nothing
             // shows the copy, it has room for any of its type.
             let unknown = c.fresh && !shows_lost(cx, c, &types, uses.looks);
-            match writes_lacking(cx, c, &types, (uses.writes, &kin, unknown), &lacks) {
-                true => (true, tells(cx, c, (&types, &source), (uses, &kin))),
+            match writes_lacking(cx, c, seen, (&kin, unknown)) {
+                true => (true, tells(c, cx, seen, (uses, &kin))),
                 false => (false, None),
             }
         };
@@ -257,49 +249,50 @@ pub(super) fn copies_seen_through_views<'c>(
 fn told_through(
     cx: &mut Ctx,
     c: &Copy,
-    (types, source): (&[TyId], &[TyId]),
-    (uses, kin): (&Uses, &Kin),
+    (types, source): (&UsesOf, &UsesOf),
+    by: (&Uses, &Kin),
 ) -> bool {
-    if (c.absent.iter()).any(|f| source.iter().any(|&t| names(cx, t, f))) {
+    if c.absent.iter().any(|f| source.names(cx, f)) {
         return true;
     }
     let told = !c.fresh
-        && (kin.compared(types).is_some()
-            || written_through(cx, c, (types, source), (uses, kin)).is_some()
-            || added_through(cx, c, (types, source), (uses, kin)).is_some());
-    told || shows_lost(cx, c, types, uses.looks)
+        && (types.compared.is_some()
+            || written_through(cx, c, (types, source), by).is_some()
+            || added_through(cx, c, (types, source), by).is_some());
+    told || shows_lost(cx, c, types, by.0.looks)
 }
 
 /// Do the views of `c`'s objects (`types`) show that it left fields out?
-fn shows_lost(cx: &mut Ctx, c: &Copy, types: &[TyId], looks: &Dynamic) -> bool {
-    !derived::lost_fields(cx, c).is_empty() && types.iter().any(|&t| shown(cx, t, looks))
+fn shows_lost(cx: &mut Ctx, c: &Copy, types: &UsesOf, looks: &Dynamic) -> bool {
+    !derived::lost_fields(cx, c).is_empty()
+        && *(types.shows).get_or_init(|| types.types().iter().any(|&t| shown(cx, t, looks)))
 }
 
 /// What to say tells the copy `c` from its source ([`told_through`]): a look at a view of it that
 /// shows it without a field, a write or an identity test. A look at an array or an object that
 /// holds such values isn't one: it may hold others.
 fn tells<'c>(
-    cx: &mut Ctx,
     c: &Copy,
-    (types, source): (&[TyId], &[TyId]),
-    (uses, kin): (&Uses<'_, 'c>, &Kin),
+    cx: &mut Ctx,
+    (types, source): (&UsesOf, &UsesOf),
+    by: (&Uses<'_, 'c>, &Kin),
 ) -> Option<Why<'c>> {
     let look = |i: usize| {
-        let (t, at, how) = uses.looks.seen[i];
+        let (t, at, how) = by.0.looks.seen[i];
         Why::Seen(t, at, how)
     };
     if !derived::lost_fields(cx, c).is_empty() {
-        if let Some(i) = kin.shown(types) {
+        if let Some(i) = types.shown {
             return Some(look(i));
         }
     }
     if c.fresh {
         return None;
     }
-    written_through(cx, c, (types, source), (uses, kin))
-        .or_else(|| added_through(cx, c, (types, source), (uses, kin)))
+    written_through(cx, c, (types, source), by)
+        .or_else(|| added_through(cx, c, (types, source), by))
         .map(Why::Write)
-        .or_else(|| kin.compared(types).map(look))
+        .or_else(|| types.compared.map(look))
 }
 
 /// A write of a field of `c` that the other object would miss: of a type its objects (`types`) or
@@ -307,12 +300,11 @@ fn tells<'c>(
 fn written_through<'c>(
     cx: &mut Ctx,
     c: &Copy,
-    (types, source): (&[TyId], &[TyId]),
+    (types, source): (&UsesOf, &UsesOf),
     by: (&Uses<'_, 'c>, &Kin),
 ) -> Option<&'c Write> {
-    let seen_as: Vec<TyId> = types.iter().chain(source).copied().collect();
-    let named = |w: &Write| w.name.is_empty() || c.fields.contains(&w.name);
-    write_of(cx, &named, &seen_as, by)
+    let fields: Vec<&str> = c.fields.iter().map(|f| &**f).chain([""]).collect();
+    write_of(cx, &fields, &[types, source], by)
 }
 
 /// A write, through a type the objects of `c` are seen as (`types`), of a field the source doesn't
@@ -320,30 +312,31 @@ fn written_through<'c>(
 fn added_through<'c>(
     cx: &mut Ctx,
     c: &Copy,
-    (types, source): (&[TyId], &[TyId]),
+    (types, source): (&UsesOf, &UsesOf),
     by: (&Uses<'_, 'c>, &Kin),
 ) -> Option<&'c Write> {
-    let sources: Vec<TyId> = source.iter().copied().chain([c.from]).collect();
-    by.1.shown(&sources)?;
-    write_of(cx, &|w| c.absent.contains(&w.name), types, by)
+    source.shown?;
+    let absent: Vec<&str> = c.absent.iter().map(|f| &**f).collect();
+    write_of(cx, &absent, &[types], by)
 }
 
-/// A write that is `named` one asked for, of one of `types` or through `any`, where a value of one
+/// A write of one of `fields`, of one of the types of `on` or through `any`, where a value of one
 /// of them is made an `any`.
 fn write_of<'c>(
     cx: &mut Ctx,
-    named: &dyn Fn(&Write) -> bool,
-    types: &[TyId],
+    fields: &[&str],
+    on: &[&UsesOf],
     (uses, kin): (&Uses<'_, 'c>, &Kin),
 ) -> Option<&'c Write> {
-    let hit = |i: usize| Some(&uses.writes[i]).filter(|w| named(w));
-    let typed = kin.writes(types).into_iter().filter_map(hit);
-    if let Some(w) = typed.into_iter().find(|w| !w.dynamic) {
-        return Some(w);
+    let typed = (on.iter()).flat_map(|u| fields.iter().filter_map(|f| u.typed_write(f)));
+    if let Some(i) = typed.min() {
+        return Some(&uses.writes[i]);
     }
-    let w = (kin.untyped.iter().copied().filter_map(hit)).find(|w| w.dynamic)?;
+    let first = |f: &&str| kin.untyped.get(*f).copied().flatten();
+    let w = &uses.writes[fields.iter().filter_map(first).min()?];
     let reached = uses.looks.seen.iter().any(|&(x, _, how)| {
-        matches!(how, Seen::Dynamic(_)) && types.iter().any(|&t| uses.looks.holds(cx, x, t))
+        matches!(how, Seen::Dynamic(_))
+            && (on.iter()).any(|u| u.types().iter().any(|&t| uses.looks.holds(cx, x, t)))
     });
     reached.then_some(w)
 }
@@ -359,22 +352,17 @@ fn shown(cx: &mut Ctx, t: TyId, looks: &Dynamic) -> bool {
     })
 }
 
-/// Does the program write a field that the source of `c` `lacks`, of the copy's type, of a type a
-/// view sees it as (`seen_as`) or through `any`, where the copy has it? `unknown`: a key known only
-/// at run time counts as one.
+/// Does the program write a field that an object made of the source's type, or of one it is seen
+/// as (`source`), lacks: one the copy leaves absent, through the copy's type, one a view sees it as
+/// (`types`) or `any`? `unknown`: a key known only at run time counts as one.
 fn writes_lacking(
     cx: &mut Ctx,
     c: &Copy,
-    seen_as: &[TyId],
-    (writes, kin, unknown): (&[Write], &Kin, bool),
-    lacks: &dyn Fn(&mut Ctx, &str) -> bool,
+    (types, source): (&UsesOf, &UsesOf),
+    (kin, unknown): (&Kin, bool),
 ) -> bool {
-    let types: Vec<TyId> = seen_as.iter().copied().chain([c.to]).collect();
-    let typed = kin.writes(&types);
-    (typed.iter().chain(&kin.untyped)).any(|&i| match writes[i].name.as_str() {
-        "" => unknown,
-        f => names(cx, c.to, f) && !names(cx, c.from, f) && lacks(cx, f),
-    })
+    let written = |f: &str| types.writes(f) || kin.untyped.contains_key(f);
+    unknown && written("") || (c.absent.iter()).any(|f| written(f) && source.made_without(cx, f))
 }
 
 /// The views the conversions `viewed` were made, of those `done`.
@@ -473,7 +461,7 @@ pub(super) fn field_names(cx: &Ctx, t: TyId) -> Vec<String> {
 }
 
 /// Does type `t` name field `f`?
-fn names(cx: &mut Ctx, t: TyId, f: &str) -> bool {
+pub(super) fn names(cx: &mut Ctx, t: TyId, f: &str) -> bool {
     (cx.declared_presence(t, f)).is_some_and(|p| p != crate::symbols::Presence::No)
 }
 
