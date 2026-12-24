@@ -52,6 +52,7 @@ mod eq;
 mod eq_cycles;
 mod eq_numbers;
 mod eq_objects;
+mod eq_strings;
 mod format;
 mod format_array;
 mod format_inspect;

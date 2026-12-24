@@ -110,6 +110,8 @@ unit_fields! {
     // Saved in part (`special`).
     special: [sigq, type_level],
     skip: [
+        // The program's own functions.
+        literal_unions,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads, std_known,
         make_std_known,
@@ -157,7 +159,7 @@ unit_fields! {
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
-        any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns,
+        any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
@@ -265,6 +267,7 @@ mod special {
                 alias_site: _,
                 ptr_site: _,
                 open_union: _,
+                keeps_enums: _,
                 ptr_refused,
                 ptr_refusals,
                 ptr_refused_types,

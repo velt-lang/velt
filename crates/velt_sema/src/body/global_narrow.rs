@@ -28,7 +28,7 @@ use crate::hir::{self, DefId, ExprKind as H, LocalId, TyId};
 #[derive(Clone)]
 pub(crate) struct GlobalToken {
     pub(super) def: DefId,
-    name: String,
+    pub(super) name: String,
     pub(super) token: LocalId,
 }
 
