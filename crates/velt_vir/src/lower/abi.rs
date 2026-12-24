@@ -66,6 +66,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             any_write: false,
             any_exact_args: false,
             keeps_members: false,
+            first_items: 0,
             any_fn_code: None,
             view_loops: Default::default(),
             str_datas: vec![],
