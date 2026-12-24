@@ -332,40 +332,6 @@ impl FnCx<'_, '_> {
         Some(inner)
     }
 
-    /// Does a closure assign local `l` of enclosing frame `outer[j]` (or the variable it
-    /// captures)?
-    fn assigned_by_closure_in(&self, j: usize, l: LocalId) -> bool {
-        let mut l = l;
-        for f in self.outer[..=j].iter().rev() {
-            match f.captures.iter().find(|c| c.inner == l) {
-                Some(c) => l = c.outer,
-                None => {
-                    let name = &f.locals[l.0 as usize].name;
-                    return f.closure_assigned.contains_key(name);
-                }
-            }
-        }
-        false
-    }
-
-    /// Does the function declaring local `l` of enclosing frame `outer[j]` (or the variable it
-    /// captures) assign it after source offset `at` (`Frame::assign_ends`)? A closure created
-    /// at `at` may run after that assignment, so the narrowing where it is created may not
-    /// hold when it runs (TS keeps it only when nothing assigns the variable later).
-    fn assigned_after(&self, j: usize, l: LocalId, at: u32) -> bool {
-        let mut l = l;
-        for f in self.outer[..=j].iter().rev() {
-            match f.captures.iter().find(|c| c.inner == l) {
-                Some(c) => l = c.outer,
-                None => {
-                    let name = &f.locals[l.0 as usize].name;
-                    return f.assign_ends.get(name).is_some_and(|a| a.end > at);
-                }
-            }
-        }
-        false
-    }
-
     /// Lookup without creating captures (for "is this name a local?" questions).
     /// The type of the visible local `name` (in this frame or an enclosing one), without
     /// recording a use.
