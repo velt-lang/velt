@@ -1,0 +1,12 @@
+null q1 3 null
+null b
+1 [ undefined, 'b', undefined ] 0
+dflt f true object
+[ null ] {"v1":null} null
+nil
+P { a: null, u: null, c: null } true true true
+a1 d1 9
+true true true P { a: null, u: null, c: null }
+true false
+true 1
+true null

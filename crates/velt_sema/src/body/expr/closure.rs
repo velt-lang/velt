@@ -78,6 +78,9 @@ impl FnCx<'_, '_> {
         let target = self.set_target(None);
         let h = self.closure_in(e, exp, escaping);
         self.set_target(target);
+        if let Some(site) = target {
+            self.cx.bind_async_arg(e.span, site);
+        }
         if let hir::ExprKind::Closure(d) = h.kind {
             self.cx.note_closure_def(d, exp);
         }
@@ -114,7 +117,9 @@ impl FnCx<'_, '_> {
         // A rest parameter's type is checked as a function's is.
         if let Some(t) = params.last().filter(|p| p.rest).and_then(|p| p.ty.as_ref()) {
             let ty = self.resolve(t);
-            if !crate::collect::sigs::rest_param_type(self.cx, t.span, ty) {
+            // `(...args: A) => …`: what `A` is at an instantiation (`rest_param_tuple.rs`).
+            let generic = matches!(self.cx.ty.kind(ty), TyKind::Param(_)) && self.is_rest_type(ty);
+            if !generic && !crate::collect::sigs::rest_param_type(self.cx, t.span, ty) {
                 return self.error_expr(e.span);
             }
         }
@@ -217,11 +222,14 @@ impl FnCx<'_, '_> {
         };
         let mut frame = Frame::new(FnKind::Closure, ret_ty);
         // A result the context expects to be a tuple with a spread a call is still inferring, or
-        // a bare nothing for an option it is (`nothing_result_shape`).
-        frame.ret_shape = match exp_ret.filter(|_| ret.is_none() && !is_async && ret_ty.is_none()) {
-            Some(r) => {
-                (self.nothing_result_shape(body, r)).or_else(|| self.cx.tuple_rest_in(r).map(|_| r))
-            }
+        // a bare nothing for an option it is (`nothing_result_shape`), or a tuple it is inferring
+        // the elements of (`open_tuple_in`).
+        let open_ret = exp_ret.filter(|_| ret.is_none() && ret_ty.is_none());
+        frame.ret_shape = match open_ret {
+            Some(r) if !is_async => (self.nothing_result_shape(body, r))
+                .or_else(|| self.cx.tuple_rest_in(r).map(|_| r))
+                .or_else(|| self.open_tuple_in(r, 0).then_some(r)),
+            Some(r) => Some(self.cx.ty.async_result(r)).filter(|r| self.open_tuple_in(*r, 0)),
             None => None,
         };
         frame.scopes[0].hi = span.hi;
@@ -238,18 +246,16 @@ impl FnCx<'_, '_> {
         frame.return_site.closure_at = Some(span);
         // Lowered in the same instantiation, so under the same type tests.
         frame.type_guards = self.f.type_guards.clone();
-        for p in params.iter() {
-            if let Some(t) = &p.ty {
-                self.cx.note_written_type(p.name.span, t.span);
-            }
-        }
+        self.cx.note_written_params(params);
         // A JS API callback returning a number (a comparator) may return any integer.
         frame.int_returns_number = std_callback.is_some() && ret_ty == Some(self.cx.ty.f64);
         // A JS API predicate's result is tested like a condition (`xs.filter((n) => n)`).
         frame.truthy_returns =
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
+        let sort_cmp = self.cx.sort_takes_errors(span);
         frame.any_calls_kept = !self.dyn_fn.forwarding
+            && !sort_cmp
             && declared_err.is_some_and(|t| self.allows_no_any(t))
             && !exp.is_some_and(|t| self.cx.infers_any_error(t))
             && !(self.open_executor == Some(span) && self.cx.sites_may_grow());
@@ -258,10 +264,6 @@ impl FnCx<'_, '_> {
             && throws.is_none()
             && !exp.is_some_and(|t| self.cx.infers_any_error(t))
             && !declared_err.is_some_and(|t| self.allows_trap_errors(t));
-        // A typed sort's comparator throws the error instead: the check that finds it has the
-        // sort take comparators that may throw (`Ctx::any_sort_found`, #4505).
-        let sorts = &self.cx.fn_sites;
-        let sort_cmp = !sorts.is_last() && sorts.sort_cmps.contains(&span);
         frame.tdz_kept =
             !sort_cmp && declared_err.is_some_and(|t| self.allows_no_reference_error(t));
         let saved = std::mem::replace(&mut self.f, frame);
@@ -562,7 +564,8 @@ impl FnCx<'_, '_> {
                     None => {
                         // `(s) => log.push(s)` gives nothing: no function's type comes from `push`.
                         self.inferred_result(e);
-                        let h = self.expr(e, self.f.ret_shape, Want::Move);
+                        let shape = self.result_shape(e);
+                        let h = self.expr(e, shape, Want::Move);
                         self.f.widening_result = self.fresh_depth(e);
                         h
                     }

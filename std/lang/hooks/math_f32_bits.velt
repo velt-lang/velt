@@ -1,0 +1,13 @@
+// velt/lang/hooks (internal): the choice between two numbers without a branch, for the `f32`
+// functions of `Math` (math_f32_log.velt, math_f32_trig.velt): LLVM vectorizes a loop of a function
+// only while it has no branches.
+
+import { inline } from "velt/lang/intrinsics";
+import { f64Bits, f64FromBits } from "velt/lang/intrinsics/bits";
+
+/** `c ? a : b`, as a mask of the bits. */
+@inline("always")
+export function pick(c: bool, a: f64, b: f64): f64 {
+  const m = 0 - (c as u64);
+  return f64FromBits((f64Bits(a) & m) | (f64Bits(b) & ~m));
+}
