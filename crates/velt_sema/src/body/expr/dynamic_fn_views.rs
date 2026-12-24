@@ -11,7 +11,8 @@
 //! the arguments it is given (extra ones dropped, missing ones `undefined`), and converts the
 //! result to `T`'s. Lowering calls it when the value is a function of another type
 //! (`hir::Program::any_fn_views`); the closure is made at the conversion, so a call of the
-//! converted function costs one call through `any`.
+//! converted function costs one call through `any`. A result no `any` converts to: a function
+//! that differs from `T` in what it throws alone is called directly (`dynamic_same_fn`).
 
 use std::collections::hash_map::Entry;
 
@@ -187,8 +188,10 @@ fn make_fn_views(cx: &mut Ctx) {
             }
         }
     }
+    // The function types held as `any`, once a type needs them (`dynamic_same_fn`).
+    let mut held = None;
     while let Some((t, module, span)) = cx.fn_views.pending.pop() {
-        let made = make_view(cx, t, module, span);
+        let made = make_view(cx, t, (module, span), &mut held);
         cx.fn_views.made.insert(t, made);
     }
 }
@@ -196,7 +199,12 @@ fn make_fn_views(cx: &mut Ctx) {
 /// The function `(f: any) => T` for the function or overload set type `t`: the closure calling `f` through
 /// `any`. `None` when there is no `any` or `t` has no such conversion (a result of a promise
 /// type, which no `any` holds).
-fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> {
+fn make_view(
+    cx: &mut Ctx,
+    t: TyId,
+    (module, span): (usize, Span),
+    held_fns: &mut Option<Vec<TyId>>,
+) -> Option<DefId> {
     let defs = cx.any?;
     let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
     let params = match cx.ty.kind(t) {
@@ -226,7 +234,13 @@ fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> 
     let f = g.new_local("f", any, false, span, LocalKind::Param);
     let held = g.mk(H::Local(f, UseMode::Move), any, span);
     let value = match params {
-        Some(n) => g.dynamic_as_fn(held, t, n).ok(),
+        Some(n) => match g.dynamic_as_fn(held, t, n) {
+            Ok(v) => Some(v),
+            Err(held) => {
+                let fns = held_fns.get_or_insert_with(|| g.cx.fns_held_as_any());
+                g.dynamic_as_same_fn(held, t, n, fns)
+            }
+        },
         None if g.cx.is_generic_fn(t) => g.dynamic_as_generic(held, t),
         None => g.dynamic_as_set(held, t),
     };
