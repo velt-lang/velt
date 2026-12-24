@@ -207,6 +207,7 @@ impl Ctx<'_> {
             generic: true,
             record: false,
             assign: true,
+            callees: vec![],
         });
         into
     }
@@ -289,6 +290,8 @@ impl Ctx<'_> {
             [from, to] => (from, to, None),
             [from, to, name] => (from, to, Some((name, false))),
             [from, to, name, _] => (from, to, Some((name, true))),
+            // The sources of an `Object.assign` (`FnCx::one_class_source`).
+            [sources] => return self.reduce_assign_sources(sources, span),
             _ => return self.ty.error,
         };
         // A value of a generic body converted to a dynamic type (`never_call`): at this
@@ -338,6 +341,7 @@ impl Ctx<'_> {
                 generic: true,
                 record: false,
                 assign: false,
+                callees: vec![],
             });
             return to;
         }

@@ -1,0 +1,15 @@
+// registry-core: a user taking a free root, as part of publishing the first package under it.
+
+/**
+ * A claim of a new package's root by `user`, who becomes its first owner. It counts only while
+ * `user` has claimed fewer than `limit` roots (null: any number).
+ */
+export class RootClaim {
+  user: string;
+  limit: i64 | null;
+
+  constructor(user: string, limit: i64 | null) {
+    this.user = user;
+    this.limit = limit;
+  }
+}

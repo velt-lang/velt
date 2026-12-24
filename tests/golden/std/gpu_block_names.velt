@@ -1,0 +1,38 @@
+// `gpuBlock` tells velt/gpu's vectors and matrices from structs of the program that are called alike.
+import { gpu, gpuBlock, gpuCode, Mat3f, Mat4f, Vec3f, Vec4f } from "velt/gpu";
+
+struct material {
+  tint: Vec3f;
+  power: f32;
+}
+
+struct vec4 {
+  x: Vec4f;
+  y: Vec3f;
+  z: f32;
+}
+
+struct mat3x3 {
+  c0: Vec3f;
+  c1: vec4;
+}
+
+@gpu
+function shade(xs: f32[], m: material, v: vec4, n: mat3x3, turn: Mat3f, view: Mat4f): void {
+  for (let i = 0; i < xs.length; i++) {
+    const at = turn * (m.tint + v.y + n.c0);
+    xs[i] = (view * v.x).x + at.x + m.power + n.c1.z;
+  }
+}
+
+const xs: f32[] = [0];
+const one = Vec3f.splat(1);
+const four: vec4 = { x: Vec4f.splat(2), y: one, z: 3 };
+shade(xs, { tint: one, power: 5 }, four, { c0: one, c1: four }, Mat3f.identity(), Mat4f.identity());
+console.log(xs);
+const block = gpuBlock(gpuCode(shade).params.filter((p) => p.kind == "value"));
+for (const { param, offset, value } of block.fields) {
+  // Without the tags, which stand for the texts.
+  console.log(`${param.name} at ${offset}: ${value.replaceAll("gpu_block.gpu_", "")}`);
+}
+console.log(block.members, block.size);

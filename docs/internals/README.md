@@ -137,7 +137,8 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    simplification, `numrep`, and removal of unused functions (`dead_funcs`).
 6. **Generate code**: Cranelift for debug builds and the `velt dev` JIT (its IR verifier runs in
    the compiler's own debug builds or with `VELT_CL_VERIFY=1`; `VELT_CL_REGALLOC=single_pass`
-   trades slower programs for faster builds); textual LLVM IR,
+   trades slower programs for faster builds; a struct of up to four numbers whose address goes
+   nowhere is kept in registers, one per field, `function/fields.rs`); textual LLVM IR,
    compiled by clang (`-O3`, or `VELT_LLVM_OPT`, for release builds; unoptimized for `--backend
    llvm`) and, for WebAssembly, by LLVM's `opt` and `llc`. Large programs are split into codegen
    units that clang compiles in parallel (`velt_codegen_llvm::units`), placed by content: call
@@ -292,6 +293,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [The JSON engine](design/json-engine.md),
   [the regular expression engine](design/regex-engine.md),
   [a SQLite engine in Velt](design/sqlite-engine.md) and [HTTP/2](design/http2.md).
+- [Known HTTP security problems](design/http-security.md): each kind, what Velt does about it and
+  its test.
 - [Velt on Cloudflare Workers](design/cloudflare-workers.md).
 
 **Packages and tooling**
@@ -322,8 +325,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - **Documentation tests**: every `ts` code block in the repository's own user-facing Markdown (the
   README, the docs of `packages/http-server` and `packages/web`) is compiled
   (`crates/veltc/tests/docs.rs`); the user documentation on the website checks its examples itself.
-- **Reload tests** (`tests/reload/`), **differential tests** against Node (`tests/difftest/`),
-  and **fuzzing** (`fuzz/`).
+- **Reload tests** (`tests/reload/`), **differential tests** against Node (`tests/difftest/`; the
+  HTTP server's reading of damaged requests, `tests/httpdiff/`), and **fuzzing** (`fuzz/`).
 - **Benchmarks** in `bench/`, with results in [bench/RESULTS.md](../../bench/RESULTS.md) and
   [bench/web/RESULTS.md](../../bench/web/RESULTS.md).
 - **Measuring compile time.** Count instructions retired (cachegrind in a Linux VM, or

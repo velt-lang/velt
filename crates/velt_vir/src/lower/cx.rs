@@ -10,6 +10,8 @@ pub(super) struct Cx<'h> {
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
     pub(super) view_fn: Option<Option<DefId>>,
+    /// `Cx::nothing_carrier`, once asked.
+    pub(super) nothing_carrier: Option<Option<TyId>>,
     /// The conversion function per function type (any_generic_fn.rs), once looked up.
     pub(super) fn_views: Option<rustc_hash::FxHashMap<TyId, DefId>>,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
@@ -283,6 +285,8 @@ pub(super) struct Cx<'h> {
     /// at `T = U | undefined`, or the reverse; types.rs `intern`), which this phase cannot
     /// represent (issue #930): reported, not lowered silently.
     pub(super) nothing_clashes: Vec<Option<DefId>>,
+    /// The layouts too large for a value (too_large.rs).
+    pub(super) too_large: Vec<super::too_large::TooLarge>,
     /// Deep copies of frozen values holding an `Atomic` (atomic.rs `note_frozen_copy`).
     pub(super) atomic_copies: Vec<velt_common::Span>,
     /// The user code being lowered (atomic.rs `user_span`), for errors found in a standard

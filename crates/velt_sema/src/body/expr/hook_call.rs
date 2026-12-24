@@ -45,7 +45,7 @@ impl FnCx<'_, '_> {
             return self.hook_call_error(&msg, first.span, args);
         }
         // `deepEqual` of a proxy (std/lang/hooks/proxy_equal.velt, #4274): only a program that has
-        // loaded `Proxy`, whose global brings that module, can hold one. Elsewhere the call is
+        // loaded `Proxy` can hold one (std/prelude/global/proxy_record.velt). Elsewhere the call is
         // `false`, so no loading of std (on demand, up front or checked whole) demands the
         // module, which would load `Proxy` and change how every operation on `any` is lowered.
         // `JSON.stringify`'s writer of a proxy comes with a program that names `Proxy` too

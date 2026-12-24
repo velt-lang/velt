@@ -196,7 +196,7 @@ impl FnCx<'_, '_> {
         } else {
             Some(throws)
         };
-        self.cx.throw_checks.push(crate::throws::ThrowCheck {
+        self.throw_check(crate::throws::ThrowCheck {
             srcs: vec![crate::defs::ThrowSrc::Call(d, args.to_vec(), span)],
             observed: observed.filter(|t| *t != never),
             exact: is_async,

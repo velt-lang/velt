@@ -29,6 +29,8 @@ pub(crate) struct Frame {
     pub loops: Vec<LoopCx>,
     /// Loops and `switch`es entered so far (numbers synthesized labels).
     pub loop_count: u32,
+    /// The next loop's `LoopCx::turns`.
+    pub next_turns: Option<super::loop_facts::Turns>,
     /// Declared/expected return type; `None` while it is inferred from the body's `return`s
     /// (recorded in `returns`).
     pub ret: Option<TyId>,
@@ -342,7 +344,10 @@ pub(crate) struct Frame {
     pub null_kept: rustc_hash::FxHashSet<LocalId>,
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
-    pub assign_ends: FxHashMap<String, u32>,
+    pub assign_ends: FxHashMap<String, super::assign_ends::Assigns>,
+    /// The variables whose every value is an `s[i]` of a string, `""` where it is past the end
+    /// (`expr/str_index.rs`).
+    pub index_reads: rustc_hash::FxHashSet<LocalId>,
     /// In a method returning `this`, the names its body assigns something other than `this`
     /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
     pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
@@ -428,6 +433,7 @@ impl Frame {
             scopes: vec![Scope::default()],
             loops: vec![],
             loop_count: 0,
+            next_turns: None,
             ret,
             ret_shape: None,
             return_site: Default::default(),
@@ -536,6 +542,7 @@ impl Frame {
             element_copies: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
+            index_reads: Default::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
             this_arrays: FxHashMap::default(),

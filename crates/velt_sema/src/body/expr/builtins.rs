@@ -103,8 +103,14 @@ impl FnCx<'_, '_> {
     }
 
     /// The error type of the promises of `args`, one array literal of promises with no spread
-    /// (`never` when none rejects); `None` for anything else, left to inference.
-    fn literal_promise_errors(&mut self, args: &[ast::Expr], span: Span) -> Option<TyId> {
+    /// (`never` when none rejects), each a promise of `value`; `None` for anything else, left to
+    /// inference.
+    fn literal_promise_errors(
+        &mut self,
+        args: &[ast::Expr],
+        value: Option<TyId>,
+        span: Span,
+    ) -> Option<TyId> {
         let [ast::Expr {
             kind: ast::ExprKind::Array(items),
             ..
@@ -118,7 +124,11 @@ impl FnCx<'_, '_> {
             if matches!(e.kind, ast::ExprKind::Spread(_)) {
                 return None;
             }
-            let p = self.trial_type(e)?;
+            // One without a type of its own (`Promise.resolve(null)`) takes the value's.
+            let p = self.trial_type(e).or_else(|| {
+                let exp = self.cx.ty.promise(value?);
+                self.trial_with(|lw| lw.expr(e, Some(exp), Want::Move).ty)
+            })?;
             let e = self.cx.ty.promise_error(p)?;
             if e != never && !errors.contains(&e) {
                 errors.push(e);
@@ -133,9 +143,10 @@ impl FnCx<'_, '_> {
 
     /// `Promise.all<T>(ps)` / `Promise.race<T>(ps)` (or `<T, E>`) with `T` written, where `T` was
     /// left to be inferred and lost: each promise is checked as a `Promise<T>`. One that would be
-    /// converted to it (a `Promise<number>` in `Promise.all<number | string>([…])`) is refused:
-    /// a converted promise settles a step after its own (#4011 item 1), so another promise could
-    /// settle or reject first where Node has this one first (`refuse_converted`).
+    /// converted to it through a `then` (a `Promise<Dog>` in `Promise.all<Named>([…])` with an
+    /// interface) is refused: such a promise settles a step after its own (#4011 item 1), so
+    /// another promise could settle or reject first where Node has this one first
+    /// (`refuse_converted`).
     pub(super) fn promise_combinator_typed(
         &mut self,
         prop: &ast::Ident,
@@ -157,7 +168,7 @@ impl FnCx<'_, '_> {
         // `E` left out: the error type of the promises of an array literal, so that its elements
         // are checked as promises of one type (else they are an array of a union of them).
         if slots[1].is_none() {
-            slots[1] = self.literal_promise_errors(args, span);
+            slots[1] = self.literal_promise_errors(args, slots[0], span);
         }
         if let Some(t) = slots[0] {
             let e = slots[1].unwrap_or(self.cx.ty.never);
@@ -189,7 +200,8 @@ impl FnCx<'_, '_> {
             let Some(v) = self.cx.ty.promise_payload(p) else {
                 continue;
             };
-            if v == t || self.cx.ty.is_bottom(v) {
+            let on_time = crate::collect::covariant::settles_as(self.cx, v, t);
+            if v == t || on_time || self.cx.ty.is_bottom(v) {
                 continue;
             }
             let (shown, want) = (self.cx.display(p), self.cx.display(pt));
@@ -317,6 +329,15 @@ impl FnCx<'_, '_> {
         ) == ("Array", "from")
         {
             return Some(self.array_from(args, exp, span));
+        }
+        // `Array.of(a, b)` is `[a, b]`, also of one number.
+        if (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) == ("Array", "of")
+        {
+            let list = super::setters::synth(ast::ExprKind::Array(args.to_vec()), span);
+            return Some(self.expr(&list, exp, Want::Move));
         }
         let intr = match (
             crate::global_this::global_spelling(&ns.name),

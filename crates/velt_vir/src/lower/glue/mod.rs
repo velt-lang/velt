@@ -104,6 +104,11 @@ pub(crate) enum Glue {
     FnName,
     /// `(code) -> u8`: what `console.log` calls the function with that code (fn_shapes.rs).
     FnKind,
+    /// `(code, out) -> bool`: the default of parameter `.0`, of the glue's type, of the arrow
+    /// with that code into `out`; false when it has none (fn_shapes.rs).
+    ArrowDefault(u32),
+    /// `(code) -> u32`: which of the defaults of `ArrowDefault` the arrow has, from 1, or 0.
+    ArrowCode(u32),
     Drop,
     Clone,
     Share,
@@ -133,6 +138,9 @@ pub(crate) enum Glue {
     QueuedDrop,
     /// `(b)`: the `any[]` box `b`, its last reference, dropped in a loop (any_array_drop.rs).
     AnyArrayLoop,
+    /// `(p)`: the keys an object keeps that its type lacks (extra_keys.rs), not null, dropped:
+    /// out of the code that drops an object without any (drop.rs).
+    ExtrasDrop,
     ObjClone,
     ObjFormat,
     /// `(buf, obj, default) -> wrote`: `String(obj)` of a class with a `toString()` or a
@@ -233,6 +241,9 @@ pub(crate) enum Glue {
     /// `(any, up) -> ok`: does the element type take each element of the array, or entry of the
     /// object, the `any` at `any` holds (any_fits.rs)? `up`: the calls it is asked from.
     AnyItemsFit,
+    /// `(value)`: the array, tuple and record views in the value keep their numbers, or stop with
+    /// the `TypeError` where a read reaches one the integer type can't hold (any_kept.rs).
+    AnyNumbersKept,
     JsText,
     ViewDrop,
     MirrorDrop,
@@ -246,6 +257,8 @@ pub(crate) enum Glue {
     FromAny,
     /// [`Glue::FromAny`] at a conversion that may make a view (any_view.rs `any_unbox_view`).
     FromAnyView,
+    /// [`Glue::FromAny`] of a value whose numbers are kept or stop (any_kept.rs).
+    FromAnyKept,
 }
 
 /// Vtable slots below 0 (interface/virtual methods use slots 0..n).
@@ -285,6 +298,7 @@ impl Glue {
             Glue::CycleFree => "cyclefree",
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",
+            Glue::ExtrasDrop => "extrasdrop",
             Glue::ObjClone => "objclone",
             Glue::ObjFormat => "objformat",
             Glue::ObjToString => "objtostring",
@@ -333,6 +347,8 @@ impl Glue {
             Glue::FnLength => "fnlength",
             Glue::FnName => "fnname",
             Glue::FnKind => "fnkind",
+            Glue::ArrowDefault(_) => "arrowdefault",
+            Glue::ArrowCode(_) => "arrowcode",
             Glue::AnyNumeric => "anynumeric",
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
@@ -343,6 +359,7 @@ impl Glue {
             Glue::AnyUnbox => "anyunbox",
             Glue::AnyUnboxTry => "anyunboxtry",
             Glue::AnyItemsFit => "anyitemsfit",
+            Glue::AnyNumbersKept => "anynumberskept",
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
@@ -351,6 +368,7 @@ impl Glue {
             Glue::ToAnyParam => "toanyparam",
             Glue::FromAny => "fromany",
             Glue::FromAnyView => "fromanyview",
+            Glue::FromAnyKept => "fromanykept",
         }
     }
 
@@ -363,6 +381,7 @@ impl Glue {
             | Glue::ObjDropDisposed
             | Glue::QueuedDrop
             | Glue::AnyArrayLoop
+            | Glue::ExtrasDrop
             | Glue::DynDrop
             | Glue::Transfer
             | Glue::TransferRoot
@@ -371,12 +390,15 @@ impl Glue {
             | Glue::ManyCheckScoped
             | Glue::ViewDrop
             | Glue::MirrorDrop
-            | Glue::CellRelease => (vec![Ptr], Unit),
+            | Glue::CellRelease
+            | Glue::AnyNumbersKept => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
-            Glue::ToAny | Glue::ToAnyParam | Glue::FromAny | Glue::FromAnyView => {
-                (vec![Ptr, Ptr], Unit)
-            }
+            Glue::ToAny
+            | Glue::ToAnyParam
+            | Glue::FromAny
+            | Glue::FromAnyView
+            | Glue::FromAnyKept => (vec![Ptr, Ptr], Unit),
             Glue::ObjClone
             | Glue::DynClone
             | Glue::DynShare
@@ -420,6 +442,8 @@ impl Glue {
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
+            Glue::ArrowDefault(_) => (vec![Ptr, Ptr], Bool),
+            Glue::ArrowCode(_) => (vec![Ptr], U32),
             Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyNumericArg => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
@@ -462,6 +486,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
+            Glue::ExtrasDrop => lw.extras_drop_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
             Glue::ObjFormat => lw.obj_format_body(a(0), args[1], a(2), ty),
             Glue::ObjToString => lw.obj_to_string_body(a(0), args[1], a(2), ty),
@@ -517,6 +542,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),
+            Glue::ArrowDefault(i) => lw.arrow_default_body(args[0], args[1], i, ty),
+            Glue::ArrowCode(i) => lw.arrow_code_body(args[0], i, ty),
             Glue::AnyNumeric => lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Asks),
             Glue::AnyNumericFits => {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Fits)
@@ -535,6 +562,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty),
             Glue::AnyUnboxTry => lw.any_unbox_try_body(&args, ty),
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
+            Glue::AnyNumbersKept => lw.numbers_kept_body(args[0], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
             Glue::CellRelease => {
@@ -549,7 +577,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.drop_body(args[0], ty);
             }
             Glue::ToAny | Glue::ToAnyParam => lw.glue_to_any_body(args[0], args[1], ty, g),
-            Glue::FromAny | Glue::FromAnyView => lw.glue_from_any_body(args[0], args[1], (ty, g)),
+            Glue::FromAny | Glue::FromAnyView | Glue::FromAnyKept => {
+                lw.glue_from_any_body(args[0], args[1], (ty, g))
+            }
         }
         let sym = format!("_G{}_{}", g.name(), lw.cx.type_symbol(ty));
         // A tracked class's object drop that reaches its own class through its fields' types is
@@ -571,8 +601,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if matches!(g, Glue::AnyUnboxTry) {
             f.inline = vir::Inline::Never;
         }
-        // Runs for a proxy alone, out of the code that spreads a plain object (#5711).
-        if matches!(g, Glue::SpreadCopy) {
+        // Run for a proxy alone, out of the code that spreads a plain object (#5711), and for an
+        // object with kept keys alone (#5360).
+        if matches!(g, Glue::SpreadCopy | Glue::ExtrasDrop) {
             f.inline = vir::Inline::Never;
             f.rare = true;
         }

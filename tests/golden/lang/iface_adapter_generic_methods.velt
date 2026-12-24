@@ -1,0 +1,121 @@
+// check: no leaks
+// A generic interface's value at other type arguments (`App<string>` as an `App`) whose methods
+// have type parameters of their own (#6287): called through it at any of them, with the
+// interface's values converted. What Node prints.
+interface Plug<O> {
+  install(app: App, o?: O): void;
+}
+
+interface App<C = any> {
+  name: string;
+  ctx: C;
+  log: string[];
+  use<O>(p: Plug<O>, o?: O): App<C>;
+  provide<T>(key: string, value: T): T;
+}
+
+class Base<C> implements App<C> {
+  log: string[] = [];
+  constructor(public name: string, public ctx: C) {}
+  use<O>(p: Plug<O>, o?: O): App<C> {
+    p.install(this as App<C> as App, o);
+    return this;
+  }
+  provide<T>(key: string, value: T): T {
+    this.log.push(key);
+    return value;
+  }
+}
+
+const first: Plug<{ a: number }> = {
+  install(app, o) {
+    app.log.push("first" + o?.a);
+    console.log(app.provide("x", 5) + 1, app.provide("y", "s").length);
+  },
+};
+const second: Plug<string> = {
+  install(app, o) {
+    app.use(first, { a: 7 });
+    app.log.push(o ?? "none");
+  },
+};
+const app: App<Date> = new Base<Date>("n", new Date(5));
+console.log(app.use(first, { a: 1 }).use(second, "opt").use(second).ctx.getTime());
+console.log(app.log.join());
+const apps: App[] = [app, new Base<string>("m", "c") as App<string>];
+
+for (const a of apps) {
+  console.log(a.use(second, "l").name, a.log.length, a.provide("q", a.ctx) === a.ctx);
+}
+
+interface Box<T> {
+  value: T;
+  map<U>(f: (t: T) => U): Box<U>;
+  or<U>(u: U): T | U;
+  run<U>(f: (t: T) => U): U;
+}
+
+function box<T>(value: T): Box<T> {
+  return {
+    value,
+    map(f) {
+      return box(f(value));
+    },
+    or(u) {
+      return value ?? u;
+    },
+    run(f) {
+      return f(value);
+    },
+  };
+}
+
+const b: Box<any> = box(3) as Box<number>;
+console.log(b.map((x) => x + 1).map((x) => "s" + x).value, b.or("z"));
+
+try {
+  b.run((x) => {
+    throw new RangeError("r" + x);
+  });
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+
+interface Router<C> {
+  get<P extends string>(path: P, h: (p: P, c: C) => string): Router<C>;
+  run(path: string, c: C): string;
+  mount<D>(prefix: string, r: Router<D>, f: (c: C) => D): Router<C>;
+}
+
+class Routes<C> implements Router<C> {
+  list: { path: string; h: (c: C) => string }[] = [];
+  get<P extends string>(path: P, h: (p: P, c: C) => string): Router<C> {
+    this.list.push({ path, h: (c) => h(path, c) });
+    return this;
+  }
+  run(path: string, c: C): string {
+    for (const r of this.list) {
+      if (r.path === path) {
+        return r.h(c);
+      }
+    }
+    return "404";
+  }
+  mount<D>(prefix: string, r: Router<D>, f: (c: C) => D): Router<C> {
+    this.list.push({ path: prefix, h: (c) => r.run("/", f(c)) });
+    return this;
+  }
+}
+
+function logged(r: Router<any>): Router<any> {
+  return r.get("/log", (p, c) => p + ":" + c.user);
+}
+
+const routes = new Routes<{ user: string }>();
+logged(routes).get("/x", (p, c) => c.user.length + p);
+const sub = new Routes<number>();
+sub.get("/", (_, c) => "n" + c * 2);
+const outer: Router<any> = routes;
+outer.mount("/m", sub, (c) => c.user.length);
+console.log(routes.run("/log", { user: "bo" }), routes.run("/x", { user: "bo" }));
+console.log(routes.run("/m", { user: "bob" }), outer.run("/q", { user: "" }));

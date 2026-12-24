@@ -19,6 +19,7 @@ impl FnCx<'_, '_> {
     /// Convert `h` to type `exp`, or report "mismatched types".
     pub fn coerce(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         self.literal_use_as(&h, exp);
+        self.seed_any_rejection(&h, exp);
         match self.try_coerce(h, exp) {
             Ok(h) => h,
             Err(h) => match self
@@ -113,6 +114,11 @@ impl FnCx<'_, '_> {
             return Ok(h);
         }
         let h = match self.record_to_view(h, exp) {
+            Ok(r) => return Ok(r),
+            Err(h) => h,
+        };
+        // A tuple where an `Iterable<T>` is expected.
+        let h = match self.tuple_as_iterable(h, exp) {
             Ok(r) => return Ok(r),
             Err(h) => h,
         };

@@ -239,7 +239,7 @@ fn copy_module(m: &SourceModule) -> SourceModule {
     SourceModule {
         path: m.path.clone(),
         is_std: m.is_std,
-        is_dependency: m.is_dependency,
+        package: m.package.clone(),
         extra: m.extra,
         file: m.file,
         ast: m.ast.clone(),
@@ -260,7 +260,7 @@ fn standalone(path: &Path, overlay: &HashMap<PathBuf, String>, msg: String) -> A
     let module = SourceModule {
         path: "main".into(),
         is_std: false,
-        is_dependency: false,
+        package: None,
         extra: false,
         file,
         ast,

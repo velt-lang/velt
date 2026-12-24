@@ -3,9 +3,10 @@
 
 /// A package manifest: the one `export const pkg: Package = { … }` of a `package.velt`.
 export type Package = {
-  /// The package name: lowercase letters and digits, starting with a letter, words joined by single
-  /// `-` or `_` (`text-kit`). `std`, Windows device names (`con`, `nul`, …) and names whose first
-  /// word is `rt`, `sig` or `native` are reserved.
+  /// The package name, which is also its import path: one or more segments joined by `/`
+  /// (`text-kit`, `acme/auth`), each of lowercase letters and digits, starting with a letter, words
+  /// joined by single `-` or `_`. `std`, `velt` and Windows device names (`con`, `nul`, …) are
+  /// reserved.
   name: string;
   /// A semantic version, such as `"0.1.0"`.
   version: string;
@@ -24,6 +25,10 @@ export type Package = {
   /// The registry for dependencies and `velt publish`: an `http://` or `https://` URL (default:
   /// the local registry; `VELT_REGISTRY` takes precedence). Only the root package's is used.
   registry?: string;
+  /// The registry of every package under a root, by root: with
+  /// `{ acme: "https://packages.acme.example" }`, `acme` and `acme/…` come from there and from nowhere
+  /// else, whatever `registry` and `VELT_REGISTRY` say. Only the root package's are used.
+  registries?: Record<string, string>;
   /// Dependencies by package name: a semver requirement (`"^1.2"`), a `DependencySource`, or
   /// `"workspace"` in a member of a workspace (another member, or the workspace's requirement).
   dependencies?: Record<string, Dependency>;

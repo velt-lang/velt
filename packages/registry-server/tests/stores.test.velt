@@ -10,14 +10,23 @@ import {
   PackageChange,
   PackageIndex,
   packArchive,
-  ScopeChange,
+  RootChange,
+  RootClaim,
 } from "registry-core";
 import { describe, expect, it } from "velt/test";
 import { libraryFiles, lockRegistry, NativeMeta } from "vpm";
 import { FolderAuth } from "../src/folder_auth";
 import { FolderStore } from "../src/folder_store";
 import { removeUser, rotateToken } from "../src/users";
-import { Answer, file, packageFiles, rawArchive, registryWithLib, TestRegistry } from "./_registry";
+import {
+  Answer,
+  fails,
+  file,
+  packageFiles,
+  rawArchive,
+  registryWithLib,
+  TestRegistry,
+} from "./_registry";
 
 const LINUX: string = "x86_64-unknown-linux-gnu";
 
@@ -135,13 +144,12 @@ describe("a commit", () => {
     const { registry, alice } = await registryWithLib();
     const store = new FolderStore(registry.root, `Bearer ${alice}`);
     const change = await firstPublish(store, "fresh", "alice");
-    const claim = new ScopeChange("acme", 0, ["alice"]);
+    const owners = new RootChange("lib", (await store.root("lib"))?.revision ?? 0, ["alice"]);
     expect((await new FolderAuth(registry.root).caller(`Bearer ${alice}`)).user).toBe("alice");
     await removeUser(registry.root, "alice", false);
     expect(await store.commit(change)).toBe(false);
-    expect(await store.commitScope(claim)).toBe(false);
+    expect(await store.commitRoot(owners)).toBe(false);
     expect(registry.has("fresh")).toBe(false);
-    expect(registry.has("@acme")).toBe(false);
     registry.close();
   });
 
@@ -165,26 +173,39 @@ describe("a commit", () => {
     const { registry, alice } = await registryWithLib();
     const store = new FolderStore(registry.root, `Bearer ${alice}`);
     expect(await store.commit(await firstPublish(store, "fresh", "carol"))).toBe(false);
-    expect(await store.commitScope(new ScopeChange("acme", 0, ["alice", "carol"]))).toBe(false);
+    const claimed = await firstPublish(store, "acme/x", "alice");
+    claimed.claim = new RootClaim("carol", null);
+    expect(await store.commit(claimed)).toBe(false);
+    const lib = (await store.root("lib"))?.revision ?? 0;
+    expect(await store.commitRoot(new RootChange("lib", lib, ["alice", "carol"]))).toBe(false);
     expect(await store.commit(await firstPublish(store, "fresh", "alice"))).toBe(true);
     registry.close();
   });
 
-  it("of a new name needs it free, and its scope as it was", async () => {
+  it("of a new name needs it free, and its root as it was", async () => {
     const { registry, alice, bob } = await registryWithLib();
     const store = new FolderStore(registry.root, `Bearer ${alice}`);
     const twin = await firstPublish(store, "my-pkg", "alice");
-    const acme = await firstPublish(store, "acme", "alice");
-    acme.scopeRevision = 0;
+    const claim = await firstPublish(store, "acme/x", "alice");
+    claim.rootRevision = 0;
+    claim.claim = new RootClaim("alice", null);
     await registry.publish("my_pkg", "1.0.0", bob);
     expect(await store.commit(twin)).toBe(false);
-    await registry.publish("@acme/x", "1.0.0", bob);
-    expect(await store.commit(acme)).toBe(false);
-    // And a claim needs the package of its name as it was.
-    expect(await store.commitScope(new ScopeChange("lib", 0, ["alice"], 0))).toBe(false);
-    const lib = await store.revision("lib");
-    expect(await store.commitScope(new ScopeChange("lib", 0, ["alice"], lib))).toBe(true);
-    expect(await store.commitScope(new ScopeChange("lib", 0, ["bob"], lib))).toBe(false);
+    await registry.publish("acme/y", "1.0.0", bob);
+    expect(await store.commit(claim)).toBe(false);
+    expect(registry.owners("acme")).toEqual(["bob"]);
+    // A package published under a root changes the root's revision, and so do its owners.
+    const before = await store.root("acme");
+    await registry.publish("acme/z", "1.0.0", bob);
+    const after = await store.root("acme");
+    expect(before?.revision == after?.revision).toBe(false);
+    expect(await store.commitRoot(new RootChange("acme", before?.revision ?? 0, ["bob"]))).toBe(
+      false,
+    );
+    expect(
+      await store.commitRoot(new RootChange("acme", after?.revision ?? 0, ["bob", "alice"])),
+    ).toBe(true);
+    expect((await store.root("acme"))?.revision == after?.revision).toBe(false);
     registry.close();
   });
 
@@ -201,6 +222,11 @@ describe("a commit", () => {
     }
     expect(message).toBe("the archive of `fresh` 1.0.0 wasn't stored");
     expect(registry.has("fresh")).toBe(false);
+    // Nor does one under a free root leave the root behind.
+    const under = await firstPublish(other, "acme/net/x", "alice");
+    under.claim = new RootClaim("alice", null);
+    expect(await fails(() => store.commit(under))).toContain("wasn't stored");
+    expect(registry.has("acme")).toBe(false);
     registry.close();
   });
 });

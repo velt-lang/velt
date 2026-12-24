@@ -9,7 +9,8 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::frozen_reach::Reach;
 use crate::hir::{DefId, Expr, LocalId, TyId, TyKind};
-use crate::object_copies::{each_body, holds_by, related, Copy, Frozen, Seen, Write};
+use crate::object_copies::holders::Holders;
+use crate::object_copies::{each_body, holds_by, related, Copy, Frozen, Seen, ViewCast, Write};
 use crate::visit::{self, VisitMut};
 
 /// Why a conversion can't stay a copy (`check`).
@@ -17,6 +18,8 @@ use crate::visit::{self, VisitMut};
 pub(crate) enum Why<'w> {
     Write(&'w Write),
     Seen(TyId, Span, Seen),
+    /// Its objects are seen as another type through a view (`object_copies::view_spreads`).
+    Viewed,
 }
 
 /// Make the conversions `viewed` conversions through `any`, each of the object its fields were
@@ -181,7 +184,7 @@ pub(crate) fn check_frozen_dynamic(
     cx: &mut Ctx,
     seen: &[(TyId, Span, Seen)],
     writes: &[Write],
-    view_casts: &[(Span, TyId)],
+    view_casts: &[ViewCast],
 ) {
     if cx.objects.frozen_defs.is_empty() || writes.is_empty() {
         return;
@@ -189,11 +192,19 @@ pub(crate) fn check_frozen_dynamic(
     let frozen: Vec<crate::hir::DefId> = cx.objects.frozen_defs.iter().copied().collect();
     let mut freezable = vec![];
     let mut reach = Reach::default();
+    let mut holders = Holders::default();
     // A value of another object type reaches a frozen object only as a typed proxy of it (`new
     // Proxy`): conversions make no view of a type the program freezes (`crate::view_refusal`).
     let views = cx.program_constructs_proxies();
     for &(t, span, how) in seen {
         if !matches!(how, Seen::Dynamic(_)) {
+            continue;
+        }
+        let any_frozen = &mut |cx: &mut Ctx, x: TyId| match cx.ty.kind(x) {
+            TyKind::Adt(d, _) => frozen.contains(d),
+            _ => false,
+        };
+        if !holders.holds(cx, t, any_frozen) {
             continue;
         }
         let mut found = None;
@@ -240,8 +251,9 @@ pub(crate) fn check_frozen_dynamic(
         // The writes let through are tested from the next round on: the type (and those sharing
         // its storage, `close_over_views`) becomes freezable.
         if let (None, Some(ft)) = (hit, marked) {
+            // One through `any` may add a key the type lacks, which a frozen object refuses too.
             if writes.iter().any(|w| {
-                (w.dynamic || w.checkable) && (w.name.is_empty() || names.contains(&w.name))
+                w.dynamic || (w.checkable && (w.name.is_empty() || names.contains(&w.name)))
             }) {
                 freezable.push(ft);
             }
@@ -303,9 +315,9 @@ fn seen_as(
     u: TyId,
     ft: TyId,
     seen: &[(TyId, Span, Seen)],
-    view_casts: &[(Span, TyId)],
+    view_casts: &[ViewCast],
 ) -> bool {
-    if related(cx, u, ft) || view_casts.iter().any(|&(_, v)| related(cx, v, u)) {
+    if related(cx, u, ft) || view_casts.iter().any(|v| related(cx, v.to, u)) {
         return true;
     }
     seen.iter().any(|&(t, _, how)| {
@@ -353,9 +365,11 @@ fn converts_by(
 
 /// Is a value holding frozen object `f` converted to a dynamic type?
 fn made_dynamic(cx: &mut Ctx, f: &Frozen, seen: &[(TyId, Span, Seen)]) -> bool {
-    seen.iter().any(|&(t, _, how)| {
-        let mut is = |cx: &mut Ctx, x: TyId| related(cx, x, f.from) || related(cx, x, f.to);
-        matches!(how, Seen::Dynamic(_)) && holds_by(cx, t, &mut is, &mut FxHashSet::default())
+    let mut is = |cx: &mut Ctx, x: TyId| related(cx, x, f.from) || related(cx, x, f.to);
+    // What one value's type holds none of is not looked at for the next.
+    let mut looked = FxHashSet::default();
+    (seen.iter()).any(|&(t, _, how)| {
+        matches!(how, Seen::Dynamic(_)) && holds_by(cx, t, &mut is, &mut looked)
     })
 }
 
@@ -378,9 +392,10 @@ fn instance_shaped(cx: &mut Ctx, t: TyId, names: &[String]) -> bool {
 /// Does the program see as `any` a value that holds one of an instance-shaped type
 /// (`instance_shaped`)?
 fn dynamic_shaped(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], names: &[String]) -> bool {
-    seen.iter().any(|&(t, _, how)| {
-        let mut is = |cx: &mut Ctx, x: TyId| instance_shaped(cx, x, names);
-        matches!(how, Seen::Dynamic(_)) && holds_by(cx, t, &mut is, &mut FxHashSet::default())
+    let mut is = |cx: &mut Ctx, x: TyId| instance_shaped(cx, x, names);
+    let mut looked = FxHashSet::default();
+    (seen.iter()).any(|&(t, _, how)| {
+        matches!(how, Seen::Dynamic(_)) && holds_by(cx, t, &mut is, &mut looked)
     })
 }
 
@@ -641,7 +656,8 @@ pub(crate) fn check_frozen(
                 && !own
                     .iter()
                     .any(|&(s, t)| s == w.span && !related(cx, t, f.from))
-                && (w.name.is_empty() || names.contains(&w.name))
+                // One through `any` may add a key the type lacks, which the mark refuses too.
+                && (w.name.is_empty() || names.contains(&w.name) || (w.dynamic && freezable))
                 && w.ty
                     .is_none_or(|t| shaped(cx, t) || related(cx, t, f.from) || related(cx, t, f.to))
                 && (!w.dynamic
@@ -709,43 +725,11 @@ pub(crate) fn check_frozen(
     crate::freezable::finish(cx);
 }
 
-/// A spread or rest of a type a cast makes a view of another object: Node copies all the object's
-/// fields, and the fixed shape of the result has no place for the others. A cast the program had
-/// to write through `any` keeps that limit (`any_view_spread`); this one is refused while no
-/// program that compiled before depends on it.
-pub(crate) fn check_view_spreads(
-    cx: &mut Ctx,
-    seen: &[(TyId, Span, Seen)],
-    view_casts: &[(Span, TyId)],
-) {
-    if view_casts.is_empty() {
-        return;
-    }
-    for &(t, at, how) in seen {
-        if !matches!(how, Seen::Spread(_)) {
-            continue;
-        }
-        let t = cx.ty.core(t).unwrap_or(t);
-        let Some(&(cast, to)) = view_casts.iter().find(|v| related(cx, t, v.1)) else {
-            continue;
-        };
-        let shown = cx.display(to);
-        cx.error(
-            Diagnostic::error(
-                format!("a spread of a `{shown}`, which a cast in this program makes a view of another object, is not supported yet"),
-                at,
-            )
-            .with_label(cast, "the cast")
-            .with_note("Node copies all the object's fields, and a value of this fixed shape has no place for the others: take the fields by name"),
-        );
-    }
-}
-
 /// A record cast of a type a cast makes a view of another object: a write to that object's own type
 /// would not show as a write to the record's source.
-pub(crate) fn check_record_sources(cx: &mut Ctx, copies: &[Copy], view_casts: &[(Span, TyId)]) {
+pub(crate) fn check_record_sources(cx: &mut Ctx, copies: &[Copy], view_casts: &[ViewCast]) {
     for c in copies.iter().filter(|c| c.record) {
-        if view_casts.iter().any(|v| related(cx, c.from, v.1)) {
+        if view_casts.iter().any(|v| related(cx, c.from, v.to)) {
             let (from, to) = (cx.display(c.from), cx.display(c.to));
             cx.error(
                 Diagnostic::error(

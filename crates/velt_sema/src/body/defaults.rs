@@ -11,6 +11,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::detached_closures::make_apart;
 use super::driver::detached;
 use super::{LocalKind, Want};
 use crate::ctx::Ctx;
@@ -61,7 +62,7 @@ fn check_param_defaults(cx: &mut Ctx, d: DefId) {
         if p.rest && matches!(cx.ty.kind(ty), crate::hir::TyKind::Param(_)) {
             continue;
         }
-        let h = match p.optional || (has_body && in_callee(cx, e, ty)) {
+        let mut h = match p.optional || (has_body && in_callee(cx, e, ty)) {
             true => optional_default(cx, module, &names, e, ty),
             false => check_default(cx, module, &names, (&name, owner, Some(at)), e, ty),
         };
@@ -77,6 +78,7 @@ fn check_param_defaults(cx: &mut Ctx, d: DefId) {
             };
             cx.generic_defaults.insert(h.span, g);
         }
+        make_apart(cx, &mut h);
         cx.fn_info_mut(d).params[i].default = Some(h);
     }
 }
@@ -137,7 +139,9 @@ pub(crate) fn default_at(
     // The function's own names, where the default writes one (`f as (x: T) => string`).
     let named = d.names.iter().cloned().zip(type_args.iter().copied());
     fcx.env.locals = named.collect();
-    fcx.expr_coerce(d.value, ty, Want::Move)
+    let mut h = fcx.expr_coerce(d.value, ty, Want::Move);
+    make_apart(cx, &mut h);
+    h
 }
 
 /// Does `h` hold a closure?
@@ -236,10 +240,12 @@ pub(crate) fn literal_method_default(
     ty: TyId,
     fn_name: &str,
 ) -> crate::hir::Expr {
-    match optional || in_callee(cx, e, ty) {
+    let mut h = match optional || in_callee(cx, e, ty) {
         true => optional_default(cx, module, &[], e, ty),
         false => check_default(cx, module, &[], (fn_name, None, None), e, ty),
-    }
+    };
+    make_apart(cx, &mut h);
+    h
 }
 
 /// A default of a parameter whose type allows `undefined`: JavaScript applies it to a passed
@@ -287,10 +293,11 @@ pub(crate) fn arrow_defaults(
         let Some(ty) = cx.fn_info(closure).params.get(i).map(|p| p.ty) else {
             continue;
         };
-        let h = match p.optional || (has_body && in_callee(cx, e, ty)) {
+        let mut h = match p.optional || (has_body && in_callee(cx, e, ty)) {
             true => optional_default(cx, module, &[], e, ty),
             false => check_default(cx, module, &[], (&name, None, None), e, ty),
         };
+        make_apart(cx, &mut h);
         cx.fn_info_mut(closure).params[i].default = Some(h);
     }
 }
@@ -397,12 +404,29 @@ pub(crate) fn undefined_test(x: ast::Expr, span: velt_common::Span) -> ast::Expr
     })
 }
 
-/// The type of an arrow parameter written with only a default (`(digits = 2) => …`), as TS
-/// infers it.
-pub(crate) fn default_type(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId {
+/// The type of an arrow parameter written with only a default (`(digits = 2) => …`), for its
+/// callers: the `T` TypeScript infers, and they place the default (`arrow_defaults`; a call through
+/// `any`, `any_defaults::arrows`). A default that throws is applied by the arrow itself, whose
+/// errors its type names: its type is `T | undefined`, as the parser makes the type of one written
+/// `digits: T = 2` (`check_param_defaults`). A `T` that holds a `null` or an `undefined`, or is
+/// dynamic, stays.
+pub(crate) fn untyped_param(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId {
     let mut fcx = detached(cx, module, &[]);
     let h = fcx.expr(e, None, Want::Move);
-    fcx.widen_value(h).ty
+    let t = fcx.widen_value(h).ty;
+    let srcs = std::mem::take(&mut fcx.f.uncaught);
+    let plain = cx.dynamic(t).is_none()
+        && cx.ty.nothing_of(t).is_none()
+        && !cx.ty.is_bottom(t)
+        && !cx.ty.has_error(t);
+    let throws = plain && !srcs.is_empty() && {
+        let t = crate::throws::srcs_now(cx, &srcs);
+        t.is_some_and(|t| !cx.ty.is_bottom(t))
+    };
+    match throws && !is_undefined(e) {
+        true => cx.ty.option_of(t, crate::hir::Nothing::Undefined),
+        false => t,
+    }
 }
 
 pub(super) fn iface_defaults(cx: &mut Ctx, from: u32) {
@@ -444,10 +468,11 @@ fn own_iface_defaults(cx: &mut Ctx, d: DefId) {
                 continue;
             };
             let fname = format!("{qual}.{key}");
-            let h = match p.optional {
+            let mut h = match p.optional {
                 true => optional_default(cx, module, &names, e, ty),
                 false => check_default(cx, module, &names, (&fname, Some(d), None), e, ty),
             };
+            make_apart(cx, &mut h);
             iface_method_mut(cx, d, slot).params[k].default = Some(h);
         }
     }

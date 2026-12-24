@@ -204,8 +204,9 @@ fn two_types_are_spelled_alike_only_when_they_are_one() {
         src.push_str("function r(a: R0, b: R1, c: R2, d: { r: R0 }, e: { r: R1 }): void {}\n");
         twins += check_pairs(&src);
     }
-    // Some types do come in two definitions, which must not show.
-    assert!(twins > 0);
+    // `R1` and `R2` are two definitions of one union, which `Cx::canon` maps to one type
+    // (`union_twin`), as it does every other pair here.
+    assert_eq!(twins, 0);
 }
 
 #[test]
