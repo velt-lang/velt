@@ -504,7 +504,9 @@ impl FnCx<'_, '_> {
             }
         };
         let array_pat = matches!(p.pattern.kind, ast::PatternKind::Array { .. });
-        let by_position = self.is_consumable(elem) || self.cx.ty.array_rest_of(elem).is_some();
+        let by_position = self.is_consumable(elem)
+            || self.cx.ty.array_rest_of(elem).is_some()
+            || self.is_regexp_match(elem);
         if array_pat && by_position || self.split_nested(p.pattern, elem).is_some() {
             return self.for_of_destructuring(it, p, out);
         }
