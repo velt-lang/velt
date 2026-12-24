@@ -222,23 +222,26 @@ impl KeptLiterals {
     }
 }
 
-/// What the errors of the check that ended in `cx` ask the next to assume, and what the one after
-/// that does when errors are left: with every tag of a name tested (`tag_tests`).
-fn asked(cx: &mut Ctx) -> (Kept, Kept) {
+/// What the errors of the check that ended in `cx` ask the next to assume, and what the last ones do
+/// when errors are left: with the tags tested, then with every tag of those names (`tag_tests`).
+fn asked(cx: &mut Ctx) -> (Kept, [Kept; 2]) {
     let k = std::mem::take(&mut cx.objects.kept_literals);
     let guards = asked_guards::chosen(cx, &k.guards);
-    let (literals, by_name) = literals(cx, &k).unwrap_or_default();
-    let named = Kept {
-        literals: by_name,
+    let [asked, tags, named] = literals(cx, &k).unwrap_or_default().map(|literals| Kept {
+        literals,
         guards: guards.clone(),
-    };
-    (Kept { literals, guards }, named)
+    });
+    (asked, [tags, named])
 }
 
 /// The array literals the next check keeps the literal types of (module docs): those the values
-/// of the mismatches come from, whose literals are among the ones expected.
-fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<(Literals, Literals)> {
-    let tags = cx.tag_tests.found();
+/// of the mismatches come from, whose literals are among the ones expected; those and the tags
+/// tested; those and every tag of their names.
+fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<[Literals; 3]> {
+    let tags = match cx.tag_tests.may_cause(cx.diags.iter()) {
+        true => cx.tag_tests.found(),
+        false => &[],
+    };
     if (k.asked.is_empty() && tags.is_empty()) || k.candidates.is_empty() {
         return None;
     }
@@ -277,7 +280,13 @@ fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<(Literals, Literals)> {
             }
         }
     }
+    if tags.is_empty() {
+        return Some([out.clone(), out.clone(), out]);
+    }
+    let mut tested = out.clone();
     let mut named = out.clone();
+    let known: FxHashSet<Span> = out.iter().map(|(s, _)| *s).collect();
+    let (mut in_tested, mut in_named) = (known.clone(), known);
     for (at, name) in tags {
         let from: FxHashSet<usize> = flow.arrays(*at).into_iter().map(|(i, _)| i).collect();
         let members: Vec<usize> = (0..k.candidates.len())
@@ -286,15 +295,15 @@ fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<(Literals, Literals)> {
         let near = members.iter().any(|i| from.contains(i));
         for i in members {
             let s = k.candidates[i].0;
-            if (!near || from.contains(&i)) && !out.iter().any(|(x, _)| *x == s) {
-                out.push((s, vec![]));
+            if (!near || from.contains(&i)) && in_tested.insert(s) {
+                tested.push((s, vec![]));
             }
-            if !named.iter().any(|(x, _)| *x == s) {
+            if in_named.insert(s) {
                 named.push((s, vec![]));
             }
         }
     }
-    Some((out, named))
+    Some([out, tested, named])
 }
 
 /// Of a program that has errors both without kept literal types (`before`) and `with` them: is

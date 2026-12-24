@@ -5,13 +5,16 @@
 //! Nothing that compiled when each `f32` beside a number kept its type may be refused, and what
 //! that takes must not reach further than it has to: an `f32` that becomes a number elsewhere
 //! prints other digits. So the checks go from the least to the most, each while errors are left:
-//! 1. with the literal types the errors ask for (then with every tag of a name tested), and with the `f32`s read as numbers that they
+//! 1. with the literal types the errors ask for, and with the `f32`s read as numbers that they
 //!    ask for or come from;
 //! 2. with the `f32`s kept in the places whose values reach an error that is left ([`flow`]);
 //! 3. the same along the names of members;
 //! 4. for a value that reaches an error in a way the walk does not see: with every `f32` of the
 //!    program kept, and each one joined with a number read as one; then without the reads, which
-//!    is how a program was checked before there were any.
+//!    is how a program was checked before there were any;
+//! 5. as the first, and with the literal types of the tags that a test could tell a union apart by
+//!    (`tag_tests`), then of every tag of those names. These come last: a tag of a literal type may
+//!    be what another line of the program can't take.
 
 use velt_common::Span;
 
@@ -28,12 +31,11 @@ mod flow;
 enum Step {
     #[default]
     Asked,
-    /// With every tag of a name tested (`tag_tests`), where the tags the values tested come from
-    /// left errors.
-    Tags,
     Flow(Reach),
     All,
     AllAlone,
+    /// With the tags that are tested, then with every one of a name tested (0, 1).
+    Tags(usize),
     Done,
 }
 
@@ -42,8 +44,10 @@ pub(crate) struct Retries {
     step: Step,
     /// What the first check's errors ask for.
     asked: Kept,
-    /// With every tag of a name tested.
-    named: Kept,
+    /// That and the tags tested; that and every tag of a name tested (`tag_tests`).
+    tags: [Kept; 2],
+    /// The `f32`s the first check's errors ask to read as numbers, or come from.
+    asked_numbers: Vec<Span>,
     numbers: Vec<Span>,
     /// The `f32`s joined with numbers that no error comes from.
     joined: Vec<Span>,
@@ -58,22 +62,16 @@ impl Retries {
         loop {
             match self.step {
                 Step::Asked => {
-                    self.step = Step::Tags;
-                    (self.asked, self.named) = super::asked(cx);
+                    self.step = Step::Flow(Reach::Variables);
+                    (self.asked, self.tags) = super::asked(cx);
                     self.numbers = number_reads::found(cx);
                     self.joined = number_reads::joined(cx);
                     let more = sources(cx, &errors(cx), &self.joined, Reach::Members);
                     self.joined.retain(|s| !more.contains(s));
                     self.numbers.extend(more);
+                    self.asked_numbers = self.numbers.clone();
                     let asked = !self.asked.literals.is_empty() || !self.asked.guards.is_empty();
                     if asked || !self.numbers.is_empty() {
-                        return Some(("round: kept literals", self.kept(&[])));
-                    }
-                }
-                Step::Tags => {
-                    self.step = Step::Flow(Reach::Variables);
-                    if self.named.literals.len() > self.asked.literals.len() {
-                        self.asked = std::mem::take(&mut self.named);
                         return Some(("round: kept literals", self.kept(&[])));
                     }
                 }
@@ -91,11 +89,14 @@ impl Retries {
                     }
                 }
                 Step::All => {
-                    self.step = Step::Done;
+                    self.step = Step::Tags(0);
                     let joined = !self.joined.is_empty();
                     self.numbers.append(&mut self.joined);
                     if self.places.is_empty() && number_reads::places(cx).is_empty() {
-                        return joined.then(|| ("round: kept literals", self.kept(&[])));
+                        if !joined {
+                            continue;
+                        }
+                        return Some(("round: kept literals", self.kept(&[])));
                     }
                     if !self.numbers.is_empty() {
                         self.step = Step::AllAlone;
@@ -103,9 +104,21 @@ impl Retries {
                     return Some(("round: every f32 kept", self.kept(&[ALL_KEEP_F32S])));
                 }
                 Step::AllAlone => {
-                    self.step = Step::Done;
+                    self.step = Step::Tags(0);
                     self.numbers.clear();
                     return Some(("round: every f32 kept", self.kept(&[ALL_KEEP_F32S])));
+                }
+                Step::Tags(i) => {
+                    self.step = match i {
+                        0 => Step::Tags(1),
+                        _ => Step::Done,
+                    };
+                    let tags = std::mem::take(&mut self.tags[i]);
+                    if tags.literals.len() > self.asked.literals.len() {
+                        self.asked = tags;
+                        self.numbers = self.asked_numbers.clone();
+                        return Some(("round: tags", self.kept(&[])));
+                    }
                 }
                 Step::Done => return None,
             }
