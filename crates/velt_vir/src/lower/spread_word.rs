@@ -12,8 +12,17 @@ use velt_sema::key_order::{plan_parts, PlanPart, STEP_INDEX, STEP_SOME};
 use super::{cint, ice, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
-/// A word being built: `out`, `at` and `seen` ([`FnLower::word_start`]).
-type Words = (vir::Local, vir::Local, vir::Local);
+/// A word being built.
+#[derive(Clone, Copy)]
+struct Words {
+    out: vir::Local,
+    /// The shift of the next nibble of a word gathered from nothing ([`FnLower::word_start`]);
+    /// `None`: `out` lists every key from the start, those not placed yet anywhere, as nothing
+    /// lists a key an object lacks ([`FnLower::word_from`]). A key placed moves last.
+    at: Option<vir::Local>,
+    /// A bit for each key placed.
+    seen: vir::Local,
+}
 
 /// A source's place and type, and its pairs: index in the result, index in the source.
 type SourcePlace = (Place, TyId, Vec<[u32; 2]>);
@@ -257,6 +266,10 @@ impl FnLower<'_, '_> {
                 return w;
             }
         }
+        if let Some(words) = first.as_ref().and_then(|f| self.word_from(f, n)) {
+            self.place_parts(words, &parts[1..], sources, None, fields, n);
+            return Operand::Copy(Place::local(words.out));
+        }
         let words = self.word_start();
         self.place_parts(words, parts, sources, first, fields, n);
         self.word_end(words, n)
@@ -435,6 +448,32 @@ impl FnLower<'_, '_> {
         self.word_end(words, n)
     }
 
+    /// A word starting as the one of the first source `(bp, st, pairs)`, where that gives each of
+    /// the result's `n` fields at the same index and carries a word: its keys come first, as it
+    /// lists them, and only those another source or the literal adds are placed after them.
+    fn word_from(&mut self, (bp, st, pairs): &SourcePlace, n: u32) -> Option<Words> {
+        let TyKind::Adt(sd, _) = self.cx.kind(*st) else {
+            return None;
+        };
+        let same = self.cx.adt_def(sd).fields.len() == n as usize
+            && n <= 15
+            && pairs.len() == n as usize
+            && pairs.iter().all(|p| p[0] == p[1]);
+        if !same || self.cx.is_class(*st) {
+            return None;
+        }
+        let wp = self.source_order(bp, *st)?;
+        let has = self.keys_given(bp, *st, pairs);
+        let seen = self.keys_mask(&has);
+        let out = self.temp(Ty::U64);
+        self.assign(Place::local(out), Rvalue::Use(Operand::Copy(wp)));
+        Some(Words {
+            out,
+            at: None,
+            seen,
+        })
+    }
+
     /// A word being built: `out` gathers nibbles from bit 4 on, `at` is the next one's shift,
     /// `seen` the fields placed.
     fn word_start(&mut self) -> Words {
@@ -442,7 +481,11 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(out), Rvalue::Use(cint(0, Ty::U64)));
         self.assign(Place::local(at), Rvalue::Use(cint(4, Ty::U64)));
         self.assign(Place::local(seen), Rvalue::Use(cint(0, Ty::U64)));
-        (out, at, seen)
+        Words {
+            out,
+            at: Some(at),
+            seen,
+        }
     }
 
     /// The word, the `n` fields never placed after the others in declaration order.
@@ -452,7 +495,7 @@ impl FnLower<'_, '_> {
         self.count_loop(k, cint(n.into(), Ty::U64), |lw, i| {
             lw.place_key(words, i, None)
         });
-        let o = Operand::Copy(Place::local(words.0));
+        let o = Operand::Copy(Place::local(words.out));
         self.rvalue_temp(
             Ty::U64,
             Rvalue::Binary(BinOp::BitOr, o, cint(n.into(), Ty::U64)),
@@ -497,10 +540,14 @@ impl FnLower<'_, '_> {
             .collect()
     }
 
-    /// The keys of a source at `bp` of type `st` (`pairs`: index in the result, index in the
-    /// source), in the order its object lists them, each only while the source has it.
-    fn place_source(&mut self, words: Words, bp: &Place, st: TyId, pairs: &[[u32; 2]]) {
-        // Whether the source has each optional field it gives, read before the fields move.
+    /// The fields a source at `bp` of type `st` gives (`pairs`), and for an optional one whether
+    /// the source has it, read before the fields move.
+    fn keys_given(
+        &mut self,
+        bp: &Place,
+        st: TyId,
+        pairs: &[[u32; 2]],
+    ) -> Vec<(u32, Option<Operand>)> {
         let mut has: Vec<(u32, Option<Operand>)> = vec![];
         for p in pairs {
             if has.iter().any(|(j, _)| *j == p[1]) {
@@ -517,6 +564,36 @@ impl FnLower<'_, '_> {
             };
             has.push((p[1], present));
         }
+        has
+    }
+
+    /// A bit for each field of `has` ([`Self::keys_given`]) the source gives now.
+    fn keys_mask(&mut self, has: &[(u32, Option<Operand>)]) -> vir::Local {
+        let fixed = (has.iter())
+            .filter(|(j, h)| h.is_none() && *j < 15)
+            .fold(0u64, |m, (j, _)| m | (1 << j));
+        let mask = self.temp(Ty::U64);
+        self.assign(Place::local(mask), Rvalue::Use(cint(fixed.into(), Ty::U64)));
+        for (j, h) in has {
+            let Some(present) = h.clone().filter(|_| *j < 15) else {
+                continue;
+            };
+            let bit = self.rvalue_temp(Ty::U64, Rvalue::Cast(present, Ty::U64));
+            let bit = self.rvalue_temp(
+                Ty::U64,
+                Rvalue::Binary(BinOp::Shl, bit, cint((*j).into(), Ty::U64)),
+            );
+            let m = Operand::Copy(Place::local(mask));
+            let m = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, m, bit));
+            self.assign(Place::local(mask), Rvalue::Use(m));
+        }
+        mask
+    }
+
+    /// The keys of a source at `bp` of type `st` (`pairs`: index in the result, index in the
+    /// source), in the order its object lists them, each only while the source has it.
+    fn place_source(&mut self, words: Words, bp: &Place, st: TyId, pairs: &[[u32; 2]]) {
+        let has = self.keys_given(bp, st, pairs);
         // A class object: its keys as its word lists them, a declared field only while it is
         // there (class_order.rs).
         if let Some(wp) = self.class_word_place(bp, st) {
@@ -539,23 +616,9 @@ impl FnLower<'_, '_> {
                     map &= !(15 << (4 * p[1]));
                     map |= u64::from(p[0]) << (4 * p[1]);
                 }
-                let fixed = (has.iter())
-                    .filter(|(j, h)| h.is_none() && *j < 15)
-                    .fold(0u64, |m, (j, _)| m | (1 << j));
-                let mask = self.temp(Ty::U64);
-                self.assign(Place::local(mask), Rvalue::Use(cint(fixed.into(), Ty::U64)));
-                for (j, h) in &has {
-                    let Some(present) = h.clone().filter(|_| *j < 15) else {
-                        continue;
-                    };
-                    let bit = self.rvalue_temp(Ty::U64, Rvalue::Cast(present, Ty::U64));
-                    let bit = self.rvalue_temp(
-                        Ty::U64,
-                        Rvalue::Binary(BinOp::Shl, bit, cint((*j).into(), Ty::U64)),
-                    );
-                    let m = Operand::Copy(Place::local(mask));
-                    let m = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, m, bit));
-                    self.assign(Place::local(mask), Rvalue::Use(m));
+                let mask = self.keys_mask(&has);
+                if words.at.is_none() && pairs.iter().all(|p| p[0] == p[1] && p[0] < 15) {
+                    return self.place_new(words, wp, mask);
                 }
                 self.place_word(words, wp, map, Some(mask));
             }
@@ -572,6 +635,52 @@ impl FnLower<'_, '_> {
                 }
             }
         }
+    }
+
+    /// The keys in `mask` not placed yet moved last in a word that lists them all
+    /// ([`Words::at`]), in the order of the object's own word at `wp`, whose fields have the
+    /// result's indices: most often there are none, or one or two.
+    fn place_new(&mut self, words: Words, wp: Place, mask: vir::Local) {
+        let copy = |l| Operand::Copy(Place::local(l));
+        let w = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp)));
+        let mut op = |b, x: Operand, y: Operand| self.rvalue_temp(Ty::U64, Rvalue::Binary(b, x, y));
+        let both = op(BinOp::BitOr, copy(words.seen), copy(mask));
+        let more = op(BinOp::BitXor, both.clone(), copy(words.seen));
+        let (new, rest) = (self.temp(Ty::U64), self.temp(Ty::U64));
+        self.assign(Place::local(new), Rvalue::Use(more));
+        self.assign(Place::local(rest), Rvalue::Use(w));
+        self.assign(Place::local(words.seen), Rvalue::Use(both));
+        let (head, body, add, done) = (
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+        );
+        self.goto(head);
+        self.switch_to(head);
+        let left = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Ne, copy(new), cint(0, Ty::U64)),
+        );
+        self.branch(left, body, done);
+        self.switch_to(body);
+        let mut op = |b, x: Operand, y: Operand| self.rvalue_temp(Ty::U64, Rvalue::Binary(b, x, y));
+        let next = op(BinOp::UShr, copy(rest), cint(4, Ty::U64));
+        let i = op(BinOp::BitAnd, next.clone(), cint(15, Ty::U64));
+        let bit = op(BinOp::Shl, cint(1, Ty::U64), i.clone());
+        let hit = op(BinOp::BitAnd, copy(new), bit.clone());
+        self.assign(Place::local(rest), Rvalue::Use(next));
+        let hit = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, hit, cint(0, Ty::U64)));
+        self.branch(hit, add, head);
+        self.switch_to(add);
+        let w = self.moved_last(copy(words.out), i);
+        self.assign(Place::local(words.out), Rvalue::Use(w));
+        self.assign(
+            Place::local(new),
+            Rvalue::Binary(BinOp::BitXor, copy(new), bit),
+        );
+        self.goto(head);
+        self.switch_to(done);
     }
 
     /// The keys of an object next in the result's word, in the order of the object's own word at
@@ -749,7 +858,8 @@ impl FnLower<'_, '_> {
 
     /// Field index `i` goes next in the word (`out`, `at`, `seen`) unless placed already, or
     /// unless `present` says the key is not there.
-    fn place_key(&mut self, (out, at, seen): Words, i: Operand, present: Option<Operand>) {
+    fn place_key(&mut self, words: Words, i: Operand, present: Option<Operand>) {
+        let Words { out, at, seen } = words;
         let done = self.new_block();
         if let Some(p) = present {
             let go = self.new_block();
@@ -769,7 +879,13 @@ impl FnLower<'_, '_> {
         let add = self.new_block();
         self.branch(new, add, done);
         self.switch_to(add);
-        self.or_nibble(out, at, i);
+        match at {
+            Some(at) => self.or_nibble(out, at, i),
+            None => {
+                let w = self.moved_last(Operand::Copy(Place::local(out)), i);
+                self.assign(Place::local(out), Rvalue::Use(w));
+            }
+        }
         let s = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, sv, bit));
         self.assign(Place::local(seen), Rvalue::Use(s));
         self.goto(done);
