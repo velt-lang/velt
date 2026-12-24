@@ -96,6 +96,7 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
     for i in names::used(program, item) {
         let text = names::print(program, &Wgsl, i, names);
         let name = match i {
+            Item::Struct(s) => &program.structs[s.0].name,
             Item::Const(c) => &program.consts[c.0].name,
             Item::Func(f) => &program.funcs[f.0].name,
         };
@@ -114,6 +115,8 @@ fn ty_name(t: Ty) -> &'static str {
         Ty::I32 => "i32",
         Ty::U32 => "u32",
         Ty::Bool => "bool",
+        // `gpuCode` takes no function with one ([`super::site`]).
+        Ty::Struct(_) => "",
     }
 }
 
