@@ -1,0 +1,52 @@
+quiet 0
+quiet 0
+quiet 1
+quiet 0
+quiet 1
+quiet 2
+3
+throws
+throws
+Gone n2
+throws
+Gone n3
+count: Gone n3
+throws
+throws
+caught Gone n2
+throws
+caught Gone n3
+RangeError below
+count: RangeError below
+beside1
+beside2
+beside3
+1
+beside1
+beside2
+beside3
+1
+{ value: 'beside4', done: false } { value: undefined, done: true }
+Error loud 1
+b! c!
+d
+base
+Error sub
+ways
+Gone sub
+base base
+ways
+Error own
+side,Gone square
+arc
+arc,RangeError ring
+1
+RangeError later 1
+2
+RangeError later 2
+2
+4
+Gone circle
+2
+4
+Gone circle
