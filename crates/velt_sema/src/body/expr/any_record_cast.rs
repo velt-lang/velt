@@ -148,12 +148,30 @@ impl FnCx<'_, '_> {
         let ty = match self.cx.dynamic(v) {
             _ if member.is_some() => member.unwrap_or(v),
             Some(_) => v,
-            None if exp == Some(v) => v,
+            None if exp.is_some_and(|e| self.is_but_for_errors(e, v)) => v,
             None => self.cx.ty.option_of(v, hir::Nothing::Undefined),
         };
+        // The promise read may reject with anything, which the `Promise<T>` written in the
+        // assertion takes (`throws/promise_sites.rs`).
+        if let ast::ExprKind::Cast { ty: written, .. } = &strip_parens(object).kind {
+            if !self.cx.scopes[self.module].is_std {
+                let outer = self.cx.cast_range.replace(written.span);
+                self.cx.seed_held_promises(ty, true);
+                self.cx.cast_range = outer;
+            }
+        }
+        // A function that throws, or of another type, as the function type written there.
+        self.note_read_fn(ty, span);
         let h = self.intrinsic(Intrinsic::AnyTo, vec![read], ty, span);
         self.note_element_cast(&h);
         Some(h)
+    }
+
+    /// Is `want` the type `v`, or a promise of the same value: an `await` of one expects one that
+    /// rejects with nothing (`n += await (x as Record<string, Promise<number>>)[k]`)?
+    fn is_but_for_errors(&self, want: TyId, v: TyId) -> bool {
+        let value = self.cx.ty.promise_payload(v);
+        want == v || value.is_some() && value == self.cx.ty.promise_payload(want)
     }
 
     /// `x` of `x as Record<K, V>`, checked, as the `any` whose members are read or written: an

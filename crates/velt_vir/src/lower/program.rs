@@ -19,7 +19,9 @@ impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
     /// interned) and the counted types `boxing`.
     pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
-        Cx {
+        let mut cx = Cx {
+            rejecting: Default::default(),
+            all_rejecting: false,
             numbered: Default::default(),
             hir,
             prelude_proxy: None,
@@ -169,7 +171,9 @@ impl<'h> Cx<'h> {
             share_from: Default::default(),
             map_fields: 0,
             unwinding: Default::default(),
-        }
+        };
+        cx.find_rejecting();
+        cx
     }
 
     /// Queue the user entry (`velt_main` is queued once everything it reaches is lowered:

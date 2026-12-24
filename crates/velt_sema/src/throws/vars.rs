@@ -267,7 +267,7 @@ impl Ctx<'_> {
     /// }`) is not: deferred types over it are reduced for the instances sema saw, so it keeps
     /// its def, and a mismatch it may cause is an error, which a check without variables then
     /// decides.
-    fn seen_anon(&self, d: DefId) -> Option<()> {
+    pub(super) fn seen_anon(&self, d: DefId) -> Option<()> {
         let a = self.adt(d)?;
         (a.kind == AdtKind::Anon && a.generics.names.is_empty() && !self.reaches_itself(d))
             .then_some(())

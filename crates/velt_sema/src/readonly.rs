@@ -42,6 +42,7 @@ pub(crate) fn erase(
         && cx.brands.is_empty()
         && cx.fn_sites.vars.is_empty()
         && !cx.any_unknown_views
+        && cx.fn_sites.rejecting.is_empty()
     {
         return unique_names(named);
     }
@@ -65,6 +66,7 @@ pub(crate) fn erase(
             twins.insert(d, (twin, None));
         }
     }
+    cx.unify_promise_objects(&mut twins);
     follow_chains(&mut twins);
     follow_twins(cx, &twins);
     let mut cache: FxHashMap<TyId, TyId> = FxHashMap::default();
@@ -86,6 +88,7 @@ pub(crate) fn erase(
     // A type with error-set variables is its solved type (`throws::vars`), erased; unions of
     // one erased member list are one def, of one erased member that member.
     let solved = cx.solved_types();
+    cx.unify_promises(&twins, &mut cache);
     let var_union_matches = cx.var_union_matches;
     // The unions of types with error-set variables: a `match` over one that solving left one
     // type is collapsed below (`crate::solved_matches`).

@@ -1,0 +1,56 @@
+// check: no leaks
+// Beside a promise that rejects held as `any` (#5937): a rejection of another kind than a written
+// error type is the `TypeError` of its conversion, `extend<V, E> Promise<V, E>` is found, and a
+// `const` read before its declaration throws its `ReferenceError` to the `catch` around it.
+interface Kind {
+  kind(): string;
+}
+
+extend<T> T implements Kind {
+  kind(): string {
+    return "anything";
+  }
+}
+
+extend<V, E> Promise<V, E> implements Kind {
+  kind(): string {
+    return "promise";
+  }
+}
+
+function viaBound<T extends Kind>(x: T): string {
+  return x.kind();
+}
+
+function open<T>(x: any): Promise<T> {
+  return (x as { v: Promise<T> }).v;
+}
+
+function run(f: () => number): number {
+  return f();
+}
+
+async function main(): Promise<void> {
+  const held: any = { v: Promise.reject<number>(new Error("held")) };
+  try {
+    await open<number>(held);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  const text: any = Promise.reject("text");
+  try {
+    await (text as Promise<number, Error>);
+  } catch (e) {
+    console.log(e instanceof TypeError, e.message);
+  }
+  const p = Promise.resolve(1);
+  console.log(p.kind(), viaBound(p), viaBound(3), await p);
+  try {
+    const x: number = run(() => x + 1);
+    console.log("ran", x);
+  } catch (e) {
+    console.log(`caught ${e}`);
+  }
+}
+
+main();

@@ -1,0 +1,24 @@
+// check: no leaks
+// A program that holds a promise that rejects as `any`, and passes one read through an object type
+// where one that can't reject is written: it is taken as such, and the `catch` around a call through
+// `any` still takes what that throws (#5937).
+const calm = (p: Promise<number, never>): Promise<number, never> => p;
+
+function fails(): string {
+  throw new Error("called");
+}
+
+const bag: any = { p: Promise.resolve(1), fails, r: Promise.reject(new Error("x")) };
+bag.r.catch(() => 0);
+
+async function main(): Promise<void> {
+  const o = bag as { p: Promise<number> };
+  console.log(await calm(o.p));
+  try {
+    bag.fails();
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+main();

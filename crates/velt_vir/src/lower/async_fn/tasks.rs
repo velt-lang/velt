@@ -92,12 +92,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.own_value(v, ty)
             }
             (I::Sleep, [ms]) => {
+                let raw = std::mem::take(&mut self.raw_leaf);
                 let v = self.expr(ms);
                 let from = self.vty(ms.ty);
                 let v = self.cast_to(v, from, Ty::I64);
-                self.job_value(Job::Sleep, vec![v], ty)
+                let d = self.temp(Ty::Ptr);
+                self.sched_job(Job::Sleep, vec![v], Some(Place::local(d)));
+                self.leaf_promise(d, ty, raw)
             }
-            (I::YieldNow, []) => self.job_value(Job::YieldNowFut, vec![], ty),
+            (I::YieldNow, []) => {
+                let d = self.temp(Ty::Ptr);
+                self.sched_job(Job::YieldNowFut, vec![], Some(Place::local(d)));
+                self.leaf_promise(d, ty, false)
+            }
             (I::PromiseAll, [ps]) => self.promise_all(ps, ty),
             (I::PromiseRace, [ps]) => self.promise_race(ps, ty, false),
             (I::PromiseAny, [ps]) => self.promise_race(ps, ty, true),

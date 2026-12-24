@@ -264,6 +264,10 @@ pub(super) struct Cx<'h> {
     pub(super) mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     pub(super) anon: types::AnonShapes,
+    /// The value types whose promises all reject with `any` (promise_payloads.rs).
+    pub(super) rejecting: rustc_hash::FxHashSet<TyId>,
+    /// Every value type is one of `rejecting` (a cast in a generic function).
+    pub(super) all_rejecting: bool,
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).

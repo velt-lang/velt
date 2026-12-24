@@ -74,6 +74,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         added_keys,             // "dynamic members"
         extra_keys,             // "type tables"
         extra_sources,          // "type tables"
+        any_rejecting,          // "type tables"
         source_members,         // "type tables"
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
@@ -173,11 +174,14 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let extra = h.sorted_names(extra_keys.iter().copied());
     let mut sources = h.tys(extra_sources);
     sources.sort_unstable();
+    // Whose promises have the layout of one that rejects.
+    let mut rejecting = h.tys(any_rejecting);
+    rejecting.sort_unstable();
     let mut members: Vec<(&str, hir::ThisUse)> = (source_members.iter())
         .map(|&(d, this)| (h.name(d), this))
         .collect();
     members.sort_unstable();
-    let extra = (extra, sources, members);
+    let extra = (extra, sources, members, rejecting);
     let type_tables = finish((unordered(anon), unordered(unions), ops, keys, extra));
 
     let mut counted = h.tys(counted_objects);

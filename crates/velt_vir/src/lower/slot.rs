@@ -166,11 +166,11 @@ impl FnLower<'_, '_> {
 
     /// `promiseAt<T>(f)`: the heap future at address `f` as an owned promise.
     pub(super) fn promise_at(&mut self, f: &hir::Expr, ty: TyId) -> Operand {
+        let raw = std::mem::take(&mut self.raw_leaf);
         let addr = self.expr(f);
-        let t = self.sub(ty);
         let tmp = self.temp(Ty::Ptr);
         self.assign(Place::local(tmp), Rvalue::Cast(addr, Ty::Ptr));
-        self.owned_result(Some(tmp), t)
+        self.leaf_promise(tmp, ty, raw)
     }
 
     /// `rawAlloc(n)`: `n` bytes aligned to 8 from `velt_heap_alloc` (the allocator generated code

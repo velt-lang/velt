@@ -313,6 +313,7 @@ impl FnCx<'_, '_> {
             self.flow_into(&inner, site);
         }
         let outer = self.set_target(site);
+        let cast = self.cx.cast_range.replace(written.span);
         // `s as Named` of an interface `Named` extends goes first: a view of it, which it could be
         // in a program with proxies, gives the objects made as an `s` no implementation of
         // `Named`. Not in `assert_value`, which `nothing_assertion` asks about a value without
@@ -322,6 +323,7 @@ impl FnCx<'_, '_> {
             None => (self.extending_iface_cast(inner, target, span))
                 .or_else(|h| self.assert_value(h, target, span)),
         };
+        self.cx.cast_range = cast;
         self.set_target(outer);
         let h = match asserted {
             Ok(h) => h,

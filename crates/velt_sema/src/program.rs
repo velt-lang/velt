@@ -150,6 +150,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         added_keys,
         extra_keys,
         extra_sources,
+        any_rejecting,
         source_members,
     } = p;
     let n = types.len() as u32;
@@ -216,6 +217,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("added_keys", one(added_keys)),
         ("extra_keys", one(extra_keys)),
         ("extra_sources", one(extra_sources)),
+        ("any_rejecting", one(any_rejecting)),
         ("source_members", one(source_members)),
     ]
 }
@@ -255,6 +257,9 @@ fn build(
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
+    let any_rejecting = (std::mem::take(&mut cx.fn_sites.rejecting).into_iter())
+        .map(|t| cx.erase_type(t))
+        .collect();
     let c_callbacks = c_callbacks(&cx);
     let code_written = crate::ownership::code_written(&cx);
     let (extra_keys, extra_sources) = crate::extra_keys::program_types(&mut cx, &hooks_demanded);
@@ -370,6 +375,7 @@ fn build(
         },
         extra_keys,
         extra_sources,
+        any_rejecting,
         source_members,
         added_keys: {
             let mut k = cx.added_hidden.clone();

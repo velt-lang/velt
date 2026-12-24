@@ -287,7 +287,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let f = self.cx.fn_def(def);
         let ret = self.cx.async_result(f);
         let res = proj(&self.operand_place(a, Ty::Ptr), Proj::Deref(info.result));
-        match f.throws {
+        match self.cx.fn_throws(f, &[]) {
             Some(err) => {
                 let t = self.copy_to_temp(Operand::Copy(res), info.result);
                 self.uncaught_check(t, ret, err)

@@ -1,0 +1,23 @@
+// check: no leaks
+// A program that holds a function that throws as `any`, but no promise that rejects: a promise read
+// through an object type stays one that doesn't reject, so it is awaited itself, without the new
+// promise that another error type takes (#5937). `calm` takes no other.
+const calm = (p: Promise<number, never>): Promise<number, never> => p;
+
+function fails(): string {
+  throw new Error("called");
+}
+
+const bag: any = { p: Promise.resolve(1), l: [Promise.resolve(2)], fails };
+
+async function main(): Promise<void> {
+  const o = bag as { p: Promise<number>; l: Promise<number>[] };
+  console.log(await calm(o.p), await calm(o.l[0]));
+  try {
+    bag.fails();
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+main();

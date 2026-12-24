@@ -16,12 +16,13 @@ crate::units::codec::structs! {
         proxy_refused_unknown, sort_cmps,
         any_now, tdz_thrown, tdz_reads, tdz_strip, fn_value_seeded, any_patterns,
         async_stores,
+        held_promises, rejecting,
     }
     FnTypeSeeds {
         sites, hints, slots, part_slots, no_vars, proxy_sites, exact, closure_targets, methods,
         any_calls_throw, any_sorts, std_catches, base_reported, any_calls_off, any_calls_off_in,
         any_calls_only, any_calls_from, any_calls_tried, proxy_fields_off,
-        proxy_fields_off_in, no_early, any_loose, any_loose_off, tdz_stops, any_generators, origins,
+        proxy_fields_off_in, no_early, any_loose, any_loose_off, tdz_stops, any_generators, any_rejects, origins,
         program_from,
     }
     AnyNow {

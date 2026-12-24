@@ -149,6 +149,7 @@ impl<'m> Ctx<'m> {
             global_props: Default::default(),
             global_cycles: 0,
             fn_value_depth: 0,
+            cast_range: None,
             thread_local_uses: Vec::new(),
             typing_globals: Vec::new(),
             unions: FxHashMap::default(),

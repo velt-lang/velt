@@ -113,6 +113,9 @@ pub(crate) struct FnTypeSeeds {
     /// `AnyTake` (`body/any_take.rs`). Without it, one known only after inference, the pattern
     /// reads by index, as it reads an array, and a program found to hold one is checked again.
     pub(crate) any_generators: bool,
+    /// So may one hold a promise that rejects (`Ctx::note_held_promises`): the promises in the
+    /// types an `any` is converted to take `any`'s errors.
+    pub(super) any_rejects: bool,
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,
@@ -211,6 +214,12 @@ pub(crate) struct FnSites {
     /// An array pattern on an `any` read by index, this check not knowing of a generator held
     /// as `any` (`FnTypeSeeds::any_generators`).
     pub(crate) any_patterns: bool,
+    /// The promises in the types an `any` was converted to, this check not knowing of one held as
+    /// `any` that rejects (`FnTypeSeeds::any_rejects`): the sites known for it, else the closure
+    /// that returned it, and its type.
+    pub(super) held_promises: Vec<(Vec<Span>, Option<Span>, TyId)>,
+    /// The value types of those promises, once it knows of one (`hir::Program::any_rejecting`).
+    pub(crate) rejecting: Vec<TyId>,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
     /// added at the end of the check unless the value reached a site through its variable
     /// ([`Ctx::flush_structural`]).
