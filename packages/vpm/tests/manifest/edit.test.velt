@@ -53,6 +53,22 @@ describe("removing a dependency", () => {
     ).toEqual(["z"]);
   });
 
+  it("takes the comma after a comment, and leaves the comment", () => {
+    const without = (dependencies: string, name: string): string => {
+      const out = withoutDependency(having(dependencies), name);
+      const names = [...readManifest(out).dependencies.keys()].join(" ");
+      return `${names}: ${flat(out.slice(out.indexOf("dependencies: ") + 14, out.lastIndexOf("},")))}`;
+    };
+    expect(without(`{ a: { path: "../a" } /* é, why */, b: "2" }`, "a")).toBe(
+      `b: {  /* é, why */ b: "2"`,
+    );
+    expect(without(`{ a: "1", b: "2" /* why **/ , c: "3" }`, "b")).toBe(
+      `a c: { a: "1",  /* why **/  c: "3"`,
+    );
+    expect(without(`{\n a: "1" // why, so\n , b: "2" }`, "a")).toBe(`b: { // why, so b: "2"`);
+    expect(without(`{ a: "1", b: "2" /* why, so */ }`, "b")).toBe(`a: { a: "1",  /* why, so */`);
+  });
+
   it("says which there are when it isn't one", () => {
     const refusal = (text: string): string => {
       try {
