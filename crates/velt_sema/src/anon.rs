@@ -435,6 +435,7 @@ impl Ctx<'_> {
             .collect();
         let params: Vec<TyId> = params.iter().map(|p| self.ty.param(*p)).collect();
         if let Some(&d) = self.anon.get(&norm) {
+            self.note_shared_shape(d, module);
             return (d, params);
         }
         let d = self.new_anon_def(&norm, params.len(), module);

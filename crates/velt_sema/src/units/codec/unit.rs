@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x38";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x3b";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -42,6 +42,8 @@ macro_rules! unit_fields {
         pub(crate) fn clear_memos(cx: &mut Ctx) {
             $(cx.$m = Default::default();)*
             cx.iface_writes.forget_names();
+            // The keys `defineProperty` hides: the program's brands are not std's.
+            cx.objects.hidden = None;
         }
 
         /// Encode the saved fields of `cx`, with the bytes each took.
@@ -172,6 +174,7 @@ unit_fields! {
         literal_found, number_joins, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
         jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
+        shared_shapes,
     ],
 }
 
