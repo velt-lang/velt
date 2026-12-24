@@ -1,17 +1,7 @@
 // A default that uses an earlier parameter makes its parameter a `T | undefined` to callers
-// (the function applies it itself). Implementing an interface method or overriding a base
-// method whose parameter is a `T` is not supported yet, and the error says so (Node prints
-// `6 7`).
-interface I {
-  m(a: number, b: number): number;
-}
-
-class X implements I {
-  m(a: number, b: number = a + 5): number {
-    return a + b;
-  }
-}
-
+// (the function applies it itself). Overriding a base method whose parameter is a `T` with a
+// default of its own is not supported yet, and the error says so: a call through the base class
+// passes the base's default (Node prints `2 7`).
 class B1 {
   m(a: number, b: number = 1): number {
     return a + b;
@@ -25,6 +15,6 @@ class D1 extends B1 {
 }
 
 function main() {
-  const i: I = new X();
-  console.log(i.m(1, 5), new D1().m(5));
+  const b: B1 = new D1();
+  console.log(b.m(2.5), new D1().m(5));
 }

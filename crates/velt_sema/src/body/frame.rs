@@ -29,6 +29,8 @@ pub(crate) struct Frame {
     pub loops: Vec<LoopCx>,
     /// Loops and `switch`es entered so far (numbers synthesized labels).
     pub loop_count: u32,
+    /// The next loop's `LoopCx::turns`.
+    pub next_turns: Option<super::loop_facts::Turns>,
     /// Declared/expected return type; `None` while it is inferred from the body's `return`s
     /// (recorded in `returns`).
     pub ret: Option<TyId>,
@@ -431,6 +433,7 @@ impl Frame {
             scopes: vec![Scope::default()],
             loops: vec![],
             loop_count: 0,
+            next_turns: None,
             ret,
             ret_shape: None,
             return_site: Default::default(),
