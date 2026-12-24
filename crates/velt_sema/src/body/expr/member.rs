@@ -244,6 +244,11 @@ impl FnCx<'_, '_> {
                     }
                 }
                 if let Some(Item::Def(d)) = item {
+                    if self.cx.prelude_adt("Date") == Some(d) {
+                        if let Some(f) = self.clock_value(d, prop, exp, span) {
+                            return f;
+                        }
+                    }
                     if self.cx.enum_info(d).is_some() {
                         return self.variant_value(d, prop, &[], exp, span);
                     }

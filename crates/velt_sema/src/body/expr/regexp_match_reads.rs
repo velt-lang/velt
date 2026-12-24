@@ -14,7 +14,7 @@ const REGEXP_MATCH: &str = velt_common::std_item!(text_regex_regexp_match, "RegE
 
 impl FnCx<'_, '_> {
     /// Is `t` std's `RegExpMatch`, or a type parameter bounded by it (`T extends RegExpMatch`)?
-    pub(super) fn is_regexp_match(&mut self, t: TyId) -> bool {
+    pub(in crate::body) fn is_regexp_match(&mut self, t: TyId) -> bool {
         let t = self.class_bound(t).unwrap_or(t);
         self.is_std_class(t, REGEXP_MATCH)
     }

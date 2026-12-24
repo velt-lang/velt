@@ -510,8 +510,10 @@ impl FnCx<'_, '_> {
             p.pattern.kind,
             ast::PatternKind::Array { rest: Some(_), .. }
         ) && self.tuple_elem(elem, p.span).is_some();
-        let by_position =
-            rest || self.is_consumable(elem) || self.cx.ty.array_rest_of(elem).is_some();
+        let by_position = rest
+            || self.is_consumable(elem)
+            || self.cx.ty.array_rest_of(elem).is_some()
+            || self.is_regexp_match(elem);
         if array_pat && by_position || self.split_nested(p.pattern, elem).is_some() {
             return self.for_of_destructuring(it, p, out);
         }

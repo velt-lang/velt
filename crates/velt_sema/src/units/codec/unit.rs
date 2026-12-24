@@ -121,6 +121,8 @@ unit_fields! {
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         never_call_memo,
         missing_hooks,
+        // The syntax of defaults, which a unit's functions don't keep.
+        generic_defaults, defaults_open, adding,
         kept_demand,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
