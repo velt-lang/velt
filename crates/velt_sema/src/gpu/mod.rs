@@ -41,12 +41,20 @@ pub(crate) struct Gpu {
     pub indices: Vec<(DefId, u32)>,
     /// velt/gpu's `gpuCode`, when the program loads it.
     pub code: Option<DefId>,
-    /// velt/gpu's `Vec2f`, `Vec3f` and `Vec4f`, when the program loads them.
-    pub vectors: Vec<DefId>,
+    /// velt/gpu's `Vec2f`, `Vec3f` and `Vec4f` with their numbers of parts, when the program loads
+    /// them.
+    pub vectors: Vec<(DefId, u8)>,
     /// The marked function of each call of `gpuCode`; the call has its place here as its number.
     pub calls: Vec<DefId>,
     /// What each of [`Gpu::calls`] gives, once the functions are checked.
     pub printed: Vec<Printed>,
+}
+
+impl Gpu {
+    /// The number of parts of the type `d`, when it is one of velt/gpu's vectors.
+    pub(crate) fn vector(&self, d: DefId) -> Option<u8> {
+        self.vectors.iter().find(|v| v.0 == d).map(|v| v.1)
+    }
 }
 
 /// What `gpuCodeOf` (std/gpu/code.velt) takes.

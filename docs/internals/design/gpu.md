@@ -138,11 +138,12 @@ export struct GpuParam {
 }
 
 export struct GpuType {
-  /** The type in the text: `"f32"`, `"i32"`, `"u32"`, `"bool"` or a struct's name. */
+  /** The type in the text: `"f32"`, `"i32"`, `"u32"`, `"bool"`, `"vec3<f32>"` or a struct's name. */
   name: string;
   /**
-   * The type it has in a buffer or a block: `"u32"` for a `bool`, `"atomic<u32>"` or `"atomic<i32>"`
-   * for the elements of an array that several runs add to, else `name`.
+   * The type it has in a buffer or a struct: `"u32"` for a `bool`, `"velt_vec3f"` for a `Vec3f`,
+   * `"atomic<u32>"` or `"atomic<i32>"` for the elements of an array that several runs add to, else
+   * `name`.
    */
   stored: string;
   /** Of `stored`, in bytes; `stride` from one element of an array to the next. */
@@ -151,7 +152,7 @@ export struct GpuType {
   stride: i64;
   /** An array of it has the same bytes in Velt's memory, so it can be copied as it is. */
   sameInMemory: bool;
-  /** A struct's fields; empty for a number. */
+  /** The fields of a struct or vector; empty for a number. */
   fields: GpuField[];
 }
 
@@ -501,6 +502,67 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
 - **`normalize` of a zero vector** is `NaN` in each part on the processor, and undefined there.
 - **`clamp` with `low` above `high`** gives `high`.
 
+**In the text** a vector is the graphics card's own type, and its operators and methods are its
+operators and functions. In a buffer and in a field of a struct it is its numbers, so `Body[]` and
+`Vec3f[]` have the same bytes on both sides without a gap:
+
+```ts ignore
+struct Body { at: Vec3f; speed: Vec3f; kind: u32 }
+
+@gpu
+function step(bodies: Body[], wind: Vec3f, dt: f32): void {
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i];
+    const speed = b.speed + wind * dt;
+    bodies[i] = { at: b.at + speed * dt, speed, kind: b.kind };
+  }
+}
+```
+
+```wgsl
+struct velt_vec3f {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct Body_fe2vhv {
+  at: velt_vec3f,
+  speed: velt_vec3f,
+  kind: u32,
+}
+
+fn velt_load3(v: velt_vec3f) -> vec3<f32> {
+  return vec3<f32>(v.x, v.y, v.z);
+}
+
+fn velt_store3(v: vec3<f32>) -> velt_vec3f {
+  return velt_vec3f(v.x, v.y, v.z);
+}
+
+fn step_zk092m(wind: vec3<f32>, dt: f32, i: u32) {
+  let b: Body_fe2vhv = step_zk092m_bodies[i];
+  let speed: vec3<f32> = velt_load3(b.speed) + wind * dt;
+  step_zk092m_bodies[i] = Body_fe2vhv(velt_store3(velt_load3(b.at) + speed * dt), velt_store3(speed), b.kind);
+}
+```
+
+One part, `b.at.x`, is read without making the vector. `GpuType.name` is `vec3<f32>` and `stored`
+`velt_vec3f`, with the fields `x`, `y` and `z`; these items have no tag, as their text is the same in
+every program. In the uniform block a vector is its numbers, too, and `gpuBlock` gives
+`vec3<f32>(…)` for one. A function may return a vector, a colour.
+
+| | Text |
+|---|---|
+| `a.clamp(low, high)` | `min(max(a, low), high)`: WGSL's `clamp` may give the one in the middle where `low` is above `high` |
+| `a.pow(b)` | each part by the rules of `Math.pow` below |
+| `a == b` | `all(a == b)` |
+| `a.mix(b, t)` | `mix(a, b, t)`, which may be `a + (b - a) * t` there: the last bits |
+| `a.normalize()`, `a.length()` | `normalize(a)`, `length(a)`, which may be right where the squares overflow on the processor |
+
+Operands of constants alone (`vec3f(3, 0, 4).normalize()`) are kept in a variable first: WGSL would
+work them out while it makes the program, and refuses one that overflows.
+
 The compiler knows them by where they are defined, never by a name or by their fields: a program's
 own `struct Vec3` is a struct like any other, on both sides.
 
@@ -780,7 +842,7 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 These extend the design without changing it:
 
-- **Vectors as the graphics card's own type** (`vec3<f32>`) in the text. **Matrices.**
+- **Matrices**, and a `Vec4f` at a multiple of 16 as `vec4<f32>` in memory, too.
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
 - **Textures and samplers** as further kinds of parameters, and what a pixel function returns.
