@@ -17,7 +17,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_sema::hir::{self, AdtKind, DefId, Nothing, TyId, TyKind};
+use velt_sema::hir::{self, set_flags, AdtKind, DefId, Nothing, TyId, TyKind};
 
 use super::scalar_ty::scalar_ty;
 use super::{ice, Cx};
@@ -438,6 +438,33 @@ impl<'h> Cx<'h> {
             .filter(|&f| !self.is_unit(f))
             .count() as u32;
         Some(stored + rank)
+    }
+
+    /// The VIR field index of the flag every store of field `i` of a `t` sets: the presence flag of an
+    /// optional field, or the flag of a class's field that a constructor may find unassigned
+    /// (velt_sema `set_flags`).
+    pub(super) fn written_slot(&mut self, t: TyId, i: u32) -> Option<u32> {
+        self.presence_slot(t, i).or_else(|| self.set_slot(t, i))
+    }
+
+    /// The VIR field index of the flag beside field `i` of the class `t` (velt_sema `set_flags`).
+    pub(super) fn set_slot(&mut self, t: TyId, i: u32) -> Option<u32> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return None;
+        };
+        let hir = self.hir;
+        let hir::Def::Adt(a) = hir.def(d) else {
+            return None;
+        };
+        if a.kind != AdtKind::Class {
+            return None;
+        }
+        // Few classes have a flag at all.
+        let flags = || (a.fields.iter().enumerate()).filter(|(_, f)| set_flags::is_flag(&f.name));
+        flags().next()?;
+        let name = set_flags::flag_name(&a.fields.get(i as usize)?.name);
+        let k = flags().find(|(_, f)| f.name == name)?.0;
+        Some(self.vir_field(t, k as u32))
     }
 
     /// The VIR field index of the key order word of a struct / object value of `t`, when its
