@@ -23,7 +23,6 @@
 
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
-use super::any_member::ST_CLASS_CALL;
 use super::any_proxy::ProxyKey;
 use super::any_ready::Ready;
 use super::glue::VtableKey;
@@ -32,10 +31,6 @@ use super::{cfunc, cint, Cx, FnLower, ScopeKind, ThunkKind, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
-
-/// What a call of a method read as a value, without its object, says.
-const METHOD_VALUE_CALL: &str =
-    "TypeError: calling a method read as a value is not supported yet (#823)";
 
 impl Cx<'_> {
     /// The function type of the method `def<targs>` read as a value, or `None` when no such value is
@@ -64,14 +59,13 @@ impl Cx<'_> {
 
     /// The code of a method read as a value (`ThunkKind::Unbound`), of the type every one has
     /// ([`Self::method_value_ty`]): one of its own for each method, as its address tells which it is.
-    /// It stops, as there is no `this`: a call through `any` throws before it comes here
-    /// (`method_value_call`), one through a function type comes.
+    /// It stops, as there is no `this`, and takes its env only: a call has none of the method's arguments.
     pub(super) fn unbound_thunk(&mut self, def: DefId, targs: &[TyId]) -> vir::Function {
         let name = self.fn_def(def).name.clone();
         let mut lw = FnLower::bare(self, targs.to_vec());
         lw.new_local(Ty::Ptr, Some("env".into()));
         let sym = format!("_Gthunk_unbound_{}", lw.cx.instance_symbol(&name, targs));
-        lw.panic_msg(METHOD_VALUE_CALL);
+        lw.panic_msg("TypeError: calling a method read as a value is not supported yet (#823)");
         lw.terminate(Terminator::Unreachable);
         lw.finish(sym, vec![Ty::Ptr], Ty::Unit)
     }
@@ -127,36 +121,6 @@ impl FnLower<'_, '_> {
         let v = self.rvalue_temp(Ty::Agg(ca), Rvalue::Aggregate(ca, vec![cfunc(code), env]));
         self.any_box_into(v, fty, out);
         true
-    }
-
-    /// In the apply slot of the function value at `fp` (of type `fty`): when it is a method read as a
-    /// value, called without its object, the arguments dropped, the message into `*out` and
-    /// `ST_CLASS_CALL`, for the caller to throw (any_not_fn.rs `class_call_check`). Goes on for
-    /// any other function.
-    pub(super) fn method_value_call(
-        &mut self,
-        fp: &Place,
-        fty: TyId,
-        (argv, argc): (vir::Local, vir::Local),
-        out: &Place,
-    ) {
-        let mark = matches!(self.cx.kind(fty), TyKind::FnPtr { params, ret, rest: false, .. }
-            if params.is_empty() && matches!(self.cx.kind(ret), TyKind::Unit));
-        if !mark || !self.cx.has_proxies() {
-            return;
-        }
-        let env = Operand::Copy(proj(fp, Proj::Field(1)));
-        let want = self.unbound_env();
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, env, want));
-        let (yes, no) = (self.new_block(), self.new_block());
-        self.branch(is, yes, no);
-        self.switch_to(yes);
-        self.any_drop_args(argv, 0, argc);
-        let text = self.str_lit(METHOD_VALUE_CALL);
-        let str_ty = self.cx.intern(TyKind::Str);
-        self.any_box_into(text, str_ty, out);
-        self.ret_status(ST_CLASS_CALL);
-        self.switch_to(no);
     }
 
     /// The env of every method read as a value (module docs), which is how

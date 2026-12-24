@@ -1,26 +1,17 @@
-// A method read as a value through `any`, in a program with a class behind a `Proxy`: called without
-// its object it is a `TypeError` that a `catch` around the call takes, with or without arguments of the
-// method's types, as in Node, whose methods here read `this`. It stopped the program.
+// A method that keeps its array and object arguments, read through `any` and called through it without
+// its object, in a program with a class behind a `Proxy`: the program stops with that reason, whether
+// the arguments are there or not, and a `catch` takes no part in it, as the reason is a limit of ours.
 interface Ev {
   n: number;
 }
 
-class Counter {
-  at = 1;
+class Keeper {
   lists: number[][] = [];
-  get(): number {
-    return this.at;
-  }
-  add(e: Ev): number {
-    this.at += e.n;
-    return this.at;
-  }
-  keep(xs: number[], e: Ev): number {
+  last: Ev = { n: 0 };
+  keep(xs: number[], e: Ev): number[][] {
     this.lists.push(xs);
-    return this.at + e.n;
-  }
-  text(s: string, n: number): string {
-    return s + n + this.at;
+    this.last = e;
+    return this.lists;
   }
 }
 
@@ -32,44 +23,16 @@ function forward<T extends object>(t: T): T {
   });
 }
 
-const seen = forward(new Counter());
-console.log(seen.get(), seen.add({ n: 2 }), seen.text("a", 5), seen.keep([1], { n: 1 }));
+const seen = forward(new Keeper());
+console.log(seen.keep([1, 2], { n: 3 }).length, seen.last.n);
 
-const held: any = new Counter();
-const ev: any = { n: 3 };
-
-const get = held.get;
-const add = held.add;
-const text = held.text;
-const keep = held.keep;
+const held: any = new Keeper();
 const list: any = [1, 2];
-
-function attempt(which: number): string {
-  try {
-    switch (which) {
-      case 0:
-        return String(get());
-      case 1:
-        return String(add(ev));
-      case 2:
-        return String(add());
-      case 3:
-        return String(add(5));
-      case 4:
-        return String(text("a", 1));
-      case 5:
-        return String(text("a", 1, 2, "b"));
-      case 6:
-        return String(keep(list, ev));
-      default:
-        return String(held.get());
-    }
-  } catch (e) {
-    return e instanceof TypeError ? "TypeError" : "other";
-  }
+const keep: any = held.keep;
+console.log(typeof keep, keep === held.keep, held.keep(list, { n: 4 }).length);
+try {
+  keep(list, { n: 5 });
+} catch (e) {
+  console.log("not reached");
 }
-
-for (let i = 0; i < 8; i++) {
-  console.log(i, attempt(i));
-}
-console.log(typeof get, get === held.get, get === add, held.at, list.length, ev.n);
+console.log("not reached");
