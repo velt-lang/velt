@@ -1,0 +1,11 @@
+// http-server (internal): the time limits of `HttpServeOptions` as the connections take them.
+
+/// 31 years, in milliseconds: as good as no limit, and far from where a time added to the clock
+/// wraps.
+const LONGEST: number = 1e12;
+
+/** The option `ms`, `byDefault` when it isn't given or is `NaN`: `Infinity`, and any longer time, is 31 years. */
+export function timeLimit(ms: number | undefined, byDefault: number): number {
+  const limit = ms == null || Number.isNaN(ms) ? byDefault : ms;
+  return limit > LONGEST ? LONGEST : limit;
+}

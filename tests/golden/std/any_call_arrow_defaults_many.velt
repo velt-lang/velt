@@ -1,0 +1,63 @@
+// check: no leaks
+// Many arrows of one type whose defaults differ, called through `any` without the argument: which
+// of them it is comes from a table of the answers found before, in every order and from several
+// threads at once.
+function arrows(): any[] {
+  return [
+    (x: number, by = 1) => x + by,
+    (x: number, by = 2) => x + by,
+    (x: number, by = 3) => x + by,
+    (x: number, by = 4) => x + by,
+    (x: number, by = 5) => x + by,
+    (x: number, by = 6) => x + by,
+    (x: number, by = 7) => x + by,
+    (x: number, by = 8) => x + by,
+    (x: number, by = 9) => x + by,
+    (x: number, by = 10) => x + by,
+    (x: number, by = 11) => x + by,
+    (x: number, by: number) => x * by,
+  ];
+}
+
+// The sum of `f(0)`, the default, over the arrows in an order of its own, `rounds` times.
+function sum(step: number, rounds: number): number {
+  const fs = arrows();
+  let s = 0;
+  for (let i = 0; i < rounds * 11; i++) {
+    s += fs[(i * step) % 11](0);
+  }
+  return s;
+}
+
+const fs = arrows();
+console.log(fs.slice(0, 11).map((f) => f(100)).join());
+console.log(fs.slice(0, 11).map((f) => f(100, undefined)).reverse().join());
+console.log(fs.map((f) => f(100, 50)).join());
+console.log(sum(1, 1), sum(4, 3), sum(7, 2));
+
+const texts: any[] = [];
+for (let i = 0; i < 3; i++) {
+  texts.push(
+    (a: number, s = "one") => `${s}${a + i}`,
+    (a: number, s = "two") => `${s}${a + i}`,
+    (a: number, s = "three") => `${s}${a + i}`,
+    (a: number, s = "four") => `${s}${a + i}`,
+    (a: number, s = "five") => `${s}${a + i}`,
+    (a: number, s = "six") => `${s}${a + i}`,
+    (a: number, s = "seven") => `${s}${a + i}`,
+    (a: number, s = "eight") => `${s}${a + i}`,
+    (a: number, s = "nine") => `${s}${a + i}`,
+  );
+}
+console.log(texts.map((f) => f(0)).join(" "));
+
+async function work(step: number): Promise<number> {
+  await null;
+  return sum(step, 2000);
+}
+const tasks = [1, 2, 3, 4, 5, 6].map((step) => spawn(work(step)));
+let all = 0;
+for (const t of tasks) {
+  all += await t;
+}
+console.log(all);
