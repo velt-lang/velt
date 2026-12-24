@@ -207,13 +207,16 @@ pub const QUEUE_OSES: &[&str] = &["ubuntu-latest", "windows-latest", "macos-late
 /// job. With 6 shards on Linux, 4 on Windows and 2 on macOS the longest took 50, 56 and 62 minutes
 /// (the train of 2026-12-23 01:30); these halve that. macOS has 6 because with 4 its shards took
 /// 35 to 39 minutes and ended the train of 2026-12-23 10:15 at minute 49, when Linux's were done
-/// at 31. A train's jobs stay at about 60, so two trains run side by side: 116 jobs ran at
-/// once on 2026-12-23 (71 Linux, 30 Windows, 14 macOS; another time 26 on macOS), and more waited
-/// for a runner.
+/// at 31. Windows has 10 because with 8 its longest shard took 36 minutes and ended the train of
+/// 2026-12-24 04:46 at minute 49, 3 minutes after the tests. The shards' work was even within 6%;
+/// their runners were not, one 1.6 times slower than another and a different shard's in each train,
+/// so other goldens per shard would not help, and fewer do. A train's jobs stay at about 60, so
+/// two trains run side by side: 116 jobs ran at once on 2026-12-23 (71 Linux, 30 Windows, 14
+/// macOS; another time 26 on macOS), and more waited for a runner.
 /// Every runner in [`QUEUE_OSES`] needs an entry: the workflow fails when an OS has no shards.
 pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 10),
-    ("windows-latest", 8),
+    ("windows-latest", 10),
     ("macos-latest", 6),
 ];
 
@@ -291,6 +294,7 @@ mod tests {
             all.starts_with(r#"{"ubuntu-latest":["1/10","2/10","#),
             "{all}"
         );
+        assert!(all.contains(r#""windows-latest":["1/10","2/10","#), "{all}");
         assert!(
             all.contains(r#""macos-latest":["1/6","2/6","3/6","4/6","5/6","6/6"]"#),
             "{all}"

@@ -18,12 +18,17 @@ impl FnCx<'_, '_> {
         f: impl FnOnce(&mut Self, hir::Expr) -> hir::Expr,
     ) -> hir::Expr {
         let nothing = std::mem::take(&mut self.chain_nothing);
+        let missing = std::mem::take(&mut self.index_reads.chain);
         if let Some((inner, prop)) = self.nothing_link_parts(object, nothing) {
             return self.nothing_link(inner, prop, span, f);
         }
         let s = self.link_object(object, nothing, |s| {
             s.test_operand(object, None, Want::Borrow)
         });
+        let s = match missing {
+            true => self.missing_option(s),
+            false => s,
+        };
         self.optional_chain_rest(s, Some(object), nothing, span, f)
     }
 
@@ -146,6 +151,31 @@ impl FnCx<'_, '_> {
         self.nothing_chain_match(s, (l, mode), r, span)
     }
 
+    /// The guard on the present arm of a match on `sty` (payload `payload` bound to `l`), and
+    /// the pattern of the other arm. An option of a type parameter that allows `undefined`
+    /// (`x?: T`), or a union with one (`T | Mod<T> | undefined`): at `T = X | null` or
+    /// `T = unknown` the present value may be a nothing, which `??` and `?.` take as one, as
+    /// in JavaScript. The payload is tested at run time (`Intrinsic::IsNullish`).
+    pub(super) fn present_guard(
+        &mut self,
+        sty: TyId,
+        l: hir::LocalId,
+        payload: TyId,
+        span: Span,
+    ) -> (Option<hir::Expr>, hir::Pat) {
+        let generic = self.param_payload(sty)
+            && (self.param_union(sty)
+                || (self.cx.ty.nothing_of(sty)).is_some_and(|n| n.has_undefined()));
+        if !generic {
+            return (None, self.nothing_pat(sty, span));
+        }
+        let b = self.cx.ty.bool_;
+        let bound = self.mk(H::Local(l, UseMode::Borrow), payload, span);
+        let test = self.intrinsic(hir::Intrinsic::IsNullish, vec![bound], b, span);
+        let guard = self.negated(test, true, span);
+        (Some(guard), self.pat(P::Wildcard, sty, span))
+    }
+
     /// `match (s) { l => r (wrapped as `T | undefined`), nothing => undefined }`: the short-circuit of
     /// an optional chain whose rest `r` was checked on the payload bound to `l`.
     pub(super) fn chain_match(
@@ -160,6 +190,8 @@ impl FnCx<'_, '_> {
         if self.cx.ty.is_bottom(r.ty) {
             return r;
         }
+        // `a?.name[9]`: the chain may give `undefined` anyway.
+        let r = self.missing_option(r);
         // The short-circuit gives `undefined`, on a `T | null` object too, as in JavaScript
         // (issue #930).
         let nothing = Nothing::Undefined;

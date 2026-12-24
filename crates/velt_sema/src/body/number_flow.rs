@@ -34,6 +34,8 @@ enum Given<'a> {
         body: Span,
         generic: bool,
     },
+    /// A value of this written type, which ends the walk.
+    Typed(&'a ast::TypeExpr),
 }
 
 /// A variable, a parameter or a function by its name.
@@ -61,6 +63,8 @@ struct Program<'a> {
     members: FxHashMap<&'a str, Vec<(Span, Given<'a>)>>,
     /// The classes and object literals: what a `this` in one is.
     objects: Vec<Span>,
+    /// What the type aliases of each name stand for.
+    aliases: FxHashMap<&'a str, Vec<&'a ast::TypeExpr>>,
     /// `b` of `import { a as b }`: `a`.
     imported: FxHashMap<&'a str, &'a str>,
     /// The blocks and the statements that declare names of their own.
@@ -197,8 +201,8 @@ impl<'a> Program<'a> {
     /// given `from`.
     fn arrow_params(&mut self, params: &'a [ast::ArrowParam], part: Span, from: &[Given<'a>]) {
         for p in params {
-            let mut given = match p.ty {
-                Some(_) => vec![],
+            let mut given = match &p.ty {
+                Some(t) => vec![Given::Typed(t)],
                 None => from.to_vec(),
             };
             given.extend(p.default.iter().filter(|_| p.ty.is_none()).map(Given::Expr));
@@ -228,7 +232,8 @@ impl<'a> Program<'a> {
         }
     }
 
-    /// Does an arrow function passed to `call` give `part`, or what it is in?
+    /// Does a function passed to `call` give `part`, or what it is in? One passed by its name is
+    /// `part` itself.
     fn gives_back(&self, call: &ast::Expr, part: &ast::Expr) -> bool {
         let (E::Call { args, .. } | E::New { args, .. }) = &call.kind else {
             return false;
@@ -239,8 +244,64 @@ impl<'a> Program<'a> {
                 ast::ArrowBody::Block(b) => (self.returns.get(&b.span).into_iter().flatten())
                     .any(|x| inside(part.span, x.span)),
             },
+            E::Ident(n) => {
+                let given = || self.given(n).iter().any(|g| self.is_function(g));
+                a.span == part.span && (self.is_built_in(a) || given())
+            }
+            E::Member { prop, .. } => {
+                let mut all = (self.members.get(prop.name.as_str()).into_iter()).flatten();
+                a.span == part.span
+                    && (self.is_built_in(a) || all.any(|(_, g)| self.is_function(g)))
+            }
             _ => false,
         })
+    }
+
+    fn is_function(&self, given: &Given) -> bool {
+        match given {
+            Given::Function { .. } => true,
+            Given::Expr(e) => matches!(e.kind, E::Arrow { .. } | E::Function(_)),
+            Given::Typed(t) => self.is_function_type(t, 0),
+        }
+    }
+
+    /// Is `t` a function type, one or `null`, or an alias of one? An alias of itself ends at
+    /// `depth`.
+    fn is_function_type(&self, t: &ast::TypeExpr, depth: u32) -> bool {
+        use ast::TypeExprKind as T;
+        match &t.kind {
+            T::Function { .. } | T::GenericFunction { .. } | T::Callable { .. } => true,
+            T::Union(all) if depth < 8 => all.iter().any(|t| self.is_function_type(t, depth + 1)),
+            T::Named { path, .. } if depth < 8 => {
+                let name = path.last().map_or("", |n| n.name.as_str());
+                let name = self.imported.get(name).copied().unwrap_or(name);
+                (self.aliases.get(name).into_iter().flatten())
+                    .any(|t| self.is_function_type(t, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// Is `e` a function that numbers are given to by its name and that no program declares:
+    /// `Number`, `Math.sqrt`?
+    fn is_built_in(&self, e: &ast::Expr) -> bool {
+        let own = |n: &str| self.names.contains_key(n) || self.imported.contains_key(n);
+        match &e.kind {
+            E::Ident(n) => {
+                let known = ["Number", "String", "Boolean", "parseFloat", "parseInt"];
+                known.contains(&n.name.as_str()) && !own(&n.name)
+            }
+            // `Math.PI` is a number.
+            E::Member { object, prop, .. } => match &object.kind {
+                E::Ident(n) => {
+                    matches!(n.name.as_str(), "Math" | "Number")
+                        && prop.name.starts_with(|c: char| c.is_ascii_lowercase())
+                        && !own(&n.name)
+                }
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// What `name` is given: the innermost declaration in scope there, else, of a name imported,
@@ -277,6 +338,9 @@ impl<'a> Visit<'a> for Program<'a> {
             ast::ItemKind::Function(f) => {
                 self.declare(&f.sig.name, None, vec![function(&f.sig, &f.body)]);
             }
+            ast::ItemKind::TypeAlias(t) => {
+                self.aliases.entry(&t.name.name).or_default().push(&t.ty);
+            }
             ast::ItemKind::Import(i) => {
                 for n in &i.names {
                     let own = n.alias.as_ref().unwrap_or(&n.name);
@@ -296,7 +360,7 @@ impl<'a> Visit<'a> for Program<'a> {
         for p in &sig.params {
             match &p.pattern {
                 Some(pat) => self.declare_pattern(pat, part, &[]),
-                None => self.declare(&p.name, part, vec![]),
+                None => self.declare(&p.name, part, vec![Given::Typed(&p.ty)]),
             }
         }
         self.scopes.push(body.span);
@@ -334,8 +398,10 @@ impl<'a> Visit<'a> for Program<'a> {
     }
 
     fn var_decl(&mut self, v: &'a ast::VarDecl) {
-        let init = v.init.iter().filter(|_| v.ty.is_none());
-        let given: Vec<Given> = init.map(Given::Expr).collect();
+        let given: Vec<Given> = match &v.ty {
+            Some(t) => vec![Given::Typed(t)],
+            None => v.init.iter().map(Given::Expr).collect(),
+        };
         self.declare_pattern(&v.pattern, None, &given);
     }
 
@@ -424,6 +490,7 @@ impl<'a> Walk<'_, 'a> {
             match g {
                 Given::Expr(e) => self.todo.push(e),
                 Given::Function { body, .. } => self.returned(*body),
+                Given::Typed(_) => {}
             }
         }
     }

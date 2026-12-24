@@ -115,7 +115,8 @@ impl FnCx<'_, '_> {
             true => self.used_as_is(operand, |s| s.type_test_operand(operand)),
             false => self.with_payload(operand, |s| s.type_test_operand(operand)),
         };
-        let mut s = self.param_as_any(s);
+        let s = self.param_as_any(s);
+        let mut s = self.missing_option(s);
         let bound = self.bind_base(&mut s);
         let Some(unset) = self.left_unset_test(&s, span) else {
             // An array may be the `undefined` box of an unset field (maybe_undefined.rs).
