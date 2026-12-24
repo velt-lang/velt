@@ -150,6 +150,7 @@ impl FnCx<'_, '_> {
                         let st = self.narrow_state_at(self.f.loops[i].depth);
                         self.f.loops[i].break_states.push(st);
                     }
+                    self.note_turns(i, true, span, out);
                     Self::push(out, S::Break(label.as_ref().map(|l| l.name.clone())), span);
                 }
             }
@@ -174,6 +175,7 @@ impl FnCx<'_, '_> {
                         None if crosses_switch => lp.hir_label(),
                         None => None,
                     };
+                    self.note_turns(i, false, span, out);
                     Self::push(out, S::Continue(target), span);
                 }
             }
