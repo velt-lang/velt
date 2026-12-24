@@ -13,7 +13,7 @@ import type { Mut } from "./modes";
 export declare function generatorResume<T, E, N>(g: Mut<Generator<T, E, N>>): bool;
 
 /**
- * `next(value)`: like `generatorResume`, and the paused `yield` evaluates to (a copy of)
+ * `next(value)`: like `generatorResume`, and the paused `yield` evaluates to
  * `value`; a generator that has not started ignores it.
  */
 @intrinsic

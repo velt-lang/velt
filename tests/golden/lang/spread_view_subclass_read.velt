@@ -1,0 +1,25 @@
+// A spread of a view of an object of a subclass compiles where the program only reads the fields its
+// type names. Node twin: spread_view_subclass_read.mjs.
+type Style = { width?: number; height?: number };
+class A {
+  height = 1;
+}
+class B extends A {
+  z = 3;
+}
+
+const made = new Proxy({ a: 1 }, {});
+function set(s: Style): void {
+  s.width = 2;
+}
+function spread(s: Style): Style {
+  return { ...s };
+}
+const xs: A[] = [new A(), new B()];
+let total = made.a;
+for (const x of xs) {
+  const r = spread(x);
+  set(r);
+  total += (r.height ?? 0) + (r.width ?? 0);
+}
+console.log(total);

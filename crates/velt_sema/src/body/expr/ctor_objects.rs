@@ -323,7 +323,7 @@ impl FnCx<'_, '_> {
 
     /// The constant under `key` in `objects.class_values`, made on first use in the module of
     /// class `owner` with initializer `init` (of type `ty`, when given); read as `want` says.
-    fn ctor_global(
+    pub(super) fn ctor_global(
         &mut self,
         key: (DefId, TyId),
         owner: DefId,
