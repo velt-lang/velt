@@ -167,8 +167,10 @@ fn field_init(
     fcx.owner = Some(d);
     fcx.fn_name = fn_name;
     let site = fcx.cx.decl_site(at, ty);
-    let h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
-    (h, std::mem::take(&mut fcx.f.uncaught))
+    let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
+    let throws = std::mem::take(&mut fcx.f.uncaught);
+    super::detached_closures::make_apart(cx, &mut h, names.len());
+    (h, throws)
 }
 
 /// Check a module-level constant (on first use or in declaration order).
