@@ -172,7 +172,12 @@ pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
 /// Did std's stage check body `d`, which asked whether the program has `Proxy`, with another
 /// answer than this program's (`FnCx::uses_proxy`, `proxy_in_std_stage`)?
 fn proxy_differs(cx: &Ctx, d: DefId) -> bool {
-    let module = cx.try_fn(d).map(|f| f.module);
+    // The module from the unit's summary: a program asks this of each such body, and reading
+    // their records would decode them all.
+    let module = match cx.unit_sums.places.get(d.0 as usize) {
+        Some(&(super::kind::FN, m)) => Some(m as usize),
+        _ => cx.try_fn(d).map(|f| f.module),
+    };
     let path = module
         .and_then(|m| cx.modules.get(m))
         .map(|m| m.path.as_str());

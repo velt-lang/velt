@@ -442,8 +442,16 @@ fn test_filter_and_no_run() {
 
     // No match: said, and nothing built or run.
     let _ = std::fs::remove_dir_all(s.dir.join("app/target/velt/test"));
-    let o = s.velt("app", &["test", "--filter", "nope"]);
+    let nope = ["test", "--filter", "nope"];
+    let o = s.velt("app", &[&nope[..], &["--pass-with-no-tests"]].concat());
     assert_eq!(o.status.code(), Some(0));
+    let o = s.velt("app", &[&nope[..], &["--no-run", "--json"]].concat());
+    assert_eq!(o.status.code(), Some(5));
+    let out: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(out["harnesses"], serde_json::json!([]), "{out}");
+    let _ = std::fs::remove_dir_all(s.dir.join("app/target/velt/test"));
+    let o = s.velt("app", &nope);
+    assert_eq!(o.status.code(), Some(5));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "");
     let stderr = String::from_utf8_lossy(&o.stderr);
     assert!(stderr.contains("no tests match `nope`"), "{stderr}");

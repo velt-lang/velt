@@ -46,7 +46,7 @@ pub(super) fn takes_first(
 }
 
 /// Is `d` a method an adapter forwards to or stands for ([`takes_first`])?
-pub(super) fn plain(cx: &Ctx, d: DefId) -> bool {
+fn plain(cx: &Ctx, d: DefId) -> bool {
     let f = cx.fn_info(d);
     let owner = (f.owner.and_then(|o| cx.adt(o))).map_or(0, |a| a.generics.len());
     f.generics.len() == owner && !f.is_generator && !f.is_getter
