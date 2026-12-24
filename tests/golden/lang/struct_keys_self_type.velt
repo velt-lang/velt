@@ -1,0 +1,81 @@
+// check: no leaks
+// A `struct` with a field of an object type that holds itself (`hover?: Style`) is compared and
+// hashed by its content as any other `struct`, also held as `any` and as an interface value: as a
+// key of `Map<any, V>`, in a `Set`, by `===`, `Object.is` and `includes`.
+type Style = { width?: f64; name?: string; hover?: Style };
+
+interface Named {
+  label(): string;
+}
+
+struct Look implements Named {
+  readonly row: Style;
+  readonly name: string;
+  label(): string {
+    return this.name;
+  }
+}
+
+struct Across {
+  readonly widths: f64[];
+  readonly head: ((column: i64) => string) | null;
+  readonly look: Look;
+  readonly heads: Style;
+}
+
+function keys(a: any, b: any, c: any) {
+  const m = new Map<any, i64>();
+  m.set(a, 1);
+  m.set(b, 2);
+  m.set(c, 3);
+  console.log(m.size, m.get(a), m.get(b), m.get(c));
+  const s = new Set<any>([a, b, c, 1, "x"]);
+  console.log(s.size, s.has(a), s.delete(b), s.has(a), s.has(c));
+  console.log(a === b, a === c, a == b, Object.is(a, b), [a].includes(b), [a].indexOf(c));
+}
+
+function named(a: Named, b: Named, c: Named) {
+  console.log(a === b, a === c, [a].includes(b), a.label());
+  const m = new Map<Named, string>([
+    [a, "a"],
+    [b, "b"],
+    [c, "c"],
+  ]);
+  console.log(m.size, m.get(a), m.get(c));
+}
+
+function main() {
+  const row: Style = { width: 1.0, hover: { name: "h" } };
+  const a: Look = { row, name: "n" };
+  const b: Look = { row, name: "n" };
+  const c: Look = { row, name: "m" };
+  const other: Look = { row: { width: 1.0 }, name: "n" };
+  keys(a, b, c);
+  // Another object of the same content is another key.
+  keys(a, a, other);
+  named(a, b, c);
+  // Beside the typed value.
+  const held: any = b;
+  console.log(held === a, held === c, a === b);
+  console.log(
+    new Map<Look, i64>([
+      [a, 1],
+      [b, 2],
+    ]).size,
+  );
+
+  const widths = [1.0];
+  const head = (column: i64) => `head ${column}`;
+  const some: Across = { widths, head, look: a, heads: row };
+  const same: Across = { widths, head, look: b, heads: row };
+  const none: Across = { widths, head: null, look: a, heads: row };
+  keys(some, same, none);
+  const back = new Map<any, string>([
+    [some, "some"],
+    [none, "none"],
+  ]);
+  console.log(back.get(same), back.get(none), some.head?.(2));
+  console.log(some as any);
+}
+
+main();

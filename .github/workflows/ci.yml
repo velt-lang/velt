@@ -141,9 +141,11 @@ jobs:
           VELT_ROBUSTNESS: >-
             ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && 'full' || '' }}
           VELT_WASM_GOLDENS: ${{ matrix.part == 'test' && 'skip' || '' }}
+          # The change's own goldens are checked by units too (crates/xtask/src/check/goldens.rs).
+          UNITS_GOLDENS: ${{ matrix.part == 'golden' && steps.plan.outputs.changed_tests || '' }}
         run: >-
           cargo xtask check --part ${{ matrix.part == 'golden' && 'golden,wasm' || matrix.part }}
-          --fast --base HEAD^1
+          --fast --base HEAD^1 --units "$UNITS_GOLDENS"
           ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && '--full' || '' }}
       # The test files the change adds or edits (velt test files, goldens), 50 times each at once
       # on twice as many threads as the runner has cores beside a spinning thread per core, from
@@ -191,6 +193,8 @@ jobs:
       pr_wasm_shards: ${{ steps.plan.outputs.pr_wasm_shards }}
       pr_identity_shards: ${{ steps.plan.outputs.pr_identity_shards }}
       vir_identity_pr: ${{ steps.plan.outputs.vir_identity_pr }}
+      # The goldens and tests the change adds or edits: `pr-golden` checks the goldens by units too.
+      changed_tests: ${{ steps.plan.outputs.changed_tests }}
       zig_goldens: ${{ steps.plan.outputs.zig_goldens }}
       # `true` when the change touches the error-set code (`pr-site-vars`).
       site_vars: ${{ steps.site_vars.outputs.run }}
@@ -268,6 +272,7 @@ jobs:
       vir_identity: ${{ needs.pr-plan.outputs.vir_identity_pr }}
       zig: ${{ needs.pr-plan.outputs.zig_goldens == 'true' }}
       fast: true
+      units: ${{ needs.pr-plan.outputs.changed_tests }}
       # A failed shard leaves the other jobs running: the author sees every failure at once.
       fail-fast: false
 
@@ -428,8 +433,9 @@ jobs:
     strategy:
       # One failed job drops the pull request from the queue: cancel the others at once, so
       # their runners go to the next queue entries instead of finishing a result nobody uses
-      # (and `fail-fast` below for the jobs outside this matrix).
-      fail-fast: true
+      # (and `fail-fast` below for the jobs outside this matrix). A merge train's run goes on and
+      # shows every failure: several pull requests wait for its result.
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         os: ${{ fromJSON(needs.queue-plan.outputs.os) }}
     runs-on: ${{ matrix.os }}
@@ -462,7 +468,7 @@ jobs:
     if: needs.queue-plan.outputs.os != '[]'
     name: tests (${{ matrix.os }})
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         os: ${{ fromJSON(needs.queue-plan.outputs.os) }}
     permissions:
@@ -471,6 +477,8 @@ jobs:
     uses: ./.github/workflows/queue-tests.yml
     with:
       os: ${{ matrix.os }}
+      # A merge train shows every failure, not only the first.
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       shards: ${{ toJSON(fromJSON(needs.queue-plan.outputs.queue_test_shards)[matrix.os]) }}
       unit_apart: ${{ contains(fromJSON(needs.queue-plan.outputs.queue_unit_apart), matrix.os) }}
       scope: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
@@ -485,7 +493,7 @@ jobs:
     if: needs.queue-plan.outputs.os != '[]'
     name: golden (${{ matrix.os }})
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         os: ${{ fromJSON(needs.queue-plan.outputs.os) }}
     permissions:
@@ -890,8 +898,10 @@ jobs:
   # which only the owner or a maintainer gives, accepts a head over the budgets when no stage
   # grew more than 3%; `ci:yardstick-100k` measures the debug build at 100k lines too, where a
   # growth with the program's size shows (#5205: +2.3% at 10k, +8.8% at 100k). Only changes to the
-  # front end, the checker, lowering, the optimizer or std run it (crates/xtask/src/yardstick_gate.rs):
-  # about 9 minutes, two release builds and four measurements.
+  # front end, the checker, lowering, the optimizer, the debug code generator or std run it
+  # (crates/xtask/src/yardstick_gate.rs): two release builds and four measurements, 23 minutes at
+  # the median (106 runs, 12-22 to 12-24), then the compile-stress build's peak memory
+  # (bench/compile/stress.sh, under a minute).
   pr-yardstick:
     needs: pr-plan
     if: needs.pr-plan.outputs.yardstick == 'true'
@@ -920,6 +930,7 @@ jobs:
       - name: the yardstick's own tests
         run: cargo test -p xtask --bin xtask -- yard_gate_tests yardstick_tests
       - name: velt at the head and at the base (release)
+        id: velt
         run: |
           cargo build --release -q -p veltc -p velt_support
           git worktree add -q "$RUNNER_TEMP/base" HEAD^1
@@ -937,10 +948,21 @@ jobs:
         run: |
           python3 bench/compile/scale/yard_gate.py --base "$RUNNER_TEMP/ys-base" --head "$RUNNER_TEMP/ys-head" \
             --md "$RUNNER_TEMP/gate.md" --github ${{ steps.labels.outputs.accepted }}
+      # The nightly's compile-stress (Linux): the debug build of 16,000 classes in one `main`
+      # stays under 2 GB of peak memory with the head's velt. It went past it on 12-15 to 12-17
+      # with nothing before merge to stop it (#5337). Run whatever the yardstick said.
+      - name: bench/compile/stress.sh
+        if: ${{ !cancelled() && steps.velt.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          bench/compile/stress.sh 16000 2048 "$PWD/target/release/velt" 2>&1 | tee "$RUNNER_TEMP/stress.log"
       - name: summary
         if: always()
         run: |
           [ -s "$RUNNER_TEMP/gate.md" ] && cat "$RUNNER_TEMP/gate.md" >> "$GITHUB_STEP_SUMMARY" || true
+          if [ -s "$RUNNER_TEMP/stress.log" ]; then
+            { echo "### compile stress"; echo '```'; tail -n 20 "$RUNNER_TEMP/stress.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   ci:
     # Not for a run started by another label: its result would replace the real run's.

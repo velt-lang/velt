@@ -198,6 +198,7 @@ fn ci_runs_the_gate_where_the_plan_says_and_waits_for_it() {
         "yardstick: ${{ steps.plan.outputs.yardstick }}",
         "if: needs.pr-plan.outputs.yardstick == 'true'",
         "bench/compile/scale/yard_gate.py --base",
+        "bench/compile/stress.sh 16000 2048 \"$PWD/target/release/velt\"",
         ", pr-yardstick",
         "\"${{ needs.pr-yardstick.result }}\"",
     ] {

@@ -2,7 +2,7 @@
 // arrays, tuples, objects, structs and classes, `Map<string, V>` and `Record<K, V>`.
 
 import { Model, Output, Type } from "velt/generate";
-import { hiddenKey, isIdentifier } from "velt/encoding/json/generate/facts";
+import { hiddenKey, isDynamic, isIdentifier } from "velt/encoding/json/generate/facts";
 import { choices, messageQuote, recordKeys } from "velt/encoding/json/generate/choice";
 import {
   nullableExpr,
@@ -168,7 +168,11 @@ export function readObject(out: Output, model: Model, t: Type): void {
   const empty: string[] = [];
   for (let i: i64 = 0; i < n; i++) {
     const ft = model.type(fields[i].type);
-    if (fields[i].optional) {
+    if (isDynamic(ft)) {
+      // `undefined` where its key is absent, as JavaScript reads it: a value of its type.
+      out.line(`let f${i}: any = undefined;`);
+      empty.push("");
+    } else if (fields[i].optional) {
       // `a?: T` (absent until its key is read; `null` leaves it absent) and `a?: T | null`
       // (`null` is a present `null`).
       out.line(`let f${i}: ${out.typeName(ft.id)} | undefined = undefined;`);
@@ -219,10 +223,12 @@ export function readObject(out: Output, model: Model, t: Type): void {
     const read =
       ft.kind == "option"
         ? nullableExpr(out, model, ft.args[0], ft.literal == "undefined")
-        : f.optional ? nullableExpr(out, model, f.type, true) : readExpr(out, model, f.type);
+        : f.optional && !isDynamic(ft)
+          ? nullableExpr(out, model, f.type, true)
+          : readExpr(out, model, f.type);
     if (read.length > 0) {
       out.line(`f${i} = ${read};`);
-    } else if (f.optional && ft.kind != "option") {
+    } else if (f.optional && ft.kind != "option" && !isDynamic(ft)) {
       readNullable(out, model, f.type, true, `${out.typeName(f.type)} | undefined`, "v");
       out.line(`f${i} = v;`);
     } else {

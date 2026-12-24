@@ -33,6 +33,7 @@ import * as all from "./sched_all";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as aw from "./sched_node_await";
+import * as nc from "./sched_node_catch";
 import * as lost from "./sched_node_lost";
 import * as sh from "./sched_share";
 import * as ls from "./sched_share_listed";
@@ -42,7 +43,6 @@ import * as t from "./sched_task";
 import * as wp from "./sched_wake_pause";
 import * as tr from "./sched_node_transfer";
 import * as lt from "./sched_task_lost";
-import * as wk from "./sched_wake";
 
 /** The clones of join `j`'s records, which may wake it: its references but its own. */
 @inline("always")
@@ -64,8 +64,11 @@ const NONE_DEAD: usize = 0;
 @inline("always")
 export function quiet(j: usize): void {
   // Two clones a child at most: its own, and its entry in a lazy promise's hub it drives (`drives`).
-  if (m.ld(j + all.J_MAYBE) !== NONE_DEAD && liveClones(j) <= 2 * m.ld(j + all.J_LEFT)) {
-    check(j);
+  // None at all: every child is polled and none can wake it (a join inside it that is dead itself,
+  // `Promise.all([Promise.all([p]), q])` once `q` settled, holds none).
+  const live = liveClones(j);
+  if (live === 0 || (m.ld(j + all.J_MAYBE) !== NONE_DEAD && live <= 2 * m.ld(j + all.J_LEFT))) {
+    check(j, true);
   }
 }
 
@@ -93,7 +96,7 @@ export function awaits(n: usize, cw: usize): void {
 
 /** A started node's flags while it may wake by itself, or is gone or given up. */
 const BUSY: u32 =
-  nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+  nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nc.LENDS | nd.PANICKED | nd.DETACHED;
 /** `kidState`: the child holds no clone of its record. */
 const NONE: u32 = 0;
 /** `kidState`: the child is dead (module docs). */
@@ -231,30 +234,12 @@ function dropHold(c: usize, h: usize): void {
 }
 
 /**
- * Is a join whose awaiter's waker is `a` looked at (`check`)? One a started promise waits in is,
- * in `main`'s root task too: a kept `Promise.all` or race its owner drops there is given up once
- * the join holds no waker of it (sched_node_lost.velt `dropPending`, #6292). One the root task's own
- * code waits in is not: its park is never looked at (`spawned`).
- */
-@inline("always")
-function looked(a: usize): bool {
-  if (a === 0 || m.ld(a) === t.main() + t.E_NODE_VT) {
-    return true;
-  }
-  // No task's: an outer join's record.
-  const task = wk.taskOf(a);
-  return task === 0 || spawned(task);
-}
-
-/**
  * Can nothing wake join `j` (module docs)? Then its dead children are listed and it keeps no
- * waker of its awaiter.
+ * waker of its awaiter. `polled`: at the end of its poll, which a join it is itself a child of
+ * (`Promise.all([Promise.all([p, q]), r])`) may be in the middle of.
  */
 @noInline
-export function check(j: usize): void {
-  if (!looked(m.ld(j + all.J_WAKER))) {
-    return;
-  }
+export function check(j: usize, polled: bool): void {
   const n = m.ld(j + all.J_N);
   const from = m.ld(j + all.J_LOOK);
   let dying: usize = 0;
@@ -291,10 +276,23 @@ export function check(j: usize): void {
   // in a join (an outer `Promise.all` over functions that each await one) or shared (the inputs of
   // `Promise.allSettled` are): that one is looked at next, as at the end of a run of it (`after`).
   // Still referenced by its owner and its task, it outlives the drop.
-  const outer = a !== 0 && m.ld(a) === t.main() + t.E_NODE_VT && m.load(a + nd.N_REFS) >= 3;
+  // One its owner dropped has one reference less, and is woken there, to be given up by its next
+  // run, with the join.
+  let outer = false;
+  let joined: usize = 0;
+  if (a !== 0 && m.ld(a) === t.main() + t.E_NODE_VT) {
+    const own = (m.load32(a + nd.N_FLAGS) & nd.DETACHED) === 0 ? 3 : 2;
+    outer = m.load(a + nd.N_REFS) >= own;
+  } else if (a !== 0 && m.ld(a) === t.main() + t.E_ALL_VT) {
+    joined = m.ld(a + all.C_JOIN);
+  }
   all.dropAwaiter(j, a);
   if (outer) {
     after(a);
+  } else if (joined !== 0 && !polled) {
+    // A join waits for this one, and lost what could wake it here. (In the middle of its poll its
+    // other children may not have been polled yet: its own end looks, `quiet`.)
+    look(joined);
   }
 }
 
@@ -331,10 +329,11 @@ export function lone(n: usize): bool {
  * A run of started node `n` by its task (`spawned`: whether that is not `main`'s root task) is
  * over, with the one reference its caller holds for it: does `release` give that reference back
  * and look at what the run left (`lone`)? In the root task only with its owner's, its task's and
- * that reference left: no joins or hubs are looked at there, but a promise of the task that awaits
- * it may be one its owner dropped, or hands to another task, which this run's end may leave with
- * nothing to wake it either (`after`, #5112). There the flags are read in line too: most runs of
- * a root's promise end queued again (a loser of a race running on through `await null`).
+ * that reference left: its park is never looked at, but a promise of the task that awaits this one,
+ * directly or in a join, may be one its owner dropped, or hands to another task, which this run's
+ * end may leave with nothing to wake it either (`after`, #5112). There the flags are read in line
+ * too: most runs of a root's promise end queued again (a loser of a race running on through
+ * `await null`).
  */
 @inline("always")
 export function ranOut(spawned: bool, n: usize): bool {
@@ -445,9 +444,8 @@ function after(n: usize): void {
     return;
   }
   if ((fl & sh.HUB_HERE) !== 0) {
-    // sched_share_listed.velt `relist`, written out: a join's look may come back here. Not in
-    // `main`'s root task, whose joins and hubs are never looked at (`ranOut`).
-    if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2 && spawned(m.ld(n + nd.N_TASK))) {
+    // sched_share_listed.velt `relist`, written out: a join's look may come back here.
+    if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2) {
       ls.relistSlow(n);
     }
     return;
@@ -455,7 +453,7 @@ function after(n: usize): void {
   if ((fl & nd.DETACHED) !== 0) {
     // Its owner dropped it, and a promise below gave its waker back (`chained`): nothing but its
     // task's reference may be left (sched_node_lost.velt `dropped`).
-    lost.dropped(m.ld(n + nd.N_TASK), n);
+    lost.dropped(n);
     return;
   }
   const w = m.load(n + aw.N_AWAITER);
@@ -473,9 +471,7 @@ function after(n: usize): void {
     }
     return;
   }
-  if (spawned(m.ld(n + nd.N_TASK))) {
-    waited(n);
-  }
+  waited(n);
 }
 
 /** Clone `w` of a join's record is held without a reference in a hub (sched_share_listed.velt). */
@@ -490,6 +486,6 @@ export function heldIn(w: usize): void {
 function look(j: usize): void {
   m.st(j + all.J_MAYBE, MAYBE);
   if (m.ld(j + all.J_STATE) === all.RUNNING && liveClones(j) <= m.ld(j + all.J_LEFT)) {
-    check(j);
+    check(j, false);
   }
 }
