@@ -145,6 +145,10 @@ pub(super) struct Boxing {
     /// and the promise it converts, any_promise_cast.rs): only then does `===` of two `any`s of
     /// different types look for one promise seen through two of them (any_eq.rs).
     pub(super) any_promise_types: Known<bool>,
+    /// The program holds a function with properties as `any` at a type whose call can't be made
+    /// (any_unbox_slow/never_call.rs): only then does `===` of two `any`s of different types look
+    /// for one such function seen through two of them (any_eq.rs).
+    pub(super) any_never_calls: Known<bool>,
     /// The method names called through `any` with a key known at compile time (`""`: a key
     /// known only at run time, which may name any): the built-in methods the `AnyCall` slots
     /// of strings, arrays, numbers and booleans look for (any_builtin.rs).
@@ -560,6 +564,8 @@ impl Cx<'_> {
             .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
             .nth(1)
             .is_some();
+        let held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
+        next.any_never_calls |= held.into_iter().any(|t| self.never_call(t));
         self.note_any_bigint();
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());

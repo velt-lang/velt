@@ -90,18 +90,29 @@ export function awaitNode(n: usize, cx: usize): u32 {
 
 /**
  * Started node `n`, with no waker of it left (its owner's and its task's references only), was
- * just awaited with waker `cw` (`awaitNode`). When `cw` is the root waker of another task (the
- * promise was handed to it, #4108), the node never settles and that waker would never wake its
- * task, but would keep it from being found parked for ever: it is taken back with a swap (the
- * node's own task may take it with one too; the second gets 0) and dropped. That task's park
- * then drops the promise, and the drop hands the node back to its task to give up
- * (sched_node_lost.velt `droppedAway`). Not a node running, woken, yielding or catching, nor one
- * that finished meanwhile.
+ * just awaited with waker `cw` (`awaitNode`). When `cw` is of another task than the node's (the
+ * promise was handed to it, #4108), the node never settles and that waker would never wake
+ * anything, but would keep what it is of from being found waiting for ever: it is taken back with
+ * a swap (the node's own task may take it with one too; the second gets 0) and dropped. By what it
+ * is of (#4163):
+ * - the task itself (its root's waker): its park then drops the promise, and the drop hands the
+ *   node back to its task to give up (sched_node_lost.velt `droppedAway`);
+ * - a promise of it, which is being run: the run's end looks at what it left (sched_join_dead.velt
+ *   `release`), as for one that awaits a promise of its own task;
+ * - a child's record of a join it polls: the poll's end looks whether anything can still wake the
+ *   join (sched_join_dead.velt `quiet`).
+ * Not a node running, woken, yielding or catching, nor one that finished meanwhile. True if the
+ * waker was taken back: `n` never settles.
  */
 @noInline
-function awaitedIdle(n: usize, cw: usize): void {
-  if (m.ld(cw) !== t.main() + t.E_VT || cw === m.ld(n + nd.N_TASK)) {
-    return;
+export function awaitedIdle(n: usize, cw: usize): bool {
+  const vt = m.ld(cw) - t.main();
+  if (vt === t.E_VT) {
+    if (cw === m.ld(n + nd.N_TASK)) {
+      return false;
+    }
+  } else if ((vt !== t.E_ALL_VT && vt !== t.E_NODE_VT) || !pollsAway(n)) {
+    return false;
   }
   // Read after the store, which is what decides: its task gives a reference back (a run's end,
   // sched_join_dead.velt `release`, or a waker given back up a chain, `after`) and then swaps the
@@ -114,17 +125,34 @@ function awaitedIdle(n: usize, cw: usize): void {
   if (
     (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy)) !== nd.STARTED || m.load(n + nd.N_REFS) !== 2
   ) {
-    return;
+    return false;
   }
   const w = m.swap(n + N_AWAITER, 0);
   if (w === 0) {
-    return;
+    return false;
   }
   m.wakerDrop(w);
+  if (vt === t.E_ALL_VT) {
+    // The record is the join's own, which this thread polls: it outlives the clone.
+    jd.idleAway(cw);
+    return true;
+  }
   const e = t.here();
   if (e !== 0 && m.ld(e + t.E_CURRENT) === cw) {
     awaitsAway(cw);
   }
+  return true;
+}
+
+/**
+ * Does this thread poll a spawned task (`main`'s root is never found parked) that is not node
+ * `n`'s? The node may have let go of its task meanwhile (0: it finished).
+ */
+function pollsAway(n: usize): bool {
+  const e = t.here();
+  const k = e === 0 ? 0 : m.ld(e + t.E_CURRENT);
+  const nt = m.ld(n + nd.N_TASK);
+  return k !== 0 && nt !== 0 && k !== nt && jd.spawned(k);
 }
 
 /**

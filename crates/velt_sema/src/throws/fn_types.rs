@@ -186,6 +186,8 @@ pub(crate) struct FnSites {
     pub(super) any_bound: FxHashSet<Span>,
     /// A user body counted a typed proxy's field read as throwing (`FnCx::proxy_field_src`).
     pub(crate) proxy_fields: bool,
+    /// A user body counted a write its object may refuse as throwing (`FnCx::view_refusal_src`).
+    pub(crate) view_refusals: bool,
     /// The functions (by declaration span) refused as values where a function type allows no
     /// throw (`FnCx::proxy_fn_refused`).
     pub(crate) proxy_refused: FxHashSet<Span>,

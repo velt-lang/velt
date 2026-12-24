@@ -1,0 +1,16 @@
+// @jsxImportSource ./_callback_method_jsx
+// The same where a tag names the method: `<ui.Row />` gives the runtime `ui.Row`, which keeps it in
+// the node it returns.
+import { Node, text } from "./_callback_method_jsx/jsx-runtime";
+
+class Ui {
+  tone = "ui";
+
+  Row(props: Record<string, any>): Node {
+    return text(`${this.tone} ${props.n}`);
+  }
+}
+
+const ui = new Ui();
+const el = <ui.Row n={1} />;
+console.log(el.draw(el.props).tone);
