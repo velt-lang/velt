@@ -3,7 +3,8 @@
 //! as `any`s, reading the length before each step as JavaScript's array iterator does, or a
 //! `Map`'s or a `Set`'s iterator (`MapIterator`, `SetIterator`) or a helper (`IteratorHelper`),
 //! walked live on its own cursor, as a loop over one held in a variable is (`for_map.rs`), so a
-//! loop left early leaves the rest:
+//! loop left early leaves the rest. A `Map` and a `Set` are walked live too, on a cursor of the
+//! loop's, and a string by its code points:
 //!
 //! ```text
 //! { const <array> = it;
@@ -16,8 +17,8 @@
 //! Where a helper may be walked, a loop left early closes it, as JavaScript's `for...of` calls
 //! its `return()` (a map's iterator has none, so it stays where it was): `any_walk_loop`. A spread
 //! of an `any` takes such an iterator's values in one pass ([`FnCx::any_iterator_values`]).
-//! Another value (a string, a `Map`, an iterable object) stops the program with a `TypeError`
-//! saying it is not supported through `any` yet, never a loop over the wrong values.
+//! Another value (a typed array, a generator, an iterable object) stops the program with a
+//! `TypeError` saying it is not supported through `any` yet, never a loop over the wrong values.
 
 use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
 use velt_common::{std_module, Span};
