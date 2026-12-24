@@ -118,6 +118,8 @@ Options:
   --archive <file>     (--part nextest, unit or integration; golden, wasm, identity) Run those from a `--pack` file,
                        unpacked into a checkout at the same path, without building
                        (VELT_TEST_SHARD, VELT_GOLDEN_SHARD, VELT_WASM_SHARD=<i>/<n>: one of n shards)
+  --units <list>       With goldens: those of this list (`changed_tests` of `affected --github`) by
+                       units too (VELT_UNITS=2)
   --dry-run            Print the commands without running them
   --github             (affected) Write the plan to $GITHUB_OUTPUT and $GITHUB_STEP_SUMMARY
   --times <n>          (repeat) Runs per file (default 20, or VELT_REPEAT_TIMES)
@@ -141,6 +143,7 @@ struct Args {
     no_smoke: bool,
     pack: Option<String>,
     archive: Option<String>,
+    units: Option<String>,
     dry_run: bool,
     github: bool,
     force: bool,
@@ -165,6 +168,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
             "--no-smoke" => args.no_smoke = true,
             "--pack" => args.pack = Some(value("--pack")?),
             "--archive" => args.archive = Some(value("--archive")?),
+            "--units" => args.units = Some(value("--units")?),
             "--dry-run" => args.dry_run = true,
             "--github" => args.github = true,
             "--force" => args.force = true,
@@ -236,6 +240,7 @@ fn run() -> Result<(), String> {
                 smoke: !args.no_smoke && !args.fast,
                 pack: args.pack.clone(),
                 archive: args.archive.clone(),
+                units: args.units.clone(),
                 dry_run: args.dry_run,
                 // `--base` even with `--full` (the merge queue passes `HEAD^1`): the revision the
                 // change is checked against, which std-lint's allow lists may only shrink from.

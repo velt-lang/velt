@@ -1,0 +1,74 @@
+// A record read, written and deleted with a key typed `any`: the key is what it holds, as a property key (#5449).
+// check: no leaks
+const r: Record<string, number> = {
+  a: 1,
+  "3": 2,
+  "true": 7,
+  "null": 8,
+  "undefined": 9,
+  "1.5": 10,
+  "x,y": 11,
+  "[object Object]": 12,
+  "P": 13,
+};
+
+class P {
+  n: number = 0;
+  toString(): string {
+    this.n++;
+    return "P";
+  }
+}
+
+const p = new P();
+const keys: any[] = [3, "a", true, null, undefined, 1.5, ["x", "y"], {}, p, 99, "zz", -0, 1e21];
+for (const k of keys) {
+  console.log(r[k], k in r, Object.hasOwn(r, k), Object.prototype.hasOwnProperty.call(r, k));
+}
+console.log(p.n);
+for (const k of keys) {
+  r[k] = 100;
+}
+console.log(r, p.n);
+for (const k of keys) {
+  r[k] += 1;
+}
+console.log(r, p.n);
+for (const k of keys) {
+  r[k]++;
+}
+console.log(r, p.n);
+for (const k of keys) {
+  r[k] ??= 5;
+  r[k] ||= 6;
+  r[k] &&= 7;
+}
+console.log(r, p.n);
+for (const k of keys) {
+  delete r[k];
+}
+console.log(r, p.n);
+const n: any = 3;
+const lit: Record<string, number> = { [n]: 1, [keys[2]]: 2, [keys[8]]: 3, b: 4 };
+console.log(lit);
+const { [n]: got } = lit;
+console.log(got);
+const nested: Record<string, Record<string, string[]>> = { "3": { "4": ["q"] } };
+const four: any = 4;
+nested[n][four].push("w");
+console.log(nested[n]?.[four]?.length, nested[four]?.[n]);
+const ro: { readonly [k: string]: number } = lit;
+console.log(ro[n]);
+const u: Record<string, unknown> = { "3": "s" };
+console.log(u[n]);
+u[n] = [1];
+console.log(u);
+const byNum: Record<number, string> = { 3: "three" };
+console.log(byNum[n], byNum[keys[1]]);
+interface Ix {
+  [k: string]: number;
+}
+const ix: Ix = { "3": 33 };
+console.log(ix[n]);
+ix[n] = 34;
+console.log(ix);

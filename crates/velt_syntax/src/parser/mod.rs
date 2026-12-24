@@ -30,6 +30,7 @@ mod members;
 mod namespaces;
 mod new_target;
 mod num_arrays;
+mod object_accessors;
 pub(crate) mod optional_types;
 mod param_patterns;
 mod param_props;

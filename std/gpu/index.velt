@@ -21,6 +21,10 @@ export { index } from "velt/gpu/gpu";
 export { gpuCode } from "velt/gpu/code";
 /** What `gpuCode` gives. */
 export type { GpuCode } from "velt/gpu/code";
+/** What `gpuCode` is told beside the function. */
+export type { GpuCodeOptions } from "velt/gpu/code_options";
+/** An index outside its array, found on the graphics card. */
+export type { GpuFault } from "velt/gpu/fault";
 /** The languages `gpuCode` prints. */
 export type { GpuTarget } from "velt/gpu/code";
 /** One function or constant of the printed text. */
@@ -37,6 +41,8 @@ export type { GpuType } from "velt/gpu/type";
 export type { GpuField } from "velt/gpu/field";
 /** Where the values of a call lie in one uniform block. */
 export { gpuBlock } from "velt/gpu/block";
+/** The type of an array that a library puts into uniform memory. */
+export { gpuUniformArray } from "velt/gpu/uniform_array";
 /** What `gpuBlock` gives. */
 export type { GpuBlock } from "velt/gpu/block";
 /** One value of a uniform block. */
@@ -62,4 +68,20 @@ export { fract } from "velt/gpu/fract";
 export { Texture2D } from "velt/gpu/texture_2d";
 /** An image a `@gpu` function writes. */
 export { WritableTexture2D } from "velt/gpu/writable_texture_2d";
+/** Several images of one size, that are read or written. */
+export { Texture2DArray } from "velt/gpu/texture_2d_array";
+export { WritableTexture2DArray } from "velt/gpu/writable_texture_2d_array";
 export type { Sampler } from "velt/gpu/sampler";
+/** An image of what is all around, read by a direction. */
+export { TextureCube } from "velt/gpu/texture_cube";
+/** Images of depths a `@gpu` function reads and compares with, as for shadows, and how it does. */
+export { DepthTexture2D } from "velt/gpu/depth_texture_2d";
+export { DepthTextureMultisampled2D } from "velt/gpu/depth_texture_multisampled_2d";
+export { DepthTexture2DArray } from "velt/gpu/depth_texture_2d_array";
+export type { CompareSampler } from "velt/gpu/compare_sampler";
+/** What a library writes around a struct that goes from corners to pixels, or into images. */
+export { gpuPassed } from "velt/gpu/passed";
+/** What `gpuPassed` gives. */
+export type { GpuPassed } from "velt/gpu/passed";
+/** What `gpuPassed` is told. */
+export type { GpuPassRules } from "velt/gpu/pass_rules";

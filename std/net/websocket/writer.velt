@@ -4,6 +4,7 @@
 import { IoError } from "velt/io/error";
 import { TcpStream } from "velt/net/tcp_stream";
 import { timeout } from "velt/task";
+import { lose } from "velt/net/websocket/topics";
 import { OP_CLOSE } from "velt/net/websocket/frame";
 import {
   SendQueue,
@@ -69,6 +70,10 @@ async function drain(stream: TcpStream, tx: Tx, first: u8[] | null): Promise<voi
       } catch (e) {
         quietShutdown(stream);
         tx.with((q) => q.stop(e.code));
+        if (tx.with((q) => q.failed() && q.rx.done)) {
+          // The messages ended already, as the reset looked like the peer's close to the read.
+          lose(stream, tx);
+        }
         return;
       }
     }
@@ -101,29 +106,6 @@ export function start(stream: TcpStream, tx: Tx, r: i64) {
     writeDirect(stream, tx);
   } else if ((r & START) != 0) {
     spawn(flush(stream, tx.clone()));
-  }
-}
-
-export function closedHandle(): IoError {
-  return new IoError("EBADF", "handle is closed");
-}
-
-// Why a frame was not queued.
-function refused(tx: Tx, status: i64): IoError {
-  if (status == RELEASED) {
-    return closedHandle();
-  }
-  if (status == CLOSED) {
-    return new IoError("EPIPE", "the WebSocket is closed");
-  }
-  return new IoError(tx.with((q) => q.stopped), "the WebSocket connection failed");
-}
-
-// Waits until at most `HIGH_WATER` bytes are queued; throws if the connection stopped first.
-async function room(tx: Tx): Promise<void> {
-  const status = await untilRoom(tx, false);
-  if (status != 0) {
-    throw refused(tx, status);
   }
 }
 
@@ -163,15 +145,14 @@ async function untilRoom(tx: Tx, pongs: bool): Promise<i64> {
 
 /**
  * Finishes a send whose frame got `r` from the queue: starts the flusher if the connection was
- * idle, waits for room past the high-water mark, throws if the frame was not queued.
+ * idle, and waits for room past the high-water mark, or until the connection stops. Nothing for one
+ * that was not queued: the connection isn't open any more, and the message is dropped, as by
+ * JavaScript's `send`.
  */
 export async function settle(stream: TcpStream, tx: Tx, r: i64): Promise<void> {
   start(stream, tx, r);
-  const status = r & STATUS;
-  if (status == OVER) {
-    await room(tx);
-  } else if (status != 0) {
-    throw refused(tx, status);
+  if ((r & STATUS) == OVER) {
+    await untilRoom(tx, false);
   }
 }
 
@@ -217,8 +198,14 @@ export async function closeDown(
   stream: TcpStream,
   tx: Tx,
   payload: u8[],
+  code: i64,
+  reason: string,
 ): Promise<string[] | null> {
-  const r = tx.with((q) => q.pushBytes(OP_CLOSE, payload));
+  const r = tx.with((q) => {
+    // Unless the peer closed it first. Before anything wakes a task that waits for a message.
+    q.rx.ended(code, reason);
+    return q.pushBytes(OP_CLOSE, payload);
+  });
   if ((r & STATUS) == RELEASED) {
     return null;
   }
