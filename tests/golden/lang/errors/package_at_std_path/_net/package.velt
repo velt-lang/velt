@@ -1,0 +1,6 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "velt/net",
+  version: "0.1.0",
+};

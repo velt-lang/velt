@@ -1,0 +1,81 @@
+0 0.5 5.5
+0 13 10
+1.5 3
+3 1
+6.5 150 1000
+78.25 1000
+Vec2i { x: 4, y: 2 } Vec2i { x: 2, y: 1 } Vec2i { x: 1, y: 1 } Vec4f { x: 13, y: 6.5, z: 0, w: 1 }
+RangeError: level 0 of the texture needs 2 x 2 pixels
+Vec4f { x: 50, y: 50, z: 0, w: 1 }
+[
+  Vec4f { x: 5.5, y: 2.75, z: 0, w: 1 },
+  Vec4f { x: 7.5, y: 3.75, z: 0, w: 1 }
+]
+[ 100, 311, 1103 ] [ Vec2i { x: -1, y: -2 }, Vec2i { x: 1, y: 3 }, Vec2i { x: 0, y: 9 } ]
+struct velt_vec2f {
+  x: f32,
+  y: f32,
+}
+
+struct Material_8a3bpt {
+  tint: vec4<f32>,
+  scale: velt_vec2f,
+  detail: f32,
+  layer: u32,
+}
+
+fn velt_load2(v: velt_vec2f) -> vec2<f32> {
+  return vec2<f32>(v.x, v.y);
+}
+
+fn shade_gkadw0(material: Material_8a3bpt, at: vec2<f32>, light: f32) -> vec4<f32> {
+  let base: vec4<f32> = textureSampleLevel(shade_gkadw0_albedo, shade_gkadw0_smooth, at * velt_load2(material.scale), material.detail) * material.tint;
+  return vec4<f32>(base.xyz * light, base.w);
+}
+
+{"target":"wgsl","name":"shade","symbol":"shade_gkadw0","params":[{"name":"albedo","symbol":"shade_gkadw0_albedo","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"smooth","symbol":"shade_gkadw0_smooth","kind":"sampler","written":false,"perRun":0,"index":false,"type":{"name":"sampler","stored":"sampler","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"material","symbol":"material","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Material_8a3bpt","stored":"Material_8a3bpt","size":32,"align":16,"stride":32,"sameInMemory":true,"fields":[{"name":"tint","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"scale","type":{"name":"vec2<f32>","stored":"velt_vec2f","size":8,"align":4,"stride":8,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]},"offset":16,"memoryOffset":16},{"name":"detail","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":24,"memoryOffset":24},{"name":"layer","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":28,"memoryOffset":28}]}},{"name":"at","symbol":"at","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec2<f32>","stored":"velt_vec2f","size":8,"align":4,"stride":8,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]}},{"name":"light","symbol":"light","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"items":[{"name":"velt_vec2f","symbol":"velt_vec2f","text":"struct velt_vec2f {\n  x: f32,\n  y: f32,\n}\n","file":"vec2f.velt","lines":[]},{"name":"Material","symbol":"Material_8a3bpt","text":"struct Material_8a3bpt {\n  tint: vec4<f32>,\n  scale: velt_vec2f,\n  detail: f32,\n  layer: u32,\n}\n","file":"gpu_textures.velt","lines":[6,6,6,6,6,6]},{"name":"velt_load2","symbol":"velt_load2","text":"fn velt_load2(v: velt_vec2f) -> vec2<f32> {\n  return vec2<f32>(v.x, v.y);\n}\n","file":"vec2f.velt","lines":[]},{"name":"shade","symbol":"shade_gkadw0","text":"fn shade_gkadw0(material: Material_8a3bpt, at: vec2<f32>, light: f32) -> vec4<f32> {\n  let base: vec4<f32> = textureSampleLevel(shade_gkadw0_albedo, shade_gkadw0_smooth, at * velt_load2(material.scale), material.detail) * material.tint;\n  return vec4<f32>(base.xyz * light, base.w);\n}\n","file":"gpu_textures.velt","lines":[14,22,23,14]}]}
+albedo texture texture_2d<f32>, smooth sampler sampler, material value Material_8a3bpt, at value vec2<f32>, light value f32
+{"block":"shade","variable":"gpu_block","fields":["Material_8a3bpt(gpu_block.gpu_material_0, velt_vec2f(gpu_block.gpu_material_1, gpu_block.gpu_material_2), gpu_block.gpu_material_3, gpu_block.gpu_material_4)","vec2<f32>(gpu_block.gpu_at_0, gpu_block.gpu_at_1)","gpu_block.light"],"size":48,"members":"  @align(16) gpu_material_0: vec4<f32>,\n  gpu_material_1: f32,\n  gpu_material_2: f32,\n  gpu_material_3: f32,\n  gpu_material_4: u32,\n  gpu_at_0: f32,\n  gpu_at_1: f32,\n  light: f32,\n"}
+fn halve_jfptcc(i: u32) {
+  let size: vec2<i32> = vec2<i32>(textureDimensions(halve_jfptcc_from, 0i)) / 2i;
+  let t: i32 = i32(i);
+  let t_1: i32 = size.x;
+  let at: vec2<i32> = vec2<i32>(select(t - t_1 * (t / t_1), 0i, t_1 == 0i), i32(i) / size.x) * 2i;
+  let right: vec4<f32> = textureLoad(halve_jfptcc_from, at + vec2<i32>(1i, 0i), 0i) + textureLoad(halve_jfptcc_from, at + 1i, 0i);
+  halve_jfptcc_out[i] = (textureLoad(halve_jfptcc_from, at, 0i) + textureLoad(halve_jfptcc_from, at + vec2<i32>(0i, 1i), 0i) + right) / 4.0f;
+}
+
+{"target":"wgsl","name":"halve","symbol":"halve_jfptcc","params":[{"name":"out","symbol":"halve_jfptcc_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]}},{"name":"from","symbol":"halve_jfptcc_from","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"halve","symbol":"halve_jfptcc","text":"fn halve_jfptcc(i: u32) {\n  let size: vec2<i32> = vec2<i32>(textureDimensions(halve_jfptcc_from, 0i)) / 2i;\n  let t: i32 = i32(i);\n  let t_1: i32 = size.x;\n  let at: vec2<i32> = vec2<i32>(select(t - t_1 * (t / t_1), 0i, t_1 == 0i), i32(i) / size.x) * 2i;\n  let right: vec4<f32> = textureLoad(halve_jfptcc_from, at + vec2<i32>(1i, 0i), 0i) + textureLoad(halve_jfptcc_from, at + 1i, 0i);\n  halve_jfptcc_out[i] = (textureLoad(halve_jfptcc_from, at, 0i) + textureLoad(halve_jfptcc_from, at + vec2<i32>(0i, 1i), 0i) + right) / 4.0f;\n}\n","file":"gpu_textures.velt","lines":[27,29,30,30,30,31,32,27]}]}
+out buffer vec4<f32>, from texture texture_2d<f32>, i value u32
+{"block":"halve","variable":"gpu_block","fields":[],"size":0,"members":""}
+struct velt_vec2i {
+  x: i32,
+  y: i32,
+}
+
+fn velt_load2i(v: velt_vec2i) -> vec2<i32> {
+  return vec2<i32>(v.x, v.y);
+}
+
+fn red_psmm06(at: vec2<f32>) -> f32 {
+  return textureSampleLevel(mixed_my2d09_a, mixed_my2d09_by, at, 0.0f).x;
+}
+
+fn red_h2rrks(at: vec2<f32>) -> f32 {
+  return textureSampleLevel(mixed_my2d09_b, mixed_my2d09_by, at, 0.0f).x;
+}
+
+fn velt_store2i(v: vec2<i32>) -> velt_vec2i {
+  return velt_vec2i(v.x, v.y);
+}
+
+fn mixed_my2d09(move_: vec2<i32>, i: u32) {
+  let p: vec2<i32> = velt_load2i(mixed_my2d09_places[i]) - move_;
+  let at: vec2<f32> = (vec2<f32>(p) + 0.5f) / vec2<f32>(vec2<i32>(textureDimensions(mixed_my2d09_a, 0i)));
+  mixed_my2d09_out[i] = red_psmm06(at) + red_h2rrks(vec2<f32>(at.y, at.x)) * 100.0f;
+  mixed_my2d09_places[i] = velt_store2i(select(vec2<i32>(p.y, p.x * 3i), -vec2<i32>(at * 9.0f), all(p == vec2<i32>(0i))));
+}
+
+{"target":"wgsl","name":"mixed","symbol":"mixed_my2d09","params":[{"name":"out","symbol":"mixed_my2d09_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"places","symbol":"mixed_my2d09_places","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"vec2<i32>","stored":"velt_vec2i","size":8,"align":4,"stride":8,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]}},{"name":"a","symbol":"mixed_my2d09_a","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"by","symbol":"mixed_my2d09_by","kind":"sampler","written":false,"perRun":0,"index":false,"type":{"name":"sampler","stored":"sampler","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"b","symbol":"mixed_my2d09_b","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"move","symbol":"move_","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec2<i32>","stored":"velt_vec2i","size":8,"align":4,"stride":8,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]}}],"loop":{"name":"i","symbol":"i","count":0},"result":null,"items":[{"name":"velt_vec2i","symbol":"velt_vec2i","text":"struct velt_vec2i {\n  x: i32,\n  y: i32,\n}\n","file":"vec2i.velt","lines":[]},{"name":"velt_load2i","symbol":"velt_load2i","text":"fn velt_load2i(v: velt_vec2i) -> vec2<i32> {\n  return vec2<i32>(v.x, v.y);\n}\n","file":"vec2i.velt","lines":[]},{"name":"red","symbol":"red_psmm06","text":"fn red_psmm06(at: vec2<f32>) -> f32 {\n  return textureSampleLevel(mixed_my2d09_a, mixed_my2d09_by, at, 0.0f).x;\n}\n","file":"gpu_textures.velt","lines":[35,36,35]},{"name":"red","symbol":"red_h2rrks","text":"fn red_h2rrks(at: vec2<f32>) -> f32 {\n  return textureSampleLevel(mixed_my2d09_b, mixed_my2d09_by, at, 0.0f).x;\n}\n","file":"gpu_textures.velt","lines":[35,36,35]},{"name":"velt_store2i","symbol":"velt_store2i","text":"fn velt_store2i(v: vec2<i32>) -> velt_vec2i {\n  return velt_vec2i(v.x, v.y);\n}\n","file":"vec2i.velt","lines":[]},{"name":"mixed","symbol":"mixed_my2d09","text":"fn mixed_my2d09(move_: vec2<i32>, i: u32) {\n  let p: vec2<i32> = velt_load2i(mixed_my2d09_places[i]) - move_;\n  let at: vec2<f32> = (vec2<f32>(p) + 0.5f) / vec2<f32>(vec2<i32>(textureDimensions(mixed_my2d09_a, 0i)));\n  mixed_my2d09_out[i] = red_psmm06(at) + red_h2rrks(vec2<f32>(at.y, at.x)) * 100.0f;\n  mixed_my2d09_places[i] = velt_store2i(select(vec2<i32>(p.y, p.x * 3i), -vec2<i32>(at * 9.0f), all(p == vec2<i32>(0i))));\n}\n","file":"gpu_textures.velt","lines":[40,50,51,52,53,40]}]}
+out buffer f32, places buffer vec2<i32>, a texture texture_2d<f32>, by sampler sampler, b texture texture_2d<f32>, move value vec2<i32>
+{"block":"mixed","variable":"gpu_block","fields":["vec2<i32>(gpu_block.gpu_move__0, gpu_block.gpu_move__1)"],"size":8,"members":"  gpu_move__0: i32,\n  gpu_move__1: i32,\n"}

@@ -7,6 +7,7 @@ mod accessor_rmw;
 mod added_props;
 mod any_apply;
 mod any_hints;
+mod any_key_write;
 pub(crate) mod any_nested_unions;
 mod any_prim;
 mod any_promise_cast;
@@ -87,7 +88,7 @@ mod constraints;
 mod construct;
 mod conversions;
 pub(crate) mod converted_params;
-mod converted_results;
+pub(crate) mod converted_results;
 mod ctor_any;
 mod ctor_any_fits;
 pub(crate) mod ctor_locals;
@@ -176,9 +177,11 @@ mod gen_value;
 mod generator_widen;
 pub(crate) use dynamic_fn_throws::DynFnState;
 mod generic_conversions;
+pub(crate) mod generic_instance;
 mod generic_member;
 mod generic_spread;
 mod generic_values;
+mod getter_only;
 mod guard_callback;
 mod hand_back;
 mod held_order;
@@ -266,6 +269,7 @@ mod numbers;
 mod object;
 mod object_arg_infer;
 mod object_assign;
+mod object_assign_new;
 mod object_assign_order;
 pub(crate) mod object_builtins;
 mod object_copy;
@@ -332,6 +336,7 @@ mod rest_param_tuple;
 mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
+mod run_time_accessors;
 mod sentinel;
 mod setters;
 mod signature_part;
@@ -344,11 +349,13 @@ mod spread;
 mod spread_args;
 mod spread_array;
 mod spread_cond;
+mod spread_lost;
 mod spread_optional;
 mod spread_param;
 mod spread_posts;
 mod spread_proxy;
 mod spread_reads;
+mod spread_symbols;
 pub(crate) mod static_copy;
 pub(super) mod str_index;
 mod struct_lit_removed;
@@ -627,7 +634,7 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => match self.deferred_assign(args, exp, span) {
                     Some(h) => h,
-                    None => self.object_assign_call(type_args, args, want, span),
+                    None => self.object_assign_value(type_args, args, (exp, want), span),
                 },
             },
             A::Call { callee, args, .. } if this_type::is_this_satisfies(callee, args) => {
