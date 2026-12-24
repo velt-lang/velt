@@ -4,9 +4,12 @@
 // its checksum) or write to a device, a `target` directory of build output is left out of the
 // checksum a client computes (one under `src/`, directly under `native/`, or beside a
 // `Cargo.toml` under `native/`; a crate's `src/target/` is a module and ships), and a `.git` file or directory would hand git's hooks and config to whoever runs git
-// in the unpacked package (git's own `protectNTFS` and `protectHFS` checks). The registry refuses them once, here. (Two spellings of a name
-// that differ only in Unicode normalization, one file on macOS, are not refused yet: std has no
-// normalization.)
+// in the unpacked package (git's own `protectNTFS` and `protectHFS` checks). The registry refuses
+// them once, here, and `velt publish` before it sends anything.
+//
+// A path is printable ASCII. Two spellings of one name (`é` as one character or two) are one file on
+// macOS, invisible characters make two names look like one or hide a `.git` from macOS's own
+// comparison, and ones that change the direction of text make a listing show another name.
 
 import { ArchiveEntry } from "../archive";
 import { C_SOURCES_DIR } from "../manifest/c_checks";
@@ -16,7 +19,28 @@ import { compareUtf8 } from "./json_text";
 /** How much of a path a refusal shows (the rest is cut, so an answer stays small). */
 export const SHOWN_PATH_CHARS = 100;
 
-/** `path` as a refusal shows it: control characters escaped, at most `SHOWN_PATH_CHARS` long. */
+/** `code` as Unicode writes it: `U+00E9`. */
+function unicodeName(code: i64): string {
+  return `U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
+/** Whether a terminal shows nothing for `code`, or shows what follows it in another order. */
+function isUnseen(code: i64): bool {
+  return (
+    (code >= 0x80 && code < 0xa0) ||
+    code == 0xad ||
+    code == 0x61c ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x2028 && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x206f) ||
+    code == 0xfeff
+  );
+}
+
+/**
+ * `path` as a refusal shows it: control and unseen characters escaped, at most `SHOWN_PATH_CHARS`
+ * long.
+ */
 export function shownPath(path: string): string {
   let out = "";
   let n = 0;
@@ -24,8 +48,12 @@ export function shownPath(path: string): string {
     if (n == SHOWN_PATH_CHARS) {
       return `${out}…`;
     }
-    const code = c.charCodeAt(0);
-    out += code < 32 || code == 127 ? `\\x${code < 16 ? "0" : ""}${code.toString(16)}` : c;
+    const code = (c.codePointAt(0) ?? 0) as i64;
+    if (code < 32 || code == 127) {
+      out += `\\x${code < 16 ? "0" : ""}${code.toString(16)}`;
+    } else {
+      out += isUnseen(code) ? `<${unicodeName(code)}>` : c;
+    }
     n++;
   }
   return out;
@@ -41,18 +69,21 @@ function hasControl(path: string): bool {
   return false;
 }
 
+/** The first character of `path` that isn't ASCII, or null. */
+function otherThanAscii(path: string): string | null {
+  for (const c of path) {
+    if ((c.codePointAt(0) ?? 0) > 127) {
+      return c;
+    }
+  }
+  return null;
+}
+
 // Device names Windows has beyond `isWindowsDeviceName`'s (which matches vpm's rule for package
-// names): `COM¹`–`COM³`, `LPT¹`–`LPT³`, `CONIN$` and `CONOUT$`.
+// names).
 function isOtherDeviceName(stem: string): bool {
   const lower = stem.toLowerCase();
-  if (lower == "conin$" || lower == "conout$") {
-    return true;
-  }
-  if (lower.length != 4 || !(lower.startsWith("com") || lower.startsWith("lpt"))) {
-    return false;
-  }
-  const last = lower.charAt(3);
-  return last == "\u00b9" || last == "\u00b2" || last == "\u00b3";
+  return lower == "conin$" || lower == "conout$";
 }
 
 // Characters Windows refuses in file names (`readArchive` already refuses `\\` and `:`).
@@ -121,6 +152,12 @@ function pathProblem(
   if (hasControl(path)) {
     return `the archive has a path with a control character, \`${shownPath(path)}\``;
   }
+  const other = otherThanAscii(path);
+  if (other != null) {
+    const code = (other.codePointAt(0) ?? 0) as i64;
+    const shown = isUnseen(code) ? unicodeName(code) : `\`${other}\` (${unicodeName(code)})`;
+    return `the archive has \`${shownPath(path)}\`, whose name has ${shown}: the files of a published package have printable ASCII names`;
+  }
   if (previous != null) {
     const order = compareUtf8(previous, path);
     if (order == 0) {
@@ -171,7 +208,7 @@ function pathProblem(
 
 /**
  * Why the registry refuses an archive with `entries` (read by `readPackageArchive`, which caps
- * their number), or null: paths out of order or twice, control characters, two paths that differ
+ * their number), or null: paths out of order or twice, characters that aren't printable ASCII, two paths that differ
  * only in case (one file on Windows and macOS), a file that is also a directory, names Windows
  * can't hold, `target` directories of build output and `.git` under any spelling.
  */

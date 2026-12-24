@@ -101,7 +101,7 @@ const DEF_SETS: [&str; 5] = [
 const UNSEEDED_SETS: [&str; 2] = ["weak-capable", "a possible proxy"];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 21;
+const FLAG_COUNT: usize = 22;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -127,6 +127,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "the environments of rest wrappers",
     "the scoped many-threads walk of values that can hold cycles",
     "functions whose call can't be made held as `any`",
+    "what a function made from an `any` with properties is as an `any`",
 ];
 
 impl CountedSeed {
@@ -233,6 +234,7 @@ impl Cx<'_> {
             any_identity,
             fn_identity,
             fn_wrappers,
+            callable_anys,
             rest_wrappers,
             generic_any,
             any_writes,
@@ -278,6 +280,7 @@ impl Cx<'_> {
             class_instances: _,
             gen_types: _,
             dyn_types: _,
+            direct_fns: _,
             dyn_to_any,
             proxy_roots,
             proxy_types,
@@ -322,6 +325,7 @@ impl Cx<'_> {
             rest_wrappers.get(),
             cycle_walks.get(),
             any_never_calls.get(),
+            callable_anys.get(),
         ];
         CountedSeed {
             types: vec![
@@ -435,6 +439,7 @@ impl Cx<'_> {
             &mut b.rest_wrappers,
             &mut b.cycle_walks,
             &mut b.any_never_calls,
+            &mut b.callable_anys,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
             *flag |= seeded;
