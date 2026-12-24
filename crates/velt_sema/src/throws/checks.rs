@@ -495,7 +495,7 @@ fn seed_sites(cx: &mut Ctx, d: DefId, used_as: TyId, own: TyId, sites: &[Span]) 
 }
 
 /// The function type closure `d` has (with the errors it may throw).
-pub(super) fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
+pub(crate) fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
     let f = cx.fn_info(d);
     let (params, ret, is_async) = (
         f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
