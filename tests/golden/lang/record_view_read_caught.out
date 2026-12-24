@@ -1,0 +1,9 @@
+1 2 1 2 undefined none
+caught true the value is not a number (it is a string)
+4 5
+1 1
+the value is not a number[] (it is a number)
+2 7
+async caught
+2.5
+2 1 { a: 2, b: 2, c: 1 }
