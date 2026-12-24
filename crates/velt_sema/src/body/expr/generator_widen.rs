@@ -7,6 +7,13 @@
 //! (`generatorWiden` / `asyncGeneratorWiden` in the prelude), as a promise is widened at run time
 //! (`Intrinsic::PromiseWiden`). Closing or dropping the outer generator drops the inner one,
 //! which closes it.
+//!
+//! A generator that may throw an `any` only because the program's calls through `any` throw
+//! (`throws::any_calls`: such a call in it, or a promise held in what it yields, `param_promise.rs`)
+//! is also taken where an iterable of the same values that names no error is expected
+//! (`AsyncIterable<T>`): never a compile error, as where such an error leaves a function. It
+//! passes through a generator that throws nothing and reports such an error as uncaught
+//! (`generatorEnding` / `asyncGeneratorEnding`).
 
 use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::Span;
@@ -24,13 +31,50 @@ impl FnCx<'_, '_> {
     ) -> Result<hir::Expr, hir::Expr> {
         let span = h.span;
         let Some((f, args)) = self.generator_widener(h.ty, exp, span) else {
-            return Err(h);
+            return self.ending_generator(h, exp);
         };
         let call = H::Call {
             callee: hir::Callee::Def(f, args),
             args: vec![h],
         };
         Ok(self.mk(call, exp, span))
+    }
+
+    /// `h`, a generator that throws the `any` of calls through `any`, as the iterable type `exp`,
+    /// which names no error (module docs); `Err(h)` for any other conversion.
+    fn ending_generator(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        let TyKind::Adt(d, mut args) = self.cx.ty.kind(h.ty).clone() else {
+            return Err(h);
+        };
+        let never = self.cx.ty.never;
+        let throws_any = self.cx.is_generator_class(d)
+            && args.len() >= 2
+            && Some(args[1]) == self.cx.any_type()
+            && args[2..].iter().all(|t| *t == never);
+        let takes = throws_any
+            && matches!(self.cx.ty.kind(exp), TyKind::Dyn(..))
+            && (self.cx.generator_result(exp))
+                .is_some_and(|(_, to)| to.len() == 2 && to[1] == never && to[0] == args[0]);
+        if !takes || !self.cx.any_call_report(h.span, args[1], Some(never)) {
+            return Err(h);
+        }
+        let hook = match Some(d) == self.cx.async_generator_class() {
+            true => ix::async_generator_ending,
+            false => ix::generator_ending,
+        };
+        self.cx.note_any_ending(&h, args[0], exp);
+        let span = h.span;
+        let Some(f) = self.cx.hook_fn(&HOOKS[hook], span) else {
+            return Err(h);
+        };
+        let call = H::Call {
+            callee: hir::Callee::Def(f, vec![args[0], args[1]]),
+            args: vec![h],
+        };
+        args[1] = never;
+        let t = self.cx.ty.intern(TyKind::Adt(d, args));
+        let ending = self.mk(call, t, span);
+        self.try_coerce(ending, exp)
     }
 
     /// Does a generator of type `from` widen to generator type `to` ([`Self::widen_generator`])?

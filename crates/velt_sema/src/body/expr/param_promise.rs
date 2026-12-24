@@ -60,6 +60,7 @@ impl FnCx<'_, '_> {
         if off {
             self.note_any_off();
         } else {
+            self.cx.held_errors.insert(span);
             self.throw_src(ThrowSrc::AnyCall(span));
         }
         Some(HeldPromise { test, promise })

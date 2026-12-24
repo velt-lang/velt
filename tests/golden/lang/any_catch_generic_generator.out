@@ -9,3 +9,8 @@ outer true
 2
 a
 b
+fine lost TypeError: load 2
+2
+caught RangeError: held
+ok 1
+caught RangeError: check 2

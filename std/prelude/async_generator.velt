@@ -9,6 +9,7 @@ import {
 } from "velt/lang/intrinsics";
 import { GENERATOR_RETURN_VALUE } from "velt/lang/hooks/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
+import { endUncaught } from "velt/lang/iterator/uncaught";
 
 /**
  * An async generator (`async function*`, https://veltlang.com/docs/reference/functions/ "Async generators"): what
@@ -206,5 +207,36 @@ async function asyncGeneratorWidenStep<T, E, F>(
     return await g.next();
   } catch (e) {
     throw e as F;
+  }
+}
+
+// An async generator that may throw what a function called through `any` does, as an iterable
+// whose type names no error: `generatorEnding` (iter.velt) for async ones.
+async function* asyncGeneratorEnding<T, E>(g: AsyncGenerator<T, E>): AsyncGenerator<T> {
+  if (generatorClosing()) {
+    await g.return();
+    return;
+  }
+  try {
+    while (true) {
+      const r = await asyncGeneratorEndingStep<T, E>(g);
+      if (r.done) {
+        return;
+      }
+      yield r.value;
+    }
+  } finally {
+    if (generatorClosing()) {
+      await g.return();
+    }
+  }
+}
+
+// The next result of `g` (`asyncGeneratorEnding`).
+async function asyncGeneratorEndingStep<T, E>(g: AsyncGenerator<T, E>): Promise<IteratorResult<T>> {
+  try {
+    return await g.next();
+  } catch (e) {
+    endUncaught<E>(e);
   }
 }

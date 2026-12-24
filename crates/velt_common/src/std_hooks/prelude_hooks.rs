@@ -111,6 +111,10 @@ macro_rules! with_prelude_hooks {
             generator_widen => prelude_iter, "generatorWiden", sig(<A, B, C>(move Generator(A, B, never)) -> Generator(A, C, never) throws C);
             /// An `AsyncGenerator<T, E>` where an `AsyncGenerator<T, F>` is expected.
             async_generator_widen => prelude_async_generator, "asyncGeneratorWiden", sig(async <A, B, C>(move AsyncGenerator(A, B)) -> AsyncGenerator(A, C) throws C);
+            /// A `Generator<T, any>` of a program whose calls through `any` throw where an `Iterable<T>` is expected.
+            generator_ending => prelude_iter, "generatorEnding", sig(<A, B>(move Generator(A, B, never)) -> Generator(A, never, never));
+            /// An `AsyncGenerator<T, any>` where an `AsyncIterable<T>` is expected, as `generator_ending`.
+            async_generator_ending => prelude_async_generator, "asyncGeneratorEnding", sig(async <A, B>(move AsyncGenerator(A, B)) -> AsyncGenerator(A, never));
         }
     };
 }

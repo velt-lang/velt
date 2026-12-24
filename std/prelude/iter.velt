@@ -21,6 +21,7 @@ import { GENERATOR_RETURN_VALUE, MAP_CURSOR } from "velt/lang/hooks/keys";
 import { entryWalk } from "velt/lang/map/walk";
 import { ArrayKeys } from "velt/lang/array/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
+import { endUncaught } from "velt/lang/iterator/uncaught";
 
 /**
  * One step of an iterator: `{ value, done: false }` for the next value, `{ done: true }` once it
@@ -302,5 +303,37 @@ function generatorWidenStep<T, E, F>(g: Generator<T, E>): IteratorResult<T> thro
     return g.next();
   } catch (e) {
     throw e as F;
+  }
+}
+
+// A generator that may throw what a function called through `any` does, as an iterable whose type
+// names no error (velt_sema `generator_widen.rs`): its values pass as in `generatorWiden`, and an
+// error it throws is uncaught, as it has nowhere to go.
+function* generatorEnding<T, E>(g: Generator<T, E>): Generator<T> {
+  if (generatorClosing()) {
+    g.return();
+    return;
+  }
+  try {
+    while (true) {
+      const r = generatorEndingStep<T, E>(g);
+      if (r.done) {
+        return;
+      }
+      yield r.value;
+    }
+  } finally {
+    if (generatorClosing()) {
+      g.return();
+    }
+  }
+}
+
+// The next result of `g` (`generatorEnding`).
+function generatorEndingStep<T, E>(g: Generator<T, E>): IteratorResult<T> {
+  try {
+    return g.next();
+  } catch (e) {
+    endUncaught<E>(e);
   }
 }

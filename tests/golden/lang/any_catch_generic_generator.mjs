@@ -1,8 +1,9 @@
 "use strict";
 // A generic async generator may meet a promise in the value it yields, whose rejection is as unknown
-// as what a function called through `any` throws. Where that can't go (a generator given to a
-// parameter whose type names no error), only the generator is left out of it: every `catch` around a
-// call through `any` elsewhere takes its error, as in Node.
+// as what a function called through `any` throws. Given to a parameter whose type names no error
+// (`AsyncIterable<T>`), it is taken all the same, and every `catch` of the program goes on taking its
+// errors, as in Node: around a call through `any`, in a generic function that awaits a promise held in
+// an `any`, and around a loop over the same generator with a promise that rejects.
 async function* items(xs) {
   for (const x of xs) {
     yield x;
@@ -53,6 +54,20 @@ async function calls() {
 function nested() {
   return api.check(2);
 }
+async function settle(x) {
+  try {
+    await x;
+    return "fine";
+  }
+  catch (e) {
+    return "lost " + String(e);
+  }
+}
+function* checks(ks) {
+  for (const k of ks) {
+    yield api.check(k);
+  }
+}
 async function main() {
   await calls();
   try {
@@ -66,6 +81,23 @@ async function main() {
   }
   for await (const s of take(items(["a", "b"]), 5)) {
     console.log(s);
+  }
+  console.log(await settle(api.load(1)), await settle(api.load(2)));
+  try {
+    for await (const x of items([2, Promise.reject(new RangeError("held"))])) {
+      console.log(x);
+    }
+  }
+  catch (e) {
+    console.log("caught", String(e));
+  }
+  try {
+    for (const s of checks([1, 2])) {
+      console.log(s);
+    }
+  }
+  catch (e) {
+    console.log("caught", String(e));
   }
 }
 main();
