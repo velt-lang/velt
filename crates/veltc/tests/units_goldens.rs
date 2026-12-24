@@ -158,6 +158,13 @@ fn std_dispatches_over_the_program_s_classes() {
     ]);
 }
 
+/// std's calls through an interface the program implements reject with what the program's
+/// implementations throw: a `Promise<T, E>` std's unit typed without those is typed again.
+#[test]
+fn std_s_promises_reject_with_the_program_s_errors() {
+    run_by_units(&["std/net_tls_transport_error"]);
+}
+
 /// Calls through `any` that std makes for the program throw what the program's do.
 #[test]
 fn std_s_calls_through_any_throw_the_program_s_errors() {
@@ -166,6 +173,33 @@ fn std_s_calls_through_any_throw_the_program_s_errors() {
         "lang/any_call_caught_sort_method",
         "lang/format_slot_throws_bound",
         "lang/proxy_getter_brand_receiver",
+    ]);
+}
+
+/// The keys the program's `Object.defineProperty` calls hide are the program's: std's own check,
+/// which asks for them first, knows none, and its answer is not kept for the program.
+#[test]
+fn the_program_s_define_property_brands_hide_their_keys() {
+    let brands = [
+        "std/define_property_brands",
+        "std/define_property_brand_params",
+        "std/define_property_redefine",
+        "std/define_property_in_place",
+        "std/object_assign_brands",
+    ];
+    run_by_units(&brands);
+    run_by_units_in("1", &brands[..1]);
+}
+
+/// std's JSON writer of a proxy, which a build by units has in every program that writes an `any`
+/// as JSON, holds the proxy it is given as `any`: that makes no proxy, so a program without one
+/// converts its values from `any` as a whole-program build does.
+#[test]
+fn std_s_proxy_json_writer_makes_no_program_have_proxies() {
+    run_by_units(&[
+        "lang/any_cast_failed_caught_literal_members",
+        "lang/any_object_extra_keys_fn_source",
+        "lang/any_object_extra_keys_async",
     ]);
 }
 

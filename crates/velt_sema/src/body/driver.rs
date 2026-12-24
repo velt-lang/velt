@@ -243,6 +243,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     fcx.fn_name = qual;
     fcx.owner = owner;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&d).cloned().unwrap_or_default();
+    fcx.late_returns_of(d);
     // Where its type is written, for the sites in it (`throws::promise_sites`).
     let written = ann.or(init_expr.and_then(crate::throws::written_init_type));
     if let (Some(w), DefInfo::Global(g)) = (written, &fcx.cx.info[d.0 as usize]) {
@@ -303,18 +304,21 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         }
     };
     let any_found = std::mem::take(&mut fcx.any_uses.found);
+    fcx.late_returns_done(d);
     cx.fn_value_depth = depth;
-    // Checked again with the uses of an `any` it found that take another type (`any_fallback`).
+    // Checked again with the uses of an `any` it found that take another type (`any_fallback`),
+    // and the `catch`es of its closures that take an error (`late_returns`).
     if !any_found.is_empty() {
         cx.any_uses_found.insert(d, any_found);
-        let failed = mark.own_errors(cx);
-        if super::any_fallback::decide(cx, d, failed) {
-            mark.rollback(cx);
-            cx.display_params = saved;
-            cx.literal_hosts.in_constants -= 1;
-            set_global_state(cx, d, BodyState::Unchecked);
-            return ensure_global(cx, d);
-        }
+    }
+    let failed = mark.own_errors(cx);
+    let any_uses = super::any_fallback::decide(cx, d, failed);
+    if super::late_returns::decide(cx, d, failed) || any_uses {
+        mark.rollback(cx);
+        cx.display_params = saved;
+        cx.literal_hosts.in_constants -= 1;
+        set_global_state(cx, d, BodyState::Unchecked);
+        return ensure_global(cx, d);
     }
     let ty = ann.or(init.as_ref().map(|i| i.ty)).unwrap_or(cx.ty.error);
     // Kept as well when a function value in the initializer reads the constant.
@@ -487,7 +491,9 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         let literals = pass < LITERAL_PASSES && literal_locals::decide(cx, def);
         // And the uses of an `any` that take the type it remembers (`any_fallback`).
         let failed = mark.own_errors(cx);
-        if !super::any_fallback::decide(cx, def, failed) && !literals {
+        // And the `catch`es a later `return` lets take an error (`late_returns`).
+        let late = super::late_returns::decide(cx, def, failed);
+        if !super::any_fallback::decide(cx, def, failed) && !literals && !late {
             break;
         }
         mark.rollback_own(cx);
@@ -627,6 +633,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let mut fcx = FnCx::new(cx, f.module, env, frame);
     fcx.literal.decided = decided;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&def).cloned().unwrap_or_default();
+    fcx.late_returns_of(def);
     fcx.bounds = f.generics.bounds.clone();
     fcx.constraints = f.generics.constraints.clone();
     fcx.fn_name = f.name.clone();
@@ -694,6 +701,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.note_refused_facts(diags_before);
     let frame = std::mem::replace(&mut fcx.f, Frame::new(f.kind, None));
     let any_found = std::mem::take(&mut fcx.any_uses.found);
+    fcx.late_returns_done(def);
     let found = fcx.literal_take();
     let asked_proxy = fcx.asked_proxy.get();
     cx.literal_found.insert(def, found);

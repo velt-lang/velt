@@ -125,7 +125,7 @@ export declare function arrayBytesWritten<T>(xs: Mut<T[]>): void;
 
 /** `xs.length * sizeof(T)`: how many bytes `xs`'s elements are. `T` as for `arrayDataAddress`. */
 @intrinsic
-export declare function arrayByteLength<T>(xs: T[]): usize;
+export declare function arrayByteLength<T>(xs: readonly T[]): usize;
 
 /**
  * Copies `n * sizeof(T)` bytes of `src`, starting at byte index `s` (not an element index), as
