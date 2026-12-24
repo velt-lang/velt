@@ -70,7 +70,7 @@ package (Node) and Bun don't: which origins may connect is the application's dec
 gorilla/websocket refuses another origin than the request's host by default). Check it in the
 handler before accepting:
 
-```ts
+```ts ignore
 const ALLOWED = ["https://app.example"];
 
 // on a serveHttp server
