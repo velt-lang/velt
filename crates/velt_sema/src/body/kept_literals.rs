@@ -204,6 +204,11 @@ impl Ctx<'_> {
 }
 
 impl KeptLiterals {
+    /// May errors ask for literal types, or for the narrowing of a guard's call?
+    fn may_ask(&self) -> bool {
+        !self.asked.is_empty() || self.guards.any()
+    }
+
     fn at(&self, span: Span) -> Option<&Vec<LitValue>> {
         self.narrowed
             .iter()

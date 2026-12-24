@@ -657,6 +657,9 @@ pub(crate) struct Ctx<'m> {
     pub moved_consts: FxHashMap<(crate::hir::DefId, velt_common::Span), usize>,
     /// The passes from `demote_local_closures` on reported an error (`crate::retry_sharing`).
     pub borrow_pass_errors: bool,
+    /// The errors of the passes up to the bodies' check that are not about what is thrown
+    /// (`crate::rounds::plain_errors`).
+    pub body_errors: Vec<crate::rounds::Error>,
     /// Widened call results whose callees must return fresh values (`crate::fresh_returns`).
     pub fresh_checks: Vec<crate::fresh_returns::FreshCheck>,
     /// The `yield*` loops that close their generator in a `finally` of their own, by span, true

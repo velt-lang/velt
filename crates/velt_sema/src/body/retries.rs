@@ -47,6 +47,11 @@ pub(crate) struct Retries {
     places: Vec<Span>,
 }
 
+/// Did the check that ended in `cx` note anything that a check after it could read otherwise?
+pub(crate) fn may_ask(cx: &Ctx) -> bool {
+    cx.objects.kept_literals.may_ask() || number_reads::noted(cx)
+}
+
 impl Retries {
     /// The check to make after the one that ended in `cx`, with errors: its name, and what it
     /// assumes.
