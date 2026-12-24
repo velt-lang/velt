@@ -230,6 +230,9 @@ impl FnLower<'_, '_> {
         let r = match fault {
             true if json => self.json_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
+            false if super::check_errors::carries(f) => {
+                self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws))
+            }
             false => self.finish_call(callee, argv, ret, throws),
         };
         let r = self.record_routed_join(routed, r, ret);

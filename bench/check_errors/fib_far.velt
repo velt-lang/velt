@@ -1,0 +1,16 @@
+// fib that never reads one but at a depth not reached, typed otherwise
+function fib(o: any, n: number): number {
+  if (n < 2) { return n; }
+  if (n > 1000) { return o.n as number; }
+  return fib(o, n - 1) + fib(o, n - 2);
+}
+function main(): void {
+  const a: any = { n: 1, from: 30 };
+  let s = 0;
+  try {
+    s += fib(a, a.from as number);
+    if (s < 0) { throw new Error("no"); }
+  } catch (e) { console.log("caught"); }
+  console.log(s);
+}
+main();

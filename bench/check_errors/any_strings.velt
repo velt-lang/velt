@@ -1,0 +1,14 @@
+// strings through an any, a call through it, a typed result
+class P { name: string; constructor(n: string) { this.name = n; } len(k: number): number { return this.name.length + k; } }
+function size(o: any, k: number): number { return (o.len(k) as number) + (o.name as string).length; }
+function label(o: any, k: number): string { return (o.name as string) + k; }
+function main(): void {
+  const a: any = new P("velt");
+  let s = 0;
+  try {
+    for (let i = 0; i < 1500000; i++) { s += size(a, i & 7); s += label(a, i & 7).length; }
+    if (s < 0) { throw new Error("no"); }
+  } catch (e) { console.log("caught"); }
+  console.log(s);
+}
+main();

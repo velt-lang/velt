@@ -125,6 +125,7 @@ mod callers_own;
 mod cell_fields;
 mod cells;
 mod cfg;
+mod check_errors;
 mod class_ids;
 mod class_order;
 mod class_test;

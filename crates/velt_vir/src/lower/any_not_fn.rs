@@ -191,7 +191,10 @@ impl FnLower<'_, '_> {
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,
         });
-        let leaves = || self.leaves_with_faults().filter(|_| self.refusing);
+        let leaves = || match self.carries_here() {
+            true => self.throws,
+            false => self.leaves_with_faults().filter(|_| self.refusing),
+        };
         let to = to.unwrap_or_else(leaves)?;
         let (d, te) = self.type_error_def()?;
         self.takes_error(to, te).then_some((d, te))

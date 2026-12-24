@@ -1,0 +1,14 @@
+// owned strings and arrays alive across the calls
+function part(o: any, i: number): string { return (o.name as string) + i; }
+function line(o: any, i: number): string { const a = part(o, i); const b = part(o, i + 1); const xs = [a, b]; return xs.join("-") + part(o, i + 2); }
+function page(o: any, i: number): number { const l = line(o, i); const m = line(o, i + 1); return l.length + m.length; }
+function main(): void {
+  const a: any = { name: "velt" };
+  let s = 0;
+  try {
+    for (let i = 0; i < 40000; i++) { s += page(a, i & 7); }
+    if (s < 0) { throw new Error("no"); }
+  } catch (e) { console.log("caught"); }
+  console.log(s);
+}
+main();

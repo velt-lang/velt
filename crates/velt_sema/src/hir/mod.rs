@@ -28,6 +28,7 @@
 //! M2/M3 encodings (classes, vtables, interfaces, closures, errors, async, …) are specified in
 //! `docs/internals/contracts/hir_encodings.md` — part of this contract.
 
+pub mod check_errors;
 mod const_array;
 mod decorators;
 mod extern_fn;

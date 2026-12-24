@@ -1,0 +1,15 @@
+// fib whose leaf reads a member of an any: the smallest function that carries an error
+function fib(o: any, n: number): number {
+  if (n < 2) { return o.n as number; }
+  return fib(o, n - 1) + fib(o, n - 2);
+}
+function main(): void {
+  const a: any = { n: 1 };
+  let s = 0;
+  try {
+    s += fib(a, 30);
+    if (s < 0) { throw new Error("no"); }
+  } catch (e) { console.log("caught"); }
+  console.log(s);
+}
+main();

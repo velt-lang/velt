@@ -184,7 +184,7 @@ impl Cx<'_> {
                 None,
             )
         } else {
-            (f.ret, f.throws)
+            (f.ret, f.throws.or_else(|| self.carried_error(f)))
         }
     }
 

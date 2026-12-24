@@ -1,0 +1,9 @@
+// the same, no try: nothing may change
+const a: any = { n: 3, m: 4 };
+function read(o: any): number { return o.n as number; }
+function main(): void {
+  let s = 0;
+  for (let i = 0; i < 20000000; i++) { s += read(a); }
+  console.log(s);
+}
+main();

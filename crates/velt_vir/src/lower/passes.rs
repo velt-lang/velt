@@ -120,6 +120,7 @@ pub(super) fn lower_program_kept<'h>(
     want_seed: bool,
     keep: bool,
 ) -> Kept<'h> {
+    super::check_errors::find(hir);
     let mut types = hir.types.clone();
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = false;

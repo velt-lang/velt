@@ -1,0 +1,17 @@
+// recursion (not inlined) with a typed loop around one checked read
+function walk(o: any, d: number): number {
+  if (d === 0) { return o.n as number; }
+  let t = 0;
+  for (let i = 0; i < 2; i++) { t += walk(o, d - 1) + i; }
+  return t;
+}
+function main(): void {
+  const a: any = { n: 3 };
+  let s = 0;
+  try {
+    for (let i = 0; i < 40; i++) { s += walk(a, 18); }
+    if (s < 0) { throw new Error("no"); }
+  } catch (e) { console.log("caught"); }
+  console.log(s);
+}
+main();

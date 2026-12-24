@@ -1,0 +1,12 @@
+// one checked read per call, called from a try
+const a: any = { n: 3, m: 4 };
+function read(o: any): number { return o.n as number; }
+function main(): void {
+  let s = 0;
+  try {
+    for (let i = 0; i < 20000000; i++) { s += read(a); }
+    if (s < 0) { throw new Error("no"); }
+  } catch (e) { console.log("caught"); }
+  console.log(s);
+}
+main();

@@ -599,7 +599,8 @@ impl<'h> Cx<'h> {
 
     /// What calling `f<targs>` (a sync function) throws, if anything.
     pub(super) fn fn_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = f.throws.map(|e| self.subst(e, targs));
+        let t = f.throws.or_else(|| self.carried_error(f));
+        let t = t.map(|e| self.subst(e, targs));
         self.error_ty(t)
     }
 
