@@ -35,6 +35,7 @@ impl FnCx<'_, '_> {
         self.as_is_spans.truncate(mark);
         self.note_method_call(names, &h);
         self.note_moved_elements(callee);
+        self.note_range_fault(&h);
         h
     }
 

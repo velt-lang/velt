@@ -286,6 +286,8 @@ pub(crate) struct Frame {
     /// Conversions out of a dynamic value that may fail with a `TypeError` (`AnyTo`), in user
     /// modules: a runtime fault a `catch` of the same function takes (#4712), as `frozen_faults`.
     pub cast_faults: u32,
+    /// Calls of std's methods that may raise a `RangeError` (`expr::range_faults`), in the same way.
+    pub range_faults: u32,
     /// How many members and elements were read or written through `any` (`catch_any`).
     pub any_reads: u32,
     pub uncaught: Vec<ThrowSrc>,
@@ -537,6 +539,7 @@ impl Frame {
             frozen_faults: 0,
             json_calls: 0,
             cast_faults: 0,
+            range_faults: 0,
             any_reads: 0,
             uncaught: vec![],
             keep_ints: false,
