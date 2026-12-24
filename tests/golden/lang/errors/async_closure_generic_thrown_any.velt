@@ -1,0 +1,26 @@
+// A function that throws an `any`, kept and run by a generic function on another task, takes
+// along what the program throws: an async closure that changes what it captured is refused where
+// the program throws it as an `any`.
+type Job = () => void throws any;
+
+function keepAndSpawn<T>(x: T): void {
+  const box: T[] = [x];
+  const v = box[0];
+  spawn(async () => {
+    console.log(typeof v);
+  });
+}
+
+async function main(): Promise<void> {
+  let n = 0;
+  const hit: any = async () => {
+    n++;
+  };
+  keepAndSpawn<Job>(() => {
+    throw hit;
+  });
+  await sleep(1);
+  console.log(n);
+}
+
+await main();

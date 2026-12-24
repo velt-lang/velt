@@ -352,6 +352,13 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// A place for a parameter's value of type `t`; a stand-in one where `t` has no storage (a
+    /// `void`, one literal), which `invoke_ready` passes nothing for.
+    pub(super) fn param_slot(&mut self, t: TyId) -> Place {
+        let vt = self.cx.ty(t);
+        Place::local(self.temp(if vt == Ty::Unit { Ty::U8 } else { vt }))
+    }
+
     /// Is `t`, a parameter's declared type, a type parameter (`K`, `T | null`, a rest `...T[]`)?
     fn takes_type_param(&self, t: TyId) -> bool {
         match self.cx.raw_kind(t) {
@@ -439,10 +446,9 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let mut out = vec![];
         for (k, &p) in params.iter().enumerate() {
-            let vt = self.cx.ty(p);
-            // A `void` parameter (no argument passed): a stand-in place; a missing one is fine.
-            let unit = vt == Ty::Unit;
-            let slot = Place::local(self.temp(if unit { Ty::U8 } else { vt }));
+            // A missing argument of a `void` parameter is fine.
+            let unit = self.cx.is_unit(p);
+            let slot = self.param_slot(p);
             let has = self.rvalue_temp(
                 Ty::Bool,
                 Rvalue::Binary(

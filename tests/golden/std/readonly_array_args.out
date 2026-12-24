@@ -1,0 +1,14 @@
+2 true 2
+2 2 Map(2) { 'a' => 1, 'b' => 2 }
+[ 9, 1, 2, 2 ] [ 1, 2, 2, 1, 2, 2 ] [ 1, 2, 2, 5 ] [ 'a longer word', 'b', 'a longer word', 'b' ]
+[ 1, 2, 2 ]
+{ a: 1, b: 2 }
+[ 1, 2, 3 ] [ 1, 2, 3 ] [ 1, 2, 2, 1, 2, 2 ] 1|2,3
+[ 1, 2, 2, 2, 2 ]
+Float64Array(3) [ 1, 2, 2 ] Uint8Array(3) [ 1, 2, 2 ] Uint8Array(3) [ 2, 4, 4 ] Int32Array(3) [ 1, 2, 2 ]
+Uint8Array(4) [ 0, 1, 2, 2 ] Uint8Array(2) [ 0, 0 ]
+[ 1, 2, 2 ] [ [ 1 ], [ 2, 3 ] ] [ 1, 2, 2 ] [ 'a longer word', 'b' ]
+true
+[ 1, 2 ] 1 1
+[ 'fulfilled', 'fulfilled' ]
+[ 1, 2, 2 ]
