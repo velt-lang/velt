@@ -260,7 +260,7 @@ mod special {
     }
 
     /// The deferred signatures are filled and the flags reset once collection is done: only
-    /// the read-only parameters stay.
+    /// the read-only parameters and those with a default stay.
     impl Part for SigQueries<'_> {
         fn enc_part(&self, w: &mut Writer) {
             let SigQueries {
@@ -269,15 +269,18 @@ mod special {
                 deferred_sigs: _,
                 filling_sigs: _,
                 readonly_params,
+                defaulted_params,
                 erase_generics: _,
                 in_field: _,
                 field_erased: _,
                 param_props: _,
             } = self;
             readonly_params.enc(w);
+            defaulted_params.enc(w);
         }
         fn dec_part(&mut self, r: &mut Reader) {
             self.readonly_params = Codec::dec(r);
+            self.defaulted_params = Codec::dec(r);
         }
     }
 

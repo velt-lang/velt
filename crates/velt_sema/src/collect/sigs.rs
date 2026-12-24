@@ -156,6 +156,10 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
         if crate::body::is_readonly_array(&p.ty) {
             cx.sigq.readonly_params.insert(p.name.span);
         }
+        let own_default = (p.default.as_ref()).is_some_and(|d| !crate::body::is_undefined(d));
+        if own_default && !p.optional {
+            cx.sigq.defaulted_params.insert(p.name.span);
+        }
         cx.note_written_type(p.name.span, p.ty.span);
         out.push(ParamSig {
             name: p.name.name.clone(),
