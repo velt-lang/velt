@@ -210,24 +210,20 @@ async function rawConnect(port: number, path: string): Promise<RawClient> {
 
 // Echoes until the connection ends, then reports how it ended.
 async function session(ws: WebSocket, ended: Channel<string>): Promise<void> {
-  let how = "closed";
-  try {
-    let m = await ws.receive();
-    while (m != null) {
-      if (m.isBinary) {
-        await ws.sendBytes(m.data);
-      } else {
-        await ws.send(m.text.toUpperCase());
-      }
-      m = await ws.receive();
+  let m = await ws.receive();
+  while (m != null) {
+    if (m.isBinary) {
+      await ws.sendBytes(m.data);
+    } else {
+      await ws.send(m.text.toUpperCase());
     }
-  } catch (e) {
-    // A failed connection stays failed: later receives see it closed.
-    const after = await ws.receive();
-    how = `${e.code} ${e.message}${after == null ? "" : " (then a message)"}`;
+    m = await ws.receive();
   }
+  // Later receives see it closed too.
+  const after = await ws.receive();
+  const how = `${ws.closeCode} ${ws.closeReason}${after == null ? "" : " (then a message)"}`;
   await ws.close();
-  await ended.send(how);
+  await ended.send(how.trimEnd());
 }
 
 async function goodbye(ws: WebSocket, ended: Channel<string>): Promise<void> {
@@ -310,46 +306,49 @@ describe("the WebSocket protocol against a peer by hand", () => {
     await a.send(OP_CLOSE, []);
     expect(show(await a.next())).toBe('close 1000 ""');
     expect(show(await a.next())).toBe("end of stream");
-    expect(await ended.receive()).toBe("closed");
+    expect(await ended.receive()).toBe("1005");
     a.close();
   });
 
   it("answers a close frame with the peer's code if it may be sent", async () => {
     expect(await answer(OP_CLOSE, [0x03u8, 0xe8u8, 0x62u8, 0x79u8, 0x65u8])).toBe(
-      'close 1000 "" | closed',
+      'close 1000 "" | 1000 bye',
     );
-    expect(await answer(OP_CLOSE, [0x0bu8, 0xb8u8])).toBe('close 3000 "" | closed');
+    expect(await answer(OP_CLOSE, [0x0bu8, 0xb8u8])).toBe('close 3000 "" | 3000');
     // 1005 is never on the wire; then half a code; then a reason that is not UTF-8.
-    expect(await answer(OP_CLOSE, [0x03u8, 0xedu8])).toBe('close 1002 "" | closed');
-    expect(await answer(OP_CLOSE, [0x03u8])).toBe('close 1002 "" | closed');
-    expect(await answer(OP_CLOSE, [0x03u8, 0xe8u8, 0xffu8])).toBe('close 1007 "" | closed');
+    expect(await answer(OP_CLOSE, [0x03u8, 0xedu8])).toBe(
+      'close 1002 "" | 1002 invalid close frame',
+    );
+    expect(await answer(OP_CLOSE, [0x03u8])).toBe('close 1002 "" | 1002 invalid close frame');
+    expect(await answer(OP_CLOSE, [0x03u8, 0xe8u8, 0xffu8])).toBe(
+      'close 1007 "" | 1007 invalid close frame',
+    );
   });
 
-  it("fails the connection on a protocol violation, with its close code", async () => {
-    const error = "EILSEQ WebSocket protocol error:";
+  it("ends the messages on a protocol violation, with its close code", async () => {
     const c = await rawConnect(port, "/");
     // Unmasked, as a server would send it.
     await c.send(OP_TEXT, utf8Encode("hi"), true, false);
     expect(`${show(await c.next())} | ${await ended.receive()}`).toBe(
-      `close 1002 "" | ${error} unmasked frame from a client`,
+      `close 1002 "" | 1002 unmasked frame from a client`,
     );
     c.close();
     // Invalid UTF-8 fails at the fragment that has it, before the message is complete; a
     // character cut by the end of the message is invalid too.
     expect(await answer(OP_TEXT, [0x61u8, 0xffu8], false)).toBe(
-      `close 1007 "" | ${error} invalid UTF-8 in a text message`,
+      `close 1007 "" | 1007 invalid UTF-8 in a text message`,
     );
     expect(await answer(OP_TEXT, [0x61u8, 0xc3u8])).toBe(
-      `close 1007 "" | ${error} invalid UTF-8 in a text message`,
+      `close 1007 "" | 1007 invalid UTF-8 in a text message`,
     );
     expect(await answer(OP_CONT, utf8Encode("x"))).toBe(
-      `close 1002 "" | ${error} continuation without a message`,
+      `close 1002 "" | 1002 continuation without a message`,
     );
     const f = await rawConnect(port, "/");
     await f.send(OP_TEXT, utf8Encode("x"), false);
     await f.send(OP_TEXT, utf8Encode("y"));
     expect(`${show(await f.next())} | ${await ended.receive()}`).toBe(
-      `close 1002 "" | ${error} new message inside a fragmented one`,
+      `close 1002 "" | 1002 new message inside a fragmented one`,
     );
     f.close();
     // A frame announcing more than the 64 MiB limit: refused from its header.
@@ -370,10 +369,27 @@ describe("the WebSocket protocol against a peer by hand", () => {
         3u8,
         4u8,
       ]),
-    ).toBe(`close 1009 "" | ${error} message too long`);
+    ).toBe(`close 1009 "" | 1009 message too long`);
     expect(await answerRaw([0xc1u8, 0x80u8, 1u8, 2u8, 3u8, 4u8])).toBe(
-      `close 1002 "" | ${error} reserved bits set (no extension was negotiated)`,
+      `close 1002 "" | 1002 reserved bits set (no extension was negotiated)`,
     );
+  });
+
+  it("refuses a message whose fragments are too long together", async () => {
+    // Each is within the limit of 64 MiB, the fifth goes past it. An empty one counts nothing.
+    const c = await rawConnect(port, "/");
+    const piece: u8[] = Buffer.alloc(13500000);
+    await c.send(OP_BINARY, piece, false);
+    for (let i = 0; i < 4; i++) {
+      await c.send(OP_CONT, [], false);
+      try {
+        await c.send(OP_CONT, piece, false);
+      } catch (e) {
+        // The server closed before it had all of the last one.
+      }
+    }
+    expect(await timeout(ended.receive(), 20000)).toBe("1009 message too long");
+    c.close();
   });
 
   it("sends what was queued before the server's close frame", async () => {

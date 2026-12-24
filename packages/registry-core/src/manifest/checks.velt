@@ -82,10 +82,14 @@ export function checkEntry(entry: string): string | null {
     : `entry \`${entry}\` must be a \`/\`-separated path to a file inside the package`;
 }
 
+/** Whether a registry's location is a URL rather than a directory, whatever case its scheme is in. */
+export function isRegistryUrl(location: string): bool {
+  const lower = location.toLowerCase();
+  return lower.startsWith("http://") || lower.startsWith("https://");
+}
+
 export function checkRegistry(url: string): string | null {
-  return url.startsWith("http://") || url.startsWith("https://")
-    ? null
-    : `registry \`${url}\` must be an http:// or https:// URL`;
+  return isRegistryUrl(url) ? null : `registry \`${url}\` must be an http:// or https:// URL`;
 }
 
 /** Line and paragraph separators and format characters that reorder or hide text. */

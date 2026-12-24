@@ -8,6 +8,7 @@
 //! until the set is stable. Programs that share nothing lower once, with today's
 //! representation everywhere.
 
+mod changes;
 mod cycles;
 mod cycles_keys;
 mod cycles_lint;
@@ -74,6 +75,10 @@ pub(super) struct Boxing {
     /// value to fit a function type: wrappers lead to the function they wrap
     /// (closure/fn_wrappers.rs).
     pub(super) fn_wrappers: Known<bool>,
+    /// The program holds functions with properties (callable objects) and function values as
+    /// `any`, and makes wrappers: one of an `any` that holds such an object leads to it
+    /// (closure/fn_wrappers.rs `fn_to_any`).
+    pub(super) callable_anys: Known<bool>,
     /// The program makes a rest wrapper (`hir::FnWrapped::Rest`) and tests a function value for
     /// one (`Intrinsic::IsRestWrapper`): rest wrappers carry the wrapper bit and header
     /// (closure/fn_wrappers.rs) though function values are not compared.
@@ -144,6 +149,10 @@ pub(super) struct Boxing {
     /// known only at run time, which may name any): the built-in methods the `AnyCall` slots
     /// of strings, arrays, numbers and booleans look for (any_builtin.rs).
     pub(super) any_call_keys: Sorted<String>,
+    /// The keys written through `any` (`""`: one known only at run time, or an element): only an
+    /// object of a type that has one must be one object where it is held as `unknown` too
+    /// (`Cx::note_dyn_identity`).
+    any_write_keys: Sorted<String>,
     /// Object types that contain themselves by value (`interface Node { next?: Node }`, #376):
     /// every instance is a counted box, so the field holds a pointer and the size is finite.
     recursive: Set<DefId>,
@@ -441,6 +450,8 @@ pub(super) struct Facts {
     set_fns: Notes<TyId>,
     /// Method names called through `any`.
     any_call_keys: Notes<String>,
+    /// Keys written through `any` (`Boxing::any_write_keys`).
+    any_write_keys: Notes<String>,
     /// Capture types of the closure environments built (transfers.rs).
     captures: Notes<TyId>,
     /// The generic classes whose instantiations are looked for (`Boxing::class_instances`).
@@ -516,8 +527,11 @@ impl Cx<'_> {
         let fn_props = self.facts.any_set.get()
             && (self.facts.dyn_types.iter())
                 .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)));
+        let callables = self.holds_callables();
+        next.callable_anys |= callables;
         next.fn_identity |= self.facts.fn_compared.get() || fn_props;
-        next.fn_wrappers |= next.fn_identity.get() && self.facts.fn_wrapper.get();
+        // Wrappers of an `any` lead back to it without an identity of every other function.
+        next.fn_wrappers |= (next.fn_identity.get() || callables) && self.facts.fn_wrapper.get();
         next.rest_wrappers |= self.facts.rest_wrapper.get() && self.facts.rest_unwrap.get();
         next.fn_props |= fn_props;
         next.generic_any |= self.facts.generic_any.get();
@@ -544,6 +558,8 @@ impl Cx<'_> {
         self.note_any_bigint();
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());
+        next.any_write_keys
+            .extend(self.facts.any_write_keys.iter().cloned());
         next.dyn_to_any
             .extend(self.facts.dyn_to_any.iter().copied());
         self.close_dyn_to_any(&mut next);
@@ -718,76 +734,5 @@ impl Cx<'_> {
             TyKind::Array(_) => crate::vir::Ty::Agg(self.array_agg()),
             _ => crate::vir::Ty::Agg(self.value_agg(t)),
         }
-    }
-}
-
-impl Boxing {
-    /// The fields that differ from `next`, each with its value there and here: its number of
-    /// entries for a set, or the flag (`VELT_LOWER_PROFILE`).
-    pub(super) fn changes(&self, next: &Boxing) -> String {
-        let mut out = vec![];
-        macro_rules! field {
-            ($($f:ident),*) => {$(
-                if self.$f != next.$f {
-                    let size = |d: String| match d.as_str() {
-                        "{}" | "[]" | "None" => "0".to_string(),
-                        _ if d.starts_with(['{', '[']) => (d.matches(", ").count() + 1).to_string(),
-                        _ => d,
-                    };
-                    out.push(format!("{} {}->{}", stringify!($f), size(format!("{:?}", self.$f)), size(format!("{:?}", next.$f))));
-                }
-            )*};
-        }
-        field!(
-            roots,
-            boxes,
-            interior,
-            identity_dyns,
-            any_identity,
-            fn_identity,
-            fn_wrappers,
-            rest_wrappers,
-            generic_any,
-            any_writes,
-            any_try_writes,
-            any_members,
-            fn_props,
-            any_has,
-            any_delete,
-            array_owners,
-            any_keys,
-            any_reflect,
-            any_number,
-            contexts,
-            any_applies,
-            set_fns,
-            any_promise_types,
-            any_call_keys,
-            recursive,
-            transferred,
-            weak_roots,
-            weak,
-            cycles,
-            weak_object,
-            dyn_types,
-            dyn_to_any,
-            class_instances,
-            proxy_roots,
-            proxy_types,
-            proxies_anywhere,
-            proxy_class,
-            proxy_traced,
-            array_views,
-            record_views,
-            record_shaped,
-            tuple_views,
-            frozen_arrays,
-            lock_values,
-            lock_roots,
-            lock_boxes,
-            lock_exclusive,
-            read_indirect
-        );
-        out.join(", ")
     }
 }

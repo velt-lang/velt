@@ -1,0 +1,68 @@
+// error: a callback of `main`'s that gets into a value of a dynamic type is on every worker with it
+// (#5423), whichever way it got there: a conversion written, one in a generic function, a rest
+// argument, one of std's generic functions, an array, and what is thrown.
+import { installOnWorkers } from "velt/task";
+
+const box = <T>(v: T): any => v;
+const first = (...xs: any[]): any => xs[0];
+
+async function main() {
+  let written = 0;
+  let generic = 0;
+  let rest = 0;
+  let assigned = 0;
+  let listed = 0;
+  let thrown = 0;
+  const a: any = {
+    cb: (n: string): void => {
+      written++;
+    },
+  };
+  const b = box({
+    cb: (n: number): void => {
+      generic++;
+    },
+  });
+  const c = first((n: boolean): void => {
+    rest++;
+  });
+  const d: Record<string, any> = {};
+  Object.assign(d, {
+    cb: (n: string, m: string): void => {
+      assigned++;
+    },
+  });
+  const e: any[] = [];
+  e.push((n: number, m: number): void => {
+    listed++;
+  });
+  let g: any = null;
+  try {
+    throw {
+      cb: (n: boolean, m: boolean): void => {
+        thrown++;
+      },
+    };
+  } catch (err) {
+    g = err;
+  }
+  const inst = installOnWorkers((n: number): number => {
+    const f1 = a.cb as (n: string) => void;
+    f1("");
+    const f2 = b.cb as (n: number) => void;
+    f2(1);
+    const f3 = c as (n: boolean) => void;
+    f3(true);
+    const f4 = d["cb"] as (n: string, m: string) => void;
+    f4("", "");
+    const f5 = e[0] as (n: number, m: number) => void;
+    f5(1, 2);
+    const f6 = g.cb as (n: boolean, m: boolean) => void;
+    f6(true, false);
+    return n;
+  });
+  console.log(await inst.spawnOn(0, async (f: (n: number) => number) => f(2)));
+  console.log(written, generic, rest, assigned, listed, thrown);
+}
+
+main();

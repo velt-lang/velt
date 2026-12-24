@@ -144,9 +144,7 @@ impl FnLower<'_, '_> {
             return;
         };
         let counts = loose || n.has_null();
-        // A `void` that is there (an element `pop()` gave) is no nothing here: `undefined` is
-        // the option without a value.
-        let nested = !matches!(self.cx.kind(e), TyKind::Unit) && self.may_be_null(e, loose);
+        let nested = self.may_be_null(e, loose);
         let (some_bb, none_bb, done) = (self.new_block(), self.new_block(), self.new_block());
         let some = self.option_is_some(p, t);
         self.branch(some, some_bb, none_bb);
@@ -202,7 +200,7 @@ impl FnLower<'_, '_> {
     /// The pointer to test for a view of a nothing in the value at `p` (of the concrete type
     /// `t`), where `t` may be one: the value itself, or the object an interface value holds (its
     /// data is an aligned pointer, tagged for a view only, as `make_dyn_any` reads it).
-    fn view_ptr(&mut self, p: &Place, t: TyId) -> Option<Operand> {
+    pub(super) fn view_ptr(&mut self, p: &Place, t: TyId) -> Option<Operand> {
         if self.holds_view(t) {
             return Some(Operand::Copy(p.clone()));
         }
