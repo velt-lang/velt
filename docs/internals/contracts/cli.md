@@ -983,7 +983,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `Native: `<pkg>` <ver> runs native code (prebuilt, checksum verified, <triple>)` line per package
   with a prebuilt bundle. `native build` writes the current package's bundle
   to `<pkg>/target/velt-native/<triple>/` (default: the host). `native headers` checks the
-  package's C declarations against their headers on every target and records the result in
+  package's C declarations (its `tests/` aside) against their headers on every target and records the result in
   `c-headers.json`; `--std` checks the standard library's own and records nothing. `publish` adds
   a bundle for every `native.targets` entry, from `--native-artifacts <dir>/<triple>/` or
   `target/velt-native/<triple>/` (built with zig when missing), and fails if one is missing; without targets it publishes the
