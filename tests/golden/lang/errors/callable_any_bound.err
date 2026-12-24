@@ -1,0 +1,4 @@
+callable_any_bound.velt:13:5: error: the type `(f64) => f64` does not implement `AnyFactory`
+callable_any_bound.velt:14:5: error: the type `{ (f64): f64; tag: f64 }` does not implement `AnyFactory`
+callable_any_bound.velt:15:6: error: the type `{ (f64): f64; tag: string }` does not satisfy the constraint `(string) => any`
+callable_any_bound.velt:18:31: error: a generic function (`<X>(X) => X[]`) cannot be given members yet

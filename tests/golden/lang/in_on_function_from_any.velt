@@ -1,0 +1,7 @@
+// `"key" in f` where the program makes functions from `any` values that may have the key: the
+// function is made without it, so the test is refused rather than answered wrong (#5477).
+type Getter = () => string;
+const stamped = Object.assign(() => "b", { stamp: "x" });
+const a: any = stamped;
+const g: Getter = a;
+console.log("stamp" in g);
