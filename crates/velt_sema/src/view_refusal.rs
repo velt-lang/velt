@@ -55,7 +55,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, TyId, TyKind,
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, TyId, TyKind,
 };
 use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::holders::{Held, Holders};
@@ -246,17 +246,6 @@ impl Ctx<'_> {
             }
         }
         (out, all)
-    }
-
-    /// Is object type `t` (or the core of an optional one) an interface or a class of std? An
-    /// anonymous one isn't: its definition is the first of its shape, std's or the program's.
-    pub(crate) fn declared_by_std(&self, t: TyId) -> bool {
-        match self.ty.kind(self.ty.opt_payload(t).unwrap_or(t)) {
-            TyKind::Adt(d, _) => {
-                std_def(self, *d) && self.adt(*d).is_some_and(|a| a.kind != AdtKind::Anon)
-            }
-            _ => false,
-        }
     }
 
     /// May an object of type `from` be a view at `to` (module docs), with fields of wider types
