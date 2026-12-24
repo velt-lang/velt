@@ -97,6 +97,11 @@ pub(crate) struct Views {
 }
 
 impl Views {
+    /// Is `h` an object literal with accessors, about to become a view (`literal_casts`)?
+    pub(crate) fn is_literal(&self, h: &hir::Expr) -> bool {
+        self.literal_casts.contains(&h.span)
+    }
+
     /// What lowering makes views of.
     pub(crate) fn into_program(mut self) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
