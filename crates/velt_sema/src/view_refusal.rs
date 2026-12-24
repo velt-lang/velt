@@ -146,6 +146,16 @@ impl Ctx<'_> {
         false
     }
 
+    /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
+    /// the member slots only [`Views::fills`] gave it?
+    ///
+    /// [`Views::fills`]: crate::object_view_demand::Views::fills
+    pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
+        let stopped = self.object_impls.views.stopped && !assumed.no_fills;
+        assumed.no_fills |= stopped;
+        stopped
+    }
+
     /// The pairs (object type, view type) a cast may make a view of: those of the types cast to
     /// and the object types converted to `any`, those the getters read, and those of their
     /// object fields. And whether every pair a getter reads is one.
@@ -168,8 +178,10 @@ impl Ctx<'_> {
         let getters = self.object_impls.views.pairs.clone();
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
         let views = &self.object_impls.views;
-        if !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
-            let sources = self.view_sources();
+        let given = !views.given.is_empty();
+        let mut sources = vec![];
+        if given || !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
+            sources = self.view_sources();
             for &t in &casts {
                 pairs.extend(sources.iter().map(|&s| (s, t)));
             }
@@ -179,7 +191,7 @@ impl Ctx<'_> {
         pairs.extend(self.list_pairs(&casts, &sites));
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
-        if pairs.is_empty() {
+        if pairs.is_empty() && !given {
             return (vec![], true);
         }
         let uses = self.view_uses();
@@ -188,6 +200,8 @@ impl Ctx<'_> {
             dynamic: Held::of(&uses.to_any),
             told: Holders::default(),
         };
+        sources.retain(|&s| !self.declared_by_std(s));
+        pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
@@ -222,6 +236,9 @@ impl Ctx<'_> {
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
+                if self.object_impls.views.fills.contains(&t) && self.may_be(s, t) {
+                    self.object_impls.views.stopped |= self.cast_told(s, t, &mut known);
+                }
             }
         }
         (out, all)
@@ -295,12 +312,18 @@ impl Ctx<'_> {
                     Some(t) => (self.view_fields(t))
                         .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
                 };
-                let never = matches!(fit, Fit::Unwritten(_) | Fit::Read);
+                // The object may have the field always, which can't be deleted then.
+                let never = matches!(fit, Fit::Unwritten(_) | Fit::Read)
+                    || w.delete && matches!(fit, Fit::Wide(_));
                 if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
                     return false;
                 }
             }
-            if uses.dynamic.iter().any(|n| hit(n))
+            // A field that holds anything takes what is written through `any`.
+            let takes_all =
+                matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
+            if !takes_all
+                && uses.dynamic.iter().any(|n| hit(n))
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
                 return false;
@@ -335,7 +358,8 @@ impl Ctx<'_> {
                         self.getter_alone(from, &name) || self.readonly_field(from, &name);
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
-                        None if wide && o == optional => Fit::Wide(self.wide_fit(h, w)?),
+                        None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w)?),
+                        None if wide => Fit::Wide(self.present_fit(h, w)?),
                         None => return None,
                     };
                     let fit = match fit {
@@ -499,6 +523,10 @@ impl Ctx<'_> {
             return true;
         }
         let (h, v) = (self.view_core(have), self.view_core(value));
+        // An optional field takes what its type without `undefined` does.
+        if h != have && v == value && self.undefined_option(have) && self.one_type(h, value) {
+            return true;
+        }
         let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
         nothing && self.holds_literals_of(h, v)
     }

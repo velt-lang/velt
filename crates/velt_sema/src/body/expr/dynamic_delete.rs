@@ -31,6 +31,7 @@ impl FnCx<'_, '_> {
             super::setters::synth(ast::ExprKind::Lit(ast::Lit::Str(name)), span)
         };
         self.note_dyn_members();
+        self.cx.object_impls.views.deletes |= !self.cx.scopes[self.module].is_std;
         // A delete through `any` writes whatever object the value holds (`crate::object_copies`).
         match key {
             super::record::RecordKey::Name(p) => self.note_dynamic_write(&p.name, span),
