@@ -2,10 +2,11 @@
 //! told apart by: the one interface or object type member with no test of its own (several are
 //! told apart by their literal fields, dynamic_discriminants.rs), and the one function type
 //! member, told by `typeof`. A struct is told by its exact type beside another such member; alone,
-//! it is the one with no test, which also takes an object with its fields. Of several function type members (`((e: Event) => void) | (() =>
-//! void)`, std's listeners), a function converts to the one with the most parameters (two with
-//! as many are ambiguous, an error): it is called through the `any` it came from, which passes
-//! the arguments a function without them leaves alone, as in JavaScript.
+//! it is the one with no test, and its conversion takes that struct only, not an object with its
+//! fields. Of several function type members (`((e: Event) => void) | (() => void)`, std's
+//! listeners), a function converts to the one with the most parameters (two with as many are
+//! ambiguous, an error): it is called through the `any` it came from, which passes the arguments
+//! a function without them leaves alone, as in JavaScript.
 
 use velt_common::{Diagnostic, Span};
 

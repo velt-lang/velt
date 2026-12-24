@@ -10,8 +10,9 @@ use velt_sema::hir::{self, AdtKind, DefId, PassMode, TyId, TyKind};
 use super::glue::SLOT_TO_STRING;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::operand::proj;
 use super::{ice, FnLower};
-use crate::vir::{self, Const, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// Which hook of a class.
 #[derive(Clone, Copy)]
@@ -135,7 +136,7 @@ impl FnLower<'_, '_> {
         if !self.cx.is_class(ty) || (!hint && self.hook(ty, Hook::ToString).is_some()) {
             return false;
         }
-        if !self.cx.has_subclasses(d) || !self.cx.has_header(d) || self.cx.proxiable(ty) {
+        if !self.cx.has_subclasses(d) || !self.cx.has_header(d) {
             return false;
         }
         if self.cx.lay.text_bases.is_none() {
@@ -166,7 +167,10 @@ impl FnLower<'_, '_> {
         }
         let (own, other, done) = (self.new_block(), self.new_block(), self.new_block());
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
-        let vt = self.obj_vtable(obj.clone(), ty);
+        let vt = match self.cx.proxiable(ty) {
+            true => self.proxy_text_vtable(&obj, ty, other),
+            false => self.obj_vtable(obj.clone(), ty),
+        };
         let f = self.dispatch_class_glue(vt, SLOT_TO_STRING, ty);
         let has = self.non_null(f.clone());
         let called = self.new_block();
@@ -183,6 +187,36 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(done);
         true
+    }
+
+    /// The vtable of the object `obj` of the proxiable class `cls` (proxy_typed.rs), a proxy's
+    /// its target's, whose methods run with the proxy as `this`; on to `other` for a proxy whose
+    /// target is no `cls`.
+    fn proxy_text_vtable(&mut self, obj: &Operand, cls: TyId, other: vir::BlockId) -> Operand {
+        let out = Place::local(self.temp(Ty::Ptr));
+        let (d, any) = match self.cx.kind(cls) {
+            TyKind::Adt(d, _) => (d, self.cx.any_ty()),
+            _ => ice("the text of a non-class"),
+        };
+        self.proxy_split(
+            obj,
+            |lw, u| {
+                let pty = lw.cx.proxy_class_ty();
+                let target = lw.proxy_hot_place(&u, pty, 0);
+                let ok = lw.instance_test(&target, any, d);
+                let own = lw.new_block();
+                lw.branch(ok, own, other);
+                lw.switch_to(own);
+                let data = Operand::Copy(proj(&target, Proj::Field(0)));
+                let vt = lw.obj_vtable(data, cls);
+                lw.assign(out.clone(), Rvalue::Use(vt));
+            },
+            |lw| {
+                let vt = lw.obj_vtable(obj.clone(), cls);
+                lw.assign(out.clone(), Rvalue::Use(vt));
+            },
+        );
+        Operand::Copy(out)
     }
 
     /// `Glue::ObjToString`: append `String(obj)` of the class object `obj` (of type `ty`) to the
@@ -252,7 +286,7 @@ impl super::Cx<'_> {
     /// (`SLOT_TO_STRING`).
     fn text_bases(&mut self) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
         let (mut to_string, mut value_of) = (FxHashSet::default(), FxHashSet::default());
-        for i in 0..self.hir.defs.len() {
+        for i in 0..self.hir.all_defs().len() {
             let c = DefId(i as u32);
             let hir::Def::Adt(a) = self.hir.def(c) else {
                 continue;
@@ -289,7 +323,7 @@ impl super::Cx<'_> {
     fn value_of_fns(&mut self) -> &FxHashMap<DefId, DefId> {
         if self.lay.value_of_fns.is_none() {
             let mut fns = FxHashMap::default();
-            for i in 0..self.hir.defs.len() {
+            for i in 0..self.hir.all_defs().len() {
                 let m = DefId(i as u32);
                 let hir::Def::Fn(f) = self.hir.def(m) else {
                     continue;

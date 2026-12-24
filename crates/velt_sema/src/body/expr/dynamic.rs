@@ -517,6 +517,7 @@ impl FnCx<'_, '_> {
     /// A dynamic value as `exp`: checked at run time (`Intrinsic::AnyTo`).
     pub(super) fn unbox_dynamic(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         let span = h.span;
+        self.overload_any.unboxed.push(span);
         // `Partial<I>` of an interface with methods: the value would be copied into a new
         // object, where JavaScript keeps the one value (`utility_partial.rs`).
         if let Some(iface) = self.cx.partial_target(exp) {
@@ -568,6 +569,10 @@ impl FnCx<'_, '_> {
                 Ok(g) => return g,
                 Err(back) => h = back,
             }
+            // One that differs in what it throws alone is taken (dynamic_same_fn.rs).
+            if !self.cx.has_type_params(exp) {
+                self.cx.note_fn_view(exp, self.module, span);
+            }
         }
         // A generator a function held as `any` returned (dynamic_generator.rs).
         let h = match self.dynamic_generator(h, exp) {
@@ -597,7 +602,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is one of `members` an array, a tuple or a record (or-null), and none of them a number?
-    /// Lowering looks at the numbers in it (velt_vir lower/any_kept.rs).
+    /// Its numbers are kept too, or stop where a read reaches them (velt_vir lower/any_kept.rs).
     fn one_list(&mut self, members: &[TyId]) -> bool {
         let mut lists = 0;
         for &m in members {

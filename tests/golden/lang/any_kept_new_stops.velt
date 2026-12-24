@@ -7,4 +7,6 @@ class K {
 }
 const C: any = K;
 console.log(new C([1, 2]).m.length);
-console.log(new C([2.5]).m.length);
+const c: K = new C([2.5]);
+console.log(c.m.length);
+console.log(c.m[0]);

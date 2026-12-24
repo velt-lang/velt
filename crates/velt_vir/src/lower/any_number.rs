@@ -185,12 +185,46 @@ impl FnLower<'_, '_> {
         self.drop_glue(held, any);
     }
 
-    /// `AnyTo(a, true)`: a number converted to an integer type is kept or stops, as an argument
-    /// passed through `any` (#5420).
-    pub(super) fn any_to_kept(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
+    /// `AnyTo(a, kept)`, where `kept` is true: a number converted to an integer type is kept or
+    /// stops, as an argument passed through `any` (#5420), and so is one inside an array, a tuple
+    /// or a record once a read reaches it (any_kept.rs). A `kept` that isn't the literal is tested
+    /// only for a type that may hold an integer.
+    pub(super) fn any_to_kept(&mut self, a: &hir::Expr, kept: &hir::Expr, ty: TyId) -> Operand {
+        if matches!(kept.kind, hir::ExprKind::Lit(hir::Lit::Bool(true))) {
+            return self.any_to_exact_number(a, ty);
+        }
+        let t = self.sub(ty);
+        if !self.cx.mentions_ph(t) && !self.holds_integers(t) {
+            return self.any_to(a, ty);
+        }
+        let kept = self.expr(kept);
+        let vt = self.cx.ty(t);
+        let out = Place::local(self.temp(vt));
+        let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(kept, yes, no);
+        for (at, exact) in [(yes, true), (no, false)] {
+            self.switch_to(at);
+            self.push_scope(super::ScopeKind::Temps);
+            let v = match exact {
+                true => self.any_to_exact_number(a, ty),
+                false => self.any_to(a, ty),
+            };
+            if !self.dead() {
+                // `out` takes the value over from the scope of this branch.
+                self.move_into(v, &out);
+            }
+            self.pop_scope();
+            self.goto(done);
+        }
+        self.switch_to(done);
+        self.own_value(Operand::Copy(out), t)
+    }
+
+    fn any_to_exact_number(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
         let outer = (self.any_write, self.any_exact_args);
         let t = self.sub(ty);
-        self.any_write = self.integer_number(t);
+        // A shared instance's type is asked by its glue (shape/glue.rs).
+        self.any_write = !self.cx.mentions_ph(t) && self.integer_number(t);
         self.any_exact_args = true;
         let v = self.any_to(a, ty);
         (self.any_write, self.any_exact_args) = outer;
@@ -252,7 +286,7 @@ impl FnLower<'_, '_> {
             ))),
         }
         self.switch_to(conv);
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         // Only the numeric types `any` values hold have a descriptor to compare with (naming
         // another's would make its table and glue): the glue is built last, and again when
         // more appear (`Cx::late_glue`).
@@ -353,7 +387,7 @@ impl FnLower<'_, '_> {
 
     /// Is `kept`, the `f64` number `f` as the integer type `ty`, `f`? (`-0` is `0`.) Past the top a
     /// 64-bit integer saturates to a value that reads back as `f`.
-    pub(super) fn float_kept(&mut self, f: &Operand, kept: &Operand, ty: TyId) -> Operand {
+    fn float_kept(&mut self, f: &Operand, kept: &Operand, ty: TyId) -> Operand {
         let back = self.rvalue_temp(Ty::F64, Rvalue::Cast(kept.clone(), Ty::F64));
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, f.clone()));
         let top = match self.cx.ty(ty) {
@@ -428,12 +462,6 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Return(no));
             return self.switch_to(good);
         }
-        self.number_misfit(ty);
-        self.switch_to(good);
-    }
-
-    /// Stops with the `TypeError` of a number the integer type `ty` can't hold.
-    pub(super) fn number_misfit(&mut self, ty: TyId) {
         let name = match self.cx.kind(ty) {
             TyKind::Int(k) => format!("{k:?}"),
             _ => "integer".to_string(),
@@ -443,10 +471,6 @@ impl FnLower<'_, '_> {
             name.to_lowercase()
         ));
         self.terminate(Terminator::Unreachable);
+        self.switch_to(good);
     }
-}
-
-/// Is `e` the literal `true`?
-pub(super) fn is_true(e: &hir::Expr) -> bool {
-    matches!(e.kind, hir::ExprKind::Lit(hir::Lit::Bool(true)))
 }

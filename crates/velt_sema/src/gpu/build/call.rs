@@ -1,10 +1,11 @@
 //! Calls: of functions of the program, std and packages, which are checked with what they are
 //! called with; and of the operations the compiler knows.
 
-use velt_common::{Diagnostic, Span};
+use velt_common::{std_hook, Diagnostic, Span};
 
 use super::constant::Value;
 use super::{Builder, Reported, Val, R};
+use crate::ctx::Item;
 use crate::gpu::fold;
 use crate::gpu::ir::{BinOp, Expr, FuncId, Lit, StmtKind, Ty};
 use crate::hir::{self, Callee, Def, DefId, Intrinsic, TyId};
@@ -57,7 +58,7 @@ impl Builder<'_, '_> {
             _ if self.uses_bad(e) => Err(Reported),
             Callee::Indirect(_) => Err(self.refuse_with("calls a function value", e.span, |d| {
                 d.with_note(
-                    "which function it is must be known while compiling: call it by its name",
+                    "which function it is must be known while compiling: write it as a `function` and call that",
                 )
             })),
             Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => Err(self
@@ -82,8 +83,15 @@ impl Builder<'_, '_> {
             ),
             _ => return self.native(d, args, e).map(Made::Value),
         };
+        if let ([x], Some(ty)) = (args, self.number_store(d)) {
+            let x = self.low_bits(x)?;
+            return self.convert(ty, x, e.span).map(Made::Value);
+        }
         if let Some(k) = self.frames.iter().position(|f| f.def == d) {
             return Err(self.recursion(k, e.span));
+        }
+        if let Some(v) = self.math_hook(d, args, e.span) {
+            return v.map(Made::Value);
         }
         let type_args: Vec<TyId> = type_args.iter().map(|t| self.sub(*t)).collect();
         // The arrays are part of which copy of the function is called; the rest is passed.
@@ -114,6 +122,7 @@ impl Builder<'_, '_> {
             }
         };
         let args: Vec<Expr> = vals.into_iter().map(|v| v.e).collect();
+        self.touch_call(func, &args, e.span);
         let f = &self.program.funcs[func.0];
         Ok(match (f.writes, f.ret) {
             (false, Some(ty)) => Made::Value(Val {
@@ -128,12 +137,28 @@ impl Builder<'_, '_> {
         })
     }
 
+    /// The type std's `d` stores a `number` as, into an element of an integer array.
+    fn number_store(&self, d: DefId) -> Option<Ty> {
+        let is = |name: &str| matches!(self.cx.std_def(name), Some(Item::Def(f)) if f == d);
+        if is(std_hook!(number_to_u32)) {
+            return Some(Ty::U32);
+        }
+        is(std_hook!(number_to_i32)).then_some(Ty::I32)
+    }
+
     /// A call of `d`, which has no body: `x.toBits()` and `f32.fromBits(n)` are, in std, calls of
     /// operations the compiler has.
     fn native(&mut self, d: DefId, args: &[hir::Expr], e: &hir::Expr) -> R<Val> {
         let to = match self.cx.try_fn(d).map(|f| f.name.as_str()) {
             Some("velt_math_f32_bits") => Ty::U32,
             Some("velt_math_bits_f32") => Ty::F32,
+            Some("velt_math_to_int32") => {
+                let [x] = args else {
+                    return Err(Reported);
+                };
+                let x = self.low_bits(x)?;
+                return self.convert(Ty::I32, x, e.span);
+            }
             _ => return Err(self.refuse("calls native code", e.span)),
         };
         let [x] = args else {
@@ -187,6 +212,15 @@ impl Builder<'_, '_> {
     fn intrinsic(&mut self, i: Intrinsic, args: &[hir::Expr], e: &hir::Expr) -> R<Val> {
         use Intrinsic as I;
         let does = match i {
+            I::Sqrt | I::Floor | I::Ceil | I::Trunc | I::FAbs | I::Round
+                if self.plain_ty(e.ty) == Some(Ty::F32) =>
+            {
+                let [x] = args else {
+                    return Err(Reported);
+                };
+                let x = self.expr(x)?;
+                return self.rounding(i, x, e.span);
+            }
             I::Truthy => {
                 let [x] = args else {
                     return Err(Reported);

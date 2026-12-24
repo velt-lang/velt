@@ -26,7 +26,7 @@ impl FnLower<'_, '_> {
         argv: &[Operand],
         ret: TyId,
     ) -> Option<(BlockId, Option<Place>)> {
-        if !self.user_body || self.dead() || !self.cx.hir.proxy_field_errors {
+        if !self.user_body || self.dead() || !self.cx.hir.proxy_field_errors() {
             return None;
         }
         let name = match self.cx.hir.def(def) {

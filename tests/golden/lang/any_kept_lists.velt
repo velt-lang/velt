@@ -1,11 +1,14 @@
 // Arrays, tuples and records of integers written through `any` hold what they were given (#5849):
-// the test of their numbers changes nothing where each fits. Node twin: any_kept_lists.mjs.
+// the test of their numbers changes nothing where each fits, and one that doesn't
+// stops only a read that reaches it. Node twin: any_kept_lists.mjs.
 type J = i32 | J[];
 class O {
   x: i32[] = [];
   f: number[] = [];
   h: (i32 | number)[] = [];
   g: i32[][] = [];
+  y: i64[][] = [];
+  z: Record<string, u8>[] = [];
   r: Record<string, i32> = {};
   t: [i32, string] = [0, ""];
   u: i32[] | null = null;
@@ -20,6 +23,8 @@ a.x = [1, -2, 2147483647];
 a.f = [2.5, 1e10];
 a.h = [2.5, 3];
 a.g = [[1, 2], [], [3]];
+a.y = [[4], [9007199254740991]];
+a.z = [{ k: 255 }];
 a.r = { k: 5, l: -6 };
 a.t = [7, "a"];
 a.u = [8];
@@ -28,6 +33,7 @@ a.w = [9007199254740991];
 a.e = [2.5, "e"];
 console.log(o.x.join(), o.f.join(), o.h.join());
 console.log(o.g.length, o.g[0].join(), o.g[2][0], o.r["k"], o.r["l"], o.t[0], o.t[1]);
+console.log(o.y[1][0], o.y.length, o.z[0]["k"]);
 console.log(o.u!.join(), (o.s as i32[]).join(), o.w[0], o.e.join());
 a.u = null;
 a.s = "text";
@@ -58,5 +64,7 @@ console.log(join([1, 2, 3], "-"));
 // A cast truncates, as `x as i32` does, and a string is left to the read.
 const half: any = [2.5];
 console.log((half as i32[])[0]);
+a.x = [1, 2.5];
+console.log(o.x.length, o.x[0]);
 a.x = ["b"];
 console.log(o.x.length);

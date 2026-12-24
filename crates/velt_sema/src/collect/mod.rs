@@ -50,9 +50,11 @@ pub(crate) mod impls;
 mod imports;
 mod iterable;
 mod lookup;
+mod narrow_overrides;
 mod nested;
 mod operators;
 mod program_slots;
+mod readonly_sigs;
 pub(crate) mod ret_infer;
 mod script_imports;
 pub(crate) mod shapes;
@@ -154,14 +156,16 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     cx.fill_synth_ifaces();
     field_only::fill(cx, from.defs);
     iface_extends::check_narrowed(cx);
-    classes::check_classes(cx, from.defs);
+    let narrowed = classes::check_classes(cx, from.defs);
     extend_shadow::check(cx, from);
     static_this::copy_statics(cx, from.defs);
-    impls::build_impls(cx, from);
+    let pending = impls::build_impls(cx, from, narrowed);
     ext_impls::build(cx, from.extensions);
     comparable::extension_impls(cx, from.extensions);
     iterable::extension_impls(cx, from.extensions);
+    covariant::finish(cx, pending);
     operators::check(cx, from);
+    crate::throws::slot_generators::share(cx, from.defs);
 }
 
 /// Collect std modules `ms`, added to the check once its bodies are being reached

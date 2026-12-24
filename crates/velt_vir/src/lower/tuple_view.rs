@@ -32,13 +32,12 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any_set_site::ARRAY_ID;
 use super::array_view::{ViewFlush, ViewSync};
 use super::boxing::Boxing;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
 
 const VIEW_CLASS: &str = velt_common::std_hook!(tuple_view);
 const VIEW_NEW: &str = velt_common::std_hook!(tuple_view_new);
@@ -116,7 +115,7 @@ impl Cx<'_> {
         // a conversion in its code (velt_sema `tuple_conversions.rs`); else std's, which doesn't
         // count.
         let glue_for_std = self.cur_def.is_none()
-            && !(self.hir.hooks_demanded)
+            && !(self.hir.hooks_demanded())
                 .contains(velt_common::std_hooks::hook_index::tuple_view_new);
         !std && !glue_for_std && matches!(self.raw_kind(t), TyKind::Tuple(_))
     }
@@ -152,7 +151,7 @@ impl Cx<'_> {
     fn program_has_dispose(&mut self) -> bool {
         let hir = self.hir;
         let is_std = |f: &hir::FnDef| (self.locs.as_ref()).is_some_and(|l| l.is_std(f.span));
-        hir.defs.iter().any(|d| {
+        hir.all_defs().iter().any(|d| {
             let a = match d {
                 hir::Def::Adt(a) => a,
                 hir::Def::Fn(f) if f.is_generator => return !is_std(f),
@@ -202,8 +201,8 @@ impl Cx<'_> {
         }
         // Sema demands the hooks where the program's code may make a view (velt_sema
         // `tuple_conversions.rs`); a view type it missed would be a copy, never a view.
-        let demanded =
-            (self.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::tuple_view_new);
+        let demanded = (self.hir.hooks_demanded())
+            .contains(velt_common::std_hooks::hook_index::tuple_view_new);
         if !demanded {
             ice("a tuple view type in a program sema demanded no tuple view hooks for");
         }
@@ -267,7 +266,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The type `TupleView`.
-    fn tuple_view_class(&mut self) -> TyId {
+    pub(super) fn tuple_view_class(&mut self) -> TyId {
         let d = self.cx.std_hook(VIEW_CLASS);
         self.cx.intern(TyKind::Adt(d, vec![]))
     }
@@ -279,7 +278,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The view word of the inline value `hdr` of the view type `t`: `(is_view, untagged)`.
-    fn tuple_view_word(&mut self, hdr: &Place) -> (Operand, Operand) {
+    pub(super) fn tuple_view_word(&mut self, hdr: &Place) -> (Operand, Operand) {
         let w = self.rvalue_temp(
             Ty::Ptr,
             Rvalue::Use(Operand::Copy(proj(hdr, Proj::Field(0)))),
@@ -289,7 +288,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The element types of the tuple type `t`.
-    fn tuple_elems(&mut self, t: TyId) -> Vec<TyId> {
+    pub(super) fn tuple_elems(&mut self, t: TyId) -> Vec<TyId> {
         match self.cx.kind(t) {
             TyKind::Tuple(es) => es,
             k => ice(format_args!("tuple view of {k:?}")),
@@ -307,9 +306,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        let id = self.vtable_class_id(desc);
-        let want = cint(ARRAY_ID as i128, Ty::U64);
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+        let is = self.holds_array(p, desc);
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
@@ -468,7 +465,10 @@ impl FnLower<'_, '_> {
         self.drop_glue(cur.clone(), any);
         self.goto(join);
         self.switch_to(take);
-        let x = self.any_unbox(&cur, any, e);
+        let x = self.any_unbox_kept_if(&cur, e, |lw| {
+            let kept = lw.tuple_view_kept(v);
+            Operand::Copy(kept)
+        });
         let et = self.cx.ty(e);
         let x = Place::local(self.copy_to_temp(x, et));
         self.drop_glue(fp.clone(), e);

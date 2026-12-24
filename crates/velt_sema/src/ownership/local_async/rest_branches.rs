@@ -22,7 +22,7 @@ pub(super) fn dead_closures(cx: &Ctx) -> FxHashSet<DefId> {
         _ => None,
     });
     let mut work: Vec<DefId> = within.collect();
-    if work.is_empty() || hides(cx) {
+    if work.is_empty() {
         return find.dead;
     }
     // The closures in a body are bodies of their own; what a dead one makes is dead too.
@@ -45,17 +45,21 @@ pub(super) fn dead_closures(cx: &Ctx) -> FxHashSet<DefId> {
         }
         work.extend(inner.found.into_iter().filter(|c| find.dead.insert(*c)));
     }
-    find.dead
+    match hides(cx, &find.dead) {
+        true => FxHashSet::default(),
+        false => find.dead,
+    }
 }
 
 /// Is a function of the program, or std, hidden into a type by code that a later conversion calls
-/// with every argument?
-fn hides(cx: &Ctx) -> bool {
-    cx.generic_fns.wrappers.values().any(|w| match w {
+/// with every argument? `dead`: the closures made only of such a function, which hide none in a
+/// program without one.
+fn hides(cx: &Ctx, dead: &FxHashSet<DefId>) -> bool {
+    cx.generic_fns.wrappers.iter().any(|(d, w)| match w {
         FnWrapped::Rest(_)
         | FnWrapped::Hidden(_)
         | FnWrapped::HiddenLocal(..)
-        | FnWrapped::HiddenFn(..) => true,
+        | FnWrapped::HiddenFn(..) => !dead.contains(d),
         FnWrapped::Local(_) | FnWrapped::Fn(..) | FnWrapped::Entry(_) => false,
     })
 }
