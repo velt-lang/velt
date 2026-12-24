@@ -31,7 +31,7 @@
 
 use velt_sema::hir::{self, IntTy, TyId, TyKind};
 
-use super::any::{SLOT_NUMBER, TAG_NUMBER};
+use super::any::{SLOT_NUMBER, TAG_NUMBER, TAG_STRING};
 use super::glue::{Glue, VtableKey, SLOT_DROP};
 use super::{cint, FnLower};
 use crate::vir::{
@@ -62,6 +62,36 @@ impl FnLower<'_, '_> {
         let (_, desc) = self.any_parts(v, t);
         let tag = self.any_tag_of(desc);
         self.rvalue_temp(Ty::I64, Rvalue::Cast(tag, Ty::I64))
+    }
+
+    /// `AnyTag(a) == <a string's tag>` (sema `in_any_key.rs`): whether the descriptor is a
+    /// string's, as `any_unbox` of a string tests it, so that one after this test has none left.
+    /// `None` for any other operator or operands.
+    pub(super) fn any_string_test(
+        &mut self,
+        op: hir::BinOp,
+        lhs: &hir::Expr,
+        rhs: &hir::Expr,
+    ) -> Option<Operand> {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyTag),
+            args,
+        } = &lhs.kind
+        else {
+            return None;
+        };
+        let string =
+            matches!(rhs.kind, hir::ExprKind::Lit(hir::Lit::Int(k)) if k == TAG_STRING as u128);
+        let ([a], true, hir::BinOp::Eq) = (args.as_slice(), string, op) else {
+            return None;
+        };
+        let t = self.sub(a.ty);
+        let v = self.expr(a);
+        let (_, desc) = self.any_parts(v, t);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
+        let str_ty = self.cx.str_ty();
+        let want = self.vtable_addr(VtableKey::Impl(imp, str_ty));
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want)))
     }
 
     /// `AnyToNumber(a)`: one call of the value's `ToNumber` slot.

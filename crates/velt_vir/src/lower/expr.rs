@@ -178,6 +178,9 @@ impl FnLower<'_, '_> {
                 if let Some(v) = self.float_param_ordering(*op, lhs, rhs, e.ty) {
                     return v;
                 }
+                if let Some(v) = self.any_string_test(*op, lhs, rhs) {
+                    return v;
+                }
                 let later = self.later_of(rhs);
                 let l = self.expr_held(lhs, later);
                 let r = self.expr(rhs);
