@@ -1,7 +1,7 @@
 //! An `async` closure that calls a function through `any` and throws an error of its own which
 //! the written errors of its promise leave out is a compile error, as one that calls nothing
-//! through `any` (`throws::checks`, #5671): both errors are one `any` once such calls throw. Each
-//! closure is checked in a program of its own: another error in it would report all of them.
+//! through `any` (`throws::own_errors`, #5671): both errors are one `any` once such calls throw.
+//! Each closure is checked in a program of its own: another error in it would report all of them.
 
 mod common;
 
@@ -66,6 +66,50 @@ fn an_own_error_the_promise_leaves_out_is_reported() {
             e.contains("this function throws `RangeError`"),
             "{body}: {e}"
         );
+    }
+}
+
+/// Promises kept in a field, each made by an `async` function that awaits the one before: what
+/// one rejects with is in its field's type a check later.
+const FIELDS: &str = r#"
+class First {
+  p: Promise<number> | undefined;
+  constructor() {
+    this.p = load(-1);
+  }
+}
+const first = new First();
+async function middle(): Promise<number> {
+  const p = first.p;
+  note("ok");
+  return p === undefined ? 0 : await p;
+}
+class Second {
+  p: Promise<number> | undefined;
+  constructor() {
+    this.p = middle();
+  }
+}
+const second = new Second();
+async function load(x: number): Promise<number> {
+  if (x < 0) {
+    throw new RangeError("late");
+  }
+  return x;
+}
+"#;
+
+#[test]
+fn one_a_later_check_finds_is_reported() {
+    for field in ["first", "second"] {
+        for error in ["MyErr", "never"] {
+            let body = format!("note(\"ok\"); const p = {field}.p; if (p) {{ await p; }}");
+            let e = err_src(&format!("{FIELDS}{}", program(error, &body)));
+            assert!(
+                e.contains("this function throws `RangeError`"),
+                "{field}: {e}"
+            );
+        }
     }
 }
 

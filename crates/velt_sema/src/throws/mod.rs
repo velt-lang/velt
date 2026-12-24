@@ -27,6 +27,7 @@ mod generator_sites;
 mod groups;
 mod hints;
 mod infer;
+mod own_errors;
 mod inits;
 mod method_sites;
 mod promise_flows;
