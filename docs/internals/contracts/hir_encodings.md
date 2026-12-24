@@ -84,6 +84,10 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   function in its `wraps`, or as itself when that is only known at run time). A declared function's
   `name` comes from its qualified name, a literal's from `ast::Module::fn_names`. `console.log` of
   one through `any` writes that name.
+- `Program::arrow_defaults` (additive): `(arrow's span, parameter, function)` for each default an
+  arrow's typed callers place (`(x: number, k = 2) => …`), the function giving it. A call through
+  `any` that lacks the argument, or passes `undefined`, finds it by the code of the function value
+  (velt_vir `fn_shapes.rs`, `Glue::ArrowDefault`).
 - Errors: see "Errors" below.
 - `x ?? d`, `a?.b`, `if (x != null)` narrowing are desugared by sema into `Match` with
   `PatKind::Some/None`; narrowed uses read the payload via `ExprKind::UnwrapSome`.
@@ -364,12 +368,16 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   <yield-gen@N> = src (or GeneratorEmbed(src)); If { cond: GeneratorResume(<yield-gen@N>),
   then: [While { cond: YieldDelegate(<yield-gen@N>), body: [] }] } }`. Over a generator
   (a direct call, or a `Generator` value, which the loop holds as `GeneratorEmbed` holds a
-  call), the loop is wrapped in `Try { body, finally: [If { cond: GeneratorReturn(g) == 1,
-  then: [Return(None)] }] }`: closing the outer generator there closes `g` first and returns
-  where a `return` in `g`'s `finally` ended that close (`return(v)` through `any` then gives
-  `undefined`, as JavaScript's `yield*` passes on the delegate's result). Only in a program
-  that calls `return` through `any` (`Program::any_call_names`): elsewhere the loop is as above
-  (sema `delegate_close.rs` undoes the wrapper once every body is checked). With
+  call), the loop is wrapped in `Try { body, finally: [If { cond: GeneratorClosing(), then: [If {
+  cond: GeneratorReturn(g) == 1, then: [Return(None)] }] }] }`: closing the outer generator there
+  closes `g` first and returns where a `return` in `g`'s `finally` ended that close (`return(v)`
+  through `any` then gives `undefined`, as JavaScript's `yield*` passes on the delegate's
+  result). `g` may be held elsewhere: a drop of the outer generator closes it only with its last
+  reference. The wrapper stays in a program that calls `return` through `any`
+  (`Program::any_call_names`) or that has a `yield*` of a generator that is no direct call
+  (`Program::closes_delegates`): elsewhere the loop is as above (sema `delegate_close.rs` undoes
+  the wrapper once every body is checked). In a program with `closes_delegates`, leaving a loop
+  over an embedded generator closes it as `return()` does, not as a drop. With
   `Program::generator_throw`, a `Yield` or `yield*` inside a `try` with a `catch` may throw an
   `any` (what `throw()` passes in), and the catch types include it. No
   `finally` block of a generator contains a `Yield`, can throw, or contains a `Break` /
@@ -408,7 +416,8 @@ docs/internals/design/iteration.md §4)
 - The `AsyncGenerator` class's methods use `Intrinsic::AsyncGeneratorResume` (type
   `Promise<bool, E>`; only as the operand of `Await`, which rejects with `E`),
   `AsyncGeneratorValue` (`T`), `AsyncGeneratorReturn` (`Promise<void>`, or `Promise<bool>`:
-  true when a `return` in a `finally` ended the close; only under `Await`: the awaited close) and `AsyncGeneratorDispose` (the close without awaiting), each taking the
+  true when a `return` in a `finally` ended the close; only under `Await`: the awaited close) and `AsyncGeneratorDispose` (the close without awaiting, for its
+  drop: a body whose cleanup would `await` is cancelled, drops only), each taking the
   `AsyncGenerator<T, E>` operand `BorrowMut`.
 - `for await` has no HIR form of its own: over an async iterable sema emits the `for...of`
   protocol block with `Await(next())` and, in the `finally`, `Await(return())`. Over a direct
@@ -707,6 +716,20 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   narrowed `UnwrapVariant` read of such a union as not supported. Only the families an earlier
   round of checking made views of get `<view>` arms: a round that makes a view of another family
   is checked again with it, so a program that makes no view has no `<view>` variants or arms.
+- An `any` converted to such a union (`x as U`, #5840; also in an array, an option or an object
+  type's field) makes a view too when an object literal the program holds as an `any` has the
+  members the view interface requires, by name (`Ctx::union_view_from_any`): the discriminant may
+  change after the conversion. Such a view needs no shared interface, only methods alike in every
+  member (its interface then extends a `Pick` of them), and the object needs the fields of one
+  member: another member's field it lacks is a `TypeError` when read. The members' interface
+  fields that can be written are writable in it, so that it converts to that interface.
+- Lowering tries `<view>` before the members. Of a union with two or more members told apart by
+  literal fields, a member takes a class instance, or an object whose own fields of those names are
+  of literal types (`Glue::AnyIfaceMember`), and no other object: one that may change is the view or
+  a `TypeError`, never one member for good.
+- A program that doesn't compile with views made from an `any` (a use with no `<view>` arm, a write
+  to a field) is checked again without them (`Ctx::without_views_from_any`): such an object is
+  refused where it converts.
 
 ## switch
 - No HIR statement: sema desugars `switch` (`hir/mod.rs`, sema `body/switch`) into
@@ -988,7 +1011,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   a record view of an object an `any` holds (`RecordViewSet`), reaches a freezable type's object
   through its write glue, which tests the mark too: the field is left as it was and the write's
   call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
-  freezable too).
+  freezable too). An `AnySet` of type `bool` (std's `anyTrySet`, the write `Reflect.set` makes) is
+  `false` there instead. A write through a proxy that such a target refuses, or a `set` trap, throws
+  the message std's `proxySetRefused` gives.
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
   `Intrinsic::IsFrozen(value)` (additive, tag 231; `(borrow T) -> bool`, `T` an object type):
@@ -2249,9 +2274,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   for the method. `JSON.stringify` reads a view of a proxy, or a proxy held as `any`, as
   it writes it, keeps the first error a trap throws and runs no trap after it
   (std/encoding/json/generate/entries.velt, std/lang/hooks/proxy_json.velt); the calling function
-  throws that error, as any other operation's (`json_trap_src`). Node's own `TypeError`s, for a
-  `set` or `deleteProperty` trap that answers `false` too, stay faults: only a `catch` of the
-  function that holds the operation takes one. In glue and in std's code given a record (printing one, say) a trap's error still
+  throws that error, as any other operation's (`json_trap_src`). Node's own `TypeError`s stay
+  faults: only a `catch` of the function that holds the operation takes one. That of a write or a
+  delete whose `set` or `deleteProperty` trap answers `false` is an error the function throws too,
+  in a program with such a trap that may answer something else than `true` (#5474, velt_sema
+  `body/expr/proxy_refusals.rs`). In glue and in std's code given a record (printing one, say) a trap's error still
   ends the process, as does what a getter of a source that is no proxy throws in any view operation.
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
@@ -2636,6 +2663,12 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   `GeneratorResume(g)` returned true): yield `g`'s value; then resume `g` the way this generator is
   resumed (`next(value)` passes the value on, `throw(e)` throws `e` into `g` and, if `g` did not
   catch it, at the `yield*`, closing closes `g`). True when `g` yielded again.
+- `GeneratorDispose`: std only: `GeneratorReturn` for a drop, where `GeneratorClosing` is false.
+- `GeneratorClosing`: std only: `generatorClosing(): bool` — in a `finally` of a generator: true where
+  it runs because `return()` closes the generator, false where the generator is dropped, ended or
+  threw. For a generator that passes on another's values, which may be held elsewhere: `return()`
+  closes that one too, a drop doesn't. Also the condition of an `if` that is the body's first
+  statement, which an explicit close then runs for a generator that has not started.
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if

@@ -1,0 +1,3 @@
+true Cannot add property extra, object is not extensible
+true Cannot add property extra, object is not extensible
+{ n: 1 } { x: 2 }

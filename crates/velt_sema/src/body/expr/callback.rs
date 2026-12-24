@@ -14,6 +14,9 @@
 //!   a standard timer calls its callback with no arguments, so there the required ones may be
 //!   left out too when each admits `undefined`, which they get (`setTimeout(resolve, 10)` with
 //!   a promise's `resolve: (value: unknown) => void`, as in Node);
+//! - a standard callback passes an index, an integer, where `f` takes a `number` or a type
+//!   parameter's value (`xs.map(row)` with `row(x: T, i: number)`): it gets a `number`, as an
+//!   arrow's parameter there is one;
 //! - the expected type returns `void` and `f` returns a value: it is dropped;
 //! - the expected type returns a union with `f`'s result as a member (`(x) => Resp` for
 //!   `(x) => Resp | Promise<Resp>`): it converts;
@@ -43,6 +46,7 @@ use super::callback_wrap::{plan, wrapper, Arg, Plan, Shape};
 use crate::body::places::is_place;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::collect::ret_infer::stmt_returns_value;
+use crate::ctx::Item;
 use crate::hir::{self, DefId, ExprKind as H, StmtKind as S, TyId, TyKind};
 
 /// What a callee does with a callback argument (`FnCx::std_callback_arg`).
@@ -82,6 +86,15 @@ pub(super) fn synth(kind: ast::ExprKind, span: velt_common::Span) -> ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind,
         span,
+    }
+}
+
+/// Is `e` a name or a path of names (`f`, `C.s`)?
+pub(super) fn is_name(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Ident(_) => true,
+        ast::ExprKind::Member { object, .. } => is_name(object),
+        _ => false,
     }
 }
 
@@ -134,6 +147,19 @@ impl FnCx<'_, '_> {
             inner != want_ret || self.cx.union_def(inner).is_some()
         };
         let sig = self.named_fn_sig(arg, to_void || widening || task)?;
+        // A generic function is wrapped where the call drops an argument or converts the index:
+        // the wrapper calls it by name, which infers its type parameters.
+        let drops = !want.rest && !sig.rest && want.fixed > sig.params.len();
+        let index = self.takes_index(&sig.params);
+        if sig.generic && !drops && !index {
+            return None;
+        }
+        // One that fits as it is, with the index the integer that is passed
+        // (`const ps: [string, i64][] = xs.map(pair)`).
+        let known = index && !self.cx.ty.has_error(want_ret);
+        if sig.generic && known && self.fits_unwrapped(arg, exp) {
+            return None;
+        }
         let ret_known = sig
             .ret
             .filter(|r| !self.cx.ty.is_bottom(*r) && !self.cx.ty.has_error(*r));
@@ -157,6 +183,7 @@ impl FnCx<'_, '_> {
             _ => false,
         };
         if sig.shape() == want
+            && !index
             && !drops_result
             && !widens_result
             && !becomes_task
@@ -245,6 +272,23 @@ impl FnCx<'_, '_> {
         Some(w)
     }
 
+    /// Does function `arg` check as a value of type `exp`, as it is?
+    fn fits_unwrapped(&mut self, arg: &ast::Expr, exp: TyId) -> bool {
+        let index = self.std_callback.take();
+        let fits = self.trial_with(|s| s.expr_coerce(arg, exp, crate::body::Want::Borrow).ty);
+        self.std_callback = index;
+        fits.is_some()
+    }
+
+    /// Does a function taking `params` get an index of the standard callback it is passed as
+    /// (`std_callback`) for a parameter that is no integer?
+    pub(super) fn takes_index(&self, params: &[TyId]) -> bool {
+        let Some(index) = &self.std_callback else {
+            return false;
+        };
+        (params.iter().zip(index)).any(|(&t, &i)| i && !self.cx.ty.is_int(t))
+    }
+
     /// What a wrapper of the function `arg` names calls: a module-level function by its name
     /// (it can't be reassigned, and a call by name fills in defaults), a local's value read
     /// once (a closure `const` keeps filling in its parameters' defaults).
@@ -262,7 +306,14 @@ impl FnCx<'_, '_> {
         }
         if let ast::ExprKind::Ident(id) = &arg.kind {
             if !self.is_local_name(&id.name) {
-                return Callee::Named(arg.clone());
+                // A module variable's function is read once, as a local's.
+                let item = self.cx.lookup_item_at(self.module, &id.name, id.span);
+                let global = matches!(item, Some(Item::Def(d)) if self.cx.global(d).is_some());
+                if !global {
+                    return Callee::Named(arg.clone());
+                }
+                let v = self.expr(arg, None, Want::Borrow);
+                return Callee::Value(self.share_if_place(v), None);
             }
             let closure = self.local_closure_const(&id.name);
             return Callee::Value(self.callback_value(arg), closure);
@@ -467,6 +518,9 @@ impl FnCx<'_, '_> {
         };
         if self.frameless() {
             let wrap = if discard { Wrap::Discard } else { Wrap::Call };
+            // Its rejections go into the `Promise<T>` member written in the function type, as
+            // below (#6186).
+            self.cx.fn_sites.async_args.push((span, span));
             return Some(self.immediate_wrapper(e, async_ty, (shape, &shape.same()), wrap, exp));
         }
         // It takes what the function type it stands for takes (`Self::open_executor`).

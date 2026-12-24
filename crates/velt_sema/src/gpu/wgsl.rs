@@ -3,8 +3,8 @@
 use velt_common::Span;
 
 use super::ir::{
-    Array, BinOp, Builtin, Const, Expr, Func, Item, Lit, Loop, Place, Stmt, StmtKind, Ty, UnOp,
-    VarId,
+    Array, BinOp, Builtin, Const, Expr, Func, Item, Lit, Loop, Place, Stmt, StmtKind, Struct, Ty,
+    UnOp, VarId,
 };
 use super::names::param_symbol;
 use super::target::{Names, Target, Text};
@@ -260,9 +260,19 @@ impl Target for Wgsl {
         WORDS.contains(&name) || USED.contains(&name)
     }
 
+    fn structure(&self, s: &Struct, name: &str, fields: &[String], names: &dyn Names) -> Text {
+        let mut out = Text::default();
+        out.line(0, &format!("struct {name} {{"), s.span);
+        for ((_, t), field) in s.fields.iter().zip(fields) {
+            out.line(1, &format!("{field}: {},", ty(*t, names)), s.span);
+        }
+        out.line(0, "}", s.span);
+        out
+    }
+
     fn constant(&self, c: &Const, name: &str) -> Text {
         let mut out = Text::default();
-        let ty = ty(c.ty);
+        let ty = number(c.ty);
         if !c.table {
             let value = c.values.first().map_or(String::new(), |v| lit(*v));
             out.line(0, &format!("const {name}: {ty} = {value};"), c.span);
@@ -299,16 +309,18 @@ impl Target for Wgsl {
         };
         let params: Vec<String> = (f.vars.iter().zip(vars).take(f.params))
             .map(|(v, name)| match v.mutable {
-                true => format!("{}: {}", param_symbol(name), ty(v.ty)),
-                false => format!("{name}: {}", ty(v.ty)),
+                true => format!("{}: {}", param_symbol(name), ty(v.ty, names)),
+                false => format!("{name}: {}", ty(v.ty, names)),
             })
             .collect();
-        let ret = f.ret.map_or(String::new(), |t| format!("-> {} ", ty(t)));
+        let ret = f
+            .ret
+            .map_or(String::new(), |t| format!("-> {} ", ty(t, names)));
         let head = format!("fn {name}({}) {ret}{{", params.join(", "));
         p.out.line(0, &head, f.span);
         for (v, name) in f.vars.iter().zip(vars).take(f.params) {
             if v.mutable {
-                let line = format!("var {name}: {} = {};", ty(v.ty), param_symbol(name));
+                let line = format!("var {name}: {} = {};", ty(v.ty, names), param_symbol(name));
                 p.out.line(1, &line, f.span);
             }
         }
@@ -316,7 +328,8 @@ impl Target for Wgsl {
         if let Some(t) = f.ret {
             if !returns(&f.body) {
                 // Never reached, as Velt checked, but the end of a function must be a `return`.
-                p.out.line(1, &format!("return {};", zero(t)), f.span);
+                p.out
+                    .line(1, &format!("return {};", zero(t, names)), f.span);
             }
         }
         p.out.line(0, "}", f.span);
@@ -324,21 +337,31 @@ impl Target for Wgsl {
     }
 }
 
-fn ty(t: Ty) -> &'static str {
+/// A type that is no struct.
+fn number(t: Ty) -> &'static str {
     match t {
         Ty::F32 => "f32",
         Ty::I32 => "i32",
         Ty::U32 => "u32",
         Ty::Bool => "bool",
+        Ty::Struct(_) => "",
     }
 }
 
-fn zero(t: Ty) -> &'static str {
+fn ty(t: Ty, names: &dyn Names) -> String {
     match t {
-        Ty::F32 => "0.0f",
-        Ty::I32 => "0i",
-        Ty::U32 => "0u",
-        Ty::Bool => "false",
+        Ty::Struct(s) => names.item(Item::Struct(s)),
+        t => number(t).into(),
+    }
+}
+
+fn zero(t: Ty, names: &dyn Names) -> String {
+    match t {
+        Ty::F32 => "0.0f".into(),
+        Ty::I32 => "0i".into(),
+        Ty::U32 => "0u".into(),
+        Ty::Bool => "false".into(),
+        Ty::Struct(_) => format!("{}()", ty(t, names)),
     }
 }
 
@@ -483,8 +506,12 @@ impl Printer<'_> {
                 let (a, b) = (self.side(*op, a, false), self.side(*op, b, true));
                 format!("{a} {} {b}", op_text(*op))
             }
-            Expr::Convert(t, x) => format!("{}({})", ty(*t), self.expr(x)),
-            Expr::Bits(t, x) => format!("bitcast<{}>({})", ty(*t), self.expr(x)),
+            Expr::Convert(t, x) => format!("{}({})", number(*t), self.expr(x)),
+            Expr::Bits(t, x) => format!("bitcast<{}>({})", number(*t), self.expr(x)),
+            Expr::Make(s, xs) => {
+                format!("{}({})", self.names.item(Item::Struct(*s)), self.list(xs))
+            }
+            Expr::Field(x, s, k) => format!("{}.{}", self.expr(x), self.names.field(*s, *k)),
             Expr::Select(xs) => {
                 let [cond, then, els] = &**xs;
                 format!("select({})", self.list([els, then, cond]))
@@ -577,7 +604,7 @@ impl Printer<'_> {
                 let word = if var.mutable { "var" } else { "let" };
                 let init = init.as_ref().map(|e| format!(" = {}", self.expr(e)));
                 let init = init.unwrap_or_default();
-                format!("{word} {}: {}{init}", self.var(*v), ty(var.ty))
+                format!("{word} {}: {}{init}", self.var(*v), ty(var.ty, self.names))
             }
             StmtKind::Assign(place, op, e) => {
                 let place = match place {
