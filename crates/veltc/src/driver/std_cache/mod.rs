@@ -22,6 +22,7 @@
 //! cannot be compiled on its own, the build optimizes the program as it was before `split`, with
 //! no std objects: the cache costs speed, never correctness.
 
+pub(in crate::driver) mod asked;
 mod compile;
 mod key;
 mod no_inline;

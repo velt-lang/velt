@@ -19,6 +19,7 @@ mod abi;
 mod adapters;
 mod address_thunk;
 mod adt;
+mod anon_recursive;
 mod any;
 mod any_added_props;
 mod any_args;
@@ -50,6 +51,7 @@ mod any_index_match;
 mod any_keys;
 mod any_known_source;
 mod any_length;
+mod any_literal;
 mod any_member;
 mod any_not_fn;
 mod any_nullish;
@@ -82,6 +84,7 @@ mod assign_target;
 mod async_context;
 mod async_fn;
 mod atomic;
+mod atomic_held;
 mod atomic_ref;
 mod atomic_str;
 mod attempt;
@@ -98,6 +101,7 @@ pub use boxing::CountedSeed;
 pub use kept::{Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
+pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
 mod c_call;
 mod c_callback;
 mod c_export;
@@ -152,7 +156,9 @@ mod foreign;
 mod frame_envs;
 mod keep_pretest;
 mod known_calls;
+mod lent_read;
 mod lent_variant;
+mod loop_cells;
 mod loop_element;
 mod lower_profile;
 mod moved_args;
@@ -162,6 +168,7 @@ mod never_receiver;
 mod ptr_memory;
 mod raw_memory;
 mod sched;
+mod scope_stores;
 mod slot;
 mod state;
 use state::{DropEntry, LInfo, LState, Scope, ScopeKind};
@@ -179,6 +186,7 @@ mod generic_lock_store;
 mod glue;
 mod half;
 mod hand_result;
+mod held_order;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
@@ -206,6 +214,7 @@ mod math;
 mod module_lock;
 mod module_state;
 mod narrowed_paths;
+mod numbering;
 mod operand;
 mod ops;
 mod option_text;
@@ -215,6 +224,7 @@ mod pattern;
 mod place;
 mod program;
 mod proxy_apply;
+mod proxy_array;
 mod proxy_call;
 mod proxy_close;
 mod proxy_member_call;
@@ -227,6 +237,7 @@ mod proxy_write;
 mod quiet;
 mod rc;
 mod receiver;
+mod record;
 mod record_routed;
 mod record_shaped;
 mod record_view;
@@ -235,11 +246,13 @@ mod record_view_drop;
 mod record_view_own;
 mod reg_args;
 mod replaceable;
+mod rest_tuple_args;
 mod rest_tuple_params;
 mod ret_abi;
 mod rt;
 mod rw_calls;
 mod same;
+mod saturated_int;
 mod scalar_ty;
 mod sequence;
 mod set_identity;
@@ -247,6 +260,7 @@ mod shape;
 mod share;
 mod simd;
 mod spread_object;
+mod spread_source;
 mod spread_update;
 mod spread_word;
 mod srcloc;
@@ -255,6 +269,7 @@ mod static_atomic;
 mod std_defs;
 mod stdout;
 mod stmt;
+mod str_box;
 mod str_data;
 mod strbuf;
 mod stringify;
@@ -267,6 +282,7 @@ mod template;
 mod this_fn;
 mod thread_local;
 mod track_caller;
+mod tracked;
 mod transfer;
 mod transfer_map;
 mod truthy;
@@ -391,6 +407,8 @@ struct FnLower<'c, 'h> {
     unset_exempt: Option<velt_common::Span>,
     /// The locals this function's code may change (frozen.rs `changed_locals`), once asked.
     changed: Option<FxHashSet<LocalId>>,
+    /// What the scopes of the variables that read a field write (scope_stores.rs), once asked.
+    scope_stores: Option<scope_stores::ScopeStores>,
     /// Function params of a `Work::Frozen` instance given closure literals: their code
     /// (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
@@ -474,12 +492,17 @@ struct FnLower<'c, 'h> {
     /// The next promise conversion lowered is an operand's before a later one that awaits: its
     /// wrapper awaits a view of the promise (async_fn/widen.rs, all_early.rs `converted_early`).
     view_widen: bool,
+    /// The last argument of the call lowered next is a generic rest's tuple, passed as its
+    /// elements (`rest_tuple_args.rs`).
+    spread_last: bool,
     /// While lowering a stabilized borrow (stabilize.rs): every counted object a place
     /// projection goes through is retained until the end of the statement.
     retain_hops: bool,
     /// Elements of arrays borrowed in place by the arguments being lowered when the array has
     /// no other reference: checked again just before the call (stabilize.rs).
     pending_borrows: Vec<stabilize::PendingBorrow>,
+    /// Atomics whose address waits for the other arguments of their operation (atomic_held.rs).
+    held_atomics: Vec<atomic_held::HeldAtomic>,
     /// While binding a pattern inside a counted value: owned bindings take shares (pattern.rs).
     share_binds: bool,
     /// Set by `consume_read` for the `consume` it calls: the new owner only reads the value, so
@@ -540,6 +563,13 @@ struct FnLower<'c, 'h> {
     init_stack: Vec<TyId>,
     /// Closures of this body only ever called here: their envs live in the frame (frame_envs.rs).
     frame_closures: FxHashSet<DefId>,
+    /// The variables the closures made so far may assign outside a cell (assign_target.rs).
+    closure_written: FxHashSet<LocalId>,
+    /// The variables whose replacement an assignment that runs now asks for, each with what is set
+    /// then (assign_target.rs `Pinned::Replaced`).
+    replacing: Vec<(LocalId, Local)>,
+    /// The `const`s that hold a closure made in this function (write_effects.rs).
+    const_closures: FxHashMap<LocalId, DefId>,
     /// `Intrinsic::ClosureSibling` locals only ever called: calls go straight to the member
     /// (frame_envs.rs).
     direct_siblings: FxHashMap<LocalId, DefId>,
@@ -570,6 +600,12 @@ struct FnLower<'c, 'h> {
     /// The body of a function of a user module or of std/proxy: its operations on `any` throw
     /// what a proxy's trap throws, as velt_sema counts them (proxy_throws.rs).
     proxy_routes: bool,
+    /// The spread sources whose key order was read early (held_order.rs).
+    held_orders: Vec<held_order::HeldOrder>,
+    /// How the spread source the next statement declares is read (spread_source.rs).
+    spread_reads: Option<velt_sema::spread_sources::Reads>,
+    /// The spreads' source variables declared so far.
+    spread_vars: Vec<spread_source::SourceVar>,
     /// The body of a function of a user module or of a standard library module that calls
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
@@ -588,6 +624,8 @@ struct FnLower<'c, 'h> {
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
+    /// The `for (let …)` loops around the code (loop_cells.rs).
+    for_heads: Vec<velt_sema::for_head::ForHead>,
     /// The object the target being formed again lies in, read before the right-hand side, by the
     /// address of its HIR expression (assign_target.rs `place_after`).
     pinned_base: Option<(usize, Place)>,
@@ -598,6 +636,9 @@ struct FnLower<'c, 'h> {
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
     /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    /// Converting the members of an object copied into another layout (`any_object_fill`): no
+    /// value is a union of number literals' (`any_holds_literal_member`).
+    copied_members: bool,
     /// The element of the innermost loop over a shared array its conversion may take
     /// (loop_element.rs).
     element: Option<loop_element::Element>,

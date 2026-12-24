@@ -164,11 +164,10 @@ pub enum Intrinsic {
     /// or assigned to one (`delete o.a`): the field is absent (`null`, its presence flag clear)
     FieldAbsent,
     /// `(field: borrow T | null) -> bool`, `field` a `Field` place of a `presence` field: whether
-    /// it is present (written, or given in the literal that made the object)
+    /// it is present (written, or given in its literal; `crate::spread_sources`: a proxy's key).
     FieldPresent,
-    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of
-    /// a value made before, `v` with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's
-    /// checked writes throw (#2623)
+    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of a
+    /// value made before, its frozen mark set (`RC_FROZEN`): its type's checked writes throw (#2623)
     Freeze,
     /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, a freezable value's or array's mark (#3513);
     /// true for a primitive and for a frozen literal's type (readonly fields), else false (#2623)
@@ -199,7 +198,7 @@ pub enum Intrinsic {
     /// std only (std/prelude/array.velt): `mayAlias<T>(value: borrow T) -> bool`, a constant: can a
     /// value of type `T` that a call borrows be reached through another reference while the call
     /// runs (lowering counts the type, or borrows values of it inside counted objects)? Only then
-    /// can a callback change it. The value is not evaluated.
+    /// can a callback change it; a frozen value never changes. The value is not evaluated.
     MayAlias,
     /// std only: `isUnique<T>(value: borrow T) -> bool` (hir_encodings.md "Sharing").
     IsUnique,

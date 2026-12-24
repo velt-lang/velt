@@ -40,7 +40,7 @@ function envPairs(env: Map<string, string> | null | undefined): string[] {
 
 export function specOf(
   program: string,
-  args: string[],
+  args: readonly string[],
   cwd: string | null | undefined,
   env: Map<string, string> | null | undefined,
   clearEnv: bool,
@@ -48,7 +48,7 @@ export function specOf(
 ): CommandSpec {
   return {
     program: program.clone(),
-    args: args.clone(),
+    args: (args as string[]).clone(),
     cwd: cwd ?? "",
     env: envPairs(env),
     stdio: stdio,

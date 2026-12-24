@@ -2,7 +2,7 @@
 //! for a closure's earlier sites the types TypeScript lets it be stored into.
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{AdtKind, TyId, TyKind};
 
 impl Ctx<'_> {
     /// Can a value of `used` have been typed by site type `g`: equal, with `g`'s type
@@ -53,11 +53,8 @@ impl Ctx<'_> {
             {
                 self.generator_site_matches(g, used, m) == Some(true)
             }
-            (TyKind::Adt(d, _), TyKind::Adt(e, _)) if open && d != e => {
-                let (Some(gs), Some(us)) = (self.union_parts(g), self.union_parts(used)) else {
-                    return false;
-                };
-                us.iter().all(|u| gs.iter().any(|g| m(*g, *u)))
+            (TyKind::Adt(d, _), TyKind::Adt(e, _)) if d != e => {
+                self.unions_match(g, used, m) || self.objects_match(g, used, m)
             }
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) | (TyKind::Dyn(d, xs), TyKind::Dyn(e, ys)) => {
                 d == e && all(xs, ys)
@@ -70,6 +67,32 @@ impl Ctx<'_> {
             (TyKind::Tuple(xs), TyKind::Tuple(ys)) => all(xs, ys),
             _ => false,
         }
+    }
+
+    /// Is union `used` an instance of union `g` written with type parameters (`T | Promise<T>`,
+    /// also through an alias), which is a type of its own? Each member of `g` but a bare type
+    /// parameter is one of `used`'s, and each of `used`'s one of `g`'s.
+    fn unions_match(&self, g: TyId, used: TyId, m: impl Fn(TyId, TyId) -> bool) -> bool {
+        let (Some(gs), Some(us)) = (self.union_parts(g), self.union_parts(used)) else {
+            return false;
+        };
+        let bare = |t: TyId| matches!(self.ty.kind(t), TyKind::Param(_));
+        us.iter().all(|u| gs.iter().any(|g| m(*g, *u)))
+            && gs.iter().all(|g| bare(*g) || us.iter().any(|u| m(*g, *u)))
+    }
+
+    /// Is object type `used` an instance of object type `g` written with type parameters
+    /// (`{ v: T }`), which is a type of its own: the same fields, each of a type `g`'s matches?
+    fn objects_match(&self, g: TyId, used: TyId, m: impl Fn(TyId, TyId) -> bool) -> bool {
+        let fields = |t: TyId| match self.ty.kind(t) {
+            TyKind::Adt(d, _) => self.adt(*d).filter(|a| a.kind == AdtKind::Anon),
+            _ => None,
+        };
+        let (Some(a), Some(b)) = (fields(g), fields(used)) else {
+            return false;
+        };
+        a.fields.len() == b.fields.len()
+            && (a.fields.iter().zip(&b.fields)).all(|(x, y)| x.name == y.name && m(x.ty, y.ty))
     }
 
     /// The members of union `t` as its definition has them: its own type parameters, where its
