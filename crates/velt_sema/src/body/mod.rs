@@ -450,6 +450,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Reads that need the payload of a narrowed module variable, field path or checked copy:
     /// receivers, callees, operands of arithmetic and comparisons, spreads (`global_narrow`).
     pub payload_spans: Vec<Span>,
+    /// The objects of member reads and calls every member of their union has alike
+    /// (`global_narrow::member_receiver`).
+    pub shared_receivers: Vec<Span>,
     /// Reads whose value is used as it is (`"a" + x`): not taken as a payload.
     pub as_is_spans: Vec<Span>,
     /// A field read that is the operand of a type test (`typeof o.f`, `o.f instanceof C`,
@@ -692,6 +695,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             cast_member_test: None,
             cast_member_numbers: vec![],
             payload_spans: vec![],
+            shared_receivers: vec![],
             as_is_spans: vec![],
             field_test: None,
             field_retag: false,
