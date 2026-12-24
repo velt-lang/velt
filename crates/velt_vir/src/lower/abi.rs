@@ -112,6 +112,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             init_locals: None,
             ctor_self: None,
             init_stack: vec![],
+            raising: false,
             frame_closures: FxHashSet::default(),
             closure_written: FxHashSet::default(),
             replacing: vec![],
@@ -176,6 +177,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             | Work::ReadOwn(w)
             | Work::ByMode(w)
             | Work::Deferred(w) => Self::build_work(cx, w),
+            Work::Raising(w) => {
+                cx.raising_instance = true;
+                let mut f = Self::build_work(cx, w);
+                // As `_K` / `_R` (program.rs): no other version has it.
+                f.symbol.push_str("_T");
+                f
+            }
             Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[]),
             Work::Tracked(def, targs, at) => Self::lower_fn(cx, *def, targs, Some(*at), 0, &[]),
             Work::Frozen(def, targs, mask, at, fns) => {
@@ -282,9 +290,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if f.is_async {
             return Self::build_async_new(cx, def, targs);
         }
+        let raising = std::mem::take(&mut cx.raising_instance);
         let instance = (f.captures.is_empty()).then(|| cx.callee_id(def, targs));
         let mut lw = FnLower::bare(cx, targs.to_vec());
         lw.instance = instance;
+        lw.raising = raising;
         // The prologue (binding params and captures, copying modified params, making cells) has
         // no source location: a debugger stopping at a function's first located code finds its
         // params and captures bound. `lower_body` locates the code from there on.
@@ -297,7 +307,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         });
         let ret = lw.sub(f.ret);
         lw.ret_ty = Some(ret);
-        lw.throws = lw.cx.fn_throws(f, targs);
+        lw.throws = match raising {
+            true => lw.cx.raising_throws(def, targs),
+            false => lw.cx.fn_throws(f, targs),
+        };
         lw.ctor_self = lw.ctor_class(def, f);
         lw.epoch_exempt = f.name.starts_with(super::epoch_sections::EPOCH_MODULE);
         lw.in_reflect = f

@@ -183,6 +183,8 @@ impl<'p> Hashing<'p> {
         }
         let sig = (self.ty(*ret), self.opt_ty(*throws), self.opt_ty(*self_ty));
         sig.hash(&mut s);
+        // The error type of its instance a `catch` takes a `TypeError` of (`throws/raising.rs`).
+        self.opt_ty(p.raisers.get(&d).copied()).hash(&mut s);
         let changes_held = p.changes_held.contains(&d);
         // Lowering reads `runs_code` only for a param a hook may write (velt_vir param_attrs.rs
         // `code_may_write`): elsewhere a call of code not known here moves no hash.

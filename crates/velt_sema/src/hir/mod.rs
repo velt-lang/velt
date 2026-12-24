@@ -30,6 +30,7 @@
 
 mod const_array;
 mod decorators;
+mod enums;
 mod extern_fn;
 mod fields;
 mod fresh;
@@ -54,6 +55,7 @@ use velt_common::Span;
 
 pub use const_array::{ConstArray, ConstElem};
 pub use decorators::{CExport, ConstTree, Decorator, DecoratorTarget};
+pub use enums::{EnumDef, VariantDef};
 pub use extern_fn::{CImport, CTy, ExternFnDef, HostImport, HostTy};
 pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
 pub use fresh::{FnShape, FnWrapped, FreshClosure};
@@ -285,6 +287,11 @@ pub struct Program {
     /// converts to `any` a function that throws (hir_encodings.md "Member reads and calls").
     /// The member slots then return status 4 with the function's error, boxed, in `*out`.
     pub any_calls_throw: bool,
+    /// The program's functions that may raise a `TypeError` of Velt's own checks, themselves or
+    /// in a function they call (velt_sema `throws/raising.rs`), each with the error type of its
+    /// instance that throws it: called where a `catch` takes one (velt_vir `any_not_fn.rs`).
+    /// Additive (#5594).
+    pub raisers: HashMap<DefId, TyId>,
     /// A user body counts a typed proxy's field read or write as throwing what its trap throws
     /// (#4396, velt_sema `FnCx::proxy_field_src`): velt_vir then routes those reads' and writes'
     /// errors (`lower/proxy_routed.rs`). Never in a program whose proxies all have an empty
@@ -583,29 +590,6 @@ pub struct InterfaceMethodDef {
     /// `next(): IteratorResult<T> throws E`): substituted with the `Dyn`'s type args. `None`
     /// for a promise slot or one that cannot throw.
     pub throws: Option<TyId>,
-}
-
-#[derive(Clone, Debug)]
-pub struct VariantDef {
-    pub name: String,
-    pub payload: Vec<TyId>,
-    pub discriminant: i64,
-    /// String enum member (`Up = "UP"`): its string value (printed, `JSON.stringify`d and
-    /// converted to `string` instead of the discriminant).
-    pub str_value: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-pub struct EnumDef {
-    pub name: String,
-    pub generics: u32,
-    pub variants: Vec<VariantDef>,
-    pub is_copy: bool,
-    /// Compiler-generated union type `A | B | ...` (see hir_encodings.md "Union types"): one
-    /// variant per member with that member as its single payload; printing, `ToString` and
-    /// `JSON.stringify` show the active member's value.
-    pub is_union: bool,
-    pub span: Span,
 }
 
 #[derive(Clone, Copy, Debug)]

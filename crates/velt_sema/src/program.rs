@@ -121,6 +121,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         generator_throw,
         nothing_slots,
         any_calls_throw,
+        raisers,
         proxy_field_errors,
         any_generators,
         closes_delegates,
@@ -189,6 +190,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
             "any_calls_throw",
             one((any_calls_throw, proxy_field_errors)),
         ),
+        ("raisers", set(raisers)),
         ("any_generators", one(any_generators)),
         ("closes_delegates", one(closes_delegates)),
         ("upcasts", set(upcasts)),
@@ -255,6 +257,7 @@ fn build(
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
+    let raisers = cx.raisers();
     let c_callbacks = c_callbacks(&cx);
     let code_written = crate::ownership::code_written(&cx);
     let (extra_keys, extra_sources) = crate::extra_keys::program_types(&mut cx, &hooks_demanded);
@@ -338,6 +341,7 @@ fn build(
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
         any_calls_throw,
+        raisers: raisers.into_iter().collect(),
         proxy_field_errors,
         any_generators,
         closes_delegates,

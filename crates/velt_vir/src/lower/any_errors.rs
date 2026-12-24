@@ -17,6 +17,8 @@ pub(super) struct CastFail {
     /// While the key of a lookup is converted (any_ready.rs `any_lookup`): the depth of its
     /// scopes and the block a key that doesn't convert goes to, with no error.
     pub miss: Option<(usize, vir::BlockId)>,
+    /// In `Glue::AnyUnboxTryLazy`: a view it makes is read as it is used (`views_checked`).
+    pub lazy: bool,
     /// The function's one `any` local a failed conversion's message is put in, and the block
     /// throwing it at each `try` (its scope's depth and handler): one throw per `try`, not one
     /// per conversion site (`throw_cast_error`).
@@ -356,6 +358,17 @@ impl FnLower<'_, '_> {
         self.emit_drops_from(depth);
         self.goto(miss);
         true
+    }
+
+    /// Is a view a conversion makes (of an array, a record) checked whole there: where a `catch`
+    /// of this function takes the conversion's error, past which a read of the view would stop
+    /// the program (#5294)? Not where a caller's does: converting reads nothing in JavaScript,
+    /// and a proxy's traps would show it.
+    pub(super) fn views_checked(&mut self) -> bool {
+        match self.cast_fail.msg {
+            Some(_) => !self.cast_fail.lazy,
+            None => self.catch_around().is_some() && self.routes_type_error(),
+        }
     }
 
     /// [`cast_failed`](Self::cast_failed) where [`cast_error_caught`](Self::cast_error_caught),

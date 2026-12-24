@@ -574,6 +574,8 @@ struct FnLower<'c, 'h> {
     /// Classes whose initializers a `new` is inlining here (ctor_init.rs): a `new` of one of
     /// them inside them calls an out-of-line initializer function instead.
     init_stack: Vec<TyId>,
+    /// An instance that throws the `TypeError`s of Velt's own checks out of it (`Work::Raising`).
+    raising: bool,
     /// Closures of this body only ever called here: their envs live in the frame (frame_envs.rs).
     frame_closures: FxHashSet<DefId>,
     /// The variables the closures made so far may assign outside a cell (assign_target.rs).

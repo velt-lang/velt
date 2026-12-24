@@ -270,6 +270,8 @@ pub(super) struct Cx<'h> {
     pub(super) generated_canon: Option<FxHashMap<(DefId, Vec<TyId>), DefId>>,
     /// The function whose instance is being built (for `nothing_clashes`).
     pub(super) cur_def: Option<DefId>,
+    /// The next function built is a `Work::Raising` one.
+    pub(super) raising_instance: bool,
     /// The read mode of the function being built (`Work::Checked`, `Work::Read`).
     pub(super) cur_mode: LkMode,
     /// Whether the function being built is a `Work::ReadOwn`, and one in a `Work::Deferred`.

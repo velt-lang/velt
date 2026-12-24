@@ -11,7 +11,7 @@
 
 use velt_sema::hir::{self, DefId, TyId};
 
-use super::{FnLower, ScopeKind};
+use super::FnLower;
 use crate::vir::Operand;
 
 impl FnLower<'_, '_> {
@@ -32,24 +32,11 @@ impl FnLower<'_, '_> {
         let throws = self.cx.call_sig(self.cx.fn_def(v)).1?;
         let refuses = velt_common::std_hooks::refused_trap(name).is_some();
         let leaves = || self.leaves_with_faults().filter(|_| refuses);
-        let to = self.innermost_catch().unwrap_or_else(leaves)?;
+        let to = self.catch_around().unwrap_or_else(leaves)?;
         if !self.takes_error(to, throws) || !self.same_modes(def, v) {
             return None;
         }
         Some(self.call_def(v, targs.to_vec(), vec![], args))
-    }
-
-    /// The error type of the innermost `catch` of this function around this point (`finally`
-    /// blocks see the scopes their edge leaves out, `type_error_routed`'s search); `Some(None)`: one
-    /// that takes nothing, `None`: none.
-    fn innermost_catch(&self) -> Option<Option<TyId>> {
-        let scopes = self.scopes.iter().enumerate().rev();
-        let mut inside = scopes.filter(|(i, _)| !self.left_by_edge(*i));
-        inside.find_map(|(_, s)| match &s.kind {
-            ScopeKind::Try { ty, .. } => Some(Some(*ty)),
-            ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
-            _ => None,
-        })
     }
 
     /// Do functions `a` and `b` take their parameters the same ways (the hook table holds both

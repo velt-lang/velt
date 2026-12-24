@@ -238,6 +238,9 @@ pub(crate) enum Glue {
     /// `(any, up) -> ok`: does the element type take each element of the array, or entry of the
     /// object, the `any` at `any` holds (any_fits.rs)? `up`: the calls it is asked from.
     AnyItemsFit,
+    /// `AnyUnboxTry` for the `catch` of a function further out: a view it makes is not checked
+    /// whole (any_errors.rs `views_checked`).
+    AnyUnboxTryLazy,
     JsText,
     ViewDrop,
     MirrorDrop,
@@ -350,6 +353,7 @@ impl Glue {
             Glue::AnyUnbox => "anyunbox",
             Glue::AnyUnboxTry => "anyunboxtry",
             Glue::AnyItemsFit => "anyitemsfit",
+            Glue::AnyUnboxTryLazy => "anyunboxtrylazy",
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
@@ -435,7 +439,7 @@ impl Glue {
             // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
             Glue::AnyUnbox => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
             // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
-            Glue::AnyUnboxTry => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
+            Glue::AnyUnboxTry | Glue::AnyUnboxTryLazy => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
@@ -544,7 +548,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty),
-            Glue::AnyUnboxTry => lw.any_unbox_try_body(&args, ty),
+            Glue::AnyUnboxTry | Glue::AnyUnboxTryLazy => {
+                lw.cast_fail.lazy = g == Glue::AnyUnboxTryLazy;
+                lw.any_unbox_try_body(&args, ty)
+            }
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
@@ -579,7 +586,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // Its failures return to the caller rather than stop: inlined, its slow path would sit
         // in the caller's hot code, as `AnyUnbox`'s doesn't (#4712).
-        if matches!(g, Glue::AnyUnboxTry) {
+        if matches!(g, Glue::AnyUnboxTry | Glue::AnyUnboxTryLazy) {
             f.inline = vir::Inline::Never;
         }
         // Runs for a proxy alone, out of the code that spreads a plain object (#5711).
