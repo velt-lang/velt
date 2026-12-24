@@ -137,8 +137,9 @@ pub(super) fn assigns_local(e: &hir::Expr, l: hir::LocalId) -> bool {
 
 /// Does `f` hold for an operand of `e`, for the shapes whose operands are all the evaluation
 /// does ([`may_move_local`](FnLower::may_move_local), [`assigns_local`]): unary and binary
-/// operators, casts and wraps, field and index reads, conditionals, array literals and calls
-/// (their arguments, and the function value of an indirect call)? `None` for any other shape.
+/// operators, casts and wraps, field and index reads, conditionals, literals of arrays, objects,
+/// tuples and variants, and calls and constructor calls (their arguments, and the function value
+/// of an indirect call)? `None` for any other shape.
 pub(super) fn any_operand(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr) -> bool) -> Option<bool> {
     use hir::ExprKind as K;
     Some(match &e.kind {
@@ -156,7 +157,11 @@ pub(super) fn any_operand(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr) -> bool) 
         K::Call { callee, args } => {
             args.iter().any(&mut *f) || matches!(callee, hir::Callee::Indirect(c) if f(c))
         }
-        K::ArrayLit(xs) => xs.iter().any(f),
+        K::ArrayLit(xs)
+        | K::Tuple(xs)
+        | K::AdtLit { fields: xs, .. }
+        | K::Variant { args: xs, .. }
+        | K::New { args: xs, .. } => xs.iter().any(f),
         K::ConstArray(c) => c.elem_exprs(e.span.file).any(|x| f(&x)),
         _ => return None,
     })
