@@ -341,8 +341,9 @@ pub(crate) struct Ctx<'m> {
     /// unions are the spellings `union_written` prefers to a body's own types.
     pub decl_spelling: u32,
     pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
-    /// The object types and unions in those, as they are written there.
-    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, std::rc::Rc<str>>>,
+    pub(crate) open_unions: crate::recursive_unions::open_unions::OpenUnions,
+    /// The object types and unions in those, as they are written there, and the parts each has.
+    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, (std::rc::Rc<str>, u32)>>,
     pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,
     /// and its union at each list of arguments.
