@@ -140,6 +140,47 @@ impl Cx<'_> {
 }
 
 impl crate::lower::FnLower<'_, '_> {
+    /// Before statement `s`, with `rest` left of its block: `const p = Promise.all(xs)` whose next
+    /// statement awaits `p`, its last use (`await p`, `const l = await p`, `return await p`), is
+    /// left unstarted, as in `await Promise.all(xs)`. Nothing runs in between and nobody else
+    /// holds it, so only its cost tells the difference (kept.rs).
+    pub(in crate::lower) fn note_awaited_join(
+        &mut self,
+        s: &hir::Stmt,
+        rest: (&[hir::Stmt], Option<&hir::Expr>),
+    ) {
+        use hir::StmtKind as S;
+        let S::Let {
+            local,
+            init: Some(e),
+        } = &s.kind
+        else {
+            return;
+        };
+        let join = matches!(
+            &e.kind,
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseAll),
+                ..
+            }
+        );
+        let next = match rest {
+            ([next, ..], _) => match &next.kind {
+                S::Let { init: Some(e), .. } | S::Expr(e) | S::Return(Some(e)) => e,
+                _ => return,
+            },
+            ([], Some(v)) => v,
+            _ => return,
+        };
+        let hir::ExprKind::Await(p) = &next.kind else {
+            return;
+        };
+        let last = matches!(p.kind, hir::ExprKind::Local(l, hir::UseMode::Move) if l == *local);
+        if join && last && !self.info[local.0 as usize].cell {
+            self.lazy_call = true;
+        }
+    }
+
     /// Whether returned value `v` is one of this function's lazy returns (module docs).
     pub(in crate::lower) fn lazy_return(&self, v: &hir::Expr) -> bool {
         self.lazy_returns.iter().any(|&p| std::ptr::eq(p, v))

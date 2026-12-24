@@ -640,8 +640,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lazy_return {
                 self.lazy_call = true;
             }
-            self.note_spread_reads(s, (&block.stmts[i + 1..], block.value.as_deref()));
+            let rest = (&block.stmts[i + 1..], block.value.as_deref());
+            self.note_spread_reads(s, rest);
+            self.note_awaited_join(s, rest);
             self.stmt(s);
+            self.lazy_call = false;
             if unit_super == Some(i) {
                 self.unit_super_inits();
             }
