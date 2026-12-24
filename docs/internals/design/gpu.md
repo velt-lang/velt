@@ -748,10 +748,13 @@ function corner(mesh: readonly Vertex[], view: Mat4f, @index i: u32): Corner { â
 @gpu
 function shade(from: Corner, albedo: Texture2D, smooth: Sampler): Vec4f { â€¦ }
 
-const passed = gpuPassed(gpuCode(corner).result, {
-  builtins: { place: "position" },
-  mix: { normal: "perspective, centroid" },
-});
+const { result } = gpuCode(corner);
+if (result != null) { // it isn't `void`
+  const passed = gpuPassed(result, {
+    builtins: { place: "position" },
+    mix: { normal: "perspective, centroid" },
+  });
+}
 ```
 
 ```wgsl
@@ -779,7 +782,9 @@ fn gpu_pixels(gpu_in: gpu_Passed) -> @location(0) vec4<f32> {
   struct. `locations` says how many there are; a device promises 16.
 - **Which field is the position**, a sample mask or a depth, and how a field is mixed between corners, is
   the library's rule, told by the fields' names. A name the struct doesn't have throws, so that a
-  misspelt one isn't left out in silence. Whole numbers are never mixed (`flat`).
+  misspelt one isn't left out in silence. Whole numbers are never mixed (`flat`): the rule of a struct
+  is for each `f32` in it, and one for a field without any throws, as does a builtin for a matrix or a
+  struct.
 - A `bool` in the struct is an error that says `u32`, as in the uniform block.
 - `GpuField.symbol` is a field's name in the text, which differs where WGSL keeps the name.
 
