@@ -1,0 +1,189 @@
+// A bare `return;`, and the end of a body, give `undefined` where the result is `unknown` or `any` (#6047).
+type H = (e: number) => unknown;
+
+const hs: H[] = [];
+
+function on(h: H): void {
+  hs.push(h);
+}
+
+on((e) => {
+  if (e > 1) {
+    return;
+  }
+  return e;
+});
+on((e) => {
+  if (e > 1) {
+    return e;
+  }
+});
+on((e) => {
+  if (e > 1) {
+    return;
+  }
+  console.log("ran", e);
+});
+on(() => {});
+on(async (e) => {
+  if (e > 1) {
+    return;
+  }
+  return e;
+});
+for (const h of hs) {
+  const r = h(1);
+  const s = h(2);
+  console.log(r instanceof Promise ? "p" : r, s instanceof Promise ? "p" : s, s === undefined);
+}
+const an: (e: number) => any = (e) => {
+  if (e > 1) {
+    return;
+  }
+  return "x";
+};
+console.log(an(1), an(2));
+
+function decl(e: number): unknown {
+  if (e > 1) {
+    return;
+  }
+  return e;
+}
+
+console.log(decl(1), decl(2));
+
+function decl2(e: number): any {
+  if (e > 1) {
+    return;
+  }
+  return e;
+}
+
+console.log(decl2(1), decl2(2));
+
+class Cc {
+  m(e: number): unknown {
+    if (e > 1) {
+      return;
+    }
+    return e;
+  }
+  h: H = (e) => {
+    if (e > 1) {
+      return;
+    }
+    return [e];
+  };
+}
+
+const cc = new Cc();
+console.log(cc.m(1), cc.m(2), cc.h(1), cc.h(2));
+const v = (): void => {};
+const w: () => unknown = v;
+console.log(w());
+const w2: () => unknown = () => v();
+console.log(w2(), w2() === undefined);
+
+function vf(): void {}
+
+const o: { f: () => unknown; g(): any } = {
+  f: vf,
+  g() {
+    return;
+  },
+};
+console.log(o.f(), o.g());
+
+function call(f: (x: string) => unknown): unknown {
+  return f("q");
+}
+
+console.log(
+  call((x) => {
+    if (x) {
+      return;
+    }
+    return 1;
+  }),
+  call(vf),
+  call((x) => vf()),
+);
+
+async function au(e: number): Promise<unknown> {
+  if (e > 1) {
+    return;
+  }
+  return e;
+}
+
+console.log(await au(1), await au(2));
+const fe: H = function (e) {
+  if (e > 1) {
+    return;
+  }
+  return e;
+};
+console.log(fe(1), fe(2));
+
+// Ends without a value.
+function a(e: number): unknown {
+  if (e > 1) {
+    return 1;
+  }
+}
+
+const c = (e: number): unknown => {
+  if (e > 1) {
+    return 1;
+  }
+};
+
+function f(e: number): unknown {
+  if (e > 1) {
+    return;
+  }
+}
+
+class K {
+  m(e: number): unknown {
+    if (e > 1) {
+      return 2;
+    }
+  }
+  get g(): unknown {
+    if (this) {
+      return;
+    }
+  }
+}
+
+async function g(e: number): Promise<unknown> {
+  if (e > 1) {
+    return 1;
+  }
+}
+
+console.log(
+  a(1),
+  a(2),
+  c(1),
+  c(2),
+  f(1),
+  new K().m(1),
+  new K().m(2),
+  new K().g,
+  await g(1),
+  await g(2),
+);
+// First seen as an argument.
+const steps = { run: (n: number): number => [n].map(step).length };
+
+function step(n: number): unknown {
+  if (n > 1) {
+    return;
+  }
+  return "one";
+}
+
+console.log(steps.run(1), step(1), step(2), step(2) === undefined);
