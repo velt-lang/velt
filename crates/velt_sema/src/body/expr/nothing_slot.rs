@@ -281,6 +281,7 @@ impl FnCx<'_, '_> {
         f: impl FnOnce(&mut Self, hir::Expr) -> hir::Expr,
     ) -> hir::Expr {
         self.chain_nothing = self.undefined_fits(exp, span);
+        self.index_reads.chain = self.takes_undefined(exp, span);
         self.optional_chain(object, span, f)
     }
 
@@ -315,9 +316,6 @@ impl FnCx<'_, '_> {
         e: &ast::Expr,
         check: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        if !self.uses_proxy() {
-            return check(self);
-        }
         // The chains the value may come from (`x ?? a?.v`, `c ? a?.v : 1`) take it too.
         let mark = self.flow_spans.len();
         flow_leaves(e, &mut self.flow_spans);
@@ -352,16 +350,15 @@ impl FnCx<'_, '_> {
     /// Only a program that has loaded `Proxy` can hold a view; any other keeps the chain's own
     /// type, and its code, everywhere.
     pub(super) fn undefined_fits(&self, exp: Option<TyId>, span: Span) -> bool {
-        if !self.uses_proxy() {
-            return false;
-        }
+        self.uses_proxy() && self.takes_undefined(exp, span)
+    }
+
+    /// [`undefined_fits`](Self::undefined_fits) in any program.
+    pub(super) fn takes_undefined(&self, exp: Option<TyId>, span: Span) -> bool {
         self.test_span == Some(span)
             || self.chain_span == Some(span)
             || self.flow_spans.contains(&span)
-            || exp.is_some_and(|t| {
-                self.cx.dynamic(t).is_some()
-                    || self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
-            })
+            || exp.is_some_and(|t| self.takes_nothing(t))
     }
 
     /// `s?.rest` (`f` makes `rest`) of an `s` whose type has no nothing but may hold a view of
