@@ -23,11 +23,15 @@ export class Error {
   /** What went wrong, for people. */
   message: string;
 
-  // `name`, kept out of what `console.log` and `JSON.stringify` show (as in Node, where it is
+  // `name`, kept out of what `console.log` shows (as in Node, where it is
   // on the prototype unless assigned, and then shown by the stack's first line). The built-in
   // subclasses keep their own (`TypeError`'s "TypeError"): a constructor never assigns `name`
   // through the accessor, which a program's subclass may override (#3792).
   #name: string = "Error";
+
+  // Whether `name` was assigned, which gives the error an own property as in JavaScript:
+  // `Object.keys` and `JSON.stringify` list it (velt_vir `error_keys.rs`).
+  #named: boolean = false;
 
   // `stack` once assigned (`undefined` included) and `cause` once given, in an object made then;
   // `null` until then. An error with neither, nearly every one, pays one word and no allocation.
@@ -56,6 +60,7 @@ export class Error {
   /** Sets the name `String(e)` and an uncaught error's report start with. */
   set name(value: string) {
     this.#name = value;
+    this.#named = true;
   }
 
   /**

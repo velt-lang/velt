@@ -150,6 +150,7 @@ mod drops;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
+mod error_keys;
 mod error_message;
 mod errors;
 mod expr;
