@@ -470,9 +470,10 @@ impl FnLower<'_, '_> {
                 self.switch_to(given);
             }
             self.any_exact_args = exact.get(k) == Some(&true);
-            self.any_write = self.any_exact_args && self.integer_number(p);
-            let v = self.any_unbox(&ap, any, p);
-            self.any_write = false;
+            let v = match self.any_exact_args {
+                true => self.any_unbox_written(&ap, p),
+                false => self.any_unbox(&ap, any, p),
+            };
             self.any_exact_args = false;
             if !unit {
                 self.store(slot.clone(), v);
