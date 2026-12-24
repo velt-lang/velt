@@ -30,7 +30,7 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Node's `util.inspect` default `depth` (std's `openPlain` and `inspectArray` cut at it too): a
 /// container at a greater depth prints as `[Name]`.
-const DEPTH: i128 = 2;
+pub(super) const DEPTH: i128 = 2;
 
 /// The mark of `%o`'s depth (Node's `showHidden: true, depth: 4`): a depth operand with this bit
 /// set counts from it, its containers show their hidden entries (an array's `[length]`) and are

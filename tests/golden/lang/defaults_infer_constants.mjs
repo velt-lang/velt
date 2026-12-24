@@ -70,3 +70,8 @@ console.log(chosen(null), chosen(1), chosen(1, 7));
 console.log(tools.tag(1), tools.tag(1, "q"), tools.flag(1), tools.flag(1, { up: true }));
 console.log(tools.add(1), tools.add(1, 1), tools.add(1, 1, 1), tools.none(), tools.none(4, "e"));
 console.log(typed.tag(1), typed.tag(1, "q"), narrow.pick("b"));
+function bracketed(s = (NAME), n = ((LIMIT)), l = (Level.High), m = (Limits.max)) {
+    return [s, n, l, m].join();
+}
+const bracketedArrow = (s = (NAME), n = (LIMIT)) => s + n;
+console.log(bracketed(), bracketed("other", 5, Level.Low, 1), bracketedArrow(), bracketedArrow("p", 6));

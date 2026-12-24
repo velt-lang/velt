@@ -65,7 +65,8 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
+pub(crate) use live::{own_json_used, OWN_JSON_MODULE};
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
 pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
 };
@@ -198,7 +199,11 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_key_list),
     velt_common::std_hook!(record_view_own_keys),
     velt_common::std_hook!(record_view_enumerable),
-    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_set_rest),
+    velt_common::std_hook!(record_view_set_rest_or_throw),
+    velt_common::std_hook!(record_view_delete_one_or_throw),
+    velt_common::std_hook!(record_delete_caught),
+    velt_common::std_hook!(record_extend_caught),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -516,7 +521,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         found.extend(
             (cx.c_exports.iter())
                 .map(|e| e.def)
-                .filter(|&d| live::loaded_for(cx, d, None)),
+                .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d)),
         );
         if lowers {
             sched_hooks(cx, &mut found);
