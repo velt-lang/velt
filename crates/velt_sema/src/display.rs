@@ -3,6 +3,7 @@
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, TyId, TyKind};
+use crate::recursive_aliases::member_of;
 use crate::types::{display_key, int_name};
 
 /// The most types [`Ctx::display_short`] writes out.
@@ -109,6 +110,23 @@ impl Ctx<'_> {
 
     /// Display `t` with `Param(i)` named `names[i]`.
     pub(crate) fn display_in(&self, t: TyId, names: &[String]) -> String {
+        // The most types written in one: what is left of a larger one is `…`. Aliases without a name
+        // of their own (`L<T>`) that mention each other several times double their text at each step
+        // (#5605).
+        const MOST_SHOWN: u32 = 2_000;
+        let shown = self.types_shown.get();
+        if shown >= MOST_SHOWN {
+            return "…".into();
+        }
+        self.types_shown.set(shown + 1);
+        let text = self.display_part(t, names);
+        if shown == 0 {
+            self.types_shown.set(0);
+        }
+        text
+    }
+
+    fn display_part(&self, t: TyId, names: &[String]) -> String {
         let list = |s: &Self, ts: &[TyId]| {
             ts.iter()
                 .map(|t| s.display_in(*t, names))
@@ -213,7 +231,12 @@ impl Ctx<'_> {
             }
             TyKind::Adt(d, args) => match &self.info[d.0 as usize] {
                 DefInfo::Adt(_) if self.ctor_sig_own(t).is_some() => self.display_ctor(t, names),
-                DefInfo::Adt(a) if a.kind == AdtKind::Anon => {
+                // One moved out of a recursive alias (`recursive_aliases::members`), in the fields
+                // of another: the alias's name. Written out, each would write out all the others.
+                DefInfo::Adt(a) if self.in_recursive_member() && member_of(&a.name).is_some() => {
+                    member_of(&a.name).unwrap_or_default().into()
+                }
+                DefInfo::Adt(a) if a.kind == AdtKind::Anon || member_of(&a.name).is_some() => {
                     // Field types are written over the anon def's own parameters, which
                     // `args` binds to the parameters in scope.
                     let bound: Vec<String> =
@@ -225,6 +248,10 @@ impl Ctx<'_> {
                             .map(|f| format!("({})", self.display_in(f.ty, &bound)))
                             .collect();
                         return parts.join(" & ");
+                    }
+                    let member = member_of(&a.name).is_some();
+                    if member {
+                        self.literal_display.borrow_mut().push(*d);
                     }
                     let fs: Vec<String> = a
                         .fields
@@ -260,6 +287,9 @@ impl Ctx<'_> {
                             }
                         })
                         .collect();
+                    if member {
+                        self.literal_display.borrow_mut().pop();
+                    }
                     format!("{{ {} }}", fs.join("; "))
                 }
                 // A brand over type parameters (`symbol & { __t?: T }`) with their names here.
@@ -312,6 +342,12 @@ impl Ctx<'_> {
 }
 
 impl Ctx<'_> {
+    /// Is a type moved out of a recursive alias being shown?
+    pub(crate) fn in_recursive_member(&self) -> bool {
+        let shown = self.literal_display.borrow();
+        (shown.iter()).any(|&d| self.adt(d).is_some_and(|a| member_of(&a.name).is_some()))
+    }
+
     /// The interface of an object literal with no expected type (`body/expr/literal_iface.rs`)
     /// as TypeScript shows the literal's type, its members in written order:
     /// `{ n: number; get d(): number; m(k: number): number }`. A result not known yet (while

@@ -137,7 +137,9 @@ fn analyze(
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
     // The array literals that keep their literal types (`crate::body::kept_literals`).
     let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
-    let new_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
+    // The types of the class fields without one (`crate::field_inference`).
+    let fields = std::cell::RefCell::new(crate::field_inference::Found::default());
+    let one_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
         let mut cx = crate::ctx::Ctx::new(modules, root.min(modules.len().saturating_sub(1)));
         cx.fn_sites = crate::throws::FnSites::new(seeds.clone(), last);
         cx.stack_budget = stack_budget;
@@ -162,6 +164,7 @@ fn analyze(
             cx.set_closure_groups(&c.groups);
         }
         crate::body::kept_literals::assume(&mut cx, &kept.borrow());
+        crate::field_inference::assume(&mut cx, &fields.borrow());
         cx.ide = Some(Box::default());
         if !modules.is_empty() {
             crate::analyze_bodies(&mut cx);
@@ -172,6 +175,14 @@ fn analyze(
         }
         crate::std_load::report_added(&mut cx);
         cx
+    };
+    let new_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| loop {
+        let mut cx = one_cx(held_borrows, seeds, last);
+        // It stopped once collected, and starts over with the types it found.
+        match crate::field_inference::next(&mut cx) {
+            Some(found) => *fields.borrow_mut() = found,
+            None => break cx,
+        }
     };
     // As in `crate::check_with`: the error types of function types written without `throws`.
     let mut seeds = crate::throws::FnTypeSeeds::default();

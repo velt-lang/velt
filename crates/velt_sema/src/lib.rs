@@ -21,7 +21,6 @@
 //! 6. `main` validation, [`finalize`] into a `hir::Program`.
 //!
 //! [`ide::check_for_ide`] runs steps 1–5 with side tables recorded for editors instead.
-//!
 //! Semantic decisions other stages rely on are documented on [`body`] and the modules above.
 
 #[cfg(test)] // by its name, for the integration tests' loader (`script_locals_tests.rs`)
@@ -43,6 +42,7 @@ pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes}
 mod alias_expand;
 mod alike_orders;
 mod anon;
+mod anon_unions;
 mod any;
 mod any_defaults;
 mod any_iface_sites;
@@ -78,15 +78,18 @@ mod discriminants;
 mod dispatch;
 mod display;
 pub mod effects;
+mod element_flow;
 mod enum_keys;
 mod error_message;
 mod expansive_types;
 mod extra_keys;
 mod ffi_ptr;
+mod field_inference;
 mod finalize;
 mod flow;
 mod fn_hiding;
 mod fn_types;
+pub mod for_head;
 mod freezable;
 mod fresh_returns;
 mod frozen_reach;
@@ -107,6 +110,7 @@ mod hooks;
 pub mod key_order;
 mod key_order_seen;
 mod key_order_shapes;
+mod key_order_writes;
 mod lock_copies;
 mod never_made;
 mod shown_accessors;
@@ -252,6 +256,7 @@ pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoa
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use units::at::{units_auto, units_on_disk, units_say};
+pub use units::codec::content::{Aside, Contents};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::rebase_detached_locals;
 
@@ -455,6 +460,8 @@ fn check_renaming(
         ctor_reads,
         record_accessors,
         gen_throw,
+        void_members_kept: voids,
+        in_keys,
     } = timings::pass("source scans", || source_scans::program(modules));
     // What a kept check's reload compares with the edited program's (`kept::probe`), which
     // stops here.
@@ -467,7 +474,7 @@ fn check_renaming(
             &null_proto,
             &ctor_reads,
             &record_accessors,
-            &gen_throw,
+            &(gen_throw, voids, &in_keys),
             &merge_diags,
             &global_ns,
             &ns_private,
@@ -493,9 +500,8 @@ fn check_renaming(
     let stage = std::cell::Cell::new(units::Stage::Both);
     // std's modules first, which std's unit is checked over alone, then the app's.
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
-    let found = [null_proto, record_accessors, ctor_reads, gen_throw];
-    // Where std's unit is kept on disk, when it is (`units::disk`): not for a program that
-    // changes what std's stage makes of std.
+    let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
+    // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
         .and_then(|_| units::disk::path(opts, found))
         .filter(|_| {
@@ -529,6 +535,7 @@ fn check_renaming(
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
         cx.gen_throw = gen_throw;
+        (cx.void_members_kept, cx.in_keys) = (voids, in_keys.clone());
         cx.alias_blocked = alias_blocked.clone();
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();
@@ -671,12 +678,7 @@ fn check_renaming(
             }
         }
         // A round of the app's stage starts from std's unit, not fresh: it takes them too.
-        cx.assume_views(&assumed.borrow());
-        freezable::assume(&mut cx, &assumed.borrow().frozen);
-        let a = assumed.borrow();
-        never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
-        body::kept_literals::assume(&mut cx, &a.kept_literals);
-        drop(a);
+        rounds::assume(&mut cx, &assumed.borrow());
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }

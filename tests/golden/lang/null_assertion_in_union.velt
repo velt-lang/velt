@@ -1,0 +1,86 @@
+// A `null!` given on as a union of object types, with and without `| null` (#5855).
+interface A {
+  n: number;
+  s: string;
+  go(): number;
+}
+
+class C implements A {
+  n: number = 2;
+  s: string = "a" + 1;
+  go(): number {
+    return 1;
+  }
+}
+
+class C2 extends C {
+  override go(): number {
+    return 9;
+  }
+}
+
+class D {
+  m: string = "d" + 1;
+}
+
+type X = { k: "a"; x: string };
+type Y = { k: "b"; y: number };
+
+const z: C = null!;
+const zx: X = null!;
+
+function p(v: X | Y | null): string {
+  if (v === null) {
+    return "null";
+  }
+  return v.k === "a" ? v.x : String(v.y);
+}
+
+console.log(p(zx), p({ k: "a", x: "q" + 1 }), p({ k: "b", y: 3 }), p(null));
+
+function up(v: X | Y): string {
+  if (v === null) {
+    return "null";
+  }
+  if (v == undefined) {
+    return "undef";
+  }
+  return v.k;
+}
+
+console.log(up(zx), up({ k: "b", y: 1 }));
+const xs: (X | Y | null)[] = [zx, { k: "b", y: 2 }, null];
+console.log(xs.filter((x) => x !== null).length, xs.map((x) => x?.k), xs.indexOf(null));
+const v1: X | Y = zx;
+console.log(v1 ?? "dflt", v1 ? "t" : "f", !v1, typeof v1);
+console.log([v1], JSON.stringify({ v1 }), String(v1));
+switch (true) {
+  case v1 == null:
+    console.log("nil");
+}
+
+class P {
+  constructor(public a: A | null, public u: C | D | null, public c: C | null) {}
+}
+
+const held = new P(z, z, z);
+console.log(held, held.a === null, held.u === null, held.c === null);
+held.a = new C();
+held.u = new D();
+held.c = new C2();
+console.log(held.a.s, (held.u as D).m, held.c.go());
+held.a = z;
+held.u = z;
+held.c = z;
+console.log(held.a === null, held.u === null, held.c === null, held);
+const f = (x: A | null = z): boolean => x === null;
+console.log(f(), f(new C()));
+const cb: (v: C) => A | null = (v) => v;
+console.log(cb(z) === null, cb(new C())?.go());
+const any1: any = y1();
+
+function y1(): A | null {
+  return z;
+}
+
+console.log(any1 === null, any1);
