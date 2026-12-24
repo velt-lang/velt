@@ -54,6 +54,7 @@ impl FnCx<'_, '_> {
         (elem, partial): (TyId, Option<TyId>),
         span: Span,
     ) -> hir::Expr {
+        let mut before = vec![];
         let mut hs = vec![];
         let mut tys = vec![];
         let mut mixed = false;
@@ -65,7 +66,14 @@ impl FnCx<'_, '_> {
                 (Some(h), Some(m)) if h.ty != m => self.expr(e, Some(m), Want::Move),
                 (Some(h), _) => h,
                 (None, Some(m)) => self.expr(e, Some(m), Want::Move),
-                (None, None) => self.mixed_elem(e, elem),
+                (None, None) => self.beside_f32s(&before, |s| s.mixed_elem(e, elem)),
+            };
+            before.extend(self.f32_places(&h));
+            // An `f32` beside a number is one (`number_beside_f32`).
+            let beside = self.is_f32(h.ty) && elem == self.cx.ty.f64;
+            let h = match beside && self.joins_elements(span) {
+                true => self.coerce(h, elem),
+                false => h,
             };
             kept = self.kept_beside(kept, e, h.ty);
             tys.push(match member {
@@ -86,6 +94,20 @@ impl FnCx<'_, '_> {
             }
         }
         self.note_kept(kept, span);
+        if mixed {
+            let mut others: Vec<TyId> = vec![];
+            for &t in &tys {
+                // A long table has few types; past these none is looked for.
+                if others.len() < 16 && !others.contains(&t) {
+                    others.push(t);
+                }
+            }
+            for h in &hs {
+                if self.may_hold_f32(h.ty) {
+                    others.iter().for_each(|&u| self.join_as_number(h, u));
+                }
+            }
+        }
         let elem = if mixed {
             let u = match self.join_kept_rows(elems, &tys, span) {
                 Some(row) => row,
@@ -101,6 +123,47 @@ impl FnCx<'_, '_> {
         };
         let ty = self.cx.ty.array(elem);
         self.mk(H::ArrayLit(hs), ty, span)
+    }
+
+    /// The element type of an array literal with no type from context whose first typed element
+    /// (or a spread array) is one of `elem`: `number` where that is an `f32` and another element
+    /// a number (`number_reads`). The elements that are no literals are checked for it into
+    /// `out`; a literal then takes the type found (`[x, 0.1, n]` has the number 0.1).
+    pub(super) fn number_beside_f32(
+        &mut self,
+        elems: &[ast::Expr],
+        out: &mut [Option<hir::Expr>],
+        elem: TyId,
+        span: Span,
+    ) -> TyId {
+        let core = self.cx.ty.core(elem).unwrap_or(elem);
+        if !self.is_f32(core) {
+            return elem;
+        }
+        let f64_ = self.cx.ty.f64;
+        let mut number = false;
+        for (e, slot) in elems.iter().zip(out) {
+            if super::ops::untyped(e)
+                || nothing_word(e).is_some()
+                || matches!(e.kind, ast::ExprKind::Spread(_))
+            {
+                continue;
+            }
+            let h = match slot.take() {
+                Some(h) => h,
+                None => self.mixed_elem(e, elem),
+            };
+            number |= self.cx.ty.core(h.ty).unwrap_or(h.ty) == f64_;
+            *slot = Some(h);
+        }
+        match (
+            number && self.joins_elements(span),
+            self.cx.ty.nothing_of(elem),
+        ) {
+            (false, _) => elem,
+            (true, None) => f64_,
+            (true, Some(n)) => self.cx.ty.option_of(f64_, n),
+        }
     }
 
     /// The element type `t` (from the first typed element) of an array literal with no type
@@ -189,6 +252,7 @@ impl FnCx<'_, '_> {
         elem: TyId,
         span: Span,
     ) -> TyId {
+        let elem = self.number_beside_f32(elems, plain, elem, span);
         let elem = self.with_literal_nothings(elems, elem);
         let mut tys = vec![elem];
         // Promises join (`[...ps, Promise.reject(e)]`, `promise_array`); a `Promise<never>`
@@ -202,7 +266,9 @@ impl FnCx<'_, '_> {
             if matches!(e.kind, ast::ExprKind::Spread(_)) {
                 continue;
             }
+            let checked = plain[i].take();
             let (h, t) = match promises && nothing_word(e).is_none() {
+                _ if checked.is_some() => (checked.unwrap_or_else(|| self.error_expr(span)), None),
                 true if self.never_valued(elem) => (self.expr(e, None, Want::Move), None),
                 _ if keeps => self.kept_elem(e, Some(elem)),
                 _ => (self.mixed_elem(e, elem), None),

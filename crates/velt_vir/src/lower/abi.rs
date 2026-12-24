@@ -53,6 +53,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             unset_deref: None,
             unset_exempt: None,
             changed: None,
+            scope_stores: None,
             known_fns: FxHashMap::default(),
             frozen_binds: false,
             read_target: false,
@@ -128,6 +129,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             finally_left: vec![],
             carrying_exits: 0,
             held_targets: vec![],
+            for_heads: vec![],
             pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
@@ -555,6 +557,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn declare_drop_flags(&mut self, f: &FnDef, scan: &super::flags::Scan) {
         for (i, &zero) in scan.zero_parts.iter().enumerate() {
             self.info[i].zero_parts = zero;
+            self.info[i].fate = scan.fate[i];
             self.info[i].assigned = scan.assigned[i];
         }
         for (i, &needs_flag) in scan.flagged.iter().enumerate() {
@@ -758,6 +761,8 @@ impl LInfo {
             fixed: false,
             weak: None,
             cursor: None,
+            fate: super::flags::GOES,
+            held: false,
         }
     }
 }
