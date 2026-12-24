@@ -439,9 +439,12 @@ impl Printer<'_> {
                 match op {
                     TextureOp::Sample => format!("textureSample({args})"),
                     TextureOp::SampleLevel => format!("textureSampleLevel({args})"),
-                    TextureOp::Load => format!("textureLoad({args})"),
+                    TextureOp::Compare => format!("textureSampleCompareLevel({args})"),
+                    TextureOp::Load | TextureOp::LoadDepth => format!("textureLoad({args})"),
                     // It gives `u32`s.
                     TextureOp::Size => format!("vec2<i32>(textureDimensions({args}))"),
+                    TextureOp::Samples => format!("i32(textureNumSamples({args}))"),
+                    TextureOp::Layers => format!("i32(textureNumLayers({args}))"),
                 }
             }
             Expr::Mat(n, xs) => format!("mat{n}x{n}<f32>({})", self.list(xs)),

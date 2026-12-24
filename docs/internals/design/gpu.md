@@ -680,6 +680,24 @@ smaller)`, and `Sampler` a struct that says how to read between them: `filter` (
 `sampleLevel` works as WebGPU describes it, so a function can be tested without a graphics card. A
 program that only draws makes neither.
 
+**Textures of depths** are read for shadows, and for what lies before the picture that is drawn. Their
+pixels are one `f32`, and `compare` gives how much of the four pixels around a place passes, 0 to 1:
+
+| In Velt | WGSL |
+|---|---|
+| `DepthTexture2D` | `texture_depth_2d` |
+| `DepthTexture2DArray`, layers of one size | `texture_depth_2d_array` |
+| `DepthTextureMultisampled2D`, several depths for a pixel | `texture_depth_multisampled_2d` |
+| `CompareSampler` | `sampler_comparison` |
+| `t.compare(s, at, depth)`, of an array `t.compare(s, at, layer, depth)` | `textureSampleCompareLevel(t, s, at, layer, depth)` |
+| `t.load(at)`, `t.load(at, layer)`, `t.load(at, sample)` | `textureLoad(t, at, 0i)`, `textureLoad(t, at, layer, 0i)`, `textureLoad(t, at, sample)` |
+| `t.size()`, `t.layers()`, `t.samples()` | `vec2<i32>(textureDimensions(t))`, `i32(textureNumLayers(t))`, `i32(textureNumSamples(t))` |
+
+`compare` reads the only level there is, so it may stand anywhere, also under a condition that differs
+between pixels and in a function that isn't for pixels. `CompareSampler` says when `depth` passes
+(`compare`, `"less-equal"` when left out: `depth <= pixel`), and has the `filter` and `wrap` of a
+`Sampler`. A layer outside is the first or the last for `compare`; for `load` it is as a pixel outside.
+
 **`Vec2i`** is a place in pixels, two `i32` with `+ - * /` by the rules of `i32`; `vec2f(v)` and
 `vec2i(v)` turn one into the other. A size is one, too, though WGSL's is of `u32`: `at - vec2i(1, 0)`
 has to work beside it.
@@ -1125,7 +1143,7 @@ These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
-- **An array written pixel by pixel** in a loop over a texture, cube maps, layers and depth.
+- **An array written pixel by pixel** in a loop over a texture, cube maps, and layers of colours.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small
   buffer the library reads. That buffer is one more name beginning with `velt_`, given in `GpuCode`.
