@@ -79,6 +79,32 @@ impl FnCx<'_, '_> {
         Some(self.json_spaced_call(text, walk, extra, space, span))
     }
 
+    /// The parts of a literal that a call only writes: the value of `JSON.stringify({ v })`, the
+    /// elements of `[a, b].join()` (`mark_shown`).
+    pub(super) fn mark_written_parts(&mut self, callee: &ast::Expr, args: &[ast::Expr]) {
+        let ast::ExprKind::Member { object, prop, .. } = &callee.kind else {
+            return;
+        };
+        let written = match (&object.kind, prop.name.as_str()) {
+            (ast::ExprKind::Array(_), "join") => Some(&**object),
+            (ast::ExprKind::Ident(o), "stringify") if o.name == "JSON" => {
+                args.first().filter(|_| self.is_prelude_json(o))
+            }
+            _ => None,
+        };
+        let literal = |e: &&ast::Expr| {
+            matches!(
+                super::object_builtins::strip_parens(e).kind,
+                ast::ExprKind::Array(_) | ast::ExprKind::Object(_)
+            )
+        };
+        if let Some(e) = written.filter(literal) {
+            if self.has_breakable_narrowing() {
+                self.mark_shown(e);
+            }
+        }
+    }
+
     /// Whether `o` (written `JSON` or `globalThis.JSON`'s spelling) names the prelude's `JSON` here.
     pub(super) fn is_prelude_json(&mut self, o: &ast::Ident) -> bool {
         let Some(json) = self.cx.prelude_adt("JSON") else {

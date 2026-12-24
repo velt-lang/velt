@@ -159,6 +159,10 @@ pub(super) struct Cx<'h> {
     pub(super) hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     pub(super) held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
     pub(super) statics_table: Option<StaticId>, // the process statics' table, its release to fill in
+    /// The cycle collector's descriptor of each cycle-capable class a release site needed
+    /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.
+    pub(super) cycle_descs: FxHashMap<TyId, StaticId>,
+    pub(super) cycle_table: Option<StaticId>,
     /// The class id number of each `struct` type with an interface table (class_test.rs
     /// `VALUE_IDS`), in the order the tables are made.
     pub(super) value_ids: FxHashMap<TyId, u64>,
@@ -245,8 +249,10 @@ pub(super) struct Cx<'h> {
     /// Memoized `own_clone` answers per class type (only resource owners' are honoured).
     pub(super) honoured_clones: FxHashMap<TyId, Option<DefId>>,
     /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
-    /// (`drop_may_dispose`, tuple_view.rs), found on first use.
+    /// (`drop_may_dispose`, disposes.rs), found on first use.
     pub(super) program_disposes: Option<bool>,
+    /// Memoized `reaches_dispose` answers per type (disposes.rs).
+    pub(super) reaches_dispose_memo: FxHashMap<TyId, bool>,
     /// Memoized `reaches_fn` and `walk_reenters` answers per type (transfer.rs): each walk glue
     /// of a type asks them again.
     pub(super) reaches_fn_memo: FxHashMap<TyId, bool>,

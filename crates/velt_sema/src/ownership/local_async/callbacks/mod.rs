@@ -118,17 +118,19 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
         types::crossing_fns(cx, &roots[rooted..], &below, &mut seen, &mut fns, dynamic);
         rooted = roots.len();
         for (n, node) in g.nodes.iter().enumerate() {
-            // One stored in no field that crosses ([`super`]) isn't reached by its type either.
-            if !matches!(node, Node::Lit(_)) || flags[n] & (STORED | CROSSES) != STORED | CROSSES {
+            if !matches!(node, Node::Lit(_)) || flags[n] & STORED == 0 {
                 continue;
             }
+            // One stored in no field that crosses ([`super`]) isn't reached by its type either.
+            // What an installed value holds is no crossing of its own: its type says it.
+            let untraced = flags[n] & CROSSES == 0;
             let found = fns
                 .iter()
                 // Only what crosses from the program: a library's own boundary reaches the
                 // program's callbacks along the values the program hands it (`Why::step`), never
                 // by the shape of a closure the library keeps (fetch's HTTP/2 session holds an
                 // `onClose: (() => void) | null`; its helpers' closures are one per function).
-                .filter(|(_, w)| !w.library)
+                .filter(|(_, w)| !w.library && (!untraced || w.boundary == Boundary::Install))
                 .filter(|(t, _)| !types::mentions_param(cx, **t) && fits(cx, g.tys[n], **t))
                 .map(|(_, w)| *w)
                 // The preferred reason (`Why::before`, holders named on a tie), never the first

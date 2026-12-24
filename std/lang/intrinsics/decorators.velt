@@ -106,6 +106,16 @@ export declare decorator function repr(how: "transparent"): TypeDecorator;
 export declare decorator function align(bytes: u32): TypeDecorator;
 
 /**
+ * On a class of std only, which nothing extends: its objects never take part in a reference
+ * cycle, though its type can hold itself, so the cycle collector leaves them out (no buffering, no
+ * tracing; docs/internals/design/cycles.md "Acyclic classes"). For a copy-on-write tree, which
+ * edits a node only while no other reference reaches it and copies it otherwise, so no node can
+ * come to contain itself. Each use says why in a comment. sema reports a use outside std or on
+ * anything but a class; a class that is extended loses it.
+ */
+export declare decorator function acyclic(): TypeDecorator;
+
+/**
  * On std's `declare generated` functions only: the parameters every instance the generator
  * writes modifies, its output or input stream (`writeJson`'s `w`). They take their final mode
  * where the function is declared, so a program's instances never raise them; a parameter it

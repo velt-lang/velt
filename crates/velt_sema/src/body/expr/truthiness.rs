@@ -26,7 +26,7 @@ use crate::hir::{
 
 /// How a value of some type is tested.
 #[derive(Clone, Copy, PartialEq)]
-enum Test {
+pub(super) enum Test {
     /// `bool`, a union of `bool` literals (or `never` / an error, which already reported).
     Bool,
     /// Any integer width: falsy when `0`.
@@ -105,7 +105,7 @@ impl FnCx<'_, '_> {
         }
     }
 
-    fn test_of(&mut self, t: TyId) -> Test {
+    pub(super) fn test_of(&mut self, t: TyId) -> Test {
         if self.cx.dynamic(t).is_some() {
             return Test::Dynamic;
         }
