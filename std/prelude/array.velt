@@ -90,7 +90,9 @@ extend<T> Array<T> {
     }
     if (out.length < n) {
       // JS leaves holes for the missing elements, which a `U[]` cannot hold.
-      panic("the array shrank while `map` ran");
+      panic(
+        "the array shrank while `map` ran: JavaScript would leave holes in the result, which an array of Velt cannot hold; map a copy instead (`xs.slice().map(…)`)",
+      );
     }
     return out;
   }

@@ -39,6 +39,7 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
                 w.thrown.extend(thrown);
                 w.formats.extend(thrown);
             }
+            w.refs.extend(super::roots::rest_entry(cx, d));
             for t in f.body.locals.iter().map(|l| l.ty).chain([f.ret]) {
                 note_ty(ty, t, w);
             }

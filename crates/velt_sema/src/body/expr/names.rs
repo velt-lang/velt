@@ -9,6 +9,7 @@ use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, ExprKind as H, LocalId, TyId, TyKind, UseMode};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
     pub(crate) fn local_expr(&mut self, l: LocalId, want: Want, span: Span) -> hir::Expr {
@@ -78,6 +79,24 @@ impl FnCx<'_, '_> {
             return self.three_state_without_null(base, want == Want::Move);
         }
         let mut member = self.narrowed_member(l, payload.unwrap_or(ty), payload.is_some());
+        if self.open_held(l, payload.unwrap_or(ty)).is_some()
+            && (payload.is_some() || self.cx.ty.opt_payload(ty).is_none())
+        {
+            self.view_receiver = false;
+            let read = if want == Want::BorrowMut {
+                Want::Borrow
+            } else {
+                want
+            };
+            let mode = self.use_mode(ty, read);
+            let mut e = self.mk(H::Local(l, mode), ty, span);
+            if let Some(p) = payload {
+                let base = self.mk(H::Local(l, UseMode::Borrow), ty, span);
+                let mode = self.use_mode(p, read);
+                e = self.unwrap_present(base, mode, span);
+            }
+            return self.open_held_view(l, e).unwrap_or_else(|e| e);
+        }
         // The object of a member read: a union that may hold a view stays the union (narrowed),
         // whose reads give the view an arm of its own (`union_view`).
         if std::mem::take(&mut self.view_receiver)
@@ -192,6 +211,21 @@ impl FnCx<'_, '_> {
             // `Array.isArray(x)` on a value of a type parameter: the value, as an `any`.
             return self.generic_as_any(e).unwrap_or_else(|e| e);
         }
+        let e = match self.open_instance_view(l, e, target) {
+            Ok(h) => return h,
+            Err(e) => e,
+        };
+        if self.cx.dynamic(target) == Some(crate::any::Dynamic::Any)
+            && self.cx.union_def(e.ty).is_some()
+        {
+            // `isFoo(x)` on a union no member of which is a `Foo` (`predicate_unrelated`): the
+            // object it was converted from, as an `any`, which has the members `Foo` asks for and
+            // is the one a write goes to in Node.
+            let span = e.span;
+            let share = self.share_if_place(e);
+            let value = self.coerce(share, target);
+            return hooks::any_original(ty::Any::of(value)).emit(self, target, span);
+        }
         if !self.downcast_applies(e.ty, target) {
             // `typeof x === "string"` on a `T | string` (`typeof_facts`).
             return self.open_view(l, e, target).unwrap_or_else(|e| e);
@@ -297,6 +331,12 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         want: Want,
     ) -> hir::Expr {
+        if crate::enum_keys::objects::names_of(&id.name).is_some() {
+            return match self.enum_names(id) {
+                Ok(d) => self.def_value(d, id, exp, want),
+                Err(plain) => self.ident_expr(&plain, exp, want),
+            };
+        }
         if self.untyped_use(id, false) {
             return self.error_expr(id.span);
         }
@@ -485,6 +525,10 @@ impl FnCx<'_, '_> {
                 }
                 self.class_value(d, id, exp, want)
                     .unwrap_or_else(|| self.error_expr(span))
+            }
+            DefInfo::Enum(_) if self.cx.enum_object(d).is_some() => {
+                let object = self.cx.enum_object(d).expect("ICE: checked above");
+                self.def_value(object, id, exp, want)
             }
             _ => {
                 self.cx

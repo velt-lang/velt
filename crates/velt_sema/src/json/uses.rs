@@ -1,6 +1,6 @@
 //! The JSON-relevant uses of one expression (`check_json_types`' collection).
 
-use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, Pat, PatKind, TyId, TyKind};
 use crate::object_copies::Seen;
 use rustc_hash::FxHashSet;
 
@@ -130,6 +130,46 @@ pub(super) fn uses_of(
         E::FnRef(d, targs) if !targs.is_empty() => u.calls.push((*d, targs.clone(), e.span)),
         E::Closure(c) => u.closures.push(*c),
         _ => {}
+    }
+}
+
+/// The value converted to `any` in `e` that is only asked what it holds, which reads nothing in it:
+/// a test for a promise or a class (`r instanceof Promise` of an `r: R`), and the promise an `R` is
+/// found to hold taken out of it (`body::expr::param_promise`). Lowering answers from the type for
+/// an `R` that can hold none, so a value with a lock, or a C pointer, is never boxed there.
+pub(super) fn asked<'e>(tys: &crate::types::Types, e: &'e Expr) -> Option<&'e Expr> {
+    let boxed = match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(i @ (Intrinsic::AnyIsPromise | Intrinsic::AnyTo)),
+            args,
+        } => {
+            let boxed = args.first()?;
+            let E::ToDyn { expr, .. } = &boxed.kind else {
+                return None;
+            };
+            let promise = || tys.promise_payload(e.ty) == Some(expr.ty);
+            (matches!(i, Intrinsic::AnyIsPromise) || promise()).then_some(boxed)?
+        }
+        // `r instanceof C`: a match for the class alone, whose arms are its answers.
+        E::Match { scrutinee, arms }
+            if arms.iter().all(|a| {
+                let answer = matches!(a.body.kind, E::Lit(crate::hir::Lit::Bool(_)));
+                a.guard.is_none() && answer && asks_class(&a.pat)
+            }) =>
+        {
+            scrutinee
+        }
+        _ => return None,
+    };
+    matches!(boxed.kind, E::ToDyn { .. }).then_some(boxed)
+}
+
+/// Does `p` look at nothing but the class of the value matched?
+fn asks_class(p: &Pat) -> bool {
+    match &p.kind {
+        PatKind::InstanceOf(_) | PatKind::Wildcard => true,
+        PatKind::Or(alts) => alts.iter().all(asks_class),
+        _ => false,
     }
 }
 

@@ -264,6 +264,7 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
+        self.note_target_use(target);
         if let Some(h) = self.write_never_param(op.is_none(), target, value) {
             return (h, false);
         }
@@ -409,8 +410,7 @@ impl FnCx<'_, '_> {
                 return (e, as_value);
             }
             Some(AssignTarget::Record(obj)) => {
-                let (object, key) = super::record::record_parts(target);
-                self.record_assign(obj, object, key, op, target, value, span)
+                return self.record_assign_as(obj, op, target, value, as_value, span);
             }
             Some(AssignTarget::Dynamic(obj, vty)) => {
                 return self.dynamic_assign(obj, op, target, value, as_value, vty, span);
@@ -634,6 +634,10 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> hir::Expr {
+        self.note_target_use(target);
+        if let Some(h) = self.trusted_update(op, prefix, target, as_value, span) {
+            return h;
+        }
         let (h, temps) = self.with_asserted(true, span, |cx| {
             cx.target_scope(|cx| cx.update_here(op, prefix, target, as_value, span))
         });
