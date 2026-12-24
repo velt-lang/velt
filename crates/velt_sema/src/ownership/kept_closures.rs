@@ -1,8 +1,8 @@
 //! `hir::Program::kept_closures`: the closure literals a callee may keep though it borrows them,
 //! in a program with [`super::kept_fns`]'s rules on (`const on = (h) => { hs.push(h); … }`). Where
-//! functions are compared, lowering gives each an environment that all kept copies share (#1417),
-//! an allocation a call. So only those that may reach a parameter some callee keeps
-//! ([`keepers`]) are listed: a literal given to a function value or a dynamic method, at the
+//! functions are compared, lowering has all kept copies of one share an environment (#1417), for
+//! which each call prepares a slot (velt_vir `closure/kept_copy.rs`). So only those that may reach
+//! a parameter some callee keeps ([`keepers`]) are listed: a literal given to a function value or a dynamic method, at the
 //! position and of the function type of such a parameter. A value converted to another function
 //! type is called through a wrapper, which hands its parameter on and is a keeper itself.
 
