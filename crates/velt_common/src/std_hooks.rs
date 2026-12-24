@@ -713,7 +713,7 @@ mod fault_variants;
 mod on_demand;
 pub mod prebuilt;
 mod text_faults;
-pub use fault_variants::{fault_variant, FAULT_VARIANTS};
+pub use fault_variants::{fault_variant, refused_trap, FAULT_VARIANTS};
 pub use on_demand::*;
 pub use text_faults::{is_json_fault, is_text_fault, TEXT_FAULTS};
 
