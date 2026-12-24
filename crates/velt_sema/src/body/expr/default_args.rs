@@ -128,6 +128,11 @@ impl FnCx<'_, '_> {
                 .nothing_of(target)
                 .is_none_or(|n| !n.has_undefined())
             && !self.is_undefined_lit(default);
+        // `f(s[i])` past the end of a string (str_index.rs).
+        let h = match takes_default {
+            true => self.missing_option(h),
+            false => h,
+        };
         if takes_default && h.ty == undefined && matches!(h.kind, H::Lit(hir::Lit::Null)) {
             // `f(undefined)`: the default itself.
             return Ok(self.placed_default(default, type_args, h.span));

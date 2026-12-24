@@ -28,7 +28,10 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(h.ty).is_some() {
             return self.retag(h, exp, &targets);
         }
-        let mut h = h;
+        let mut h = match self.maybe_promise_to_union(h, exp, &targets) {
+            Ok(c) => return Ok(c),
+            Err(h) => h,
+        };
         if let Some(v) = self
             .closest_member(h.ty, &targets)
             .or_else(|| self.promise_fn_member(h.ty, &targets))

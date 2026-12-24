@@ -1,0 +1,15 @@
+// A source generator may use maps, which can draw a secret from the OS's random numbers when their
+// keys pile up (std/lang/map/spread.velt): nothing it writes depends on it, so it is no input the
+// compiler refuses (generated_functions_impure.velt has one).
+import { kindOf } from "./_map_generator";
+
+class Point {
+  x: f64 = 0;
+}
+
+function main() {
+  console.log(kindOf("a"));
+  console.log(kindOf(1.5));
+  console.log(kindOf(new Point()));
+  console.log(kindOf([1, 2]));
+}
