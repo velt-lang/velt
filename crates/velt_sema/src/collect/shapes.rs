@@ -279,12 +279,6 @@ fn field_info<'m>(
     {
         ty = cx.ty.option_of(ty, crate::hir::Nothing::Undefined);
     }
-    if ty == cx.ty.unit {
-        cx.err(
-            format!("field `{}` cannot have type `void`", f.name.name),
-            f.ty.span,
-        );
-    }
     FieldInfo {
         name: cx.member_key(env.module, &f.name),
         ty,

@@ -50,7 +50,7 @@ impl FnCx<'_, '_> {
             }
             self.class_arg_slots((i, args), c, slots, &given);
             // `{ handler: (rq: Ctx, n: number) => … }` for `Options<S, R>` (`object_arg_infer`).
-            self.infer_from_object_members(&args[i], p.ty, slots);
+            self.infer_from_object_members(&args[i], p.ty, (slots, context));
             let absent = self.infer_from_elements(&args[i], p.ty, slots);
             let mut known: Vec<Option<TyId>> =
                 slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
