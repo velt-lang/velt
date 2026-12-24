@@ -285,8 +285,9 @@ impl FnCx<'_, '_> {
         }
         let outer = self.field_test.replace(inner.span);
         let tested = self.tested_nullish.replace(inner.span);
-        let test =
-            super::expr::is_cast_member(inner).then_some((inner.span, super::expr::CastTest::AsIs));
+        let test = self
+            .is_cast_member(inner)
+            .then_some((inner.span, super::expr::CastTest::AsIs));
         let cast = std::mem::replace(&mut self.cast_member_test, test);
         let h = self.chain_operand(e, |s| s.expr(e, None, Want::Borrow));
         self.tested_nullish = tested;
