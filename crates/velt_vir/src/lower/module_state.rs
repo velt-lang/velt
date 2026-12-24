@@ -580,6 +580,11 @@ pub(super) fn walk_block_all(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
     stmts_of(b, &mut each);
 }
 
+/// [`walk_block_all`] over one expression.
+pub(super) fn walk_expr_all(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
+    all(e, f);
+}
+
 fn all(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
     f(e);
     if let E::Block(b) = &e.kind {
