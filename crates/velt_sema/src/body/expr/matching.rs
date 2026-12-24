@@ -501,6 +501,7 @@ impl FnCx<'_, '_> {
         lhs: &ast::Expr,
         rhs: &ast::Expr,
         exp: Option<TyId>,
+        want: Want,
         span: Span,
     ) -> hir::Expr {
         if let Some(h) = self.asserted_dynamic_nullish(lhs, rhs, exp, span) {
@@ -527,7 +528,7 @@ impl FnCx<'_, '_> {
         }
         if self.never_nullish(s.ty) {
             if self.parts_may_hold_nothing(s.ty) {
-                return self.nothing_nullish(lhs, s, rhs, exp, span);
+                return self.nothing_nullish(lhs, s, rhs, (exp, want), span);
             }
             // A variable holding `s[i]` (str_index.rs); `s[i]` itself is tested by its index.
             if self.missing_untested(&s, lhs) {
@@ -535,7 +536,7 @@ impl FnCx<'_, '_> {
                 return self.nullish_checked(s, rhs, exp, span);
             }
             // TS accepts `??` on a value that is never nullish: the value itself.
-            return self.never_null_nullish(lhs, s, rhs, exp, span);
+            return self.never_null_nullish(lhs, s, rhs, (exp, want), span);
         }
         self.nullish_checked(s, rhs, exp, span)
     }
