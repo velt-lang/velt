@@ -1,6 +1,7 @@
 // velt/net (tests): `TcpStream.drainedWithin`: `drained` unless the peer takes nothing for the time given.
 // timing: how long a peer takes nothing is the subject
 import { connect, listen, TcpStream } from "velt/net";
+import { platform } from "velt/os";
 import { timeout } from "velt/task";
 import { describe, expect, it } from "velt/test";
 import * as io from "velt/lang/hooks/sched_io";
@@ -46,8 +47,19 @@ async function take(c: TcpStream, n: number) {
   }
 }
 
+/**
+ * Whether the system may take all of `BIG` though the peer reads nothing: Windows does so on some
+ * machines, so nothing waits there. The HTTP server's tests of `writeTimeout` run on it all the same.
+ */
+function takesAll(): boolean {
+  return platform() == "win32";
+}
+
 describe("drainedWithin", () => {
   it("is false when the peer takes nothing, and true once it has taken all", async () => {
+    if (takesAll()) {
+      return;
+    }
     const [c, s] = await pair();
     writeBig(s);
     expect(await timeout(s.drainedWithin(0, 50), 10000)).toBe(false);
@@ -82,6 +94,9 @@ describe("drainedWithin", () => {
   });
 
   it("throws when the stream is aborted meanwhile", async () => {
+    if (takesAll()) {
+      return;
+    }
     const [c, s] = await pair();
     writeBig(s);
     const all = spawn(s.drainedWithin(0, 10000));
