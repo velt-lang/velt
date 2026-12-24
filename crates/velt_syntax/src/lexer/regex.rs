@@ -26,10 +26,21 @@ impl Lexer<'_> {
             | Tok::JsxGt
             | Tok::JsxSlashGt
             | Tok::Template(_, TplPart::NoSub | TplPart::Tail) => false,
+            Tok::Kw(Kw::Of) => self.loop_of(),
             // A contextual keyword may be a variable (`from / 2`).
             Tok::Kw(k) => !k.is_soft() && !matches!(k, Kw::This | Kw::True | Kw::False | Kw::Null),
             _ => true,
         }
+    }
+
+    /// Is the `of` just read a `for...of`'s (`for (const f of /a/g.flags)`)? It is right after a
+    /// variable or a pattern, on the same line; anywhere else `of` is a variable (`of / 2`).
+    fn loop_of(&self) -> bool {
+        let [.., before, of] = self.toks.as_slice() else {
+            return false;
+        };
+        matches!(before.kind, Tok::Ident | Tok::RBracket | Tok::RBrace)
+            && !self.src[before.hi as usize..of.lo as usize].contains(&b'\n')
     }
 
     /// A regular expression literal at `self.pos`, if a `/` starts one here.

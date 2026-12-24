@@ -25,6 +25,8 @@ fn slash_after_an_operand_is_division() {
         "xs[0] / 2",
         "f() / g() / h()",
         "1 / 2 / 3",
+        "of / 2 / 3",
+        "xs[of / 2] / of / 3",
     ] {
         let e = expr(src);
         assert!(!sx(&e).contains("new"), "{src}: {}", sx(&e));
