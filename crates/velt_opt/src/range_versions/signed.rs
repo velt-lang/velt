@@ -37,10 +37,13 @@
 //! its sign extension is that value too, and so is the copy's `j + bases + k`.
 //!
 //! **An `i64` counter** (`for (let j = 0; j < n; j++) s += u[j]`, `n: i64`), with bound and bases of
-//! that type, has no wider type to compute the check in. So the check first tests that the value on
-//! entry, the bound and every base lie within [`WIDE`] of 0: then no sum of them wraps, one step
-//! past the last included, and each index computed modulo 2^64 is its mathematical value where that
-//! is below the limit.
+//! that type, has no wider type to compute the check in. Constants are moved to the other side of a
+//! comparison instead: `lo >= -k` for the smallest `k`, and the last value at most the largest
+//! `i64` less a step. Where the loop runs, `lo <= hi`, so the highest index `hi + k` is then not
+//! negative and below 2^64: computed modulo 2^64 it is its mathematical value, and is compared with
+//! the limit as it is. (`D - 1` wraps only for a `D` no `i64` is below, as `D + 1` going down: the
+//! loop doesn't run.) Where an index adds bases, the check first tests that the value on entry, the
+//! bound and every base lie within [`WIDE`] of 0, so that no sum of them wraps.
 
 use velt_vir::vir::{
     BinOp, BlockId, Callee, Const, Function, Local, LocalDecl, Operand, Place, Rvalue, Stmt,
@@ -544,7 +547,8 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
         (true, true) => plus(&mut chain, &mut stmts, bound, int(1)),
     };
     let wide_ty = plan.ty == Ty::I64;
-    if wide_ty {
+    let sums_bases = plan.ranges.iter().any(|r| !r.bases.is_empty());
+    if wide_ty && sums_bases {
         near_zero(&mut chain, &mut stmts, entry);
         near_zero(&mut chain, &mut stmts, bound);
     }
@@ -557,10 +561,16 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
     // decided check is reached. The statements above go in front of the first test.
     let mut pre = stmts;
     // One step past the last value, unless that is the bound.
-    if !wide_ty && (!plan.strict || plan.step != 1) {
+    if !plan.strict || plan.step != 1 {
         let mut stmts = std::mem::take(&mut pre);
         let ok = chain.local(Ty::Bool);
-        if plan.down {
+        if wide_ty {
+            // Against a constant: a sum could wrap.
+            stmts.push(match plan.down {
+                true => bin(ok, BinOp::Ge, copy(lo), int(i64::MIN + plan.step)),
+                false => bin(ok, BinOp::Le, copy(hi), int(i64::MAX - plan.step)),
+            });
+        } else if plan.down {
             let past = plus(&mut chain, &mut stmts, lo, int(-plan.step));
             stmts.push(bin(ok, BinOp::Ge, copy(past), int(i32::MIN.into())));
         } else {
@@ -602,9 +612,14 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
                 plus(chain, stmts, with, int(k))
             }
         };
-        let first = end(&mut chain, &mut stmts, lo, r.min);
         let ok = chain.local(Ty::Bool);
-        stmts.push(bin(ok, BinOp::Ge, copy(first), int(0)));
+        if wide_ty {
+            let first = end(&mut chain, &mut stmts, lo, 0);
+            stmts.push(bin(ok, BinOp::Ge, copy(first), int(-r.min)));
+        } else {
+            let first = end(&mut chain, &mut stmts, lo, r.min);
+            stmts.push(bin(ok, BinOp::Ge, copy(first), int(0)));
+        }
         chain.test(stmts, ok);
         let mut stmts = vec![];
         let last = end(&mut chain, &mut stmts, hi, r.max);
