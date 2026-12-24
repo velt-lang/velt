@@ -61,7 +61,7 @@ fn the_key_covers_what_a_library_is_built_from() {
 }
 
 /// The key as it was before `includes` and `platforms`, which a library without them keeps,
-/// so the bundles already built and published stay current; Linux's have the link's flag since.
+/// so the bundles already built and published stay current; all but Windows' have the link's flag since.
 fn key_without_platforms(root: &Path, manifest: &Manifest, target: &str) -> String {
     let mut h = Sha256::new();
     let mut add = |bytes: &[u8]| {
@@ -70,8 +70,8 @@ fn key_without_platforms(root: &Path, manifest: &Manifest, target: &str) -> Stri
     };
     add(zig::VERSION.as_bytes());
     add(CFLAGS.join(" ").as_bytes());
-    if target.contains("linux") {
-        add(STRIP_DEBUG.as_bytes());
+    if !target.contains("windows") {
+        add(STRIP.as_bytes());
     }
     add(target.as_bytes());
     add(manifest.package.name.as_bytes());

@@ -1100,10 +1100,12 @@ Every library is a logical name in `native.c`, with one source per target:
   code). The header check reads the headers with the target's lists. Built by `velt native build`
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
-  package root with relative paths and `SOURCE_DATE_EPOCH=0`, and a Linux shared library is linked
-  without debug information (zig's parts of glibc bring some, with its paths), so two builds in
-  other directories give the same bytes, on any Linux machine. On Windows zig rounds `long double`
-  constants of its C library for x86_64 Windows, so libraries that others compare are built on Linux. A library that has Objective-C sources or a `framework:` link on an Apple
+  package root with relative paths and `SOURCE_DATE_EPOCH=0`, and shared libraries are linked with
+  `-s` (zig's parts of glibc and its runtime bring debug information with its paths; the names of
+  functions that aren't exported go with it), so two builds in other directories give the same
+  bytes, on any Linux machine. On Windows zig rounds `long double` constants of its C library for
+  x86_64 Windows, so libraries that others compare are built on Linux. A library that has
+  Objective-C sources or a `framework:` link on an Apple
   target compiles against the macOS SDK (`SDKROOT`, else `xcrun --show-sdk-path`; Cocoa's headers
   and those they include are the SDK's, which zig does not ship): its headers come before zig's,
   its version is part of the bundle's key, and without one the build says so. A source may read

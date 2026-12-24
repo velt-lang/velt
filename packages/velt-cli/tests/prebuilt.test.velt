@@ -200,10 +200,10 @@ describe("a built library", () => {
   },
 };
 `);
-      // `stat` is a part of glibc that zig compiles into the library.
+      // `stat` and the division bring parts of zig's own C libraries.
       s.write(
         `${dir}/native/fast.c`,
-        "#include <sys/stat.h>\nint fast_is_there(const char *p) { struct stat s; return stat(p, &s) == 0; }\n",
+        "#include <sys/stat.h>\nint fast_is_there(const char *p) { struct stat s; return stat(p, &s) == 0; }\ndouble _Complex fast_ratio(double _Complex a, double _Complex b) { return a / b; }\n",
       );
       s.write(`${dir}/src/lib.velt`, "export const n = 1;\n");
       await s.ok(dir, ["native", "build", "--archive", "dist"]);

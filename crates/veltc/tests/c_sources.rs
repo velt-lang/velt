@@ -21,10 +21,11 @@ const HEADER: &str = "#include <stddef.h>\n\nint tiny_answer(void);\nsize_t tiny
 
 /// `ANSWER` comes from the manifest's `defines`, and the rest from the C library and libm.
 /// `tiny_built` holds the source's path and the clock, which a build must not let in, and `stat` is
-/// a part of glibc that zig compiles into the library, with paths of its own.
+/// a part of glibc that zig compiles into the library, with paths of its own; a division of complex
+/// numbers brings zig's runtime, which has some too.
 fn source(answer_offset: i32) -> String {
     format!(
-        "#include \"tiny.h\"\n#include \"tiny_more.inc\"\n#include <math.h>\n#include <string.h>\n#include <sys/stat.h>\n\nint tiny_answer(void) {{ return ANSWER + MORE + {answer_offset}; }}\nsize_t tiny_len(const char *s) {{ return strlen(s); }}\ndouble tiny_root(double x) {{ return sqrt(x); }}\nconst char *tiny_built(void) {{ return __FILE__ \" \" __DATE__ \" \" __TIME__; }}\nint tiny_is_there(const char *path) {{ struct stat s; return stat(path, &s) == 0; }}\n"
+        "#include \"tiny.h\"\n#include \"tiny_more.inc\"\n#include <math.h>\n#include <string.h>\n#include <sys/stat.h>\n\nint tiny_answer(void) {{ return ANSWER + MORE + {answer_offset}; }}\nsize_t tiny_len(const char *s) {{ return strlen(s); }}\ndouble tiny_root(double x) {{ return sqrt(x); }}\nconst char *tiny_built(void) {{ return __FILE__ \" \" __DATE__ \" \" __TIME__; }}\nint tiny_is_there(const char *path) {{ struct stat s; return stat(path, &s) == 0; }}\ndouble _Complex tiny_ratio(double _Complex a, double _Complex b) {{ return a / b; }}\n"
     )
 }
 
