@@ -923,17 +923,19 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   links that file in place (with the cache on too: it is not copied into the cache). The
   statistics then say `velt: prebuilt hooks: <module>: object found (shipped)`.
 - `cache generator-host --out <dir>` (additive; for packaging a release, not in `velt help`):
-  builds the generator host of std's JSON generators from the std this `velt` finds, in a build
-  cache of its own (the user's is neither read nor written), and writes `<dir>/<host
-  triple>/<source key>/host` (`host.exe` on Windows) and its `manifest`, `<dir>` being a
-  toolchain's `lib/generate-host`; then `velt: wrote the generator host to <path>` on stderr.
-  No host built → `error: …`, exit 1. The manifest: `velt shipped generator host 1`, `compiler
-  <version line>`, `host <content hash of the executable>`, one `file <content hash> <path below
-  the std root, /-separated>` per std file the host's build read, and `end`. An installed `velt`
-  whose build cache has no host for a source of std's generators runs the toolchain's host of
-  that source when the manifest is whole, its version line is this `velt`'s, the executable
-  hashes as recorded and every listed file hashes as recorded; it is never copied into the
-  cache.
+  builds one generator host with all of std's generators (JSON's, `velt/db`'s, deep equality's)
+  from the std this `velt` finds, in a build cache of its own (the user's is neither read nor
+  written), and writes `<dir>/<host triple>/<source key>/host` (`host.exe` on Windows) and its
+  `manifest`, `<dir>` being a toolchain's `lib/generate-host`; then `velt: wrote the generator
+  host to <path>` on stderr. No host built → `error: …`, exit 1. The manifest: `velt shipped
+  generator host 2`, `compiler <version line>`, `host <content hash of the executable>`, one
+  `serves <generator module> <function>` per generated function std declares, one `file <content
+  hash> <path below the std root, /-separated>` per std file the host's build read, and `end`. An
+  installed `velt` whose build cache has no host of its own for the std generators a program needs
+  runs the toolchain's when the manifest is whole, it serves all of them, its version line is this
+  `velt`'s, the executable hashes as recorded and every listed file hashes as recorded; it is
+  never copied into the cache. One that does not run (this machine can't start it) is left for a
+  host the build cache builds, with a line under `-v`.
 - `cache std-snapshot --out <dir>` (additive; for packaging a release, not in `velt help`):
   parses every std file this `velt` finds (`*.test.velt` left out) and writes their sources and
   parses to `<dir>/std.snapshot`, `<dir>` being a toolchain's `lib/std-snapshot`, for this
