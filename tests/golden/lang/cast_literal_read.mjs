@@ -24,6 +24,9 @@ const known = (c)=>c.kind === "circle";
 const has = (x)=>x.kind !== undefined;
 const kindOf = (x)=>typeof x.kind;
 const given = (x)=>x.kind;
+const bracket = (x)=>x["kind"] === "circle";
+const first = (l)=>l[0] === "circle";
+const satisfying = (x)=>x.kind === "circle";
 const both = (x)=>x.kind === "circle" || x.kind === "square";
 function area(x) {
     switch(x.kind){
@@ -40,6 +43,20 @@ function side(x) {
         default:
             return 0;
     }
+}
+function circles(xs, ys) {
+    let n = 0;
+    for(let i = 0; i < xs.length; i++){
+        if (xs[i].kind === "circle") {
+            n++;
+        }
+        switch(ys[i]["kind"]){
+            case "circle":
+                n += 10;
+                break;
+        }
+    }
+    return n;
 }
 function checked(x) {
     try {
@@ -107,3 +124,17 @@ console.log(has(circle), has(plain), kindOf(circle), kindOf(plain), given(circle
 console.log(both(circle), both(square), both(plain));
 console.log(area(circle), area(square), area(plain));
 console.log(checked(circle), isTagged(circle), isTagged(square), side(circle), side(square));
+console.log(bracket(circle), bracket(plain), first([
+    "circle",
+    1
+]), first([
+    "q",
+    1
+]), first([]));
+console.log(satisfying(circle), satisfying(square), circles([
+    circle,
+    square
+], [
+    plain,
+    circle
+]));

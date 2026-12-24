@@ -6,9 +6,13 @@
 //! Where the value itself will do, the read has the type `any`: an operand of `===`, `!==`, `==`
 //! or `!=`, a `switch`, a condition, a nullish or `typeof` test, and where an `any` or `unknown`
 //! is expected. Anywhere else it is that value checked as the literal type: a `TypeError` for
-//! another one. On a union with the asserted type as a member the value comes from a match
-//! (`cast_member.rs`), or is the union's own discriminant where every member has one
-//! ([`FnCx::asserted_discriminant`]); on anything else it comes through `any`.
+//! another one, from the read itself or from the assertion's conversion. On a union with the
+//! asserted type as a member the value comes from a match (`cast_member.rs`), or is the union's
+//! own discriminant where every member has one ([`FnCx::asserted_discriminant`]); on anything
+//! else it comes through `any`.
+//!
+//! `(x as Circle)["kind"]`, an element of a tuple (`(l as ["a", number])[0]`) and a field after the
+//! first (`(x as Deep).shape.kind`) are such reads too.
 //!
 //! A read whose own type is the same literal type (`(c as Base).kind` of a `c: Circle`) keeps it:
 //! nothing can differ, and a comparison folds.
@@ -17,40 +21,131 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::callback::synth;
-use super::cast_member::CastTest;
+use super::cast_member::{is_plain_read, CastTest};
 use super::object_builtins::strip_parens;
 use super::type_tests::LitEq;
 use crate::body::narrow::literal_of;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, TyId};
+use crate::hir::{self, TyId, TyKind};
 
 /// The assertion a path of fields starts at (`(x as M).a.b`): what it asserts, its type, and the
 /// fields after it.
 struct Asserted<'a> {
     value: &'a ast::Expr,
     ty: &'a ast::TypeExpr,
-    path: Vec<&'a str>,
+    path: Vec<String>,
 }
 
 fn asserted(object: &ast::Expr) -> Option<Asserted<'_>> {
-    match &strip_parens(object).kind {
+    let object = strip_parens(object);
+    match &object.kind {
         ast::ExprKind::Cast { expr, ty } => Some(Asserted {
             value: expr,
             ty,
             path: vec![],
         }),
-        ast::ExprKind::Member { object, prop, .. } => {
-            let mut a = asserted(object)?;
-            a.path.push(&prop.name);
+        ast::ExprKind::NonNull(x) => asserted(x),
+        ast::ExprKind::Call { .. } => asserted(satisfied(object)?),
+        _ => {
+            let read = field_read(object)?;
+            let mut a = asserted(read.object)?;
+            a.path.push(read.key()?.name);
             Some(a)
         }
-        ast::ExprKind::NonNull(x) => asserted(x),
+    }
+}
+
+/// `e` of `e satisfies T`, which the parser writes as a call.
+fn satisfied(e: &ast::Expr) -> Option<&ast::Expr> {
+    match &e.kind {
+        ast::ExprKind::Call { callee, args, .. } => match (&callee.kind, &args[..]) {
+            (ast::ExprKind::Ident(f), [x]) if f.name == velt_common::std_hook!(satisfies) => {
+                Some(x)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A read of a field: `object.prop`, `object["prop"]` or a tuple's `object[0]`, or one with `?.`.
+#[derive(Clone, Copy)]
+pub(super) struct FieldRead<'a> {
+    pub object: &'a ast::Expr,
+    pub at: At<'a>,
+    pub optional: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum At<'a> {
+    Prop(&'a ast::Ident),
+    Index(&'a ast::Expr),
+}
+
+impl FieldRead<'_> {
+    /// The field's name (an element's index as its text); `None` for a computed one.
+    fn key(&self) -> Option<ast::Ident> {
+        let (name, span) = match self.at {
+            At::Prop(p) => return Some(p.clone()),
+            At::Index(i) => match &i.kind {
+                ast::ExprKind::Lit(ast::Lit::Str(s)) => (s.clone(), i.span),
+                ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => (value.to_string(), i.span),
+                _ => return None,
+            },
+        };
+        Some(ast::Ident { name, span })
+    }
+
+    /// The read with `object` in the place of its own.
+    fn of(&self, object: ast::Expr, span: Span) -> ast::Expr {
+        let (object, optional) = (Box::new(object), self.optional);
+        let kind = match self.at {
+            At::Prop(prop) => ast::ExprKind::Member {
+                object,
+                prop: prop.clone(),
+                optional,
+            },
+            At::Index(index) => ast::ExprKind::Index {
+                object,
+                index: Box::new(index.clone()),
+                more: vec![],
+                optional,
+            },
+        };
+        synth(kind, span)
+    }
+}
+
+fn field_read(e: &ast::Expr) -> Option<FieldRead<'_>> {
+    match &e.kind {
+        ast::ExprKind::Member {
+            object,
+            prop,
+            optional,
+        } => Some(FieldRead {
+            object,
+            at: At::Prop(prop),
+            optional: *optional,
+        }),
+        ast::ExprKind::Index {
+            object,
+            index,
+            more,
+            optional,
+        } if more.is_empty() => Some(FieldRead {
+            object,
+            at: At::Index(index),
+            optional: *optional,
+        }),
         _ => None,
     }
 }
 
 /// `object` with the assertion it starts at made one to `any`.
 fn as_any(object: &mut ast::Expr) {
+    if let Some(x) = satisfied(object) {
+        *object = x.clone();
+    }
     match &mut object.kind {
         ast::ExprKind::Cast { ty, .. } => {
             ty.kind = ast::TypeExprKind::Named {
@@ -62,17 +157,18 @@ fn as_any(object: &mut ast::Expr) {
             };
         }
         ast::ExprKind::Paren(x) | ast::ExprKind::NonNull(x) => as_any(x),
-        ast::ExprKind::Member { object, .. } => as_any(object),
+        ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } => {
+            as_any(object)
+        }
         _ => {}
     }
 }
 
 /// The spans of `es` (parentheses stripped) that read a field of an assertion.
 fn asserted_reads(es: &[&ast::Expr]) -> Vec<Span> {
+    let reads = |e: &ast::Expr| field_read(e).is_some_and(|r| asserted(r.object).is_some());
     (es.iter().map(|e| strip_parens(e)))
-        .filter(
-            |e| matches!(&e.kind, ast::ExprKind::Member { object, .. } if asserted(object).is_some()),
-        )
+        .filter(|e| reads(e))
         .map(|e| e.span)
         .collect()
 }
@@ -134,54 +230,45 @@ impl FnCx<'_, '_> {
     /// `kind` of a literal type: the discriminant, which needs no `any`.
     pub(crate) fn asserted_discriminant(&mut self, e: &ast::Expr) -> Option<ast::Expr> {
         let e = strip_parens(e);
-        let ast::ExprKind::Member {
-            object,
-            prop,
-            optional: false,
-        } = &e.kind
-        else {
+        let read = field_read(e).filter(|r| !r.optional)?;
+        let ast::ExprKind::Cast { expr, .. } = &strip_parens(read.object).kind else {
             return None;
         };
-        let ast::ExprKind::Cast { expr, .. } = &strip_parens(object).kind else {
-            return None;
-        };
-        let from = self.peek_ty(expr)?;
+        let key = read.key()?;
+        let from = self.asserted_from(expr)?;
         self.cx.union_def(from)?;
         for m in self.cx.union_members(from)? {
-            let field = self.cx.member_field_ty(m, &prop.name)?;
+            let field = self.cx.member_field_ty(m, &key.name)?;
             self.cx.lit_value(field)?;
         }
-        let kind = ast::ExprKind::Member {
-            object: expr.clone(),
-            prop: prop.clone(),
-            optional: false,
-        };
-        Some(synth(kind, e.span))
+        Some(read.of((**expr).clone(), e.span))
+    }
+
+    /// The type of the value `e` an assertion is made of, where checking `e` twice is quick.
+    fn asserted_from(&mut self, e: &ast::Expr) -> Option<TyId> {
+        match self.peek_ty(e) {
+            Some(t) => Some(t),
+            None if is_plain_read(e) => self.trial_type(e),
+            None => None,
+        }
     }
 
     /// The value `e` reads, where it is such a read that is compared or switched on.
     pub(crate) fn asserted_value(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
         let e = strip_parens(e);
-        let ast::ExprKind::Member {
-            object,
-            prop,
-            optional,
-        } = &e.kind
-        else {
-            return None;
-        };
+        let read = field_read(e)?;
         let mark = self.cast_literal_reads.len();
         self.cast_literal_reads.push(e.span);
-        let h = self.cast_literal_read((object, prop, *optional), None, Want::Borrow, e.span);
+        let h = self.cast_literal_read(read, None, Want::Borrow, e.span);
         self.cast_literal_reads.truncate(mark);
         h
     }
 
-    /// `object.prop` (or `object?.prop`) where `object` is an assertion, or a path of fields on
-    /// one, and `prop` of a literal type there (module docs); `None` for any other read.
+    /// `read`, where its object is an assertion, or a path of fields on one, and the field is of a
+    /// literal type there (module docs); `None` for any other read.
     pub(super) fn cast_literal_read(
         &mut self,
-        (object, prop, optional): (&ast::Expr, &ast::Ident, bool),
+        read: FieldRead<'_>,
         exp: Option<TyId>,
         want: Want,
         span: Span,
@@ -189,11 +276,12 @@ impl FnCx<'_, '_> {
         if want == Want::BorrowMut {
             return None;
         }
-        let a = asserted(object)?;
+        let a = asserted(read.object)?;
+        let key = read.key()?;
         let mark = self.cx.diags.len();
         let target = self.resolve(a.ty);
         self.cx.diags.truncate(mark);
-        let path: Vec<&str> = a.path.iter().copied().chain([&*prop.name]).collect();
+        let path: Vec<&str> = (a.path.iter().map(|p| &**p)).chain([&*key.name]).collect();
         let field = self.path_type(target, &path)?;
         if !self.only_literals(field) {
             return None;
@@ -202,7 +290,7 @@ impl FnCx<'_, '_> {
         while let ast::ExprKind::Cast { expr, .. } = &value.kind {
             value = strip_parens(expr);
         }
-        let from = self.peek_ty(value);
+        let from = self.asserted_from(value);
         if from.is_some_and(|f| self.path_type(f, &path) == Some(field)) {
             return None;
         }
@@ -214,16 +302,18 @@ impl FnCx<'_, '_> {
             let f = self.cx.ty.core(f).unwrap_or(f);
             self.cx.union_def(f).is_some()
         });
-        // The checked read of a union's member stops for another value by itself.
         let direct = a.path.is_empty() && union;
-        if direct && !raw {
+        // Where the assertion itself stops for another value, its own read stays: a union's member,
+        // and an interface with methods, whose conversion checks the literal.
+        let checks = direct || matches!(self.cx.ty.kind(target), TyKind::Dyn(..));
+        if checks && !raw {
             return None;
         }
         let h = match direct {
             true => {
                 let any = Some((span, CastTest::Any));
                 let outer = std::mem::replace(&mut self.cast_member_test, any);
-                let h = self.cast_member_read(object, prop, optional, want, span);
+                let h = self.cast_member_read(read.object, &key, read.optional, want, span);
                 self.cast_member_test = outer;
                 h.filter(|h| self.cx.dynamic(h.ty).is_some())
             }
@@ -232,15 +322,9 @@ impl FnCx<'_, '_> {
         let h = match h {
             Some(h) => h,
             None => {
-                let mut object = object.clone();
+                let mut object = read.object.clone();
                 as_any(&mut object);
-                let kind = ast::ExprKind::Member {
-                    object: Box::new(object),
-                    prop: prop.clone(),
-                    optional,
-                };
-                let read = synth(kind, span);
-                self.expr(&read, None, Want::Borrow)
+                self.expr(&read.of(object, span), None, Want::Borrow)
             }
         };
         if self.cx.diags.len() > mark {
@@ -252,7 +336,7 @@ impl FnCx<'_, '_> {
             (true, Some((_, CastTest::Truthy))) => self.truthy(h),
             (true, _) => h,
             (false, _) => {
-                let t = match optional {
+                let t = match read.optional {
                     true => self.as_is_ty(field),
                     false => field,
                 };
@@ -274,7 +358,10 @@ impl FnCx<'_, '_> {
         };
         let mut found = None;
         for m in members {
-            let f = self.cx.member_field_ty(m, name)?;
+            let f = match self.cx.ty.kind(m) {
+                TyKind::Tuple(ts) => *ts.get(name.parse::<usize>().ok()?)?,
+                _ => self.cx.member_field_ty(m, name)?,
+            };
             let f = match rest.is_empty() {
                 true => f,
                 false => self.path_type(f, rest)?,

@@ -59,6 +59,12 @@ impl FnCx<'_, '_> {
     /// Check the `switch` discriminant; statements storing a temporary go to `pre`.
     pub(super) fn scrutinee(&mut self, disc: &ast::Expr, pre: &mut Vec<hir::Stmt>) -> Scrut {
         let what = source_text(disc);
+        if let Some(own) = self.asserted_discriminant(disc) {
+            return self.scrutinee(&own, pre);
+        }
+        if let Some(h) = self.asserted_value(disc) {
+            return self.value_scrut(h, None, what, pre);
+        }
         match &strip_parens(disc).kind {
             ast::ExprKind::Member {
                 object,
@@ -67,12 +73,6 @@ impl FnCx<'_, '_> {
             } if !self.not_a_value(object) && !crate::body::expr::in_optional_chain(object) => {
                 // `switch (x.constructor.name)`: the name read, as anywhere else (#4139).
                 if let Some(h) = self.ctor_name_read(object, prop, disc.span) {
-                    return self.value_scrut(h, None, what, pre);
-                }
-                if let Some(own) = self.asserted_discriminant(disc) {
-                    return self.scrutinee(&own, pre);
-                }
-                if let Some(h) = self.asserted_value(disc) {
                     return self.value_scrut(h, None, what, pre);
                 }
                 let obj = self.expr(object, None, Want::Borrow);

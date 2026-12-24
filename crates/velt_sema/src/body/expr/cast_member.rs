@@ -83,7 +83,7 @@ pub(super) fn number_operands(lhs: &ast::Expr, rhs: &ast::Expr) -> Vec<Span> {
 
 /// Is `e` made of names, elements, calls and operators only (`xs[i++]`, `m.get("k")`)? Quick to
 /// check twice: no closure, and no assertion, whose own read would check its operand twice again.
-fn is_plain_read(e: &ast::Expr) -> bool {
+pub(super) fn is_plain_read(e: &ast::Expr) -> bool {
     match &strip_parens(e).kind {
         ast::ExprKind::Lit(_) | ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
         ast::ExprKind::Member { object, .. } => is_plain_read(object),

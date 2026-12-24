@@ -13,3 +13,5 @@ true false string undefined circle undefined
 true true false
 circle other other
 circle true false 0 2
+true false true false false
+true false 11
