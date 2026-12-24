@@ -8,7 +8,7 @@ function never(): Promise<number> {
 }
 
 async function later(value: number): Promise<number> {
-  await sleep(1);
+  await sleep(1); // timing: the promise settles after it was handed over and awaited
   return value < 0 ? await never() : value;
 }
 
@@ -79,9 +79,9 @@ async function main(): Promise<void> {
     }
     const all = how === 5 ? 0 : 200;
     for (let i = 0; i < 2000 && total.load() < all; i++) {
-      await sleep(1);
+      await sleep(1); // timing: looks again until every value has come
     }
-    await sleep(20);
+    await sleep(20); // timing: a value too many would come now
     console.log(names[how], total.exchange(0));
   }
   await sleep(300); // timing: a busy machine's last tasks are given up before the program ends
