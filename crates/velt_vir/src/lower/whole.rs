@@ -132,6 +132,7 @@ questions! {
         extra_keys: DefId,
         extra_sources: TyId,
         source_members: (DefId, ThisUse),
+        symbol_members: (String, DefId),
         any_fn_views: DefId,
         c_exports: CExport,
         key_orders: (DefId, Vec<u32>),
