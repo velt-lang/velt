@@ -120,6 +120,9 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/generator_default_typed_value.velt",
         Kind::Rounds,
     ),
+    // The implementation of an overloaded function, called through `any`: the same VIR, found a
+    // round later.
+    ("golden/lang/overload_any_argument.velt", Kind::Rounds),
     // Record operations of a proxy with a `get` trap that throws an `Error` and an `ownKeys` trap
     // that throws a `TypeError`, in functions stored as types written without `throws`, which take
     // the errors (#5474): with variables a type holds those of its own functions, `Error`; the set
