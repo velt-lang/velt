@@ -98,7 +98,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
         let m = SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
-            is_dependency: m.is_dependency,
+            package: m.package.clone(),
             extra: m.extra,
             file: m.file,
             ast: ast::Module {

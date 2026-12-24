@@ -1,0 +1,20 @@
+gpu_vectors_refused.velt:9:17: error: a scalar operand of `Vec3f` must be a `f32`, not a `f64`
+  = note: convert it first: `x as f32`
+
+gpu_vectors_refused.velt:10:13: error: a scalar operand of `Vec3f` must be a `f32`, not a `f64`
+  = note: convert it first: `x as f32`
+
+gpu_vectors_refused.velt:11:17: error: a scalar operand of `Vec3f` must be a `f32`, not a `i32`
+  = note: convert it first: `x as f32`
+
+gpu_vectors_refused.velt:12:17: error: mismatched types
+  = note: expected Vec3f, found Vec2f
+
+gpu_vectors_refused.velt:13:13: error: cannot apply binary operator `%` to type `Vec3f`
+  = note: help: define `[Symbol.rem](other: f64)` in `Vec3f` or in an `extend Vec3f` block
+
+gpu_vectors_refused.velt:14:3: error: cannot assign to `x`: struct fields are readonly
+  = note: a struct value never changes: replace it with a new one (`p = { ...p, x: v }`), or make the type a class
+
+gpu_vectors_refused.velt:15:20: error: mismatched types
+  = note: expected Vec3f, found Vec2f

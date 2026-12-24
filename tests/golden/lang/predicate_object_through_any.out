@@ -1,0 +1,12 @@
+text: text a
+count: text 3
+cell: cell of text b
+nested: cell of cell of text 4
+node: node p
+list: [text c; cell of text d; node i; nothing]
+none: nothing
+cell b node p a
+undefined no
+24 true isCell,value
+24 true isCell,value
+pundefined

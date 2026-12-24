@@ -21,6 +21,7 @@ mod objects;
 mod parallel;
 mod rounding;
 mod static_atomic;
+mod struct_fields;
 mod tls;
 mod trunc_i64;
 mod variadic;
