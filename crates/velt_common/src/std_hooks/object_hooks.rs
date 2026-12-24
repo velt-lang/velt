@@ -72,6 +72,11 @@ macro_rules! with_object_hooks {
             /// The order of those entries, as a key order word of the names given.
             proxy_spread_order => lang_hooks_proxy_spread, "proxySpreadOrder", sig((&[any], &[string]) -> u64);
 
+            // proxy_literal.velt: a literal with an accessor whose key is known at run time, on demand.
+            /// The object of the literal, from three elements for each property (`velt_sema`
+            /// `run_time_accessors.rs`).
+            literal_object => lang_hooks_proxy_literal, "literalObject", sig((&[any]) -> any);
+
             // frozen.velt: a write to a field of a frozen object (`Object.freeze`), on demand.
             /// A write to a field of a frozen object: Node's `TypeError` of a strict-mode write.
             frozen_write_error => lang_hooks_frozen, "frozenWriteError", sig((&string) -> void throws TypeError);

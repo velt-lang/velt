@@ -41,6 +41,8 @@ mod part_access;
 mod promise_tuples;
 #[path = "scaling/repeated_types.rs"]
 mod repeated_types;
+#[path = "scaling/run_time_accessors.rs"]
+mod run_time_accessors;
 #[path = "scaling/stringify_args.rs"]
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]
