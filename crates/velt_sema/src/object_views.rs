@@ -434,6 +434,10 @@ fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
             let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
                 continue;
             };
+            // An adapter's fields are those of the value it holds, which implements it too.
+            if cx.iface_adapters.values().any(|a| a.def == d) {
+                continue;
+            }
             // `body::expr::iface_object`'s hidden type of a literal with methods, `I literal` (a
             // name no declared type has; a struct, or a class once its fields are written).
             let literal = cx.adt(d).is_some_and(|a| a.name.ends_with(" literal"));
