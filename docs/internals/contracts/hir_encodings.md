@@ -42,7 +42,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   locals of the body it runs in (`velt_sema::rebase_detached_locals(e, base)`, which also
   returns how many there are) and declares each at its `let` or binding pattern, which gives
   its type; sema puts no `let` without an initializer and no `catch` local in one, which
-  would have none. A default sema inserts at a call (`FnInfo` parameter defaults, struct
+  would have none. A closure in one captures none of those locals, as there is one definition
+  of it for all the bodies the expression is placed in: a function of its own makes it from
+  what it captures (`body/detached_closures.rs`). A default sema inserts at a call (`FnInfo` parameter defaults, struct
   field defaults in object literals) already has locals of the calling body. A parameter
   default the function applies itself (a dynamic or `T | undefined` parameter's, which
   includes one using an earlier parameter, `this` or a closure, typed `T | undefined` by the
@@ -2053,7 +2055,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `x ?? d`, `if (x)`, `typeof x`), test for one; a pattern on a `T | null` holding one sees the
   nothing (`None`), and `String(x)` writes `null`. `x || d` of such a type is `IsNullish(x) ? d :
   x`, and `x && y` the `AnyTo` of a `null` where `x` is one. An interface or a union holding a
-  view is tested the same way, and becomes the nothing of a `T | null` it is stored in; where a
+  view is tested the same way (the table of an interface value with one is that of a class that
+  implements the interface and may be a proxy, else one of its own without methods, velt_vir
+  `VtableKey::Nothing`), and becomes the nothing of a `T | null` it is stored in; where a
   narrowing reads the payload of such an option that has none, lowering makes the view again
   (`lower/view_options.rs`). Elsewhere `AnyTo` of a nothing to a
   type that can't hold one (`string`, numbers, a `struct`) stays the `TypeError`.
@@ -2202,6 +2206,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type read a tagged value through its traps (`JSON` as the `any` it converts to). The
   prelude's `proxyKeysOf`, `proxyHas`, `proxyHasOwnOf` and `proxyAny`, which sema calls behind
   `IsTypedProxy`, take such a value (not a proxy once in an `any`) as a plain one.
+  A program with views and no `new Proxy` (nor an array method of `Array.prototype` called through
+  `any`) compiles none of the code that runs traps: `new Proxy` in the program's own code is a
+  block that notes `noteStdUse("proxy")` before it, std's code that runs a trap is behind
+  `stdUsed("proxy")`, and the `Proxy` methods go to the object viewed (std/lang/proxy/view.velt).
 - Array views (#1485, velt_vir `lower/array_view.rs`, std/lang/hooks; additive): the
   array types that `AnyTo` targets in the program's own code (also as a union's array member),
   and the arrays their elements hold, are boxed *view types*. `AnyTo` to a view type of an `any`

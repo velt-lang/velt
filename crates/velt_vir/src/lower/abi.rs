@@ -110,6 +110,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             key_mode: false,
             bits_mode: false,
             init_locals: None,
+            init_flagged: vec![],
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
@@ -602,7 +603,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
-            self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
+            self.user_body || in_module(velt_common::std_modules::ANY_CALL_MODULES);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {

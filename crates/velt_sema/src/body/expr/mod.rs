@@ -7,6 +7,7 @@ mod accessor_rmw;
 mod added_props;
 mod any_apply;
 mod any_hints;
+mod any_key_write;
 pub(crate) mod any_nested_unions;
 mod any_prim;
 mod any_promise_cast;
@@ -87,7 +88,7 @@ mod constraints;
 mod construct;
 mod conversions;
 pub(crate) mod converted_params;
-mod converted_results;
+pub(crate) mod converted_results;
 mod ctor_any;
 mod ctor_any_fits;
 pub(crate) mod ctor_locals;
@@ -269,6 +270,7 @@ mod numbers;
 mod object;
 mod object_arg_infer;
 mod object_assign;
+mod object_assign_new;
 mod object_assign_order;
 pub(crate) mod object_builtins;
 mod object_copy;
@@ -336,6 +338,7 @@ mod rest_param_tuple;
 mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
+mod run_time_accessors;
 mod sentinel;
 mod setters;
 mod signature_part;
@@ -633,7 +636,7 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => match self.deferred_assign(args, exp, span) {
                     Some(h) => h,
-                    None => self.object_assign_call(type_args, args, want, span),
+                    None => self.object_assign_value(type_args, args, (exp, want), span),
                 },
             },
             A::Call { callee, args, .. } if this_type::is_this_satisfies(callee, args) => {

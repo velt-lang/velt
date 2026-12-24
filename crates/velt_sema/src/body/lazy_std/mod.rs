@@ -96,11 +96,10 @@ pub(crate) fn lowers(cx: &Ctx) -> bool {
 }
 
 /// Std modules (path prefixes) whose free functions lowering looks up by name (`velt_vir`
-/// `STABLE_SORT`, the proxy and typed-array glue, the epoch sections' `pin`, `unpin` and `retire`,
+/// `STABLE_SORT`, the typed-array glue, the epoch sections' `pin`, `unpin` and `retire`,
 /// `this_fn`'s glue, the `HostRef` hooks of host function calls) and calls: roots of the live set.
 const BY_NAME: &[&str] = &[
     velt_common::std_module!(lang_sort),
-    velt_common::std_module!(lang_proxy),
     velt_common::std_module!(lang_typed_array),
     velt_common::std_module!(sync_epoch),
     velt_common::std_module!(lang_this_fn),
@@ -114,6 +113,7 @@ const BY_NAME: &[&str] = &[
 const HELPERS: &[&str] = &[
     velt_common::std_dir!(prelude),
     velt_common::std_dir!(lang_hooks),
+    velt_common::std_module!(lang_proxy),
     velt_common::std_module!(lang_record),
     velt_common::std_module!(collections),
     // The hooks lowering calls for C functions' pointers and strings.
