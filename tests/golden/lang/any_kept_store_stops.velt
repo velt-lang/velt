@@ -1,0 +1,11 @@
+// A store over one number leaves the others: the read of one the type can't hold still stops (#5849).
+class O {
+  x: i32[] = [];
+}
+const o = new O();
+const a: any = o;
+a.x = [1.5, 2.5];
+o.x[1] = 7;
+o.x.push(8);
+console.log(o.x[1], o.x[2]);
+console.log(o.x[0]);

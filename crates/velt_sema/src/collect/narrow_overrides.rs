@@ -12,7 +12,8 @@ use velt_common::Diagnostic;
 use super::covariant::{conversion, converts_later, entry, Conv, Imp, Pending};
 use super::lookup::Found;
 use super::shapes::self_type;
-use super::short_overrides::forwarding;
+use super::short_overrides::{forwarding, Takes};
+use crate::body::expr::converted_results::ConvertedResult;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
@@ -21,15 +22,15 @@ pub(super) struct Narrower {
     conv: Conv,
     /// The override's own result.
     ret: TyId,
-    /// How many of the overridden method's parameters it takes.
-    take: usize,
+    /// Which of the overridden method's parameters it takes.
+    takes: Takes,
     /// The error when the result turns out not to convert (`Conv::Later`).
     unless: Option<Diagnostic>,
 }
 
 impl Narrower {
-    pub(super) fn taking(self, take: usize) -> Self {
-        Self { take, ..self }
+    pub(super) fn taking(self, takes: Takes) -> Self {
+        Self { takes, ..self }
     }
 }
 
@@ -93,7 +94,7 @@ fn result(
     Some(Narrower {
         conv,
         ret,
-        take: 0,
+        takes: Takes::first(0),
         unless,
     })
 }
@@ -115,7 +116,7 @@ pub(super) fn adapter(
     (slot, n): (u32, Narrower),
     pending: &mut Vec<Pending>,
 ) -> DefId {
-    let call = forwarding(cx, d, m, base, (slot, n.take), n.ret);
+    let call = forwarding(cx, d, m, base, (slot, n.takes), n.ret);
     let info = cx.fn_info(base.def());
     let name = info.name.rsplit('.').next().unwrap_or("").to_string();
     let of = (info.owner.and_then(|o| cx.adt(o))).map_or(String::new(), |a| a.name.clone());
@@ -137,8 +138,14 @@ pub(super) fn adapter(
         self_ty,
     };
     let e = entry(cx, (d, imp), (&of, &name), call, n.conv, pending);
-    if let Some(d) = n.unless {
-        cx.converted_results.push((e, d));
+    if let Some(unless) = n.unless {
+        let r = ConvertedResult {
+            entry: e,
+            method: m,
+            site: cx.fn_info(base.def()).ret_span,
+            unless,
+        };
+        cx.converted_results.push(r);
     }
     e
 }

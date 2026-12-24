@@ -1,4 +1,5 @@
-// An array keeps its element type through `any`: pushing a value of another type stops with
-// the conversion's `TypeError` (Node's arrays take anything).
-const xs: any = [1, 2];
+// An array with a declared element type keeps it through `any`: pushing a value of another
+// type stops with the conversion's `TypeError` (Node's arrays take anything).
+const ys: number[] = [1, 2];
+const xs: any = ys;
 xs.push("x");

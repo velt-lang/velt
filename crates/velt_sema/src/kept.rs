@@ -419,7 +419,8 @@ impl KeptCheck {
             let new = SourceModule {
                 path: old.path.clone(),
                 is_std: old.is_std,
-                is_dependency: old.is_dependency,
+                package: old.package.clone(),
+                worker_class: old.worker_class,
                 extra: old.extra,
                 file: old.file,
                 ast,
@@ -543,7 +544,7 @@ impl KeptCheck {
             .filter(|d| records.is_some_and(|r| r.contains_key(d)))
             .filter(|d| {
                 let m = cx.fn_info(*d).module;
-                !cx.modules[m].is_std && !cx.modules[m].is_dependency
+                !cx.modules[m].is_std && !cx.modules[m].is_dependency()
             })
             .map(|d| cx.fn_info(d).name.clone())
             .collect()

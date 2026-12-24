@@ -489,6 +489,60 @@ fn a_manifest_with_the_old_name_is_found_and_told_to_rename() {
     assert!(read.is_ok(), "{read:?}");
 }
 
+/// `private`: a boolean, left out where it is false.
+#[test]
+fn private_is_a_boolean() {
+    let manifest = |value: &str| {
+        Manifest::parse(&format!(
+            "export const pkg: Package = {{ name: \"a\", version: \"1.0.0\", private: {value} }};"
+        ))
+    };
+    let m = manifest("true").unwrap();
+    assert!(m.private);
+    assert_eq!(Manifest::parse(&m.to_velt()).unwrap(), m);
+    assert!(m.to_json().to_string().contains("\"private\":true"));
+    let open = manifest("false").unwrap();
+    assert!(!open.private && !open.to_velt().contains("private"));
+    let wrong = manifest("\"yes\"").unwrap_err().to_string();
+    assert!(
+        wrong.contains("`private` must be a boolean, not a string"),
+        "{wrong}"
+    );
+}
+
+/// `registries`: a URL for each root, written back as read.
+#[test]
+fn registries_are_urls_by_root() {
+    let manifest = |field: &str| {
+        Manifest::parse(&format!(
+            "export const pkg: Package = {{ name: \"a\", version: \"1.0.0\", registries: {field} }};"
+        ))
+    };
+    let m = manifest(r#"{ acme: "https://a.example", velt: "http://127.0.0.1:1" }"#).unwrap();
+    assert_eq!(m.registries["acme"], "https://a.example");
+    assert_eq!(Manifest::parse(&m.to_velt()).unwrap(), m);
+    assert!(m
+        .to_json()
+        .to_string()
+        .contains("\"registries\":{\"acme\":\"https://a.example\""));
+    for (bad, why) in [
+        (r#"{ "acme/auth": "https://a.example" }"#, "must be a root"),
+        (r#"{ std: "https://a.example" }"#, "must be a root"),
+        (
+            r#"{ "my-corp": "https://a.example", my_corp: "https://b.example" }"#,
+            "the same root as `my-corp`",
+        ),
+        (
+            r#"{ acme: "a.example" }"#,
+            "must be an http:// or https:// URL",
+        ),
+        (r#""https://a.example""#, "must be an object"),
+    ] {
+        let err = manifest(bad).unwrap_err();
+        assert!(err.contains(why), "{bad}: {err}");
+    }
+}
+
 /// A C library's `threads` and the root's `nativeThreads`: whole numbers from 1 to 4096.
 #[test]
 fn pool_sizes_are_whole_numbers_from_one() {

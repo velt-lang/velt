@@ -4,10 +4,6 @@ gpu_structs_refused.velt:95:9: error: cannot assign to `x`: struct fields are re
 gpu_structs_refused.velt:118:5: error: cannot assign to `x`: struct fields are readonly
   = note: a struct value never changes: replace it with a new one (`p = { ...p, x: v }`), or make the type a class
 
-gpu_structs_refused.velt:143:11: error: `gpuCode` can't describe `taken`, which takes or returns a struct
-  gpu_structs_refused.velt:138:10: declared here
-  = note: a helper it calls can: take the numbers here and make the struct in the function
-
 gpu_structs_refused.velt:46:20: error: `structs` makes an object: this can't run on the graphics card
   = note: its field `name` is a string
   = note: `structs` is marked `@gpu`
@@ -28,7 +24,7 @@ gpu_structs_refused.velt:50:10: error: `structs` reads `moving`, a `let` of its 
   = note: `structs` is marked `@gpu`
 
 gpu_structs_refused.velt:51:10: error: `structs` reads `MADE`, whose value isn't written out: this can't run on the graphics card
-  = note: a constant it reads is a number, a `bool`, a struct or an array of numbers or `bool`s, of literals and other constants
+  = note: a constant it reads is a number, a `bool`, a struct, a vector or an array of these, of literals and other constants
   = note: `structs` is marked `@gpu`
 
 gpu_structs_refused.velt:52:10: error: `structs` compares whole values: this can't run on the graphics card
@@ -97,3 +93,10 @@ gpu_structs_refused.velt:129:18: error: `tuples` calls `two`, whose result is a 
 gpu_structs_refused.velt:133:12: error: `tuples` calls `two`, whose result is a tuple: this can't run on the graphics card
   = note: write a `struct` for the numbers: a function can return one
   = note: `tuples` is marked `@gpu`
+
+gpu_structs_refused.velt:144:24: error: `gpuCode` can't describe `shine`, which takes a `Lamp`, whose field `switch.on` is a `bool`
+  = note: a `bool` is a byte in Velt's memory and has no place in a uniform block there: make it a `u32`, with 0 and 1, or a parameter of its own
+
+gpu_structs_refused.velt:153:16: error: `weigh` has a parameter that is of type `Weights`: this can't run on the graphics card
+  = note: its field `all` is an array
+  = note: `weigh` is marked `@gpu`

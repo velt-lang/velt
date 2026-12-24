@@ -7,6 +7,8 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
+use super::pixels::Spot;
+use super::shared::{self, Does};
 use super::{Builder, Frame, Reported, R};
 use crate::gpu::ir::{Array, BinOp, Buffer, Expr, FuncId, Lit, Ty, VarId};
 
@@ -31,6 +33,7 @@ impl Line {
     /// This line, of a variable that is `x` itself.
     fn at(self, x: Step) -> Option<Step> {
         Some(Step {
+            of: x.of,
             by: x.by.checked_mul(self.by)?,
             plus: (x.plus.checked_mul(self.by)?).checked_add(self.plus)?,
         })
@@ -40,18 +43,47 @@ impl Line {
 /// [`Line`] of the number of the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Step {
+    of: Run,
     by: u32,
     plus: u32,
 }
 
+/// What of the run a variable is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Run {
+    /// Its number; in a loop over pixels ([`super::pixels`]) the column of its pixel.
+    Number,
+    Row,
+    /// The layer of its pixel in an array of textures.
+    Layer,
+    /// The place of its pixel, column and row together.
+    Pixel,
+}
+
+impl Run {
+    fn itself(self) -> Step {
+        Step {
+            of: self,
+            by: 1,
+            plus: 0,
+        }
+    }
+}
+
 /// An element that is read or written.
 #[derive(Clone, Debug)]
-struct Access {
-    buffer: Buffer,
+pub(super) struct Access {
+    pub buffer: Buffer,
     at: Option<Line>,
     grid: Option<Grid>,
-    written: bool,
-    span: Span,
+    pub does: Does,
+    pub span: Span,
+}
+
+impl Access {
+    fn writes(&self) -> bool {
+        self.does != Does::Read
+    }
 }
 
 /// `row * width + column`, of variables.
@@ -64,9 +96,28 @@ pub(super) struct Grid {
 /// What one function of the program touches, in the order of `ir::Program::funcs`.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Touched {
-    accesses: Vec<Access>,
+    pub accesses: Vec<Access>,
     /// The functions it calls: with what, and where.
-    calls: Vec<(FuncId, Vec<Option<Line>>, Span)>,
+    calls: Vec<(FuncId, Vec<Option<Passed>>, Span)>,
+    /// The textures it writes, and where.
+    pub(super) texels: Vec<Texel>,
+}
+
+/// A pixel that is written.
+#[derive(Clone, Debug)]
+pub(super) struct Texel {
+    pub texture: Buffer,
+    pub at: Option<Spot>,
+    /// The layer, of an array of textures, and what is known of it.
+    pub layer: Option<Option<Line>>,
+    pub span: Span,
+}
+
+/// What is known of an argument.
+#[derive(Clone, Copy, Debug)]
+enum Passed {
+    Line(Line),
+    Spot(Spot),
 }
 
 /// More ways to call the functions than this are taken for ones with any number: each of a chain
@@ -81,8 +132,15 @@ struct Walk {
     own: FxHashMap<u32, u32>,
     /// The buffers that are written, with the elements for a run of the first write and its place.
     written: FxHashMap<u32, Option<(u32, Span)>>,
+    uses: shared::AllUses,
+    /// The buffers whose elements are atomic there: nobody's own.
+    shared: Vec<u32>,
     /// The name of the loop variable: tell what isn't the run's own.
     tell: Option<String>,
+    /// That of the rows in a loop over pixels.
+    row: Option<String>,
+    /// That of the layers in one over an array of textures.
+    layer: Option<String>,
     bad: bool,
 }
 
@@ -148,6 +206,9 @@ impl Builder<'_, '_> {
         if let Some(grid) = self.grid(e) {
             self.f.grids.insert(v, grid);
         }
+        if let (Ty::Ints(_), Some(spot)) = (self.expr_ty(e), self.spot(e)) {
+            self.f.spots.insert(v, spot);
+        }
     }
 
     fn grid(&self, e: &Expr) -> Option<Grid> {
@@ -171,8 +232,8 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// Notes that the element of `array` at `index` is read, or `written`.
-    pub(super) fn touch(&mut self, array: Array, index: &Expr, written: bool, span: Span) {
+    /// Notes that the element of `array` at `index` is read or written.
+    pub(super) fn touch(&mut self, array: Array, index: &Expr, does: Does, span: Span) {
         if let Array::Buffer(buffer) = array {
             let at = self.line(index);
             let grid = self.grid(index);
@@ -180,14 +241,18 @@ impl Builder<'_, '_> {
                 buffer,
                 at,
                 grid,
-                written,
+                does,
                 span,
             });
         }
     }
 
     pub(super) fn touch_call(&mut self, f: FuncId, args: &[Expr], span: Span) {
-        let args = args.iter().map(|a| self.line(a)).collect();
+        let passed = |a: &Expr| match self.expr_ty(a) {
+            Ty::Ints(_) => self.spot(a).map(Passed::Spot),
+            _ => self.line(a).map(Passed::Line),
+        };
+        let args = args.iter().map(passed).collect();
         self.f.touched.calls.push((f, args, span));
     }
 
@@ -198,15 +263,27 @@ impl Builder<'_, '_> {
         &mut self,
         root: Frame,
         func: FuncId,
-        run: VarId,
+        (run, row, layer): (VarId, Option<VarId>, Option<VarId>),
         name: Option<String>,
     ) -> R<FxHashMap<u32, u32>> {
-        let params = self.program.funcs[func.0].params;
-        let run = |k: usize| (k == run.0).then_some(Step { by: 1, plus: 0 });
-        let args: Vec<Option<Step>> = (0..params).map(run).collect();
-        let mut w = Walk::default();
+        let f = &self.program.funcs[func.0];
+        let step = |k: usize| match k {
+            k if k == run.0 => Some(Run::Number.itself()),
+            k if row.is_some_and(|r| r.0 == k) => Some(Run::Row.itself()),
+            k if layer.is_some_and(|l| l.0 == k) => Some(Run::Layer.itself()),
+            _ => None,
+        };
+        let args: Vec<Option<Step>> = (0..f.params).map(step).collect();
+        let mut w = Walk {
+            row: row.map(|r| f.vars[r.0].name.clone()),
+            layer: layer.map(|l| f.vars[l.0].name.clone()),
+            ..Walk::default()
+        };
+        let def = root.def;
         self.frames.push(root);
         self.walk(func, args.clone(), &mut w);
+        w.shared = self.share(def, &w.uses);
+        w.own.retain(|param, _| !w.shared.contains(param));
         if name.is_some() {
             w.tell = name;
             w.seen.clear();
@@ -215,6 +292,8 @@ impl Builder<'_, '_> {
         self.frames.pop();
         match w.bad {
             true => Err(Reported),
+            // The elements of an array have nothing to do with the pixels.
+            false if row.is_some() => Ok(FxHashMap::default()),
             false => Ok(w.own),
         }
     }
@@ -230,14 +309,26 @@ impl Builder<'_, '_> {
         }
         let touched = self.touched[func.0].clone();
         let step = |at: Option<Line>| at.and_then(|l| l.at((*args.get(l.var.0)?)?));
-        for a in &touched.accesses {
+        // No element of an array is a pixel's own, but all may add to one.
+        for a in touched.accesses.iter().filter(|_| w.row.is_some()) {
+            shared::note(&mut w.uses, a, None);
+            if a.writes() && w.tell.is_some() && !w.shared.contains(&a.buffer.param) {
+                self.not_a_texture(a.buffer, a.span);
+                w.bad = true;
+            }
+        }
+        for a in touched.accesses.iter().filter(|_| w.row.is_none()) {
             let param = a.buffer.param;
             let own = step(a.at).filter(|s| s.plus < s.by).map(|s| s.by);
+            if w.shared.contains(&param) {
+                continue;
+            }
+            shared::note(&mut w.uses, a, own);
             if let Some(by) = own {
                 let most = w.own.entry(param).or_insert(by);
                 *most = by.max(*most);
             }
-            if a.written {
+            if a.writes() {
                 let first = w.written.entry(param).or_insert(None);
                 *first = first.or(own.map(|by| (by, a.span)));
             }
@@ -249,18 +340,44 @@ impl Builder<'_, '_> {
                 // Only written at other places, which is told there.
                 (Some(_), None) => continue,
                 (Some(by), Some((first, at))) => self.two_steps(a, name, by, (*first, *at)),
-                _ => self.not_own(a, name, func),
+                _ => self.not_own(a, name, func, w.uses.get(&param)),
             }
             w.bad = true;
+        }
+        let spot = |spot: Spot| match spot {
+            Spot::Var(v) => (*args.get(v.0)?).filter(|s| s.of == Run::Pixel),
+            Spot::Parts(x, y) => {
+                let is = |l, of: Run| step(Some(l)) == Some(of.itself());
+                (is(x, Run::Number) && is(y, Run::Row)).then(|| Run::Pixel.itself())
+            }
+        };
+        if let Some(name) = &w.tell {
+            for t in &touched.texels {
+                // In a loop over layers each turn has a layer, so a texture without is written twice.
+                let layer = match t.layer {
+                    Some(l) => step(l) == Some(Run::Layer.itself()),
+                    None => w.layer.is_none(),
+                };
+                if t.at.and_then(spot).is_none() || !layer {
+                    let names = (name.as_str(), w.row.as_deref(), w.layer.as_deref());
+                    self.not_its_pixel(t, names);
+                    w.bad = true;
+                }
+            }
         }
         for (f, passed, span) in &touched.calls {
             self.frames.push(Frame {
                 def: self.frames[0].def,
                 name: self.program.funcs[f.0].name.clone(),
                 call: *span,
-                is_std: false,
+                told_at_call: false,
             });
-            self.walk(*f, passed.iter().map(|a| step(*a)).collect(), w);
+            let passed = passed.iter().map(|a| match a {
+                Some(Passed::Line(l)) => step(Some(*l)),
+                Some(Passed::Spot(s)) => spot(*s),
+                None => None,
+            });
+            self.walk(*f, passed.collect(), w);
             self.frames.pop();
         }
     }
@@ -269,18 +386,22 @@ impl Builder<'_, '_> {
     fn touches(&self, a: &Access) -> (String, &'static str) {
         let root = self.cx.fn_info(a.buffer.root);
         let array = root.params.get(a.buffer.param as usize);
-        let does = if a.written { "writes" } else { "reads" };
+        let does = if a.writes() { "writes" } else { "reads" };
         (array.map_or(String::new(), |p| p.name.clone()), does)
     }
 
-    fn not_own(&mut self, a: &Access, run: &str, func: FuncId) {
+    fn not_own(&mut self, a: &Access, run: &str, func: FuncId, uses: Option<&shared::Uses>) {
         let (array, does) = self.touches(a);
+        let sum = match self.whole_buffer(a.buffer) {
+            true => format!("; a sum or a count is `{array}[k] += …`, for any `k`"),
+            false => String::new(),
+        };
         let rows = self.rows(a, run, func);
-        let (which, note) = match a.written {
+        let (which, note) = match a.writes() {
             true if rows.is_some() => ("", rows.unwrap_or_default()),
             true => (
                 "",
-                format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put({array}, {run} * 4 + c)`; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
+                format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put({array}, {run} * 4 + c)`{sum}; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
             ),
             false => (
                 ", which the loop writes,",
@@ -288,7 +409,8 @@ impl Builder<'_, '_> {
             ),
         };
         let msg = format!("this {does} `{array}`{which} at another place than `{run}`, so the loop can't be split into runs for the graphics card");
-        self.tell_access(Diagnostic::error(msg, a.span).with_note(note));
+        let d = self.why_not_shared(Diagnostic::error(msg, a.span), a, &array, uses);
+        self.tell_access(d.unwrap_or_else(|d| d.with_note(note)));
     }
 
     /// How the loops over rows and columns around the write `a` are one.
@@ -328,7 +450,7 @@ impl Builder<'_, '_> {
         self.tell_access(d);
     }
 
-    fn tell_access(&mut self, mut d: Diagnostic) {
+    pub(super) fn tell_access(&mut self, mut d: Diagnostic) {
         if let [_, first, ..] = &self.frames[..] {
             d = d.with_label(first.call, "in this call");
         }

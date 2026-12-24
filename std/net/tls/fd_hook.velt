@@ -50,6 +50,7 @@ export struct ReactorFns {
   writeLaterRange: Range<IoResult<u64>>;
   tryWriteRange: Range<u64>;
   drained: (s: u64, max: u64) => Promise<IoStatus>;
+  drainedWithin: (s: u64, max: u64, ms: i64) => Promise<IoResult<u8>>;
   writeRange: Range<Promise<IoStatus>>;
   shutdown: (s: u64) => IoStatus;
   alpn: (s: u64) => Promise<IoResult<string>>;
@@ -75,6 +76,9 @@ const READABLE = new Atomic<shared<(s: u64) => Promise<IoStatus>> | null>(null);
 const WRITE_LATER_RANGE = new Atomic<shared<Range<IoResult<u64>>> | null>(null);
 const TRY_WRITE_RANGE = new Atomic<shared<Range<u64>> | null>(null);
 const DRAINED = new Atomic<shared<(s: u64, max: u64) => Promise<IoStatus>> | null>(null);
+const DRAINED_WITHIN = new Atomic<shared<(s: u64, max: u64, ms: i64) => Promise<IoResult<u8>>> | null>(
+  null,
+);
 const WRITE_RANGE = new Atomic<shared<Range<Promise<IoStatus>>> | null>(null);
 const SHUTDOWN = new Atomic<shared<(s: u64) => IoStatus> | null>(null);
 const ALPN = new Atomic<shared<(s: u64) => Promise<IoResult<string>>> | null>(null);
@@ -100,6 +104,7 @@ export function setReactorOps(fns: ReactorFns): void {
   WRITE_LATER_RANGE.compareExchange(null, shared(fns.writeLaterRange), "acqrel");
   TRY_WRITE_RANGE.compareExchange(null, shared(fns.tryWriteRange), "acqrel");
   DRAINED.compareExchange(null, shared(fns.drained), "acqrel");
+  DRAINED_WITHIN.compareExchange(null, shared(fns.drainedWithin), "acqrel");
   WRITE_RANGE.compareExchange(null, shared(fns.writeRange), "acqrel");
   SHUTDOWN.compareExchange(null, shared(fns.shutdown), "acqrel");
   ALPN.compareExchange(null, shared(fns.alpn), "acqrel");
@@ -208,6 +213,14 @@ export function drained(s: u64, max: u64): Promise<IoStatus> {
     missing();
   }
   return f(s, max);
+}
+
+export function drainedWithin(s: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  const f = DRAINED_WITHIN.load("acquire");
+  if (f == null) {
+    missing();
+  }
+  return f(s, max, ms);
 }
 
 export function writeRange(s: u64, data: u8[], start: u64, end: u64): Promise<IoStatus> {

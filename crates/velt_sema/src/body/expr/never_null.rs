@@ -7,27 +7,58 @@
 //! JavaScript reads `undefined` past the end (`normalize(c)[0] ?? empty()`), where Velt's
 //! `xs[i]` panics (a string's gives `""`, str_index.rs). Its test checks the index instead (`i >= 0 && i <
 //! xs.length`), so the result is the one Node gives.
+//!
+//! And `x ?? d` on a value that is nothing else: `d`.
 
 use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp as B, ExprKind as E};
 
 use crate::body::places::{is_path, is_place, set_place_mode};
 use crate::body::{FnCx, Want};
-use crate::hir::{self, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
-    /// `s ?? rhs` where `s` (checked from `lhs`) is never null: `s`, or for an array element
-    /// read, the element when the index is in bounds and `rhs` otherwise. `exp` is the type
-    /// expected of the result.
-    pub(super) fn never_null_nullish(
+    /// `s ?? rhs` where `s` is `null` or `undefined` alone (an option of `never`): `rhs`, after
+    /// `s` is evaluated.
+    pub(super) fn always_nullish(
         &mut self,
-        lhs: &ast::Expr,
         s: hir::Expr,
         rhs: &ast::Expr,
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        let hint = exp.filter(|_| !super::ops::untyped(rhs));
+        let d = self.expr(rhs, hint, Want::Move);
+        if matches!(s.kind, H::Lit(_) | H::Local(..)) {
+            return d;
+        }
+        let ty = d.ty;
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(s),
+                span,
+            }],
+            value: Some(Box::new(d)),
+            span,
+        };
+        self.mk(H::Block(block), ty, span)
+    }
+
+    /// `s ?? rhs` where `s` (checked from `lhs`) is never null: `s`, or for an array element
+    /// read, the element when the index is in bounds and `rhs` otherwise. `exp` is the type
+    /// expected of the result, `want` how its user takes it: one that only reads it
+    /// (`(s ?? rhs).length`) gets a value it drops ([`Self::value_of_its_own`], #6162), one that
+    /// only tests it (`tested_nullish`) the places.
+    pub(super) fn never_null_nullish(
+        &mut self,
+        lhs: &ast::Expr,
+        s: hir::Expr,
+        rhs: &ast::Expr,
+        (exp, want): (Option<TyId>, Want),
+        span: Span,
+    ) -> hir::Expr {
         let ty = s.ty;
+        let tested = self.tested_nullish == Some(span);
         if let Some((stmts, cond, read)) = self.element_test(lhs) {
             let ast = mk(
                 E::Cond {
@@ -47,12 +78,17 @@ impl FnCx<'_, '_> {
             .then(|| self.expr(rhs, Some(ty), Want::Move));
         let mut s = s;
         if is_place(&s) {
-            let mode = self.use_mode(ty, Want::Move);
+            // A variable gives its value away on its last use, and shares it before.
+            let given = want == Want::Move || !tested && matches!(s.kind, hir::ExprKind::Local(..));
+            let mode = match given {
+                true => self.use_mode(ty, Want::Move),
+                false => self.use_mode(ty, Want::Borrow),
+            };
             set_place_mode(&mut s, mode);
         }
         // Except on a field a constructor may leave unset, where `d` (of the field's type) is the
         // value then.
-        match d {
+        let e = match d {
             Some(d) if d.ty == ty => self.unset_nullish(s, d, span),
             // One that converts to it (`ro ?? [6]` on a `readonly number[]`) is of its type.
             Some(d) => match self.try_coerce(d, ty) {
@@ -67,7 +103,52 @@ impl FnCx<'_, '_> {
                 }
             },
             None => s,
+        };
+        match want == Want::Move || tested {
+            true => e,
+            false => self.value_of_its_own(e),
         }
+    }
+
+    /// `f`, which checks `e` for a user that only tests it (`tested_nullish`).
+    pub(in crate::body) fn only_tested<R>(
+        &mut self,
+        e: &ast::Expr,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = (self.tested_nullish).replace(super::object_builtins::strip_parens(e).span);
+        let r = f(self);
+        self.tested_nullish = outer;
+        r
+    }
+
+    /// `e` as a value of its own for a user that only reads it: code that runs meanwhile may give
+    /// the variable or the field another one (`(this.items ?? []).forEach(() => { this.items =
+    /// []; })`), or change it, as with any other call's result.
+    pub(super) fn value_of_its_own(&mut self, mut e: hir::Expr) -> hir::Expr {
+        let (ty, span) = (e.ty, e.span);
+        if self.cx.is_copy(ty) {
+            return e;
+        }
+        if let hir::ExprKind::If { then, els, .. } = &mut e.kind {
+            // Lowering may take a branch as the whole expression (velt_vir `known_branch.rs`).
+            for branch in [then, els] {
+                let b = std::mem::replace(&mut **branch, self.error_expr(span));
+                **branch = self.value_of_its_own(b);
+            }
+            return e;
+        }
+        if !matches!(e.kind, hir::ExprKind::Local(_, hir::UseMode::Move)) {
+            return self.share_if_place(e);
+        }
+        let (l, mode) = self.option_binding(&e, ty, "<nullish>", true);
+        let arms = vec![hir::Arm {
+            pat: self.pat(hir::PatKind::Binding(l, mode), ty, span),
+            guard: None,
+            body: self.mk(hir::ExprKind::Local(l, mode), ty, span),
+        }];
+        let scrutinee = Box::new(e);
+        self.mk(hir::ExprKind::Match { scrutinee, arms }, ty, span)
     }
 
     /// `s ?? d` with `d` of another type than `s`, which TypeScript types as `s`'s type: `s`.
@@ -180,7 +261,7 @@ impl FnCx<'_, '_> {
         lhs: &ast::Expr,
         s: hir::Expr,
         rhs: &ast::Expr,
-        exp: Option<TyId>,
+        (exp, want): (Option<TyId>, Want),
         span: Span,
     ) -> hir::Expr {
         let Some((stmts, cond, read)) = self.element_test(lhs) else {
@@ -188,7 +269,7 @@ impl FnCx<'_, '_> {
         };
         if !self.uses_proxy() {
             // No value is one: the test of the index alone.
-            return self.never_null_nullish(lhs, s, rhs, exp, span);
+            return self.never_null_nullish(lhs, s, rhs, (exp, want), span);
         }
         // The element as a `T | undefined`, which is `undefined` for either.
         let (b, ty) = (self.cx.ty.bool_, s.ty);
@@ -264,6 +345,10 @@ impl FnCx<'_, '_> {
         // A type parameter reads as its class bound (`T extends RegExpMatch`).
         let bounded = self.class_bound(base.ty).unwrap_or(base.ty);
         if !self.cx.ty.is_numeric(key) || !self.reads_past_end(bounded) {
+            return None;
+        }
+        // The value tells of `s[1.5]`, not the bounds (`missing_untested`).
+        if bounded == self.cx.ty.str_ && self.may_be_fraction(index) {
             return None;
         }
         let mut stmts = vec![];
@@ -501,6 +586,12 @@ impl FnCx<'_, '_> {
         )
         .then_some(t)
     }
+}
+
+/// Is `e` an `x ?? d`?
+pub(super) fn is_nullish(e: &ast::Expr) -> bool {
+    let e = super::object_builtins::strip_parens(e);
+    matches!(e.kind, E::Binary { op: B::Nullish, .. })
 }
 
 fn mk(kind: E, span: Span) -> ast::Expr {

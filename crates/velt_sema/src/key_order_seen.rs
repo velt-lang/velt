@@ -214,6 +214,9 @@ fn compute(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
 /// An intrinsic call of `i` that lists, prints or reflects its `args`: their types into `b` (and,
 /// for `Object.keys` of a struct, whose argument is the names, the struct into `defs`).
 fn looked_at(i: &Intrinsic, args: &[Expr], b: &mut Body, defs: &mut Vec<DefId>) {
+    if matches!((i, args), (Intrinsic::KeysInOrder(_), [_, names]) if one_name(names)) {
+        return; // it has one order
+    }
     let looks = matches!(
         i,
         Intrinsic::Print
@@ -239,6 +242,17 @@ fn looked_at(i: &Intrinsic, args: &[Expr], b: &mut Body, defs: &mut Vec<DefId>) 
     if let Intrinsic::KeysInOrder(k) = i {
         defs.push(*k);
     }
+}
+
+/// Are `names`, the keys of an object type, a single one?
+fn one_name(names: &Expr) -> bool {
+    let mut found: FxHashSet<String> = FxHashSet::default();
+    crate::visit_ref::exprs_in(names, &mut |e| {
+        if let E::Lit(crate::hir::Lit::Str(s)) = &e.kind {
+            found.insert(s.to_string());
+        }
+    });
+    found.len() < 2
 }
 
 /// Every struct, object and enum type `roots` reach, through fields, payloads, elements and type

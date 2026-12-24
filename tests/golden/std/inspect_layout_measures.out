@@ -1,0 +1,72 @@
+[  ]
+[ ,  ] { a: , b: 1 }
+[
+  ,
+  'a string that is long enough to break the line',
+  'a string that is long enough to break the line'
+]
+[
+  'a string that is long enough to break the line',
+  ,
+  'a string that is long enough to break the line'
+]
+[
+  'a string that is long enough to break the line',
+  'a string that is long enough to break the line',
+  
+]
+{
+  first: ,
+  second: 'a string that is long enough to break the line',
+  third: 'a string that is long enough to break the line',
+  last: 
+}
+Map(2) {
+  'k' => ,
+  'a string that is long enough to break the line' => [ 'a string that is long enough to break the line',  ]
+}
+[
+  [ , 1 ],
+  two
+  lines,
+  
+]
+[
+  '日本',     'ひらがな',
+  'カタカナ', '한국어',
+  'é',        'Жук',
+  'Ω',        '🚀',
+  'plain'
+]
+{
+  'clé': [ 'crème', { '名前': '日本語のテキスト', list: [Array] } ],
+  plain: 'a string that is long enough to break the line'
+}
+{
+  a: { b: { c: 'éééééééééééééééééééééééééééééé' }, d: 'é' },
+  e: '漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢'
+}
+[
+  [
+    'ééééééééééééééééééééééééééééééééééé',
+    'éééééééééééééééééééééééééééééééééé'
+  ],
+  [
+    'éééééééééééééééééééééééééééééééééééé',
+    'éééééééééééééééééééééééééééééééééééé'
+  ]
+]
+{
+  text: 'première ligne\n' +
+    'deuxième ligne, assez longue pour être coupée deuxième ligne, assez longue pour être coupée ',
+  n: 1
+}
+[
+  '\x7F',
+  '\x85',
+  'tab\t',
+  'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+] [
+  [ '́a', 'é' ],
+  'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'
+]
