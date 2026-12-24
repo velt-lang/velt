@@ -112,7 +112,7 @@ impl FnLower<'_, '_> {
                 ));
                 self.terminate(crate::vir::Terminator::Unreachable);
                 self.switch_to(ok);
-                let v = self.any_unbox(&tmp, any, fty);
+                let v = self.any_unbox_member(&tmp, fty);
                 if !self.cx.is_unit(fty) {
                     ops.push(v);
                 }
@@ -143,13 +143,13 @@ impl FnLower<'_, '_> {
             let v = match self.cx.cell_field(ty, i as u32) {
                 // Held out of line: a new cell holding the value.
                 Some((cell, value)) => {
-                    let inner = self.any_unbox(&tmp, any, value);
+                    let inner = self.any_unbox_member(&tmp, value);
                     let obj = self.alloc_object_raw(cell);
                     let fp = self.field_place(&obj, cell, 0);
                     self.store(fp, inner);
                     Operand::Copy(obj)
                 }
-                None => self.any_unbox(&tmp, any, fty),
+                None => self.any_unbox_member(&tmp, fty),
             };
             self.assign(val.clone(), Rvalue::Use(v));
             self.assign(

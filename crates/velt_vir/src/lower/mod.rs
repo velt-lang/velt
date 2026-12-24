@@ -445,6 +445,9 @@ struct FnLower<'c, 'h> {
     /// Converting the arguments of a program's own method called through `any`: an integer
     /// parameter takes them as a write does (any_ready.rs `any_method_params`).
     any_exact_args: bool,
+    /// Converting a value a write or an argument passes: an object built from another's members
+    /// keeps their numbers, or stops (any_kept.rs).
+    keeps_members: bool,
     /// The code of the function value called, whose arrow's defaults its missing arguments take
     /// (fn_shapes.rs `arrow_default_into`).
     any_fn_code: Option<Operand>,
