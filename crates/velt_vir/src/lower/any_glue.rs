@@ -293,14 +293,11 @@ impl FnLower<'_, '_> {
                 // A left-out optional field `q?: T` is JavaScript's `undefined` (its type's own
                 // nothing, whether absent or present).
                 let optional = f.optional;
-                let anon = self.cx.adt_def(d).kind == hir::AdtKind::Anon;
                 if let Some((cell, value)) = self.cx.cell_field(ty, i as u32) {
                     let fp = self.field_place(&vp, ty, i as u32);
                     self.any_get_cell(&fp, (fty, cell, value), &outp);
-                } else if anon && matches!(self.cx.kind(fty), TyKind::Unit) {
-                    self.void_field_panic(name);
-                    self.ret_status(ST_UNSUPPORTED);
                 } else if self.cx.any_boxable(fty) {
+                    self.check_void_field(name, fty);
                     let fp = self.field_place(&vp, ty, i as u32);
                     // A field a constructor let escape unset reads `undefined` (unset_reads.rs).
                     self.when_unset(&fp, ty, i as u32, |lw| {
@@ -331,9 +328,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
             }
             for m in self.dyn_members_of(d) {
-                // A readonly field that isn't among `fields` is a private one of std's.
-                let hidden = m.kind == DynMemberKind::ReadonlyField;
-                if m.kind.is_setter() || hidden || fields.contains(&m.name) {
+                if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
                     continue;
                 }
                 let next = self.on_key(key, &m.name);
@@ -583,8 +578,7 @@ impl FnLower<'_, '_> {
         }
         for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
-            let hidden = m.kind == DynMemberKind::ReadonlyField;
-            if m.kind.is_setter() || hidden || field || !self.cx.any_called(&m.name) {
+            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_called(&m.name) {
                 continue;
             }
             let next = self.on_key(key, &m.name);
@@ -734,4 +728,11 @@ impl FnLower<'_, '_> {
         self.ret_status(ST_CLASS_CALL);
         true
     }
+}
+
+/// Is `m`, no field a program can name (`member_fields`), the entry of a `readonly` one: a
+/// `private readonly` field of a standard-library class? Its `def` is the class, no method, and
+/// the value has no such property.
+fn hidden_field(m: &DynMember) -> bool {
+    m.kind == DynMemberKind::ReadonlyField
 }

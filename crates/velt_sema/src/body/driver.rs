@@ -155,7 +155,7 @@ pub(super) fn field_init(
     let site = fcx.cx.decl_site(at, ty);
     let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
     let throws = std::mem::take(&mut fcx.f.uncaught);
-    super::detached_closures::make_apart(cx, &mut h);
+    super::detached_closures::make_apart(cx, &mut h, names.len());
     (h, throws)
 }
 
@@ -694,6 +694,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.drop_unread_wholes(&fcx.f.typed_cases, &mut block);
     fcx.cx.drop_same_widenings(&mut block);
     super::stored_all::inline_stored_joins(fcx.cx, f.is_async, &mut block);
+    super::tuple_cast_reads::copy_where_read(fcx.cx, &mut block);
     // The body lives through lowering: no room beyond its statements (#5249).
     block.stmts.shrink_to_fit();
     fcx.rec_frame_scopes();

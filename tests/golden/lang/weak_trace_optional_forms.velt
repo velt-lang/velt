@@ -1,0 +1,137 @@
+// The trace glue's walk over an optional value in each form it is stored in: a bare pointer (a
+// class nothing counts, a counted one, a map), a tag and the value (a union, a struct, a tuple, a
+// function, an interface), each empty and full, in the fields of objects a weak map and a weak
+// reference make the program walk, and in what a function kept by one captured.
+class Solid {
+  constructor(public size: number) {}
+  volume(): number {
+    return 0;
+  }
+}
+
+class Cube extends Solid {
+  tip: Leaf | null = null;
+  override volume(): number {
+    return this.size ** 3;
+  }
+}
+
+class Hull {
+  constructor(public sides: number) {}
+}
+
+class Sky {
+  constructor(public hue: string) {}
+}
+
+class Triangles {
+  points: number[] = [1, 2, 3];
+}
+
+class Leaf {
+  constructor(public name: string) {}
+}
+
+interface Named {
+  title(): string;
+}
+
+class Tag implements Named {
+  constructor(private text: string) {}
+  title(): string {
+    return this.text;
+  }
+}
+
+type Shape = Hull | Triangles | Sky;
+
+class Body {
+  shape: Shape | null = null;
+  maybeShape?: Shape;
+  hull: Hull | null = null;
+  solid: Solid | null = null;
+  leaf: Leaf | null = null;
+  text: Sky | string | null = null;
+  named: Named | null = null;
+  list: Shape[] | null = null;
+  byName: Map<string, Shape> | null = null;
+  seen: Set<Leaf> | undefined = undefined;
+  pair: [Shape, Leaf | null] | null = null;
+  record: { inner: Shape | null; next: Body | null } | null = null;
+  draw: ((x: number) => string) | null = null;
+  next: Body | null = null;
+  me: WeakRef<Body> | null = null;
+}
+
+const NOTES = new WeakMap<Body, Shape | null>();
+const LEAVES = new WeakMap<Leaf, Leaf | string | null>();
+
+function describe(s: Shape | null | undefined): string {
+  if (!s) {
+    return "nothing";
+  }
+  if (s instanceof Hull) {
+    return `hull ${s.sides}`;
+  }
+  return s instanceof Sky ? `sky ${s.hue}` : `${s.points.length} points`;
+}
+
+function fill(b: Body, k: number): void {
+  const shape: Shape = k % 3 === 0 ? new Hull(k) : k % 3 === 1 ? new Sky(`h${k}`) : new Triangles();
+  const leaf = new Leaf(`l${k}`);
+  const cube = new Cube(k);
+  cube.tip = leaf;
+  b.solid = k % 4 === 0 ? new Solid(k) : cube;
+  b.shape = shape;
+  b.maybeShape = new Sky("m");
+  b.hull = new Hull(k + 1);
+  b.leaf = leaf;
+  b.text = k % 2 === 0 ? "text" : new Sky("t");
+  b.named = new Tag(`t${k}`);
+  b.list = [new Hull(3), new Sky("l")];
+  b.byName = new Map<string, Shape>([["a", new Triangles()]]);
+  b.seen = new Set([leaf]);
+  b.pair = [new Hull(9), k % 2 === 0 ? leaf : null];
+  b.record = { inner: k % 2 === 0 ? new Sky("r") : null, next: b };
+  b.next = b;
+  const held: Shape | null = k % 2 === 0 ? new Hull(k) : null;
+  const solid = b.solid;
+  b.draw = (x) => `${describe(held)} ${solid?.size} ${b.leaf?.name} ${x}`;
+  LEAVES.set(leaf, k % 2 === 0 ? leaf : "word");
+}
+
+function show(b: Body): string {
+  const parts = [
+    describe(b.shape),
+    describe(b.maybeShape),
+    describe(b.hull),
+    `${b.solid?.volume() ?? "-"}`,
+    b.leaf?.name ?? "-",
+    typeof b.text === "string" ? b.text : describe(b.text),
+    b.named?.title() ?? "-",
+    `${b.list?.length ?? 0}`,
+    describe(b.byName?.get("a")),
+    `${b.seen?.size ?? 0}`,
+    describe(b.pair?.[0]),
+    b.pair?.[1]?.name ?? "-",
+    describe(b.record?.inner),
+    b.draw?.(1) ?? "-",
+    describe(NOTES.get(b)),
+  ];
+  return parts.join(", ");
+}
+
+const bodies: Body[] = [];
+for (let k = 0; k < 6; k++) {
+  const b = new Body();
+  if (k % 2 === 0 || k === 3) {
+    fill(b, k);
+  }
+  b.me = new WeakRef(b);
+  NOTES.set(b, k % 3 === 0 ? new Hull(100 + k) : null);
+  bodies.push(b);
+}
+for (const b of bodies) {
+  console.log(show(b));
+}
+console.log(bodies.every((b) => b.me?.deref() === b));
