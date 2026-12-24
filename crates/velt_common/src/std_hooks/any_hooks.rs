@@ -60,6 +60,8 @@ macro_rules! with_any_hooks {
             proxy_innermost => lang_proxy_traps, "proxyInnermost", sig((&any) -> any), lowered;
             /// The message of a refused write through a proxy, in a program that freezes objects.
             proxy_set_refused => lang_hooks_proxy_delete, "proxySetRefused", sig((&any, &any) -> string), lowered;
+            /// Does a write through a proxy of a frozen object run a `set` trap (velt_sema `frozen_write.rs`)?
+            proxy_set_traps => lang_hooks_proxy_delete, "proxySetTraps", sig((&any) -> bool);
             /// The same in a program with `Proxy`, where reading the list can run traps.
             proxy_apply_list => lang_proxy_traps, "proxyApplyList", sig((&any, move any) -> any throws union(TypeError, RangeError));
             /// `any_join` with the arrays being joined around it, so a cycle prints as empty text.

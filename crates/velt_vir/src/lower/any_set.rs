@@ -19,7 +19,8 @@
 //! left as it was, and the write site throws Node's `TypeError` (`frozen_key_fault`, a runtime
 //! fault a `catch` of that function takes) or, in `Reflect.set`, answers `false` (`anyTrySet`), and so
 //! for `ST_FROZEN_ADD`, a key the frozen object lacks, and so for `ST_FN_READ_ONLY`, `ST_FN_GETTER_ONLY` and
-//! `ST_FN_REDEFINE`: a function's property `Object.defineProperty` made refused the write. A getter without a setter stops in the slot itself with Node's `TypeError`.
+//! `ST_FN_REDEFINE`: a function's property `Object.defineProperty` made refused the write. A key with only a
+//! getter is `ST_REFUSED`: `*v` is the message of Node's `TypeError`.
 //!
 //! What each concrete type takes: fields of class instances and object types (not `readonly`
 //! ones, nor optional fields that keep a present `null` apart), setters, keys of a
@@ -47,6 +48,9 @@ pub(super) const ST_MISSING: i128 = 3;
 pub(super) const ST_FROZEN: i128 = 5;
 /// As [`ST_FROZEN`], of a key the frozen object doesn't have.
 pub(super) const ST_FROZEN_ADD: i128 = 9;
+/// A key with only a getter: not written; `*v` is the message of Node's `TypeError`, for the write
+/// site to throw.
+pub(super) const ST_REFUSED: i128 = 10;
 /// A function's property that is not writable (`Object.defineProperty`, any_fn_props.rs): not
 /// written; the write site throws Node's `TypeError`.
 pub(super) const ST_FN_READ_ONLY: i128 = 6;
@@ -79,27 +83,7 @@ impl FnLower<'_, '_> {
     /// The refusal of a write of field `i` of the frozen object of type `ty` at `vp`: one it
     /// doesn't have (an optional field) can't be added.
     fn any_set_refuse_frozen(&mut self, v: vir::Local, vp: &Place, ty: TyId, i: u32) {
-        if let Some(slot) = self.cx.presence_slot(ty, i) {
-            let mut flag = self.field_place(vp, ty, i);
-            if let Some(Proj::Field(x)) = flag.proj.last_mut() {
-                *x = slot;
-            }
-            let there = self.rvalue_temp(Ty::Bool, Rvalue::Use(Operand::Copy(flag)));
-            let absent = self.new_block();
-            self.when(there, absent);
-            self.any_set_refuse(v, ST_FROZEN);
-            self.switch_to(absent);
-            return self.any_set_refuse(v, ST_FROZEN_ADD);
-        }
-        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
-            return self.any_set_refuse(v, ST_FROZEN);
-        };
-        // Another optional field is there while it holds a value (any_has.rs).
-        let fty = self.cx.member_ty(ty, i);
-        let optional = self.cx.adt_def(d).fields[i as usize].optional;
-        if optional && matches!(self.cx.kind(fty), TyKind::Option(..)) {
-            let fp = self.field_place(vp, ty, i);
-            let there = self.option_present(&fp, fty);
+        if let Some(there) = self.optional_there(vp, ty, i) {
             let absent = self.new_block();
             self.when(there, absent);
             self.any_set_refuse(v, ST_FROZEN);
@@ -107,6 +91,27 @@ impl FnLower<'_, '_> {
             return self.any_set_refuse(v, ST_FROZEN_ADD);
         }
         self.any_set_refuse(v, ST_FROZEN);
+    }
+
+    /// Has the object of type `ty` at `vp` its field `i`? `None` for one that is not optional.
+    pub(super) fn optional_there(&mut self, vp: &Place, ty: TyId, i: u32) -> Option<Operand> {
+        if let Some(slot) = self.cx.presence_slot(ty, i) {
+            let mut flag = self.field_place(vp, ty, i);
+            if let Some(Proj::Field(x)) = flag.proj.last_mut() {
+                *x = slot;
+            }
+            return Some(self.rvalue_temp(Ty::Bool, Rvalue::Use(Operand::Copy(flag))));
+        }
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return None;
+        };
+        // Another optional field is there while it holds a value (any_has.rs).
+        let fty = self.cx.member_ty(ty, i);
+        let optional = self.cx.adt_def(d).fields[i as usize].optional;
+        (optional && matches!(self.cx.kind(fty), TyKind::Option(..))).then(|| {
+            let fp = self.field_place(vp, ty, i);
+            self.option_present(&fp, fty)
+        })
     }
 
     /// `any_set_refuse` with `ST_UNSUPPORTED`, or (`keep`) that status with `*v` left as it is.
@@ -359,11 +364,17 @@ impl FnLower<'_, '_> {
                         true => "Object".to_string(),
                         false => self.cx.type_name(ty),
                     };
-                    self.panic_msg(&format!(
-                        "TypeError: Cannot set property {} of #<{name}> which has only a getter",
+                    let msg = format!(
+                        "Cannot set property {} of #<{name}> which has only a getter",
                         m.name
-                    ));
-                    self.terminate(Terminator::Unreachable);
+                    );
+                    let any = self.cx.any_ty();
+                    let str_ = self.cx.str_ty();
+                    let vp = self.any_out(v);
+                    self.drop_glue(vp.clone(), any);
+                    let msg = self.str_lit(&msg);
+                    self.any_box_into(msg, str_, &vp);
+                    self.ret_status(ST_REFUSED);
                 }
                 // A method replaced by a value, and the rest, come later.
                 _ => self.any_set_refuse(v, ST_UNSUPPORTED),

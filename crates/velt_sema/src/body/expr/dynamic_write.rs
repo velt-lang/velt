@@ -386,9 +386,11 @@ impl FnCx<'_, '_> {
                 // So may a frozen object's field (`crate::freezable`) or a property
                 // `Object.defineProperty` made on a function (velt_vir any_fn_props.rs) refuse
                 // it, with Node's `TypeError`, a runtime fault a `catch` here takes, also one
-                // typed by what its `try` throws (`expr::catch_any`).
+                // typed by what its `try` throws (`expr::catch_any`). So may a key with only a
+                // getter.
                 let objects = &self.cx.objects;
-                if !(objects.brands.added.is_empty() && objects.frozen_keys.is_empty()) {
+                let refuses = !(objects.brands.added.is_empty() && objects.frozen_keys.is_empty());
+                if refuses || self.f.catch_depth > 0 && self.program_getter_only() {
                     self.note_frozen_fault();
                 }
                 self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span)

@@ -34,6 +34,14 @@ pub(super) enum UncaughtVia {
     StdErrorGlue,
 }
 
+/// Node's message of a write of a key a frozen object has, around the key.
+pub(super) const FROZEN_KEY: (&str, &str) = (
+    "Cannot assign to read only property '",
+    "' of object '#<Object>'",
+);
+/// The same of a key it doesn't have.
+pub(super) const FROZEN_ADD: (&str, &str) = ("Cannot add property ", ", object is not extensible");
+
 /// The frozen bit of a counted object's count word.
 pub(super) const FROZEN: i128 = 1 << 60;
 
@@ -442,13 +450,7 @@ impl FnLower<'_, '_> {
     /// `catch` of this function that takes it, else Node's `Uncaught TypeError: …` report. Ends the
     /// block.
     pub(super) fn frozen_key_fault(&mut self, key: &Operand) {
-        let before = "Cannot assign to read only property '";
-        self.type_error_key_fault(before, key, "' of object '#<Object>'");
-    }
-
-    /// As [`Self::frozen_key_fault`], of a key the frozen object doesn't have.
-    pub(super) fn frozen_add_fault(&mut self, key: &Operand) {
-        self.type_error_key_fault("Cannot add property ", key, ", object is not extensible");
+        self.type_error_key_fault(FROZEN_KEY.0, key, FROZEN_KEY.1);
     }
 
     /// Node's `TypeError: <before><key><after>`, the key the string at address `key`, as a

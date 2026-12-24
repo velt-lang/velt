@@ -1008,7 +1008,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   through its write glue, which tests the mark too: the field is left as it was and the write's
   call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
   freezable too). An `AnySet` of type `bool` (std's `anyTrySet`, the write `Reflect.set` makes) is
-  `false` there instead. A write through a proxy that such a target refuses, or a `set` trap, throws
+  `false` there instead. A key with only a getter refuses a write the same way (#6177). Of type `string`
+  it is the message. The test before a typed write (`frozenWriteError`) lets one through a proxy with a `set`
+  trap go on, which runs the trap. A write through a proxy that such a target refuses, or a `set` trap, throws
   the message std's `proxySetRefused` gives.
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.

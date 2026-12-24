@@ -53,6 +53,7 @@ impl FnCx<'_, '_> {
         let x = self.expr(object, None, Want::Borrow);
         let cond = self.intrinsic(Intrinsic::IsFrozen, vec![x], bool_, span);
         let unit = self.cx.ty.unit;
+        let proxies = self.cx.program_constructs_proxies() && self.may_be_typed_proxy(t);
         let error = |cx: &mut Self, add: bool| {
             let name = cx.str_lit(&prop.name, prop.span);
             let name = ty::Str::of(name);
@@ -68,7 +69,21 @@ impl FnCx<'_, '_> {
             Some(Presence::Optional(flag)) => {
                 let o = self.expr(object, None, Want::Borrow);
                 let present = self.present_test(o, &prop.name, flag, span);
-                let (write, add) = (error(self, false), error(self, true));
+                let (write, mut add) = (error(self, false), error(self, true));
+                // On a proxy the property is defined, not added.
+                if proxies && !self.defining {
+                    self.defining = true;
+                    let define = error(self, true);
+                    self.defining = false;
+                    let o = self.expr(object, None, Want::Borrow);
+                    let proxy = self.intrinsic(Intrinsic::IsTypedProxy, vec![o], bool_, span);
+                    let kind = H::If {
+                        cond: Box::new(proxy),
+                        then: Box::new(define),
+                        els: Box::new(add),
+                    };
+                    add = self.mk(kind, unit, span);
+                }
                 let kind = H::If {
                     cond: Box::new(present),
                     then: Box::new(write),
@@ -77,6 +92,29 @@ impl FnCx<'_, '_> {
                 self.mk(kind, unit, span)
             }
             _ => error(self, false),
+        };
+        // A proxy with a `set` trap runs it, which answers for the frozen object.
+        let then = match proxies {
+            true => {
+                let o = self.expr(object, None, Want::Borrow);
+                let proxy = self.intrinsic(Intrinsic::IsTypedProxy, vec![o], bool_, span);
+                let any = ty::Any::of(object.clone());
+                let outer = std::mem::replace(&mut self.typed_proxy_branch, true);
+                let traps = hooks::proxy_set_traps(any).check(self, span);
+                self.typed_proxy_branch = outer;
+                let trapped = H::Logical {
+                    op: hir::LogicOp::And,
+                    lhs: Box::new(proxy),
+                    rhs: Box::new(traps),
+                };
+                let kind = H::If {
+                    cond: Box::new(self.mk(trapped, bool_, span)),
+                    then: Box::new(self.unit_expr(span)),
+                    els: Box::new(then),
+                };
+                self.mk(kind, unit, span)
+            }
+            false => then,
         };
         let kind = H::If {
             cond: Box::new(cond),

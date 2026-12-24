@@ -1,0 +1,47 @@
+// check: no leaks
+// A write through a proxy of a frozen object, held as the object's own type, runs the proxy's `set`
+// trap, whose `false` is the write's `TypeError` (#6177); without a trap it is the target's. A
+// `delete` of an optional field the frozen object doesn't have does nothing.
+interface Point {
+  x: number;
+  name?: string;
+}
+
+const target: Point = { x: 1 };
+let traps = 0;
+const trapped = new Proxy(target, {
+  set(o, key, value) {
+    traps++;
+    return Reflect.set(o, key, value);
+  },
+});
+const text = (e: unknown): string => e instanceof TypeError ? e.message : "no TypeError";
+
+function change(p: Point): void {
+  try {
+    p.x += 1;
+    console.log("written", p.x);
+  } catch (e) {
+    console.log(text(e));
+  }
+  try {
+    p.name = "n" + p.x;
+    console.log("added", p.name);
+  } catch (e) {
+    console.log(text(e));
+  }
+  try {
+    delete p.name;
+    console.log("deleted", p.name);
+  } catch (e) {
+    console.log(text(e));
+  }
+}
+
+change(trapped);
+Object.freeze(target);
+change(trapped);
+change(new Proxy(trapped, {}));
+change(new Proxy(target, {}));
+change(target);
+console.log(target, traps);
