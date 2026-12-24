@@ -1,9 +1,9 @@
 gpu_loop_refused.velt:9:5: error: this writes `y` at another place than `i`, so the loop can't be split into runs for the graphics card
-  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3, whole numbers written out or constants; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, i * 4 + c)`; for anything else number the runs yourself, with a parameter `@index i: u32`
   = note: `writesBehind` is marked `@gpu`
 
 gpu_loop_refused.velt:16:5: error: this writes `y` at another place than `i`, so the loop can't be split into runs for the graphics card
-  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3, whole numbers written out or constants; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, i * 4 + c)`; for anything else number the runs yourself, with a parameter `@index i: u32`
   = note: `writesTable` is marked `@gpu`
 
 gpu_loop_refused.velt:24:14: error: this reads `y`, which the loop writes, at another place than `i`, so the loop can't be split into runs for the graphics card
@@ -102,12 +102,8 @@ gpu_loop_refused.velt:157:15: error: `asNumber` uses `i` as the `f64` it is: thi
   = note: write `i as f32` or `i as u32` here, or `let i: u32 = 0` in the loop
   = note: `asNumber` is marked `@gpu`
 
-gpu_loop_refused.velt:159:15: error: `asNumber` uses `i` as the `f64` it is: this can't run on the graphics card
-  = note: write `i as f32` or `i as u32` here, or `let i: u32 = 0` in the loop
-  = note: `asNumber` is marked `@gpu`
-
 gpu_loop_refused.velt:167:7: error: this writes `y` at another place than `r`, so the loop can't be split into runs for the graphics card
-  = note: its turns run there at once: each writes only its own element, `y[r]`, or `y[r * 4 + c]` with `c` from 0 to 3, whole numbers written out or constants; for anything else number the runs yourself, with a parameter `@index r: u32`
+  = note: the runs are the turns of one loop: for rows and columns write `for (let i: u32 = 0; i < y.length; i++)` with `const r = i / wide` and `const c = i % wide`, and `y[i] = …`
   = note: `rows` is marked `@gpu`
 
 gpu_loop_refused.velt:176:5: error: this writes `y` as if each `i` had 2 elements of it, and another line writes it as if it had 3 elements, so the loop can't be split into runs for the graphics card
@@ -116,7 +112,7 @@ gpu_loop_refused.velt:176:5: error: this writes `y` as if each `i` had 2 element
   = note: `twoSizes` is marked `@gpu`
 
 gpu_loop_refused.velt:177:5: error: this writes `y` at another place than `i`, so the loop can't be split into runs for the graphics card
-  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3, whole numbers written out or constants; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, i * 4 + c)`; for anything else number the runs yourself, with a parameter `@index i: u32`
   = note: `twoSizes` is marked `@gpu`
 
 gpu_loop_refused.velt:184:16: error: this reads `y` as if each `i` had 1 element of it, and another line writes it as if it had 3 elements, so the loop can't be split into runs for the graphics card
@@ -124,6 +120,42 @@ gpu_loop_refused.velt:184:16: error: this reads `y` as if each `i` had 1 element
   = note: one turn would use what is another's, and there the turns run at once
   = note: `threeAgain` is marked `@gpu`
 
-gpu_loop_refused.velt:191:7: error: `tooFar` uses `i` as the `f64` it is: this can't run on the graphics card
-  = note: write `i as f32` or `i as u32` here, or `let i: u32 = 0` in the loop
+gpu_loop_refused.velt:191:5: error: this writes `y` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, i * 4 + c)`; for anything else number the runs yourself, with a parameter `@index i: u32`
   = note: `tooFar` is marked `@gpu`
+
+gpu_loop_refused.velt:208:7: error: this writes `y` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, i * 4 + c)`; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: `innerTooFar` is marked `@gpu`
+
+gpu_loop_refused.velt:211:7: error: this writes `y` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, i * 4 + c)`; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: `innerTooFar` is marked `@gpu`
+
+gpu_loop_refused.velt:214:7: error: this writes `y` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, i * 4 + c)`; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: `innerTooFar` is marked `@gpu`
+
+gpu_loop_refused.velt:220:7: error: this writes `y` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, i * 4 + c)`; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: `innerTooFar` is marked `@gpu`
+
+gpu_loop_refused.velt:229:7: error: this writes `y` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, i * 4 + c)`; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: `innerInCondition` is marked `@gpu`
+
+gpu_loop_refused.velt:232:7: error: this writes `y` at another place than `i`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `y[i]`, or `y[i * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, i * 4 + c)`; for anything else number the runs yourself, with a parameter `@index i: u32`
+  = note: `innerInCondition` is marked `@gpu`
+
+gpu_loop_refused.velt:242:15: error: `innerUsed` uses `at` as the `f64` it is: this can't run on the graphics card
+  = note: write `const at: u32 = …`, and `: u32` where the loops' variables are declared
+  = note: `innerUsed` is marked `@gpu`
+
+gpu_loop_refused.velt:243:16: error: `innerUsed` uses `k` as the `f64` it is: this can't run on the graphics card
+  = note: write `k as f32` or `k as u32` here, or `let k: u32 = 0` in the loop
+  = note: `innerUsed` is marked `@gpu`
+
+gpu_loop_refused.velt:245:14: error: `innerUsed` has a `number` in `k`, which is an `f64`: this can't run on the graphics card
+  = note: write `let k: u32 = …`, or `i32` or `f32`
+  = note: `innerUsed` is marked `@gpu`

@@ -369,6 +369,48 @@ fn a_changed_helper_changes_the_names_that_use_it() {
     assert_ne!(now, then);
 }
 
+/// A struct has its text's name, too: another field changes it, and what uses it.
+#[test]
+fn a_changed_struct_changes_the_names_that_use_it() {
+    let src = "struct V { x: f32; y: f32 }\n\
+        function mk(a: f32): V { return { x: a, y: 1 }; }\n\
+        function other(a: f32): f32 { return a; }\n\
+        @gpu\nfunction step(x: f32[], i: u32): void { x[i] = mk(x[i]).x + other(1); }\n\
+        function code(): string { const c = gpuCode(step); return c.name; }\nfunction main() {}\n";
+    let names = |src: &str| {
+        let text = printed(&ok_src(&format!("{HEAD}{src}"))).remove(0);
+        let name = |word: &str| {
+            let at = text.find(word).expect(word) + word.len();
+            text[at..at + 6].to_string()
+        };
+        ["struct V_", "fn mk_", "fn step_", "fn other_"].map(name)
+    };
+    let now = names(src);
+    let then = names(&src.replace("y: f32 }", "y: i32 }"));
+    for k in 0..3 {
+        assert_ne!(now[k], then[k], "{now:?} {then:?}");
+    }
+    assert_eq!(now[3], then[3]);
+}
+
+/// A call no graphics card has is named as it is written, whatever std made of it.
+#[test]
+fn a_call_of_the_processors_is_named() {
+    for (call, name) in [
+        ("x[0] = performance.now() as f32;", "performance.now"),
+        ("const t = Date.now();", "Date.now"),
+        ("const y = x.map((a) => a);", "x.map"),
+        ("const y = x.slice(1).concat(x);", "concat"),
+        ("const y = Object.keys({});", "Object.keys"),
+        ("if (x.includes(1)) { x[0] = 1; }", "x.includes"),
+    ] {
+        let got = err_in("", call);
+        let want = format!("calls `{name}`, which only the processor has");
+        assert!(got.contains(&want), "{call}: {got}");
+        assert_eq!(got.matches("error:").count(), 1, "{got}");
+    }
+}
+
 #[test]
 fn a_code_is_of_its_functions_type() {
     let src = "@gpu\nfunction f(x: f32[], k: f32): void { x[0] = k; }\n\

@@ -128,6 +128,19 @@ impl FnCx<'_, '_> {
             });
         }
         for (v, m, i, fty) in fields {
+            // A member with a `never` field (`{ ok: true; value: never }`) is no value's.
+            if fty == self.cx.ty.never && ty != fty {
+                let args = vec![self.pat(P::Wildcard, m, span)];
+                let variant = P::Variant {
+                    def,
+                    variant: v,
+                    args,
+                };
+                let pat = self.pat(variant, obj.ty, span);
+                let none = self.unreachable_arm(obj.ty, span);
+                arms.push(hir::Arm { pat, ..none });
+                continue;
+            }
             let (sub, body) = match i {
                 Some(i) => self.member_field(m, i, fty, consume, span),
                 None => self.member_iface_field(m, prop, fty, consume, span),
