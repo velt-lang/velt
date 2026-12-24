@@ -233,7 +233,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 77, "only {checked} texts were found");
+    assert!(checked >= 81, "only {checked} texts were found");
 }
 
 #[test]
