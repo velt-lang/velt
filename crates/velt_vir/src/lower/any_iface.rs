@@ -477,12 +477,12 @@ impl FnLower<'_, '_> {
         if member {
             sources.retain(|s| self.keeps_literals(s.imp_ty, ty));
         }
+        self.push_scope(ScopeKind::Block);
+        self.view_to_iface((data, desc, out), ty, member);
+        self.scopes.pop();
         let new = self.cx.facts.proxy_new.get();
         super::record::asked("proxy_new", || ().say(), || new.say());
         if self.cx.boxing.proxies_anywhere.get() || new {
-            self.push_scope(ScopeKind::Block);
-            self.view_to_iface((data, desc, out), ty, member);
-            self.scopes.pop();
             self.proxy_to_iface(data, desc, &dest, ty, &sources);
         }
         // Many types that differ only in their tables share the code that takes one: with a copy
@@ -578,8 +578,8 @@ impl FnLower<'_, '_> {
         )));
     }
 
-    /// In a program that makes proxies: an `any` holding a view (any_view.rs), as the receiver a
-    /// getter reached through one gets, converts as the object it views.
+    /// An `any` holding a view (any_view.rs), as the receiver a getter reached through one gets,
+    /// converts as the object it views.
     fn view_to_iface(
         &mut self,
         (data, desc, out): (vir::Local, vir::Local, vir::Local),
@@ -608,7 +608,10 @@ impl FnLower<'_, '_> {
             false => Glue::AnyIface,
         };
         let args = vec![part(0), part(1), Operand::Copy(Place::local(out))];
-        let fits = self.call_glue(g, ty, args);
+        let f = self.cx.late_glue(g, ty);
+        let fits = Place::local(self.temp(Ty::Bool));
+        self.call(Callee::Func(f), args, Some(fits.clone()), false);
+        let fits = Operand::Copy(fits);
         let (took, left) = (self.new_block(), self.new_block());
         self.branch(fits, took, left);
         let any = self.cx.any_ty();
