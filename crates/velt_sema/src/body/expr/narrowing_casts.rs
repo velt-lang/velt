@@ -16,7 +16,7 @@
 
 use velt_common::Span;
 
-use crate::body::places::{is_path, is_place, set_place_mode};
+use crate::body::places::{is_path, is_place, seen_place, set_place_mode};
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, Intrinsic, Nothing, PatKind as P, TyId, TyKind, UseMode};
 use crate::types::collect_params;
@@ -216,7 +216,7 @@ impl FnCx<'_, '_> {
         let Some(v) = members.iter().position(|m| *m == target) else {
             return Err(h);
         };
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let (sub, value) = if self.cx.lit_value(target).is_some() {
             let wild = hir::Pat {
                 kind: P::Wildcard,
@@ -441,7 +441,7 @@ impl FnCx<'_, '_> {
             });
         }
         // `match (u) { null => null, v => <v as V> }`.
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mode = match consume {
             true => UseMode::Move,
             false => UseMode::Borrow,
@@ -694,7 +694,7 @@ impl FnCx<'_, '_> {
         if view.is_some() {
             set_place_mode(&mut h, UseMode::Borrow);
         }
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let (mut pats, mut elems) = (vec![], vec![]);
         for (&f, &t) in from.iter().zip(&to) {
             let mode = match (self.cx.is_copy(f), consume) {
