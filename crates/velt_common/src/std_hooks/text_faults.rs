@@ -58,6 +58,8 @@ pub const TEXT_FAULTS: [&str; 38] = [
     "std/lang/hooks/any_object::anyDeleteFault",
     // Its symbol-key form (std/lang/hooks/any_sym.velt), calling it for a value that is no record.
     "std/lang/hooks/any_sym::anyDeleteSymFault",
+    // A refused write of a symbol key through `any` (velt_sema `dynamic_write.rs`).
+    "std/lang/hooks/any_sym::anySetSymFault",
 ];
 
 /// Is the function named `name`, one of [`TEXT_FAULTS`], one of `JSON.stringify`'s, whose error may
