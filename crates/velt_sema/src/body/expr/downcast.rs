@@ -535,6 +535,8 @@ impl FnCx<'_, '_> {
                 Ok(Instance::Yes) => alts.push(p),
                 Ok(Instance::Maybe(_)) => alts.push(instance_leaf(p, class)),
                 Ok(Instance::No) => {}
+                // Generated code asks only whether it is one (velt/generate `genericSubclasses`).
+                Err(()) if self.cx.in_generated_file(span) => alts.push(instance_leaf(p, class)),
                 Err(()) => {
                     self.undetermined_args(t, class, span);
                     return None;
