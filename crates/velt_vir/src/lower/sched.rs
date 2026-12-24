@@ -465,6 +465,12 @@ impl FnLower<'_, '_> {
                     );
                     Some(c.emit(self).op())
                 }
+                (Job::AllBehind, [i, j, wraps]) => {
+                    let (i, j) = (self.as_usize(i.clone()), self.as_usize(j.clone()));
+                    let (i, j) = (ty::USize::arg(i), ty::USize::arg(j));
+                    let c = hooks::sched_all_behind(self, i, j, ty::Bool::arg(wraps.clone()));
+                    Some(c.emit(self).op())
+                }
                 // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `Job::All` has no
                 // result drop.
                 (
