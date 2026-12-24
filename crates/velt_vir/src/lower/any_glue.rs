@@ -330,7 +330,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
             }
             for m in self.dyn_members_of(d) {
-                if m.kind.is_setter() || fields.contains(&m.name) {
+                if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
                     continue;
                 }
                 let next = self.on_key(key, &m.name);
@@ -570,7 +570,7 @@ impl FnLower<'_, '_> {
         }
         for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
-            if m.kind.is_setter() || field || !self.cx.any_called(&m.name) {
+            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_called(&m.name) {
                 continue;
             }
             let next = self.on_key(key, &m.name);
@@ -720,4 +720,11 @@ impl FnLower<'_, '_> {
         self.ret_status(ST_CLASS_CALL);
         true
     }
+}
+
+/// Is `m`, no field a program can name (`member_fields`), the entry of a `readonly` one: a
+/// `private readonly` field of a standard-library class? Its `def` is the class, no method, and
+/// the value has no such property.
+fn hidden_field(m: &DynMember) -> bool {
+    m.kind == DynMemberKind::ReadonlyField
 }
