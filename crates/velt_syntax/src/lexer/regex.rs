@@ -1,35 +1,38 @@
 //! Regular expression literals (`/ab+c/gi`). A `/` starts one where an operand is expected —
 //! after an operator, `(`, `[`, `,`, `=`, `return`… — and is division after an operand (a name,
-//! a literal, `)`, `]`, `}`). The body is kept raw (escapes and `[...]` classes, in which `/`
+//! a literal, `)`, `]`, `}`, `x!`). The body is kept raw (escapes and `[...]` classes, in which `/`
 //! does not end the literal); the parser turns it into `new RegExp("ab+c", "gi")` (std/regex).
 
-use super::{Kw, Lexer, Payload, Tok, TplPart};
+use super::{Kw, Lexer, Payload, Tok, Token, TplPart};
 
 impl Lexer<'_> {
     /// Is an operand expected here (no operand just ended)? Then a `/` starts a regular
     /// expression.
     pub(super) fn operand_expected(&self) -> bool {
-        let Some(prev) = self.toks.last() else {
-            return true;
-        };
-        match prev.kind {
-            Tok::Ident
-            | Tok::Int(_)
-            | Tok::Float(_)
-            | Tok::Str(_)
-            | Tok::Regex(_)
-            | Tok::RParen
-            | Tok::RBracket
-            | Tok::RBrace
-            | Tok::PlusPlus
-            | Tok::MinusMinus
-            | Tok::JsxGt
-            | Tok::JsxSlashGt
-            | Tok::Template(_, TplPart::NoSub | TplPart::Tail) => false,
-            // A contextual keyword may be a variable (`from / 2`).
-            Tok::Kw(k) => !k.is_soft() && !matches!(k, Kw::This | Kw::True | Kw::False | Kw::Null),
-            _ => true,
+        let mut before = self.toks.as_slice();
+        while let [rest @ .., bang] = before {
+            if bang.kind != Tok::Bang {
+                break;
+            }
+            before = rest;
         }
+        // `x! / 2`: a `!` after an operand is the non-null assertion, which ends one too.
+        match (before.last(), self.toks.get(before.len())) {
+            (Some(prev), Some(bang)) if self.asserts_non_null(before, prev, bang) => false,
+            _ => expects_operand(self.toks.last()),
+        }
+    }
+
+    /// Is the `bang` after `prev`, the last token of `before`, the non-null assertion? It is on the
+    /// line of the operand it is about, where the operator `!` starts one of its own:
+    /// `if (x) !/re/.test(s) || f();`, `} !/re/.test(s);`.
+    fn asserts_non_null(&self, before: &[Token], prev: &Token, bang: &Token) -> bool {
+        if expects_operand(Some(prev)) || prev.kind == Tok::RBrace {
+            return false;
+        }
+        let between = &self.text[prev.hi as usize..bang.lo as usize];
+        !between.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+            && !(prev.kind == Tok::RParen && closes_statement_head(before))
     }
 
     /// A regular expression literal at `self.pos`, if a `/` starts one here.
@@ -77,5 +80,52 @@ impl Lexer<'_> {
         Some(Tok::Regex(
             self.push_payload(Payload::Regex { source, flags }),
         ))
+    }
+}
+
+/// Does the `)` that ends `toks` close the head of an `if`, a `while` or a `for`, after which a
+/// statement starts?
+fn closes_statement_head(toks: &[Token]) -> bool {
+    let mut depth = 0usize;
+    for (i, t) in toks.iter().enumerate().rev() {
+        match t.kind {
+            Tok::RParen => depth += 1,
+            Tok::LParen => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            let kind = |back: usize| Some(toks.get(i.checked_sub(back)?)?.kind);
+            return match kind(1) {
+                Some(Tok::Kw(Kw::If | Kw::While | Kw::For)) => kind(2) != Some(Tok::Dot),
+                Some(Tok::Kw(Kw::Await)) => kind(2) == Some(Tok::Kw(Kw::For)),
+                _ => false,
+            };
+        }
+    }
+    false
+}
+
+/// Does an operand follow the token `prev`: is it an operator, an opening bracket, a keyword?
+fn expects_operand(prev: Option<&Token>) -> bool {
+    let Some(prev) = prev else {
+        return true;
+    };
+    match prev.kind {
+        Tok::Ident
+        | Tok::Int(_)
+        | Tok::Float(_)
+        | Tok::Str(_)
+        | Tok::Regex(_)
+        | Tok::RParen
+        | Tok::RBracket
+        | Tok::RBrace
+        | Tok::PlusPlus
+        | Tok::MinusMinus
+        | Tok::JsxGt
+        | Tok::JsxSlashGt
+        | Tok::Template(_, TplPart::NoSub | TplPart::Tail) => false,
+        // A contextual keyword may be a variable (`from / 2`).
+        Tok::Kw(k) => !k.is_soft() && !matches!(k, Kw::This | Kw::True | Kw::False | Kw::Null),
+        _ => true,
     }
 }

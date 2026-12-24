@@ -1,0 +1,18 @@
+// check: no leaks
+// `x! / 2` is a division, also where another `/` follows on the line; `!/re/` is a test.
+class Size {
+  width?: number = 8;
+}
+
+function main(): void {
+  const m = new Map([["k", 8]]);
+  console.log(m.get("k")! / 4, 6 / 2);
+  const xs: (number | null)[] = [4, null];
+  const s = new Size();
+  console.log(xs[0]! / 2 / 2, s.width! / 2, (s.width! + 1) / 3);
+  const half = s.width! / 2; // a / b
+  console.log(half, "a/b".split("/")[0]! + "/");
+  const text = "abc";
+  if (text) !/b/.test(text) || console.log("has b");
+  console.log(!/x/.test(text), !!/b/.test(text), text! && !/c/.test(text));
+}

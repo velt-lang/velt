@@ -324,6 +324,12 @@ fn jsx_may_start(bytes: &[u8], i: usize) -> bool {
 /// Does a `/` at `i` start a regular expression literal (no operand before it)?
 fn regex_may_start(bytes: &[u8], i: usize) -> bool {
     let before = bytes[..i].trim_ascii_end();
+    // `x! / 2`, `f()! / 2`: a non-null assertion follows its operand directly in the corpus.
+    let asserted = before.strip_suffix(b"!").and_then(|x| x.last());
+    if asserted.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b')' | b']'))
+    {
+        return false;
+    }
     if let Some(rest) = before.strip_suffix(b"return") {
         // Not a longer name's end (`myreturn / 2`) or a member (`x.return / 2`).
         return !rest
@@ -354,6 +360,7 @@ fn a_slash_starts_a_regex_only_where_no_operand_is_before_it() {
         "s.replace(/b/, x)",
         "c ? /b/ : a",
         "const re = /b/;",
+        "a && !/b/.test(s)",
     ] {
         assert!(starts(src), "a regex: {src}");
     }
@@ -363,6 +370,8 @@ fn a_slash_starts_a_regex_only_where_no_operand_is_before_it() {
         "n/2",
         "xs[0] / 2",
         "4 / 2",
+        "n! / 2",
+        "f()! / 2",
         "a > /b/",
         "myreturn / 2",
         "it.return / 2",
