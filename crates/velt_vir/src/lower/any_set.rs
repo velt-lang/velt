@@ -160,7 +160,7 @@ impl FnLower<'_, '_> {
         match self.cx.kind(t) {
             TyKind::Int(_) => true,
             TyKind::Option(x, _) => self.integer_number(x),
-            _ if self.cx.is_union(t) => self.union_integer(t).is_some(),
+            _ if self.cx.is_union(t) => !self.union_integers(t).is_empty(),
             _ => false,
         }
     }
@@ -193,7 +193,10 @@ impl FnLower<'_, '_> {
             let next = self.on_key(key, "length");
             self.any_set_array_length(data, v, ty, elem);
             self.switch_to(next);
-            return self.any_set_refuse(v, ST_UNSUPPORTED);
+            return self.any_set_index_text(data, key, v, ty);
+        }
+        if matches!(self.cx.kind(ty), TyKind::Tuple(_)) {
+            return self.any_set_index_text(data, key, v, ty);
         }
         let Some((d, _)) = self.plain_adt(ty) else {
             return self.any_set_refuse(v, ST_UNSUPPORTED);
@@ -484,6 +487,20 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Unreachable);
         self.switch_to(holes);
         self.ret_status(ST_UNSUPPORTED);
+    }
+
+    /// `a[key] = v` of the array or tuple `ty` with an index as a string, as a proxy's `set` trap and
+    /// `for (const k in a)` have it: what the number does. Any other key is refused.
+    fn any_set_index_text(&mut self, data: vir::Local, key: vir::Local, v: vir::Local, ty: TyId) {
+        let at = |lw: &mut Self, idx: Operand, _| {
+            let i = lw.rvalue_temp(Ty::F64, Rvalue::Cast(idx, Ty::F64));
+            let arg = |l: vir::Local| Operand::Copy(Place::local(l));
+            let st = lw.direct_glue(Glue::AnySetIndex, ty, vec![arg(data), i, arg(v)]);
+            lw.terminate(Terminator::Return(st));
+        };
+        let no_index = |lw: &mut Self| lw.any_set_refuse(v, ST_UNSUPPORTED);
+        self.on_index_key(key, super::any_get_builtin::ARRAY_INDEX_MAX, at, no_index);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
     }
 
     fn any_set_index_body(&mut self, data: vir::Local, i: vir::Local, v: vir::Local, ty: TyId) {

@@ -2,6 +2,7 @@
 // writers (write.velt) and walked by the replacer's (replace.velt), entry by entry.
 
 import { Model, Output, Type } from "velt/generate";
+import { unwritten } from "velt/encoding/json/generate/unwritten";
 import { leftOut, presentTest, runsCode, writeValue } from "velt/encoding/json/generate/values";
 
 /**
@@ -56,6 +57,11 @@ export function writeEntries(
   v: string,
   raw: bool = false,
 ): void {
+  if (unwritten(model.type(vid))) {
+    // Functions: every member is left out.
+    out.line(`w.append("{}");`);
+    return;
+  }
   out.line(`w.append("{");`);
   out.line(`let first = true;`);
   entryLoop(out, v, model.type(vid), runsCode(model, vid, []));

@@ -9,12 +9,13 @@ crate::units::codec::structs! {
         indirect_sites,
         written, target, push, param_types, value_args, async_ret, promise_var_at, generator_ret,
         rejects, anon_written, alias_written, async_args, closure_return, closure_rejects,
-        closure_sites, rest_closures, flows, async_stores, added, last, use_vars, user_vars, var_of, trap_vars,
+        closure_sites, rest_closures, flows, added, last, use_vars, user_vars, var_of, trap_vars,
         vars, solved_anons, solved, var_sets, stored, thrown, reject_values, sets_empty,
         site_closures, closure_defs, target_defs, shared_closures, structural, var_values, any_calls,
         any_promises, any_loose, any_bound, proxy_fields, proxy_refused,
         proxy_refused_unknown, sort_cmps,
         any_now, tdz_thrown, tdz_reads, tdz_strip, fn_value_seeded, any_patterns,
+        async_stores,
     }
     FnTypeSeeds {
         sites, hints, slots, no_vars, proxy_sites, exact, closure_targets, methods,

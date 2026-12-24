@@ -377,6 +377,7 @@ fn adt_shape(cx: &mut Ctx, d: DefId) {
 /// The class an `extends` clause names, if it may be extended.
 fn base_class(cx: &mut Ctx, t: &ast::TypeExpr, kind: AdtKind, env: &TyEnv) -> Option<TyId> {
     let bt = cx.resolve_type(t, env);
+    let bt = cx.viewed_class(bt);
     if kind != AdtKind::Class {
         cx.err("only classes can `extends` another class", t.span);
         return None;

@@ -216,6 +216,11 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `&&` and `||` itself (`const_cond`): an `if` lowers only the branch taken and `&&` / `||` only
   the operand that decides, so the code of an instantiation for which the test is false is the
   code without it (std/prelude/map.velt: a `Map` whose `V` excludes null keeps its VIR).
+- `x!` of a `T | undefined` (or `| null`) of a type parameter `T` asks
+  `HoldsNull(T) || HoldsDynamic(T) && MayHoldPrimitive(T)`, a constant per instantiation: where it
+  is true (`U | undefined`, `unknown`, `any`) a missing value is `T`'s own nothing, else a stop. The
+  match is that of any other `x!`, with the constant in its last arm and in the guards of the arms
+  it adds (`param_present.rs`, #5862).
 - `Intrinsic::IsExactClass` (`isExactClass(value)`, std only, `value` of a class type `T`): is
   the object of `T` itself, not of a class that extends it? When no class of the program extends
   `T` it is a constant `true`, taken like `HoldsNull` (`const_cond`; the value is not evaluated),
@@ -586,10 +591,10 @@ to another `() => R2` keeps a rest wrapper one, of `(...args) => o(...args)`. Th
 slot of a function type calls a rest wrapper's function, or a rest entry, with every argument
 too. A program that makes a rest wrapper (or a closure with a rest entry) and tests for one gives
 rest wrappers the wrapper bit and header below with kind 2 (followed as kind 0 is), hidden
-wrappers kind 4 (followed as kind 0 is) with the entry's code after the wrapped value (`{ code, 0
+wrappers kind 4 (followed as kind 0 is; 5 for one of an `any`, followed as kind 1 is) with the entry's code after the wrapped value (`{ code, 0
 }`), and hidden arrows (and method values) kind 3 with the entry's code where a wrapper holds the
 wrapped value and their captures after it (a root for `===`), whether or not it compares function
-values; `RestOf` of a closure with an entry is `{ entry code, its environment }`. In any other
+values; `RestOf` of a closure with an entry is `{ entry code, its environment }`, the bit kept. In any other
 program no value is one, and lowering keeps only the `else` branch.
 
 In JavaScript the converted function is the same object, so a program comparing function values
@@ -2043,7 +2048,16 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `any` is `proxyNewAny(t, h)`. In a program whose own code has a `new Proxy`, `Object.keys(x)` of a
   class instance or object `x` is `IsTypedProxy(x) ? proxyKeysOf(x) : Object.keys(x)`
   (`Intrinsic::IsTypedProxy`, made by sema: a test of the pointer's tag bit, `false` for a type that
-  cannot hold a proxy) and a spread `{ ...x }` first calls `proxySpreadCheck(x)`. Reflection on a
+  cannot hold a proxy). A spread `{ ...x }` (and an object pattern's `...rest`) of such an `x` makes
+  the same test, once: `const <source> = IsTypedProxy(x) ? proxySpreadFields(x, names, taken) as T :
+  x`, an `AnyTo` of a list, which no other `AnyTo` is (velt_sema's `spread_sources.rs`). Lowering
+  gives the variable `x` itself, not counted, or an object of the proxy's entries
+  (`Glue::SpreadCopy`, spread_source.rs), and the literal reads its fields either way as those of a
+  plain object. `FieldPresent` of a required field of it says whether the proxy has the key; the
+  key order comes from the entries (`key_order::PLAN_PROXY`). A class instance's entries are a list
+  instead (`proxySpread(x, taken)`), and each field, its presence and the order are looked up in it
+  (`proxySpreadGet`, `proxySpreadHas`, `proxySpreadOrder`; `spread_proxy.rs`).
+  Reflection on a
   proxy for `JSON.stringify` (`AnyReflect`'s hook operation) gives what `[PROXY_JSON](self)`
   returns. The prelude's own dynamic operations don't set `Program::dyn_members`; a `new Proxy` or a
   `Reflect.*` call in the program's own code does, and a `Reflect.set` call counts as a write of

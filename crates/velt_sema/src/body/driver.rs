@@ -8,8 +8,11 @@ use velt_syntax::ast;
 use super::{literal_locals, recheck, recursion, FnCx, Frame, LocalKind, Want};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, FnSource, RetSource};
-use crate::hir::{self, Def, DefId, TyId, TyKind};
+use crate::hir::{self, Def, DefId, ExprKind as H, TyId};
 use crate::resolve::TyEnv;
+
+#[path = "self_typed.rs"]
+mod self_typed;
 
 /// How many times a body is checked again for the types of its locals declared from literals
 /// (`literal_locals`): one decision may let another local be decided.
@@ -79,6 +82,94 @@ pub(super) fn detached<'a, 'm>(
 /// Can values of type `t` be printed / formatted (`FnCx::printable`), checked outside a body?
 pub(crate) fn printable(cx: &mut Ctx, t: TyId) -> bool {
     detached(cx, 0, &[]).printable(t)
+}
+
+/// [`super::field_defaults`], which keeps what this reports.
+pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
+    if cx.adt(d).is_none_or(|a| a.decl.get().is_none()) || !cx.field_defaults_checked.insert(d) {
+        return;
+    }
+    let a = cx.adt(d).expect("ICE: adt");
+    let (decl, module, names, start, qual) = (
+        a.decl.get().expect("ICE: decl"),
+        a.module,
+        a.generics.names.clone(),
+        a.own_fields_start,
+        a.qual_name.clone(),
+    );
+    let fields = cx.adt(d).expect("ICE: adt").fields[start..].to_vec();
+    let saved = std::mem::replace(&mut cx.display_params, names.clone());
+    for (i, f) in fields.iter().enumerate() {
+        let Some(ast_field) = decl.fields.iter().find(|af| {
+            // A static field may have an instance field's name.
+            !af.is_static
+                && (af.name.name == f.name
+                    || cx.resolve_key(module, &af.name).ok() == Some(f.name.clone()))
+        }) else {
+            continue;
+        };
+        let mut throws = vec![];
+        let default = match &ast_field.default {
+            Some(e) => {
+                let init = (e, f.ty, f.span);
+                let h;
+                (h, throws) = field_init(cx, d, module, format!("{qual}.{}", f.name), init);
+                Some(h)
+            }
+            None if f.optional && cx.dynamic(f.ty).is_some() => {
+                // `q?: any` left out holds the dynamic `undefined`, as in JavaScript.
+                let mut fcx = detached(cx, module, &names);
+                Some(fcx.dynamic_nothing(hir::Nothing::Undefined, f.ty, f.span))
+            }
+            None if f.optional => Some(hir::Expr {
+                kind: H::Lit(hir::Lit::Null),
+                ty: f.ty,
+                span: f.span,
+            }),
+            None => None,
+        };
+        let field = &mut cx.adt_mut(d).fields[start + i];
+        field.default = default;
+        field.default_throws = throws;
+    }
+    // An inherited field given an initializer here (an error class's `name = "AppError"`).
+    let redefined = cx.adt(d).expect("ICE: adt").redefined.clone();
+    for (k, r) in redefined.iter().enumerate() {
+        let Some(e) = decl
+            .fields
+            .iter()
+            .find(|af| !af.is_static && af.name.name == r.name)
+            .and_then(|af| af.default.as_ref())
+        else {
+            continue;
+        };
+        let inherited = &cx.adt(d).expect("ICE: adt").fields[r.field];
+        let init = (e, inherited.ty, inherited.span);
+        let (h, throws) = field_init(cx, d, module, format!("{qual}.{}", r.name), init);
+        let r = &mut cx.adt_mut(d).redefined[k];
+        r.init = Some(h);
+        r.throws = throws;
+    }
+    cx.display_params = saved;
+}
+
+/// The initializer `e` of a field of class `d`, of type `ty` written at `at`, and what it throws.
+/// Stored into the field as an assignment is: a promise's or a function's error type there takes
+/// what the initializer brings.
+fn field_init(
+    cx: &mut Ctx,
+    d: DefId,
+    module: usize,
+    fn_name: String,
+    (e, ty, at): (&ast::Expr, TyId, velt_common::Span),
+) -> (hir::Expr, Vec<crate::defs::ThrowSrc>) {
+    let names = cx.display_params.clone();
+    let mut fcx = detached(cx, module, &names);
+    fcx.owner = Some(d);
+    fcx.fn_name = fn_name;
+    let site = fcx.cx.decl_site(at, ty);
+    let h = fcx.stored_into(site, |fx| fx.expr_coerce(e, ty, Want::Move));
+    (h, std::mem::take(&mut fcx.f.uncaught))
 }
 
 /// Check a module-level constant (on first use or in declaration order).
@@ -179,7 +270,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             Some(h)
         }
         (Some(e), None) => {
-            self_typed(&mut fcx, d, e);
+            self_typed::self_typed(&mut fcx, d, e);
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
@@ -355,44 +446,6 @@ pub(crate) fn holds_promise_by_value(cx: &Ctx, t: crate::hir::TyId, depth: u32) 
     }
 }
 
-/// Module constant `d` without a written type, whose initializer `e` reads it inside a function
-/// value (`const Level = component<P>(() => jsx(Level, …))`): typed by a trial check of `e` in
-/// which those reads are of unknown type, when that gives `e` a type without them (TypeScript
-/// infers it the same way). The reads then have that type.
-fn self_typed(fcx: &mut FnCx, d: DefId, e: &velt_syntax::ast::Expr) {
-    let Some(name) = fcx.cx.global(d).map(|g| g.name.clone()) else {
-        return;
-    };
-    if !crate::ast_walk::reads_in_fn_value(e, &name) {
-        return;
-    }
-    if let Some(t) = fcx.written_call_type(e) {
-        if let DefInfo::Global(g) = &mut fcx.cx.info[d.0 as usize] {
-            g.ty = t;
-        }
-        return;
-    }
-    let kept = fcx.cx.global(d).is_some_and(|g| g.stored);
-    let defs = fcx.cx.info.len() as u32;
-    fcx.cx.typing_globals.push(d);
-    let t = fcx.trial_type(e);
-    fcx.cx.typing_globals.pop();
-    // Not a type the trial made (an object literal's struct or interface): it was rolled back.
-    let t = t.filter(|&t| {
-        let mut made = false;
-        fcx.cx.ty.visit(t, &mut |k| {
-            made |= matches!(k, TyKind::Adt(x, _) | TyKind::Dyn(x, _) | TyKind::Closure(x) if x.0 >= defs);
-        });
-        !made && !fcx.cx.ty.has_error(t)
-    });
-    if let DefInfo::Global(g) = &mut fcx.cx.info[d.0 as usize] {
-        g.stored = kept;
-        if let Some(t) = t {
-            g.ty = t;
-        }
-    }
-}
-
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
     if let DefInfo::Global(g) = &mut cx.info[d.0 as usize] {
         g.state = s;
@@ -445,6 +498,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     if copy_of.is_some() {
         drop_repeated_diags(cx, def, diags_before);
     }
+    super::once_errors::body_done(cx, def, &mark);
     recheck::record(cx, def, &mark, inferred);
     recheck::leave(cx, mark.lens());
     cx.defs[def.0 as usize] = Some(Def::Fn(fndef));

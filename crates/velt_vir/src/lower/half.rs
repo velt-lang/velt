@@ -10,7 +10,7 @@ use velt_sema::hir::{self, FloatTy, TyId, TyKind};
 
 use super::{cint, ice, Cx, FnLower};
 use crate::math::{half, MathOp};
-use crate::vir::{Const, Intrinsic, Operand, Rvalue, Ty};
+use crate::vir::{Const, Operand, Rvalue, Ty};
 
 impl Cx<'_> {
     /// The storage float `t` is, if it is one.
@@ -30,20 +30,13 @@ impl FnLower<'_, '_> {
         self.cx.half(t)
     }
 
-    /// The math operation `op` of `args`, its extern declared (vir.rs invariant 12).
-    fn half_math(&mut self, op: MathOp, args: Vec<Operand>) -> Operand {
-        let (params, ret) = op.signature();
-        self.cx.extern_sym(op.symbol(), params.to_vec(), ret, false);
-        self.rvalue_temp(ret, Rvalue::Intrinsic(Intrinsic::Math(op), args))
-    }
-
     /// The storage float `v` (its bits) widened to `f32`, exactly.
     pub(super) fn widen_half(&mut self, v: Operand, h: FloatTy) -> Operand {
         let op = match h {
             FloatTy::F16 => MathOp::F16ToF32,
             _ => MathOp::Bf16ToF32,
         };
-        self.half_math(op, vec![v])
+        self.math_op(op, vec![v])
     }
 
     /// The number `v` (of VIR type `from`) rounded once to the storage float `h`, as its bits.
@@ -65,13 +58,16 @@ impl FnLower<'_, '_> {
             }
             t => ice(format_args!("a {t:?} narrowed to a storage float")),
         };
-        self.half_math(op, vec![v])
+        self.math_op(op, vec![v])
     }
 
     /// `inner as to`: through the conversion operations when either is an `f16`/`bf16`
     /// (`num_cast`), after the fast path below.
     pub(super) fn cast_expr(&mut self, inner: &hir::Expr, to: TyId) -> Operand {
         if let Some(v) = self.half_fast(inner, to) {
+            return v;
+        }
+        if let Some(v) = self.saturated_int(inner, to) {
             return v;
         }
         let v = self.expr(inner);
@@ -121,7 +117,7 @@ impl FnLower<'_, '_> {
                 }
                 let a = self.fast_operand(arg, h)?;
                 let x = self.fast_value(arg, a, h);
-                self.half_math(MathOp::SqrtF32, vec![x])
+                self.math_op(MathOp::SqrtF32, vec![x])
             }
             _ => return None,
         };
