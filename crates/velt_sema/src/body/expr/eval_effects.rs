@@ -229,6 +229,29 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// May evaluating a part of an object literal change something ([`Self::changes_something`])? A
+    /// literal in it that only reads doesn't.
+    pub(super) fn prop_changes(&mut self, p: &ast::ObjectProp) -> bool {
+        match p {
+            ast::ObjectProp::KeyValue(_, v) | ast::ObjectProp::Spread(v) => self.ast_changes(v),
+            ast::ObjectProp::Shorthand(k) => self.name_effects(k) == Effects::Writes,
+            ast::ObjectProp::Method(_) => false,
+        }
+    }
+
+    fn ast_changes(&mut self, e: &ast::Expr) -> bool {
+        use ast::ExprKind as K;
+        match &e.kind {
+            K::Object(props) => props.iter().any(|p| self.prop_changes(p)),
+            K::Paren(x) | K::NonNull(x) => self.ast_changes(x),
+            K::Member { .. } | K::Index { .. } if is_path(e) => {
+                let h = self.trial_expr(e);
+                self.changes_something(&h)
+            }
+            _ => self.effects(e) == Effects::Writes,
+        }
+    }
+
     /// What a value of type `t` is (see [`Prim`]).
     fn prim(&mut self, t: TyId) -> Prim {
         let ty = &self.cx.ty;
@@ -239,5 +262,22 @@ impl FnCx<'_, '_> {
         } else {
             Prim::No
         }
+    }
+}
+
+/// Is `e` a variable, or fields and elements read from one (`xs[i].f`), each index one too, or a
+/// literal?
+fn is_path(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Ident(_) | ast::ExprKind::This | ast::ExprKind::Lit(_) => true,
+        ast::ExprKind::Paren(x) | ast::ExprKind::NonNull(x) => is_path(x),
+        ast::ExprKind::Member { object, .. } => is_path(object),
+        ast::ExprKind::Index {
+            object,
+            index,
+            more,
+            ..
+        } => more.is_empty() && is_path(object) && is_path(index),
+        _ => false,
     }
 }

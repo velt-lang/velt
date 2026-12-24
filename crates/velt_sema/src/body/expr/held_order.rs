@@ -77,7 +77,12 @@ impl FnCx<'_, '_> {
                 !self.keys_alike(s.base.ty) && self.may_be_replaced(at, &props[s.prop + 1..]);
             let name = match replaced {
                 true => HELD_SOURCE,
-                false if self.may_keep_keys(s.base.ty) => KEPT_SOURCE,
+                false
+                    if self.may_keep_keys(s.base.ty)
+                        && props[s.prop + 1..].iter().any(|p| self.prop_changes(p)) =>
+                {
+                    KEPT_SOURCE
+                }
                 false => continue,
             };
             // A source that may be missing: the option it is read from.
