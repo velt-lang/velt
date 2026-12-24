@@ -471,8 +471,9 @@ pub(crate) fn check(cx: &mut Ctx) {
         built: &built.written,
         views: &views,
     };
-    let told =
-        view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses);
+    let told = crate::check_work::of_view_copies(|| {
+        view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses)
+    });
     for (c, why) in told {
         match why {
             Why::Write(w) => report_write(cx, c, w),
@@ -713,6 +714,7 @@ fn dynamic_reaches(cx: &mut Ctx, (c, ci): (&Copy, usize), looks: &Dynamic) -> bo
 
 /// Are `a` and `b` one object type, as conversions see it?
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
+    crate::check_work::add_related();
     a == b || cx.canon(a) == cx.canon(b) || cx.same_layout(a, b) || alike::one_but_throws(cx, a, b)
 }
 
