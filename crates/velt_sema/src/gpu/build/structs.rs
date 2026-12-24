@@ -56,6 +56,18 @@ impl Builder<'_, '_> {
         Some(fields.into_iter().map(with_args).collect())
     }
 
+    /// The name of a `bool` in a struct, or in one it holds.
+    pub(super) fn bool_field(&self, t: Ty) -> Option<String> {
+        let Ty::Struct(s) = t else {
+            return None;
+        };
+        let fields = &self.program.structs[s.0].fields;
+        (fields.iter()).find_map(|(name, t)| match t {
+            Ty::Bool => Some(name.clone()),
+            t => self.bool_field(*t).map(|inner| format!("{name}.{inner}")),
+        })
+    }
+
     /// Why the graphics card can't hold a value of type `t`, when its name doesn't tell.
     pub(super) fn type_note(&mut self, t: TyId) -> Option<String> {
         if let Some(fields) = self.struct_fields(t) {
