@@ -13,4 +13,12 @@ export class RegistryLimits {
    * that serves no native libraries turns this off, so nothing is published that can't be built.
    */
   nativePackages: bool = true;
+  /** The roots whose packages may have native code where `nativePackages` is off (the host's own). */
+  nativeRoots: string[] = [];
+  /**
+   * Whether the host answers `/native/<target>` with prebuilt libraries, which `Registry` itself
+   * doesn't. Where it doesn't, a package whose `package.velt` promises some (`native.targets`) is
+   * refused, so no version is published that its libraries can't follow.
+   */
+  nativeLibraries: bool = false;
 }

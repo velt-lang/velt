@@ -49,6 +49,7 @@ const PSEUDO_BASE: u32 = 0xC000_0000;
 const SHARED: &[&str] = &[
     velt_common::std_hook!(array_view_sync),
     velt_common::std_hook!(array_view_sync_at),
+    velt_common::std_hook!(array_view_sync_set),
     velt_common::std_hook!(array_view_sync_len),
     velt_common::std_hook!(array_view_flush),
     velt_common::std_hook!(array_view_flush_from),
@@ -384,6 +385,8 @@ impl Cx<'_> {
         if !self.shapes.insts.contains_key(&fid) {
             return false;
         }
+        // The entries it asks its dictionaries for are appended in the order asked for.
+        record::own("a shared body");
         self.shapes.current.push(fid);
         true
     }
@@ -560,7 +563,7 @@ fn work_tys(work: &Work) -> Vec<TyId> {
         | Work::Unclaimed(t) => vec![*t],
         Work::WidenPoll(a, b) | Work::WidenDrop(a, b) => vec![*a, *b],
         Work::Init(t, e) => std::iter::once(*t).chain(*e).collect(),
-        other => super::program::work_target(other).map_or_else(Vec::new, |(_, a)| a.clone()),
+        other => super::work_defs::work_target(other).map_or_else(Vec::new, |(_, a)| a.clone()),
     }
 }
 

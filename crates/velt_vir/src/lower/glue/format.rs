@@ -30,7 +30,7 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Node's `util.inspect` default `depth` (std's `openPlain` and `inspectArray` cut at it too): a
 /// container at a greater depth prints as `[Name]`.
-const DEPTH: i128 = 2;
+pub(super) const DEPTH: i128 = 2;
 
 /// The mark of `%o`'s depth (Node's `showHidden: true, depth: 4`): a depth operand with this bit
 /// set counts from it, its containers show their hidden entries (an array's `[length]`) and are
@@ -309,6 +309,13 @@ impl FnLower<'_, '_> {
 
     pub(super) fn format_body(&mut self, buf: Operand, p: vir::Local, depth: Operand, ty: TyId) {
         let place = self.deref_param(p, ty);
+        // First, also for an array method: a view of a nothing behind an interface has that class's
+        // glue (`Cx::nothing_carrier`).
+        let proxy = self.cx.proxiable(ty).then(|| {
+            let done = self.new_block();
+            self.proxy_format_split(&buf, &place, &depth, done);
+            done
+        });
         if self.cx.is_array_method(ty) {
             // An array method read through `Reflect.get`: the function it stands for, as Node
             // prints it (`[Function: push]`).
@@ -317,13 +324,13 @@ impl FnLower<'_, '_> {
             let a = self.addr(name);
             self.push_str(&buf, a);
             self.push_text(&buf, "]");
-            return self.terminate(Terminator::Return(unit()));
+            self.terminate(Terminator::Return(unit()));
+            if let Some(done) = proxy {
+                self.switch_to(done);
+                self.terminate(Terminator::Return(unit()));
+            }
+            return;
         }
-        let proxy = self.cx.proxiable(ty).then(|| {
-            let done = self.new_block();
-            self.proxy_format_split(&buf, &place, &depth, done);
-            done
-        });
         self.format_expand(&buf, &place, ty, &depth);
         if let Some(done) = proxy {
             self.goto(done);

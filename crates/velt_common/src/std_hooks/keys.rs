@@ -49,6 +49,8 @@ keys! {
     typed_array_get => "TYPED_ARRAY_GET", "typedArrayGet";
     // Arrays: `xs[i]` that reads `undefined` past the end, as JS (`velt_sema` `indexers.rs`).
     array_get => "ARRAY_GET", "arrayGet";
+    // What a `for...of` over `xs.entries()` reads (`velt_sema` `for_entries.rs`).
+    array_entry_at => "ARRAY_ENTRY_AT", "arrayEntryAt";
     // `xs.reduce(f)` without an initial value (`velt_sema` `method_call.rs`).
     array_reduce_first => "ARRAY_REDUCE_FIRST", "arrayReduceFirst";
     array_reduce_right_first => "ARRAY_REDUCE_RIGHT_FIRST", "arrayReduceRightFirst";
@@ -87,6 +89,7 @@ keys! {
     record_extend => "RECORD_EXTEND", "recordExtend";
     record_extend_from => "RECORD_EXTEND_FROM", "recordExtendFrom";
     record_extend_maybe => "RECORD_EXTEND_MAYBE", "recordExtendMaybe";
+    record_extend_symbols => "RECORD_EXTEND_SYMBOLS", "recordExtendSymbols";
     record_get => "RECORD_GET", "recordGet";
     record_has => "RECORD_HAS", "recordHas";
     record_in_any => "RECORD_IN_ANY", "recordInAny";

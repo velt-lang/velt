@@ -45,8 +45,8 @@ const sum = contentChecksum(entries); // "sha256:…", as `velt` records it
 const manifest = readManifest(text); // ManifestError when vpm would refuse it
 ```
 
-- **Names** (`src/names.velt`): package names (lowercase words joined by single `-` or `_`; not
-  `std`, `velt` or a Windows device name), scoped names
+- **Names** (`src/names.velt`): package names (segments joined by `/`, each lowercase words joined
+  by single `-` or `_` and not a Windows device name; not `std` or `velt` alone), scoped names
   (`@scope/name`) and registry user names.
 - **Versions** (`src/semver/version.velt`): semver 2.0 versions, parsed and ordered exactly as the
   Rust `semver` crate does for `velt` (numbers up to `u64`'s largest; build metadata ordered
@@ -72,11 +72,12 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   version's index entry names it (`readme`), so a static site reads it from the static files;
   `GET` answers it. Beyond what vpm
   checks, a publish is refused for paths a client couldn't unpack faithfully on Windows or
-  macOS (twice, out of order, differing only in case, control characters, device names,
+  macOS (twice, out of order, differing only in case, characters that aren't printable ASCII, device names,
   characters Windows refuses, a trailing dot or space), for `target` directories and `.git`
   under any spelling, above a size and file-count limit, and for native code where the host
-  takes none (`RegistryLimits`). Requests for native libraries answer 501: registry-core does not
-  serve them. A publish reads its body
+  takes none, or only under roots of its own (`RegistryLimits`). Requests for native libraries answer 501: registry-core does not
+  serve them, and refuses a package whose `native.targets` promises some, unless the host says that it
+  answers those requests itself (`RegistryLimits.nativeLibraries`, as `velt registry serve` does). A publish reads its body
   and checks the archive before it commits anything, so a stalled or large upload holds up no
   other write. A cache purge that fails after a write is logged and fails nothing: the write
   stands, and the cache shows old answers until they expire.
@@ -90,24 +91,26 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   rewritten after each write with the revision it shows, and only over the copy read and only
   when that copy is older (`BlobStore.putIfTag`), so an older index never replaces a newer one,
   even from a write that stopped half-way. `GET /api/v1/<name>/index` answers that file.
-- **Scopes** (`src/server/scopes.velt`): packages named `@scope/name`, served at
-  `/api/v1/@scope/name/…`. The first user to publish a package in a scope claims it; then only
-  the scope's owners add packages to it (`GET`, `PUT` and `DELETE
-  /api/v1/scopes/<scope>/owners[/<user>]` change them as a package's owners change), while each
-  package's own owners publish its versions. Claiming a scope is checked as taking a name is: it
-  isn't reserved, as `@scope` or as the name `scope`, for someone else, no other user's package
-  is named so, and scopes that differ only in `-` and `_` are one. A new unscoped name that is
-  another user's scope is refused too, and each commit holds the other's table to what its
-  checks read (`PackageChange.scopeRevision`, `ScopeChange.packageRevision`), so a scope and a
-  package of one spelling never both commit for different users. On an open registry, scopes
-  have no owners.
+- **Roots** (`src/server/roots.velt`): a name's first segment is its root (`acme` in `acme/auth`).
+  The first user to publish a package under a free root claims it, in the same commit, so a root is
+  never held without a package; then only the root's owners add packages under it, and they may
+  change every package there, beside each package's own owners. The owners of the root are those of
+  the name that is the root alone (`/api/v1/acme/owners`), whether or not a package has that name.
+  Roots that differ only in `-` and `_` are one. A host may say how many roots an account claims
+  (`AuthProvider.rootLimit`). Each commit holds the root to the revision its checks read
+  (`PackageChange.rootRevision`) and raises it, so of two claims one commits, an owner removed
+  meanwhile adds nothing, and an account's claims made at once don't pass its limit. On an open
+  registry roots have no owners.
+- **Clashes** (`src/server/clashes.velt`): a package `acme/auth` and a module `auth` of the package
+  `acme` would share a path, so a publish of either is refused while the newest version of the other
+  that isn't yanked is there. So is bringing back a yanked version that would.
 - **Reserved names** (`src/server/reserved.velt`, optional): a host that gives the registry
-  `NameReservations` keeps those names, and scopes, back. A new package under one is published
-  only by the user an administrator approved for it, and the refusal says how to ask.
+  `NameReservations` keeps those roots back. One is claimed only by the user an administrator
+  approved for it, and the refusal says how to ask.
 - **Stores** (`src/stores/`): the interfaces a host implements, and in-memory adapters
   (`src/memory/`) for tests and for trying a registry out. `MetadataDb` holds small rows: a
-  record per package (versions, owners, revision), a search entry, and each scope's owners; reads of an index never
-  reach it.
+  record per package (versions, owners, revision), a search entry, and each root's owners; reads of
+  an index never reach it.
 
 The compiler reads manifests itself (`crates/vpm`): `packages/velt-cli/tests/readers` checks that both
 readers agree over some 10,000 listed and generated manifests, among them ones mutated token by

@@ -67,7 +67,8 @@ pub(crate) fn field_init_type(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::E
     let mut fcx = super::driver::detached(cx, module, &names);
     fcx.owner = Some(d);
     fcx.fn_name = qual;
-    let ty = fcx.untyped_global_init(e, !f.readonly).ty;
+    fcx.note_key_use(e, super::expr::KeyUse::Inferred);
+    let ty = fcx.field_init(d, f.name.span, e, None).ty;
     cx.display_params = saved;
     ty
 }

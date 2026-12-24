@@ -79,6 +79,9 @@ pub(crate) enum PtrUse {
     /// Read or written through a pointer (`Ptr.read<S>`, `Ptr.write<S>`): what it is
     /// instantiated with must be a type whose layout is C's (`Ctx::c_memory_refused`).
     Memory,
+    /// The elements of an array whose bytes C reads or writes (`lendArray`): numbers, or structs
+    /// of them (`Ctx::c_bytes_refused`).
+    Bytes,
 }
 
 /// What a body constructs: the type, its arguments, the span and the guard bits, resolved by
@@ -333,9 +336,11 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
             _ => false,
         })
         .collect();
-    // Looks at values matter only for object copies and frozen objects (`object_copies`); most
-    // programs have neither. By units, std's count only where the program reaches them.
+    // Looks at values matter only for object copies, frozen objects (`object_copies`) and casts
+    // that make views only if told from copies (`Views::looked`); most programs have none. By units, std's
+    // count only where the program reaches them.
     let looks = crate::object_copies::units_reached::copies_or_freezes(cx)
+        || !cx.told_targets().is_empty()
         || !cx.objects.frozen_defs.is_empty();
     let copies: Vec<(Span, TyId)> = cx
         .object_copies
@@ -365,6 +370,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         lookers: &lookers,
         record,
         converted: Converted::default(),
+        asked: FxHashSet::default(),
     };
     let mut bodies: Vec<(DefId, Uses, News)> = vec![];
     // The closures that pass their arguments on in a rest array (`body/expr/rest_wrappers.rs`),
@@ -475,6 +481,9 @@ struct Walk<'a> {
     record: Option<DefId>,
     /// The implementations values are converted to, and the types converted to a dynamic one.
     converted: Converted,
+    /// The conversions to `any` that are only asked what they hold ([`uses::asked`]), by address:
+    /// noted at the expression that asks, which is visited before them.
+    asked: FxHashSet<*const Expr>,
 }
 
 impl Walk<'_> {
@@ -507,7 +516,12 @@ impl Walk<'_> {
                 pointees(self.ids.tys, u, *t, e.span);
             }
         }
-        uses_of(self.ids.tys, u, e, self.looks, self.parsers, self.record);
+        if let Some(boxed) = uses::asked(self.ids.tys, e) {
+            self.asked.insert(std::ptr::from_ref(boxed));
+        }
+        if !self.asked.contains(&std::ptr::from_ref(e)) {
+            uses_of(self.ids.tys, u, e, self.looks, self.parsers, self.record);
+        }
         if self.looks {
             identity::generated_look(self.lookers, e, &mut u.direct);
         }
@@ -546,6 +560,7 @@ fn no_ptr(cx: &mut Ctx, t: TyId, span: Span, how: PtrUse) -> bool {
     let what = match how {
         PtrUse::Pointee => return cx.check_instance_pointee(t, span),
         PtrUse::Memory => return cx.c_memory_refused(t, span),
+        PtrUse::Bytes => return cx.c_bytes_refused(t, span),
         PtrUse::ToDyn if cx.ptr_in_dynamic(t) => "converted to `any`",
         PtrUse::FromDyn if cx.ptr_in_view(t) => "converted from `any`",
         PtrUse::ToText if cx.ptr_or_element(t) => "converted to text",
@@ -610,5 +625,6 @@ crate::units::codec::enums! {
         2 => FromDyn,
         3 => Pointee,
         4 => Memory,
+        5 => Bytes,
     }
 }

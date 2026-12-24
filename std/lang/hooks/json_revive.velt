@@ -1,0 +1,79 @@
+// velt/lang/hooks (internal): the compiler's hooks for `JSON.parse(text, reviver)` (std-layout.md
+// §10b), loaded on demand, so only a program that passes a reviver has the walk. It is JavaScript's
+// InternalizeJSONProperty over the value `JSON.parse` gives as an `any`.
+
+import { jsonFlags, jsonMaxDepth } from "velt/encoding/json/options";
+import { parseJsonTop } from "velt/encoding/json/generated";
+import { jsonCallbackDeep, jsonCallbackTooDeep } from "velt/encoding/json/value_ops";
+import { lent } from "velt/lang/intrinsics/decorators";
+import { callOn } from "velt/lang/this_fn";
+import { JsonError } from "velt/prelude/json/json_error";
+
+/** How the walk calls the reviver: with the object holding the member, its key and its value. */
+type ReviverCall<E> = (holder: any, key: string, value: any) => any throws E;
+
+/** `JSON.parse(text, reviver)`: `undefined` where the reviver gives that for the value itself. */
+@lent("reviver")
+export function jsonParseRevived<E>(
+  text: string,
+  reviver: (key: string, value: any) => any throws E,
+): any throws JsonError | RangeError | E {
+  return parseRevived(text, (_holder: any, key: string, value: any): any => reviver(key, value));
+}
+
+/**
+ * `JSON.parse(text, reviver)` with a reviver of type `Function` (`function (this: any, key,
+ * value)`), called with the object or array holding the member as `this`.
+ */
+export function jsonParseRevivedThis(
+  text: string,
+  reviver: Function,
+): any throws JsonError | RangeError {
+  return parseRevived(
+    text,
+    (holder: any, key: string, value: any): any => callOn(reviver, holder, [key, value]),
+  );
+}
+
+@lent("call")
+function parseRevived<E>(
+  text: string,
+  call: ReviverCall<E>,
+): any throws JsonError | RangeError | E {
+  const holder: Record<string, any> = {};
+  holder[""] = parseJsonTop<any>(text, jsonFlags(null, 0), jsonMaxDepth(null));
+  return revived(holder, "", holder[""], call, 0);
+}
+
+/** The new value of the member `key` of `holder`, `value`: its own members' first, then its. */
+@lent("call")
+function revived<E>(
+  holder: any,
+  key: string,
+  value: any,
+  call: ReviverCall<E>,
+  depth: i64,
+): any throws RangeError | E {
+  if (jsonCallbackDeep(depth)) {
+    throw jsonCallbackTooDeep();
+  }
+  if (Array.isArray(value)) {
+    // The length and the keys are read as the walk enters, each member when its turn comes.
+    const n = value.length;
+    for (let i = 0; i < n; i++) {
+      value[i] = revived(value, String(i), value[i], call, depth + 1);
+    }
+  } else if (typeof value === "object" && value !== null) {
+    // As a record, whose keys are any text (`constructor`).
+    const members = value as Record<string, any>;
+    for (const k of Object.keys(members)) {
+      const v = revived(value, k, members[k], call, depth + 1);
+      if (v === undefined) {
+        delete members[k];
+      } else {
+        members[k] = v;
+      }
+    }
+  }
+  return call(holder, key, value);
+}

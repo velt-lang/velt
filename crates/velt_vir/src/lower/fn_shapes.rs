@@ -43,6 +43,16 @@ fn value_def(work: &Work) -> Option<(DefId, bool)> {
 impl Cx<'_> {
     /// The glue `g` (`FnLength` or `FnName`), built last.
     fn fn_table(&mut self, g: Glue) -> FuncId {
+        let id = self.find_fn_table(g);
+        super::record::asked(
+            "callee",
+            || super::record::Said::Func(id),
+            || super::record::Said::List(vec![]),
+        );
+        id
+    }
+
+    fn find_fn_table(&mut self, g: Glue) -> FuncId {
         let unit = self.intern(TyKind::Unit);
         self.fn_table_of(g, unit)
     }
@@ -139,7 +149,9 @@ impl Cx<'_> {
             let kind = u8::from(f.is_async) + 2 * u8::from(f.is_generator);
             out.push((fid, name.to_string(), shape.map_or(0, |s| s.length), kind));
         }
-        out.sort_by_key(|e| e.0 .0);
+        // By symbol: which was requested first is no order of the program's.
+        let symbol = |f: FuncId| self.funcs[f.0 as usize].as_ref().map(|f| f.symbol.as_str());
+        out.sort_by(|a, b| (symbol(a.0), a.0).cmp(&(symbol(b.0), b.0)));
         out
     }
 }
@@ -368,24 +380,26 @@ impl FnLower<'_, '_> {
             Some(which.clone()),
             false,
         );
-        for (k, (_, e)) in self.cx.arrow_defaults(i, ty).into_iter().enumerate() {
-            let is = Rvalue::Binary(
-                BinOp::Eq,
-                Operand::Copy(which.clone()),
-                cint(k as i128 + 1, Ty::U32),
-            );
-            let is = self.rvalue_temp(Ty::Bool, is);
-            let (yes, no) = (self.new_block(), self.new_block());
-            self.branch(is, yes, no);
-            self.switch_to(yes);
+        let defaults = self.cx.arrow_defaults(i, ty);
+        let cases: Vec<vir::BlockId> = defaults.iter().map(|_| self.new_block()).collect();
+        let none = self.new_block();
+        self.terminate(Terminator::Switch {
+            value: Operand::Copy(which),
+            cases: (cases.iter().enumerate())
+                .map(|(k, b)| (k as i128 + 1, *b))
+                .collect(),
+            default: none,
+        });
+        for (b, (_, e)) in cases.into_iter().zip(defaults) {
+            self.switch_to(b);
             // What it throws is reported as uncaught (sema has the arrow apply one that throws).
             self.push_scope(ScopeKind::Uncaught);
             let v = self.fn_props_scoped(|lw| lw.call_std_hook(e, vec![], vec![]));
             self.scopes.pop();
             self.store(at.clone(), v);
             self.terminate(Terminator::Return(Self::ctrue()));
-            self.switch_to(no);
         }
+        self.switch_to(none);
         let none = Operand::Const(vir::Const::Bool(false), Ty::Bool);
         self.terminate(Terminator::Return(none));
     }
@@ -394,12 +408,14 @@ impl FnLower<'_, '_> {
     /// arrow with code `code`, from 1; 0 for any other function.
     pub(super) fn arrow_code_body(&mut self, code: vir::Local, i: u32, ty: TyId) {
         let arrows = self.cx.arrow_defaults(i, ty);
-        for (f, k) in self.cx.arrow_codes(&arrows) {
+        let codes = self.cx.arrow_codes(&arrows);
+        let slot = self.code_slot(code, codes.len());
+        for (f, k) in codes {
             let next = self.on_code(code, f);
-            self.terminate(Terminator::Return(cint(k as i128 + 1, Ty::U32)));
+            self.return_code(code, k as u32 + 1, &slot);
             self.switch_to(next);
         }
-        self.terminate(Terminator::Return(cint(0, Ty::U32)));
+        self.return_code(code, 0, &slot);
     }
 
     /// The block for code `code` equal to `f`'s (the current block when it is), the other

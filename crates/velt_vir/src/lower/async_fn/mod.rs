@@ -26,6 +26,7 @@ mod all;
 mod all_child;
 pub(in crate::lower) mod all_early;
 mod all_frame;
+mod all_order;
 mod all_settle;
 pub(crate) mod await_order;
 mod context;
@@ -50,6 +51,7 @@ mod tasks;
 mod value;
 mod widen;
 
+use super::record::{self, Say as _};
 use rustc_hash::FxHashMap;
 
 pub(super) use generator::GenLocal;
@@ -155,7 +157,14 @@ impl Cx<'_> {
     /// Layout of `def<targs>`'s state, building its poll function now if needed. `None` while
     /// that poll function is itself being built (a recursive await), so callers box instead.
     pub(super) fn async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
-        crate::lower::record::answer("frame", (def, targs), || self.find_async_info(def, targs))
+        let info = crate::lower::record::answer("frame", (def, targs), || {
+            self.find_async_info(def, targs)
+        });
+        if info.is_none() {
+            // It is being built: one that calls itself through others, begun at any of them.
+            crate::lower::record::own("a frame that is being built");
+        }
+        info
     }
 
     fn find_async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
@@ -235,6 +244,10 @@ impl Cx<'_> {
             result,
             ctx: ctx.and_then(|l| fields.get(&l).copied()),
         };
+        // Whoever creates it goes by this. The state of a body thrown away is another.
+        let sketches = self.sketches();
+        record::asked("sketches", || ().say(), || sketches.say());
+        record::named("frame_is", || (def, targs, &info).say());
         self.asyncs.insert((def, targs.to_vec()), info);
         func
     }
@@ -257,7 +270,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.ret_ty = Some(self.sub(result));
         self.throws = self.cx.fn_throws(f, &targs);
-        self.entry_no_steps = self.cx.entry_no_steps && self.cx.hir.is_entry(def);
+        self.entry_no_steps = self.cx.hir.is_entry(def) && self.cx.entry_takes_no_steps();
         self.out_ptr = Some(state);
         let start = self.new_block();
         self.live[start.0 as usize] = true;

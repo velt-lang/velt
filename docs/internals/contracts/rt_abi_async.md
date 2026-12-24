@@ -105,7 +105,13 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
   (t != 0) { st->ticket = t; suspend; on resume: if (!schedAwaitReady(st->ticket, cx))
   return 0; } }`. An inline `await Promise.all([…])` takes two such steps once it settles (Node
   settles the joined promise in the reaction it queues on the deciding input, and the `await`'s
-  step follows). The result stays where it is (child state offset 0, or moved out of the heap
+  step follows). The first is `schedAllTick(cx, place, true)` where an element is not a call of an async
+  function: `place` (`schedAllTick(cx, place, false)` after a pass that finds an input settled and
+  others pending) is the ticket of the reaction Node queues then for that input, which no entry of
+  the queue has; where it is still to come, the awaiter's waker is queued there. A started
+  promise polled before the entry its settling queued for the awaiter is PENDING until then. An input
+  that rejects in the awaiter's own poll waits while another, PENDING this way, has rejected
+  (`schedAllBehind(i, j, wraps)`): that one's reaction comes first. The result stays where it is (child state offset 0, or moved out of the heap
   future before it was freed) and is dropped by the cancel path of that suspension. The word is
   0 while no other job of the task could run first (its microtask queue is empty and no
   synchronous run is under way: a started promise's first run, a promise run from inside another

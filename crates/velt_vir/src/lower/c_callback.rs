@@ -69,7 +69,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         let c = self.sub(closure.ty);
         // Its drain runs as a task: `main` runs on the executor, whose end runs what was posted.
-        self.cx.sched_tasks |= drain;
+        if drain {
+            self.cx.sched_does(super::sched::TASKS);
+        }
         let work = match drain {
             false => Work::CTrampoline(c, k as u32),
             true => Work::CDrain(c, k as u32),
