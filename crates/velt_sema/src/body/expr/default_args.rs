@@ -85,9 +85,10 @@ impl FnCx<'_, '_> {
         type_args: &[TyId],
         span: velt_common::Span,
     ) -> hir::Expr {
-        let at = d.span;
-        let mut d = match self.cx.generic_defaults.get(&at).cloned() {
-            Some(g) if !type_args.is_empty() => {
+        let generic = self.cx.generic_defaults.get(&d.span).cloned();
+        let at = generic.as_ref().map_or(d.span, |g| g.at);
+        let mut d = match generic {
+            Some(g) if !type_args.is_empty() || g.args.is_some() => {
                 let caller = self.env.params.clone();
                 crate::body::defaults::default_at(self.cx, &g, &caller, type_args)
             }

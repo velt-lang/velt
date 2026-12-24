@@ -8,6 +8,7 @@
 //! bounded generics); an inherited interface method takes the defaults of the ancestor that
 //! declares it, substituted into the inheriting interface.
 
+use velt_common::Span;
 use velt_syntax::ast;
 
 use super::driver::detached;
@@ -70,6 +71,9 @@ fn check_param_defaults(cx: &mut Ctx, d: DefId) {
                 names: names.clone(),
                 value: e,
                 ty,
+                at: h.span,
+                args: None,
+                inherited: vec![],
             };
             cx.generic_defaults.insert(h.span, g);
         }
@@ -87,6 +91,35 @@ pub(crate) struct GenericDefault<'m> {
     names: Vec<String>,
     value: &'m ast::Expr,
     ty: TyId,
+    /// The default as its function has it.
+    pub(crate) at: Span,
+    /// For a constructor a class inherits: the type arguments its declaring class gets, in the
+    /// inheriting class's terms (`class C<U> extends B<U[]>`: `[U[]]`).
+    pub(crate) args: Option<Vec<TyId>>,
+    /// The spans `inherited_default` gave this default, by those arguments.
+    inherited: Vec<(Vec<TyId>, Span)>,
+}
+
+/// Default `e` of a constructor that a class inherits, whose declaring class gets `args`: a
+/// closure's is noted with them, under a span of its own that is in no file.
+pub(crate) fn inherited_default(cx: &mut Ctx, e: &mut crate::hir::Expr, args: &[TyId]) {
+    let count = cx.generic_defaults.len() as u32;
+    let Some(g) = cx.generic_defaults.get_mut(&e.span) else {
+        return;
+    };
+    if let Some((_, at)) = g.inherited.iter().find(|(a, _)| a == args) {
+        e.span = *at;
+        return;
+    }
+    let at = Span::new(e.span.file, u32::MAX - count, u32::MAX - count);
+    g.inherited.push((args.to_vec(), at));
+    let own = GenericDefault {
+        args: Some(args.to_vec()),
+        inherited: vec![],
+        ..g.clone()
+    };
+    cx.generic_defaults.insert(at, own);
+    e.span = at;
 }
 
 /// Default `d` for a call with `type_args` in a function with the type parameters `caller`.
@@ -96,6 +129,9 @@ pub(crate) fn default_at(
     caller: &[String],
     type_args: &[TyId],
 ) -> crate::hir::Expr {
+    let own: Option<Vec<TyId>> =
+        (d.args.as_ref()).map(|a| a.iter().map(|&t| cx.subst(t, type_args)).collect());
+    let type_args = own.as_deref().unwrap_or(type_args);
     let ty = cx.subst(d.ty, type_args);
     let mut fcx = detached(cx, d.module, caller);
     // The function's own names, where the default writes one (`f as (x: T) => string`).

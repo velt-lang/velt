@@ -45,3 +45,32 @@ function through<T>(x: T, f: (x: T) => T = identity): T {
   return f(x);
 }
 console.log(through(5), through("t"), [1, 2].map((n) => show(n)).join());
+
+// A constructor a subclass inherits, whose type arguments are the declaring class's.
+function shout<T>(t: T): string {
+  return String(t) + "!";
+}
+class Shown<T> {
+  constructor(
+    private x: T,
+    private g: (t: T) => string = String,
+    private h: (t: T) => string = shout,
+  ) {}
+  s(): string {
+    return this.g(this.x) + this.h(this.x);
+  }
+}
+class ShownNumber extends Shown<number> {}
+class ShownText extends Shown<string> {}
+class Second<A, U> extends Shown<U> {
+  a?: A;
+}
+class Lists<U> extends Shown<U[]> {}
+class Below extends ShownNumber {
+  constructor() {
+    super(4);
+  }
+}
+class Deeper extends Second<string, boolean> {}
+console.log(new ShownNumber(3).s(), new ShownNumber(5, (n) => "n" + n).s(), new ShownText("t").s());
+console.log(new Second<string, number>(6).s(), new Lists([1, 2]).s(), new Below().s(), new Deeper(true).s());
