@@ -393,6 +393,12 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
       dr.done(task, m.ld(cx + 8));
       tr.finished(n, m.ld(n + nd.N_TASK));
       nd.setFlags(n, nd.FINISHED);
+      if (m.ld(h + H_WLEN) > 1 && !t.has(task, t.CREDIT)) {
+        // Others wait too: all are queued, this holder first, as it started waiting first. Going
+        // on now, its step would be queued after theirs (#6158).
+        ss.settle(h, task, 0);
+        return 0;
+      }
     }
     // It finished before the hub heard (shared after it finished, or driven here): this holder
     // goes on now, the others are queued.
