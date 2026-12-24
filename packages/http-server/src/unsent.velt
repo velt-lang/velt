@@ -1,0 +1,49 @@
+// http-server (internal): how a connection waits for a client to take what was written to it: no
+// longer than `writeTimeout` without a byte going out, so a client that never reads its response
+// does not hold the connection, its descriptor and the response's bytes for as long as it likes.
+
+import { IoError } from "velt/io";
+import { TcpStream } from "velt/net";
+
+/// How long a client may take nothing of a response by default (nginx's `send_timeout`; Node's
+/// `server.timeout` is off).
+export const WRITE_MS: number = 60000;
+
+/**
+ * Waits until at most `max` bytes written to `conn` are still to be sent. A client that takes none
+ * of them for `limit` milliseconds (0: no limit) is given up: the connection is aborted, what was
+ * to be sent dropped, and `IoError` `ETIMEDOUT` thrown.
+ */
+export async function taken(conn: TcpStream, max: number, limit: number) {
+  if (limit <= 0) {
+    await conn.drained(max);
+    return;
+  }
+  if (!(await conn.drainedWithin(max, limit))) {
+    conn.abort();
+    throw new IoError("ETIMEDOUT", "the client did not read its response in time");
+  }
+}
+
+/// Queues `buf[from..end)`, what `conn` did not take at once, and waits until it is `taken`.
+export async function restTaken(
+  conn: TcpStream,
+  buf: u8[],
+  from: number,
+  end: number,
+  limit: number,
+) {
+  conn.writeBytesLater(buf, from, end);
+  await taken(conn, 0, limit);
+}
+
+/// The end of a connection whose sending side is shut down: what is still to be sent goes out, or
+/// is dropped when the client takes none of it for `limit` milliseconds. A closed socket would keep
+/// its descriptor until then with no one to give it up.
+export async function takenOrDropped(conn: TcpStream, limit: number) {
+  try {
+    await taken(conn, 0, limit);
+  } catch (e) {
+    // The client went away, or was given up.
+  }
+}

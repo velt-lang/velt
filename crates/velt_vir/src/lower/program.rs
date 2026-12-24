@@ -19,7 +19,7 @@ impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
     /// interned) and the counted types `boxing`.
     pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
-        let mut cx = Cx {
+        Cx {
             rejecting: Default::default(),
             all_rejecting: false,
             numbered: Default::default(),
@@ -171,9 +171,7 @@ impl<'h> Cx<'h> {
             share_from: Default::default(),
             map_fields: 0,
             unwinding: Default::default(),
-        };
-        cx.find_rejecting();
-        cx
+        }
     }
 
     /// Queue the user entry (`velt_main` is queued once everything it reaches is lowered:
@@ -376,6 +374,7 @@ impl<'h> Cx<'h> {
             // Its body: one of the program makes the function the program's own.
             record::asked("body", || d.say(), || Said::Content(d, true));
         }
+        record::asked("debug_info", || ().say(), || self.debug.is_some().say());
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
         if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {
@@ -494,21 +493,25 @@ impl<'h> Cx<'h> {
 
     pub(super) fn rt(&mut self, r: Rt) -> ExternId {
         let (sym, params, ret, noreturn) = r.sig();
-        if self.heap_hooks && !self.extern_map.contains_key(sym) {
-            self.heap_hook_for(r);
+        if self.heap_hooks {
+            self.heap_hook_for(r, sym);
         }
         self.extern_sym(sym, params, ret, noreturn)
     }
 
     /// With `heap_hooks`, std's hook that takes the place of the allocator call `r` once the
     /// optimizer is done (`velt_opt::heap_calls`), lowered with the first such call.
-    fn heap_hook_for(&mut self, r: Rt) {
+    fn heap_hook_for(&mut self, r: Rt, sym: &str) {
         let name = match r {
             Rt::Alloc => velt_common::std_hook!(heap_alloc),
             Rt::Realloc => velt_common::std_hook!(heap_realloc),
             Rt::Free => velt_common::std_hook!(heap_free),
         };
-        self.lower_heap_hook(name);
+        record::named("heap_hook", || name.say());
+        if !self.extern_map.contains_key(sym) {
+            let _apart = record::apart();
+            self.lower_heap_hook(name);
+        }
     }
 
     /// With `heap_checks`, std's `heapExit`, which takes the place of every call of `endProcess`

@@ -207,6 +207,7 @@ impl Ctx<'_> {
             generic: true,
             record: false,
             assign: true,
+            callees: vec![],
         });
         into
     }
@@ -338,6 +339,7 @@ impl Ctx<'_> {
                 generic: true,
                 record: false,
                 assign: false,
+                callees: vec![],
             });
             return to;
         }

@@ -50,9 +50,10 @@ impl FnLower<'_, '_> {
             let ap = Place::local(lw.copy_to_temp(vir::Operand::Copy(ap), avt));
             // A number in an integer element is taken as a fixed parameter takes it
             // (`any_method_params`).
-            lw.any_write = lw.any_exact_args && lw.integer_number(elem);
-            let v = lw.any_unbox(&ap, any, elem);
-            lw.any_write = false;
+            let v = match lw.any_exact_args {
+                true => lw.any_unbox_written(&ap, elem),
+                false => lw.any_unbox(&ap, any, elem),
+            };
             let dst = lw.elem_place(&Place::local(t), k, elem);
             lw.store(dst, v);
         });
