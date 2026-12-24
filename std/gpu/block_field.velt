@@ -7,4 +7,6 @@ export struct GpuBlockField {
   param: GpuParam;
   /** In bytes, from the start of the block. */
   offset: i64;
+  /** What the entry point passes for it: `gpu_block.by`, or a struct made of the block's members. */
+  value: string;
 }

@@ -1,0 +1,51 @@
+// Where the masks of velt/gpu, vectors of `bool`, can't be: in memory that the graphics card reads.
+import { gpu, gpuCode, vec2f, vec2i, Vec3f, vec3f } from "velt/gpu";
+import type { Vec2i, Vec3b } from "velt/gpu";
+
+struct Marked {
+  at: Vec3f;
+  on: Vec3b;
+}
+
+@gpu
+function in_an_array(on: Vec3b[], i: u32): bool {
+  return on[i].any();
+}
+
+@gpu
+function in_a_struct(all: Marked[], i: u32): bool {
+  return all[i].on.any();
+}
+
+@gpu
+function passed(on: Vec3b, x: Vec3f): f32 {
+  return Vec3f.select(on, x, x * 2).x;
+}
+
+@gpu
+function divided(at: Vec2i): Vec2i {
+  return at / vec2i(2, 0);
+}
+
+@gpu
+function which(x: Vec3f): Vec3b {
+  return x.gt(0);
+}
+
+struct Told {
+  all: Marked;
+}
+
+@gpu
+function told(x: Vec3f): Told {
+  return { all: { at: x, on: x.gt(0) } };
+}
+
+function main() {
+  gpuCode(which);
+  gpuCode(told);
+  gpuCode(passed);
+  const small = vec3f(1, 2, 3).lt(vec2f(1, 2));
+  const mixed = vec2i(1, 2) + vec2f(1, 2);
+  const half = vec2i(1, 2) * 0.5;
+}

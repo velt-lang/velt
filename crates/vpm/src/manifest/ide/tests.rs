@@ -28,6 +28,7 @@ fn top_level_keys_not_yet_written() {
             "keywords",
             "entry",
             "registry",
+            "registries",
             "dependencies",
             "paths",
             "imports",

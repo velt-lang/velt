@@ -9,6 +9,7 @@ use rustc_hash::FxHashMap;
 
 use velt_sema::hir::{self, AdtKind, DefId, TyKind};
 
+use super::record::{self, Say as _};
 use super::Cx;
 use crate::vir::{StaticData, StaticId};
 
@@ -111,9 +112,11 @@ impl Cx<'_> {
     /// The display of class `d`: its depth, then the ids of its bases from the root down and its
     /// own (`class_test.rs` `instance_test`). Plain bytes: every codegen unit may have a copy.
     pub(in crate::lower) fn class_display(&mut self, d: DefId) -> StaticId {
+        record::named("display", || d.say());
         if let Some(&s) = self.lay.class_displays.get(&d) {
             return s;
         }
+        let _apart = record::apart();
         let mut chain = vec![d];
         while let Some(b) = self.class_base(*chain.last().unwrap_or(&d)) {
             chain.push(b);

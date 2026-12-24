@@ -1,0 +1,101 @@
+gpu_textures_refused.velt:15:15: error: `kept` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:16:17: error: `kept` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:17:25: error: `kept` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:18:27: error: `kept` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:19:13: error: `kept` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:20:18: error: `kept` compares whole values: this can't run on the graphics card
+  = note: compare the numbers in them
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:30:18: error: `chosen` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `chosen` is marked `@gpu`
+
+gpu_textures_refused.velt:31:21: error: `chosen` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `chosen` is marked `@gpu`
+
+gpu_textures_refused.velt:32:11: error: `chosen` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `chosen` is marked `@gpu`
+
+gpu_textures_refused.velt:36:15: error: `held` has a parameter that is of type `Look`: this can't run on the graphics card
+  = note: its field `image` is of type `Texture2D`
+  = note: `held` is marked `@gpu`
+
+gpu_textures_refused.velt:41:18: error: `several` takes an array whose element is of type `Texture2D`: this can't run on the graphics card
+  = note: `several` is marked `@gpu`
+
+gpu_textures_refused.velt:47:10: error: this divides a whole number by zero
+  = note: it stops the program on the processor, and has no meaning on the graphics card
+  = note: `zero` is marked `@gpu`
+
+gpu_textures_refused.velt:50:1: error: `gives` returns something that is of type `Texture2D`: this can't run on the graphics card
+  = note: `gives` is marked `@gpu`
+
+gpu_textures_refused.velt:52:10: error: `gives` gives a texture or sampler away: this can't run on the graphics card
+  = note: there a texture is read (`t.load(at, 0)`) and either is passed to a function, nothing else
+  = note: `gives` is marked `@gpu`
+
+gpu_textures_refused.velt:63:7: error: this writes `out` at another place than the pixel of its turn, so the loop can't be split into runs for the graphics card
+  = note: two turns may write one pixel, and there the turns run at once: the place is `vec2i(x, y)`, of the two loops' variables, or `vec2i(x as i32, y as i32)`
+  = note: `other_places` is marked `@gpu`
+
+gpu_textures_refused.velt:64:7: error: this writes `out` at another place than the pixel of its turn, so the loop can't be split into runs for the graphics card
+  = note: two turns may write one pixel, and there the turns run at once: the place is `vec2i(x, y)`, of the two loops' variables, or `vec2i(x as i32, y as i32)`
+  = note: `other_places` is marked `@gpu`
+
+gpu_textures_refused.velt:56:3: error: this writes `out` at another place than the pixel of its turn, so the loop can't be split into runs for the graphics card
+  gpu_textures_refused.velt:65:7: in this call
+  = note: two turns may write one pixel, and there the turns run at once: the place is `vec2i(x, y)`, of the two loops' variables, or `vec2i(x as i32, y as i32)`
+  = note: called from `other_places`, marked `@gpu`
+
+gpu_textures_refused.velt:73:3: error: `over_an_array` takes a `WritableTexture2D` and has a loop that isn't over its pixels: this can't run on the graphics card
+  = note: write `for (let y = 0; y < out.size().y; y++) { for (let x = 0; x < out.size().x; x++) { … } }` for the pixels of `out`, with nothing but declarations between the two lines
+  = note: the graphics card runs the body once for each pixel
+  = note: `over_an_array` is marked `@gpu`
+
+gpu_textures_refused.velt:80:24: error: `columns_first` takes a `WritableTexture2D` and has a loop that isn't over its pixels: this can't run on the graphics card
+  = note: write `for (let y = 0; y < out.size().y; y++) { for (let x = 0; x < out.size().x; x++) { … } }` for the pixels of `out`, with nothing but declarations between the two lines
+  = note: the graphics card runs the body once for each pixel
+  = note: `columns_first` is marked `@gpu`
+
+gpu_textures_refused.velt:90:26: error: `of_another` takes a `WritableTexture2D` and has a loop that isn't over its pixels: this can't run on the graphics card
+  = note: write `for (let y = 0; y < out.size().y; y++) { for (let x = 0; x < out.size().x; x++) { … } }` for the pixels of `out`, with nothing but declarations between the two lines
+  = note: the graphics card runs the body once for each pixel
+  = note: `of_another` is marked `@gpu`
+
+gpu_textures_refused.velt:102:7: error: `more_than_pixels` changes `sum`, declared outside its loop: this can't run on the graphics card
+  = note: the loop's turns run there at once, so none can go on with what another left in `sum`: declare it in the loop
+  = note: `more_than_pixels` is marked `@gpu`
+
+gpu_textures_refused.velt:103:7: error: `more_than_pixels` changes `line`, declared outside its loop: this can't run on the graphics card
+  = note: the loop's turns run there at once, so none can go on with what another left in `line`: declare it in the loop
+  = note: `more_than_pixels` is marked `@gpu`
+
+gpu_textures_refused.velt:106:9: error: `more_than_pixels` goes on with an outer loop from an inner one or a `switch`: this can't run on the graphics card
+  = note: set a variable the outer loop looks at, or put the inner loop in a function
+  = note: `more_than_pixels` is marked `@gpu`
+
+gpu_textures_refused.velt:109:9: error: `more_than_pixels` leaves its loop with `break`: this can't run on the graphics card
+  = note: the loop's turns run there at once, so none can keep the later ones from running; `continue` ends one turn
+  = note: `more_than_pixels` is marked `@gpu`
+
+gpu_textures_refused.velt:121:7: error: this writes `xs`, an array, in a loop over the pixels of a texture: this can't run on the graphics card
+  = note: which element is a pixel's own can't be told: turns can add to whole numbers at once, `counts[k] += 1` for any `k`, when the loop does nothing else with the array; write any other in a function of its own, with a loop over it
+  = note: `written_array` is marked `@gpu`

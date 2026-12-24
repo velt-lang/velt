@@ -1,0 +1,20 @@
+5 2
+6
+a! b new t,u
+first,last,tags,id,note first,last,tags,id,note {"first":"a!","last":"b","tags":["t","u"],"id":1,"note":"new"} {"first":"a!","last":"b","tags":["t","u"],"id":1,"note":"new"}
+true true true true
+false undefined undefined first,tags,id,note
+first true
+absent false
+note true
+first
+tags
+id
+note
+true [object Object] [object Object] object
+true 1
+gh g
+true
+Cannot read properties of null (reading 'first')
+Cannot set properties of null (setting 'first')
+last true

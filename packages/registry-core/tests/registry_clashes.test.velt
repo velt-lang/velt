@@ -1,0 +1,106 @@
+// A package and a module of another may not share a path (src/server/clashes.velt).
+import { describe, expect, it } from "velt/test";
+import { modulePaths } from "../src/server/clashes";
+import { file, TestRegistry } from "./_registry";
+
+const MODULE = "export const A: i64 = 1;\n";
+
+describe("a package's module paths", () => {
+  it("are its files' and their directories', up to a file's first dot", () => {
+    const paths = modulePaths([
+      file("package.velt", ""),
+      file("native/auth.c", ""),
+      file("src/auth/Session.velt", ""),
+      file("src/lib.velt", ""),
+      file("src/net/http.wasm.velt", ""),
+    ]);
+    expect([...paths.keys()]).toEqual(["auth", "auth/Session", "lib", "net", "net/http"]);
+    expect(paths.get("auth")).toBe("src/auth/Session.velt");
+  });
+});
+
+describe("a package and a module of one path", () => {
+  it("are refused whichever comes second", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    expect(
+      await r.publishFiles("acme", "1.0.0", alice, [
+        file("src/auth.velt", MODULE),
+        file("src/net/http/client.velt", MODULE),
+      ]),
+    ).toBe(201);
+    const refused = await r.publish("acme/auth", "1.0.0", alice);
+    expect(refused.status).toBe(409);
+    expect(refused.text).toBe(
+      "cannot publish `acme/auth`: `acme/auth` would be both a package and a module of `acme` (`src/auth.velt`); the registry has `acme`",
+    );
+    for (const name of ["acme/net", "acme/net/http", "acme/net/http/client", "acme/lib"]) {
+      expect((await r.publish(name, "1.0.0", alice)).status).toBe(409);
+    }
+    // Paths beside a module's, or only starting as one's does.
+    for (const name of ["acme/author", "acme/net/http/server", "acme/auth/session"]) {
+      expect((await r.publish(name, "1.0.0", alice)).status).toBe(201);
+    }
+
+    expect((await r.publish("corp/db/pg", "1.0.0", alice)).status).toBe(201);
+    const outer = await r.publishFiles("corp", "1.0.0", alice, [file("src/db/pg.velt", MODULE)]);
+    expect(outer).toBe(409);
+    expect(await r.publishFiles("corp/db", "1.0.0", alice, [file("src/pg/x.velt", MODULE)])).toBe(
+      409,
+    );
+    expect(await r.publishFiles("corp", "1.0.0", alice, [file("src/db/other.velt", MODULE)])).toBe(
+      201,
+    );
+  });
+
+  it("are compared with the newest version that isn't yanked", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    const auth = [file("src/auth.velt", MODULE)];
+    expect(await r.publishFiles("acme", "1.0.0", alice, auth)).toBe(201);
+    // The module moves out into a package: a version without it first.
+    expect((await r.publish("acme", "2.0.0", alice)).status).toBe(201);
+    expect((await r.publish("acme/auth", "1.0.0", alice)).status).toBe(201);
+    expect(await r.publishFiles("acme", "3.0.0", alice, auth)).toBe(409);
+    // With no version left that anyone would get, the path is free again.
+    expect((await r.call("PUT", "acme/auth/1.0.0/yank", alice)).status).toBe(200);
+    expect(await r.publishFiles("acme", "3.0.0", alice, auth)).toBe(201);
+    expect((await r.publish("acme/auth", "1.1.0", alice)).status).toBe(409);
+    expect((await r.call("PUT", "acme/3.0.0/yank", alice)).status).toBe(200);
+    expect((await r.publish("acme/auth", "1.1.0", alice)).status).toBe(201);
+  });
+
+  it("are refused when a yanked version comes back", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    const auth = [file("src/auth.velt", MODULE)];
+    expect(await r.publishFiles("acme", "1.0.0", alice, auth)).toBe(201);
+    expect((await r.call("PUT", "acme/1.0.0/yank", alice)).status).toBe(200);
+    expect((await r.publish("acme/auth", "1.0.0", alice)).status).toBe(201);
+    const back = await r.call("DELETE", "acme/1.0.0/yank", alice);
+    expect(back.status).toBe(409);
+    expect(back.text).toBe(
+      "cannot unyank `acme`: `acme/auth` would be both a package and a module of `acme` (`src/auth.velt`); the registry has `acme/auth`",
+    );
+    expect((await r.db.record("acme"))?.index.newest()).toBeNull();
+    // One that isn't the newest then is nobody's to get.
+    expect((await r.publish("acme", "2.0.0", alice)).status).toBe(201);
+    expect((await r.call("DELETE", "acme/1.0.0/yank", alice)).status).toBe(200);
+    // The package's side of it.
+    expect((await r.call("PUT", "acme/auth/1.0.0/yank", alice)).status).toBe(200);
+    expect(await r.publishFiles("acme", "3.0.0", alice, auth)).toBe(201);
+    expect((await r.call("DELETE", "acme/auth/1.0.0/yank", alice)).status).toBe(409);
+    // Yanking is never refused, though the module is the newest's again.
+    expect((await r.call("PUT", "acme/3.0.0/yank", alice)).status).toBe(200);
+    expect((await r.call("DELETE", "acme/auth/1.0.0/yank", alice)).status).toBe(200);
+  });
+
+  it("are refused on an open registry too, and store nothing", async () => {
+    const r = new TestRegistry();
+    expect((await r.publish("acme/auth", "1.0.0")).status).toBe(201);
+    const stored = r.blobs.size;
+    expect(await r.publishFiles("acme", "1.0.0", "", [file("src/auth/x.velt", MODULE)])).toBe(409);
+    expect(await r.db.record("acme")).toBeNull();
+    expect(r.blobs.size).toBe(stored);
+  });
+});

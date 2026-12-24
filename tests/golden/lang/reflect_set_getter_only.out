@@ -1,0 +1,21 @@
+area false
+Cannot set property area of #<Shape> which has only a getter
+sides true
+written 8
+twice false
+Cannot set property twice of #<Object> which has only a getter
+n true
+written 8
+area false
+Cannot set property area of #<Shape> which has only a getter
+sides true
+written 8
+twice false
+Cannot set property twice of #<Object> which has only a getter
+area false
+'set' on proxy: trap returned falsish for property 'area'
+area false
+Cannot set property area of #<Shape> which has only a getter
+false
+Cannot set property Symbol(tag) of #<Tagged> which has only a getter
+Cannot set property Symbol(tag) of #<Tagged> which has only a getter

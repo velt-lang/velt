@@ -1,0 +1,36 @@
+// vpm (internal): directories compared and named by where their links lead.
+
+import { realpathSync } from "velt/fs";
+import { below, fromHost, relative } from "./paths";
+
+/** Whether `a` and `b` are one directory. */
+export function sameDirectory(a: string, b: string): bool {
+  try {
+    return realpathSync(a) == realpathSync(b);
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * The directory the paths in the manifest of the package in `dir` are relative to: where the links in
+ * `dir` lead (npm's `node_modules/x` is one to a linked package), as Node reads a linked package. It is
+ * named from `rootDir` where that reaches it, so a link above both changes nothing. `dir` itself when it
+ * isn't there: reading the package says so.
+ */
+export function manifestBase(dir: string, rootDir: string): string {
+  let real = "";
+  let root = "";
+  try {
+    real = fromHost(realpathSync(dir));
+    root = fromHost(realpathSync(rootDir));
+  } catch (e) {
+    return dir;
+  }
+  const at = relative(real, root);
+  if (at == relative(dir, rootDir)) {
+    return dir;
+  }
+  const named = below(rootDir, at);
+  return sameDirectory(named, real) ? named : real;
+}

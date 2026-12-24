@@ -188,15 +188,21 @@ fn failing_member(cx: &mut Ctx, g: &Group, d: DefId) -> Option<(Span, String)> {
     None
 }
 
-/// The method that synthesized entry `m`, no async method, calls.
+/// The method that synthesized entry `m`, no async method, calls, also through another entry (one
+/// that converts the result of the one that dispatches).
 fn dispatched(cx: &Ctx, m: DefId) -> Option<DefId> {
-    let f = cx.fn_info(m);
-    if f.source.is_some() || f.is_async {
-        return None;
-    }
-    match f.throw_srcs.as_slice() {
-        [ThrowSrc::Call(d, ..)] => Some(*d),
-        _ => None,
+    let mut found = None;
+    let mut m = m;
+    loop {
+        let f = cx.fn_info(m);
+        if f.source.is_some() || f.is_async {
+            return found;
+        }
+        match f.throw_srcs.as_slice() {
+            [ThrowSrc::Call(d, ..)] => m = *d,
+            _ => return found,
+        }
+        found = Some(m);
     }
 }
 

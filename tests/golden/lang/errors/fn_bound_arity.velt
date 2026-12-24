@@ -1,0 +1,48 @@
+// A call through the function that bounds a type parameter gives every argument the bound lists
+// without a `?`, also one of type `any`, and a function whose further parameters have no default
+// doesn't satisfy it.
+type Tagged = { (n: any): string; tag: string };
+type Take = (a: any, b: unknown) => any;
+
+function alias<T extends Tagged>(t: T): string {
+  return t();
+}
+
+function written<T extends (n: any) => string>(t: T): string {
+  return t();
+}
+
+function two<T extends Take>(t: T): any {
+  return t(1);
+}
+
+class Holder<T extends Take> {
+  constructor(private f: T) {}
+  run(): any {
+    const f = this.f;
+    return f();
+  }
+}
+
+function fits<T extends Take>(t: T): any {
+  return t(1, 2);
+}
+
+function some<T extends (a: any, b?: any) => any>(t: T): any {
+  return t(1);
+}
+
+function one<T extends (a: number) => any>(f: T): any {
+  return f(1);
+}
+
+function both<T extends (a: number) => any>(a: T, b: T): any {
+  return [a(1), b(1)];
+}
+
+function main() {
+  one((x: number, y: number) => x + y);
+  one((x: number, y: number, by = 1) => x + y + by);
+  one((x: string, by = 1) => x + by);
+  both((x: number, by = 1) => x + by, (x: number, by: number) => x + by);
+}

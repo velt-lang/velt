@@ -31,6 +31,9 @@ pub(crate) struct IndexReads {
     there: Vec<(Span, LocalId)>,
     /// The optional chain being checked may give `undefined` where its object is missing.
     pub(super) chain: bool,
+    /// The element read that ends an optional chain whose object may be missing (`xs?.[i]`,
+    /// `o?.xs[i]`): the chain's type has `undefined` for one past the end too.
+    pub(super) open: Option<velt_common::Span>,
 }
 
 impl FnCx<'_, '_> {
