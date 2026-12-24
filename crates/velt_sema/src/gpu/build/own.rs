@@ -7,6 +7,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
+use super::pixels::Spot;
 use super::shared::{self, Does};
 use super::{Builder, Frame, Reported, R};
 use crate::gpu::ir::{Array, BinOp, Buffer, Expr, FuncId, Lit, Ty, VarId};
@@ -32,6 +33,7 @@ impl Line {
     /// This line, of a variable that is `x` itself.
     fn at(self, x: Step) -> Option<Step> {
         Some(Step {
+            of: x.of,
             by: x.by.checked_mul(self.by)?,
             plus: (x.plus.checked_mul(self.by)?).checked_add(self.plus)?,
         })
@@ -41,8 +43,29 @@ impl Line {
 /// [`Line`] of the number of the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Step {
+    of: Run,
     by: u32,
     plus: u32,
+}
+
+/// What of the run a variable is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Run {
+    /// Its number; in a loop over pixels ([`super::pixels`]) the column of its pixel.
+    Number,
+    Row,
+    /// The place of its pixel, both together.
+    Pixel,
+}
+
+impl Run {
+    fn itself(self) -> Step {
+        Step {
+            of: self,
+            by: 1,
+            plus: 0,
+        }
+    }
 }
 
 /// An element that is read or written.
@@ -73,7 +96,16 @@ pub(super) struct Grid {
 pub(super) struct Touched {
     pub accesses: Vec<Access>,
     /// The functions it calls: with what, and where.
-    calls: Vec<(FuncId, Vec<Option<Line>>, Span)>,
+    calls: Vec<(FuncId, Vec<Option<Passed>>, Span)>,
+    /// The textures it writes, and where.
+    pub(super) texels: Vec<(Buffer, Option<Spot>, Span)>,
+}
+
+/// What is known of an argument.
+#[derive(Clone, Copy, Debug)]
+enum Passed {
+    Line(Line),
+    Spot(Spot),
 }
 
 /// More ways to call the functions than this are taken for ones with any number: each of a chain
@@ -93,6 +125,8 @@ struct Walk {
     shared: Vec<u32>,
     /// The name of the loop variable: tell what isn't the run's own.
     tell: Option<String>,
+    /// That of the rows in a loop over pixels.
+    row: Option<String>,
     bad: bool,
 }
 
@@ -158,6 +192,9 @@ impl Builder<'_, '_> {
         if let Some(grid) = self.grid(e) {
             self.f.grids.insert(v, grid);
         }
+        if let (Ty::Ints(_), Some(spot)) = (self.expr_ty(e), self.spot(e)) {
+            self.f.spots.insert(v, spot);
+        }
     }
 
     fn grid(&self, e: &Expr) -> Option<Grid> {
@@ -197,7 +234,11 @@ impl Builder<'_, '_> {
     }
 
     pub(super) fn touch_call(&mut self, f: FuncId, args: &[Expr], span: Span) {
-        let args = args.iter().map(|a| self.line(a)).collect();
+        let passed = |a: &Expr| match self.expr_ty(a) {
+            Ty::Ints(_) => self.spot(a).map(Passed::Spot),
+            _ => self.line(a).map(Passed::Line),
+        };
+        let args = args.iter().map(passed).collect();
         self.f.touched.calls.push((f, args, span));
     }
 
@@ -208,13 +249,20 @@ impl Builder<'_, '_> {
         &mut self,
         root: Frame,
         func: FuncId,
-        run: VarId,
+        (run, row): (VarId, Option<VarId>),
         name: Option<String>,
     ) -> R<FxHashMap<u32, u32>> {
-        let params = self.program.funcs[func.0].params;
-        let run = |k: usize| (k == run.0).then_some(Step { by: 1, plus: 0 });
-        let args: Vec<Option<Step>> = (0..params).map(run).collect();
-        let mut w = Walk::default();
+        let f = &self.program.funcs[func.0];
+        let step = |k: usize| match k {
+            k if k == run.0 => Some(Run::Number.itself()),
+            k if row.is_some_and(|r| r.0 == k) => Some(Run::Row.itself()),
+            _ => None,
+        };
+        let args: Vec<Option<Step>> = (0..f.params).map(step).collect();
+        let mut w = Walk {
+            row: row.map(|r| f.vars[r.0].name.clone()),
+            ..Walk::default()
+        };
         let def = root.def;
         self.frames.push(root);
         self.walk(func, args.clone(), &mut w);
@@ -228,6 +276,8 @@ impl Builder<'_, '_> {
         self.frames.pop();
         match w.bad {
             true => Err(Reported),
+            // The elements of an array have nothing to do with the pixels.
+            false if row.is_some() => Ok(FxHashMap::default()),
             false => Ok(w.own),
         }
     }
@@ -243,7 +293,15 @@ impl Builder<'_, '_> {
         }
         let touched = self.touched[func.0].clone();
         let step = |at: Option<Line>| at.and_then(|l| l.at((*args.get(l.var.0)?)?));
-        for a in &touched.accesses {
+        // No element of an array is a pixel's own, but all may add to one.
+        for a in touched.accesses.iter().filter(|_| w.row.is_some()) {
+            shared::note(&mut w.uses, a, None);
+            if a.writes() && w.tell.is_some() && !w.shared.contains(&a.buffer.param) {
+                self.not_a_texture(a.buffer, a.span);
+                w.bad = true;
+            }
+        }
+        for a in touched.accesses.iter().filter(|_| w.row.is_none()) {
             let param = a.buffer.param;
             let own = step(a.at).filter(|s| s.plus < s.by).map(|s| s.by);
             if w.shared.contains(&param) {
@@ -270,14 +328,34 @@ impl Builder<'_, '_> {
             }
             w.bad = true;
         }
+        let spot = |spot: Spot| match spot {
+            Spot::Var(v) => (*args.get(v.0)?).filter(|s| s.of == Run::Pixel),
+            Spot::Parts(x, y) => {
+                let is = |l, of: Run| step(Some(l)) == Some(of.itself());
+                (is(x, Run::Number) && is(y, Run::Row)).then(|| Run::Pixel.itself())
+            }
+        };
+        if let Some(name) = &w.tell {
+            for (texture, at, span) in &touched.texels {
+                if at.and_then(spot).is_none() {
+                    self.not_its_pixel(*texture, *span, name, w.row.as_deref());
+                    w.bad = true;
+                }
+            }
+        }
         for (f, passed, span) in &touched.calls {
             self.frames.push(Frame {
                 def: self.frames[0].def,
                 name: self.program.funcs[f.0].name.clone(),
                 call: *span,
-                is_std: false,
+                told_at_call: false,
             });
-            self.walk(*f, passed.iter().map(|a| step(*a)).collect(), w);
+            let passed = passed.iter().map(|a| match a {
+                Some(Passed::Line(l)) => step(Some(*l)),
+                Some(Passed::Spot(s)) => spot(*s),
+                None => None,
+            });
+            self.walk(*f, passed.collect(), w);
             self.frames.pop();
         }
     }
@@ -350,7 +428,7 @@ impl Builder<'_, '_> {
         self.tell_access(d);
     }
 
-    fn tell_access(&mut self, mut d: Diagnostic) {
+    pub(super) fn tell_access(&mut self, mut d: Diagnostic) {
         if let [_, first, ..] = &self.frames[..] {
             d = d.with_label(first.call, "in this call");
         }

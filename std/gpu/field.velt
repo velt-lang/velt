@@ -4,7 +4,10 @@ import type { GpuType } from "velt/gpu/type";
 
 /** A field of a struct in the graphics card's memory. */
 export struct GpuField {
+  /** Its name in Velt. */
   name: string;
+  /** Its name in the text. */
+  symbol: string;
   type: GpuType;
   /** Where it lies in the graphics card's layout, in bytes. */
   offset: i64;

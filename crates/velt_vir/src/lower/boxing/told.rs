@@ -49,6 +49,7 @@ impl Facts {
             any_applies
             set_fns
             any_call_keys
+            any_write_keys
             captures
             instances_asked
             vtable_types
