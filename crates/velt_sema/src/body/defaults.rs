@@ -189,13 +189,21 @@ pub(crate) fn in_callee(cx: &mut Ctx, e: &ast::Expr, ty: TyId) -> bool {
 /// drop the `null` too, nor one whose `T` holds a nothing in a member of its union, as a
 /// `OneOrMore<string | null>` does): a default of such a parameter is applied by the function itself, to a
 /// passed `undefined` too (`default_prologue`), and the parameter is a `T` in the body.
-pub(crate) fn undefined_only(cx: &mut Ctx, ty: TyId) -> Option<TyId> {
+pub(crate) fn undefined_only(cx: &Ctx, ty: TyId) -> Option<TyId> {
     let crate::hir::TyKind::Option(inner, crate::hir::Nothing::Undefined) = *cx.ty.kind(ty) else {
         return None;
     };
-    let members = cx.union_members(inner).unwrap_or_default();
-    let nothing = |t: &TyId| cx.ty.nothing_of(*t).is_some();
-    let held = nothing(&inner) || members.iter().any(nothing);
+    let nothing = |t: TyId| cx.ty.nothing_of(t).is_some();
+    // A member is one of the type arguments, or a type over them.
+    let member = |args: &[TyId], t: TyId| match *cx.ty.kind(t) {
+        crate::hir::TyKind::Param(i) => args.get(i as usize).copied().is_some_and(nothing),
+        _ => nothing(t),
+    };
+    let held = nothing(inner)
+        || cx.union_def(inner).is_some_and(|(d, args)| {
+            let variants = cx.enum_info(d).map_or(&[][..], |e| &e.variants);
+            variants.iter().any(|v| member(&args, v.payload[0]))
+        });
     (!held && cx.dynamic(ty).is_none()).then_some(inner)
 }
 
