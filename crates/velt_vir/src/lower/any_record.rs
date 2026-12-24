@@ -409,7 +409,7 @@ impl FnLower<'_, '_> {
     }
 
     /// In a program that can define properties on records (std/lang/record/defined_any.velt is
-    /// loaded, #6004), a string key read, written, tested or deleted through `any` on the record of
+    /// loaded, #6004), a string key read, written or deleted through `any` on the record of
     /// type `ty` at `data` may name one. Continues where the record has some, with the type of its
     /// values, for that module's hooks; the block given is for a record without any, which goes on
     /// as in every other program. `None`: no such program.

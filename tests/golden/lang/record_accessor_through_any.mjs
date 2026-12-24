@@ -51,7 +51,12 @@ function main() {
   console.log(st.v, r["k"], a.k, r["other"], a.other, Object.keys(a).join());
   const g2 = {};
   Object.defineProperty(g2, "twice", { get: () => st.v * 2, configurable: true });
-  Object.defineProperty(g2, "hidden", { value: "h", enumerable: false, writable: true, configurable: true });
+  Object.defineProperty(g2, "hidden", {
+    value: "h",
+    enumerable: false,
+    writable: true,
+    configurable: true
+  });
   Object.defineProperty(g2, "fn", { get: () => (x2) => x2 + st.v, configurable: true });
   const b = g2;
   console.log(b.twice, b.hidden, b.fn(1), JSON.stringify(b), Object.keys(b).length);
@@ -90,3 +95,21 @@ try {
   console.log(e.message);
 }
 console.log(x.f);
+const grown = {};
+for (let i = 0; i < 3; i++) {
+  grown["k" + i] = i;
+}
+Object.defineProperty(grown, "h", { get: () => 2, configurable: true });
+const grownAny = grown;
+delete grown.k1;
+for (let i = 5; i < 40; i++) {
+  grown["k" + i] = i;
+}
+console.log("h" in grownAny, "k1" in grownAny, "k39" in grownAny, "toString" in grownAny, "z" in grownAny);
+delete grownAny.h;
+console.log("h" in grownAny, "toString" in grownAny, Object.keys(grown).length);
+const bare = /* @__PURE__ */ Object.create(null);
+Object.defineProperty(bare, "h", { get: () => 1, configurable: true });
+const bareAny = bare;
+bare.a = 1;
+console.log("h" in bareAny, "a" in bareAny, "toString" in bareAny, "z" in bareAny);

@@ -13,3 +13,6 @@ false undefined p
 k
 Cannot delete property 'f' of #<Object>
 7
+true false true true false
+false true 37
+true true false false

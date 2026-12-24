@@ -112,3 +112,29 @@ try {
   console.log((e as Error).message);
 }
 console.log(x.f);
+
+// `in`, with a property defined on a record that grows, shrinks or has no prototype.
+const grown: Record<string, any> = {};
+for (let i = 0; i < 3; i++) {
+  grown["k" + i] = i;
+}
+Object.defineProperty(grown, "h", { get: () => 2, configurable: true });
+const grownAny: any = grown;
+delete grown.k1;
+for (let i = 5; i < 40; i++) {
+  grown["k" + i] = i;
+}
+console.log(
+  "h" in grownAny,
+  "k1" in grownAny,
+  "k39" in grownAny,
+  "toString" in grownAny,
+  "z" in grownAny,
+);
+delete grownAny.h;
+console.log("h" in grownAny, "toString" in grownAny, Object.keys(grown).length);
+const bare: Record<string, any> = Object.create(null);
+Object.defineProperty(bare, "h", { get: () => 1, configurable: true });
+const bareAny: any = bare;
+bare.a = 1;
+console.log("h" in bareAny, "a" in bareAny, "toString" in bareAny, "z" in bareAny);

@@ -1,14 +1,13 @@
-// velt/lang/record (internal): a read, a write, a `delete` and an `in` of a string key through `any`
-// on a record, in a program that can define properties on records (velt_vir `any_record.rs`,
-// `any_set.rs`, `any_delete.rs`, `any_has.rs`): the accessor `Object.defineProperty` defined for the
-// key, which the record's plain methods don't look for. Loaded by
+// velt/lang/record (internal): a read, a write and a `delete` of a string key through `any` on a
+// record, in a program that can define properties on records (velt_vir `any_record.rs`,
+// `any_set.rs`, `any_delete.rs`): the accessor `Object.defineProperty` defined for the key, which the
+// record's plain methods don't look for (`in` does: `[RECORD_IN_ANY]`). Loaded by
 // std/prelude/global/record_defined.velt.
 
 import {
   RECORD_ACCESSOR,
   RECORD_DELETE_KEYED,
   RECORD_GET_KEYED,
-  RECORD_IN_ANY,
   RECORD_SET_KEYED,
   RECORD_SPREAD_TAKES,
 } from "velt/lang/hooks/keys";
@@ -35,12 +34,6 @@ export function recordDefinedGet<V>(r: Record<string, V>, key: string): any {
 @cold
 export function recordDefinedSet<V>(r: Record<string, V>, key: string, value: any): void {
   r[RECORD_SET_KEYED](key, value as V);
-}
-
-/** `k in r` of an `any` holding the record `r`. */
-@cold
-export function recordDefinedIn<V>(r: Record<string, V>, key: string): bool {
-  return r[RECORD_ACCESSOR](key) != null || r[RECORD_IN_ANY](key);
 }
 
 /**
