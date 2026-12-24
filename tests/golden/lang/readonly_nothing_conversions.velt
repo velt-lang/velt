@@ -1,0 +1,88 @@
+// check: no leaks
+// A value that may be null or undefined, converted to or cast as its `readonly` form with another
+// nothing (#6150): the source keeps it. It was released twice, and the source's strings came out
+// empty. Each case has a type of its own, as one more use of a type could hide it, and runs twice;
+// the sources are printed after.
+const long = "a string that is long enough for the heap ";
+
+class A {
+  constructor(public name: string) {}
+}
+
+function showA(list: (readonly A[]) | null | undefined): void {
+  console.log(list);
+}
+
+function converted(entry: [string, A[] | undefined]): void {
+  const list = entry[1];
+  showA(list);
+}
+
+class B {
+  constructor(public name: string) {}
+}
+
+function showB(list: (readonly B[]) | null | undefined): void {
+  console.log(list);
+}
+
+function castUndefined(o: { list: B[] | undefined }): void {
+  const list = o.list;
+  showB((list as ((readonly B[]) | undefined)) ?? null);
+}
+
+class C {
+  constructor(public name: string) {}
+}
+
+function showC(list: (readonly C[]) | null | undefined): void {
+  console.log(list);
+}
+
+function castNull(list: C[] | null): void {
+  showC((list as (readonly C[]) | null) ?? undefined);
+}
+
+class D {
+  constructor(public name: string) {}
+}
+
+function showD(rows: (readonly (readonly D[])[]) | null | undefined): void {
+  console.log(rows);
+}
+
+function inLoop(all: (D[][] | null | undefined)[]): void {
+  for (const rows of all) {
+    showD((rows as ((readonly (readonly D[])[]) | null | undefined)) ?? null);
+  }
+}
+
+class E {
+  constructor(public name: string) {}
+}
+
+function showE(list: (readonly E[]) | null | undefined): void {
+  console.log(list);
+}
+
+function inMap(all: Map<string, E[] | undefined>): void {
+  for (const entry of all) {
+    const list = entry[1];
+    showE(list);
+  }
+}
+
+const tuple: [string, A[] | undefined] = ["t", [new A(long + 1)]];
+const object: { list: B[] | undefined } = { list: [new B(long + 2)] };
+const nullable: C[] | null = [new C(long + 3)];
+const rows: (D[][] | null | undefined)[] = [[[new D(long + 4)], [new D(long + 5)]], null];
+const map = new Map<string, E[] | undefined>([["e", [new E(long + 6)]]]);
+for (let i = 0; i < 2; i++) {
+  converted(tuple);
+  castUndefined(object);
+  castNull(nullable);
+  inLoop(rows);
+  inMap(map);
+}
+console.log(tuple, object, nullable);
+console.log(rows, map);
