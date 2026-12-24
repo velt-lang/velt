@@ -194,7 +194,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let throws = lw.cx.error_ty(throws);
         let own = match kind {
             ThunkKind::Env(Some(e)) => lw.cx.error_ty(Some(e)),
-            // Called as a function that throws nothing (`method_value_ty`), it stops.
+            // Called as the `() => void` a method value is (`method_value_ty`), it stops: none of the
+            // method's own parameters is read.
             ThunkKind::Unbound => None,
             _ => throws,
         };
