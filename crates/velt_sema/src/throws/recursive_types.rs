@@ -20,6 +20,10 @@ const MOST_PAIRS: u32 = 4096;
 /// (`F<T> = () => F<T[]>`) meet no pair twice.
 const MOST_NESTED: usize = 24;
 
+/// How many are made inside one, at most, however they nest: each level may convert the next
+/// more than once (a trial, then the conversion; two methods), which doubles them per level.
+const MOST_INSIDE: u32 = 512;
+
 /// What the checks of bodies note about types that name themselves.
 #[derive(Clone, Default)]
 pub(crate) struct Recursive {
@@ -27,6 +31,8 @@ pub(crate) struct Recursive {
     pub(crate) same: Vec<(TyId, TyId)>,
     /// The function conversions being made: `(from, to)`.
     pub(crate) wrapping: Vec<(TyId, TyId)>,
+    /// How many were started inside the outermost of them.
+    pub(crate) inside: u32,
     /// The patterns and types being matched around the one being matched (`Ctx::match_ty`).
     pub(crate) matching: Vec<(TyId, TyId)>,
 }
@@ -38,6 +44,8 @@ struct Pairs {
     met: Vec<(TyId, TyId)>,
     /// One was met again inside itself.
     cycle: bool,
+    /// The object types and unions both hold in one place.
+    shared: Vec<TyId>,
     /// The function types equal but for what they throw, or reject with.
     throws: Vec<(TyId, TyId)>,
     steps: u32,
@@ -48,7 +56,13 @@ impl Ctx<'_> {
     /// value of `a` is one of `b` from here on.
     pub(crate) fn one_recursive(&mut self, a: TyId, b: TyId) -> bool {
         let mut p = Pairs::default();
-        if a == b || !self.equal_parts(a, b, &mut p) || !p.cycle || !self.one_throws(&p.throws) {
+        if a == b || !self.equal_parts(a, b, &mut p) {
+            return false;
+        }
+        // Down to a type that names itself: `{ next: T } | string` for a `T` that is that union.
+        let shared = std::mem::take(&mut p.shared);
+        let names = p.cycle || shared.into_iter().any(|t| self.holds_itself(t));
+        if !names || !self.one_throws(&p.throws) {
             return false;
         }
         for pair in p.met {
@@ -92,6 +106,9 @@ impl Ctx<'_> {
 
     fn equal_parts(&mut self, a: TyId, b: TyId, p: &mut Pairs) -> bool {
         if a == b {
+            if matches!(self.ty.kind(a), TyKind::Adt(..)) && !p.shared.contains(&a) {
+                p.shared.push(a);
+            }
             return true;
         }
         if p.met.contains(&(a, b)) {
@@ -209,10 +226,14 @@ impl Ctx<'_> {
             TyKind::Adt(d, _) if self.union_def(t).is_none() => {
                 self.is_object_type(t) && self.reaches_itself(*d)
             }
-            _ => {
+            // `string | { next: T }` for a `T` that is that union names itself in a member.
+            TyKind::Adt(d, _) => {
+                let object = |p: &TyId| self.union_def(*p).is_none() && self.names_itself(*p);
                 self.recursive_unions.values().any(|u| *u == Some(t))
                     || self.recursive_union_insts.values().any(|u| *u == t)
+                    || self.union_payloads(*d).iter().any(object)
             }
+            _ => false,
         }
     }
 
@@ -224,8 +245,10 @@ impl Ctx<'_> {
     /// Starts converting a function of type `from` to `to` by a wrapper; false when that is
     /// being done already around it (the wrapper would hold itself), or too deep.
     pub(crate) fn wraps_fn(&mut self, from: TyId, to: TyId) -> bool {
-        let open = &mut self.recursive.wrapping;
-        if open.len() >= MOST_NESTED || open.contains(&(from, to)) {
+        let r = &mut self.recursive;
+        let open = &mut r.wrapping;
+        r.inside = if open.is_empty() { 0 } else { r.inside + 1 };
+        if open.len() >= MOST_NESTED || r.inside > MOST_INSIDE || open.contains(&(from, to)) {
             return false;
         }
         open.push((from, to));

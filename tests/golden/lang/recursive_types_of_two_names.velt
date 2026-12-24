@@ -60,3 +60,12 @@ type U<T> = T | ((x: T) => U<T>);
 const u: U<number> = w;
 const back: W = u;
 console.log(u === w, back === v, show(run(u, 4)));
+
+// Equal down to one that names itself.
+type T0 = string | { next: T0 };
+type T1 = string | { next: T0 };
+type T2 = string | { next: T1 };
+const t2: T2 = { next: { next: "x" } };
+const t0: T0 = t2;
+const again: T2 = t0;
+console.log(JSON.stringify(t0), again === t2);
