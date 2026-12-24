@@ -17,7 +17,7 @@ fn module(
     SourceModule {
         path: path.into(),
         is_std,
-        is_dependency: false,
+        package: None,
         extra: false,
         file: FileId(file),
         ast,

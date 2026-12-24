@@ -18,7 +18,7 @@ impl<'m> Ctx<'m> {
         let scopes = (modules.iter())
             .map(|m| ModuleScope {
                 is_std: m.is_std,
-                is_library: m.is_std || m.is_dependency,
+                is_library: m.is_std || m.is_dependency(),
                 ..Default::default()
             })
             .collect::<Vec<_>>()
