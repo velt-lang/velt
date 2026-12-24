@@ -568,7 +568,7 @@ impl FnLower<'_, '_> {
             (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
             (I::AnyDelete, [o, k]) => self.any_delete(o, k),
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
-            (I::AnyIsPromise, [x]) => self.any_is_promise(x),
+            (I::AnyIsPromise, [_, ..]) => self.any_is_promise(args),
             (I::Identity, [x]) => self.identity_of(x),
             (I::ToAny, [x]) => self.boxed_any(x),
             (I::AnyReflectInfo, [a]) => self.any_reflect(a, super::any_reflect::OP_INFO, None, ty),

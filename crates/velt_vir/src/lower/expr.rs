@@ -463,7 +463,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),
                 args,
-            } => self.promise_folded(args.first()?),
+            } => self.promise_folded(args),
             hir::ExprKind::Match { scrutinee, arms } => self.instance_folded(scrutinee, arms),
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsDynamicOrClass),
