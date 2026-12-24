@@ -176,6 +176,48 @@ impl FnLower<'_, '_> {
         proj(&base, Proj::Deref(vt))
     }
 
+    /// Is `e` a direct call of a compiled async function that throws nothing by its own type, where
+    /// its promise's type has an error all the same (promise_payloads.rs)?
+    pub(super) fn calm_call(&mut self, e: &hir::Expr) -> bool {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Def(d, targs),
+            args,
+        } = &e.kind
+        else {
+            return false;
+        };
+        if self.cx.rejecting.is_empty()
+            || !self.cx.is_async_fn(*d)
+            || self.proxiable_receiver(*d, args)
+        {
+            return false;
+        }
+        let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
+        let f = self.cx.fn_def(*d);
+        self.cx.own_throws(f, &targs).is_none()
+    }
+
+    /// The finished child `c` of a join of [`calm_call`](Self::calm_call)s: one that threw all the
+    /// same (a promise it awaits rejected, which its type says nothing of) is uncaught, as the
+    /// function's error is where its type has none.
+    pub(super) fn calm_child(&mut self, c: &Child, elem: TyId, err: TyId) {
+        let rty = self.cx.intern(hir::TyKind::Result(elem, err));
+        let rv = self.cx.ty(rty);
+        let res = self.child_result(c, rv);
+        let tag = Operand::Copy(proj(&res, Proj::Field(0)));
+        let is_err = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U8)));
+        let (threw, next) = (self.new_block(), self.new_block());
+        self.branch(is_err, threw, next);
+        self.switch_to(threw);
+        let ev = self.cx.view(rty, 1);
+        let e = Operand::Copy(proj(&proj(&res, Proj::Cast(ev)), Proj::Field(1)));
+        self.uncaught_error(e, err);
+        if !self.dead() {
+            self.terminate(vir::Terminator::Unreachable);
+        }
+        self.switch_to(next);
+    }
+
     /// Cancel block body: drop pending children and the results of finished ones (`slot`: the
     /// result type a heap child leaves).
     pub(super) fn cancel_children(

@@ -1,0 +1,4 @@
+isolate_app_state_module_install.velt:9:3: error: request handlers change `count`, but each worker would have its own copy of it
+isolate_app_state_module_install.velt:9:3: `count` is assigned here, in code that runs on every worker
+isolate_app_state_module_install.velt:13:1: error: `config` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_module_install.velt:13:1: `config` is assigned here, after the install
