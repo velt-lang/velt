@@ -463,6 +463,13 @@ impl FnLower<'_, '_> {
         self.switch_to(there);
         let ep = self.elem_place(&content, i.clone(), e);
         let p = Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr));
+        // An element that is a view of the original's (#5879): the write went to that object.
+        if self.cx.proxiable(e) {
+            let tagged = self.proxy_tagged(Operand::Copy(p.clone()));
+            let own = self.new_block();
+            self.branch(tagged, done, own);
+            self.switch_to(own);
+        }
         if let Some(slot) = self.extras_place(&p, e) {
             let a = self.addr(slot.clone());
             self.assign(at.clone(), Rvalue::Use(a));

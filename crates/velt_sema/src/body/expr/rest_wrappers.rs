@@ -209,10 +209,10 @@ impl FnCx<'_, '_> {
         let all = match shape.fixed {
             0 => self.rewrapped(callee, rest_local, (from, exp), span),
             _ => {
-                let arrow = wrapper(callee, shape, &shape.same(), false, span);
-                let mut all = self.closure(&arrow, Some(exp), true);
-                self.mark_converts(&mut all, from, exp);
-                self.mark_wraps(&mut all, hir::FnWrapped::Local(rest_local));
+                // With an entry of its own: widened again, it passes every argument on too.
+                let all = self.wrapper_with_entry(callee, rest_local, (from, exp), shape, span);
+                let made = super::dynamic_fn_throws::closure_def(&all);
+                self.cx.note_widened(exp, span, made);
                 all
             }
         };
