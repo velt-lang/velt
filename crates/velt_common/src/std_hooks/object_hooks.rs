@@ -12,6 +12,8 @@ macro_rules! with_object_hooks {
         with_tls_hooks! {
             $($rows)*
             // any_object.velt: `Object.*`, spreads, prototypes and `delete` of an `any`.
+            /// The object an object converted from an `any` was converted from (`body/expr/names.rs`).
+            any_original => lang_hooks_any_object, "anyOriginal", sig((move any) -> any);
             /// `{ ...o }` of an `any` in an object literal (`velt_sema` `record_literal.rs`).
             spread_any => lang_hooks_any_object, "spreadAny", sig((&mut Record(string, any), &any) -> void);
             /// `{ ...r }` of a `Record<string, V>` of the literal's own type, its only property (`velt_sema` `record_literal.rs`): `r` itself where nothing else reaches it.
@@ -73,6 +75,11 @@ macro_rules! with_object_hooks {
             proxy_spread_fields_uncaught => lang_hooks_proxy_spread, "proxySpreadFieldsUncaught", sig((move any, &string, &string) -> [any]);
             /// The order of those entries, as a key order word of the names given.
             proxy_spread_order => lang_hooks_proxy_spread, "proxySpreadOrder", sig((&[any], &[string]) -> u64);
+
+            // proxy_literal.velt: a literal with an accessor whose key is known at run time, on demand.
+            /// The object of the literal, from three elements for each property (`velt_sema`
+            /// `run_time_accessors.rs`).
+            literal_object => lang_hooks_proxy_literal, "literalObject", sig((&[any]) -> any);
 
             // frozen.velt: a write to a field of a frozen object (`Object.freeze`), on demand.
             /// A write to a field of a frozen object: Node's `TypeError` of a strict-mode write.
