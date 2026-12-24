@@ -6,7 +6,7 @@ use velt_common::{std_item, Diagnostic, Span};
 
 use super::{Builder, Frame, Reported, Slot, Val, R};
 use crate::defs::DefInfo;
-use crate::gpu::ir::{Array, Buffer, Expr, FuncId, StmtKind, TextureOp, Ty, VarId};
+use crate::gpu::ir::{Array, Buffer, Expr, FuncId, Handle, Lit, StmtKind, TextureOp, Ty, VarId};
 use crate::gpu::level;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic};
 
@@ -16,17 +16,40 @@ impl Builder<'_, '_> {
         let Some(DefInfo::Fn(f)) = self.cx.info.get(d.0 as usize) else {
             return None;
         };
-        let op = match f.name.as_str() {
-            std_item!(gpu_writable_texture_2d, "WritableTexture2D.size") => TextureOp::Size,
-            std_item!(gpu_texture_2d, "Texture2D.sample") => TextureOp::Sample,
-            std_item!(gpu_texture_2d, "Texture2D.sampleLevel") => TextureOp::SampleLevel,
-            std_item!(gpu_texture_2d, "Texture2D.load") => TextureOp::Load,
-            std_item!(gpu_texture_2d, "Texture2D.size") => TextureOp::Size,
+        // The method, and the type it is of.
+        let (of, method) = f.name.rsplit_once('.')?;
+        let op = match (of, method) {
+            (std_item!(gpu_writable_texture_2d, "WritableTexture2D"), "size") => TextureOp::Size,
+            (std_item!(gpu_texture_2d, "Texture2D"), _) => match method {
+                "sample" => TextureOp::Sample,
+                "sampleLevel" => TextureOp::SampleLevel,
+                "load" => TextureOp::Load,
+                "size" => TextureOp::Size,
+                _ => return None,
+            },
+            (
+                std_item!(gpu_depth_texture_2d, "DepthTexture2D")
+                | std_item!(gpu_depth_texture_2d_array, "DepthTexture2DArray")
+                | std_item!(
+                    gpu_depth_texture_multisampled_2d,
+                    "DepthTextureMultisampled2D"
+                ),
+                _,
+            ) => match method {
+                "compare" => TextureOp::Compare,
+                "load" => TextureOp::LoadDepth,
+                "size" => TextureOp::Size,
+                "layers" => TextureOp::Layers,
+                "samples" => TextureOp::Samples,
+                _ => return None,
+            },
             _ => return None,
         };
         let (texture, rest) = args.split_first()?;
         let (sampler, rest) = match op {
-            TextureOp::Sample | TextureOp::SampleLevel => (rest.first(), rest.get(1..)?),
+            TextureOp::Sample | TextureOp::SampleLevel | TextureOp::Compare => {
+                (rest.first(), rest.get(1..)?)
+            }
             _ => (None, rest),
         };
         Some(self.read_texture(op, texture, sampler, rest))
@@ -67,12 +90,13 @@ impl Builder<'_, '_> {
         let texture = self.named(texture)?;
         let sampler = sampler.map(|s| self.named(s)).transpose()?;
         let vals = self.values(rest.iter())?;
-        let e = Expr::Texture(
-            op,
-            texture,
-            sampler,
-            vals.into_iter().map(|v| v.e).collect(),
-        );
+        let mut xs: Vec<Expr> = vals.into_iter().map(|v| v.e).collect();
+        // A pixel of one sample has levels instead, of which a texture of depths is read at the first.
+        let handle = self.program.handles.get(&texture);
+        if op == TextureOp::LoadDepth && handle != Some(&Handle::DepthSamples2d) {
+            xs.push(Expr::Lit(Lit::I32(0)));
+        }
+        let e = Expr::Texture(op, texture, sampler, xs);
         let ty = self.expr_ty(&e);
         Ok(Val { e, ty, known: None })
     }
