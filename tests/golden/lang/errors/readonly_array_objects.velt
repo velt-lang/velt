@@ -1,0 +1,14 @@
+// The other way round stays refused, as in TypeScript (#5944).
+type M = { it: () => number; n: number[] };
+type R = { it: () => number; n: readonly number[] };
+const r: R = { it: () => 3, n: [1] };
+const m: M = r;
+
+function f(x: M): void {
+  x.n.push(1);
+}
+
+f(r);
+type Q = { it: () => number; n: readonly string[] };
+const q: Q = m;
+console.log(m.n, q.n);

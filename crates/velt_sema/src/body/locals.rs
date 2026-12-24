@@ -99,6 +99,7 @@ fn add_capture(f: &mut Frame, name: &str, outer: LocalId, ty: TyId, span: Span) 
         inner,
         mutated: false,
         mutated_at: None,
+        replaced: false,
         narrowed: false,
         start: (false, None, None),
     });
@@ -741,6 +742,14 @@ impl FnCx<'_, '_> {
                 "the closure relies on the check made outside it; copy `{name}` into a local of the closure first"
             )),
         );
+    }
+
+    /// Record that a captured variable is given a value inside the closure, itself and not a part
+    /// of what it holds.
+    pub fn mark_replaced(&mut self, l: LocalId) {
+        if let Some(c) = self.f.captures.iter_mut().find(|c| c.inner == l) {
+            c.replaced = true;
+        }
     }
 
     /// Record that a captured variable is mutated inside the closure.

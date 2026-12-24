@@ -45,6 +45,8 @@ pub(crate) struct Frame {
     /// annotation: as in TypeScript, the value its body or a `return` gives is evaluated and
     /// dropped (`(s: string) => void` takes `(s) => out.push(s)` whatever `push` returns).
     pub discards_value: bool,
+    /// The body has a `return` statement of its own.
+    pub has_return: bool,
     /// An arrow without a written result type asserted to a function type (`(() => …) as F`):
     /// a returned `any` / `unknown` converts to the result, checked (`returns::returned`).
     pub asserted_ret: bool,
@@ -395,6 +397,7 @@ impl Frame {
             captures: vec![],
             escaping: false,
             discards_value: false,
+            has_return: false,
             asserted_ret: false,
             never_end: false,
             never_ctx: false,

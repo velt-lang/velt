@@ -452,7 +452,8 @@ impl FnLower<'_, '_> {
         }
         // The handler's statements are lowered here, not through `block`.
         self.note_scope_ends(handler, false);
-        for s in &handler.stmts {
+        for (i, s) in handler.stmts.iter().enumerate() {
+            self.note_spread_reads(s, (&handler.stmts[i + 1..], handler.value.as_deref()));
             self.stmt(s);
         }
         if let Some(v) = &handler.value {
