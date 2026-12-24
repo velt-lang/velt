@@ -362,14 +362,20 @@ impl FnLower<'_, '_> {
                 let elem = self.elem_ty(ty);
                 let place = &self.content(place, ty);
                 // A destructuring `let` is not tested first: an array shorter than the pattern
-                // panics like indexing its first missing element (`xs[2]`).
-                if let Some(last) = elems.len().checked_sub(1) {
+                // panics like indexing its first missing element (`xs[2]`), or gives an
+                // `undefined` as that does.
+                let undefined = rest.is_none() && self.undefined_past_end(ty);
+                if let Some(last) = elems.len().checked_sub(1).filter(|_| !undefined) {
                     self.elem_place_checked(place, ty, cint(last as i128, Ty::U64), Ty::U64);
                 }
                 // An element may always be replaced or removed.
                 let outer = std::mem::replace(&mut self.part_written, true);
                 for (i, p) in elems.iter().enumerate() {
-                    let ep = self.elem_place(place, cint(i as i128, Ty::U64), elem);
+                    let i = cint(i as i128, Ty::U64);
+                    let ep = match undefined {
+                        true => self.elem_or_undefined(place, ty, i, Ty::U64),
+                        false => self.elem_place(place, i, elem),
+                    };
                     self.bind_pat(p, &ep, elem, register);
                 }
                 self.part_written = outer;

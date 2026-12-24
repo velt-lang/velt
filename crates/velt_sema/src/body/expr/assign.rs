@@ -265,6 +265,7 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
+        self.note_target_use(target);
         if let Some(h) = self.write_never_param(op.is_none(), target, value) {
             return (h, false);
         }
@@ -634,6 +635,10 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> hir::Expr {
+        self.note_target_use(target);
+        if let Some(h) = self.trusted_update(op, prefix, target, as_value, span) {
+            return h;
+        }
         let (h, temps) = self.with_asserted(true, span, |cx| {
             cx.target_scope(|cx| cx.update_here(op, prefix, target, as_value, span))
         });

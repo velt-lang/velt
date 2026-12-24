@@ -29,8 +29,10 @@ impl FnCx<'_, '_> {
     /// value of `A` converts to (`Promise<number>` as `Promise<number | string>`, #4011;
     /// `Promise<Dog>` as `Promise<Animal>` or of an interface `Dog` implements, #5885), or
     /// `void` for an `A` that is `undefined` (TypeScript relates them; issue #1185):
-    /// `p.then((v): B => v)` (or `p.then(() => {})` for `void`), a promise settling with the
-    /// same value as `B` once `p` does, and rejecting as `p` does.
+    /// the same promise with the value as a `B` (`Intrinsic::PromiseWiden`) where it converts as it
+    /// is stored (`covariant::settles_as`), else `p.then((v): B => v)` (or `p.then(() => {})` for
+    /// `void`), a promise settling with the same value as `B` once `p` does, and rejecting as `p`
+    /// does. That one settles a step later than `p` when it has several handlers (#6158).
     pub(super) fn promise_retype(
         &mut self,
         h: hir::Expr,
@@ -52,6 +54,15 @@ impl FnCx<'_, '_> {
         let widens = e == f || self.cx.error_outside(Some(f), Some(e)).is_none();
         if a == b || !widens || !(dynamic || to_void || converts) || self.cx.ty.is_bottom(a) {
             return Err(h);
+        }
+        // Stored as the wider type when it settles, which is when `h` does.
+        if converts && crate::collect::covariant::settles_as(self.cx, a, b) {
+            let span = h.span;
+            let widen = hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+                args: vec![h],
+            };
+            return Ok(self.mk(widen, exp, span));
         }
         // The `then` call converts nothing of its own; guard against meeting this again.
         thread_local!(static IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });

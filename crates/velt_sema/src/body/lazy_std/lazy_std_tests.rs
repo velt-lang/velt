@@ -281,6 +281,7 @@ fn empty_std_module(path: &str) -> crate::SourceModule {
         path: path.to_string(),
         is_std: true,
         package: None,
+        worker_class: Default::default(),
         extra: false,
         file,
         ast,
