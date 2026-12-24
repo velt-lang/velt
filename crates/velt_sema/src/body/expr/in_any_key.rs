@@ -135,14 +135,19 @@ impl FnCx<'_, '_> {
         if !self.has_record_method(velt_common::std_key!(record_in_keyed)) {
             return self.string_call(std::slice::from_ref(k), k.span);
         }
+        // `ToString` of any value, as `String(k)`.
+        self.note_dyn_members();
         let at = k.span;
-        self.any_key_primitive(k, |cx, p| {
+        let site = super::any_text::text_site_arg(at);
+        let named =
+            self.text_helper_call(hooks::any_property_key(ty::Any::of(k.clone()), site), at);
+        self.with_temp("<any key named>", named, at, at, |cx, p| {
             let test = cx.expr(&type_is(p, "symbol"), None, Want::Move);
             let str_ = cx.cx.ty.str_;
-            let text = cx.any_key_text(p);
+            let text = cx.any_variable_as(p, str_);
             if !symbols {
-                let stop = cx.any_variable_as(p, str_);
-                return cx.pick(test, stop, text);
+                // (Not a string: it stops with the `TypeError` that says so.)
+                return text;
             }
             let symbol = cx.cx.ty.intern(TyKind::Symbol);
             let key = cx.cx.union_of(&[str_, symbol], false, at);
@@ -152,46 +157,11 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// `body` with a variable for the primitive the `any` variable `k` holds, or its object's.
-    fn any_key_primitive(
-        &mut self,
-        k: &ast::Expr,
-        body: impl FnOnce(&mut Self, &ast::Expr) -> hir::Expr,
-    ) -> hir::Expr {
-        let at = k.span;
-        let object = binary(
-            B::And,
-            type_is(k, "object"),
-            binary(B::StrictNotEq, k.clone(), synth(E::Lit(ast::Lit::Null), at)),
-        );
-        let test = self.expr(&object, None, Want::Move);
-        let hint = synth(E::Lit(ast::Lit::Str("string".into())), at);
-        let call = hooks::any_primitive(
-            ty::Any::of(k.clone()),
-            ty::Str::of(hint),
-            super::any_text::text_site_arg(at),
-        );
-        let then = self.text_helper_call(call, at);
-        let els = self.expr(k, None, Want::Borrow);
-        let els = self.share_if_place(els);
-        let prim = self.pick(test, then, els);
-        self.with_temp("<primitive>", prim, at, at, body)
-    }
-
     /// `r[RECORD_IN_KEYED](key)` of the variables `r` and `key`.
     fn keyed_in(&mut self, r: &ast::Expr, key: &ast::Expr, span: Span) -> hir::Expr {
         let obj = self.expr(r, None, Want::Borrow);
         let method = velt_common::std_key!(record_in_keyed);
         self.record_call(obj, method, std::slice::from_ref(key), span)
-    }
-
-    /// The string of the `any` variable `k`: the string it holds (the common key), else
-    /// `String(k)`.
-    fn any_key_text(&mut self, k: &ast::Expr) -> hir::Expr {
-        let test = self.expr(&type_is(k, "string"), None, Want::Move);
-        let held = self.any_variable_as(k, self.cx.ty.str_);
-        let text = self.string_call(std::slice::from_ref(k), k.span);
-        self.pick(test, held, text)
     }
 
     /// The `any` variable `k`, which holds a `t`, as one. Its type is `t` itself, so nothing

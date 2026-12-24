@@ -6,6 +6,7 @@
 // property definitions, `Proxy` or `Reflect` (std/prelude/global/record_symbols.velt).
 
 import { objectPrototypeKey } from "velt/lang/hooks/record";
+import { noInline } from "velt/lang/intrinsics/decorators";
 import { recordShapedGet, recordShapedHas } from "velt/lang/hooks/record_shaped";
 import {
   recordShapedIs,
@@ -254,6 +255,7 @@ extend<K, V> Record<K, V> {
   }
 
   /** `r[k] = v` with a `string | symbol` key: an accessor's setter, else the entry. */
+  @noInline
   [RECORD_SET_KEYED](key: K | symbol, value: V) {
     if (this.accessors != null) {
       const a = this[RECORD_ACCESSOR](key);
