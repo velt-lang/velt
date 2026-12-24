@@ -26,7 +26,7 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::instantiation_cycles::Graph;
-use crate::types::{children, collect_params};
+use crate::types::collect_params;
 
 /// An expansive definition: its type with its own parameters (`L<T>`) and the growing mention
 /// that makes it so (`L<T[]>`), as messages show them.
@@ -155,13 +155,12 @@ fn generic_names<'a>(cx: &'a Ctx, d: DefId) -> &'a [String] {
 
 /// Every type `G<args>` (an object type, union or interface) in `t`, outermost first.
 fn named_in(cx: &Ctx, t: TyId, f: &mut impl FnMut(DefId, &[TyId], TyId)) {
-    let k = cx.ty.kind(t);
-    if let TyKind::Adt(g, args) | TyKind::Dyn(g, args) = k {
-        f(*g, args, t);
-    }
-    for c in children(k) {
-        named_in(cx, c, f);
-    }
+    cx.ty.any_in(t, &mut |t, k| {
+        if let TyKind::Adt(g, args) | TyKind::Dyn(g, args) = k {
+            f(*g, args, t);
+        }
+        false
+    });
 }
 
 /// An edge from a type parameter of a definition to one of a type its members mention:
@@ -371,13 +370,11 @@ fn first_mention(
 
 /// [`named_in`] over the type table alone (inside a visit of a body, which borrows the defs).
 fn named_in_types(tys: &crate::types::Types, t: TyId, f: &mut impl FnMut(DefId)) {
-    let k = tys.kind(t);
-    if let TyKind::Adt(g, _) | TyKind::Dyn(g, _) = k {
-        f(*g);
-    }
-    for c in children(k) {
-        named_in_types(tys, c, f);
-    }
+    tys.visit(t, &mut |k| {
+        if let TyKind::Adt(g, _) | TyKind::Dyn(g, _) = k {
+            f(*g);
+        }
+    });
 }
 
 fn report(
