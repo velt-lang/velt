@@ -329,6 +329,7 @@ table! {
     gpu_fract => "gpu/fract",
     gpu_atomic_add => "gpu/atomic_add",
     gpu_blend => "gpu/blend",
+    gpu_pow => "gpu/pow",
     gpu_texture_2d => "gpu/texture_2d",
     gpu_writable_texture_2d => "gpu/writable_texture_2d",
     gpu_sampler => "gpu/sampler",
