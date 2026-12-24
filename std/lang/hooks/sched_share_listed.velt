@@ -15,7 +15,8 @@
 // ever. The task outlives every such entry wherever the holder lives: the hub is freed, its
 // entries with it, before its node gives back its task's reference (sched_share_drop.velt
 // `free`).
-// Not listed: a hub that settled, a node of `main`'s root task. A node whose original is handed to
+// Listed in `main`'s root task too, whose park is never looked at: a join over copies may be one
+// nothing can wake then (sched_join_dead.velt). Not listed: a hub that settled. A node whose original is handed to
 // another task and still held there is listed too: it leaves the list before the roles are gone,
 // which is when that holder may drop it there (sched_share_drop.velt `release`, #4153). A node leaves the list as
 // any listed one does (it finishes, or is given up), and when a holder of it is handed to another
@@ -93,7 +94,7 @@ export function list(task: usize, n: usize): void {
   if ((fl & (is | busy | lt.LISTED)) !== is || m.load(n + nd.N_REFS) !== 2) {
     return;
   }
-  if (m.ld(n + nd.N_TASK) !== task || t.has(task, t.ROOT)) {
+  if (m.ld(n + nd.N_TASK) !== task) {
     return;
   }
   const h = m.ld(n + sh.N_HUB);
