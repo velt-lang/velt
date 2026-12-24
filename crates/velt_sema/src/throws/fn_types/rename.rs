@@ -12,8 +12,38 @@
 //! and its use would be reported in place of being checked again.
 
 use super::*;
+use crate::ctx::def_table::DefTable;
+use crate::defs::DefInfo;
+
+/// A function's definition by where it is declared: `None` for a place that two have.
+type ByPlace = FxHashMap<Span, Option<DefId>>;
 
 impl Ctx<'_> {
+    /// The definitions of this check, from `from` on, are collected: what the check before found
+    /// the program's functions throw (`FnTypeSeeds::hints`) follows each to its `DefId` here. A
+    /// union of errors made while a signature is resolved is a definition too, so where a set of
+    /// errors has grown, the functions collected after it have other ids than in the check before,
+    /// and a hint left where it was is another function's (#6326).
+    pub(crate) fn move_hints(&mut self, from: usize) {
+        let stays = |s: &FnTypeSeeds| {
+            let here = |d: DefId, at: Span| self.def_spans.get(d.0 as usize) == Some(&at);
+            s.hints.iter().all(|(d, h)| here(*d, h.0))
+        };
+        if stays(&self.fn_sites.seeds) && stays(&self.fn_sites.found) {
+            return;
+        }
+        let mut places = ByPlace::default();
+        for i in from..self.info.len() {
+            if matches!(&self.info[i], DefInfo::Fn(f) if f.source.is_some()) {
+                let d = DefId(i as u32);
+                let place = places.entry(self.def_spans[i]);
+                place.and_modify(|p| *p = None).or_insert(Some(d));
+            }
+        }
+        self.fn_sites.seeds.move_hints(&places, &self.def_spans);
+        self.fn_sites.found.move_hints(&places, &self.def_spans);
+    }
+
     /// The program's definitions start at `from` in this check: move those the seeds and the
     /// sets found so far name there from where they started in the check before (module docs).
     /// `unport` still compares the declaration spans.
@@ -25,6 +55,18 @@ impl Ctx<'_> {
 }
 
 impl FnTypeSeeds {
+    /// [`Ctx::move_hints`]: a hint whose place no function has now, or two have, goes.
+    fn move_hints(&mut self, places: &ByPlace, spans: &DefTable<Span>) {
+        let hints = std::mem::take(&mut self.hints);
+        let to = |d: DefId, at: Span| match spans.get(d.0 as usize) == Some(&at) {
+            true => Some(d),
+            false => places.get(&at).copied().flatten(),
+        };
+        self.hints = (hints.into_iter())
+            .filter_map(|(d, h)| Some((to(d, h.0)?, h)))
+            .collect();
+    }
+
     /// Name the program's definitions, which started at `program_from`, as starting at `from`.
     /// What std's bodies added to the sets in this check names std's collected definitions,
     /// which come before both.

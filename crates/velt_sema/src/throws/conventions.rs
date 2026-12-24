@@ -43,6 +43,11 @@ pub(super) fn check_group(cx: &mut Ctx, g: &Group) {
         // returns (a `Promise<T>` written without an error type, `promise_sites`).
         let generic_ret = cx.ty.promise_payload(ret).is_none();
         if g.promise && !is_getter && !generic_ret && returns_errors(cx, m, ret, e) {
+            // Its callers read one type: an `Error` allows a `TypeError`, but a promise that
+            // rejects with the one is no promise that rejects with either.
+            if cx.canon_error(cx.ty.promise_error(ret)) != cx.canon_error(Some(e)) {
+                widens_result(cx, m, ret, e);
+            }
             continue;
         }
         // What only its calls through `any` throw is no error: it ends the program where it

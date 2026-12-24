@@ -1,0 +1,47 @@
+// Methods that return promises, where one class rejects with an `Error` and another with a
+// subclass of it: a caller through the base class reads one type, whichever method runs (#6326).
+class Reader {
+  read(x: number): Promise<number | undefined> {
+    return Promise.resolve(7);
+  }
+}
+class Strict extends Reader {
+  override read(x: number): Promise<number | undefined> {
+    return new Promise((ok, no) => {
+      if (x > 0) {
+        no(new TypeError("strict"));
+      } else {
+        ok(1);
+      }
+    });
+  }
+}
+class Loose extends Reader {
+  override async read(x: number): Promise<number | undefined> {
+    if (x > 1) {
+      throw new Error("loose");
+    }
+    return 2;
+  }
+}
+class Looser extends Loose {
+  override read(x: number): Promise<number | undefined> {
+    if (x > 0) {
+      return Promise.reject(new RangeError("looser"));
+    }
+    return super.read(0);
+  }
+}
+
+async function main(): Promise<void> {
+  for (const r of [new Reader(), new Strict(), new Loose(), new Looser()] as Reader[]) {
+    for (const x of [0, 1, 2]) {
+      try {
+        console.log(x, await r.read(x));
+      } catch (e) {
+        console.log(x, e instanceof TypeError, e instanceof RangeError, (e as Error).message);
+      }
+    }
+  }
+}
+main();
