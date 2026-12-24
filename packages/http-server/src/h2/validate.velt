@@ -4,6 +4,7 @@
 
 import { FieldList } from "velt/net/http/h2";
 import { isAuthorityByte } from "../fields";
+import { hasPort } from "../http1/target_form";
 
 /// Where a request's pseudo-header fields are in its `FieldList` (-1: absent), and its
 /// `content-length` (-1: none).
@@ -153,17 +154,6 @@ function hostOk(f: FieldList, i: i64, authority: i64): bool {
   return f.value(i).toLowerCase() == f.value(authority).toLowerCase();
 }
 
-/// Whether field `i`'s value ends in a port (`host:443`), as a CONNECT's `:authority` must.
-function hasPort(f: FieldList, i: i64): bool {
-  const start = f.heads[i * 4 + 2];
-  const end = f.heads[i * 4 + 3];
-  let k = end;
-  while (k > start && f.buf[k - 1] >= 48 && f.buf[k - 1] <= 57) {
-    k--;
-  }
-  return k < end && k > start + 1 && f.buf[k - 1] == 58;
-}
-
 /// A decimal `content-length` value, or -2 when it is not one.
 function lengthOf(f: FieldList, i: i64): i64 {
   const start = f.heads[i * 4 + 2];
@@ -187,7 +177,7 @@ function lengthOf(f: FieldList, i: i64): i64 {
  * a request needs present (`:method`, `:scheme` and a non-empty `:path`; a CONNECT only
  * `:method` and `:authority`), `:method` a token, `:path` without spaces, `#` or control bytes,
  * `:authority` a host and port, names lowercase, values without CR, LF or NUL, no
- * connection-specific fields, at most one `content-length` value. Gives the positions, or
+ * connection-specific fields, at most one `content-length`. Gives the positions, or
  * `MALFORMED` (`method` -1) for a head that fails.
  */
 export function checkRequest(f: FieldList): RequestFields {
@@ -242,7 +232,7 @@ export function checkRequest(f: FieldList): RequestFields {
     }
     if (f.nameLength(i) == 14 && f.nameIs(i, "content-length")) {
       const n = lengthOf(f, i);
-      if (n < 0 || (contentLength >= 0 && contentLength != n)) {
+      if (n < 0 || contentLength >= 0) {
         return MALFORMED;
       }
       contentLength = n;
@@ -256,7 +246,12 @@ export function checkRequest(f: FieldList): RequestFields {
   }
   const connect = f.value(method) == "CONNECT";
   if (connect && protocol < 0) {
-    if (authority < 0 || scheme >= 0 || path >= 0 || !hasPort(f, authority)) {
+    if (
+      authority < 0 ||
+      scheme >= 0 ||
+      path >= 0 ||
+      !hasPort(f.buf, f.heads[authority * 4 + 2], f.heads[authority * 4 + 3])
+    ) {
       return MALFORMED;
     }
     return fields(method, scheme, authority, path, protocol, contentLength);
@@ -280,10 +275,13 @@ export function checkRequest(f: FieldList): RequestFields {
   return fields(method, scheme, authority, path, protocol, contentLength);
 }
 
-/// Checks trailers (RFC 9113 §8.1): no pseudo-header fields, and the rules of any field.
+/// Checks trailers (RFC 9113 §8.1): no pseudo-header fields, no `content-length` (the body it would
+/// speak of has ended), and the rules of any field.
 export function checkTrailers(f: FieldList): bool {
   for (let i: i64 = 0; i < f.count; i++) {
-    if (!nameOk(f, i) || !valueOk(f, i) || connectionSpecific(f, i)) {
+    if (
+      !nameOk(f, i) || !valueOk(f, i) || connectionSpecific(f, i) || f.nameIs(i, "content-length")
+    ) {
       return false;
     }
   }
