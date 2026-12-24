@@ -7,8 +7,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-/// `code`'s items, the buffers it names, and an entry point that calls it.
-fn module(code: &Value) -> String {
+/// `code`'s items, the buffers it names, and an entry point that calls it. `block` is what
+/// `gpuBlock` gives for its values, if the golden prints it.
+fn module(code: &Value, block: Option<&Value>) -> String {
     let text = |v: &Value| v.as_str().expect("a string").to_string();
     let list = |v: &Value| v.as_array().expect("an array").clone();
     let mut out = String::new();
@@ -39,9 +40,23 @@ fn module(code: &Value) -> String {
             false => format!("gpu_block.{symbol}"),
         });
     }
+    let mut variable = "gpu_block".to_string();
+    if let Some(block) = block {
+        (variable, fields) = (text(&block["variable"]), text(&block["members"]));
+        // The number of the run is none of the block's values.
+        let mut values = list(&block["fields"]).into_iter();
+        let given = list(&code["params"]);
+        let given = given.iter().filter(|p| p["kind"] == "value");
+        args = given
+            .map(|p| match p["index"] == true {
+                true => "0u".into(),
+                false => text(&values.next().expect("a value for each parameter")),
+            })
+            .collect();
+    }
     if !fields.is_empty() {
         out += &format!("struct gpu_Block {{ {fields} }}\n");
-        out += &format!("@group(0) @binding({binding}) var<uniform> gpu_block: gpu_Block;\n");
+        out += &format!("@group(0) @binding({binding}) var<uniform> {variable}: gpu_Block;\n");
     }
     // The number of the run, after the parameters.
     if !code["loop"].is_null() {
@@ -70,9 +85,20 @@ fn every_printed_text_is_valid_wgsl() {
             continue;
         }
         let out = std::fs::read_to_string(entry.path()).expect("a golden's output");
+        let json = |line| -> Value { serde_json::from_str(line).expect("the line is JSON") };
+        let blocks: Vec<Value> = (out.lines())
+            .filter(|l| l.starts_with("{\"block\":"))
+            .map(json)
+            .collect();
         for line in out.lines().filter(|l| l.starts_with("{\"target\":")) {
-            let code: Value = serde_json::from_str(line).expect("the line is JSON");
-            let wgsl = module(&code);
+            let code = json(line);
+            let block = blocks.iter().find(|b| b["block"] == code["name"]);
+            let wgsl = module(&code, block);
+            if let Some(dir) = std::env::var_os("VELT_GPU_CHECK_KEEP") {
+                // For another validator.
+                let file = format!("{name}.{}.wgsl", code["symbol"].as_str().expect("a string"));
+                std::fs::write(Path::new(&dir).join(file), &wgsl).expect("written");
+            }
             if let Err(e) = validate(&wgsl) {
                 panic!("{name}: {}:\n{e}\n{wgsl}", code["name"]);
             }
@@ -80,7 +106,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 11, "only {checked} texts were found");
+    assert!(checked >= 30, "only {checked} texts were found");
 }
 
 #[test]

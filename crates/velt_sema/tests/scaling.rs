@@ -33,6 +33,8 @@ mod or_any;
 mod part_access;
 #[path = "scaling/promise_tuples.rs"]
 mod promise_tuples;
+#[path = "scaling/repeated_types.rs"]
+mod repeated_types;
 #[path = "scaling/run_time_accessors.rs"]
 mod run_time_accessors;
 #[path = "scaling/stringify_args.rs"]

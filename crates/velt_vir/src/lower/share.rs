@@ -104,7 +104,7 @@ impl FnLower<'_, '_> {
             self.retain_of(c, ty);
         } else if self.cx.is_class(ty) {
             // Placeholder for this pass: the class is counted in the next one.
-            self.cx.facts.unmet = true;
+            self.cx.facts.unmet.set();
             self.assign(dst, Rvalue::Use(Operand::Copy(src)));
         } else {
             self.clone_into(src, dst, ty);
@@ -213,7 +213,7 @@ impl FnLower<'_, '_> {
             b
         } else {
             if self.cx.share_kind(ty) == ShareKind::Object {
-                self.cx.facts.unmet = true;
+                self.cx.facts.unmet.set();
             }
             self.call_glue(Glue::DynClone, ty, vec![d])
         };
