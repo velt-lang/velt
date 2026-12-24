@@ -101,7 +101,10 @@ impl FnLower<'_, '_> {
             TyKind::Option(inner, _) => inner,
             _ => ty,
         };
-        if !self.is_enum(inner) {
+        // An enum without payloads is its number, and holds no `NaN` (#5953).
+        let union = self.is_enum(inner)
+            && matches!(self.cx.kind(inner), TyKind::Adt(d, _) if !self.cx.is_c_like_enum(d));
+        if !union {
             return same;
         }
         // A union (`f64 | u8`, `f64 | string`): two values that each hold a `NaN` in a float
@@ -492,7 +495,7 @@ impl super::Cx<'_> {
             return false;
         };
         self.hir
-            .impls
+            .all_impls()
             .iter()
             .any(|imp| imp.iface == *iface && self.value_struct(imp.ty))
     }

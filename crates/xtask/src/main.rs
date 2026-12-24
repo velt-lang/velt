@@ -22,6 +22,8 @@ mod check;
 mod comments;
 mod ct_counts;
 mod doctests;
+#[cfg(all(test, unix))]
+mod fetch_zig_tests;
 mod file_size;
 mod golden_archive;
 mod graph;
@@ -34,8 +36,8 @@ mod os;
 mod os_subset;
 mod package_users;
 mod plan;
-mod pr_golden;
 mod pr_lint;
+mod pr_shards;
 mod pr_size;
 mod precheck;
 mod queue_checks;
@@ -431,8 +433,8 @@ fn precheck_paths(root: &Path, args: &Args) -> Result<(Vec<String>, String), Str
 /// `golden` job: `vir_identity_pr`, [`Plan::vir_identity_pr`]). The goldens and
 /// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), as do the queue's
 /// tests (`queue_test_shards`, `queue_unit_apart`: [`queue_checks`]), and a pull
-/// request's goldens in Linux shards when every golden is selected (`pr_parts`,
-/// `pr_golden_shards`, `pr_wasm_shards`, `pr_identity_shards`: [`pr_golden`]); what a push to
+/// request's tests and goldens in Linux shards when it selects many (`pr_parts`, `pr_test_shards`,
+/// `pr_golden_shards`, `pr_wasm_shards`, `pr_identity_shards`: [`pr_shards`]); what a push to
 /// `main` runs is `cargo xtask main-plan`'s ([`main_plan`]). `c_headers` says
 /// whether the `c-headers` job runs ([`Plan::c_headers`]); `zig_tests` and `zig_goldens` whether
 /// the `test` and `golden` parts build C `sources` and so get the cached zig ([`zig`]).
@@ -491,8 +493,8 @@ fn github_output_text(plan: &Plan) -> String {
     text.push_str(&changed_first::github_line(plan));
     text.push_str(&format!("wasm_os={}\n", json(&plan.wasm_oses(oses))));
     text.push_str(&format!("wasm_goldens={wasm}\n"));
-    // A pull request's goldens: one job, or the queue's shards when every golden is selected.
-    text.push_str(&pr_golden::github_lines(plan));
+    // A pull request's tests and goldens: one job each, or shards as in the queue.
+    text.push_str(&pr_shards::github_lines(plan));
     text
 }
 
@@ -780,17 +782,17 @@ name = \"a\"
     }
 
     /// A pull request's goldens: the queue's shards when every golden is selected, the one
-    /// `golden` job otherwise (crates/xtask/src/pr_golden.rs).
+    /// `golden` job otherwise (crates/xtask/src/pr_shards.rs).
     #[test]
     fn a_pull_request_learns_how_its_goldens_run() {
         let mut plan = Plan::everything("test");
         let text = github_output_text(&plan);
-        assert!(text.contains("\npr_parts=[\"lint\",\"test\"]\n"), "{text}");
+        assert!(text.contains("\npr_parts=[\"lint\",\"steps\"]\n"), "{text}");
         assert!(text.contains("\npr_golden_shards=[\"1/"), "{text}");
         plan.goldens = plan::Goldens::None;
         let text = github_output_text(&plan);
         assert!(
-            text.contains("\npr_parts=[\"lint\",\"test\",\"golden\"]\n"),
+            text.contains("\npr_parts=[\"lint\",\"steps\",\"golden\"]\n"),
             "{text}"
         );
         assert!(text.contains("\npr_golden_shards=[]\n"), "{text}");

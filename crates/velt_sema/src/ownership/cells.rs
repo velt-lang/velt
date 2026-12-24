@@ -93,6 +93,17 @@ pub(crate) fn box_cells(
     }
 }
 
+/// Make captures (`Capture::inner`, by closure) cells of the closure's own, which it shares with
+/// the closures it creates; the variable they were captured from stays as it is.
+pub(super) fn box_captures(cx: &mut Ctx, captures: FxHashMap<DefId, FxHashSet<LocalId>>) {
+    let mut work: Vec<(DefId, LocalId)> = (captures.into_iter())
+        .flat_map(|(d, ls)| ls.into_iter().map(move |l| (d, l)))
+        .collect();
+    while let Some((d, l)) = work.pop() {
+        work.extend(box_local(cx, d, l));
+    }
+}
+
 /// The headline of the error for a variable that a closure created inside another closure
 /// assigns and that cannot live in a cell, after the variable's name.
 pub(crate) const NESTED_ASSIGN: &str =
@@ -125,7 +136,7 @@ pub(crate) fn unshareable_note(name: &str, why: Unshareable) -> String {
 }
 
 /// May local `l` of function `d` live in a cell (`crate::moves`: not a promise)?
-fn boxable_local(cx: &mut Ctx, d: DefId, l: LocalId) -> bool {
+pub(super) fn boxable_local(cx: &mut Ctx, d: DefId, l: LocalId) -> bool {
     let ty = match &cx.defs[d.0 as usize] {
         Some(Def::Fn(f)) => f.body.locals[l.0 as usize].ty,
         _ => return false,

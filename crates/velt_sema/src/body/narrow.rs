@@ -13,6 +13,9 @@ use velt_syntax::ast;
 use super::FnCx;
 use crate::hir::{DefId, LocalId, Nothing, TyId};
 
+#[path = "literal_facts.rs"]
+pub(crate) mod literal_facts;
+
 /// What a condition establishes about a local.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Fact {
@@ -27,6 +30,8 @@ pub(crate) enum Fact {
     /// of this class type (`instanceof` on a base class or interface value; read through
     /// `ExprKind::Downcast`).
     Class(LocalId, TyId),
+    /// The `string` local is one of these literals (`literal_facts`).
+    Literals(LocalId, std::rc::Rc<[String]>),
 }
 
 impl FnCx<'_, '_> {
@@ -179,6 +184,7 @@ impl FnCx<'_, '_> {
                 Fact::NonNull(l)
                 | Fact::Members(l, _)
                 | Fact::Class(l, _)
+                | Fact::Literals(l, _)
                 | Fact::Excludes(l, _) => l,
             };
             !gone.contains(l)
@@ -320,7 +326,10 @@ impl FnCx<'_, '_> {
                 .filter(|(_, _, u)| self.cx.union_def(*u).is_some()),
         };
         let Some((l, nullable, u)) = found else {
-            return (vec![], vec![]);
+            return match &lit.lit {
+                ast::Lit::Str(s) => (self.string_literal_facts(other, s), vec![]),
+                _ => (vec![], vec![]),
+            };
         };
         let numbers = self.number_lit_members(u, &lit).filter(|f| !f.is_empty());
         let mut f = vec![];
@@ -410,7 +419,16 @@ impl FnCx<'_, '_> {
             let pred = |cx: &crate::ctx::Ctx, t: TyId| cx.ty.promise_payload(t).is_some();
             return self.split_facts(l, nullable, u, &pred, false);
         }
+        if self.is_function_ctor(ty) {
+            return self.typeof_facts(e, "function");
+        }
         match self.instanceof_class_quiet(ty) {
+            Some(class) if self.cx.is_object_class(class) => {
+                let Some((l, nullable, u)) = self.local_with_members(e) else {
+                    return (vec![], vec![]);
+                };
+                self.split_facts(l, nullable, u, &|cx, t| cx.is_object_ty(t), false)
+            }
             Some(class) => self.class_facts(e, class),
             None => self.dom_or_ctor_facts(e, ty),
         }
@@ -432,8 +450,11 @@ impl FnCx<'_, '_> {
             if let Some(token) = self.nullable_instance_field(e, class) {
                 return (vec![Fact::NonNull(token)], vec![]);
             }
-            self.note_mutable_test(e);
-            return (vec![], vec![]);
+            let facts = self.union_instance_field(e, class);
+            if !facts.as_ref().is_some_and(|(_, whole)| *whole) {
+                self.note_mutable_test(e);
+            }
+            return facts.map(|(f, _)| f).unwrap_or_default();
         };
         let members = self.cx.union_members(u);
         let parts = members.clone().unwrap_or_else(|| vec![u]);

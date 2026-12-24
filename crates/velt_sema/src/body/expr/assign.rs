@@ -316,8 +316,7 @@ impl FnCx<'_, '_> {
             }
             // A record key has rules of its own (a key may be missing; `record_logical.rs`).
             if let Some(AssignTarget::Record(obj)) = checked {
-                let (object, key) = super::record::record_parts(target);
-                let e = self.record_logical(obj, object, key, op, value, as_value, span);
+                let e = self.record_logical(obj, target, op, value, as_value, span);
                 return (e, as_value);
             }
             if as_value && super::assign_paths::is_pure_place(target) {
@@ -454,6 +453,8 @@ impl FnCx<'_, '_> {
                     };
                     let v = s.expr(value, Some(s.store_hint(&place, None, value)), want);
                     let v = s.void_store(&place, v);
+                    let v = s.stored_overload(v, lty);
+                    s.join_stored(&place, &v);
                     // A local declared from a literal takes the type of what it is assigned
                     // (`literal_locals`); other places are a typed position.
                     if s.literal_assign(&place, &v) {
@@ -577,6 +578,7 @@ impl FnCx<'_, '_> {
         }
         // `depth += xs.length` on an integer that holds it: the integer (`numbers::std_int_fits`).
         let v = self.std_int_coerce(v, lty).unwrap_or_else(|v| v);
+        self.join_stored(&place, &v);
         self.literal_operands(op, &place, &v);
         let v = self.compound_literal_operand(lty, v);
         // `x |= v` and the other bitwise assignments on numbers: `x = x | v` (`int32.rs`).

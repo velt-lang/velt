@@ -38,6 +38,8 @@ pub(super) enum ClassWord {
     Id,
     /// The display's address (`SLOT_DISPLAY`).
     Display,
+    /// The table itself, whose address tells a class's instantiation (any_subclass.rs).
+    Table,
 }
 
 impl Cx<'_> {
@@ -180,6 +182,7 @@ impl FnLower<'_, '_> {
     /// Word `word` of the vtable at `vt`.
     pub(super) fn vtable_word(&mut self, vt: Operand, word: ClassWord) -> Operand {
         let (vp, deref) = match word {
+            ClassWord::Table => return vt,
             ClassWord::Id => (self.operand_place(vt, Ty::Ptr), Ty::U64),
             ClassWord::Display => {
                 let off = cint(super::glue::vtable::DISPLAY_OFFSET, Ty::U64);
@@ -207,11 +210,11 @@ impl FnLower<'_, '_> {
         let first = self.vtable_class_id(vt.clone());
         let in_table = match word {
             ClassWord::Id => first.clone(),
-            ClassWord::Display => self.vtable_word(vt, word),
+            _ => self.vtable_word(vt, word),
         };
         let out = self.temp(match word {
             ClassWord::Id => Ty::U64,
-            ClassWord::Display => Ty::Ptr,
+            _ => Ty::Ptr,
         });
         self.assign(Place::local(out), Rvalue::Use(in_table));
         let ask = cint(ASK_OBJECT as i128, Ty::U64);
