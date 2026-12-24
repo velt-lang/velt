@@ -214,7 +214,7 @@ export class H2Response extends HttpResponse implements BodySink {
     answerBell(this.c);
   }
 
-  here(): BodySink {
+  here(no: i64): BodySink {
     return this;
   }
 
@@ -360,7 +360,7 @@ export class H2Response extends HttpResponse implements BodySink {
   private handedOut(): HttpStream {
     const sink = new H2BodySink(this, farDoor(this.c), this.s.id, this.noBody);
     this.s.sink = sink;
-    return new HttpStream(sink);
+    return new HttpStream(sink, this.s.id);
   }
 
   /// Starts a streamed body: the head goes out now, the body through `piece` and

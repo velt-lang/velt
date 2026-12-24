@@ -1,6 +1,7 @@
 // http-server (internal): `writeHead`, the head of an HTTP/1.1 response (`Http1Response`): its
 // status line, `Server`, `Date`, the content type, the body's framing (`Content-Length`, chunks,
-// or none) and `Connection`, then the handler's headers, into the connection's `Out`; and `setHeader`, how the handler sets those.
+// or none) and `Connection`, then the handler's headers, into the connection's `Out`; and
+// `setHeader`, how the handler sets those.
 
 import { statusText } from "velt/net/http";
 import { lengthValue } from "../fields";

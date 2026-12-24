@@ -15,6 +15,7 @@ import { IoError } from "velt/io";
 import { TcpStream } from "velt/net";
 import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal } from "velt/task";
+import { ClosedSink } from "../closed_sink";
 import { EventStream } from "../event_stream";
 import { BodySink, HttpStream } from "../http_stream";
 import { HttpResponse } from "../response";
@@ -154,7 +155,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
 
   async stream(type?: string): Promise<HttpStream> {
     writeHead(this, -1, type ?? "text/plain; charset=utf-8", -1);
-    return new HttpStream(await handOut(this));
+    return await handOut(this);
   }
 
   async sendStream(body: BodyStream, type?: string, length?: number): Promise<void> {
@@ -164,7 +165,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   async sse(): Promise<EventStream> {
     this.header("Cache-Control", "no-cache");
     writeHead(this, TYPE_SSE, null, -1);
-    return new EventStream(new HttpStream(await handOut(this)));
+    return new EventStream(await handOut(this));
   }
 
   signal(): AbortSignal {
@@ -353,28 +354,36 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
    */
   async queue() {
     if (this.out.length > 0) {
-      await this.queued(later(this.conn, this.out));
+      later(this.conn, this.out);
+      if (this.waits()) {
+        await this.queued();
+      }
     }
   }
 
-  /// Waits for the client after `later`, while too much is to be sent.
-  private async queued(left: i64 | IoError) {
+  /// After `later`: whether the connection failed, or too much is to be sent.
+  private waits(): bool {
     this.outStart = 0;
+    return this.out.left < 0 || this.out.left > (QUEUED as i64);
+  }
+
+  /// Waits for the client, while too much is to be sent; throws if the connection failed.
+  private async queued() {
     try {
-      if (left instanceof IoError) {
-        throw left;
+      if (this.out.left < 0) {
+        throw new IoError(this.out.failed, "the connection failed");
       }
-      if (left > (QUEUED as i64)) {
-        await taken(this.conn, QUEUED, this.writeMs);
-      }
+      await taken(this.conn, QUEUED, this.writeMs);
     } catch (e) {
       this.connectionFailed();
       throw clientGone(e.code);
     }
   }
 
-  here(): BodySink {
-    return this;
+  /// The connection has one response object for all its requests: a function that outlived its
+  /// handler finds a later request's in it.
+  here(no: i64): BodySink {
+    return no == this.streamNo ? this : new ClosedSink(this.gone);
   }
 
   /** One piece of a streamed body (`HttpStream.write`). */
@@ -388,17 +397,25 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
     if (this.left >= 0) {
       this.left = leftAfter(data, this.left);
     }
-    await this.queued(writeOpen(this, data));
+    writeOpen(this, data);
+    if (this.waits()) {
+      await this.queued();
+    }
   }
 
-  /** Ends a streamed body (`HttpStream.end`). */
+  /**
+   * Ends a streamed body (`HttpStream.end`). Without chunks (HTTP/1.0) it ends with the connection:
+   * the head set `keepAlive` false.
+   */
   async finishStream() {
     if (!this.streaming) {
       return;
     }
     this.streaming = false;
-    // Without chunks (HTTP/1.0) the body ends with the connection: the head set `keepAlive` false.
-    await this.queued(endOpen(this));
+    endOpen(this);
+    if (this.waits()) {
+      await this.queued();
+    }
   }
 
   /// What was buffered is written, this response's too.
