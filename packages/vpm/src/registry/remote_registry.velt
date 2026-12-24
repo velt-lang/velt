@@ -21,7 +21,7 @@ import {
   checkName,
   checkUserName,
   IndexEntry,
-  isValidScopePart,
+  isRoot,
   PackageIndex,
   SearchEntry,
 } from "registry-core";
@@ -33,7 +33,7 @@ import { ask } from "./ask";
 import {
   checkTransport,
   credentialsPath,
-  TOKEN_VAR,
+  signInHint,
   tokenFor,
   withoutSlashes,
 } from "./credentials";
@@ -57,18 +57,17 @@ function checkPackage(name: string): void throws VpmError {
   }
 }
 
+// A name that has owners: a package's, or a root's (`velt`, which no package has).
+function checkOwned(name: string): void throws VpmError {
+  if (!isRoot(name)) {
+    checkPackage(name);
+  }
+}
+
 function checkUser(name: string): void throws VpmError {
   const problem = checkUserName(name);
   if (problem != null) {
     throw new VpmError(problem);
-  }
-}
-
-function checkScope(scope: string): void throws VpmError {
-  if (!isValidScopePart(scope)) {
-    throw new VpmError(
-      `invalid scope \`@${scope}\` (lowercase letters and digits with single \`-\` or \`_\` between words)`,
-    );
   }
 }
 
@@ -88,7 +87,7 @@ function failed(url: string, response: HttpResponse, doing: string = ""): VpmErr
 function accepted(url: string, response: HttpResponse): void throws VpmError {
   if (response.status == 401) {
     throw new VpmError(
-      `registry ${url} refused the request (${response.text().trim()}): sign in with \`velt login ${url}\` (or set $${TOKEN_VAR})`,
+      `registry ${url} refused the request (${response.text().trim()}): ${signInHint(url)}`,
     );
   }
   if (response.status < 200 || response.status >= 300) {
@@ -227,9 +226,9 @@ export class RemoteRegistry {
     accepted(this.url, await this.#write(yanked ? "PUT" : "DELETE", `${name}/${version}/yank`));
   }
 
-  /** The owners of `name`. */
+  /** The owners of `name`: of one segment (`acme`), those of every package under it. */
   async owners(name: string): Promise<string[]> throws VpmError {
-    checkPackage(name);
+    checkOwned(name);
     const response = await this.#send("GET", `${name}/owners`);
     if (response.status == 404) {
       throw new VpmError(`\`${name}\` is not in the registry ${this.url}`);
@@ -242,29 +241,9 @@ export class RemoteRegistry {
 
   /** Makes `user` an owner of `name`, or no longer one. */
   async setOwner(name: string, user: string, add: bool): Promise<void> throws VpmError {
-    checkPackage(name);
+    checkOwned(name);
     checkUser(user);
     accepted(this.url, await this.#write(add ? "PUT" : "DELETE", `${name}/owners/${user}`));
-  }
-
-  /** The owners of the scope `scope` (without `@`). */
-  async scopeOwners(scope: string): Promise<string[]> throws VpmError {
-    checkScope(scope);
-    const response = await this.#send("GET", `scopes/${scope}/owners`);
-    if (response.status == 404) {
-      throw new VpmError(`no package in the registry ${this.url} has claimed \`@${scope}\``);
-    }
-    if (response.status != 200) {
-      throw failed(this.url, response);
-    }
-    return lines(response.text());
-  }
-
-  /** Makes `user` an owner of the scope `scope` (without `@`), or no longer one. */
-  async setScopeOwner(scope: string, user: string, add: bool): Promise<void> throws VpmError {
-    checkScope(scope);
-    checkUser(user);
-    accepted(this.url, await this.#write(add ? "PUT" : "DELETE", `scopes/${scope}/owners/${user}`));
   }
 
   /** The packages the registry finds for `query`, the best first. */

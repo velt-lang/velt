@@ -1,0 +1,110 @@
+// Matrices of velt/gpu, on the processor and in the text, and vectors of four that lie in memory as
+// the graphics card's own type: at a multiple of 16, in a struct whose size is one too.
+import { gpu, gpuBlock, gpuCode, mat3f, Mat3f, mat4f, Mat4f, vec3f, Vec4f, vec4f } from "velt/gpu";
+import type { GpuCode, Vec3f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const m = mat3f(vec3f(1, 2, 3), vec3f(0, 1, 4), vec3f(5, 6, 0));
+console.log(m * vec3f(1, 2, 3), m * Mat3f.identity() == m, m * m, m.transpose());
+const move = mat4f(vec4f(2, 0, 0, 0), vec4f(0, 2, 0, 0), vec4f(0, 0, 2, 0), vec4f(1, 2, 3, 1));
+console.log(move * vec4f(1, 1, 1, 1), (move * Mat4f.identity()).c3, (move * move).c3);
+console.log(move.transpose().c0, move.transpose() * vec4f(1, 0, 0, 0));
+
+/** 80 bytes: its matrix and its last vector lie as they are. */
+struct Item {
+  place: Mat4f;
+  color: Vec4f;
+}
+
+/** 32 bytes, one vector at 0 and one at 20: the second is its numbers. */
+struct Mixed {
+  first: Vec4f;
+  kind: f32;
+  second: Vec3f;
+}
+
+struct Late {
+  kind: f32;
+  second: Vec4f;
+  rest: Vec3f;
+}
+
+/** 36 bytes: `item`'s vectors begin at 4 here, so all of it is its numbers. */
+struct Holder {
+  kind: u32;
+  item: Mixed;
+}
+
+/** 48 bytes: `item` at 16. */
+struct Fitting {
+  color: Vec4f;
+  item: Mixed;
+}
+
+const TURN: Mat3f = mat3f(vec3f(0, 1, 0), vec3f(-1, 0, 0), vec3f(0, 0, 1));
+
+@gpu
+function place(
+  out: Vec4f[],
+  items: readonly Item[],
+  corners: readonly Vec3f[],
+  turns: Mat3f[],
+  camera: Mat4f,
+  lift: f32,
+): void {
+  for (let i = 0; i < out.length; i++) {
+    const item = items[i];
+    const at = camera * (item.place * vec4f(corners[i], 1)) + item.color * lift;
+    // A vector of one number, by a matrix, is no matrix by a number.
+    const all = item.place * Vec4f.splat(lift) + item.place * Vec4f.splat(2);
+    out[i] = at + items[i].place.c3 * items[i].color.y + all;
+    turns[i] = turns[i].transpose() * TURN;
+  }
+}
+
+@gpu
+function forms(
+  mixed: Mixed[],
+  late: Late[],
+  holders: Holder[],
+  fitting: Fitting[],
+  scale: f32,
+  one: Fitting,
+  turn: Mat3f,
+  held: Holder,
+): void {
+  for (let i = 0; i < mixed.length; i++) {
+    const h = holders[i];
+    const kept = h.item;
+    mixed[i] = { ...kept, first: kept.first * scale + late[i].second };
+    late[i] = { ...late[i], second: late[i].second * 2, rest: turn * late[i].rest };
+    holders[i] = { kind: h.kind + held.kind, item: { ...fitting[i].item, kind: h.item.second.y } };
+    fitting[i] = { color: held.item.first + one.color, item: h.kind == 1 ? held.item : one.item };
+  }
+}
+
+function showBlock<F>(code: GpuCode<F>): void {
+  show(code);
+  const block = gpuBlock(code.params.filter((p) => p.kind == "value"));
+  console.log(`{\n${block.members}} // ${block.size} bytes`);
+  for (const { param, offset, value } of block.fields) {
+    console.log(`${param.name} at ${offset}: ${value}`);
+  }
+  const fields = block.fields.map((f) => f.value);
+  console.log(JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields }));
+}
+
+const out: Vec4f[] = [Vec4f.splat(0)];
+const turns: Mat3f[] = [m];
+place(out, [{ place: move, color: vec4f(1, 2, 3, 4) }], [vec3f(1, 2, 3)], turns, move, 0.5);
+console.log(out, turns);
+const some: Mixed = { first: vec4f(1, 2, 3, 4), kind: 5, second: vec3f(6, 7, 8) };
+const mixed: Mixed[] = [some];
+const late: Late[] = [{ kind: 1, second: vec4f(2, 3, 4, 5), rest: vec3f(6, 7, 8) }];
+const holders: Holder[] = [{ kind: 1, item: some }];
+const fitting: Fitting[] = [{ color: vec4f(9, 8, 7, 6), item: { ...some, kind: 50 } }];
+const one: Fitting = { color: vec4f(0.5, 0, 0, 0), item: { ...some, kind: 60 } };
+forms(mixed, late, holders, fitting, 2, one, TURN, { kind: 10, item: { ...some, kind: 70 } });
+console.log(mixed, late, holders, fitting);
+showBlock(gpuCode(place));
+showBlock(gpuCode(forms));

@@ -1,0 +1,34 @@
+// One number for all parts of a vector of velt/gpu, and a number beside a vector in `clamp`.
+import { gpu, gpuBlock, gpuCode, vec2f, vec2i, vec3f, vec3i, vec4f, vec4i } from "velt/gpu";
+import type { Vec2i, Vec3f, Vec4f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+/** The place of a pixel, kept in the image. */
+function inside(at: Vec2i, size: Vec2i): Vec2i {
+  return at.clamp(0, size - 1);
+}
+
+@gpu
+function numbers(at: Vec2i, size: Vec2i, v: Vec3f, k: f32): Vec4f {
+  const p = inside(at, size) + vec2i(1).clamp(vec2i(0, 2), 9);
+  const c = v.clamp(vec3f(k), 1) + v.clamp(-k, vec3f(k, 2, 3));
+  const i = vec3i(p.x).clamp(1, vec3i(2, 3, 4)) + vec3i(vec3f(k * 2));
+  const w = vec4i(3).clamp(vec4i(1), 2);
+  return vec4f(c, 0) + vec4f(k) * vec4f(i.x as f32) + vec4f(vec2f(p), vec2f(2).x, w.w as f32);
+}
+
+console.log(vec2f(1.5), vec3f(1.5), vec4f(1.5));
+console.log(vec2i(-2), vec3i(-2), vec4i(-2));
+console.log(vec3f(1, 2, 3), vec4f(1, 0, 0, 0), vec4i(1, 0, 0, 0));
+console.log(inside(vec2i(-3, 9), vec2i(4, 4)));
+// `high` where `low` is above it.
+console.log(
+  vec3f(1, 2, 3).clamp(2.5, vec3f(9, 1, 2.75)),
+  vec3f(1, 2, 3).clamp(vec3f(2, 0, 7), 2.5),
+);
+console.log(numbers(vec2i(7, -1), vec2i(4, 4), vec3f(-1, 0.5, 4), 0.75));
+const code = gpuCode(numbers);
+show(code);
+const { fields, ...block } = gpuBlock(code.params);
+const values = fields.map((f) => f.value);
+console.log(JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }));

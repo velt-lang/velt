@@ -1,0 +1,59 @@
+// `null` is the lack of a colour, and only what the marked function itself returns.
+import { gpu, index, Texture2D, vec4f } from "velt/gpu";
+import type { Sampler, Vec2f, Vec4f } from "velt/gpu";
+
+function lit(x: f32): f32 | null {
+  return x > 0 ? x : null;
+}
+
+@gpu
+function cut(x: f32): Vec4f | null {
+  return x > 0.5 ? null : vec4f(x, x, x, 1);
+}
+
+@gpu
+function asks(x: f32): Vec4f | null {
+  const y = lit(x);
+  return y == null ? null : vec4f(y, y, y, 1);
+}
+
+// A marked function, too, and also where its result is dropped.
+@gpu
+function calls(x: f32): Vec4f {
+  cut(x);
+  return vec4f(x, x, x, 1);
+}
+
+@gpu
+function hands_on(x: f32): Vec4f | null {
+  return cut(x);
+}
+
+@gpu
+function keeps(x: f32): Vec4f | null {
+  const none: Vec4f | null = null;
+  return x > 0.5 ? none : vec4f(x, x, x, 1);
+}
+
+@gpu
+function undefined_is_none(x: f32): Vec4f | undefined {
+  return x > 0.5 ? undefined : vec4f(x, x, x, 1);
+}
+
+@gpu
+function numbered(x: f32, @index i: u32): f32 | null {
+  return i > 3 ? null : x;
+}
+
+// The loop may never end for a pixel that is gone, so the function ends before the second read.
+@gpu
+function in_a_loop(a: Texture2D, by: Sampler, layers: u32, at: Vec2f): Vec4f | null {
+  let color = a.sample(by, at);
+  if (color.w < 0.5) {
+    return null;
+  }
+  for (let k: u32 = 0; k < layers; k++) {
+    color *= a.sample(by, at * (k as f32));
+  }
+  return color;
+}

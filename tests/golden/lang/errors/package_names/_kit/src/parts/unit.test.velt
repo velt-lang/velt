@@ -1,0 +1,2 @@
+// A test file: no other package can import it, so it is no module at `kit/parts`.
+export const u: i64 = 1;

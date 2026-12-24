@@ -480,7 +480,7 @@ impl FnLower<'_, '_> {
                 super::unit()
             }
             (I::Freeze, [a]) => self.freeze_object(a),
-            (I::IsFrozen, [a]) => self.is_frozen(a),
+            (I::IsFrozen, [a, write @ ..]) => self.is_frozen(a, !write.is_empty()),
             (I::IsRestWrapper, [a]) => self.is_rest_wrapper(a),
             (I::RestOf, [a]) => self.rest_of(a, ty),
             (I::MayAlias, [a]) => {
@@ -515,6 +515,8 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(fact), Ty::Bool)
             }
             (I::AnyIsList, [a]) => self.any_is_list(a),
+            (I::AnySymbolField, [a, name]) => self.any_symbol_field(a, name),
+            (I::AnyRecordSymbols, [a, like]) => self.any_record_symbols(a, like),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NativeThreads, [library]) => self.native_threads(library, ty),
@@ -534,7 +536,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
             (I::AnyTo, [a]) => self.any_to(a, ty),
-            (I::AnyTo, [a, kept]) if super::any_number::is_true(kept) => self.any_to_kept(a, ty),
+            (I::AnyTo, [a, kept]) if self.is_bool(kept) => self.any_to_kept(a, kept, ty),
             (I::AnyTo, [a, text]) => {
                 let text = match &text.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),
@@ -588,6 +590,9 @@ impl FnLower<'_, '_> {
                 let v = self.expr(x);
                 self.proxy_tagged(v)
             }
+            (I::KeepsKeys, [x]) => self.keeps_keys(x),
+            (I::SpreadClaims, [x, fields @ ..]) => self.spread_claims_after(x, fields),
+            (I::KeptKey, [x, k, rest @ ..]) => self.kept_key(x, k, rest.first()),
             (I::AnyIsArray, [a]) => self.any_is_array(a),
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
             (I::KeysInOrder(d), [x, names]) => self.keys_in_order(d, x, names),

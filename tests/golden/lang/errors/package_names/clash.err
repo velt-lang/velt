@@ -1,0 +1,3 @@
+clash.velt:2:19: error: the packages `acme` and `acme/auth` clash: `acme/auth` is a module of the first and the name of the second
+clash.velt:3:19: error: the packages `acme` and `acme/auth` clash
+use versions of the two that don't share a module path

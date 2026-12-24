@@ -33,7 +33,14 @@ impl FnCx<'_, '_> {
     pub(crate) fn field_of(&mut self, t: TyId, name: &str) -> Option<(u32, TyId)> {
         // A class and its subclass may each have a field `#x` (`Ctx::field_seen_from`).
         let owner = self.name_owner(name);
-        self.cx.field_seen_from(t, name, owner)
+        let found = self.cx.field_seen_from(t, name, owner);
+        if found.is_some_and(|(_, f)| f == self.cx.ty.error) {
+            let class = self.cx.class_of(t).map(|(d, _)| d);
+            if class.is_some_and(|d| crate::field_inference::demand(self.cx, d, name)) {
+                return self.cx.field_seen_from(t, name, owner);
+            }
+        }
+        found
     }
 
     /// `obj.prop` as a field place used per `want`.
@@ -422,7 +429,11 @@ impl FnCx<'_, '_> {
                     s.array_used_in_place(&v);
                 }
                 let v = s.widen_str_literals(v);
-                s.index_of(v, index, want, span)
+                let exp = s.open_read_type(v.ty, index, exp, span);
+                match s.checked_array_read(v, index, exp, want, span) {
+                    Ok(h) => h,
+                    Err(v) => s.index_of(v, index, want, span),
+                }
             });
         }
         let h = self.process_env_index(object, index, span);
@@ -447,7 +458,8 @@ impl FnCx<'_, '_> {
             self.array_used_in_place(&obj);
         }
         let r = self.in_place_receiver(object, obj);
-        let h = match self.checked_array_read(r.recv, index, exp, want, span) {
+        let read_as = self.open_read_type(r.recv.ty, index, exp, span);
+        let h = match self.checked_array_read(r.recv, index, read_as, want, span) {
             Ok(h) => h,
             Err(recv) => self.index_of(recv, index, want, span),
         };
@@ -557,7 +569,17 @@ impl FnCx<'_, '_> {
                 self.note_index_read(&read);
                 read
             }
-            TyKind::Tuple(ts) => self.tuple_index(obj, &ts, index, want, span),
+            TyKind::Tuple(ts) => {
+                let literal = matches!(index.kind, ast::ExprKind::Lit(ast::Lit::Int { .. }));
+                let obj = match literal || want == Want::BorrowMut {
+                    true => obj,
+                    false => match self.tuple_computed_index(obj, ts.len(), index, span) {
+                        Ok(h) => return h,
+                        Err(obj) => obj,
+                    },
+                };
+                self.tuple_index(obj, &ts, index, want, span)
+            }
             TyKind::Error | TyKind::Never => {
                 // Checked, and never evaluated: `obj` gives no value to index.
                 self.expr(index, None, Want::Borrow);

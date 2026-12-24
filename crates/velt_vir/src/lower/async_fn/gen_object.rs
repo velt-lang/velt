@@ -15,6 +15,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 use super::AsyncInfo;
 use crate::lower::glue::VtableKey;
 use crate::lower::operand::proj;
+use crate::lower::record::{self, Say as _};
 use crate::lower::{ice, Cx, FnLower, Work};
 use crate::vir::BinOp;
 use crate::vir::{
@@ -121,9 +122,11 @@ impl Cx<'_> {
 
     /// The table of instance `def<targs>` (built once per lowering pass).
     fn gen_table(&mut self, def: DefId, targs: &[TyId], info: &AsyncInfo) -> StaticId {
+        record::named("generator", || (def, targs).say());
         if let Some(&s) = self.lay.gen_tables.get(&(def, targs.to_vec())) {
             return s;
         }
+        let _apart = record::apart();
         let close = self.func(Work::AsyncDrop(def, targs.to_vec()));
         let free = self.func(Work::GenFree(def, targs.to_vec()));
         let mut relocs = vec![

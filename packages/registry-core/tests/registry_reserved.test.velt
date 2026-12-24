@@ -1,4 +1,4 @@
-// Reserved names (src/server/reserved.velt): a new package whose name or scope the registry keeps
+// Reserved names (src/server/reserved.velt): a new package whose root the registry keeps
 // back is published only by the user approved for it.
 import { describe, expect, it } from "velt/test";
 import {
@@ -7,10 +7,8 @@ import {
   MemoryNameReservations,
   RecordingCachePurge,
   RegistryLimits,
-  reservationKeys,
+  reservationKey,
 } from "../src/lib";
-import { checkNotReserved } from "../src/server/reserved";
-import { Caller, RegistryStores } from "../src/lib";
 import { contentChecksum, packArchive } from "../src/lib";
 import { packageFiles, TestRegistry } from "./_registry";
 
@@ -68,32 +66,18 @@ describe("reserved names", () => {
     expect((await open.publish("vue", "1.0.0", open.user("mallory"))).status).toBe(201);
   });
 
-  it("are looked up by the normalized name, and by the scope of a scoped one", () => {
-    expect(reservationKeys("my-lib")).toEqual(["my_lib"]);
-    expect(reservationKeys("@vue/core-x")).toEqual(["@vue/core_x", "@vue", "vue"]);
-    expect(reservationKeys("@my-org/x")).toEqual(["@my_org/x", "@my_org", "my_org"]);
+  it("are looked up by the normalized root", () => {
+    expect(reservationKey("my-lib")).toBe("my_lib");
+    expect(reservationKey("my-org/some-thing/x")).toBe("my_org");
   });
 
-  it("need every reservation a scoped name falls under to be the caller's", async () => {
-    const [r, reserved] = registry();
-    reserved.reserve("@acme", "a well-known npm scope", "carol");
-    reserved.reserve("@acme/tool", "a well-known npm package", "dave");
-    const stores: RegistryStores = {
-      blobs: r.blobs,
-      db: r.db,
-      purge: r.purge,
-      auth: r.auth,
-      reserved,
-    };
-    let refusal = "";
-    try {
-      await checkNotReserved(stores, "@acme/tool", Caller.ofUser("dave"));
-    } catch (e) {
-      refusal = e.message;
-    }
-    expect(refusal).toContain("the scope `@acme` is reserved");
-    expect(refusal).toContain("?name=%40acme%2Ftool");
-    await checkNotReserved(stores, "@acme/other", Caller.ofUser("carol"));
+  it("are roots: a package under one is refused with it", async () => {
+    const [r, _] = registry();
+    const answer = await r.publish("my-lib/x", "1.0.0", r.user("mallory"));
+    expect(answer.status).toBe(403);
+    expect(answer.text).toContain("cannot publish `my-lib/x`: `my-lib` is reserved");
+    // Not a later segment.
+    expect((await r.publish("other/vue", "1.0.0", r.user("mallory"))).status).toBe(201);
   });
 
   it("are refused before the body is read", async () => {

@@ -221,6 +221,20 @@ pub(crate) fn iface_bound(cx: &mut Ctx, t: &ast::TypeExpr, env: &TyEnv) -> Optio
     let ty = cx.resolve_type(t, env);
     match as_bound(cx, ty)? {
         Ok(b) => Some(b),
+        // TypeScript takes a class as the interface of its instances (`interface S extends
+        // Error`, `implements A`); Velt doesn't yet (#6342).
+        Err(ty) if cx.class_of(ty).is_some() => {
+            let tn = cx.display(ty);
+            let d = Diagnostic::error(
+                format!("`{tn}` is not an interface but a class: a class used as an interface is not supported yet (#6342)"),
+                t.span,
+            )
+            .with_note(format!(
+                "write the members you need out in an interface without `{tn}`, with a method, which the classes then `implements` (an interface of fields only is a data type, and no class instance is one)"
+            ));
+            cx.error(d);
+            None
+        }
         Err(ty) => {
             let tn = cx.display(ty);
             cx.err(format!("`{tn}` is not an interface"), t.span);

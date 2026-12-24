@@ -34,7 +34,8 @@ impl Cx<'_> {
             let me = self.intern(TyKind::Adt(d, vec![]));
             self.anon.memo.insert_new(me, me);
             if payloads.iter().all(|p| self.canon(*p) == *p) {
-                return None;
+                let twin = self.union_twin(d, payloads)?;
+                return Some(self.intern(TyKind::Adt(twin, vec![])));
             }
         }
         let mut members: Vec<TyId> = vec![];
@@ -84,6 +85,22 @@ impl Cx<'_> {
             Some(&u) => self.intern(TyKind::Adt(u, vec![])),
             None => *self.anon.union_reps.entry(members).or_insert(t),
         })
+    }
+
+    /// Another def sema made of the members `payloads` of the concrete union `d`, which stands for
+    /// both (`hir::Program::union_shapes`): two function types written apart, `(x: string) => void`
+    /// in `H<string>` and in a value given to it, are two types to sema until it knows what each
+    /// throws, and so are the unions they are members of. A union with a view's variant and one
+    /// without are not one type.
+    fn union_twin(&self, d: DefId, mut payloads: Vec<TyId>) -> Option<DefId> {
+        payloads.sort_by_key(|t| t.0);
+        payloads.dedup();
+        let twin = *self.hir.union_shapes().get(&payloads)?;
+        let variants = |d: DefId| match self.hir.def(d) {
+            hir::Def::Enum(e) => e.variants.len(),
+            _ => 0,
+        };
+        (twin != d && variants(twin) == variants(d)).then_some(twin)
     }
 
     /// Where variant `variant` of the HIR union type `hir_ty` (of the current instance) lives in

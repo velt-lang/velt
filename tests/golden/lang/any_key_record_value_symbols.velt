@@ -1,0 +1,95 @@
+// The same in a program whose records take symbol keys (#5449).
+// check: no leaks
+let n = 0;
+const sy = Symbol("sy");
+const ps: Record<PropertyKey, number> = {};
+const sk: any = sy;
+const sv = (ps[sk] = 12);
+ps["str"] = 1;
+const strk: any = "str";
+ps[strk] += 2;
+ps[sk] += 1;
+console.log(sv, ps[sk], ps[strk], Object.keys(ps).join(), sk in ps);
+delete ps[strk];
+delete ps[sk];
+console.log(ps[strk], ps[sk]);
+
+class K {
+  toString(): string {
+    n++;
+    return "k" + n;
+  }
+}
+
+const k: any = new K();
+const r: Record<string, number> = { a: 1 };
+const y = (r[k] = 5);
+console.log(y, n, r);
+
+function v(x: number): number {
+  return x;
+}
+
+console.log((r[k] = v(22)), n);
+let z = 0;
+z = r[k] = 7;
+console.log(z, n);
+
+function f(): number {
+  return (r[k] = 3);
+}
+
+console.log(f(), n);
+console.log((r[k] += 1), n);
+if ((r[k] = 0)) {
+  console.log("no");
+} else {
+  console.log("zero", n);
+}
+console.log((r[k] ??= 4), n);
+console.log((r[k] ||= 8), (r[k] &&= 9), n);
+const s: Record<string, string> = {};
+const t = (s[k] = "x" + n);
+console.log(t, (s[k] += "!"), s);
+
+interface O {
+  v: number[];
+}
+
+const o: Record<string, O> = {};
+const p = (o[k] = { v: [1] });
+p.v.push(2);
+console.log(o, p, n);
+const an: Record<string, any> = {};
+const q = (an[k] = [n] as any[]);
+q.push("w");
+console.log(an, n);
+const u: Record<string, number | null> = {};
+const w = (u[k] = null);
+console.log(w, u);
+const arrow = (x: any): number => (r[x] = 6);
+console.log(arrow("arrow"), arrow(3), r.arrow, r["3"]);
+
+async function g(): Promise<number> {
+  const h = (r[k] = await Promise.resolve(41));
+  return h + 1;
+}
+
+console.log(await g(), n);
+const chain: Record<string, number> = {};
+const one: any = 1;
+const two: any = "two";
+const c = (chain[one] = chain[two] = v(9));
+console.log(c, chain);
+let j: any = "j1";
+const mv = (chain[j] = ((j = "j2"), 5));
+console.log(mv, chain, j);
+let rr = chain;
+const other: Record<string, number> = {};
+const mr = (rr[j] = ((rr = other), 6));
+console.log(mr, chain.j2, Object.keys(other).length);
+for (let i = 0; i < 3; i++) {
+  const d: any = i % 2 === 0 ? i : "s";
+  chain[d] = (chain[d] ?? 0) + 1;
+}
+console.log(chain);

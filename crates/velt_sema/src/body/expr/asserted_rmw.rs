@@ -26,6 +26,7 @@ use velt_syntax::ast;
 use super::accessor_rmw::{binary, Rmw};
 use super::record::{record_parts, RecordKey};
 use super::setters::synth;
+use crate::body::places::quiet_place;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, LocalId, TyId};
 
@@ -121,13 +122,27 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let (object, key) = record_parts(target);
+        let (_, key) = record_parts(target);
         let open = match self.record_args(obj.ty) {
             Some((k, _)) => self.record_keys(k).is_none() && !self.record_view_key(obj.ty, &key),
             None => false,
         };
         if !std::mem::take(&mut self.asserted_target) || !open {
             return Err(obj);
+        }
+        let number = match &rmw {
+            Rmw::Compound(_, v) => Some(*v),
+            _ => None,
+        };
+        let mut string = None;
+        // A proxy's trap may assign the field the record is in.
+        let stays = self.only_written_here(&obj) || (quiet_place(&obj) && !self.uses_proxy());
+        if !as_value && stays {
+            string = self.string_key_set(&obj, &key, number, span, |cx, name| {
+                cx.push_scope();
+                let key = RecordKey::Index(name);
+                cx.asserted_entry_rmw(obj.clone(), (target, key), &rmw, vec![], false, span)
+            });
         }
         let mut stmts = vec![];
         self.push_scope();
@@ -143,10 +158,29 @@ impl FnCx<'_, '_> {
             }
             key => key,
         };
+        let set = self.asserted_entry_rmw(obj, (target, key), &rmw, stmts, as_value, span);
+        Ok(match string {
+            Some(string) => self.pick_string_key(string, set),
+            None => set,
+        })
+    }
+
+    /// The read-modify-write of [`Self::asserted_record_rmw`] of the entry `key` of `obj`, both
+    /// evaluated (`stmts`); it ends the scope they are in.
+    fn asserted_entry_rmw(
+        &mut self,
+        obj: hir::Expr,
+        (target, key): (&ast::Expr, RecordKey<'_>),
+        rmw: &Rmw,
+        mut stmts: Vec<hir::Stmt>,
+        as_value: bool,
+        span: Span,
+    ) -> hir::Expr {
+        let (object, _) = record_parts(target);
         let read = self.record_read(obj.clone(), key, span);
-        let Some(b) = self.asserted_values(read, &rmw, &mut stmts, span) else {
+        let Some(b) = self.asserted_values(read, rmw, &mut stmts, span) else {
             self.pop_scope();
-            return Ok(self.error_expr(span));
+            return self.error_expr(span);
         };
         // An `f16` / `bf16` value is stored rounded (the value of the assignment is not).
         let new_ref = match self.record_args(obj.ty) {
@@ -167,12 +201,12 @@ impl FnCx<'_, '_> {
         let value = match as_value {
             true => {
                 let read = |s: &mut Self| s.record_read(reread, key, span);
-                Some(self.asserted_result(&b, &rmw, read, span))
+                Some(self.asserted_result(&b, rmw, read, span))
             }
             false => None,
         };
         self.pop_scope();
-        Ok(self.asserted_block(stmts, value, span))
+        self.asserted_block(stmts, value, span)
     }
 
     /// The old value `read` checked and bound, and the new one computed from it and bound

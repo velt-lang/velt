@@ -58,6 +58,11 @@ export class FolderAuth implements AuthProvider {
     }
   }
 
+  /** Any number: whoever runs the registry chose its users. */
+  async rootLimit(name: string): Promise<i64 | null> {
+    return null;
+  }
+
   async revoke(authorization: string): Promise<void> {
     const root = this.#root;
     try {
