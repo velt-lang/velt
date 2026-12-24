@@ -150,7 +150,7 @@ impl Builder<'_, '_> {
         }
         match self.array(e)? {
             Array::Buffer(b) => Ok(b),
-            Array::Const(_) => Err(Reported),
+            Array::Const(_) | Array::Local(_) => Err(Reported),
         }
     }
 }
