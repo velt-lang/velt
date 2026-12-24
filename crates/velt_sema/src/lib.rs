@@ -559,8 +559,7 @@ fn check_renaming(
             cx.set_closure_groups(&c.groups);
         }
     });
-    // The rewrites' diagnostics: the program's, so not std's unit's (a unit on disk serves other
-    // programs); the app's copy of it takes them.
+    // The rewrites' diagnostics: the program's, taken by the app's copy, not by std's unit.
     let rewrite_diags = on_cx(|cx| {
         cx.diags.extend(merge_diags.iter().cloned());
         if let Some(c) = &closures {
