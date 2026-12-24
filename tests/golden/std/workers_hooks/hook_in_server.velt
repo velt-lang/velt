@@ -1,0 +1,13 @@
+// A package that installs a function of its own, which calls the ones the program gave it (#5423).
+import { Server } from "hooks";
+
+async function main() {
+  let count = 0;
+  const server = new Server();
+  server.on((n) => {
+    count += n;
+  });
+  console.log(await server.start(2), count);
+}
+
+await main();

@@ -480,11 +480,64 @@ impl Before {
     }
 }
 
-/// Does a value of one of the types `held` hold a function that throws: itself, its fields,
+impl Ctx<'_> {
+    /// After inference: a check that converted an `any` to a type with a promise in it, of a
+    /// program found to hold as `any` a promise that may reject, or a function that returns one,
+    /// is checked again with `any`'s errors for them ([`Ctx::seed_held_promises`]). So is one
+    /// whose own code calls `then`, `catch` or `finally` through `any`, where a function that
+    /// throws makes such a promise.
+    pub(crate) fn note_held_promises(&mut self) {
+        let s = &self.fn_sites;
+        if s.held_promises.is_empty() || s.seeds.any_rejects || s.is_last() {
+            return;
+        }
+        let held = crate::any_iface_sites::held_types(self);
+        let calls = &self.method_facts;
+        let chained = calls.computed_glue
+            || ["then", "catch", "finally"]
+                .iter()
+                .any(|n| calls.call_names.contains(*n));
+        let rejects = holds(self, &held, false, Holds::Rejecting)
+            || chained && holds(self, &held, false, Holds::Throwing);
+        if rejects {
+            self.fn_sites.found.any_rejects = true;
+            self.fn_sites.grew = true;
+            // What the next check would find at first: an `await` of one throws, and where they
+            // are written.
+            if !self.fn_sites.seeds.any_calls_off {
+                self.fn_sites.found.any_calls_throw = true;
+                self.seed_held_sites();
+                self.seed_loose_promises();
+                // With sites seeded the next check has no error-set variables: it starts from the
+                // sets this one solved (as `checks::check_all` does for the sites seeded before).
+                if self.fn_sites.use_vars && !self.fn_sites.vars.is_empty() {
+                    self.var_seeds();
+                }
+            }
+        }
+    }
+}
+
+/// What [`holds`] looks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    /// A function that throws, or a promise that rejects.
+    Throwing,
+    /// A promise that rejects, or a function that returns one.
+    Rejecting,
+}
+
+/// [`holds`] a function that throws.
+fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
+    holds(cx, held, now, Holds::Throwing)
+}
+
+/// Does a value of one of the types `held` hold a function that throws (`what`): itself, its fields,
 /// elements, options and results, a class's methods and accessors and those the program's
 /// subclasses of it add (its object may be of one; their overrides share their error type:
 /// `groups`), the implementations of an interface?
-fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
+fn holds(cx: &mut Ctx, held: &[TyId], now: bool, what: Holds) -> bool {
+    let rejecting = what == Holds::Rejecting;
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
     let mut subclasses: Option<Vec<(hir::DefId, hir::DefId)>> = None;
     // Each type with how many generic classes and object types deep it was reached.
@@ -503,7 +556,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
         if let TyKind::Adt(d, _) = k {
             let all = subclasses.get_or_insert_with(|| program_subclasses(cx));
             for s in all.iter().filter(|p| p.0 == d).map(|p| p.1) {
-                if class_throws(cx, s, now, &mut deeper) {
+                if class_throws(cx, s, now, what, &mut deeper) {
                     return true;
                 }
             }
@@ -511,21 +564,21 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
         match &k {
             // The arguments are converted from `any` to the parameter types: not held.
             TyKind::FnPtr { ret, throws, .. } => {
-                if known_throwing(cx, Some(*throws), now) {
+                if !rejecting && known_throwing(cx, Some(*throws), now) {
                     return true;
                 }
                 work.push((*ret, n));
                 continue;
             }
             TyKind::Closure(d) => {
-                if throwing_fn(cx, *d, now) {
+                if (!rejecting || cx.fn_info(*d).is_async) && throwing_fn(cx, *d, now) {
                     return true;
                 }
                 todo.push(cx.fn_info(*d).ret);
             }
             // A promise that rejects, in a program that takes one out of an `any`: awaiting it
             // throws there (`Ctx::seed_any_promise`).
-            &TyKind::Promise(_, e) if cx.fn_sites.any_promises => {
+            &TyKind::Promise(_, e) if rejecting || cx.fn_sites.any_promises => {
                 if known_throwing(cx, Some(e), now) {
                     return true;
                 }
@@ -533,7 +586,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
             // A generator runs the program's body: held as `any`, it throws only when the program
             // can reach its methods through `any` and one of them may throw (`generator_throws`).
             TyKind::Adt(d, args) if cx.generator_class() == Some(*d) => {
-                if generator_throws(cx, args) {
+                if !rejecting && generator_throws(cx, args) {
                     return true;
                 }
                 work.extend(args.iter().map(|&a| (a, n)));
@@ -558,7 +611,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                 };
                 let base = a.base;
                 let mut parts = vec![];
-                if class_throws(cx, *d, now, &mut parts) {
+                if class_throws(cx, *d, now, what, &mut parts) {
                     return true;
                 }
                 for p in parts {
@@ -588,7 +641,13 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
 
 /// Does a method or accessor of class or object type `d` throw? Else adds what its fields hold and
 /// its methods return to `parts`, in the terms of its type parameters.
-fn class_throws(cx: &mut Ctx, d: hir::DefId, now: bool, parts: &mut Vec<TyId>) -> bool {
+fn class_throws(
+    cx: &mut Ctx,
+    d: hir::DefId,
+    now: bool,
+    what: Holds,
+    parts: &mut Vec<TyId>,
+) -> bool {
     let Some(a) = cx.adt(d) else { return false };
     let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
     let methods: Vec<_> = (a.methods.values())
@@ -596,7 +655,8 @@ fn class_throws(cx: &mut Ctx, d: hir::DefId, now: bool, parts: &mut Vec<TyId>) -
         .map(|m| m.def)
         .collect();
     for m in methods {
-        if throwing_fn(cx, m, now) || defaults_throw(cx, m, now) {
+        let asked = what == Holds::Throwing || cx.fn_info(m).is_async;
+        if asked && (throwing_fn(cx, m, now) || defaults_throw(cx, m, now)) {
             return true;
         }
         parts.push(cx.fn_info(m).ret);

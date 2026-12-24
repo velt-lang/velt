@@ -205,7 +205,10 @@ impl FnLower<'_, '_> {
             self.undefined_set_at(&hdr, t, i.clone(), ity);
         }
         let m = self.view_inline(hdr, t, reach.sync(iu));
-        let p = self.elem_place_checked(&m, t, i, ity);
+        let p = match reach.mark().is_none() && self.undefined_past_end(t) {
+            true => self.elem_or_undefined(&m, t, i, ity),
+            false => self.elem_place_checked(&m, t, i, ity),
+        };
         let a = self.addr(p);
         self.assign(ep.clone(), Rvalue::Use(a));
         self.goto(done);

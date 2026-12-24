@@ -217,6 +217,11 @@ impl Target for Wgsl {
     }
 }
 
+/// An array of so many `t`s that a function makes.
+fn array_ty(t: Ty, len: u32, names: &dyn Names) -> String {
+    format!("array<{}, {len}>", ty(t, names))
+}
+
 /// The type a `t` has in memory: that of its `numbers`, or its own.
 fn lying(t: Ty, numbers: bool, names: &dyn Names) -> String {
     match numbers {
@@ -279,7 +284,7 @@ fn lit(l: Lit) -> String {
 /// Does every way through `stmts` end in a `return`, as WGSL's validators see it?
 fn returns(stmts: &[Stmt]) -> bool {
     match stmts.last().map(|s| &s.kind) {
-        Some(StmtKind::Return(_)) => true,
+        Some(StmtKind::Return(_) | StmtKind::Discard { leaves: true }) => true,
         Some(StmtKind::If(_, a, b)) => returns(a) && returns(b),
         Some(StmtKind::Switch(_, cases, other)) => {
             returns(other) && cases.iter().all(|c| returns(&c.body)) && !breaks(stmts)
@@ -367,6 +372,7 @@ impl Printer<'_> {
         match a {
             Array::Buffer(b) => self.names.buffer(b),
             Array::Const(c) => self.names.item(Item::Const(c)),
+            Array::Local(v) => self.var(v).to_string(),
         }
     }
 
@@ -419,6 +425,10 @@ impl Printer<'_> {
                 format!("{}({})", self.names.item(Item::Struct(*s)), self.list(xs))
             }
             Expr::Vec(n, xs) => format!("vec{n}<f32>({})", self.list(xs)),
+            Expr::List(t, xs) => {
+                let ty = array_ty(*t, xs.len() as u32, self.names);
+                format!("{ty}({})", self.list(xs))
+            }
             Expr::Bools(n, xs) => format!("vec{n}<bool>({})", self.list(xs)),
             Expr::Ints(n, xs) => format!("vec{n}<i32>({})", self.list(xs)),
             Expr::Texture(op, texture, sampler, xs) => {
@@ -429,9 +439,12 @@ impl Printer<'_> {
                 match op {
                     TextureOp::Sample => format!("textureSample({args})"),
                     TextureOp::SampleLevel => format!("textureSampleLevel({args})"),
-                    TextureOp::Load => format!("textureLoad({args})"),
+                    TextureOp::Compare => format!("textureSampleCompareLevel({args})"),
+                    TextureOp::Load | TextureOp::LoadDepth => format!("textureLoad({args})"),
                     // It gives `u32`s.
                     TextureOp::Size => format!("vec2<i32>(textureDimensions({args}))"),
+                    TextureOp::Samples => format!("i32(textureNumSamples({args}))"),
+                    TextureOp::Layers => format!("i32(textureNumLayers({args}))"),
                 }
             }
             Expr::Mat(n, xs) => format!("mat{n}x{n}<f32>({})", self.list(xs)),
@@ -440,6 +453,7 @@ impl Printer<'_> {
                 let (first, count) = (usize::from(*first), usize::from(*count));
                 format!("{}.{}", self.bracketed(x), &"xyzw"[first..first + count])
             }
+            Expr::Nth(xs) => format!("{}[{}]", self.bracketed(&xs[0]), self.expr(&xs[1])),
             Expr::Load(n, x) => format!("{}({})", self.names.item(Item::Load(*n)), self.expr(x)),
             Expr::Store(n, x) => format!("{}({})", self.names.item(Item::Store(*n)), self.expr(x)),
             Expr::Field(x, s, k) => format!("{}.{}", self.expr(x), self.names.field(*s, *k)),
@@ -496,7 +510,10 @@ impl Printer<'_> {
             // What follows is never run, and some validators refuse it.
             if matches!(
                 s.kind,
-                StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue
+                StmtKind::Return(_)
+                    | StmtKind::Discard { leaves: true }
+                    | StmtKind::Break
+                    | StmtKind::Continue
             ) {
                 break;
             }
@@ -524,6 +541,13 @@ impl Printer<'_> {
             }
             StmtKind::Break => self.out.line(depth, "break;", s.span),
             StmtKind::Continue => self.out.line(depth, "continue;", s.span),
+            StmtKind::Discard { leaves } => {
+                self.out.line(depth, "discard;", s.span);
+                if let (true, Some(t)) = (*leaves, self.f.ret) {
+                    let line = format!("return {};", zero(t, self.names));
+                    self.out.line(depth, &line, s.span);
+                }
+            }
             StmtKind::Return(None) => self.out.line(depth, "return;", s.span),
             StmtKind::Return(Some(e)) => {
                 let line = format!("return {};", self.expr(e));
@@ -556,7 +580,11 @@ impl Printer<'_> {
                 let word = if var.mutable { "var" } else { "let" };
                 let init = init.as_ref().map(|e| format!(" = {}", self.expr(e)));
                 let init = init.unwrap_or_default();
-                format!("{word} {}: {}{init}", self.var(*v), ty(var.ty, self.names))
+                let ty = match var.len {
+                    Some(n) => array_ty(var.ty, n, self.names),
+                    None => ty(var.ty, self.names),
+                };
+                format!("{word} {}: {ty}{init}", self.var(*v))
             }
             StmtKind::Assign(Place::Elem(b, i), Some(op), e) if self.atomic.contains(b) => {
                 let place = format!("&{}[{}]", self.names.buffer(*b), self.expr(i));
@@ -566,13 +594,15 @@ impl Printer<'_> {
                 let place = match place {
                     Place::Var(v) => self.var(*v).to_string(),
                     Place::Elem(b, i) => format!("{}[{}]", self.names.buffer(*b), self.expr(i)),
+                    Place::Item(v, i) => format!("{}[{}]", self.var(*v), self.expr(i)),
                 };
                 let op = op.map_or("", op_text);
                 format!("{place} {op}= {}", self.expr(e))
             }
-            StmtKind::StoreTexel(texture, at, color) => {
+            StmtKind::StoreTexel(texture, at, layer, color) => {
                 let texture = self.names.buffer(*texture);
-                format!("textureStore({texture}, {})", self.list([at, color]))
+                let args = std::iter::once(at).chain(layer).chain([color]);
+                format!("textureStore({texture}, {})", self.list(args))
             }
             StmtKind::Call(f, xs) => {
                 format!("{}({})", self.names.item(Item::Func(*f)), self.list(xs))

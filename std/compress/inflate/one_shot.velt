@@ -1,0 +1,58 @@
+// velt/compress (internal): the whole of a DEFLATE stream at once, decoded into one buffer that is sized
+// from the gzip trailer's length when there is one. The decoder is inflate_decoder.velt.
+
+import { CompressError } from "velt/compress/errors";
+import { InflateDecoder, InflateFormat, le32 } from "velt/compress/inflate/inflate_decoder";
+import { DecompressOptions } from "velt/compress/max_output";
+
+/** The whole of a stream in `format`; `hint` is the size it is expected to decode to. */
+function whole(
+  input: u8[],
+  format: InflateFormat,
+  hint: i64,
+  options: DecompressOptions,
+): u8[] throws CompressError {
+  const d = new InflateDecoder(format);
+  d.feed(input);
+  d.finish();
+  return d.all(hint, options);
+}
+
+/**
+ * The bytes a gzip stream (one or more members) decodes to, at most `options.maxOutputLength`.
+ * Throws `CompressError` for input that is not a valid stream or decodes to more.
+ */
+export function gunzip(input: u8[], options: DecompressOptions = {}): u8[] throws CompressError {
+  // The last member's trailer gives its size (modulo 2^32): usually the whole output's.
+  const n = input.length as i64;
+  let hint = n * 4;
+  if (n >= 18) {
+    const size = le32(input, n - 4) as i64;
+    hint = size < n * 1032 ? size : n * 1032;
+  }
+  return whole(input, "gzip", hint, options);
+}
+
+/** The bytes a zlib stream decodes to; as `gunzip`. */
+export function inflate(input: u8[], options: DecompressOptions = {}): u8[] throws CompressError {
+  return whole(input, "zlib", (input.length as i64) * 4, options);
+}
+
+/** The bytes a raw DEFLATE stream decodes to; as `gunzip`. */
+export function inflateRaw(
+  input: u8[],
+  options: DecompressOptions = {},
+): u8[] throws CompressError {
+  return whole(input, "raw", (input.length as i64) * 4, options);
+}
+
+/**
+ * The bytes a body with HTTP's `content-encoding: deflate` decodes to: zlib, or raw DEFLATE
+ * without a zlib header; as `gunzip`.
+ */
+export function inflateHttp(
+  input: u8[],
+  options: DecompressOptions = {},
+): u8[] throws CompressError {
+  return whole(input, "deflate", (input.length as i64) * 4, options);
+}

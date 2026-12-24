@@ -375,6 +375,25 @@ describe("the WebSocket protocol against a peer by hand", () => {
     );
   });
 
+  it("refuses a message whose fragments are too long together", async () => {
+    // Each is within the limit of 64 MiB, the fifth goes past it. An empty one counts nothing.
+    const c = await rawConnect(port, "/");
+    const piece: u8[] = Buffer.alloc(13500000);
+    await c.send(OP_BINARY, piece, false);
+    for (let i = 0; i < 4; i++) {
+      await c.send(OP_CONT, [], false);
+      try {
+        await c.send(OP_CONT, piece, false);
+      } catch (e) {
+        // The server closed before it had all of the last one.
+      }
+    }
+    expect(await timeout(ended.receive(), 20000)).toBe(
+      "EILSEQ WebSocket protocol error: message too long",
+    );
+    c.close();
+  });
+
   it("sends what was queued before the server's close frame", async () => {
     // The close frame's reason is cut to the 123 bytes there is room for, at a character
     // boundary.

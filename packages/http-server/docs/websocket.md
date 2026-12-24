@@ -66,6 +66,44 @@ async function main() {
 }
 ```
 
+## Origin
+
+A browser opens a WebSocket to any site a page asks for, sends that site's cookies with the
+handshake, and does not apply the same-origin policy to it. A WebSocket that trusts the
+user's cookies alone lets any other web page act as that user (cross-site WebSocket
+hijacking). What the browser does send is the page's origin in an `Origin` header, which a
+page cannot change. `acceptWebSocket` and `upgradeWebSocket` do not check it, as the `ws`
+package (Node) and Bun don't: which origins may connect is the application's decision (Go's
+gorilla/websocket refuses another origin than the request's host by default). Check it in the
+handler before accepting:
+
+```ts ignore
+const ALLOWED = ["https://app.example"];
+
+// on a serveHttp server
+const origin = req.header("origin");
+if (origin != null && !ALLOWED.includes(origin)) {
+  res.status(403);
+  res.send("this origin may not open a WebSocket here");
+  return;
+}
+const ws = acceptWebSocket(req, res);
+
+// on a serve server
+const origin = req.headers.get("origin");
+if (origin != null && !ALLOWED.includes(origin)) {
+  return new Response("this origin may not open a WebSocket here", { status: 403 });
+}
+const up = upgradeWebSocket(req);
+```
+
+- Compare the whole origin: scheme, host and port (`https://app.example:8443` and
+  `http://app.example` are other origins). A page in a sandboxed frame or opened from a file
+  sends `Origin: null`; refuse it unless you mean to allow it.
+- The check protects users' browsers, not the server: a program that is not a browser sends any
+  `Origin` it likes, or none, so the check is no authentication. Above, a handshake with no
+  `Origin` is let through for such clients; refuse it too if only browsers should connect.
+
 ## Dead clients
 
 A client that disappears without a close frame (a dropped network, a sleeping laptop, a killed
