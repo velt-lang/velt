@@ -1,6 +1,6 @@
 // A cast of a callable object a local gives (a local map, a local function that may give none),
 // then an `Object.assign` onto it: the cast as written, as TypeScript has it (not the split of
-// callable_later_assign, which is only where a closure written before the declaration uses it).
+// callable_later_assign, which is only for a call that gives a plain function).
 interface C {
   (n: number): string;
   key: string;

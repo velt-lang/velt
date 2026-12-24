@@ -21,10 +21,10 @@
 //! The function is still evaluated where it was; only the object is made where the members are,
 //! which nothing can tell apart when no statement in between names the variable, none awaits or
 //! yields (nor makes a function that does), and the members don't name it either. It is done only
-//! where a statement before the declaration names the variable (a closure written before it): the
-//! cast as written refuses such a block, which is checked before its locals have types. The
-//! closure then uses the variable as one declared later (`forward_consts`), whose type is now
-//! written. The value must be a call: a function the program names is refused as a cast
+//! where the call gives a plain function (`FnCx::gives_plain_function`): the cast as written
+//! refuses such a block, so no program that compiles is checked another way. A closure written
+//! before the declaration then uses the variable as one declared later (`forward_consts`), whose
+//! type is now written. The value must be a call: a function the program names is refused as a cast
 //! (`expr::callables`), and a literal's parameters may take their types from the cast. Anything
 //! else is checked as written.
 
@@ -32,8 +32,10 @@ use std::borrow::Cow;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_syntax::ast::{self, ExprKind as E, StmtKind as S};
+use velt_syntax::scope::free_in_expr;
 use velt_syntax::visit::{walk_expr, walk_stmt, Visit};
 
+use super::forward_consts::block_names;
 use super::FnCx;
 use crate::hir::TyKind;
 
@@ -94,22 +96,7 @@ impl FnCx<'_, '_> {
         if !self.cx.is_callable_object(target) {
             return None;
         }
-        // Only where a statement before the declaration names the variable (a closure written
-        // before it, as sigx's `callWith`): a program the cast as written refuses ("a closure
-        // written before it uses it"), so splitting it loses nothing. The trial below knows no
-        // variable this block declares, so on its own it can't tell a plain function from a
-        // callable object a local gives (`m.get(k) as C` of a local map), and a block that names
-        // the variable nowhere before is left as written.
-        if !stmts[..i].iter().any(|s| stmt_mentions(s, name)) {
-            return None;
-        }
-        // And not where the call gives another type (`map.get(k) as C`, of a `C | undefined`, or
-        // an `any`): a cast that narrows or converts. A trial that fails is one that reads the
-        // variable.
-        let plain = self
-            .trial_type(value)
-            .is_none_or(|t| matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. }));
-        if !plain {
+        if !self.gives_plain_function(stmts, i, value, name) {
             return None;
         }
         let at = (i + 1..stmts.len()).find(|&k| stmt_mentions(&stmts[k], name))?;
@@ -117,6 +104,53 @@ impl FnCx<'_, '_> {
         let quiet = !stmts[i + 1..at].iter().any(suspends);
         (quiet && !members.iter().any(|m| prop_mentions(m, name))).then_some(at)
     }
+
+    /// Does the call `value`, cast in declaration `i` of `stmts` (of variable `name`), give a plain
+    /// function, whose cast without its members is refused as written? A call that gives another
+    /// type (`map.get(k) as C`, of a `C | undefined`, or an `any`) is a cast that narrows or
+    /// converts, left as written.
+    ///
+    /// The block's variables have no types yet, so a trial tells only for a call that names none
+    /// of them. Otherwise what tells is the function called: a `const` of the block that reads the
+    /// variable itself, without a written result (sigx's `callWith`). Its type can't be known
+    /// before the variable's, so the cast as written is refused ("a closure written before it uses
+    /// it") and splitting loses nothing.
+    fn gives_plain_function(
+        &mut self,
+        stmts: &[ast::Stmt],
+        i: usize,
+        value: &ast::Expr,
+        name: &str,
+    ) -> bool {
+        let names = free_in_expr(value);
+        let local = block_names(stmts);
+        if !names.iter().any(|n| local.iter().any(|l| l.name == n.name)) {
+            let t = self.trial_type(value);
+            return t.is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. }));
+        }
+        let E::Call { callee, .. } = &value.kind else {
+            return false;
+        };
+        let E::Ident(f) = &strip(callee).kind else {
+            return false;
+        };
+        (stmts[..i].iter()).any(|s| declares_reading(s, &f.name, name))
+    }
+}
+
+/// Does `s` declare the function `f` as a `const` whose closure reads the variable `name` (not a
+/// parameter or a variable of its own by that name), with neither its type nor its result written?
+fn declares_reading(s: &ast::Stmt, f: &str, name: &str) -> bool {
+    let S::Var(v) = &s.kind else {
+        return false;
+    };
+    let own = matches!(&v.pattern.kind, ast::PatternKind::Ident(n) if n.name == f);
+    let Some(init) = v.init.as_ref().filter(|_| own && v.ty.is_none()) else {
+        return false;
+    };
+    let init = strip(init);
+    matches!(&init.kind, E::Arrow { ret: None, .. })
+        && free_in_expr(init).iter().any(|n| n.name == name)
 }
 
 /// `const name = value as T;` with a call as the value (`callWith() as T`): the name, the call and
