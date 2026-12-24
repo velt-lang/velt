@@ -98,6 +98,10 @@ impl Cx<'_> {
     /// Does a value of `t` stored inline refer to counted objects the trace glue visits (one
     /// that is counted is one)?
     pub(in crate::lower) fn refers(&mut self, t: TyId) -> bool {
+        crate::lower::record::answer("refers", t, || self.find_refers(t))
+    }
+
+    fn find_refers(&mut self, t: TyId) -> bool {
         if self.counted(t) {
             return true;
         }

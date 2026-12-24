@@ -1,0 +1,69 @@
+// A class's method implements an interface's optional method (or function field); a missing optional member reads as undefined.
+interface Plugin {
+  name: string;
+  go(): void;
+  setup?(n: number): string;
+  done?: () => void;
+  order?: number;
+}
+
+class P implements Plugin {
+  go(): void {}
+  name = "p";
+  setup(n: number): string {
+    return this.name + n;
+  }
+}
+
+class Q implements Plugin {
+  go(): void {}
+  name = "q";
+  order = 3;
+  calls = 0;
+  done(): void {
+    this.calls++;
+    console.log("done", this.name, this.calls);
+  }
+}
+
+class R implements Plugin {
+  go(): void {}
+  name = "r";
+}
+
+const ps: Plugin[] = [new P(), new Q(), new R()];
+for (const p of ps) {
+  console.log(p.name, p.setup?.(3), p.setup ? "has" : "none", p.order, typeof p.done);
+  p.done?.();
+  p.done?.();
+  if (p.setup) {
+    console.log(p.setup(4));
+  }
+  const s = p.setup;
+  console.log(s === undefined);
+}
+
+interface Repo<T> {
+  all(): T[];
+  find?(id: number): T | undefined;
+  size?: number;
+}
+
+class M<T extends { id: number }> implements Repo<T> {
+  constructor(private xs: T[]) {}
+  all(): T[] {
+    return this.xs;
+  }
+  find(id: number): T | undefined {
+    return this.xs.find((x) => x.id === id);
+  }
+}
+
+const m: Repo<{ id: number; n: string }> = new M([{ id: 1, n: "a" }]);
+console.log(m.find?.(1), m.find?.(2), m.size, m.all().length);
+
+function g<R extends Repo<{ id: number }>>(r: R): number | undefined {
+  return r.find?.(1)?.id;
+}
+
+console.log(g(new M([{ id: 1 }])));
