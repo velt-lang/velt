@@ -7,6 +7,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
+use super::shared::{self, Does};
 use super::{Builder, Frame, Reported, R};
 use crate::gpu::ir::{Array, BinOp, Buffer, Expr, FuncId, Lit, Ty, VarId};
 
@@ -46,12 +47,18 @@ struct Step {
 
 /// An element that is read or written.
 #[derive(Clone, Debug)]
-struct Access {
-    buffer: Buffer,
+pub(super) struct Access {
+    pub buffer: Buffer,
     at: Option<Line>,
     grid: Option<Grid>,
-    written: bool,
-    span: Span,
+    pub does: Does,
+    pub span: Span,
+}
+
+impl Access {
+    fn writes(&self) -> bool {
+        self.does != Does::Read
+    }
 }
 
 /// `row * width + column`, of variables.
@@ -64,7 +71,7 @@ pub(super) struct Grid {
 /// What one function of the program touches, in the order of `ir::Program::funcs`.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Touched {
-    accesses: Vec<Access>,
+    pub accesses: Vec<Access>,
     /// The functions it calls: with what, and where.
     calls: Vec<(FuncId, Vec<Option<Line>>, Span)>,
 }
@@ -81,6 +88,9 @@ struct Walk {
     own: FxHashMap<u32, u32>,
     /// The buffers that are written, with the elements for a run of the first write and its place.
     written: FxHashMap<u32, Option<(u32, Span)>>,
+    uses: shared::AllUses,
+    /// The buffers whose elements are atomic there: nobody's own.
+    shared: Vec<u32>,
     /// The name of the loop variable: tell what isn't the run's own.
     tell: Option<String>,
     bad: bool,
@@ -171,8 +181,8 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// Notes that the element of `array` at `index` is read, or `written`.
-    pub(super) fn touch(&mut self, array: Array, index: &Expr, written: bool, span: Span) {
+    /// Notes that the element of `array` at `index` is read or written.
+    pub(super) fn touch(&mut self, array: Array, index: &Expr, does: Does, span: Span) {
         if let Array::Buffer(buffer) = array {
             let at = self.line(index);
             let grid = self.grid(index);
@@ -180,7 +190,7 @@ impl Builder<'_, '_> {
                 buffer,
                 at,
                 grid,
-                written,
+                does,
                 span,
             });
         }
@@ -205,8 +215,11 @@ impl Builder<'_, '_> {
         let run = |k: usize| (k == run.0).then_some(Step { by: 1, plus: 0 });
         let args: Vec<Option<Step>> = (0..params).map(run).collect();
         let mut w = Walk::default();
+        let def = root.def;
         self.frames.push(root);
         self.walk(func, args.clone(), &mut w);
+        w.shared = self.share(def, &w.uses);
+        w.own.retain(|param, _| !w.shared.contains(param));
         if name.is_some() {
             w.tell = name;
             w.seen.clear();
@@ -233,11 +246,15 @@ impl Builder<'_, '_> {
         for a in &touched.accesses {
             let param = a.buffer.param;
             let own = step(a.at).filter(|s| s.plus < s.by).map(|s| s.by);
+            if w.shared.contains(&param) {
+                continue;
+            }
+            shared::note(&mut w.uses, a, own);
             if let Some(by) = own {
                 let most = w.own.entry(param).or_insert(by);
                 *most = by.max(*most);
             }
-            if a.written {
+            if a.writes() {
                 let first = w.written.entry(param).or_insert(None);
                 *first = first.or(own.map(|by| (by, a.span)));
             }
@@ -249,7 +266,7 @@ impl Builder<'_, '_> {
                 // Only written at other places, which is told there.
                 (Some(_), None) => continue,
                 (Some(by), Some((first, at))) => self.two_steps(a, name, by, (*first, *at)),
-                _ => self.not_own(a, name, func),
+                _ => self.not_own(a, name, func, w.uses.get(&param)),
             }
             w.bad = true;
         }
@@ -269,18 +286,22 @@ impl Builder<'_, '_> {
     fn touches(&self, a: &Access) -> (String, &'static str) {
         let root = self.cx.fn_info(a.buffer.root);
         let array = root.params.get(a.buffer.param as usize);
-        let does = if a.written { "writes" } else { "reads" };
+        let does = if a.writes() { "writes" } else { "reads" };
         (array.map_or(String::new(), |p| p.name.clone()), does)
     }
 
-    fn not_own(&mut self, a: &Access, run: &str, func: FuncId) {
+    fn not_own(&mut self, a: &Access, run: &str, func: FuncId, uses: Option<&shared::Uses>) {
         let (array, does) = self.touches(a);
+        let sum = match self.whole_buffer(a.buffer) {
+            true => format!("; a sum or a count is `{array}[k] += …`, for any `k`"),
+            false => String::new(),
+        };
         let rows = self.rows(a, run, func);
-        let (which, note) = match a.written {
+        let (which, note) = match a.writes() {
             true if rows.is_some() => ("", rows.unwrap_or_default()),
             true => (
                 "",
-                format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put({array}, {run} * 4 + c)`; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
+                format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put({array}, {run} * 4 + c)`{sum}; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
             ),
             false => (
                 ", which the loop writes,",
@@ -288,7 +309,8 @@ impl Builder<'_, '_> {
             ),
         };
         let msg = format!("this {does} `{array}`{which} at another place than `{run}`, so the loop can't be split into runs for the graphics card");
-        self.tell_access(Diagnostic::error(msg, a.span).with_note(note));
+        let d = self.why_not_shared(Diagnostic::error(msg, a.span), a, &array, uses);
+        self.tell_access(d.unwrap_or_else(|d| d.with_note(note)));
     }
 
     /// How the loops over rows and columns around the write `a` are one.

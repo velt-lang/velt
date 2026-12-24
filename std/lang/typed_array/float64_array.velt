@@ -24,6 +24,7 @@ import { layout } from "velt/lang/typed_array/layout";
 import { indexOutOfBounds } from "velt/lang/typed_array/out_of_bounds";
 import { TypedInspect } from "velt/lang/typed_array/typed_inspect";
 import {
+  ARRAY_ENTRY_AT,
   INSPECT,
   TYPED_ARRAY_GET,
   TYPED_ARRAY_KIND,
@@ -258,6 +259,11 @@ export class Float64Array extends TypedArray implements Iterable<number> {
       out.push([i as number, this.get(i)]);
     }
     return out;
+  }
+
+  /** The pair of `entries()` at `i`, which must be below the length: what a loop over them reads. */
+  [ARRAY_ENTRY_AT](i: usize): [number, number] {
+    return [i as number, this.get(i)];
   }
 
   /** The indexes, 0 to `length - 1` (JS returns an iterator). */

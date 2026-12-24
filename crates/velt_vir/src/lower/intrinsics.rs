@@ -534,7 +534,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
             (I::AnyTo, [a]) => self.any_to(a, ty),
-            (I::AnyTo, [a, kept]) if super::any_number::is_true(kept) => self.any_to_kept(a, ty),
+            (I::AnyTo, [a, kept]) if self.is_bool(kept) => self.any_to_kept(a, kept, ty),
             (I::AnyTo, [a, text]) => {
                 let text = match &text.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),
