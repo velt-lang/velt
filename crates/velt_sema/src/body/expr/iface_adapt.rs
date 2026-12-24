@@ -102,7 +102,7 @@ fn open(cx: &Ctx, t: TyId, generic: bool) -> bool {
 }
 
 /// Does `t` mention a type parameter?
-pub(super) fn has_params(cx: &Ctx, t: TyId) -> bool {
+pub(crate) fn has_params(cx: &Ctx, t: TyId) -> bool {
     let mut found = false;
     cx.ty
         .visit(t, &mut |k| found |= matches!(k, TyKind::Param(_)));

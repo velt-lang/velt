@@ -162,7 +162,7 @@ pub(crate) struct FnSites {
     /// The sites resolved while a written union's member is (`Ctx::join_site_twins`).
     pub(super) resolving: Option<Vec<Span>>,
     /// `sites` by file, as indices into it.
-    pub(super) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
+    pub(crate) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
     /// `seeds` with what this check found added.
     pub(super) found: FnTypeSeeds,
     /// What a check without variables would have added to `found` for the stores the

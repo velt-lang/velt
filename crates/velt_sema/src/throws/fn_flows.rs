@@ -690,36 +690,6 @@ impl crate::body::FnCx<'_, '_> {
         site
     }
 
-    /// The literals among the arguments `args` of `new C<…>(args)` hold values of the type
-    /// arguments written there (`new Map<string, Handler>([["a", async () => …]])`).
-    pub(crate) fn note_written_args(&mut self, class: &ast::TypeExpr, args: &[ast::Expr]) {
-        let ast::TypeExprKind::Named { args: written, .. } = &class.kind else {
-            return;
-        };
-        let (Some(first), Some(last)) = (written.first(), written.last()) else {
-            return;
-        };
-        let range = Span {
-            hi: last.span.hi,
-            ..first.span
-        };
-        let literal = |a: &&ast::Expr| {
-            matches!(
-                a.kind,
-                ast::ExprKind::Array(..) | ast::ExprKind::Object(..) | ast::ExprKind::Arrow { .. }
-            )
-        };
-        let of = args.iter().filter(literal).map(|a| (a.span, range));
-        self.cx.fn_sites.value_args.extend(of);
-    }
-
-    /// Where the type argument that types the argument at `arg` is written, at a call that says so
-    /// (`FnSites::value_args`).
-    pub(crate) fn written_arg_site(&self, arg: Span) -> Option<Span> {
-        let args = self.cx.fn_sites.value_args.iter().rev();
-        args.into_iter().find(|(a, _)| *a == arg).map(|(_, s)| *s)
-    }
-
     /// A call through function value `f` with `args` is checked: where each argument's
     /// parameter type is written, when `f` is read from a site (`arg_site`). Returns how many
     /// entries were added, which the caller removes after the call.
