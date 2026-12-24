@@ -132,7 +132,7 @@ impl Cx<'_> {
                 return Some(format!("this program compares objects of type `{name}` by identity, where the copy is another object"));
             }
         }
-        self.facts.any_identity.then(|| {
+        self.facts.any_identity.get().then(|| {
             "this program compares values held as `any` by identity, where the copy is another object".to_string()
         })
     }

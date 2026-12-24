@@ -50,7 +50,7 @@ pub(crate) struct Returns {
 pub(super) struct Value {
     /// Widened type of the returned value (`"a"` → `string`).
     pub(super) ty: TyId,
-    span: Span,
+    pub(super) span: Span,
     /// It is an object literal (`expr::differing_objects`).
     literal: bool,
 }
@@ -531,6 +531,7 @@ impl FnCx<'_, '_> {
     /// every returned value to it.
     pub(crate) fn finish_inferred_ret(&mut self, block: &mut hir::Block) -> TyId {
         let mut r = std::mem::take(&mut self.f.returns);
+        self.late_returned(&r.values, block.span);
         self.undefined_returns(&mut r, block);
         let ty = self.common_ret(&r, block);
         self.f.ret = Some(ty);
@@ -654,7 +655,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a value of type `t` convert to `to` implicitly (as `coerce` would)?
-    fn converts(&mut self, t: TyId, to: TyId) -> bool {
+    pub(super) fn converts(&mut self, t: TyId, to: TyId) -> bool {
         if t == to {
             return true;
         }
