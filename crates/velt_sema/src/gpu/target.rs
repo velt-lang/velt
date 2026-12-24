@@ -3,7 +3,7 @@
 use rustc_hash::FxHashSet;
 use velt_common::Span;
 
-use super::ir::{Buffer, Const, Func, Item, Struct, StructId};
+use super::ir::{Buffer, Const, Func, Item, Program, Struct, StructId};
 
 /// Printed lines, each with where it stands in Velt.
 #[derive(Clone, Debug, Default)]
@@ -36,6 +36,9 @@ pub(crate) trait Target {
     fn reserved(&self, name: &str) -> bool;
     /// The struct, whose fields are called `fields`.
     fn structure(&self, s: &Struct, name: &str, fields: &[String], names: &dyn Names) -> Text;
+    /// What a type needs to lie in memory as its numbers: `i` is one of [`Item::Memory`],
+    /// [`Item::Load`] and [`Item::Store`].
+    fn memory(&self, i: Item, program: &Program, names: &dyn Names) -> Text;
     fn constant(&self, c: &Const, name: &str) -> Text;
     /// The function, whose variables are called `vars`; a parameter that is assigned has the name
     /// of [`super::names::param_symbol`] in its head. `atomic`: `ir::Program::atomic`.
