@@ -153,7 +153,7 @@ unit_fields! {
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes, to_primitive_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins,
+        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins, without_readonly,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
     ],
     empty: [

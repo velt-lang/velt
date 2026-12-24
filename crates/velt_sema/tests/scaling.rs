@@ -21,6 +21,8 @@ mod common;
 mod concat_operands;
 #[path = "scaling/held_stores.rs"]
 mod held_stores;
+#[path = "scaling/held_types.rs"]
+mod held_types;
 #[path = "scaling/keyed_stores.rs"]
 mod keyed_stores;
 #[path = "scaling/left_out_fields.rs"]
