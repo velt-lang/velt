@@ -660,6 +660,8 @@ pub(crate) struct Ctx<'m> {
     /// The errors of the passes up to the bodies' check that are not about what is thrown
     /// (`crate::rounds::plain_errors`).
     pub body_errors: Vec<crate::rounds::Error>,
+    /// How many errors the inference of what functions throw reported.
+    pub throws_errors: usize,
     /// Widened call results whose callees must return fresh values (`crate::fresh_returns`).
     pub fresh_checks: Vec<crate::fresh_returns::FreshCheck>,
     /// The `yield*` loops that close their generator in a `finally` of their own, by span, true
