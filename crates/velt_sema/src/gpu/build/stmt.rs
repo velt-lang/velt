@@ -559,7 +559,7 @@ impl Builder<'_, '_> {
         };
         let len = match array {
             Array::Buffer(b) => Expr::Len(b),
-            Array::Const(c) => Expr::Lit(Lit::U32(self.program.consts[c.0].values.len() as u32)),
+            Array::Const(c) => Expr::Lit(Lit::U32(self.program.consts[c.0].len() as u32)),
             Array::Local(v) => Expr::Lit(Lit::U32(self.f.vars[v.0].len.unwrap_or(0))),
         };
         let k = self.var("k", Ty::U32, true, None);

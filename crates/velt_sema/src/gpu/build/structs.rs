@@ -272,7 +272,7 @@ impl Builder<'_, '_> {
     }
 
     /// `e`, a struct or a field of one, of literals and constants; `None` for anything else.
-    fn written_out(&mut self, e: &hir::Expr, depth: u32) -> R<Option<Val>> {
+    pub(super) fn written_out(&mut self, e: &hir::Expr, depth: u32) -> R<Option<Val>> {
         // Constants may be made of each other.
         if depth > 16 {
             return Ok(None);

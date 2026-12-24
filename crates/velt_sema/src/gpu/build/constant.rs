@@ -263,8 +263,15 @@ impl Builder<'_, '_> {
             };
             return Err(self.refuse(&does, span));
         }
-        let mut values = Vec::with_capacity(elems.len());
+        let (mut values, mut made) = (vec![], vec![]);
         for e in &elems {
+            if plain.has_fields() {
+                match self.written_out(e, 0)? {
+                    Some(v) => made.push(self.held(v.e)),
+                    None => return Err(self.not_written_out(&name, e.span)),
+                }
+                continue;
+            }
             let Some(v) = self.value(e).and_then(|v| v.to(plain)) else {
                 return Err(self.not_written_out(&name, span));
             };
@@ -275,6 +282,7 @@ impl Builder<'_, '_> {
             name,
             ty: plain,
             values,
+            made,
             table: elem.is_some(),
             span: at,
         });
@@ -284,7 +292,7 @@ impl Builder<'_, '_> {
     pub(super) fn not_written_out(&mut self, name: &str, span: Span) -> Reported {
         let does = format!("reads `{name}`, whose value isn't written out");
         self.refuse_with(&does, span, |d| {
-            d.with_note("a constant it reads is a number, a `bool`, a struct or an array of numbers or `bool`s, of literals and other constants")
+            d.with_note("a constant it reads is a number, a `bool`, a struct, a vector or an array of these, of literals and other constants")
         })
     }
 

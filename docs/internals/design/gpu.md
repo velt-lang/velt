@@ -942,9 +942,11 @@ A pixel that is discarded has to go on where one beside it still needs it for th
 - `Math` on `f32` (below), `**` on `f32`, `x.toBits()` and `f32.fromBits(n)`.
 - `let [a, b]: [u32, u32] = [n, 0]` is two variables; a tuple that is kept, passed or returned is an
   error.
-- Constants of the module that are a number, a `bool`, a struct, or an array of numbers or `bool`s
-  written out (`const PRIMES: readonly u32[] = [2, 3, 5]`). An array prints as `const …: array<u32, 3>`. A
-  constant or expression that is `NaN` or infinite is an error: WGSL can't write either.
+- Constants of the module that are a number, a `bool`, a vector, a matrix, a struct, or an array of
+  these, written out: `const PRIMES: readonly u32[] = [2, 3, 5]`, `const TAPS: readonly Tap[] = [{ at:
+  vec2f(0, 1), weight: 0.5 }, …]`. An array prints as `const …: array<u32, 3>`, with the numbers of a
+  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. A constant
+  or expression that is `NaN` or infinite is an error: WGSL can't write either.
 - A field of a constant object (`GRID.width`, `GRID.cell.size as f32`) and a member of an enum of
   numbers (`Kind.Wall as u32`), printed as the value. The program may do nothing with the object that
   could change it: write to it, or pass or keep it as a whole. A `struct` never changes.
