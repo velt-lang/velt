@@ -18,13 +18,14 @@ use crate::hir::{self, TyId, TyKind};
 impl FnCx<'_, '_> {
     /// `s ?? rhs` where `s` (checked from `lhs`) is never null: `s`, or for an array element
     /// read, the element when the index is in bounds and `rhs` otherwise. `exp` is the type
-    /// expected of the result.
+    /// expected of the result, `want` how its user takes it: one that reads it where it is
+    /// (`(s ?? rhs).length`) leaves `s` its owner's, who drops it, as `s || rhs` does (#6162).
     pub(super) fn never_null_nullish(
         &mut self,
         lhs: &ast::Expr,
         s: hir::Expr,
         rhs: &ast::Expr,
-        exp: Option<TyId>,
+        (exp, want): (Option<TyId>, Want),
         span: Span,
     ) -> hir::Expr {
         let ty = s.ty;
@@ -47,7 +48,7 @@ impl FnCx<'_, '_> {
             .then(|| self.expr(rhs, Some(ty), Want::Move));
         let mut s = s;
         if is_place(&s) {
-            let mode = self.use_mode(ty, Want::Move);
+            let mode = self.use_mode(ty, want);
             set_place_mode(&mut s, mode);
         }
         // Except on a field a constructor may leave unset, where `d` (of the field's type) is the
@@ -174,7 +175,7 @@ impl FnCx<'_, '_> {
         lhs: &ast::Expr,
         s: hir::Expr,
         rhs: &ast::Expr,
-        exp: Option<TyId>,
+        (exp, want): (Option<TyId>, Want),
         span: Span,
     ) -> hir::Expr {
         let Some((stmts, cond, read)) = self.element_test(lhs) else {
@@ -182,7 +183,7 @@ impl FnCx<'_, '_> {
         };
         if !self.uses_proxy() {
             // No value is one: the test of the index alone.
-            return self.never_null_nullish(lhs, s, rhs, exp, span);
+            return self.never_null_nullish(lhs, s, rhs, (exp, want), span);
         }
         // The element as a `T | undefined`, which is `undefined` for either.
         let (b, ty) = (self.cx.ty.bool_, s.ty);
