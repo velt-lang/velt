@@ -185,10 +185,13 @@ impl FnCx<'_, '_> {
         // A read that does not need the payload (`console.log(o.f)`, a test operand) reads the
         // field as it is: a call may have cleared it (`checked_copies`).
         // Where no type is expected, a path that a `switch` narrowed is the member only if the
-        // program needs that (`asked_guards`): `const s = o.shape; s.r`, `{ ...o.shape }`.
+        // program needs that (`asked_guards`): `const s = o.shape; s.r`, `{ ...o.shape }`. Nor is
+        // one while a type parameter is open (`id(o.shape)`): the argument tells it.
+        let soft = !local_path && self.f.asserted_paths.contains(&t);
+        let open = |e: TyId| self.cx.ty.core(e).unwrap_or(e) == self.cx.ty.error;
+        let exp = exp.filter(|&e| !soft || !open(e));
         let asked = exp.is_none()
-            && !local_path
-            && self.f.asserted_paths.contains(&t)
+            && soft
             && self.raw_read != Some(span)
             && !self.as_is_spans.contains(&span)
             && !test
@@ -204,7 +207,7 @@ impl FnCx<'_, '_> {
         // what is there may be another by now, which is the value where any will do.
         if some.is_some()
             && member.is_none()
-            && self.f.asserted_paths.contains(&t)
+            && soft
             && !asked
             && !self.needs_payload(span, exp, want, local_path, h.ty)
         {

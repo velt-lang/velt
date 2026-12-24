@@ -150,3 +150,42 @@ function others(o) {
     }
 }
 console.log(changed(new Holder()), others(new Holder()));
+// Where the argument tells a type parameter, too, the field is read as it is.
+function same(x) {
+    return x;
+}
+function both(a, b) {
+    return [a, b];
+}
+function maybe(x) {
+    return x;
+}
+class Cell {
+    v;
+    constructor(v) {
+        this.v = v;
+    }
+}
+function told(o, by) {
+    switch (o.st.kind) {
+        case "c":
+            return;
+        default:
+            console.log(both(o.st, by).length, both(by, o.st).length);
+            o.to(by);
+            console.log(same(o.st), maybe(o.st), new Cell(o.st).v, structuredClone(o.st));
+    }
+}
+function toldOne(o, by) {
+    switch (o.st.kind) {
+        case "a": {
+            const [first, k] = [o.st, 1];
+            console.log(same(o.st).n + new Cell(o.st).v.n + both(o.st, o.st)[1].n + first.n + k);
+            o.to(by);
+            const [x, y] = [o.st, 1];
+            console.log(x, y, same(o.st), maybe(o.st), new Cell(o.st).v);
+        }
+    }
+}
+told(new Holder(), { kind: "c", l: [3] });
+toldOne(new Holder(), { kind: "b", s: "by" });

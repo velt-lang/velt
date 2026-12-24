@@ -7,3 +7,7 @@ xidle,xrun,!
 AA B1.0 3.0T 4.0null
 { kind: 'c', l: [ 2 ] }
 c{"kind":"c","l":[2]} n1
+2 2
+{ kind: 'c', l: [ 3 ] } { kind: 'c', l: [ 3 ] } { kind: 'c', l: [ 3 ] } { kind: 'c', l: [ 3 ] }
+5
+{ kind: 'b', s: 'by' } 1 { kind: 'b', s: 'by' } { kind: 'b', s: 'by' } { kind: 'b', s: 'by' }

@@ -190,3 +190,49 @@ function others(o: Holder): string {
 }
 
 console.log(changed(new Holder()), others(new Holder()));
+
+// Where the argument tells a type parameter, too, the field is read as it is.
+function same<T>(x: T): T {
+  return x;
+}
+
+function both<T>(a: T, b: T): T[] {
+  return [a, b];
+}
+
+function maybe<T>(x?: T): T | undefined {
+  return x;
+}
+
+class Cell<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+}
+
+function told(o: Holder, by: S): void {
+  switch (o.st.kind) {
+    case "c":
+      return;
+    default:
+      console.log(both(o.st, by).length, both(by, o.st).length);
+      o.to(by);
+      console.log(same(o.st), maybe(o.st), new Cell(o.st).v, structuredClone(o.st));
+  }
+}
+
+function toldOne(o: Holder, by: S): void {
+  switch (o.st.kind) {
+    case "a": {
+      const [first, k] = [o.st, 1];
+      console.log(same(o.st).n + new Cell(o.st).v.n + both(o.st, o.st)[1].n + first.n + k);
+      o.to(by);
+      const [x, y] = [o.st, 1];
+      console.log(x, y, same(o.st), maybe(o.st), new Cell(o.st).v);
+    }
+  }
+}
+
+told(new Holder(), { kind: "c", l: [3] });
+toldOne(new Holder(), { kind: "b", s: "by" });
