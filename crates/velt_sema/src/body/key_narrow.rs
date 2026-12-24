@@ -6,10 +6,31 @@
 //! dropped like `r.name`: assigning `r` or `r[k]`, or `delete r[k]`, drops it. A narrowed read
 //! is checked again where it happens (`UnwrapSome` of a value that is not a local), as for
 //! fields: a call in between may have deleted the key.
+//!
+//! So is an element with a literal index (`if (os[0].f !== null) os[0].f(7)`, #5604), `\0#` and the
+//! index. A method that moves or removes elements (`os.shift()`), and an assignment to an element
+//! whose index is no literal, drop it too: TypeScript goes on with what it tested, but the
+//! program may read another element then, whose `null` it prints or passes on as Node does.
 
 use velt_syntax::ast;
 
 use super::FnCx;
+
+/// What the path element of a literal index starts with.
+pub(super) const ELEMENT: &str = "\0#";
+
+/// The methods of an array that put other elements at its indexes.
+const MOVES_ELEMENTS: &[&str] = &[
+    "copyWithin",
+    "fill",
+    "pop",
+    "reverse",
+    "shift",
+    "sort",
+    "splice",
+    "truncate",
+    "unshift",
+];
 
 impl FnCx<'_, '_> {
     /// `object[k]` where `k` names a `const` local (in parentheses or not): the object and the
@@ -31,12 +52,21 @@ impl FnCx<'_, '_> {
             return None;
         }
         // A `const` holding one literal key is that key (`o[K]` reads as `o.k`, `member`).
-        if let Some(name) = self.single_key(index) {
+        if let Some(name) = self.path_key(index) {
             let span = index.span;
             return Some((object, ast::Ident { name, span }));
         }
         let prop = self.key_prop(index)?;
         Some((object, prop))
+    }
+
+    /// The one key `index` is: a string (`single_key`), or the text of an element's index (`p[0]`).
+    pub(crate) fn path_key(&mut self, index: &ast::Expr) -> Option<String> {
+        match &index.kind {
+            ast::ExprKind::Paren(inner) => self.path_key(inner),
+            ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(value.to_string()),
+            _ => self.single_key(index),
+        }
     }
 
     /// The path element of key `index` when it names a `const` local (`for (const k in r)`,
@@ -45,6 +75,14 @@ impl FnCx<'_, '_> {
         let mut inner = index;
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
+        }
+        if let ast::ExprKind::Lit(ast::Lit::Int {
+            value,
+            suffix: None,
+        }) = &inner.kind
+        {
+            let (name, span) = (format!("{ELEMENT}{value}"), index.span);
+            return Some(ast::Ident { name, span });
         }
         if !matches!(inner.kind, ast::ExprKind::Ident(_)) {
             return None;
@@ -57,5 +95,18 @@ impl FnCx<'_, '_> {
             name: format!("\0{}", l.0),
             span: index.span,
         })
+    }
+
+    /// After a call of `callee`: a method that moves the elements of its array drops what is known
+    /// of the elements read by literal indexes.
+    pub(crate) fn unnarrow_moved_elements(&mut self, callee: &ast::Expr) {
+        if self.f.field_tokens.is_empty() {
+            return;
+        }
+        if let ast::ExprKind::Member { object, prop, .. } = &callee.kind {
+            if MOVES_ELEMENTS.contains(&prop.name.as_str()) {
+                self.unnarrow_elements(object);
+            }
+        }
     }
 }

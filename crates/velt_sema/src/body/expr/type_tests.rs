@@ -291,7 +291,7 @@ impl FnCx<'_, '_> {
     /// (members a narrowing ruled out don't count).
     pub(super) fn primitive_member(&mut self, h: &hir::Expr) -> Option<TyId> {
         let members = self.cx.union_members(h.ty)?;
-        let allowed = self.narrowed_variants(h);
+        let allowed = self.typed_variants(h);
         let may_hold = |i: usize| allowed.as_ref().is_none_or(|vs| vs.contains(&(i as u32)));
         let members = members
             .into_iter()
@@ -341,6 +341,9 @@ impl FnCx<'_, '_> {
         if self.is_promise_ctor(ty) {
             return self.promise_test(s, span);
         }
+        if self.is_function_ctor(ty) {
+            return self.function_test(s, span);
+        }
         let Some(class) = self.instanceof_class(ty) else {
             return self.error_expr(span);
         };
@@ -369,7 +372,10 @@ impl FnCx<'_, '_> {
         }
         // A union with the traps' error-set variables is tested as written, the variables
         // assumed empty: when one is not, the program is checked again with its set.
-        let s = self.without_trap_vars(s);
+        let s = match self.object_test(class, s, span) {
+            Ok(test) => return test,
+            Err(s) => self.without_trap_vars(s),
+        };
         let sty = s.ty;
         let inner = self.cx.ty.core(sty).unwrap_or(sty);
         let candidates = self.cx.union_members(inner).unwrap_or_else(|| vec![inner]);

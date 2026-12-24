@@ -219,9 +219,14 @@ not a reason for another round.
   (`tests (<os>) / shard <i>/<n>`): one job builds every test binary and packs them
   (`cargo xtask check --part nextest --pack`, nextest's archive), and each shard runs every n-th
   test from it without building. The counts (`TEST_SHARDS` in
-  `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On macOS the unit tests are a job of their own
+  `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On Windows and macOS the unit tests are a job of their own
   (`unit tests`; `UNIT_APART` there), because building them doubles the build. Each test and golden shard runs the goldens and tests the change adds or edits first
   (`VELT_CHANGED_TESTS`, `crates/xtask/src/changed_first.rs`), and stops when one fails.
+- A pull request that selects every test of `veltc` (a change to a compiler crate or std) runs its
+  tests the same way on Linux: one build, then the shards of `crates/xtask/src/pr_shards.rs`
+  (`tests / shard <i>/<n>`), and a `steps` job for the doctests, `velt fmt`, std-lint and the changed
+  tests under load. In the one `test` job, which a smaller change keeps, they took 57 to 109
+  minutes. A failed shard stops nothing: the author sees every failure.
 - `ci.yml`'s scheduled run checks the whole gate on Windows and macOS once a day (without the
   WebAssembly goldens, which the nightly's `wasm-goldens` runs there), and opens or updates the
   issue "main fails on <OS>" when that fails or doesn't finish in its jobs' time limits, with the
@@ -304,7 +309,7 @@ not a reason for another round.
   `throws/`, the test or its programs (`pr-site-vars` in ci.yml, 4 shards of about 16
   minutes; the paths in pr-plan's step `site_vars`): a change there broke programs outside
   the sample on 12-15 to 12-17 (#5337). A pull request that selects every golden runs them in the queue's
-  Linux shards instead of the one `golden` job (`pr-golden`, crates/xtask/src/pr_golden.rs:
+  Linux shards instead of the one `golden` job (`pr-golden`, crates/xtask/src/pr_shards.rs:
   goldens, WebAssembly goldens and the whole comparison together ran past the job's 210 minutes,
   #4672), the comparison of every golden in three shards of its own (`--part identity`). The queue's `--full` plan knows no changes, and until 2026-11-23 it ran
   all of it whenever that code changed anywhere in the train, which a train of ten pull requests

@@ -7,7 +7,8 @@ mod test_dir;
 
 use std::collections::BTreeSet;
 
-/// Conversions to the type of the cast that makes a view, which copy their objects.
+/// Conversions to one type: a cast of the object, of an array and of a record with it, which make
+/// views, and of a parameter and an assignment, which copy it (#5908).
 const OTHERS: &str = "interface Helper { isServer: boolean; ctx?: { url: string } }
 interface P { h: Helper }
 const make = () => ({ h: { isServer: true, ctx: { url: \"/\" } }, z: 1 });
@@ -56,11 +57,17 @@ fn output_of(src: &str, views: bool) -> String {
 }
 
 #[test]
-fn only_the_cast_makes_a_view_of_its_type() {
+fn only_casts_make_views_of_their_type() {
     let (with, without) = (output_of(OTHERS, true), output_of(OTHERS, false));
-    let others = "element true\nvalue true\nparameter true\nassigned true\n";
-    assert_eq!(with, format!("cast false\n{others}"));
-    assert_eq!(without, format!("cast true\n{others}"));
+    let others = "parameter true\nassigned true\n";
+    assert_eq!(
+        with,
+        format!("cast false\nelement false\nvalue false\n{others}")
+    );
+    assert_eq!(
+        without,
+        format!("cast true\nelement true\nvalue true\n{others}")
+    );
 }
 
 /// The VIR of the golden `lang/<name>`, with or without views.
@@ -99,8 +106,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_any_delete",
         "object_view_refused_any_held",
         "object_view_refused_class_delete",
-        "object_view_refused_class_enum",
-        "object_view_refused_class_literal",
         "object_view_refused_class_throws",
         "object_view_refused_delete",
         "object_view_refused_fn",
@@ -208,5 +213,110 @@ fn plain_objects_beside_a_view_are_written_without_any() {
     assert!(
         called.iter().any(|c| c.contains("strPushText")),
         "{called:?}"
+    );
+}
+
+/// Reads the elements of cast arrays, also through fields and callbacks, and writes other objects
+/// of their type: a parameter's, those a class, an object, an array and a `Map` hold beside them,
+/// a callback's, and those of helpers and of a generic class used for both.
+const READS: &str = r#"interface User { name: string; age: number }
+class Store {
+  list: User[] = [];
+  users: User[] = [];
+  me: User = { name: "me", age: 0 };
+  bump(): void {
+    for (const u of this.list) u.age += 1;
+    this.me.age += 1;
+  }
+  load(from: any): void {
+    this.users = from.rows as User[];
+  }
+}
+const rows: { name: string; age: number; id: number }[] = [{ name: "a", age: 41, id: 1 }];
+const db: any = { rows };
+function birthday(u: User): void {
+  u.age++;
+}
+function older(us: User[]): number {
+  let n = 0;
+  for (const u of us) if (u.age > 40) n += u.name.length;
+  return n;
+}
+const me: User = { name: "me", age: 1 };
+me.age = 2;
+birthday(me);
+const store = new Store();
+store.list.push(me);
+store.bump();
+rows[0].age = 42;
+store.load(db);
+const state = { users: db.rows as User[], me };
+state.me.age = 7;
+const mine: User[] = [{ name: "m", age: 1 }];
+mine[0].age = 5;
+mine.push({ name: "n", age: 2 });
+mine.forEach((m) => {
+  m.age++;
+});
+const byName = new Map<string, User>();
+byName.set("a", mine[0]);
+byName.get("a")!.age = 9;
+const total = (us: User[]) => us.map((u) => u.age).reduce((a, b) => a + b, 0);
+console.log(total(store.users) + total(state.users) + total(mine));
+function each<T>(xs: T[], f: (x: T) => void): void {
+  for (const x of xs) f(x);
+}
+function first<T>(xs: T[]): T {
+  return xs[0];
+}
+class Repo<T> {
+  private items: T[] = [];
+  load(xs: T[]): void {
+    this.items = xs;
+  }
+  each(f: (x: T) => void): void {
+    this.items.forEach((x) => f(x));
+  }
+  get(i: number): T {
+    return this.items[i];
+  }
+}
+let sum = 0;
+each(db.rows as User[], (u) => {
+  sum += u.age;
+});
+each(mine, (m) => {
+  m.age++;
+});
+first(mine).age = first(db.rows as User[]).age;
+const people = new Repo<User>();
+people.load(db.rows as User[]);
+people.each((u) => {
+  sum += u.age;
+});
+const drafts = new Repo<User>();
+drafts.load(mine);
+drafts.get(0).age = 3;
+console.log(sum);
+console.log(older(db.rows as User[]), (db.rows as User[])[0].age, me.age);
+"#;
+
+/// A view of an element is slower to read than a copy, so a program that writes none makes none
+/// (#5879), and one that writes one does.
+#[test]
+fn elements_are_views_only_where_a_write_may_reach_one() {
+    let (with, without) = (
+        vir_of_source("reads", READS, true),
+        vir_of_source("reads", READS, false),
+    );
+    assert!(
+        with == without,
+        "the reads differ from themselves without views"
+    );
+    let writes = format!("{READS}birthday((db.rows as User[])[0]);\n");
+    let with = vir_of_source("writes", &writes, true);
+    assert!(
+        with.contains("proxyView"),
+        "a write of an element needs a view"
     );
 }

@@ -216,9 +216,11 @@ impl FnCx<'_, '_> {
 
     /// Does iterator type `t` (an `Iterator<T>` when `iface` is `"Iterator"`) produce promises?
     fn yields_promises(&mut self, t: TyId, iface: &str) -> bool {
-        self.iface_args(t, iface)
-            .and_then(|a| a.first().copied())
-            .is_some_and(|v| matches!(self.cx.ty.kind(v), TyKind::Promise(..)))
+        let Some(v) = (self.iface_args(t, iface)).and_then(|a| a.first().copied()) else {
+            return false;
+        };
+        matches!(self.cx.ty.kind(v), TyKind::Promise(..))
+            || self.awaited_union(v, Span::DUMMY).is_some()
     }
 
     /// A direct call of a (sync) generator function or method (`gen(a)`, `obj.items()`, or a
@@ -379,10 +381,11 @@ impl FnCx<'_, '_> {
         self.pop_scope();
     }
 
-    /// Under `for await` over a sync source, `await value` when it is a promise.
+    /// Under `for await` over a sync source, `await value` when it is a promise, or may be one.
     fn await_each(&mut self, value: hir::Expr, p: &ForOfParts<'_>) -> hir::Expr {
         match self.cx.ty.kind(value.ty).clone() {
             TyKind::Promise(t, _) if p.await_each => self.await_hir(value, t),
+            _ if p.await_each => self.await_maybe_promise(value),
             _ => value,
         }
     }

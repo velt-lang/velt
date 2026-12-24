@@ -97,6 +97,10 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let std = self.cx.scopes[self.module].is_std;
+        use hir::Intrinsic as I;
+        if matches!(i, I::AnyGet | I::AnyIndex | I::AnySet | I::AnySetIndex) {
+            self.f.any_reads += 1;
+        }
         if i == hir::Intrinsic::AnyGet {
             match args.get(1).map(|k| &k.kind) {
                 Some(H::Lit(hir::Lit::Str(name))) => self.note_named_read(&name.clone()),
@@ -161,9 +165,10 @@ impl FnCx<'_, '_> {
     /// as an `any`'s member does, so a caller's `catch` takes a trap's error as in JavaScript
     /// (#4396). Nothing in a program that makes no proxy, or whose traps throw nothing.
     ///
-    /// What a closure throws must fit the function type it is checked against, which a
-    /// callback's (a `then` handler, a `sort` comparator) doesn't allow: in one, the read throws
-    /// only to a `catch` of its body (`Frame::proxy_kept`), as a call through `any` does.
+    /// What a closure throws must fit the function type it is checked against. One written
+    /// without `throws` takes the error (#5474); one that can't (a `sort` comparator, a type whose
+    /// `throws` names others) leaves it to a `catch` of the body (`Frame::proxy_kept`), as it does
+    /// one of a call through `any`.
     /// Elsewhere the trap's error ends the process as uncaught, as before (velt_vir
     /// `trap_error_goes` keeps the glue). Neither in code a generator wrote (a JSON writer of the
     /// type), whose declaration lists what it throws.
@@ -172,19 +177,7 @@ impl FnCx<'_, '_> {
     /// (a function reading a field passed where a function type allows no throw) checks the
     /// program again without them (`Ctx::without_proxy_fields`).
     pub(crate) fn proxy_field_src(&mut self, t: hir::TyId, write: bool, span: Span) {
-        let m = self.module;
-        if self.cx.fn_sites.seeds.proxy_fields_off || self.cx.scopes[m].is_std {
-            return;
-        }
-        if self.f.proxy_kept && self.f.catch_depth == 0 {
-            return;
-        }
-        // In a function refused as a value, a read in a `catch` of its own still counts: the
-        // error goes to that `catch`, not out of the function (`throws::proxy_field_fns`).
-        if self.f.catch_depth == 0 && self.proxy_fields_off_here() {
-            return;
-        }
-        if self.cx.is_generated_module(m) || !self.program_has_traps() {
+        if !self.proxy_errors_count() || !self.program_has_traps() {
             return;
         }
         // A type parameter's value whose field is read (`T extends { name: string }`) may be one
@@ -204,6 +197,24 @@ impl FnCx<'_, '_> {
         if !write || self.f.update_target {
             self.proxy_trap_src(hir::Intrinsic::AnyGet, span);
         }
+    }
+
+    /// Does what a proxy's traps throw here count as thrown by the body ([`Self::proxy_field_src`])?
+    /// Else it ends the process as uncaught.
+    pub(super) fn proxy_errors_count(&mut self) -> bool {
+        let m = self.module;
+        if self.cx.fn_sites.seeds.proxy_fields_off || self.cx.scopes[m].is_std {
+            return false;
+        }
+        if self.f.proxy_kept && self.f.catch_depth == 0 {
+            return false;
+        }
+        // In a function refused as a value, a read in a `catch` of its own still counts: the
+        // error goes to that `catch`, not out of the function (`throws::proxy_field_fns`).
+        if self.f.catch_depth == 0 && self.proxy_fields_off_here() {
+            return false;
+        }
+        !self.cx.is_generated_module(m)
     }
 
     /// Is `d` the prelude's `Proxy` class, used outside the standard library?
@@ -579,39 +590,6 @@ impl FnCx<'_, '_> {
         self.with_temp("<operand>", h, e.span, span, f)
     }
 
-    /// `{ ...e }` of a value of type `t` that may be a typed proxy: `proxySpreadCheck(e)`. A
-    /// value whose type holds a lock cannot convert to `any` (`coerce_dynamic`), so for one
-    /// only a typed proxy (or a view) is converted, under the test of its tag:
-    /// `if (IsTypedProxy(e)) proxySpreadCheck(e)`. Its fields are its traps' or the viewed
-    /// object's, which no lock guards.
-    pub(super) fn proxy_spread_check(&mut self, e: &ast::Expr, t: hir::TyId) -> hir::Expr {
-        let hook = |e: ast::Expr| hooks::proxy_spread_check(ty::Any::of(e));
-        let (Some(any), true) = (self.any_ty(), self.cx.holds_lock(t)) else {
-            return hook(e.clone()).check(self, e.span);
-        };
-        let span = e.span;
-        let x = self.expr(e, None, crate::body::Want::Borrow);
-        let cond = self.intrinsic(
-            hir::Intrinsic::IsTypedProxy,
-            vec![x],
-            self.cx.ty.bool_,
-            span,
-        );
-        let x = self.expr(e, None, crate::body::Want::Borrow);
-        let x = self.share_if_place(x);
-        let Ok(boxed) = self.box_value_dynamic(x, any, crate::any::Dynamic::Any) else {
-            return hook(e.clone()).check(self, span);
-        };
-        let unit = self.cx.ty.unit;
-        let then = hooks::proxy_spread_check(ty::Any::of(boxed)).emit(self, unit, span);
-        let kind = H::If {
-            cond: Box::new(cond),
-            then: Box::new(then),
-            els: Box::new(self.unit_expr(span)),
-        };
-        self.mk(kind, unit, span)
-    }
-
     /// `delete obj.k` / `delete obj[k]` where `obj` is an `any` or `object`: std's
     /// `anyDeleteFault(obj, key)` (a proxy runs its `deleteProperty` trap), whose refusal is
     /// Node's `TypeError` as a runtime fault. `None` when `obj` is not dynamic. In a program that
@@ -680,114 +658,5 @@ impl FnCx<'_, '_> {
         };
         let h = call.check(self, span);
         Some(self.throw_message(h, span))
-    }
-
-    /// `key in obj` where `obj` is an `any`: `Intrinsic::AnyHas` (a proxy runs its `has`
-    /// trap). `None` when `obj` is not dynamic. The key is evaluated first, as in JavaScript.
-    pub(crate) fn dynamic_in(
-        &mut self,
-        lhs: &ast::Expr,
-        rhs: &ast::Expr,
-        span: Span,
-    ) -> Option<hir::Expr> {
-        let t = self.trial_expr(rhs).ty;
-        let dynamic = self.cx.dynamic(t)?;
-        // A symbol constant (`KEY in o`) names the member it keys; a proxy's `has` trap sees the
-        // symbol itself.
-        if dynamic == crate::any::Dynamic::Any && self.uses_proxy() {
-            if let Some(name) = self.symbol_key_of(lhs) {
-                self.note_dyn_members();
-                let name = super::setters::synth(ast::ExprKind::Lit(ast::Lit::Str(name)), lhs.span);
-                let (o, k) = (ty::Any::of(rhs.clone()), ty::Symbol::of(lhs.clone()));
-                let call = hooks::any_has_sym(o, ty::Str::of(name), k);
-                return Some(call.check(self, span));
-            }
-        }
-        let k = match self.symbol_key_of(lhs) {
-            Some(name) => self.str_lit(&name, lhs.span),
-            None => self.expr(lhs, None, crate::body::Want::Borrow),
-        };
-        let mut obj = self.expr(rhs, None, crate::body::Want::Borrow);
-        if dynamic == crate::any::Dynamic::Unknown {
-            self.unknown_use_error(rhs.span);
-            return Some(self.error_expr(span));
-        }
-        if self.cx.ty.is_bottom(k.ty) {
-            return Some(self.bottom_operand(vec![], k, span));
-        }
-        if self.cx.ty.is_bottom(obj.ty) {
-            return Some(self.bottom_operand(vec![k], obj, span));
-        }
-        crate::body::places::set_place_mode(&mut obj, hir::UseMode::Borrow);
-        Some(self.any_has(obj, k, lhs.span, span))
-    }
-
-    /// `key in obj` where `obj`'s type is known only per instantiation (`T`, `T & object`,
-    /// issue #1212): `Intrinsic::AnyHas` on the value boxed as an `any`. `None` for any other
-    /// `obj`.
-    pub(crate) fn generic_in(
-        &mut self,
-        lhs: &ast::Expr,
-        rhs: &ast::Expr,
-        span: Span,
-    ) -> Option<hir::Expr> {
-        let t = self.trial_expr(rhs).ty;
-        if !self.per_instance(t) {
-            return None;
-        }
-        let k = match self.symbol_key_of(lhs) {
-            Some(name) => self.str_lit(&name, lhs.span),
-            None => self.expr(lhs, None, crate::body::Want::Borrow),
-        };
-        let obj = self.expr(rhs, None, crate::body::Want::Borrow);
-        if self.cx.ty.is_bottom(k.ty) {
-            return Some(self.bottom_operand(vec![], k, span));
-        }
-        if self.cx.ty.is_bottom(obj.ty) {
-            return Some(self.bottom_operand(vec![k], obj, span));
-        }
-        let obj = match self.generic_as_any(obj) {
-            Ok(boxed) => boxed,
-            Err(_) => return Some(self.error_expr(span)),
-        };
-        Some(self.any_has(obj, k, lhs.span, span))
-    }
-
-    /// `k in obj` of a checked key and `any` (`Intrinsic::AnyHas`).
-    pub(super) fn any_has(
-        &mut self,
-        obj: hir::Expr,
-        k: hir::Expr,
-        key_span: Span,
-        span: Span,
-    ) -> hir::Expr {
-        self.note_dyn_members();
-        let str_ = self.cx.ty.str_;
-        let kt = self.cx.widened(k.ty);
-        let kty_of_key = k.ty;
-        let k = if kt == str_ {
-            self.coerce(k, str_)
-        } else if self.cx.dynamic(k.ty).is_some()
-            || self.cx.ty.is_numeric(kt)
-            || self.string_or_symbol(k.ty)
-            || (self.uses_proxy() && self.symbolic_key_type(k.ty))
-        {
-            self.coerce(k, obj.ty)
-        } else {
-            let tn = self.cx.display(k.ty);
-            self.cx.error(
-                Diagnostic::error(
-                    format!("`in` with a `{tn}` key on an `any` is not supported yet (#823)"),
-                    key_span,
-                )
-                .with_note("use a `string` or `number` key"),
-            );
-            return self.error_expr(span);
-        };
-        let b = self.cx.ty.bool_;
-        if self.uses_proxy() && self.symbolic_key_type(kty_of_key) {
-            return hooks::any_has_key(ty::Any::of(obj), ty::Any::of(k)).emit(self, b, span);
-        }
-        self.any_op(hir::Intrinsic::AnyHas, vec![obj, k], b, span)
     }
 }

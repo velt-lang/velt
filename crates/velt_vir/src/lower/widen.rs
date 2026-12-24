@@ -9,7 +9,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower};
-use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// Convert the owned error value `v` of concrete type `from` into type `to`; the result is
@@ -47,7 +47,7 @@ impl FnLower<'_, '_> {
         // conversion to `any` is (`throw(e: any)` of a generator, a `try` that throws an
         // `AppErr` and an `any`).
         if self.cx.is_dynamic(to) && !self.cx.is_dynamic(from) {
-            if let Some(i) = self.cx.hir.any_impl {
+            if let Some(i) = self.cx.hir.any_impl() {
                 // Owned by the caller: not a temporary of the statement. An error sema would
                 // unpack on its way into `any` (the `LoadError | null` of a promise one
                 // `reject(null)` also rejects) is its payload or its `null`, as an `any` assigned
@@ -248,18 +248,16 @@ impl FnLower<'_, '_> {
 
 impl FnLower<'_, '_> {
     /// The `any` error `v` of calls through `any`, leaving for error type `to`, which does not
-    /// hold `any` (velt_sema `any_call_report`): an object of a class `to` holds (a callee's own
-    /// error, in a union with the `any`) as that member of `to`; any other value is reported as
-    /// uncaught here, as in a program whose calls through `any` throw nothing.
+    /// hold `any` (velt_sema `any_call_report`): an object of a class `to` holds, or a value of
+    /// another of its types (a callee's own error, in a union with the `any`, or what a proxy's
+    /// trap throws), as that member of `to`; any other value is reported as uncaught here, as in
+    /// a program whose calls through `any` throw nothing. velt_sema `any_error_sorted` names the
+    /// types told apart here.
     pub(super) fn any_error_into(&mut self, v: Operand, to: TyId) -> Operand {
         let any = self.cx.any_ty();
-        let mut classes = vec![];
+        let (mut classes, mut values) = (vec![], vec![]);
         self.error_classes(to, &mut classes);
-        // What a proxy's trap throws may be any value (`throw "text"`): as the member of its type.
-        let mut values = vec![];
-        if self.cx.hir.proxy_field_errors {
-            self.error_values(to, &mut values);
-        }
+        self.error_values(to, &mut values);
         if classes.is_empty() && values.is_empty() {
             self.uncaught_error(v, any);
             return unit();
@@ -286,10 +284,7 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
         }
         for t in values {
-            let hit = self.any_holds_own(&Place::local(src), any, t);
-            let (yes, no) = (self.new_block(), self.new_block());
-            self.branch(hit, yes, no);
-            self.switch_to(yes);
+            let no = self.any_holds_value(&Place::local(src), any, t);
             let v = self.any_unbox(&Place::local(src), any, t);
             let w = self.widen_error(v, t, to);
             self.assign(Place::local(dst), Rvalue::Use(w));
@@ -301,17 +296,82 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(dst))
     }
 
-    /// The strings, numbers and booleans error type `t` holds: itself, or its union's members.
+    /// Goes on where the `any` at `p` (of type `any`) holds a `t` as it is ([`error_values`]'s
+    /// types), so that `any_unbox` takes it out; the block returned is the one it doesn't in.
+    ///
+    /// [`error_values`]: Self::error_values
+    fn any_holds_value(&mut self, p: &Place, any: TyId, t: TyId) -> BlockId {
+        let (no, held) = (self.new_block(), self.new_block());
+        let Some(d) = self.any_unboxes_enum(t) else {
+            let hit = self.any_holds_own(p, any, t);
+            self.branch(hit, held, no);
+            self.switch_to(held);
+            return no;
+        };
+        // An enum's member is boxed as its string or number (any_enum.rs).
+        let (num, str_) = (
+            self.cx.intern(TyKind::Float(velt_sema::hir::FloatTy::F64)),
+            self.cx.str_ty(),
+        );
+        let members: Vec<(i64, Option<String>)> = (self.cx.enum_def(d).variants.iter())
+            .map(|m| (m.discriminant, m.str_value.clone()))
+            .collect();
+        for (of, text) in [(str_, true), (num, false)] {
+            let (is, other) = (self.new_block(), self.new_block());
+            let hit = self.any_holds_own(p, any, of);
+            self.branch(hit, is, other);
+            self.switch_to(is);
+            let data = Operand::Copy(proj(p, Proj::Field(0)));
+            for (disc, s) in members.iter().filter(|m| m.1.is_some() == text) {
+                let eq = match s {
+                    Some(s) => {
+                        let lit = self.str_lit(s);
+                        let at = self.operand_addr(lit, Ty::Agg(crate::vir::STR_AGG));
+                        self.str_eq(data.clone(), at)
+                    }
+                    None => {
+                        let shared = self.share_value(Operand::Copy(p.clone()), any);
+                        let avt = self.cx.ty(any);
+                        let shared = Place::local(self.copy_to_temp(shared, avt));
+                        let n = self.any_unbox(&shared, any, num);
+                        let value = Operand::Const(vir::Const::Float(*disc as f64), Ty::F64);
+                        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, n, value))
+                    }
+                };
+                let next = self.new_block();
+                self.branch(eq, held, next);
+                self.switch_to(next);
+            }
+            self.goto(no);
+            self.switch_to(other);
+        }
+        self.goto(no);
+        self.switch_to(held);
+        no
+    }
+
+    /// The types error type `t` holds whose values are no objects of a class without type
+    /// arguments: itself, or its union's members. An `any` holding one of a generic class or an
+    /// object type has that very type's table.
     fn error_values(&mut self, t: TyId, out: &mut Vec<TyId>) {
         if self.cx.is_union(t) {
             for k in 0..self.union_len(t) {
                 let m = self.cx.variant_tys(t, k)[0];
                 self.error_values(m, out);
             }
-        } else if matches!(
-            self.cx.kind(t),
-            TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
-        ) {
+            return;
+        }
+        let value = match self.cx.kind(t) {
+            TyKind::Str
+            | TyKind::Bool
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Array(_)
+            | TyKind::Tuple(_) => true,
+            TyKind::Adt(_, args) => !self.cx.is_class(t) || !args.is_empty(),
+            _ => false,
+        };
+        if value {
             out.push(t);
         }
     }
@@ -324,7 +384,10 @@ impl FnLower<'_, '_> {
                 self.error_classes(m, out);
             }
         } else if self.cx.is_class(t) {
-            out.push(t);
+            // A generic class's objects don't hold its type arguments (`error_values`).
+            if matches!(self.cx.kind(t), TyKind::Adt(_, args) if args.is_empty()) {
+                out.push(t);
+            }
         }
     }
 }

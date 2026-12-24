@@ -258,12 +258,13 @@ impl FnLower<'_, '_> {
                 };
                 let v = self.maybe_transfer(v, a.ty);
                 let tmp = Place::local(self.copy_to_temp(v, t));
-                if mode == PassMode::Owned {
+                // Also a copy with a counted tuple in it, whose share the state holds.
+                if mode == PassMode::Owned || self.needs_drop(a.ty) {
                     self.pending_owned(tmp.clone(), a.ty, later, pending);
                 }
                 Some(Operand::Copy(tmp))
             }
-            (_, PassMode::Owned) => {
+            (_, m) if m == PassMode::Owned || m == PassMode::Copy && self.needs_drop(a.ty) => {
                 let v = match shared {
                     true => self.consume_shared(a),
                     false => {
@@ -552,7 +553,7 @@ impl super::super::Cx<'_> {
     pub(in crate::lower) fn tla_mark(&mut self) -> Option<DefId> {
         let hir = self.hir;
         *self.tla_mark.get_or_insert_with(|| {
-            (0..hir.defs.len() as u32)
+            (0..hir.all_defs().len() as u32)
                 .map(DefId)
                 .find(|&d| matches!(hir.def(d), hir::Def::Fn(f) if f.name == TLA_MARK))
         })
