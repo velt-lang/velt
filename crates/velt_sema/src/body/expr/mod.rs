@@ -179,6 +179,7 @@ mod generic_conversions;
 mod generic_member;
 mod generic_spread;
 mod generic_values;
+mod getter_only;
 mod guard_callback;
 mod hand_back;
 mod held_order;
