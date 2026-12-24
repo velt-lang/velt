@@ -88,6 +88,8 @@ pub(crate) enum Handle {
     Texture2d,
     /// An image of `F32` colours that is only written.
     Writable2d,
+    /// Six images of `F32` colours, read by a direction.
+    Cube,
     /// An image of depths, an `F32` for each pixel, that is only read.
     Depth2d,
     /// The same with several for each pixel.
@@ -102,7 +104,8 @@ pub(crate) enum Handle {
 /// What is read of a texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TextureOp {
-    /// Of a place (`Vec(2)`) and a level (`F32`), through a sampler: the colour, a `Vec(4)`.
+    /// Of a place (`Vec(2)`; a direction, a `Vec(3)`, of a cube) and a level (`F32`), through a
+    /// sampler: the colour, a `Vec(4)`.
     SampleLevel,
     /// Of a place, through a sampler, at the level that fits how it moves between neighbouring pixels
     /// ([`super::level`]): the colour.
