@@ -1,0 +1,37 @@
+// The type of what a timer function returns, in a program that starts no such timer: in a function
+// nothing calls, a class's field, a type alias and an option (#6742).
+function stopIt(t: ReturnType<typeof setTimeout>): void {
+  clearTimeout(t);
+}
+
+function stopEach(ts: ReturnType<typeof setInterval>[]): number {
+  for (const t of ts) {
+    clearInterval(t);
+  }
+  return ts.length;
+}
+
+type Soon = ReturnType<typeof setImmediate>;
+
+function drop(t: Soon | undefined): string {
+  if (t !== undefined) {
+    clearImmediate(t);
+    return "cleared";
+  }
+  return "none";
+}
+
+class Debounced {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  cancel(): boolean {
+    if (this.timer === null) {
+      return false;
+    }
+    clearTimeout(this.timer);
+    this.timer = null;
+    return true;
+  }
+}
+
+console.log(stopEach([]), drop(undefined), new Debounced().cancel());
