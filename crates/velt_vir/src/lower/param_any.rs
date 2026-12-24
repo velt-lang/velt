@@ -205,8 +205,45 @@ impl FnLower<'_, '_> {
     /// says so. `None` when the box must be asked.
     pub(super) fn promise_folded(&mut self, a: &hir::Expr) -> Option<bool> {
         let t = self.sub(boxed_local(a)?.ty);
+        self.folded_over(t, &mut |lw, t| {
+            Some(matches!(lw.cx.kind(t), TyKind::Promise(..)))
+        })
+    }
+
+    /// The answer of `each`, a test of an object, for every value of the concrete type `t`: of all
+    /// members of a union, and of an option's payload (nothing is no object, so only `false` holds
+    /// for that too). `None` where a value decides it, as one held in an `any` or an interface.
+    fn folded_over(
+        &mut self,
+        t: TyId,
+        each: &mut dyn FnMut(&mut Self, TyId) -> Option<bool>,
+    ) -> Option<bool> {
+        if let TyKind::Option(inner, _) = self.cx.kind(t) {
+            let payload = self.folded_over(inner, each)?;
+            return (!payload).then_some(false);
+        }
+        if self.cx.is_union(t) {
+            let members = self.union_members(t);
+            // A literal member has no payload (`B | "none"`): it is no object.
+            let literals = match self.cx.kind(t) {
+                TyKind::Adt(d, _) => self.cx.enum_def(d).variants.len() > members.len(),
+                _ => return None,
+            };
+            let mut answer = literals.then_some(false);
+            for m in members {
+                let of = self.folded_over(m, each)?;
+                if answer.is_some_and(|a| a != of) {
+                    return None;
+                }
+                answer = Some(of);
+            }
+            return answer;
+        }
+        if matches!(self.cx.kind(t), TyKind::Never) {
+            return Some(false);
+        }
         self.static_typeof(t)?;
-        Some(matches!(self.cx.kind(t), TyKind::Promise(..)))
+        each(self, t)
     }
 
     /// [`promise_folded`](Self::promise_folded) of `x instanceof C` (`match (x) { InstanceOf(C)
@@ -237,18 +274,19 @@ impl FnLower<'_, '_> {
             _ => vec![class(&yes.pat)?],
         };
         let t = self.sub(local.ty);
-        self.static_typeof(t)?;
-        let TyKind::Adt(own, _) = self.cx.kind(t) else {
-            return Some(false);
-        };
-        if !self.cx.is_class(t) {
-            return Some(false);
-        }
-        if (classes.iter()).any(|&c| c == own || self.cx.extends(own, c)) {
-            return Some(true);
-        }
-        let maybe = classes.iter().any(|&c| self.cx.extends(c, own));
-        (!maybe).then_some(false)
+        self.folded_over(t, &mut |lw, t| {
+            let TyKind::Adt(own, _) = lw.cx.kind(t) else {
+                return Some(false);
+            };
+            if !lw.cx.is_class(t) {
+                return Some(false);
+            }
+            if (classes.iter()).any(|&c| c == own || lw.cx.extends(own, c)) {
+                return Some(true);
+            }
+            let maybe = classes.iter().any(|&c| lw.cx.extends(c, own));
+            (!maybe).then_some(false)
+        })
     }
 
     /// The `typeof` of every value of the concrete type `t`, if the type fixes it.

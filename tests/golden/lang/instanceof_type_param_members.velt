@@ -228,3 +228,18 @@ class Big<T> extends Box<T> {}
   }
   console.log(o<number>(new Sub()), o<Sub | number>(new Sub()), o<A | number>(a), o<number>(3));
 }
+{
+  // An instantiation that is a union or may be missing: some of its values are instances.
+  function hits<T>(xs: (T | C1)[]): string {
+    return xs.map((x) => (x instanceof A ? `A${x.x}` : x instanceof C1 ? "C1" : "-")).join(" ");
+  }
+  class C1 {
+    q = 1;
+  }
+  const v = [new A(), new C1()];
+  const none: A | "none" = Math.abs(1) > 0 ? "none" : new A();
+  console.log(hits<A | "none">([v[0] as A, none, v[1] as C1]), hits<A | null>([v[0] as A, null]));
+  console.log(hits<number | undefined>([1, undefined, new C1()]), hits<string | number>(["s", 1]));
+  console.log(hits<Sub | null>([new Sub(), null]), hits<A | Sub>([v[0] as A, new Sub()]));
+  console.log(hits<A | B | undefined>([v[0] as A, new B(), undefined]));
+}
