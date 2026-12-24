@@ -365,6 +365,7 @@ export function arrayViewSyncSet<T>(v: ArrayView<T>, i: usize) {
  * element, which stands for the others until a read brings one up to date. `false` when it holds
  * none yet to grow with.
  */
+@inline("always")
 function mirrorReaches<T>(v: ArrayView<T>, i: usize): bool {
   const seen = v.seen;
   const n = v.target.length as number;
