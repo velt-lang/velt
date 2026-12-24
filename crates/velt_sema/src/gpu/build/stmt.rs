@@ -218,6 +218,9 @@ impl Builder<'_, '_> {
         match (self.cx.ty.kind(t), init) {
             (TyKind::Error, _) => Reported,
             (TyKind::Float(FloatTy::F64), Some(i)) if self.uses_wide_run(i) => self.refuse_value(i),
+            (TyKind::Float(FloatTy::F64), Some(i)) if !made_up && self.gives_number(i) => {
+                self.refuse_value(i)
+            }
             (TyKind::Float(FloatTy::F64), init) if !made_up => {
                 let name = &local.name;
                 let word = if local.mutable { "let" } else { "const" };
@@ -258,6 +261,9 @@ impl Builder<'_, '_> {
 
     /// `let [a, b] = [x, y]`: a variable for each, all values evaluated first.
     fn declare_parts(&mut self, pat: &hir::Pat, init: &hir::Expr) -> R<()> {
+        if let PatKind::Adt { fields } = &pat.kind {
+            return self.declare_fields(fields, init);
+        }
         let (PatKind::Tuple(pats), H::Tuple(inits)) = (&pat.kind, &init.kind) else {
             return Err(self.refuse_value(init));
         };
