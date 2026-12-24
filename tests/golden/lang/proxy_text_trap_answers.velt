@@ -1,0 +1,22 @@
+// A `get` trap that answers `toString` itself, of a proxy typed as a base class without one, stops
+// the program, as with a proxy typed as the class (#823, #6073): Node prints "trap".
+class A {
+  k = 1;
+}
+
+class B extends A {
+  n = 7;
+  toString(): string {
+    return "b" + this.n;
+  }
+}
+
+const p: A = new Proxy(new B() as any, {
+  get(t: any, k: any): any {
+    if (k === "toString") {
+      return () => "trap";
+    }
+    return t[k];
+  },
+});
+console.log(`${p}`);
