@@ -1,0 +1,81 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// Functions `main` starts and doesn't await, waiting in `Promise.all`, `race`, `any` or `allSettled`
+// for promises nobody can settle, are given up with what they hold, as JavaScript collects them,
+// while `main` goes on. Joins that can still settle do.
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function soon(v: number): Promise<number> {
+  await sleep(1);
+  return v;
+}
+
+async function settled(): Promise<void> {
+  await Promise.allSettled([never(), soon(1), never()]);
+}
+
+async function any(): Promise<void> {
+  await Promise.any([never(), never()]);
+}
+
+async function array(): Promise<void> {
+  const ps = [never(), soon(1), one(never())];
+  await Promise.all(ps);
+}
+
+async function copy(): Promise<void> {
+  const ps = [never(), one(never())];
+  await Promise.all(ps.slice());
+}
+
+async function race(): Promise<void> {
+  const ps = [one(never()), one(never())];
+  await Promise.race(ps);
+}
+
+async function inner(): Promise<void> {
+  await Promise.all([Promise.all([never(), soon(1)])]);
+}
+
+async function chain(): Promise<void> {
+  const p = Promise.all([one(never())]).then((v) => v.length);
+  await Promise.all([p, soon(1)]);
+}
+
+// The same shapes, which settle after a while.
+async function late(): Promise<void> {
+  const rejects = async (): Promise<number> => {
+    await sleep(3);
+    throw new Error("no");
+  };
+  const ps = [one(soon(1)), soon(2), one(one(soon(3)))];
+  const copied = ps.slice();
+  console.log(await Promise.all(ps), await Promise.race(copied));
+  console.log((await Promise.allSettled([one(soon(4)), rejects()])).map((r) => r.status));
+  console.log(await Promise.any([never(), rejects(), one(soon(5))]));
+  console.log(await Promise.all([Promise.all([one(soon(6)), soon(7)]), Promise.all([soon(8)])]));
+  console.log(await Promise.race([one(never()), one(soon(9))]));
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    void settled();
+    void any();
+    void array();
+    void copy();
+    void race();
+    void inner();
+    void chain();
+  }
+  await sleep(5);
+  await late();
+  console.log("done");
+}
+
+await main();
