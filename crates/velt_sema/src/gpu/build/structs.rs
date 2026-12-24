@@ -81,7 +81,7 @@ impl Builder<'_, '_> {
             return Ok(());
         };
         let params: Vec<(TyId, Span)> = (def.params.iter())
-            .filter(|p| !self.is_array(p.ty))
+            .filter(|p| !self.is_bound(p.ty))
             .map(|p| (p.ty, def.body.locals[p.local.0 as usize].span))
             .collect();
         let mut done = Ok(());
@@ -160,7 +160,7 @@ impl Builder<'_, '_> {
     fn field_of(&self, base: Expr, ty: Ty, index: u32) -> Val {
         let s = match ty {
             Ty::Struct(s) => s,
-            Ty::Vec(_) => return self.part(base, index),
+            Ty::Vec(_) | Ty::Ints(_) => return self.part(base, index),
             Ty::Mat(n) => return super::vectors::column(base, n, index),
             _ => unreachable!("ICE: a field of a number"),
         };

@@ -4,6 +4,7 @@
 use velt_common::{std_hook, std_item, Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::ir::Handle;
 use crate::ctx::{Ctx, Item};
 use crate::defs::FnKind;
 use crate::hir::{DecoratorTarget, DefId, IntTy, TyKind};
@@ -43,6 +44,27 @@ pub(crate) fn vector_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
     ];
     let defs = types.into_iter().filter_map(|(t, n)| match cx.std_def(t) {
         Some(Item::Def(d)) => Some((d, n)),
+        _ => None,
+    });
+    defs.collect()
+}
+
+/// velt/gpu's vector of `i32`s and its number of parts, when the program loads it.
+pub(crate) fn ints_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+    match cx.std_def(std_item!(gpu_vec2i, "Vec2i")) {
+        Some(Item::Def(d)) => vec![(d, 2)],
+        _ => vec![],
+    }
+}
+
+/// velt/gpu's texture and sampler, when the program loads them.
+pub(crate) fn handle_roles(cx: &Ctx) -> Vec<(DefId, Handle)> {
+    let types = [
+        (std_item!(gpu_texture_2d, "Texture2D"), Handle::Texture2d),
+        (std_item!(gpu_sampler, "Sampler"), Handle::Sampler),
+    ];
+    let defs = types.into_iter().filter_map(|(t, h)| match cx.std_def(t) {
+        Some(Item::Def(d)) => Some((d, h)),
         _ => None,
     });
     defs.collect()

@@ -4,7 +4,7 @@
 use rustc_hash::FxHashMap;
 
 use super::build::Root;
-use super::ir::{Buffer, Item, Program, Ty};
+use super::ir::{Buffer, Handle, Item, Program, Ty};
 use super::names::{self, ProgramNames};
 use super::target::Names;
 use super::wgsl::Wgsl;
@@ -71,11 +71,17 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
     let mut buffers = vec![];
     for (param, p) in (0u32..).zip(params) {
         parts.push(p.name.clone());
-        if matches!(cx.ty.kind(p.ty), TyKind::Array(_)) {
-            let b = Buffer {
-                root: root.def,
-                param,
+        let b = Buffer {
+            root: root.def,
+            param,
+        };
+        if let Some(handle) = program.handles.get(&b) {
+            let (kind, ty) = match handle {
+                Handle::Texture2d => ("texture", "texture_2d<f32>"),
+                Handle::Sampler => ("sampler", "sampler"),
             };
+            parts.extend([names.buffer(b), kind.into(), String::new(), ty.into()]);
+        } else if matches!(cx.ty.kind(p.ty), TyKind::Array(_)) {
             // Written or read, and the elements for each run.
             let mode = if written.contains(&b) { "w" } else { "r" };
             let mode = format!("{mode}{}", root.per_run.get(&param).unwrap_or(&0));
@@ -131,6 +137,7 @@ fn ty_name(t: Ty) -> &'static str {
         Ty::Vec(2) => "vec2<f32>",
         Ty::Vec(3) => "vec3<f32>",
         Ty::Vec(_) => "vec4<f32>",
+        Ty::Ints(_) => "vec2<i32>",
         Ty::Mat(3) => "mat3x3<f32>",
         Ty::Mat(_) => "mat4x4<f32>",
     }
@@ -168,6 +175,10 @@ fn describe(t: Ty, numbers: bool, program: &Program, names: &ProgramNames, out: 
         Ty::Vec(n) => {
             let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
             parts.map(|f| (f, Ty::F32, false)).collect()
+        }
+        Ty::Ints(n) => {
+            let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
+            parts.map(|f| (f, Ty::I32, false)).collect()
         }
         _ => return,
     };

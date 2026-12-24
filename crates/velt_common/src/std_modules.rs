@@ -311,6 +311,9 @@ table! {
     gpu_vec4f => "gpu/vec4f",
     gpu_mat3f => "gpu/mat3f",
     gpu_mat4f => "gpu/mat4f",
+    gpu_vec2i => "gpu/vec2i",
+    gpu_texture_2d => "gpu/texture_2d",
+    gpu_sampler => "gpu/sampler",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",
