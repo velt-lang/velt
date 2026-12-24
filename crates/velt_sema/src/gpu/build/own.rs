@@ -244,7 +244,7 @@ impl Builder<'_, '_> {
         let (which, note) = match a.written {
             true => (
                 "",
-                format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
+                format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put({array}, {run} * 4 + c)`; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
             ),
             false => (
                 ", which the loop writes,",

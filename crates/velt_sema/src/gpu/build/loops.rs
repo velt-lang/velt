@@ -3,7 +3,7 @@
 //! ([`super::split`]); and below a constant it says which elements `xs[i * 3 + k]` are
 //! ([`super::own`]).
 
-use super::split::{bare, counted, for_parts, is_local};
+use super::split::{bare, counted, for_parts, is_local, For};
 use super::{Builder, Slot, R};
 use crate::gpu::ir::{BinOp, Expr, Lit, Place, StmtKind, Ty, VarId};
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, LocalId};
@@ -45,7 +45,7 @@ impl Builder<'_, '_> {
             _ => return,
         };
         let most = u32::try_from(most).ok().filter(|n| *n < 1 << 31);
-        if (limit.is_some() && most.is_none()) || changes(f.body, f.local) {
+        if (limit.is_some() && most.is_none()) || changes(&f, f.local) {
             return;
         }
         let ty = self.f.locals[f.local.0 as usize].ty;
@@ -209,13 +209,15 @@ pub(super) fn calculates(e: &hir::Expr) -> bool {
     }
 }
 
-/// Does `body` assign `l`?
-fn changes(body: &hir::Block, l: LocalId) -> bool {
+/// Do the condition or the body of `f` assign `l`? `k < 3 && k++ < 9` is true with a `k` of 3.
+fn changes(f: &For<'_>, l: LocalId) -> bool {
     let mut found = false;
-    crate::visit_ref::exprs(body, &mut |e| {
+    let mut look = |e: &hir::Expr| {
         if let H::Assign { place, .. } | H::CompoundAssign { place, .. } = &e.kind {
             found |= matches!(place.kind, H::Local(x, _) if x == l);
         }
-    });
+    };
+    crate::visit_ref::exprs_in(f.cond, &mut look);
+    crate::visit_ref::exprs(f.body, &mut look);
     found
 }
