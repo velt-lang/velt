@@ -5,7 +5,7 @@
 // `settled`); a hub on another task settles as its first waiting holder polls (sched_share.velt
 // `pollHolder`, sched_share_away.velt).
 
-import { inline } from "velt/lang/intrinsics";
+import { fnAddress, inline, statePoll } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as nd from "./sched_node";
@@ -17,6 +17,12 @@ import * as ls from "./sched_share_listed";
 import * as t from "./sched_task";
 import * as wt from "./sched_share_wait";
 import * as wk from "./sched_wake";
+
+/**
+ * The flags of a started converted promise (sched_share_alias.velt) that is shared too, so that its
+ * own holders wait for it.
+ */
+const CONVERTED: u32 = al.ALIASED | sh.HUB_HERE;
 
 /**
  * The node of hub `h` finished (on task `task`): its result moves into the hub, and every waiting
@@ -38,8 +44,9 @@ export function settle(h: usize, task: usize, me: usize): void {
     al.claimed(n);
   }
   m.or32(h + sh.H_FLAGS, sh.DONE);
-  const len = m.ld(h + sh.H_WLEN);
-  for (let i: usize = 0; i < len; i++) {
+  let len = m.ld(h + sh.H_WLEN);
+  let i: usize = 0;
+  while (i < len) {
     const at = wt.entry(h, i);
     // Its node finished, so it is listed no more: every entry holds a reference again.
     const w = ls.wakerOf(at);
@@ -47,6 +54,23 @@ export function settle(h: usize, task: usize, me: usize): void {
     if (m.ld(at) === me) {
       ticket = 0;
     } else if (task !== 0 && wk.taskOf(w) === task) {
+      if (w !== task && (m.load32(w + nd.N_FLAGS) & CONVERTED) === CONVERTED) {
+        // A converted promise with several handlers of its own: the same promise in JS, whose
+        // handlers are queued here, among this one's.
+        m.st(at + 16, 0);
+        // By its address: `run`, whose finish settles hubs, is inlined where promises start.
+        // SAFETY: `runConverted`, which takes a node and its task.
+        unsafe {
+          statePoll(fnAddress(runConverted), w, task);
+        }
+        const left = m.ld(h + sh.H_WLEN);
+        if (left === len) {
+          i++;
+        }
+        // (Else it took the result: its entry is gone.)
+        len = left;
+        continue;
+      }
       ticket =
         len === 1 && nextInPlace(task)
           ? micro.enqueueNext(task, m.wakerClone(w))
@@ -55,7 +79,18 @@ export function settle(h: usize, task: usize, me: usize): void {
       m.wakeByRef(w);
     }
     m.st(at + 16, ticket as usize);
+    i++;
   }
+}
+
+/** Runs converted node `n` of task `task` where the promise it stands for settles. */
+function runConverted(n: usize, task: usize): u32 {
+  const held = m.wakerClone(n);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+  nd.run(task, n, false, 1);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  m.wakerDrop(held);
+  return 1;
 }
 
 /**

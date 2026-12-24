@@ -1,0 +1,43 @@
+// check: no leaks
+// A key an object keeps that its type lacks gives a field of a spread's new object its value, which
+// is converted as `v as X` converts an `any`: one that doesn't fit is that conversion's `TypeError`,
+// and nothing is lost on the way out (#5360). Node, without types, has the text in the field.
+interface Opts {
+  retries?: number;
+}
+
+interface Full {
+  retries?: number;
+  timeout: number;
+  names: string[];
+}
+
+const given = (timeout: any): any => ({ retries: 2, timeout, names: ["a", "b"] });
+
+const base: Full = { retries: 1, timeout: 10, names: ["z"] };
+for (const v of [5, "soon", 6, [1]] as any[]) {
+  const opts: Opts = given(v);
+  try {
+    const m: Full = { ...base, ...opts };
+    console.log(m, m.timeout + 1);
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message, opts);
+  }
+}
+console.log(base);
+
+// Also into an optional field, which is set after the object is made.
+interface Partly {
+  timeout?: number;
+}
+
+for (const v of ["late" + 1, 4] as any[]) {
+  const opts: Opts = given(v);
+  const some: Partly = { timeout: 3 };
+  try {
+    const m: Partly = { ...some, ...opts };
+    console.log(m, m.timeout);
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message, some);
+  }
+}

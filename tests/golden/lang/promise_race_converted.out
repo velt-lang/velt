@@ -1,0 +1,10 @@
+shared, any t9 t8 t7 t6 [5] t5 t4 t3 t2 t1
+any, race t9 t8 t7 t6 [5] t5 t4 t3 t2 t1
+settled, any t9 t8 t7 t6 [0] t5 t4 t3 t2 t1
+race, later any t9 t8 t7 t6 t5 [0] t4 t3 t2 t1
+race, rejection t9 t8 t7 t6 t5 t4 [1] t3 t2 t1
+rejection, race t9 t8 t7 t6 [r1] t5 t4 t3 t2 t1
+in any t9 t8 t7 t6 t5 [1] t4 t3 t2 t1
+in all t9 t8 t7 t6 t5 t4 t3 t2 t1 [3]
+kept t9 t8 t7 t6 t5 t4 t3 [1] t2 t1
+rejected rejected

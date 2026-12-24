@@ -134,6 +134,9 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.any_has_own(args, span) {
                 return Some(h);
             }
+            if self.any_key_of_record(args) {
+                return Some(self.has_own(args, "Object.hasOwn", span));
+            }
         }
         if name == "getPrototypeOf" && self.first_arg_dynamic(args) {
             return Some(self.get_prototype_of(args, span));

@@ -284,7 +284,29 @@ pub(crate) struct Erasure {
     merged: crate::union_layouts::Merged,
 }
 
+/// The types [`Ctx::without_readonly`] made, kept while [`Ctx::readonly_twins`] is what they were
+/// made with.
+#[derive(Clone, Default)]
+pub(crate) struct WithoutReadonly {
+    /// How many twins there were; none is replaced before [`erase`].
+    twins: usize,
+    made: FxHashMap<TyId, TyId>,
+}
+
 impl Ctx<'_> {
+    /// `t` with the twins (`Ctx::readonly_twins`) of the object types in it, as [`erase`] will
+    /// leave it, while the program is still checked.
+    pub(crate) fn without_readonly(&mut self, t: TyId) -> TyId {
+        let kept = &mut self.without_readonly;
+        if kept.twins != self.readonly_twins.len() {
+            *kept = WithoutReadonly {
+                twins: self.readonly_twins.len(),
+                made: FxHashMap::default(),
+            };
+        }
+        erase_ty(&mut self.ty, &self.readonly_twins, &mut kept.made, t)
+    }
+
     /// `t` as [`erase`] left it in the program.
     pub(crate) fn erase_type(&mut self, t: TyId) -> TyId {
         match &mut self.erasure {

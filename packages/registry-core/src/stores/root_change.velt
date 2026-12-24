@@ -1,0 +1,14 @@
+// registry-core: a change of a root's owners, committed whole or not at all.
+
+/** A change to the claimed root `root`, made from its record at revision `base`: its owners after it. */
+export class RootChange {
+  root: string;
+  base: i64;
+  owners: string[];
+
+  constructor(root: string, base: i64, owners: string[]) {
+    this.root = root;
+    this.base = base;
+    this.owners = owners;
+  }
+}

@@ -35,6 +35,36 @@ describe("serve over HTTP/2", () => {
     }
   });
 
+  it("names the host of the request in its url, localhost without one", async () => {
+    const server = await serve({ port: 0 }, (req: Request): Response => {
+      const u = new URL(req.url);
+      return new Response(`${u.host} ${u.pathname} ${req.headers.get("host")}`);
+    });
+    const c = await Client.open(server.port);
+    try {
+      const got: string[] = [];
+      let id: i64 = 1;
+      for (const [method, path, fields] of [
+        // An empty `host` alone: not `http:///y/a`, whose host a URL parser finds to be `y`.
+        ["GET", "/y/a", ["host", ""]],
+        ["GET", "/y/a", []],
+        ["GET", "/y/a", [":authority", "X:1", "host", "x:1"]],
+        ["OPTIONS", "*", [":authority", "x"]],
+      ] as [string, string, string[]][]) {
+        c.headers(id, [":method", method, ":scheme", "http", ":path", path].concat(fields), true);
+        await c.flush();
+        // `DATA <id> es <length>:<body>`.
+        const data = (await c.until(endOf(id))).split("\n").pop() ?? "";
+        got.push(data.slice(data.indexOf(":") + 1));
+        id += 2;
+      }
+      expect(got).toEqual(["localhost /y/a ", "localhost /y/a null", "x:1 /y/a x:1", "x / x"]);
+    } finally {
+      c.close();
+      server.close();
+    }
+  });
+
   it("gives the handler the stream's request as a Request", async () => {
     const server = await serve({ port: 0 }, (req: Request): Response => {
       const h = req.headers;

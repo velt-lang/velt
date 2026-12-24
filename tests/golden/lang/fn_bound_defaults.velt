@@ -1,0 +1,71 @@
+// check: no leaks
+// A parameter with a default may be missing from the function that bounds a type parameter: a call
+// through the bound leaves it out, and the function gets its default.
+function call<T extends (a: number) => any>(f: T): any {
+  return f(1);
+}
+
+console.log(call((x: number, by = 10) => x + by));
+const scale = (x: number, by: number = 3, unit = "px") => x * by + unit;
+console.log(call(scale));
+const twice = (x: number) => x * 2;
+console.log(call(twice), call((x: number, by?: number) => x + (by ?? 5)));
+
+let made = 0;
+
+function next(): number {
+  return ++made;
+}
+
+const counted = (x: number, id = next()) => `${x}#${id}`;
+console.log(call(counted), call(counted), made);
+
+/** `T` stays the function's own type. */
+function same<T extends (a: string) => any>(f: T): T {
+  console.log(f("in"));
+  return f;
+}
+
+console.log(same((s: string, n = 2) => s.repeat(n))("ab", 3));
+
+function both<T extends (a: number) => any>(a: T, b: T): any {
+  return [a(1), b(2)];
+}
+
+console.log(both((x: number, by = 1) => x + by, (x: number, by = 7) => x * by));
+
+type Named = { (n: number): any; tag: string };
+
+function tagged<T extends Named>(f: T): string {
+  return f.tag + f(4);
+}
+
+console.log(tagged(Object.assign((n: number) => n + 1, { tag: "t" })));
+
+/** What a bound lists with a `?`, or as a rest, may be left out. */
+function maybe<T extends (a?: any) => string>(f: T): string {
+  return f() + f(1);
+}
+
+console.log(maybe((a?: any) => `<${a}>`));
+/** So may a last parameter of type `void`. */
+type Nothing = void;
+
+function empty<T extends (n: void) => any, U extends (n: number, m: Nothing) => any>(
+  t: T,
+  u: U,
+): any {
+  return [t(), u(1)];
+}
+
+console.log(empty(() => 1, (n: number) => n + 1));
+type Any = (...args: any[]) => any;
+
+class Queue<T extends Any> {
+  constructor(private items: T[]) {}
+  run(): any[] {
+    return this.items.map((f) => f());
+  }
+}
+
+console.log(new Queue([() => 1, () => 2]).run());

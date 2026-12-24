@@ -9,8 +9,9 @@ use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::any_set::{
     SLOT_SET, SLOT_SET_INDEX, ST_FN_GETTER_ONLY, ST_FN_READ_ONLY, ST_FN_REDEFINE, ST_FROZEN,
-    ST_FROZEN_ADD, ST_MISSING,
+    ST_FROZEN_ADD, ST_MISSING, ST_REFUSED,
 };
+use super::frozen_mark::{FROZEN_ADD, FROZEN_KEY};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
@@ -28,11 +29,21 @@ pub(super) enum SetKey {
     Num(Operand),
 }
 
+impl super::Cx<'_> {
+    /// Does the program's own code have what refuses a write through `any`
+    /// (`Construct::Refusals`)?
+    pub(super) fn write_refusals(&self) -> bool {
+        let index = velt_common::std_hooks::hook_index::write_refused;
+        self.hir.hooks_demanded().contains(index)
+    }
+}
+
 impl FnLower<'_, '_> {
     /// `AnySet` (`index`: `AnySetIndex`): `o[k] = v`. The receiver, the key and the value are
     /// evaluated in that order; a `null` / `undefined` receiver throws after them, as in
     /// JavaScript. Of type `bool` (`ret`; std's `anyTrySet`), whether it was written: `false` where
-    /// a frozen object refuses it.
+    /// a frozen object or a key with only a getter refuses it; of type `string`,
+    /// the message of the `TypeError` there.
     pub(super) fn any_set(
         &mut self,
         o: &hir::Expr,
@@ -41,9 +52,14 @@ impl FnLower<'_, '_> {
         index: bool,
         ret: TyId,
     ) -> Operand {
-        let written = (self.cx.ty(ret) == Ty::Bool).then(|| {
-            let w = Place::local(self.temp(Ty::Bool));
-            self.assign(w.clone(), Rvalue::Use(Self::ctrue()));
+        let answer = self.cx.ty(ret);
+        let written = (answer != Ty::Unit).then(|| {
+            let w = Place::local(self.temp(answer));
+            let yes = match answer {
+                Ty::Bool => Self::ctrue(),
+                _ => self.str_lit(""),
+            };
+            self.assign(w.clone(), Rvalue::Use(yes));
             w
         });
         let unit = match &written {
@@ -51,11 +67,10 @@ impl FnLower<'_, '_> {
             None => Operand::Const(crate::vir::Const::Unit, Ty::Unit),
         };
         let written = written.as_ref();
-        // A write must reach the object itself: an object type converted to `any` is then one
-        // counted object, never a copy (`Cx::note_dyn_identity`).
-        let any = self.cx.any_ty();
-        self.cx.note_identity(any);
-        self.cx.note_any_set();
+        self.cx.note_any_write(match &k.kind {
+            hir::ExprKind::Lit(hir::Lit::Str(name)) if !index => Some(name),
+            _ => None,
+        });
         let (data, desc) = self.any_receiver(o);
         let kt = self.sub(k.ty);
         let kv = self.expr(k);
@@ -112,7 +127,10 @@ impl FnLower<'_, '_> {
         } else {
             self.any_set_at(&data, &desc, SetKey::Str(kv), va, written);
         }
-        unit
+        match written {
+            Some(w) if !self.answers_bool(w) => self.own_value(unit, ret),
+            _ => unit,
+        }
     }
 
     /// `o[k] = v` where the receiver `(data, desc)` and the key (a string's address or a number) are
@@ -125,9 +143,7 @@ impl FnLower<'_, '_> {
         v: &hir::Expr,
     ) -> Operand {
         let unit = Operand::Const(crate::vir::Const::Unit, Ty::Unit);
-        let any = self.cx.any_ty();
-        self.cx.note_identity(any);
-        self.cx.note_any_set();
+        self.cx.note_any_write(None);
         let vt = self.sub(v.ty);
         let vv = self.consume(v);
         if self.dead() {
@@ -203,26 +219,39 @@ impl FnLower<'_, '_> {
             let (fz, rest) = (self.new_block(), self.new_block());
             self.branch(frozen, fz, rest);
             self.switch_to(fz);
-            if let Some(w) = written {
-                let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
-                self.assign(w.clone(), Rvalue::Use(no));
+            if written.is_some_and(|w| self.answers_bool(w)) {
+                self.set_refused(written);
                 self.goto(good);
-            } else {
-                let k = match &key {
-                    SetKey::Str(k) => k.clone(),
-                    SetKey::Num(i) => {
-                        let text = Place::local(self.temp(Ty::Agg(STR_AGG)));
-                        self.float_text_into(i.clone(), text.clone());
-                        self.addr(text)
-                    }
-                };
-                match status {
-                    ST_FROZEN => self.frozen_key_fault(&k),
-                    _ => self.frozen_add_fault(&k),
+                self.switch_to(rest);
+                continue;
+            }
+            let k = match &key {
+                SetKey::Str(k) => k.clone(),
+                SetKey::Num(i) => {
+                    let text = Place::local(self.temp(Ty::Agg(STR_AGG)));
+                    self.float_text_into(i.clone(), text.clone());
+                    self.addr(text)
                 }
+            };
+            let (before, after) = match status {
+                ST_FROZEN => FROZEN_KEY,
+                _ => FROZEN_ADD,
+            };
+            match written {
+                Some(w) => {
+                    let (all, _, made) = self.key_message(before, &k, after);
+                    self.assign(w.clone(), Rvalue::Use(Operand::Copy(Place::local(all))));
+                    let str_ = self.cx.str_ty();
+                    for m in made {
+                        self.drop_glue(Place::local(m), str_);
+                    }
+                    self.goto(good);
+                }
+                None => self.type_error_key_fault(before, &k, after),
             }
             self.switch_to(rest);
         }
+        self.any_set_refused(&st, &vp, written, good);
         // A function's property `Object.defineProperty` made refused the write (any_fn_props.rs).
         if let (Some(k), true) = (k, self.added_props()) {
             self.fn_prop_refused(&st, k);
@@ -254,6 +283,80 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Unreachable);
         self.switch_to(good);
         self.proxy_join(done);
+    }
+
+    /// Is the answer of a tried write at `w` a `bool`?
+    fn answers_bool(&self, w: &Place) -> bool {
+        self.locals[w.local.0 as usize].ty == Ty::Bool
+    }
+
+    /// `throw new TypeError(text)` of the message in the `any` at `text` (taken) to the `catch` of
+    /// this function that takes it, ending the block; `false`, with nothing emitted, where none does.
+    fn throw_write_refused(&mut self, text: Place) -> bool {
+        let Some((_, te)) = self.type_error_routed() else {
+            return false;
+        };
+        let Some(h) = (self.cx).std_hook_if_loaded(velt_common::std_hook!(write_refused)) else {
+            return false;
+        };
+        let any = self.cx.any_ty();
+        let fid = self.cx.func_for(h, vec![]);
+        let str_ = self.cx.str_ty();
+        let text = self.any_unbox(&text, any, str_);
+        let at = self.operand_addr(text, Ty::Agg(STR_AGG));
+        self.push_scope(super::ScopeKind::Block);
+        self.finish_call(crate::vir::Callee::Func(fid), vec![at], any, Some(te));
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
+        self.pop_scope();
+        true
+    }
+
+    /// `written`, a `bool`, made `false`.
+    fn set_refused(&mut self, written: Option<&Place>) {
+        if let Some(w) = written {
+            let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+            self.assign(w.clone(), Rvalue::Use(no));
+        }
+    }
+
+    /// Where the status `st` is `ST_REFUSED`: Node's `TypeError` with the message `*v` holds, thrown
+    /// to a `catch` of this function that takes it, or `written` made `false`, then on to `good`.
+    fn any_set_refused(
+        &mut self,
+        st: &Operand,
+        vp: &Place,
+        written: Option<&Place>,
+        good: crate::vir::BlockId,
+    ) {
+        if !self.cx.write_refusals() {
+            return;
+        }
+        let is = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_REFUSED, Ty::U8));
+        let is = self.rvalue_temp(Ty::Bool, is);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(is, yes, no);
+        self.switch_to(yes);
+        if let Some(w) = written {
+            let any = self.cx.any_ty();
+            if self.answers_bool(w) {
+                self.drop_glue(vp.clone(), any);
+                self.set_refused(written);
+            } else {
+                let str_ = self.cx.str_ty();
+                let text = self.any_unbox(vp, any, str_);
+                self.assign(w.clone(), Rvalue::Use(text));
+            }
+            self.goto(good);
+        } else {
+            if !self.throw_write_refused(vp.clone()) {
+                // A string in an `any`: its data is the string's address.
+                let text = Operand::Copy(proj(vp, Proj::Field(0)));
+                self.type_error_key_fault("", &text, "");
+            }
+        }
+        self.switch_to(no);
     }
 
     /// Node's `TypeError` for status `st` of a write of key `k` (a string's address) when it is one

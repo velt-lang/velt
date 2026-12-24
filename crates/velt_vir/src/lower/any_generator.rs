@@ -401,7 +401,8 @@ impl FnLower<'_, '_> {
             let src = self.field_place(pp, pt, i as u32);
             let dst = proj(&tmp, Proj::Field(self.cx.vir_field(shared, i as u32)));
             let v = match counted {
-                true => self.clone_value(Operand::Copy(src), ft),
+                // The value the generator gave, not a copy of it (#6196).
+                true => self.share_value(Operand::Copy(src), ft),
                 false => Operand::Copy(src),
             };
             if param {

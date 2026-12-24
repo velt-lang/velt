@@ -1,0 +1,52 @@
+// velt/gpu (internal): an image a `@gpu` function writes.
+
+import { Texture2D } from "velt/gpu/texture_2d";
+import { vec2i } from "velt/gpu/vec2i";
+import type { Vec2i } from "velt/gpu/vec2i";
+import { Vec4f } from "velt/gpu/vec4f";
+
+/**
+ * An image of colours that a `@gpu` function takes as a parameter and only writes, pixel by pixel. On
+ * the graphics card it is a texture of the library's, which keeps the nearest colour its format has;
+ * this value keeps the `f32`s for the processor.
+ */
+export class WritableTexture2D {
+  private constructor(
+    private readonly width: i32,
+    private readonly height: i32,
+    private readonly pixels: Vec4f[],
+  ) {}
+
+  /** An image without a colour, all zeros. Throws a `RangeError` for a size below 1. */
+  static of(width: i32, height: i32): WritableTexture2D {
+    if (width < 1 || height < 1) {
+      throw new RangeError(`a texture of ${width} x ${height} pixels has none`);
+    }
+    const pixels: Vec4f[] = [];
+    for (let left = (width as i64) * (height as i64); left > 0; left--) {
+      pixels.push(Vec4f.splat(0));
+    }
+    return new WritableTexture2D(width, height, pixels);
+  }
+
+  /** The width and height in pixels. */
+  size(): Vec2i {
+    return vec2i(this.width, this.height);
+  }
+
+  /**
+   * Gives the pixel at `at`, column and row from 0, the colour `color`. One outside stops the program
+   * on the processor; on the graphics card nothing is written.
+   */
+  store(at: Vec2i, color: Vec4f): void {
+    if (at.x < 0 || at.x >= this.width || at.y < 0 || at.y >= this.height) {
+      panic(`RangeError: the texture has no pixel ${at.x}, ${at.y}`);
+    }
+    this.pixels[at.y * this.width + at.x] = color;
+  }
+
+  /** What was written, as an image that is read; later writes don't change it. */
+  texture(): Texture2D {
+    return Texture2D.of(this.width, this.height, this.pixels.slice());
+  }
+}

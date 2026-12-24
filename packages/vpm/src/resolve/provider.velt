@@ -128,7 +128,7 @@ export class Provider {
         )
         .join(", ");
     }
-    return noMatch(asked, available, this.#loc.describe());
+    return noMatch(asked, available, this.#registryOf(asked.name));
   }
 
   /** Whether `name` `version` is yanked, as far as an index asked here says. */
@@ -165,7 +165,7 @@ export class Provider {
     // lock was written against another one, and picking another version of the same name would
     // silently swap where the package comes from.
     if (locked != null && req.matches(locked) && !(index?.some(isLocked) ?? false)) {
-      throw lockedElsewhere(name, locked, this.#loc.describe());
+      throw lockedElsewhere(name, locked, this.#registryOf(name));
     }
     const matching = (index ?? []).filter(
       // A yanked version is only used where the lockfile already pins it.
@@ -199,6 +199,10 @@ export class Provider {
     const locked = this.#locked(name);
     const checksum = locked?.checksum ?? null;
     if (locked == null || checksum == null || locked.source != REGISTRY_SOURCE) {
+      return null;
+    }
+    // Locked before `registries` named the root's registry, or another one: that registry is asked.
+    if (locked.registry != this.#loc.ownRegistry(name)) {
       return null;
     }
     const version = versionIn(locked.version);
@@ -246,7 +250,7 @@ export class Provider {
     for (const [dep, text] of listed) {
       if (!isValidDependencyName(dep)) {
         throw new VpmError(
-          `the registry \`${this.#loc.describe()}\` lists a dependency \`${dep}\` for \`${name}\` ${version.toString()}, which is not a valid package name; nothing was installed, report this to the registry's operators`,
+          `the registry \`${this.#registryOf(name)}\` lists a dependency \`${dep}\` for \`${name}\` ${version.toString()}, which is not a valid package name; nothing was installed, report this to the registry's operators`,
         );
       }
       try {
@@ -287,6 +291,11 @@ export class Provider {
     return published;
   }
 
+  /** The registry `name` comes from, for messages. */
+  #registryOf(name: string): string {
+    return this.#loc.forName(name).describe();
+  }
+
   /** Why `name` needs the registry, and what to do when it can't be reached. */
   #whyRegistry(name: string): string {
     const locked = this.#locked(name);
@@ -307,6 +316,6 @@ export class Provider {
           ? `${LOCK_FILE} pins ${locked.version}, which package.velt no longer accepts or whose copy in the cache (\`${dir}\`) doesn't match its locked checksum`
           : `${LOCK_FILE} pins ${locked.version}, which package.velt no longer accepts or which isn't in the cache (\`${this.#loc.cache}\`)`;
     }
-    return `\`${name}\` needs the registry: ${why}. A package whose ${LOCK_FILE} covers package.velt, with every locked package in the cache, installs and builds without the registry; run \`velt install\` once the registry can be reached (check the network connection, $VELT_REGISTRY and \`registry\` in package.velt)`;
+    return `\`${name}\` needs the registry: ${why}. A package whose ${LOCK_FILE} covers package.velt, with every locked package in the cache, installs and builds without the registry; run \`velt install\` once the registry can be reached (check the network connection, $VELT_REGISTRY, and \`registry\` and \`registries\` in package.velt)`;
   }
 }

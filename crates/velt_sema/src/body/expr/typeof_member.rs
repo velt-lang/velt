@@ -318,7 +318,7 @@ impl FnCx<'_, '_> {
 
 /// Replaces the wildcard for the member's value (of type `t`) inside `pat` (`Some` and variant
 /// patterns around it) with a borrowing binding of `b`. False if there is none.
-fn bind_payload(pat: &mut hir::Pat, t: TyId, b: LocalId) -> bool {
+pub(super) fn bind_payload(pat: &mut hir::Pat, t: TyId, b: LocalId) -> bool {
     match &mut pat.kind {
         P::Wildcard if pat.ty == t => {
             pat.kind = P::Binding(b, UseMode::Borrow);
