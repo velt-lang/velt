@@ -106,6 +106,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     drop_own(&mut c.view_casts, &copies(6));
     drop_own(&mut c.frozen, &copies(7));
     drop_own(&mut c.defines, &copies(8));
+    drop_own(&mut c.left_out.made, &copies(9));
     drop_own(&mut cx.fn_values, &own(&|l| l.fn_values));
     drop_own(&mut cx.iface_writes.part_sites, &own(&|l| l.part_sites));
     drop_own(&mut cx.iface_writes.write_sites, &own(&|l| l.write_sites));
@@ -153,6 +154,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     for (def, r) in &records {
         cx.literal_types.remove(def);
         cx.any_uses.remove(def);
+        cx.late_returns.forget(*def);
         if let Some((name, count)) = &r.closures {
             match count {
                 Some(n) => cx.closure_counts.insert(name.clone(), *n),

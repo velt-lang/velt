@@ -129,8 +129,8 @@ impl Builder<'_, '_> {
     /// The variable for `l`, a whole number from 0 of a type no graphics card has: the number of
     /// the run, or what an inner loop counts with.
     pub(super) fn wide_var(&self, l: LocalId) -> Option<VarId> {
-        if self.is_wide_run(l) {
-            return self.f.split.as_ref().map(|s| s.run);
+        if let Some(run) = self.wide_run_var(l) {
+            return Some(run);
         }
         let wide = self.f.places.contains_key(&l) || self.f.counts.get(&l).is_some_and(|c| c.wide);
         match self.f.slots.get(&l) {

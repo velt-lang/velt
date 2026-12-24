@@ -284,6 +284,7 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
     drop_from!(c.view_casts, |l: &Lens| l.object_copies[6]);
     drop_from!(c.frozen, |l: &Lens| l.object_copies[7]);
     drop_from!(c.defines, |l: &Lens| l.object_copies[8]);
+    drop_from!(c.left_out.made, |l: &Lens| l.object_copies[9]);
     drop_from!(cx.fn_values, |l: &Lens| l.fn_values);
     drop_from!(cx.iface_writes.part_sites, |l: &Lens| l.part_sites);
     drop_from!(cx.iface_writes.write_sites, |l: &Lens| l.write_sites);

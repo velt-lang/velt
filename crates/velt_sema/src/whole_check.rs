@@ -139,6 +139,8 @@ fn check_renaming(
     let (brands, branded) =
         timings::pass("rewrite: defined_props", || defined_props::rewrite(modules));
     let modules = branded.as_deref().unwrap_or(modules);
+    let inits = timings::pass("rewrite: init_this", || init_this::rewrite(modules));
+    let modules = inits.as_deref().unwrap_or(modules);
     let copied = timings::pass("rewrite: param_copies", || param_copies::rewrite(modules));
     if let Some(c) = &copied {
         renamed.extend(c.renamed.iter().cloned());
@@ -373,7 +375,6 @@ fn check_renaming(
                 rewrite_diags(&mut cx);
             }
         }
-        // A round of the app's stage starts from std's unit, not fresh: it takes them too.
         rounds::assume(&mut cx, &assumed.borrow());
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
@@ -473,6 +474,7 @@ fn check_renaming(
             vec(globals),
             vec(accessors),
             vec(branded),
+            vec(inits),
             (
                 closures.as_ref().map(|c| c.modules.as_ptr()),
                 Box::new(closures),
