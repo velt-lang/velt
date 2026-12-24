@@ -1,4 +1,4 @@
-//! Loops counted by an `i32`, up or down, whose element checks one check in front proves.
+//! Loops counted by an `i32` or an `i64`, up or down, whose element checks one check in front proves.
 //!
 //! `for (let i = to; i > from; i--) a[i] = a[i - 1]` checks `i - 1` and `i` against `a.length`
 //! for every element, each sign-extended to `u64`. LLVM removes neither check, as `i32` sums
@@ -35,6 +35,12 @@
 //! the largest is below the limit and at most `i32`'s largest value, so every checked index,
 //! computed modulo 2^32, is its mathematical value, which is not negative and below the limit:
 //! its sign extension is that value too, and so is the copy's `j + bases + k`.
+//!
+//! **An `i64` counter** (`for (let j = 0; j < n; j++) s += u[j]`, `n: i64`), with bound and bases of
+//! that type, has no wider type to compute the check in. So the check first tests that the value on
+//! entry, the bound and every base lie within [`WIDE`] of 0: then no sum of them wraps, one step
+//! past the last included, and each index computed modulo 2^64 is its mathematical value where that
+//! is below the limit.
 
 use velt_vir::vir::{
     BinOp, BlockId, Callee, Const, Function, Local, LocalDecl, Operand, Place, Rvalue, Stmt,
@@ -42,7 +48,7 @@ use velt_vir::vir::{
 };
 
 use super::rewrite::{bin, copied_body, enter, Chain};
-use super::{after, defs_in, guarded, is_counter_candidate, last_def, Counter, Cx, Defs};
+use super::{after, defs_in, guarded, is_counter_candidate, last_def, same, Counter, Cx, Defs};
 use super::{Branching, MAX_BLOCKS};
 use crate::visit::successors_mut;
 
@@ -53,9 +59,15 @@ const MAX_BASES: usize = 3;
 /// Constants in indices, and steps, are below this.
 const SMALL: i64 = 1 << 20;
 
+/// How far from 0 the check in front lets an `i64` counter, its bound and its bases be: a sum of a
+/// counter, [`MAX_BASES`] of them and a few small constants is below 2^63.
+const WIDE: i64 = 1 << 60;
+
 /// A loop to copy.
 pub(super) struct Plan {
     head: usize,
+    /// The type of the counter, its bound and the bases.
+    ty: Ty,
     body: Vec<bool>,
     counter: Local,
     /// Where the counter is assigned.
@@ -86,7 +98,7 @@ struct Range {
     max: i64,
 }
 
-/// An `i32` sum of the counter, locals (in order) and a constant.
+/// A sum of the counter, locals (in order) and a constant.
 #[derive(Clone, Debug, PartialEq)]
 struct Sum {
     bases: Vec<Local>,
@@ -106,7 +118,10 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
     }
     let Branching { cond, then } = Branching::of(cx)?;
     let defs = defs_in(cx);
-    let (local, op, bound) = counter_test(cx, &defs, head, cond)?;
+    let (local, op, bound, ty) = [Ty::I32, Ty::I64].into_iter().find_map(|ty| {
+        let (local, op, bound) = counter_test(cx, &defs, head, cond, ty)?;
+        Some((local, op, bound, ty))
+    })?;
     let (down, strict) = match op {
         BinOp::Lt => (false, true),
         BinOp::Le => (false, false),
@@ -114,7 +129,7 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
         BinOp::Ge => (true, false),
         _ => return None,
     };
-    let (inc, step) = increment(cx, &defs, local)?;
+    let (inc, step) = increment(cx, &defs, local, ty)?;
     if inc.0 == head || (step < 0) != down {
         return None;
     }
@@ -126,6 +141,7 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
     };
     let mut plan = Plan {
         head,
+        ty,
         body: lp.body.clone(),
         counter: local,
         inc,
@@ -139,7 +155,10 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
     };
     for b in body() {
         for (s, st) in func.blocks[b].stmts.iter().enumerate() {
-            if let Some((limit, cast)) = check(cx, &defs, &counter, st, (b, s)) {
+            if let Some((limit, cast)) = check(cx, &defs, (&counter, ty), st, (b, s)) {
+                if plan.head_implies(cx, &limit, &cast.2) {
+                    continue;
+                }
                 plan.note(limit, &cast.2);
                 plan.decided.push((b, s));
                 if !plan.casts.contains(&cast) {
@@ -152,6 +171,24 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
 }
 
 impl Plan {
+    /// Whether the head tests an `i64` counter against the limit itself (`i < xs.length`, the
+    /// length cast to `i64`) and the check is of the counter: LLVM removes it, and a copy of the
+    /// loop would only add the check in front.
+    fn head_implies(&self, cx: &Cx, limit: &Operand, sum: &Sum) -> bool {
+        let Operand::Copy(d) = &self.bound else {
+            return false;
+        };
+        let Some([(b, s)]) = cx.all.get(&d.local.0).map(Vec::as_slice) else {
+            return false;
+        };
+        let Some(Stmt::Assign(_, Rvalue::Cast(n, Ty::I64))) = cx.func.blocks[*b].stmts.get(*s)
+        else {
+            return false;
+        };
+        let plain = sum.bases.is_empty() && sum.k == 0 && self.strict && !self.down;
+        self.ty == Ty::I64 && plain && same::head_bound(cx, cx.all, limit, n)
+    }
+
     fn note(&mut self, limit: Operand, sum: &Sum) {
         let same = |r: &&mut Range| r.limit == limit && r.bases == sum.bases;
         match self.ranges.iter_mut().find(same) {
@@ -206,15 +243,20 @@ fn invariant(cx: &Cx, defs: &Defs, op: &Operand, ty: Ty) -> bool {
 }
 
 /// The head's test of `c`: `(i, op, D)` for `i op D`.
-fn counter_test(cx: &Cx, defs: &Defs, head: usize, c: Local) -> Option<(Local, BinOp, Operand)> {
+fn counter_test(
+    cx: &Cx,
+    defs: &Defs,
+    head: usize,
+    c: Local,
+    ty: Ty,
+) -> Option<(Local, BinOp, Operand)> {
     let stmts = &cx.func.blocks[head].stmts;
     let (_, Rvalue::Binary(op, x, y)) = last_def(stmts, c, stmts.len())? else {
         return None;
     };
-    let counter =
-        |op: &Operand| local(cx, op, Ty::I32).filter(|l| is_counter_candidate(defs, *l, head));
+    let counter = |op: &Operand| local(cx, op, ty).filter(|l| is_counter_candidate(defs, *l, head));
     if let Some(i) = counter(x) {
-        return invariant(cx, defs, y, Ty::I32).then(|| (i, *op, y.clone()));
+        return invariant(cx, defs, y, ty).then(|| (i, *op, y.clone()));
     }
     let swapped = match op {
         BinOp::Lt => BinOp::Gt,
@@ -224,12 +266,12 @@ fn counter_test(cx: &Cx, defs: &Defs, head: usize, c: Local) -> Option<(Local, B
         _ => return None,
     };
     let i = counter(y)?;
-    invariant(cx, defs, x, Ty::I32).then(|| (i, swapped, x.clone()))
+    invariant(cx, defs, x, ty).then(|| (i, swapped, x.clone()))
 }
 
 /// The one assignment of the counter in the loop and what it adds: `i = add i, S`,
 /// `i = sub i, S`, or a copy of such a value computed earlier in its block.
-fn increment(cx: &Cx, defs: &Defs, i: Local) -> Option<((usize, usize), i64)> {
+fn increment(cx: &Cx, defs: &Defs, i: Local, ty: Ty) -> Option<((usize, usize), i64)> {
     let [(b, s)] = defs.get(&i.0)?.as_slice() else {
         return None;
     };
@@ -242,7 +284,7 @@ fn increment(cx: &Cx, defs: &Defs, i: Local) -> Option<((usize, usize), i64)> {
             .ok()
             .filter(|k| *k != 0 && k.abs() < SMALL)
     };
-    let of_i = |op: &Operand| local(cx, op, Ty::I32) == Some(i);
+    let of_i = |op: &Operand| local(cx, op, ty) == Some(i);
     let step = |rv: &Rvalue| match rv {
         Rvalue::Binary(BinOp::Add, a, Operand::Const(Const::Int(k), _)) if of_i(a) => small(k),
         Rvalue::Binary(BinOp::Add, Operand::Const(Const::Int(k), _), a) if of_i(a) => small(k),
@@ -256,7 +298,7 @@ fn increment(cx: &Cx, defs: &Defs, i: Local) -> Option<((usize, usize), i64)> {
             let one = defs
                 .get(&t.local.0)
                 .is_some_and(|d| d.len() == 1 && d[0].0 == *b);
-            if !one || !register(cx, t.local, Ty::I32) {
+            if !one || !register(cx, t.local, ty) {
                 return None;
             }
             step(last_def(stmts, t.local, *s)?.1)?
@@ -292,7 +334,7 @@ fn one_def<'a>(
 fn check(
     cx: &Cx,
     defs: &Defs,
-    counter: &Counter,
+    (counter, ty): (&Counter, Ty),
     st: &Stmt,
     at: (usize, usize),
 ) -> Option<(Operand, Extension)> {
@@ -315,8 +357,8 @@ fn check(
         match rv {
             Rvalue::Use(op) => (l, here) = (local(cx, op, Ty::U64)?, site),
             Rvalue::Cast(op, Ty::U64) => {
-                local(cx, op, Ty::I32)?;
-                let sum = sum(cx, defs, counter, op, site, 0)?;
+                local(cx, op, ty)?;
+                let sum = sum(cx, defs, (counter, ty), op, site, 0)?;
                 let sees = sum.counter && guarded(cx, counter, site) && guarded(cx, counter, at);
                 return sees.then_some((limit, (site.0, site.1, sum)));
             }
@@ -340,11 +382,11 @@ fn limit(cx: &Cx, defs: &Defs, n: &Operand, at: (usize, usize)) -> Option<Operan
     None
 }
 
-/// `op`, an `i32` read at `at`, as a [`Sum`].
+/// `op`, a value of the counter's type `ty` read at `at`, as a [`Sum`].
 fn sum(
     cx: &Cx,
     defs: &Defs,
-    counter: &Counter,
+    (counter, ty): (&Counter, Ty),
     op: &Operand,
     at: (usize, usize),
     depth: u32,
@@ -353,11 +395,11 @@ fn sum(
         return None;
     }
     let of = |bases, counter, k| Sum { bases, counter, k };
-    if let Operand::Const(Const::Int(k), Ty::I32) = op {
+    if let Operand::Const(Const::Int(k), _) = op {
         let k = i64::try_from(*k).ok().filter(|k| k.abs() < SMALL)?;
         return Some(of(vec![], false, k));
     }
-    let l = local(cx, op, Ty::I32)?;
+    let l = local(cx, op, ty)?;
     if l == counter.local {
         return guarded(cx, counter, at).then(|| of(vec![], true, 0));
     }
@@ -366,10 +408,10 @@ fn sum(
     }
     let (here, rv) = one_def(cx, defs, l, at)?;
     match rv {
-        Rvalue::Use(x) => sum(cx, defs, counter, x, here, depth + 1),
+        Rvalue::Use(x) => sum(cx, defs, (counter, ty), x, here, depth + 1),
         Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub), x, y) => {
-            let a = sum(cx, defs, counter, x, here, depth + 1)?;
-            let b = sum(cx, defs, counter, y, here, depth + 1)?;
+            let a = sum(cx, defs, (counter, ty), x, here, depth + 1)?;
+            let b = sum(cx, defs, (counter, ty), y, here, depth + 1)?;
             let minus = *op == BinOp::Sub;
             if (a.counter && b.counter) || (minus && (b.counter || !b.bases.is_empty())) {
                 return None;
@@ -450,10 +492,14 @@ fn int(k: i64) -> Operand {
     Operand::Const(Const::Int(k.into()), Ty::I64)
 }
 
-/// `op as i64`, computed at the end of `stmts`.
-fn wide(chain: &mut Chain, stmts: &mut Vec<Stmt>, op: Operand) -> Local {
+/// `op`, of type `ty`, as an `i64`, computed at the end of `stmts`.
+fn wide(chain: &mut Chain, stmts: &mut Vec<Stmt>, op: Operand, ty: Ty) -> Local {
     let l = chain.local(Ty::I64);
-    stmts.push(Stmt::Assign(Place::local(l), Rvalue::Cast(op, Ty::I64)));
+    let value = match ty {
+        Ty::I64 => Rvalue::Use(op),
+        _ => Rvalue::Cast(op, Ty::I64),
+    };
+    stmts.push(Stmt::Assign(Place::local(l), value));
     l
 }
 
@@ -464,13 +510,25 @@ fn plus(chain: &mut Chain, stmts: &mut Vec<Stmt>, a: Local, b: Operand) -> Local
     l
 }
 
+/// Test that the `i64` in `l` is within [`WIDE`] of 0, after the statements `stmts`.
+fn near_zero(chain: &mut Chain, stmts: &mut Vec<Stmt>, l: Local) {
+    let mut stmts = std::mem::take(stmts);
+    let above = plus(chain, &mut stmts, l, int(WIDE));
+    let (at, ok) = (chain.local(Ty::U64), chain.local(Ty::Bool));
+    let as_u64 = Rvalue::Cast(copy(above), Ty::U64);
+    stmts.push(Stmt::Assign(Place::local(at), as_u64));
+    let limit = Operand::Const(Const::Int(i128::from(WIDE) * 2), Ty::U64);
+    stmts.push(bin(ok, BinOp::Le, copy(at), limit));
+    chain.test(stmts, ok);
+}
+
 /// The check in front of the loop, all in `i64` (module doc): the original loop where it fails,
 /// else the copy's `u64` values and the copy. Returns its first block.
 fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Added]) -> BlockId {
     let mut chain = Chain::new(func);
     // The counter's lowest and highest tested values.
     let mut stmts = vec![];
-    let entry = wide(&mut chain, &mut stmts, copy(plan.counter));
+    let entry = wide(&mut chain, &mut stmts, copy(plan.counter), plan.ty);
     let bound = match &plan.bound {
         Operand::Const(Const::Int(k), _) => {
             let l = chain.local(Ty::I64);
@@ -478,13 +536,18 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
             stmts.push(Stmt::Assign(Place::local(l), Rvalue::Use(k)));
             l
         }
-        op => wide(&mut chain, &mut stmts, op.clone()),
+        op => wide(&mut chain, &mut stmts, op.clone(), plan.ty),
     };
     let inner = match (plan.strict, plan.down) {
         (false, _) => bound,
         (true, false) => plus(&mut chain, &mut stmts, bound, int(-1)),
         (true, true) => plus(&mut chain, &mut stmts, bound, int(1)),
     };
+    let wide_ty = plan.ty == Ty::I64;
+    if wide_ty {
+        near_zero(&mut chain, &mut stmts, entry);
+        near_zero(&mut chain, &mut stmts, bound);
+    }
     let (lo, hi) = if plan.down {
         (inner, entry)
     } else {
@@ -494,7 +557,7 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
     // decided check is reached. The statements above go in front of the first test.
     let mut pre = stmts;
     // One step past the last value, unless that is the bound.
-    if !plan.strict || plan.step != 1 {
+    if !wide_ty && (!plan.strict || plan.step != 1) {
         let mut stmts = std::mem::take(&mut pre);
         let ok = chain.local(Ty::Bool);
         if plan.down {
@@ -515,7 +578,10 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
             None => {
                 let mut total = None;
                 for &b in &r.bases {
-                    let w = wide(&mut chain, &mut stmts, copy(b));
+                    let w = wide(&mut chain, &mut stmts, copy(b), plan.ty);
+                    if wide_ty {
+                        near_zero(&mut chain, &mut stmts, w);
+                    }
                     total = Some(match total {
                         Some(t) => plus(&mut chain, &mut stmts, t, copy(w)),
                         None => w,
@@ -548,7 +614,7 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
         stmts.push(bin(ok, BinOp::Lt, copy(at), r.limit.clone()));
         chain.test(stmts, ok);
         // `hi` is an `i32`; a sum past it may not be.
-        if base.is_some() || r.max > 0 {
+        if !wide_ty && (base.is_some() || r.max > 0) {
             let ok = chain.local(Ty::Bool);
             let top = bin(ok, BinOp::Le, copy(last), int(i32::MAX.into()));
             chain.test(vec![top], ok);

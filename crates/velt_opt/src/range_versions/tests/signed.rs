@@ -1,5 +1,5 @@
-//! Loops counted by an `i32` ([`super::signed`]): each runs in the reference interpreter before
-//! and after the pass, on lengths, bases, bounds and starts up to `i32`'s edges, where the
+//! Loops counted by an `i32` or an `i64` ([`super::signed`]): each runs in the reference interpreter before
+//! and after the pass, on lengths, bases, bounds and starts up to the type's edges, where the
 //! counter and the indices wrap. The loop sums the indices it checks, so a copy that computes
 //! one differently (its `u64` counter plus what is added) gives another result.
 
@@ -45,6 +45,8 @@ enum Twist {
 /// one fails, 63 at the cap.
 #[derive(Clone, Debug)]
 struct Signed {
+    /// The counter, the bound and the bases are `i64`.
+    wide: bool,
     down: bool,
     strict: bool,
     step: i32,
@@ -62,6 +64,7 @@ const CAP: u64 = 100;
 impl Signed {
     fn up() -> Signed {
         Signed {
+            wide: false,
             down: false,
             strict: true,
             step: 1,
@@ -80,12 +83,21 @@ impl Signed {
         }
     }
 
+    /// The type of the counter, the bound and the bases.
+    fn ty(&self) -> Ty {
+        match self.wide {
+            true => Ty::I64,
+            false => Ty::I32,
+        }
+    }
+
     fn program(&self) -> Program {
+        let t = self.ty();
         let mut pb = ProgramBuilder::new();
-        let params = [Ty::U64, Ty::U64, Ty::I32, Ty::I32, Ty::I32, Ty::I32];
+        let params = [Ty::U64, Ty::U64, t, t, t, t];
         let mut fb = FuncBuilder::new("f", &params, Ty::U64, Linkage::Export);
         let [la, lb, b0, b1, d, i0] = [0, 1, 2, 3, 4, 5].map(|i| fb.param(i));
-        let (i, sum, count) = (fb.local(Ty::I32), fb.local(Ty::U64), fb.local(Ty::U64));
+        let (i, sum, count) = (fb.local(t), fb.local(Ty::U64), fb.local(Ty::U64));
         let entry = fb.block();
         fb.assign(entry, i, Rvalue::Use(copy_local(i0)));
         fb.assign(entry, sum, Rvalue::Use(int(0, Ty::U64)));
@@ -93,7 +105,7 @@ impl Signed {
         let head = fb.block();
         fb.goto(entry, head);
         let bound = match self.bound {
-            Some(k) => int(k.into(), Ty::I32),
+            Some(k) => int(k.into(), t),
             None => copy_local(d),
         };
         let op = match (self.down, self.strict) {
@@ -116,8 +128,8 @@ impl Signed {
         };
         fb.assign(head, c, test);
         // `BranchTemp`'s temporary, given a value in front of the loop.
-        let temp = fb.local(Ty::I32);
-        fb.assign(entry, temp, Rvalue::Use(int(0, Ty::I32)));
+        let temp = fb.local(t);
+        fb.assign(entry, temp, Rvalue::Use(int(0, t)));
         let (body, exit) = (fb.block(), fb.block());
         fb.branch(head, c, body, exit);
         let finish = |fb: &mut FuncBuilder, b: BlockId, extra: u64| {
@@ -140,14 +152,14 @@ impl Signed {
             Twist::AssignLimit => fb.assign(cur, la, Rvalue::Use(copy_local(la))),
             _ => {}
         }
-        let next = fb.local(Ty::I32);
+        let next = fb.local(t);
         let step = i128::from(self.step);
         let change = match (self.down, self.twist) {
-            (false, Twist::Away) => bin(BinOp::Sub, copy_local(i), int(step, Ty::I32)),
-            (true, Twist::Away) => bin(BinOp::Add, copy_local(i), int(step, Ty::I32)),
-            (false, _) => bin(BinOp::Add, copy_local(i), int(step, Ty::I32)),
-            (true, Twist::AddNegative) => bin(BinOp::Add, copy_local(i), int(-step, Ty::I32)),
-            (true, _) => bin(BinOp::Sub, copy_local(i), int(step, Ty::I32)),
+            (false, Twist::Away) => bin(BinOp::Sub, copy_local(i), int(step, t)),
+            (true, Twist::Away) => bin(BinOp::Add, copy_local(i), int(step, t)),
+            (false, _) => bin(BinOp::Add, copy_local(i), int(step, t)),
+            (true, Twist::AddNegative) => bin(BinOp::Add, copy_local(i), int(-step, t)),
+            (true, _) => bin(BinOp::Sub, copy_local(i), int(step, t)),
         };
         let increment = |fb: &mut FuncBuilder, b: BlockId| {
             fb.assign(b, next, change.clone());
@@ -163,7 +175,7 @@ impl Signed {
         let checks = checks.chain(self.b_offsets.iter().map(|&k| (lb, vec![], k, false)));
         for (number, (limit, bases, k, of_a)) in (1..).zip(checks.collect::<Vec<_>>()) {
             let add = |fb: &mut FuncBuilder, b: BlockId, s: Local, x: Operand| {
-                let t = fb.local(Ty::I32);
+                let t = fb.local(t);
                 fb.assign(b, t, bin(BinOp::Add, copy_local(s), x));
                 t
             };
@@ -171,11 +183,11 @@ impl Signed {
             if of_a && self.twist == Twist::MinusCounter {
                 // `k - i`, or `b0 - i`.
                 let from = if bases.is_empty() {
-                    int(k.into(), Ty::I32)
+                    int(k.into(), t)
                 } else {
                     copy_local(b0)
                 };
-                s = fb.local(Ty::I32);
+                s = fb.local(t);
                 fb.assign(cur, s, bin(BinOp::Sub, from, copy_local(i)));
             } else {
                 if of_a && self.twist == Twist::DoubleCounter {
@@ -185,11 +197,11 @@ impl Signed {
                     s = add(&mut fb, cur, s, copy_local(b));
                 }
                 if of_a && self.twist == Twist::MinusBase {
-                    let t = fb.local(Ty::I32);
+                    let t = fb.local(t);
                     fb.assign(cur, t, bin(BinOp::Sub, copy_local(s), copy_local(b0)));
                     s = t;
                 }
-                s = add(&mut fb, cur, s, int(k.into(), Ty::I32));
+                s = add(&mut fb, cur, s, int(k.into(), t));
             }
             if of_a && number == 1 && self.twist == Twist::BranchTemp {
                 // `if (count < 3) temp = s;` then the check of `temp`.
@@ -245,34 +257,46 @@ impl Signed {
     }
 }
 
-/// An `i32` argument's bits.
-fn arg(x: i32) -> u64 {
-    u64::from(x as u32)
+impl Signed {
+    /// The bits of an argument of the counter's type.
+    fn arg(&self, x: i64) -> u64 {
+        match self.wide {
+            true => x as u64,
+            false => u64::from(x as i32 as u32),
+        }
+    }
+
+    /// The smallest and the largest value of the counter's type.
+    fn ends(&self) -> (i64, i64) {
+        match self.wide {
+            true => (i64::MIN, i64::MAX),
+            false => (i32::MIN.into(), i32::MAX.into()),
+        }
+    }
+
+    /// Values where sums and the counter wrap, and around 0.
+    fn edges(&self) -> Vec<i64> {
+        let (min, max) = self.ends();
+        let mut edges = vec![min, min + 1, -7, -1, 0, 1, 3, 50, max - 2, max];
+        if self.wide {
+            // About where the check in front stops trusting a value.
+            edges.extend([-(1 << 60) - 1, -(1 << 60), 1 << 60, (1 << 60) + 1]);
+        }
+        edges
+    }
 }
 
-/// The values of `i32` where sums and the counter wrap, and around 0.
-const EDGES: [i32; 10] = [
-    i32::MIN,
-    i32::MIN + 1,
-    -7,
-    -1,
-    0,
-    1,
-    3,
-    50,
-    i32::MAX - 2,
-    i32::MAX,
-];
-
 /// Lengths, bases, bounds and starts at the edges.
-fn grid() -> Vec<[u64; 6]> {
+fn grid(shape: &Signed) -> Vec<[u64; 6]> {
+    let (min, max) = shape.ends();
+    let arg = |x: i64| shape.arg(x);
     let lens = [0, 1, 60, 1 << 31, u64::MAX];
     let mut grid = vec![];
     for la in lens {
         for lb in [60, 0] {
-            for b0 in [-5, 0, i32::MAX - 1, i32::MAX, i32::MIN] {
-                for d in EDGES {
-                    for i0 in EDGES {
+            for b0 in [-5, 0, max - 1, max, min] {
+                for d in shape.edges() {
+                    for i0 in shape.edges() {
                         grid.push([la, lb, arg(b0), arg(2), arg(d), arg(i0)]);
                     }
                 }
@@ -292,7 +316,7 @@ fn steps(p: &Program, args: &[u64; 6]) -> (u64, Result<u64, Trap>) {
 
 /// `p` and `q` agree on every point of the grid and on `extra`.
 fn agree_everywhere(shape: &Signed, p: &Program, q: &Program, extra: &[[u64; 6]]) {
-    for args in grid().iter().chain(extra) {
+    for args in grid(shape).iter().chain(extra) {
         let (_, before) = steps(p, args);
         assert_ne!(before, Err(Trap::OutOfFuel), "{shape:?} f{args:?}");
         assert_eq!(steps(q, args).1, before, "{shape:?} f{args:?}");
@@ -303,6 +327,7 @@ fn agree_everywhere(shape: &Signed, p: &Program, q: &Program, extra: &[[u64; 6]]
 fn inside(shape: &Signed) -> [u64; 6] {
     let (from, to) = (10, 10 + 60 * shape.step);
     let (d, i0) = if shape.down { (from, to) } else { (to, from) };
+    let arg = |x: i32| shape.arg(x.into());
     [4000, 4000, arg(5), arg(2), arg(d), arg(i0)]
 }
 
@@ -334,17 +359,20 @@ fn not_copied(shape: &Signed) {
 
 #[test]
 fn a_loop_up_and_a_loop_down_run_without_their_checks_and_agree_at_every_edge() {
-    for shape in [Signed::up(), Signed::down()] {
-        copies_and_agrees(&shape);
+    for wide in [false, true] {
+        for shape in [Signed::up(), Signed::down()] {
+            copies_and_agrees(&Signed { wide, ..shape });
+        }
     }
 }
 
 #[test]
 fn every_form_of_the_head_s_test_is_read() {
-    for down in [false, true] {
+    for (wide, down) in [(false, false), (false, true), (true, false), (true, true)] {
         for strict in [true, false] {
             for bound in [None, Some(40), Some(-3)] {
                 let shape = Signed {
+                    wide,
                     down,
                     strict,
                     bound,
@@ -366,7 +394,7 @@ fn every_form_of_the_head_s_test_is_read() {
 
 #[test]
 fn steps_offsets_and_bases_other_than_one_agree() {
-    for down in [false, true] {
+    for (wide, down) in [(false, false), (false, true), (true, false), (true, true)] {
         for (step, bases, a_offsets, b_offsets) in [
             (3, 0, vec![0], vec![]),
             (3, 2, vec![-4, 0, 7], vec![1, -2]),
@@ -374,6 +402,7 @@ fn steps_offsets_and_bases_other_than_one_agree() {
             (2, 1, vec![0], vec![-1, 0, 1]),
         ] {
             let shape = Signed {
+                wide,
                 down,
                 step,
                 bases,
@@ -415,6 +444,10 @@ fn the_other_forms_of_the_check_and_of_the_step_are_read() {
         },
     ] {
         copies_and_agrees(&shape);
+        copies_and_agrees(&Signed {
+            wide: true,
+            ..shape
+        });
     }
 }
 
@@ -423,9 +456,10 @@ fn ranges_that_just_fit_are_copied() {
     // `a[i - 1]`, `a[i]` and `a[i + 1]`: going up from 1, the last index (`d - 1 + 1`, or
     // `d + 1` with `<=`) is `a`'s last element; going down to `d`, the first (`d + 1 - 1`, or
     // `d - 1`) is element 0.
-    for down in [false, true] {
+    for (wide, down) in [(false, false), (false, true), (true, false), (true, true)] {
         for strict in [true, false] {
             let shape = Signed {
+                wide,
                 down,
                 strict,
                 bases: 0,
@@ -436,7 +470,8 @@ fn ranges_that_just_fit_are_copied() {
             let p = shape.program();
             let (q, changed) = versioned(&p);
             assert!(changed, "{shape:?}");
-            let gap = i32::from(strict);
+            let gap = i64::from(strict);
+            let arg = |x: i64| shape.arg(x);
             let point = if down {
                 [4000, 4000, 0, 0, arg(1 - gap), arg(70)]
             } else {
@@ -455,7 +490,7 @@ fn ranges_that_just_fit_are_copied() {
 
 #[test]
 fn checks_the_counter_does_not_bound_are_not_decided() {
-    for down in [false, true] {
+    for (wide, down) in [(false, false), (false, true), (true, false), (true, true)] {
         for twist in [
             Twist::IncrementFirst,
             Twist::CastAfterIncrement,
@@ -468,6 +503,7 @@ fn checks_the_counter_does_not_bound_are_not_decided() {
             Twist::BranchTemp,
         ] {
             let shape = Signed {
+                wide,
                 down,
                 twist,
                 a_offsets: vec![1],
@@ -477,4 +513,28 @@ fn checks_the_counter_does_not_bound_are_not_decided() {
             not_copied(&shape);
         }
     }
+}
+
+#[test]
+fn the_length_the_head_tests_itself_needs_no_copy() {
+    // `for (let i = 0; i < n; i++) a[i]`, `n` the length cast to `i64` in front of the loop.
+    let mut pb = ProgramBuilder::new();
+    let mut fb = FuncBuilder::new("f", &[Ty::U64], Ty::U64, Linkage::Export);
+    let la = fb.param(0);
+    let (i, n, u) = (fb.local(Ty::I64), fb.local(Ty::I64), fb.local(Ty::U64));
+    let (c, ok) = (fb.local(Ty::Bool), fb.local(Ty::Bool));
+    let [entry, head, body, latch, exit] = [(); 5].map(|_| fb.block());
+    fb.assign(entry, n, Rvalue::Cast(copy_local(la), Ty::I64));
+    fb.assign(entry, i, Rvalue::Use(int(0, Ty::I64)));
+    fb.goto(entry, head);
+    fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+    fb.branch(head, c, body, exit);
+    fb.assign(body, u, Rvalue::Cast(copy_local(i), Ty::U64));
+    fb.assign(body, ok, bin(BinOp::Lt, copy_local(u), copy_local(la)));
+    fb.branch(body, ok, latch, exit);
+    fb.assign(latch, i, bin(BinOp::Add, copy_local(i), int(1, Ty::I64)));
+    fb.goto(latch, head);
+    fb.ret(exit, copy_local(la));
+    pb.add(fb.finish());
+    assert!(!versioned(&pb.finish()).1);
 }
