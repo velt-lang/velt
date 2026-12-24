@@ -42,6 +42,7 @@ import * as t from "./sched_task";
 import * as wp from "./sched_wake_pause";
 import * as tr from "./sched_node_transfer";
 import * as lt from "./sched_task_lost";
+import * as wk from "./sched_wake";
 
 /** The clones of join `j`'s records, which may wake it: its references but its own. */
 @inline("always")
@@ -84,7 +85,7 @@ export function awaits(n: usize, cw: usize): void {
     return;
   }
   const task = m.ld(n + nd.N_TASK);
-  if (task !== 0 && lost.joinOf(cw, task) && spawned(task)) {
+  if (task !== 0 && lost.joinOf(cw, task)) {
     hide(cw, n);
     m.st(m.ld(cw + all.C_JOIN) + all.J_MAYBE, MAYBE);
   }
@@ -230,11 +231,30 @@ function dropHold(c: usize, h: usize): void {
 }
 
 /**
+ * Is a join whose awaiter's waker is `a` looked at (`check`)? One a started promise waits in is,
+ * in `main`'s root task too: a kept `Promise.all` or race its owner drops there is given up once
+ * the join holds no waker of it (sched_node_lost.velt `dropPending`, #6292). One the root task's own
+ * code waits in is not: its park is never looked at (`spawned`).
+ */
+@inline("always")
+function looked(a: usize): bool {
+  if (a === 0 || m.ld(a) === t.main() + t.E_NODE_VT) {
+    return true;
+  }
+  // No task's: an outer join's record.
+  const task = wk.taskOf(a);
+  return task === 0 || spawned(task);
+}
+
+/**
  * Can nothing wake join `j` (module docs)? Then its dead children are listed and it keeps no
  * waker of its awaiter.
  */
 @noInline
 export function check(j: usize): void {
+  if (!looked(m.ld(j + all.J_WAKER))) {
+    return;
+  }
   const n = m.ld(j + all.J_N);
   const from = m.ld(j + all.J_LOOK);
   let dying: usize = 0;
