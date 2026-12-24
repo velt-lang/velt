@@ -1,0 +1,17 @@
+null
+from -1 4 gpu_checked_faults.velt 13
+order -1 4 gpu_checked_faults.velt 13
+WEIGHTS -1 4 gpu_checked_faults.velt 13
+own -1 4 gpu_checked_faults.velt 15
+to -1 4 gpu_checked_faults.velt 17
+own -1 4 gpu_checked_faults.velt 17
+order -1 4 gpu_checked_faults.velt 17
+null
+GpuFault {
+  array: 'from',
+  index: -8,
+  length: 8,
+  file: 'gpu_checked_faults.velt',
+  line: 13
+}
+RangeError { message: 'velt_faults has 5 numbers, and here are 1' }

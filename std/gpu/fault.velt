@@ -44,7 +44,7 @@ export function faultIn(
   const before = item.text.split(CALL).slice(0, (check as i64) + 1);
   const line = before.join(CALL).split("\n").length - 1;
   // `…, xs[` stands before it.
-  const symbol = before[before.length - 1].slice(0, -1).match(/\w+$/)?.[0] ?? "";
+  const symbol = nameBefore(before[before.length - 1]);
   const param = params.find((p) => p.symbol == symbol)?.name;
   return {
     array: param ?? items.find((i) => i.symbol == symbol)?.name ?? symbol,
@@ -53,6 +53,21 @@ export function faultIn(
     file: item.file,
     line: item.lines[line],
   };
+}
+
+/** The name of the array in `…xs[`. */
+function nameBefore(text: string): string {
+  const end = (text.length as i64) - 1;
+  let from = end;
+  while (from > 0 && isWord(text.charCodeAt(from - 1))) {
+    from -= 1;
+  }
+  return text.slice(from, end);
+}
+
+/** A letter, a digit or `_`: no name in a printed text has others. */
+function isWord(c: i64): bool {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || c == 95 || (c >= 97 && c <= 122);
 }
 
 /** FNV-1a of a name, whose characters are those of a word. */

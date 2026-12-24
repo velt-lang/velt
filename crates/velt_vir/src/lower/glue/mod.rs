@@ -35,6 +35,7 @@
 //! | WeakBoxTrace | `(box: ptr, visit: ptr, ctx: ptr)` | Trace of a boxed weak map value       |
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
 //! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
+//! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
 //! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
@@ -141,6 +142,9 @@ pub(crate) enum Glue {
     /// `(p)`: the keys an object keeps that its type lacks (extra_keys.rs), not null, dropped:
     /// out of the code that drops an object without any (drop.rs).
     ExtrasDrop,
+    /// `(obj) -> obj`: the object with its fields and the keys it keeps that its type lacks, which
+    /// it has, as another (held_order.rs).
+    KeptCopy,
     ObjClone,
     ObjFormat,
     /// `(buf, obj, default) -> wrote`: `String(obj)` of a class with a `toString()` or a
@@ -302,6 +306,7 @@ impl Glue {
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",
             Glue::ExtrasDrop => "extrasdrop",
+            Glue::KeptCopy => "keptcopy",
             Glue::ObjClone => "objclone",
             Glue::ObjFormat => "objformat",
             Glue::ObjToString => "objtostring",
@@ -406,6 +411,7 @@ impl Glue {
             | Glue::FromAnyKept
             | Glue::FromAnyViewKept => (vec![Ptr, Ptr], Unit),
             Glue::ObjClone
+            | Glue::KeptCopy
             | Glue::DynClone
             | Glue::DynShare
             | Glue::ObjTransfer
@@ -491,6 +497,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
             Glue::ExtrasDrop => lw.extras_drop_body(args[0], ty),
+            Glue::KeptCopy => lw.kept_copy_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
             Glue::ObjFormat => lw.obj_format_body(a(0), args[1], a(2), ty),
             Glue::ObjToString => lw.obj_to_string_body(a(0), args[1], a(2), ty),
@@ -612,7 +619,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // Run for a proxy alone, out of the code that spreads a plain object (#5711), and for an
         // object with kept keys alone (#5360).
-        if matches!(g, Glue::SpreadCopy | Glue::ExtrasDrop) {
+        if matches!(g, Glue::SpreadCopy | Glue::ExtrasDrop | Glue::KeptCopy) {
             f.inline = vir::Inline::Never;
             f.rare = true;
         }

@@ -1,6 +1,5 @@
-// The checked text of a `@gpu` function: each index that isn't known to be inside is noted in
-// `velt_faults` when it is outside, and `faultOf` says which it was. This runs the text's checks only
-// in words: the numbers are those a graphics card would leave.
+// The checked text of a `@gpu` function: an index outside its array is noted in `velt_faults`.
+// `gpu_checked_faults` reads what is in there.
 import { gpu, gpuBlock, gpuCode, Texture2D, Vec4f } from "velt/gpu";
 import type { Sampler, Vec2f } from "velt/gpu";
 import { show } from "./_gpu_shown";
@@ -57,20 +56,3 @@ const { pixelOnly } = painted;
 const uniform = painted.params.filter((p) => p.uniform).map((p) => p.name);
 const about = { block: "paint", variable: "gpu_block", pixelOnly, uniform, ...block, fields: values };
 console.log(JSON.stringify(about));
-
-/** What the hash of the text's checks of `symbol` is. */
-const of = [...code.text.matchAll(/velt_at\((\d+)u, (\d+)u/g)];
-console.log(of.map((m) => m[2]).join(" "));
-const item = Number.parseInt(of[0][1]) as u32;
-console.log(code.faultOf([0, 0, 0, 0, 0]));
-for (let check: u32 = 0; check < (of.length as u32); check++) {
-  console.log(code.faultOf([1, item, check, 0xffffffff, 4]));
-}
-console.log(code.faultOf([1, item + 1, 0, 9, 4]));
-// What a run of eight on a software device left, for an `order` with a -7 at 5.
-console.log(code.faultOf([1, 793061837, 0, 4294967288, 8]));
-try {
-  code.faultOf([1]);
-} catch (e) {
-  console.log(e);
-}
