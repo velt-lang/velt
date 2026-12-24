@@ -273,9 +273,15 @@ impl Implicit {
             }
             TyKind::Option(x, _) | TyKind::Shared(x) => self.reach_in(cx, *x, env, stack, out),
             TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
-                self.parts_reach(cx, (t, &[*a, *b]), env, stack, out);
+                let (a, b) = (*a, *b);
+                self.reach_in(cx, a, env, stack, out);
+                self.reach_in(cx, b, env, stack, out);
             }
-            TyKind::Tuple(ts) => self.parts_reach(cx, (t, ts), env, stack, out),
+            TyKind::Tuple(ts) => {
+                for &x in ts {
+                    self.reach_in(cx, x, env, stack, out);
+                }
+            }
             // A deferred type is made of its arguments, and may hold functions of them.
             TyKind::Op(_, args) => {
                 for &x in args {
@@ -328,41 +334,6 @@ impl Implicit {
                     self.reach_in(cx, imp.ty, None, stack, out);
                 }
             }
-        }
-    }
-
-    /// [`Self::reach_in`] of `t`, a type made of the types `parts`. What one without type
-    /// parameters reaches is remembered: `[T, T]` of a `T` made the same way has twice as many
-    /// parts at each level.
-    fn parts_reach(
-        &self,
-        cx: &Ctx,
-        (t, parts): (TyId, &[TyId]),
-        env: Option<&[Reach]>,
-        stack: &mut Vec<DefId>,
-        out: &mut Reach,
-    ) {
-        if super::has_params(cx, t) {
-            for &x in parts {
-                self.reach_in(cx, x, env, stack, out);
-            }
-            return;
-        }
-        if let Some(r) = self.memo.borrow().get(&t) {
-            out.add(r);
-            return;
-        }
-        let outer = self.cut.replace(usize::MAX);
-        let mut mine = Reach::default();
-        for &x in parts {
-            self.reach_in(cx, x, env, stack, &mut mine);
-        }
-        let cut = self.cut.get();
-        self.cut.set(outer.min(cut));
-        out.add(&mine);
-        // Whole, when no part was cut at a type on the stack.
-        if cut >= stack.len() {
-            self.memo.borrow_mut().insert(t, std::rc::Rc::new(mine));
         }
     }
 
