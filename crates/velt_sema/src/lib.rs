@@ -78,6 +78,7 @@ mod discriminants;
 mod dispatch;
 mod display;
 pub mod effects;
+mod element_flow;
 mod enum_keys;
 mod error_message;
 mod expansive_types;
@@ -87,6 +88,7 @@ mod finalize;
 mod flow;
 mod fn_hiding;
 mod fn_types;
+pub mod for_head;
 mod freezable;
 mod fresh_returns;
 mod frozen_reach;
@@ -673,6 +675,7 @@ fn check_renaming(
         // A round of the app's stage starts from std's unit, not fresh: it takes them too.
         cx.assume_views(&assumed.borrow());
         freezable::assume(&mut cx, &assumed.borrow().frozen);
+        object_copies::record_views::assume(&mut cx, &assumed.borrow().record_views);
         let a = assumed.borrow();
         never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
         body::kept_literals::assume(&mut cx, &a.kept_literals);

@@ -22,6 +22,8 @@ mod check;
 mod comments;
 mod ct_counts;
 mod doctests;
+#[cfg(all(test, unix))]
+mod fetch_zig_tests;
 mod file_size;
 mod golden_archive;
 mod graph;
