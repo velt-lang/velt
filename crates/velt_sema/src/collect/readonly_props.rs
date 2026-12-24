@@ -9,6 +9,7 @@ use velt_common::Diagnostic;
 use super::covariant::{self, conversion, converts_later, Conv, Imp, Pending};
 use super::impls::accessor_slot;
 use super::lookup::{lookup_method, Found};
+use crate::body::expr::converted_results::ConvertedResult;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
@@ -56,7 +57,12 @@ pub(super) fn entry(
     };
     let e = covariant::entry(cx, (d, imp), (iname, name), get, conv, pending);
     if later {
-        cx.converted_results.push((e, unless.clone()));
+        cx.converted_results.push(ConvertedResult {
+            entry: e,
+            method: def,
+            site: None,
+            unless: unless.clone(),
+        });
     }
     Some(e)
 }

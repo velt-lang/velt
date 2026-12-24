@@ -17,6 +17,8 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
     let mut graph = PackageGraph::default();
     let mut names: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut todo = VecDeque::from([root.clone()]);
+    // By where links lead, each directory as it was first named: a linked package is one package.
+    let mut named = BTreeMap::from([(real(&root), root.clone())]);
     let mut allowed: Vec<String> = vec![];
     while let Some(dir) = todo.pop_front() {
         let manifest = manifest_of(&dir)?;
@@ -32,9 +34,11 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
             }
             None => names.insert(name.clone(), dir.clone()),
         };
+        let base = manifest_base(&dir, &root);
         let mut dependencies = BTreeMap::new();
         for (dependency, spec) in &manifest.dependencies {
-            let at = directory_of(&name, dependency, spec, &dir)?;
+            let at = directory_of(&name, dependency, spec, &base)?;
+            let at = named.entry(real(&at)).or_insert(at).clone();
             todo.push_back(at.clone());
             dependencies.insert(dependency.clone(), at);
         }
@@ -79,7 +83,31 @@ fn unchecked_note(manifest: &Manifest) -> String {
         .collect()
 }
 
-/// The directory of `name`'s dependency `dependency`, which is the only kind this can open.
+/// `dir` with its links followed, or itself when it isn't there.
+fn real(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).map_or_else(|_| dir.to_path_buf(), |d| relpath::plain(&d))
+}
+
+/// The directory the paths in the manifest of the package in `dir` are relative to: where the
+/// links in `dir` lead (npm's `node_modules/x` is one to a linked package), named from `root` where
+/// that reaches it, so a link above both changes nothing. The package manager's `manifestBase`
+/// (packages/vpm/src/files/real.velt) is the same.
+fn manifest_base(dir: &Path, root: &Path) -> PathBuf {
+    let to = real(dir);
+    let at = relpath::relative(&to, &real(root));
+    if at == relpath::relative(dir, root) {
+        return dir.to_path_buf();
+    }
+    let named = relpath::normalize(&root.join(at));
+    if real(&named) == to {
+        named
+    } else {
+        to
+    }
+}
+
+/// The directory of `name`'s dependency `dependency`, which is the only kind this can open; `dir`
+/// is what its path is relative to.
 fn directory_of(
     name: &str,
     dependency: &str,
@@ -106,8 +134,7 @@ fn built_into(dir: &Path, manifest: &Manifest, target: Option<&str>) -> Option<P
     if !manifest.has_c_sources() || velt_toolchain::zig::build_target(target).is_none() {
         return None;
     }
-    let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    Some(real.join("target").join("velt-native").join(target))
+    Some(real(dir).join("target").join("velt-native").join(target))
 }
 
 #[cfg(test)]
@@ -140,6 +167,60 @@ mod tests {
         assert_eq!(names, ["app", "a", "b"]);
         assert_eq!(graph.packages()[0].dependencies["a"], a);
         assert_eq!(graph.packages()[1].dependencies["b"], b);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_package_s_paths_start_where_the_link_leads() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let app = package(
+            tmp.path(),
+            "ws/apps/app",
+            "app",
+            "lib: { path: \"node_modules/lib\" }, util: { path: \"node_modules/util\" }",
+        );
+        package(
+            tmp.path(),
+            "ws/lib",
+            "lib",
+            "util: { path: \"../util\" }, base: { path: \"../base\" }",
+        );
+        package(tmp.path(), "ws/util", "util", "");
+        package(tmp.path(), "ws/base", "base", "lib: { path: \"../lib\" }");
+        std::fs::create_dir(app.join("node_modules")).unwrap();
+        symlink("../../../lib", app.join("node_modules/lib")).unwrap();
+        symlink("../../../util", app.join("node_modules/util")).unwrap();
+        let lib = app.join("node_modules/lib");
+        let util = app.join("node_modules/util");
+        let check = |app: &Path, lib: &Path, util: &Path, base: &Path| {
+            let graph = graph(app, None).unwrap();
+            let packages = graph.packages();
+            let names: Vec<&str> = packages.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!(names, ["app", "lib", "util", "base"]);
+            // `util` and `lib` are one package each, however they are reached.
+            assert_eq!(packages[1].dependencies["util"], util);
+            assert_eq!(packages[1].dependencies["base"], base);
+            assert_eq!(packages[3].dependencies["lib"], lib);
+        };
+        check(&app, &lib, &util, &tmp.path().join("ws/base"));
+        // Through a link above everything: named as the app is.
+        symlink(tmp.path().join("ws"), tmp.path().join("other")).unwrap();
+        let other = tmp.path().join("other");
+        let app = other.join("apps/app");
+        let modules = app.join("node_modules");
+        check(
+            &app,
+            &modules.join("lib"),
+            &modules.join("util"),
+            &other.join("base"),
+        );
+        // Through a link to the app alone, whose neighbors aren't there: where they really are.
+        symlink(app, tmp.path().join("alone")).unwrap();
+        let app = tmp.path().join("alone");
+        let modules = app.join("node_modules");
+        let base = std::fs::canonicalize(tmp.path().join("ws/base")).unwrap();
+        check(&app, &modules.join("lib"), &modules.join("util"), &base);
     }
 
     #[test]

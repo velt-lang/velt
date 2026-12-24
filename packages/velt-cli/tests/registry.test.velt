@@ -81,10 +81,15 @@ describe("a registry server", () => {
       // that token copied elsewhere. A new token works, from $VELT_REGISTRY_TOKEN too (CI).
       expect(await s.ok("", ["logout", url], a)).toContain("Revoked");
       await s.fails("greet", yank, a);
-      const copied: Env = { ...a, VELT_REGISTRY_TOKEN: token };
+      const copied: Env = { ...a, VELT_REGISTRY: url, VELT_REGISTRY_TOKEN: token };
       expect(await s.fails("greet", yank, copied)).toContain("refused the request");
       expect((await s.run("", ["logout", url], a)).text).toContain("no token stored");
-      const ci: Env = { ...a, VELT_REGISTRY_TOKEN: await tokenOf(s, ["token", "alice"]) };
+      const fresh = await tokenOf(s, ["token", "alice"]);
+      // Only the registry that $VELT_REGISTRY names gets it.
+      expect(await s.fails("greet", yank, { ...a, VELT_REGISTRY_TOKEN: fresh })).toContain(
+        "$VELT_REGISTRY_TOKEN was not sent",
+      );
+      const ci: Env = { ...a, VELT_REGISTRY: url, VELT_REGISTRY_TOKEN: fresh };
       await s.ok("greet", yank, ci);
       await s.ok("greet", [...yank, "--undo"], ci);
       await s.ok("other", ["add", "greet@0.1"], b);
@@ -114,7 +119,8 @@ describe("a registry token", () => {
     // address).
     await s.ok("", ["new", "lib", "--lib"]);
     useRegistry(s, "lib", "http://192.0.2.1:9");
-    const said = await s.fails("lib", ["yank", "lib@0.1.0"], { VELT_REGISTRY_TOKEN: "secret" });
+    const env: Env = { VELT_REGISTRY: "http://192.0.2.1:9", VELT_REGISTRY_TOKEN: "secret" };
+    const said = await s.fails("lib", ["yank", "lib@0.1.0"], env);
     expect(said).toContain("refusing to send $VELT_REGISTRY_TOKEN to http://192.0.2.1:9");
   });
 

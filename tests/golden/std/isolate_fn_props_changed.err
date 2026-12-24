@@ -1,0 +1,18 @@
+isolate_fn_props_changed.velt:25:5: error: request handlers change `globalThis.requests`, but each worker would have its own copy of it
+isolate_fn_props_changed.velt:25:5: `globalThis.requests` is declared here
+isolate_fn_props_changed.velt:25:5: `globalThis.requests` is assigned here, in code that runs on every worker
+isolate_fn_props_changed.velt:21:16: the handler is installed on the workers here
+isolate_fn_props_changed.velt:22:5: error: request handlers change a property of the function `tag`, but each worker would have its own copy of it
+isolate_fn_props_changed.velt:7:10: `tag` is declared here
+isolate_fn_props_changed.velt:22:5: `tag.… = …` changes `tag` here, in code that runs on every worker
+isolate_fn_props_changed.velt:21:16: the handler is installed on the workers here
+isolate_fn_props_changed.velt:23:5: error: request handlers change a property of the function `mark`, but each worker would have its own copy of it
+isolate_fn_props_changed.velt:9:10: `mark` is declared here
+isolate_fn_props_changed.velt:23:5: `put(…)` changes `mark` here, in code that runs on every worker
+isolate_fn_props_changed.velt:21:16: the handler is installed on the workers here
+isolate_fn_props_changed.velt:28:3: error: a property of the function `late` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_fn_props_changed.velt:13:10: `late` is declared here
+isolate_fn_props_changed.velt:28:3: `late.… = …` changes `late` here, after the install
+isolate_fn_props_changed.velt:21:16: the handler is installed on the workers here, and reads `late`
+isolate_fn_props_changed.velt:24:5: error: this async closure changes captured `held` (`held.… = …` changes `held`), but each worker runs its own copy of it
+isolate_fn_props_changed.velt:21:16: but it is installed on the workers here, and each worker runs its own copy
