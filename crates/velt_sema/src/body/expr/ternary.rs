@@ -90,6 +90,8 @@ impl FnCx<'_, '_> {
         let before = self.narrow_state();
         // One has fields from a spread that the other's type lacks (`spread_lost.rs`).
         let mut apart = false;
+        // Two literals were asked for already (`differing_branches`).
+        let ask = open && !(super::is_object_literal(then) && super::is_object_literal(els));
         let (t, f) = if const_arms {
             let hint = self.as_const_literal(then);
             self.kept_arms = Some(super::object_builtins::strip_parens(then).span);
@@ -106,7 +108,7 @@ impl FnCx<'_, '_> {
             let f = branch(self, els, &when_false, exp);
             let after = self.narrow_state();
             self.restore_narrowing(&before);
-            apart = open && self.branches_apart((then, &when_true), (els, &when_false, f.ty), span);
+            apart = ask && self.branches_apart((then, &when_true), (els, &when_false, f.ty), span);
             let h = if apart {
                 None
             } else {
@@ -120,7 +122,7 @@ impl FnCx<'_, '_> {
             let t = branch(self, then, &when_true, exp);
             let after = self.narrow_state();
             self.restore_narrowing(&before);
-            apart = open && self.branches_apart((els, &when_false), (then, &when_true, t.ty), span);
+            apart = ask && self.branches_apart((els, &when_false), (then, &when_true, t.ty), span);
             let h = if apart {
                 None
             } else {

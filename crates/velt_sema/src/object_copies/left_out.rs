@@ -6,6 +6,7 @@
 //! round (`crate::rounds`) in which the literal has a type of its own, and what holds both has their
 //! union. A program that doesn't compile with that union is checked as before.
 
+use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::{derived, Copy, Dynamic, Seen};
@@ -25,19 +26,46 @@ pub(crate) struct LeftOut {
     pub(super) shown: Vec<Span>,
 }
 
+/// Where a place comes: by file and start, one around another first.
+fn place(s: &Span) -> (u32, u32, std::cmp::Reverse<u32>) {
+    (s.file.0, s.lo, std::cmp::Reverse(s.hi))
+}
+
 /// What the rounds before found.
 #[derive(Clone, Default)]
 pub(crate) struct Apart {
+    /// In order ([`place`]), none inside another.
     pub(super) at: Vec<Span>,
     /// The program doesn't compile with them.
     pub(super) off: bool,
 }
 
+impl Apart {
+    /// Is `span` one of the places, or inside one?
+    fn holds(&self, span: Span) -> bool {
+        let i = (self.at).partition_point(|s| (s.file.0, s.lo) <= (span.file.0, span.lo));
+        let last = i.checked_sub(1).map(|i| self.at[i]);
+        last.is_some_and(|s| s.file == span.file && span.hi <= s.hi)
+    }
+
+    /// Adds `found`: whether one is new.
+    fn add(&mut self, mut found: Vec<Span>) -> bool {
+        found.retain(|s| !self.holds(*s));
+        if self.off || found.is_empty() {
+            return false;
+        }
+        self.at.extend(found);
+        self.at.sort_by_key(place);
+        self.at
+            .dedup_by(|s, before| s.file == before.file && s.hi <= before.hi);
+        true
+    }
+}
+
 impl LeftOut {
     /// Has the literal at `span` (or what it is in) a type of its own?
     pub(crate) fn has_own(&self, span: Span) -> bool {
-        let inside = |s: &Span| s.file == span.file && s.lo <= span.lo && span.hi <= s.hi;
-        self.apart.at.iter().any(inside)
+        self.apart.holds(span)
     }
 
     /// Notes that the literal of type `from`, checked as a `to` because of the decision at `span`,
@@ -77,30 +105,43 @@ pub(super) fn find_shown(
     if left.made.is_empty() {
         return;
     }
-    let lost = derived::lost_of(cx, &left.made);
-    let (into, _, over) = derived::derived_targets(cx, &left.made, &lost, spreads);
-    for (i, c) in left.made.iter().enumerate() {
-        if left.shown.contains(&c.span) {
-            continue;
-        }
+    // Literals of the same types are asked for once, as are the spreads: a program may have many.
+    let mut asked = FxHashSet::default();
+    let distinct = |c: &&Copy| asked.insert((c.from, c.to));
+    let copies: Vec<Copy> = left.made.iter().filter(distinct).cloned().collect();
+    let mut into = FxHashSet::default();
+    let spreads: Vec<derived::SpreadInto> = (spreads.iter())
+        .filter(|s| into.insert((s.part, s.into, &s.after)))
+        .map(|s| derived::SpreadInto {
+            after: s.after.clone(),
+            ..*s
+        })
+        .collect();
+    let lost = derived::lost_of(cx, &copies);
+    let (into, _, over) = derived::derived_targets(cx, &copies, &lost, &spreads);
+    let mut shown = FxHashSet::default();
+    for (i, c) in copies.iter().enumerate() {
+        crate::check_work::add_left_out((spreads.len() + seen.len()) as u64);
         let targets: Vec<TyId> = (into[i].iter().map(|t| t.0)).chain([c.to]).collect();
-        let shown = over[i].is_some()
+        let sees = over[i].is_some()
             || targets.iter().any(|&r| {
                 (seen.iter()).any(|&(t, _, how)| {
                     derived::shows_derived(cx, (c, &lost[i]), r, (t, how), in_keys, looks)
                 })
             });
-        if shown {
-            left.shown.push(c.span);
+        if sees {
+            shown.insert((c.from, c.to));
         }
     }
+    let at = left.made.iter().filter(|c| shown.contains(&(c.from, c.to)));
+    left.shown = at.map(|c| c.span).collect();
 }
 
 /// Did this round, which found no error, leave out a field the program could see? Then the program
 /// is checked again with those literals' own types.
 pub(crate) fn grown(cx: &mut Ctx, assumed: &mut Apart) -> bool {
     let shown = std::mem::take(&mut cx.object_copies.left_out.shown);
-    add(assumed, shown)
+    assumed.add(shown)
 }
 
 /// After a round with errors: the literals' own types may be what the program is written for (`c ?
@@ -118,20 +159,7 @@ pub(crate) fn retry(cx: &mut Ctx, assumed: &mut Apart) -> bool {
         return true;
     }
     let made = std::mem::take(&mut cx.object_copies.left_out.made);
-    add(assumed, made.into_iter().map(|c| c.span).collect())
-}
-
-fn add(assumed: &mut Apart, found: Vec<Span>) -> bool {
-    if assumed.off {
-        return false;
-    }
-    let before = assumed.at.len();
-    for s in found {
-        if !assumed.at.contains(&s) {
-            assumed.at.push(s);
-        }
-    }
-    assumed.at.len() > before
+    assumed.add(made.into_iter().map(|c| c.span).collect())
 }
 
 /// Starts a round with what the rounds before found.
