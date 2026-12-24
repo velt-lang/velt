@@ -251,6 +251,16 @@ impl FnCx<'_, '_> {
             None => tag == none,
         });
         found.unwrap_or_else(|| {
+            // The `null` of a cast, of a type without an object (`cast_null`).
+            if s.keyed && tag == "object" {
+                let text = P::Lit(hir::Lit::Str(tag));
+                return Sel {
+                    pat: self.pat(text, s.expr.ty, span),
+                    guard: None,
+                    touched: vec![],
+                    covered: vec![],
+                };
+            }
             // On a type that fixes the run-time `typeof` of its values, here also a union local
             // that flow narrowing reduced to one member (`let u: number | string = 5`),
             // TypeScript accepts the case, which never matches. A union none of whose members

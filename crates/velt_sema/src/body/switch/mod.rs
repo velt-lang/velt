@@ -296,7 +296,9 @@ impl FnCx<'_, '_> {
         }
         if self.cx.union_def(inner).is_some() {
             let scrut = self.cx.ty.core(s.expr.ty).unwrap_or(s.expr.ty);
-            if self.cx.union_def(scrut).is_some() {
+            // (The text a `keyed` one matches says nothing of the members: its slots do.)
+            let members = s.keyed && s.slots.iter().any(|x| x.variant.is_some());
+            if members || self.cx.union_def(scrut).is_some() {
                 let vs: Vec<u32> = (reach.iter()).filter_map(|&k| s.slots[k].variant).collect();
                 let view = self.enum_view(l, inner, &vs);
                 facts.push(Fact::Members(l, vs));

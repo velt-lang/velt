@@ -3,8 +3,9 @@
 interface Cat {
   title: string;
 }
+
 function tag(v: any): string {
-  const x = v as Cat | undefined;
+  const x = v as (Cat | undefined);
   switch (typeof x) {
     case "object":
       return "object";
@@ -13,8 +14,9 @@ function tag(v: any): string {
   }
   return "other";
 }
+
 function value(v: any): string {
-  const x = v as Cat | undefined;
+  const x = v as (Cat | undefined);
   switch (x) {
     case undefined:
       return "undefined";
@@ -22,8 +24,9 @@ function value(v: any): string {
       return "a value";
   }
 }
+
 function letter(v: any): string {
-  const x = v as "a" | "b" | undefined;
+  const x = v as ("a" | "b" | undefined);
   switch (x) {
     case "a":
       return "A";
@@ -33,7 +36,44 @@ function letter(v: any): string {
       return "none";
   }
 }
+
 for (const v of [null, undefined, { title: "tom" }]) {
   console.log(tag(v), value(v));
 }
 console.log(letter("a"), letter("b"), letter(undefined));
+
+// Of a type without an object, `case "object"` is the `null`'s alone; a union is still narrowed.
+function kind(v: any): string {
+  const x = v as (number | undefined);
+  switch (typeof x) {
+    case "number":
+      return "number " + (x + 1);
+    case "object":
+      return "object";
+    default:
+      return "default";
+  }
+}
+
+function union(v: any): string {
+  const x = v as (number | string | undefined);
+  let out = typeof x === "object" ? "null: " : "";
+  switch (typeof x) {
+    case "string":
+      out += x.toUpperCase();
+      break;
+    case "object":
+      out += "object, ";
+    case "undefined":
+      out += "nothing";
+      break;
+    case "number":
+      out += x * 2;
+  }
+  return out;
+}
+
+for (const v of [null, undefined, 5]) {
+  console.log(kind(v), union(v));
+}
+console.log(union("ab"));

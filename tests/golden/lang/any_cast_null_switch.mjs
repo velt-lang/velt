@@ -38,3 +38,39 @@ for (const v of [
     console.log(tag(v), value(v));
 }
 console.log(letter("a"), letter("b"), letter(undefined));
+function kind(v) {
+    const x = v;
+    switch(typeof x){
+        case "number":
+            return "number " + (x + 1);
+        case "object":
+            return "object";
+        default:
+            return "default";
+    }
+}
+function union(v) {
+    const x = v;
+    let out = typeof x === "object" ? "null: " : "";
+    switch(typeof x){
+        case "string":
+            out += x.toUpperCase();
+            break;
+        case "object":
+            out += "object, ";
+        case "undefined":
+            out += "nothing";
+            break;
+        case "number":
+            out += x * 2;
+    }
+    return out;
+}
+for (const v of [
+    null,
+    undefined,
+    5
+]){
+    console.log(kind(v), union(v));
+}
+console.log(union("ab"));

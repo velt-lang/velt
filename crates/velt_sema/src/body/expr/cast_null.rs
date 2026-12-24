@@ -488,6 +488,12 @@ impl FnCx<'_, '_> {
         self.or_cast_null(e, no, |s, e| s.instanceof(e, ty, span))
     }
 
+    /// Is the value tested for `typeof` `tag` one whose `null` was asked first (`or_cast_null`) and
+    /// has that tag? The test is no mistake then, when no member of the type has it.
+    pub(super) fn cast_null_has(&self, tag: &str) -> bool {
+        self.null_flag_read && tag == "object"
+    }
+
     /// Is `e` a cast that may take a `null`?
     pub(crate) fn is_null_cast(&mut self, e: &ast::Expr) -> bool {
         !self.null_flag_read && self.cast_to_undefined(e).is_some()
