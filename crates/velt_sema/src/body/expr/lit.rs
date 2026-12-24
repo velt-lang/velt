@@ -141,13 +141,10 @@ impl FnCx<'_, '_> {
     /// a literal holding or spreading one, whose `any` value stays one (`any_join`).
     pub(super) fn literal_elem(&mut self, t: TyId, elems: &[ast::Expr]) -> Option<TyId> {
         let elem = self.cx.ty.array_elem(t).or(self.cx.iterable_elem(t));
-        // `[null, "s"]` in an `any` takes any value later, as an empty one does (#4495). Not in
-        // std, whose code writes what it holds.
-        let written = self.is_any(t) && !self.cx.scopes[self.module].is_std;
+        // `[null]` in an `any` takes any value later, as a field given `null` does.
         let nothings = !elems.is_empty() && elems.iter().all(is_nothing);
         elem.or_else(|| {
-            let any = !elems.is_empty() && written
-                || self.cx.dynamic(t).is_some() && (nothings || elems.iter().any(holds_join));
+            let any = self.cx.dynamic(t).is_some() && (nothings || elems.iter().any(holds_join));
             any.then_some(t)
         })
     }
