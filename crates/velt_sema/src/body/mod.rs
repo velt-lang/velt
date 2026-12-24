@@ -246,6 +246,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
+    /// Trying whether a class's static member can be an `any` (`expr::class_statics`).
+    pub tries_static: bool,
     /// In a static method of an `extend` block of a primitive type: the type's name and the
     /// type, what `this` is (`expr::primitive_statics`).
     pub this_primitive: Option<(&'static str, TyId)>,
@@ -632,6 +634,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             inside: Default::default(),
             asked_proxy: Default::default(),
             static_this: None,
+            tries_static: false,
             this_primitive: None,
             enclosing_locals: vec![],
             generic_arrow: false,

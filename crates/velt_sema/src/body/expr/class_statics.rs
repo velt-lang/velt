@@ -17,6 +17,11 @@
 //! `this` of the method. A write of a base class's field would give the class one of its own,
 //! which it has no room for, and is refused, as `C.name = v` is. One that can't be an `any` (a generic method) or that
 //! only the class may name (`private`) stops the program where it is asked for.
+//!
+//! An inherited method that uses `this` is a copy for the subclass (`collect::static_this`), which
+//! may have errors of its own (`this.made++` of a base class's field). Its call here is no use of
+//! the copy by the program (`FnCx::asks_static`): such a copy stops the program where it is called
+//! (`stop_unused_copies`).
 
 use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp, ExprKind as E};
@@ -26,6 +31,10 @@ use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{AdtKind, DefId, TyId};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+
+/// The parameter `key` of the function above: no name the program can write, so code that sees it
+/// is the function's own.
+const KEY: &str = "#key";
 
 /// A static member of a class, as its object answers for it.
 struct Static {
@@ -97,12 +106,18 @@ impl FnCx<'_, '_> {
         let diags = self.cx.diags.len();
         let mark = crate::body::recheck::Mark::here(self.cx);
         let mut fcx = crate::body::driver::detached(self.cx, module, &[]);
+        fcx.tries_static = true;
         let h = fcx.expr(e, Some(any), Want::Move);
         let converts = fcx.try_coerce(h, any).is_ok();
         let ok = converts && !mark.own_failed(self.cx);
         mark.rollback(self.cx);
         self.cx.diags.truncate(diags);
         ok
+    }
+
+    /// Is the code being checked the function that answers for a class's static members?
+    pub(super) fn asks_static(&self) -> bool {
+        self.tries_static || self.is_local_name(KEY)
     }
 
     /// The public and private static members of class `d` and of the program's classes it extends.
@@ -193,7 +208,7 @@ fn answer(members: &[Static], span: Span) -> ast::Expr {
             cond(is_op(2), write, read, span),
             span,
         );
-        let hit = equal(ident_expr("key", span), text(&m.name), span);
+        let hit = equal(ident_expr(KEY, span), text(&m.name), span);
         out = cond(hit, ops, out, span);
     }
     let names: String = (members.iter().filter(|m| m.own && m.field))
@@ -201,7 +216,7 @@ fn answer(members: &[Static], span: Span) -> ast::Expr {
         .collect();
     // One text: an array would make every `string[]` of the program one that an `any` may hold.
     let body = cond(is_op(3), text(&names), out, span);
-    let params = [("key", "string"), ("op", "number"), ("v", "any")]
+    let params = [(KEY, "string"), ("op", "number"), ("v", "any")]
         .into_iter()
         .map(|(name, t)| ast::ArrowParam {
             ty: Some(named(t, span)),
