@@ -1,10 +1,13 @@
 // registry-core (internal): the names a registry accepts, as vpm checks them
-// (crates/vpm/src/manifest/mod.rs): package names, scoped dependency names and registry user
-// names. A package is a directory named after it and its native functions are named after it,
-// so the rules keep names apart on every file system and in every export prefix.
+// (crates/vpm/src/manifest/names.rs): package names (docs/internals/contracts/manifest.md "Package
+// names"), npm's scoped names and registry user names. A package's directories and libraries are
+// named after it, so the rules keep names apart on every file system.
 
 /** Names no package may have: `velt` (and `std`, its former name) is the standard library's. */
 export const RESERVED_NAMES: string[] = ["std", "velt"];
+
+/** The most characters a name with a `/` has. */
+export const MAX_NAME: i64 = 128;
 
 function isLower(c: string): bool {
   return c >= "a" && c <= "z";
@@ -71,19 +74,57 @@ function restOk(name: string): bool {
 }
 
 /**
- * Whether `name` is a valid package name: lowercase letters and digits starting with a letter,
- * words joined by single `-` or `_` (never doubled, mixed or at the end), not reserved and not
- * a Windows device name.
+ * Whether `segment` may be one of the `/`-separated parts of a package's name: lowercase letters and
+ * digits starting with a letter, words joined by single `-` or `_` (never doubled, mixed or at the
+ * end), and not a Windows device name.
+ */
+export function isValidSegment(segment: string): bool {
+  return (
+    !isWindowsDeviceName(segment) &&
+    separatorsOk(segment) &&
+    segment.length > 0 &&
+    isLower(segment.slice(0, 1)) &&
+    restOk(segment)
+  );
+}
+
+/**
+ * Whether `name` is a valid package name, which is also its import path: one or more segments joined
+ * by `/` (`sqlite`, `acme/auth`), not `std` or `velt` alone, and nothing below `std`.
  */
 export function isValidPackageName(name: string): bool {
+  if (!name.includes("/")) {
+    return !RESERVED_NAMES.includes(name) && isValidSegment(name);
+  }
   return (
-    !RESERVED_NAMES.includes(name) &&
-    !isWindowsDeviceName(name) &&
-    separatorsOk(name) &&
-    name.length > 0 &&
-    isLower(name.slice(0, 1)) &&
-    restOk(name)
+    (name.length as i64) <= MAX_NAME &&
+    !name.startsWith("std/") &&
+    name.split("/").every(isValidSegment)
   );
+}
+
+/** The root of the package `name`: its first segment (`acme/auth` gives `acme`). */
+export function rootOf(name: string): string {
+  const slash = name.indexOf("/");
+  return slash < 0 ? name : name.slice(0, slash);
+}
+
+/** Whether `name` is a root: one segment, `velt` included, which is a root but no package. */
+export function isRoot(name: string): bool {
+  return name != "std" && isValidSegment(name);
+}
+
+/** The last segment of the package `name`, which what it builds is called (`acme/auth` gives `auth`). */
+export function lastSegment(name: string): string {
+  return name.slice(name.lastIndexOf("/") + 1);
+}
+
+/**
+ * The package `name` as the name of one file or directory: `.` for each `/`, which no segment has
+ * (`acme/auth` gives `acme.auth`). A scoped name keeps its `/`: it is npm's, and stays two levels.
+ */
+export function fileNameOf(name: string): string {
+  return name.startsWith("@") ? name : name.replaceAll("/", ".");
 }
 
 /**
@@ -139,9 +180,10 @@ export function isValidDependencyName(name: string): bool {
   return isValidScopePart(scoped[0]) && isValidScopePart(scoped[1]);
 }
 
-/** Whether `name` is a valid registry user name: `[a-z][a-z0-9_-]*`, not a device name. */
+/** Whether `name` is a valid registry user name: `[a-z0-9][a-z0-9_-]*`, not a device name. */
 export function isValidUserName(name: string): bool {
-  return !isWindowsDeviceName(name) && name.length > 0 && isLower(name.slice(0, 1)) && restOk(name);
+  const first = name.slice(0, 1);
+  return !isWindowsDeviceName(name) && (isLower(first) || isDigit(first)) && restOk(name);
 }
 
 /** `name` with `-` turned into `_`: names that normalise the same share an export prefix. */
@@ -157,6 +199,24 @@ function reserved(name: string): string {
   return `the package name \`${name}\` is reserved for the standard library`;
 }
 
+// Why the name `name` with a `/`, a `what`, is not valid, or null when it is.
+function checkPathName(name: string, what: string): string | null {
+  if (isValidPackageName(name)) {
+    return null;
+  }
+  if (name.startsWith("std/")) {
+    return reserved(name);
+  }
+  const device = name.split("/").find(isWindowsDeviceName);
+  if (device != null) {
+    return `the ${what} \`${name}\` has the segment \`${device}\`, a device name on Windows (\`con\`, \`nul\`, \`com1\`, …)`;
+  }
+  if ((name.length as i64) > MAX_NAME) {
+    return `the ${what} \`${name}\` is longer than ${MAX_NAME} characters`;
+  }
+  return `invalid ${what} \`${name}\` (segments joined by \`/\`, each lowercase letters and digits, starting with a letter, with single \`-\` or \`_\` between words)`;
+}
+
 function checkScopedName(name: string, what: string): string | null {
   if (isValidDependencyName(name)) {
     return null;
@@ -168,6 +228,9 @@ function checkScopedName(name: string, what: string): string | null {
 export function checkName(name: string): string | null {
   if (name.startsWith("@")) {
     return checkScopedName(name, "package name");
+  }
+  if (name.includes("/")) {
+    return checkPathName(name, "package name");
   }
   if (RESERVED_NAMES.includes(name)) {
     return reserved(name);
@@ -185,6 +248,9 @@ export function checkName(name: string): string | null {
 export function checkDependencyName(name: string): string | null {
   if (name.startsWith("@")) {
     return checkScopedName(name, "dependency name");
+  }
+  if (name.includes("/")) {
+    return checkPathName(name, "dependency name");
   }
   if (RESERVED_NAMES.includes(name)) {
     return reserved(name);
@@ -206,5 +272,5 @@ export function checkUserName(name: string): string | null {
   if (isValidUserName(name)) {
     return null;
   }
-  return `invalid user name \`${name}\` (use lowercase letters, digits, \`-\` and \`_\`, starting with a letter)`;
+  return `invalid user name \`${name}\` (use lowercase letters, digits, \`-\` and \`_\`, starting with a letter or a digit)`;
 }

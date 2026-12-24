@@ -36,8 +36,15 @@ export async function checkScope(
   if (user == null) {
     return null;
   }
-  const found = await stores.db.scope(guardedScope(name));
   const scoped = splitScoped(name);
+  if (scoped == null && name.includes("/")) {
+    // Nobody can own a root yet, and without an owner anyone could publish below anyone's.
+    throw new Refusal(
+      403,
+      `cannot publish \`${name}\`: this registry doesn't take names with a \`/\` from its users yet`,
+    );
+  }
+  const found = await stores.db.scope(guardedScope(name));
   if (scoped == null) {
     if (found != null && !found.owners.includes(user)) {
       throw new Refusal(
