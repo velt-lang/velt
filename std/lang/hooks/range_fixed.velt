@@ -1,0 +1,13 @@
+// velt/lang/hooks (internal): `x.toFixed(digits)` where a `catch` of the calling function takes a
+// `RangeError` (velt_common `std_hooks/range_faults.rs`, #4186): it throws Node's error where the
+// method stops the program. The compiler calls it. In a file of its own, as `toFixed` is.
+
+import "velt/lang/number/to_fixed";
+
+/** `x.toFixed(digits)`, throwing for digits outside 0 to 100. */
+export function toFixedOrThrow(x: f64, digits: i64): string {
+  if (digits < 0 || digits > 100) {
+    throw new RangeError("toFixed() digits argument must be between 0 and 100");
+  }
+  return x.toFixed(digits);
+}

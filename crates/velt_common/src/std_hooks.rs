@@ -727,9 +727,11 @@ pub use lookup::{find, is_lowered};
 mod fault_variants;
 mod on_demand;
 pub mod prebuilt;
+mod range_faults;
 mod text_faults;
 pub use fault_variants::{fault_variant, refused_trap, FAULT_VARIANTS};
 pub use on_demand::*;
+pub use range_faults::{literal_passes, range_fault, RangeFault, RANGE_FAULTS};
 pub use text_faults::{is_json_fault, is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]

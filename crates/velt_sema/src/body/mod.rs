@@ -338,9 +338,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub concat_trials: u32,
     pub concat_marks: expr::concat_hint::ConcatMarks,
     /// Whether a `catch` body (by span, with the enclosing locals it names as they read) takes
-    /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
+    /// Node's `TypeError` (`expr::catch_any`), by the type its variable would have: decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
-    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
+    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>, TyId), bool>,
     /// What a `throw e` of such a `catch`, at its span, counts as thrown (`keep_rethrown`), and
     /// the spans of those found.
     pub rethrow_types: FxHashMap<Span, TyId>,
