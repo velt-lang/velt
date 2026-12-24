@@ -110,6 +110,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             key_mode: false,
             bits_mode: false,
             init_locals: None,
+            init_flagged: vec![],
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
