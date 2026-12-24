@@ -63,6 +63,11 @@ export { Texture2D } from "velt/gpu/texture_2d";
 /** An image a `@gpu` function writes. */
 export { WritableTexture2D } from "velt/gpu/writable_texture_2d";
 export type { Sampler } from "velt/gpu/sampler";
+/** Images of depths a `@gpu` function reads and compares with, as for shadows, and how it does. */
+export { DepthTexture2D } from "velt/gpu/depth_texture_2d";
+export { DepthTextureMultisampled2D } from "velt/gpu/depth_texture_multisampled_2d";
+export { DepthTexture2DArray } from "velt/gpu/depth_texture_2d_array";
+export type { CompareSampler } from "velt/gpu/compare_sampler";
 /** What a library writes around a struct that goes from corners to pixels, or into images. */
 export { gpuPassed } from "velt/gpu/passed";
 /** What `gpuPassed` gives. */
