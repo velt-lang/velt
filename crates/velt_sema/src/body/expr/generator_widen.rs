@@ -12,8 +12,8 @@
 //! (`throws::any_calls`: such a call in it, or a promise held in what it yields, `param_promise.rs`)
 //! is also taken where an iterable of the same values that names no error is expected
 //! (`AsyncIterable<T>`): never a compile error, as where such an error leaves a function. It
-//! passes through a generator that throws nothing and reports such an error as uncaught
-//! (`generatorEnding` / `asyncGeneratorEnding`).
+//! is put in an iterator that throws nothing and reports such an error as uncaught
+//! (`EndingGenerator` / `EndingAsyncGenerator` in the prelude).
 
 use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::Span;
@@ -43,7 +43,7 @@ impl FnCx<'_, '_> {
     /// `h`, a generator that throws the `any` of calls through `any`, as the iterable type `exp`,
     /// which names no error (module docs); `Err(h)` for any other conversion.
     fn ending_generator(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
-        let TyKind::Adt(d, mut args) = self.cx.ty.kind(h.ty).clone() else {
+        let TyKind::Adt(d, args) = self.cx.ty.kind(h.ty).clone() else {
             return Err(h);
         };
         let never = self.cx.ty.never;
@@ -67,12 +67,13 @@ impl FnCx<'_, '_> {
         let Some(f) = self.cx.hook_fn(&HOOKS[hook], span) else {
             return Err(h);
         };
+        let targs = vec![args[0], args[1]];
+        let made = self.cx.fn_info(f).ret;
+        let t = self.cx.subst(made, &targs);
         let call = H::Call {
-            callee: hir::Callee::Def(f, vec![args[0], args[1]]),
+            callee: hir::Callee::Def(f, targs),
             args: vec![h],
         };
-        args[1] = never;
-        let t = self.cx.ty.intern(TyKind::Adt(d, args));
         let ending = self.mk(call, t, span);
         self.try_coerce(ending, exp)
     }

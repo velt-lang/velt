@@ -9,6 +9,7 @@ outer true
 2
 a
 b
+[ 'n1', 'n2' ]
 fine lost TypeError: load 2
 2
 caught RangeError: held

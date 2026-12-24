@@ -18,6 +18,20 @@ async function* take<T>(from: AsyncIterable<T>, n: number): AsyncGenerator<T> {
   }
 }
 
+async function* mapped<T, U>(from: AsyncIterable<T>, f: (x: T) => U): AsyncGenerator<U> {
+  for await (const x of from) {
+    yield f(x);
+  }
+}
+
+async function collect<T>(from: AsyncIterable<T>): Promise<T[]> {
+  const out: T[] = [];
+  for await (const x of from) {
+    out.push(x);
+  }
+  return out;
+}
+
 const api: any = {
   check: (k: number) => {
     if (k === 2) {
@@ -83,6 +97,8 @@ async function main(): Promise<void> {
   for await (const s of take(items(["a", "b"]), 5)) {
     console.log(s);
   }
+  // Several in a row: nothing can come out of them, so the compiler warns of nothing.
+  console.log(await collect(mapped(take<number>(items([1, 2]), 9), (x) => "n" + x)));
   console.log(await settle(api.load(1)), await settle(api.load(2)));
   try {
     for await (const x of items<any>([2, Promise.reject(new RangeError("held"))])) {

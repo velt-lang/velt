@@ -307,33 +307,32 @@ function generatorWidenStep<T, E, F>(g: Generator<T, E>): IteratorResult<T> thro
 }
 
 // A generator that may throw what a function called through `any` does, as an iterable whose type
-// names no error (velt_sema `generator_widen.rs`): its values pass as in `generatorWiden`, and an
-// error it throws is uncaught, as it has nowhere to go.
-function* generatorEnding<T, E>(g: Generator<T, E>): Generator<T> {
-  if (generatorClosing()) {
-    g.return();
-    return;
+// names no error (velt_sema `generator_widen.rs`): an error it throws is uncaught, as it has nowhere
+// to go. An object, not a second generator, which would cost each value twice as much.
+class EndingGenerator<T, E> implements Iterator<T>, Iterable<T>, IterableIterator<T>, IteratorObject<T> {
+  #g: Generator<T, E>;
+
+  constructor(g: Generator<T, E>) {
+    this.#g = g;
   }
-  try {
-    while (true) {
-      const r = generatorEndingStep<T, E>(g);
-      if (r.done) {
-        return;
-      }
-      yield r.value;
+
+  next(): IteratorResult<T> {
+    try {
+      return this.#g.next();
+    } catch (e) {
+      endUncaught<E>(e);
     }
-  } finally {
-    if (generatorClosing()) {
-      g.return();
-    }
+  }
+
+  return(): IteratorResult<T> {
+    return this.#g.return();
+  }
+
+  [Symbol.iterator](): Iterator<T> {
+    return this;
   }
 }
 
-// The next result of `g` (`generatorEnding`).
-function generatorEndingStep<T, E>(g: Generator<T, E>): IteratorResult<T> {
-  try {
-    return g.next();
-  } catch (e) {
-    endUncaught<E>(e);
-  }
+function generatorEnding<T, E>(g: Generator<T, E>): EndingGenerator<T, E> {
+  return new EndingGenerator<T, E>(g);
 }

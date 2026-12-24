@@ -69,6 +69,8 @@ pub mod ty {
         CString,
         ClassMarker,
         CommandSpec,
+        EndingAsyncGenerator,
+        EndingGenerator,
         Error,
         Function,
         Generator,

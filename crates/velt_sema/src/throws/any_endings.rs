@@ -72,7 +72,13 @@ impl Ctx<'_> {
             return false;
         };
         let held = &self.held_errors;
-        (self.fn_info(d).throw_srcs.iter())
-            .any(|s| !matches!(s, ThrowSrc::AnyCall(at) if held.contains(at)))
+        let more: Vec<ThrowSrc> = (self.fn_info(d).throw_srcs.iter())
+            .filter(|s| !matches!(s, ThrowSrc::AnyCall(at) if held.contains(at)))
+            .cloned()
+            .collect();
+        // A loop over an iterable that throws nothing is a source without an error.
+        let thrown = super::srcs_now(self, &more).map(|t| self.solved_type(t));
+        let never = self.ty.never;
+        self.error_outside(Some(never), thrown).is_some()
     }
 }

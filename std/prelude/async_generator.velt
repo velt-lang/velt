@@ -211,32 +211,31 @@ async function asyncGeneratorWidenStep<T, E, F>(
 }
 
 // An async generator that may throw what a function called through `any` does, as an iterable
-// whose type names no error: `generatorEnding` (iter.velt) for async ones.
-async function* asyncGeneratorEnding<T, E>(g: AsyncGenerator<T, E>): AsyncGenerator<T> {
-  if (generatorClosing()) {
-    await g.return();
-    return;
+// whose type names no error: `EndingGenerator` (iter.velt) for async ones.
+class EndingAsyncGenerator<T, E> implements AsyncIterator<T>, AsyncIterable<T>, AsyncIterableIterator<T> {
+  #g: AsyncGenerator<T, E>;
+
+  constructor(g: AsyncGenerator<T, E>) {
+    this.#g = g;
   }
-  try {
-    while (true) {
-      const r = await asyncGeneratorEndingStep<T, E>(g);
-      if (r.done) {
-        return;
-      }
-      yield r.value;
+
+  async next(): Promise<IteratorResult<T>> {
+    try {
+      return await this.#g.next();
+    } catch (e) {
+      endUncaught<E>(e);
     }
-  } finally {
-    if (generatorClosing()) {
-      await g.return();
-    }
+  }
+
+  async return(): Promise<IteratorResult<T>> {
+    return await this.#g.return();
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<T> {
+    return this;
   }
 }
 
-// The next result of `g` (`asyncGeneratorEnding`).
-async function asyncGeneratorEndingStep<T, E>(g: AsyncGenerator<T, E>): Promise<IteratorResult<T>> {
-  try {
-    return await g.next();
-  } catch (e) {
-    endUncaught<E>(e);
-  }
+function asyncGeneratorEnding<T, E>(g: AsyncGenerator<T, E>): EndingAsyncGenerator<T, E> {
+  return new EndingAsyncGenerator<T, E>(g);
 }
