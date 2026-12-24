@@ -13,6 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ctx::Ctx;
 use crate::dispatch::{Dispatch, Rounds};
 use crate::hir::{Def, DefId, TyId, TyKind};
+use crate::inst_sites::Uses;
 
 /// Instantiations visited before giving up: every hide then stands for any of its arity.
 const WORK_LIMIT: u64 = 1_000_000;
@@ -20,21 +21,39 @@ const WORK_LIMIT: u64 = 1_000_000;
 /// Open types one item may be carried as before it is given up on (`of`).
 const OPEN_LIMIT: usize = 64;
 
+/// Where the program's bodies instantiate definitions, the methods they dispatch to among them:
+/// found when first asked for, once for all the questions of one check.
+#[derive(Default)]
+pub(super) struct Sites(Option<Vec<(DefId, Uses)>>);
+
+impl Sites {
+    fn get(&mut self, cx: &mut Ctx) -> &[(DefId, Uses)] {
+        self.0.get_or_insert_with(|| {
+            let mut uses = crate::inst_sites::collect(cx, false);
+            let mut dispatch = Dispatch::default();
+            for (_, u) in &mut uses {
+                for (t, span) in u.types.clone() {
+                    for (m, args) in dispatch.targets(cx, t) {
+                        u.dyn_calls.push((m, args, span));
+                    }
+                }
+            }
+            uses
+        })
+    }
+}
+
 /// Per item (a type and the body it is made in, `Ctx::checking`), the concrete types its
 /// instantiations make of it, or `None` when they can't all be followed (it then matches as its
 /// type with its parameters standing for any type). Only those of types mentioning a type
 /// parameter are computed.
-pub(super) fn of(cx: &mut Ctx, items: &[(TyId, Option<DefId>)]) -> Vec<Option<Vec<TyId>>> {
+pub(super) fn of(
+    cx: &mut Ctx,
+    sites: &mut Sites,
+    items: &[(TyId, Option<DefId>)],
+) -> Vec<Option<Vec<TyId>>> {
     let mut out: Vec<Option<Vec<TyId>>> = vec![Some(vec![]); items.len()];
-    let mut uses = crate::inst_sites::collect(cx, false);
-    let mut dispatch = Dispatch::default();
-    for (_, u) in &mut uses {
-        for (t, span) in u.types.clone() {
-            for (m, args) in dispatch.targets(cx, t) {
-                u.dyn_calls.push((m, args, span));
-            }
-        }
-    }
+    let uses = sites.get(cx);
     let units: FxHashSet<DefId> = uses.iter().map(|(d, _)| *d).collect();
     let mut needs: FxHashMap<DefId, Vec<(TyId, usize)>> = FxHashMap::default();
     for (k, &(ty, within)) in items.iter().enumerate() {
@@ -110,10 +129,9 @@ pub(super) fn of(cx: &mut Ctx, items: &[(TyId, Option<DefId>)]) -> Vec<Option<Ve
 }
 
 /// The types that the program's calls and closures give type parameters, those that mention none.
-pub(super) fn type_args(cx: &mut Ctx) -> Vec<TyId> {
-    let uses = crate::inst_sites::collect(cx, false);
+pub(super) fn type_args(cx: &mut Ctx, sites: &mut Sites) -> Vec<TyId> {
     let mut out: FxHashSet<TyId> = FxHashSet::default();
-    for (_, u) in &uses {
+    for (_, u) in sites.get(cx) {
         for (_, args, _) in u.calls.iter().chain(&u.dyn_calls) {
             out.extend(args.iter().filter(|a| !has_param(cx, **a)));
         }

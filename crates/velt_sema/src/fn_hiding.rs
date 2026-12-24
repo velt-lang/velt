@@ -276,7 +276,7 @@ impl Ctx<'_> {
         if from.is_empty() {
             return from;
         }
-        let fns = boxed_fns(self);
+        let fns = boxed_fns(self, &mut Default::default());
         from.retain(|&t| fns.iter().any(|&f| may_hide(self, f, t, false)));
         from
     }
@@ -317,11 +317,11 @@ pub(crate) fn check(cx: &mut Ctx) {
     // a function taking more parameters.
     let derived = |h: &Hidden| matches!(h.unwrap, Unwrap::Derived | Unwrap::Widened);
     let derives = hides.iter().any(derived);
-    let mut boxed = None;
+    let (mut boxed, mut sites) = (None, instances::Sites::default());
     let casts = derives
         && (hides.iter().filter(|h| h.unwrap == Unwrap::Cast)).any(|h| {
             !h.dynamic || {
-                let fns: &Vec<TyId> = boxed.get_or_insert_with(|| boxed_fns(cx));
+                let fns: &Vec<TyId> = boxed.get_or_insert_with(|| boxed_fns(cx, &mut sites));
                 let open = instances::has_param(cx, h.ty);
                 open || fns.iter().any(|&f| may_hide(cx, f, h.ty, false))
             }
@@ -358,7 +358,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         items: hides.iter().map(|h| (h.ty, h.within)).collect(),
         insts: None,
         widen_insts: None,
-        boxed: None,
+        boxed,
+        sites,
     };
     let mut seen = rustc_hash::FxHashSet::default();
     let mut found: Vec<Widening> = vec![];
@@ -383,7 +384,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         // it can't hold one (a `Request`, which holds a lock).
         let unwraps = unwraps
             && (!instances::has_param(cx, to) || {
-                let ti = to_insts.get_or_insert_with(|| instances::of(cx, &tos));
+                let ti = to_insts.get_or_insert_with(|| instances::of(cx, &mut m.sites, &tos));
                 (ti[j - 1].clone()).is_some_and(|ts| ts.into_iter().all(|t| packs(cx, t)))
             });
         let rest = arity(cx, to).is_some_and(|(_, rest)| rest);
@@ -400,7 +401,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             true => {
                 let wi = m
                     .widen_insts
-                    .get_or_insert_with(|| instances::of(cx, &widens));
+                    .get_or_insert_with(|| instances::of(cx, &mut m.sites, &widens));
                 wi[j - 1].clone().unwrap_or_else(|| vec![from])
             }
             false => vec![from],
@@ -462,6 +463,7 @@ struct Matcher {
     insts: Option<Vec<Option<Vec<TyId>>>>,
     widen_insts: Option<Vec<Option<Vec<TyId>>>>,
     boxed: Option<Vec<TyId>>,
+    sites: instances::Sites,
 }
 
 impl Matcher {
@@ -519,7 +521,8 @@ impl Matcher {
         let tys = match instances::has_param(cx, h.ty) {
             true => {
                 let items = &self.items;
-                let insts = self.insts.get_or_insert_with(|| instances::of(cx, items));
+                let sites = &mut self.sites;
+                let insts = (self.insts).get_or_insert_with(|| instances::of(cx, sites, items));
                 insts[k].clone()
             }
             false => None,
@@ -528,7 +531,8 @@ impl Matcher {
         tys.into_iter().any(|t| {
             froms.is_none_or(|fs| fs.iter().any(|f| may_be_same(cx, t, *f, 0)))
                 && (!h.dynamic || {
-                    let fns = self.boxed.get_or_insert_with(|| boxed_fns(cx));
+                    let sites = &mut self.sites;
+                    let fns = (self.boxed).get_or_insert_with(|| boxed_fns(cx, sites));
                     (fns.clone().into_iter()).any(|f| may_hide(cx, f, t, void_only))
                 })
         })

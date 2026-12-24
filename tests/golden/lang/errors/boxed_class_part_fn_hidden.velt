@@ -1,0 +1,6 @@
+// A function held by a class inside an array or an object that becomes an `any`: read out as a
+// type that lists fewer parameters, then widened, it would lose an argument (#6363).
+const a: any = { v: [new Map([["k", (x?: number) => x ?? 9]])] };
+const f = a.v[0].get("k") as () => number;
+const g: (x: number) => number = f;
+console.log(g(5));

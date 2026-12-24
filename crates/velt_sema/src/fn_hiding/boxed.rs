@@ -1,6 +1,7 @@
 //! The functions a program holds as dynamic values, and which of them may be stored as a type
 //! listing fewer parameters than they take (`fn_hiding`'s dynamic hides).
 
+use super::instances::Sites;
 use super::{arity, instances};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
@@ -9,7 +10,7 @@ use crate::hir::{DefId, TyId, TyKind};
 /// members of an object among them (`Reflect.get` reads one), those of the std code it has
 /// included. One in a generic body is of each type its instantiations make (`instances`), a type
 /// parameter itself too: `function box<T>(x: T): any { return x; }` (#6363).
-pub(super) fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
+pub(super) fn boxed_fns(cx: &mut Ctx, sites: &mut Sites) -> Vec<TyId> {
     let mut boxed = rustc_hash::FxHashSet::default();
     // A check by units has all of std: what a function the program doesn't reach converts is
     // no value of the program's.
@@ -36,7 +37,7 @@ pub(super) fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
     items.sort_unstable_by_key(|(t, d)| (t.0, d.map(|d| d.0)));
     let open = items.iter().any(|(t, _)| instances::has_param(cx, *t));
     let insts = match open {
-        true => instances::of(cx, &items),
+        true => instances::of(cx, sites, &items),
         false => vec![None; items.len()],
     };
     let mut tys = rustc_hash::FxHashSet::default();
@@ -52,7 +53,7 @@ pub(super) fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
     }
     // One whose instantiations can't all be followed may hold what any type parameter stands for.
     if unknown {
-        tys.extend(instances::type_args(cx));
+        tys.extend(instances::type_args(cx, sites));
     }
     let mut out = rustc_hash::FxHashSet::default();
     for t in tys {
@@ -63,27 +64,33 @@ pub(super) fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
     out
 }
 
-/// The function types a value of type `t` holds: `t` itself, or those of its members, elements and
-/// the type arguments of a class (a `Map`'s values).
+/// The function types a value of type `t` holds: `t` itself, or those of its members, elements,
+/// and the type arguments and fields of a class (a `Map`'s values), wherever in `t` the class is.
 fn held_fns(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
     let mut out = vec![];
     let mut seen = rustc_hash::FxHashSet::default();
     let mut work = vec![t];
     while let Some(t) = work.pop() {
-        if !seen.insert(t) || seen.len() > 64 {
+        if !seen.insert(t) || seen.len() > 512 {
             continue;
         }
         out.extend(cx.fn_types_in(t));
-        if let TyKind::Adt(d, args) = cx.ty.kind(t).clone() {
-            work.extend(args.iter().copied());
-            let class = cx.class_of(t).is_some();
-            let fields = cx.adt(d).filter(|_| class).map(|a| {
-                let own = a.fields.iter().map(|f| f.ty);
-                own.collect::<Vec<_>>()
-            });
-            for f in fields.unwrap_or_default() {
-                work.push(cx.subst(f, &args));
+        match cx.ty.kind(t).clone() {
+            TyKind::Adt(d, args) => {
+                work.extend(args.iter().copied());
+                let fields = cx.adt(d).map(|a| {
+                    let own = a.fields.iter().map(|f| f.ty);
+                    own.collect::<Vec<_>>()
+                });
+                for f in fields.unwrap_or_default() {
+                    work.push(cx.subst(f, &args));
+                }
+                work.extend(cx.union_members(t).unwrap_or_default());
             }
+            TyKind::Array(x) | TyKind::Option(x, _) => work.push(x),
+            TyKind::Tuple(xs) => work.extend(xs),
+            TyKind::Map(k, v) => work.extend([k, v]),
+            _ => {}
         }
     }
     out.retain(|&f| arity(cx, f).is_some());
