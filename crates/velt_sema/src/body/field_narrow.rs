@@ -122,8 +122,10 @@ impl FnCx<'_, '_> {
             return self.string_read(t, h, exp, want);
         }
         // A field path of a local (not of a module variable, without a `r[k]` key).
-        let local_path =
-            self.token_global_ty(root).is_none() && !path.iter().any(|p| p.starts_with('\0'));
+        // One a cast was assigned to reads like those (`cast_narrowed`).
+        let local_path = self.token_global_ty(root).is_none()
+            && !path.iter().any(|p| p.starts_with('\0'))
+            && !self.cast_narrowed(t);
         let allowed = self.allowed_members(t);
         let member = match (&union, allowed.as_deref()) {
             (Some(ms), Some(&[v])) => Some((v, ms[v as usize])),
@@ -564,32 +566,40 @@ impl FnCx<'_, '_> {
     /// Assigning field path `e` (or its root local) drops the narrowing of it and every path
     /// below it.
     pub(crate) fn unnarrow_fields(&mut self, e: &ast::Expr) {
-        let Some((root, path)) = self.field_path(e, false) else {
-            // Assigning a module variable drops its narrowing and its field paths'.
-            if let Some(t) = self.existing_global_token(e) {
-                self.unnarrow(t);
-            }
-            // `xs[i] = v` may be any of its elements.
-            if let ast::ExprKind::Index { object, .. } = &e.kind {
-                self.unnarrow_elements(object);
-            }
-            return;
-        };
-        let hit: Vec<LocalId> = self
-            .f
-            .field_tokens
-            .iter()
-            .filter(|t| t.root == root && t.path.starts_with(&path))
-            .map(|t| t.token)
-            .collect();
-        for t in hit {
+        for t in self.tokens_from(e) {
             self.unnarrow(t);
         }
+    }
+
+    /// The tokens of field path `e` (or of a module variable `e`) and of every path below it.
+    fn tokens_from(&mut self, e: &ast::Expr) -> Vec<LocalId> {
+        let Some((root, path)) = self.field_path(e, false) else {
+            // Assigning a module variable drops its narrowing and its field paths'.
+            let global = self.existing_global_token(e);
+            let mut tokens: Vec<LocalId> = global.into_iter().collect();
+            // `xs[i] = v` may be any of its elements.
+            if let ast::ExprKind::Index { object, .. } = &e.kind {
+                tokens.extend(self.element_tokens(object));
+            }
+            return tokens;
+        };
+        let tokens = self.f.field_tokens.iter();
+        tokens
+            .filter(|t| t.root == root && t.path.starts_with(&path))
+            .map(|t| t.token)
+            .collect()
     }
 
     /// Drops the narrowing of the elements of `array` read by literal indexes (`key_narrow`), and
     /// of every path below them.
     pub(super) fn unnarrow_elements(&mut self, array: &ast::Expr) {
+        for t in self.element_tokens(array) {
+            self.unnarrow(t);
+        }
+    }
+
+    /// The tokens of the elements of `array` read by literal indexes, and of every path below them.
+    fn element_tokens(&mut self, array: &ast::Expr) -> Vec<LocalId> {
         let at = match self.named_local(array) {
             Some(l) => Some((l, vec![])),
             None => match self.existing_global_token(array) {
@@ -598,7 +608,7 @@ impl FnCx<'_, '_> {
             },
         };
         let Some((root, path)) = at else {
-            return;
+            return vec![];
         };
         let element = |t: &&FieldToken| {
             t.root == root
@@ -607,26 +617,29 @@ impl FnCx<'_, '_> {
                     .get(path.len())
                     .is_some_and(|p| p.starts_with(super::key_narrow::ELEMENT))
         };
-        let hit: Vec<LocalId> = (self.f.field_tokens.iter())
-            .filter(element)
-            .map(|t| t.token)
-            .collect();
-        for t in hit {
-            self.unnarrow(t);
-        }
+        let tokens = self.f.field_tokens.iter();
+        tokens.filter(element).map(|t| t.token).collect()
     }
 
     /// A loop may run its body again after it writes a field path (`o.v = 5`, `delete r[k]`):
     /// the narrowing of what `s` writes does not hold inside (or after) it (#1280).
     pub(crate) fn unnarrow_written_in(&mut self, s: &ast::Stmt) {
+        for t in self.tokens_written_in(s) {
+            self.unnarrow(t);
+        }
+    }
+
+    /// The tokens of the field paths `s` writes, and of those below them.
+    pub(super) fn tokens_written_in(&mut self, s: &ast::Stmt) -> Vec<LocalId> {
         if self.f.field_tokens.is_empty() {
-            return;
+            return vec![];
         }
         let mut paths = vec![];
         super::assigned::written_paths(s, &mut paths);
-        for p in paths {
-            self.unnarrow_fields(p);
-        }
+        paths
+            .into_iter()
+            .flat_map(|p| self.tokens_from(p))
+            .collect()
     }
 
     /// The token of field path `e` if a test in this function made one.
