@@ -61,6 +61,7 @@ pub(crate) mod defaults;
 mod detached_closures;
 mod discriminant_facts;
 mod driver;
+pub(crate) mod element_movers;
 mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
@@ -140,6 +141,7 @@ pub(crate) mod places;
 mod predicate_covers;
 mod predicate_unrelated;
 mod predicates;
+mod primitive_tests;
 mod property_pattern;
 pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
@@ -153,6 +155,7 @@ mod redefined_inits;
 mod return_stmt;
 pub(crate) mod returns;
 mod scopes;
+mod shown_objects;
 mod stmt;
 mod stmt_shapes;
 mod stored_all;
@@ -233,6 +236,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub body_def: Option<DefId>,
     /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
     pub moves: std::cell::OnceCell<bool>,
+    /// The variables and field paths it hands to code that may do so (`moved_elements`).
+    handed_over: std::cell::OnceCell<moved_elements::Handed>,
     /// Its variables that may hold a fraction (`fractions`). Found when it is asked.
     fractions: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
     /// Its `s[i]` known to be inside the string (`inside`). Found when it is asked.
@@ -351,9 +356,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub concat_trials: u32,
     pub concat_marks: expr::concat_hint::ConcatMarks,
     /// Whether a `catch` body (by span, with the enclosing locals it names as they read) takes
-    /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
+    /// Node's `TypeError` (`expr::catch_any`), by the type its variable would have: decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
-    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
+    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>, TyId), bool>,
     /// What a `throw e` of such a `catch`, at its span, counts as thrown (`keep_rethrown`), and
     /// the spans of those found.
     pub rethrow_types: FxHashMap<Span, TyId>,
@@ -623,6 +628,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             owner: None,
             body_def: None,
             moves: Default::default(),
+            handed_over: Default::default(),
             fractions: Default::default(),
             inside: Default::default(),
             asked_proxy: Default::default(),

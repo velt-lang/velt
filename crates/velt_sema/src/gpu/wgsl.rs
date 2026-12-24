@@ -452,6 +452,10 @@ impl Printer<'_> {
             Expr::Const(c) => self.names.item(Item::Const(*c)),
             Expr::Var(v) => self.var(*v).to_string(),
             Expr::Elem(a, i) => self.item_at(*a, i),
+            Expr::AtomicAdd(b, xs) => {
+                let place = self.item_at(Array::Buffer(*b), &xs[0]);
+                format!("atomicAdd(&{place}, {})", self.expr(&xs[1]))
+            }
             Expr::Len(b) => format!("arrayLength(&{})", self.names.buffer(*b)),
             Expr::Unary(op, x) => {
                 let op = match op {
