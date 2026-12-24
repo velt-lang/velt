@@ -140,6 +140,72 @@ impl Ctx<'_> {
         out
     }
 
+    /// The pairs of `sources` and the types dynamic values are given to without a cast
+    /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
+    /// none at a type with functions in it, and none where the program deletes a key, or writes one
+    /// the object lacks, through an `any` that may hold it (#5791). `held`: may a value of a type
+    /// have become an `any`? The other types' places become places of a view (`Views::casts`).
+    pub(crate) fn given_pairs(
+        &mut self,
+        sources: &[TyId],
+        held: &mut dyn FnMut(&mut Self, TyId) -> bool,
+    ) -> Vec<(TyId, TyId)> {
+        let views = &self.object_impls.views;
+        if views.given.is_empty() {
+            return vec![];
+        }
+        let (sites, looked) = (views.given.clone(), views.looked.clone());
+        let mut given: Vec<TyId> = sites.iter().map(|s| s.0).collect();
+        given.sort_unstable();
+        given.dedup();
+        let deletes = views.deletes;
+        let (mut writes, mut dynamic) = (vec![], vec![]);
+        for (at, name, any) in &views.writes {
+            writes.push((*at, name.clone()));
+            if *any {
+                dynamic.push(name.clone());
+            }
+        }
+        let mut out = vec![];
+        for t in given {
+            if self.declared_by_std(t) || self.runs_own_code(t) {
+                continue;
+            }
+            // The keys written through an `any` that may hold such an object.
+            let written = match held(self, t) {
+                true if deletes => continue,
+                true => dynamic.clone(),
+                false => vec![],
+            };
+            if written.iter().any(|n| n.is_empty()) {
+                continue;
+            }
+            let told = looked.contains(&t) || self.holds_written(t, &writes);
+            let before = out.len();
+            for &s in sources {
+                // A plain object without the key keeps what is written beside its fields, as a
+                // copy does; an instance of a class never does.
+                let kept =
+                    self.class_of(s).is_some() || written.iter().all(|n| self.holds_key(s, n));
+                let told = told || self.runs_own_code(s) || self.holds_written(s, &writes);
+                if s != t && told && kept {
+                    out.push((s, t));
+                }
+            }
+            if out.len() > before {
+                let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
+                self.object_impls.views.casts.extend(places);
+            }
+        }
+        out
+    }
+
+    /// Has an object of type `t`, or one within it, a field `name`?
+    fn holds_key(&mut self, t: TyId, name: &str) -> bool {
+        let mut has = |cx: &mut Ctx, x: TyId| cx.has_field(x, name);
+        holds_by(self, t, &mut has, &mut FxHashSet::default())
+    }
+
     /// Has an object of type `t`, or one within it, code of its own: a class instance's methods and
     /// accessors, a literal's accessors, an interface's, a function in a field? What it writes through `this`, and
     /// what an accessor answers, a copy doesn't show.

@@ -1,0 +1,14 @@
+5
+11 11 true true true
+{"m":20,"n":3} { m: 20, n: 3 } [ 'm', 'n' ] true
+m true
+n true
+z false
+toString true
+[ { m: 2, n: 'a' }, { m: 4, n: 'b' } ]
+{"at":{"m":101,"k":"k"},"z":0}
+42
+7 g
+5
+9
+{ id: 'xy', list: [ 1, 2, 3 ], maybe: 'set', n: 4 } [ 1, 2, 3 ]

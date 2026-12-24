@@ -33,6 +33,12 @@ pub(crate) struct Views {
     /// union tests its value first and copies the member: a pair is a view only where the program
     /// could tell the copy (`Ctx::member_pairs`).
     pub members: Vec<TyId>,
+    /// The object types dynamic values are given to without a cast (`const r: Row = o`, an
+    /// argument), each with the value's span: a view only where the program could tell the copy, and
+    /// does nothing with the object that a view can't (`Ctx::given_pairs`, #5908).
+    pub given: Vec<(TyId, Span)>,
+    /// The program's own code deletes a key through an `any` (`delete a.k`).
+    pub deletes: bool,
     /// Those of `members` and the `targets` with fields of wider types that the program looks at
     /// as a whole (`Ctx::note_looked`), once its bodies are checked.
     pub looked: Vec<TyId>,
@@ -82,6 +88,17 @@ pub(crate) struct Views {
     pub spreads: Vec<TyId>,
 }
 
+/// How a dynamic value gets to an object type (`FnCx::note_view_cast`).
+#[derive(Clone, Copy)]
+enum Target {
+    /// `x as Holder` ([`Views::targets`]).
+    Cast,
+    /// As a member of the union it is cast to ([`Views::members`]).
+    Member,
+    /// Without a cast ([`Views::given`]).
+    Given,
+}
+
 impl Views {
     /// What lowering makes views of.
     pub(crate) fn into_program(mut self) -> hir::ObjectViews {
@@ -102,6 +119,7 @@ impl Views {
     pub(crate) fn asked(&self) -> bool {
         !self.targets.is_empty()
             || !self.members.is_empty()
+            || !self.given.is_empty()
             || !self.elements.is_empty()
             || !self.pairs.is_empty()
             || self.generic
@@ -109,7 +127,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, given, deletes, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -182,6 +200,13 @@ impl Ctx<'_> {
         }
     }
 
+    /// A dynamic value is given where a `t` is expected (`Views::given`).
+    fn note_given_target(&mut self, t: TyId, at: Span) {
+        if self.view_object(t) && !self.object_impls.views.given.contains(&(t, at)) {
+            self.object_impls.views.given.push((t, at));
+        }
+    }
+
     /// The elements of a dynamic value are converted to `t` (`Views::elements`).
     fn note_element_target(&mut self, t: TyId) {
         let core = self.ty.opt_payload(t).unwrap_or(t);
@@ -195,7 +220,11 @@ impl Ctx<'_> {
     /// made.
     pub(crate) fn element_pairs(&mut self, sources: &[TyId]) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
-        let (elements, writes) = (views.elements.clone(), views.element_writes.clone());
+        let (mut elements, writes) = (views.elements.clone(), views.element_writes.clone());
+        // Those of an array in a field too (`{ rows: Row[] }`).
+        for t in crate::element_flow::rows_targets(self) {
+            self.rows_in(t, &mut elements);
+        }
         let mut out = vec![];
         for t in elements {
             if self.declared_by_std(t) {
@@ -267,27 +296,37 @@ impl FnCx<'_, '_> {
     /// converted to an object type (or a type parameter, which may be one), a place a view may
     /// be made ([`Views::casts`]).
     pub(crate) fn note_view_cast(&mut self, h: &hir::Expr) {
-        self.note_view_cast_in(h, false);
+        self.note_view_cast_in(h, Target::Cast);
     }
 
-    /// [`Self::note_view_cast`], `member`: of a member of the union the cast is to, each converted
-    /// where its test holds (`dynamic_to_members`).
-    fn note_view_cast_in(&mut self, h: &hir::Expr, member: bool) {
+    /// [`Self::note_view_cast`] of a dynamic value given where an object type is expected, without a
+    /// cast (`const r: Row = o`, an argument, a result, a field): one of [`Views::given`].
+    pub(crate) fn note_given_view(&mut self, h: &hir::Expr) {
+        self.note_view_cast_in(h, Target::Given);
+    }
+
+    /// [`Self::note_view_cast`], `to`: a member of the union the cast is to, each converted where
+    /// its test holds (`dynamic_to_members`), is noted as one.
+    fn note_view_cast_in(&mut self, h: &hir::Expr, to: Target) {
+        let member = match to {
+            Target::Given => Target::Given,
+            _ => Target::Member,
+        };
         match &h.kind {
             H::Block(b) => {
-                (b.value.iter()).for_each(|v| self.note_view_cast_in(v, true));
+                (b.value.iter()).for_each(|v| self.note_view_cast_in(v, member));
                 return;
             }
             H::If { then, els, .. } => {
-                self.note_view_cast_in(then, true);
-                self.note_view_cast_in(els, true);
+                self.note_view_cast_in(then, member);
+                self.note_view_cast_in(els, member);
                 return;
             }
             H::Variant { args, .. } => {
-                (args.iter()).for_each(|a| self.note_view_cast_in(a, true));
+                (args.iter()).for_each(|a| self.note_view_cast_in(a, member));
                 return;
             }
-            H::WrapSome(v) => return self.note_view_cast_in(v, member),
+            H::WrapSome(v) => return self.note_view_cast_in(v, to),
             _ => {}
         }
         let H::Call {
@@ -324,9 +363,10 @@ impl FnCx<'_, '_> {
         if !param && !self.cx.is_object_type(core) {
             return;
         }
-        match member {
-            true => self.cx.note_member_target(core),
-            false => self.cx.note_view_target(h.ty),
+        match to {
+            Target::Cast => self.cx.note_view_target(h.ty),
+            Target::Member => self.cx.note_member_target(core),
+            Target::Given => return self.cx.note_given_target(core, value.span),
         }
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
         // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).

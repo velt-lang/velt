@@ -24,7 +24,7 @@ impl Ctx<'_> {
         // what it holds, an array as one view.
         if self.dynamic(self.view_core(have)).is_some() {
             let core = self.view_core(want);
-            if self.only_primitives(want) || self.array_of_objects(core) {
+            if self.only_primitives(want) || matches!(self.ty.kind(core), TyKind::Array(_)) {
                 return Some(vec![]);
             }
             // An object it may hold is a view too, where each object type of the program that has
@@ -139,13 +139,21 @@ impl Ctx<'_> {
     }
 
     /// The object types cast to whose views are made only where the program could tell a copy
-    /// (`Views::looked`): the members of a union, and those with a field that may be wider than an
-    /// object's.
+    /// (`Views::looked`): the members of a union, those given without a cast, and those with a field
+    /// that may be wider than an object's, which any is where an object has a field of type `any`.
     pub(crate) fn told_targets(&mut self) -> Vec<TyId> {
         let views = &self.object_impls.views;
         let mut out = views.members.clone();
-        for t in views.targets.clone() {
-            if !out.contains(&t) && self.view_object(t) && self.has_wide_field(t) {
+        for (t, _) in &views.given {
+            if !out.contains(t) {
+                out.push(*t);
+            }
+        }
+        let targets = views.targets.clone();
+        let sources = self.object_impls.sources.clone();
+        let open = !targets.is_empty() && sources.into_iter().any(|s| self.has_open_field(s));
+        for t in targets {
+            if !out.contains(&t) && self.view_object(t) && (open || self.has_wide_field(t)) {
                 out.push(t);
             }
         }
@@ -183,6 +191,33 @@ impl Ctx<'_> {
         holds_by(self, t, &mut is, &mut FxHashSet::default())
     }
 
+    /// Has object type `t` a field that holds anything (`{ id: any }`)?
+    fn has_open_field(&self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = *self.ty.kind(t) else {
+            return false;
+        };
+        self.is_object_type(t)
+            && (self.adt(d).into_iter()).any(|a| {
+                a.fields
+                    .iter()
+                    .any(|f| self.dynamic(self.view_core(f.ty)).is_some())
+            })
+    }
+
+    /// The object types in the arrays that object type `t`, or one within it, has in its fields.
+    pub(crate) fn rows_in(&mut self, t: TyId, out: &mut Vec<TyId>) {
+        let mut is = |cx: &mut Ctx, mut x: TyId| {
+            while let TyKind::Array(e) = *cx.ty.kind(x) {
+                x = cx.view_core(e);
+                if cx.view_object(x) && !out.contains(&x) {
+                    out.push(x);
+                }
+            }
+            false
+        };
+        holds_by(self, t, &mut is, &mut FxHashSet::default());
+    }
+
     /// Has object type `t`, or one within it, an array of object types?
     pub(crate) fn holds_rows(&mut self, t: TyId) -> bool {
         let mut is = |cx: &mut Ctx, x: TyId| cx.array_of_objects(x);
@@ -214,7 +249,13 @@ impl Ctx<'_> {
         let views = &self.object_impls.views;
         let writes: Vec<_> = (views.writes.iter())
             .map(|(at, name, _)| (*at, name.clone()))
-            .chain(views.element_writes.iter().filter(|w| w.1.is_empty()).cloned())
+            .chain(
+                views
+                    .element_writes
+                    .iter()
+                    .filter(|w| w.1.is_empty())
+                    .cloned(),
+            )
             .collect();
         self.holds_written(to, &writes) || self.holds_written(from, &writes)
     }

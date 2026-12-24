@@ -10,6 +10,7 @@ use velt_common::Span;
 
 use crate::body::places::set_place_mode;
 use crate::body::FnCx;
+use crate::ctx::Ctx;
 use crate::hir::{self, Intrinsic, TyId, TyKind, UseMode};
 
 impl FnCx<'_, '_> {
@@ -34,6 +35,25 @@ impl FnCx<'_, '_> {
                 || self.array_of_wider(f.ty)
         });
         if fill {
+            self.cx.note_dyn_members(self.body_def);
+        }
+    }
+
+    /// [`Self::note_object_fill`] of a dynamic value given as `exp` without a cast, in the program's
+    /// own code: of any object type, or one `exp` holds as an option or a member of a union, as the
+    /// object may have more fields than the type. A cast of such an object is a view, or stops.
+    pub(super) fn note_given_fill(&mut self, exp: TyId) {
+        if self.cx.modules[self.module].is_std {
+            return;
+        }
+        let core = self.cx.ty.opt_payload(exp).unwrap_or(exp);
+        let mut types = self.cx.union_members(core).unwrap_or_default();
+        types.push(core);
+        let fields = |cx: &Ctx, t: TyId| match cx.ty.kind(t) {
+            TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| !a.fields.is_empty()),
+            _ => false,
+        };
+        if (types.into_iter()).any(|t| self.cx.is_object_type(t) && fields(self.cx, t)) {
             self.cx.note_dyn_members(self.body_def);
         }
     }

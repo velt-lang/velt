@@ -104,8 +104,8 @@ impl Flow {
             }
         }
         for (t, values, into) in &self.moved {
-            let moves = values.iter().any(|v| walks.reaches(v))
-                && into.iter().any(|a| arrays.contains(a));
+            let moves =
+                values.iter().any(|v| walks.reaches(v)) && into.iter().any(|a| arrays.contains(a));
             if moves && !out.iter().any(|o| o.0 == Some(*t)) {
                 out.push((Some(*t), String::new()));
             }
@@ -249,7 +249,11 @@ fn std_files(cx: &Ctx) -> FxHashSet<FileId> {
 /// The object types dynamic values are cast to that hold arrays of object types
 /// (`{ rows: Row[] }`).
 pub(crate) fn rows_targets(cx: &mut Ctx) -> Vec<TyId> {
-    let mut out = cx.object_impls.views.targets.clone();
+    let views = &cx.object_impls.views;
+    let mut out = views.targets.clone();
+    out.extend(views.given.iter().map(|g| g.0));
+    out.sort_unstable();
+    out.dedup();
     out.retain(|&t| cx.holds_rows(t));
     out
 }

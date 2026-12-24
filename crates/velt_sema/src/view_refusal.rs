@@ -148,8 +148,10 @@ impl Ctx<'_> {
         let getters = self.object_impls.views.pairs.clone();
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
         let views = &self.object_impls.views;
-        if !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
-            let sources = self.view_sources();
+        let given = !views.given.is_empty();
+        let mut sources = vec![];
+        if given || !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
+            sources = self.view_sources();
             for &t in &casts {
                 pairs.extend(sources.iter().map(|&s| (s, t)));
             }
@@ -158,7 +160,7 @@ impl Ctx<'_> {
         }
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
-        if pairs.is_empty() {
+        if pairs.is_empty() && !given {
             return (vec![], true);
         }
         let uses = self.view_uses();
@@ -166,6 +168,8 @@ impl Ctx<'_> {
             frozen: Holders::default(),
             dynamic: Held::of(&uses.to_any),
         };
+        sources.retain(|&s| !self.declared_by_std(s));
+        pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
