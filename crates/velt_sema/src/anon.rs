@@ -605,13 +605,15 @@ impl Ctx<'_> {
                 } else {
                     f.ty
                 };
-                // It is made where a literal leaves the field out, and for the finished program
-                // (`finalize::field_defaults`): a type alone brings no `impl<T> any for T`.
-                let default = (f.optional && !dynamic).then_some(crate::hir::Expr {
-                    kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Null),
-                    ty,
-                    span: Span::DUMMY,
-                });
+                let default = if dynamic {
+                    self.dynamic_undefined(ty, Span::DUMMY)
+                } else {
+                    f.optional.then_some(crate::hir::Expr {
+                        kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Null),
+                        ty,
+                        span: Span::DUMMY,
+                    })
+                };
                 FieldInfo {
                     name: f.name.clone(),
                     ty,
