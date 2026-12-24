@@ -96,11 +96,25 @@ macro_rules! with_any_hooks {
             extra_put => lang_hooks_extra_keys, "extraPut", sig((&mut ExtraKeys, move string, move any) -> void), lowered, constructs(ExtraKeys);
             /// `(key, value)`: the keys of an object that had none its type lacks.
             extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// `()`: the keys an object a spread makes has that its type lacks, none yet.
+            extra_spread => lang_hooks_extra_keys, "extraSpread", sig(() -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// `(e, keys)`: the next part of the spread gives these fields of its type.
+            extra_placed => lang_hooks_extra_keys, "extraPlaced", sig((&mut ExtraKeys, &[string]) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, keys, own, fields, from)`: the next part is an object with the keys `keys`, those
+            /// that aren't of its type's fields `own` in `from`; the new object's type's are `fields`.
+            extra_taken => lang_hooks_extra_keys, "extraTaken", sig((&mut ExtraKeys, &[string], &[string], &[string], &ExtraKeys) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: whether a key taken gives that field of the new type its value.
+            extra_claims => lang_hooks_extra_keys, "extraClaims", sig((&ExtraKeys, &string) -> bool), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: that value, which is the field's now.
+            extra_claim => lang_hooks_extra_keys, "extraClaim", sig((&mut ExtraKeys, move string) -> any), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that key deleted through `any`.
             extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
             /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
             /// and which has the fields `have`.
             extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string]) -> [string]), lowered, constructs(ExtraKeys);
+            /// `(buf, x, depth)`: the members of the object `x`, which keeps such keys, as
+            /// `console.log` shows them.
+            extra_inspect => lang_hooks_extra_keys, "extraInspect", sig((&mut string, &any, u32) -> void), lowered, constructs(ExtraKeys);
             /// `(n)`: the text of a number used as a key.
             extra_key_text => lang_hooks_extra_keys, "extraKeyText", sig((f64) -> string), lowered, constructs(ExtraKeys);
             // record_shaped.velt: shaped records (#379 records part 1; `velt_vir`
@@ -117,6 +131,8 @@ macro_rules! with_any_hooks {
             record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
             /// `KEY in x` of a record held as an `any`, with a well-known symbol (`velt_vir` `any_has.rs`).
             record_symbol_in => lang_record_symbol_in, "recordSymbolIn", sig(<A>(&Record(string, A), symbol) -> bool), lowered;
+            /// The value of a symbol key of a record an object is filled from (`velt_vir` `any_record.rs`).
+            record_symbol_get => lang_record_symbol_in, "recordSymbolGet", sig(<A>(&Record(string, A), symbol) -> any), lowered;
             /// A shaped record turned into a plain one, before glue reads its map.
             record_unshape => lang_hooks_record_shaped, "recordUnshape", sig(<A, B>(&mut Record(A, B)) -> void), lowered;
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.

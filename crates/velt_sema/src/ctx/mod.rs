@@ -203,6 +203,8 @@ pub(crate) struct Ctx<'m> {
     /// [`Self::array_twins`], [`Self::readonly_twins`] and `field_only_of` with their lengths
     /// then: the three only gain new keys, so it is made again when a length changes.
     pub(crate) erase_twins: crate::body::expr::readonly_nested::EraseTwins,
+    /// Memo of `Ctx::without_readonly`.
+    pub(crate) without_readonly: crate::readonly::WithoutReadonly,
     /// The `(from, to, out)` pairs `readonly_widens` is comparing: one met again inside itself
     /// (a recursive type, `L<T> { next: L<T> | null }`) holds, as structural relations take it.
     pub readonly_widening: Vec<(TyId, TyId, bool)>,
@@ -484,8 +486,8 @@ pub(crate) struct Ctx<'m> {
     /// wrong and may yet convert.
     pub unless_converts: Option<velt_common::Diagnostic>,
     /// The entries whose result converts to their own as a call's does, once bodies are checked,
-    /// and the error if it doesn't (`body::expr::converted_results`).
-    pub converted_results: Vec<(crate::hir::DefId, velt_common::Diagnostic)>,
+    /// (`body::expr::converted_results`).
+    pub converted_results: Vec<crate::body::expr::converted_results::ConvertedResult>,
     /// Entries that call a method taking wider parameters (`body::expr::converted_params`).
     pub converted_params: Vec<crate::body::expr::converted_params::WiderParams>,
     /// Slot methods of object literals returning the promise of a function value that never
@@ -619,6 +621,8 @@ pub(crate) struct Ctx<'m> {
     pub(crate) adt_defs: std::cell::RefCell<classes::AdtDefs>,
     /// The member names symbols give (`crate::symbols`).
     pub symbol_keys: crate::symbols::KeyNames,
+    /// The symbol constants that name members (`body/expr/spread_symbols.rs`), once asked for.
+    pub(crate) symbol_members: Option<std::rc::Rc<Vec<(String, DefId)>>>,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).
     pub matching_context: bool,
     /// The [`Ctx::match_ty`] being run (`crate::infer`).
