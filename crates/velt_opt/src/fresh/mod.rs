@@ -1,5 +1,6 @@
 //! Walking the code right after an allocation, while the new block is still private to the
-//! function: what `dead_fills` (#560) and `vtable_loads` (#559) learn about new objects.
+//! function: what `dead_fills` (#560), `vtable_loads` (#559) and `fresh_words` learn about new
+//! objects.
 //!
 //! From `p = velt_heap_alloc(..)`, the walk follows the one path the program takes next into
 //! blocks no other path enters (gotos, the continuations of calls and branches on a null test
@@ -8,7 +9,7 @@
 //! offsets. Nothing else can reach the block until one of those pointers escapes, so their
 //! mentions are all there is to see; an [`Observer`] is told about each:
 //! - `memset q, b, n` with constant `b` and `n`;
-//! - a store through a tracked pointer (with the stored operand, for a plain one);
+//! - a store through a tracked pointer (with the value an assignment stores);
 //! - a read through one (a store through a pointer *stored* in the block reads it too).
 //!
 //! Any other mention (a call argument, a stored or compared pointer, `&q.f`) ends the walk, as
@@ -37,8 +38,8 @@ pub(crate) type Pos = (usize, usize);
 pub(crate) trait Observer {
     /// `memset` of `len` bytes of `byte` at offset `start`.
     fn fill(&mut self, at: Pos, start: i128, byte: i128, len: i128) -> bool;
-    /// A store of `a` (`value`: the stored operand of a plain `place = operand`).
-    fn store(&mut self, a: &Access, value: Option<&Operand>) -> bool;
+    /// A store of `a` (`value`: what an assignment stores; `None` for a call's result).
+    fn store(&mut self, a: &Access, value: Option<&Rvalue>) -> bool;
     /// A read of `a`, through place `p` of the statement at `at`.
     fn read(&mut self, at: Pos, p: &Place, a: &Access) -> bool;
 }
@@ -73,7 +74,7 @@ impl Shape {
         }
     }
 
-    fn taken(&self, l: Local) -> bool {
+    pub(crate) fn taken(&self, l: Local) -> bool {
         self.taken.get(l.0 as usize).copied().unwrap_or(true)
     }
 }
@@ -213,8 +214,8 @@ impl<O: Observer> Walk<'_, O> {
         ok
     }
 
-    /// A write of place `p` (with the stored operand of a plain use).
-    fn store(&mut self, at: Pos, p: &Place, value: Option<&Operand>) -> bool {
+    /// A write of place `p` (with the value an assignment stores).
+    fn store(&mut self, at: Pos, p: &Place, value: Option<&Rvalue>) -> bool {
         if p.proj.is_empty() {
             self.tests.retain(|&(l, _)| l != p.local);
             return self.set(p.local, None);
@@ -245,11 +246,7 @@ impl<O: Observer> Walk<'_, O> {
                         return true;
                     }
                 }
-                let value = match rv {
-                    Rvalue::Use(op) => Some(op),
-                    _ => None,
-                };
-                self.rvalue(at, rv) && self.store(at, dst, value)
+                self.rvalue(at, rv) && self.store(at, dst, Some(rv))
             }
             Stmt::MemSet {
                 dst: Operand::Copy(p),

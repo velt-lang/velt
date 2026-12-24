@@ -23,6 +23,11 @@ fn append_fn(pb: &mut ProgramBuilder) -> FuncId {
 /// index `k * n + i` deciding the appends), with `s ^= k` after each run of the middle loop.
 /// Returns the program and the middle loop's head.
 fn program(outer: bool) -> (Program, usize) {
+    padded(outer, 0)
+}
+
+/// [`program`] with `pad` more statements in an iteration, after its appends.
+fn padded(outer: bool, pad: usize) -> (Program, usize) {
     let mut pb = ProgramBuilder::new();
     let append = append_fn(&mut pb);
     let u = Ty::U64;
@@ -57,6 +62,9 @@ fn program(outer: bool) -> (Program, usize) {
     fb.goto(after, join);
     fb.assign(join, s, bin(BinOp::Mul, copy_local(s), int(3, u)));
     fb.assign(join, s, add(s, copy_local(i)));
+    for p in 0..pad {
+        fb.assign(join, s, add(s, int(p as i128, u)));
+    }
     fb.assign(join, j, Rvalue::Use(int(0, u)));
     fb.goto(join, ih);
     fb.assign(ih, c, bin(BinOp::Lt, copy_local(j), copy_local(inner)));
@@ -180,6 +188,127 @@ fn a_function_without_appends_in_loops_is_left_alone() {
         !run(&none, (&aggs, &kinds), &mut p.funcs[main]),
         "no function is an append"
     );
+}
+
+/// Whether some block of `main` runs both after an append and without one, each way followed
+/// from where it starts to the block `stop` at most.
+fn appends_come_back(p: &Program, stop: Option<usize>) -> bool {
+    let f = p.funcs.last().expect("main");
+    let calls = |b: usize| matches!(f.blocks[b].term, Terminator::Call { .. });
+    let reach = |mut work: Vec<usize>, through_calls: bool| {
+        let mut seen = vec![false; f.blocks.len()];
+        while let Some(b) = work.pop() {
+            if (calls(b) && !through_calls) || std::mem::replace(&mut seen[b], true) {
+                continue;
+            }
+            let next = successors(&f.blocks[b].term);
+            work.extend((next.iter().map(|t| t.0 as usize)).filter(|&t| Some(t) != stop));
+        }
+        seen
+    };
+    let after = (0..f.blocks.len()).filter(|&b| calls(b));
+    let after = after.flat_map(|b| successors(&f.blocks[b].term));
+    let after: Vec<usize> = after.map(|t| t.0 as usize).collect();
+    let after = reach(after, true);
+    let without = reach(stop.into_iter().chain([0]).collect(), false);
+    after.iter().zip(&without).any(|(a, b)| *a && *b)
+}
+
+#[test]
+fn a_loop_too_large_to_copy_runs_the_rest_of_an_iteration_in_a_copy() {
+    // The loop and the rest of its iteration are over the budget, the rest alone is not.
+    for outer in [false, true] {
+        let (mut p, head) = padded(outer, MAX_COPIED * 3 / 4);
+        let before: Vec<_> = RUNS.iter().map(|&a| run_main(&p, a)).collect();
+        assert!(appends_come_back(&p, Some(head)));
+        assert!(optimize(&mut p));
+        assert!(!appends_come_back(&p, Some(head)), "outer: {outer}");
+        calls_in_loop(&p, head);
+        for (args, before) in RUNS.iter().zip(before) {
+            assert_eq!(run_main(&p, *args), before, "{args:?} (outer: {outer})");
+        }
+    }
+    // The rest of an iteration past its own limit stays as it is.
+    let (mut p, _) = padded(false, MAX_REST + 1);
+    assert!(!optimize(&mut p));
+}
+
+#[test]
+fn an_append_in_the_head_of_a_large_loop_is_no_rest_of_an_iteration() {
+    // `do { append(i); if second { append(s) } s += 1 (many times); i += 1 } while (i < n)`: the
+    // loop's head is the block of the first append.
+    for second in [true, false] {
+        let mut pb = ProgramBuilder::new();
+        let append = append_fn(&mut pb);
+        let u = Ty::U64;
+        let mut fb = FuncBuilder::export("main", &[u, u, u], u);
+        let (n, s) = (fb.param(0), fb.param(1));
+        let (i, c) = (fb.local(u), fb.local(Ty::Bool));
+        let add = |a: Local| bin(BinOp::Add, copy_local(a), int(1, u));
+        let [b0, head, exit] = [(); 3].map(|_| fb.block());
+        fb.assign(b0, i, Rvalue::Use(int(0, u)));
+        fb.goto(b0, head);
+        let mut b = fb.call(head, Callee::Func(append), vec![copy_local(i)], None);
+        if second {
+            b = fb.call(b, Callee::Func(append), vec![copy_local(s)], None);
+        }
+        for _ in 0..MAX_COPIED * 3 / 4 {
+            fb.assign(b, s, add(s));
+        }
+        fb.assign(b, i, add(i));
+        fb.assign(b, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+        fb.branch(b, c, head, exit);
+        fb.ret(exit, copy_local(s));
+        pb.add(fb.finish());
+        let mut p = pb.finish();
+        let before: Vec<_> = [1, 3].map(|n| run_main(&p, [n, 5, 0])).into();
+        // Alone it starts its iteration over in a copy of the whole loop, which fits then.
+        assert!(optimize(&mut p));
+        for (n, before) in [1, 3].into_iter().zip(before) {
+            assert_eq!(run_main(&p, [n, 5, 0]), before, "n = {n}");
+        }
+    }
+}
+
+/// `main(a, b, c)`: `if a == 0 { append(b) } if b == 0 { append(c) } c = c + 1 (`pad` times);
+/// return c`, in no loop.
+fn straight(pad: usize) -> Program {
+    let mut pb = ProgramBuilder::new();
+    let append = append_fn(&mut pb);
+    let u = Ty::U64;
+    let mut fb = FuncBuilder::export("main", &[u, u, u], u);
+    let (a, b, c) = (fb.param(0), fb.param(1), fb.param(2));
+    let t = fb.local(Ty::Bool);
+    let [b0, app, mid, app2, end] = [(); 5].map(|_| fb.block());
+    fb.assign(b0, t, bin(BinOp::Eq, copy_local(a), int(0, u)));
+    fb.branch(b0, t, app, mid);
+    let after = fb.call(app, Callee::Func(append), vec![copy_local(b)], None);
+    fb.goto(after, mid);
+    fb.assign(mid, t, bin(BinOp::Eq, copy_local(b), int(0, u)));
+    fb.branch(mid, t, app2, end);
+    let after = fb.call(app2, Callee::Func(append), vec![copy_local(c)], None);
+    fb.goto(after, end);
+    for _ in 0..pad {
+        fb.assign(end, c, bin(BinOp::Add, copy_local(c), int(1, u)));
+    }
+    fb.ret(end, copy_local(c));
+    pb.add(fb.finish());
+    pb.finish()
+}
+
+#[test]
+fn what_follows_appends_outside_every_loop_runs_in_a_copy() {
+    let runs = [[0, 0, 7], [0, 1, 7], [1, 0, 7], [1, 1, 7]];
+    let mut p = straight(3);
+    let before: Vec<_> = runs.iter().map(|&a| run_main(&p, a)).collect();
+    assert_eq!(before[0].1, vec![0, 7], "both append");
+    assert!(appends_come_back(&p, None));
+    assert!(optimize(&mut p));
+    assert!(!appends_come_back(&p, None));
+    for (args, before) in runs.iter().zip(before) {
+        assert_eq!(run_main(&p, *args), before, "{args:?}");
+    }
+    assert!(!optimize(&mut straight(MAX_TAIL)), "too much follows");
 }
 
 /// `main(n)`: `xs` a local array; `a = &xs` in block `at` (0: the entry, where copy propagation

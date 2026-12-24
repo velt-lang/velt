@@ -3,9 +3,12 @@
 //! followed to the parameters of the marked function. Whatever a graphics card lacks is an error
 //! where it is written, naming the way from the marked function; what is left has a printed form.
 
+mod arrays;
 mod call;
 mod constant;
+mod discard;
 mod expr;
+mod leave;
 mod loops;
 mod math;
 mod ops;
@@ -38,15 +41,26 @@ type R<T> = Result<T, Reported>;
 pub(crate) struct Root {
     pub def: DefId,
     pub func: FuncId,
-    /// Split at its loop: the parameter for the number of the run, the name of the loop's variable
-    /// in Velt being the parameter's, for a loop over pixels the parameter for their row beside that
-    /// for their column, and which parameter of `def` gives how many there are.
-    pub split: Option<(VarId, Option<VarId>, u32)>,
+    /// It is split at its loop.
+    pub split: Option<Runs>,
     /// The elements for each run in the arrays that have some, by their place in `def`.
     pub per_run: FxHashMap<u32, u32>,
     /// It reads a texture without a level, so it runs for pixels only, and these parameters have to
     /// be the same for all of them ([`super::level`]).
     pub pixel_only: Option<Vec<VarId>>,
+    /// It returns `null` somewhere: no colour ([`discard`]).
+    pub discards: bool,
+}
+
+/// The parameters of a function that is split at its loop, each named as the loop's variable.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Runs {
+    /// The number of the run; in a loop over pixels the column.
+    pub number: VarId,
+    pub row: Option<VarId>,
+    pub layer: Option<VarId>,
+    /// Which parameter of the function gives how many there are.
+    pub count: u32,
 }
 
 /// A function on the way from the marked one to the code being checked.
@@ -79,6 +93,7 @@ enum Slot {
 }
 
 /// What a `break` or `continue` may leave.
+#[derive(Default)]
 struct Target {
     label: Option<String>,
     is_loop: bool,
@@ -86,6 +101,11 @@ struct Target {
     broken: bool,
     /// The loop whose turns are the runs ([`split`]).
     split: bool,
+    /// What says from inside another loop or `switch` that it is left, or goes on ([`leave`]).
+    leaves: Option<VarId>,
+    goes_on: Option<VarId>,
+    /// What stands behind it then, of those for a target around it.
+    behind: Vec<leave::Behind>,
 }
 
 /// The function being checked.
@@ -100,6 +120,9 @@ struct Body {
     out: Vec<Stmt>,
     targets: Vec<Target>,
     returns: usize,
+    /// It returns a colour or `null` ([`discard`]), and whether it does return `null`.
+    colors: bool,
+    discards: bool,
     writes: bool,
     /// Where the statement being checked stands.
     at: Option<Span>,
@@ -140,10 +163,15 @@ pub(crate) struct Builder<'c, 'm> {
     frames: Vec<Frame>,
     f: Body,
     touched: Vec<own::Touched>,
+    /// What sema keeps for a constant whose fields are in another order, by its own locals
+    /// ([`Self::written_out`]).
+    written: FxHashMap<LocalId, Val>,
     /// The names of the arrow functions that constants hold.
     arrows: FxHashMap<DefId, String>,
     /// What `root` splits, once it is checked.
     split: Option<split::Split>,
+    /// `root` returns `null` somewhere.
+    discards: bool,
     /// What an error in std's code says, for the call that led there.
     in_std: Option<String>,
 }
@@ -159,8 +187,10 @@ impl<'c, 'm> Builder<'c, 'm> {
             frames: vec![],
             f: Body::default(),
             touched: vec![],
+            written: FxHashMap::default(),
             arrows: FxHashMap::default(),
             split: None,
+            discards: false,
             in_std: None,
         }
     }
@@ -177,6 +207,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             .collect();
         let span = self.cx.fn_info(d).name_span;
         self.split = None;
+        self.discards = false;
         let func = self.instance((d, vec![], arrays), span).ok()?;
         let split = self.split.take();
         self.no_bool_in_block(d, func).ok()?;
@@ -192,28 +223,50 @@ impl<'c, 'm> Builder<'c, 'm> {
             call: span,
             told_at_call: false,
         };
+        let discards = std::mem::take(&mut self.discards);
+        if discards {
+            discard::keep_pixels(&mut self.program, func);
+        }
         let runs = match (&split, index) {
             (Some(_), _) => Some("in a loop whose turns are the runs"),
             (None, Some(_)) => Some("in a function that numbers its runs with `@index`"),
             (None, None) => None,
         };
         let root = frame(self);
-        let pixel_only = self.pixel_only(root, func, runs).ok()?;
+        if let (true, Some(why)) = (discards, runs) {
+            let msg = format!("`{}` returns `null`, a pixel without a colour, {why}: this can't run on the graphics card", root.name);
+            let d = Diagnostic::error(msg, span).with_note(
+                "a colour, or none, is what a function for pixels gives: write to an array instead",
+            );
+            self.frames.push(root);
+            self.tell(d);
+            self.frames.pop();
+            return None;
+        }
+        let pixel_only = self.pixel_only(root, func, runs, discards).ok()?;
+        let pixel_only = pixel_only.or(discards.then(Vec::new));
         let per_run = match split.as_ref().map(|s| s.run).or(index) {
             Some(run) => {
                 let root = frame(self);
                 let name = split.as_ref().map(|s| s.name.clone());
                 let row = split.as_ref().and_then(|s| s.row.as_ref()).map(|r| r.run);
-                self.own(root, func, (run, row), name).ok()?
+                let layer = split.as_ref().and_then(|s| s.layer.as_ref()).map(|r| r.run);
+                self.own(root, func, (run, row, layer), name).ok()?
             }
             None => FxHashMap::default(),
         };
         Some(Root {
             def: d,
             func,
-            split: split.map(|s| (s.run, s.row.map(|r| r.run), s.count)),
+            split: split.map(|s| Runs {
+                number: s.run,
+                row: s.row.map(|r| r.run),
+                layer: s.layer.map(|r| r.run),
+                count: s.count,
+            }),
             per_run,
             pixel_only,
+            discards,
         })
     }
 
@@ -294,13 +347,20 @@ impl<'c, 'm> Builder<'c, 'm> {
         let run = (self.is_split(def) && !pixels).then(|| self.run_param(def));
         let pixels = pixels.then(|| self.pixel_params(def));
         let params = self.f.vars.len();
-        let ret = match self.sub(def.ret) {
+        let color = self.color_of(def.ret);
+        if self.frames.len() == 1 && self.gives_undefined(def.ret) {
+            return Err(self.refuse_with("returns `undefined`", def.span, |d| {
+                d.with_note("a pixel without a colour is `null`: write `| null`, and return that")
+            }));
+        }
+        self.f.colors = color.is_some();
+        let ret = match self.sub(color.unwrap_or(def.ret)) {
             t if matches!(self.cx.ty.kind(t), TyKind::Unit | TyKind::Never) => Ok(None),
             t => self.ty(t, "returns something that", def.span).map(Some),
         };
         let body = match (run, pixels) {
             (Some(run), _) => self.split_body(def, run),
-            (None, Some((x, y))) => self.pixels_body(def, x, y),
+            (None, Some(runs)) => self.pixels_body(def, runs),
             (None, None) => self.block(&def.body.block),
         };
         let (ret, body) = (ret?, body?);
@@ -310,6 +370,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         if run.is_some() || pixels.is_some() {
             self.split = self.f.split.take();
         }
+        self.discards |= self.f.discards;
         self.touched.push(std::mem::take(&mut self.f.touched));
         self.program.funcs.push(ir::Func {
             name: self.frames.last().map_or(String::new(), |f| f.name.clone()),
@@ -380,6 +441,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             name: if made { "t".into() } else { name.into() },
             ty,
             mutable,
+            len: None,
         });
         self.f.known.push(known.filter(|_| !mutable));
         let var = VarId(self.f.vars.len() - 1);
@@ -541,16 +603,19 @@ impl<'c, 'm> Builder<'c, 'm> {
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
             Expr::Field(x, ..) => self.stays(x),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
+            Expr::Nth(xs) => xs.iter().all(|x| self.stays(x)),
             // Nothing writes to a texture that is read.
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
+            | Expr::List(_, xs)
+            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
             | Expr::Mat(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),
-            Expr::Elem(Array::Buffer(_), _) | Expr::Call(..) => false,
+            Expr::Elem(Array::Buffer(_) | Array::Local(_), _) | Expr::Call(..) => false,
         }
     }
 }

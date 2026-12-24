@@ -317,16 +317,11 @@ impl FnCx<'_, '_> {
         if what == "undefined" && self.optional_slot_error(span, false) {
             return self.error_expr(span);
         }
-        if what == "undefined" && t == self.cx.ty.unit {
-            // TypeScript accepts `undefined` as a `void` value.
-            self.cx.error(
-                Diagnostic::error(
-                    "`undefined` as a `void` value here is not supported yet (#930)",
-                    span,
-                )
-                .with_note("leave the value out: `return;`, or the statement `e;` for `void e`"),
-            );
-            return self.error_expr(span);
+        let unit = self.cx.ty.unit;
+        if what == "undefined" && (t == unit || self.cx.ty.opt_payload(t) == Some(unit)) {
+            // What a `void` holds, as in TypeScript (also the one of a `void | null`).
+            let v = self.mk(H::Lit(hir::Lit::Unit), unit, span);
+            return self.coerce(v, t);
         }
         let tn = self.cx.display(t);
         let core = self.cx.ty.core(t).unwrap_or(t);

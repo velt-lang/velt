@@ -202,6 +202,7 @@ fn skeleton(m: &SourceModule, imports: bool) -> SourceModule {
         path: m.path.clone(),
         is_std: m.is_std,
         package: m.package.clone(),
+        worker_class: m.worker_class,
         extra: m.extra,
         file: m.file,
         ast: ast::Module {
@@ -417,6 +418,7 @@ pub fn tls_module(path: &str) -> bool {
 /// need a generator, a cycle.
 const JSON_REPLACE_MODULES: &[&str] = &[
     velt_common::std_module!(lang_hooks_json_replace),
+    velt_common::std_module!(lang_hooks_json_revive),
     velt_common::std_module!(prelude_json_this_walk),
     velt_common::std_module!(prelude_json_any),
     velt_common::std_module!(lang_hooks_console_format_plan),

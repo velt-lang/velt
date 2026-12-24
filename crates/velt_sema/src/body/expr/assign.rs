@@ -117,6 +117,7 @@ impl FnCx<'_, '_> {
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
+                let obj = self.record_present_index(obj, index, !self.f.update_target);
                 if self.indexes_through(obj.ty, index) {
                     return Some(AssignTarget::Indexer(obj));
                 }
@@ -230,7 +231,7 @@ impl FnCx<'_, '_> {
             None => {
                 let v = self.payload_expr(target, None, Want::Borrow);
                 self.note_index_assigned(op, &a, &v);
-                self.nullish_assigned_read(op, &a, v, span)
+                self.nullish_assigned_read(op, &a, v, value, span)
             }
         };
         let ty = v.ty;
@@ -265,6 +266,7 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
+        self.note_target_use(target);
         if let Some(h) = self.write_never_param(op.is_none(), target, value) {
             return (h, false);
         }
@@ -636,6 +638,10 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> hir::Expr {
+        self.note_target_use(target);
+        if let Some(h) = self.trusted_update(op, prefix, target, as_value, span) {
+            return h;
+        }
         let (h, temps) = self.with_asserted(true, span, |cx| {
             cx.target_scope(|cx| cx.update_here(op, prefix, target, as_value, span))
         });

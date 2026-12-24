@@ -473,11 +473,11 @@ impl FnCx<'_, '_> {
         h
     }
 
-    /// A `number` passed as a position or lane index of a SIMD method (`u8x16.load(d, i)`), as
+    /// A `number` passed as a position: a lane index of a SIMD method (`u8x16.load(d, i)`), as
     /// a `usize` through std's `floatPosition` (a hook): a whole number from 0 up as itself,
     /// anything else (negative, fractional, NaN, ±Infinity) as `usize`'s maximum, which no
     /// array or vector has room at, so `fits` gives `false` and the others their `RangeError`.
-    pub(super) fn simd_position(&mut self, h: hir::Expr) -> hir::Expr {
+    pub(super) fn float_position(&mut self, h: hir::Expr) -> hir::Expr {
         let span = h.span;
         let usize_ = self.cx.ty.usize;
         // Without std (a unit test's check): a plain cast. With std, a missing hook is an ICE
