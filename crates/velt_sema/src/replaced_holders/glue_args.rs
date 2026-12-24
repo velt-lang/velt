@@ -212,6 +212,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PromiseLazy
         | I::PerfNow
         | I::IsTypedProxy
+        | I::KeepsKeys
+        | I::KeptKey
         | I::DateNow
         | I::SharedAdd
         | I::SharedGet

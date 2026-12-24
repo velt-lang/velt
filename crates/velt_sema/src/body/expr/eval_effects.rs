@@ -10,6 +10,7 @@
 use velt_syntax::ast;
 
 use crate::body::{FnCx, LocalKind};
+use crate::ctx::Item;
 use crate::hir::{self, BinOp, ExprKind as H, TyId};
 
 /// The effects of evaluating an expression, least first.
@@ -195,6 +196,36 @@ impl FnCx<'_, '_> {
                 fx
             }
             _ => Writes,
+        }
+    }
+
+    /// May evaluating the checked `h` change something? `false` for one that at most throws: an
+    /// element read out of bounds, an integer division by zero.
+    pub(super) fn changes_something(&mut self, h: &hir::Expr) -> bool {
+        match &h.kind {
+            H::Index { base, index, .. } => {
+                self.changes_something(base) || self.changes_something(index)
+            }
+            H::Field { base, .. } | H::UnwrapSome(base, _) | H::Cast(base) => {
+                self.changes_something(base)
+            }
+            H::Binary { lhs, rhs, .. }
+                if self.prim(lhs.ty) != Prim::No && self.prim(rhs.ty) != Prim::No =>
+            {
+                self.changes_something(lhs) || self.changes_something(rhs)
+            }
+            H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } => args.iter().any(|a| self.changes_something(a)),
+            // A number used as an index, which throws for one that is none.
+            H::Call {
+                callee: hir::Callee::Def(d, _),
+                args,
+            } if matches!(self.cx.std_def(velt_common::std_hook!(float_index)), Some(Item::Def(f)) if f == *d) => {
+                args.iter().any(|a| self.changes_something(a))
+            }
+            _ => self.hir_effects(h) == Effects::Writes,
         }
     }
 
