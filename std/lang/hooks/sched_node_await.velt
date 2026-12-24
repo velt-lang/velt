@@ -29,6 +29,7 @@ import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as nd from "./sched_node";
 import * as nc from "./sched_node_catch";
+import * as lost from "./sched_node_lost";
 import * as t from "./sched_task";
 import * as tr from "./sched_node_transfer";
 import * as wk from "./sched_wake";
@@ -100,7 +101,7 @@ export function awaitNode(n: usize, cx: usize): u32 {
  */
 @noInline
 function awaitedIdle(n: usize, cw: usize): void {
-  if (m.ld(cw) !== t.main() + t.E_VT || cw === m.ld(n + nd.N_TASK)) {
+  if (!elsewhere(cw, m.ld(n + nd.N_TASK))) {
     return;
   }
   // Read after the store, which is what decides: its task gives a reference back (a run's end,
@@ -125,6 +126,19 @@ function awaitedIdle(n: usize, cw: usize): void {
   if (e !== 0 && m.ld(e + t.E_CURRENT) === cw) {
     awaitsAway(cw);
   }
+}
+
+/**
+ * Is waker `cw` one of another task than `task`: its root's, a promise's of it, or the record of a
+ * child of a join it awaits (#4163)?
+ */
+function elsewhere(cw: usize, task: usize): bool {
+  const vt = m.ld(cw);
+  const main = t.main();
+  if (vt === main + t.E_VT || vt === main + t.E_NODE_VT) {
+    return wk.taskOf(cw) !== task;
+  }
+  return vt === main + t.E_ALL_VT && !lost.joinOf(cw, task);
 }
 
 /**

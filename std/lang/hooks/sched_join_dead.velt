@@ -286,6 +286,10 @@ export function check(j: usize, polled: bool): void {
   } else if (a !== 0 && m.ld(a) === t.main() + t.E_ALL_VT) {
     joined = m.ld(a + all.C_JOIN);
   }
+  if (a !== 0) {
+    // With children handed over by other tasks, its task may have no promise of its own.
+    aw.awaitsAwayIfOwn(a);
+  }
   all.dropAwaiter(j, a);
   if (outer) {
     after(a);

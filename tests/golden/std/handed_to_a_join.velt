@@ -1,0 +1,81 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A promise handed to another task, which waits for it in a race, in `Promise.all` or through a promise
+// of its own that it hands on. When nobody can settle it both tasks are given up, as JavaScript
+// collects them; when somebody does, at once or later, everyone who waits gets the value.
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(value: number): Promise<number> {
+  await sleep(1);
+  return value < 0 ? await never() : value;
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function raced(p: Promise<number>): Promise<number> {
+  return await Promise.race([p]);
+}
+
+async function twoRaced(p: Promise<number>): Promise<number> {
+  return await Promise.race([p, never()]);
+}
+
+async function joined(p: Promise<number>): Promise<number> {
+  const [a, b] = await Promise.all([p, later(1)]);
+  return a + b;
+}
+
+async function settled(p: Promise<number>): Promise<number> {
+  const [r] = await Promise.allSettled([one(p)]);
+  return r.status === "fulfilled" ? r.value : -1;
+}
+
+async function handsOnAndWaits(p: Promise<number>): Promise<number> {
+  const q = one(p);
+  void spawn(one(q));
+  return await never();
+}
+
+const total = new Atomic<i64>(0);
+
+async function counts(how: number, p: Promise<number>): Promise<void> {
+  const n =
+    how === 0
+      ? await raced(p)
+      : how === 1
+        ? await twoRaced(p)
+        : how === 2 ? await joined(p) : how === 3 ? await settled(p) : await handsOnAndWaits(p);
+  total.add(n as i64);
+}
+
+// The task that made the promise ends, or waits for ever itself.
+async function gives(how: number, value: number, stays: bool): Promise<void> {
+  const p = one(later(value));
+  void spawn(counts(how, p));
+  if (stays) {
+    await never();
+  }
+}
+
+async function main(): Promise<void> {
+  const names = ["race", "race of two", "all", "all settled", "handed on"];
+  for (let how = 0; how < names.length; how++) {
+    for (let i = 0; i < 20; i++) {
+      void spawn(gives(how, -1, i % 2 === 0));
+      void spawn(gives(how, 10, i % 2 === 0));
+    }
+    const all = how === 4 ? 0 : 200;
+    for (let i = 0; i < 2000 && total.load() < all; i++) {
+      await sleep(1);
+    }
+    await sleep(20);
+    console.log(names[how], total.exchange(0));
+  }
+  await sleep(300); // timing: a busy machine's last tasks are given up before the program ends
+}
+
+await main();
