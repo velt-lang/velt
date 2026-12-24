@@ -42,6 +42,7 @@ pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes}
 mod alias_expand;
 mod alike_orders;
 mod anon;
+mod anon_unions;
 mod any;
 mod any_defaults;
 mod any_iface_sites;
@@ -463,6 +464,8 @@ fn check_renaming(
         ctor_reads,
         record_accessors,
         gen_throw,
+        void_members_kept: voids,
+        in_keys,
     } = timings::pass("source scans", || source_scans::program(modules));
     // What a kept check's reload compares with the edited program's (`kept::probe`), which
     // stops here.
@@ -475,7 +478,7 @@ fn check_renaming(
             &null_proto,
             &ctor_reads,
             &record_accessors,
-            &gen_throw,
+            &(gen_throw, voids, &in_keys),
             &merge_diags,
             &global_ns,
             &ns_private,
@@ -501,9 +504,8 @@ fn check_renaming(
     let stage = std::cell::Cell::new(units::Stage::Both);
     // std's modules first, which std's unit is checked over alone, then the app's.
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
-    let found = [null_proto, record_accessors, ctor_reads, gen_throw];
-    // Where std's unit is kept on disk, when it is (`units::disk`): not for a program that
-    // changes what std's stage makes of std.
+    let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
+    // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
         .and_then(|_| units::disk::path(opts, found))
         .filter(|_| {
@@ -537,6 +539,7 @@ fn check_renaming(
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
         cx.gen_throw = gen_throw;
+        (cx.void_members_kept, cx.in_keys) = (voids, in_keys.clone());
         cx.alias_blocked = alias_blocked.clone();
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();

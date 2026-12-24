@@ -41,25 +41,18 @@ impl FnCx<'_, '_> {
             return;
         };
         match e {
-            // `return;` in a function whose result may be `undefined` returns it (issue #930).
-            None if self
-                .cx
-                .ty
-                .nothing_of(ret)
-                .is_some_and(|n| n.has_undefined()) =>
-            {
-                let value = self.mk(hir::ExprKind::Lit(hir::Lit::Null), ret, span);
-                Self::push(out, S::Return(Some(value)), span);
-            }
-            // So it does where the result is `any` or `unknown` (also one its context gives, of a
-            // `(e) => unknown`).
-            None if matches!(self.cx.dynamic(ret), Some(Dynamic::Any | Dynamic::Unknown)) => {
-                let value = self.undefined_as(ret, span);
-                Self::push(out, S::Return(Some(value)), span);
-            }
             // `return;` in a `never` function is an error too, as in TypeScript (TS2322): its
             // callers take it as never returning.
             None => {
+                if let Some(value) = self.bare_return_value(ret, span) {
+                    return Self::push(out, S::Return(Some(value)), span);
+                }
+                // `undefined` as well where the result is `any` or `unknown` (also one its context
+                // gives, of a `(e) => unknown`).
+                if matches!(self.cx.dynamic(ret), Some(Dynamic::Any | Dynamic::Unknown)) {
+                    let value = self.undefined_as(ret, span);
+                    return Self::push(out, S::Return(Some(value)), span);
+                }
                 if ret != self.cx.ty.unit && ret != self.cx.ty.error {
                     let rn = self.cx.display(ret);
                     self.cx.error(
