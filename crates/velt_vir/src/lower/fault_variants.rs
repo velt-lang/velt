@@ -30,8 +30,11 @@ impl FnLower<'_, '_> {
             return None;
         }
         use velt_common::std_hooks::{fault_variant, range_fault};
-        let variant = fault_variant(name).or_else(|| range_fault(name).map(|f| f.variant))?;
-        let v = self.cx.std_hook_if_loaded(variant)?;
+        let v = match range_fault(name) {
+            // Checked where sema found such a call in a `try`.
+            Some(f) => self.cx.std_hook_live(f.variant)?,
+            None => self.cx.std_hook_if_loaded(fault_variant(name)?)?,
+        };
         let throws = self.cx.call_sig(self.cx.fn_def(v)).1?;
         let refuses = velt_common::std_hooks::refused_trap(name).is_some();
         let leaves = || self.leaves_with_faults().filter(|_| refuses);

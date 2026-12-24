@@ -174,15 +174,11 @@ pub enum Construct {
     /// through `any` may be refused, whose `TypeError` the write site throws
     /// (velt_vir `any_set_site.rs`). Any other program's writes have no code for it.
     Refusals,
-    /// The program calls a std method that may raise a `RangeError` in a `try` whose `catch` may
-    /// take it (velt_sema `range_faults.rs`, #4186): the methods' variants that throw it
-    /// ([`crate::std_hooks::RANGE_FAULTS`]).
-    RangeFault,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 32] = [
+    pub const ALL: [Construct; 31] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -214,7 +210,6 @@ impl Construct {
         Construct::Cycles,
         Construct::ExtraKeys,
         Construct::Refusals,
-        Construct::RangeFault,
     ];
 
     /// The construct as the ICE names it.
@@ -255,7 +250,6 @@ impl Construct {
             Construct::Cycles => "Cycles (a class whose objects may form a cycle)",
             Construct::ExtraKeys => "ExtraKeys (an any converted to an object type)",
             Construct::Refusals => "Refusals (an object or a key that refuses writes)",
-            Construct::RangeFault => "RangeFault (a call that may raise a RangeError, in a try)",
         }
     }
 

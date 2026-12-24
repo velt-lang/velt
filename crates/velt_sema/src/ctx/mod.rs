@@ -695,9 +695,6 @@ pub(crate) struct Ctx<'m> {
     pub missing_hooks: Vec<&'static str>,
     /// A write through `any` may be refused: live code has `Construct::Refusals`.
     pub write_refusals: bool,
-    /// The program calls a std method that may raise a `RangeError` in a `try` with a `catch`
-    /// (`body::expr::range_faults`): the variants that throw it are needed.
-    pub range_faults: bool,
     /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
     /// `Construct::AddedProps`.
     pub added_props: bool,

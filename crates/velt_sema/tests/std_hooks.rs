@@ -488,22 +488,6 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "await_output",
             // A refused write through `any` (`Construct::Refusals`).
             "write_refused",
-            // The variants of std's methods that throw a `RangeError` (`Construct::RangeFault`).
-            "repeat_or_throw",
-            "from_code_point_or_throw",
-            "to_exponential_or_throw",
-            "to_precision_or_throw",
-            "f64_to_string_or_throw",
-            "i64_to_string_or_throw",
-            "u64_to_string_or_throw",
-            "to_fixed_or_throw",
-            "to_iso_string_or_throw",
-            "array_with_or_throw",
-            "array_filled_or_throw",
-            "iter_take_or_throw",
-            "iter_drop_or_throw",
-            "iter_take_e_or_throw",
-            "iter_drop_e_or_throw",
             // The keys an object has that its type lacks (extra_keys.velt): the program converts
             // no `any` to an object type (`Construct::ExtraKeys`, #5360).
             "extra_from",

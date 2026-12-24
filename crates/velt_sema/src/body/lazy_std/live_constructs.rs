@@ -652,8 +652,7 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::AddedProps.bit()
         | Construct::Cycles.bit()
         | Construct::ExtraKeys.bit()
-        | Construct::Refusals.bit()
-        | Construct::RangeFault.bit();
+        | Construct::Refusals.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {

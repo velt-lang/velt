@@ -5,7 +5,7 @@
 //! through `any`'s takes a `TypeError` (catch_any.rs), and the variant that throws is loaded for
 //! lowering to call (velt_vir `fault_variants.rs`). A call anywhere else stops the program.
 
-use velt_common::std_hooks::{find, literal_passes, range_fault};
+use velt_common::std_hooks::{literal_passes, range_fault, HOOKS};
 
 use super::catch_any::AnyTry;
 use crate::body::FnCx;
@@ -45,23 +45,31 @@ impl FnCx<'_, '_> {
         if literal_passes(fault, &args.iter().map(literal).collect::<Vec<_>>()) {
             return;
         }
-        let variant = find(fault.variant).expect("ICE: a range fault's variant is a hook");
-        if self.cx.hook_fn(variant, h.span).is_some() {
+        let variant = (HOOKS.iter())
+            .position(|h| h.qualified() == fault.variant)
+            .expect("ICE: a range fault's variant is a hook");
+        if self.cx.hook_fn(&HOOKS[variant], h.span).is_some() {
+            crate::body::lazy_std::mark_hook(self.cx, variant);
             self.f.range_faults += 1;
-            self.cx.range_faults = true;
         }
     }
 
-    /// The types a `catch` may have for what the `try` raises, the widest first: both classes
-    /// together, then the `TypeError` alone.
+    /// The types a `catch` may have for what the `try` raises, the exact ones first: both classes
+    /// together, then the `TypeError` alone. For a `RangeError` also `Error` and `any`, for a body
+    /// that asks what the exact type rules out: `e instanceof Refused` of a class of the program,
+    /// `typeof e === "string"`, `e.code`.
     pub(super) fn fault_classes(&mut self, faults: Faults) -> Vec<TyId> {
         let class = |cx: &mut Self, on: bool, name: &str| on.then(|| cx.error_class(name));
         let te = class(self, faults.typed, "TypeError").flatten();
         let range = class(self, faults.ranged, "RangeError").flatten();
         let both = (te.is_some() && range.is_some()).then(|| self.cx.join_errors(te, range));
+        let error = class(self, faults.ranged, "Error").flatten();
+        let any = self.cx.any_type().filter(|_| faults.ranged);
         (both.flatten().into_iter())
             .chain(te)
             .chain(range.filter(|_| te.is_none()))
+            .chain(error)
+            .chain(any)
             .collect()
     }
 
