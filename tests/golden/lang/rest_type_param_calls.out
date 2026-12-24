@@ -1,0 +1,21 @@
+x1 5 true
+6 6 6 2
+join(["a","b"], "-") 2
+a-b
+none() 0
+3
+sum(1, 2, 3) 3
+sum() 0
+6 0
+1xtrue
+moved 2 i
+x 1
+moved 2 i
+x 1
+x 2
+closed
+[ 1, 2, 3 ]
+[]
+abab 3
+no 2
+fp!ab12|12

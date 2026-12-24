@@ -33,7 +33,14 @@ impl FnCx<'_, '_> {
     pub(crate) fn field_of(&mut self, t: TyId, name: &str) -> Option<(u32, TyId)> {
         // A class and its subclass may each have a field `#x` (`Ctx::field_seen_from`).
         let owner = self.name_owner(name);
-        self.cx.field_seen_from(t, name, owner)
+        let found = self.cx.field_seen_from(t, name, owner);
+        if found.is_some_and(|(_, f)| f == self.cx.ty.error) {
+            let class = self.cx.class_of(t).map(|(d, _)| d);
+            if class.is_some_and(|d| crate::field_inference::demand(self.cx, d, name)) {
+                return self.cx.field_seen_from(t, name, owner);
+            }
+        }
+        found
     }
 
     /// `obj.prop` as a field place used per `want`.
@@ -284,7 +291,8 @@ impl FnCx<'_, '_> {
         // A union local narrowed to one member is read as the union here, so that a view it may
         // hold is read through its getters (`union_view`).
         self.view_receiver = want != Want::BorrowMut && is_name(object);
-        let obj = self.receiver_expr(object);
+        let shared = self.shared_prop_object(object, prop, exp, want, span);
+        let obj = shared.unwrap_or_else(|| self.receiver_expr(object));
         self.view_receiver = false;
         let obj = self.record_present_member(obj, &prop.name);
         if want != Want::BorrowMut && self.is_method_value(obj.ty, &prop.name) {
@@ -335,7 +343,9 @@ impl FnCx<'_, '_> {
         let obj = self.widen_literal_receiver(obj, &prop.name);
         // `xs.length` on a `number[] | string[]` (#5142): each member's own length.
         let obj = match prop.name == "length" && want != Want::BorrowMut {
-            true => match self.array_union_length(obj, span) {
+            true => match (self.array_union_length(obj, span))
+                .or_else(|obj| self.text_or_array_length(obj, prop, span))
+            {
                 Ok(h) => return h,
                 Err(obj) => obj,
             },
@@ -604,7 +614,8 @@ impl FnCx<'_, '_> {
         let usize_ = self.cx.ty.usize;
         let i = self.expr(index, Some(usize_), Want::Borrow);
         // A value of a type parameter bounded by `number` is one (#4025).
-        let mut i = self.bound_operand(i);
+        let i = self.bound_operand(i);
+        let mut i = self.enum_as_number(i);
         // A float index is a JS number (`xs[i]` with `i: number`), except a quotient: `xs[n / 2]`
         // is almost always a forgotten `Math.trunc`, so it stays an error below.
         if self.cx.ty.is_float(i.ty) && self.float_division_note(&i).is_none() {

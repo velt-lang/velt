@@ -81,7 +81,7 @@ pub(super) fn stated_type(e: &Expr) -> Option<TypeExpr> {
 }
 
 /// Do two stated types name the same type (plain names and arrays of them)?
-fn same_type(a: &TypeExpr, b: &TypeExpr) -> bool {
+pub(super) fn same_type(a: &TypeExpr, b: &TypeExpr) -> bool {
     match (&a.kind, &b.kind) {
         (
             TypeExprKind::Named { path: pa, args: aa },

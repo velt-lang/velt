@@ -25,6 +25,7 @@ use crate::hir::{
     self, Callee, Def, DefId, ExprKind as H, Intrinsic, LocalId, StmtKind, TyId, TyKind, UseMode,
 };
 use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::object_ifaces::literal_values::{lits_match, Lits};
 
 impl Ctx<'_> {
     /// Can a `Function` field fill method `m` (whose interface arguments and implementor are
@@ -55,6 +56,7 @@ impl Ctx<'_> {
         let plain = |t: TyId| {
             self.dynamic(t).is_some()
                 || self.boxes_as_is(t)
+                || self.literal_only(t)
                 || matches!(self.ty.kind(t), TyKind::Never | TyKind::Param(_))
         };
         let core = |t: TyId| match self.ty.kind(t) {
@@ -90,7 +92,9 @@ impl Ctx<'_> {
         else {
             return None;
         };
-        let throws_fit = throws == self.ty.never || m.throws.is_none();
+        let throws_fit = throws == self.ty.never
+            || m.throws.is_none()
+            || self.ty.promise_payload(m.ret).is_some();
         if rest || m.rest || !throws_fit || params.len() > m.params.len() {
             return None;
         }
@@ -100,8 +104,11 @@ impl Ctx<'_> {
                 return None;
             }
         }
-        let want = self.subst(m.ret, full);
-        let fits = want == self.ty.unit || want == ret || self.converts_via_any(ret, want);
+        let want = self.slot_ret(m, full);
+        let fits = want == self.ty.unit
+            || want == ret
+            || self.converts_via_any(ret, want)
+            || self.promise_via_any(ret, want);
         fits.then_some(params.len())
     }
 
@@ -118,7 +125,7 @@ impl Ctx<'_> {
         let given: Vec<TyId> = self.fn_info(def).params.iter().map(|p| p.ty).collect();
         let vias: Vec<Option<(bool, ViaAny)>> = (tys.iter().zip(&given))
             .map(|(&to, &from)| {
-                (to != from).then(|| (self.is_copy(from), self.via_any_parts(from, to)))
+                (to != from).then(|| (self.is_copy(from), self.call_via_any_parts(from, to)))
             })
             .collect();
         let Some(Def::Fn(f)) = &mut self.defs[def.0 as usize] else {
@@ -133,7 +140,7 @@ impl Ctx<'_> {
             if let H::Call { args, .. } = &mut call.kind {
                 args.truncate(first + takes);
                 for (a, via) in args.iter_mut().skip(first).zip(&vias) {
-                    if let Some((copy, via)) = *via {
+                    if let Some((copy, via)) = via.clone() {
                         *a = via_any(set_borrow(a.clone()), copy, via, span);
                     }
                 }
@@ -149,7 +156,7 @@ impl Ctx<'_> {
         if from == to {
             return;
         }
-        let via = self.via_any_parts(from, to);
+        let via = self.call_via_any_parts(from, to);
         let copied = via.option.is_some_and(|(_, copy, _)| copy);
         let Some(Def::Fn(f)) = &mut self.defs[def.0 as usize] else {
             panic!("ICE: a synthesized method without a body");
@@ -168,16 +175,9 @@ impl Ctx<'_> {
             panic!("ICE: a synthesized method that returns nothing");
         };
         let span = value.span;
-        let to_dyn = |e: hir::Expr| hir::Expr {
-            kind: H::ToDyn {
-                expr: Box::new(e),
-                impl_index: via.imp,
-            },
-            ty: via.any,
-            span,
-        };
+        let to_dyn = |e: hir::Expr| via.boxed(e, span);
         let mut bound = None;
-        let boxed = match (via.boxed, via.option) {
+        let boxed = match (via.dynamic, via.option) {
             (true, _) => value.clone(),
             (false, None) => to_dyn(value.clone()),
             (false, Some((payload, _, nothing))) => {
@@ -371,6 +371,22 @@ impl Ctx<'_> {
         via_any(set_borrow(e), copy, via, span)
     }
 
+    /// [`Self::via_any_parts`] of a method's argument or result: an object with functions
+    /// (`match({ ready: () => … })`) comes out as another object type built from its members, its
+    /// functions called through `any` (`dynamic_fill.rs`, `dynamic_fn_views.rs`). Not a field's
+    /// value: read as a copy, a write into it would be lost.
+    fn call_via_any_parts(&mut self, from: TyId, to: TyId) -> ViaAny {
+        let core = self.ty.opt_payload(to).unwrap_or(to);
+        if let TyKind::Adt(d, _) = *self.ty.kind(core) {
+            let module = self.adt(d).map(|a| a.module);
+            if let Some(module) = module.filter(|_| !self.fn_types_in(core).is_empty()) {
+                self.note_dyn_members(None);
+                self.note_fn_views_in(core, module, velt_common::Span::DUMMY);
+            }
+        }
+        self.via_any_parts(from, to)
+    }
+
     /// How a value of type `from` becomes a `to` through `any` ([`via_any`]).
     fn via_any_parts(&mut self, from: TyId, to: TyId) -> ViaAny {
         let defs = self.any.expect("ICE: any");
@@ -382,11 +398,13 @@ impl Ctx<'_> {
             TyKind::Option(p, n) => Some((p, self.is_copy(p), self.dynamic_nothing_ty(n))),
             _ => None,
         };
+        let lits = self.lits_boxed(option.map_or(from, |o| o.0));
         ViaAny {
             any: self.ty.intern(TyKind::Dyn(defs.any, vec![])),
             imp: self.any_impl().expect("ICE: any"),
-            boxed: self.dynamic(from).is_some(),
+            dynamic: self.dynamic(from).is_some(),
             option,
+            lits,
             to,
         }
     }
@@ -510,17 +528,41 @@ impl Ctx<'_> {
 /// The parts of a conversion through `any` (`Ctx::via_any_parts`): the type `any`, its
 /// implementation, whether the value is dynamic already, for an option its payload type (and
 /// whether it is copied) and the type of the dynamic nothing, the target type.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ViaAny {
     any: TyId,
     imp: u32,
-    boxed: bool,
+    /// The source type is dynamic already.
+    dynamic: bool,
     option: Option<(TyId, bool, TyId)>,
+    /// What the members of a literal type, or a union of them, are as an `any`.
+    lits: Option<Lits>,
     to: TyId,
 }
 
+impl ViaAny {
+    /// `e`, a value of the source type or of the option's payload, as an `any`. A literal type's
+    /// value holds no string or number of its own: it is the one its type says.
+    fn boxed(&self, e: hir::Expr, span: velt_common::Span) -> hir::Expr {
+        let plain = |e: hir::Expr| hir::Expr {
+            kind: H::ToDyn {
+                expr: Box::new(e),
+                impl_index: self.imp,
+            },
+            ty: self.any,
+            span,
+        };
+        match &self.lits {
+            _ if matches!(e.kind, H::Lit(hir::Lit::Null)) => plain(e),
+            Some((Some(d), lits)) => lits_match(e, *d, lits, plain),
+            Some((None, lits)) => plain(lits[0].clone()),
+            None => plain(e),
+        }
+    }
+}
+
 /// The place `e` read as a borrow.
-fn set_borrow(mut e: hir::Expr) -> hir::Expr {
+pub(crate) fn set_borrow(mut e: hir::Expr) -> hir::Expr {
     match &mut e.kind {
         H::Local(_, m) | H::Field { mode: m, .. } => *m = UseMode::Borrow,
         _ => {}
@@ -532,14 +574,7 @@ fn set_borrow(mut e: hir::Expr) -> hir::Expr {
 /// through `any`: boxed (unless it is dynamic; an option's payload, or the dynamic nothing),
 /// then checked as a `to`.
 fn via_any(e: hir::Expr, copy: bool, via: ViaAny, span: velt_common::Span) -> hir::Expr {
-    let to_dyn = |e: hir::Expr| hir::Expr {
-        kind: H::ToDyn {
-            expr: Box::new(e),
-            impl_index: via.imp,
-        },
-        ty: via.any,
-        span,
-    };
+    let to_dyn = |e: hir::Expr| via.boxed(e, span);
     let value = |e: hir::Expr, copy: bool| match copy {
         true => match e.kind {
             H::Local(l, _) => hir::Expr {
@@ -561,7 +596,7 @@ fn via_any(e: hir::Expr, copy: bool, via: ViaAny, span: velt_common::Span) -> hi
             intrinsic(Intrinsic::Share, e, ty, span)
         }
     };
-    let boxed = match (via.boxed, via.option) {
+    let boxed = match (via.dynamic, via.option) {
         (true, _) => value(e, copy),
         (false, None) => to_dyn(value(e, copy)),
         (false, Some((payload, copy, nothing))) => {

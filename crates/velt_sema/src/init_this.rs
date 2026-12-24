@@ -228,13 +228,13 @@ pub fn this_of(e: &hir::Expr, name_of: &dyn Fn(DefId) -> String) -> Option<(hir:
 }
 
 impl FnCx<'_, '_> {
-    /// Initializer `e` of field `f` of class `d`, as a `want` (`None`: as the type it has, for a
-    /// field without one, `crate::field_inference`). The call of a hidden method (module docs)
+    /// Initializer `e` of the field of class `d` named at `at`, as a `want` (`None`: as the type
+    /// it has, for a field without one, `crate::field_inference`). The call of a hidden method (module docs)
     /// has a `this`: the first local, which lowering makes the object.
     pub(crate) fn field_init(
         &mut self,
         d: DefId,
-        f: &ast::Field,
+        at: Span,
         e: &ast::Expr,
         want: Option<TyId>,
     ) -> hir::Expr {
@@ -244,24 +244,28 @@ impl FnCx<'_, '_> {
             let l = self.new_local("this", ty, false, e.span, LocalKind::This);
             self.f.scopes[0].names.insert("this".into(), l);
             if want.is_some() {
-                early_reads(self.cx, d, f, e);
-                escapes(self.cx, d, f);
+                early_reads(self.cx, d, at, e);
+                escapes(self.cx, d, at);
             }
         }
         match want {
             Some(t) => self.expr_coerce(e, t, Want::Move),
-            None => self.untyped_global_init(e, !f.readonly),
+            None => {
+                let field = self.cx.adt(d).into_iter().flat_map(|a| &a.fields);
+                let readonly = field.filter(|g| g.span == at).any(|g| g.readonly);
+                self.untyped_global_init(e, !readonly)
+            }
         }
     }
 }
 
-/// The initializer of field `f` of class `d` lets `this` out while the fields after it and those
+/// The initializer of the field of class `d` named at `name` lets `this` out while the fields after it and those
 /// the constructor assigns hold no value: a read of one is tested (`crate::ctor_reads`), here and
 /// in the subclasses, whose own fields are initialized later.
-fn escapes(cx: &mut Ctx, d: DefId, f: &ast::Field) {
+fn escapes(cx: &mut Ctx, d: DefId, name: Span) {
     let Some(a) = cx.adt(d) else { return };
     let start = a.own_fields_start;
-    let at = (a.fields.iter()).position(|g| g.span == f.name.span);
+    let at = (a.fields.iter()).position(|g| g.span == name);
     let unassigned = (a.fields.iter().enumerate().skip(start))
         .filter(|(i, g)| !g.has_default || at.is_none_or(|at| *i >= at))
         .map(|(i, _)| i as u32)
@@ -274,10 +278,10 @@ fn escapes(cx: &mut Ctx, d: DefId, f: &ast::Field) {
     });
 }
 
-/// Reports what initializer `e` of field `f` of class `d` (made a method) reads of `this`, not
+/// Reports what initializer `e` of the field of class `d` named at `name` (made a method) reads of `this`, not
 /// in a function it creates, before it has a value: a field declared after it (TS2729), or one
 /// only the constructor assigns (TS2565).
-pub(crate) fn early_reads(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::Expr) {
+pub(crate) fn early_reads(cx: &mut Ctx, d: DefId, name: Span, e: &ast::Expr) {
     let Some(decl) = cx.adt(d).and_then(|a| a.decl.get()) else {
         return;
     };
@@ -291,9 +295,9 @@ pub(crate) fn early_reads(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::Expr)
     let mut reads = vec![];
     now(init, &mut reads);
     let own: Vec<&ast::Field> = decl.fields.iter().filter(|g| !g.is_static).collect();
-    let at = own.iter().position(|g| g.name.span == f.name.span);
-    for name in reads {
-        let Some(i) = own.iter().position(|g| g.name.name == name.name) else {
+    let at = own.iter().position(|g| g.name.span == name);
+    for read in reads {
+        let Some(i) = own.iter().position(|g| g.name.name == read.name) else {
             continue;
         };
         let g = own[i];
@@ -312,9 +316,9 @@ pub(crate) fn early_reads(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::Expr)
             Diagnostic::error(
                 format!(
                     "field `this.{}` is read before it is initialized",
-                    name.name
+                    read.name
                 ),
-                name.span,
+                read.span,
             )
             .with_label(g.name.span, "declared here")
             .with_note(why),

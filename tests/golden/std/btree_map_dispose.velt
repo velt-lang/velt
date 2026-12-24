@@ -1,0 +1,119 @@
+// check: no leaks
+// A `[Symbol.dispose]` of a key or value that a `BTreeMap` drops finds the map without it, and may
+// read or change the map (#5726): `clear`, `delete` and a `set` that replaces, in a map of one
+// leaf and of several levels.
+import { BTreeMap } from "velt/collections";
+
+type Do = (m: Tree, i: Item) => void;
+
+class Tree {
+  m: BTreeMap<Key, Item> = new BTreeMap<Key, Item>();
+  act: Do | null = null;
+  left = 0;
+  runs = 0;
+  bad = 0;
+}
+
+class Key implements Comparable<Key> {
+  t: Tree;
+  n: number;
+  constructor(t: Tree, n: number) {
+    this.t = t;
+    this.n = n;
+  }
+  compareTo(other: Key): i64 {
+    return (this.n - other.n) as i64;
+  }
+  [Symbol.dispose](): void {
+    this.t.runs++;
+    check(this.t);
+  }
+}
+
+class Item {
+  t: Tree;
+  n: number;
+  text: string;
+  constructor(t: Tree, n: number) {
+    this.t = t;
+    this.n = n;
+    this.text = "item " + n + " in the heap, long enough";
+  }
+  [Symbol.dispose](): void {
+    const t = this.t;
+    t.runs++;
+    check(t);
+    const f = t.act;
+    if (f !== null && t.left > 0) {
+      t.left--;
+      f(t, this);
+    }
+    check(t);
+  }
+}
+
+// The map holds what it says, in order, each value under its key.
+function check(t: Tree): void {
+  let last = -1;
+  let count = 0;
+  let bad = 0;
+  t.m.forEach((v, k) => {
+    if (k.n <= last || v.n % 1000 !== k.n || !v.text.startsWith("item " + v.n)) {
+      bad++;
+    }
+    last = k.n;
+    count++;
+  });
+  if (count !== Number(t.m.size)) {
+    bad++;
+  }
+  t.bad += bad;
+}
+
+function run(name: string, n: number, left: number, act: Do): void {
+  for (const op of ["clear", "delete", "drain", "replace"]) {
+    const t = new Tree();
+    for (let i = 0; i < n; i++) {
+      const k = (i * 7) % n;
+      t.m.set(new Key(t, k), new Item(t, k));
+    }
+    t.act = act;
+    t.left = left;
+    if (op === "clear") {
+      t.m.clear();
+    }
+    if (op === "delete") {
+      t.m.delete(new Key(t, 1));
+    }
+    if (op === "drain") {
+      for (let i = 0; i < n; i++) {
+        t.m.delete(new Key(t, i));
+      }
+    }
+    if (op === "replace") {
+      for (let i = 0; i < n; i += 3) {
+        t.m.set(new Key(t, i), new Item(t, i + 1000));
+      }
+    }
+    t.act = null;
+    const size = Number(t.m.size);
+    t.m.clear();
+    console.log(name, n, op, size, "bad", t.bad, "empty", t.m.isEmpty());
+  }
+}
+
+for (const n of [5, 90]) {
+  run("looks", n, 0, (t, i) => {});
+  run("deletes others", n, 6, (t, i) => {
+    t.m.delete(new Key(t, (i.n + 2) % n));
+  });
+  run("deletes itself", n, 1000, (t, i) => {
+    t.m.delete(new Key(t, i.n % 1000));
+  });
+  run("adds", n, 4, (t, i) => {
+    t.m.set(new Key(t, 500 + t.left), new Item(t, 500 + t.left));
+  });
+  run("clears", n, 2, (t, i) => {
+    t.m.clear();
+  });
+}
