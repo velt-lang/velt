@@ -29,7 +29,9 @@ mod bind;
 mod call;
 mod dynamic;
 mod fields;
+mod fn_fields;
 mod intrinsic;
+mod spawned;
 mod untyped;
 mod wire;
 
@@ -38,6 +40,7 @@ pub(super) use super::why::{Boundary, Why};
 pub(super) use dynamic::untraced_input;
 pub(super) use dynamic::DynConv;
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
+pub(super) use fn_fields::{finish as finish_fn_fields, fn_field_key, FnFields};
 pub(super) use untyped::UntypedCall;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -56,6 +59,9 @@ pub(super) enum Node {
     /// What the program stores in the fields of dynamic type (`any`, `unknown`) of one
     /// [`FieldKey`], entry `0` of `Graph::dyn_fields`.
     DynField(u32),
+    /// What the program stores in the fields of a function type of one [`FieldKey`]
+    /// ([`FnFields`]).
+    FnField(u32),
     /// The value stored in a member of an `any`, entry `0` of `Graph::any_stores`.
     AnyStore(u32),
     /// The module constant or variable `def`, of a dynamic type.
@@ -113,6 +119,8 @@ pub(super) struct Graph {
     pub srcs: Vec<Vec<(usize, Site)>>,
     /// Per node: may it hold a value of unknown origin?
     pub unknown: Vec<bool>,
+    /// The variables of the `catch` clauses: each holds what the program threw.
+    pub caught: rustc_hash::FxHashSet<usize>,
     /// Per node: the types of the values of unknown origin flowing into it, as written where
     /// they flow in (a generic parameter's node gets its callers' concrete types).
     pub inflows: Vec<Vec<(TyId, Site)>>,
@@ -136,6 +144,8 @@ pub(super) struct Graph {
     pub untyped_calls: Vec<UntypedCall>,
     /// The [`Node::DynField`] of each field of a dynamic type the program stores in ([`FieldKey`]).
     pub dyn_fields: FxHashMap<FieldKey, usize>,
+    /// The fields of a function type ([`Node::FnField`]).
+    pub fn_fields: FnFields,
     /// The stores in a member of an `any` (`x.key = v`).
     pub any_stores: Vec<AnyStore>,
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
@@ -359,6 +369,7 @@ impl Walk<'_, '_> {
         match to {
             To::Node(m, site) => {
                 self.g.unknown[m] = true;
+                self.trace_fn(e, m);
                 // An element of a container is what was put in it, of whatever type.
                 let read = self.trace(e, m);
                 if !read && self.g.inflows_seen.insert((m, None, e.ty, site)) {
@@ -452,7 +463,9 @@ impl Walk<'_, '_> {
                     if let Some(l) = l {
                         let n = self.local(*l);
                         self.g.unknown[n] = true;
+                        self.g.fn_fields.loosen(n);
                         self.g.opaque[n] = true;
+                        self.g.caught.insert(n);
                     }
                     self.block(b, To::Drop);
                 }
@@ -496,6 +509,7 @@ impl Walk<'_, '_> {
             // doesn't see it (`super::generic_closures`).
             E::Cast(x) | E::Upcast(x) | E::Downcast(x) => {
                 self.g.dyn_calls.escape(self.cx, x.ty, false);
+                self.seen_as(x, e.ty);
                 self.value(x, to)
             }
             // A value made a dynamic one (`any`, `unknown`, `object`): a dynamic call may reach
@@ -553,7 +567,8 @@ impl Walk<'_, '_> {
                     self.g.news.entry(*def).or_default().push(site);
                 }
                 for (i, x) in xs.iter().enumerate() {
-                    let n = self.dyn_field(*def, i as u32);
+                    let i = i as u32;
+                    let n = self.dyn_field(*def, i).or_else(|| self.fn_field(*def, i));
                     self.store_in(n, x);
                 }
                 self.unknown(e, to);
