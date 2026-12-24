@@ -330,8 +330,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   token. `logout` first revokes the stored token on the registry (`DELETE /api/v1/token` with it:
   2xx revoked, 401 already invalid, 404/405 a server that keeps it, which is a warning, as
   is a failed request), then removes the entry either way. Writes to a registry server
-  (`publish`, `yank`, `owner add|remove`) send `$VELT_REGISTRY_TOKEN` if set, else the token
-  stored for exactly that registry, else none. A token is never sent (nor stored) for a plain
+  (`publish`, `yank`, `owner add|remove`) send `$VELT_REGISTRY_TOKEN` when
+  `$VELT_REGISTRY` is that registry's URL, else the token stored for exactly that registry, else
+  none. The URL in a manifest never says where the variable's token goes: when it was held back and the
+  write is refused (401), the error says so. A token is never sent (nor stored) for a plain
   `http://` URL whose host is not loopback (a host part with `@`, `?`, `#` or `\` is never
   loopback); that is an error.
 - `search <text> [--json]`: `name  version  description` lines on stdout (columns
@@ -1012,8 +1014,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   - `VELT_STD` (std root), `VELT_HOME` (default `~/.velt`), `VELT_SHARE` (the `share/velt`
     directory: the warm-up programs, `velt new`'s templates, the playground's page).
   - `VELT_REGISTRY` (an `http(s)://` URL or a directory; default the package's `registry`, else
-    https://registry.veltpm.com), `VELT_REGISTRY_TOKEN` (a token for every registry server,
-    overriding `velt login`; for CI), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
+    https://registry.veltpm.com), `VELT_REGISTRY_TOKEN` (the token of the registry server
+    `VELT_REGISTRY` names, overriding `velt login`; for CI), `VELT_DENY_DEFAULT_REGISTRY` (set: no
+    request goes to the public registry, however its URL is spelled; `.cargo/config.toml` sets it for
+    this repository's tests), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
     for `https://` registries).
   - `VELT_SUPPORT_LIB` (the archive programs link),
     `VELT_LINKER` (`bundled`, `system`, or a linker program).
