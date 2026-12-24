@@ -16,6 +16,7 @@ mod classes;
 pub(crate) mod def_table;
 mod extension_lookup;
 mod new;
+mod protected;
 mod slots;
 
 pub(crate) use def_table::DefTable;
@@ -636,6 +637,8 @@ pub(crate) struct Ctx<'m> {
     /// Methods some subclass overrides (`collect::ret_infer`): a result inferred from JS-number
     /// integers is a `number` (`f64`) there, which an override may return a fraction in.
     pub overridden: FxHashSet<DefId>,
+    /// The names of the program's `protected` members (`ctx/protected.rs`).
+    pub protected_names: FxHashSet<String>,
     /// The address of a local near the bottom of the checking thread's stack, and how much of
     /// the stack inferring return types may use above it (`body::returns::ret_of`).
     pub stack_base: usize,

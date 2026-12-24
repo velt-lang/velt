@@ -58,6 +58,7 @@ impl Parser<'_> {
             readonly: false,
             optional: false,
             is_private: false,
+            is_protected: false,
             is_static: true,
             decorators: vec![],
             declared_only: false,

@@ -121,6 +121,8 @@ unit_fields! {
         field_inference,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
+        // std has none.
+        protected_names,
         never_call_memo, open_unions, symbol_members,
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.

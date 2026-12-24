@@ -541,6 +541,12 @@ impl FnCx<'_, '_> {
                 }
                 (Value::Prop(k, value), Some(i)) => {
                     self.check_private(fields[i].private_to, &k.name, k.span);
+                    self.check_protected(
+                        self.cx.protected_field(d, &k.name),
+                        None,
+                        &k.name,
+                        k.span,
+                    );
                     self.cx
                         .rec_ref(k.span, crate::ide::record::Target::Field(d, i as u32));
                     let expected = self.cx.subst_known(fields[i].ty, &slots);
@@ -556,6 +562,12 @@ impl FnCx<'_, '_> {
                 }
                 (Value::Held(k, value, h), Some(i)) => {
                     self.check_private(fields[i].private_to, &k.name, k.span);
+                    self.check_protected(
+                        self.cx.protected_field(d, &k.name),
+                        None,
+                        &k.name,
+                        k.span,
+                    );
                     self.cx
                         .rec_ref(k.span, crate::ide::record::Target::Field(d, i as u32));
                     if fields[i].optional {

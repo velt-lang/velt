@@ -484,6 +484,7 @@ fn interface_field(f: &ast::ObjectTypeField) -> ast::Field {
         readonly: f.readonly,
         optional: f.optional,
         is_private: false,
+        is_protected: false,
         is_static: false,
         decorators: vec![],
         declared_only: false,

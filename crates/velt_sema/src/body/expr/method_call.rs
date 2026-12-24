@@ -375,6 +375,7 @@ impl FnCx<'_, '_> {
         }
         self.check_extension_ambiguity(&r, &prop.name, prop.span);
         self.check_private(self.method_private_to(&r), &prop.name, prop.span);
+        self.check_method_protected(recv.ty, &r, prop);
         self.rec_method(prop.span, &r);
         if self.is_getter(&r) && !getter {
             // `o.g(args)` with `g` a getter: TypeScript reads the getter and calls what it returns

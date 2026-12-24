@@ -56,6 +56,7 @@ mod nested;
 mod operators;
 pub(crate) mod optional_members;
 mod program_slots;
+mod protected;
 mod readonly_props;
 mod readonly_sigs;
 pub(crate) mod ret_infer;

@@ -634,7 +634,7 @@ impl Ctx<'_> {
             let methods = a.decl.get().into_iter().flat_map(|d| &d.methods);
             names.extend(
                 methods
-                    .filter(|m| !m.is_static && !m.is_private)
+                    .filter(|m| !m.is_static && !m.is_private && !m.is_protected)
                     .map(|m| m.decl.sig.name.name.clone()),
             );
             class = (a.base).and_then(|b| match self.ty.kind(b) {
