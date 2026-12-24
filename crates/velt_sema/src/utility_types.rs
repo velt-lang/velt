@@ -218,6 +218,9 @@ impl Ctx<'_> {
         if let Some(e) = self.array_rest_key(t, k, key.span) {
             return e;
         }
+        if let Some(f) = self.class_member_type(t, k) {
+            return f;
+        }
         if let Some(e) = self.element_type(t, k, key.span) {
             return e;
         }
@@ -226,6 +229,23 @@ impl Ctx<'_> {
             ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.clone()),
             _ => None,
         };
+        // `Events["change"]` of a record with named members (`crate::index_signatures`).
+        if let Some((base, _)) = self.record_view(t) {
+            let v = self.record_type_args(base).map(|(_, v)| v);
+            let reads: Option<Vec<TyId>> = (self.literal_strings(k))
+                .filter(|names| !names.is_empty())
+                .and_then(|names| {
+                    (names.iter())
+                        .map(|n| self.record_view_member(t, n).or(v))
+                        .collect()
+                });
+            match (reads.as_deref(), v) {
+                (Some([one]), _) => return *one,
+                (Some(tys), _) => return self.union_of(tys, false, key.span),
+                (None, Some(v)) if k == self.ty.str_ => return v,
+                _ => {}
+            }
+        }
         // A record: a closed one (`Record<"a" | "b", V>`) has those keys as fields; an open
         // one (`Record<string, V>`) gives `V` for any string key.
         let fields = match self.record_type_args(t) {
@@ -536,6 +556,33 @@ impl Ctx<'_> {
             self.error(d);
         }
         ok.then_some(keys)
+    }
+}
+
+impl Ctx<'_> {
+    /// The type of the `private` field (not a `#name`) or the getter of class type `t` that key
+    /// type `k` names: an indexed access type reaches those too, as in TypeScript.
+    fn class_member_type(&mut self, t: TyId, k: TyId) -> Option<TyId> {
+        let TyKind::Literal(LitValue::Str(name)) = self.ty.kind(k).clone() else {
+            return None;
+        };
+        let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
+            return None;
+        };
+        self.class_of(t).filter(|_| !name.starts_with('#'))?;
+        let fields = self.fields_now(d).ok()?;
+        let private = (fields.into_iter()).find(|(f, public)| !public && f.name == name);
+        let Some((f, _)) = private else {
+            let found = crate::collect::lookup_method(self, d, &args, &name)?;
+            let get = self.fn_info(found.def());
+            let ret = Some(get.ret).filter(|r| get.is_getter && *r != self.ty.error)?;
+            return Some(self.subst(ret, &found.owner_args()));
+        };
+        let ty = self.subst(f.ty, &args);
+        Some(match f.optional {
+            true => self.ty.option_of(ty, crate::hir::Nothing::Undefined),
+            false => ty,
+        })
     }
 }
 

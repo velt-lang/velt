@@ -275,6 +275,10 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // What a check that expects views demands, as a whole-program check does before its
         // bodies (`Proxy`'s module itself is loaded by the walk, `live_units`).
         crate::object_view_demand::demand_proxy(cx);
+        crate::field_inference::infer(cx);
+        if crate::field_inference::starts_over(cx) || cx.load_refused() {
+            return;
+        }
         crate::body::check_added(cx, from);
         glue::check(cx, from.defs);
         crate::body::finish_bodies(cx, from.defs);

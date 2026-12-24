@@ -95,6 +95,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         counted_objects,
         assigned_objects,
         unset_fields,
+        kept_closures,
         freezable,
         disposed_explicitly,
         changes_held,
@@ -104,6 +105,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         weak_crossed,
         glue_bodies,
         null_proto_records,
+        void_members_kept,
         record_fills,
         fn_shapes,
         module_state,
@@ -161,6 +163,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("counted_objects", one(counted_objects)),
         ("assigned_objects", set(assigned_objects)),
         ("unset_fields", set(unset_fields)),
+        ("kept_closures", set(kept_closures)),
         ("freezable", set(freezable)),
         ("disposed_explicitly", set(disposed_explicitly)),
         ("changes_held", set(changes_held)),
@@ -170,6 +173,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("weak_crossed", set(weak_crossed)),
         ("glue_bodies", set(glue_bodies)),
         ("null_proto_records", one(null_proto_records)),
+        ("void_members_kept", one(void_members_kept)),
         ("record_fills", one(record_fills)),
         ("fn_shapes", set(fn_shapes)),
         ("module_state", one(module_state)),
@@ -264,6 +268,7 @@ fn build(
         _ => None,
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
+    let kept_closures = crate::ownership::kept_closures(&cx);
     let ctx::Ctx {
         ty,
         defs,
@@ -280,6 +285,7 @@ fn build(
         objects,
         any,
         gen_throw,
+        void_members_kept,
         super_calls,
         cpu_targets,
         generic_called,
@@ -305,6 +311,7 @@ fn build(
         counted_objects,
         assigned_objects: assigned_objects.into_iter().collect(),
         unset_fields: unset_fields.into_iter().collect(),
+        kept_closures,
         freezable: objects.freezable.iter().copied().collect(),
         disposed_explicitly: disposed_explicitly.into_iter().collect(),
         changes_held: changes_held.into_iter().collect(),
@@ -315,6 +322,7 @@ fn build(
         glue_bodies: glue_bodies.into_iter().collect(),
         fn_shapes: fn_shapes.into_iter().collect(),
         null_proto_records: objects.null_proto_records,
+        void_members_kept,
         record_fills: objects.record_fills,
         module_state,
         type_ops: type_ops.into_iter().collect(),

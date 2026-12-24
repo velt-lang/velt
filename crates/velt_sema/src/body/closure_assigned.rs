@@ -55,7 +55,9 @@ impl FnCx<'_, '_> {
     /// field path of one): then it is not assumed, and the reads in its scope are noted.
     pub(crate) fn refuse_fact(&mut self, fact: &Fact) -> bool {
         let (l, class) = match fact {
-            Fact::NonNull(l) | Fact::Members(l, _) | Fact::Excludes(l, _) => (*l, None),
+            Fact::NonNull(l) | Fact::Members(l, _) | Fact::Excludes(l, _) | Fact::NotBool(l, _) => {
+                (*l, None)
+            }
             Fact::Class(l, t) => (*l, Some(*t)),
             Fact::Literals(l, _) => (*l, None),
         };
@@ -242,7 +244,7 @@ impl FnCx<'_, '_> {
     fn refusal_note(&mut self, fact: &Fact, name: &str, what: &str) -> String {
         let target = match fact {
             Fact::Class(_, t) => Some(*t),
-            Fact::Literals(..) => None,
+            Fact::Literals(..) | Fact::NotBool(..) => None,
             Fact::NonNull(l) | Fact::Excludes(l, _) => self.cx.ty.opt_payload(self.local_ty(*l)),
             Fact::Members(l, vs) => match vs.as_slice() {
                 [v] => {

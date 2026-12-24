@@ -205,7 +205,7 @@ impl FnLower<'_, '_> {
         );
         let has = self.non_null(f.clone());
         self.when(has, done);
-        let new = self.call_entry(f, vec![env], vec![Ty::Ptr], Ty::Ptr);
+        let new = self.clone_env(env, f);
         let new = self.retag_env(new, bit);
         self.assign(proj(d, Proj::Field(1)), Rvalue::Use(new));
         self.goto(done);

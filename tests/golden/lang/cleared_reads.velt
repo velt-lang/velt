@@ -1,0 +1,142 @@
+// check: no leaks
+// A variable or a field that a call set to `null` after a value was assigned to it, or after a test
+// of it, gives that `null` where it is printed, converted, compared or tested, as in JavaScript
+// (#5814); a read that needs the value stops.
+function f(n: number): string {
+  const o: { v: number | null } = { v: null };
+  const clear = (): void => {
+    o.v = null;
+  };
+  o.v = n + 1;
+  clear();
+  return typeof o.v;
+}
+
+function g(n: number): string {
+  let c: number[] | null = null;
+  const clear = (): void => {
+    c = null;
+  };
+  c = [n, 2];
+  if (c !== null) {
+    clear();
+  }
+  return `${c}`;
+}
+
+class S {
+  v: string | null = null;
+  u: string | number | null = null;
+  reset(): void {
+    this.v = null;
+    this.u = null;
+  }
+  plain(): string {
+    this.v = "abc";
+    const n = this.v.length;
+    this.reset();
+    return `${n} ${this.v} ` +
+      this.v +
+      String(this.v) +
+      typeof this.v +
+      JSON.stringify({ v: this.v, a: [this.v] });
+  }
+  tested(s: string | null): string {
+    this.v = s;
+    if (this.v !== null) {
+      const n = this.v.length;
+      this.reset();
+      return [this.v, n].join("/") +
+        Boolean(this.v) +
+        Number(this.v) +
+        typeof this.v +
+        (this.v === s);
+    }
+    return "none";
+  }
+  member(): string {
+    this.u = 5;
+    this.reset();
+    return typeof this.u + String(this.u);
+  }
+}
+
+let m: string | null = null;
+
+function resetM(): void {
+  m = null;
+}
+
+function module(): string {
+  m = "abc";
+  const n = m.length;
+  resetM();
+  return `${n} ${m} ${typeof m} ` + String(m);
+}
+
+function captured(): string {
+  let w: string | undefined;
+  const clear = (): void => {
+    w = undefined;
+  };
+  const go = (): string => {
+    w = "abc";
+    const n = w.length;
+    clear();
+    const shown: unknown = w;
+    return `${n} ${w} ${typeof w} ${shown} ` + JSON.stringify({ w }) + JSON.stringify([w]);
+  };
+  return go();
+}
+
+console.log(f(1), g(1));
+console.log(new S().plain(), new S().tested("xy"), new S().tested(null), new S().member());
+console.log(module(), captured());
+
+// A test of the tag, and a comparison with a value.
+function tags(): string {
+  let v: string | null = null;
+  const clear = (): void => {
+    v = null;
+  };
+  v = "abc";
+  const before = v === "abc" && typeof v === "string" && typeof v !== "undefined";
+  clear();
+  return `${before} ${v === "abc"} ${typeof v === "string"} ${typeof v === "object" ? "object" : "other"}`;
+}
+
+console.log(tags());
+
+// `+` with the string a call gives takes what the call before it left.
+let text: string | undefined = "i" as (string | undefined);
+
+function clears(x: string): string {
+  text = undefined;
+  return x;
+}
+
+class Text {
+  v: string | null = null;
+  clears(x: string): string {
+    this.v = null;
+    return x;
+  }
+  go(): string {
+    this.v = "0";
+    this.clears("p");
+    this.v = this.v + this.clears("y");
+    return this.v;
+  }
+}
+
+async function joined(): Promise<string> {
+  text = "0";
+  clears("p");
+  text = text + clears("y");
+  const first = text;
+  clears("p");
+  return `${first} ` + (clears("x") + text) + (text + (await Promise.resolve("w")));
+}
+
+console.log(new Text().go());
+joined().then((s) => console.log(s));
