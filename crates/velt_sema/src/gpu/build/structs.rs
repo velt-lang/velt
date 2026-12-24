@@ -71,6 +71,9 @@ impl Builder<'_, '_> {
                 "nothing there is `null` or `undefined`: say so with a `bool` beside it".into(),
             );
         }
+        if matches!(self.cx.ty.kind(t), TyKind::Tuple(_)) {
+            return Some("write a `struct` for the numbers: a function can return one".into());
+        }
         // Nobody would write std's `Map` as a struct.
         let object = match self.cx.ty.kind(t) {
             TyKind::Adt(d, _) => {
@@ -131,7 +134,6 @@ impl Builder<'_, '_> {
 
     /// `const { x, y: { z } } = init`: a variable for each name.
     pub(super) fn declare_fields(&mut self, fields: &[(u32, hir::Pat)], init: &hir::Expr) -> R<()> {
-        self.bad_names(fields);
         let Some(Ty::Struct(_)) = self.plain_ty(init.ty) else {
             return Err(self.refuse_value(init));
         };
@@ -143,16 +145,21 @@ impl Builder<'_, '_> {
         self.take_fields(fields, whole)
     }
 
-    /// Until they are declared, a use of a name is no error of its own.
-    fn bad_names(&mut self, fields: &[(u32, hir::Pat)]) {
-        for (_, p) in fields {
-            match &p.kind {
-                PatKind::Binding(l, _) => {
+    /// Until they are declared, a use of a name in `pat` is no error of its own.
+    pub(super) fn bad_names(&mut self, pat: &hir::Pat) {
+        match &pat.kind {
+            PatKind::Binding(l, _) => {
+                self.f.slots.insert(*l, Slot::Bad);
+            }
+            PatKind::Adt { fields } => fields.iter().for_each(|(_, p)| self.bad_names(p)),
+            PatKind::Tuple(pats) => pats.iter().for_each(|p| self.bad_names(p)),
+            PatKind::Array { elems, rest } => {
+                elems.iter().for_each(|p| self.bad_names(p));
+                if let Some(l) = rest {
                     self.f.slots.insert(*l, Slot::Bad);
                 }
-                PatKind::Adt { fields } => self.bad_names(fields),
-                _ => {}
             }
+            _ => {}
         }
     }
 

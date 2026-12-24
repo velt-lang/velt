@@ -82,7 +82,7 @@ impl Builder<'_, '_> {
 
     fn local(&mut self, l: hir::LocalId, e: &hir::Expr) -> R<Val> {
         match self.f.slots.get(&l) {
-            Some(Slot::Var(_)) if self.is_wide_run(l) => Err(self.refuse_value(e)),
+            Some(Slot::Var(_)) if self.wide_var(l).is_some() => Err(self.refuse_value(e)),
             Some(Slot::Var(v)) => {
                 let var = &self.f.vars[v.0];
                 Ok(Val {
@@ -270,8 +270,11 @@ impl Builder<'_, '_> {
             // As an `i32` a `number` from 2^31 on is the largest one, and a `u32` below 0. No buffer
             // has 2^30 elements of 4 bytes, so `i + 2^30` stays under it.
             let run = self.wide_run(x);
-            let fits =
-                |n: &Val| ty != Ty::I32 || self.line(&n.e).is_some_and(|l| l.plus <= 1 << 30);
+            let small = |e: &Expr| {
+                let line = self.line(e).map(|l| l.plus);
+                line.or_else(|| self.most(e)).is_some_and(|n| n <= 1 << 30)
+            };
+            let fits = |n: &Val| ty != Ty::I32 || small(&n.e);
             if let Some(n) = run.filter(fits) {
                 return self.convert(ty, n, e.span);
             }

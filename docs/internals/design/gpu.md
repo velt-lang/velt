@@ -205,8 +205,8 @@ without one has a loop (below), or is a library's to refuse, or to run once.
 **A buffer that is too short.** On the processor an index outside an array stops the program; there
 it reads or writes something else and says nothing. So `GpuParam.perRun` tells how many elements of
 a buffer belong to each run: 1 where the function, or one it calls, uses `xs[i]`, and `N` for
-`xs[i * N + c]` with whole numbers `c < N`, written out or constants. Where there are several it is
-the largest. The library compares `perRun` times the number of runs with the buffer's length before
+`xs[i * N + c]` with whole numbers `c < N`: written out, constants, or what an inner loop counts
+with (`k < 3`). Where there are several it is the largest. The library compares `perRun` times the number of runs with the buffer's length before
 it starts, in 64 bits, which also keeps `i * N` within 32 bits. A buffer that is used at other
 places only is a table (0) and may have any length.
 
@@ -251,7 +251,9 @@ own statements. Called by another marked function it is an ordinary function wit
 which order its turns ran. These are errors, each at its line with what to write instead:
 
 - a write to another element than the turn's own, `y[i]`, or `y[i * N + c]` with the same `N`
-  wherever the loop uses `y`. `const k = i * 4` and `put(y, k + 1)` are followed;
+  wherever the loop uses `y`; `c` is a constant, or what an inner loop counts with below one:
+  `for (let k = 0; k < 3; k++)` around `y[i * 3 + k]`. `const k = i * 4` and `put(y, k + 1)` are
+  followed;
 - a read of another element of an array that is written: the processor sees what an earlier turn
   wrote there;
 - a change of a variable declared outside the loop, a sum among them, or of `i` itself;
@@ -265,7 +267,9 @@ which order its turns ran. These are errors, each at its line with what to write
 index (`y[i]`, and `x[i * 4 + 1]` with whole numbers from 0), beside a whole number in a comparison,
 and in `i as u32`, `i as i32` and `i as f32`, so nothing has to be written there: no buffer has 2^31
 elements. Any other use (`x[i - 1]`, `i % 2`, `i * 0.1`) asks for one of these conversions or for
-`let i: u32 = 0`.
+`let i: u32 = 0`. The same holds for a loop inside a function that starts at a whole number from 0,
+or at another loop's, counts by one below a whole number and changes its variable nowhere else, and
+for a `const at = i * 3 + k` made of such variables.
 
 **One array for two parameters.** `rise(a, a, dt)` is fine where the elements are the same one, but
 two views of an array may overlap. The compiler doesn't see what a library is called with: it has
@@ -620,7 +624,8 @@ All of it is in `crates/velt_sema/src/gpu/`.
    allowed, and makes the rest into a small form of its own (`ir.rs`), in which an expression has no
    effect: a call that writes is a statement before it. `structs.rs` has what is done with structs. It knows by itself what is allowed and
    doesn't lean on a validator of the target. `split.rs` takes the loop of a function
-   apart, and `own.rs` finds which elements are the run's own, through every call.
+   apart, `loops.rs` finds what the loops inside count with, and `own.rs` which elements are the
+   run's own, through every call.
 3. **The names** (`names.rs`) are made from the printed texts without tags.
 4. **The printer** of a target (`target.rs`) writes constants and functions of that form; WGSL's is
    `wgsl.rs`. It gives a place in Velt for each line.
