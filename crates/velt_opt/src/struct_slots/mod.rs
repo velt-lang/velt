@@ -9,8 +9,10 @@
 //! ```
 //!
 //! No slot can be split into its fields, as each is written as one type and read as another.
-//! LLVM looks through that; Cranelift does not, and a sum kept in such a struct goes through the
-//! stack in every iteration, as two 8-byte stores and one 16-byte load (#5198).
+//! LLVM looks through that; Cranelift did not, and a sum kept in such a struct went through the
+//! stack in every iteration, as two 8-byte stores and one 16-byte load (#5198). (It now keeps a
+//! struct of up to four numbers in registers, velt_codegen_cl `function/fields.rs`, but the round
+//! trip would still pack and unpack a vector, and hide the fields from this crate's passes.)
 //!
 //! This pass retypes the slots and the `V128` values between them as the struct:
 //!
