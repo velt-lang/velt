@@ -46,6 +46,7 @@ mod lit_members;
 mod literal_canon;
 mod never_call;
 mod never_write;
+mod range_faults;
 mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
