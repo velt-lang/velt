@@ -782,6 +782,7 @@ impl LInfo {
             cursor: None,
             fate: super::flags::GOES,
             held: false,
+            some: None,
         }
     }
 }

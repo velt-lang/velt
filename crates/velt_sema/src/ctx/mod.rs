@@ -713,6 +713,9 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
+    /// The program's functions that may move elements (`body::element_movers`): found when first
+    /// asked.
+    pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.
     pub decorator_scopes: std::cell::RefCell<FxHashMap<usize, crate::decorators::Scopes>>,

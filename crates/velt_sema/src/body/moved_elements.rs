@@ -10,8 +10,8 @@
 //!   that moves any array's elements, `const v = xs[0]` holds the element as it is, a checked copy
 //!   (`checked_copies`) that anything but a log or a template reads as what the test left.
 //! - So does one where the array, or an object that holds it, is handed to code of the program
-//!   (`drop(xs)`, `this.advance()`, #6099) between the test and the copy: what that code does isn't
-//!   asked.
+//!   (`drop(xs)`, `this.advance()`, #6099) between the test and the copy, which may move elements
+//!   (`element_movers`).
 
 use velt_common::Span;
 use velt_syntax::{ast, visit};
@@ -24,7 +24,7 @@ use crate::defs::FnSource;
 use crate::hir::{LocalId, Nothing};
 
 /// The methods of an array that put other elements at its indexes.
-const MOVES: &[&str] = &[
+pub(super) const MOVES: &[&str] = &[
     "copyWithin",
     "fill",
     "pop",
@@ -55,7 +55,7 @@ impl<'a> visit::Visit<'a> for Moves {
 
 /// Does an assignment to `target` write an element or a `length`, also in a pattern (`[xs[0],
 /// xs[1]] = [xs[1], xs[0]]`)?
-fn writes_element(target: &ast::Expr) -> bool {
+pub(super) fn writes_element(target: &ast::Expr) -> bool {
     use ast::ExprKind as E;
     match &target.kind {
         E::Index { .. } => true,
@@ -93,8 +93,9 @@ pub(crate) struct Handed {
 /// Finds the variables and field paths given to calls: as an argument, in a literal there, or as
 /// the object of a method.
 struct HandedOver<'c, 'a> {
-    /// Is this callee std's, which moves no element but by a method in [`MOVES`]?
-    std_callee: &'c dyn Fn(&'a ast::Expr) -> bool,
+    /// Does this callee move no element: std's, but for a method in [`MOVES`], and the program's
+    /// that `element_movers` knows?
+    keeps: &'c dyn Fn(&'a ast::Expr) -> bool,
     found: Handed,
     /// Where the call being looked at is.
     at: u32,
@@ -118,7 +119,7 @@ impl<'a> visit::Visit<'a> for HandedOver<'_, 'a> {
     fn expr(&mut self, e: &'a ast::Expr) {
         self.at = e.span.lo;
         match &e.kind {
-            ast::ExprKind::Call { callee, args, .. } if !(self.std_callee)(callee) => {
+            ast::ExprKind::Call { callee, args, .. } if !(self.keeps)(callee) => {
                 if let ast::ExprKind::Member { object, .. } = &callee.kind {
                     self.add(path_of(object), true);
                 }
@@ -255,7 +256,9 @@ impl FnCx<'_, '_> {
         };
         let handed = self.handed_over.get_or_init(|| {
             let mut found = HandedOver {
-                std_callee: &|callee| self.is_std_callee(callee),
+                keeps: &|callee| {
+                    self.is_std_callee(callee) || !self.cx.element_movers().may_move(callee)
+                },
                 found: Handed::default(),
                 at: 0,
             };

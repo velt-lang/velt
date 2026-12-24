@@ -58,6 +58,7 @@ pub(crate) mod dead_code;
 pub(crate) mod defaults;
 mod discriminant_facts;
 mod driver;
+pub(crate) mod element_movers;
 mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
