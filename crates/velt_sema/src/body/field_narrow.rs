@@ -252,7 +252,7 @@ impl FnCx<'_, '_> {
             };
             return self.mk(crate::hir::ExprKind::Block(block), ty, span);
         }
-        h
+        self.empty_element(h)
     }
 
     /// The `U | null` (or `| undefined`) field read `h` that a test narrowed to the members
