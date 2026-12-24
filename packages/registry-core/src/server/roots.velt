@@ -1,0 +1,86 @@
+// registry-core (internal): roots. A name's first segment is its root (`acme` in `acme/auth`), and a
+// root has owners. The first user to publish a package under a free root claims it, in the same
+// commit that publishes the package, so no root is held without one. From then on only its owners
+// publish new packages under it. A free root is claimed only when it isn't reserved for someone
+// else (`checkNotReserved`) and its claimer hasn't as many as an account may have
+// (`AuthProvider.rootLimit`). Each commit holds the root to the revision its checks read
+// (`PackageChange.rootRevision`), so of two users' claims of a root one commits, and an owner
+// removed meanwhile adds nothing. On an open registry roots have no owners.
+
+import { normalizedName, rootOf } from "../names";
+import { PackageChange } from "../stores/package_change";
+import { RootClaim } from "../stores/root_claim";
+import { RootRecord } from "../stores/root_record";
+import { Caller } from "./caller";
+import { Refusal } from "./refusal";
+import { RegistryStores } from "./registry_stores";
+import { checkNotReserved } from "./reserved";
+
+/** The root of `name`, or null when it is free. */
+export async function rootRecord(stores: RegistryStores, name: string): Promise<RootRecord | null> {
+  return await stores.db.root(normalizedName(rootOf(name)));
+}
+
+// The owners, for a refusal.
+function listed(owners: string[]): string {
+  return owners.length == 0 ? "none" : owners.join(", ");
+}
+
+// The claim of the free root of the new package `name` by `user`, or the refusal.
+async function claimOf(stores: RegistryStores, name: string, user: string): Promise<RootClaim> {
+  // A root approved for `user` is one an administrator gave, so it isn't held to the limit.
+  if (await checkNotReserved(stores, name, Caller.ofUser(user))) {
+    return new RootClaim(user, null);
+  }
+  const limit = await stores.auth.rootLimit(user);
+  if (limit != null && (await stores.db.rootsClaimedBy(user)) >= limit) {
+    const ask = stores.reserved;
+    const how = ask == null ? "" : `; to ask for more: ${ask.howToRequest(rootOf(name))}`;
+    throw new Refusal(
+      403,
+      `cannot publish \`${name}\`: it would claim the name \`${rootOf(name)}\`, and \`${user}\` has claimed ${limit} already, as many as an account may${how}`,
+    );
+  }
+  return new RootClaim(user, limit);
+}
+
+/**
+ * Returns when `caller` may publish the new package `name` as far as its root goes, whose record is
+ * `root` (null when it is free): `caller` owns the root, or may claim it. Resolves to that claim
+ * (null when there is nothing to claim); else throws the refusal.
+ */
+export async function checkRoot(
+  stores: RegistryStores,
+  root: RootRecord | null,
+  name: string,
+  caller: Caller,
+): Promise<RootClaim | null> {
+  const user = caller.user;
+  if (root == null) {
+    if (user != null) {
+      return await claimOf(stores, name, user);
+    }
+    await checkNotReserved(stores, name, caller);
+    return null;
+  }
+  const own = rootOf(name);
+  if (root.root != own) {
+    throw new Refusal(
+      400,
+      `cannot publish \`${name}\`: the registry has the name \`${root.root}\`, and names that differ only in \`-\` and \`_\` count as the same; publish as \`${root.root}${name.slice(own.length)}\``,
+    );
+  }
+  if (user != null && !root.owners.includes(user)) {
+    const help = root.owners.length == 0 ? "an administrator assigns one" : "an owner can add you";
+    throw new Refusal(
+      403,
+      `cannot publish \`${name}\`: \`${user}\` is not an owner of \`${root.root}\` (owners: ${listed(root.owners)}); ${help}`,
+    );
+  }
+  return null;
+}
+
+/** Holds `change` to the root of its package as it was read: `root`, null when it is free. */
+export function holdRoot(change: PackageChange, root: RootRecord | null): void {
+  change.rootRevision = root?.revision ?? 0;
+}

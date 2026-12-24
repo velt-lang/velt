@@ -62,7 +62,7 @@ export function parseOwner(args: string[]): OwnerArgs throws UsageError {
     return { action: action == "add" ? "add" : "remove", pkg: args[1], user: args[2] };
   }
   throw new UsageError(
-    "usage: velt owner list <pkg|@scope> | velt owner add <pkg|@scope> <user> | velt owner remove <pkg|@scope> <user>",
+    "usage: velt owner list <pkg> | velt owner add <pkg> <user> | velt owner remove <pkg> <user>",
   );
 }
 
@@ -75,22 +75,13 @@ export async function ownerCommand(args: OwnerArgs): Promise<void> throws VpmErr
   }
   const registry = new RemoteRegistry(loc.remote);
   const { pkg, user } = args;
-  // `@scope` without `/name` is a scope.
-  const scope = pkg.startsWith("@") && !pkg.includes("/") ? pkg.slice(1) : null;
   if (user == null) {
-    const owners = scope != null ? await registry.scopeOwners(scope) : await registry.owners(pkg);
-    for (const owner of owners) {
+    for (const owner of await registry.owners(pkg)) {
       console.log(owner);
     }
     return;
   }
   const add = args.action == "add";
-  const verb = add ? "Added" : "Removed";
-  if (scope != null) {
-    await registry.setScopeOwner(scope, user, add);
-    status(verb, `\`${user}\` as an owner of the scope \`@${scope}\``);
-  } else {
-    await registry.setOwner(pkg, user, add);
-    status(verb, `\`${user}\` as an owner of \`${pkg}\``);
-  }
+  await registry.setOwner(pkg, user, add);
+  status(add ? "Added" : "Removed", `\`${user}\` as an owner of \`${pkg}\``);
 }

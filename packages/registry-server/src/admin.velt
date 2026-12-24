@@ -1,21 +1,18 @@
 // registry-server: an administrator's change of owners, made in the registry directory without a
 // token (`velt registry owner`).
 
-import { checkUserName, isValidDependencyName, isValidScopePart } from "registry-core";
+import { checkUserName, isRoot, isValidPackageName, normalizedName } from "registry-core";
 import { join } from "velt/path";
-import { INDEX_FILE, isDirectory, isFile, lockRegistry, VpmError } from "vpm";
+import { INDEX_FILE, isFile, lockRegistry, VpmError } from "vpm";
 import { readOwners, writeOwners } from "./owners";
+import { rootNow } from "./stored_root";
 import { loadUsers } from "./users";
-
-/** Whether `name` is a scope alone, `@scope`. */
-function isScope(name: string): bool {
-  return name.startsWith("@") && isValidScopePart(name.slice(1));
-}
 
 /**
  * Makes `user` an owner of package `name` (`add`), or no longer one, and returns the owners it has
  * then. Unlike a request's, this may give an owner to a package that has none, and take the last one
- * away. `name` may also be a scope, `@scope`: nobody else can help one whose last owner was removed.
+ * away. A `name` of one segment is a root, whether or not a package of that name is published: nobody
+ * else can help one whose last owner was removed.
  */
 export async function setOwnerByAdmin(
   root: string,
@@ -23,7 +20,7 @@ export async function setOwnerByAdmin(
   user: string,
   add: bool,
 ): Promise<string[]> throws VpmError {
-  if (!isScope(name) && !isValidDependencyName(name)) {
+  if (!isRoot(name) && !isValidPackageName(name)) {
     throw new VpmError(`invalid package name \`${name}\``);
   }
   const problem = checkUserName(user);
@@ -39,9 +36,12 @@ export async function setOwnerByAdmin(
 }
 
 function changed(root: string, name: string, user: string, add: bool): string[] throws VpmError {
-  const dir = join(root, name);
-  if (isScope(name) ? !isDirectory(dir) : !isFile(join(dir, INDEX_FILE))) {
-    throw new VpmError(`no ${isScope(name) ? "scope" : "package"} \`${name}\` in \`${root}\``);
+  const known =
+    isRoot(name)
+      ? rootNow(root, normalizedName(name))?.root == name
+      : isFile(join(join(root, name), INDEX_FILE));
+  if (!known) {
+    throw new VpmError(`no package \`${name}\` in \`${root}\``);
   }
   let owners = readOwners(root, name);
   if (add) {
