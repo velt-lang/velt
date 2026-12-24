@@ -71,7 +71,7 @@ describe("a registry server", () => {
     const refused = await fails(() => publish(dir, loc));
     expect(refused).toContain(`registry ${server.url} refused the request (`);
     expect(refused).toContain(
-      `sign in with \`velt login ${server.url}\` (or set $VELT_REGISTRY_TOKEN)`,
+      `sign in with \`velt login ${server.url}\` (or set VELT_REGISTRY=${server.url} and $VELT_REGISTRY_TOKEN to its token)`,
     );
     login(join(loc.cache, "../credentials.json"), server.url, alice);
     server.log = [];
@@ -86,6 +86,7 @@ describe("a registry server", () => {
     const server = await RegistryServer.start();
     const loc = at(server.url);
     setEnv("VELT_REGISTRY_TOKEN", server.user("alice"));
+    setEnv("VELT_REGISTRY", server.url);
     server.user("bob");
     const r = new RemoteRegistry(server.url);
     await publish(makePackage("lib", "1.0.0"), loc);
@@ -115,6 +116,25 @@ describe("a registry server", () => {
       `registry ${server.url}: 403: not an owner`,
     );
     removeEnv("VELT_REGISTRY_TOKEN");
+    removeEnv("VELT_REGISTRY");
+    server.close();
+  });
+
+  it("doesn't get the token in the environment unless $VELT_REGISTRY names it", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(server.url);
+    server.user("alice");
+    setEnv("VELT_REGISTRY_TOKEN", "another-registry-s");
+    // The package's own field, which a pull request can change, doesn't say where it goes.
+    const dir = makePackage("lib", "1.0.0", `registry: "${server.url}"`);
+    for (const named of ["", "https://private.example", "/some/directory"]) {
+      setEnv("VELT_REGISTRY", named);
+      const refused = await fails(() => publish(dir, loc));
+      expect(refused).toContain("$VELT_REGISTRY_TOKEN was not sent");
+    }
+    expect(server.tokens.every((sent) => sent == "")).toBe(true);
+    removeEnv("VELT_REGISTRY_TOKEN");
+    removeEnv("VELT_REGISTRY");
     server.close();
   });
 

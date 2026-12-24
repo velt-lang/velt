@@ -636,7 +636,7 @@ registry: "https://registry.example.com",
 - Users: `<dir>/.auth/users.json` maps user names to the `sha256:` of their tokens.
   While the file exists (even listing no users), every write without `Authorization: Bearer <a
   user's token>` (scheme case-insensitive) is 401; clients send the token `velt login` stored
-  for that registry, or `$VELT_REGISTRY_TOKEN` (`cli.md`), only to an `https://` registry or an
+  for that registry, or `$VELT_REGISTRY_TOKEN` when `$VELT_REGISTRY` names it (`cli.md`), only to an `https://` registry or an
   `http://` one on a loopback host (`localhost`, `127.0.0.0/8`, `[::1]`), and fail otherwise.
   Only a registry without the file is open: every write is allowed. The registry's files are
   replaced atomically (temporary file, synced, then renamed); on Unix `.auth/` is mode 0700.
