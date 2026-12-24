@@ -37,6 +37,8 @@ export type { GpuType } from "velt/gpu/type";
 export type { GpuField } from "velt/gpu/field";
 /** Where the values of a call lie in one uniform block. */
 export { gpuBlock } from "velt/gpu/block";
+/** The type of an array that a library puts into uniform memory. */
+export { gpuUniformArray } from "velt/gpu/uniform_array";
 /** What `gpuBlock` gives. */
 export type { GpuBlock } from "velt/gpu/block";
 /** One value of a uniform block. */
