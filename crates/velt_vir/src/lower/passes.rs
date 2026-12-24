@@ -197,7 +197,9 @@ pub(super) fn lower_program_kept<'h>(
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
         }
         if opts.asked.is_some() && (next != counted || cx.sketches()) {
-            asked_before.push(cx.said_by_functions(record::stop()));
+            let asked = record::stop();
+            keep::report(&mut cx, &asked);
+            asked_before.push(cx.said_by_functions(asked));
         }
         if next == counted && cx.sketches() {
             // Only a lock shared by value, an error, is never counted: the pass again, whole.
@@ -266,7 +268,9 @@ pub(super) fn lower_program_kept<'h>(
                 eprintln!("velt: proxiable types: {}", cx.proxiable_names().join(", "));
             }
             if let Some(asked) = opts.asked {
-                *asked.borrow_mut() = cx.said(record::stop(), std::mem::take(&mut asked_before));
+                let all = record::stop();
+                keep::report(&mut cx, &all);
+                *asked.borrow_mut() = cx.said(all, std::mem::take(&mut asked_before));
             }
             let mut diags = cx.nothing_clash_diagnostics();
             diags.extend(cx.too_large_diagnostics());
