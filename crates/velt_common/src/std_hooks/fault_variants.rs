@@ -5,10 +5,12 @@
 //! from a program's code adds nothing to what the caller throws, but its `try` is typed as one
 //! around a call through `any` (velt_sema `catch_any.rs`); where the innermost `catch` of the
 //! calling function takes everything the variant throws, lowering calls the variant (velt_vir
-//! `fault_variants.rs`), so the error reaches that `catch`.
+//! `fault_variants.rs`), so the error reaches that `catch`. In a program whose `set` or
+//! `deleteProperty` trap may answer `false`, a refused write or delete is also what the caller
+//! throws (velt_sema `proxy_refusals.rs`, #5474), and the variant is called there too.
 
 /// Each function's full name, and its variant's (a hook's).
-pub const FAULT_VARIANTS: [(&str, &str); 11] = [
+pub const FAULT_VARIANTS: [(&str, &str); 12] = [
     (
         "std/lang/hooks/proxy_delete::anyDeleteProxy",
         "std/lang/hooks/proxy_delete::anyDeleteProxyOrThrow",
@@ -16,6 +18,10 @@ pub const FAULT_VARIANTS: [(&str, &str); 11] = [
     (
         "std/lang/hooks/proxy::anyDeleteSym",
         "std/lang/hooks/proxy::anyDeleteSymOrThrow",
+    ),
+    (
+        "std/lang/hooks/proxy::anySetKey",
+        "std/lang/hooks/proxy::anySetKeyOrThrow",
     ),
     (
         "std/lang/hooks/proxy::anySetSym",
@@ -69,4 +75,19 @@ pub fn fault_variant(name: &str) -> Option<&'static str> {
         .iter()
         .find(|(f, _)| *f == name)
         .map(|(_, v)| *v)
+}
+
+/// The trap whose answer `false` the function named `name`, one of [`FAULT_VARIANTS`], stops the
+/// program for: a write or a `delete` a proxy refuses, which counts as an error its caller throws in
+/// a program with such a trap (module docs).
+pub fn refused_trap(name: &str) -> Option<&'static str> {
+    let (module, f) = name.rsplit_once("::")?;
+    if !module.starts_with("std/lang/hooks/proxy") {
+        return None;
+    }
+    match f {
+        "anySetKey" | "anySetSym" | "recordAssignProxy" | "recordSetKeyProxy" => Some("set"),
+        "anyDeleteProxy" | "anyDeleteSym" | "recordDeleteKeyProxy" => Some("deleteProperty"),
+        _ => None,
+    }
 }

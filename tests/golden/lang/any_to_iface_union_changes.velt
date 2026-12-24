@@ -1,0 +1,96 @@
+// A union of interfaces told apart by a literal, of an object held as an `any` that changes from
+// one member to the other after the conversion (#5840): with no interface in common, with fields
+// that only one member has, and through a getter. A function given to a generic method throws into
+// the `catch` around the call, also where the method is a shared interface's.
+interface Good {
+  ok: true;
+  value: number;
+  name(): string;
+}
+
+interface Bad {
+  ok: false;
+  error: string;
+  name(): string;
+}
+
+type Result = Good | Bad;
+
+function tell(r: Result): string {
+  return r.ok ? `good ${r.value} ${r.name()}` : `bad ${r.error} ${r.name()}`;
+}
+
+const plain: any = { ok: true, value: 1, error: "none", name: () => "plain" };
+const p = plain as Result;
+console.log(tell(p));
+plain.ok = false;
+plain.error = "broken";
+console.log(tell(p), p.ok);
+
+const state = { ok: false, value: 7 };
+const live: any = {
+  get ok() {
+    return state.ok;
+  },
+  get value() {
+    return state.value;
+  },
+  get error() {
+    return "not yet";
+  },
+  name: () => "live",
+};
+const rs = [live, plain] as Result[];
+console.log(rs.map(tell).join(", "));
+state.ok = true;
+state.value++;
+console.log(rs.map(tell).join(", "));
+
+// Without the other member's field.
+const half: any = { ok: true, value: 3, name: () => "half" };
+const holder: any = { r: half };
+const h = holder as { r: Result };
+console.log(tell(h.r));
+half.value = 4;
+console.log(tell(h.r), h.r.ok);
+
+interface Base {
+  readonly id: number;
+  match<R>(arms: { ready: (n: number) => R; pending: () => R }): R;
+}
+
+interface Ready extends Base {
+  state: "ready";
+}
+
+interface Pending extends Base {
+  state: "pending";
+}
+
+const loader: any = {
+  id: 5,
+  state: "pending",
+  match: (arms: any) => (loader.state === "ready" ? arms.ready(loader.id) : arms.pending()),
+};
+const l = loader as (Ready | Pending);
+const arms = {
+  ready: (n: number): number => n * 2,
+  pending: (): number => {
+    throw new RangeError("too early");
+  },
+};
+for (const s of ["pending", "ready"]) {
+  loader.state = s;
+  try {
+    console.log(l.state, l.match(arms));
+  } catch (e) {
+    console.log(l.state, (e as Error).name, (e as Error).message);
+  }
+}
+const base: Base = loader as Ready;
+loader.state = "pending";
+try {
+  console.log(base.match(arms));
+} catch (e) {
+  console.log("base", (e as Error).message);
+}

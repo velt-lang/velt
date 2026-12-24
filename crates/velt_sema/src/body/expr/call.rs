@@ -27,9 +27,15 @@ impl FnCx<'_, '_> {
         // A property called as a method gets the object as `this` in Node
         // (`crate::iface_method_values`); a class's own method is no literal's property.
         let names = self.method_call_names(callee);
-        let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
+        let mark = self.as_is_spans.len();
+        self.mark_written_parts(callee, args);
+        let outer = self.note_never_args(args);
+        let h = (self.never_callee(callee, span))
+            .unwrap_or_else(|| self.call_unnoted(callee, type_args, args, optional, exp, span));
+        self.f.never_args = outer;
+        self.as_is_spans.truncate(mark);
         self.note_method_call(names, &h);
-        self.unnarrow_moved_elements(callee);
+        self.note_moved_elements(callee);
         h
     }
 
@@ -602,23 +608,19 @@ impl FnCx<'_, '_> {
         };
         // `f(rq)` for `f: (rq: Ctx, ...args: A) => R` in a generic body: what `A` is is known
         // only per instance (`[number, number]` from a callback, #379), so arguments checked
-        // here against `A` (none, an empty array) are no arguments of that instance's function.
-        // TypeScript refuses them too (TS2345); a spread `...args` of an `A` is not supported.
-        if rest
-            && params
-                .last()
-                .is_some_and(|t| matches!(self.cx.ty.kind(*t), TyKind::Param(_)))
-        {
-            self.check_args_loose(args);
-            self.cx.error(
-                Diagnostic::error(
-                    "a call of a function value whose rest parameter is typed by a type parameter (`...args: A`) is not supported yet (#943)",
-                    span,
-                )
-                .with_note("its arguments for `A` are known only once `A` is: pass the function on, or type the rest parameter as an array (`...args: unknown[]`)"),
-            );
-            return self.error_expr(span);
-        }
+        // here against `A` are no arguments of that instance's function. TypeScript takes only
+        // a spread of an `A` there too (TS2345).
+        let forwarded;
+        let (args, rest) = match params.last().map(|t| self.cx.ty.kind(*t)) {
+            Some(TyKind::Param(_)) if rest => match self.forwarded_rest(&params, args) {
+                Some(a) => {
+                    forwarded = a;
+                    (&forwarded[..], false)
+                }
+                None => return self.unforwarded_rest(args, span),
+            },
+            _ => (args, rest),
+        };
         let mut ps = vec![];
         for (i, ty) in params.iter().enumerate() {
             // Function values: Copy args by value, others by pointer (the callee may modify
@@ -767,12 +769,14 @@ impl FnCx<'_, '_> {
             _ => {
                 // A narrowed union that may hold a view stays the union (`union_view`).
                 self.view_receiver = super::member::is_name(object);
-                let recv = self.receiver_expr(object);
+                let shared = self.shared_method_object(object, &prop.name);
+                let recv = shared.unwrap_or_else(|| self.receiver_expr(object));
                 self.view_receiver = false;
                 recv
             }
         };
         let recv = self.record_present_member(recv, &prop.name);
+        let recv = self.rest_receiver(recv, &prop.name);
         if prop.name == "concat" {
             self.note_concat(recv.ty);
         }

@@ -40,7 +40,7 @@ impl Cx<'_> {
         // `this` included: an async method owns its receiver (it moves into the future).
         let needs_copy = modes.into_iter().any(|(m, t)| {
             let t = self.subst(t, &targs);
-            m == PassMode::Owned && self.needs_drop(t)
+            m == PassMode::Owned && self.tracked(t)
         });
         if this_scalar || needs_copy {
             self.func(Work::Thunk(ThunkKind::SelfData, def, targs))
@@ -118,7 +118,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 .map(|p| p.ty)
                 .unwrap_or_else(|| crate::lower::ice("method without this"));
             let tt = lw.sub(this);
-            let owned = f.params[0].mode == PassMode::Owned && lw.cx.needs_drop(tt);
+            let owned = f.params[0].mode == PassMode::Owned && lw.cx.tracked(tt);
             let reg = match by_ref_this(lw.cx, def, targs) {
                 true => None,
                 false => lw.cx.reg_param(def, tt, f.params[0].mode),
@@ -181,7 +181,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             let adapt = if let Some(reg) = reg {
                 Incoming::Reg(reg)
-            } else if p.mode == PassMode::Owned && lw.cx.needs_drop(pty) {
+            } else if p.mode == PassMode::Owned && lw.cx.tracked(pty) {
                 Incoming::Owned
             } else {
                 Incoming::Pass
@@ -194,6 +194,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let throws = lw.cx.error_ty(throws);
         let own = match kind {
             ThunkKind::Env(Some(e)) => lw.cx.error_ty(Some(e)),
+            // Called as a function that throws nothing (`method_value_ty`), it stops.
+            ThunkKind::Unbound => None,
             _ => throws,
         };
         let abi = lw.cx.ret_abi(ret, own);
