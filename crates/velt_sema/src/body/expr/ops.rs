@@ -468,6 +468,30 @@ impl FnCx<'_, '_> {
         )
     }
 
+    /// The type two values of types `a` and `b` are compared as, where one is a union, the other
+    /// one or some of its members, and `null` or `undefined` is in either (`f === es[0]` with `f: F
+    /// | undefined` and `es: (F | D)[]`, #5632): the union with the nothings of both.
+    fn wider_nullable(&mut self, a: TyId, b: TyId) -> Option<TyId> {
+        let nothing = match (self.cx.ty.nothing_of(a), self.cx.ty.nothing_of(b)) {
+            (Some(x), Some(y)) if x != y => Nothing::Both,
+            (Some(x), _) | (None, Some(x)) => x,
+            (None, None) => return None,
+        };
+        let core = |s: &Self, t: TyId| s.cx.ty.core(t).unwrap_or(t);
+        let (ca, cb) = (core(self, a), core(self, b));
+        if ca == cb {
+            return None;
+        }
+        let members = |s: &mut Self, t: TyId| s.cx.union_members(t).unwrap_or_else(|| vec![t]);
+        let (ma, mb) = (members(self, ca), members(self, cb));
+        let union = match () {
+            _ if ma.len() > 1 && mb.iter().all(|m| ma.contains(m)) => ca,
+            _ if mb.len() > 1 && ma.iter().all(|m| mb.contains(m)) => cb,
+            _ => return None,
+        };
+        Some(self.cx.ty.option_of(union, nothing))
+    }
+
     /// `a === b` where one side is `T | null` and the other a `T` (#264): the `T` side
     /// converts to `T | null` (as at any typed position), so the comparison is the one two
     /// `T | null` values get: identity for classes, by value for primitives, `false` for `null`
@@ -481,6 +505,14 @@ impl FnCx<'_, '_> {
         if t.is_bottom(l.ty) || t.is_bottom(r.ty) {
             return (l, r);
         }
+        if let Some(to) = self.wider_nullable(l.ty, r.ty) {
+            let (l0, r0) = (l.clone(), r.clone());
+            return match (self.try_coerce(l, to), self.try_coerce(r, to)) {
+                (Ok(l), Ok(r)) => (l, r),
+                _ => (l0, r0),
+            };
+        }
+        let t = &self.cx.ty;
         // `T | null | undefined` against a `T | null` or `T | undefined` (or those two against
         // each other): both as the option holding every nothing either does (#1218).
         if let (Some(a), Some(b)) = (t.nothing_of(l.ty), t.nothing_of(r.ty)) {
