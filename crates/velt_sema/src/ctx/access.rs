@@ -138,7 +138,7 @@ impl<'m> Ctx<'m> {
         if self.names_unqualified(module) {
             name.to_string()
         } else {
-            format!("{}::{}", self.modules[module].path, name)
+            [&self.modules[module].path, "::", name].concat()
         }
     }
 }
