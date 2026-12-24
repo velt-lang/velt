@@ -1,90 +1,125 @@
-//! The vectors of velt/gpu, `Vec2f`, `Vec3f` and `Vec4f`: structs on the processor, the graphics
+//! The vectors and matrices of velt/gpu, `Vec2f` to `Vec4f`, `Mat3f` and `Mat4f`: structs on the processor, the graphics
 //! card's own type there. Their operators and methods are its operators and functions, so the
 //! bodies std has for the processor aren't read here.
 //!
-//! In an array and in a struct a vector is its numbers, as in Velt's memory ([`Ty::Vec`]): it is
-//! made the card's own where it is read ([`loaded`]), and numbers where it is written ([`stored`],
-//! [`made_of`]).
+//! In an array and in a struct a vector is its numbers, as in Velt's memory, where the card's own
+//! type would lie otherwise ([`Ty::Vec`]): it is made the card's own where it is read
+//! ([`loaded`]), and numbers where it is written ([`lying`]).
 
 use velt_common::{std_module, Span};
 
 use super::{Builder, Reported, Val, R};
 use crate::defs::DefInfo;
-use crate::gpu::ir::{BinOp, Builtin, Expr, Place, Ty, UnOp};
+use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, Place, Ty, UnOp};
 use crate::hir::{self, DefId, TyId, TyKind};
 
-/// `e`, read from memory, as a value of type `ty`.
-pub(super) fn loaded(ty: Ty, e: Expr) -> Expr {
-    match ty {
-        Ty::Vec(n) => Expr::Load(n, Box::new(e)),
-        _ => e,
+/// `e`, read from memory where it lies as its `numbers` or as it is, as a value of type `ty`.
+pub(super) fn loaded(ty: Ty, numbers: bool, e: Expr) -> Expr {
+    match numbers {
+        true => Expr::Load(ty, Box::new(e)),
+        false => e,
     }
 }
 
-/// `v` as it lies in memory.
-fn numbers(v: Val) -> Expr {
-    match (v.ty, v.e) {
+/// `v` as it lies in memory, as its `numbers` or as it is.
+fn lying(v: Val, numbers: bool) -> Expr {
+    match (numbers, v.e) {
         // As it was read: `out[i] = at[i]`.
-        (Ty::Vec(_), Expr::Load(_, e)) => *e,
-        (Ty::Vec(n), e) => Expr::Store(n, Box::new(e)),
-        (_, e) => e,
+        (true, Expr::Load(_, e)) => *e,
+        (true, e) => Expr::Store(v.ty, Box::new(e)),
+        (false, e) => e,
     }
 }
 
-/// `v` as `place` holds it.
-pub(super) fn stored(place: &Place, v: Val) -> Expr {
-    match place {
-        Place::Elem(..) => numbers(v),
-        Place::Var(_) => v.e,
-    }
-}
-
-/// The struct or vector `ty` with `fields`.
-pub(super) fn made_of(ty: Ty, fields: Vec<Val>) -> Val {
-    let e = match ty {
-        Ty::Struct(s) => Expr::Make(s, fields.into_iter().map(numbers).collect()),
-        Ty::Vec(n) => Expr::Vec(n, fields.into_iter().map(|v| v.e).collect()),
-        _ => unreachable!("ICE: a number has no fields"),
+/// Column `k` of `base`, a matrix of `n`.
+pub(super) fn column(base: Expr, n: u8, k: u32) -> Val {
+    let e = match base {
+        Expr::Mat(_, mut columns) if !columns.iter().any(Expr::has_call) => {
+            columns.swap_remove(k as usize)
+        }
+        base => Expr::Column(Box::new(base), k as u8),
     };
-    Val { e, ty, known: None }
+    value(e, Ty::Vec(n))
 }
 
 impl Builder<'_, '_> {
-    /// The type `t` when it is one of velt/gpu's vectors.
+    /// `e`, an element of a buffer, as a value of type `ty`.
+    pub(super) fn element(&self, ty: Ty, e: Expr) -> Expr {
+        loaded(ty, self.program.in_buffer(ty), e)
+    }
+
+    /// `v` as `place` holds it.
+    pub(super) fn stored(&self, place: &Place, v: Val) -> Expr {
+        match place {
+            Place::Elem(..) => {
+                let numbers = self.program.in_buffer(v.ty);
+                lying(v, numbers)
+            }
+            Place::Var(_) => v.e,
+        }
+    }
+
+    /// The struct, vector or matrix `ty` with `fields`.
+    pub(super) fn made_of(&self, ty: Ty, fields: Vec<Val>) -> Val {
+        let e = match ty {
+            Ty::Struct(s) => {
+                let numbers = &self.program.structs[s.0].numbers;
+                let held = fields.into_iter().zip(numbers);
+                Expr::Make(s, held.map(|(v, numbers)| lying(v, *numbers)).collect())
+            }
+            Ty::Vec(n) => Expr::Vec(n, fields.into_iter().map(|v| v.e).collect()),
+            Ty::Mat(n) => Expr::Mat(n, fields.into_iter().map(|v| v.e).collect()),
+            _ => unreachable!("ICE: a number has no fields"),
+        };
+        value(e, ty)
+    }
+
+    /// The type `t` when it is one of velt/gpu's vectors or matrices.
     pub(super) fn vector_ty(&mut self, t: TyId) -> Option<Ty> {
         let TyKind::Adt(d, _) = self.cx.ty.kind(t) else {
             return None;
         };
-        let n = self.cx.gpu.vector(*d)?;
+        let matrix = self.cx.gpu.matrices.iter().find(|m| m.0 == *d);
+        let ty = match (self.cx.gpu.vector(*d), matrix) {
+            (Some(n), _) => Ty::Vec(n),
+            (None, Some((_, n))) => Ty::Mat(*n),
+            (None, None) => return None,
+        };
         if let Some(a) = self.cx.adt(*d) {
-            self.program.vectors.insert(n, a.span);
+            self.program.vectors.insert(ty, a.span);
         }
-        Some(Ty::Vec(n))
+        Some(ty)
     }
 
-    /// The name of `d`, a function of one of the vectors' modules, and the parts the vector has:
+    /// The name of `d`, a function of one of the vectors' modules, and its type:
     /// `splat`, `dot`, `[Symbol.add]`, `vec3f`. The signatures of one with overloads are the same
     /// function.
-    fn vector_fn(&self, d: DefId) -> Option<(String, u8)> {
+    fn vector_fn(&self, d: DefId) -> Option<(String, Ty)> {
         let Some(DefInfo::Fn(f)) = self.cx.info.get(d.0 as usize) else {
             return None;
         };
         let (module, item) = f.name.rsplit_once("::")?;
-        let n = match module {
-            std_module!(gpu_vec2f) => 2,
-            std_module!(gpu_vec3f) => 3,
-            std_module!(gpu_vec4f) => 4,
+        let ty = match module {
+            std_module!(gpu_vec2f) => Ty::Vec(2),
+            std_module!(gpu_vec3f) => Ty::Vec(3),
+            std_module!(gpu_vec4f) => Ty::Vec(4),
+            std_module!(gpu_mat3f) => Ty::Mat(3),
+            std_module!(gpu_mat4f) => Ty::Mat(4),
             _ => return None,
         };
         let name = item.split_once('.').map_or(item, |(_, method)| method);
         let name = crate::overloads::sig_of(name).unwrap_or(name);
-        Some((name.to_string(), n))
+        Some((name.to_string(), ty))
     }
 
-    /// Does `d` make a vector of its arguments and do nothing else?
+    /// Does `d` make a vector or a matrix of its arguments and do nothing else?
     pub(super) fn makes_vector(&self, d: DefId) -> bool {
-        self.vector_fn(d)
-            .is_some_and(|(name, _)| matches!(name.as_str(), "vec2f" | "vec3f" | "vec4f" | "splat"))
+        self.vector_fn(d).is_some_and(|(name, _)| {
+            matches!(
+                name.as_str(),
+                "vec2f" | "vec3f" | "vec4f" | "splat" | "mat3f" | "mat4f" | "identity"
+            )
+        })
     }
 
     /// A constant that sema makes for an operand, `v * k` being
@@ -95,7 +130,7 @@ impl Builder<'_, '_> {
             name,
             "<scalar>" | "<splat>" | "<vector>" | "<lhs>" | "<rhs>"
         );
-        operand && matches!(v.ty, Ty::Vec(_) | Ty::F32) && self.stays(&v.e) && {
+        operand && matches!(v.ty, Ty::Vec(_) | Ty::Mat(_) | Ty::F32) && self.stays(&v.e) && {
             // An operand of the program's own types keeps the variable it has always had.
             !matches!((name, v.ty), ("<lhs>" | "<rhs>", Ty::F32))
         }
@@ -117,25 +152,37 @@ impl Builder<'_, '_> {
 
     /// What `d` gives for the arguments `vals`.
     pub(super) fn vector_of(&mut self, d: DefId, vals: Vec<Val>, span: Span) -> Option<R<Val>> {
-        let (name, n) = self.vector_fn(d)?;
-        let vector = Ty::Vec(n);
+        let (name, vector) = self.vector_fn(d)?;
+        let (Ty::Vec(n) | Ty::Mat(n)) = vector else {
+            return None;
+        };
+        if name == "identity" {
+            let number = |one| Expr::Lit(Lit::F32(if one { 1.0 } else { 0.0 }));
+            let column = |k| Expr::Vec(n, (0..n).map(|j| number(j == k)).collect());
+            return Some(Ok(value(
+                Expr::Mat(n, (0..n).map(column).collect()),
+                vector,
+            )));
+        }
         if self.makes_vector(d) {
-            return Some(Ok(made_of(vector, vals)));
+            return Some(Ok(self.made_of(vector, vals)));
         }
         let op = match name.as_str() {
             "[Symbol.add]" => Some(BinOp::Add),
             "[Symbol.sub]" => Some(BinOp::Sub),
-            "[Symbol.mul]" => Some(BinOp::Mul),
+            // The second is a matrix times a vector, a static method of the vector's.
+            "[Symbol.mul]" | "static [Symbol.mul]" => Some(BinOp::Mul),
             "[Symbol.div]" => Some(BinOp::Div),
             _ => None,
         };
         let mut vals = self.at_run_time(vals);
         if let Some(op) = op {
             let [a, b] = <[Val; 2]>::try_from(vals).ok()?;
+            // Beside a vector a number is all parts; beside a matrix it would be another product.
+            let is_vector = |v: &Val| !matches!(v.ty, Ty::Mat(_));
             let (a, b) = match (one_number(&a.e), one_number(&b.e)) {
-                // Beside a vector a number is all parts.
-                (Some(x), None) => (x, b.e),
-                (None, Some(x)) => (a.e, x),
+                (Some(x), None) if is_vector(&b) => (x, b.e),
+                (None, Some(x)) if is_vector(&a) => (a.e, x),
                 _ => (a.e, b.e),
             };
             let e = Expr::Binary(op, Box::new(a), Box::new(b));
@@ -182,6 +229,7 @@ impl Builder<'_, '_> {
                     "fract" => (Builtin::Fract, vector),
                     "sqrt" => (Builtin::Sqrt, vector),
                     "exp" => (Builtin::Exp, vector),
+                    "transpose" => (Builtin::Transpose, vector),
                     _ => unreachable!("ICE: velt/gpu's vectors have no `{name}`"),
                 };
                 let mut xs = vec![first.e];
@@ -196,7 +244,10 @@ impl Builder<'_, '_> {
     /// overflow is refused: one of them is kept in a variable, which that stops at.
     fn at_run_time(&mut self, mut vals: Vec<Val>) -> Vec<Val> {
         if vals.iter().all(|v| v.e.is_constant()) {
-            if let Some(v) = vals.iter_mut().find(|v| matches!(v.ty, Ty::Vec(_))) {
+            if let Some(v) = vals
+                .iter_mut()
+                .find(|v| matches!(v.ty, Ty::Vec(_) | Ty::Mat(_)))
+            {
                 let at = self.f.out.len();
                 self.keep(v, at);
             }
@@ -223,7 +274,7 @@ impl Builder<'_, '_> {
             };
             made.push(self.power(x, y, span)?);
         }
-        Ok(made_of(Ty::Vec(n), made))
+        Ok(self.made_of(Ty::Vec(n), made))
     }
 
     /// Part `k` of the vector `base`.

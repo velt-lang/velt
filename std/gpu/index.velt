@@ -45,3 +45,6 @@ export type { GpuBlockField } from "velt/gpu/block_field";
 export { Vec2f, vec2f } from "velt/gpu/vec2f";
 export { Vec3f, vec3f } from "velt/gpu/vec3f";
 export { Vec4f, vec4f } from "velt/gpu/vec4f";
+/** Matrices of three and four columns: of `Vec3f` and of `Vec4f`. */
+export { Mat3f, mat3f } from "velt/gpu/mat3f";
+export { Mat4f, mat4f } from "velt/gpu/mat4f";

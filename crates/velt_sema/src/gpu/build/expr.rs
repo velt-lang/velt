@@ -6,7 +6,6 @@ use velt_common::{Diagnostic, Span};
 
 use super::constant::{plain_op, un_op, Value};
 use super::shared::Does;
-use super::vectors::loaded;
 use super::written::with_note;
 use super::{Builder, Reported, Slot, Val, R};
 use crate::ctx::{Ctx, Item};
@@ -22,7 +21,7 @@ impl Builder<'_, '_> {
                 _ => Err(self.refuse_value(e)),
             },
             H::Local(l, _) => self.local(*l, e),
-            H::Global(d) if matches!(self.plain_ty(e.ty), Some(Ty::Struct(_) | Ty::Vec(_))) => {
+            H::Global(d) if self.plain_ty(e.ty).is_some_and(Ty::has_fields) => {
                 self.constant_struct(*d, span)
             }
             H::Global(d) => {
@@ -69,7 +68,7 @@ impl Builder<'_, '_> {
                     _ => None,
                 };
                 Ok(Val {
-                    e: loaded(ty, Expr::Elem(array, Box::new(index.e))),
+                    e: self.element(ty, Expr::Elem(array, Box::new(index.e))),
                     ty,
                     known,
                 })
@@ -345,8 +344,8 @@ impl Builder<'_, '_> {
         let cond = self.expr(cond)?;
         let (made_a, a) = self.apart(|s| s.expr(then))?;
         let (made_b, b) = self.apart(|s| s.expr(els))?;
-        // `select` is for numbers and `bool`s.
-        let plain = !matches!(ty, Ty::Struct(_)) && !a.e.has_call() && !b.e.has_call();
+        // `select` is for numbers, `bool`s and vectors.
+        let plain = !matches!(ty, Ty::Struct(_) | Ty::Mat(_)) && !a.e.has_call() && !b.e.has_call();
         if plain && made_a.is_empty() && made_b.is_empty() {
             let known = match cond.known {
                 Some(Lit::Bool(c)) => (a.known.zip(b.known)).map(|(a, b)| if c { a } else { b }),

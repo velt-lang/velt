@@ -22,6 +22,7 @@ mod note;
 mod site;
 mod target;
 mod wgsl;
+mod wgsl_words;
 
 use velt_common::Span;
 
@@ -29,7 +30,9 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 
 pub(crate) use encode::fill;
-pub(crate) use mark::{check as check_mark, code_role, roles as mark_roles, vector_roles};
+pub(crate) use mark::{
+    check as check_mark, code_role, matrix_roles, roles as mark_roles, vector_roles,
+};
 pub(crate) use site::share_params;
 
 /// What the check of a program knows of its `@gpu` functions; empty without velt/gpu.
@@ -44,6 +47,8 @@ pub(crate) struct Gpu {
     /// velt/gpu's `Vec2f`, `Vec3f` and `Vec4f` with their numbers of parts, when the program loads
     /// them.
     pub vectors: Vec<(DefId, u8)>,
+    /// The same of `Mat3f` and `Mat4f`.
+    pub matrices: Vec<(DefId, u8)>,
     /// The marked function of each call of `gpuCode`; the call has its place here as its number.
     pub calls: Vec<DefId>,
     /// What each of [`Gpu::calls`] gives, once the functions are checked.
