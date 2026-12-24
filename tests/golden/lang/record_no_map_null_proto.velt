@@ -1,0 +1,11 @@
+// check: no leaks
+// A record made by `Object.create(null)` has no map until its first write (#379): it prints,
+// converts to JSON and answers `in` as Node's does, before and after that write, and so does a
+// shaped literal in the same program. Twin: record_no_map_null_proto.mjs.
+const bare: Record<string, any> = Object.create(null);
+console.log("bare", JSON.stringify(bare), Object.keys(bare).length, "a" in bare, "toString" in bare);
+console.log(bare);
+bare.x = 1;
+console.log(bare, "x" in bare);
+const lit: Record<string, any> = { a: 1 };
+console.log(lit, "a" in lit, "toString" in lit, "b" in lit, JSON.stringify(lit));

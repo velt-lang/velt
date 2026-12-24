@@ -5,6 +5,7 @@
 // comparisons compare.
 
 import {
+  MAP_NEWEST_KEY_DIGIT,
   PROTOTYPE_HAS_KEY,
   PROTOTYPE_SAME_AS,
   RECORD_ENTRIES_OF,
@@ -98,6 +99,21 @@ export function arrayIndex(s: string): i64 {
 }
 
 /**
+ * `xs` in the order of the positions `at` (a `Record`'s readers put its keys, values or entries in
+ * JavaScript's order with it, std/prelude/record_order.velt), or `xs` itself when `at` is empty.
+ */
+export function inOrder<T>(xs: T[], at: usize[]): T[] {
+  if (at.length == 0) {
+    return xs;
+  }
+  const out: T[] = [];
+  for (const i of at) {
+    out.push(xs[i]);
+  }
+  return out;
+}
+
+/**
  * A record of the entries of `m`, in its order (a JSON object's members in document order: the
  * decoders velt/encoding/json generates make records with it, std/encoding/json/generated.velt).
  */
@@ -111,4 +127,15 @@ export function recordFromMap<K, V>(m: Map<K, V>): Record<K, V> {
  */
 export function recordEntriesOf<K, V>(r: Record<K, V>): Map<K, V> {
   return Record[RECORD_ENTRIES_OF](r);
+}
+
+/**
+ * `m.set(key, value)`: whether it added the key, and that key starts with a digit (it may be an
+ * array index). `Record`'s key set hands its map here once: where maps are counted, each read
+ * of the record's narrowed field 0 there would be one more share and drop.
+ */
+export function setAdded<K, V>(m: Map<K, V>, key: K, value: V): boolean {
+  const n = m.size;
+  m.set(key, value);
+  return m.size != n && m[MAP_NEWEST_KEY_DIGIT]();
 }

@@ -16,7 +16,7 @@ import {
   nullAs,
   share,
 } from "velt/lang/intrinsics";
-import { bitAt, place, shiftIn } from "velt/lang/map/slots";
+import { bitAt, freeSlot, place, shiftIn } from "velt/lang/map/slots";
 import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
 import { FIB, INITIAL_SLOTS, MAX_ENTRIES, POS_MASK } from "velt/lang/map/layout";
 
@@ -190,11 +190,16 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
   m.edits++;
   if ((m._size + 1) * 4 > m.slots.length * 3) {
     mapResize(m, m.slots.length == 0 ? INITIAL_SLOTS : m.slots.length * 2);
-    s = m.lookup(key, p);
-    if (dropMayDispose(key) && s >= 0) {
-      // Added meanwhile, by a `[Symbol.dispose]` of a dead key the resize dropped.
-      m.entryValues[s as usize] = value;
-      return;
+    if (dropMayDispose(key)) {
+      s = m.lookup(key, p);
+      if (s >= 0) {
+        // Added meanwhile, by a `[Symbol.dispose]` of a dead key the resize dropped.
+        m.entryValues[s as usize] = value;
+        return;
+      }
+    } else {
+      // The key is in none of the new slots: only its place is looked for.
+      s = -(freeSlot(m.slots, m.shift, p) as i64) - 1;
     }
   }
   if (m.entryKeys.length >= MAX_ENTRIES) {

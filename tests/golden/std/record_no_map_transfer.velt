@@ -1,0 +1,43 @@
+// check: no leaks
+// Records with no map yet (#379: a record makes its map at its first write), sent to another task
+// and read through a `Proxy` and `Reflect`: an empty record, a spread copy of a shaped one and the
+// shaped literal itself arrive and read as Node's structured clone and proxies give them.
+// Twin: record_no_map_transfer.mjs.
+import { channel } from "velt/sync";
+
+async function main() {
+  const ch = channel<Record<string, any>>();
+  const t = spawn(
+    (async () => {
+      const out: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        const r = await ch.receive();
+        if (r === null) {
+          break;
+        }
+        out.push(`${JSON.stringify(r)} ${Object.keys(r).length}`);
+        r.seen = i;
+        out.push(JSON.stringify(r));
+      }
+      return out.join(" | ");
+    })(),
+  );
+  const lit: Record<string, any> = { id: 1, cls: "row" };
+  const empty: Record<string, any> = {};
+  const copy: Record<string, any> = { ...lit };
+  await ch.send(empty);
+  await ch.send(copy);
+  await ch.send(lit);
+  console.log(await t);
+
+  const target: Record<string, any> = { a: 1, b: 2 };
+  const p = new Proxy(target, {});
+  console.log(Reflect.ownKeys(p).join(","), Reflect.has(p, "a"), Reflect.get(p, "b"));
+  const none: Record<string, any> = {};
+  const q = new Proxy(none, {});
+  console.log(Reflect.ownKeys(q).length, Reflect.has(q, "a"), JSON.stringify(q));
+  Reflect.set(q, "z", 26);
+  console.log(JSON.stringify(none), Object.keys(none).join(","));
+}
+
+main();
