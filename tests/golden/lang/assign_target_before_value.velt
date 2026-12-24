@@ -1,0 +1,102 @@
+// check: no leaks
+// The object an assignment writes into is evaluated before the value, and the arguments of a call
+// from left to right: a value that assigns the variable the object or an earlier argument came
+// from (`wrap(p).a = (p = p).a`, `new Pair(p, (p = p).s)`) doesn't take that object's last
+// reference with it. Expected output: Node's (assign_target_before_value.mjs).
+interface Part {
+  s: string;
+  a: string[];
+  next: Part | null;
+}
+
+function part(k: number, next: Part | null = null): Part {
+  return { s: "s" + k, a: ["x" + k, "y" + k], next };
+}
+
+function same<T>(x: T): T {
+  return x;
+}
+
+class Box {
+  o: Part;
+  t: string;
+  constructor(o: Part, t: string) {
+    this.o = o;
+    this.t = t;
+  }
+  get inner(): Part {
+    return this.o;
+  }
+}
+
+function show(p: Part): string {
+  return p.s + ":" + p.a.join(",");
+}
+
+// Targets in a value a call, a cast, a literal, a constructor or a getter gives.
+function byCall(p: Part): void {
+  same(p).a = (p = p).a;
+}
+function byCast(p: Part): void {
+  (p as any).a = (p = p).a;
+}
+function byCastText(p: Part): void {
+  (p as any).s = (p = p).s;
+}
+function byLiteral(p: Part): void {
+  [p][0].a = (p = p).a;
+}
+function byConstructor(p: Part): void {
+  new Box(p, "t").o.a = (p = p).a;
+}
+function byGetter(p: Part): void {
+  new Box(p, "t").inner.a[0] = (p = p).a[1];
+}
+function byDefault(m: Map<string, Part>, p: Part): void {
+  (m.get("none") ?? p).a = (p = p).a;
+}
+function byChoice(p: Part, q: Part, first: boolean): void {
+  same(p).a = (p = first ? p : q).a;
+}
+function byWalk(p: Part): string {
+  same(p).a = (p = p.next ?? p).a;
+  same(p).s += (p = p.next ?? p).s;
+  return p.s;
+}
+
+// Arguments before one that assigns the variable.
+function argument(x: any, y: string[]): void {
+  x.a = [...y, "z"];
+}
+function byArgument(p: Part): void {
+  argument(p as any, (p = p).a);
+}
+function byNew(p: Part): Box {
+  return new Box(p, (p = p).s);
+}
+function byNewWalk(p: Part): Box {
+  return new Box(p, (p = p.next ?? p).s);
+}
+
+for (let i = 0; i < 2; i++) {
+  const parts = [byCall, byCast, byCastText, byLiteral, byConstructor, byGetter, byArgument];
+  for (const f of parts) {
+    const p = part(1);
+    f(p);
+    console.log(show(p));
+    f(part(2));
+  }
+  const p = part(3);
+  const q = part(4, p);
+  byDefault(new Map<string, Part>(), p);
+  byChoice(p, q, true);
+  console.log(show(p), show(q));
+  byChoice(p, q, false);
+  console.log(show(p), show(q));
+  console.log(byWalk(q), show(p), show(q), byWalk(part(5)));
+  const b = byNew(p);
+  const c = byNew(part(6));
+  const d = byNewWalk(q);
+  const e = byNewWalk(part(7, part(8)));
+  console.log(b.t, show(b.o), c.t, show(c.o), d.t, show(d.o), e.t, show(e.o));
+}
