@@ -19,7 +19,7 @@ import {
 import { utf8DecodeLossy } from "velt/encoding";
 import { readDirSync } from "velt/fs";
 import { join } from "velt/path";
-import { checksumOf, readFiles } from "../cache/contents";
+import { checksumOf, pack, readFiles } from "../cache/contents";
 import { isFile } from "../files/kind";
 import { VpmError } from "../vpm_error";
 import {
@@ -79,6 +79,11 @@ export function readBundle(dir: string): ArchiveEntry[] throws VpmError {
   return readFiles(dir, bundleFiles(dir));
 }
 
+/** The bundle at `dir` as the archive a registry or a release has. */
+export function packBundle(dir: string): u8[] throws VpmError {
+  return pack(readBundle(dir));
+}
+
 /** The metadata in `entries`; `what` names the bundle in errors. */
 export function metaOf(entries: ArchiveEntry[], what: string): NativeMeta throws VpmError {
   for (const entry of entries) {
@@ -90,12 +95,12 @@ export function metaOf(entries: ArchiveEntry[], what: string): NativeMeta throws
 }
 
 /**
- * The files of the bundle `archive`, once they hash to `expected` and are `id`'s. `from` is where the
- * archive came from.
+ * The files of the bundle `archive`, once they hash to `expected` (null: any, for a library that is
+ * being published) and are `id`'s. `from` is where the archive came from.
  */
 export function openBundleArchive(
   archive: u8[],
-  expected: string,
+  expected: string | null,
   id: BundleId,
   from: string,
 ): ArchiveEntry[] throws VpmError {
@@ -115,7 +120,7 @@ export function openBundleArchive(
     );
   }
   const actual = checksumOf(entries);
-  if (actual != expected) {
+  if (expected != null && actual != expected) {
     throw new VpmError(`checksum mismatch for ${what}: expected ${expected}, got ${actual}`);
   }
   checkBundle(metaOf(entries, what), id, entries.map((e: ArchiveEntry): string => e.path), what);

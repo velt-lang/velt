@@ -23,6 +23,8 @@ export const LEGACY_MANIFEST_FILE = "velt.toml";
 export const OLD_MANIFEST_FILE = "package.vlt"; // velt-ext: keep
 /** The record of a package's C declarations checked against their headers. */
 export const C_HEADERS_FILE = "c-headers.json";
+/** What a package says of its prebuilt libraries (./native/native_libraries.velt). */
+export const NATIVE_LIBRARIES_FILE = "native-libraries.json";
 /** The directory of a package's sources. */
 export const SRC_DIR = "src";
 
@@ -159,7 +161,7 @@ function text(bytes: u8[], message: string): string {
 /**
  * Checks that a package archive's entries are what a package may hold: `package.velt`, files
  * under `src/`, and files under the directory of its C sources (`nativeDir`, `native`, when it
- * has them). Throws `ArchiveError` otherwise, or for a `velt.toml`.
+ * has them), with the record of its prebuilt libraries. Throws `ArchiveError` otherwise, or for a `velt.toml`.
  */
 export function checkPackagePaths(entries: ArchiveEntry[], nativeDir: string | null): void {
   for (const e of entries) {
@@ -177,7 +179,9 @@ export function checkPackagePaths(entries: ArchiveEntry[], nativeDir: string | n
       e.path == MANIFEST_FILE ||
       e.path == C_HEADERS_FILE ||
       e.path.startsWith(`${SRC_DIR}/`) ||
-      (nativeDir != null && e.path.startsWith(`${nativeDir}/`));
+      (
+        nativeDir != null && (e.path == NATIVE_LIBRARIES_FILE || e.path.startsWith(`${nativeDir}/`))
+      );
     if (!allowed) {
       throw new ArchiveError(`archive contains a disallowed path \`${e.path}\``);
     }

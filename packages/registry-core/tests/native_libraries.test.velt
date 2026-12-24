@@ -1,0 +1,132 @@
+// `native.prebuilt` in `package.velt`, and `native-libraries.json`, the checksums of the libraries.
+
+import { utf8Encode } from "velt/encoding";
+import { describe, expect, it } from "velt/test";
+import {
+  ArchiveEntry,
+  librariesOf,
+  nativeLibrariesJson,
+  packArchive,
+  prebuiltFile,
+  prebuiltUrl,
+  readManifest,
+  readPackageArchive,
+} from "../src/lib";
+
+const LINUX = "x86_64-unknown-linux-gnu";
+const MAC = "aarch64-apple-darwin";
+const SUM = `sha256:${"ab".repeat(32)}`;
+const URL = "https://example.com/o/r/releases/download/v{version}/z-{triple}.bundle";
+
+function manifest(prebuilt: string, targets: string = `targets: ["${LINUX}"], `): string {
+  return `export const pkg: Package = { name: "acme/z", version: "1.2.0", native: { ${targets}prebuilt: ${prebuilt}, c: { z: { sources: ["native/z.c"], unchecked: true } } } };`;
+}
+
+function refusal(f: () => void): string {
+  try {
+    f();
+    return "none";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+describe("native.prebuilt", () => {
+  it("is where a version's library for a target is", () => {
+    const m = readManifest(manifest(`{ url: "${URL}" }`));
+    expect(m.native?.prebuilt).toBe(URL);
+    expect(m.toJson()).toContain(`"prebuilt":{"url":"${URL}"}`);
+    expect(prebuiltUrl(URL, "1.2.0", LINUX)).toBe(
+      `https://example.com/o/r/releases/download/v1.2.0/z-${LINUX}.bundle`,
+    );
+    expect(prebuiltFile(URL, "1.2.0", LINUX)).toBe(`z-${LINUX}.bundle`);
+  });
+
+  it("is refused when it isn't one file for each version and target", () => {
+    const of = (url: string): string => refusal(() => {
+      readManifest(manifest(`{ url: "${url}" }`));
+    });
+    expect(of("https://example.com/{triple}.bundle")).toContain("must have `{version}` once");
+    expect(of("https://example.com/{version}/z")).toContain("must have `{triple}` once");
+    expect(of("https://example.com/{triple}/{version}/{triple}")).toContain("`{triple}` once");
+    expect(of("https://example.com/{triple}/{version}")).toContain("in its file name");
+    expect(of("https://example.com/{version}/{name}-{triple}")).toContain("a placeholder");
+    expect(of("https://example.com/{version}/{triple}?a=b")).toContain("a query or a fragment");
+    expect(of("https://example.com/{version}/{triple}#a")).toContain("a query or a fragment");
+    expect(of("http://example.com/{version}/{triple}")).toContain("plain http://");
+    expect(of("https://me:pw@example.com/{version}/{triple}")).not.toBe("none");
+    expect(of("https://example.com/../{version}/{triple}")).not.toBe("none");
+    expect(of("file:///{version}/{triple}")).not.toBe("none");
+    expect(
+      refusal(() => {
+        readManifest(manifest("{}"));
+      }),
+    ).toContain("`prebuilt` needs `url`");
+    // A key of a newer velt's is no mistake in a package that is read.
+    const newer = readManifest(manifest(`{ url: "${URL}", sums: "x" }`));
+    expect(newer.native?.prebuilt).toBe(URL);
+    expect(newer.native?.unknownKeys).toEqual(["sums"]);
+    expect(
+      refusal(() => {
+        readManifest(manifest(`{ url: "${URL}" }`, ""));
+      }),
+    ).toContain("`prebuilt` needs `targets`");
+  });
+});
+
+describe("native-libraries.json", () => {
+  const files = (text: string): ArchiveEntry[] => [
+    { path: "native-libraries.json", bytes: utf8Encode(text) },
+  ];
+
+  it("has a checksum for each target", () => {
+    const text = nativeLibrariesJson(
+      new Map([
+        [LINUX, SUM],
+        [MAC, SUM],
+      ]),
+    );
+    expect(text).toBe(
+      `{\n  "format": 1,\n  "libraries": {\n    "${MAC}": {\n      "checksum": "${SUM}"\n    },\n    "${LINUX}": {\n      "checksum": "${SUM}"\n    }\n  }\n}\n`,
+    );
+    expect(librariesOf(files(text), [LINUX, MAC]).get(MAC)).toBe(SUM);
+    // What a newer velt may add is passed over.
+    const more = `{ "format": 1, "note": {}, "libraries": { "${LINUX}": { "size": 7, "checksum": "${SUM}" } } }`;
+    expect(librariesOf(files(more), [LINUX]).get(LINUX)).toBe(SUM);
+  });
+
+  it("is refused when it is not of the package's targets, or not one velt knows", () => {
+    const of = (text: string, targets: string[] = [LINUX]): string => refusal(() => {
+      librariesOf(files(text), targets);
+    });
+    const one = nativeLibrariesJson(new Map([[LINUX, SUM]]));
+    expect(of(one)).toBe("none");
+    expect(of(one, [LINUX, MAC])).toContain(`lists ${MAC}, ${LINUX}`);
+    expect(of(one, [MAC])).toContain(`has libraries for ${LINUX}`);
+    expect(of(nativeLibrariesJson(new Map()))).toContain("for no target");
+    expect(of(`{ "format": 2, "libraries": 7 }`)).toContain(
+      "the format 2, which this velt doesn't know: update velt",
+    );
+    expect(of(one.replace("ab", "zz"))).toContain("is not a checksum");
+    expect(of(one.replace("sha256:", ""))).toContain("is not a checksum");
+    expect(of("[]")).toContain("invalid native-libraries.json");
+    expect(
+      refusal(() => {
+        librariesOf([], [LINUX]);
+      }),
+    ).toContain("has no native-libraries.json");
+  });
+
+  it("belongs to a package with C sources", () => {
+    const pack = (text: string): u8[] => packArchive([
+      { path: "native-libraries.json", bytes: utf8Encode("{}") },
+      { path: "package.velt", bytes: utf8Encode(text) },
+    ]);
+    expect(readPackageArchive(pack(manifest(`{ url: "${URL}" }`))).length).toBe(2);
+    expect(
+      refusal(() => {
+        readPackageArchive(pack(`export const pkg: Package = { name: "z", version: "1.0.0" };`));
+      }),
+    ).toContain("disallowed path `native-libraries.json`");
+  });
+});
