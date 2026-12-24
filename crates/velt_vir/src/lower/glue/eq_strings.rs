@@ -114,7 +114,9 @@ impl FnLower<'_, '_> {
     /// Where a map with the secret `secret` (a `U64`) places the key of type `ty` at `place`
     /// (std/lang/map/spread.velt): a string, whatever type holds it, by the hash made with the
     /// secret, as strings with one hash can be chosen; any other key by its hash times the secret,
-    /// which is odd.
+    /// which is odd, and where `ty` may be a string, by that product parted ([`Self::parted`]). (The
+    /// lookups of a map without such keys have the product alone, `hash(k) * secret`, and its secret
+    /// is one that spreads its keys: std's `secretFor`.)
     pub(in crate::lower) fn hash_by_secret(
         &mut self,
         place: &Place,
@@ -134,7 +136,9 @@ impl FnLower<'_, '_> {
         let other = |lw: &mut Self| {
             let h = lw.hash_value(place, ty);
             let p = Rvalue::Binary(BinOp::Mul, h, secret.clone());
-            lw.assign(out.clone(), p);
+            let p = lw.rvalue_temp(Ty::U64, p);
+            let p = lw.parted(p);
+            lw.assign(out.clone(), Rvalue::Use(p));
         };
         match self.cx.kind(ty) {
             TyKind::Option(e, _) => {
@@ -175,5 +179,19 @@ impl FnLower<'_, '_> {
             }),
         }
         Operand::Copy(out)
+    }
+
+    /// `p`, a hash times a secret, in two rounds of a shift and a multiplication: by some secrets the
+    /// products of keys a step apart (numbers in a row) lie in heaps. One round leaves those whose step
+    /// is a multiple of 2^32. No two products get one value.
+    fn parted(&mut self, p: Operand) -> Operand {
+        const K: u64 = 0x9e37_79b9_7f4a_7c15;
+        [32, 29].into_iter().fold(p, |p, by| {
+            let high = Rvalue::Binary(BinOp::Shr, p.clone(), cint(by, Ty::U64));
+            let high = self.rvalue_temp(Ty::U64, high);
+            let mixed = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitXor, p, high));
+            let k = cint(i128::from(K), Ty::U64);
+            self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, mixed, k))
+        })
     }
 }
