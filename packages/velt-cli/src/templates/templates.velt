@@ -1,13 +1,14 @@
 // velt-cli (internal): the project templates of `velt new` and `velt init`. Their files are ordinary
 // Velt projects in the toolchain's `share/velt/templates/<name>/`, without the files every package
-// gets; `{{name}}` in a file stands for the package's name.
+// gets; `{{name}}` in a file stands for the program's name, in a library for the package's, and
+// `{{directory}}` for its directory's.
 
 import { closest } from "../args/suggest";
 import { UsageError } from "../args/usage_error";
 import { newManifest } from "../create/new_manifest";
 import { ScaffoldFile } from "../create/scaffold";
 import { shareDir } from "../toolchain/share";
-import { MANIFEST_FILE } from "registry-core";
+import { lastSegment, MANIFEST_FILE } from "registry-core";
 import { readDirSync, readFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { isDirectory, VpmError } from "vpm";
@@ -111,7 +112,9 @@ export function templateFiles(
   for (const path of filesBelow(dir, "")) {
     files.push({
       path,
-      text: textOf(join(dir, path)).replaceAll("{{name}}", name),
+      text: textOf(join(dir, path))
+        .replaceAll("{{name}}", template.library ? name : lastSegment(name))
+        .replaceAll("{{directory}}", lastSegment(name)),
       ifExists: path == "README.md" ? "keep" : "refuse",
     });
   }
