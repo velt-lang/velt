@@ -64,20 +64,27 @@ impl crate::units::codec::unit::Fresh for KeyBodies {
 pub struct KeyBody {
     def: Option<DefId>,
     plain: bool,
+    /// A body of std, which has no such read: nothing is noted (its expressions are most of
+    /// those a check of a small program visits).
+    none: bool,
 }
 
 impl FnCx<'_, '_> {
     /// Checking the body of `def`, a function or a constant.
     pub(crate) fn key_body_of(&mut self, def: DefId) {
-        let plain = self.cx.key_bodies.plain.contains(&def);
+        let none = self.cx.scopes[self.module].is_std;
         self.key_body = KeyBody {
             def: Some(def),
-            plain,
+            plain: none || self.cx.key_bodies.plain.contains(&def),
+            none,
         };
     }
 
     /// Records how `e` uses the reads by an asserted key that are its operands.
     pub(super) fn note_key_uses(&mut self, e: &ast::Expr, exp: Option<TyId>) {
+        if self.key_body.none {
+            return;
+        }
         for t in tested_operand(e).into_iter().chain(shown(e)) {
             self.note_key_use(t, KeyUse::Tested);
         }
@@ -182,6 +189,9 @@ impl FnCx<'_, '_> {
     /// Records that the reads that `e` may be are used as `used`. The first use noted counts:
     /// the one of the expression around `e`.
     pub(crate) fn note_key_use(&mut self, e: &ast::Expr, used: KeyUse) {
+        if self.key_body.none {
+            return;
+        }
         let e = unparen(e);
         match &e.kind {
             A::Cond { then, els, .. } => {
