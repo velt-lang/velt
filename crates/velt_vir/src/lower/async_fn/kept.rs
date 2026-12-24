@@ -85,7 +85,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// Starts the promise `v` of type `t`, kept as a value. One that can reject is watched for a
     /// rejection its owner has not claimed by the next microtask checkpoint, reported then as in Node.
+    ///
+    /// A program with a function type that returns a promise and no promise at all (an optional
+    /// `load?: () => Promise<T>` nobody gives) has no executor, and never gets here.
     pub(super) fn start_kept(&mut self, v: Operand, t: TyId) {
+        if !self.cx.executor_loaded() {
+            return;
+        }
         let drop = self.unclaimed_drop_fn(t);
         let start = match self.cx.promise_error(t) {
             Some(_) => Job::FutStartRejecting,
