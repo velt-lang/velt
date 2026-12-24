@@ -126,6 +126,7 @@ fn write_solved(cx: &mut Ctx, fns: &[DefId]) {
         let t = cx.fn_info(d).throws;
         cx.fn_info_mut(d).throws = solved(cx, t);
     }
+    cx.raise_trap_closures();
     let raised: Vec<_> = (cx.unit_sums.raised.throws.iter())
         .map(|(d, t)| (*d, *t))
         .collect();

@@ -28,6 +28,14 @@ function at(url: string): Locations {
 }
 
 describe("a registry server", () => {
+  it("is asked when its URL's scheme is in upper case", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(server.url.replace("http:", "HTTP:"));
+    await publish(makePackage("lib", "1.0.0"), loc);
+    expect((await readIndex(loc, "lib"))?.versions.length).toBe(1);
+    server.close();
+  });
+
   it("is published to, read, searched and yanked from", async () => {
     const server = await RegistryServer.start();
     const loc = at(`${server.url}/`);

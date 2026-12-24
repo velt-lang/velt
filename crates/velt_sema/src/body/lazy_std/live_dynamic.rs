@@ -103,11 +103,7 @@ impl Followed {
 /// The program's own code prints, throws or puts into an `any` values of the types `formats`: one
 /// that mentions a type parameter may be of any live type ([`Held::generic`]).
 pub(super) fn note_generic(cx: &mut Ctx, formats: &[TyId]) {
-    let generic = &mut cx.lazy.live.held.generic;
-    for &t in formats {
-        cx.ty
-            .visit(t, &mut |k| *generic |= matches!(k, TyKind::Param(_)));
-    }
+    cx.lazy.live.held.generic |= formats.iter().any(|&t| cx.ty.mentions_param(t));
 }
 
 /// The members of the unions, and the payloads of the enums, in a value that is printed, thrown

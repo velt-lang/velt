@@ -213,6 +213,7 @@ impl FnLower<'_, '_> {
         };
         let adapt = (wanted != own).then_some(wanted).flatten();
         let thunk = self.cx.func(Work::Thunk(ThunkKind::Env(adapt), def, targs));
+        self.cx.note_fn_value(def, thunk);
         let a = self.cx.closure_agg();
         self.rvalue_temp(
             Ty::Agg(a),
