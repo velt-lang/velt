@@ -359,12 +359,16 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   <yield-gen@N> = src (or GeneratorEmbed(src)); If { cond: GeneratorResume(<yield-gen@N>),
   then: [While { cond: YieldDelegate(<yield-gen@N>), body: [] }] } }`. Over a generator
   (a direct call, or a `Generator` value, which the loop holds as `GeneratorEmbed` holds a
-  call), the loop is wrapped in `Try { body, finally: [If { cond: GeneratorReturn(g) == 1,
-  then: [Return(None)] }] }`: closing the outer generator there closes `g` first and returns
-  where a `return` in `g`'s `finally` ended that close (`return(v)` through `any` then gives
-  `undefined`, as JavaScript's `yield*` passes on the delegate's result). Only in a program
-  that calls `return` through `any` (`Program::any_call_names`): elsewhere the loop is as above
-  (sema `delegate_close.rs` undoes the wrapper once every body is checked). With
+  call), the loop is wrapped in `Try { body, finally: [If { cond: GeneratorClosing(), then: [If {
+  cond: GeneratorReturn(g) == 1, then: [Return(None)] }] }] }`: closing the outer generator there
+  closes `g` first and returns where a `return` in `g`'s `finally` ended that close (`return(v)`
+  through `any` then gives `undefined`, as JavaScript's `yield*` passes on the delegate's
+  result). `g` may be held elsewhere: a drop of the outer generator closes it only with its last
+  reference. The wrapper stays in a program that calls `return` through `any`
+  (`Program::any_call_names`) or that has a `yield*` of a generator that is no direct call
+  (`Program::closes_delegates`): elsewhere the loop is as above (sema `delegate_close.rs` undoes
+  the wrapper once every body is checked). In a program with `closes_delegates`, leaving a loop
+  over an embedded generator closes it as `return()` does, not as a drop. With
   `Program::generator_throw`, a `Yield` or `yield*` inside a `try` with a `catch` may throw an
   `any` (what `throw()` passes in), and the catch types include it. No
   `finally` block of a generator contains a `Yield`, can throw, or contains a `Break` /
@@ -403,7 +407,8 @@ docs/internals/design/iteration.md §4)
 - The `AsyncGenerator` class's methods use `Intrinsic::AsyncGeneratorResume` (type
   `Promise<bool, E>`; only as the operand of `Await`, which rejects with `E`),
   `AsyncGeneratorValue` (`T`), `AsyncGeneratorReturn` (`Promise<void>`, or `Promise<bool>`:
-  true when a `return` in a `finally` ended the close; only under `Await`: the awaited close) and `AsyncGeneratorDispose` (the close without awaiting), each taking the
+  true when a `return` in a `finally` ended the close; only under `Await`: the awaited close) and `AsyncGeneratorDispose` (the close without awaiting, for its
+  drop: a body whose cleanup would `await` is cancelled, drops only), each taking the
   `AsyncGenerator<T, E>` operand `BorrowMut`.
 - `for await` has no HIR form of its own: over an async iterable sema emits the `for...of`
   protocol block with `Await(next())` and, in the `finally`, `Await(return())`. Over a direct
@@ -2608,6 +2613,12 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   `GeneratorResume(g)` returned true): yield `g`'s value; then resume `g` the way this generator is
   resumed (`next(value)` passes the value on, `throw(e)` throws `e` into `g` and, if `g` did not
   catch it, at the `yield*`, closing closes `g`). True when `g` yielded again.
+- `GeneratorDispose`: std only: `GeneratorReturn` for a drop, where `GeneratorClosing` is false.
+- `GeneratorClosing`: std only: `generatorClosing(): bool` — in a `finally` of a generator: true where
+  it runs because `return()` closes the generator, false where the generator is dropped, ended or
+  threw. For a generator that passes on another's values, which may be held elsewhere: `return()`
+  closes that one too, a drop doesn't. Also the condition of an `if` that is the body's first
+  statement, which an explicit close then runs for a generator that has not started.
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if
