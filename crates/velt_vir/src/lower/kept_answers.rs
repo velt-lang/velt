@@ -54,7 +54,7 @@
 //! - `iface_impls`, `lay.adapters`: from `hir::Program::impls`, which the interface check
 //!   compares.
 //! - `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
-//!   `anon`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
+//!   `anon`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
 //! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
 //!   compares with the declarations.

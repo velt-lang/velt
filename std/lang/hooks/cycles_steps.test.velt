@@ -1,0 +1,455 @@
+// velt/lang/hooks (tests): a collection in steps (cycles_steps.velt, cycles_group.velt) on
+// hand-built objects (cycles_test_objects.velt): what it frees with the program standing still,
+// what it must not free when the program changes the graph between any two steps, disposes,
+// objects freed or made meanwhile, holds, and a whole collection in the middle of one. Run by
+// `velt test std/`.
+import { describe, expect, it } from "velt/test";
+import { Set } from "velt/collections";
+import {
+  cycleCollectAll,
+  cycleHoldBegins,
+  cycleHoldEnds,
+  cycleSafepoint,
+  cycleStat,
+  cycleUntrack,
+} from "velt/lang/hooks/cycles";
+import { DUE, STATE } from "velt/lang/hooks/cycles_due";
+import { beginHold, endHold, heldOff } from "velt/lang/hooks/cycles_holds";
+import { setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
+import {
+  FIRST_THRESHOLD,
+  TS_HOLDS,
+  TS_RUN,
+  joins,
+  newSet,
+  ownSet,
+} from "velt/lang/hooks/cycles_roots";
+import { dropSet } from "velt/lang/hooks/cycles_walks";
+import { step } from "velt/lang/hooks/cycles_steps";
+import { ld, st64 } from "velt/lang/hooks/weak_mem";
+import {
+  clearsInDispose,
+  count,
+  disposed,
+  disposing,
+  field,
+  live,
+  newObj,
+  release,
+  retain,
+  setField,
+  setUp,
+} from "velt/lang/hooks/cycles_test_objects";
+
+/** A ring of `n` objects, of the type with a dispose if `d`; a reference to its first one. */
+function ring(n: i32, d: bool): usize {
+  const first = d ? disposing(0, 0, 0) : newObj(0, 0, 0);
+  let last = first;
+  for (let i = 1; i < n; i++) {
+    const o = d ? disposing(0, 0, 0) : newObj(0, 0, 0);
+    setField(last, 0, o);
+    last = o;
+  }
+  setField(last, 0, retain(first));
+  return first;
+}
+
+/** Makes `n` dead objects, each of which refers to itself: all of them join the set. */
+function selfish(n: i32): void {
+  for (let i = 0; i < n; i++) {
+    release(ring(1, false));
+  }
+}
+
+/** Runs a search to its end; its steps. */
+function runSteps(): i32 {
+  let n: i32 = 0;
+  while (step(ownSet(), true)) {
+    n++;
+  }
+  return n;
+}
+
+/** Pseudo-random numbers, the same at every run. */
+class Dice {
+  private x: u32;
+
+  constructor(seed: u32) {
+    this.x = seed;
+  }
+
+  /** One of 0..n. */
+  roll(n: usize): usize {
+    this.x = this.x.wrappingMul(1664525).wrappingAdd(1013904223);
+    return ((this.x >> 8) as usize) % n;
+  }
+}
+
+/** The objects reached from `roots`. */
+function reached(roots: usize[]): i64 {
+  const seen = new Set<usize>();
+  const todo: usize[] = [];
+  for (const r of roots) {
+    if (r !== 0) {
+      todo.push(r);
+    }
+  }
+  while (todo.length > 0) {
+    const o = todo.pop()!;
+    if (seen.has(o)) {
+      continue;
+    }
+    seen.add(o);
+    for (let i: usize = 0; i < 3; i++) {
+      const f = field(o, i);
+      if (f !== 0) {
+        todo.push(f);
+      }
+    }
+  }
+  return seen.size as i64;
+}
+
+/** One random change of the graph: a new object, a reference moved, copied or dropped. */
+function change(dice: Dice, roots: usize[]): void {
+  const at = dice.roll(roots.length as usize) as i32;
+  const from = roots[dice.roll(roots.length as usize) as i32];
+  const what = dice.roll(8);
+  if (what < 2) {
+    const o = what === 0 ? newObj(roots[at], 0, 0) : disposing(roots[at], 0, 0);
+    roots[at] = o;
+    return;
+  }
+  if (from === 0) {
+    return;
+  }
+  // An object a few references away from a root.
+  let o = from;
+  for (let k = dice.roll(4); k > 0; k--) {
+    const f = field(o, dice.roll(3));
+    o = f === 0 ? o : f;
+  }
+  if (what < 5) {
+    // Stored somewhere: rings come from this.
+    const to = roots[at];
+    if (to !== 0) {
+      setField(to, dice.roll(3), retain(o));
+    }
+  } else if (what === 5) {
+    setField(o, dice.roll(3), 0);
+  } else {
+    const old = roots[at];
+    roots[at] = what === 6 ? retain(o) : 0;
+    if (old !== 0) {
+      release(old);
+    }
+  }
+}
+
+describe("a collection in steps", () => {
+  it("frees dead rings of every size and keeps live ones", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    const kept: usize[] = [];
+    for (let i: i32 = 1; i < 300; i++) {
+      release(ring(i, i % 7 === 0));
+      kept.push(ring(i % 5 + 1, false));
+    }
+    const all = live() - before;
+    const steps = runSteps();
+    expect(steps > 100).toBe(true);
+    expect(live() - before).toBe(reached(kept));
+    expect(live() - before < all).toBe(true);
+    for (const o of kept) {
+      release(o);
+    }
+    runSteps();
+    expect(live() - before).toBe(0);
+  });
+
+  it("frees nothing the program can reach, whatever it changes between two steps", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    let wrong = 0;
+    let finished = 0;
+    for (let seed: u32 = 1; seed <= 60; seed++) {
+      const dice = new Dice(seed);
+      const roots: usize[] = [];
+      for (let i = 0; i < 24; i++) {
+        roots.push(ring(dice.roll(6) as i32 + 1, i % 3 === 0));
+      }
+      const each = dice.roll(12) + 1;
+      for (let k = 0; k < 400; k++) {
+        for (let c: usize = 0; c < each; c++) {
+          change(dice, roots);
+        }
+        if (!step(ownSet(), true)) {
+          finished++;
+        }
+        if (k % 20 === 0 && live() - before < reached(roots)) {
+          wrong++;
+        }
+        if (dice.roll(150) === 0) {
+          cycleCollectAll();
+          if (live() - before !== reached(roots)) {
+            wrong++;
+          }
+        }
+      }
+      // What a search left is found by the next one.
+      runSteps();
+      runSteps();
+      if (live() - before !== reached(roots)) {
+        wrong++;
+      }
+      for (const o of roots) {
+        if (o !== 0) {
+          release(o);
+        }
+      }
+      runSteps();
+      if (live() - before !== 0) {
+        wrong++;
+      }
+    }
+    expect(wrong).toBe(0);
+    expect(finished > 100).toBe(true);
+  });
+
+  it("keeps a ring the program gets back between two steps, at whichever step", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    for (let at = 0; at < 12; at++) {
+      // `holder` has the only reference to the ring from outside, itself dropped before.
+      const a = ring(100, true);
+      const ran = disposed();
+      const inside = field(field(a, 0), 0);
+      release(a);
+      for (let k = 0; k < at; k++) {
+        step(ownSet(), true);
+      }
+      const gone = live() - before === 0;
+      if (!gone) {
+        // As a weak reference would: a new reference from outside to a member.
+        retain(inside);
+        runSteps();
+        expect(live() - before).toBe(100);
+        expect(disposed() - ran).toBe(0);
+        release(inside);
+        runSteps();
+      }
+      runSteps();
+      expect(live() - before).toBe(0);
+      expect(disposed() - ran).toBe(100);
+    }
+  });
+
+  it("keeps an object with more references than a note counts", () => {
+    setUp();
+    cycleCollectAll();
+    for (const refs of [0x1_0000_0001, 0x1_0000_0000, 0x8000_0000] as u64[]) {
+      const before = live();
+      // A dropped ring holds one reference to it, the program all others.
+      const child = newObj(newObj(0, 0, 0), 0, 0);
+      const head = ring(3, false);
+      setField(head, 1, child);
+      st64(child - 8, refs);
+      release(head);
+      runSteps();
+      expect(live() - before).toBe(2);
+      expect(count(child)).toBe(refs - 1);
+      cycleUntrack(child);
+      st64(child - 8, 1);
+      release(child);
+      expect(live() - before).toBe(0);
+    }
+  });
+
+  it("runs disposes that change their group", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    const ran = disposed();
+    clearsInDispose(true);
+    for (let i: i32 = 1; i < 60; i++) {
+      release(ring(i, true));
+    }
+    runSteps();
+    clearsInDispose(false);
+    expect(live() - before).toBe(0);
+    expect(disposed() - ran).toBe(1770);
+  });
+
+  it("ends with a collection of the whole set", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    for (let at = 1; at < 20; at++) {
+      for (let i = 0; i < 40; i++) {
+        release(ring(5, false));
+      }
+      for (let k = 0; k < at; k++) {
+        step(ownSet(), true);
+      }
+      cycleCollectAll();
+      expect(ld(ownSet() + TS_RUN)).toBe(0);
+      expect(live() - before).toBe(0);
+    }
+  });
+
+  it("starts by itself only when the set grew enough", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    release(ring(3, false));
+    expect(step(ownSet(), false)).toBe(false);
+    expect(live() - before).toBe(3);
+    selfish(FIRST_THRESHOLD as i32);
+    expect(step(ownSet(), false)).toBe(true);
+    runSteps();
+    expect(live() - before).toBe(0);
+  });
+
+  it("holds off collections, and holds nest", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    const runs = cycleStat(0);
+    const outer = cycleHoldBegins(20_000);
+    const inner = cycleHoldBegins(20_000);
+    const n = (FIRST_THRESHOLD as i32) + 10;
+    const grow = (): void => {
+      selfish(n);
+      cycleSafepoint();
+    };
+    grow();
+    cycleHoldEnds(outer);
+    grow();
+    expect(cycleStat(0) - runs).toBe(0);
+    expect(live() - before).toBe((n * 2) as i64);
+    cycleHoldEnds(inner);
+    expect((STATE.get() & DUE) !== 0).toBe(true);
+    cycleSafepoint();
+    expect(live() - before).toBe(0);
+    // A hold gives way once the set grew by what it allows.
+    const short = cycleHoldBegins(20_000);
+    for (let i = 0; i < 8; i++) {
+      grow();
+    }
+    expect(live() - before < 25_000).toBe(true);
+    cycleHoldEnds(short);
+    cycleCollectAll();
+    expect(live() - before).toBe(0);
+    expect(joins(ownSet())).toBe(0);
+  });
+
+  it("keeps what each hold allows apart", () => {
+    setUp();
+    cycleCollectAll();
+    const runs = cycleStat(0);
+    const grow = (): void => {
+      selfish((FIRST_THRESHOLD as i32) + 10);
+      cycleSafepoint();
+    };
+    // Holds that allow less, over before or still on, don't cut the other one short.
+    const first = cycleHoldBegins(10);
+    const long = cycleHoldBegins(60_000);
+    cycleHoldEnds(cycleHoldBegins(10));
+    const less = cycleHoldBegins(10);
+    for (let i = 0; i < 10; i++) {
+      grow();
+    }
+    expect(cycleStat(0) - runs).toBe(0);
+    // One that allows more leaves nothing behind when it ends.
+    cycleHoldEnds(cycleHoldBegins(1_000_000_000));
+    for (let i = 0; i < 8; i++) {
+      grow();
+    }
+    expect(cycleStat(0) - runs > 0).toBe(true);
+    cycleHoldEnds(long);
+    cycleHoldEnds(less);
+    cycleHoldEnds(first);
+    cycleCollectAll();
+  });
+
+  it("keeps no record of a hold that ended", () => {
+    setUp();
+    const own = ownSet();
+    const holds = (): usize => {
+      let n: usize = 0;
+      for (let h = ld(own + TS_HOLDS); h !== 0; h = ld(h)) {
+        n++;
+      }
+      return n;
+    };
+    const none = holds();
+    for (let i = 0; i < 100; i++) {
+      cycleHoldEnds(cycleHoldBegins(1000));
+    }
+    expect(holds()).toBe(none);
+    // In another order than they began, too.
+    const a = cycleHoldBegins(1);
+    const b = cycleHoldBegins(2);
+    const c = cycleHoldBegins(3);
+    cycleHoldEnds(b);
+    cycleHoldEnds(a);
+    expect(holds()).toBe(none + 1);
+    cycleHoldEnds(c);
+    expect(holds()).toBe(none);
+    // Ended from elsewhere: gone when the next one begins.
+    const kept = cycleHoldBegins(1);
+    for (let i = 0; i < 100; i++) {
+      endHold(cycleHoldBegins(1000), 0);
+    }
+    expect(holds()).toBe(none + 2);
+    cycleHoldEnds(kept);
+    // Also when each ends only once the next one is on.
+    let last = cycleHoldBegins(1000);
+    for (let i = 0; i < 100; i++) {
+      const next = cycleHoldBegins(1000);
+      endHold(last, 0);
+      last = next;
+    }
+    expect(holds()).toBe(none + 2);
+    cycleHoldEnds(last);
+    cycleHoldEnds(cycleHoldBegins(1000));
+    expect(holds()).toBe(none);
+  });
+
+  it("ends a hold of another set, also when that set is gone", () => {
+    setUp();
+    cycleCollectAll();
+    const own = ownSet();
+    const there = newSet();
+    setOwnerSet(there);
+    const ended = cycleHoldBegins(1000);
+    const left = cycleHoldBegins(500);
+    expect(heldOff(there, 700)).toBe(true);
+    setOwnerSet(own);
+    const mine = cycleHoldBegins(1000);
+    cycleHoldEnds(ended);
+    expect(heldOff(own, 700)).toBe(true);
+    expect(heldOff(there, 700)).toBe(false);
+    expect(heldOff(there, 400)).toBe(true);
+    const last = beginHold(there, 100);
+    cycleHoldEnds(last);
+    dropSet(there);
+    // A hold that is still on keeps its record: no other one takes its place.
+    const others: usize[] = [];
+    for (let i = 0; i < 8; i++) {
+      others.push(cycleHoldBegins(2000));
+    }
+    expect(others.includes(left)).toBe(false);
+    cycleHoldEnds(left);
+    for (const h of others) {
+      expect(heldOff(own, 1500)).toBe(true);
+      cycleHoldEnds(h);
+    }
+    expect(heldOff(own, 1500)).toBe(false);
+    cycleHoldEnds(mine);
+    expect(heldOff(own, 700)).toBe(false);
+  });
+});

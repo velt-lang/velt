@@ -1,0 +1,110 @@
+// `x?.name` where tests of `x` left some members of its union: the member is read, through one
+// link and longer ones, for a variable, a parameter, a field and a module variable.
+
+interface Named {
+  name: string;
+  size?: number;
+  next?: Named | string;
+}
+class Dog {
+  constructor(readonly sound: string) {}
+  bark(times = 1): string {
+    return this.sound.repeat(times);
+  }
+}
+class Puppy extends Dog {
+  age = 1;
+}
+type Token = { kind: "num"; value: number } | { kind: "word"; text: string } | { kind: "end" };
+
+function nameOf(x: number | Named | undefined): string | number | undefined {
+  return typeof x === "number" ? x + 1 : x?.name;
+}
+
+function sizeOf(x: string | Named | null): number {
+  if (typeof x === "string") {
+    return x.length;
+  }
+  return x?.size ?? -1;
+}
+
+function barked(x: Dog | number | null): string {
+  if (typeof x === "number") {
+    return "number";
+  }
+  return x?.bark(2) ?? "nobody";
+}
+
+function either(x: Dog | Named | undefined): string {
+  if (x instanceof Dog) {
+    return x.bark();
+  }
+  return x?.name.toUpperCase() ?? "none";
+}
+
+function listed(x: string[] | Named | undefined): string | undefined {
+  if (!Array.isArray(x)) {
+    return x?.name.toUpperCase();
+  }
+  return x[0];
+}
+
+function called(x: (() => string) | Named | undefined): string {
+  if (typeof x === "function") {
+    return x();
+  }
+  return x?.name ?? "not there";
+}
+
+function pup(x: Dog | string | null): string {
+  return typeof x === "string" ? x : x instanceof Puppy ? "puppy " + x.age : (x?.bark() ?? "null");
+}
+
+function three(x: string | number | Named | undefined): string {
+  if (typeof x === "string") {
+    return x;
+  }
+  if (typeof x === "number") {
+    return x.toFixed(1);
+  }
+  return x?.name ?? "undefined";
+}
+
+function field(r: { inner: { a?: number | Named | null } }): string {
+  return typeof r.inner.a === "number" ? "number" : (r.inner.a?.name ?? "nothing");
+}
+
+function nextOf(n: Named | undefined): string {
+  const next = n?.next;
+  return typeof next === "string" ? next : (next?.name ?? "last");
+}
+
+function token(t: Token | undefined): string {
+  if (t?.kind === "end") {
+    return "end";
+  }
+  return t?.kind === "num" ? "num " + t.value : (t?.text ?? "no token");
+}
+
+let current: string | Named | null = null;
+function set(v: string | Named | null): string {
+  current = v;
+  return shown();
+}
+function shown(): string {
+  return typeof current === "string" ? current : (current?.name ?? "unset");
+}
+
+const n: Named = { name: "n", size: 3, next: { name: "m", next: "s" } };
+console.log(nameOf(1), nameOf(n), nameOf(undefined), sizeOf("four"), sizeOf(n), sizeOf(null));
+console.log(barked(new Dog("wuf")), barked(1), barked(null));
+console.log(either(new Dog("wuf")), either(n), either(undefined));
+console.log(listed(["a", "b"]), listed(n), listed(undefined));
+console.log(called(() => "called"), called(n), called(undefined));
+console.log(pup("text"), pup(new Dog("wuf")), pup(new Puppy("yip")), pup(null));
+console.log(three("s"), three(1), three(n), three(undefined));
+console.log([1, n, null, undefined].map((a) => field({ inner: { a } })));
+console.log(nextOf(n), nextOf({ name: "", next: "t" }), nextOf({ name: "" }), nextOf(undefined));
+const tokens: Token[] = [{ kind: "num", value: 1 }, { kind: "word", text: "w" }, { kind: "end" }];
+console.log(tokens.map(token), token(undefined));
+console.log(shown(), set("text"), set(n), set(null));
