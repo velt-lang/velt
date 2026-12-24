@@ -1,0 +1,307 @@
+//! The rounds a call's arguments are checked in (`super::args`): typed ones first, then literals
+//! that take a type from the context, then arrows, each binding type parameters for the next.
+
+use velt_syntax::ast;
+
+use super::args::{as_arrow, want_of, Callable};
+use super::native_handle_args::CCall;
+use super::ops::untyped;
+use super::tuple_rest_lit::{holds_literal, tuple_shaped};
+use super::widen_fresh::is_fresh;
+use crate::body::{FnCx, Want};
+use crate::hir::{self, PassMode, TyId, TyKind};
+
+impl FnCx<'_, '_> {
+    /// Check `args` (typed ones first, then context-typed literals, then arrows), binding
+    /// type parameters from each; results in parameter order. With `collect`, an iterable
+    /// passed for an array parameter is collected (`new Set(gen())`). A slot still unknown when an
+    /// argument is checked takes its type from `context` (inferred from the expected result).
+    pub(super) fn args_in_rounds(
+        &mut self,
+        c: &Callable,
+        slots: &mut [Option<TyId>],
+        context: &[Option<TyId>],
+        args: &[ast::Expr],
+        (collect, system, ret_core, c_fn): (bool, bool, Option<(usize, TyId)>, CCall),
+    ) -> Vec<hir::Expr> {
+        let order = self.arg_order(c, args, slots);
+        // Slots fixed before any argument (explicit type arguments, the receiver's).
+        let given: Vec<bool> = slots.iter().map(Option::is_some).collect();
+        // A type argument fixed already, or one with a bound, which an argument narrowed from
+        // `T | null` must meet as its payload (`checked_copies::inferred_from_arg`).
+        let fixed: Vec<bool> = (given.iter().enumerate())
+            .map(|(k, &g)| {
+                g || c.constraints.get(k).copied().flatten().is_some()
+                    || c.bounds.get(k).is_some_and(|b| !b.is_empty())
+            })
+            .collect();
+        self.annotations_before_literals(c, args, slots);
+        let mut out: Vec<Option<hir::Expr>> = (0..args.len()).map(|_| None).collect();
+        for i in order {
+            let p = &c.params[i];
+            if untyped(&args[i]) {
+                self.number_slot_from_callback(
+                    c,
+                    p.ty,
+                    slots,
+                    super::numbers::has_float_lit(&args[i]),
+                );
+                self.number_slot_from_context(p.ty, slots, context);
+            }
+            self.class_arg_slots((i, args), c, slots, &given);
+            // `{ handler: (rq: Ctx, n: number) => … }` for `Options<S, R>` (`object_arg_infer`).
+            self.infer_from_object_members(&args[i], p.ty, slots);
+            let absent = self.infer_from_elements(&args[i], p.ty, slots);
+            let mut known: Vec<Option<TyId>> =
+                slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            for k in absent {
+                known[k] = known[k].or(Some(self.cx.ty.never));
+            }
+            // A parameter of a type parameter that keeps literal keys (`K extends keyof T`)
+            // already fixed by an earlier key: this one adds to it (`"x" | "y"`), as in TS.
+            let keys = self
+                .literal_slot(p.ty, slots)
+                .filter(|&k| !given[k] && c.constraints.get(k).is_some_and(Option::is_some));
+            if let Some(k) = keys {
+                known[k] = None;
+            }
+            for k in self.infer_union_error(&args[i], p.ty, &known, slots) {
+                known[k] = slots[k];
+            }
+            self.fix_for_context_sensitive(c, &args[i], p.ty, slots, &mut known);
+            // `(rq, a: number) => …` for `(rq, ...args: A) => R`: `A = [number]` (`rest_tuple`).
+            self.rest_tuple_slot(&args[i], p.ty, &mut known);
+            let owned = p.mode == PassMode::Owned;
+            self.arrow_result_core((&args[i], p.ty, owned), ret_core, slots, &mut known);
+            let outer = self.cx.type_level.use_site.replace(args[i].span);
+            let open = self.cx.has_tuple_rest_field(p.ty) && tuple_shaped(&args[i]);
+            let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
+            let expected = self.cx.subst_known(p.ty, &known);
+            self.cx.type_level.open_rest = shut;
+            let expected = self.rest_form_target(c, i, expected, &args[i]);
+            self.cx.type_level.use_site = outer;
+            let expected = match keys {
+                Some(k) => {
+                    let mut open = slots.to_vec();
+                    open[k] = None;
+                    self.constraint_expected(c, &args[i], p.ty, expected, (&known, &open))
+                }
+                None => self.constraint_expected(c, &args[i], p.ty, expected, (&known, slots)),
+            };
+            let expected = self
+                .literal_key_array(c, p.ty, &args[i], slots, expected)
+                .unwrap_or(expected);
+            let mode = self.callback_mode(&args[i]);
+            let arrow = as_arrow(&args[i]);
+            let named = super::callback::is_name(&args[i]);
+            // An arrow (or a function's adapter) passed to the JS API (also where `cmp | null` is
+            // expected): what its parameters and result are in user code (`closure`,
+            // `returns::returned`).
+            let declared = self.cx.ty.core(p.ty).unwrap_or(p.ty);
+            self.std_callback = match self.cx.ty.kind(declared) {
+                // A callback declared to return an integer is the comparator of an `i64[]`
+                // (`xs.sort((a, b) => a - b)`, std/prelude/sort.velt): its parameters are the
+                // elements, not indexes, and stay integers in the body, so `a - b` is the `i64`
+                // the comparator returns, exact past 2^53 where a number is not (#3157).
+                TyKind::FnPtr { params, ret, .. } if c.js_api && (arrow.is_some() || named) => {
+                    let elements = self.cx.ty.is_int(*ret);
+                    Some(
+                        params
+                            .iter()
+                            .map(|t| !elements && self.cx.ty.is_int(*t))
+                            .collect(),
+                    )
+                }
+                _ => None,
+            };
+            let adapted = self.callback_adapter(&args[i], expected, mode);
+            // `xs.forEach(o.log)`: checked as the arrow it stands for.
+            let bound = match adapted {
+                None => self.method_value_arg(&args[i], expected),
+                Some(_) => None,
+            };
+            // A closure created for the parameter throws into its site (`throws::fn_flows`).
+            let site = self.param_site(p);
+            let outer_target = self.set_target(site);
+            let want = want_of(p.mode);
+            // An object or array literal holding a tuple for a spread still being inferred
+            // (`{ t: ["a", 1] }`): its members' expected types are made as it is checked.
+            let lit = open && holds_literal(&args[i]);
+            let shut = std::mem::replace(&mut self.cx.type_level.open_rest, lit || shut);
+            let handle_at =
+                (c_fn != CCall::No && self.is_c_ptr(p.ty)).then_some((args[i].span, c_fn));
+            let outer_handle = std::mem::replace(&mut self.c_handle_arg, handle_at);
+            // This call's again, after an earlier argument's calls (read by `system_args.rs`).
+            self.c_args = c_fn;
+            let view = system.then(|| self.system_view_arg(&args[i], p.ty, want));
+            let h = match (view.flatten(), adapted, bound, arrow) {
+                (Some(h), ..) => h,
+                (None, Some(h), _, _) => h,
+                (None, None, Some((a, fn_ty)), _) => self.bound_closure(&a, fn_ty, Some(owned)),
+                (None, None, None, Some(a))
+                    if matches!(self.cx.ty.kind(expected), TyKind::FnPtr { .. }) =>
+                {
+                    self.arrow_arg(a, expected, owned)
+                }
+                _ => match &super::method_value::strip_parens(&args[i]).kind {
+                    // `f(k!)` for a borrowed parameter: `k` stays (`non_null_arg`).
+                    ast::ExprKind::NonNull(inner) if want_of(p.mode) == Want::Borrow => {
+                        self.non_null_arg(inner, Some(expected), args[i].span)
+                    }
+                    // A value of a type parameter may be passed as it is (`checked_copies`).
+                    _ => {
+                        self.param_arg(&args[i], (p.ty, c.ret), (&fixed, context), (expected, want))
+                    }
+                },
+            };
+            self.c_handle_arg = outer_handle;
+            self.cx.type_level.open_rest = shut;
+            self.set_target(outer_target);
+            self.std_callback = None;
+            let h = match collect {
+                true => self.collected_arg(h, p.ty),
+                false => h,
+            };
+            if let Some(k) = keys {
+                self.add_literal_key(k, h.ty, slots);
+            }
+            let given_ty = self.narrowed_union_ty(&h);
+            let candidate = self.widened_candidate(c, &args[i], p.ty, given_ty);
+            self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
+            self.match_arg(p.ty, candidate, slots);
+            self.any_arg_error_slot(p.ty, h.ty, slots);
+            self.f32_beside.extend(self.f32_places(&h));
+            self.infer_from_generic(p.ty, given_ty, slots);
+            self.never_element(p.ty, h.ty, slots);
+            let explicit = |k: u32| given.get(k as usize).copied().unwrap_or(true);
+            if !matches!(self.cx.ty.kind(p.ty), TyKind::Param(k) if explicit(*k)) {
+                self.never_fn_slot(p.ty, h.ty, slots);
+            }
+            out[i] = Some(h);
+        }
+        for (p, h) in c.params.iter().zip(&out) {
+            if let Some(h) = h {
+                self.never_promise_slot(p.ty, h.ty, slots);
+            }
+        }
+        out.into_iter()
+            .map(|h| h.expect("ICE: arg checked"))
+            .collect()
+    }
+
+    /// Slots the arguments fixed to a type narrower than the expected result's take the expected
+    /// type when the result would not convert otherwise and every argument converts to it:
+    /// `const ns: Named[] = wrap(new C())` instantiates `T = Named` (#268).
+    pub(super) fn prefer_context(
+        &mut self,
+        c: &Callable,
+        slots: &mut [Option<TyId>],
+        context: &[Option<TyId>],
+        args: &[hir::Expr],
+        exp: TyId,
+    ) {
+        let ret = self.cx.subst_known(c.ret, slots);
+        if self.converts_to(ret, exp) {
+            return;
+        }
+        let mut wider = slots.to_vec();
+        for (k, (s, ctx)) in slots.iter().zip(context).enumerate() {
+            let (Some(at), Some(ct)) = (*s, *ctx) else {
+                continue;
+            };
+            let unbounded = c.bounds.get(k).is_none_or(|b| b.is_empty());
+            // An integer slot may become a float one: the arguments are checked below.
+            let converts =
+                self.converts_to(at, ct) || (self.cx.ty.is_int(at) && self.float_core(ct));
+            if at != ct && unbounded && !self.cx.ty.has_error(ct) && converts {
+                wider[k] = Some(ct);
+            }
+        }
+        if wider == slots {
+            return;
+        }
+        for (h, p) in args.iter().zip(&c.params) {
+            let target = self.cx.subst_known(p.ty, &wider);
+            let number = self.exact_in_number(h.ty) && self.float_core(target);
+            if !self.converts_to(h.ty, target)
+                && !number
+                && !(is_fresh(h) && self.widens(h.ty, target))
+            {
+                return;
+            }
+        }
+        slots.copy_from_slice(&wider);
+    }
+
+    /// Is `t` a float type, or one with `null` (`(number | null)[]` expected from `wrap(1)`: a
+    /// JS number argument converts)?
+    fn float_core(&self, t: TyId) -> bool {
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        self.cx.ty.is_float(t)
+    }
+
+    /// An untyped number argument (`0` in `xs.reduce((a, x) => a + x, 0)`) whose parameter is
+    /// a still unknown slot `S`: when a callback parameter also has `S` next to a known number
+    /// type, `S` is that type (`usize` for a `usize[]`), which is what TS's single `number`
+    /// gives; otherwise the literal's default type decides as usual. A `float` literal (`0.0`)
+    /// only takes a float type: `shapes.reduce((acc, s) => acc + area(s), 0.0)` must not take
+    /// the callback's `i: i64` index for the accumulator.
+    fn number_slot_from_callback(
+        &mut self,
+        c: &Callable,
+        pty: TyId,
+        slots: &mut [Option<TyId>],
+        float: bool,
+    ) {
+        let TyKind::Param(s) = *self.cx.ty.kind(pty) else {
+            return;
+        };
+        if slots.get(s as usize).is_none_or(|x| x.is_some()) {
+            return;
+        }
+        for q in &c.params {
+            let TyKind::FnPtr { params, .. } = self.cx.ty.kind(q.ty).clone() else {
+                continue;
+            };
+            if !params.contains(&pty) {
+                continue;
+            }
+            // An integer the JS API declares (a callback's index) is a number in user code.
+            let params: Vec<TyId> = params
+                .into_iter()
+                .filter(|t| !(c.js_api && self.cx.ty.is_int(*t)))
+                .collect();
+            let known: Vec<TyId> = params
+                .iter()
+                .map(|t| self.cx.subst_known(*t, slots))
+                .collect();
+            let known = known.into_iter().find(|t| {
+                *t != pty && self.cx.ty.is_numeric(*t) && (!float || self.cx.ty.is_float(*t))
+            });
+            if let Some(n) = known {
+                slots[s as usize] = Some(n);
+                return;
+            }
+        }
+    }
+
+    /// An untyped number argument whose parameter is a still unknown slot `S` that the expected
+    /// result fixes to a number type: `S` is that type (`const x: f64 = id(2)` passes `2.0`)
+    /// instead of the literal's default.
+    fn number_slot_from_context(
+        &self,
+        pty: TyId,
+        slots: &mut [Option<TyId>],
+        context: &[Option<TyId>],
+    ) {
+        let TyKind::Param(s) = *self.cx.ty.kind(pty) else {
+            return;
+        };
+        let s = s as usize;
+        if let (Some(None), Some(Some(t))) = (slots.get(s), context.get(s)) {
+            if self.cx.ty.is_numeric(*t) {
+                slots[s] = Some(*t);
+            }
+        }
+    }
+}
