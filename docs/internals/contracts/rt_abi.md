@@ -1365,6 +1365,12 @@ made part by part, in the order the literal adds the keys: `extraSpread()`, then
 source that has kept keys. A kept key that the new type declares and no later part gives a value
 (`extraClaims(e, key)`, asked once the object is made) gives the field its value, `extraClaim(e,
 key)`, converted as `v as X` converts an `any`: a catchable `TypeError` where it doesn't fit.
+Where no value of the literal runs code of the program (`SpreadLit::quiet`), the object is made as one
+without kept keys, and the sources' hidden fields are looked at last, or-ed in one test: an object
+that gets none costs that test. In a literal whose optional fields are set after it
+(`SpreadLit::finished_later`), `Intrinsic::SpreadClaims(x, fields...)` is the end of the object.
+The drop of the hidden field is out of line (`Glue::ExtrasDrop`) and counts its own depth, so the drop
+of an object without kept keys is that of a type that keeps none, and a test.
 
 The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
 type written on one is not seen on the other. So a member of the source's that uses `this` could

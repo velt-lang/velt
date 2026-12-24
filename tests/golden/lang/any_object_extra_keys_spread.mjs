@@ -118,6 +118,62 @@ function defaults() {
         console.log(timeout, names);
     }
 }
+const some = ()=>({
+        retries: 2,
+        name: "n",
+        names: [
+            "a"
+        ],
+        more: 1
+    });
+function optional() {
+    const opts = some();
+    const base = {
+        retries: 1,
+        name: "d",
+        names: [
+            "z"
+        ]
+    };
+    const m = {
+        ...base,
+        ...opts
+    };
+    m.names.push("c");
+    console.log(m, m.name + "!", base, Object.keys(m));
+    const last = {
+        name: "last"
+    };
+    console.log({
+        ...base,
+        ...opts,
+        ...last
+    }, {
+        ...opts,
+        ...base
+    }, {
+        ...last,
+        ...opts,
+        name: "k"
+    });
+    let cur = {};
+    for (const o of [
+        opts,
+        {
+            retries: 7
+        },
+        opts
+    ]){
+        cur = {
+            ...cur,
+            ...o,
+            ...{
+                retries: 9
+            }
+        };
+        console.log(cur, "name" in cur);
+    }
+}
 function apart() {
     const t = src();
     const s = {
@@ -168,6 +224,7 @@ spreads();
 rests();
 missing();
 defaults();
+optional();
 apart();
 let cur = src();
 for(let i = 0; i < 3; i++){

@@ -731,6 +731,10 @@ pub enum Intrinsic {
     /// cannot hold one. A test of a bit, so a plain value keeps its own code path.
     IsTypedProxy,
     KeptKey, // `(x: borrow T, k: string, else?: bool) -> bool`: is `k` one of them, else `else`?
+    /// `(x: borrow mut T, i: integer literal...)`, after the fields of the spread literal `x` that are
+    /// set after it, one that takes kept keys (#5360): the object is given them where the literal is
+    /// `SpreadLit::quiet`, and each field `i` that such a key is the value of its value.
+    SpreadClaims,
     KeepsKeys, // `(x: borrow T) -> bool` (`keepsKeys`): has object `x` keys `T` lacks (#5360)?
     /// `(x: borrow T) -> u64`: the identity of the value `x` (velt/reflect `identity`): the address
     /// of a class object, a boxed value or an array, the data pointer of an `any` that holds an
