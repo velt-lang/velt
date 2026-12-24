@@ -30,7 +30,7 @@ use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminato
 impl Cx<'_> {
     /// `{ result: Result<T, E2>, inner: ptr, polled: u8 }` state of the wrapper producing
     /// promise type `to`.
-    fn widen_agg(&mut self, to: TyId) -> AggId {
+    pub(in crate::lower) fn widen_agg(&mut self, to: TyId) -> AggId {
         crate::lower::record::answer("widen", to, || self.find_widen_agg(to))
     }
 

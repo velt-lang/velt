@@ -158,14 +158,16 @@ impl Cx<'_> {
             return false;
         }
         match self.kind(ty) {
-            TyKind::Adt(d, _) if self.is_class(ty) => {
-                let root = self.class_root(d);
-                crate::lower::record::answer("cycle_class", root, || {
-                    (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
-                })
-            }
+            TyKind::Adt(d, _) if self.is_class(ty) => self.cycle_root(self.class_root(d)),
             _ => false,
         }
+    }
+
+    /// [`Self::cycle_class`] of the hierarchy whose root is `root`.
+    pub(in crate::lower) fn cycle_root(&self, root: DefId) -> bool {
+        crate::lower::record::answer("cycle_class", root, || {
+            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+        })
     }
 }
 

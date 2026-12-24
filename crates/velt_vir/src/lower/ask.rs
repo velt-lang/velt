@@ -13,7 +13,8 @@ use std::hash::Hash;
 
 use rustc_hash::FxHashSet;
 
-use super::record::{self, Say};
+use super::keep::Unsay;
+use super::record::{self, Said, Say};
 
 /// One fact of the whole program.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -182,5 +183,66 @@ impl<T: Eq + Hash + Debug> Debug for Set<T> {
 impl<T: Ord + Debug> Debug for Sorted<T> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+/// A field of the counted types, asked again by what record.rs noted (again.rs).
+pub(super) trait Field {
+    /// Its answer about `of`; `None` when it has none for that.
+    fn ask(&self, of: &Said) -> Option<Said>;
+}
+
+/// What a [`Known`] answers.
+pub(super) trait Fact {
+    fn ask(&self, of: &Said) -> Option<Said>;
+}
+
+macro_rules! plain_facts {
+    ($($t:ty)*) => {$(
+        impl Fact for $t {
+            fn ask(&self, of: &Said) -> Option<Said> {
+                <()>::unsay(of).map(|()| self.say())
+            }
+        }
+    )*};
+}
+plain_facts! { bool Option<velt_sema::hir::TyId> Option<velt_sema::hir::DefId> }
+
+impl<K: Eq + Hash + Unsay, V: Say> Fact for rustc_hash::FxHashMap<K, V> {
+    fn ask(&self, of: &Said) -> Option<Said> {
+        Some(self.get(&K::unsay(of)?).say())
+    }
+}
+
+/// A list is only read whole.
+impl<T> Fact for Vec<T> {
+    fn ask(&self, _: &Said) -> Option<Said> {
+        None
+    }
+}
+
+impl<T: Fact> Field for Known<T> {
+    fn ask(&self, of: &Said) -> Option<Said> {
+        self.0.ask(of)
+    }
+}
+
+/// `has` of the element `of` names, or whether there is `none`.
+pub(super) fn ask_set<T: Unsay>(of: &Said, none: bool, has: impl Fn(&T) -> bool) -> Option<Said> {
+    match <()>::unsay(of) {
+        Some(()) => Some(none.say()),
+        None => Some(has(&T::unsay(of)?).say()),
+    }
+}
+
+impl<T: Eq + Hash + Unsay> Field for Set<T> {
+    fn ask(&self, of: &Said) -> Option<Said> {
+        ask_set(of, self.0.is_empty(), |t| self.0.contains(t))
+    }
+}
+
+impl<T: Ord + Unsay> Field for Sorted<T> {
+    fn ask(&self, of: &Said) -> Option<Said> {
+        ask_set(of, self.0.is_empty(), |t| self.0.contains(t))
     }
 }
