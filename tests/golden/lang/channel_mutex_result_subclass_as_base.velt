@@ -85,7 +85,7 @@ async function main(): Promise<void> throws ChannelClosed {
   ch.close();
   console.log(await c, busy, xs.length);
 
-  const r = await spawn(make(xs));
+  const r = await spawn(make(xs.slice()));
   r.poke();
   console.log(r.go(), xs.length);
 

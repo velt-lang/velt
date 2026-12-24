@@ -309,6 +309,11 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
         E::Local(l, _) => taint.get(l).copied(),
         E::Closure(k) => returned_by(cx, *k, taint, memo),
         E::Lit(_) | E::Global(_) | E::FnRef(..) => None,
+        // A task's result is its own, or a copy.
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Spawn | Intrinsic::SpawnHandled),
+            ..
+        } if memo.exact => None,
         E::Block(b) => b.value.as_deref().and_then(|v| reaches(cx, v, taint, memo)),
         // A conversion keeps the value: a new value converted to an `any` or an interface
         // (`f(ctx)` through `any`) is still the request's own.
@@ -369,7 +374,17 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
             if memo.exact && !can_hold(cx, e.ty, r.ty, memo) && !is_part(cx, e.ty, r.ty, memo) {
                 return None;
             }
-            Some((r, !fresh(cx, e, memo) && is_part(cx, e.ty, r.ty, memo)))
+            let new = fresh(cx, e, memo);
+            // A copy of numbers or strings holds nothing of the array it was made of.
+            let elem = match *cx.ty.kind(e.ty) {
+                TyKind::Array(x) => Some(x),
+                _ => None,
+            };
+            let flat = elem.is_some_and(|x| plain(cx, x));
+            if memo.exact && new && flat {
+                return None;
+            }
+            Some((r, !new && is_part(cx, e.ty, r.ty, memo)))
         }
     }
 }
@@ -562,6 +577,9 @@ pub(super) fn is_part(cx: &mut Ctx, t: TyId, root: TyId, memo: &mut Memo) -> boo
     }
     let t = cx.ty.promise_payload(t).unwrap_or(t);
     let t = cx.ty.opt_payload(t).unwrap_or(t);
+    if plain(cx, t) {
+        return false;
+    }
     let held = held_types(cx, root, memo);
     held.contains(&t) || cx.ty.opt_payload(root) == Some(t) || cx.dynamic(root).is_some()
 }

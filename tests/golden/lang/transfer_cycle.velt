@@ -79,8 +79,10 @@ async function main() {
   const b = new N(2);
   a.next = b;
   b.next = a;
+  // Kept as `any`: a task's change to a value read afterwards is an error (#2014).
+  const ring: any[] = [a];
   await spawn(walk(a));
-  console.log(a.next?.v, a.next?.next === a);
+  console.log(ring[0].next?.v, ring[0].next?.next === ring[0]);
 
   const c = new N(3);
   c.next = c;
@@ -96,12 +98,13 @@ async function main() {
   e.next = d;
   console.log(await spawn(held(new Holder(d))));
 
-  const s = new Shelf(new Derived(a));
+  const s = new Shelf(new Derived(ring[0] as N));
   console.log(await spawn(viaBase(s)), s.b.loops());
 
   const f = loops;
-  console.log(await spawn(f(a)));
+  console.log(await spawn(f(ring[0] as N)));
 
-  const g = async (): Promise<boolean> => a.next?.next === a;
+  const n = ring[0] as N;
+  const g = async (): Promise<boolean> => n.next?.next === n;
   console.log(await spawn(g()), await g());
 }

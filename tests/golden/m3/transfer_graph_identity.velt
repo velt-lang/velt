@@ -62,9 +62,10 @@ async function main() {
   r3.next = bag.ring;
   bag.handle.parts.push(one);
   bag.handle.parts.push(one);
-  const keep = bag;
-  for (let i = 0; i < 3; i++) {
-    console.log(await spawn(look(keep)));
+  // Kept as `any`: a task's change to a value read afterwards is an error.
+  const keep: any[] = [bag], node: any[] = [one];
+  for (const b of [bag, bag, bag]) {
+    console.log(await spawn(look(b)));
   }
-  console.log(`sender ${one.v} ${keep.pair.a === keep.again}`);
+  console.log(`sender ${node[0].v} ${keep[0].pair.a === keep[0].again}`);
 }

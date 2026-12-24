@@ -64,6 +64,7 @@ mod labels;
 mod leftovers;
 mod module_installs;
 mod reach;
+mod readers;
 mod record;
 mod reports;
 mod rest_branches;

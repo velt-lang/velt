@@ -1,0 +1,114 @@
+// A change a spawned call makes to a value the program uses afterwards is made to the task's copy
+// and lost, where Node keeps it: an error naming the field (#2014).
+class C {
+  n = 0;
+  xs: number[] = [];
+  add(k: number): void {
+    this.n += k;
+  }
+  async load(): Promise<void> {
+    this.xs.push(1);
+  }
+}
+
+async function work(c: C): Promise<void> {
+  c.n += 1;
+}
+
+async function first(cs: C[]): Promise<void> {
+  cs[0].n = 1;
+}
+
+async function run(done: () => void): Promise<void> {
+  done();
+}
+
+// Judged where it is called.
+function start(c: C): Promise<void> {
+  return spawn(work(c));
+}
+
+function later(f: () => Promise<void>): Promise<void> {
+  return spawn(f());
+}
+
+async function main(): Promise<void> {
+  const argument = new C();
+  await spawn(work(argument));
+  console.log(argument.n);
+
+  const receiver = new C();
+  await spawn(receiver.load());
+  console.log(receiver.xs.length);
+
+  const captured = new C();
+  await spawn(async () => {
+    captured.add(1);
+  });
+  console.log(captured.n);
+
+  const element = new C();
+  const list = [element];
+  await spawn(first(list));
+  console.log(element.n);
+
+  const entry = new C();
+  const map = new Map<string, C>([["a", entry]]);
+  await spawn(async () => {
+    map.get("a")!.n = 1;
+  });
+  console.log(entry.n);
+
+  const wrapped = new C();
+  await start(wrapped);
+  console.log(wrapped.n);
+
+  const passed = new C();
+  await later(() => work(passed));
+  console.log(passed.n);
+
+  const plain = new C();
+  const go = () => work(plain);
+  await spawn(go());
+  console.log(plain.n);
+
+  const called = new C();
+  await spawn(
+    run(() => {
+      called.n = 1;
+    }),
+  );
+  console.log(called.n);
+
+  // Two tasks, each with a copy of its own.
+  const both = new C();
+  for (let i = 0; i < 2; i++) {
+    await spawn(work(both));
+  }
+
+  // By another name.
+  const renamed = new C();
+  const other = renamed;
+  await spawn(work(renamed));
+  console.log(other.n);
+
+  // Read out of what holds it.
+  const held = new C();
+  const holder = { c: held, name: "h" };
+  await spawn(work(held));
+  console.log(holder.c.n);
+
+  const all: C[] = [];
+  for (let i = 0; i < 2; i++) {
+    const one = new C();
+    all.push(one);
+    await spawn(work(one));
+  }
+  console.log(all.map((c) => c.n));
+
+  const jobs = [new C(), new C()];
+  await Promise.all(jobs.map((j) => spawn(work(j))));
+  console.log(jobs[0].n);
+}
+
+main();

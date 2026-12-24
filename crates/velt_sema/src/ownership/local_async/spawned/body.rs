@@ -1,6 +1,7 @@
-//! What the check of spawned calls ([`super`]) reads of a body: whether a value is used after a
-//! call, the calls that hand something to a task, and what a local is made with.
+//! What the check of spawned calls ([`super`]) looks for in a body: the `spawn`s, the calls that
+//! hand something to a task, and what a local is made with.
 
+use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
@@ -47,119 +48,18 @@ pub(super) fn read_elsewhere(cx: &Ctx, f: &FnDef, g: DefId, at: Span) -> bool {
     r.2
 }
 
-/// Is local `l` used after the call at `at`: later in the body, or by the loop around the call,
-/// when it was made outside of that?
-pub(super) fn used_after(cx: &Ctx, f: &FnDef, l: LocalId, at: Span) -> bool {
-    let mut u = Uses {
-        cx,
-        l,
-        at,
-        inside: 0,
-        passed: false,
-        used: false,
-        looped: false,
-    };
-    walk::block(&f.body.block, &mut u);
-    u.used || u.looped
-}
-
-struct Uses<'a, 'c> {
-    cx: &'a Ctx<'c>,
-    l: LocalId,
-    at: Span,
-    /// The expressions of the call itself still to come: they are walked after it.
-    inside: usize,
-    passed: bool,
-    used: bool,
-    looped: bool,
-}
-
-impl Visit for Uses<'_, '_> {
-    fn stmt(&mut self, s: &Stmt) {
-        if matches!(s.kind, S::While { .. } | S::ForOf { .. }) {
-            let mut seen = InLoop {
-                l: self.l,
-                at: self.at,
-                call: false,
-                made: false,
-            };
-            match &s.kind {
-                S::While { body, .. } => walk::block(body, &mut seen),
-                S::ForOf {
-                    binding: pat, body, ..
-                } => {
-                    let mut own = vec![];
-                    pattern_locals(pat, &mut own);
-                    seen.made = own.contains(&self.l);
-                    walk::block(body, &mut seen);
-                }
-                _ => {}
-            }
-            self.looped |= seen.call && !seen.made;
-        }
-    }
-
-    fn expr(&mut self, e: &Expr) {
-        if self.inside > 0 {
-            self.inside -= 1;
-            return;
-        }
-        if e.span == self.at && is_call(e) && !self.passed {
-            let mut n = Count(0);
-            walk::expr(e, &mut n);
-            self.inside = n.0 - 1;
-            self.passed = true;
-            return;
-        }
-        if !self.passed {
-            return;
-        }
-        match &e.kind {
-            E::Local(x, _) => self.used |= *x == self.l,
-            E::Closure(k) => {
-                if let Some(Def::Fn(k)) = &self.cx.defs[k.0 as usize] {
-                    self.used |= k.captures.iter().any(|c| c.outer == self.l);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn is_call(e: &Expr) -> bool {
-    matches!(e.kind, E::Call { .. })
-}
-
-struct Count(usize);
-
-impl Visit for Count {
-    fn expr(&mut self, _: &Expr) {
-        self.0 += 1;
-    }
-}
-
-/// Whether a loop's body has the call at `at`, and declares `l`.
-struct InLoop {
-    l: LocalId,
-    at: Span,
-    call: bool,
-    made: bool,
-}
-
-impl Visit for InLoop {
-    fn stmt(&mut self, s: &Stmt) {
-        let mut own = vec![];
-        declared(s, &mut own);
-        self.made |= own.contains(&self.l);
-    }
-
-    fn expr(&mut self, e: &Expr) {
-        self.call |= e.span == self.at && is_call(e);
-    }
+/// How a value is used after a call ([`super::uses::Uses::after`]).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Used {
+    After,
+    /// Out of what holds it ([`super::uses::Uses::through`]).
+    Through,
+    /// Only by the next turn of the loop, which gives it to another task.
+    NextTurn,
 }
 
 /// The locals statement `s` declares.
-fn declared(s: &Stmt, out: &mut Vec<LocalId>) {
+pub(super) fn declared(s: &Stmt, out: &mut Vec<LocalId>) {
     match &s.kind {
         S::Let { local, .. } => out.push(*local),
         S::LetPat { pat, .. } | S::ForOf { binding: pat, .. } => pattern_locals(pat, out),
@@ -169,15 +69,6 @@ fn declared(s: &Stmt, out: &mut Vec<LocalId>) {
 
 fn pattern_locals(p: &Pat, out: &mut Vec<LocalId>) {
     out.extend(bindings(p));
-}
-
-/// The locals a body declares, in order.
-pub(super) struct Lets<'a>(pub &'a mut Vec<LocalId>);
-
-impl Visit for Lets<'_> {
-    fn stmt(&mut self, s: &Stmt) {
-        declared(s, self.0);
-    }
 }
 
 /// What local `.0` is declared with.
@@ -230,6 +121,24 @@ impl Visit for Spawns<'_> {
             if let Some(p) = args.first() {
                 self.0.push((p.clone(), e.span));
             }
+        }
+    }
+}
+
+/// The functions a body calls by name, and the closures it makes.
+pub(super) struct Called<'a>(pub &'a mut FxHashSet<DefId>);
+
+impl Visit for Called<'_> {
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            E::Call {
+                callee: Callee::Def(d, _),
+                ..
+            }
+            | E::Closure(d) => {
+                self.0.insert(*d);
+            }
+            _ => {}
         }
     }
 }

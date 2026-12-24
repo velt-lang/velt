@@ -17,13 +17,19 @@ async function main() {
     b.n += 1;
     return b.n;
   };
-  const tasks: Promise<i64>[] = [];
+  // Kept as `any`: a task's change to a value read afterwards is an error (#2014).
+  const kept: any[] = [b], left: any[] = [f];
+  const fs: (() => i64)[] = [];
   for (let i = 0; i < 20; i++) {
-    tasks.push(spawn(run(f)));
+    fs.push(f);
+  }
+  const tasks: Promise<i64>[] = [];
+  for (const g of fs) {
+    tasks.push(spawn(run(g)));
   }
   let sum = 0;
   for (const v of await Promise.all(tasks)) {
     sum += v;
   }
-  console.log(sum, b.n, f());
+  console.log(sum, kept[0].n, left[0]());
 }

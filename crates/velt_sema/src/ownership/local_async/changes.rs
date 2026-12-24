@@ -28,7 +28,7 @@
 //! `shared` value, an `Atomic` or a `Mutex` holds (changed in place for every thread); a captured
 //! resource without `clone()` (the call shares it with the callback); a few library methods that
 //! take their receiver mutably only to fill a cache while reading or to keep a cursor that each
-//! copy may keep for itself ([`READERS`]: `Headers.get`, `RegExp.test`, …); a call through a
+//! copy may keep for itself (`readers.rs`: `Headers.get`, `RegExp.test`, …); a call through a
 //! function value (its callee is not known here: a callback stored in a captured object that
 //! assigns what *it* captured is reported by `super::callbacks`); and a parameter the callee
 //! assigns before changing it (`o = o.clone(); o.n++`).
@@ -47,6 +47,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use super::change_messages::{report, text, written_call};
 use super::events::{Event, Events};
 use super::reach::{constructor, plain, reached_locals, reaches};
+use super::readers::reader;
 use super::record::writer;
 use super::targets::{any_apply_skip, Read};
 use super::worker_callbacks::{named_fn, only_stores};
@@ -54,38 +55,6 @@ use super::worker_uses::shared;
 
 /// Bodies deeper than this are not followed.
 const MAX_DEPTH: u32 = 48;
-
-/// Library methods that take their receiver mutably without changing what a program reads of
-/// it: a cache filled while reading (`Headers`, `URLSearchParams`), or a cursor each copy may
-/// keep for itself (`RegExp.lastIndex`, a `TextDecoder`'s pending bytes). `(class, methods)`.
-const READERS: &[(&str, &[&str])] = &[
-    (
-        "Headers",
-        &[
-            "get",
-            "has",
-            "getSetCookie",
-            "forEach",
-            "entries",
-            "keys",
-            "values",
-            "toString",
-        ],
-    ),
-    (
-        "URLSearchParams",
-        &[
-            "get", "getAll", "has", "forEach", "entries", "keys", "values", "toString", "size",
-        ],
-    ),
-    ("URL", &["toString", "toJSON"]),
-    ("RegExp", &["test", "exec", "toString"]),
-    ("TextDecoder", &["decode"]),
-];
-
-/// The words of the compiler's symbols (std/lang/hooks/keys.velt) whose methods change their
-/// receiver: `[recordDelete]`, `[recordSetKeyed]`, `[recordExtend]`, `[proxyDefineProperty]`, ….
-const SYMBOL_WRITERS: &[&str] = &["Delete", "Set", "Extend", "Define", "Put", "MarkNullProto"];
 
 /// Report the changes the recorded crossing callbacks make to what they captured (module
 /// docs). Runs after `infer_modes`.
@@ -668,30 +637,6 @@ fn follow(
         }
     }
     first
-}
-
-/// Is function `d` one of the library's [`READERS`], or a step of a loop over a collection?
-fn reader(cx: &Ctx, d: DefId) -> bool {
-    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-        return false;
-    };
-    // A method named by a symbol of the compiler's (`[mapAdvance]`, how a `for…of` loop steps
-    // through a collection) only reads it, but for the record's and proxy's writers
-    // (`[recordDelete]` of `delete r[k]`, `[recordSet]`, `[proxySet]`, …).
-    if let Some((_, symbol)) = f.name.split_once("Symbol(") {
-        return !SYMBOL_WRITERS.iter().any(|w| symbol.contains(w));
-    }
-    if f.name.contains('\u{FFFF}') {
-        return true;
-    }
-    let name = f.name.rsplit("::").next().unwrap_or(&f.name);
-    let Some((class, method)) = name.rsplit_once('.') else {
-        return false;
-    };
-    let class = class.split('<').next().unwrap_or(class);
-    READERS
-        .iter()
-        .any(|(c, ms)| *c == class && ms.contains(&method))
 }
 
 /// Does the function `d` change what its parameter `i` (`this` first) reaches, given an argument

@@ -41,6 +41,9 @@ async function use(p: P): Promise<string> {
 }
 const s: any = { a: 1, b: "for a task, on the heap" };
 const sent: P = s;
+// Both kept as `any`: a task's change to a variable used afterwards is an error.
+const source: any[] = [s];
+const kept: any[] = [sent];
 const job = spawn(use(sent));
-s.b = "changed here";
-console.log(await job, s.b, back(sent).b);
+source[0].b = "changed here";
+console.log(await job, source[0].b, back(kept[0] as P).b);

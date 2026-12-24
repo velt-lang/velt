@@ -21,9 +21,11 @@ async function main() {
     c.n += 1;
     return c.n;
   };
+  // Out of an array: handing over `f` itself, used afterwards, is an error (#2014).
+  const fs = [f];
   const tasks: Promise<i64>[] = [];
   for (let i = 0; i < 8; i++) {
-    tasks.push(spawn(run(f)));
+    tasks.push(spawn(run(fs[0])));
   }
   let mx = 0;
   for (const v of await Promise.all(tasks)) {

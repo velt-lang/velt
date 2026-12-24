@@ -18,28 +18,31 @@
 //! hands its own parameter to the task (`start(c) { return spawn(work(c)); }`) is judged where it
 //! is called ([`Handed`]).
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, TyId, TyKind, UseMode,
+    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, TyId, TyKind,
 };
 use crate::ownership::local_closures::walk;
 
 use super::change_messages::{text, written_call};
 use super::changes::{callee_changes, callee_name, changes, in_library, Memo, Root, Roots};
 use super::labels::share_fix;
-use super::reach::{plain, reached_locals, reaches, sharing};
+use super::reach::{plain, reaches, sharing};
 use super::targets::{self, Read, Target};
 
 mod body;
+mod uses;
 
 use body::{
-    module_part, read_elsewhere, used_after, Assigned, CallsOf, Handing, InitOf, Lets, Returned,
-    Spawns,
+    module_part, read_elsewhere, Assigned, Called, CallsOf, Handing, InitOf, Returned, Spawns, Used,
 };
+use uses::Uses;
 
 /// What a function does with a parameter it hands to a task.
 #[derive(Clone, PartialEq)]
@@ -87,82 +90,87 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
         return;
     }
     crate::body::lazy_std::prepare_walk(cx);
-    let lits = std::rc::Rc::new(targets::Literals::scan(cx));
+    let lits = Rc::new(targets::Literals::scan(cx));
     let keyed = super::keyed::keyed_fields(cx, &lits, &[]);
-    let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
+    let fed = Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
     let mut memo = Memo {
         fed,
-        fed_sites: std::rc::Rc::new(keyed),
+        fed_sites: Rc::new(keyed),
         lits,
         held: true,
         exact: true,
         ..Memo::default()
     };
-    let mut handed: Handed = FxHashMap::default();
-    let mut reported: FxHashSet<(Span, String)> = FxHashSet::default();
-    let mut grew = vec![];
+    let mut all = All {
+        memo: &mut memo,
+        handed: FxHashMap::default(),
+        grew: vec![],
+        reported: FxHashSet::default(),
+        uses: FxHashMap::default(),
+    };
     for (d, operand, at) in sites {
-        in_body(
-            cx,
-            d,
-            at,
-            &mut memo,
-            &mut handed,
-            &mut grew,
-            &mut reported,
-            |s| s.operand(&operand),
-        );
+        in_body(cx, d, at, &mut all, |s| s.operand(&operand));
+    }
+    if all.grew.is_empty() {
+        return;
     }
     // The calls of functions that hand a parameter over, and of those that pass theirs on.
-    while let Some(g) = grew.pop() {
-        for &d in &fns {
-            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-                continue;
-            };
+    let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    for &d in &fns {
+        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+            let mut called = FxHashSet::default();
+            walk::block(&f.body.block, &mut Called(&mut called));
+            for g in called {
+                callers.entry(g).or_default().push(d);
+            }
+        }
+    }
+    while let Some(g) = all.grew.pop() {
+        for &d in callers.get(&g).into_iter().flatten() {
             let mut calls = vec![];
-            walk::block(&f.body.block, &mut CallsOf(g, &mut calls));
-            if calls.is_empty() {
-                continue;
+            if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+                walk::block(&f.body.block, &mut CallsOf(g, &mut calls));
             }
             for (args, at) in calls {
-                let of = handed.get(&g).cloned().unwrap_or_default();
-                in_body(
-                    cx,
-                    d,
-                    at,
-                    &mut memo,
-                    &mut handed,
-                    &mut grew,
-                    &mut reported,
-                    |s| s.handed_on(&args, &of),
-                );
+                let of = all.handed.get(&g).cloned().unwrap_or_default();
+                in_body(cx, d, at, &mut all, |s| s.handed_on(&args, &of));
             }
         }
     }
 }
 
+/// What the check of all sites keeps.
+struct All<'m> {
+    memo: &'m mut Memo,
+    handed: Handed,
+    /// The functions whose entry in `handed` grew: their calls are to be looked at.
+    grew: Vec<DefId>,
+    reported: FxHashSet<(Span, String)>,
+    uses: FxHashMap<DefId, Uses>,
+}
+
 /// Runs `find` on the body of `d` (taken out of `cx.defs` meanwhile), and reports what it found at
-/// the call at `at`: a change of a parameter is noted in `handed`, for `d`'s callers.
-#[allow(clippy::too_many_arguments)]
-fn in_body(
-    cx: &mut Ctx,
-    d: DefId,
-    at: Span,
-    memo: &mut Memo,
-    handed: &mut Handed,
-    grew: &mut Vec<DefId>,
-    reported: &mut FxHashSet<(Span, String)>,
-    find: impl Fn(&mut Search),
-) {
+/// the call at `at`: a change of a parameter is noted in `All::handed`, for `d`'s callers.
+fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut Search)) {
     let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
         return;
     };
+    let mut uses = match all.uses.remove(&d) {
+        Some(u) => u,
+        None => Uses::new(cx, &f, all.memo),
+    };
+    let All {
+        memo,
+        handed,
+        grew,
+        reported,
+        ..
+    } = all;
     let mut found = vec![];
     let mut runs = vec![];
     // What each local is by itself, then what the values it was made of are: `xs[0]` of
     // `xs = [c]` is a part of `xs`, and `c`.
-    for own in [true, false] {
-        let taint = own_roots(cx, &f, own, memo);
+    for taint in [uses.own.clone(), uses.holders.clone()] {
         let mut s = Search {
             cx: &mut *cx,
             f: &f,
@@ -194,24 +202,31 @@ fn in_body(
     }
     for x in found {
         let (name, ty, used) = match x.root {
+            // A write to a frozen object throws, there as here.
+            Whose::Local(l) if uses.freezes(l) => continue,
             Whose::Local(l) => {
                 let local = &f.body.locals[l.0 as usize];
                 // A captured value: the closure shares it with the body that made it.
                 let shared = param(l).is_some_and(|i| i < captures && f.captures[i].share);
-                let used = shared || used_after(cx, &f, l, at);
+                let used = match shared {
+                    true => Some(Used::After),
+                    false => (uses.after(l, at, !x.place.contains('…')))
+                        .or_else(|| (uses.through(cx, &f, l, at, memo)).then_some(Used::Through)),
+                };
                 (local.name.clone(), local.ty, used)
             }
             Whose::Global(g) => {
                 let Some(v) = cx.global(g) else { continue };
-                (v.name.clone(), v.ty, read_elsewhere(cx, &f, g, at))
+                let used = read_elsewhere(cx, &f, g, at).then_some(Used::After);
+                (v.name.clone(), v.ty, used)
             }
         };
         if name.starts_with(['#', '<']) {
             continue;
         }
-        if used {
+        if let Some(used) = used {
             if reported.insert((x.at, name.clone())) {
-                report(cx, &name, ty, at, &x);
+                report(cx, &name, ty, at, &x, used);
             }
             continue;
         }
@@ -221,32 +236,7 @@ fn in_body(
         }
     }
     cx.defs[d.0 as usize] = Some(Def::Fn(f));
-}
-
-/// The locals of `f` with the value each is, or is a part of: a parameter, or a local given a value
-/// of unknown origin, is its own, and one given a new value too when `own`, else a holder of the
-/// one it was made of.
-fn own_roots(cx: &mut Ctx, f: &FnDef, own: bool, memo: &mut Memo) -> Roots {
-    let itself = |cx: &mut Ctx, l: LocalId| {
-        let ty = f.body.locals[l.0 as usize].ty;
-        (!plain(cx, ty)).then_some((l, (Root { local: l, ty }, true)))
-    };
-    let mut roots: Roots = FxHashMap::default();
-    for p in &f.params {
-        roots.extend(itself(cx, p.local));
-    }
-    let mut lets = vec![];
-    walk::block(&f.body.block, &mut Lets(&mut lets));
-    let mut taint = reached_locals(cx, f, &roots, memo);
-    for l in lets {
-        // In the order they are written: a local computed from one before it is a part of that.
-        if taint.get(&l).is_none_or(|t| own && !t.1) {
-            let Some(root) = itself(cx, l) else { continue };
-            roots.extend([root]);
-            taint = reached_locals(cx, f, &roots, memo);
-        }
-    }
-    taint
+    all.uses.insert(d, uses);
 }
 
 /// The search of one `spawn` (at `at`) in the body `f`.
@@ -254,7 +244,7 @@ struct Search<'a, 'c, 'm> {
     cx: &'a mut Ctx<'c>,
     f: &'a FnDef,
     at: Span,
-    taint: Roots,
+    taint: Rc<Roots>,
     memo: &'m mut Memo,
     found: Vec<Lost>,
     /// The function values whose call the task runs, not known here.
@@ -320,9 +310,6 @@ impl Search<'_, '_, '_> {
         };
         for (i, a) in args.iter().enumerate() {
             self.given_closures(a);
-            if self.moved(a) {
-                continue;
-            }
             let (root, direct, ty) = match module_part(unshared(a)) {
                 Some(g) if !plain(self.cx, a.ty) && !sharing(self.cx, a.ty) => {
                     (Whose::Global(g), true, a.ty)
@@ -348,14 +335,6 @@ impl Search<'_, '_, '_> {
                 via: via.replace('\u{0}', &base),
                 at: a.span,
             });
-        }
-    }
-
-    /// Does the task own `a`: a local moved into it, whose value nothing else is known to hold?
-    fn moved(&self, a: &Expr) -> bool {
-        match &a.kind {
-            E::Local(l, UseMode::Move) => self.taint.get(l).is_none_or(|(r, _)| r.local == *l),
-            _ => false,
         }
     }
 
@@ -519,7 +498,7 @@ impl Search<'_, '_, '_> {
     }
 
     /// The changes of the call the plain closure `c` returns (`go = () => work(c)`), in terms of
-    /// what it captured.
+    /// what it captured. A module variable it passes on is no copy: the call starts here.
     fn returned(&mut self, c: DefId) {
         let Some(Def::Fn(k)) = self.cx.defs[c.0 as usize].take() else {
             return;
@@ -527,7 +506,7 @@ impl Search<'_, '_, '_> {
         let mut calls = vec![];
         walk::block(&k.body.block, &mut Returned(&mut calls));
         calls.extend(k.body.block.value.as_deref().cloned());
-        let taint = own_roots(self.cx, &k, true, self.memo);
+        let taint = Uses::new(self.cx, &k, self.memo).own;
         let mut inner = Search {
             cx: &mut *self.cx,
             f: &k,
@@ -545,8 +524,6 @@ impl Search<'_, '_, '_> {
         for mut x in inner.found {
             if let Some(cap) = (k.captures.iter()).find(|c| Whose::Local(c.inner) == x.root) {
                 x.root = self.whose(cap.outer);
-                self.found.push(x);
-            } else if matches!(x.root, Whose::Global(_)) {
                 self.found.push(x);
             }
         }
@@ -585,9 +562,6 @@ impl Search<'_, '_, '_> {
     }
 
     fn changes_given(&mut self, a: &Expr, parts: bool, rest: &str, via: &str) {
-        if self.moved(a) {
-            return;
-        }
         let Some((r, direct)) = reaches(self.cx, a, &self.taint, self.memo) else {
             return;
         };
@@ -624,22 +598,25 @@ fn unshared(e: &Expr) -> &Expr {
     }
 }
 
-fn report(cx: &mut Ctx, name: &str, ty: TyId, spawn: Span, x: &Lost) {
+fn report(cx: &mut Ctx, name: &str, ty: TyId, spawn: Span, x: &Lost, used: Used) {
     let own = x.place == name || x.place.starts_with(&format!("{name}."));
     let field = x.place.rsplit_once('.').map(|(_, f)| f);
     let what = match (field.filter(|f| !f.is_empty()), own) {
         (Some(f), true) => format!("`{f}` of `{name}`"),
-        (Some(f), false) => format!("`{f}` of a value `{name}` holds"),
+        (Some(f), false) => format!("`{f}` of a value reached from `{name}`"),
         (None, true) => format!("`{name}`"),
-        (None, false) => format!("a value `{name}` holds"),
+        (None, false) => format!("a value reached from `{name}`"),
     };
     let through = match x.via.is_empty() {
         true => String::new(),
         false => format!(" (through `{}`)", x.via),
     };
-    let msg = format!(
-        "the spawned task changes {what}{through}, and `{name}` is used after the `spawn`: the change is lost"
-    );
+    let use_ = match used {
+        Used::After => format!("`{name}` is used after the `spawn`"),
+        Used::Through => format!("the program reads `{name}` after the `spawn`"),
+        Used::NextTurn => format!("the loop gives `{name}` to another task too"),
+    };
+    let msg = format!("the spawned task changes {what}{through}, and {use_}: the change is lost");
     let mut d = Diagnostic::error(msg, x.at);
     if x.at != spawn {
         d = d.with_label(spawn, "spawned here");

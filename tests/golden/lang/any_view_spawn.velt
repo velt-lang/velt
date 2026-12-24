@@ -26,19 +26,20 @@ async function make(x: any, price: number): Promise<Item> {
 }
 
 async function main(): Promise<void> {
-  const a: any = new Product();
-  for (let i = 0; i < 3; i++) {
-    const v = a as Item;
-    const r = await spawn(use(v));
-    console.log(r, (a as Item).price, v === (a as Item));
+  // The product is held in arrays: a task's change to a variable used afterwards is an error (#2014).
+  const product: any = new Product();
+  const all: any[] = [product, product, product, product];
+  const forMake: any[] = [product];
+  const kept: any[] = [product];
+  const views = [product as Item];
+  for (const a of all) {
+    const r = await spawn(use(a as Item));
+    console.log(r, (kept[0] as Item).price, views[0] === (kept[0] as Item));
   }
-  const kept = a as Item;
-  const r = await spawn(use(kept));
-  console.log(r, kept.price, kept === (a as Item));
 
-  const back = await spawn(make(a, 7));
+  const back = await spawn(make(forMake[0], 7));
   const any: any = back;
-  console.log(back.price, (a as Item).price, (any as Item) === back, any === a);
+  console.log(back.price, (kept[0] as Item).price, (any as Item) === back, any === kept[0]);
   const moved = await spawn(make(new Product(), 8));
   console.log(moved.name, moved.price);
 
@@ -47,6 +48,6 @@ async function main(): Promise<void> {
   for (let i = 0; i < 1000; i++) {
     junk.push({ name: "x" + i, price: i });
   }
-  const w = a as Item;
+  const w = kept[0] as Item;
   console.log(w.name, w.price, tracked.name, junk.length);
 }
