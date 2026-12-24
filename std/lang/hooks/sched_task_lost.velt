@@ -270,7 +270,7 @@ function droppable(k: usize): bool {
 @noInline
 function checkListDead(k: usize, l: usize): void {
   const quiet = nd.STARTED | LISTED;
-  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nc.LENDS | nd.PANICKED | nd.ADOPTED;
   let seen: usize = 0;
   let n = m.ld(k + t.T_LOST);
   while (n !== 0) {
