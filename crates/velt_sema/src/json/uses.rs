@@ -80,6 +80,13 @@ pub(super) fn uses_of(
             Some(TyKind::Ptr(s)) => Some((*s, e.span, PtrUse::Memory)),
             _ => None,
         },
+        // `arrayDataAddress<T>(xs)`: the elements' bytes, for C.
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::ArrayDataAddress | Intrinsic::ArrayReadAddress),
+            args,
+        } => {
+            (args.first().and_then(|xs| tys.array_elem(xs.ty))).map(|t| (t, e.span, PtrUse::Bytes))
+        }
         _ => None,
     };
     if let Some((t, span, how)) = converted.filter(|(t, ..)| tys.mentions_param(*t)) {
