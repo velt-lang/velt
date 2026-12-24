@@ -157,6 +157,10 @@ describe("resolution", () => {
     expect(await w.error(`other: { path: "../mylib" }`)).toBe(
       `path dependency \`other\` at \`${dir}\` is the package \`mylib\``,
     );
+    const web = makePackage("velt/web", "0.1.0", "", join(w.root, "web"));
+    expect(await w.error(`web: { path: "../web" }`)).toBe(
+      `path dependency \`web\` at \`${web}\` is the package \`velt/web\`, its name now: write \`velt/web\` for \`web\` in package.velt and in the imports`,
+    );
     expect(await w.error(`gone: { path: "../gone" }`)).toContain(
       "path dependency `gone` at `../gone`: ",
     );

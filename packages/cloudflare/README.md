@@ -8,7 +8,8 @@ Cloudflare's bindings for Velt programs on [Workers](https://developers.cloudfla
 API. Use it with [velt/cloudflare/host](../host-cloudflare/README.md):
 
 ```sh
-velt add velt/cloudflare velt/cloudflare/host
+velt add velt/cloudflare
+velt add velt/cloudflare/host
 velt build --release --host velt/cloudflare/host
 ```
 

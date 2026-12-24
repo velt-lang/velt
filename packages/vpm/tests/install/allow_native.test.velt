@@ -35,17 +35,17 @@ function archive(url: string): Source {
   return { kind: "url", spec: new UrlSpec(url, "a".repeat(64), 0, null), checksum: "", dir: "" };
 }
 
-/** What is wrong with `lib` in `dir` from `source`, for a root with `fields`. */
-function check(source: Source, fields: string, dir: string | null): string {
+/** What is wrong with the package `name` in `dir` from `source`, for a root with `fields`. */
+function check(source: Source, fields: string, dir: string | null, name: string = "lib"): string {
   const root = makePackage("app", "1.0.0", fields);
   const dirs = new Map<string, string>();
   if (dir != null) {
-    dirs.set("lib", dir);
+    dirs.set(name, dir);
   }
   return thrown(() => {
     checkNative(
-      { manifest: manifestAt(root), dir: root, dependencies: ["lib"] },
-      [{ name: "lib", version: Version.parse("1.0.0"), source, dependencies: [] }],
+      { manifest: manifestAt(root), dir: root, dependencies: [name] },
+      [{ name, version: Version.parse("1.0.0"), source, dependencies: [] }],
       dirs,
     );
   });
@@ -61,6 +61,10 @@ describe("native code", () => {
     expect(check(PATH, `allowNative: ["lib"]`, lib)).toBe("");
     // The suggested list keeps what is allowed already.
     expect(check(PATH, `allowNative: ["db"]`, lib)).toContain(`allowNative: ["db", "lib"]`);
+    // An official package's new name takes the place of its old one.
+    expect(check(PATH, `allowNative: ["db", "sqlite"]`, lib, "velt/db/sqlite")).toContain(
+      `allowNative: ["db", "velt/db/sqlite"]`,
+    );
   });
 
   it("can't hide in a package that can't be read", () => {

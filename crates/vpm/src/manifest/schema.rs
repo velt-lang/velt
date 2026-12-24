@@ -199,7 +199,7 @@ pub const PACKAGE: &[Field] = &[
         ty: "AllowNative[]",
         required: false,
         doc: "The packages with native code (C libraries) the program allows: \
-              `[\"sqlite\"]` from the registry (or a local path), \
+              `[\"velt/db/sqlite\"]` from the registry (or a local path), \
               `{ name: \"llama\", git: \"https://…\" }` from that repository, \
               `{ name: \"duck\", url: \"https://…/releases/download/\" }` from archives under that \
               prefix. Installing or building with any other package that has native code, or \

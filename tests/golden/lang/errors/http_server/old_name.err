@@ -1,0 +1,2 @@
+old_name.velt:2:23: error: `http-server` is the package `velt/net/http/server` now: import `velt/net/http/server`
+old_name.velt:3:34: error: `http-server` is the package `velt/net/http/server` now: import `velt/net/http/server/websocket`

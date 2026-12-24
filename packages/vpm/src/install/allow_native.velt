@@ -18,6 +18,7 @@ import {
 import { sameDirectory } from "../files/real";
 import { manifestAt } from "../manifest/manifest_at";
 import { stringLiteral } from "../manifest/edit";
+import { renamedPackage } from "../manifest/official";
 import { ResolvedPackage, Source } from "../resolve/resolution";
 import { VpmError } from "../vpm_error";
 import { RootPackage } from "./installed";
@@ -223,7 +224,12 @@ export function checkNative(
   }
   const lines = [...refused, ...elsewhere];
   if (refused.length > 0) {
-    const list = [...root.manifest.allowNative, ...missing].map(allowNativeLiteral).join(", ");
+    // Not an official package's old name beside its new one.
+    const kept = root.manifest.allowNative.filter(
+      (a: AllowNative): bool =>
+        !missing.some((m: AllowNative): bool => m.name == renamedPackage(a.name)),
+    );
+    const list = [...kept, ...missing].map(allowNativeLiteral).join(", ");
     lines.push(`allow it in package.velt, if you trust it: allowNative: [${list}]`);
   }
   if (lines.length > 0) {

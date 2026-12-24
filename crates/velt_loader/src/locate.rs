@@ -246,7 +246,16 @@ pub(crate) fn target(
             let root = packages.and_then(|p| p.dependency_root(importer, &name).ok());
             let Some(root) = root else {
                 let spec = sub.map_or(name.clone(), |s| format!("{name}/{s}"));
-                return Err((vpm::graph::not_provided(&spec), vec![]));
+                // Its new name is a dependency already: only the import is left to change.
+                let declared =
+                    |new| packages.is_some_and(|p| p.dependency_root(importer, new).is_ok());
+                let error = match vpm::graph::renamed_import(&spec) {
+                    Some((new, import)) if declared(new) => {
+                        format!("`{name}` is the package `{new}` now: import `{import}`")
+                    }
+                    _ => vpm::graph::not_provided(&spec),
+                };
+                return Err((error, vec![]));
             };
             let src = root.join(vpm::manifest::SRC_DIR);
             let (candidates, canonical) = match &sub {

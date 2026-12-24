@@ -1,0 +1,5 @@
+// The old name of an official package that is a dependency already: only the import is to change (#6262).
+import { serve } from "http-server";
+import { upgradeWebSocket } from "http-server/websocket";
+
+console.log(serve, upgradeWebSocket);

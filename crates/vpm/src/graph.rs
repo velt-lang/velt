@@ -361,6 +361,14 @@ impl PackageGraph {
     }
 }
 
+/// The import that `spec`, of an official package by its old name, is now: the package and the
+/// specifier (`velt/net/http/server` and its module `velt/net/http/server/websocket`).
+pub fn renamed_import(spec: &str) -> Option<(&'static str, String)> {
+    let first = crate::manifest::prefixes(spec).last()?;
+    let new = crate::manifest::renamed_package(first)?;
+    Some((new, format!("{new}{}", &spec[first.len()..])))
+}
+
 /// The error for the import `spec`, which no dependency of the importing package provides and no
 /// npm package either.
 pub fn not_provided(spec: &str) -> String {
@@ -373,11 +381,10 @@ pub fn not_provided(spec: &str) -> String {
             "package `{name}` is not a dependency, and no npm package of that name was found (add it to `dependencies` with a `path`, or install it into `node_modules`)"
         );
     }
-    let first = crate::manifest::prefixes(spec).last().unwrap_or(spec);
-    if let Some(new) = crate::manifest::renamed_package(first) {
-        let module = &spec[first.len()..];
+    if let Some((new, import)) = renamed_import(spec) {
+        let old = spec.split('/').next().unwrap_or(spec);
         return format!(
-            "no dependency or npm package `{first}` was found; Velt's package of that name is now `{new}`: run `velt add {new}` and import `{new}{module}`"
+            "no dependency or npm package `{old}` was found; Velt's package of that name is now `{new}`: run `velt add {new}` and import `{import}`"
         );
     }
     let Some((npm, _)) = spec.split_once('/') else {

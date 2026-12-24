@@ -30,3 +30,13 @@ export function renamedNote(name: string): string {
   const now = renamedPackage(name);
   return now == null ? "" : `; Velt's package of that name is now \`${now}\``;
 }
+
+/**
+ * What an error about the dependency `key` adds when the package there is `name`: what to do, if
+ * that is its new name.
+ */
+export function renamedKeyNote(key: string, name: string): string {
+  return renamedPackage(key) == name
+    ? `, its name now: write \`${name}\` for \`${key}\` in package.velt and in the imports`
+    : "";
+}
