@@ -324,6 +324,10 @@ pub(crate) struct Frame {
     /// The tokens of array elements that were tested and may be other elements now
     /// (`moved_elements`).
     pub moved_elements: rustc_hash::FxHashSet<LocalId>,
+    /// The tokens of paths tested through an assertion (`x!.kind`): what the test left is only
+    /// asked for where that is needed, as a value that `!` gives has the declared type
+    /// (`cast_narrowed`).
+    pub asserted_paths: rustc_hash::FxHashSet<LocalId>,
     /// The checked copies of elements, which are read as what the test left unless they are used
     /// as they are (`moved_elements`).
     pub element_copies: rustc_hash::FxHashSet<LocalId>,
@@ -377,6 +381,10 @@ pub(crate) struct Frame {
     /// a `T | undefined` that starts `undefined`, and read through a check
     /// ([`FnCx::late_let_read`]).
     pub late_lets: rustc_hash::FxHashSet<LocalId>,
+    /// The parameters declared `never`, held as `any` (`never_params`).
+    pub never_params: rustc_hash::FxHashSet<LocalId>,
+    /// Where the arguments of the call being checked read one of them (`never_params`).
+    pub never_args: Vec<velt_common::Span>,
     /// For a `const` of an `x || a` (`x: T`, `a: any`), the local holding its value as a `T`,
     /// `null` when it is none, and the one holding that other value (any_cases.rs).
     pub typed_cases: rustc_hash::FxHashMap<LocalId, (LocalId, LocalId)>,
@@ -517,6 +525,7 @@ impl Frame {
             literal_binding: None,
             checked_copies: Default::default(),
             moved_elements: Default::default(),
+            asserted_paths: Default::default(),
             element_copies: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
@@ -538,6 +547,8 @@ impl Frame {
             new_consts: FxHashMap::default(),
             untyped_lets: FxHashMap::default(),
             late_lets: Default::default(),
+            never_params: Default::default(),
+            never_args: vec![],
             typed_cases: Default::default(),
             destructured_discriminants: FxHashMap::default(),
             groups: Default::default(),
