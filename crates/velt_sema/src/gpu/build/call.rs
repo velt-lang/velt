@@ -211,11 +211,12 @@ impl Builder<'_, '_> {
         if self.called_std(d) {
             return self.refuse_value(e);
         }
-        let param = self.cx.fn_info(d).params.get(k).map(|p| p.name.clone());
-        let does = format!(
-            "calls `{name}`, whose parameter `{}` may be left out",
-            param.unwrap_or_default()
-        );
+        // With `this`, which a method's `FnInfo::params` leave out.
+        let param = match &self.cx.defs[d.0 as usize] {
+            Some(Def::Fn(f)) => &f.body.locals[f.params[k].local.0 as usize].name,
+            _ => return Reported,
+        };
+        let does = format!("calls `{name}`, whose parameter `{param}` may be left out");
         self.refuse_with(&does, e.span, |d| {
             d.with_note("nothing there is `undefined`: give it a type without `?` and `null`, and a default that uses no other parameter, or none")
         })

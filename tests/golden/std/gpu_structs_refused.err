@@ -1,88 +1,100 @@
-gpu_structs_refused.velt:106:5: error: cannot assign to `x`: struct fields are readonly
+gpu_structs_refused.velt:111:5: error: cannot assign to `x`: struct fields are readonly
   = note: a struct value never changes: replace it with a new one (`p = { ...p, x: v }`), or make the type a class
 
-gpu_structs_refused.velt:116:11: error: `gpuCode` can't describe `taken`, which takes or returns a struct
-  gpu_structs_refused.velt:111:10: declared here
+gpu_structs_refused.velt:136:11: error: `gpuCode` can't describe `taken`, which takes or returns a struct
+  gpu_structs_refused.velt:131:10: declared here
   = note: a helper it calls can: take the numbers here and make the struct in the function
 
-gpu_structs_refused.velt:42:20: error: `structs` makes an object: this can't run on the graphics card
+gpu_structs_refused.velt:46:20: error: `structs` makes an object: this can't run on the graphics card
   = note: its field `name` is a string
   = note: `structs` is marked `@gpu`
 
-gpu_structs_refused.velt:43:20: error: `structs` makes an object: this can't run on the graphics card
+gpu_structs_refused.velt:47:20: error: `structs` makes an object: this can't run on the graphics card
   = note: a `struct` of numbers can be used there: its fields never change
   = note: `structs` is marked `@gpu`
 
-gpu_structs_refused.velt:44:13: error: `structs` makes a `Ball`: this can't run on the graphics card
+gpu_structs_refused.velt:48:13: error: `structs` makes a `Ball`: this can't run on the graphics card
   = note: a `struct` of numbers can be used there: its fields never change
   = note: `structs` is marked `@gpu`
 
-gpu_structs_refused.velt:45:10: error: `structs` reads a property of an object: this can't run on the graphics card
+gpu_structs_refused.velt:49:10: error: `structs` reads a property of an object: this can't run on the graphics card
   = note: a `struct` of numbers can be used there: its fields never change
   = note: `structs` is marked `@gpu`
 
-gpu_structs_refused.velt:46:10: error: `structs` reads `moving`, a `let` of its module: this can't run on the graphics card
+gpu_structs_refused.velt:50:10: error: `structs` reads `moving`, a `let` of its module: this can't run on the graphics card
   = note: `structs` is marked `@gpu`
 
-gpu_structs_refused.velt:47:10: error: `structs` reads `MADE`, whose value isn't written out: this can't run on the graphics card
+gpu_structs_refused.velt:51:10: error: `structs` reads `MADE`, whose value isn't written out: this can't run on the graphics card
   = note: a constant it reads is a number, a `bool`, a struct or an array of numbers or `bool`s, of literals and other constants
   = note: `structs` is marked `@gpu`
 
-gpu_structs_refused.velt:48:10: error: `structs` compares whole values: this can't run on the graphics card
+gpu_structs_refused.velt:52:10: error: `structs` compares whole values: this can't run on the graphics card
   = note: compare the numbers in them
   = note: `structs` is marked `@gpu`
 
-gpu_structs_refused.velt:49:13: error: `structs` calls `maybe`, whose result is of type `Vec2 | null`: this can't run on the graphics card
+gpu_structs_refused.velt:53:13: error: `structs` calls `maybe`, whose result is of type `Vec2 | null`: this can't run on the graphics card
   = note: nothing there is `null` or `undefined`: say so with a `bool` beside it
   = note: `structs` is marked `@gpu`
 
-gpu_structs_refused.velt:51:10: error: this is infinite, which can't be written for the graphics card
+gpu_structs_refused.velt:55:10: error: this is infinite, which can't be written for the graphics card
   = note: a graphics card may take it that neither occurs
   = note: `structs` is marked `@gpu`
 
-gpu_structs_refused.velt:56:10: error: `calls` calls `performance.now`, which only the processor has: this can't run on the graphics card
+gpu_structs_refused.velt:60:10: error: `calls` calls `performance.now`, which only the processor has: this can't run on the graphics card
   = note: it gives a `number`, an `f64`
   = note: `calls` is marked `@gpu`
 
-gpu_structs_refused.velt:57:13: error: `calls` calls `performance.now`, which only the processor has: this can't run on the graphics card
+gpu_structs_refused.velt:61:13: error: `calls` calls `performance.now`, which only the processor has: this can't run on the graphics card
   = note: it gives a `number`, an `f64`
   = note: `calls` is marked `@gpu`
 
-gpu_structs_refused.velt:58:13: error: `calls` calls `wide`, whose result is an `f64`: this can't run on the graphics card
+gpu_structs_refused.velt:62:13: error: `calls` calls `wide`, whose result is an `f64`: this can't run on the graphics card
   = note: `calls` is marked `@gpu`
 
-gpu_structs_refused.velt:59:13: error: `calls` calls `x.slice`, which only the processor has: this can't run on the graphics card
+gpu_structs_refused.velt:63:13: error: `calls` calls `x.slice`, which only the processor has: this can't run on the graphics card
   = note: `calls` is marked `@gpu`
 
-gpu_structs_refused.velt:60:13: error: `calls` makes a `Map<number, number>`: this can't run on the graphics card
+gpu_structs_refused.velt:64:13: error: `calls` makes a `Map<number, number>`: this can't run on the graphics card
   = note: `calls` is marked `@gpu`
 
-gpu_structs_refused.velt:61:3: error: `calls` calls `reverse`: this can't run on the graphics card
+gpu_structs_refused.velt:65:3: error: `calls` calls `reverse`: this can't run on the graphics card
   = note: `reverse` uses a value of type `usize`: this can't run on the graphics card
   = note: `calls` is marked `@gpu`
 
-gpu_structs_refused.velt:62:7: error: `calls` calls `x.includes`, which only the processor has: this can't run on the graphics card
+gpu_structs_refused.velt:66:7: error: `calls` calls `x.includes`, which only the processor has: this can't run on the graphics card
   = note: `calls` is marked `@gpu`
 
-gpu_structs_refused.velt:65:3: error: `calls` prints: this can't run on the graphics card
+gpu_structs_refused.velt:69:3: error: `calls` prints: this can't run on the graphics card
   = note: `calls` is marked `@gpu`
 
-gpu_structs_refused.velt:73:18: error: `written` takes an array of `Vec2`, a struct: this can't run on the graphics card
+gpu_structs_refused.velt:77:18: error: `written` takes an array of `Vec2`, a struct: this can't run on the graphics card
   = note: that has no description for a library yet: take an array of numbers and make the struct of its elements, or an array for each field
   = note: `written` is marked `@gpu`
 
-gpu_structs_refused.velt:78:32: error: `only_read` takes an array of `Vec2`, a struct: this can't run on the graphics card
+gpu_structs_refused.velt:82:32: error: `only_read` takes an array of `Vec2`, a struct: this can't run on the graphics card
   = note: that has no description for a library yet: take an array of numbers and make the struct of its elements, or an array for each field
   = note: `only_read` is marked `@gpu`
 
-gpu_structs_refused.velt:83:20: error: `passed_on` takes an array of `Vec2`, a struct: this can't run on the graphics card
+gpu_structs_refused.velt:87:20: error: `passed_on` takes an array of `Vec2`, a struct: this can't run on the graphics card
   = note: that has no description for a library yet: take an array of numbers and make the struct of its elements, or an array for each field
   = note: `passed_on` is marked `@gpu`
 
-gpu_structs_refused.velt:98:10: error: `left_out` calls `later`, whose parameter `x` may be left out: this can't run on the graphics card
+gpu_structs_refused.velt:102:10: error: `left_out` calls `later`, whose parameter `x` may be left out: this can't run on the graphics card
   = note: nothing there is `undefined`: give it a type without `?` and `null`, and a default that uses no other parameter, or none
   = note: `left_out` is marked `@gpu`
 
-gpu_structs_refused.velt:99:10: error: `left_out` calls `maybe_later`, whose parameter `x` may be left out: this can't run on the graphics card
+gpu_structs_refused.velt:103:10: error: `left_out` calls `maybe_later`, whose parameter `x` may be left out: this can't run on the graphics card
   = note: nothing there is `undefined`: give it a type without `?` and `null`, and a default that uses no other parameter, or none
   = note: `left_out` is marked `@gpu`
+
+gpu_structs_refused.velt:104:10: error: `left_out` calls `times`, whose parameter `more` may be left out: this can't run on the graphics card
+  = note: nothing there is `undefined`: give it a type without `?` and `null`, and a default that uses no other parameter, or none
+  = note: `left_out` is marked `@gpu`
+
+gpu_structs_refused.velt:122:18: error: `tuples` calls `two`, whose result is a tuple: this can't run on the graphics card
+  = note: write a `struct` for the numbers: a function can return one
+  = note: `tuples` is marked `@gpu`
+
+gpu_structs_refused.velt:126:12: error: `tuples` calls `two`, whose result is a tuple: this can't run on the graphics card
+  = note: write a `struct` for the numbers: a function can return one
+  = note: `tuples` is marked `@gpu`
