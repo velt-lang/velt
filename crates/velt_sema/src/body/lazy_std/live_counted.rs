@@ -84,10 +84,17 @@ pub(super) fn note_sources(cx: &mut Ctx) {
     }
 }
 
+/// What the walk of live code demands once it stands still: the hooks of extra keys, and the
+/// collector for what an `any` holds.
+pub(super) fn note_demand(cx: &mut Ctx) {
+    super::extra_keys::note_demand(cx);
+    note_held(cx);
+}
+
 /// Notes the collector where a cycle goes through a dynamic value: one of the classes whose objects
 /// live code puts into an `any`, or a class those lead to, holds an `any` itself, which may hold any
 /// of them. Asked once the walk of live code stands still, and again when more is put into one.
-pub(super) fn note_held(cx: &mut Ctx) {
+fn note_held(cx: &mut Ctx) {
     let seen = (cx.lazy.dyn_held.len(), cx.lazy.live.adts.len());
     if cx.lazy.live.present & Construct::Cycles.bit() != 0
         || cx.lazy.live.held_seen == seen

@@ -301,7 +301,7 @@ classes by the types of their fields, or leads to one. Its edges are the same li
 whose classes hold one another in one direction only, or hold callbacks, loads,
 checks and links nothing of the collector. A dynamic value leads to every class that live code puts
 into one (`Lazy::dyn_held`), so a program has the collector too when such a class, or one it leads to,
-has a field that may hold an `any` (`note_held`). The owner's module (`cycles_owner_sched.velt`) finds the
+has a field that may hold an `any` (`counted::note_demand`). The owner's module (`cycles_owner_sched.velt`) finds the
 running task through `worker_here.velt`, which imports nothing of the executor: a program with the
 collector that runs no task loads none of the executor.
 

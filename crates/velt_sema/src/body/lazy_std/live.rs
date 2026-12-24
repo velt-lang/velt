@@ -108,10 +108,8 @@ pub(crate) struct Live {
     pub(crate) finishing: bool,
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
-    /// The classes that lead to no cycle of classes ([`counted::note_class`]).
+    /// The classes on no cycle, and what was held as `any` when [`counted::note_demand`] last asked.
     pub(super) acyclic: FxHashSet<DefId>,
-    /// How much was held as `any`, and how many classes were live, when [`counted::note_held`] last
-    /// asked.
     pub(super) held_seen: (usize, usize),
     /// The object types (or type parameters) the program's own code converts an `any` to, and
     /// the keys live code writes through one ([`extra_keys`]).
@@ -350,8 +348,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
 pub(super) fn step(cx: &mut Ctx) -> Vec<TyId> {
     loop {
         walk_set(cx);
-        extra_keys::note_demand(cx);
-        counted::note_held(cx);
+        counted::note_demand(cx);
         if !(demand_hooks(cx) | constructs::demand_gated(cx) | super::literal_method::demand(cx)) {
             return std::mem::take(&mut cx.lazy.live.texts);
         }
