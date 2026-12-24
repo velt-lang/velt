@@ -1,0 +1,84 @@
+// `+a`, `-a` and `a < b` of class instances take their primitives: `valueOf()`, or
+// `[Symbol.toPrimitive]("number")` (#6545).
+class Money {
+  constructor(readonly cents: number) {}
+
+  valueOf(): number {
+    return this.cents;
+  }
+}
+
+class Euro extends Money {
+  toString(): string {
+    return `${this.cents / 100} EUR`;
+  }
+}
+
+class Version {
+  constructor(readonly text: string) {}
+
+  valueOf(): string {
+    return this.text;
+  }
+}
+
+const a = new Money(5);
+const b = new Euro(250);
+console.log(+a, -a, +b, a < b, a > b, a <= a, b >= a, `${b}`);
+console.log(
+  new Version("a") < new Version("b"),
+  +new Version("12"),
+  new Version("9") < new Version("10"),
+);
+console.log(a < 6, 6 < a, b > 249.5, new Version("7") > 6);
+console.log([b, a, new Money(30)].sort((x, y) => +x - +y).map(Number));
+
+class Temp {
+  asked: string[] = [];
+
+  constructor(public degrees: number) {}
+
+  [Symbol.toPrimitive](hint: string): number | string {
+    this.asked.push(hint);
+    return hint === "string" ? "warm" : this.degrees;
+  }
+}
+
+const cold = new Temp(-3);
+const warm = new Temp(20);
+console.log(cold < warm, +warm, -cold, warm >= 20, `${warm}`, warm.asked);
+
+// Both operands are evaluated before either is asked.
+class Loud {
+  constructor(public n: number) {}
+
+  valueOf(): number {
+    order.push(`ask ${this.n}`);
+    return this.n;
+  }
+}
+
+const order: string[] = [];
+const first = new Loud(1);
+const change = (): Loud => {
+  order.push("right");
+  first.n = 9;
+  return new Loud(5);
+};
+console.log(first < change(), order);
+
+// A `Date` beside a number.
+const day = new Date(1000);
+console.log(day > 999, 1000 < day, day <= a, day < new Date(2000), +day);
+
+// A maximum of any such values, and a generic class's.
+class Box<T> {
+  constructor(readonly value: T) {}
+
+  valueOf(): number {
+    return String(this.value).length;
+  }
+}
+
+const most = (xs: Box<string>[]): Box<string> => xs.reduce((p, q) => (p > q ? p : q));
+console.log(most([new Box("aa"), new Box("aaaa"), new Box("a")]).value);

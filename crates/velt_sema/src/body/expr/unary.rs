@@ -90,8 +90,11 @@ impl FnCx<'_, '_> {
                 }
                 let inner = match self.unary_operator(op, inner, exp, span) {
                     Ok(h) => return h,
-                    Err(inner) => inner,
+                    Err(inner) => self.primitive_operand(inner),
                 };
+                if self.cx.maybe_dynamic(inner.ty) {
+                    return self.dynamic_unary(op, inner, span);
+                }
                 self.literal_use_arith(&inner);
                 let inner = self.unary_literal_operand(inner);
                 // `-x` on an `f16`/`bf16` runs in `f32` (#2049); a negated literal stays a
@@ -115,6 +118,7 @@ impl FnCx<'_, '_> {
                 inner = self.unbrand(inner);
                 inner = self.bound_operand(inner);
                 inner = self.record_operand(inner);
+                inner = self.primitive_operand(inner);
                 if self.cx.maybe_dynamic(inner.ty) {
                     return self.dynamic_unary(op, inner, span);
                 }

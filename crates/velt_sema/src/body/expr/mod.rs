@@ -399,6 +399,7 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 mod unset_tests;
+mod value_of;
 pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;

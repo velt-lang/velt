@@ -1,0 +1,8 @@
+5 -5 250 true false true true 2.5 EUR
+true 12 false
+true false true true
+[ 5, 30, 250 ]
+true 20 3 true warm [ 'number', 'number', 'number', 'string' ]
+false [ 'right', 'ask 9', 'ask 5' ]
+true false false true 1000
+aaaa
