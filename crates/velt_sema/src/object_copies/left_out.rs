@@ -77,7 +77,8 @@ pub(super) fn find_shown(
     if left.made.is_empty() {
         return;
     }
-    let (into, _, over) = derived::derived_targets(cx, &left.made, spreads);
+    let lost = derived::lost_of(cx, &left.made);
+    let (into, _, over) = derived::derived_targets(cx, &left.made, &lost, spreads);
     for (i, c) in left.made.iter().enumerate() {
         if left.shown.contains(&c.span) {
             continue;
@@ -85,8 +86,9 @@ pub(super) fn find_shown(
         let targets: Vec<TyId> = (into[i].iter().map(|t| t.0)).chain([c.to]).collect();
         let shown = over[i].is_some()
             || targets.iter().any(|&r| {
-                (seen.iter())
-                    .any(|&(t, _, how)| derived::shows_derived(cx, c, r, (t, how), in_keys, looks))
+                (seen.iter()).any(|&(t, _, how)| {
+                    derived::shows_derived(cx, (c, &lost[i]), r, (t, how), in_keys, looks)
+                })
             });
         if shown {
             left.shown.push(c.span);

@@ -1,5 +1,4 @@
-//! Which object types the program's own literals build ([`built_types`]): where none builds a copy's
-//! source type, only a proxy may be converted (`Conversion::ProxyOnly`).
+//! The types of the objects the program itself builds.
 
 use rustc_hash::FxHashSet;
 

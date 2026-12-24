@@ -28,7 +28,7 @@ use pts::Set;
 use super::{CLOSE_BIT, DONE, DROP_BIT, PLACEHOLDER};
 use crate::lower::{ice, Cx};
 use crate::vir::{
-    AggId, AggLayout, Const, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    AggId, Const, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
 };
 
 /// Locals 0 and 1 are the poll function's params (`state`, `cx`).
@@ -62,24 +62,20 @@ pub(super) fn sketch(
     inputs: &[Local],
 ) -> (AggId, FxHashMap<Local, u32>) {
     let (size, align) = cx.size_align(result);
-    let tag = size.next_multiple_of(4);
+    let tag = u64::from(size.next_multiple_of(4));
     let (mut fields, mut map) = (vec![(Ty::U32, tag)], FxHashMap::default());
     let (mut end, mut align) = (tag + 4, align.max(4));
     for l in inputs {
         let ty = locals[l.0 as usize];
         let (s, a) = cx.size_align(ty);
-        let at = end.next_multiple_of(a);
+        let at = end.next_multiple_of(u64::from(a));
         map.insert(*l, fields.len() as u32);
         fields.push((ty, at));
-        (end, align) = (at + s, align.max(a));
+        (end, align) = (at + u64::from(s), align.max(a));
     }
-    let agg = cx.push_agg(AggLayout {
-        name: format!("{name} state"),
-        size: end.next_multiple_of(align),
-        align,
-        fields,
-    });
-    (agg, map)
+    let size = end.next_multiple_of(u64::from(align));
+    let l = cx.checked_layout(format!("{name} state"), size, align, fields);
+    (cx.push_agg(l), map)
 }
 
 /// Steps 1 and 2 and the interference of step 3: the locals to spill, and which of them may
@@ -230,7 +226,7 @@ fn layout(
     name: &str,
 ) -> (AggId, FxHashMap<Local, u32>) {
     let (rsize, ralign) = cx.size_align(result);
-    let tag_off = rsize.next_multiple_of(4);
+    let tag_off = u64::from(rsize.next_multiple_of(4));
     let mut fields = vec![(Ty::U32, tag_off)];
     let (base, mut align) = (tag_off + 4, ralign.max(4));
     let mut locals: Vec<(u32, u32, usize)> = spilled
@@ -244,36 +240,34 @@ fn layout(
     locals.sort_by(|x, y| y.1.cmp(&x.1).then(y.0.cmp(&x.0)).then(x.2.cmp(&y.2)));
     let mut map = FxHashMap::default();
     // (local, offset, size) of the locals placed so far.
-    let mut placed: Vec<(usize, u32, u32)> = vec![];
+    let mut placed: Vec<(usize, u64, u64)> = vec![];
     let mut end = base;
     for (a, s, l) in locals {
         // The lowest offset past every placed local `l` interferes with that overlaps it. One
         // sweep over those in offset order finds it: a local starting past the offset ends the
         // sweep's bumps, and a bump never makes one before it overlap again. (Searching all
         // placed locals again after each bump cost locals² × bumps.)
-        let busy: Vec<(u32, u32)> = (placed.iter())
+        let s = u64::from(s);
+        let busy: Vec<(u64, u64)> = (placed.iter())
             .filter(|&&(p, ..)| interf.conflict(l, p))
             .map(|&(_, o, os)| (o, os))
             .collect();
-        let off = lowest_free(base, a, s, busy);
+        let off = lowest_free(base, u64::from(a), s, busy);
         placed.push((l, off, s));
         map.insert(Local(l as u32), fields.len() as u32);
         fields.push((f.locals[l].ty, off));
         end = end.max(off + s);
         align = align.max(a);
     }
-    let agg = cx.push_agg(AggLayout {
-        name: format!("{name} state"),
-        size: end.next_multiple_of(align),
-        align,
-        fields,
-    });
+    let size = end.next_multiple_of(u64::from(align));
+    let l = cx.checked_layout(format!("{name} state"), size, align, fields);
+    let agg = cx.push_agg(l);
     (agg, map)
 }
 
 /// The lowest offset from `base`, a multiple of `align`, where `size` bytes overlap none of
 /// `busy` (offset, size).
-fn lowest_free(base: u32, align: u32, size: u32, mut busy: Vec<(u32, u32)>) -> u32 {
+fn lowest_free(base: u64, align: u64, size: u64, mut busy: Vec<(u64, u64)>) -> u64 {
     busy.sort_unstable();
     let mut off = base.next_multiple_of(align);
     for (o, os) in busy {

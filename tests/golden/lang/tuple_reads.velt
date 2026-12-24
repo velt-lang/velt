@@ -1,0 +1,113 @@
+// check: no leaks
+// A tuple read as the array it is (#6080): iterated, indexed by a variable, copied, passed on.
+const pair: [string, number] = ["a", 1];
+for (const x of pair) {
+  console.log(typeof x, x);
+}
+for (let i = 0; i < pair.length; i++) {
+  console.log(i, pair[i]);
+}
+console.log(Array.from(pair), new Set<string | number>(pair).size, Array.from(pair, (x) => `${x}!`));
+const count = (xs: Iterable<string | number>) => [...xs].length;
+console.log(count(pair));
+const side: ["left" | "right", number] = ["left", 2];
+const which = (i: number) => side[i];
+console.log(count(side), which(0), which(1));
+
+// A write during the walk shows, as in JavaScript.
+const live: [number, number, number] = [1, 2, 3];
+let sum = 0;
+for (const n of live) {
+  if (n === 1) {
+    live[2] = 30;
+  }
+  sum += n;
+}
+console.log(sum);
+
+class Point {
+  constructor(public x: number) {}
+}
+type Mixed = [Point, string[], boolean | undefined];
+const mixed: Mixed = [new Point(4), ["s"], undefined];
+for (const m of mixed) {
+  console.log(m instanceof Point ? m.x : Array.isArray(m) ? m.length : m);
+}
+const at = (i: number) => mixed[i];
+console.log(at(0) === mixed[0], at(1) === mixed[1], at(2));
+
+type Vec = [number, number, number];
+const dot = (a: Vec, b: Vec): number => {
+  let total = 0;
+  for (let i = 0; i < 3; i++) {
+    total += a[i] * b[i];
+  }
+  return total;
+};
+console.log(dot([1, 2, 3], [4, 5, 6]));
+let reads = 0;
+const next = () => reads++;
+const names = (): [string, string] => ["p", "q"];
+console.log(names()[next()], names()[next()], reads);
+
+// Arrays of tuples.
+const rows: [string, number, number][] = [["x", 1, 2], ["y", 3, 4]];
+for (const [name, ...rest] of rows) {
+  console.log(name, rest, rest[0] + rest[1]);
+}
+for (const row of rows) {
+  for (const cell of row) {
+    console.log(cell);
+  }
+}
+console.log(rows.flat(), rows.flat().length);
+function width(table: readonly (readonly (string | number)[])[]): number {
+  return Math.max(...table.map((r) => r.length));
+}
+console.log(width(rows));
+for (const [key, value] of Object.entries({ a: 1, b: 2 })) {
+  console.log(key + value);
+}
+
+// The loop as any other: `continue`, `break`, labels, closures over each element, a tuple made
+// where it is read, an index in an index.
+outer: for (const a of [1, 2, 3] as [number, number, number]) {
+  for (const b of ["x", a] as [string, number]) {
+    if (b === 2) {
+      continue outer;
+    }
+    if (a === 3) {
+      break outer;
+    }
+    console.log(a, b);
+  }
+}
+const later: (() => string | number)[] = [];
+for (const x of pair) {
+  later.push(() => x);
+}
+for (let n of dotted()) {
+  n += 1;
+  console.log(n);
+}
+function dotted(): [number, number] {
+  return [7, 8];
+}
+console.log(later.map((f) => f()));
+const order: [number, number, number] = [2, 0, 1];
+let steps = 0;
+const step = (i: number) => (steps++, i);
+console.log(order[order[order[0]]], order[step(order[step(1)])], steps);
+const row: [string, [number, number]][] = [["r", [1, 2]]];
+for (const [name, cells] of row) {
+  for (const c of cells) {
+    console.log(name + c);
+  }
+}
+const mixed_wait: [Promise<number>, number] = [Promise.resolve(1), 2];
+for await (const x of mixed_wait) {
+  console.log(x + 1);
+}
+for (const p of [Promise.resolve("p"), Promise.resolve(5)] as [Promise<string>, Promise<number>]) {
+  console.log(await p);
+}

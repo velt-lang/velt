@@ -1,0 +1,48 @@
+// Type predicates held by a const object, or by another name.
+const isNum = (x: string | number): x is number => typeof x === "number";
+const checks = {
+  isNum,
+  isSide: (s: string): s is "left" | "right" => s === "left" || s === "right",
+  n: 1,
+};
+const conf = { left: 1, right: 2 };
+
+function f(m: string | number): number {
+  return checks.isNum(m) ? m + 1 : 0;
+}
+
+function g(s: string): number {
+  return checks.isSide(s) ? conf[s] : 0;
+}
+
+console.log(f(1), f("a"), g("right"), g("x"));
+
+function h(m: string | number, s: string): string {
+  const own = {
+    isStr: (x: string | number): x is string => typeof x === "string",
+    isNum,
+    isLeft: (s: string): s is "left" => s === "left",
+  };
+  const k = () => (own.isStr(m) ? m.toUpperCase() : own.isNum(m) ? m.toFixed(2) : "?");
+  return k() + (own.isLeft(s) ? conf[s] : "-");
+}
+
+console.log(h("ab", "left"), h(3, "q"));
+const vv: string | number = [5, "s"][0];
+if (checks.isNum(vv)) {
+  console.log(vv * 2);
+}
+if (!checks.isNum(vv)) {
+  console.log(vv.length);
+}
+
+function alias(m: string | number): number {
+  const isS = isN;
+  return isS(m) ? m + 1 : 0;
+}
+
+function isN(x: string | number): x is number {
+  return typeof x === "number";
+}
+
+console.log(alias(1));

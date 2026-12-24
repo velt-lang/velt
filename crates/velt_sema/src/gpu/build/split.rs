@@ -47,16 +47,16 @@ fn has_loop(s: &hir::Stmt, locals: &[hir::LocalDef]) -> bool {
 }
 
 /// The parts of `for (let i = …, n = …; cond; step) body`.
-struct For<'h> {
-    lets: &'h [hir::Stmt],
+pub(super) struct For<'h> {
+    pub lets: &'h [hir::Stmt],
     label: Option<&'h String>,
-    cond: &'h hir::Expr,
-    body: &'h hir::Block,
+    pub cond: &'h hir::Expr,
+    pub body: &'h hir::Block,
     /// The variable the step adds 1 to.
-    local: LocalId,
+    pub local: LocalId,
 }
 
-fn for_parts<'h>(cx: &Ctx, s: &'h hir::Stmt) -> Option<For<'h>> {
+pub(super) fn for_parts<'h>(cx: &Ctx, s: &'h hir::Stmt) -> Option<For<'h>> {
     let S::Block(b) = &s.kind else {
         return None;
     };
@@ -97,12 +97,12 @@ fn is_number(cx: &Ctx, e: &hir::Expr, want: i128) -> bool {
     }
 }
 
-fn is_local(cx: &Ctx, e: &hir::Expr, l: LocalId) -> bool {
+pub(super) fn is_local(cx: &Ctx, e: &hir::Expr, l: LocalId) -> bool {
     matches!(&bare(cx, e).kind, H::Local(x, _) if *x == l)
 }
 
 /// The variable `step` adds 1 to and does nothing else.
-fn counted(cx: &Ctx, step: &hir::Expr) -> Option<LocalId> {
+pub(super) fn counted(cx: &Ctx, step: &hir::Expr) -> Option<LocalId> {
     let of = |place: &hir::Expr| match &place.kind {
         H::Local(l, _) => Some(*l),
         _ => None,
@@ -366,8 +366,8 @@ impl Builder<'_, '_> {
     /// array has 2^31 elements there.
     pub(super) fn wide_run(&mut self, e: &hir::Expr) -> Option<Val> {
         let of = |s: &Self, e: &hir::Expr| match &bare(s.cx, e).kind {
-            H::Local(l, _) if s.is_wide_run(*l) => s.f.split.as_ref().map(|s| Val {
-                e: Expr::Var(s.run),
+            H::Local(l, _) => s.wide_var(*l).filter(|_| s.is_exact(*l)).map(|v| Val {
+                e: Expr::Var(v),
                 ty: Ty::U32,
                 known: None,
             }),
@@ -433,33 +433,35 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// Is the loop variable, of a type no graphics card has, part of `e`?
-    pub(super) fn uses_wide_run(&self, e: &hir::Expr) -> bool {
-        struct Uses(LocalId, bool);
-        impl crate::visit_ref::Visit for Uses {
+    /// The variable of a loop, of a type no graphics card has, that is part of `e`.
+    fn wide_used(&self, e: &hir::Expr) -> Option<LocalId> {
+        struct Uses<'s, 'c, 'm>(&'s Builder<'c, 'm>, Option<LocalId>);
+        impl crate::visit_ref::Visit for Uses<'_, '_, '_> {
             fn local(&mut self, l: LocalId) {
-                self.1 |= self.0 == l;
+                self.1 = self.1.or(Some(l).filter(|l| self.0.wide_var(*l).is_some()));
             }
         }
-        let Some(s) = self.f.split.as_ref().filter(|s| s.wide) else {
-            return false;
-        };
-        let mut uses = Uses(s.local, false);
+        let mut uses = Uses(self, None);
         crate::visit_ref::expr(e, &mut uses);
         uses.1
     }
 
+    pub(super) fn uses_wide_run(&self, e: &hir::Expr) -> bool {
+        self.wide_used(e).is_some()
+    }
+
     /// The error for `e`, which calculates with it: what to write instead.
     pub(super) fn wide_run_used(&mut self, e: &hir::Expr) -> Reported {
-        let Some((name, l)) = self.f.split.as_ref().map(|s| (s.name.clone(), s.local)) else {
+        let Some(l) = self.wide_used(e) else {
             return Reported;
         };
-        let ty = self.cx.display(self.f.locals[l.0 as usize].ty);
+        let local = &self.f.locals[l.0 as usize];
+        let (name, ty) = (local.name.clone(), self.cx.display(local.ty));
         let does = format!("uses `{name}` as the `{ty}` it is");
-        self.refuse_with(&does, e.span, |d| {
-            d.with_note(format!(
-                "write `{name} as f32` or `{name} as u32` here, or `let {name}: u32 = 0` in the loop"
-            ))
-        })
+        let note = match self.f.places.contains_key(&l) {
+            true => format!("write `const {name}: u32 = …`, and `: u32` where the loops' variables are declared"),
+            false => format!("write `{name} as f32` or `{name} as u32` here, or `let {name}: u32 = 0` in the loop"),
+        };
+        self.refuse_with(&does, e.span, |d| d.with_note(note))
     }
 }

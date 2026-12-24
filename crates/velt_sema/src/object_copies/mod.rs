@@ -56,15 +56,17 @@ pub(crate) use crate::fresh_returns::Holder;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_views::Why;
 
-mod built;
 mod call_local;
 mod sees;
 mod verdict;
+mod view_spreads;
 use built::built_types;
 use sees::sees;
 use verdict::Verdict;
+pub(crate) use view_spreads::ViewCast;
 mod added_hidden;
 mod alike;
+mod built;
 mod derived;
 pub(crate) mod left_out;
 pub(crate) mod record_views;
@@ -179,9 +181,8 @@ pub(crate) struct Copies {
     pub null_literals: Vec<(String, Span)>,
     /// Writes to a record (`r[k] = v`, `delete r[k]`), which a record cast's copy would miss.
     pub record_writes: Vec<(TyId, Span)>,
-    /// Casts that make a view of another object (`FnCx::comparable_cast`, `FnCx::assignable_view`)
-    /// and the object type each is seen as.
-    pub view_casts: Vec<(Span, TyId)>,
+    /// Casts that make a view of another object (`FnCx::comparable_cast`, `FnCx::assignable_view`).
+    pub view_casts: Vec<ViewCast>,
     /// The pairs of object types being compared as a view (`FnCx::comparable_cast`): recursive
     /// types compare as TypeScript's assume-true does.
     pub view_pairs: Vec<(TyId, TyId)>,
@@ -368,6 +369,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     );
     added_hidden::check(cx, &seen);
     // The spreads into a literal of a known type, with what each literal writes after them.
+    let generic: Vec<(TyId, Span)> = type_spreads.iter().map(|t| (t.0, t.1)).collect();
     let mut spreads: Vec<derived::SpreadInto> = (seen.iter())
         .filter_map(|&(part, at, how)| match how {
             Seen::Spread(Some(into)) => Some((part, at, into)),
@@ -394,7 +396,9 @@ pub(crate) fn check(cx: &mut Ctx) {
         true => CopyFlow::new(cx, &spans),
         false => CopyFlow::none(),
     };
-    let (spread_into, derived, spread_over) = derived::derived_targets(cx, &copies, &spreads);
+    let lost = derived::lost_of(cx, &copies);
+    let (spread_into, derived, spread_over) =
+        derived::derived_targets(cx, &copies, &lost, &spreads);
     let looks = Dynamic {
         seen: &seen,
         derived,
@@ -478,7 +482,26 @@ pub(crate) fn check(cx: &mut Ctx) {
         }
     }
     cx.object_copies.record_views = record_views;
-    // The object literals copies were spread into, where the program looks at one.
+    let uses = view_spreads::Uses {
+        casts: &view_casts,
+        generic: &generic,
+        writes: &writes,
+        looks: &looks,
+        views: &views,
+    };
+    view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses);
+    if !viewed.is_empty() {
+        let done = crate::object_views::convert_to_views(cx, &viewed);
+        view_casts.extend(view_spreads::made(cx, &viewed, &done));
+        // A conversion left a copy (no literal found for it) stays the error it was.
+        for (c, why) in (viewed.iter()).filter(|(c, _)| !done.contains(&(c.span, c.to))) {
+            match *why {
+                Why::Write(w) => report_write(cx, c, w),
+                Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
+                Why::Viewed => view_spreads::stays_copy(&copies, &mut flagged, c),
+            }
+        }
+    }
     // A spread whose literal declares a field the copy left out (read there, it shows the copy).
     for (ci, c) in copies.iter().enumerate() {
         if let (false, Some((at, field))) = (flagged[ci], &spread_over[ci]) {
@@ -487,24 +510,20 @@ pub(crate) fn check(cx: &mut Ctx) {
         }
     }
     derived::report_looks(cx, &copies, &flagged, &spread_into, &seen, &in_keys, &looks);
-    if !viewed.is_empty() {
-        let done = crate::object_views::convert_to_views(cx, &viewed);
-        view_casts.extend(done.iter().copied());
-        // A conversion left a copy (no literal found for it) stays the error it was.
-        for (c, why) in viewed
-            .iter()
-            .filter(|(c, _)| !done.contains(&(c.span, c.to)))
-        {
-            match *why {
-                Why::Write(w) => report_write(cx, c, w),
-                Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
-            }
-        }
-    }
     crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
     crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes, &defines);
     crate::object_views::check_record_sources(cx, &copies, &view_casts);
-    crate::object_views::check_view_spreads(cx, &seen, &view_casts);
+    let spread = view_spreads::Spreads {
+        into: &spreads,
+        generic: &generic,
+    };
+    view_spreads::check(
+        cx,
+        (view_casts, &copies),
+        &spread,
+        (&seen, &in_keys),
+        &looks,
+    );
     if !strict.is_empty() {
         mark_proxy_only(cx, &strict);
     }

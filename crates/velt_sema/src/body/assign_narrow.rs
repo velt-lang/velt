@@ -7,6 +7,7 @@
 
 use velt_syntax::ast;
 
+use super::expr::member::is_as_const;
 use super::narrow::Fact;
 use super::FnCx;
 use crate::hir::{self, ExprKind as H, LocalId, Nothing};
@@ -40,7 +41,7 @@ impl FnCx<'_, '_> {
         from: &ast::Expr,
         v: &hir::Expr,
     ) {
-        match cast_type(from).filter(|_| !self.never_comes(v)) {
+        match narrowing_cast(from).filter(|_| !self.never_comes(v)) {
             Some(cast) => self.narrow_to_cast(local, ty, cast, v),
             None => self.narrow_to_assigned(local, ty, v),
         }
@@ -57,13 +58,15 @@ impl FnCx<'_, '_> {
         let copy = !matches!(place.kind, H::Local(..)) && self.narrowed_copy(value);
         let token = match place.kind {
             H::Local(l, _) => Some(l),
+            // A module variable: the members of the value, also of a union that is never null.
+            H::Global(_) => self.switched_global(target),
             _ if copy || never || matches!(v.kind, H::WrapSome(_)) => self.field_token(target),
             _ => None,
         };
         let Some(t) = token else {
             return;
         };
-        if let Some(cast) = cast_type(value).filter(|_| !never) {
+        if let Some(cast) = narrowing_cast(value).filter(|_| !never) {
             return self.narrow_to_cast(t, place.ty, cast, v);
         }
         match copy {
@@ -133,6 +136,23 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// Is a value cast to `cast` of that one type: no union, nor one that may be null, nor an
+    /// `any`, nor one of Velt's own number types?
+    pub(crate) fn casts_to_one(&mut self, cast: &ast::TypeExpr) -> bool {
+        if is_as_const(cast) {
+            return true;
+        }
+        let Some(to) = self.resolve_quiet(cast) else {
+            return false;
+        };
+        if self.cx.dynamic(to).is_some() || self.cx.union_def(to).is_some() {
+            return false;
+        }
+        let ty = &self.cx.ty;
+        let converts = to != ty.f64 && (ty.is_numeric(to) || ty.is_storage_float(to));
+        !converts && ty.nothing_of(to).is_none()
+    }
+
     /// `token` (a local or the token of a field path, of type `ty`) was just assigned the
     /// checked value `v`: the facts `v` establishes.
     pub(crate) fn narrow_to_assigned(&mut self, token: LocalId, ty: hir::TyId, v: &hir::Expr) {
@@ -176,7 +196,7 @@ impl FnCx<'_, '_> {
         let H::Variant { def, variant, .. } = &inner.kind else {
             return;
         };
-        if self.token_path(token).is_some() || self.token_global_ty(token).is_some() {
+        if self.token_path(token).is_some() {
             return;
         }
         let union = self.cx.ty.core(ty).unwrap_or(ty);
@@ -191,6 +211,10 @@ impl FnCx<'_, '_> {
                 return;
             }
             self.narrow(&Fact::Members(token, vec![*variant]));
+            // Any call may set a module variable again.
+            if self.token_global_ty(token).is_some() {
+                return;
+            }
             if let Some(s) = self.f.scopes.last_mut() {
                 s.held.push(token);
             }
@@ -214,10 +238,7 @@ impl FnCx<'_, '_> {
         let Some((udef, _)) = self.cx.union_def(union) else {
             return;
         };
-        if v.ty != union
-            || self.token_path(token).is_some()
-            || self.token_global_ty(token).is_some()
-        {
+        if v.ty != union || self.token_path(token).is_some() {
             return;
         }
         // A union with a view (`crate::union_views`, a variant after the members) may hold the
@@ -276,6 +297,11 @@ impl FnCx<'_, '_> {
 /// Is `e` (in parentheses or not) a cast, `x as T`?
 pub(crate) fn is_cast(e: &ast::Expr) -> bool {
     cast_type(e).is_some()
+}
+
+/// The type of a cast that says what its value is: not `as const`, which leaves that to the value.
+fn narrowing_cast(e: &ast::Expr) -> Option<&ast::TypeExpr> {
+    cast_type(e).filter(|t| !is_as_const(t))
 }
 
 /// The type `T` of a cast `x as T` (in parentheses or not).

@@ -27,6 +27,9 @@ crate::units::codec::structs! {
     Write {
         ty, name, span, dynamic, checkable, view, iface, holder,
     }
+    ViewCast {
+        span, from, to, lost,
+    }
     Frozen {
         from, to, span, existing, place,
     }
