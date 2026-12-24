@@ -276,12 +276,20 @@ pub(crate) fn written(program: &Program, i: Item) -> FxHashSet<Buffer> {
         .collect()
 }
 
+/// The buffers whose length `i`, or a function it uses, asks for.
+pub(crate) fn measured(program: &Program, i: Item) -> FxHashSet<Buffer> {
+    (used(program, i).into_iter())
+        .flat_map(|u| uses(program, u).measured)
+        .collect()
+}
+
 #[derive(Default)]
 struct Uses<'p> {
     program: Option<&'p Program>,
     /// In the order they are first named.
     items: Vec<Item>,
     written: Vec<Buffer>,
+    measured: Vec<Buffer>,
     buffer: Option<Buffer>,
 }
 
@@ -341,7 +349,11 @@ impl ir::Visit for Uses<'_> {
             Expr::Store(n, _) => self.items.push(Item::Store(*n)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
             Expr::Call(f, _) => self.items.push(Item::Func(*f)),
-            Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) | Expr::Texture(_, b, ..) => {
+            Expr::Len(b) => {
+                self.measured.push(*b);
+                self.buffer(*b);
+            }
+            Expr::Elem(Array::Buffer(b), _) | Expr::Texture(_, b, ..) => {
                 self.buffer(*b);
             }
             _ => {}

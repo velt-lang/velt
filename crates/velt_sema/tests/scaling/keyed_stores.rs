@@ -105,7 +105,9 @@ fn keyed_program(shape: &str, n: usize, handler: &str) -> Loaded {
     );
     let mut loaded = load_src_at(&dir.join("main.velt"), &src);
     for m in &mut loaded.modules {
-        m.is_dependency |= m.path.ends_with("pool");
+        if m.path.ends_with("pool") {
+            m.package = Some("pool".into());
+        }
     }
     loaded
 }
