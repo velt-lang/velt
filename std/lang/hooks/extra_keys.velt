@@ -13,7 +13,8 @@
 
 import { hookCall, inspectNested, share } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
-import { EXTRA_SOURCE, noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
+import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
+import { noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
 
 /**
  * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
