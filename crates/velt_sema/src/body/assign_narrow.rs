@@ -273,23 +273,6 @@ impl FnCx<'_, '_> {
     }
 }
 
-impl FnCx<'_, '_> {
-    /// `let u: string | number = "x"` holds a `string` until it is assigned (TS): local `l` of type
-    /// `ty`, declared with a type and the initializer `e`, checked as `init`. A cast that gives a
-    /// value has the type it names.
-    pub(super) fn narrow_to_declared(
-        &mut self,
-        l: LocalId,
-        ty: TyId,
-        e: Option<&ast::Expr>,
-        init: &hir::Expr,
-    ) {
-        if !e.is_some_and(is_cast) || self.never_comes(init) {
-            self.narrow_to_assigned(l, ty, init);
-        }
-    }
-}
-
 /// Is `e` (in parentheses or not) a cast, `x as T`?
 pub(crate) fn is_cast(e: &ast::Expr) -> bool {
     cast_type(e).is_some()
