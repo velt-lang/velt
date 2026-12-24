@@ -85,7 +85,7 @@ impl FnCx<'_, '_> {
         // A conversion out of `any` that may fail raises its `TypeError` the same way (#4712).
         let faulted = frozen || self.f.cast_faults != casts;
         let plain = |cx: &mut Self| {
-            let closures = super::plain_try::plain_try(
+            let left = super::plain_try::plain_try(
                 &b,
                 outer,
                 cx.cx.ty.never,
@@ -94,7 +94,10 @@ impl FnCx<'_, '_> {
                 &|l| cx.late_local(l),
                 &|t| cx.rethrows_fault(t),
             );
-            closures.is_some_and(|ds| ds.into_iter().all(|d| cx.keeps_outer(d)))
+            left.is_some_and(|b| {
+                (b.moved.into_iter()).all(|(l, t)| cx.keeps_moved(l, t))
+                    && b.closures.into_iter().all(|d| cx.keeps_outer(d))
+            })
         };
         let calls_any = match calls_any || faulted {
             false => super::catch_any::AnyTry::No,
@@ -169,6 +172,24 @@ impl FnCx<'_, '_> {
         (ety, fault): (TyId, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
+        // `catch ({ message }) { … }`: `catch (<caught>) { const { message } = <caught>; … }`.
+        if let Some(p) = pat.filter(|p| !matches!(p.kind, ast::PatternKind::Ident(_))) {
+            let name = ast::Ident {
+                name: "<caught>".into(),
+                span: p.span,
+            };
+            let mut stmts = vec![destructured(p, name.clone())];
+            stmts.extend(blk.stmts.iter().cloned());
+            let blk = ast::Block {
+                stmts,
+                span: blk.span,
+            };
+            let whole = ast::Pattern {
+                kind: ast::PatternKind::Ident(name),
+                ..p.clone()
+            };
+            return self.handler(srcs, Some(&whole), &blk, (ety, fault), span);
+        }
         self.push_scope_until(blk.span.hi);
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
@@ -187,11 +208,6 @@ impl FnCx<'_, '_> {
                 }
                 Some(l)
             }
-            Some((_, pspan)) => {
-                self.cx
-                    .err("destructuring a caught value is not supported yet", pspan);
-                None
-            }
             None if ety != self.cx.ty.never => {
                 let n = ast::Ident {
                     name: "<caught>".into(),
@@ -199,7 +215,7 @@ impl FnCx<'_, '_> {
                 };
                 Some(self.declare_local(&n, ety, LocalKind::Const))
             }
-            None => None,
+            _ => None,
         };
         let hb = self.block(blk);
         self.pop_scope();
@@ -289,4 +305,21 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
     };
     velt_syntax::visit::walk_expr(&wrapped, &mut u);
     u.uses == u.thrown
+}
+
+/// `const <pattern> = <name>;`
+fn destructured(pattern: &ast::Pattern, name: ast::Ident) -> ast::Stmt {
+    let span = pattern.span;
+    ast::Stmt {
+        kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::VarKind::Const,
+            pattern: pattern.clone(),
+            ty: None,
+            init: Some(super::callback::synth(ast::ExprKind::Ident(name), span)),
+            span,
+            c_const: false,
+            c_global: None,
+        }),
+        span,
+    }
 }

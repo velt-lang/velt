@@ -27,6 +27,10 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
+        // `s[i]` past the end of a string is `undefined` too (str_index.rs).
+        if self.missing_fits(&h, exp) {
+            return self.missing_as(h, exp);
+        }
         if h.ty != self.cx.ty.unit || !self.undefined_result(exp) {
             return Err(h);
         }
