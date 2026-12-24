@@ -119,6 +119,7 @@ export {
   text as textAnswer,
 } from "./server/answer";
 export { publishPathProblem } from "./server/publish_policy";
+export { shownPath } from "./shown_path";
 export { Refusal } from "./server/refusal";
 export { isRegistryName } from "./server/registry_name";
 export { uploadBody } from "./server/upload_body";

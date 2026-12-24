@@ -2,6 +2,7 @@
 // their checksums, downloaded from there, and never replaced by another file.
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "velt/fs";
+import { utf8Encode } from "velt/encoding";
 import { join } from "velt/path";
 import { removeEnv, setEnv } from "velt/process";
 import { describe, expect, it } from "velt/test";
@@ -10,7 +11,8 @@ import { packageChecksum } from "../../src/cache/contents";
 import { downloadLibrary } from "../../src/cache/fetch";
 import { Unavailable } from "../../src/cache/unavailable";
 import { FetchedTree, Installed, InstallOptions } from "../../src/install/installed";
-import { libraryFiles } from "../../src/native/native_meta";
+import { openBundleArchive } from "../../src/native/bundle";
+import { libraryFiles, NativeMeta } from "../../src/native/native_meta";
 import { addNative, publish } from "../../src/registry/publish";
 import { bundle, LINUX, MAC, placed, WINDOWS } from "../native/_bundles";
 import { fails } from "../registry/_packages";
@@ -145,6 +147,46 @@ describe("a library in the release", () => {
       expect(existsSync(r.cached)).toBe(false);
     }
     removeEnv(VAR);
+    r.server.close();
+  });
+
+  it("says nothing of its own when it isn't the one published", async () => {
+    const r = await Release.make();
+    const evil = "\u{1b}[2K\rInstalled \u{1b}]0;x\u{7}";
+    const meta = utf8Encode(`{ "package": "${evil}" }`);
+    const files: u8[][] = [
+      utf8Encode(`VELTPKG1\n${evil}\n0\n`),
+      utf8Encode("VELTPKG1\n" + "shared/a\n0\n".repeat(1001)),
+      packArchive([{ path: "native.json", bytes: meta }]),
+    ];
+    for (const body of files) {
+      r.server.put(r.path(LINUX), { body });
+      const error = await r.w.error(FOR_LINUX);
+      expect(error).toContain("checksum mismatch");
+      expect(error).not.toContain("Installed");
+      expect(error).not.toContain("\u{1b}");
+      // Its author sees what is wrong with it, with nothing a terminal obeys.
+      const id = { name: "db", version: "1.0.0", target: LINUX };
+      const seen = await fails(async () => openBundleArchive(body, null, id, "a"));
+      expect(seen).not.toContain("\u{1b}");
+      expect(seen).not.toContain("\r");
+    }
+    const many = { name: "db", version: "1.0.0", target: LINUX };
+    expect(await fails(async () => openBundleArchive(files[1], null, many, "a"))).toContain(
+      "more than 1000 files",
+    );
+    const other = bundle(LINUX, "x").map(
+      (e: ArchiveEntry): ArchiveEntry =>
+        (
+          e.path == "native.json"
+            ? { path: e.path, bytes: utf8Encode(new NativeMeta(evil, evil, evil).toJson()) }
+            : e
+        ),
+    );
+    const named = await fails(async () => openBundleArchive(packArchive(other), null, many, "a"));
+    expect(named).toContain("is the native library of");
+    expect(named).toContain("\\x1b");
+    expect(named).not.toContain("\u{1b}");
     r.server.close();
   });
 
