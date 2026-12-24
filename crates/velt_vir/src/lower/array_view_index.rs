@@ -207,18 +207,29 @@ impl FnLower<'_, '_> {
         if reach.mark().is_some() {
             self.undefined_set_at(&hdr, t, i.clone(), ity);
         }
+        let m = self.view_inline(hdr, t, reach.sync(iu.clone()));
         if let Some(at_len) = at_len {
+            // The mirror now holds each element up to `i` the original has: only an index it
+            // doesn't hold may be the length, which a view asks its original for.
+            let len = Operand::Copy(proj(&m, Proj::Field(1)));
+            let held = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, iu.clone(), len));
+            let (inside, out) = (self.new_block(), self.new_block());
+            self.branch(held, inside, out);
+            self.switch_to(inside);
+            let p = self.elem_place(&m, iu.clone(), e);
+            let a = self.addr(p);
+            self.assign(ep.clone(), Rvalue::Use(a));
+            self.goto(done);
+            self.switch_to(out);
             // `arr` is retained above, where a hop is.
             let hops = std::mem::replace(&mut self.retain_hops, false);
             let n = self.view_len(arr, t);
             self.retain_hops = hops;
-            let eq = Rvalue::Binary(BinOp::Eq, iu.clone(), n);
-            let eq = self.rvalue_temp(Ty::Bool, eq);
+            let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, iu, n));
             let past = self.new_block();
             self.branch(eq, at_len, past);
             self.switch_to(past);
         }
-        let m = self.view_inline(hdr, t, reach.sync(iu));
         let p = self.elem_place_checked(&m, t, i, ity);
         let a = self.addr(p);
         self.assign(ep.clone(), Rvalue::Use(a));
