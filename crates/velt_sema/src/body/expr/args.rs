@@ -180,9 +180,8 @@ impl FnCx<'_, '_> {
             Some((self.cx.ty.param(k as u32), t, s))
         });
         let typed: Vec<super::constraints::ArgSite> = typed.collect();
-        let sites: Vec<super::constraints::ArgSite> = (typed.into_iter())
-            .chain((c.params.iter().zip(&checked)).map(|(p, h)| (p.ty, h.ty, h.span)))
-            .collect();
+        let sites: Vec<_> = (typed.into_iter().chain(arg_sites)).collect();
+        self.note_open_fns(c, &checked);
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();

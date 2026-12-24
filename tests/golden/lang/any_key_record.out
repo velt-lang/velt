@@ -1,0 +1,84 @@
+2 true true true
+1 true true true
+7 true true true
+8 true true true
+9 true true true
+10 true true true
+11 true true true
+12 true true true
+13 true true true
+undefined false false false
+undefined false false false
+undefined false false false
+undefined false false false
+4
+{
+  '0': 100,
+  '3': 100,
+  '99': 100,
+  a: 100,
+  true: 100,
+  null: 100,
+  undefined: 100,
+  '1.5': 100,
+  'x,y': 100,
+  '[object Object]': 100,
+  P: 100,
+  zz: 100,
+  '1e+21': 100
+} 5
+{
+  '0': 101,
+  '3': 101,
+  '99': 101,
+  a: 101,
+  true: 101,
+  null: 101,
+  undefined: 101,
+  '1.5': 101,
+  'x,y': 101,
+  '[object Object]': 101,
+  P: 101,
+  zz: 101,
+  '1e+21': 101
+} 7
+{
+  '0': 102,
+  '3': 102,
+  '99': 102,
+  a: 102,
+  true: 102,
+  null: 102,
+  undefined: 102,
+  '1.5': 102,
+  'x,y': 102,
+  '[object Object]': 102,
+  P: 102,
+  zz: 102,
+  '1e+21': 102
+} 9
+{
+  '0': 7,
+  '3': 7,
+  '99': 7,
+  a: 7,
+  true: 7,
+  null: 7,
+  undefined: 7,
+  '1.5': 7,
+  'x,y': 7,
+  '[object Object]': 7,
+  P: 7,
+  zz: 7,
+  '1e+21': 7
+} 13
+{} 14
+{ '3': 1, true: 2, P: 3, b: 4 }
+1
+2 undefined
+1
+s
+{ '3': [ 1 ] }
+three undefined
+33
+{ '3': 34 }
