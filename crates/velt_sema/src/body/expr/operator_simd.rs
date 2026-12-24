@@ -82,7 +82,7 @@ impl FnCx<'_, '_> {
         let Some(name) = operators::binary_method(op) else {
             return Err(Box::new((l, r)));
         };
-        let is_gpu = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Adt(d, _) if s.cx.gpu.vector(*d).is_some());
+        let is_gpu = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Adt(d, _) if s.cx.gpu.is_vector(*d));
         let gpu = is_gpu(self, l.ty) || is_gpu(self, r.ty);
         // A matrix takes a vector of velt/gpu, by a method of its own.
         if gpu && ![l.ty, r.ty].into_iter().any(|t| self.cx.ty.is_numeric(t)) {

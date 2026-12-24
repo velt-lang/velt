@@ -275,7 +275,7 @@ impl Builder<'_, '_> {
                 def: self.frames[0].def,
                 name: self.program.funcs[f.0].name.clone(),
                 call: *span,
-                is_std: false,
+                told_at_call: false,
             });
             self.walk(*f, passed.iter().map(|a| step(*a)).collect(), w);
             self.frames.pop();

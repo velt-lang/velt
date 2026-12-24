@@ -124,9 +124,9 @@ export struct GpuParam {
   symbol: string;
   /**
    * `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number, `bool` or struct, passed in the
-   * call.
+   * call. `"texture"`, `"sampler"`: a variable the library declares as `type.name`.
    */
-  kind: "buffer" | "value";
+  kind: "buffer" | "value" | "texture" | "sampler";
   /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
   written: bool;
   /** The elements of a buffer that belong to each run: 1, or `N` for `xs[i * N + c]`; else 0. */
@@ -580,6 +580,58 @@ work them out while it makes the program, and refuses one that overflows.
 The compiler knows them by where they are defined, never by a name or by their fields: a program's
 own `struct Vec3` is a struct like any other, on both sides.
 
+### Textures and samplers
+
+```ts
+import { gpu, vec2i } from "velt/gpu";
+import type { Sampler, Texture2D, Vec2f, Vec4f } from "velt/gpu";
+
+@gpu
+function shade(albedo: Texture2D, smooth: Sampler, at: Vec2f, light: f32): Vec4f {
+  return albedo.sampleLevel(smooth, at, 0) * light + albedo.load(vec2i(0, 0), 0);
+}
+```
+
+```wgsl
+fn shade_43vbb6(at: vec2<f32>, light: f32) -> vec4<f32> {
+  return textureSampleLevel(shade_43vbb6_albedo, shade_43vbb6_smooth, at, 0.0f) * light + textureLoad(shade_43vbb6_albedo, vec2<i32>(0i, 0i), 0i);
+}
+```
+
+| In Velt | WGSL |
+|---|---|
+| `t.sampleLevel(s, at, level)`, a `Vec4f` | `textureSampleLevel(t, s, at, level)` |
+| `t.load(at, level)`, `at` a `Vec2i`: a `Vec4f` | `textureLoad(t, at, level)` |
+| `t.size(level)`, a `Vec2i` | `vec2<i32>(textureDimensions(t, level))` |
+
+**A texture or sampler is a parameter**, of the marked function and of helpers, and nothing else: one
+kept in a variable, chosen, or put in a struct is an error at its line. As an array it is a variable
+of the module in the text, which the function names (`GpuParam.symbol`), so a helper is printed once
+for each it is called with. `GpuParam.kind` is `"texture"` or `"sampler"`, and `type.name` what the
+library declares: `var shade_43vbb6_albedo: texture_2d<f32>;`. They aren't in the uniform block. The
+format of the pixels, whether it can be filtered, and the number of textures are the library's to
+check.
+
+**On the processor** `Texture2D` is a class with its pixels, `Texture2D.of(width, height, pixels,
+smaller)`, and `Sampler` a struct that says how to read between them: `filter` (`"linear"`),
+`between` two levels (`"nearest"`) and `wrap` (`"clamp"`), in brackets what each is when left out.
+`sampleLevel` works as WebGPU describes it, so a function can be tested without a graphics card. A
+program that only draws makes neither.
+
+**`Vec2i`** is a place in pixels, two `i32` with `+ - * /` by the rules of `i32`; `vec2f(v)` and
+`vec2i(v)` turn one into the other. A size is one, too, though WGSL's is of `u32`: `at - vec2i(1, 0)`
+has to work beside it.
+
+| | Processor | Graphics card |
+|---|---|---|
+| `sampleLevel` between pixels | with `f32` | the place is rounded, often to 1/256 of a pixel, and a texture of 8 bits may be filtered in 8 bits: a colour may be a step of 1/255 off, and two between levels |
+| `sampleLevel` with a level outside | the first or the last | the same |
+| `load` outside the texture, or of a level it hasn't | stops the program | some pixel of the texture, or zeros |
+| `size` of a level it hasn't | stops the program | not defined |
+
+There is no `sample` without a level yet: the graphics card takes the level from the pixels beside
+it, only in a function for pixels, and the processor has none beside it.
+
 ### What may be written
 
 - `f32`, `i32`, `u32` and `bool`, and structs of them (above); `T[]` of these but `bool`, as a
@@ -587,7 +639,8 @@ own `struct Vec3` is a struct like any other, on both sides.
 - `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break` and `continue` of the
   innermost loop, `return`, `switch` over whole numbers (a `case` that runs on into the next is an
   error), the operators, conversions with `as` between these types, and calls of functions that keep
-  to the same rules, generic ones included.
+  to the same rules, generic ones included. One with overloads isn't: nothing there tells the types
+  of a value apart. velt/gpu's own are known.
 - `Math` on `f32` (below), `**` on `f32`, `x.toBits()` and `f32.fromBits(n)`.
 - `let [a, b]: [u32, u32] = [n, 0]` is two variables; a tuple that is kept, passed or returned is an
   error.
@@ -860,7 +913,8 @@ These extend the design without changing it:
   choice by one.
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
-- **Textures and samplers** as further kinds of parameters, and what a pixel function returns.
+- **Writing a texture**, `sample` without a level, cube maps, layers and depth, and what a pixel
+  function returns besides a vector.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small
   buffer the library reads. That buffer is one more name beginning with `velt_`, given in `GpuCode`.

@@ -34,6 +34,12 @@ fn module(code: &Value, block: Option<&Value>) -> String {
             binding += 1;
             continue;
         }
+        if p["kind"] == "texture" || p["kind"] == "sampler" {
+            writeln!(out, "@group(0) @binding({binding}) var {symbol}: {stored};")
+                .expect("written to a string");
+            binding += 1;
+            continue;
+        }
         write!(fields, "{symbol}: {stored}, ").expect("written to a string");
         args.push(match p["type"]["name"] == "bool" {
             true => format!("gpu_block.{symbol} != 0u"),
@@ -106,7 +112,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 37, "only {checked} texts were found");
+    assert!(checked >= 40, "only {checked} texts were found");
 }
 
 #[test]

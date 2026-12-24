@@ -43,6 +43,11 @@ export function numberType(text: string): GpuType {
   };
 }
 
+/** The type of a texture or sampler, which has no bytes a library copies. */
+export function handleType(name: string): GpuType {
+  return { name, stored: name, size: 0, align: 0, stride: 0, sameInMemory: false, fields: [] };
+}
+
 /** Between the words of a type the compiler hands over. */
 const WORD = "\u0002";
 
