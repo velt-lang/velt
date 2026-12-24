@@ -88,6 +88,7 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
                 Handle::Texture2d => ("texture", "r", "texture_2d<f32>"),
                 // The format is the library's.
                 Handle::Writable2d => ("texture", "w", "texture_storage_2d<{format}, write>"),
+                Handle::Cube => ("texture", "r", "texture_cube<f32>"),
                 Handle::Depth2d => ("texture", "r", "texture_depth_2d"),
                 Handle::DepthSamples2d => ("texture", "r", "texture_depth_multisampled_2d"),
                 Handle::Depth2dArray => ("texture", "r", "texture_depth_2d_array"),

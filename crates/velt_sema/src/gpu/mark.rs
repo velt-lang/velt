@@ -86,6 +86,7 @@ fn sized(cx: &Ctx, types: &[(&str, u8)]) -> Vec<(DefId, u8)> {
 pub(crate) fn handle_roles(cx: &Ctx) -> Vec<(DefId, Handle)> {
     let types = [
         (std_item!(gpu_texture_2d, "Texture2D"), Handle::Texture2d),
+        (std_item!(gpu_texture_cube, "TextureCube"), Handle::Cube),
         (std_item!(gpu_sampler, "Sampler"), Handle::Sampler),
         (
             std_item!(gpu_writable_texture_2d, "WritableTexture2D"),

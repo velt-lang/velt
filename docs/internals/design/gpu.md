@@ -680,6 +680,12 @@ smaller)`, and `Sampler` a struct that says how to read between them: `filter` (
 `sampleLevel` works as WebGPU describes it, so a function can be tested without a graphics card. A
 program that only draws makes neither.
 
+**A cube map**, `TextureCube` (`texture_cube<f32>`), is what is all around: a sky, or what a surface
+mirrors. `sampleLevel(s, towards, level)`, `sample(s, towards)` and `size(level)` are those of a
+`Texture2D`, with a direction, a `Vec3f` of any length but 0, for the place. On the processor
+`TextureCube.of(wide, faces, smaller)` has the six images in WebGPU's order and layout, and mixes two
+faces at an edge and three at a corner, as WebGPU does; `Sampler.wrap` has no say.
+
 **Textures of depths** are read for shadows, and for what lies before the picture that is drawn. Their
 pixels are one `f32`, and `compare` gives how much of the four pixels around a place passes, 0 to 1:
 
@@ -1143,7 +1149,7 @@ These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
-- **An array written pixel by pixel** in a loop over a texture, cube maps, and layers of colours.
+- **An array written pixel by pixel** in a loop over a texture, and layers of colours.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small
   buffer the library reads. That buffer is one more name beginning with `velt_`, given in `GpuCode`.
