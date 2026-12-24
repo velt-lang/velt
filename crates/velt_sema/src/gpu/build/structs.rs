@@ -116,7 +116,11 @@ impl Builder<'_, '_> {
     /// `base.field`, by the field's place.
     pub(super) fn field(&mut self, base: &hir::Expr, index: u32, e: &hir::Expr) -> R<Val> {
         let Some(Ty::Struct(_)) = self.plain_ty(base.ty) else {
-            return Err(self.refuse_value(e));
+            let plain = self.plain_ty(e.ty);
+            return match plain.and_then(|ty| self.value(e)?.to(ty)) {
+                Some(l) => self.lit(l, e.span),
+                None => Err(self.refuse_value(e)),
+            };
         };
         let base = self.expr(base)?;
         Ok(self.field_of(base.e, base.ty, index))
