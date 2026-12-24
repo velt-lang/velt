@@ -142,7 +142,7 @@ fn the_mark_goes_on_a_plain_top_level_function() {
 }
 
 /// The first part of what `gpuCodeOf` takes that is a parameter's (std/gpu/code.velt).
-const FIRST: usize = 10;
+const FIRST: usize = 11;
 
 #[test]
 fn the_index_is_a_marked_u32() {
