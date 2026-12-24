@@ -3,7 +3,7 @@
 
 import { ArrayMethod, proxyArrayMethod } from "velt/lang/proxy/array";
 import { inheritedMethod } from "velt/lang/proxy/inherited";
-import { stdUsed } from "velt/lang/intrinsics";
+import { anyTrySet, stdUsed } from "velt/lang/intrinsics";
 import { cutHoles, forgetHole, recordHole } from "velt/lang/proxy/holes";
 import { anyDeletePlain, keySpellsSymbol } from "velt/lang/hooks/any_object";
 import {
@@ -102,7 +102,7 @@ export class Reflect {
     return target[key];
   }
 
-  /** `target[key] = value`; whether it was written. */
+  /** `target[key] = value`; whether it was written: `false` where a frozen object refuses it. */
   static set(target: any, key: any, value: any, receiver?: any): boolean {
     if (target instanceof Proxy) {
       // The `set` trap's answer, `false` included (a write `p.k = v` throws on it instead).
@@ -156,11 +156,9 @@ export class Reflect {
         target[RECORD_SYM_SET](key, value);
         return true;
       }
-      target[plainKey(key)] = value;
-      return true;
+      return anyTrySet<bool, any>(target, plainKey(key), value);
     }
-    target[key] = value;
-    return true;
+    return anyTrySet<bool, any>(target, key, value);
   }
 
   /** `key in target`. */

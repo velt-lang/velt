@@ -115,9 +115,10 @@ impl FnLower<'_, '_> {
     }
 
     /// Store the initializers of class `ty` (concrete) that do not run inside constructor
-    /// `ctor` (none: all of them) into the object `obj` points to, evaluated in the class's
-    /// type context: those of the fields the class declaring `ctor` doesn't have, and the
-    /// initializers classes below it give inherited fields (`hir::AdtDef::inherited_inits`),
+    /// `ctor` (none: all of them) into the object `obj` points to, each evaluated in the type
+    /// context of the class declaring it (`declaring_classes`): those of the fields the class
+    /// declaring `ctor` doesn't have, and the initializers classes below it give inherited
+    /// fields (`hir::AdtDef::inherited_inits`),
     /// each where it is declared.
     ///
     /// `fresh`: nothing has run on the object yet (its fields are still zeroed), so the values
@@ -142,22 +143,46 @@ impl FnLower<'_, '_> {
         }
         let adt = self.cx.adt_def(d);
         let ftys = self.cx.adt_field_tys(ty);
+        let declaring = self.declaring_classes(ty);
         let saved = std::mem::replace(&mut self.targs, cargs);
-        let mut inherited = adt
-            .inherited_inits
-            .iter()
-            .filter(|fi| fi.depth >= below)
+        let mut inherited = (adt.inherited_inits.iter().enumerate())
+            .filter(|(_, fi)| fi.depth >= below)
             .peekable();
         for i in from..=adt.fields.len() {
-            while let Some(fi) = inherited.next_if(|fi| fi.at as usize <= i) {
-                let k = fi.field as usize;
-                self.init_field(obj, ty, k, &fi.init, ftys[k], false);
+            while let Some((k, fi)) = inherited.next_if(|(_, fi)| fi.at as usize <= i) {
+                // A class's list starts with its base classes' (`hir::AdtDef::inherited_inits`).
+                let (b, args) = &declaring[fi.depth as usize];
+                let init = &self.cx.adt_def(*b).inherited_inits[k].init;
+                self.targs.clone_from(args);
+                let f = fi.field as usize;
+                self.init_field(obj, ty, f, init, ftys[f], false);
             }
-            if let Some(def) = adt.fields.get(i).and_then(|f| f.default.as_ref()) {
+            if i == adt.fields.len() {
+                break;
+            }
+            // The base classes' fields are a prefix.
+            let (b, args) = (declaring.iter())
+                .find(|(b, _)| self.cx.adt_def(*b).fields.len() > i)
+                .expect("ICE: a field no class declares");
+            if let Some(def) = &self.cx.adt_def(*b).fields[i].default {
+                self.targs.clone_from(args);
                 self.init_field(obj, ty, i, def, ftys[i], fresh);
             }
         }
         self.targs = saved;
+    }
+
+    /// Class `ty` (concrete) and its base classes with their type args, the topmost first (at
+    /// `hir::FieldInit::depth`). An initializer is lowered as the class declaring it has it, with
+    /// that class's type args: a function in it is an instance for those, not for a subclass's.
+    fn declaring_classes(&mut self, ty: TyId) -> Vec<(DefId, Vec<TyId>)> {
+        let classes = self.cx.self_and_bases(ty);
+        (classes.into_iter().rev())
+            .filter_map(|c| match self.cx.kind(c) {
+                TyKind::Adt(d, args) => Some((d, args)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Store initializer `def` into field `i` of `obj` (`init_fields`).
@@ -170,7 +195,7 @@ impl FnLower<'_, '_> {
         fty: TyId,
         fresh: bool,
     ) {
-        let v = self.consume_detached(def);
+        let v = self.consume_detached(def, obj);
         let p = self.field_place(obj, ty, i as u32);
         if self.cx.weak_field(ty, i as u32).is_some() {
             // Its slot (weak_fields.rs); a fresh object's field holds 0, which gives up nothing.
@@ -191,7 +216,8 @@ impl FnLower<'_, '_> {
     /// Field initializer `e`, checked outside any body, lowered here: its own temporaries (a
     /// `Record` literal's, numbered from 0) become locals after this body's, declared at their
     /// `let` (`init_locals`), instead of naming this body's locals with the same ids.
-    fn consume_detached(&mut self, e: &hir::Expr) -> Operand {
+    /// One that uses `this` gets `obj`'s object as it (velt_sema `init_this`).
+    fn consume_detached(&mut self, e: &hir::Expr, obj: &Place) -> Operand {
         let base = self.info.len() as u32;
         let Some((e, n)) = velt_sema::rebase_detached_locals(e, base) else {
             return self.consume(e);
@@ -202,6 +228,13 @@ impl FnLower<'_, '_> {
         self.info.resize_with(end, || {
             super::LInfo::new(None, unit, false, false, super::LState::Uninit)
         });
+        let this = velt_sema::init_this_of(&e, &|d| self.cx.fn_def(d).name.clone());
+        if let Some((l, ty)) = this {
+            let at = self.copy_to_temp(Operand::Copy(obj.clone()), Ty::Ptr);
+            let ty = self.sub(ty);
+            self.info[l.0 as usize] =
+                super::LInfo::new(Some(at), ty, false, false, super::LState::Init);
+        }
         let outer = self.init_locals.replace(base);
         let v = self.consume(&e);
         self.init_locals = outer;

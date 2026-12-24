@@ -3,6 +3,7 @@
 
 use velt_common::{Applicability, Diagnostic, Fix, Span};
 
+use super::shared::{is_made_update, update_of, Does};
 use super::{Builder, Reported, Slot, Target, Val, R};
 use crate::gpu::ir::{self, Array, BinOp, Case, Expr, Lit, Loop, Place, Stmt, StmtKind, Ty, UnOp};
 use crate::hir::{self, ExprKind as H, FloatTy, PatKind, StmtKind as S, TyKind};
@@ -137,7 +138,10 @@ impl Builder<'_, '_> {
                 self.emit(StmtKind::Continue);
                 Ok(())
             }
-            S::Block(b) => self.stmts(b),
+            S::Block(b) => {
+                self.note_count(s);
+                self.stmts(b)
+            }
         }
     }
 
@@ -192,6 +196,9 @@ impl Builder<'_, '_> {
             self.f.slots.insert(l, Slot::Var(v));
             return Ok(());
         }
+        if init.is_some_and(|e| self.declare_count(l, e) || self.declare_place(l, e)) {
+            return Ok(());
+        }
         let ty = match self.plain_ty(local.ty) {
             Some(ty) => ty,
             None => return Err(self.other_variable(&local, init)),
@@ -200,8 +207,15 @@ impl Builder<'_, '_> {
             Some(e) => Some(self.expr(e)?),
             None => None,
         };
-        let known = init.as_ref().and_then(|v| v.known);
         let mutable = local.mutable || init.is_none();
+        let init = match init {
+            Some(v) if !mutable && self.is_held(&local.name, &v) => {
+                self.f.held.insert(l, v);
+                return Ok(());
+            }
+            init => init,
+        };
+        let known = init.as_ref().and_then(|v| v.known);
         let v = self.var(&local.name, ty, mutable, known);
         if let Some(e) = init.as_ref().filter(|_| !mutable) {
             self.is_line(v, &e.e);
@@ -217,7 +231,11 @@ impl Builder<'_, '_> {
         let made_up = local.name.starts_with(['<', '#']);
         match (self.cx.ty.kind(t), init) {
             (TyKind::Error, _) => Reported,
+            _ if self.handle(t).is_some() => self.no_parameter(init.map_or(local.span, |i| i.span)),
             (TyKind::Float(FloatTy::F64), Some(i)) if self.uses_wide_run(i) => self.refuse_value(i),
+            (TyKind::Float(FloatTy::F64), Some(i)) if !made_up && self.gives_number(i) => {
+                self.refuse_value(i)
+            }
             (TyKind::Float(FloatTy::F64), init) if !made_up => {
                 let name = &local.name;
                 let word = if local.mutable { "let" } else { "const" };
@@ -244,6 +262,15 @@ impl Builder<'_, '_> {
                     }
                 })
             }
+            // `const next = { ...p, x: 1 }`, which would be a struct with its type written.
+            (_, Some(init)) if !made_up && self.cx.struct_like(t).is_some() => {
+                let ty = self.cx.struct_like(t).unwrap_or_default();
+                let word = if local.mutable { "let" } else { "const" };
+                let note = format!("write `{word} {}: {ty} = …`", local.name);
+                self.refuse_with("makes an object without a type", init.span, |d| {
+                    d.with_note(note)
+                })
+            }
             // What makes it says more than its type.
             (_, Some(init)) if !matches!(init.kind, H::Local(..) | H::Global(_)) => {
                 self.refuse_value(init)
@@ -258,14 +285,13 @@ impl Builder<'_, '_> {
 
     /// `let [a, b] = [x, y]`: a variable for each, all values evaluated first.
     fn declare_parts(&mut self, pat: &hir::Pat, init: &hir::Expr) -> R<()> {
+        self.bad_names(pat);
+        if let PatKind::Adt { fields } = &pat.kind {
+            return self.declare_fields(fields, init);
+        }
         let (PatKind::Tuple(pats), H::Tuple(inits)) = (&pat.kind, &init.kind) else {
             return Err(self.refuse_value(init));
         };
-        for p in pats {
-            if let PatKind::Binding(l, _) = p.kind {
-                self.f.slots.insert(l, Slot::Bad);
-            }
-        }
         let vals = self.values(inits.iter())?;
         for (p, v) in pats.iter().zip(vals) {
             match p.kind {
@@ -286,14 +312,25 @@ impl Builder<'_, '_> {
     fn value_stmt(&mut self, e: &hir::Expr) -> R<()> {
         match &e.kind {
             H::Lit(hir::Lit::Unit) => Ok(()),
-            H::Assign { place, value } => {
-                let mut place = self.place(place)?;
+            H::Assign { place: to, value } => {
+                let mut place = self.place(to)?;
+                let access = self.f.touched.accesses.len().wrapping_sub(1);
                 let at = self.f.out.len();
                 let v = self.expr(value)?;
                 if self.f.out.len() > at {
                     self.keep_index(&mut place, at);
                 }
-                self.emit(StmtKind::Assign(place, None, v.e));
+                let made = match is_made_update(to, value) && self.f.out.len() == at {
+                    true => update_of(&place, &v.e),
+                    false => None,
+                };
+                if let Some((op, by)) = made {
+                    self.touch_made_update(access, op);
+                    self.emit(StmtKind::Assign(place, Some(op), by));
+                    return Ok(());
+                }
+                let e = self.stored(&place, v);
+                self.emit(StmtKind::Assign(place, None, e));
                 Ok(())
             }
             H::CompoundAssign { op, place, value } => self.compound(*op, place, value, e.span),
@@ -340,13 +377,15 @@ impl Builder<'_, '_> {
                     return Err(self.refuse("writes to a constant", p.span));
                 };
                 self.f.writes = true;
-                self.touch(array, &index.e, true, p.span);
+                self.touch(array, &index.e, Does::Write, p.span);
                 Ok(Place::Elem(b, index.e))
             }
             H::Global(d) => {
                 self.constant(*d, p.span)?;
                 Err(self.refuse("writes to a constant", p.span))
             }
+            // Told by the check of types: the fields of a struct are readonly.
+            H::Field { base, .. } if self.cx.declared_struct(base.ty) => Err(Reported),
             _ => Err(self.refuse_value(p)),
         }
     }
@@ -376,6 +415,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> R<()> {
         let mut place = self.place(place)?;
+        let access = self.f.touched.accesses.len().wrapping_sub(1);
         // The index is written twice where the operator has no form with `=`.
         if matches!(&place, Place::Elem(_, i) if i.has_call()) {
             let at = self.f.out.len();
@@ -385,9 +425,13 @@ impl Builder<'_, '_> {
         let v = self.expr(value)?;
         let read = |s: &Self, place: &Place| {
             let e = place.read();
+            let ty = s.expr_ty(&e);
             Val {
-                ty: s.expr_ty(&e),
-                e,
+                ty,
+                e: match place {
+                    Place::Elem(..) => s.element(ty, e),
+                    Place::Var(_) => e,
+                },
                 known: None,
             }
         };
@@ -396,15 +440,23 @@ impl Builder<'_, '_> {
             // JavaScript reads the old value before it evaluates the other.
             let at = self.keep_index(&mut place, after);
             old = read(self, &place);
-            self.keep(&mut old, at);
+            if !self.unwritten(&place, at) {
+                self.keep(&mut old, at);
+            }
         }
         let before = old.e.clone();
         let new = self.binary(op, old, v, span)?;
         let kind = match new.e {
             Expr::Binary(op, a, b) if *a == before && before == place.read() && !op.compares() => {
+                if matches!(place, Place::Elem(..)) {
+                    self.touch_update(access, op);
+                }
                 StmtKind::Assign(place, Some(op), *b)
             }
-            e => StmtKind::Assign(place, None, e),
+            e => {
+                let e = self.stored(&place, Val { e, ..new });
+                StmtKind::Assign(place, None, e)
+            }
         };
         self.emit(kind);
         Ok(())
@@ -427,8 +479,20 @@ impl Builder<'_, '_> {
             broken: false,
             split: false,
         });
+        let count = self.counting(step);
+        if let Some((v, c)) = count {
+            self.bound(v, c.most);
+        }
         let body = self.block(body);
+        if let Some((v, _)) = count {
+            self.bound(v, None);
+        }
         let step = match step {
+            Some(_) if count.is_some_and(|(_, c)| c.wide) => {
+                let (v, _) = count.expect("ICE: it counts");
+                self.f.at = at;
+                self.apart(|s| s.count_on(v)).map(|(made, ())| made)
+            }
             Some(e) => {
                 self.f.at = Some(e.span).filter(|s| s.hi > s.lo).or(at);
                 self.apart(|s| s.value_stmt(e)).map(|(made, ())| made)
@@ -485,8 +549,8 @@ impl Builder<'_, '_> {
         let ty = self.ty(local.ty, "goes over elements, each of which", binding.span)?;
         let x = self.var(&local.name, ty, local.mutable, None);
         self.f.slots.insert(l, Slot::Var(x));
-        let elem = Expr::Elem(array, Box::new(Expr::Var(k)));
-        self.touch(array, &Expr::Var(k), false, iter.span);
+        let elem = self.element(ty, Expr::Elem(array, Box::new(Expr::Var(k))));
+        self.touch(array, &Expr::Var(k), Does::Read, iter.span);
         self.f.targets.push(Target {
             label,
             is_loop: true,

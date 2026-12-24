@@ -153,6 +153,7 @@ generator. Types refer to each other by index, so recursive types form a graph.
   call by name: `toJSON`, `toString` and the inspect hook, with parameter count and result
   type), `ctorAccess` and `factories` (a constructor that is not public, and the public static
   methods that return the class), `mayBeProxy` (a typed `Proxy` may stand for the value),
+  `keepsKeys` (the value may have keys its type lacks, `keepsKeys(v)` tells),
   `dynamic`, `hasProperties`, `classValue`, `privateField` and `at`.
 - **What a field carries:** `name`, `type`, `optional`, `readonly`, `isPrivate`, `isEsPrivate`,
   `hasDefault`, `isGetter` (an object literal type's getter, whose `type` is its result),

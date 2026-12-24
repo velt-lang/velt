@@ -8,6 +8,7 @@ use super::any_glue::OBJECT_PROTO;
 use super::any_member::{SLOT_APPLY, ST_OK, ST_UNSUPPORTED};
 use super::any_ready::Ready;
 use super::glue::VtableKey;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -87,22 +88,26 @@ impl FnLower<'_, '_> {
         let mut present = vec![];
         for (i, (name, fty)) in names.iter().zip(tys).enumerate() {
             let tmp = Place::local(self.temp(avt));
-            let ta = self.addr(tmp.clone());
-            let key = self.str_lit(name);
-            let ka = self.operand_addr(key, Ty::Agg(crate::vir::STR_AGG));
-            self.any_get_str(&data, &desc, ka.clone(), ta);
+            let symbol = self.record_fill_symbol(&data, rec, name, &tmp);
+            let is_symbol = symbol.is_some();
             // Whether the record has the key (a key set to `undefined` is present).
-            self.cx.note_any_has();
-            let st = self.any_slot(
-                desc.clone(),
-                super::any_has::SLOT_HAS,
-                vec![data.clone(), ka, cint(0, Ty::Ptr)],
-                vec![Ty::Ptr; 3],
-            );
-            let yes = cint(super::any_has::HAS_YES, Ty::U8);
-            let missing = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, st, yes));
+            let has = symbol.unwrap_or_else(|| {
+                let ta = self.addr(tmp.clone());
+                let key = self.str_lit(name);
+                let ka = self.operand_addr(key, Ty::Agg(crate::vir::STR_AGG));
+                self.any_get_str(&data, &desc, ka.clone(), ta);
+                self.cx.note_any_has();
+                let st = self.any_slot(
+                    desc.clone(),
+                    super::any_has::SLOT_HAS,
+                    vec![data.clone(), ka, cint(0, Ty::Ptr)],
+                    vec![Ty::Ptr; 3],
+                );
+                let yes = cint(super::any_has::HAS_YES, Ty::U8);
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, st, yes))
+            });
             let (absent, ok) = (self.new_block(), self.new_block());
-            self.branch(missing, absent, ok);
+            self.branch(has, ok, absent);
             if !optional[i] {
                 // A key `{} as D` never set: TypeScript would hand out an object without it.
                 self.switch_to(absent);
@@ -115,7 +120,7 @@ impl FnLower<'_, '_> {
                 if !self.cx.is_unit(fty) {
                     ops.push(v);
                 }
-                present.push(Operand::Const(Const::Bool(true), Ty::Bool));
+                present.push(Operand::Const(Const::Bool(!is_symbol), Ty::Bool));
                 continue;
             }
             // An optional field: absent while the record lacks the key, else its value.
@@ -160,7 +165,11 @@ impl FnLower<'_, '_> {
             if !self.cx.is_unit(fty) {
                 ops.push(Operand::Copy(val));
             }
-            present.push(Operand::Copy(flag.clone()));
+            // A symbol key is not among the keys whose order is compared.
+            present.push(match is_symbol {
+                true => Operand::Const(Const::Bool(false), Ty::Bool),
+                false => Operand::Copy(flag.clone()),
+            });
             if self.cx.presence_slot(ty, i as u32).is_some() {
                 flags.push(Operand::Copy(flag));
             }
@@ -181,6 +190,42 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);
+    }
+
+    /// Where a symbol constant names the field `name`: the value the record `data` (of type `rec`)
+    /// has at that symbol into `out` (`undefined` without it), and whether it has one. A record
+    /// keeps its symbol keys in a table of their own, which the name doesn't find.
+    fn record_fill_symbol(
+        &mut self,
+        data: &Operand,
+        rec: TyId,
+        name: &str,
+        out: &Place,
+    ) -> Option<Operand> {
+        if !name.starts_with('\u{FFFF}') {
+            return None;
+        }
+        let hir = self.cx.hir;
+        let &(_, constant) = (hir.symbol_members().all().iter()).find(|(n, _)| n == name)?;
+        let hook =
+            &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_symbol_get];
+        self.cx.std_hook_if_loaded(&hook.qualified())?;
+        let (_, v) = self.prelude_record(rec)?;
+        let symbol_ty = self.cx.intern(TyKind::Symbol);
+        let symbol = self.expr(&hir::Expr {
+            kind: hir::ExprKind::Global(constant),
+            ty: symbol_ty,
+            span: Default::default(),
+        });
+        let data = self.copy_to_temp(data.clone(), Ty::Ptr);
+        let this = self.any_this(data, rec);
+        let (r, s) = (
+            ty::Record::arg(this.clone()),
+            ty::Symbol::arg(symbol.clone()),
+        );
+        hooks::record_symbol_get(self, [v], r, s).emit_to(self, out.clone());
+        let (r, s) = (ty::Record::arg(this), ty::Symbol::arg(symbol));
+        Some(hooks::record_symbol_in(self, [v], r, s).emit(self).op())
     }
 
     /// Checks the keys of the record `data` holds (of type `rec`, `[RECORD_KEY_NAMES]` in
@@ -396,8 +441,40 @@ impl FnLower<'_, '_> {
             self.ret_status(ST_UNSUPPORTED);
             self.switch_to(next);
         }
+        if let Some((v, plain)) = self.record_defined(data, ty) {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+            hooks::record_defined_get(self, [v], this, k).emit_to(self, out.clone());
+            self.ret_status(ST_OK);
+            self.switch_to(plain);
+        }
         self.record_get_into(&r, (data, key), out, ty);
         self.ret_status(ST_OK);
+    }
+
+    /// In a program that can define properties on records (std/lang/record/defined_any.velt is
+    /// loaded, #6004), a string key read, written or deleted through `any` on the record of
+    /// type `ty` at `data` may name one. Continues where the record has some, with the type of its
+    /// values, for that module's hooks; the block given is for a record without any, which goes on
+    /// as in every other program. `None`: no such program.
+    pub(super) fn record_defined(
+        &mut self,
+        data: vir::Local,
+        ty: TyId,
+    ) -> Option<(TyId, vir::BlockId)> {
+        let hook =
+            &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
+        self.cx.std_hook_if_loaded(&hook.qualified())?;
+        let (k, v) = self.prelude_record(ty)?;
+        if !matches!(self.cx.kind(k), TyKind::Str) {
+            return None;
+        }
+        let this = ty::Record::arg(self.any_this(data, ty));
+        let some = hooks::record_defines(self, [v], this).emit(self).op();
+        let (yes, plain) = (self.new_block(), self.new_block());
+        self.branch(some, yes, plain);
+        self.switch_to(yes);
+        Some((v, plain))
     }
 
     /// The record type `ty`'s `[RECORD_GET]`, ready to call from glue, when its keys are strings.
@@ -458,7 +535,21 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let held = Place::local(self.temp(avt));
+        let defined = self.record_defined(data, ty);
+        let read = defined.map(|(v, plain)| {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+            hooks::record_defined_get(self, [v], this, k).emit_to(self, held.clone());
+            let read = self.new_block();
+            self.goto(read);
+            self.switch_to(plain);
+            read
+        });
         self.record_get_into(&r, (data, key), &held, ty);
+        if let Some(read) = read {
+            self.goto(read);
+            self.switch_to(read);
+        }
         let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
         self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
         let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
