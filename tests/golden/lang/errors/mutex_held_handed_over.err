@@ -1,0 +1,8 @@
+mutex_held_handed_over.velt:41:5: error: this function can be called on another thread, and it changes `a`
+mutex_held_handed_over.velt:44:9: but it is stored in a `((A) => void)[]`, which is sent on a channel here
+mutex_held_handed_over.velt:49:5: error: this function can be called on another thread, and it changes `b`
+mutex_held_handed_over.velt:53:9: but it is stored in a `((B) => void)[]`, which is sent on a channel here
+mutex_held_handed_over.velt:58:5: error: this function can be called on another thread, and it changes `c`
+mutex_held_handed_over.velt:64:9: but it is stored in a `((C) => void)[]`, which is sent on a channel here
+mutex_held_handed_over.velt:69:5: error: this function can be called on another thread, and it changes `d`
+mutex_held_handed_over.velt:73:9: but it is sent on a channel here
