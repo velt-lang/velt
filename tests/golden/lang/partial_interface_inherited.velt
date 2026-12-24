@@ -1,0 +1,151 @@
+// `Partial<I>` in a signature, where `I` has methods and extends other interfaces (#6624): it has the
+// inherited fields, accessors and methods, as the same type written for a local has, also from generic
+// interfaces and from another module. The output is Node's.
+import type { Remote } from "./_partial_interface_lib.velt";
+
+interface Base {
+  url: string;
+  status(code: number): void;
+}
+
+interface Ctx extends Base {
+  locals: Record<string, unknown>;
+}
+
+function given(incoming: Partial<Ctx>): boolean {
+  return incoming.url !== undefined;
+}
+
+console.log(given({ url: "/b", locals: {} }), given({}), given({ status(c: number) {} }));
+const p: Partial<Ctx> = { url: "/c", locals: {} };
+console.log(p.url, given(p));
+
+interface G<T> {
+  v: T;
+  put(x: T): void;
+}
+
+interface H<T> extends G<T[]> {
+  w?: T;
+  more(): T;
+}
+
+interface J extends H<string> {
+  readonly z: number;
+}
+
+function gp(x: Partial<J>): string {
+  return [x.v?.join("-") ?? "none", x.w ?? "none", x.z ?? -1].join();
+}
+
+console.log(gp({ v: ["a", "b"], z: 3 }), gp({ w: "q" }));
+
+function gg<T>(x: Partial<H<T>>): number {
+  return x.v?.length ?? 0;
+}
+
+console.log(gg<number>({ v: [1, 2, 3] }));
+
+interface O1 {
+  a: number;
+  m(): void;
+}
+
+interface O2 extends O1 {
+  a: 1 | 2;
+  b: string;
+}
+
+function op(x: Partial<O2>): string {
+  return `${x.a} ${x.b}`;
+}
+
+console.log(op({ a: 2 }), op({ b: "s" }));
+
+class Store {
+  constructor(readonly opts: Partial<Ctx>) {}
+  url(): string {
+    return this.opts.url ?? "-";
+  }
+}
+
+console.log(new Store({ url: "/s" }).url());
+const f: (x: Partial<Ctx>) => string = (x) => x.url ?? "no";
+console.log(f({ url: "/f" }), f({}));
+
+interface Acc {
+  get n(): number;
+  set n(v: number);
+  m(): void;
+}
+
+interface Acc2 extends Acc {
+  k: string;
+}
+
+function ac(x: Partial<Acc2>): string {
+  return `${x.n} ${x.k}`;
+}
+
+console.log(ac({ n: 4, k: "k" }));
+
+interface P1 {
+  a1: number;
+  pm(): void;
+}
+
+interface P2 {
+  a2: string;
+  get g2(): number;
+  qm(x: number): string;
+}
+
+interface Q1 extends P1 {
+  b1: boolean;
+}
+
+interface Dia extends Q1, P2, P1 {
+  own: number;
+  over(a: string): string;
+  over(a: number): number;
+}
+
+function sigd(x: Partial<Dia>): Partial<Dia> {
+  return x;
+}
+
+const loc: Partial<Dia> = { a1: 1, b1: true, a2: "z", own: 5, qm: (x) => "q" + x };
+const back: Partial<Dia> = sigd(loc);
+console.log(
+  back === loc,
+  back.a1,
+  back.b1,
+  back.a2,
+  back.own,
+  back.qm?.(3),
+  Object.keys(loc).join(),
+);
+
+function gm(x: Partial<H<string>>): string {
+  return x.more?.() ?? "none";
+}
+
+console.log(gm({ more: () => "more!" }), gm({}));
+let put = "";
+
+function gput(x: Partial<H<string>>): void {
+  x.put?.(["p", "q"]);
+}
+
+gput({
+  put: (v) => {
+    put = v.join("+");
+  },
+});
+console.log(put);
+
+function rem(x: Partial<Remote<number>>, k: keyof Remote<number>): string {
+  return `${x.host} ${x.items?.length} ${x.port} ${k}`;
+}
+
+console.log(rem({ host: "h", items: [1, 2] }, "items"), rem({ port: 80 }, "close"));

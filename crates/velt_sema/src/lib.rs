@@ -119,6 +119,7 @@ pub use hooks::NAMES as HOOK_NAMES;
 mod canon_key;
 mod glue_reach;
 pub mod ide;
+mod iface_inherited;
 mod iface_method_checks;
 mod iface_method_values;
 mod iface_method_writes;

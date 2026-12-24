@@ -1,0 +1,8 @@
+iface_inherited_keys.velt:8:46: error: mismatched types
+iface_inherited_keys.velt:5:22: error: mismatched types
+iface_inherited_keys.velt:7:3: error: mismatched types
+iface_inherited_keys.velt:9:5: error: no field `uri` on type `{ url?: string, log?: () => void, status?: (f64) => void }`
+  = note: expected "log" | "status" | "url", found "nope"
+  = note: expected "log" | "status" | "url", found "x"
+  = note: expected f64, found string | undefined
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys

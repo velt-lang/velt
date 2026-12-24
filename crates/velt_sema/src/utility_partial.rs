@@ -46,6 +46,14 @@ impl Ctx<'_> {
             return None;
         };
         let mut fields = self.indexed_iface_members(t)?;
+        // A `Partial<I>` a signature writes is made before `I`'s inherited fields are in it
+        // (`collect::iface_extends`): they are taken from its parents then, in the order
+        // flattening puts them, so the type is the same one made either way (#6624).
+        for f in self.inherited_iface_members(d, &args) {
+            if !fields.iter().any(|g| g.name == f.name) {
+                fields.push(f);
+            }
+        }
         let mut methods: Vec<String> = (self.iface(d)?.methods.iter())
             .filter(|m| {
                 !m.is_getter && !m.name.starts_with("set ") && m.name != crate::generic_fns::CALL
@@ -253,15 +261,6 @@ impl Ctx<'_> {
         if !sig.generics.is_empty() {
             return Err(format!("method `{name}` is generic"));
         }
-        if owner != d
-            && self
-                .iface(owner)
-                .is_some_and(|i| !i.generics.names.is_empty())
-        {
-            return Err(format!(
-                "method `{name}` comes from a generic interface it extends"
-            ));
-        }
         let span = sig.name.span;
         let ret = sig.ret.clone().unwrap_or(ast::TypeExpr {
             kind: ast::TypeExprKind::Void,
@@ -279,9 +278,14 @@ impl Ctx<'_> {
         let info = self.iface(owner).expect("ICE: declaring interface");
         let env = TyEnv::new(info.module, &info.generics.names);
         let ty = self.resolve_type(&fn_ty, &env);
-        Ok(match owner == d {
-            true => self.subst(ty, args),
-            false => ty,
+        if owner == d {
+            return Ok(self.subst(ty, args));
+        }
+        // An inherited one: at the arguments `d` extends its interface with.
+        let extended = self.extended_ifaces(d, args);
+        Ok(match extended.into_iter().find(|p| p.iface == owner) {
+            Some(p) => self.subst(ty, &p.args),
+            None => ty,
         })
     }
 

@@ -1,0 +1,113 @@
+// `keyof` of an interface with methods (sigx's `ServerFnContext`, #6247 group I): its fields and
+// methods, inherited ones too, as TypeScript has it; and a `Partial` of it indexed by such a key.
+interface Base {
+  url: string;
+  status(code: number): void;
+}
+
+interface Ctx extends Base {
+  locals: Record<string, unknown>;
+  log?(line: string): void;
+}
+
+interface Flat {
+  url: string;
+  status(code: number): void;
+  locals: Record<string, unknown>;
+}
+
+function given(incoming: Partial<Flat>): string[] {
+  const out: string[] = [];
+  for (const key of Object.keys(incoming) as (keyof Flat)[]) {
+    const value: unknown = incoming[key];
+    if (value !== undefined) {
+      out.push(key);
+    }
+  }
+  return out;
+}
+
+const a: keyof Ctx = "status";
+const b: keyof Ctx = "log";
+const c: keyof Ctx = "url";
+const d: keyof Base = "url";
+console.log(a, b, c, d);
+console.log(given({ url: "/b", status(code: number) {}, locals: {} }).join(","));
+console.log(given({ url: undefined, locals: { n: 1 } }).join(","));
+
+// In a signature too, which is checked before the inherited members are in the interface; accessors,
+// an overloaded method (once) and generic interfaces.
+interface Sized extends Ctx {
+  get size(): number;
+  set size(v: number);
+  set only(v: string);
+}
+
+interface Named extends Sized {
+  name: string;
+}
+
+function pick(k: keyof Named): string {
+  return k;
+}
+
+console.log(pick("url"), pick("status"), pick("log"), pick("size"), pick("only"), pick("name"));
+
+interface Over {
+  f(a: string): string;
+  f(a: number): number;
+  g: number;
+}
+
+const o: (keyof Over)[] = ["f", "g"];
+console.log(o.join());
+
+interface G<T> {
+  v: T;
+  put(x: T): void;
+}
+
+interface H<T> extends G<T[]> {
+  more(): T;
+}
+
+const h: (keyof H<string>)[] = ["v", "put", "more"];
+
+function gk<T>(k: keyof H<T>): string {
+  return k;
+}
+
+console.log(h.join(), gk<number>("v"), gk<number>("more"));
+const table: Record<keyof G<number>, number> = { v: 1, put: 2 };
+console.log(table.v + table.put, Object.keys(table).join());
+type Keys = { [K in keyof H<number>]: boolean };
+const ks: Keys = { v: true, put: false, more: true };
+console.log(ks.v, ks.put, ks.more);
+
+interface D1 {
+  a: number;
+  m(): void;
+}
+
+interface D2 {
+  b: string;
+  n(): void;
+}
+
+interface D3 extends D1, D2 {
+  a: 1;
+}
+
+const d3 = (k: keyof D3): string => k;
+console.log(d3("a"), d3("b"), d3("m"), d3("n"));
+
+class Impl implements D1 {
+  a = 1;
+  m(): void {}
+}
+
+function names<T extends D1>(x: T, k: keyof T): string {
+  return String(k);
+}
+
+console.log(names(new Impl(), "a"));
