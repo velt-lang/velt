@@ -517,7 +517,8 @@ pub(crate) fn widen_forwarded(cx: &mut Ctx, def: DefId, group: Option<TyId>) {
     // entry's holds that of the method it stands for.
     let never = cx.ty.never;
     let given = cx.fn_info(target).ret;
-    let given = match cx.ty.promise_error(given).is_some_and(|e| !cx.mentions_params(e)) {
+    let e = cx.ty.promise_error(given);
+    let given = match e.is_some_and(|e| !cx.mentions_params(e)) {
         true => given,
         false => ret,
     };
