@@ -35,6 +35,7 @@ import { PackageIndex } from "./package_index";
 import { publishPathProblem } from "./publish_policy";
 import { Refusal } from "./refusal";
 import { RegistryLimits } from "./registry_limits";
+import { isRegistryName } from "./registry_name";
 import { RegistryStores } from "./registry_stores";
 import { checkRoot, holdRoot, rootRecord } from "./roots";
 import { declaredLength, tooLarge, uploadBody } from "./upload_body";
@@ -228,7 +229,7 @@ export async function publish(
   name: string,
   version: string,
 ): Promise<Response> {
-  if (!isValidPackageName(name) || !Version.isValid(version)) {
+  if (!isRegistryName(name) || !Version.isValid(version)) {
     return text(400, "invalid package name or version");
   }
   // A body announced too large is refused before anything else, as the Rust server's HTTP
