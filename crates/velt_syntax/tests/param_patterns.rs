@@ -70,6 +70,7 @@ fn a_default_gives_a_type_from_what_comes_before_it() {
     );
     // A constant's: the checker reads it (`typeof`, widened).
     of("n = LIMIT", "typeof LIMIT");
+    of("n = (LIMIT)", "typeof LIMIT");
     of("l = Level.High", "typeof Level.High");
     of("a: number, b = a - LIMIT", "number");
     of("n = Infinity", "number");

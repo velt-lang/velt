@@ -28,7 +28,7 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    typed HIR. The same passes answer editor queries (`velt_sema::ide`). A program is checked again,
    whole, while the error sets of function types written without `throws` grow, and once more with
    sharing when a held borrow caused an error (the checks after that one share too;
-   `check_on_current_thread` in `lib.rs`). `VELT_SEMA_TIMINGS=1` prints each pass's time in each of
+   `check_on_current_thread` in `whole_check.rs`). `VELT_SEMA_TIMINGS=1` prints each pass's time in each of
    these rounds to stderr. Work that only reads the AST or the HIR runs on several threads
    (`par.rs`): the source rewrites and scans in front of the check (each module on its own) and the
    move check's per-function dataflow (`moves`). Their results are applied in order, so the output
@@ -62,6 +62,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    throwing call's `Result`, split into one local per slot its variants use), `sroa`, `dce`,
    `thread_tags` (a jump into the test of an inlined callee's `Result` tag that the jumping
    block just set goes where the tag sends it) and `simplify_cfg`; then `dead_funcs`,
+   `box_parts` (a function that is left and returns a counted object it has just made, such as a
+   tuple of a type the program changes in place, gives its parts to a caller that only reads them:
+   the caller makes the object, which `heap_sroa` then replaces) and a last `heap_sroa`;
    `fits_pair` (two `fits` tests of one index as one test) and the counted part of
    `borrowed_copies` (below); then
    `module_state` (a function asks the runtime for the module state block once per call, not

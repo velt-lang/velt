@@ -8,9 +8,10 @@ use crate::hir::{TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Can values of this type be printed / formatted (`console.log`, `${}`)? Everything but
-    /// function values, interface values, `void` and shared values — also nested.
+    /// function values, interface values and shared values — also nested — and `void` itself,
+    /// the result of a call that gives nothing (one inside a value is an `undefined`).
     pub(crate) fn printable(&mut self, t: TyId) -> bool {
-        self.printable_parts(t, &Default::default()).is_some()
+        t != self.cx.ty.unit && self.printable_parts(t, &Default::default()).is_some()
     }
 
     /// `None` when [`Self::printable`] is no for `t`; else the types it was found to be yes for.
@@ -59,14 +60,10 @@ impl FnCx<'_, '_> {
             TyKind::FnPtr { .. }
             | TyKind::Closure(_)
             | TyKind::Dyn(..)
-            | TyKind::Unit
             | TyKind::Simd(_)
             | TyKind::Shared(_) => return None,
-            // A promise prints its state and, once settled, its value (`void`: `undefined`).
-            TyKind::Promise(v, e) => [v, e]
-                .into_iter()
-                .filter(|&p| !matches!(self.cx.ty.kind(p), TyKind::Unit))
-                .collect(),
+            // A promise prints its state and, once settled, its value.
+            TyKind::Promise(v, e) => vec![v, e],
             TyKind::Adt(d, args) => {
                 // A class printed through its `[INSPECT]()` shows what that returns.
                 if let Some((_, ret)) = crate::hooks::hook(self.cx, d, &args, crate::hooks::INSPECT)

@@ -1,0 +1,184 @@
+// check: no leaks
+// A timer takes any function that can be called without arguments and drops what it gives, as in
+// JavaScript: with a result type, held in a field, bound, made by a call, held as `any`.
+type Callback = () => void;
+type Nothing = void;
+
+class Clock {
+  ticks = 0;
+  onEnd: Callback = () => console.log("end", this.ticks);
+  after?: Callback;
+
+  tick(): number {
+    this.ticks++;
+    console.log("tick", this.ticks);
+    return this.ticks;
+  }
+
+  start(): void {
+    setTimeout(this.tick.bind(this), 0);
+    setTimeout(this.onEnd, 0);
+  }
+}
+
+function later(s: string): Callback {
+  return () => console.log("later", s);
+}
+
+function counted(s: string): () => number {
+  return () => {
+    console.log("counted", s);
+    return s.length;
+  };
+}
+
+async function load(): Promise<number> {
+  await Promise.resolve();
+  console.log("loaded");
+  return 1;
+}
+
+async function save(): Promise<void> {
+  await Promise.resolve();
+  console.log("saved");
+}
+
+function results(): void {
+  setTimeout(
+    (): void => {
+      console.log("void");
+    },
+    0,
+  );
+  setTimeout((): void => console.log("void expression"), 0);
+  setTimeout(
+    (): Nothing => {
+      console.log("alias");
+    },
+    0,
+  );
+  setTimeout(
+    (): number => {
+      console.log("number");
+      return 1;
+    },
+    0,
+  );
+  setTimeout(
+    () => {
+      console.log("returns");
+      return "s";
+    },
+    0,
+  );
+  setTimeout(
+    function (): void {
+      console.log("function");
+    },
+    0,
+  );
+  setTimeout(
+    (n?: number) => {
+      console.log("optional", n);
+    },
+    0,
+  );
+  setTimeout(
+    (n: number = 7): void => {
+      console.log("default", n);
+    },
+    0,
+  );
+}
+
+function values(): void {
+  const c = new Clock();
+  c.start();
+  c.after = later("after");
+  setTimeout(c.after, 0);
+  setTimeout(later("made"), 0);
+  setTimeout(counted("made"), 0);
+  setTimeout(c.ticks > 0 ? later("yes") : later("no"), 0);
+  const handlers: Callback[] = [later("element")];
+  setTimeout(handlers[0], 0);
+  handlers[0] = later("not this one");
+  const held: any = later("any");
+  setTimeout(held, 0);
+}
+
+function promises(): void {
+  setTimeout(load, 0);
+  setTimeout(async (): Promise<string> => "dropped", 0);
+  setTimeout(async (): Promise<number> => load(), 0);
+  setTimeout((): Promise<void> => save(), 0);
+  setTimeout(
+    () => {
+      return save();
+    },
+    0,
+  );
+}
+
+function errors(): void {
+  setTimeout(
+    (): void => {
+      try {
+        throw new Error("inside");
+      } catch (e) {
+        console.log((e as Error).message);
+      }
+    },
+    0,
+  );
+  const cleared = setTimeout((): void => console.log("never"), 0);
+  clearTimeout(cleared);
+  let n = 0;
+  const id = setInterval(
+    (): number => {
+      console.log("interval", ++n);
+      if (n === 2) {
+        clearInterval(id);
+        setImmediate((): boolean => {
+          console.log("immediate");
+          return true;
+        });
+      }
+      return n;
+    },
+    1,
+  );
+}
+
+// What is no function is refused before a timer is made.
+function refused(): void {
+  const values: any[] = [undefined, null, 5, "it's", "a text of more than 28 characters", true];
+  values.push({ a: 1 }, [1], new Date(0), new Clock(), BigInt(5), Symbol("s"));
+  for (const value of values) {
+    try {
+      setTimeout(value, 0);
+      console.log("made");
+    } catch (e) {
+      const error = e as TypeError;
+      console.log(error instanceof TypeError, error.message);
+    }
+  }
+  const text: any = "text";
+  try {
+    setInterval(text, 1);
+  } catch (e) {
+    console.log((e as any).code);
+  }
+  try {
+    setImmediate(text);
+  } catch (e) {
+    console.log((e as any).code);
+  }
+}
+
+function main(): void {
+  results();
+  values();
+  promises();
+  errors();
+  refused();
+}

@@ -103,10 +103,7 @@ fn open(cx: &Ctx, t: TyId, generic: bool) -> bool {
 
 /// Does `t` mention a type parameter?
 pub(crate) fn has_params(cx: &Ctx, t: TyId) -> bool {
-    let mut found = false;
-    cx.ty
-        .visit(t, &mut |k| found |= matches!(k, TyKind::Param(_)));
-    found
+    cx.ty.mentions_param(t)
 }
 
 /// A container parameter type the adapter passes as a copy of boxed elements, written back
@@ -238,7 +235,7 @@ pub(super) fn adaptable(
     let generic = m.generic;
     let arg_ok = |cx: &mut Ctx, a: TyId, b: TyId| match is_dynamic_arg(cx, b) {
         true => !generic || matches!(cx.ty.kind(a), TyKind::Param(_)) || !has_params(cx, a),
-        false => a == b || (!generic && has_member(cx, b, a)),
+        false => a == b || [a, b].contains(&cx.ty.never) || (!generic && has_member(cx, b, a)),
     };
     if from.len() != to.len()
         || from == to
@@ -302,19 +299,18 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
     if open(cx, from, params) || open(cx, to, params) {
         return false;
     }
+    // No value is a `never`: what gives one never returns, and a call that would pass one stops
+    // (`adapt_value`).
+    if from == cx.ty.never || to == cx.ty.never {
+        return true;
+    }
     if cx.dynamic(to).is_some() {
-        return !matches!(
-            cx.ty.kind(from),
-            TyKind::Promise(..) | TyKind::Unit | TyKind::Never
-        );
+        return !matches!(cx.ty.kind(from), TyKind::Promise(..) | TyKind::Unit);
     }
     if cx.dynamic(from).is_some() {
         let t = cx.display(to);
         let reason = match cx.ty.kind(to) {
-            // A `never` parameter (`serialize(v: T)` at `T = never`) takes no value: a call
-            // reaching it through the adapter throws, as converting any value to `never` does.
-            TyKind::Never if param => None,
-            TyKind::Promise(..) | TyKind::Unit | TyKind::Never => return false,
+            TyKind::Promise(..) | TyKind::Unit => return false,
             // Checked by the call to hold an implementation, as `v as Box` of an `any` is.
             TyKind::Dyn(..) => None,
             TyKind::FnPtr { .. } => Some(format!(
@@ -344,6 +340,9 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
     }
     if let (Some(a), Some(b)) = (cx.ty.opt_payload(from), cx.ty.opt_payload(to)) {
         return cx.ty.nothing_of(from) == cx.ty.nothing_of(to) && value_ok(cx, a, b, false, m);
+    }
+    if cx.seen_at_never(from, to) {
+        return true;
     }
     match (cx.ty.kind(from).clone(), cx.ty.kind(to).clone()) {
         (
@@ -451,8 +450,11 @@ impl FnCx<'_, '_> {
         }
         // Inside a generic adapter, a value over its type parameters: an instance of the
         // generic adapter to `to` (`iface_adapt_dynamic`).
-        let (a, type_args) = match from.iter().any(|t| has_params(self.cx, *t)) {
-            true => match self.dynamic_adapter_at(iface, from, to, span) {
+        let open = |s: &Self| from.iter().chain(to).any(|t| has_params(s.cx, *t));
+        let (a, type_args) = match open(self) {
+            true => match (self.dynamic_adapter_at(iface, from, to, span))
+                .or_else(|| self.never_adapter(iface, from, to, span))
+            {
                 Some(found) => found,
                 None => return Err(h),
             },
@@ -631,7 +633,7 @@ impl FnCx<'_, '_> {
         }
         // An argument for a `never` parameter: no value is one, so the call stops with a
         // `TypeError`, as a failed conversion of an `any` does.
-        if to == self.cx.ty.never && self.cx.dynamic(h.ty).is_some() {
+        if to == self.cx.ty.never {
             let span = h.span;
             let msg = self.str_lit(
                 "TypeError: a value was passed where the interface takes `never`",

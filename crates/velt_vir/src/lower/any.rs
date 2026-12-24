@@ -252,11 +252,7 @@ impl FnLower<'_, '_> {
         } else if self.cx.value_struct(ty) {
             // A `struct` value has no identity (#641): each conversion boxes a copy, compared
             // by content.
-            let (x, y) = (
-                Operand::Copy(Place::local(a)),
-                Operand::Copy(Place::local(b)),
-            );
-            self.call_glue(Glue::BitsEq, ty, vec![x, y])
+            self.data_bits_eq(a, b, ty)
         } else if let Some(v) = self.any_bigint_same(a, b, ty) {
             v
         } else if let Some(v) = self.this_fn_same(a, b, ty) {
@@ -396,10 +392,8 @@ impl FnLower<'_, '_> {
     /// The `(data, descriptor)` of the `any` operand `v`.
     pub(super) fn any_parts(&mut self, v: Operand, ty: TyId) -> (Operand, Operand) {
         let p = self.place_of(v, ty);
-        (
-            Operand::Copy(proj(&p, Proj::Field(0))),
-            Operand::Copy(proj(&p, Proj::Field(1))),
-        )
+        let part = |i| Operand::Copy(proj(&p, Proj::Field(i)));
+        (part(0), part(1))
     }
 
     /// The `typeof` tag of descriptor `desc` (its tag word without the bits above it).
@@ -563,10 +557,7 @@ impl FnLower<'_, '_> {
         if !self.user_body && matches!(self.cx.raw_kind(written), TyKind::Param(_)) {
             self.stop_unless_nothing(&p, from, ty);
         }
-        let r = match self.cx.view_site(a.span) {
-            true => self.any_unbox_view(&p, from, ty),
-            false => self.any_unbox(&p, from, ty),
-        };
+        let r = self.any_unbox_at(&p, from, ty, a.span);
         let r = self.argument_kept(r, from, ty);
         self.own_value(r, ty)
     }
@@ -787,6 +778,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(bad_bb);
+        self.any_string_fill(p, from, ty, &out, done);
         // Every other way the value converts, or the `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);

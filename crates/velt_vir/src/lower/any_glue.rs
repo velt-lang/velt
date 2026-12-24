@@ -157,6 +157,7 @@ impl FnLower<'_, '_> {
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
         self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
+        self.never_code_stop(fp, fty, &params);
         let slots = self.any_method_params(None, rest, (argv, argc), &params);
         self.any_fn_code = None;
         let held = field.then(|| {
@@ -293,14 +294,11 @@ impl FnLower<'_, '_> {
                 // A left-out optional field `q?: T` is JavaScript's `undefined` (its type's own
                 // nothing, whether absent or present).
                 let optional = f.optional;
-                let anon = self.cx.adt_def(d).kind == hir::AdtKind::Anon;
                 if let Some((cell, value)) = self.cx.cell_field(ty, i as u32) {
                     let fp = self.field_place(&vp, ty, i as u32);
                     self.any_get_cell(&fp, (fty, cell, value), &outp);
-                } else if anon && matches!(self.cx.kind(fty), TyKind::Unit) {
-                    self.void_field_panic(name);
-                    self.ret_status(ST_UNSUPPORTED);
                 } else if self.cx.any_boxable(fty) {
+                    self.check_void_field(name, fty);
                     let fp = self.field_place(&vp, ty, i as u32);
                     // A field a constructor let escape unset reads `undefined` (unset_reads.rs).
                     self.when_unset(&fp, ty, i as u32, |lw| {
@@ -331,7 +329,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
             }
             for m in self.dyn_members_of(d) {
-                if m.kind.is_setter() || fields.contains(&m.name) {
+                if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
                     continue;
                 }
                 let next = self.on_key(key, &m.name);
@@ -581,7 +579,7 @@ impl FnLower<'_, '_> {
         }
         for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
-            if m.kind.is_setter() || field || !self.cx.any_called(&m.name) {
+            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_called(&m.name) {
                 continue;
             }
             let next = self.on_key(key, &m.name);
@@ -655,6 +653,13 @@ impl FnLower<'_, '_> {
     ) {
         let outp = self.any_out(out);
         match self.cx.kind(ty) {
+            // A function whose call can't be made (`(...args: never) => R`), or one with properties
+            // seen as such: no value of that type is in an `any` a program calls but as the
+            // function it is (velt_sema `never_call.rs`), and nothing is its arguments' array.
+            _ if self.cx.rest_of_never(ty) => {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
             TyKind::FnPtr { .. } => {
                 let fp = self.any_value_place(data, ty);
                 self.any_apply_rest(&fp, ty, false, (argv, argc), &outp);
@@ -731,4 +736,11 @@ impl FnLower<'_, '_> {
         self.ret_status(ST_CLASS_CALL);
         true
     }
+}
+
+/// Is `m`, no field a program can name (`member_fields`), the entry of a `readonly` one: a
+/// `private readonly` field of a standard-library class? Its `def` is the class, no method, and
+/// the value has no such property.
+fn hidden_field(m: &DynMember) -> bool {
+    m.kind == DynMemberKind::ReadonlyField
 }
