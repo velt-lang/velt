@@ -143,6 +143,9 @@ fn the_mark_goes_on_a_plain_top_level_function() {
     }
 }
 
+/// The first part of what `gpuCodeOf` takes that is a parameter's (std/gpu/code.velt).
+const FIRST: usize = 9;
+
 #[test]
 fn the_index_is_a_marked_u32() {
     let codes = printed(&ok_src(&format!(
@@ -151,7 +154,7 @@ fn the_index_is_a_marked_u32() {
          function main() {{ const c = gpuCode(f); }}\n"
     )));
     let parts: Vec<&str> = codes[0].split('\u{1}').collect();
-    let marks: Vec<&str> = (0..4).map(|k| parts[8 + 5 * k + 3]).collect();
+    let marks: Vec<&str> = (0..4).map(|k| parts[FIRST + 5 * k + 3]).collect();
     assert_eq!(marks, ["", "i", "w1", ""]);
     let of = "`@index` applies to a parameter of a function marked `@gpu`";
     let got = err("function f(@g.index i: u32): void {}");
@@ -163,7 +166,7 @@ fn the_index_is_a_marked_u32() {
 /// The loop's name, symbol and count, and the marks of the `n` parameters of a printed function.
 fn runs(code: &str, n: usize) -> (Vec<&str>, Vec<&str>) {
     let parts: Vec<&str> = code.split('\u{1}').collect();
-    let marks = (0..n).map(|k| parts[8 + 5 * k + 3]).collect();
+    let marks = (0..n).map(|k| parts[FIRST + 5 * k + 3]).collect();
     (parts[5..8].to_vec(), marks)
 }
 

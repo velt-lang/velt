@@ -35,8 +35,12 @@ fn module(code: &Value, block: Option<&Value>) -> String {
             continue;
         }
         if p["kind"] == "texture" || p["kind"] == "sampler" {
-            writeln!(out, "@group(0) @binding({binding}) var {symbol}: {stored};")
-                .expect("written to a string");
+            writeln!(
+                out,
+                "@group(0) @binding({binding}) var {symbol}: {};",
+                stored.replace("{format}", "rgba16float")
+            )
+            .expect("written to a string");
             binding += 1;
             continue;
         }
@@ -67,6 +71,9 @@ fn module(code: &Value, block: Option<&Value>) -> String {
     // The number of the run, after the parameters.
     if !code["loop"].is_null() {
         args.push("0u".into());
+        if code["loop"]["row"].is_string() {
+            args.push("0u".into());
+        }
     }
     let (name, args) = (text(&code["symbol"]), args.join(", "));
     let keep = if code["result"].is_null() { "" } else { "_ = " };
@@ -112,7 +119,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 40, "only {checked} texts were found");
+    assert!(checked >= 42, "only {checked} texts were found");
 }
 
 #[test]

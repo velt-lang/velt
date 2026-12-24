@@ -81,6 +81,8 @@ pub(crate) struct Buffer {
 pub(crate) enum Handle {
     /// An image of `F32` colours that is only read.
     Texture2d,
+    /// An image of `F32` colours that is only written.
+    Writable2d,
     Sampler,
 }
 
@@ -91,7 +93,8 @@ pub(crate) enum TextureOp {
     SampleLevel,
     /// Of a pixel (`Ints(2)`) and a level (`I32`): its colour.
     Load,
-    /// Of a level: the width and height, an `Ints(2)`.
+    /// Of a level (`I32`), or of a texture that is written, which has one: the width and height, an
+    /// `Ints(2)`.
     Size,
 }
 
@@ -321,6 +324,8 @@ pub(crate) enum StmtKind {
     Let(VarId, Option<Expr>),
     /// `place = value`, or `place op= value`.
     Assign(Place, Option<BinOp>, Expr),
+    /// The pixel at a place (`Ints(2)`) of a texture gets a colour (`Vec(4)`).
+    StoreTexel(Buffer, Expr, Expr),
     /// A call for what it does.
     Call(FuncId, Vec<Expr>),
     If(Expr, Vec<Stmt>, Vec<Stmt>),
@@ -531,6 +536,10 @@ pub(crate) fn visit_stmts(stmts: &[Stmt], v: &mut dyn Visit) {
                     visit_expr(i, v);
                 }
                 visit_expr(e, v);
+            }
+            StmtKind::StoreTexel(_, at, color) => {
+                visit_expr(at, v);
+                visit_expr(color, v);
             }
             StmtKind::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
             StmtKind::If(c, a, b) => {

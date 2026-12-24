@@ -52,7 +52,7 @@ pub(crate) struct Gpu {
     pub matrices: Vec<(DefId, u8)>,
     /// The same of `Vec2i`.
     pub ints: Vec<(DefId, u8)>,
-    /// `Texture2D` and `Sampler`.
+    /// `Texture2D`, `WritableTexture2D` and `Sampler`.
     pub handles: Vec<(DefId, ir::Handle)>,
     /// The marked function of each call of `gpuCode`; the call has its place here as its number.
     pub calls: Vec<DefId>,
