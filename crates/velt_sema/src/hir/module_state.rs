@@ -21,6 +21,10 @@ pub struct ModuleState {
     /// `main` does, where it has its own copy of every other slot. Empty in a program without
     /// them. Additive.
     pub process: Vec<u32>,
+    /// The declared functions of the app's modules and of the `workers.process` ones, ascending: a
+    /// property the program gives one is the program's, not a worker's to change (#5423).
+    /// Additive.
+    pub fns: Vec<DefId>,
 }
 
 #[derive(Clone, Debug)]

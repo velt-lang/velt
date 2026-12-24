@@ -261,6 +261,7 @@ impl<'m> Ctx<'m> {
             in_shared: vec![],
             texts_written: vec![],
             crossing_callbacks: vec![],
+            value_installs: vec![],
             ide: None,
             recovered: FxHashMap::default(),
             poisoned: FxHashSet::default(),
@@ -321,6 +322,7 @@ impl<'m> Ctx<'m> {
             any_uses: FxHashMap::default(),
             any_uses_found: FxHashMap::default(),
             late_returns: Default::default(),
+            key_bodies: Default::default(),
         }
     }
 }

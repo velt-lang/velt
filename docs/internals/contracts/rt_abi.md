@@ -1239,7 +1239,14 @@ given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on e
 worker's isolate (#5224, "Isolates" above) keeps the entries of the functions its tasks make or
 copy, and its identities, in maps of its own, which only its thread reaches and so without the
 lock (std/lang/hooks/fn_props_open.velt); a function leaving it for another thread takes its entry
-to the process's map.
+to the process's map. As a worker's copy of module state is made, its copy glue
+(`_Gmodule_copy`) calls `fnPropOwned(code)` for each declared function of
+`hir::ModuleState::fns` whose value the program takes: the worker's identity of it is marked
+(the word after the environment's header), and from then on `fnPropSet` on it answers 6 there
+(the slot's 11, `ST_FN_IN_WORKER`: a `TypeError` at the write site), a definition 3 and
+`fnPropDelete` false; `fnPropIndex` answers -2 for a property the program changed after the
+snapshot (the member slot's 5, `ST_FN_CHANGED`: a `TypeError` where it is read or called), and
+`in` and `Object.keys` panic with that text (std/lang/hooks/fn_props_late.velt, #5423).
 
 ## Added properties
 
