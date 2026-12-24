@@ -215,6 +215,13 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | interface value | the data's share entry in the vtable (`SLOT_SHARE`): count + 1 of a counted object, or of the heap box holding a primitive or a value that is never changed in place (`lower/any_borrowed.rs`) | — |
 | `shared<T>` | its own atomic count | — |
 
+A share is only recorded where a value is seen to have an owner, so lowering follows the owner of
+every value with an object in it that the program changes (`Cx::tracked`), also one of numbers,
+which owns nothing and frees nothing (`Cx::needs_drop`). Whatever keeps a value then takes it over
+from a temporary made for it or from a variable that is done with it, and anything else is a share:
+a form of expression nobody thought of counts the type instead of copying the object. Code that
+releases values asks `needs_drop`, so an object type nobody shares costs nothing.
+
 Hashing an object type or an array as a `Map` key counts it, so its pointer is the object
 wherever the map moves it. Granularity is per type: one share of `T[]` anywhere counts every
 `T[]` of the program.
