@@ -141,6 +141,10 @@ pub(super) struct Boxing {
     /// known only at run time, which may name any): the built-in methods the `AnyCall` slots
     /// of strings, arrays, numbers and booleans look for (any_builtin.rs).
     pub(super) any_call_keys: Sorted<String>,
+    /// The keys written through `any` (`""`: one known only at run time, or an element): only an
+    /// object of a type that has one must be one object where it is held as `unknown` too
+    /// (`Cx::note_dyn_identity`).
+    any_write_keys: Sorted<String>,
     /// Object types that contain themselves by value (`interface Node { next?: Node }`, #376):
     /// every instance is a counted box, so the field holds a pointer and the size is finite.
     recursive: Set<DefId>,
@@ -438,6 +442,8 @@ pub(super) struct Facts {
     set_fns: BTreeSet<TyId>,
     /// Method names called through `any`.
     any_call_keys: BTreeSet<String>,
+    /// Keys written through `any` (`Boxing::any_write_keys`).
+    any_write_keys: BTreeSet<String>,
     /// Capture types of the closure environments built (transfers.rs).
     captures: FxHashSet<TyId>,
     /// The generic classes whose instantiations are looked for (`Boxing::class_instances`).
@@ -541,6 +547,8 @@ impl Cx<'_> {
         self.note_any_bigint();
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());
+        next.any_write_keys
+            .extend(self.facts.any_write_keys.iter().cloned());
         next.dyn_to_any
             .extend(self.facts.dyn_to_any.iter().copied());
         self.close_dyn_to_any(&mut next);
@@ -749,6 +757,7 @@ impl Boxing {
             set_fns,
             any_promise_types,
             any_call_keys,
+            any_write_keys,
             recursive,
             transferred,
             weak_roots,
