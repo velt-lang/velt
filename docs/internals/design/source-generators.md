@@ -153,6 +153,7 @@ generator. Types refer to each other by index, so recursive types form a graph.
   call by name: `toJSON`, `toString` and the inspect hook, with parameter count and result
   type), `ctorAccess` and `factories` (a constructor that is not public, and the public static
   methods that return the class), `mayBeProxy` (a typed `Proxy` may stand for the value),
+  `keepsKeys` (the value may have keys its type lacks, `keepsKeys(v)` tells),
   `dynamic`, `hasProperties`, `classValue`, `privateField` and `at`.
 - **What a field carries:** `name`, `type`, `optional`, `readonly`, `isPrivate`, `isEsPrivate`,
   `hasDefault`, `isGetter` (an object literal type's getter, whose `type` is its result),
@@ -214,12 +215,14 @@ its own build stamp; without a build cache it is JIT-compiled and run by
 `velt __generate-host`. The host does not link the program's native packages.
 
 A function std declares brings every generated function of its declaring module into the host,
-so the programs that use any part of std's JSON generators share one host. An installed
-toolchain carries that host prebuilt (`lib/generate-host/<target>/<source key>`, written by
-`velt cache generator-host` when a release is packaged; `generate/shipped.rs`): while the build
-cache has no host of its own for that source, the compiler runs the toolchain's, if its manifest
-names this compiler, the host's bytes hash as recorded and every std file its build read hashes
-as recorded. Otherwise, as when std was edited, the cache builds its own host.
+and std's generators are named by their modules, in one order: the programs that use the same of
+std's modules share one host. An installed toolchain carries one host with all of std's
+generators prebuilt (`lib/generate-host/<target>/<source key>`, written by `velt cache
+generator-host` when a release is packaged; `generate/shipped.rs`): while the build cache has no
+host of its own for what a program needs, the compiler runs the toolchain's, if its manifest
+serves all of that and names this compiler, the host's bytes hash as recorded and every std file
+its build read hashes as recorded. Otherwise, as when std was edited, the cache builds its own
+host. A program with a generator of its own builds the host of that one.
 
 **Purity.** A generator is a pure function of its request: no I/O (files, network, environment,
 child processes, standard input), no clock, no randomness and no native code. The compiler
@@ -271,8 +274,9 @@ Generator work is cached in the build cache (`crates/veltc/src/generate/cache.rs
   generators and what they import) are recorded as build-stamp entries, so a changed generator
   misses the cache. A build that switches to another std tree misses it too: the recorded files
   are the other tree's, unchanged, so the key carries the tree (#4209).
-- **Offers** (kind `generated-offer`): per program root and std tree, the generated modules its
-  last build used, each instance with a fingerprint (`Model::fingerprint`: the model reachable
+- **Offers** (kind `generated-offer`): per program root, std tree and what is checked
+  (the program, or with `velt check` in a package all of its modules and tests, which need other
+  instances), the generated modules its last build used, each instance with a fingerprint (`Model::fingerprint`: the model reachable
   from its type arguments, renumbered from them, without positions, and the function's
   signature). The first check is offered them; when they cover the demand, the program is
   checked once and no generator runs. An offered module whose instances are no longer demanded

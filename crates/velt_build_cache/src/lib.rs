@@ -480,7 +480,7 @@ impl Cache {
         }
         let _ = fs::write(&stamp, STAMP);
         let (before, after) = self.collect_garbage(self.limit);
-        limit::settle(&self.dir, size, after.bytes);
+        limit::settle(&self.dir, size, before.bytes, after.bytes);
         Some((before, after))
     }
 
@@ -565,6 +565,8 @@ impl Cache {
                 }
             }
         }
+        #[cfg(test)]
+        limit_tests::others_store();
         (before, self.usage())
     }
 

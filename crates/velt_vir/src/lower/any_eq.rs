@@ -122,7 +122,9 @@ impl FnLower<'_, '_> {
         self.cx.note_any_identity();
         let data = Operand::Copy(proj(place, Proj::Field(0)));
         let desc = Operand::Copy(proj(place, Proj::Field(1)));
-        self.any_slot_call(desc, SLOT_HASH, vec![data], Ty::U64)
+        self.hash_unless_zero(desc.clone(), cint(0, Ty::U64), |cx| {
+            cx.any_slot_call(desc, SLOT_HASH, vec![data], Ty::U64)
+        })
     }
 
     /// `AnyHash` of a value of concrete type `ty` at the data pointer `data`.
@@ -151,10 +153,7 @@ impl FnLower<'_, '_> {
             TyKind::Str => self.str_hash(Operand::Copy(Place::local(data))),
             // A `struct` value: its content, agreeing with `AnySame` (#641). A C struct's is
             // below, by its number rules.
-            _ if self.cx.value_struct(ty) && !self.cx.c_struct(ty) => {
-                let a = Operand::Copy(Place::local(data));
-                self.call_glue(crate::lower::Glue::BitsHash, ty, vec![a])
-            }
+            _ if self.cx.value_struct(ty) && !self.cx.c_struct(ty) => self.data_bits_hash(data, ty),
             // A function or interface value: its identity.
             _ if self.cx.is_fn_or_dyn(ty) => {
                 let p = self.deref_param(data, ty);

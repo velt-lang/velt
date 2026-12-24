@@ -224,7 +224,7 @@ impl FnCx<'_, '_> {
                 _ => false,
             };
         // What a spread adds that `elem` lacks would be left out of an `elem` without an error.
-        let spreads = self.spreads_more(e, elem);
+        let spreads = self.spreads_more(e, elem) || self.spread_apart(e, elem, e.span);
         let nested = nested || spreads;
         // `elem` is only what the first element suggests: a narrowed module variable or field
         // that a call may have cleared is read as it is (`checked_copies`); a copy of an element
@@ -255,33 +255,6 @@ impl FnCx<'_, '_> {
         self.expr(e, None, Want::Move)
     }
 
-    /// Is `e` an object literal with a spread of an object that has a field `elem` has none of?
-    fn spreads_more(&mut self, e: &ast::Expr, elem: TyId) -> bool {
-        let ast::ExprKind::Object(props) = &strip_parens(e).kind else {
-            return false;
-        };
-        let known = self.known_fields(elem);
-        props.iter().any(|p| {
-            let ast::ObjectProp::Spread(x) = p else {
-                return false;
-            };
-            let Some(t) = self.remembered_type(x) else {
-                return false;
-            };
-            let t = self.cx.ty.core(t).unwrap_or(t);
-            let own = self.field_names(t).unwrap_or_default();
-            !own.is_empty() && !known.iter().any(|k| own.iter().all(|f| k.contains(f)))
-        })
-    }
-
-    /// The names of the fields of each member of `t`, a union or one type.
-    fn known_fields(&mut self, t: TyId) -> Vec<Vec<String>> {
-        let core = self.cx.ty.core(t).unwrap_or(t);
-        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
-        let names = members.into_iter().map(|m| self.field_names(m));
-        names.map(Option::unwrap_or_default).collect()
-    }
-
     /// Is an object literal of `props` surely an `elem`, as its syntax tells: every field of it, each
     /// a number, string or boolean as the field is? The trial of `mixed_elem` copies the function's
     /// frame: made for each row of a table, the time would grow with the square of their number.
@@ -306,19 +279,29 @@ impl FnCx<'_, '_> {
             })
     }
 
-    /// Is element `e`, checked as a `t`, an object literal with a field that element type `elem`
-    /// has none of (`mixed_elem`)? It converts to that type only as a copy without the field, which
-    /// is the object's in JavaScript: it is one of the union.
+    /// Does element `e`, checked as a `t`, hold an object literal with a field that element type
+    /// `elem` has none of there (`mixed_elem`)? It converts to that type only as a copy without the
+    /// field, which is the object's in JavaScript: it is one of the union.
     fn own_object(&mut self, e: &ast::Expr, t: TyId, elem: TyId) -> bool {
-        let literal = matches!(strip_parens(e).kind, ast::ExprKind::Object(_));
-        if !literal || self.cx.ty.has_error(t) || self.cx.dynamic(elem).is_some() {
+        if t == elem || self.cx.ty.has_error(t) || self.cx.dynamic(elem).is_some() {
             return false;
         }
-        let Some(own) = self.field_names(t) else {
-            return false;
+        let names = match strip_parens(e).kind {
+            ast::ExprKind::Object(_) => self.field_names(t),
+            _ => None,
         };
-        let known = self.known_fields(elem);
-        let own = !(known.iter()).any(|k| own.iter().all(|f| k.contains(f)));
+        let own = match names {
+            Some(own) => {
+                let core = self.cx.ty.core(elem).unwrap_or(elem);
+                let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+                !members.into_iter().any(|m| {
+                    let known = self.field_names(m).unwrap_or_default();
+                    own.iter().all(|f| known.contains(f))
+                })
+            }
+            None => false,
+        };
+        let own = own || self.own_field_lost(e, elem);
         self.object_elems.own += u32::from(own);
         own
     }

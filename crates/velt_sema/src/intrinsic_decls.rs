@@ -37,12 +37,14 @@ use Intrinsic as I;
 pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // any.velt
     ("anyDelete", Op(I::AnyDelete)),
-    // An `AnySet` of type `bool`: whether it was written.
+    // An `AnySet` of type `bool`, whether it was written, or `string`, why it was refused.
     ("anyTrySet", Op(I::AnySet)),
     ("anyPromise", Op(I::AnyPromise)),
     ("anyIsPromise", Op(I::AnyIsPromise)),
     ("holdsDynamic", Op(I::HoldsDynamic)),
+    ("holdsString", Op(I::HoldsString)),
     ("anyIsList", Op(I::AnyIsList)),
+    ("anyRecordSymbols", Op(I::AnyRecordSymbols)),
     ("anyProxyTarget", Op(I::AnyProxyTarget)),
     ("anyZeroSign", Op(I::AnyZeroSign)),
     ("anyMethodCalled", Op(I::AnyMethodCalled)),
@@ -66,6 +68,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("arraySetLen", Op(I::ArraySetLen)),
     ("arraySwap", Op(I::ArraySwap)),
     ("arraySwapNested", Op(I::ArraySwapNested)),
+    ("arrayTake", Op(I::ArrayTake)),
     ("arrayTruncate", Op(I::ArrayTruncate)),
     ("arrayWithCapacity", Op(I::ArrayWithCapacity)),
     ("arrayZeroed", Op(I::ArrayZeroed)),
@@ -80,6 +83,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("atomicStore", Op(I::AtomicStore)),
     // compare.velt
     ("hash", Op(I::Hash)),
+    ("hashBySecret", Op(I::HashBySecret)),
     ("includesEq", Op(I::IncludesEq)),
     ("keyEq", Op(I::KeyEq)),
     ("keyOf", Op(I::KeyOf)),
@@ -107,6 +111,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // ownership.velt
     ("share", Op(I::Share)),
     ("transfer", Op(I::Transfer)),
+    ("workerInstall", Op(I::WorkerInstall)),
     // reflect.velt
     ("anyReflectCount", Op(I::AnyReflectCount)),
     ("anyReflectHook", Op(I::AnyReflectHook)),
@@ -116,6 +121,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyReflectValue", Op(I::AnyReflectValue)),
     ("identity", Op(I::Identity)),
     ("isTypedProxy", Op(I::IsTypedProxy)),
+    ("keepsKeys", Op(I::KeepsKeys)),
     ("toAny", Op(I::ToAny)),
     // inline.velt
     // report.velt

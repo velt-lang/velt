@@ -1,0 +1,2 @@
+held_promise_lock_read.velt:21:1: error: `Page` is read here without its lock (printed, formatted or converted to `any` through a type parameter)
+held_promise_lock_read.velt:22:13: error: `Page` is read here without its lock (printed, formatted or converted to `any` through a type parameter)

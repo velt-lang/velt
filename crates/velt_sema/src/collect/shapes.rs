@@ -221,6 +221,20 @@ pub(crate) fn iface_bound(cx: &mut Ctx, t: &ast::TypeExpr, env: &TyEnv) -> Optio
     let ty = cx.resolve_type(t, env);
     match as_bound(cx, ty)? {
         Ok(b) => Some(b),
+        // TypeScript takes a class as the interface of its instances (`interface S extends
+        // Error`, `implements A`); Velt doesn't yet (#6342).
+        Err(ty) if cx.class_of(ty).is_some() => {
+            let tn = cx.display(ty);
+            let d = Diagnostic::error(
+                format!("`{tn}` is not an interface but a class: a class used as an interface is not supported yet (#6342)"),
+                t.span,
+            )
+            .with_note(format!(
+                "write the members you need out in an interface without `{tn}`, with a method, which the classes then `implements` (an interface of fields only is a data type, and no class instance is one)"
+            ));
+            cx.error(d);
+            None
+        }
         Err(ty) => {
             let tn = cx.display(ty);
             cx.err(format!("`{tn}` is not an interface"), t.span);
@@ -264,12 +278,6 @@ fn field_info<'m>(
         && cx.dynamic(ty).is_none()
     {
         ty = cx.ty.option_of(ty, crate::hir::Nothing::Undefined);
-    }
-    if ty == cx.ty.unit {
-        cx.err(
-            format!("field `{}` cannot have type `void`", f.name.name),
-            f.ty.span,
-        );
     }
     FieldInfo {
         name: cx.member_key(env.module, &f.name),
@@ -367,6 +375,10 @@ fn adt_shape(cx: &mut Ctx, d: DefId) {
         fi.readonly |= value || decl.c_struct;
         push_field(cx, &mut fields, fi);
     }
+    if kind == AdtKind::Class {
+        let flags = super::set_flags::flags(cx, d, decl, &fields);
+        fields.extend(flags);
+    }
     let base = decl
         .extends
         .as_ref()
@@ -445,14 +457,15 @@ pub(crate) fn is_string_enum(decl: &ast::EnumDecl) -> bool {
 fn enum_shape(cx: &mut Ctx, d: DefId) {
     let info = cx.enum_info(d).expect("ICE: enum");
     let decl = info.decl.expect("ICE: enum decl");
-    let is_string = is_string_enum(decl);
+    let is_string = super::enum_values::is_string_enum(decl);
+    let values = super::enum_values::enum_values(decl);
     let mut variants: Vec<VariantInfo> = vec![];
     let mut next = 0i64;
-    for v in &decl.variants {
+    for (v, value) in decl.variants.iter().zip(values) {
         let (disc, str_value) = if is_string {
             (variants.len() as i64, string_member(cx, v))
         } else {
-            (numeric_member(cx, v, next), None)
+            (numeric_member(cx, v, value, next), None)
         };
         if variants.iter().any(|w| w.name == v.name.name) {
             cx.err(
@@ -481,15 +494,15 @@ fn enum_shape(cx: &mut Ctx, d: DefId) {
     e.variants = variants;
 }
 
-/// Discriminant of a member of a numeric enum (`next` when it has no initializer).
-fn numeric_member(cx: &mut Ctx, v: &ast::Variant, next: i64) -> i64 {
-    match &v.discriminant {
-        Some(e) => const_int(e).unwrap_or_else(|| {
-            cx.err("enum discriminants must be integer literals", e.span);
-            next
-        }),
-        None => next,
+/// Discriminant of a member of a numeric enum with this `value` (`next` when it has none).
+fn numeric_member(cx: &mut Ctx, v: &ast::Variant, value: Option<i64>, next: i64) -> i64 {
+    if let (Some(e), None) = (&v.discriminant, value) {
+        cx.err(
+            "enum discriminants must be integers: a number, or a constant expression of numbers and the members before",
+            e.span,
+        );
     }
+    value.unwrap_or(next)
 }
 
 /// Value of a member of a string enum: every member needs a string literal initializer.
@@ -507,24 +520,16 @@ fn string_member(cx: &mut Ctx, v: &ast::Variant) -> Option<String> {
     s
 }
 
-/// `"UP"`, `("UP")`.
+/// `"UP"`, `("UP")`, `"U" + "P"`.
 pub(crate) fn const_str(e: &ast::Expr) -> Option<String> {
     match &e.kind {
         ast::ExprKind::Lit(ast::Lit::Str(s)) => Some(s.clone()),
         ast::ExprKind::Paren(x) => const_str(x),
-        _ => None,
-    }
-}
-
-/// `5`, `-3`, `(7)`.
-pub(crate) fn const_int(e: &ast::Expr) -> Option<i64> {
-    match &e.kind {
-        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => i64::try_from(*value).ok(),
-        ast::ExprKind::Unary {
-            op: ast::UnaryOp::Neg,
-            expr,
-        } => const_int(expr).map(|v| -v),
-        ast::ExprKind::Paren(x) => const_int(x),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Add,
+            lhs,
+            rhs,
+        } => Some(const_str(lhs)? + &const_str(rhs)?),
         _ => None,
     }
 }
@@ -561,11 +566,12 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
     let error_class = all.iter().any(|g| cx.plain_private(g.private_to, &g.name));
     let mut redefined = vec![];
     for f in own {
-        // `name` of an error class is `Error`'s accessor: a declaration `name: string;` is that
-        // (assignments go through it), one with an initializer (`name = "AppError"`) sets it
-        // with the class's other initializers.
+        // `name` of an error class is `Error`'s accessor (assignments go through it). A declaration
+        // with an initializer (`name = "AppError"`) sets it with the class's other initializers, and
+        // one without (`name: string;`) adds the property there, for the constructor to assign.
         if error_class && f.name == "name" {
-            if f.has_default && !f.optional {
+            let text = matches!(cx.ty.kind(f.declared), TyKind::Str | TyKind::Literal(_));
+            if !f.optional && (f.has_default || text) {
                 let i = all
                     .iter()
                     .position(|g| g.name == "#name" && cx.plain_private(g.private_to, &g.name))
@@ -577,9 +583,7 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                     init: None,
                     throws: vec![],
                 });
-            } else if !f.has_default
-                && !matches!(cx.ty.kind(f.declared), TyKind::Str | TyKind::Literal(_))
-            {
+            } else if !f.has_default && !text {
                 cx.err("`name` is inherited from `Error` as a `string`", f.span);
             }
             continue;
@@ -619,6 +623,29 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                 });
                 continue;
             }
+            // `constructor(public n: number)`: the constructor sets the inherited field.
+            if f.declared == g.declared
+                && g.private_to.is_none()
+                && f.private_to.is_none()
+                && is_param_property(cx, d, f.span)
+            {
+                // JavaScript defines the field first, without a value: an error's `message` is
+                // then one of its keys, as with an initializer (velt_vir `error_keys.rs`).
+                if error_class && f.name == "message" {
+                    redefined.push(crate::defs::Redefined {
+                        field: i,
+                        at: start,
+                        name: f.name.clone(),
+                        init: Some(crate::hir::Expr {
+                            kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Str(String::new())),
+                            ty: f.ty,
+                            span: f.span,
+                        }),
+                        throws: vec![],
+                    });
+                }
+                continue;
+            }
             let base_ty = cx.display(g.declared);
             cx.error(
                 Diagnostic::error(
@@ -639,6 +666,14 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
     a.own_fields_start = start;
     a.redefined = redefined;
     cx.laid_out.insert(d);
+}
+
+/// Is the field named at `span` one a parameter of class `d`'s constructor declares (the name is the
+/// parameter's)?
+fn is_param_property(cx: &Ctx, d: DefId, span: Span) -> bool {
+    let decl = cx.adt(d).and_then(|a| a.decl.get());
+    let ctor = decl.and_then(|t| t.constructor.as_ref());
+    ctor.is_some_and(|c| c.sig.params.iter().any(|p| p.name.span == span))
 }
 
 /// Type of a type definition applied to its own generic params (`Stack<T>` inside `Stack`).

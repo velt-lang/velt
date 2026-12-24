@@ -29,6 +29,8 @@ pub(crate) struct Frame {
     pub loops: Vec<LoopCx>,
     /// Loops and `switch`es entered so far (numbers synthesized labels).
     pub loop_count: u32,
+    /// The next loop's `LoopCx::turns`.
+    pub next_turns: Option<super::loop_facts::Turns>,
     /// Declared/expected return type; `None` while it is inferred from the body's `return`s
     /// (recorded in `returns`).
     pub ret: Option<TyId>,
@@ -118,6 +120,9 @@ pub(crate) struct Frame {
     pub tdz_kept: bool,
     /// Body of a named generator function expression: its name (not in scope there).
     pub fn_expr_name: Option<String>,
+    /// Nesting depth of the `try` statements being checked, their `catch` and `finally` too, and of
+    /// the loops that close what they iterate: a `return` in one leaves through more code.
+    pub try_depth: u32,
     /// Nesting depth of the `finally` blocks being checked (`yield` is not allowed in them).
     pub finally_depth: u32,
     /// The promises this async function returns (`expr::tasks`, `async_returned`), awaited
@@ -163,6 +168,9 @@ pub(crate) struct Frame {
     /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
     /// gets no handler (`errors.rs` `try_stmt`).
     pub using_tries: Vec<Span>,
+    /// The spans of the `finally` blocks that dispose of a `using` value (`using.rs`): in a
+    /// generator they run nothing where it is closed or dropped (`generators.rs`).
+    pub using_finallies: Vec<Span>,
     /// The places of the destructuring assignments being lowered, by the hidden name their
     /// pattern binds (`expr/assign_pattern.rs`), with their defaults: a pattern taking a
     /// generator held as `any` apart assigns each in its turn (`any_take.rs`).
@@ -191,6 +199,17 @@ pub(crate) struct Frame {
     /// undefined` to every rule that takes one, and a `T` where nothing else would do
     /// (`lazy_value_as`).
     pub lazy_reads: FxHashMap<velt_common::Span, TyId>,
+    /// The reads by a key asserted from a string that may be none (`o[s as keyof T]`) which keep
+    /// their `undefined`, and the reads of the locals declared from one (`key_locals`), with the
+    /// key's type as it is shown: `record_reads` whose missing value throws a `TypeError`
+    /// (`expr/key_casts.rs`).
+    pub key_reads: FxHashMap<velt_common::Span, std::rc::Rc<str>>,
+    pub key_locals: FxHashMap<LocalId, std::rc::Rc<str>>,
+    /// The `throw`s of a check of Velt's own (`expr/key_casts.rs`), which no program writes.
+    pub fault_throws: rustc_hash::FxHashSet<velt_common::Span>,
+    /// The `const`s declared from an asserted key that hold the string, with the type it is
+    /// asserted to where it is used as a key (`expr/key_consts.rs`).
+    pub key_consts: FxHashMap<LocalId, std::rc::Rc<velt_syntax::ast::TypeExpr>>,
     /// Checking a compound assignment or an update (`x.a += 1`, `x.a++`), which reads its
     /// target before it writes it (`field_access`).
     pub update_target: bool,
@@ -270,6 +289,8 @@ pub(crate) struct Frame {
     /// Conversions out of a dynamic value that may fail with a `TypeError` (`AnyTo`), in user
     /// modules: a runtime fault a `catch` of the same function takes (#4712), as `frozen_faults`.
     pub cast_faults: u32,
+    /// Calls of std's methods that may raise a `RangeError` (`expr::range_faults`), in the same way.
+    pub range_faults: u32,
     /// How many members and elements were read or written through `any` (`catch_any`).
     pub any_reads: u32,
     pub uncaught: Vec<ThrowSrc>,
@@ -334,6 +355,9 @@ pub(crate) struct Frame {
     /// asked for where that is needed, as a value that `!` gives has the declared type
     /// (`cast_narrowed`).
     pub asserted_paths: rustc_hash::FxHashSet<LocalId>,
+    /// The tokens of tested paths of a nullable type: where tests ruled out every member, the
+    /// `null` or `undefined` is left (`exhausted_union_local`).
+    pub nullable_paths: rustc_hash::FxHashSet<LocalId>,
     /// The checked copies of elements, which are read as what the test left unless they are used
     /// as they are (`moved_elements`).
     pub element_copies: rustc_hash::FxHashSet<LocalId>,
@@ -345,9 +369,11 @@ pub(crate) struct Frame {
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, super::assign_ends::Assigns>,
-    /// The variables whose every value is an `s[i]` of a string, `""` where it is past the end
-    /// (`expr/str_index.rs`).
-    pub index_reads: rustc_hash::FxHashSet<LocalId>,
+    /// The variables whose every value up to a source offset is an `s[i]` of a string, `""` where
+    /// it is past the end (`expr/str_index.rs`), and that offset.
+    pub index_reads: FxHashMap<LocalId, u32>,
+    /// Those of them whose `s[i]` is known to be inside its string (`inside`).
+    pub inside_locals: rustc_hash::FxHashSet<LocalId>,
     /// In a method returning `this`, the names its body assigns something other than `this`
     /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
     pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
@@ -433,6 +459,7 @@ impl Frame {
             scopes: vec![Scope::default()],
             loops: vec![],
             loop_count: 0,
+            next_turns: None,
             ret,
             ret_shape: None,
             return_site: Default::default(),
@@ -452,6 +479,7 @@ impl Frame {
             infer_yields: None,
             next_ty: None,
             catch_depth: 0,
+            try_depth: 0,
             try_kept: vec![],
             any_calls_kept: false,
             any_try_off: false,
@@ -479,12 +507,17 @@ impl Frame {
             using_drops: vec![],
             using_hook: false,
             using_tries: vec![],
+            using_finallies: vec![],
             any_places: Default::default(),
             local_marks: Default::default(),
             assign_hint: None,
             record_reads: Default::default(),
             trusted_locals: Default::default(),
             lazy_reads: Default::default(),
+            key_reads: Default::default(),
+            key_locals: Default::default(),
+            fault_throws: Default::default(),
+            key_consts: Default::default(),
             update_target: false,
             write_target: false,
             readonly_exempt: None,
@@ -512,6 +545,7 @@ impl Frame {
             frozen_faults: 0,
             json_calls: 0,
             cast_faults: 0,
+            range_faults: 0,
             any_reads: 0,
             uncaught: vec![],
             keep_ints: false,
@@ -538,11 +572,13 @@ impl Frame {
             checked_copies: Default::default(),
             moved_elements: Default::default(),
             asserted_paths: Default::default(),
+            nullable_paths: Default::default(),
             element_copies: Default::default(),
             token_tests: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             index_reads: Default::default(),
+            inside_locals: Default::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
             this_arrays: FxHashMap::default(),

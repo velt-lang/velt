@@ -24,6 +24,7 @@ use velt_syntax::ast;
 
 use super::frame::Frame;
 use super::narrow::Fact;
+use super::switch::cases::strip_parens;
 use super::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, LocalId, TyId};
 
@@ -153,12 +154,27 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         match self.inferred_from_arg(e, sig, slots, expected) {
             // `id(v)`: the result has the value's own type.
+            true if self.result_names_param(sig) && self.asks_member(e) => {
+                self.payload_expr(e, Some(expected), want)
+            }
             true if self.result_names_param(sig) && self.cast_narrowed_source(e) => {
                 self.as_is_expr(e, Some(expected), want)
             }
             true => self.generic_arg(e, expected, want),
             false => self.expr(e, Some(expected), want),
         }
+    }
+
+    /// Does the program need `e`, a path that a `switch` narrowed, as the members left
+    /// (`id(o.shape).r`, `asked_guards`)?
+    fn asks_member(&mut self, e: &ast::Expr) -> bool {
+        self.switched_source(e) && self.cx.note_guard_call(strip_parens(e).span, None)
+    }
+
+    /// Is `e` a field path that a `switch` narrowed (`Frame::asserted_paths`)?
+    fn switched_source(&mut self, e: &ast::Expr) -> bool {
+        let token = self.existing_field_token(strip_parens(e));
+        token.is_some_and(|t| self.f.asserted_paths.contains(&t))
     }
 
     /// Is `e` a copy of an element that another may have been moved to (`moved_elements`)? Its
@@ -414,9 +430,12 @@ impl FnCx<'_, '_> {
 
     /// The initializer `e` of an untyped `let` or `const` `name`: a narrowed module variable or
     /// field path is read as it is (the local is a checked copy, `note_checked_copy`). A hidden
-    /// `#dN` that a pattern takes apart (`pattern_defaults`) holds the payload.
+    /// `#dN` that a pattern takes apart (`pattern_defaults`) holds the payload; an `#eN`, which a
+    /// name of a pattern binds whole (`literal_patterns`), of a path a `switch` narrowed what that
+    /// name would.
     pub(crate) fn copy_init(&mut self, e: &ast::Expr, name: &ast::Ident, want: Want) -> hir::Expr {
-        if name.name.starts_with('#') {
+        let whole = name.name.starts_with("#e") && self.switched_source(e);
+        if name.name.starts_with('#') && !whole {
             if !self.has_breakable_narrowing() || !self.may_read_cleared(e) {
                 return self.expr(e, None, want);
             }

@@ -46,11 +46,25 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        self.f.try_depth += 1;
+        self.try_parts(body, catch, finally, span, out);
+        self.f.try_depth -= 1;
+    }
+
+    fn try_parts(
+        &mut self,
+        body: &ast::Block,
+        catch: Option<&(Option<ast::Pattern>, ast::Block)>,
+        finally: Option<&ast::Block>,
+        span: Span,
+        out: &mut Vec<hir::Stmt>,
+    ) {
         self.f.tries.push(vec![]);
         let catches = u32::from(catch.is_some());
         self.f.catch_depth += catches;
         let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
         let (casts, reads) = (self.f.cast_faults, self.f.any_reads);
+        let ranges = self.f.range_faults;
         let json_calls = self.f.json_calls;
         let (outer, before) = (self.f.locals.len(), self.narrow_state());
         if catch.is_some() {
@@ -84,6 +98,9 @@ impl FnCx<'_, '_> {
         let fault_defs = (frozen && !called_any).then(|| self.frozen_fault_defs());
         // A conversion out of `any` that may fail raises its `TypeError` the same way (#4712).
         let faulted = frozen || self.f.cast_faults != casts;
+        // So does a std method given an argument out of range, a `RangeError` (range_faults.rs).
+        let ranged = self.f.range_faults != ranges;
+        let typed = calls_any || faulted;
         let plain = |cx: &mut Self| {
             let left = super::plain_try::plain_try(
                 &b,
@@ -99,7 +116,7 @@ impl FnCx<'_, '_> {
                     && b.closures.into_iter().all(|d| cx.keeps_outer(d))
             })
         };
-        let calls_any = match calls_any || faulted {
+        let calls_any = match typed || ranged {
             false => super::catch_any::AnyTry::No,
             true if super::catch_kept::only_lost(&before, &self.narrow_state()) && plain(self) => {
                 super::catch_any::AnyTry::Plain
@@ -117,8 +134,13 @@ impl FnCx<'_, '_> {
             Some((pat, blk)) => {
                 // Only an operation on an `any` or a runtime fault widens a typed `catch`
                 // (#4690), not a member read that may meet a view of a nothing.
-                let widens = called_any || read_any || faulted;
-                let calls = (calls_any, widens, self.f.json_calls != json_calls);
+                let calls = super::range_faults::Faults {
+                    calls_any,
+                    widens: called_any || read_any || faulted || ranged,
+                    json: self.f.json_calls != json_calls,
+                    typed,
+                    ranged,
+                };
                 Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
             }
             None => {
@@ -136,28 +158,23 @@ impl FnCx<'_, '_> {
     }
 
     /// `catch (e) { ... }`: `e` has the union of what `srcs` throw. A binding-less `catch`
-    /// still gets a local when something is caught (lowering stores the error there). `widens`: the
-    /// `try` calls through `any`, reads or writes a member of one, or faults; `json`: it calls `JSON.stringify`.
+    /// still gets a local when something is caught (lowering stores the error there). `calls`: the
+    /// runtime faults the `try` may raise.
     fn catch_clause(
         &mut self,
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        (calls_any, widens, json): (super::catch_any::AnyTry, bool, bool),
+        calls: super::range_faults::Faults,
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
-        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
-            let caught = &mut self.cx.unit_sums.caught;
-            caught.entry(d).or_default().extend(srcs.iter().cloned());
-        }
         if !self.cx.scopes[self.module].is_std {
             self.cx.catch_spans.insert(span);
         }
         let thrown = self.catch_type(srcs.clone(), span);
-        let calls = (calls_any, widens, json);
         let ety = self.not_fn_catch_type(thrown, calls, pat, blk, &srcs, span);
         let fault = ety != thrown;
-        let ety = self.proxy_call_catch_type(ety, &srcs, calls_any);
+        let ety = self.proxy_call_catch_type(ety, &srcs, calls.calls_any);
         self.handler(srcs, pat, blk, (ety, fault), span)
     }
 
@@ -248,12 +265,29 @@ impl FnCx<'_, '_> {
         t.is_none_or(|t| t == self.cx.ty.never)
     }
 
+    /// Defer `check`, of a type this body gives something from what `check.srcs` throw as known
+    /// now (a `catch` variable's, the `E` of a call's `Promise<T, E>`, a function value's). std's
+    /// unit keeps those sources with the body: a program may make them throw more
+    /// (`throws::std_callers`).
+    pub(crate) fn throw_check(&mut self, check: ThrowCheck) {
+        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+            let mut srcs = (check.srcs.iter())
+                .filter(|s| !matches!(s, ThrowSrc::Direct(..)))
+                .peekable();
+            if srcs.peek().is_some() {
+                let typed = &mut self.cx.unit_sums.typed_throws;
+                typed.entry(d).or_default().extend(srcs.cloned());
+            }
+        }
+        self.cx.throw_checks.push(check);
+    }
+
     /// The union of what `srcs` throw (`never` when nothing), re-checked after inference.
     pub(super) fn catch_type(&mut self, srcs: Vec<ThrowSrc>, span: Span) -> TyId {
         let t = crate::body::returns::srcs_now(self.cx, &srcs);
         // The error-set variables in it have the sets known now (`throws::var_known`).
         let t = self.cx.assume_vars_known(t);
-        self.cx.throw_checks.push(ThrowCheck {
+        self.throw_check(ThrowCheck {
             srcs,
             observed: t,
             exact: false,

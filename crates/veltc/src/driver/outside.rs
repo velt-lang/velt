@@ -123,6 +123,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                 || is_cpu_start(symbol)
                 || is_output_writer(symbol)
                 || is_lock_wait(symbol)
+                || is_map_secret(symbol)
                 || is_heap_check(symbol)
         });
     }
@@ -140,6 +141,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                         || is_cpu_start(symbol)
                         || is_output_writer(symbol)
                         || is_lock_wait(symbol)
+                        || is_map_secret(symbol)
                         || is_heap_check(symbol)
                         || harness_file(symbol).is_some_and(|j| j != i)
                 }),
@@ -229,6 +231,7 @@ pub(crate) fn generator_reaches(program: &Program) -> String {
             || is_cpu_start(symbol)
             || is_output_writer(symbol)
             || is_lock_wait(symbol)
+            || is_map_secret(symbol)
             || is_heap_check(symbol)
     })
 }
@@ -309,6 +312,13 @@ fn is_lock_wait(symbol: &str) -> bool {
         return false;
     };
     module.starts_with("P11mutex__slowN") || module.starts_with("P11park__tableN")
+}
+
+/// The drawing of the secret a map places its keys by once they pile up (std/lang/map/spread.velt): a
+/// map keeps insertion order whatever its hashes, so nothing a program computes depends on it. A
+/// generator or a test that uses a map reaches nothing by it.
+fn is_map_secret(symbol: &str) -> bool {
+    symbol.starts_with("_V3stdP4langP3mapP6spreadN10drawSecret")
 }
 
 /// The C functions std reads the clocks through (std/lang/hooks/clock_*.velt), each OS's.
@@ -542,6 +552,42 @@ mod tests {
             debug_types: vec![],
         };
         reaches(&program)
+    }
+
+    /// A map may draw a secret (std/lang/map/spread.velt), which nothing a program computes shows.
+    #[test]
+    fn the_secret_of_a_map_is_no_input() {
+        let program = |value: &str, target: &str| {
+            let source = format!(
+                "function main() {{\n  const m = new Map<string, number>();\n  \
+                 m.set(`k${{m.size}}`, {value});\n  console.log(m.get(\"k0\"));\n}}\n"
+            );
+            let opts = crate::driver::BuildOptions {
+                input: "main.velt".into(),
+                root_source: Some(source),
+                target: Some(target.into()),
+                ..Default::default()
+            };
+            let mut sess = crate::driver::Session::new();
+            crate::driver::compile(&mut sess, &opts)
+                .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()))
+        };
+        for target in [
+            "aarch64-apple-darwin",
+            "x86_64-pc-windows-msvc",
+            "x86_64-unknown-linux-gnu",
+        ] {
+            let plain = program("1", target);
+            assert!(
+                (plain.funcs.iter()).any(|f| super::is_map_secret(&f.symbol)),
+                "{target}: the program can draw the secret"
+            );
+            assert_eq!(reaches(&plain), "-", "{target}");
+            assert_eq!(super::generator_reaches(&plain), "-", "{target}");
+            // Random numbers the program asks for count beside it.
+            let random = program("Math.random()", target);
+            assert!(reaches(&random).contains("random numbers"), "{target}");
+        }
     }
 
     /// Calls on a descriptor are covered by what produced it: a program that only uses sockets or

@@ -107,7 +107,8 @@ impl FnLower<'_, '_> {
             } => payload_of(expr),
             _ => false,
         };
-        let owned = moved_local || moved_part || self.take_temp(&sp);
+        let owned =
+            moved_local || moved_part || self.take_temp(&sp) || self.moves_field_out(read, sty);
         // A reference `Atomic`'s `load` is borrowed (atomic_ref.rs): what an arm binds by move
         // (`a.load()!`, `a.load() ?? d`) refers to it without owning it, and a consumer that
         // keeps it counts it (`consume`).
@@ -181,6 +182,35 @@ impl FnLower<'_, '_> {
         self.pop_scope();
         let ty = self.sub(ty);
         self.owned_result(res, ty)
+    }
+
+    /// Does `x`, of type `ty`, move a field out of a variable that owns it (`"k" in o.f`, or
+    /// `o.f!`, as the last use of `o`, whose arm converts the function to an `any`)? Then it is the match's, as a part
+    /// is (#5046). What lies in a counted object, a shared cell or a frozen value stays there.
+    fn moves_field_out(&mut self, x: &hir::Expr, ty: TyId) -> bool {
+        use hir::ExprKind as K;
+        let (K::Field { mode, .. } | K::UnwrapSome(_, mode) | K::UnwrapVariant { mode, .. }) =
+            &x.kind
+        else {
+            return false;
+        };
+        if *mode != UseMode::Move {
+            return false;
+        }
+        let mut base = x;
+        while let K::Field { base: b, .. }
+        | K::UnwrapSome(b, _)
+        | K::UnwrapVariant { expr: b, .. } = &base.kind
+        {
+            base = b;
+        }
+        let K::Local(id, _) = base.kind else {
+            return false;
+        };
+        self.info[id.0 as usize].droppable
+            && !self.frozen_root(x)
+            && !self.through_counted(x, ty)
+            && !self.in_shared_cell(x)
     }
 
     /// The rest of a matched arm (its bindings are bound, in the arm's scope): take ownership
