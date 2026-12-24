@@ -515,6 +515,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub dyn_fn: expr::DynFnState,
     /// The next generic function value's call is `generic_as_generic`'s forwarding one.
     pub forward_unbounded: std::cell::Cell<bool>,
+    /// The arguments of the call being checked that are functions with defaults, and their types
+    /// with those left out (`expr/fn_bounds.rs`).
+    pub open_fns: Vec<(Span, crate::hir::TyId)>,
     /// The operand of a type assertion: a narrowed `any` / `unknown` there reads as it is.
     pub dynamic_raw: Option<Span>,
     /// The trial checks of variables used before their declaration (`forward_trials`).
@@ -579,6 +582,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The span of the argument `console.log` is checking (`printed_expr`): an `l ?? d` that is
     /// all of it may give `d` of another type than `l` (`never_null::other_default`).
     pub printed_arg: Option<Span>,
+    /// The `x ?? d` whose result is only tested (the left side of another `??`, a condition,
+    /// `typeof`): it stays the choice of places the test sees an unset field through, and no code
+    /// runs while it is read (`never_null.rs`).
+    pub tested_nullish: Option<Span>,
 }
 
 impl<'a, 'm> FnCx<'a, 'm> {
@@ -708,6 +715,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_test: None,
             field_retag: false,
             view_receiver: false,
+            open_fns: vec![],
             literal: Default::default(),
             f32_receiver: vec![],
             f32_beside: vec![],
@@ -732,6 +740,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             rest_packs: Default::default(),
             tdz_thrown: Default::default(),
             printed_arg: None,
+            tested_nullish: None,
         }
     }
 

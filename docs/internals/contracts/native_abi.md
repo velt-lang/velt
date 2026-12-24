@@ -24,6 +24,8 @@ static/libvelt_c_<p>__<lib>.a      # Linux and macOS
 shared/velt_c_<p>__<lib>.dll       # Windows, with shared/velt_c_<p>__<lib>.dll.lib
 ```
 
+`<p>` is the package's name with `_` for `-` and `.` for `/` (`velt_c_velt.db.sqlite__sqlite3`).
+
 - `velt native build [--target <triple>]` compiles the package's `sources` with the pinned zig
   (`vpm::native::c_build`) and its crates with cargo (`vpm::native::crate_build`: `cargo rustc
   --lib --release --locked --crate-type cdylib,staticlib`, its target directory beside the
@@ -45,7 +47,7 @@ shared/velt_c_<p>__<lib>.dll       # Windows, with shared/velt_c_<p>__<lib>.dll.
 
 For the build target (`InstallOptions::target`):
 - A **registry** package with `native` checksums in the lockfile: the bundle for the target is
-  fetched into `<cache>/native/<name>-<version>/<triple>/`, after its checksum (and its
+  fetched into `<cache>/native/<file name>-<version>/<triple>/`, after its checksum (and its
   `native.json`'s package, version and target) is verified in a staging directory; nothing
   unverified is ever where the compiler loads or links it. A cached bundle whose files changed is
   replaced. The index's `native_abi` above 0 is refused before download.
