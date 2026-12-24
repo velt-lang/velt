@@ -133,6 +133,12 @@ impl FnSites {
         }
     }
 
+    /// Did a site of the program get a variable? In a check that could make them and met none, what
+    /// the promises of async calls bring is found as in one without variables.
+    pub(in crate::throws) fn program_has_vars(&self) -> bool {
+        self.user_vars && !self.vars.is_empty()
+    }
+
     /// The sets to check the program with again, when this check added to them.
     pub fn grown(&self) -> Option<FnTypeSeeds> {
         let mut seeds = (self.grew && !self.last).then(|| self.found.clone())?;

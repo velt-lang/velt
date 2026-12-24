@@ -359,6 +359,23 @@ impl FnCx<'_, '_> {
         Some(Left { members, ty })
     }
 
+    /// `read`, a value that field or module variable `name` with token `t` gave, as one of the
+    /// members tests left of it, checked; `None` when all of them are left, or none.
+    pub(super) fn checked_left(
+        &mut self,
+        t: LocalId,
+        read: hir::Expr,
+        name: &str,
+    ) -> Option<hir::Expr> {
+        let span = read.span;
+        let left = self.global_members(t, read.ty, span)?;
+        let read = match self.cx.is_copy(read.ty) {
+            true => read,
+            false => self.share_if_place(read),
+        };
+        Some(self.taken_members(read, left, name, span))
+    }
+
     /// The value of `read`, a union value of its own (another reference to what module variable
     /// `name` holds), as one of the members `left`, checked where it is read: a call since the
     /// test may have set the variable to a value of another type.

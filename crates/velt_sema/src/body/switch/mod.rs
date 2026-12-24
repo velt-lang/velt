@@ -51,6 +51,8 @@ impl FnCx<'_, '_> {
         let plain = self.switch_string_operand(disc);
         let disc = plain.as_ref().unwrap_or(disc);
         let mut stmts = vec![];
+        self.index_reads.switch = (cases.iter().filter_map(|c| c.test.as_ref()))
+            .any(super::expr::str_index_uses::tells_missing);
         let s = self.scrutinee(disc, &mut stmts);
         let mut sels: Vec<(Option<Sel>, Span)> = cases
             .iter()
@@ -146,6 +148,7 @@ impl FnCx<'_, '_> {
             }
             if let Some(start) = run {
                 self.enum_case_facts(disc, &cases[start..=i]);
+                self.chain_case_facts(disc, &cases[start..=i]);
             }
             let mut stmts = vec![];
             self.stmts_into(&c.body, &mut stmts);

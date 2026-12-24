@@ -178,7 +178,8 @@ impl FnLower<'_, '_> {
                 let p = Operand::Copy(proj(&place, Proj::Field(0)));
                 let x = self.cast_to(p.clone(), Ty::Ptr, Ty::U64);
                 let h = self.pointer_hash(x);
-                self.dyn_value_hash(&place, ty, p, h)
+                let h = self.dyn_value_hash(&place, ty, p, h);
+                self.nothing_hash(&place, ty, h)
             }
             TyKind::FnPtr { .. } | TyKind::Closure(_) => {
                 self.note_fn_compared(ty);

@@ -18,6 +18,8 @@ export function tokenHash(token: string): string {
 export class TokenAuth implements AuthProvider {
   /** User name → token hash; null while the registry is open. */
   private users: Map<string, string> | null = null;
+  /** How many roots each user may claim; null for any number. */
+  maxRoots: i64 | null = null;
 
   /**
    * Adds user `name`, or gives it a new token, with the token whose hash is `hash`; closes the
@@ -58,6 +60,10 @@ export class TokenAuth implements AuthProvider {
 
   async isUser(name: string): Promise<bool> {
     return this.users?.has(name) ?? false;
+  }
+
+  async rootLimit(name: string): Promise<i64 | null> {
+    return this.maxRoots;
   }
 
   /** The user of the token keeps their name and packages, with no token until `setUser`. */

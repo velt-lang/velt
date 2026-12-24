@@ -366,7 +366,7 @@ impl FnLower<'_, '_> {
         // Node awaits the return value first (AsyncGeneratorUnwrapYieldResumption, or
         // AsyncGeneratorAwaitReturn when the body is not at a `yield`): one step before the
         // close, in `return()` (std code) too.
-        self.step(|_| {});
+        self.step(None, |_| {});
         let gr = self.gen_ref(g);
         let state = self.gen_state(&gr);
         match &gr {

@@ -1,6 +1,7 @@
 // Dependency resolution against a directory registry, local packages and a lockfile.
 
 import { Version } from "registry-core";
+import { mkdirSync, symlinkSync } from "velt/fs";
 import { join } from "velt/path";
 import { describe, expect, it } from "velt/test";
 import { LockedPackage, REGISTRY_SOURCE } from "../../src/lock/locked_package";
@@ -158,12 +159,39 @@ describe("resolution", () => {
     );
   });
 
-  it("takes scoped packages", async () => {
+  it("takes a linked package's paths from where the link leads", async () => {
     const w = new World();
-    await w.publish("@sigx/reactivity", "1.2.0");
-    await w.publish("@sigx/core", "1.0.0", `"@sigx/reactivity": "^1"`);
-    const r = await w.resolve(`"@sigx/core": "1"`);
-    expect(versions(r)).toEqual(["@sigx/core 1.0.0", "@sigx/reactivity 1.2.0"]);
+    w.local("lib", "1.0.0", `util: { path: "../util" }, base: { path: "../base" }`);
+    w.local("util", "1.0.0");
+    const base = w.local("base", "1.0.0", `lib: { path: "../lib" }`);
+    const modules = join(w.root, "app/node_modules");
+    mkdirSync(modules, { recursive: true });
+    try {
+      symlinkSync(join(w.root, "lib"), join(modules, "lib"));
+      symlinkSync(join(w.root, "util"), join(modules, "util"));
+    } catch (e) {
+      // Windows without the right to make links: nothing to check.
+      return;
+    }
+    const r = await w.resolve(
+      `lib: { path: "node_modules/lib" }, util: { path: "node_modules/util" }`,
+    );
+    // `util` and `lib` are one package each, however they are reached.
+    expect(versions(r)).toEqual(["base 1.0.0", "lib 1.0.0", "util 1.0.0"]);
+    expect(from(r, "lib")).toBe(`path ${modules}/lib`);
+    expect(from(r, "util")).toBe(`path ${modules}/util`);
+    expect(from(r, "base")).toBe(`path ${base}`);
+  });
+
+  it("takes a scoped name of a directory, not of a registry", async () => {
+    const w = new World();
+    makePackage("@sigx/core", "1.0.0", "", join(w.root, "core"));
+    const r = await w.resolve(`"@sigx/core": { path: "../core", version: "1" }`);
+    expect(versions(r)).toEqual(["@sigx/core 1.0.0"]);
+    const why = "`@sigx/core` can't come from a registry: names there are `sigx/core`";
+    for (const dep of [`"1"`, `{ version: "1" }`]) {
+      expect(await fails(() => w.resolve(`"@sigx/core": ${dep}`))).toBe(why);
+    }
   });
 
   it("refuses a dependency with the root's name, but not the root itself", async () => {

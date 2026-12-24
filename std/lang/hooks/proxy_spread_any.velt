@@ -1,0 +1,180 @@
+// velt/lang/hooks (internal): the parts of `spreadAnyProxy` (proxy.velt), `{ ...o }` of an `any` in a
+// program that loads `Proxy`, for a proxy and for a record's symbol keys; and a proxy's entries for
+// a rest pattern, `Object.values` and `Object.entries`.
+
+import { Proxy, symbolKeyName } from "velt/lang/proxy";
+import { proxySymbolHolder } from "velt/lang/proxy/traps";
+import { askSymbol, sourceOf } from "velt/lang/hooks/extra_source";
+import { restTaken } from "velt/lang/hooks/any_object";
+import { anyRecordSymbols, share, stdUsed } from "velt/lang/intrinsics";
+import {
+  PROXY_DEFINES,
+  PROXY_GET,
+  PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
+  PROXY_OWN_KEYS,
+  RECORD_SET,
+  RECORD_SET_SYM,
+  RECORD_SYM_ENTRIES,
+} from "velt/lang/hooks/keys";
+
+/**
+ * The enumerable own entries of the proxy `p`, in Node's order: its keys, then for each string
+ * key (but those a rest pattern took, `taken`) its property and, when that is enumerable, its
+ * value. `recv` is `p` as the `any` it came in: boxing the `Proxy` again would count as the
+ * program making one (velt_vir `note_proxy_new`), and every object type it converts an `any` to
+ * would hold proxies (#4809).
+ */
+export function proxyEntries(p: Proxy, recv: any, taken: any): [string, any][] {
+  const out: [string, any][] = [];
+  for (const k of p[PROXY_OWN_KEYS]()) {
+    if (typeof k === "string" && (taken === null || !restTaken(taken, k))) {
+      const d = p[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
+      if (d !== undefined && d.enumerable === true) {
+        out.push([k, p[PROXY_GET](k, recv)]);
+      }
+    }
+  }
+  return out;
+}
+
+/** `Object.values(p)` of the proxy `p` (`proxyEntries`). */
+export function proxyValues(p: Proxy, recv: any): any[] {
+  const out: any[] = [];
+  for (const [_, v] of proxyEntries(p, recv, null)) {
+    out.push(v);
+  }
+  return out;
+}
+
+/**
+ * The enumerable own entries of the proxy `p` holds into `r`, but for the keys a rest pattern took
+ * (`taken`, or null); `recv`: the same `any` (`proxyEntries`).
+ */
+export function spreadProxy(r: Record<string, any>, p: any, recv: any, taken: any): void {
+  if (!(p instanceof Proxy)) {
+    return;
+  }
+  for (const k of p[PROXY_OWN_KEYS]()) {
+    if (keyTaken(taken, k)) {
+      continue;
+    }
+    const d = p[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
+    if (d !== undefined && d.enumerable === true) {
+      const v = p[PROXY_GET](k, recv);
+      if (typeof k === "symbol") {
+        r[RECORD_SET_SYM](k as symbol, v);
+      } else {
+        r[RECORD_SET](k as string, v);
+      }
+    }
+  }
+}
+
+/** Did a rest pattern take the key `k` (`taken` as for `restTaken`, null for a spread)? */
+function keyTaken(taken: any, k: string | symbol): boolean {
+  if (taken === null) {
+    return false;
+  }
+  if (typeof k === "string") {
+    return restTaken(taken, k as string);
+  }
+  const s = k as symbol;
+  for (const t of taken as any[]) {
+    if (typeof t === "symbol" ? (t as symbol) === s : t === symbolKeyName(s)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The member `name` of the target of the proxy `p`, which the symbol constant `key` names, into `r`:
+ * a proxy's own keys list no such member of a typed object (`proxySymbolHolder`).
+ */
+function spreadProxySym(
+  r: Record<string, any>,
+  p: any,
+  recv: any,
+  name: string,
+  key: symbol,
+): void {
+  const holder = proxySymbolHolder(recv);
+  if (!(p instanceof Proxy) || holder === undefined || !(name in holder)) {
+    return;
+  }
+  if (p[PROXY_DEFINES]()) {
+    const d = p[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](key);
+    if (d === undefined || d.enumerable !== true) {
+      return;
+    }
+  }
+  r[RECORD_SET_SYM](key, p[PROXY_GET](key, recv));
+}
+
+/** The symbol keys of the record `o` holds into `r`, but for those `taken` (`spreadProxy`). */
+export function spreadRecordSymbols(r: Record<string, any>, o: any, taken: any): void {
+  if (anyRecordSymbols(o, r)) {
+    for (const e of o[RECORD_SYM_ENTRIES]() as any[]) {
+      const s = e[0] as symbol;
+      if (!keyTaken(taken, s)) {
+        r[RECORD_SET_SYM](s, e[1]);
+      }
+    }
+  }
+}
+
+/**
+ * The symbol keys the object `o` keeps in its source (extra_source.velt), a record or an object that
+ * has one itself, into `r`: those not deleted through `o`, nor `taken` (`spreadProxy`). `via` is `o`,
+ * or its source.
+ */
+export function spreadSource(r: Record<string, any>, o: any, via: any, taken: any): void {
+  const src = sourceOf(via);
+  if (src === undefined) {
+    return;
+  }
+  if (!(src instanceof Record)) {
+    return spreadSource(r, o, src, taken);
+  }
+  if (anyRecordSymbols(src, r)) {
+    for (const e of (src as any)[RECORD_SYM_ENTRIES]() as any[]) {
+      const s = e[0] as symbol;
+      askSymbol(s);
+      if (!keyTaken(taken, s) && symbolKeyName(s) in o) {
+        r[RECORD_SET_SYM](s, e[1]);
+      }
+    }
+  }
+}
+
+/** `const { a, ...rest } = p` of the proxy `p` holds: its other enumerable own entries (`spreadProxy`). */
+export function proxyRest(p: any, taken: any): any {
+  const r: Record<string, any> = {};
+  spreadProxy(r, p, p, taken);
+  return r;
+}
+
+/** `rest`, the object of `const { a, ...rest } = o`, with the symbol keys `o` or its source has. */
+export function restWithSymbols(rest: any, o: any, taken: any): any {
+  if (rest instanceof Record) {
+    if (o instanceof Record) {
+      spreadRecordSymbols(rest as Record<string, any>, o as any, taken);
+    }
+    if (stdUsed("extraSource")) {
+      spreadSource(rest as Record<string, any>, o, o, taken);
+    }
+  }
+  return rest;
+}
+
+/** The hook `spreadAnySym` (proxy.velt). */
+export function spreadNamed(r: Record<string, any>, o: any, name: string, key: symbol): void {
+  let proxy = stdUsed("proxy") && o instanceof Proxy;
+  if (proxy) {
+    return spreadProxySym(r, share(o), share(o), name, key);
+  }
+  askSymbol(key);
+  if (name in o) {
+    r[RECORD_SET_SYM](key, o[name]);
+  }
+}

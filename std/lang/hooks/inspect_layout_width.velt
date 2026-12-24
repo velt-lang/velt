@@ -63,6 +63,27 @@ export function printable(w: u64): bool {
   return (bad & HIGH) == 0;
 }
 
+/** Is every byte of `start..end` of the text at `data` printable ASCII? */
+export function plainText(data: u64, start: u64, end: u64): bool {
+  let i = start;
+  while (i < end) {
+    if (((data + i) & 7) == 0 && i + 8 <= end) {
+      if (!printable(wordAt(data, i))) {
+        return false;
+      }
+      i += 8;
+      continue;
+    }
+    // SAFETY: as in `wordAt`: a byte of the text.
+    const b = unsafe { addressLoad<u8>((data + i) as usize) };
+    if (b < 0x20 || b >= 0x7f) {
+      return false;
+    }
+    i += 1;
+  }
+  return true;
+}
+
 /**
  * Where a run of printable ASCII with neither `quote` nor a backslash, read 8 bytes at a time from
  * `j` while `j` is aligned, ends in bytes `..end` of the text at `data`: at `j` or a whole word on.
@@ -144,11 +165,29 @@ export function displayWidth(s: string, start: u64, end: u64): u64 {
 }
 
 /**
- * The display width of code point `cp` (not ASCII): that of the last run of the table starting at
- * or before it, by a binary search. A surrogate (a lone one in WTF-8) is 1, as the table leaves
- * them out.
+ * The display width of code point `cp` (not ASCII): the table's (`tableWidth`), known without a
+ * search in the long runs most text is in: Latin, Greek and Cyrillic, 1 column; kana, Chinese
+ * characters and Hangul syllables, 2.
  */
 export function codePointWidth(cp: u64): u64 {
+  if (cp < 0x300) {
+    return cp >= 0xa0 ? 1 : 0;
+  }
+  if (cp >= 0x370 && cp < 0x483) {
+    return 1;
+  }
+  const kana = (cp >= 0x3041 && cp < 0x3097) || (cp >= 0x3099 && cp < 0x3100);
+  if (kana || (cp >= 0x3250 && cp < 0xa48d) || (cp >= 0xac00 && cp < 0xd7a4)) {
+    return 2;
+  }
+  return tableWidth(cp);
+}
+
+/**
+ * The width of code point `cp` in the table: that of the last run starting at or before it, by a
+ * binary search. A surrogate (a lone one in WTF-8) is 1, as the table leaves them out.
+ */
+export function tableWidth(cp: u64): u64 {
   if (cp >= 0xd800 && cp <= 0xdfff) {
     return 1;
   }
