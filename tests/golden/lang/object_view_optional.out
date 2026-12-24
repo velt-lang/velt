@@ -1,0 +1,5 @@
+false { isServer: false, extra: [ 1 ] }
+true { z: 'z', h: { isServer: true, extra: [ 1 ] }, more: 3 } { z: 'z', h: { isServer: true, extra: [ 1 ] }, more: 3 }
+isServer,extra {"z":"z","h":{"isServer":true,"extra":[1]},"more":3} false
+isServer
+extra

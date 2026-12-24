@@ -5,6 +5,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::spread::Src;
+use super::spread_proxy::ProxyRead;
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, TyId, UseMode};
 
@@ -31,7 +32,15 @@ impl FnCx<'_, '_> {
         }
         let opt = self.temp("<spread>", h, lets);
         let there = self.null_test(opt.clone(), false, span);
-        let base = self.mk(H::UnwrapSome(Box::new(opt), UseMode::Borrow), core, span);
+        let mut base = self.mk(H::UnwrapSome(Box::new(opt), UseMode::Borrow), core, span);
+        // No class instance, so an object (`spread_proxy.rs`).
+        let proxy = match self.proxy_source(&base, Some(&there), span, lets) {
+            Some(ProxyRead::Object(source, order)) => {
+                base = source;
+                Some(order)
+            }
+            _ => None,
+        };
         let (fields, kind) = match self.cx.adt(d) {
             Some(a) => (a.fields.clone(), a.kind),
             None => return Ok(vec![]),
@@ -51,13 +60,7 @@ impl FnCx<'_, '_> {
             let read = self.field_read(&base, i as u32, fty, false, span);
             let read = self.coerce(read, rty);
             let missing = self.nothing_value(hir::Nothing::Undefined, rty, span);
-            let value = H::If {
-                cond: Box::new(there.clone()),
-                then: Box::new(read),
-                els: Box::new(missing),
-            };
-            let value = self.mk(value, rty, span);
-            // An optional field is there only while present itself.
+            // An optional field is there only while present itself, and a proxy may lack any.
             let field = H::Field {
                 base: Box::new(base.clone()),
                 index: i as u32,
@@ -67,6 +70,7 @@ impl FnCx<'_, '_> {
             let own = match (f.optional, crate::anon::has_presence(&self.cx.ty, kind, f)) {
                 (_, true) => self.intrinsic(hir::Intrinsic::FieldPresent, vec![field], bool_, span),
                 (true, false) => self.null_test(field, false, span),
+                (false, false) if proxy.is_some() => self.source_gives(&base, i as u32, fty, span),
                 (false, false) => self.mk(H::Lit(hir::Lit::Bool(true)), bool_, span),
             };
             let no = self.mk(H::Lit(hir::Lit::Bool(false)), bool_, span);
@@ -75,14 +79,30 @@ impl FnCx<'_, '_> {
                 then: Box::new(own),
                 els: Box::new(no),
             };
+            let guard = self.mk(guard, bool_, span);
+            let cond = match proxy.is_some() && !f.optional {
+                true => guard.clone(),
+                false => there.clone(),
+            };
+            let value = H::If {
+                cond: Box::new(cond),
+                then: Box::new(read),
+                els: Box::new(missing),
+            };
+            let value = self.mk(value, rty, span);
             let src = Src {
                 optional: true,
                 presence: true,
                 own: false,
                 place: None,
-                guard: Some(self.mk(guard, bool_, span)),
+                guard: Some(guard),
+                given: None,
+                proxy: None,
             };
             out.push((f.name.clone(), value, src));
+        }
+        if let (Some(f), Some(order)) = (out.first_mut(), proxy) {
+            f.2.proxy = order;
         }
         Ok(out)
     }

@@ -1,0 +1,128 @@
+// Calls of an overloaded function with an `any` argument (#5817): TypeScript gives the call the first
+// signature's type, but only the implementation runs, so the value is held to no signature's parameter,
+// nor what comes back to its result. Functions, methods and statics, with type parameters, `async`
+// ones, and callbacks passed to the result, whose parameters need no types. The Node twin is
+// overload_any_argument.mjs.
+function wrap(target: string): { value: string };
+function wrap(target: object): object;
+function wrap(target: any): any {
+  return typeof target === "string" ? { value: target } : target;
+}
+
+const obj: any = { q: 1 };
+const wrapped: any = wrap(obj);
+console.log(wrapped.q);
+
+type Prim = string | number;
+type PS<T> = { value: T };
+type Sg<T> = T & { $set: (v: T) => void };
+
+function signal<T extends Prim>(target: T): PS<T>;
+function signal<T extends object>(target: T): Sg<T>;
+function signal<T>(target: T): PS<T> | Sg<T & object> {
+  if (typeof target !== "object") {
+    return { value: target } as unknown as PS<T>;
+  }
+  return target as unknown as Sg<T & object>;
+}
+
+const held: any = { q: 1 };
+const sig: any = signal(held);
+console.log(sig.q);
+const five: any = 5;
+console.log((signal(five) as any).value);
+
+class C {
+  tag = "c";
+  m(x: string): string;
+  m(x: number): number;
+  m(x: any): any {
+    return typeof x === "string" ? x + this.tag : x * 2;
+  }
+  static s(x: boolean): boolean;
+  static s(x: string[]): number;
+  static s(x: boolean | string[]): boolean | number {
+    return typeof x === "boolean" ? !x : x.length;
+  }
+}
+
+const n: any = 4;
+const t: any = "t";
+const l: any = ["a", "b"];
+const b: any = true;
+const c = new C();
+console.log(c.m(n), c.m(t), C.s(l), C.s(b));
+const r = c.m(n);
+console.log(r + 1, typeof r);
+
+function same(x: string): string;
+function same(x: number, y?: string): string;
+function same(x: string | number, y = "!"): string {
+  return `${x}${y}`;
+}
+
+const s: string = same(n);
+console.log(s.length, same(t).toUpperCase(), same(n, "?"));
+
+function one(x: string): string;
+function one(x: string, y: number): string;
+function one(x: string, y = 0): string {
+  return x + y;
+}
+
+console.log(one(t), one(t, 3));
+
+function cb(x: string, f: (s: string) => string): string;
+function cb(x: number, f: (n: number) => number): number;
+function cb(x: any, f: any): any {
+  return f(x);
+}
+
+console.log(cb(n, (v: any) => v + 1), cb("q", (v) => v + "w"), cb(2, (v) => v * 3));
+
+function un(x: unknown): string {
+  return typeof x;
+}
+
+console.log(un(c.m(t)));
+const typed: number = c.m(n) as any;
+console.log(typed.toFixed(1));
+
+async function pr(x: string): Promise<string>;
+async function pr(x: number): Promise<number>;
+async function pr(x: any): Promise<any> {
+  return x;
+}
+
+pr(n).then((v) => console.log("p", v));
+console.log(await pr(t));
+type Row = { id: number; tags: string[] };
+
+async function rows(q: string): Promise<Row[]>;
+async function rows(q: number): Promise<number>;
+async function rows(q: any): Promise<any> {
+  return typeof q === "string" ? [{ id: 1, tags: [q] }] : q;
+}
+
+const got = await rows(t);
+console.log(got.map((r) => r.tags.map((g) => g + r.id)).join());
+rows(t).then((rs) => rs.filter((r) => r.id > 0)).then((rs) => console.log(rs.length));
+
+function relay(v: any) {
+  const s = c.m(v);
+  return s;
+}
+
+console.log(relay(3), relay("z"));
+
+class Box<T> {
+  constructor(public v: T) {}
+}
+
+function mk(x: string): Box<string>;
+function mk(x: number[]): number[];
+function mk(x: any): any {
+  return Array.isArray(x) ? x : new Box(x);
+}
+
+console.log((mk(l) as any).length, mk(t).v, mk(t) instanceof Box);
