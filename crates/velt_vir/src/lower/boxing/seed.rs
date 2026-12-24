@@ -101,7 +101,7 @@ const DEF_SETS: [&str; 5] = [
 const UNSEEDED_SETS: [&str; 2] = ["weak-capable", "a possible proxy"];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 21;
+const FLAG_COUNT: usize = 22;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -126,6 +126,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "whether an array's drop tests for an owner of its buffer",
     "the environments of rest wrappers",
     "the scoped many-threads walk of values that can hold cycles",
+    "functions whose call can't be made held as `any`",
     "what a function made from an `any` with properties is as an `any`",
 ];
 
@@ -254,6 +255,7 @@ impl Cx<'_> {
             any_applies,
             set_fns,
             any_promise_types,
+            any_never_calls,
             any_call_keys,
             // Not seeded: found again by each lowering from its own facts.
             any_write_keys: _,
@@ -322,6 +324,7 @@ impl Cx<'_> {
             array_owners.get(),
             rest_wrappers.get(),
             cycle_walks.get(),
+            any_never_calls.get(),
             callable_anys.get(),
         ];
         CountedSeed {
@@ -435,6 +438,7 @@ impl Cx<'_> {
             &mut b.array_owners,
             &mut b.rest_wrappers,
             &mut b.cycle_walks,
+            &mut b.any_never_calls,
             &mut b.callable_anys,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
