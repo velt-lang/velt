@@ -17,7 +17,7 @@
 // each call that parses it (parse_check.velt).
 
 import { InstanceRequest, Model, Output, Type } from "velt/generate";
-import { hiddenKey } from "velt/encoding/json/generate/facts";
+import { hiddenKey, isDynamic } from "velt/encoding/json/generate/facts";
 import { choices, recordKeys } from "velt/encoding/json/generate/choice";
 import { intRange, isJsonValue, readInto } from "velt/encoding/json/generate/read_value";
 import { readUnion, unionDecodable } from "velt/encoding/json/generate/read_union";
@@ -40,7 +40,14 @@ function decodes(model: Model, id: i64, seen: i64[]): bool {
   if (k == "number") {
     return intRange(t.repr).length > 0 || t.repr == "f64" || t.repr == "f32";
   }
-  if (k == "boolean" || k == "string" || k == "literal" || k == "enum" || isJsonValue(t)) {
+  if (
+    k == "boolean" ||
+    k == "string" ||
+    k == "literal" ||
+    k == "enum" ||
+    isJsonValue(t) ||
+    isDynamic(t)
+  ) {
     return true;
   }
   if (k == "union" && choices(model, t).length > 0) {
