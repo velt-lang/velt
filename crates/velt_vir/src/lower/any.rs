@@ -252,11 +252,7 @@ impl FnLower<'_, '_> {
         } else if self.cx.value_struct(ty) {
             // A `struct` value has no identity (#641): each conversion boxes a copy, compared
             // by content.
-            let (x, y) = (
-                Operand::Copy(Place::local(a)),
-                Operand::Copy(Place::local(b)),
-            );
-            self.call_glue(Glue::BitsEq, ty, vec![x, y])
+            self.data_bits_eq(a, b, ty)
         } else if let Some(v) = self.any_bigint_same(a, b, ty) {
             v
         } else if let Some(v) = self.this_fn_same(a, b, ty) {

@@ -600,7 +600,7 @@ impl FnCx<'_, '_> {
                 .cx
                 .adt(d)
                 .and_then(|a| a.fields.get(i))
-                .is_some_and(|f| f.default.is_some());
+                .is_some_and(|f| f.default.is_some() || f.optional);
             if filled.values[i].is_some() || has_default || self.cx.ty.opt_payload(ty).is_some() {
                 continue;
             }
