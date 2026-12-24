@@ -1,0 +1,161 @@
+// check: no leaks
+// velt/mem `cycles`: a program holds off the cycle collector (`hold`), collects in steps with a time
+// limit and all at once (`collect`), and asks what was collected (`stats`). Disposes count what is
+// freed. A step's disposes may write any object, one the caller holds as a parameter included, and
+// weak references read between two steps find their objects.
+import { cycles } from "velt/mem";
+
+let gone = 0;
+
+class Node2 {
+  next: Node2 | null = null;
+  constructor(public name: string) {}
+  [Symbol.dispose](): void {
+    gone++;
+    box.v++;
+  }
+}
+
+/** Weakly held, with what it refers to: such classes are not the collector's. */
+class Kept {
+  next: Kept | null = null;
+  constructor(public id: number) {}
+}
+
+/** A chain of `n`. */
+function chain(n: number): Kept {
+  const first = new Kept(0);
+  let last = first;
+  for (let i = 1; i < n; i++) {
+    const o = new Kept(i);
+    last.next = o;
+    last = o;
+  }
+  return first;
+}
+
+class Box {
+  v = 0;
+}
+
+const box = new Box();
+
+function ring(n: number): Node2 {
+  const first = new Node2("n0");
+  let last = first;
+  for (let i = 1; i < n; i++) {
+    const o = new Node2(`n${i}`);
+    last.next = o;
+    last = o;
+  }
+  last.next = first;
+  return first;
+}
+
+function rings(count: number, n: number): void {
+  for (let i = 0; i < count; i++) {
+    ring(n);
+  }
+}
+
+/** Collects in slices that stop at once; how many. */
+function slices(): number {
+  let n = 1;
+  while (!cycles.collect({ maxMs: 0 })) {
+    n++;
+  }
+  return n;
+}
+
+function held(): void {
+  using _ = cycles.hold();
+  rings(20_000, 2);
+  console.log("held:", gone);
+  throw new Error("out of the hold");
+}
+
+function nested(): void {
+  const a = cycles.hold();
+  const b = cycles.hold({ maxGrowth: 500_000 });
+  rings(10_000, 2);
+  a[Symbol.dispose]();
+  a[Symbol.dispose]();
+  rings(10_000, 2);
+  console.log("one of two holds over:", gone);
+  b[Symbol.dispose]();
+}
+
+function watch(b: Box): string {
+  const before = b.v;
+  cycles.collect();
+  return `${before} ${b.v}`;
+}
+
+function limited(): void {
+  using _ = cycles.hold({ maxGrowth: 10_000 });
+  rings(50_000, 2);
+  console.log("a hold gives way:", gone > 40_000);
+}
+
+async function inTask(): Promise<number> {
+  using _ = cycles.hold();
+  rings(6_000, 2);
+  await Promise.resolve();
+  const before = gone;
+  cycles.collect();
+  return gone - before;
+}
+
+async function main() {
+  cycles.collect();
+  gone = 0;
+  try {
+    held();
+  } catch (e) {
+    console.log((e as Error).message, gone);
+  }
+  cycles.collect();
+  console.log("after:", gone);
+
+  gone = 0;
+  nested();
+  const n = slices();
+  console.log("in slices:", gone, n > 100);
+
+  // Too little joined for a collection with a limit: it returns at once.
+  gone = 0;
+  rings(10, 3);
+  console.log(cycles.collect({ maxMs: 1000 }), gone);
+  box.v = 0;
+  console.log(watch(box), gone);
+
+  // A weak reference read between two steps gives its object back, and all it refers to.
+  gone = 0;
+  {
+    let kept: Kept | null = chain(1000);
+    const ref = new WeakRef(kept);
+    using _ = cycles.hold();
+    rings(5_000, 1);
+    let least = 1000;
+    let reads = 0;
+    while (!cycles.collect({ maxMs: 0 })) {
+      let k = 0;
+      for (let o = ref.deref() ?? null; o !== null; o = o.next) {
+        k++;
+      }
+      least = Math.min(least, k);
+      reads++;
+    }
+    console.log("alive:", least, reads > 10, gone, kept.id);
+    kept = null;
+  }
+
+  gone = 0;
+  limited();
+  cycles.collect();
+  console.log(gone);
+  console.log("in a task:", await inTask());
+
+  const s = cycles.stats();
+  console.log(s.runs > 5, s.freed > 100_000, s.timeMs > 0, s.maxPauseMs > 0 && s.maxPauseMs <= s.timeMs);
+}

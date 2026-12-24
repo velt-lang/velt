@@ -1,0 +1,55 @@
+// velt/mem (internal): the cycle collector as cycle_control.velt steers it (std/imports.velt
+// `#collector`): the hooks of std/lang/hooks/cycles.velt, which is compiled apart from the program.
+
+import { fnAddress, hookCall } from "velt/lang/intrinsics";
+import { monotonicNs } from "#clock";
+
+function clock(unused: usize): usize {
+  return monotonicNs() as usize;
+}
+
+/** Collections are timed from now on. */
+export function timed(): void {
+  hookCall("cycle_clock", fnAddress(clock));
+}
+
+/** No collection runs by itself until `holdEnds`, but for one when `growth` objects joined. */
+export function holdBegins(growth: u64): void {
+  hookCall("cycle_hold_begins", growth);
+}
+
+export function holdEnds(): void {
+  hookCall("cycle_hold_ends");
+}
+
+/**
+ * Calls `f`. A collection runs disposes of the program, which may write any object: called as a
+ * function value, it is code not known where `collect` is called, so nothing read before counts as
+ * unchanged after it.
+ */
+function unknownCode(f: () => bool): bool {
+  return f();
+}
+
+/** Collects everything the task has to collect. */
+export function collectAll(): void {
+  unknownCode(() => {
+    hookCall("cycle_collect_all");
+    return false;
+  });
+}
+
+/** One step of a collection: is there more to do? */
+export function step(): bool {
+  return unknownCode(() => hookCall("cycle_step"));
+}
+
+/** A pause of `ns` nanoseconds. */
+export function paused(ns: u64): void {
+  hookCall("cycle_paused", ns);
+}
+
+/** 0 the collections, 1 the objects they freed, 2 their nanoseconds, 3 the longest pause's. */
+export function stat(which: u32): u64 {
+  return hookCall("cycle_stat", which);
+}

@@ -1,0 +1,107 @@
+// velt/mem (internal): when the cycle collector runs (`cycles.hold`, `cycles.collect`) and what it did
+// (`cycles.stats`), for programs that can't wait for it at any time, such as one that draws a
+// picture every few milliseconds. https://veltlang.com/docs/std/mem/.
+//
+// Objects of classes that refer to each other in a cycle are freed by collections, which run by
+// themselves at some `new` of such a class (docs/internals/design/cycles.md). Each task collects its
+// own objects, so everything here is about the running task's, but for the counts. The collector has
+// no clock: the time is read here (`#collector`: collector.velt).
+
+import { monotonicNs } from "#clock";
+import { collectAll, holdBegins, holdEnds, paused, stat, step, timed } from "#collector";
+
+/** The objects that join under a hold before a collection runs in spite of it. */
+const MAX_GROWTH: u64 = 1_000_000;
+
+/** What `hold` takes. */
+export type HoldOptions = {
+  /**
+   * How many objects that may be part of a cycle the task may make since the last collection
+   * before one runs in spite of the hold, so that a program that never collects doesn't fill the
+   * memory (1,000,000).
+   */
+  maxGrowth?: number;
+};
+
+/** What `collect` takes. */
+export type CollectOptions = {
+  /** The milliseconds it may take. Left out: it collects everything there is to collect. */
+  maxMs?: number;
+};
+
+/** What the program's collections did so far, on all threads (`stats`). */
+export type CycleStats = {
+  /** The collections that ran to their end. */
+  runs: number;
+  /** The milliseconds they took, since the program's first use of `cycles`. */
+  timeMs: number;
+  /** The longest time one of them, or one call of `collect`, held the program up. */
+  maxPauseMs: number;
+  /** The objects they freed. */
+  freed: number;
+};
+
+/** A hold on the task's collections, which ends with `[Symbol.dispose]()` (`using`). */
+export class CycleHold {
+  private held: bool = true;
+
+  /** Ends the hold; a second call does nothing. */
+  [Symbol.dispose](): void {
+    if (this.held) {
+      this.held = false;
+      holdEnds();
+    }
+  }
+}
+
+/**
+ * Holds off the running task's collections until the result is disposed of, also when the code in
+ * between throws or awaits: `using _ = cycles.hold();`. Holds nest. `collect` still collects, and
+ * a collection runs in spite of the hold once `maxGrowth` objects joined.
+ */
+export function hold(options?: HoldOptions): CycleHold {
+  timed();
+  const most = options?.maxGrowth ?? 0;
+  holdBegins(most >= 1 ? (most as u64) : MAX_GROWTH);
+  return new CycleHold();
+}
+
+/**
+ * Collects the running task's cyclic garbage: all of it, or as much as `maxMs` milliseconds allow.
+ * Returns false when it stopped at the limit and the next call goes on. With a limit it starts
+ * only once the task made enough objects for a collection to be worth it, and returns true at once
+ * until then, so a program may call it as often as it likes.
+ *
+ * One group of objects that refer to each other is freed in one go, however large: a single dead
+ * ring of 100,000 objects takes longer than a limit of 1 ms. Live objects never do.
+ */
+export function collect(options?: CollectOptions): bool {
+  timed();
+  const maxMs = options?.maxMs;
+  const from = monotonicNs();
+  let done = true;
+  if (maxMs === undefined) {
+    collectAll();
+  } else {
+    const limit = maxMs > 0 ? ((maxMs * 1e6) as u64) : 0;
+    while (step()) {
+      if (monotonicNs() - from >= limit) {
+        done = false;
+        break;
+      }
+    }
+  }
+  paused((monotonicNs() - from) as u64);
+  return done;
+}
+
+/** What the program's collections did so far. */
+export function stats(): CycleStats {
+  timed();
+  return {
+    runs: stat(0) as number,
+    freed: stat(1) as number,
+    timeMs: (stat(2) as number) / 1e6,
+    maxPauseMs: (stat(3) as number) / 1e6,
+  };
+}

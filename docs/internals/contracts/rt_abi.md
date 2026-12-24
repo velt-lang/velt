@@ -277,6 +277,8 @@ an emptied one's first word). Slot `n` is at
 `T[n >> 15] + 16 * (n & 0x7fff)`, `T` a table of segments std makes: the program has a writable
 word for `T`'s address, which std sets before it hands out a number, and again when it replaces
 a full `T` by a larger copy (the old one stays allocated).
+While a collection in steps is under way (cycles.md "A collection in steps"), that count is a note of
+the search, and slots move only in its first pass; compiled code reads neither.
 The collector finds a child's descriptor by its trace glue in the program's table
 (`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
 program's word for `T`). A descriptor is five

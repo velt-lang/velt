@@ -1,0 +1,92 @@
+// velt/lang/hooks (internal): what looks at every slot of a tracked set of the cycle collector
+// (cycles_roots.velt): how many objects it holds, whether any, and its end.
+
+import { free, ld } from "./weak_mem";
+import {
+  CH_END,
+  CH_NEXT,
+  CH_SLOTS,
+  SLOT,
+  clearNumber,
+  giveChunk,
+  slotObject,
+} from "./cycles_slots";
+import { TS_END, TS_FIRST, dropRun } from "./cycles_roots";
+
+/** Whether `s` is past the last slot of chunk `ch`. */
+function atChunkEnd(ch: usize, s: usize): bool {
+  return s === ch + CH_END;
+}
+
+/** The objects in `ts` (its slots not emptied). */
+export function trackedCount(ts: usize): usize {
+  let n: usize = 0;
+  let ch = ld(ts + TS_FIRST);
+  const end = ld(ts + TS_END);
+  while (ch !== 0) {
+    let s = ch + CH_SLOTS;
+    while (s !== end && !atChunkEnd(ch, s)) {
+      if (slotObject(s) !== 0) {
+        n++;
+      }
+      s += SLOT;
+    }
+    if (s === end) {
+      return n;
+    }
+    ch = ld(ch + CH_NEXT);
+  }
+  return n;
+}
+
+/** Gives back a tracked set's blocks (its chunks to the pool): none of its objects refers to it. */
+export function dropSet(ts: usize): void {
+  dropRun(ts);
+  let ch = ld(ts + TS_FIRST);
+  while (ch !== 0) {
+    const next = ld(ch + CH_NEXT);
+    giveChunk(ch);
+    ch = next;
+  }
+  free(ts);
+}
+
+/** Whether every slot of `ts` is emptied (its objects all freed or sent away). */
+export function isEmpty(ts: usize): bool {
+  let ch = ld(ts + TS_FIRST);
+  const end = ld(ts + TS_END);
+  while (ch !== 0) {
+    let s = ch + CH_SLOTS;
+    while (s !== end && !atChunkEnd(ch, s)) {
+      if (slotObject(s) !== 0) {
+        return false;
+      }
+      s += SLOT;
+    }
+    if (s === end) {
+      return true;
+    }
+    ch = ld(ch + CH_NEXT);
+  }
+  return true;
+}
+
+/** Marks every object of `ts` as in no set (its owner ends; the set is dropped after). */
+export function untrackAll(ts: usize): void {
+  let ch = ld(ts + TS_FIRST);
+  const end = ld(ts + TS_END);
+  while (ch !== 0) {
+    let s = ch + CH_SLOTS;
+    while (s !== end && !atChunkEnd(ch, s)) {
+      const o = slotObject(s);
+      if (o !== 0) {
+        clearNumber(o);
+      }
+      s += SLOT;
+    }
+    if (s === end) {
+      return;
+    }
+    ch = ld(ch + CH_NEXT);
+  }
+}
