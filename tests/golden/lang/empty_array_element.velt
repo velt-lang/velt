@@ -39,6 +39,11 @@ const next = (): number => {
 const last: any = [][next()];
 console.log(last, [][next()] ?? "none", [][next()] === undefined, count);
 
+// Any index, whole or not, and one such element in place of another.
+const none: any = [][0] ?? [][1];
+const odd: any = [][NaN];
+console.log(none, odd, [][1.5] ?? "f", [][0] ?? [][1] ?? "g");
+
 later().then((x) => {
   console.log(x);
 });
