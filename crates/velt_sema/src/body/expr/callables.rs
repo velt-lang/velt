@@ -4,7 +4,8 @@
 //! - `Object.assign(fn, { a, b })` where a callable object type is expected (an annotation, a
 //!   return type, `as T`) is that object, its members checked against the type's.
 //! - `const f = (() => …) as Runner;` followed by property writes `f.stop = …;` is one object
-//!   built from the function and the written values: TypeScript's way of making such a value
+//!   built from the function and the written values, the function also a value that is no
+//!   literal (`g as Runner`, `make() as Runner`): TypeScript's way of making such a value
 //!   member by member, while a Velt object has every field from the start. The writes taken
 //!   are the statements right after the declaration (`stmt.rs`), in order, each giving a field
 //!   of the type a value that does not mention `f`. A required member with no write is an
@@ -73,10 +74,17 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.callable_assign(inner, Some(target), span) {
             return Some(h);
         }
-        if !matches!(
+        let literal = matches!(
             inner.kind,
             ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_)
-        ) {
+        );
+        // Any other function value (a variable, a call's result: `callWith() as Callable`) is
+        // the object's function as it is, shared; a value of another type is another cast.
+        if !literal
+            && !self
+                .trial_type(inner)
+                .is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. }))
+        {
             return None;
         }
         let mut props = vec![call_prop(inner)];
@@ -84,7 +92,7 @@ impl FnCx<'_, '_> {
         if at == Some(span) {
             props.extend(self.take_writes(target, span));
         }
-        let saved = self.asserted_fn.replace(inner.span);
+        let saved = std::mem::replace(&mut self.asserted_fn, literal.then_some(inner.span));
         let h = self.object_lit(&props, Some(target), span);
         self.asserted_fn = saved;
         Some(h)
