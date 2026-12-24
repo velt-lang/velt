@@ -37,12 +37,12 @@
 //! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
 //! the view's type may have become one, has no such value.
 //!
-//! **Copied keys.** A spread of a value of the view's type (`{ ...v }`, a rest pattern) and
-//! `Object.assign` from one copy that type's fields, where Node copies the object's own keys: no
-//! pair whose object has fields the type lacks is one where the program copies the keys of a
-//! value of that type ([`Ctx::spread_at`]). The writes that fill a spread's new object (its
-//! optional fields, set once present) are no writes to a view: nothing else holds that object
-//! yet. The readers of a whole object (`Object.keys`, `in`,
+//! **Copied keys.** A spread of a view (`{ ...v }`, a rest pattern) copies the object's own keys,
+//! those the view's type lacks into the hidden field of the new object (`crate::extra_keys`).
+//! `Object.assign` from one copies the type's fields only: no pair whose object has fields the type
+//! lacks is one where the program does that ([`Ctx::assigned_at`]). The writes that fill a spread's
+//! new object (its optional fields, set once present) are no writes to a view: nothing else holds
+//! that object yet. The readers of a whole object (`Object.keys`, `in`,
 //! `for...in`, `JSON.stringify`, `structuredClone`, `console.log`) read a view's object itself.
 //!
 //! **Frozen objects.** A view's write goes to the object through `any`, which a frozen object's
@@ -274,12 +274,12 @@ impl Ctx<'_> {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
-        // A spread lists the type's fields, where Node lists the object's own keys.
+        // `Object.assign` lists the type's fields, where Node lists the object's own keys; and
+        // neither it nor a spread lists an array's indices.
         let array = self.is_list(from);
-        let more = array
-            || (self.view_fields(from))
-                .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
-        if more && self.spread_at(to) {
+        let more = (self.view_fields(from))
+            .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
+        if (array || more) && self.assigned_at(to) || array && self.spread_at(to) {
             return false;
         }
         let (mut parts, mut dynamic) = (vec![], None);
@@ -338,6 +338,15 @@ impl Ctx<'_> {
     fn spread_at(&mut self, t: TyId) -> bool {
         let spread = self.object_impls.views.spreads.clone();
         spread.into_iter().any(|s| {
+            let s = self.view_core(s);
+            s == t || self.one_type(s, t)
+        })
+    }
+
+    /// Does the program copy a value of type `t` with `Object.assign`?
+    fn assigned_at(&mut self, t: TyId) -> bool {
+        let assigned = self.object_impls.views.assigned.clone();
+        assigned.into_iter().any(|s| {
             let s = self.view_core(s);
             s == t || self.one_type(s, t)
         })

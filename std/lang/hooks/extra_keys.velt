@@ -231,6 +231,24 @@ export function extraSpread(): ExtraKeys {
 }
 
 /**
+ * The keys of the object made of the entries of a view that is spread, a key and its value each from
+ * `list[from]` on (`proxySpreadFields`): those its type, with the fields `own`, lacks.
+ */
+@cold
+export function extraEntries(list: any[], from: u64, own: string[]): ExtraKeys {
+  const e = new ExtraKeys(undefined);
+  for (let i = from as usize; i < list.length; i += 2) {
+    const k = list[i] as string;
+    e.order.push(k);
+    if (indexIn(own, k) < 0) {
+      e.names.push(k);
+      e.values.push(list[i + 1]);
+    }
+  }
+  return e;
+}
+
+/**
  * The keys `keys`, fields of the type of the object that has `e`, given a value by the next part
  * of its spread: one an object spread earlier had, and that object's type lacked, is a field now.
  */
