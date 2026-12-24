@@ -1,11 +1,12 @@
-// Prelude: the callback of a timer held as `any`, which `setTimeout`, `setInterval` and
-// `setImmediate` check before they make the timer, as Node does.
+// velt/lang/hooks (internal): the callback of a timer held as `any`, which `setTimeout`,
+// `setInterval` and `setImmediate` check before they make the timer, as Node does (`velt_sema`
+// `body/expr/timer_task.rs`). Read where a program passes one.
 
 import { hookCall } from "velt/lang/intrinsics";
 import { CodedTypeError } from "velt/lang/performance/errors";
 
 /** `callback`, which must be a function: anything else is Node's `ERR_INVALID_ARG_TYPE`. */
-export function timerCallback(callback: any): any {
+export function timerCallback(callback: any): any throws TypeError {
   if (typeof callback !== "function") {
     throw new CodedTypeError(
       "ERR_INVALID_ARG_TYPE",
@@ -26,7 +27,7 @@ function receivedText(value: any): string {
   if (typeof value === "string") {
     const text: string = value;
     const shown = text.length > 28 ? `${text.slice(0, 25)}...` : text;
-    // By its hook: an import here would load the module in every program.
+    // By its hook, which a build may link prebuilt.
     const quoted: string = hookCall("inspect_quote", shown);
     return `type string (${quoted})`;
   }
