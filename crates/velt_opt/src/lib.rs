@@ -30,6 +30,8 @@
 //! - `vtable_loads`: loads of a new object's vtable pointer and of method slots of static
 //!   vtables become constants, so `constfold` turns virtual calls on objects of a known class
 //!   into direct calls.
+//! - `fresh_words`: integers known to be in a new object are read as constants, so the test
+//!   whether a string its constructor replaces owns a block goes away.
 //! - `constfold`: sparse conditional constant propagation + folding, branch folding,
 //!   devirtualization of calls through constant function pointers.
 //! - `addr_forward`: places through a pointer that always holds `&a…` name `a…` directly.
@@ -143,6 +145,7 @@ mod enum_sroa;
 mod fits_pair;
 mod frame_slots;
 mod fresh;
+mod fresh_words;
 mod frozen;
 mod frozen_reuse;
 mod frozen_tests;
@@ -701,6 +704,7 @@ fn speed_round(
         let mut changed = t.time("vtable_loads", || {
             vtable_loads::run(aggs, statics, allocator, func)
         });
+        changed |= t.time("fresh_words", || fresh_words::run(aggs, allocator, func));
         changed |= t.time("constfold", || constfold::run(&fold, func));
         changed |= t.time("copyprop", || copyprop::run(func));
         changed |= t.time("struct_slots", || struct_slots::run(aggs, func));
