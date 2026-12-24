@@ -220,6 +220,8 @@ export const RECORD_HAS_SYM = Symbol("recordHasSym");
 export const RECORD_IN_KEYED = Symbol("recordInKeyed");
 /** `Record`: what `ownKeys` does for the compiler. */
 export const RECORD_OWN_KEYS = Symbol("recordOwnKeys");
+/** `Record`: its symbol keys with their values (std/lang/record/reflect.velt). */
+export const RECORD_SYMBOL_ENTRIES = Symbol("recordSymbolEntries");
 /** `Record`: what `ownSymbols` does for the compiler. */
 export const RECORD_OWN_SYMBOLS = Symbol("recordOwnSymbols");
 /** `Record`: what `putAccessor` does for the compiler. */
@@ -240,6 +242,8 @@ export const RECORD_SYM_SET = Symbol("recordSymSet");
 export const RECORD_SYM_HAS = Symbol("recordSymHas");
 /** `Record`: what `symDelete` does for the compiler. */
 export const RECORD_SYM_DELETE = Symbol("recordSymDelete");
+/** `Record`: what `symEntries` does for the compiler. */
+export const RECORD_SYM_ENTRIES = Symbol("recordSymEntries");
 /** `ObjectPrototype`: `key in p`. */
 export const PROTOTYPE_HAS_KEY = Symbol("prototypeHasKey");
 /** `ObjectPrototype`: `===`. */

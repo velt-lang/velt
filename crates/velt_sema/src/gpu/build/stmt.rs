@@ -207,8 +207,15 @@ impl Builder<'_, '_> {
             Some(e) => Some(self.expr(e)?),
             None => None,
         };
-        let known = init.as_ref().and_then(|v| v.known);
         let mutable = local.mutable || init.is_none();
+        let init = match init {
+            Some(v) if !mutable && self.is_held(&local.name, &v) => {
+                self.f.held.insert(l, v);
+                return Ok(());
+            }
+            init => init,
+        };
+        let known = init.as_ref().and_then(|v| v.known);
         let v = self.var(&local.name, ty, mutable, known);
         if let Some(e) = init.as_ref().filter(|_| !mutable) {
             self.is_line(v, &e.e);
@@ -224,6 +231,7 @@ impl Builder<'_, '_> {
         let made_up = local.name.starts_with(['<', '#']);
         match (self.cx.ty.kind(t), init) {
             (TyKind::Error, _) => Reported,
+            _ if self.handle(t).is_some() => self.no_parameter(init.map_or(local.span, |i| i.span)),
             (TyKind::Float(FloatTy::F64), Some(i)) if self.uses_wide_run(i) => self.refuse_value(i),
             (TyKind::Float(FloatTy::F64), Some(i)) if !made_up && self.gives_number(i) => {
                 self.refuse_value(i)
@@ -321,7 +329,8 @@ impl Builder<'_, '_> {
                     self.emit(StmtKind::Assign(place, Some(op), by));
                     return Ok(());
                 }
-                self.emit(StmtKind::Assign(place, None, v.e));
+                let e = self.stored(&place, v);
+                self.emit(StmtKind::Assign(place, None, e));
                 Ok(())
             }
             H::CompoundAssign { op, place, value } => self.compound(*op, place, value, e.span),
@@ -416,9 +425,13 @@ impl Builder<'_, '_> {
         let v = self.expr(value)?;
         let read = |s: &Self, place: &Place| {
             let e = place.read();
+            let ty = s.expr_ty(&e);
             Val {
-                ty: s.expr_ty(&e),
-                e,
+                ty,
+                e: match place {
+                    Place::Elem(..) => s.element(ty, e),
+                    Place::Var(_) => e,
+                },
                 known: None,
             }
         };
@@ -440,7 +453,10 @@ impl Builder<'_, '_> {
                 }
                 StmtKind::Assign(place, Some(op), *b)
             }
-            e => StmtKind::Assign(place, None, e),
+            e => {
+                let e = self.stored(&place, Val { e, ..new });
+                StmtKind::Assign(place, None, e)
+            }
         };
         self.emit(kind);
         Ok(())
@@ -533,7 +549,7 @@ impl Builder<'_, '_> {
         let ty = self.ty(local.ty, "goes over elements, each of which", binding.span)?;
         let x = self.var(&local.name, ty, local.mutable, None);
         self.f.slots.insert(l, Slot::Var(x));
-        let elem = Expr::Elem(array, Box::new(Expr::Var(k)));
+        let elem = self.element(ty, Expr::Elem(array, Box::new(Expr::Var(k))));
         self.touch(array, &Expr::Var(k), Does::Read, iter.span);
         self.f.targets.push(Target {
             label,

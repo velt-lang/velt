@@ -28,7 +28,7 @@ impl Ctx<'_> {
         let at = d.labels.first().map_or(Span::DUMMY, |l| l.span);
         let own = |s: &Span| {
             let module = self.modules.iter().find(|m| m.file == s.file);
-            module.is_some_and(|m| !m.is_std && !m.is_dependency)
+            module.is_some_and(|m| !m.is_std && !m.is_dependency())
         };
         self.catch_spans.iter().any(own).then(|| {
             let msg = "a `catch` misses what a proxy's trap throws through this function";
