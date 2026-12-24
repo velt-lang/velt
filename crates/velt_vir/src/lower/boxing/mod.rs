@@ -75,6 +75,10 @@ pub(super) struct Boxing {
     /// value to fit a function type: wrappers lead to the function they wrap
     /// (closure/fn_wrappers.rs).
     pub(super) fn_wrappers: Known<bool>,
+    /// The program holds functions with properties (callable objects) and function values as
+    /// `any`, and makes wrappers: one of an `any` that holds such an object leads to it
+    /// (closure/fn_wrappers.rs `fn_to_any`).
+    pub(super) callable_anys: Known<bool>,
     /// The program makes a rest wrapper (`hir::FnWrapped::Rest`) and tests a function value for
     /// one (`Intrinsic::IsRestWrapper`): rest wrappers carry the wrapper bit and header
     /// (closure/fn_wrappers.rs) though function values are not compared.
@@ -523,8 +527,11 @@ impl Cx<'_> {
         let fn_props = self.facts.any_set.get()
             && (self.facts.dyn_types.iter())
                 .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)));
+        let callables = self.holds_callables();
+        next.callable_anys |= callables;
         next.fn_identity |= self.facts.fn_compared.get() || fn_props;
-        next.fn_wrappers |= next.fn_identity.get() && self.facts.fn_wrapper.get();
+        // Wrappers of an `any` lead back to it without an identity of every other function.
+        next.fn_wrappers |= (next.fn_identity.get() || callables) && self.facts.fn_wrapper.get();
         next.rest_wrappers |= self.facts.rest_wrapper.get() && self.facts.rest_unwrap.get();
         next.fn_props |= fn_props;
         next.generic_any |= self.facts.generic_any.get();
