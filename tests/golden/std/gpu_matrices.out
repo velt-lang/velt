@@ -1,0 +1,216 @@
+Vec3f { x: 16, y: 22, z: 11 } true Mat3f {
+  c0: Vec3f { x: 16, y: 22, z: 11 },
+  c1: Vec3f { x: 20, y: 25, z: 4 },
+  c2: Vec3f { x: 5, y: 16, z: 39 }
+} Mat3f {
+  c0: Vec3f { x: 1, y: 0, z: 5 },
+  c1: Vec3f { x: 2, y: 1, z: 6 },
+  c2: Vec3f { x: 3, y: 4, z: 0 }
+}
+Vec4f { x: 3, y: 4, z: 5, w: 1 } Vec4f { x: 1, y: 2, z: 3, w: 1 } Vec4f { x: 3, y: 6, z: 9, w: 1 }
+Vec4f { x: 2, y: 0, z: 0, w: 1 } Vec4f { x: 2, y: 0, z: 0, w: 1 }
+[ Vec4f { x: 17, y: 29, z: 41, w: 7.5 } ] [
+  Mat3f {
+    c0: Vec3f { x: 2, y: 1, z: 6 },
+    c1: Vec3f { x: -1, y: 0, z: -5 },
+    c2: Vec3f { x: 3, y: 4, z: 0 }
+  }
+]
+[
+  Mixed {
+    first: Vec4f { x: 4, y: 7, z: 10, w: 13 },
+    kind: 5,
+    second: Vec3f { x: 6, y: 7, z: 8 }
+  }
+] [
+  Late {
+    kind: 1,
+    second: Vec4f { x: 4, y: 6, z: 8, w: 10 },
+    rest: Vec3f { x: -7, y: 6, z: 8 }
+  }
+] [
+  Holder {
+    kind: 11,
+    item: Mixed { first: [Vec4f], kind: 7, second: [Vec3f] }
+  }
+] [
+  Fitting {
+    color: Vec4f { x: 1.5, y: 2, z: 3, w: 4 },
+    item: Mixed { first: [Vec4f], kind: 70, second: [Vec3f] }
+  }
+]
+struct Item_aa708f {
+  place: mat4x4<f32>,
+  color: vec4<f32>,
+}
+
+struct velt_vec3f {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct velt_mat3f {
+  c0: velt_vec3f,
+  c1: velt_vec3f,
+  c2: velt_vec3f,
+}
+
+fn velt_load3(v: velt_vec3f) -> vec3<f32> {
+  return vec3<f32>(v.x, v.y, v.z);
+}
+
+fn velt_store3(v: vec3<f32>) -> velt_vec3f {
+  return velt_vec3f(v.x, v.y, v.z);
+}
+
+fn velt_store3x3(v: mat3x3<f32>) -> velt_mat3f {
+  return velt_mat3f(velt_store3(v[0]), velt_store3(v[1]), velt_store3(v[2]));
+}
+
+fn velt_load3x3(v: velt_mat3f) -> mat3x3<f32> {
+  return mat3x3<f32>(velt_load3(v.c0), velt_load3(v.c1), velt_load3(v.c2));
+}
+
+fn place_82hnr1(camera: mat4x4<f32>, lift: f32, i: u32) {
+  let item: Item_aa708f = place_82hnr1_items[i];
+  let t: vec4<f32> = vec4<f32>(velt_load3(place_82hnr1_corners[i]), 1.0f);
+  let at: vec4<f32> = camera * (item.place * t) + item.color * lift;
+  let all_: vec4<f32> = item.place * vec4<f32>(lift) + item.place * vec4<f32>(2.0f);
+  let t_1: vec4<f32> = place_82hnr1_items[i].place[3];
+  let t_2: f32 = place_82hnr1_items[i].color.y;
+  place_82hnr1_out[i] = at + t_1 * t_2 + all_;
+  place_82hnr1_turns[i] = velt_store3x3(transpose(velt_load3x3(place_82hnr1_turns[i])) * mat3x3<f32>(vec3<f32>(0.0f, 1.0f, 0.0f), vec3<f32>(-1.0f, 0.0f, 0.0f), vec3<f32>(0.0f, 0.0f, 1.0f)));
+}
+
+{"target":"wgsl","name":"place","symbol":"place_82hnr1","params":[{"name":"out","symbol":"place_82hnr1_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]}},{"name":"items","symbol":"place_82hnr1_items","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"Item_aa708f","stored":"Item_aa708f","size":80,"align":16,"stride":80,"sameInMemory":true,"fields":[{"name":"place","type":{"name":"mat4x4<f32>","stored":"mat4x4<f32>","size":64,"align":16,"stride":64,"sameInMemory":true,"fields":[{"name":"c0","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"c1","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":16,"memoryOffset":16},{"name":"c2","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":32,"memoryOffset":32},{"name":"c3","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":48,"memoryOffset":48}]},"offset":0,"memoryOffset":0},{"name":"color","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":64,"memoryOffset":64}]}},{"name":"corners","symbol":"place_82hnr1_corners","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}},{"name":"turns","symbol":"place_82hnr1_turns","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"mat3x3<f32>","stored":"velt_mat3f","size":36,"align":4,"stride":36,"sameInMemory":true,"fields":[{"name":"c0","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"c1","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":12,"memoryOffset":12},{"name":"c2","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":24,"memoryOffset":24}]}},{"name":"camera","symbol":"camera","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"mat4x4<f32>","stored":"mat4x4<f32>","size":64,"align":16,"stride":64,"sameInMemory":true,"fields":[{"name":"c0","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"c1","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":16,"memoryOffset":16},{"name":"c2","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":32,"memoryOffset":32},{"name":"c3","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":48,"memoryOffset":48}]}},{"name":"lift","symbol":"lift","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":0},"result":null,"items":[{"name":"Item","symbol":"Item_aa708f","text":"struct Item_aa708f {\n  place: mat4x4<f32>,\n  color: vec4<f32>,\n}\n","file":"gpu_matrices.velt","lines":[14,14,14,14]},{"name":"velt_vec3f","symbol":"velt_vec3f","text":"struct velt_vec3f {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"vec3f.velt","lines":[14,14,14,14,14]},{"name":"velt_mat3f","symbol":"velt_mat3f","text":"struct velt_mat3f {\n  c0: velt_vec3f,\n  c1: velt_vec3f,\n  c2: velt_vec3f,\n}\n","file":"mat3f.velt","lines":[11,11,11,11,11]},{"name":"velt_load3","symbol":"velt_load3","text":"fn velt_load3(v: velt_vec3f) -> vec3<f32> {\n  return vec3<f32>(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[14,14,14]},{"name":"velt_store3","symbol":"velt_store3","text":"fn velt_store3(v: vec3<f32>) -> velt_vec3f {\n  return velt_vec3f(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[14,14,14]},{"name":"velt_store3x3","symbol":"velt_store3x3","text":"fn velt_store3x3(v: mat3x3<f32>) -> velt_mat3f {\n  return velt_mat3f(velt_store3(v[0]), velt_store3(v[1]), velt_store3(v[2]));\n}\n","file":"mat3f.velt","lines":[11,11,11]},{"name":"velt_load3x3","symbol":"velt_load3x3","text":"fn velt_load3x3(v: velt_mat3f) -> mat3x3<f32> {\n  return mat3x3<f32>(velt_load3(v.c0), velt_load3(v.c1), velt_load3(v.c2));\n}\n","file":"mat3f.velt","lines":[11,11,11]},{"name":"place","symbol":"place_82hnr1","text":"fn place_82hnr1(camera: mat4x4<f32>, lift: f32, i: u32) {\n  let item: Item_aa708f = place_82hnr1_items[i];\n  let t: vec4<f32> = vec4<f32>(velt_load3(place_82hnr1_corners[i]), 1.0f);\n  let at: vec4<f32> = camera * (item.place * t) + item.color * lift;\n  let all_: vec4<f32> = item.place * vec4<f32>(lift) + item.place * vec4<f32>(2.0f);\n  let t_1: vec4<f32> = place_82hnr1_items[i].place[3];\n  let t_2: f32 = place_82hnr1_items[i].color.y;\n  place_82hnr1_out[i] = at + t_1 * t_2 + all_;\n  place_82hnr1_turns[i] = velt_store3x3(transpose(velt_load3x3(place_82hnr1_turns[i])) * mat3x3<f32>(vec3<f32>(0.0f, 1.0f, 0.0f), vec3<f32>(-1.0f, 0.0f, 0.0f), vec3<f32>(0.0f, 0.0f, 1.0f)));\n}\n","file":"gpu_matrices.velt","lines":[46,56,57,57,59,60,60,60,61,46]}]}
+{
+  @align(16) gpu_camera_0: vec4<f32>,
+  gpu_camera_1: vec4<f32>,
+  gpu_camera_2: vec4<f32>,
+  gpu_camera_3: vec4<f32>,
+  lift: f32,
+} // 80 bytes
+camera at 0: mat4x4<f32>(gpu_block.gpu_camera_0, gpu_block.gpu_camera_1, gpu_block.gpu_camera_2, gpu_block.gpu_camera_3)
+lift at 64: gpu_block.lift
+{"block":"place","variable":"gpu_block","fields":["mat4x4<f32>(gpu_block.gpu_camera_0, gpu_block.gpu_camera_1, gpu_block.gpu_camera_2, gpu_block.gpu_camera_3)","gpu_block.lift"],"size":80,"members":"  @align(16) gpu_camera_0: vec4<f32>,\n  gpu_camera_1: vec4<f32>,\n  gpu_camera_2: vec4<f32>,\n  gpu_camera_3: vec4<f32>,\n  lift: f32,\n"}
+struct velt_vec3f {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct Mixed_aqj9mh {
+  first: vec4<f32>,
+  kind: f32,
+  second: velt_vec3f,
+}
+
+struct velt_vec4f {
+  x: f32,
+  y: f32,
+  z: f32,
+  w: f32,
+}
+
+struct Late_fm3y75 {
+  kind: f32,
+  second: velt_vec4f,
+  rest: velt_vec3f,
+}
+
+struct Mixed_numbers_9pry39 {
+  first: velt_vec4f,
+  kind: f32,
+  second: velt_vec3f,
+}
+
+struct Holder_t90sv4 {
+  kind: u32,
+  item: Mixed_numbers_9pry39,
+}
+
+struct Fitting_cbbe2n {
+  color: vec4<f32>,
+  item: Mixed_aqj9mh,
+}
+
+fn velt_load4(v: velt_vec4f) -> vec4<f32> {
+  return vec4<f32>(v.x, v.y, v.z, v.w);
+}
+
+fn load_Mixed_e0qfnf(v: Mixed_numbers_9pry39) -> Mixed_aqj9mh {
+  return Mixed_aqj9mh(velt_load4(v.first), v.kind, v.second);
+}
+
+fn velt_load3(v: velt_vec3f) -> vec3<f32> {
+  return vec3<f32>(v.x, v.y, v.z);
+}
+
+fn velt_store3(v: vec3<f32>) -> velt_vec3f {
+  return velt_vec3f(v.x, v.y, v.z);
+}
+
+fn velt_store4(v: vec4<f32>) -> velt_vec4f {
+  return velt_vec4f(v.x, v.y, v.z, v.w);
+}
+
+fn store_Mixed_hyekhc(v: Mixed_aqj9mh) -> Mixed_numbers_9pry39 {
+  return Mixed_numbers_9pry39(velt_store4(v.first), v.kind, v.second);
+}
+
+fn forms_ypb3j2(scale: f32, one: Fitting_cbbe2n, turn: mat3x3<f32>, held: Holder_t90sv4, i: u32) {
+  let h: Holder_t90sv4 = forms_ypb3j2_holders[i];
+  let kept: Mixed_aqj9mh = load_Mixed_e0qfnf(h.item);
+  let t: f32 = kept.kind;
+  let t_1: vec3<f32> = velt_load3(kept.second);
+  let t_2: vec4<f32> = kept.first * scale + velt_load4(forms_ypb3j2_late[i].second);
+  forms_ypb3j2_mixed[i] = Mixed_aqj9mh(t_2, t, velt_store3(t_1));
+  let t_3: u32 = i;
+  let t_5: f32 = forms_ypb3j2_late[t_3].kind;
+  let t_4: vec4<f32> = velt_load4(forms_ypb3j2_late[i].second);
+  forms_ypb3j2_late[i] = Late_fm3y75(t_5, velt_store4(t_4 * 2.0f), velt_store3(turn * velt_load3(forms_ypb3j2_late[i].rest)));
+  let t_6: u32 = i;
+  forms_ypb3j2_holders[i] = Holder_t90sv4(h.kind + held.kind, store_Mixed_hyekhc(Mixed_aqj9mh(forms_ypb3j2_fitting[t_6].item.first, load_Mixed_e0qfnf(h.item).second.y, forms_ypb3j2_fitting[t_6].item.second)));
+  var t_7: Mixed_aqj9mh;
+  if (h.kind == 1u) {
+    t_7 = load_Mixed_e0qfnf(held.item);
+  } else {
+    t_7 = one.item;
+  }
+  forms_ypb3j2_fitting[i] = Fitting_cbbe2n(load_Mixed_e0qfnf(held.item).first + one.color, t_7);
+}
+
+{"target":"wgsl","name":"forms","symbol":"forms_ypb3j2","params":[{"name":"mixed","symbol":"forms_ypb3j2_mixed","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Mixed_aqj9mh","stored":"Mixed_aqj9mh","size":32,"align":16,"stride":32,"sameInMemory":true,"fields":[{"name":"first","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"kind","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":16,"memoryOffset":16},{"name":"second","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":20,"memoryOffset":20}]}},{"name":"late","symbol":"forms_ypb3j2_late","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Late_fm3y75","stored":"Late_fm3y75","size":32,"align":4,"stride":32,"sameInMemory":true,"fields":[{"name":"kind","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"second","type":{"name":"vec4<f32>","stored":"velt_vec4f","size":16,"align":4,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":4,"memoryOffset":4},{"name":"rest","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":20,"memoryOffset":20}]}},{"name":"holders","symbol":"forms_ypb3j2_holders","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Holder_t90sv4","stored":"Holder_t90sv4","size":36,"align":4,"stride":36,"sameInMemory":true,"fields":[{"name":"kind","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"item","type":{"name":"Mixed_aqj9mh","stored":"Mixed_numbers_9pry39","size":32,"align":4,"stride":32,"sameInMemory":true,"fields":[{"name":"first","type":{"name":"vec4<f32>","stored":"velt_vec4f","size":16,"align":4,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"kind","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":16,"memoryOffset":16},{"name":"second","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":20,"memoryOffset":20}]},"offset":4,"memoryOffset":4}]}},{"name":"fitting","symbol":"forms_ypb3j2_fitting","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Fitting_cbbe2n","stored":"Fitting_cbbe2n","size":48,"align":16,"stride":48,"sameInMemory":true,"fields":[{"name":"color","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"item","type":{"name":"Mixed_aqj9mh","stored":"Mixed_aqj9mh","size":32,"align":16,"stride":32,"sameInMemory":true,"fields":[{"name":"first","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"kind","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":16,"memoryOffset":16},{"name":"second","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":20,"memoryOffset":20}]},"offset":16,"memoryOffset":16}]}},{"name":"scale","symbol":"scale","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"one","symbol":"one","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Fitting_cbbe2n","stored":"Fitting_cbbe2n","size":48,"align":16,"stride":48,"sameInMemory":true,"fields":[{"name":"color","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"item","type":{"name":"Mixed_aqj9mh","stored":"Mixed_aqj9mh","size":32,"align":16,"stride":32,"sameInMemory":true,"fields":[{"name":"first","type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"kind","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":16,"memoryOffset":16},{"name":"second","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":20,"memoryOffset":20}]},"offset":16,"memoryOffset":16}]}},{"name":"turn","symbol":"turn","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"mat3x3<f32>","stored":"velt_mat3f","size":36,"align":4,"stride":36,"sameInMemory":true,"fields":[{"name":"c0","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"c1","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":12,"memoryOffset":12},{"name":"c2","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":24,"memoryOffset":24}]}},{"name":"held","symbol":"held","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Holder_t90sv4","stored":"Holder_t90sv4","size":36,"align":4,"stride":36,"sameInMemory":true,"fields":[{"name":"kind","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"item","type":{"name":"Mixed_aqj9mh","stored":"Mixed_numbers_9pry39","size":32,"align":4,"stride":32,"sameInMemory":true,"fields":[{"name":"first","type":{"name":"vec4<f32>","stored":"velt_vec4f","size":16,"align":4,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"kind","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":16,"memoryOffset":16},{"name":"second","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":20,"memoryOffset":20}]},"offset":4,"memoryOffset":4}]}}],"loop":{"name":"i","symbol":"i","count":0},"result":null,"items":[{"name":"velt_vec3f","symbol":"velt_vec3f","text":"struct velt_vec3f {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"vec3f.velt","lines":[14,14,14,14,14]},{"name":"Mixed","symbol":"Mixed_aqj9mh","text":"struct Mixed_aqj9mh {\n  first: vec4<f32>,\n  kind: f32,\n  second: velt_vec3f,\n}\n","file":"gpu_matrices.velt","lines":[20,20,20,20,20]},{"name":"velt_vec4f","symbol":"velt_vec4f","text":"struct velt_vec4f {\n  x: f32,\n  y: f32,\n  z: f32,\n  w: f32,\n}\n","file":"vec4f.velt","lines":[15,15,15,15,15,15]},{"name":"Late","symbol":"Late_fm3y75","text":"struct Late_fm3y75 {\n  kind: f32,\n  second: velt_vec4f,\n  rest: velt_vec3f,\n}\n","file":"gpu_matrices.velt","lines":[26,26,26,26,26]},{"name":"Mixed","symbol":"Mixed_numbers_9pry39","text":"struct Mixed_numbers_9pry39 {\n  first: velt_vec4f,\n  kind: f32,\n  second: velt_vec3f,\n}\n","file":"gpu_matrices.velt","lines":[20,20,20,20,20]},{"name":"Holder","symbol":"Holder_t90sv4","text":"struct Holder_t90sv4 {\n  kind: u32,\n  item: Mixed_numbers_9pry39,\n}\n","file":"gpu_matrices.velt","lines":[33,33,33,33]},{"name":"Fitting","symbol":"Fitting_cbbe2n","text":"struct Fitting_cbbe2n {\n  color: vec4<f32>,\n  item: Mixed_aqj9mh,\n}\n","file":"gpu_matrices.velt","lines":[39,39,39,39]},{"name":"velt_load4","symbol":"velt_load4","text":"fn velt_load4(v: velt_vec4f) -> vec4<f32> {\n  return vec4<f32>(v.x, v.y, v.z, v.w);\n}\n","file":"vec4f.velt","lines":[15,15,15]},{"name":"Mixed","symbol":"load_Mixed_e0qfnf","text":"fn load_Mixed_e0qfnf(v: Mixed_numbers_9pry39) -> Mixed_aqj9mh {\n  return Mixed_aqj9mh(velt_load4(v.first), v.kind, v.second);\n}\n","file":"gpu_matrices.velt","lines":[20,20,20]},{"name":"velt_load3","symbol":"velt_load3","text":"fn velt_load3(v: velt_vec3f) -> vec3<f32> {\n  return vec3<f32>(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[14,14,14]},{"name":"velt_store3","symbol":"velt_store3","text":"fn velt_store3(v: vec3<f32>) -> velt_vec3f {\n  return velt_vec3f(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[14,14,14]},{"name":"velt_store4","symbol":"velt_store4","text":"fn velt_store4(v: vec4<f32>) -> velt_vec4f {\n  return velt_vec4f(v.x, v.y, v.z, v.w);\n}\n","file":"vec4f.velt","lines":[15,15,15]},{"name":"Mixed","symbol":"store_Mixed_hyekhc","text":"fn store_Mixed_hyekhc(v: Mixed_aqj9mh) -> Mixed_numbers_9pry39 {\n  return Mixed_numbers_9pry39(velt_store4(v.first), v.kind, v.second);\n}\n","file":"gpu_matrices.velt","lines":[20,20,20]},{"name":"forms","symbol":"forms_ypb3j2","text":"fn forms_ypb3j2(scale: f32, one: Fitting_cbbe2n, turn: mat3x3<f32>, held: Holder_t90sv4, i: u32) {\n  let h: Holder_t90sv4 = forms_ypb3j2_holders[i];\n  let kept: Mixed_aqj9mh = load_Mixed_e0qfnf(h.item);\n  let t: f32 = kept.kind;\n  let t_1: vec3<f32> = velt_load3(kept.second);\n  let t_2: vec4<f32> = kept.first * scale + velt_load4(forms_ypb3j2_late[i].second);\n  forms_ypb3j2_mixed[i] = Mixed_aqj9mh(t_2, t, velt_store3(t_1));\n  let t_3: u32 = i;\n  let t_5: f32 = forms_ypb3j2_late[t_3].kind;\n  let t_4: vec4<f32> = velt_load4(forms_ypb3j2_late[i].second);\n  forms_ypb3j2_late[i] = Late_fm3y75(t_5, velt_store4(t_4 * 2.0f), velt_store3(turn * velt_load3(forms_ypb3j2_late[i].rest)));\n  let t_6: u32 = i;\n  forms_ypb3j2_holders[i] = Holder_t90sv4(h.kind + held.kind, store_Mixed_hyekhc(Mixed_aqj9mh(forms_ypb3j2_fitting[t_6].item.first, load_Mixed_e0qfnf(h.item).second.y, forms_ypb3j2_fitting[t_6].item.second)));\n  var t_7: Mixed_aqj9mh;\n  if (h.kind == 1u) {\n    t_7 = load_Mixed_e0qfnf(held.item);\n  } else {\n    t_7 = one.item;\n  }\n  forms_ypb3j2_fitting[i] = Fitting_cbbe2n(load_Mixed_e0qfnf(held.item).first + one.color, t_7);\n}\n","file":"gpu_matrices.velt","lines":[65,77,78,79,79,79,79,80,80,80,80,81,81,82,82,82,82,82,82,82,65]}]}
+{
+  scale: f32,
+  @align(16) gpu_one_0: vec4<f32>,
+  gpu_one_1: vec4<f32>,
+  gpu_one_2: f32,
+  gpu_one_3: f32,
+  gpu_one_4: f32,
+  gpu_one_5: f32,
+  gpu_turn_0: f32,
+  gpu_turn_1: f32,
+  gpu_turn_2: f32,
+  gpu_turn_3: f32,
+  gpu_turn_4: f32,
+  gpu_turn_5: f32,
+  gpu_turn_6: f32,
+  gpu_turn_7: f32,
+  gpu_turn_8: f32,
+  gpu_held_0: u32,
+  gpu_held_1: f32,
+  gpu_held_2: f32,
+  gpu_held_3: f32,
+  gpu_held_4: f32,
+  gpu_held_5: f32,
+  gpu_held_6: f32,
+  gpu_held_7: f32,
+  gpu_held_8: f32,
+} // 144 bytes
+scale at 0: gpu_block.scale
+one at 16: Fitting_cbbe2n(gpu_block.gpu_one_0, Mixed_aqj9mh(gpu_block.gpu_one_1, gpu_block.gpu_one_2, velt_vec3f(gpu_block.gpu_one_3, gpu_block.gpu_one_4, gpu_block.gpu_one_5)))
+turn at 64: mat3x3<f32>(vec3<f32>(gpu_block.gpu_turn_0, gpu_block.gpu_turn_1, gpu_block.gpu_turn_2), vec3<f32>(gpu_block.gpu_turn_3, gpu_block.gpu_turn_4, gpu_block.gpu_turn_5), vec3<f32>(gpu_block.gpu_turn_6, gpu_block.gpu_turn_7, gpu_block.gpu_turn_8))
+held at 100: Holder_t90sv4(gpu_block.gpu_held_0, Mixed_numbers_9pry39(velt_vec4f(gpu_block.gpu_held_1, gpu_block.gpu_held_2, gpu_block.gpu_held_3, gpu_block.gpu_held_4), gpu_block.gpu_held_5, velt_vec3f(gpu_block.gpu_held_6, gpu_block.gpu_held_7, gpu_block.gpu_held_8)))
+{"block":"forms","variable":"gpu_block","fields":["gpu_block.scale","Fitting_cbbe2n(gpu_block.gpu_one_0, Mixed_aqj9mh(gpu_block.gpu_one_1, gpu_block.gpu_one_2, velt_vec3f(gpu_block.gpu_one_3, gpu_block.gpu_one_4, gpu_block.gpu_one_5)))","mat3x3<f32>(vec3<f32>(gpu_block.gpu_turn_0, gpu_block.gpu_turn_1, gpu_block.gpu_turn_2), vec3<f32>(gpu_block.gpu_turn_3, gpu_block.gpu_turn_4, gpu_block.gpu_turn_5), vec3<f32>(gpu_block.gpu_turn_6, gpu_block.gpu_turn_7, gpu_block.gpu_turn_8))","Holder_t90sv4(gpu_block.gpu_held_0, Mixed_numbers_9pry39(velt_vec4f(gpu_block.gpu_held_1, gpu_block.gpu_held_2, gpu_block.gpu_held_3, gpu_block.gpu_held_4), gpu_block.gpu_held_5, velt_vec3f(gpu_block.gpu_held_6, gpu_block.gpu_held_7, gpu_block.gpu_held_8)))"],"size":144,"members":"  scale: f32,\n  @align(16) gpu_one_0: vec4<f32>,\n  gpu_one_1: vec4<f32>,\n  gpu_one_2: f32,\n  gpu_one_3: f32,\n  gpu_one_4: f32,\n  gpu_one_5: f32,\n  gpu_turn_0: f32,\n  gpu_turn_1: f32,\n  gpu_turn_2: f32,\n  gpu_turn_3: f32,\n  gpu_turn_4: f32,\n  gpu_turn_5: f32,\n  gpu_turn_6: f32,\n  gpu_turn_7: f32,\n  gpu_turn_8: f32,\n  gpu_held_0: u32,\n  gpu_held_1: f32,\n  gpu_held_2: f32,\n  gpu_held_3: f32,\n  gpu_held_4: f32,\n  gpu_held_5: f32,\n  gpu_held_6: f32,\n  gpu_held_7: f32,\n  gpu_held_8: f32,\n"}
