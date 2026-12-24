@@ -17,8 +17,13 @@ impl Ctx<'_> {
     /// Does a view's field of type `want` hold each value of the object's, of type `have`? The
     /// object types within that must fit in turn (none for the same type).
     pub(crate) fn wide_fit(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
-        if !self.view_writes(have) || self.dynamic(self.view_core(have)).is_some() {
+        if !self.view_writes(have) {
             return None;
+        }
+        // A field that holds anything (one written `null` or `undefined` in the literal) is read as
+        // what it holds; an object in it would be converted at each read.
+        if self.dynamic(self.view_core(have)).is_some() {
+            return self.only_primitives(want).then(Vec::new);
         }
         if self.dynamic(want).is_some() {
             return Some(vec![]);
@@ -65,6 +70,23 @@ impl Ctx<'_> {
             }
         }
         Some(parts)
+    }
+
+    /// Is each value of type `t` a string, a number, a boolean, `null` or `undefined`?
+    fn only_primitives(&mut self, t: TyId) -> bool {
+        let core = self.view_core(t);
+        match self.union_members(core) {
+            Some(members) => members.into_iter().all(|m| self.only_primitives(m)),
+            None => matches!(
+                self.ty.kind(core),
+                TyKind::Str
+                    | TyKind::Bool
+                    | TyKind::Int(_)
+                    | TyKind::Float(_)
+                    | TyKind::Literal(_)
+                    | TyKind::Never
+            ),
+        }
     }
 
     /// May an object of type `from` be one of object type `to`: has it each field that isn't
@@ -123,13 +145,17 @@ impl Ctx<'_> {
     }
 
     /// Could the program tell a copy at type `to` from the object of type `from` it is cast from: by
-    /// a write to either, or to an object within, or by a look at the whole object
-    /// (`Views::looked`)?
+    /// a write to either, or to an object within, by a look at the whole object
+    /// (`Views::looked`), or by code of the object's own?
     pub(crate) fn cast_told(&mut self, from: TyId, to: TyId) -> bool {
         let views = &self.object_impls.views;
         if views.looked.contains(&to) {
             return true;
         }
+        if self.runs_own_code(to) || self.runs_own_code(from) {
+            return true;
+        }
+        let views = &self.object_impls.views;
         let writes: Vec<_> = (views.writes.iter())
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();

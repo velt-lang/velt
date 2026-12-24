@@ -301,6 +301,7 @@ impl Ctx<'_> {
                     let fit = match fit {
                         Fit::Same if unwritten => Fit::Unwritten(None),
                         Fit::Checked(p) if unwritten => Fit::Unwritten(p),
+                        Fit::Wide(p) if unwritten && p.is_empty() => Fit::Unwritten(None),
                         Fit::Wide(_) if unwritten => return None,
                         fit => fit,
                     };
@@ -460,7 +461,7 @@ impl Ctx<'_> {
 
     /// Is a value of type `value` one an object's field of type `have` holds as it is?
     fn takes_write(&mut self, have: TyId, value: TyId) -> bool {
-        if self.one_type(have, value) {
+        if self.one_type(have, value) || self.dynamic(have).is_some() {
             return true;
         }
         let (h, v) = (self.view_core(have), self.view_core(value));
