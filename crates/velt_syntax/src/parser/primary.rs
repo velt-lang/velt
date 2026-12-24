@@ -229,7 +229,7 @@ impl<'a> Parser<'a> {
 
     /// After an error in an object literal's property: past the literal's `}`, so the
     /// statement around it recovers at its own end.
-    fn skip_rest_of_object(&mut self) {
+    pub(super) fn skip_rest_of_object(&mut self) {
         let mut depth = 0u32;
         loop {
             match self.peek() {
@@ -417,7 +417,9 @@ impl<'a> Parser<'a> {
         let lo = self.cur_lo();
         // `get name() { … }` / `set name(v) { … }`: accessors (not `get(…)`, a method named `get`).
         if self.at_word("get") || self.at_word("set") {
-            self.reject_run_time_accessor()?;
+            if let Some(p) = self.try_run_time_accessor()? {
+                return Ok(Some(p));
+            }
         }
         if (self.at_word("get") || self.at_word("set"))
             && (self.nth(1) == Tok::LBracket
@@ -441,23 +443,8 @@ impl<'a> Parser<'a> {
             else {
                 unreachable!("ICE: a method property is a key and a value");
             };
-            self.check_accessor_params(&arrow, setter, kw);
-            let f = if setter { OBJECT_SET_FN } else { OBJECT_GET_FN };
-            let callee = self.mk_expr(
-                ExprKind::Ident(Ident {
-                    name: f.into(),
-                    span: kw,
-                }),
-                kw,
-            );
-            let span = arrow.span;
-            let call = ExprKind::Call {
-                callee: Box::new(callee),
-                type_args: vec![],
-                args: vec![arrow],
-                optional: false,
-            };
-            return Ok(Some(ObjectProp::KeyValue(name, self.mk_expr(call, span))));
+            let value = self.accessor_value(arrow, setter, kw);
+            return Ok(Some(ObjectProp::KeyValue(name, value)));
         }
         // `async` [no LineTerminator here] the method name.
         let async_kw = self.at_kw(Kw::Async) && !self.line_break_after(0);
@@ -507,43 +494,8 @@ impl<'a> Parser<'a> {
         }))))
     }
 
-    /// Reports an accessor whose key is an expression, known only at run time
-    /// (`get [prefix + name]() { … }`); a key the compiler knows is a constant's `[KEY]`, an enum
-    /// member's or a literal. One named by a well-known symbol is reported too: nothing that asks
-    /// for the symbol (`String(o)`) would find it, as sema says of such a property.
-    fn reject_run_time_accessor(&mut self) -> PResult<()> {
-        if self.nth(1) != Tok::LBracket {
-            return Ok(());
-        }
-        if self.symbol_word_len(2) > 0 {
-            let span = self.cur_span();
-            self.error(
-                "a getter or setter named by a well-known symbol is not supported in an object literal yet: declare a class with it",
-                span,
-            );
-            self.skip_rest_of_object();
-            return Err(Fail);
-        }
-        let len = self.member_key_len(1, true);
-        if len > 0 && self.nth(1 + len) == Tok::LParen {
-            return Ok(());
-        }
-        self.bump(); // get, set
-        let lo = self.cur_lo();
-        self.bump(); // [
-        self.allow_in(|p| p.parse_assign())?;
-        self.expect(Tok::RBracket)?;
-        let span = self.span_from(lo);
-        if self.speculating == 0 {
-            let e = velt_common::Diagnostic::error(RUN_TIME_ACCESSOR, span);
-            self.diags.push(e.with_note(RUN_TIME_ACCESSOR_NOTE));
-        }
-        self.skip_rest_of_object();
-        Err(Fail)
-    }
-
     /// A getter takes no parameters and a setter one (as in TypeScript).
-    fn check_accessor_params(&mut self, arrow: &Expr, setter: bool, kw: Span) {
+    pub(super) fn check_accessor_params(&mut self, arrow: &Expr, setter: bool, kw: Span) {
         let ExprKind::Arrow {
             params,
             ret,
@@ -657,7 +609,12 @@ impl<'a> Parser<'a> {
     /// from the object's context, as an arrow's do (a `ProxyHandler`'s `get(obj, prop) {}`).
     /// A body that uses `this` gets the [`METHOD_THIS`] parameter (an arrow's `this` is the
     /// enclosing one).
-    fn finish_method_prop(&mut self, lo: u32, name: Ident, is_async: bool) -> PResult<ObjectProp> {
+    pub(super) fn finish_method_prop(
+        &mut self,
+        lo: u32,
+        name: Ident,
+        is_async: bool,
+    ) -> PResult<ObjectProp> {
         let type_params = self.parse_generic_params()?;
         let mut params = self.parse_arrow_params()?;
         let (ret, throws) = if self.eat(Tok::Colon) {

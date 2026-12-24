@@ -332,6 +332,7 @@ mod rest_param_tuple;
 mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
+mod run_time_accessors;
 mod sentinel;
 mod setters;
 mod signature_part;
