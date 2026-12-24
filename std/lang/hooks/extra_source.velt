@@ -18,6 +18,7 @@ const ASKED = new ThreadLocal<usize>(0);
 export function askSymbol(key: symbol): void {
   // Nothing to note in a program none of whose objects keeps a source.
   if (stdUsed("extraSource")) {
+    // SAFETY: the address is only kept, for `symbolAt` below.
     ASKED.set(unsafe { symbolAddress(key) });
   }
 }
@@ -34,8 +35,9 @@ function recordSymbol(src: any, key: string): symbol | undefined {
   if (at === 0 || !(src instanceof Record) || key.charCodeAt(0) !== 0xffff) {
     return undefined;
   }
-  // The name is that symbol's, or a numbered one's, unless the key was asked for some other way.
+  // SAFETY: `askSymbol` got it from a symbol, whose record is never freed.
   const s = unsafe { symbolAt(at) };
+  // The name is that symbol's, or a numbered one's, unless the key was asked for some other way.
   const name = `￿${String(s)}`;
   return key === name || key.startsWith(name + " #") ? s : undefined;
 }
