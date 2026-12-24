@@ -50,6 +50,12 @@ type TestFacts = (Vec<super::narrow::Fact>, Vec<super::narrow::Fact>);
 impl FnCx<'_, '_> {
     /// The token of field path `e` (`x.a.b` on a local `x`), created when missing.
     pub(crate) fn field_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        let token = self.made_field_token(e)?;
+        self.f.token_tests.insert(token, e.span.lo);
+        Some(token)
+    }
+
+    fn made_field_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
         // A nullable module variable (`global_narrow`), for an assignment to it.
         let Some((root, path)) = self.field_path(e, true) else {
             return self.nullable_global(e);
