@@ -164,6 +164,12 @@ impl Cx<'_> {
     /// Answers are kept by type, depth and `atomic` (`Cx::mutex_memo`): a type made of the same
     /// part many times (`[X, X, X]` of `[X, X, X]`…) would ask again per path (#4906).
     pub(super) fn holds_mutex(&mut self, ty: TyId, depth: u32, atomic: bool) -> bool {
+        super::record::answer("holds_mutex", (ty, depth, atomic), || {
+            self.find_holds_mutex(ty, depth, atomic)
+        })
+    }
+
+    fn find_holds_mutex(&mut self, ty: TyId, depth: u32, atomic: bool) -> bool {
         if let Some(&held) = self.mutex_memo.get(&(ty, depth, atomic)) {
             return held;
         }
@@ -200,7 +206,7 @@ impl Cx<'_> {
     /// where it may write one (`Program::code_writes_values`), or does it hold such a value inline? A class below the top is another object, whose bytes the param's
     /// attributes don't describe (its own class is in the set when such code may write it).
     pub(super) fn code_may_write(&mut self, ty: TyId, depth: u32) -> bool {
-        if self.hir.code_written.is_empty() && !self.hir.code_writes_values {
+        if self.hir.code_written().is_empty() && !self.hir.code_writes_values() {
             return false;
         }
         if depth > 32 {
@@ -208,14 +214,14 @@ impl Cx<'_> {
         }
         // An array's header and a tuple's elements, inline in what holds them too (`o.items`).
         if matches!(self.kind(ty), TyKind::Array(_) | TyKind::Tuple(_)) {
-            return self.hir.code_writes_values;
+            return self.hir.code_writes_values();
         }
         if let TyKind::Adt(d, _) = self.kind(ty) {
             let class = matches!(self.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Class);
             if class && depth > 0 {
                 return false;
             }
-            if self.hir.code_written.contains(&d) {
+            if self.hir.code_written().contains(&d) {
                 return true;
             }
         }
@@ -231,10 +237,14 @@ impl Cx<'_> {
     /// in its type. A function value held in an object captured no object it is held in, or that
     /// one's class would be counted.
     pub(super) fn fn_replaceable_in(&mut self, ty: TyId) -> bool {
+        crate::lower::record::answer("fn_replaceable", ty, || self.find_fn_replaceable_in(ty))
+    }
+
+    fn find_fn_replaceable_in(&mut self, ty: TyId) -> bool {
         if self.holds_code_inline(ty, 0) {
             return true;
         }
-        if self.hir.code_written.is_empty() && !self.hir.code_writes_values {
+        if self.hir.code_written().is_empty() && !self.hir.code_writes_values() {
             return false;
         }
         if let Some(&r) = self.fn_replaceable_memo.get(&ty) {

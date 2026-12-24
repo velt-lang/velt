@@ -21,6 +21,12 @@ struct Node {
 impl super::Cx<'_> {
     /// Does `ty` implement `iface<args>` (an `extend` block's bound)?
     pub(super) fn bound_holds(&mut self, iface: DefId, args: Vec<TyId>, ty: TyId) -> bool {
+        super::record::answer("bound_holds", (iface, args.clone(), ty), || {
+            self.find_bound_holds(iface, args, ty)
+        })
+    }
+
+    fn find_bound_holds(&mut self, iface: DefId, args: Vec<TyId>, ty: TyId) -> bool {
         if self.dyn_meets(iface, &args, ty) {
             return true;
         }
@@ -55,7 +61,7 @@ impl super::Cx<'_> {
         let TyKind::Dyn(d, dargs) = self.kind(ty) else {
             return false;
         };
-        let Some(meets) = self.hir.dyn_bounds.get(&d).cloned() else {
+        let Some(meets) = self.hir.dyn_bounds().get(&d).cloned() else {
             return false;
         };
         meets.iter().any(|(i, a)| {
@@ -71,7 +77,7 @@ impl super::Cx<'_> {
         let impls = self.impls_of(iface);
         impls
             .iter()
-            .any(|i| self.hir.extension_impls.contains_key(i))
+            .any(|i| self.hir.extension_impls().contains_key(i))
     }
 
     /// An impl of `iface<args>` for `ty` or a base class, for an interface without blocks.
@@ -130,7 +136,7 @@ impl super::Cx<'_> {
         for cand in self.self_and_bases(ty) {
             let mut plain: Option<u32> = None;
             for &i in impls.iter() {
-                let unbounded = match self.hir.extension_impls.get(&i) {
+                let unbounded = match self.hir.extension_impls().get(&i) {
                     Some(bs) => bs.is_empty(),
                     None => continue,
                 };
@@ -148,7 +154,7 @@ impl super::Cx<'_> {
                 break;
             }
             for &i in impls.iter() {
-                if !self.hir.extension_impls.contains_key(&i) {
+                if !self.hir.extension_impls().contains_key(&i) {
                     continue;
                 }
                 let Some(binds) = self.impl_shape(i, Some(&args), cand) else {

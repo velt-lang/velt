@@ -1,0 +1,10 @@
+// The errors of an element of its own, and nothing about the others' fields (#5854); a written element
+// type is checked as before.
+const a = [{ x: 1 }, { x: undefinedName }];
+const b = [
+  { x: 1, y: 2 },
+  { x: 1, z: nope() },
+];
+const c: { x: number }[] = [{ x: 1 }, { x: 2, y: 3 }];
+const d = [{ x: 1 }, { y: 2 }];
+d[0].zz;

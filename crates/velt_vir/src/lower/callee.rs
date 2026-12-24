@@ -123,9 +123,22 @@ impl super::Cx<'_> {
     /// Indexes into `Program::impls` of the impls of `iface`, in program order (indexed once,
     /// since programs may hold thousands of impls of one interface).
     pub(super) fn impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
+        crate::lower::record::answer_as(
+            "impls_of",
+            iface,
+            || self.find_impls_of(iface),
+            |found| {
+                super::record::Said::List(
+                    found.iter().map(|&i| super::record::Said::Imp(i)).collect(),
+                )
+            },
+        )
+    }
+
+    fn find_impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
         let index = self.iface_impls.get_or_insert_with(|| {
             let mut by_iface: FxHashMap<DefId, Vec<u32>> = FxHashMap::default();
-            for (i, imp) in self.hir.impls.iter().enumerate() {
+            for (i, imp) in self.hir.all_impls().iter().enumerate() {
                 by_iface.entry(imp.iface).or_default().push(i as u32);
             }
             by_iface.into_iter().map(|(k, v)| (k, v.into())).collect()
@@ -136,7 +149,7 @@ impl super::Cx<'_> {
     /// Method `slot` of impl `index` for concrete `ty`: the def and its type args. A default
     /// method takes the interface args plus the implementor as its last type param.
     pub(super) fn impl_method(&mut self, index: u32, ty: TyId, slot: u32) -> (DefId, Vec<TyId>) {
-        let imp = &self.hir.impls[index as usize];
+        let imp = self.hir.imp(index);
         let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
         let method = imp.methods[slot as usize];
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
@@ -275,7 +288,10 @@ impl FnLower<'_, '_> {
         ty: TyId,
         transfer: bool,
     ) -> Operand {
-        if !transfer {
+        // `f(...args)` of an `f: (...args: A) => R` where `A` is a tuple: its elements are
+        // arguments of their own (`rest_tuple_args.rs`), which only the calls below pass.
+        let spread = self.rest_tuple_arg(f, args);
+        if !transfer && !spread {
             if let Some(v) = self.proxy_field_call(f, args, ty) {
                 return v;
             }
@@ -292,10 +308,11 @@ impl FnLower<'_, '_> {
                 let code = self.cx.func(Work::Fn(def, self.targs.clone()));
                 let env = Operand::Copy(Place::local(env));
                 let ret = self.sub(ty);
+                self.spread_last = spread;
                 return self.call_ptr(cfunc(code), env, args, None, (ret, throws, false));
             }
         }
-        if !transfer {
+        if !transfer && !spread {
             if let Some(v) = self.call_known_fn(f, args, ty, throws) {
                 return v;
             }
@@ -305,6 +322,7 @@ impl FnLower<'_, '_> {
             let fp = self.place_of(fv, fty);
             let (code, env) = self.shared_call_env(&fp, fty);
             let ret = self.sub(ty);
+            self.spread_last = spread;
             return self.call_ptr(code, env, args, None, (ret, throws, false));
         }
         let ret_ty = self.sub(ty);
@@ -343,6 +361,7 @@ impl FnLower<'_, '_> {
         );
         let ret = self.sub(ty);
         // The callee is unknown: every non-Copy argument is a plain borrow.
+        self.spread_last = spread;
         self.call_ptr(code, env, args, None, (ret, throws, transfer))
     }
 

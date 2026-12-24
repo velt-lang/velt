@@ -17,6 +17,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::glue::Glue;
 use super::operand::proj;
+use super::record::Say;
 use super::{Cx, FnLower, ScopeKind, VtableKey, Work};
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -50,13 +51,13 @@ impl Cx<'_> {
         if let Some(found) = self.own_iface_impl_of(t, iface, to) {
             return Some(found);
         }
-        if self.hir.extension_impls.is_empty() {
+        if self.hir.extension_impls().is_empty() {
             return None;
         }
         let fit = self.ext_impl_for(iface, None, t)?;
         let unknown = self.intern(TyKind::Error);
         let xs: Vec<TyId> = fit.binds.iter().map(|b| b.unwrap_or(unknown)).collect();
-        let args = self.hir.impls[fit.index as usize].iface_args.clone();
+        let args = self.hir.all_impls()[fit.index as usize].iface_args.clone();
         let from: Vec<TyId> = args.iter().map(|a| self.subst(*a, &xs)).collect();
         from.iter()
             .all(|a| self.closed(*a, 0))
@@ -77,11 +78,11 @@ impl Cx<'_> {
         let mut first = None;
         for _ in 0..64 {
             for &j in impls.iter() {
-                if self.hir.extension_impls.contains_key(&j) {
+                if self.hir.extension_impls().contains_key(&j) {
                     continue;
                 }
                 let j = j as usize;
-                let imp = &self.hir.impls[j];
+                let imp = &self.hir.all_impls()[j];
                 if imp.iface != iface || self.is_adapter(imp.ty) || self.is_dynamic(imp.ty) {
                     continue;
                 }
@@ -155,7 +156,7 @@ impl Cx<'_> {
 
     /// The generic adapter sema made to `iface<to>`: its implementation and its struct.
     fn dynamic_adapter(&self, iface: DefId, to: &[TyId]) -> Option<(u32, DefId)> {
-        (self.hir.impls.iter().enumerate()).find_map(|(k, a)| {
+        (self.hir.all_impls().iter().enumerate()).find_map(|(k, a)| {
             if a.iface != iface || a.generics == 0 || a.iface_args != to || !self.is_adapter(a.ty) {
                 return None;
             }
@@ -171,7 +172,7 @@ impl Cx<'_> {
     /// `None` when the arguments differ elsewhere or one is a type the adapter's slots cannot
     /// box (a promise, `void`, `never`).
     fn adapter_instance(&mut self, (k, d): (u32, DefId), from: &[TyId]) -> Option<(TyId, TyId)> {
-        let imp = &self.hir.impls[k as usize];
+        let imp = &self.hir.imp(k);
         let (iface, to) = (imp.iface, imp.iface_args.clone());
         let inner = self.adt_def(d).fields[0].ty;
         let TyKind::Dyn(_, pattern) = self.kind(inner) else {
@@ -237,8 +238,22 @@ impl Cx<'_> {
         }
     }
 
+    /// Does some `any` value made so far hold a `t`?
+    pub(super) fn held_as_any(&self, t: TyId) -> bool {
+        super::record::answer("held_as_any", t, || self.facts.dyn_types.contains(&t))
+    }
+
     /// The types `any` values hold that convert to the interface type `ty` (module docs).
     fn iface_sources(&mut self, ty: TyId) -> Vec<Source> {
+        super::record::answer_as(
+            "iface_sources",
+            ty,
+            || self.find_iface_sources(ty),
+            |found| found.iter().map(|s| s.desc_ty).collect::<Vec<_>>().say(),
+        )
+    }
+
+    fn find_iface_sources(&mut self, ty: TyId) -> Vec<Source> {
         let TyKind::Dyn(iface, to) = self.kind(ty) else {
             return vec![];
         };
@@ -248,7 +263,7 @@ impl Cx<'_> {
         // of the comparisons (and of the layouts they lower first) is in the VIR. Types that spell
         // the same (object literals with the same fields and other methods) go in the order of
         // their descriptors, which lowering made as it met their values.
-        let any_imp = self.hir.any_impl.unwrap_or(0);
+        let any_imp = self.hir.any_impl().unwrap_or(0);
         held.sort_by_cached_key(|t| {
             let desc = self.lay.vtables.get(&VtableKey::Impl(any_imp, *t));
             (self.type_key(*t), desc.map_or(u32::MAX, |s| s.0))
@@ -402,7 +417,9 @@ impl FnLower<'_, '_> {
             // A generic closure's table is per instance: `any_to_generic_fn` finds it.
             .filter(|s| !matches!(self.cx.kind(s.imp_ty), TyKind::Closure(_)))
             .collect();
-        if self.cx.boxing.proxies_anywhere.get() || self.cx.facts.proxy_new {
+        let new = self.cx.facts.proxy_new;
+        super::record::asked("proxy_new", || ().say(), || new.say());
+        if self.cx.boxing.proxies_anywhere.get() || new {
             self.proxy_to_iface(data, desc, &dest, ty, &sources);
         }
         // Many types that differ only in their tables share the code that takes one: with a copy
@@ -444,7 +461,7 @@ impl FnLower<'_, '_> {
         s: &Source,
         hit: impl FnOnce(&mut Self),
     ) {
-        let any_imp = self.cx.hir.any_impl.unwrap_or(0);
+        let any_imp = self.cx.hir.any_impl().unwrap_or(0);
         let own = self.vtable_addr(VtableKey::Impl(any_imp, s.desc_ty));
         let hit_now = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, own));
         let (yes, no) = (self.new_block(), self.new_block());

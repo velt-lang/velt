@@ -18,6 +18,38 @@ pub(super) struct Expected {
 }
 
 impl FnCx<'_, '_> {
+    /// Is `t` a tuple (or does it hold one: `[T, U] | null`, `[T, U][]`, `{ pair: [T, U] }`) with
+    /// elements a call is still inferring? What an arrow returns there is typed as that tuple,
+    /// which gives the elements (`pair(() => [1, "a"])` for `pair<T>(f: () => [T, string])`).
+    pub(super) fn open_tuple_in(&mut self, t: TyId, depth: u32) -> bool {
+        if depth > 3 || !self.cx.ty.has_error(t) {
+            return false;
+        }
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        let parts: Vec<TyId> = match self.cx.ty.kind(t).clone() {
+            TyKind::Tuple(_) => return true,
+            TyKind::Array(e) => vec![e],
+            TyKind::Adt(d, args) if self.cx.union_def(t).is_none() => {
+                let anon = (self.cx.adt(d)).filter(|a| a.kind == crate::hir::AdtKind::Anon);
+                let fields: Vec<TyId> =
+                    anon.map_or(vec![], |a| a.fields.iter().map(|f| f.ty).collect());
+                (fields.into_iter())
+                    .map(|f| self.cx.subst(f, &args))
+                    .collect()
+            }
+            _ => self.cx.union_members(t).unwrap_or_default(),
+        };
+        parts.into_iter().any(|p| self.open_tuple_in(p, depth + 1))
+    }
+
+    /// The type a returned `e` is checked against while the result type is inferred
+    /// (`Frame::ret_shape`): a tuple still being inferred only for a literal, which takes its
+    /// shape from it.
+    pub(crate) fn result_shape(&mut self, e: &ast::Expr) -> Option<TyId> {
+        let shape = self.f.ret_shape?;
+        (gives_literal(e) || !self.open_tuple_in(shape, 0)).then_some(shape)
+    }
+
     /// What the context expects of an arrow (from a function-type hint).
     pub(super) fn expected_fn(&mut self, exp: Option<TyId>, is_async: bool) -> Expected {
         let known = |s: &Self, t: TyId| (!s.cx.ty.has_error(t)).then_some(t);
@@ -300,7 +332,12 @@ impl FnCx<'_, '_> {
                     let e = p.default.as_ref().expect("ICE: checked above");
                     crate::body::defaults::default_type(self.cx, self.module, e)
                 }
-                (None, None) if untyped.is_some() => untyped.expect("ICE: checked above"),
+                (None, None) if untyped.is_some() => {
+                    if self.overload_any.callbacks {
+                        self.overload_any.values.insert(p.name.span);
+                    }
+                    untyped.expect("ICE: checked above")
+                }
                 (None, None) => {
                     let what = match p.pattern {
                         Some(_) => "this parameter".to_string(),
@@ -321,5 +358,15 @@ impl FnCx<'_, '_> {
             out.push(ty);
         }
         out
+    }
+}
+
+/// Is `e` an array or object literal, or does it choose between values of which one is?
+fn gives_literal(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Array(_) | ast::ExprKind::Object(_) => true,
+        ast::ExprKind::Paren(x) => gives_literal(x),
+        ast::ExprKind::Cond { then, els, .. } => gives_literal(then) || gives_literal(els),
+        _ => false,
     }
 }

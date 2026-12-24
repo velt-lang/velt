@@ -5,7 +5,7 @@ use super::*;
 
 /// Program-level lowering state.
 pub(super) struct Cx<'h> {
-    pub(super) hir: &'h hir::Program,
+    pub(super) hir: Whole<'h>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
@@ -139,6 +139,11 @@ pub(super) struct Cx<'h> {
     pub(super) fut_header: Option<crate::vir::AggId>, // a heap future's header (raw_memory.rs `fut_header`)
     pub(super) sched_tasks: bool, // the executor in Velt's hooks start promises or spawn tasks (sched.rs)
     pub(super) sched_used: bool, // a task or timer hook of the executor in Velt is called (module_state.rs)
+    /// The program installs values on the workers (velt/task `installOnWorkers`, #5224): module
+    /// state goes through the isolates' hooks (module_state.rs `note_isolates`).
+    pub(super) isolates: bool,
+    /// The definition whose build says so (std's `schedIsolateAsk`), once looked up.
+    pub(super) isolate_mark: Option<Option<hir::DefId>>,
     /// The observers of `await` steps (await_order.rs `OBSERVERS`, by the runtime function each
     /// stands for) the program calls as the executor in Velt's hooks, and whether it takes the
     /// steps as its hook (`sched_await_tick`): sched.rs.
@@ -210,6 +215,8 @@ pub(super) struct Cx<'h> {
     pub(super) str_objects: FxHashMap<String, StaticId>,
     /// The static shapes of record literals, by their keys (record_shaped.rs).
     pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
+    /// The words of static string boxes, by the literal (str_box.rs).
+    pub(super) str_box_words: FxHashMap<String, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).
     pub(super) symbol_records: symbols::SymbolRecords,
     /// Types whose values carry a reference count in this pass (boxing/).

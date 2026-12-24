@@ -193,10 +193,14 @@ impl FnLower<'_, '_> {
 
     /// The prelude's `TypeError` class and its type (looked up once per program).
     pub(super) fn type_error_def(&mut self) -> Option<(hir::DefId, TyId)> {
+        crate::lower::record::answer("type_error_def", (), || self.find_type_error_def())
+    }
+
+    fn find_type_error_def(&mut self) -> Option<(hir::DefId, TyId)> {
         let hir = self.cx.hir;
         let found = *self.cx.prelude_type_error.get_or_insert_with(|| {
             let name = velt_common::std_item!(prelude_error, "TypeError");
-            (hir.defs.iter())
+            (hir.all_defs().iter())
                 .position(|d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == name))
                 .map(|i| hir::DefId(i as u32))
         });

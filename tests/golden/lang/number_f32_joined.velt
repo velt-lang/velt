@@ -1,0 +1,101 @@
+// An `f32` joined with a `number` is a `number` (#3375), as in TypeScript, where both are the one
+// type: in an array literal, in arrays spread or concatenated, as the entries of a `Map`, for a
+// type parameter two arguments share, in objects of one shape, in the branches of a `?:`, and in
+// a variable without a written type that a number is assigned to. An `f32` keeps its value (0.1 is
+// 0.10000000149011612); a number literal beside the two is a number. The expected output is
+// number_f32_joined.mjs's under Node.
+
+function pair<T>(a: T, b: T): T[] {
+  return [a, b];
+}
+
+function arrays(f: f32, n: number): void {
+  const xs = [f, 0.1, n];
+  console.log(xs, xs[0] + xs[1], Math.max(...xs), [0.1, f, n][0] - 0.1, [f, null, n]);
+  const rows = [
+    [f, 1],
+    [n, 2],
+  ];
+  console.log(rows[0][0] + rows[1][0], [...[f], 0.1, n], [f].concat([n]), [f, 2].concat([n]));
+  const as: number[] = [...[f, f]];
+  as.push(...[f]);
+  console.log(as, [f, "s", n].map((v) => (typeof v === "number" ? v + 1 : v)));
+  console.log([f, 3].reduce((a, b) => a + b * n, 0), [f, n].map((v) => v * 2));
+}
+
+function containers(f: f32, n: number, c: boolean): void {
+  const byName = new Map([
+    ["a", f],
+    ["b", n],
+  ]);
+  const names = new Map([
+    [f, "x"],
+    [n, "y"],
+  ]);
+  console.log(byName, byName.get("a"), names.get(n), new Set([f, n]).size, pair(f, n), pair(n, f));
+  const points = [
+    { x: f, y: 1 },
+    { x: n, y: 2 },
+  ];
+  const one = c ? { x: f } : { x: n };
+  const few = c ? [f] : [n];
+  console.log(points[0].x + points[1].x, one.x + 1, few[0] + 1);
+}
+
+function variables(f: f32, n: number): void {
+  let low = f;
+  low = n;
+  let sum = f;
+  sum += n;
+  sum *= 2;
+  let late;
+  late = f;
+  late = n;
+  const xs = [f];
+  xs.push(n);
+  xs[0] = n * 3;
+  const o = { a: f, b: f };
+  o.a = n;
+  let kept = f;
+  const set = (x: number): void => {
+    kept = x;
+  };
+  set(n + 1);
+  let a = f;
+  let b = n;
+  [a, b] = [b, a];
+  console.log(low, sum, late, xs, o, kept, a, b);
+}
+
+// Beside such a call, an `f32[]` given as a `readonly` one meets no number: `own` is an `f32`.
+function firstOf<T>(xs: readonly T[]): T {
+  return xs[0]!;
+}
+
+function joined<T>(a: readonly T[], b: readonly T[]): T[] {
+  return [...a, ...b];
+}
+
+function readonlys(f: f32, n: number): void {
+  const own: f32 = firstOf([f]);
+  console.log(own, joined([f], [n]), joined([n], [f]));
+}
+
+// Of a module, assigned in functions.
+const start: f32 = 0.1;
+let best = start;
+const seen = [start];
+
+function record(x: number): void {
+  if (x > best) {
+    best = x;
+  }
+  seen.push(x);
+}
+
+arrays(0.1, 0.1);
+containers(0.1, 0.1, true);
+variables(0.1, 0.1);
+readonlys(0.1, 0.1);
+record(0.7);
+console.log(best, seen);
