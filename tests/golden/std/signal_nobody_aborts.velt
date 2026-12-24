@@ -4,6 +4,7 @@
 // without one) can never go on: it is given up with what it holds, as JavaScript collects it, awaited
 // or not, in a task of its own, through `AbortSignal.any` and `then`. A signal something can still
 // abort keeps its waits.
+// timing: another task aborts after a timer, and its abort is awaited.
 import { catchPanic, taskScope } from "velt/task";
 
 async function gone(s: AbortSignal, what: string): Promise<void> {
