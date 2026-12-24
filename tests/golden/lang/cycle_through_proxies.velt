@@ -1,0 +1,46 @@
+// check: no leaks
+// Rings through a proxy whose target came to hold it after it was made (#3119): a proxy in a
+// field of its target, a proxy of a proxy there, and two objects that hold each other's.
+// Expected output: Node's.
+class N {
+  me: N | null = null;
+  readonly v: number;
+
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function wrap(n: N): N {
+  return new Proxy(n, {}) as N;
+}
+
+function field(i: number): number {
+  const a = new N(i);
+  const p = wrap(a);
+  a.me = p;
+  return p.v;
+}
+
+function twice(i: number): number {
+  const a = new N(i);
+  const p = wrap(wrap(a));
+  a.me = p;
+  return p.v + (a.me === p ? 1 : 0);
+}
+
+function two(i: number): number {
+  const a = new N(i);
+  const b = new N(i + 1);
+  const p = wrap(a);
+  const q = wrap(b);
+  a.me = q;
+  b.me = p;
+  return p.v + q.v;
+}
+
+let total = 0;
+for (let i = 0; i < 2000; i++) {
+  total += field(i) + twice(i) + two(i);
+}
+console.log(total);
