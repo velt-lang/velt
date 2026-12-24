@@ -644,7 +644,6 @@ enums! {
         253 => IsRestWrapper,
         254 => RestOf,
         255 => RecordViewProxy,
-        175 => WorkerInstall,
         256 => RecordShapeOf,
         257 => RecordShapeLen,
         258 => RecordShapeKey,
@@ -657,7 +656,10 @@ enums! {
         265 => RecordShapeKeyStr,
         266 => ArrayClearPair,
         267 => DropMayDispose,
-        // The next new one is 268 (a tag is a `u16`, #4702).
+        175 => GeneratorClosing,
+        268 => GeneratorDispose,
+        269 => WorkerInstall,
+        // The next new one is 270 (a tag is a `u16`, #4702).
     }
 }
 

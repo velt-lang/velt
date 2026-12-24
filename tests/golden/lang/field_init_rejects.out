@@ -1,0 +1,8 @@
+p 1
+threw checked -1
+rejected negative -2
+threw checked -1
+p 1
+threw small 2
+one 3
+rejected negative -4
