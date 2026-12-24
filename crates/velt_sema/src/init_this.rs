@@ -111,12 +111,19 @@ fn uses_this(e: &ast::Expr) -> bool {
     own.0
 }
 
-/// Is there a `this` or `super` in an expression, whosever?
+/// May there be a `this` or `super` in an expression, whosever? In the default of an arrow's
+/// parameter, which this walk doesn't enter, there may.
 struct Any(bool);
 
 impl<'a> Visit<'a> for Any {
     fn expr(&mut self, e: &'a ast::Expr) {
-        self.0 |= matches!(e.kind, E::This | E::Super);
+        self.0 |= match &e.kind {
+            E::This | E::Super => true,
+            E::Arrow { params, .. } => {
+                (params.iter()).any(|p| p.default.is_some() || p.pattern.is_some())
+            }
+            _ => false,
+        };
     }
 }
 
