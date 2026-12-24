@@ -103,11 +103,12 @@ impl Ctx<'_> {
     }
 
     /// The object types cast to whose views are made only where the program could tell a copy
-    /// (`Views::looked`): the members of a union, and those with a field that may be wider than an
+    /// (`Views::looked`): the members of a union, those a record is cast to, and those with a field that may be wider than an
     /// object's.
     pub(crate) fn told_targets(&mut self) -> Vec<TyId> {
         let views = &self.object_impls.views;
         let mut out = views.members.clone();
+        out.extend(views.records.iter().filter(|t| !views.members.contains(t)));
         let mut wide = Holders::default();
         for t in views.targets.clone() {
             if !out.contains(&t) && self.view_object(t) && self.has_wide_field(t, &mut wide) {

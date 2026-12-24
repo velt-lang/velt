@@ -27,6 +27,11 @@ impl FnCx<'_, '_> {
         prop: &ast::Ident,
         span: Span,
     ) {
+        if self.cx.object_impls.views.lost.contains(&span) {
+            let stop = self.lost_record_write(&prop.name, false, span);
+            self.call_temps.push(stop);
+            return;
+        }
         if !self.cx.frozen_checked(t) {
             return;
         }
@@ -105,6 +110,26 @@ impl FnCx<'_, '_> {
             kind: hir::StmtKind::Expr(guard),
             span,
         });
+    }
+
+    /// The `TypeError` that stops a write (or, `delete`, a delete) of field `name` of a copy of a
+    /// record (`crate::record_cast_views`), at `span`, as a frozen object's does.
+    pub(super) fn lost_record_write(&mut self, name: &str, delete: bool, span: Span) -> hir::Stmt {
+        self.cx
+            .demand_std(velt_common::std_module!(lang_hooks_frozen));
+        let unit = self.cx.ty.unit;
+        let does = match delete {
+            true => "delete",
+            false => "assign to",
+        };
+        let name = self.cx.shown_name(name);
+        let said = format!("Cannot {does} '{name}': the record cast to this type would not see it (not supported yet)");
+        let said = ty::Str::of(self.str_lit(&said, span));
+        let stop = hooks::write_refused(said).emit_fault(self, unit, span);
+        hir::Stmt {
+            kind: hir::StmtKind::Expr(stop),
+            span,
+        }
     }
 
     /// Before `delete object.name` of an optional field: the test of the mark of `object` (a value
@@ -211,6 +236,11 @@ fn take_guard(stmts: &mut Vec<hir::Stmt>, at: Span) -> Option<hir::Stmt> {
                     ..
                 }
             ),
+            // `lost_record_write`.
+            H::Call {
+                callee: Callee::Def(..),
+                ..
+            } => true,
             _ => false,
         },
         _ => false,

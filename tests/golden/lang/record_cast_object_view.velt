@@ -1,46 +1,188 @@
-// An object converted through `unknown` or `any` to a record of typed values is a view of that
-// one object, as in Node (#4809): a write through either name is seen through the other, and
-// the record lists the object's keys and values as they are now. It was a copy, which a write
-// through the record never reached.
-class Point {
-  x = 1;
-  y = 2;
+// A record cast to an object type through `unknown` is the record itself, as in Node (#6114): what
+// is written through one is seen through the other, and the two are the same object.
+type Flags = { p: number; s?: number };
+
+const r: Record<string, string | number> = { p: 1 };
+const o = r as unknown as Flags;
+o.p = 5;
+console.log(r.p, o.p, (o as unknown) === r, o === (r as unknown as Flags));
+r.p = 7;
+o.s = 3;
+o.p++;
+o.s ??= 9;
+console.log(r, o, r.s, "s" in r, Object.keys(o), JSON.stringify(o));
+delete o.s;
+r.z = "z";
+console.log(r, o.s, "s" in o);
+for (const k in o) {
+  console.log(k);
+}
+const seen = new Map<object, string>([[r, "the record"]]);
+console.log(seen.get(o));
+
+function scaled(flags: Record<string, unknown>): string {
+  const f = flags as unknown as { precision: number; scale?: number };
+  f.scale = (f.scale ?? 0) + 1;
+  return f.precision + ":" + f.scale;
 }
 
-function bump(r: Record<string, number>, k: string): void {
-  r[k] = r[k]! + 10;
+const flags: Record<string, unknown> = { precision: 2, name: "a" };
+console.log(scaled(flags), scaled(flags), flags);
+
+// The values themselves: objects, arrays, functions, literals and `null`.
+type Item = { n: number };
+const items: Record<string, Item> = { a: { n: 1 } };
+const some = items as unknown as { a: Item; b?: Item };
+some.a.n = 5;
+some.b = { n: 2 };
+console.log(items, some.a === items.a);
+const lists: Record<string, number[]> = { xs: [1] };
+const list = lists as unknown as { xs: number[] };
+list.xs.push(2);
+list.xs = [...list.xs, 3];
+console.log(lists, list.xs === lists.xs);
+const fns: Record<string, (x: number) => number> = { inc: (x) => x + 1 };
+const calls = fns as unknown as { inc: (x: number) => number };
+calls.inc = (x) => x + 5;
+console.log(fns.inc(2), calls.inc(2));
+const modes: Record<string, string> = { mode: "on" };
+const switched = modes as unknown as { mode: "on" | "off" };
+if (switched.mode === "on") {
+  switched.mode = "off";
+}
+console.log(modes);
+const maybe: Record<string, number | null> = { p: null };
+const kept = maybe as unknown as { p: number | null };
+kept.p = 4;
+console.log(maybe);
+
+// It outlives the function that made it, and is changed in one, in a closure and after an `await`.
+function make(): Flags {
+  const made: Record<string, number> = { p: 3 };
+  const view = made as unknown as Flags;
+  made.p = 4;
+  return view;
 }
 
-function main(): void {
-  const g = { a: 1, b: 2 };
-  const r = g as unknown as Record<string, number>;
-  r.a = 5;
-  console.log(g.a, r.a);
-  g.b = 7;
-  console.log(r.b, Object.keys(r).join(","), Object.values(r).join(","), "a" in r, "z" in r);
-  bump(r, "b");
-  console.log(g.b, JSON.stringify(r));
-  for (const [k, v] of Object.entries(r)) console.log(k, v);
+const made = make();
+const bump = () => {
+  made.p *= 10;
+};
+bump();
 
-  // Through `any`, of a class instance, and of string values.
-  const p = new Point();
-  const q = p as any as Record<string, number>;
-  q["x"] = 3;
-  console.log(p.x, q.y);
-  const names = { first: "Ada", last: "L" };
-  const n = names as unknown as Record<string, string>;
-  n.last = "Lovelace";
-  console.log(names.last, Object.values(n).join(" "));
-
-  // Two conversions of one object are one record.
-  const r2 = g as unknown as Record<string, number>;
-  console.log(r2 === r, r2.a);
-
-  // An `any` holding the object: the record and the `any` name one object too.
-  const held: any = g;
-  const viaAny = held as Record<string, number>;
-  viaAny.a = 9;
-  console.log(held.a, g.a);
+async function later(f: Flags): Promise<void> {
+  await null;
+  f.p += 1;
 }
 
-main();
+await later(made);
+await later(o);
+console.log(made, r.p);
+(r as unknown as Flags).p = 100;
+
+// Read once: nothing tells it from a copy.
+const { p, s = 2 } = r as unknown as Flags;
+console.log(p, s, (flags as unknown as { precision: number }).precision);
+
+// Two casts of one record are one object, also where nothing is written.
+type Pair = { a: number; b?: string };
+const pr: Record<string, string | number> = { a: 1, b: "z" };
+const one = pr as unknown as Pair;
+const two = pr as any as Pair;
+console.log(one === two, one.b);
+
+// Through a type parameter, a class's field, an element of an array, a variable given another.
+function cast<T>(x: Record<string, number>): T {
+  return x as unknown as T;
+}
+
+type Count = { n: number };
+const counts: Record<string, number>[] = [{ n: 1 }, { n: 2, m: 0 }];
+cast<Count>(counts[0]).n = 7;
+
+class Counter {
+  count: Count;
+
+  constructor(r: Record<string, number>) {
+    this.count = r as unknown as Count;
+  }
+
+  up(): number {
+    this.count.n++;
+    return this.count.n;
+  }
+}
+
+console.log(new Counter(counts[0]).up(), counts[0].n);
+counts.forEach((c) => {
+  (c as unknown as Count).n *= 2;
+});
+let current: Count = counts[0] as unknown as Count;
+current = counts[1] as unknown as Count;
+current.n = 0;
+console.log(JSON.stringify(counts), current);
+
+// The same where nothing in the program shows a copy, with fields that are all required.
+const only: Record<string, number> = { w: 3, h: 4 };
+const box = only as unknown as { w: number; h: number };
+console.log(box.w * box.h);
+
+// Written after the cast, though not below it in the program: in a loop, in a later call, by a
+// function, a closure or through an `any`.
+type Late = { a: number; b?: number };
+function late(): void {
+  const r: Record<string, number> = { a: 1 };
+  const seen: Late[] = [];
+  for (let i = 0; i < 3; i++) {
+    r["a"] = i;
+    seen.push(r as unknown as Late);
+  }
+  console.log(seen.map((s) => s.a));
+  const set = () => {
+    r["a"] = 5;
+  };
+  const o = r as unknown as Late;
+  set();
+  console.log(o.a);
+  const u: any = r;
+  u.a = 8;
+  console.log(o.a);
+}
+late();
+const shared: Record<string, number> = { a: 0 };
+function again(n: number): Late {
+  shared["a"] = n;
+  return shared as unknown as Late;
+}
+const first = again(1);
+again(2);
+console.log(first.a);
+
+// By a key known only per instantiation.
+function setKey<T, K extends keyof T>(x: T, k: K, v: T[K]): void {
+  x[k] = v;
+}
+const keyed: Record<string, string | number> = { p: 1, t: "x" };
+setKey(keyed as unknown as { p: number; s?: number }, "p", 5);
+console.log(keyed["p"]);
+
+// A record another function writes to while the result of the cast is held.
+
+const global1: Record<string, number> = { a: 1 }; const heldBy: Late[] = [];
+function touch(): number { global1["a"] = 7; return 0; }
+function busy(r: Record<string, number>): number { const o = r as unknown as Late; touch(); return o.a; } console.log(busy(global1));
+function esc(r: Record<string, number>): Late { const o = r as unknown as Late; return o; } const escaped = esc(global1); touch(); global1["a"] = 8; console.log(escaped.a);
+function esc2(r: Record<string, number>): void { const o = r as unknown as Late; heldBy.push(o); } esc2(global1); global1["a"] = 9; console.log(heldBy[0].a);
+async function wait(r: Record<string, number>): Promise<number> { const o = r as unknown as Late; await null; return o.a; } const waited = wait(global1); global1["a"] = 10; console.log(await waited);
+function cb(r: Record<string, number>, f: () => void): number { const o = r as unknown as Late; f(); return o.a; } console.log(cb(global1, () => { global1["a"] = 11; }));
+function calm(r: Record<string, number>): number { const o = r as unknown as Late; let t = 0; for (let i = 0; i < 3; i++) t += o.a + Math.max(i, o.b ?? 0); return t; } console.log(calm(global1));
+
+// Two variables that hold one record, or are given another one.
+function twoNames(): void { let r: Record<string, number> = { a: 1 }; const q: Record<string, number> = { a: 5 }; const o = r as unknown as Late; const o2 = q as unknown as Late; r = q; r["a"] = 6; console.log(o.a, o2.a); } twoNames();
+function filled2(n: number): Record<string, number> { const r: Record<string, number> = {}; r["a"] = n; calls2.push(() => { r["a"] = 50 + n; }); return r; } const calls2: (() => void)[] = [];
+const x1 = filled2(1); const xo = x1 as unknown as Late; calls2[0](); console.log(xo.a);
+const y: Record<string, number> = { a: 1 }; const yo = y as unknown as Late; const al = y; al["a"] = 3; console.log(yo.a);
+function param1(p: Record<string, number>): void { p["a"] = 70; } param1(y); console.log(yo.a);
+{ let r: Record<string, number> = { a: 1 }; const q: Record<string, number> = { a: 5 }; const swap = () => { r = q; }; swap(); const o = q as unknown as Late; r["a"] = 12; console.log(o.a); }
+{ const q: Record<string, number> = { a: 5 }; const o = q as unknown as Late; const set = () => { q["a"] = 13; }; set(); console.log(o.a); }
+{ const q: Record<string, number> = { a: 5 }; const n: Record<string, number> | null = Date.now() > 0 ? q : null; const z: Record<string, number> = n ?? {}; const o = q as unknown as Late; z["a"] = 14; console.log(o.a); }

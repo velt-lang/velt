@@ -145,6 +145,12 @@ pub(crate) fn run<'m>(
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0
+                && cx.lost_record_writes(&mut assumed.borrow_mut().record_lost)
+            {
+                // Writes to a copy of a record, which stop from the next round on.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: writes a record loses", held, &seeds, last, &views);
             } else if never_made_grown(&mut cx, &mut assumed.borrow_mut()) {
                 // An interface an `in` took as never made was made (`crate::never_made`).
                 let last = rounds == FN_SITE_ROUNDS;

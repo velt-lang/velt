@@ -179,6 +179,7 @@ mod program;
 mod promise_copies;
 pub mod property_order;
 mod readonly;
+mod record_cast_views;
 mod record_interfaces;
 mod record_keys;
 pub mod record_traps;

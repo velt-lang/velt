@@ -20,6 +20,7 @@ use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
 use crate::object_copies::{holds_by, related};
+use crate::record_cast_views::made_dynamic;
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -79,6 +80,11 @@ pub(crate) struct Views {
     /// The types of the values whose keys the program copies: spreads (`{ ...x }`, a rest
     /// pattern, `FnCx::spread_fields`) and `Object.assign`'s sources (`Ctx::note_copied_keys`).
     pub spreads: Vec<TyId>,
+    /// Those of `targets` a record is cast to (`crate::record_cast_views`).
+    pub records: Vec<TyId>,
+    /// The writes a round before found that go to a copy of a record, by the span of the field
+    /// written (`crate::record_cast_views`).
+    pub lost: Vec<Span>,
 }
 
 impl Views {
@@ -109,7 +115,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads, records, lost }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -164,6 +170,7 @@ impl Ctx<'_> {
     /// (`Ctx::views_changed`).
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
+        self.object_impls.views.lost = assumed.record_lost.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;
@@ -341,6 +348,17 @@ impl FnCx<'_, '_> {
         match member {
             true => self.cx.note_member_target(core),
             false => self.cx.note_view_target(h.ty),
+        }
+        let record = made_dynamic(value).is_some_and(|from| {
+            let from = self.cx.ty.opt_payload(from).unwrap_or(from);
+            self.cx.view_record(from).is_some()
+        });
+        if record {
+            // A copy is built from the entries, which lowering reads through the member slots.
+            self.cx.note_dyn_members(self.body_def);
+            if !self.cx.object_impls.views.records.contains(&core) {
+                self.cx.object_impls.views.records.push(core);
+            }
         }
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
         // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).

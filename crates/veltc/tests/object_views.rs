@@ -321,6 +321,59 @@ fn elements_are_views_only_where_a_write_may_reach_one() {
     );
 }
 
+/// Reads of a record cast to an object type, kept in a variable.
+const RECORD_READS: &str = "type Flags = { p: number; s?: number };
+function scale(flags: Record<string, string | number>): number {
+  const f = flags as unknown as Flags;
+  return f.p * (f.s ?? 1);
+}
+console.log(scale({ p: 3, s: 2 }), scale({ p: 4 }));
+";
+
+/// A record cast to an object type is a view of the record only where the program could tell it
+/// from a copy (#6114): by a write, or by looking at the whole object.
+#[test]
+fn a_record_cast_is_a_view_only_where_a_copy_shows() {
+    let with = vir_of_source("record_reads", RECORD_READS, true);
+    let without = vir_of_source("record_reads", RECORD_READS, false);
+    assert!(with == without, "a program that only reads has a view");
+    // What was written to the record before the cast, a copy has too.
+    let filled = format!("{RECORD_READS}{FILLED}");
+    let with = vir_of_source("record_filled", &filled, true);
+    let without = vir_of_source("record_filled", &filled, false);
+    assert!(
+        with == without,
+        "a record filled before its cast has a view"
+    );
+    for told in [
+        "const o = r as unknown as Flags;\no.p = 2;\n",
+        "const o = r as unknown as Flags;\nr.p = 2;\nconsole.log(o.p);\n",
+        "const o = r as unknown as Flags;\nconsole.log(o);\n",
+        "const o = r as unknown as Flags;\nconsole.log(o === (r as unknown as Flags));\n",
+    ] {
+        let src =
+            format!("{RECORD_READS}const r: Record<string, string | number> = {{ p: 1 }};\n{told}");
+        let vir = vir_of_source("record_told", &src, true);
+        assert!(vir.contains("proxyView"), "no view: {told}");
+    }
+}
+
+/// Records filled before they are cast, in the program's own statements and in a function called
+/// more than once, beside a write through `any` that reaches neither.
+const FILLED: &str = "const full: Record<string, number> = {};
+for (const k of [\"p\", \"s\"]) full[k] = k.length;
+const f = full as unknown as Flags;
+function make(n: number): number {
+  const r: Record<string, number> = {};
+  r[\"p\"] = n;
+  const o = r as unknown as Flags;
+  return o.p;
+}
+const other: any = { q: 1 };
+other.q = 2;
+console.log(f.p, make(1), make(2), other.q);
+";
+
 /// Uses of a view and of dynamic values beside it: its fields, its keys, `in`, `delete` and JSON.
 const ALONE: &str = "interface A { p: number; q?: string; r: number }
 interface B { p: number; q?: string }
