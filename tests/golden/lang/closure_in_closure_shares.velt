@@ -1,0 +1,143 @@
+// check: no leaks
+// A closure that assigns a variable around it and makes another closure (#5869): each later call
+// assigns the variable the inner closure sees, however deep, as the variable is one for all.
+type Get = () => string;
+const keep: Get[] = [];
+const seen = (): string => keep.splice(0).map((f) => f()).join(" ");
+
+function number(): string {
+  let v = 0;
+  const f = (): void => {
+    v++;
+    keep.push(() => `${v}`);
+  };
+  f();
+  f();
+  f();
+  return seen();
+}
+
+function returned(): { add: () => () => number } {
+  let v = 0;
+  return {
+    add: () => {
+      v++;
+      return () => v;
+    },
+  };
+}
+
+function called(): string {
+  let sum = 0;
+  let text = "";
+  [1, 2, 3].forEach((n) => {
+    sum += n;
+    text += `${n}`;
+    keep.push(() => `${sum}${text}`);
+  });
+  return seen();
+}
+
+function values(first: string): string {
+  let list = [1];
+  let object = { n: 1 };
+  let pair: [number, string] = [1, "p"];
+  let none: string | null = null;
+  const f = (): void => {
+    first += "!";
+    list = [...list, list.length];
+    object = { n: object.n + 1 };
+    pair = [pair[0] + 1, `${pair[1]}q`];
+    none = none === null ? "one" : `${none}+`;
+    keep.push(() => `${first} ${list.join("")} ${object.n} ${pair.join("")} ${none}`);
+  };
+  f();
+  f();
+  return seen();
+}
+
+function deep(): string {
+  let v = 1;
+  const a = (): void => {
+    const b = (): void => {
+      const c = (): void => {
+        v *= 2;
+        keep.push(() => `c${v}`);
+      };
+      c();
+      keep.push(() => `b${v}`);
+    };
+    b();
+    b();
+  };
+  a();
+  a();
+  return seen();
+}
+
+function declared(): string {
+  let v = 0;
+  function f(): void {
+    for (let i = 0; i < 2; i++) {
+      v += 1;
+    }
+    keep.push(() => `${v}`);
+  }
+  f();
+  f();
+  return seen();
+}
+
+// Each call of the function that declares the variable has its own.
+function own(n: number): Get {
+  let v = n;
+  const f = (): Get => {
+    v++;
+    return () => `${v}`;
+  };
+  f();
+  return f();
+}
+
+function* turns(): Generator<number, void, unknown> {
+  let v = 0;
+  const f = (): void => {
+    v++;
+    keep.push(() => `${v}`);
+  };
+  f();
+  yield 1;
+  f();
+}
+
+async function later(): Promise<void> {
+  let v = 0;
+  const f = (): void => {
+    v++;
+    setTimeout(() => {
+      keep.push(() => `t${v}`);
+    }, 1);
+  };
+  f();
+  f();
+  f();
+  await new Promise<void>((done) => setTimeout(done, 30));
+  console.log(seen());
+}
+
+console.log(number());
+const o = returned();
+const x = o.add();
+const y = o.add();
+console.log(x(), y());
+console.log(called());
+console.log(values("f"));
+console.log(deep());
+console.log(declared());
+const [p, q] = [own(1), own(10)];
+console.log(p(), q(), p());
+for (const _ of turns()) {
+  keep.push(() => "y");
+}
+console.log(seen());
+await later();

@@ -38,10 +38,19 @@ export function insert<K extends Comparable<K>, V>(p: Pool<K, V>, key: K, value:
   const n = p.leafCount(leaf);
   const [found, pos] = leafLocate(p, leaf, key, win);
   if (found != NO_SLOT) {
+    const live = !p.valFill[0].hasBlank();
+    if (live) {
+      p.hold(base + found);
+    }
     p.valSet(base + found, value);
-    if (!p.valFill[0].hasBlank() && p.isFill(base + found)) {
-      // The value filler is that entry's old value: release it.
-      p.refill();
+    if (live) {
+      if (p.isFill(base + found)) {
+        // The value filler is that entry's old value: release it.
+        p.refill();
+      }
+      // Dropped here, out of the pool and with the tree whole (`hold`).
+      const oldKey = p.heldKeys.pop();
+      const oldValue = p.heldVals.pop();
     }
     return;
   }
