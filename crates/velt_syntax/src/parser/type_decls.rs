@@ -123,12 +123,6 @@ impl<'a> Parser<'a> {
                     p.error(msg, m.decl.sig.name.span);
                 }
             }
-            if let (Some(at), None) = (p.override_field.take(), &decl.extends) {
-                p.error(
-                    "`override` is not allowed on fields of a class that does not extend another (TypeScript's TS4112)",
-                    at,
-                );
-            }
             p.add_type_member(&mut decl, member);
             if let Some(setter) = p.abstract_setter.take() {
                 p.add_type_member(&mut decl, Member::Method(setter));

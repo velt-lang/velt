@@ -259,7 +259,7 @@ impl FnCx<'_, '_> {
             throws,
             rest,
         });
-        match (self.try_coerce(h, exp)).or_else(|h| self.adapt_fn(h, exp)) {
+        match self.try_coerce(h, exp) {
             Ok(h) => Some(h),
             Err(h) => {
                 self.report_mismatch(exp, &h);
