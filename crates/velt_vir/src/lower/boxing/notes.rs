@@ -197,14 +197,18 @@ impl Cx<'_> {
         // through `any` or `unknown` (`u as object`).
         let identity = self.boxing.identity_dyns.contains(&dyn_ty)
             || (self.is_dynamic(dyn_ty)
-                && (self.boxing.any_identity.get()
-                    || record::answer("narrow_identity", (), || {
-                        (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
-                    })));
+                && (self.boxing.any_identity.get() || self.narrow_identity()));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
             self.facts.shares.insert(t);
         }
+    }
+
+    /// Do values convert to `object` or `Function`?
+    pub(in crate::lower) fn narrow_identity(&self) -> bool {
+        record::answer("narrow_identity", (), || {
+            (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+        })
     }
 
     /// Is what is being built thrown away? The pass met a shared type that isn't counted yet, so

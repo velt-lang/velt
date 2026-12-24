@@ -16,7 +16,7 @@ use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminato
 
 impl Cx<'_> {
     /// `{ result: T, inner: ptr }` state of the adopting wrapper of promise type `p`.
-    fn adopt_agg(&mut self, p: TyId) -> AggId {
+    pub(in crate::lower) fn adopt_agg(&mut self, p: TyId) -> AggId {
         crate::lower::record::answer("adopt", p, || self.find_adopt_agg(p))
     }
 
