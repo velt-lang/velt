@@ -213,6 +213,14 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_io_table",
             "std/lang/hooks/sched_io_wait",
             "std/lang/hooks/sched_io_write",
+            // The workers' isolates (#5224): a WebAssembly program that installs a value on the
+            // workers loads them (velt/task's install.velt imports sched_isolate_pin.velt), so it
+            // compiles the executor with them; in the object their hooks take the path of a
+            // program without isolates (`stdUsed("isolates")`).
+            "std/lang/hooks/sched_isolate",
+            "std/lang/hooks/sched_isolate_blocks",
+            "std/lang/hooks/sched_isolate_fields",
+            "std/lang/hooks/sched_isolate_pin",
             "std/lang/hooks/sched_join",
             "std/lang/hooks/sched_join_dead",
             "std/lang/hooks/sched_latch",

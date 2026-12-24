@@ -142,6 +142,29 @@ fn the_sweep_runs_at_most_once_an_hour() {
     assert!(!sweep_due(&swept, past));
 }
 
+/// A directory left by a killed build whose process had this one's id is passed over: the object
+/// is pinned under the next number.
+#[test]
+fn a_pin_directory_left_by_another_build_is_passed_over() {
+    let tmp = tempfile::tempdir().unwrap();
+    let object = tmp.path().join("cached");
+    std::fs::write(&object, b"object").unwrap();
+    let swept = tmp.path().join("swept");
+    let first = pin(&object, &swept).unwrap();
+    let name = first.0 .0.file_name().unwrap().to_str().unwrap();
+    let (process, n) = name.rsplit_once('-').unwrap();
+    let n: usize = n.parse().unwrap();
+    // Other tests of this process may take some of the numbers.
+    let left: Vec<_> = (n + 1..n + 9)
+        .map(|n| std::env::temp_dir().join(format!("{process}-{n}")))
+        .filter(|d| std::fs::create_dir(d).is_ok())
+        .collect();
+    let second = pin(&object, &swept);
+    left.iter().for_each(|d| std::fs::remove_dir(d).unwrap());
+    let (_dir, pinned) = second.expect("passed over");
+    assert_eq!(std::fs::read(pinned).unwrap(), b"object");
+}
+
 /// An object gone before the check is a miss: the build loads the module.
 #[test]
 fn an_object_gone_before_the_check_is_a_miss() {
@@ -245,10 +268,10 @@ fn the_manifests_of_a_build_look_at_a_shared_std_file_once() {
     let build = finder(tmp.path());
     store(&build, one);
     store(&build, two);
-    assert!(build.cached(one).is_some());
+    assert!(build.cached(one).is_ok());
     std::fs::write(&std_file, "export function longer() {}\n").unwrap();
-    assert!(build.cached(two).is_some(), "the file was looked at again");
-    assert!(finder(tmp.path()).cached(two).is_none());
+    assert!(build.cached(two).is_ok(), "the file was looked at again");
+    assert!(finder(tmp.path()).cached(two).is_err());
 }
 
 /// A manifest's object line is the key's lowercase hex; anything else finds nothing.

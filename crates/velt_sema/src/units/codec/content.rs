@@ -1,0 +1,203 @@
+//! What a definition says, as bytes that are the same in every program that has it (#5249): its
+//! encoding with the program's own numbers put aside in the order they come ([`Aside`]). Two
+//! definitions say the same when the bytes are the same and each number put aside means the same
+//! in its program, which the reader decides (a definition by its name, a type by its structure).
+//!
+//! What the reader has to see to:
+//! - A type's structure can hold numbers of the program: those of `TyKind::Op` (`TyOp::Alias`,
+//!   `Convert`, `Inline`, `ErrSite`) are sema's, and one number can be another alias or form in
+//!   another program. Such types are not the same for having the same numbers.
+//! - The slots of method calls (`Callee::Virtual`, `Dyn`, `ParamMethod`) and the indices of
+//!   fields and variants stay in the bytes. They count in a definition that is put aside, or is
+//!   behind a type that is: the same slot is another method where that definition says something
+//!   else.
+//!
+//! Nothing here is saved. A definition (`hir::Def`) holds no hash map, whose order would follow
+//! the numbers, and no AST.
+
+use velt_common::FileId;
+
+use super::{Codec, Reader, Writer};
+use crate::hir::{
+    Body, Callee, Capture, Def, DefId, Expr, ExprKind, FnDef, Intrinsic, Lit, Param, TyId,
+};
+
+/// A number that is the program's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Aside {
+    Def(DefId),
+    Ty(TyId),
+    File(FileId),
+    /// An interface's implementation (`hir::Program::impls`).
+    Impl(u32),
+    /// A C export (`hir::Program::c_exports`).
+    Export(u32),
+    /// A slot of the module state (`hir::ModuleState::slots`): what evaluates the initializer of
+    /// the slot's global.
+    Slot(u32),
+}
+
+impl Writer {
+    /// Whether `a` is kept out of the bytes; it is put aside then.
+    #[inline]
+    pub(super) fn puts_aside(&mut self, a: Aside) -> bool {
+        match &mut self.aside {
+            Some(all) => {
+                all.push(a);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// Before what stands for an expression with a plain number of the program: no tag of `ExprKind`.
+const NUMBERED: u8 = u8::MAX;
+
+/// Writes `kind` when it names something of the program by a plain number, which is put aside;
+/// `false`, and nothing written, for any other.
+fn numbered(kind: &ExprKind, w: &mut Writer) -> bool {
+    match kind {
+        ExprKind::ToDyn { expr, impl_index } => {
+            w.puts_aside(Aside::Impl(*impl_index));
+            w.byte(NUMBERED);
+            w.byte(0);
+            expr.enc(w);
+        }
+        ExprKind::Call {
+            callee: Callee::Intrinsic(Intrinsic::InitSlots(from, to)),
+            args,
+        } => {
+            for slot in *from..*to {
+                w.puts_aside(Aside::Slot(slot));
+            }
+            w.byte(NUMBERED);
+            w.byte(1);
+            to.saturating_sub(*from).enc(w);
+            args.enc(w);
+        }
+        ExprKind::Call {
+            callee: Callee::Intrinsic(Intrinsic::ExportedAddress),
+            args,
+        } => {
+            let [Expr {
+                kind: ExprKind::Lit(Lit::Int(n)),
+                ty,
+                span,
+            }] = args.as_slice()
+            else {
+                return false;
+            };
+            let Ok(n) = u32::try_from(*n) else {
+                return false;
+            };
+            w.puts_aside(Aside::Export(n));
+            w.byte(NUMBERED);
+            w.byte(2);
+            ty.enc(w);
+            span.enc(w);
+        }
+        _ => return false,
+    }
+    true
+}
+
+impl Codec for Expr {
+    fn enc(&self, w: &mut Writer) {
+        let Expr { kind, ty, span } = self;
+        if w.aside.is_none() || !numbered(kind, w) {
+            kind.enc(w);
+        }
+        ty.enc(w);
+        span.enc(w);
+    }
+
+    fn dec(r: &mut Reader) -> Self {
+        // Struct expression fields are evaluated in the order written.
+        Expr {
+            kind: Codec::dec(r),
+            ty: Codec::dec(r),
+            span: Codec::dec(r),
+        }
+    }
+}
+
+fn signature(f: &FnDef, w: &mut Writer) {
+    // Each field by name: a new one is decided on here.
+    let FnDef {
+        name: _,
+        generics,
+        params,
+        ret,
+        is_async,
+        is_generator,
+        self_ty,
+        captures,
+        shares_captures,
+        body: Body { locals, block: _ },
+        throws,
+        span: _,
+    } = f;
+    (*generics, *is_async, *is_generator).enc(w);
+    shares_captures.enc(w);
+    params.len().enc(w);
+    for Param { local, ty, mode } in params {
+        (*local).enc(w);
+        ty.enc(w);
+        mode.enc(w);
+        // What the body does to it: changes it, or keeps it in a cell.
+        let local = locals.get(local.0 as usize);
+        local.map(|l| (l.mutable, l.boxed, l.weak)).enc(w);
+    }
+    ret.enc(w);
+    throws.enc(w);
+    self_ty.enc(w);
+    let captures: &Vec<Capture> = captures;
+    captures.enc(w);
+}
+
+/// Writes what definitions say, one after the other, into the same room.
+pub struct Contents(Writer);
+
+impl Default for Contents {
+    fn default() -> Self {
+        let mut w = Writer::new();
+        w.aside = Some(vec![]);
+        Contents(w)
+    }
+}
+
+impl Contents {
+    /// What `def` says: its bytes, and the numbers put aside.
+    pub fn of(&mut self, def: &Def) -> (&[u8], &[Aside]) {
+        self.write(|w| def.enc(w))
+    }
+
+    /// [`Self::of`] what other code goes by: a function without its name, place and statements,
+    /// but with what its body does to the parameters; anything else whole.
+    ///
+    /// What the program's tables say of a function (`Program::changes_held`, `runs_code`,
+    /// `fresh_closures`, `fn_wrappers`, `lock_free_callbacks`, `cpu_targets`, `fn_shapes`) is not
+    /// in its definition: a reader that goes by them compares them too, as
+    /// `interface::hashing::Hashing::function` does.
+    pub fn of_signature(&mut self, def: &Def) -> (&[u8], &[Aside]) {
+        self.write(|w| match def {
+            Def::Fn(f) => signature(f, w),
+            d => d.enc(w),
+        })
+    }
+
+    fn write(&mut self, f: impl FnOnce(&mut Writer)) -> (&[u8], &[Aside]) {
+        let w = &mut self.0;
+        w.out.clear();
+        w.aside.get_or_insert_default().clear();
+        f(w);
+        // Without this a number put aside could be of an AST node, which is written once.
+        debug_assert!(w.frags.is_empty(), "a definition holds AST");
+        (&w.out, w.aside.as_deref().unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+#[path = "content_tests.rs"]
+mod tests;

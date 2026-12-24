@@ -8,6 +8,8 @@
 // narrowing gives `T | undefined`); std's iterators and generators write it out, as JS's do.
 
 import {
+  generatorClosing,
+  generatorDispose,
   generatorResume,
   generatorResumeWith,
   generatorReturn,
@@ -244,9 +246,9 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
     return this;
   }
 
-  /** `using` support: closes the generator, like `return()`. */
+  /** Its drop, and `using`: closes the generator, like `return()`. */
   [Symbol.dispose](): void {
-    if (generatorReturn(this) == RETURN_RUNNING) {
+    if (generatorDispose(this) == RETURN_RUNNING) {
       panic("generator is already running");
     }
   }
@@ -263,12 +265,23 @@ const RETURN_RUNNING: u32 = 2;
 // inner one's, so it leaves the wrapper as it came (`Generator.throw` rethrows it), and the inner
 // generator is closed.
 function* generatorWiden<T, E, F>(g: Generator<T, E>): Generator<T, F> {
-  while (true) {
-    const r = generatorWidenStep<T, E, F>(g);
-    if (r.done) {
-      return;
+  if (generatorClosing()) {
+    g.return();
+    return;
+  }
+  try {
+    while (true) {
+      const r = generatorWidenStep<T, E, F>(g);
+      if (r.done) {
+        return;
+      }
+      yield r.value;
     }
-    yield r.value;
+  } finally {
+    // `g` may be held elsewhere: closed with this generator, not dropped with it.
+    if (generatorClosing()) {
+      g.return();
+    }
   }
 }
 

@@ -130,11 +130,12 @@ impl Ctx<'_> {
         casts.retain(|&t| !self.declared_by_std(t));
         let getters = self.object_impls.views.pairs.clone();
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
-        if !casts.is_empty() {
+        if !casts.is_empty() || !self.object_impls.views.elements.is_empty() {
             let sources = self.view_sources();
             for &t in &casts {
                 pairs.extend(sources.iter().map(|&s| (s, t)));
             }
+            pairs.extend(self.element_pairs(&sources));
         }
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
