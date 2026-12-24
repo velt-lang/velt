@@ -47,6 +47,25 @@ describe("publishing to a directory", () => {
     expect((await readIndex(loc, "open"))?.versions.length).toBe(1);
   });
 
+  it(
+    "refuses file names a client could not unpack faithfully, before it writes anything",
+    async () => {
+      const loc = new Locations(tempDir());
+      const dir = makePackage("lib", "1.0.0", "");
+      put(dir, "src/caf\u00e9.velt", "");
+      expect(await fails(async () => await publish(dir, loc))).toBe(
+        "cannot publish `lib`: the archive has `src/caf\u00e9.velt`, whose name has `\u00e9` (U+00E9): the files of a published package have printable ASCII names",
+      );
+      expect(await readIndex(loc, "lib")).toBe(null);
+      expect(existsSync(join(loc.registry, "lib/1.0.0"))).toBe(false);
+      // What isn't published doesn't count.
+      const other = makePackage("other", "1.0.0", "");
+      put(other, "docs/caf\u00e9.md", "");
+      await publish(other, loc);
+      expect((await readIndex(loc, "other"))?.versions.length).toBe(1);
+    },
+  );
+
   it("needs a requirement for every dependency", async () => {
     const loc = new Locations(tempDir());
     const refusal = async (dep: string): Promise<string> => await fails(
