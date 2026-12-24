@@ -566,6 +566,7 @@ impl FnLower<'_, '_> {
             true => self.any_unbox_view(&p, from, ty),
             false => self.any_unbox(&p, from, ty),
         };
+        let r = self.argument_kept(r, from, ty);
         self.own_value(r, ty)
     }
 
