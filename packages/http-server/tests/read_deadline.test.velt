@@ -46,6 +46,38 @@ describe("ReadDeadline", () => {
     other.abort();
     expect(await second).toBe(false);
     expect((Date.now() as i64) - begun < 30000).toBe(true);
+    waits.close();
+    c.close();
+    s.close();
+    l.close();
+  });
+
+  it("cancels its timer, and waits for a deadline years ahead", async () => {
+    const l = await listen("127.0.0.1:0");
+    const c = await connect(`127.0.0.1:${l.port}`);
+    const s = await l.accept();
+    const stop = new AbortController();
+    const waits = new ReadDeadline();
+    await c.write("x");
+    const far = (Date.now() as i64) + 1000000000000;
+    expect(await waits.readable(s, far, stop.signal)).toBe(true);
+    await s.read();
+    const wait = waits.readable(s, far, stop.signal);
+    await sleep(20); // timing: a timer that fired at once would arm another
+    await c.write("x");
+    expect(await wait).toBe(true);
+    expect(waits.timers).toBe(1);
+    // Closed, its timer doesn't fire any more.
+    const soon = (Date.now() as i64) + 60;
+    await c.write("x");
+    expect(await waits.readable(s, soon, stop.signal)).toBe(true);
+    const armed = waits.armedFor(soon, stop.signal);
+    expect(armed?.aborted).toBe(false);
+    waits.close();
+    waits.close();
+    await sleep(150); // timing: past the deadline
+    expect(armed?.aborted).toBe(false);
+    expect(waits.armedFor(soon + 1000, stop.signal)).toBe(null);
     c.close();
     s.close();
     l.close();
