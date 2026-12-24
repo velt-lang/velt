@@ -14,7 +14,7 @@
 //!   for its array, which no write names;
 //! - an optional field the object lacks, which no write names (at least one isn't);
 //! - of a type that holds the object's among others, where a copy could be told from the object
-//!   (view_wide.rs).
+//!   (view_refusal/wide.rs).
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of an interface,
 //! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
@@ -57,6 +57,8 @@ use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::{holds_by, related};
 use crate::visit_ref as visit;
 
+mod wide;
+
 /// A write to a field of an object type, or to an interface's member of that name (no type).
 struct Write {
     at: Option<TyId>,
@@ -80,7 +82,7 @@ struct Uses {
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
-pub(crate) enum Fit {
+enum Fit {
     /// One type: every write works as without views.
     Same,
     /// A type whose writes are checked (the two types, where both are object types).
@@ -92,7 +94,7 @@ pub(crate) enum Fit {
     Read,
     /// A type that holds the object's among others (`string | number` or `unknown` for a
     /// `string`), whose writes are checked, with the object types within that must fit
-    /// (view_wide.rs).
+    /// (view_refusal/wide.rs).
     Wide(Vec<(TyId, TyId)>),
 }
 
@@ -318,11 +320,7 @@ impl Ctx<'_> {
 
     /// How a view's field of type `want` fits the object's, of type `have`, if it does.
     /// Each with whether it is optional: a field that always is there can't be deleted.
-    pub(crate) fn view_fit(
-        &mut self,
-        (have, ho): (TyId, bool),
-        (want, wo): (TyId, bool),
-    ) -> Option<Fit> {
+    fn view_fit(&mut self, (have, ho): (TyId, bool), (want, wo): (TyId, bool)) -> Option<Fit> {
         if self.one_type(have, want) {
             return (ho == wo).then_some(match self.view_writes(have) {
                 true => Fit::Same,
@@ -379,7 +377,7 @@ impl Ctx<'_> {
 
     /// Can a view write a field of type `t` (velt_vir's `any_unboxable`)? Not one of an
     /// interface, or a union with one.
-    pub(crate) fn view_writes(&mut self, t: TyId) -> bool {
+    fn view_writes(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         if let Some(members) = self.union_members(core) {
             return members.into_iter().all(|m| self.view_writes(m));
@@ -412,7 +410,7 @@ impl Ctx<'_> {
     }
 
     /// `t` without its option.
-    pub(crate) fn view_core(&self, t: TyId) -> TyId {
+    fn view_core(&self, t: TyId) -> TyId {
         self.ty.opt_payload(t).unwrap_or(t)
     }
 

@@ -8,15 +8,15 @@
 use rustc_hash::FxHashSet;
 use velt_common::Span;
 
+use super::Fit;
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 use crate::object_copies::{holds_by, Seen};
-use crate::view_refusal::Fit;
 
 impl Ctx<'_> {
     /// Does a view's field of type `want` hold each value of the object's, of type `have`? The
     /// object types within that must fit in turn (none for the same type).
-    pub(crate) fn wide_fit(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
+    pub(super) fn wide_fit(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
         if !self.view_writes(have) {
             return None;
         }
@@ -147,7 +147,7 @@ impl Ctx<'_> {
     /// Could the program tell a copy at type `to` from the object of type `from` it is cast from: by
     /// a write to either, or to an object within, by a look at the whole object
     /// (`Views::looked`), or by code of the object's own?
-    pub(crate) fn cast_told(&mut self, from: TyId, to: TyId) -> bool {
+    pub(super) fn cast_told(&mut self, from: TyId, to: TyId) -> bool {
         let views = &self.object_impls.views;
         if views.looked.contains(&to) {
             return true;
