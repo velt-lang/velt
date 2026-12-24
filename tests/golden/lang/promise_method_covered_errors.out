@@ -10,3 +10,9 @@
 0 2
 1 false true looser
 2 false true looser
+3
+false false jammed
+false true locked
+steady
+false false broken
+true false ended
