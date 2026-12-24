@@ -78,7 +78,7 @@ fn check_param_defaults(cx: &mut Ctx, d: DefId) {
             };
             cx.generic_defaults.insert(h.span, g);
         }
-        make_apart(cx, &mut h);
+        make_apart(cx, &mut h, names.len());
         cx.fn_info_mut(d).params[i].default = Some(h);
     }
 }
@@ -140,7 +140,7 @@ pub(crate) fn default_at(
     let named = d.names.iter().cloned().zip(type_args.iter().copied());
     fcx.env.locals = named.collect();
     let mut h = fcx.expr_coerce(d.value, ty, Want::Move);
-    make_apart(cx, &mut h);
+    make_apart(cx, &mut h, caller.len());
     h
 }
 
@@ -244,7 +244,7 @@ pub(crate) fn literal_method_default(
         true => optional_default(cx, module, &[], e, ty),
         false => check_default(cx, module, &[], (fn_name, None, None), e, ty),
     };
-    make_apart(cx, &mut h);
+    make_apart(cx, &mut h, 0);
     h
 }
 
@@ -297,7 +297,7 @@ pub(crate) fn arrow_defaults(
             true => optional_default(cx, module, &[], e, ty),
             false => check_default(cx, module, &[], (&name, None, None), e, ty),
         };
-        make_apart(cx, &mut h);
+        make_apart(cx, &mut h, 0);
         cx.fn_info_mut(closure).params[i].default = Some(h);
     }
 }
@@ -472,7 +472,7 @@ fn own_iface_defaults(cx: &mut Ctx, d: DefId) {
                 true => optional_default(cx, module, &names, e, ty),
                 false => check_default(cx, module, &names, (&fname, Some(d), None), e, ty),
             };
-            make_apart(cx, &mut h);
+            make_apart(cx, &mut h, names.len());
             iface_method_mut(cx, d, slot).params[k].default = Some(h);
         }
     }
