@@ -140,6 +140,11 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(h.ty).is_some() {
             return self.narrowed_dynamic_field(object, prop, h, want);
         }
+        // What a test found of a `OneOrMore<string | null>` is of that type written out.
+        let h = match want {
+            Want::BorrowMut => h,
+            _ => self.flatten_hidden_nothings(h),
+        };
         let payload = self.present_payload(h.ty);
         let union = self.cx.union_members(payload.unwrap_or(h.ty));
         if payload.is_none() && union.is_none() && h.ty != self.cx.ty.str_ {
@@ -565,6 +570,8 @@ impl FnCx<'_, '_> {
                 None => return None,
             };
         }
+        // As its reads are ([`Self::narrowed_field`]).
+        let t = self.flat_type(t, e.span).unwrap_or(t);
         let core = self.cx.ty.core(t).unwrap_or(t);
         let token = self.field_token(e)?;
         let token = self.members_token(token, core, t);

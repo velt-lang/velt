@@ -190,6 +190,7 @@ impl FnCx<'_, '_> {
             ptys.push(ty);
         }
         let mut stmts = vec![];
+        self.flat_names(sig.params.iter().map(|p| p.name.name.as_str()), &mut stmts);
         self.cx.fn_value_depth += 1;
         self.stmts_into(&d.body.stmts, &mut stmts);
         self.cx.fn_value_depth -= 1;

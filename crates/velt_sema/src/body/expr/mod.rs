@@ -482,6 +482,8 @@ impl FnCx<'_, '_> {
     pub fn expr(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
         crate::check_work::add_expr_check();
         let outer = std::mem::take(&mut self.call_temps);
+        // What is written for a `OneOrMore<string | null>` is typed by that type written out.
+        let exp = exp.map(|t| self.flat_type(t, e.span).unwrap_or(t));
         // The standard library's own code has no such `any` (`any_fallback`).
         let node =
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));

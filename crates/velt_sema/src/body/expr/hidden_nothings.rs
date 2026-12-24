@@ -7,11 +7,17 @@
 //!
 //! Outside generic code, a value of such a type (a generic function's result, a field of a
 //! generic class) is converted to the written-out form where it is read
-//! (`flatten_hidden_nothings`), so `== null`, `??` and narrowing see every nothing it holds.
+//! (`flatten_hidden_nothings`), so `== null`, `??` and narrowing see every nothing it holds. So is
+//! one with a union as a member (`T | boolean` at `T = string | number`). A variable written with
+//! such a type (`f: OneOrMore<string | null>`, #6799) has the written-out type itself, which tests
+//! of it narrow: a declared one ([`FnCx::flat_type`]), and a parameter or a name of a pattern as
+//! a variable of the same name made from it ([`FnCx::flat_names`]).
+
+use velt_common::Span;
 
 use crate::body::places::{is_place, seen_place, set_place_mode};
-use crate::body::FnCx;
-use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, UseMode};
+use crate::body::{FnCx, LocalKind};
+use crate::hir::{self, ExprKind as H, LocalId, Nothing, PatKind as P, TyId, UseMode};
 
 impl FnCx<'_, '_> {
     /// The nothings `t` holds through members of its union (`None`: none).
@@ -145,12 +151,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Nothing `which` as a value of `exp`: its own, or a member's (`nothing_in_member`).
-    fn nothing_as(
-        &mut self,
-        which: Nothing,
-        exp: TyId,
-        span: velt_common::Span,
-    ) -> Option<hir::Expr> {
+    fn nothing_as(&mut self, which: Nothing, exp: TyId, span: Span) -> Option<hir::Expr> {
         let own = self.cx.ty.nothing_of(exp).is_some_and(|n| match which {
             Nothing::Undefined => n.has_undefined(),
             _ => n.has_null(),
@@ -165,21 +166,76 @@ impl FnCx<'_, '_> {
     /// (module docs): `T | string | undefined` at `T = number | null` becomes
     /// `number | string | null | undefined`. A place is read as a share.
     pub(crate) fn flatten_hidden_nothings(&mut self, mut h: hir::Expr) -> hir::Expr {
-        if self.hidden_nothing(h.ty).is_none() || self.cx.has_type_params(h.ty) {
+        let Some(flat) = self.flat_type(h.ty, h.span) else {
             return h;
-        }
-        let core = self.cx.ty.core(h.ty).unwrap_or(h.ty);
-        let members = self.cx.union_members(core).unwrap_or_default();
-        let own = self.cx.ty.nothing_of(h.ty);
-        let flat = self.cx.union_with(&members, own, h.span);
-        if flat == h.ty || self.cx.ty.has_error(flat) {
-            return h;
-        }
+        };
         if is_place(&h) {
             set_place_mode(&mut h, UseMode::Borrow);
         }
         match self.coerce_hidden_nothings(h, flat) {
             Ok(h) | Err(h) => h,
+        }
+    }
+
+    /// The written-out form of `t`, a union with a member that is a union or may be nothing
+    /// (module docs); `None` when it is that form, or depends on a type parameter.
+    pub(crate) fn flat_type(&mut self, t: TyId, span: Span) -> Option<TyId> {
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        self.cx.union_def(core)?;
+        let members = self.cx.union_members(core)?;
+        let nested =
+            |m: &TyId| self.cx.ty.nothing_of(*m).is_some() || self.cx.union_def(*m).is_some();
+        if !members.iter().any(nested) || self.cx.has_type_params(t) {
+            return None;
+        }
+        let own = self.cx.ty.nothing_of(t);
+        let flat = self.cx.union_with(&members, own, span);
+        (flat != t && !self.cx.ty.has_error(flat)).then_some(flat)
+    }
+
+    /// [`Self::flat_names`] of the names pattern `p` binds.
+    pub(crate) fn flat_bindings(&mut self, p: &hir::Pat, out: &mut Vec<hir::Stmt>) {
+        let name = |l: LocalId| self.f.locals[l.0 as usize].name.clone();
+        let bound = crate::ownership::derived::pat_locals(p);
+        let names: Vec<String> = bound.into_iter().map(name).collect();
+        self.flat_names(names.iter().map(String::as_str), out);
+    }
+
+    /// The names of `names` declared in this scope whose type has a written-out form, declared
+    /// again with it: the statements setting them.
+    pub(crate) fn flat_names<'n>(
+        &mut self,
+        names: impl Iterator<Item = &'n str>,
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        for name in names {
+            let scope = self.f.scopes.last().expect("ICE: no scope");
+            let Some(&l) = scope.names.get(name) else {
+                continue;
+            };
+            let def = &self.f.locals[l.0 as usize];
+            let (ty, mutable, span) = (def.ty, def.mutable, def.span);
+            let Some(flat) = self.flat_type(ty, span) else {
+                continue;
+            };
+            let read = self.mk(H::Local(l, UseMode::Borrow), ty, span);
+            let Ok(init) = self.coerce_hidden_nothings(read, flat) else {
+                continue;
+            };
+            let kind = match self.local_kind(l) {
+                LocalKind::Const => LocalKind::Const,
+                _ => LocalKind::Let,
+            };
+            let shadow = self.new_local(name, flat, mutable, span, kind);
+            let scope = self.f.scopes.last_mut().expect("ICE: no scope");
+            scope.names.insert(name.into(), shadow);
+            out.push(hir::Stmt {
+                kind: hir::StmtKind::Let {
+                    local: shadow,
+                    init: Some(init),
+                },
+                span,
+            });
         }
     }
 
@@ -191,7 +247,7 @@ impl FnCx<'_, '_> {
         word: &str,
         strict: bool,
         is_eq: bool,
-        span: velt_common::Span,
+        span: Span,
     ) -> hir::Expr {
         let b = self.cx.ty.bool_;
         let e = match (strict, word) {

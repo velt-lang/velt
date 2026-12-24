@@ -241,6 +241,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     }
     // A module `let` declared `weak` holds its target's slot (body/weak_globals.rs).
     let (ann, weak) = fcx.global_annotation(ann, module, (mutable, owner.is_some()));
+    let ann = ann.map(|t| fcx.flat_type(t, decl_span).unwrap_or(t));
     if let (Some(t), DefInfo::Global(g)) = (ann, &mut fcx.cx.info[d.0 as usize]) {
         g.ty = t;
         g.weak = weak;
@@ -662,6 +663,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             &mut stmts,
         );
     }
+    fcx.flat_names(sig_params.iter().map(|p| p.name.name.as_str()), &mut stmts);
     fcx.destructure_params(
         sig_params
             .iter()

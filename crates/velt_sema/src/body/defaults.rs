@@ -186,17 +186,17 @@ pub(crate) fn in_callee(cx: &mut Ctx, e: &ast::Expr, ty: TyId) -> bool {
 }
 
 /// The `T` of a parameter type `T | undefined` (not `T | null | undefined`, whose `!` would
-/// drop the `null` too): a default of such a parameter is applied by the function itself, to a
+/// drop the `null` too, nor one whose `T` holds a nothing in a member of its union, as a
+/// `OneOrMore<string | null>` does): a default of such a parameter is applied by the function itself, to a
 /// passed `undefined` too (`default_prologue`), and the parameter is a `T` in the body.
-pub(crate) fn undefined_only(cx: &Ctx, ty: TyId) -> Option<TyId> {
-    match cx.ty.kind(ty) {
-        crate::hir::TyKind::Option(inner, crate::hir::Nothing::Undefined)
-            if cx.ty.nothing_of(*inner).is_none() && cx.dynamic(ty).is_none() =>
-        {
-            Some(*inner)
-        }
-        _ => None,
-    }
+pub(crate) fn undefined_only(cx: &mut Ctx, ty: TyId) -> Option<TyId> {
+    let crate::hir::TyKind::Option(inner, crate::hir::Nothing::Undefined) = *cx.ty.kind(ty) else {
+        return None;
+    };
+    let members = cx.union_members(inner).unwrap_or_default();
+    let nothing = |t: &TyId| cx.ty.nothing_of(*t).is_some();
+    let held = nothing(&inner) || members.iter().any(nothing);
+    (!held && cx.dynamic(ty).is_none()).then_some(inner)
 }
 
 /// The value of an optional parameter (`p?: T`) a call leaves out: `undefined`, as in
