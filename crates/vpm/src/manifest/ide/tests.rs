@@ -27,6 +27,7 @@ fn top_level_keys_not_yet_written() {
             "description",
             "keywords",
             "entry",
+            "private",
             "registry",
             "registries",
             "dependencies",

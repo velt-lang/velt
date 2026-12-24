@@ -82,6 +82,9 @@ pub struct Manifest {
     /// [`crate::locations::DEFAULT_REGISTRY`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<String>,
+    /// `private`: `velt publish` refuses the package.
+    #[serde(skip)]
+    pub private: bool,
     /// `registries`: the registry of every package under a root, by root (the root package's
     /// apply; [`crate::Locations::for_name`]).
     #[serde(skip)]

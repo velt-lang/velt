@@ -104,6 +104,14 @@ pub const PACKAGE: &[Field] = &[
               (default `\"src/main.velt\"`).",
     },
     Field {
+        key: "private",
+        kind: Kind::Bool,
+        ty: "boolean",
+        required: false,
+        doc: "`true` for a package that must never be published: `velt publish` refuses it, \
+              whichever registry it would go to.",
+    },
+    Field {
         key: "registry",
         kind: Kind::Str,
         ty: "string",
