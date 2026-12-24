@@ -7,6 +7,7 @@
 
 import { StringBuilder } from "velt/text/string_builder";
 import { JsonKeys } from "velt/encoding/json/key_order";
+import { jsonHeld, recordHasToJSON } from "velt/encoding/json/own_hook";
 import { modifies } from "velt/lang/intrinsics/decorators";
 import {
   appendJsonBool,
@@ -23,7 +24,7 @@ import {
   writeJsonResult,
 } from "velt/encoding/json/any";
 import { beginVisit, dynamicOf, endVisit, identity, isProxy } from "velt/reflect";
-import { noInline, recordViewIs, stdUsed } from "velt/lang/intrinsics";
+import { keepsKeys, noInline, recordViewIs, stdUsed } from "velt/lang/intrinsics";
 import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
 import { Reader } from "velt/encoding/json/reader";
 import {
@@ -45,6 +46,7 @@ import {
 } from "velt/lang/hooks/json_fault";
 import { jsonValueFromReader } from "velt/encoding/json/value_ops";
 import { JsonFail, jsonFailed, jsonMissing } from "velt/encoding/json/fail";
+import { readJsonAny } from "velt/encoding/json/read_any";
 import {
   readJsonAbsent,
   readJsonBool,

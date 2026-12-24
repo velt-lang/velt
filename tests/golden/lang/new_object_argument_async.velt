@@ -1,0 +1,87 @@
+// The same argument (new_object_argument.velt) in async functions and generators: across an await and
+// a yield, and handed to a call that is awaited.
+// check: no leaks
+class Box {
+  name: string;
+  tags: string[];
+  constructor(name: string) {
+    if (name === "") {
+      throw new RangeError("empty");
+    }
+    this.name = name + "!".repeat(20);
+    this.tags = [name, name + "#".repeat(20)];
+  }
+}
+
+const kept: Box[] = [];
+const shared = new Box("kept");
+kept.push(shared);
+
+function show(s: string): void {
+  console.log(s);
+}
+
+async function later(s: string): Promise<string> {
+  await null;
+  return s + "?";
+}
+
+async function plain(n: string): Promise<void> {
+  show(new Box(n).name);
+  await null;
+  show(new Box(n).tags[1]);
+}
+
+async function awaited(n: string, m: string): Promise<string> {
+  const a = await later(new Box(n).name);
+  show(a + new Box(m).name);
+  show(await later(new Box(m).tags[0]));
+  return (await later(new Box(n).tags[1])) + new Box(m).tags.length;
+}
+
+function* names(...ns: string[]): Generator<string> {
+  for (const n of ns) {
+    show(new Box(n).tags[0]);
+    yield new Box(n).name;
+    show(new Box(n).tags[1]);
+  }
+}
+
+async function* asyncNames(...ns: string[]): AsyncGenerator<string> {
+  for (const n of ns) {
+    yield await later(new Box(n).name);
+    show(new Box(n).tags[0]);
+  }
+}
+
+async function main(): Promise<void> {
+  for (const [n, m] of [
+    ["a", "b"],
+    ["", "b"],
+    ["a", ""],
+  ]) {
+    try {
+      await plain(n);
+      console.log(await awaited(n, m));
+    } catch (e) {
+      console.log("async", e instanceof RangeError);
+    }
+  }
+  try {
+    for (const s of names("p", "q", "", "r")) {
+      show(s);
+    }
+  } catch (e) {
+    console.log("generator", e instanceof RangeError);
+  }
+  try {
+    for await (const s of asyncNames("p", "", "r")) {
+      show(s);
+    }
+  } catch (e) {
+    console.log("async generator", e instanceof RangeError);
+  }
+  console.log(kept.length, shared === kept[0]);
+}
+
+main();

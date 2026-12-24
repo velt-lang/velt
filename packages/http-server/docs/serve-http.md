@@ -53,7 +53,7 @@ async function main() {
 serveHttp<E>(opts: HttpServeOptions,
              handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E)
   : Promise<HttpServer>
-HttpServeOptions { port: number; host?; maxHeadSize?; maxHeaders?; maxBodySize?; idleTimeout?;
+HttpServeOptions { port: number; host?; maxHeadSize?; maxHeaders?; maxBodySize?; maxConnections?; idleTimeout?;
                    tls?; headersTimeout?; requestTimeout?; writeTimeout?; http2?; maxConcurrentStreams?;
                    webSocketPingInterval?; webSocketIdleTimeout? }
 ```
@@ -99,6 +99,8 @@ serves each connection; requests on one connection are answered in order.
   for each byte of data; more gets 413.
 - The handler runs once a request's head has arrived; a body it does not read is skipped before
   the connection's next request (one larger than `maxBodySize` closes the connection instead).
+- With `maxConnections` connections open, idle ones and WebSockets too, one more is closed as it is
+  accepted (Node's `server.maxConnections`; 0 lets none in). The default sets no limit.
 - A connection that waits more than `idleTimeout` milliseconds (5000, Node's `keepAliveTimeout`)
   for its next request is closed.
 - A handler that throws gets a 500 (the error is printed to stderr); one that returns without
@@ -106,8 +108,9 @@ serves each connection; requests on one connection are answered in order.
   response was being written (a streamed one) is not logged: nothing can be sent.
 - A write to a stream (`stream()`, `sse()`) whose client went away throws `ClientGoneError`
   (velt/net/http): the loop that writes ends, its `finally` runs. So does a read of a request's body
-  whose client left before its end, or did not send it in time. In a task the handler spawned the
-  error ends only that task, without a report; any other one nobody catches there ends the program.
+  whose client left before its end, did not send it in time, or sent what is no body. In a task the
+  handler spawned the error ends only that task, without a report, and so does `BodyTooLarge`; any
+  other one nobody catches there ends the program.
 - A stream may be written by a task the handler spawned (`spawn(work(await res.stream()))`), over
   HTTP/1.1 and HTTP/2, until the handler returns, which ends the body: await the task, or
   `res.signal()`. A write after that throws, wherever it is.

@@ -7,6 +7,7 @@
 // On a proxy of an array the method runs its generic algorithm through the traps
 // (`proxyArrayInvoke`); on an array it runs the same algorithm on the array.
 
+import { noteStdUse } from "velt/lang/intrinsics";
 import { Proxy } from "velt/lang/proxy";
 import { ArrayMethod, proxyArrayInvoke, proxyArrayMethod } from "velt/lang/proxy/array";
 
@@ -36,6 +37,7 @@ export function arrayMethodApply(name: string, self: any, args: any[]): any {
     // The array's own method is the same generic algorithm run on the array itself: through a
     // proxy without traps, whose reads and writes reach the array. A method returning its
     // receiver (`reverse`, `sort`) returns the array.
+    noteStdUse("proxy");
     const p = new Proxy(self, {});
     const r: any = p;
     const out = proxyArrayInvoke(p, name, args, r);

@@ -66,6 +66,12 @@ pub fn doc_for(analysis: &Analysis, def: &DefRef) -> Option<DocComment> {
     doc_at(analysis, def.span)
 }
 
+/// The doc comment of the module in `file`.
+pub fn module_doc(analysis: &Analysis, file: FileId) -> Option<DocComment> {
+    let docs = file_docs(analysis, file)?;
+    comment::module_doc(analysis.sm.get(file).text(), &docs.comments)
+}
+
 /// The doc comment of the declaration whose name is at `name`.
 pub fn doc_at(analysis: &Analysis, name: Span) -> Option<DocComment> {
     let docs = file_docs(analysis, name.file)?;
@@ -367,7 +373,8 @@ type Props = {
         let module = velt_sema::SourceModule {
             path: "main".into(),
             is_std: false,
-            is_dependency: false,
+            package: None,
+            worker_class: Default::default(),
             extra: false,
             file,
             ast,
