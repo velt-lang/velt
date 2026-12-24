@@ -1,0 +1,8 @@
+// The server tests/httpdiff/compare.mjs asks: it answers with what it read, and prints its port.
+import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+
+const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+  const body = await req.bodyText();
+  res.send(`${req.method()} ${req.path()} ${body.length}`);
+});
+console.log(server.port);

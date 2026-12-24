@@ -1,0 +1,7 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "httpdiff",
+  version: "0.0.0",
+  dependencies: { "http-server": { path: "../../packages/http-server" } },
+};

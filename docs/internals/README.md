@@ -325,8 +325,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - **Documentation tests**: every `ts` code block in the repository's own user-facing Markdown (the
   README, the docs of `packages/http-server` and `packages/web`) is compiled
   (`crates/veltc/tests/docs.rs`); the user documentation on the website checks its examples itself.
-- **Reload tests** (`tests/reload/`), **differential tests** against Node (`tests/difftest/`),
-  and **fuzzing** (`fuzz/`).
+- **Reload tests** (`tests/reload/`), **differential tests** against Node (`tests/difftest/`; the
+  HTTP server's reading of damaged requests, `tests/httpdiff/`), and **fuzzing** (`fuzz/`).
 - **Benchmarks** in `bench/`, with results in [bench/RESULTS.md](../../bench/RESULTS.md) and
   [bench/web/RESULTS.md](../../bench/web/RESULTS.md).
 - **Measuring compile time.** Count instructions retired (cachegrind in a Linux VM, or
