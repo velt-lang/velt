@@ -86,6 +86,14 @@ impl FnLower<'_, '_> {
         hooks::str_hash(self, ty::Str::arg(s)).emit(self).op()
     }
 
+    /// The hash of the string at address `s` made with `secret` (`U64`s): std's `strHashBySecret`
+    /// (std/lang/hooks/str_key.velt).
+    pub(super) fn str_hash_by_secret(&mut self, s: Operand, secret: Operand) -> Operand {
+        hooks::str_hash_by_secret(self, ty::Str::arg(s), ty::U64::arg(secret))
+            .emit(self)
+            .op()
+    }
+
     /// String `==`/`!=`: `str_eq`; `<`/…: std's `strCompare(a, b) <op> 0` (the `str_compare`
     /// hook); `+` (from `s += t`): concat.
     fn str_binop(&mut self, op: hir::BinOp, l: Operand, r: Operand, result_ty: TyId) -> Operand {

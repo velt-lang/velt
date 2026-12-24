@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, LocalId, Pat, PatKind, TyId, TyKind, UseMode};
 
+use super::array_view_index::Reach;
 use super::async_fn::BoxHold;
 use super::instance_unions::VariantAt;
 use super::operand::proj;
@@ -225,16 +226,19 @@ impl FnLower<'_, '_> {
                 };
                 let v = self.index_base(base, index, hold, frozen);
                 let arr = self.place_of(v, bty);
-                if let Some(p) = self.view_index_elem(&arr, bty, index, None, None) {
+                if let Some(p) = self.view_index_elem(&arr, bty, index, None, Reach::Read) {
                     return Operand::Copy(p);
                 }
-                let (arr, i) = self.index_content(&arr, bty, index, None, None);
+                let (arr, i) = self.index_content(&arr, bty, index, None, Reach::Read);
                 pre_i = i;
                 arr
             }
         };
         let i = pre_i.unwrap_or_else(|| self.expr(index));
         let ity = self.vty(index.ty);
+        if self.undefined_past_end(bty) {
+            return Operand::Copy(self.elem_or_undefined(&arr, bty, i, ity));
+        }
         Operand::Copy(self.elem_place_checked(&arr, bty, i, ity))
     }
 
@@ -479,7 +483,9 @@ impl FnLower<'_, '_> {
         match &e.kind {
             // A view's (or a typed proxy's) field holding an object: read once, through the
             // trap, and written into (`proxy_field_root`).
-            K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_index(e, out),
+            K::Field { .. } | K::UnwrapVariant { .. } if self.proxy_field_root(e) => {
+                self.proxy_root_index(e, out)
+            }
             K::Field { .. } if self.tuple_rest_array_indices(e, out) => {}
             K::Field { base, .. }
             | K::UnwrapSome(base, _)
@@ -519,7 +525,9 @@ impl FnLower<'_, '_> {
             K::Global(d) if self.is_static_atomic(*d) => self
                 .static_atomic(*d)
                 .unwrap_or_else(|| ice("static atomic")),
-            K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_place(e, pre),
+            K::Field { .. } | K::UnwrapVariant { .. } if self.proxy_field_root(e) => {
+                self.proxy_root_place(e, pre)
+            }
             K::Field { base, .. } if self.tuple_rest_part(base) => self.tuple_rest_place(e, pre),
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
@@ -531,10 +539,8 @@ impl FnLower<'_, '_> {
                     .then(|| self.unset_message(base, bty, *index));
                 self.note_member_use(base, bty, *index, target);
                 let bp = self.place_expr_with(base, pre);
-                if !self.captured_root(base) {
-                    self.field_target_barrier(&bp, bty, *index);
-                }
-                let fp = self.field_place(&bp, bty, *index);
+                let barrier = !self.captured_root(base);
+                let fp = self.field_target(&bp, bty, *index, barrier, target);
                 if let Some(msg) = test {
                     let fty = self.cx.member_ty(bty, *index);
                     self.test_unset(fp.clone(), fty, &msg);
@@ -550,7 +556,11 @@ impl FnLower<'_, '_> {
                 if !self.captured_root(base) {
                     self.target_barrier(&arr, bty);
                 }
-                self.index_target(&arr, bty, index, pre.pop_front(), mark, e.span)
+                let reach = match set {
+                    true => Reach::Store(mark),
+                    false => Reach::Through(mark),
+                };
+                self.index_target(&arr, bty, index, pre.pop_front(), reach, e.span)
             }
             K::UnwrapSome(inner, _) => {
                 let oty = self.sub(inner.ty);
@@ -568,7 +578,7 @@ impl FnLower<'_, '_> {
             }
             K::Downcast(inner) => {
                 let p = self.place_expr_with(inner, pre);
-                self.downcast_place(p, inner.ty)
+                self.downcast_place(p, (inner.ty, e.ty))
             }
             _ => {
                 let v = match pre.pop_front() {

@@ -29,6 +29,8 @@ mod hints;
 mod infer;
 mod inits;
 mod method_sites;
+mod one_promise;
+mod own_errors;
 mod promise_flows;
 mod promise_sites;
 mod promise_vars;

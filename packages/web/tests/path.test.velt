@@ -234,7 +234,8 @@ describe("a path's spellings over a socket", () => {
         ["/caf%C3%A9/x", "401"],
         ["/caf%c3%a9/x", "401"],
         ["/%C3%A9/x", "401"],
-        ["/é/x", "401"],
+        // Not in a request line, as in Node: the server takes visible ASCII only.
+        ["/é/x", "400"],
         ["/a!b/x", "401"],
         ["/a%21b/x", "401"],
         ["/ok/%C3%A9/p", "200"],

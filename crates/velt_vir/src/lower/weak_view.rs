@@ -38,7 +38,7 @@ impl FnLower<'_, '_> {
         self.cx.note_weak_seed(kt);
         let k = self.expr(key);
         if !self.cx.weak_object() {
-            self.cx.facts.unmet = true;
+            self.cx.facts.unmet.set();
             return None;
         }
         let any = self.cx.any_ty();
@@ -72,7 +72,7 @@ impl FnLower<'_, '_> {
     pub(super) fn weakref_deref_view(&mut self, r: Operand, t: TyId) -> Operand {
         self.cx.note_weak_object();
         if !self.cx.weak_object() {
-            self.cx.facts.unmet = true;
+            self.cx.facts.unmet.set();
             let vt = self.cx.ty(t);
             return self.zero_value(vt);
         }
