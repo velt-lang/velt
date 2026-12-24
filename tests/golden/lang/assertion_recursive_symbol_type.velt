@@ -41,3 +41,19 @@ const doc = { root: nested, kind: Group } as Doc;
 console.log(doc.root === nested, show(doc.root));
 const maybe = { mark: Text, next: first } as Chain | null;
 console.log(maybe?.next?.next === last);
+
+// Values that differ in the symbol's type alone, one level written out.
+type Loose = { root: { mark: symbol; next: Chain | null } };
+const loose: Loose = { root: { mark: Text, next: first } };
+const tight = loose as { root: Chain };
+console.log(tight.root.mark === Text, tight.root.next === first);
+const maybeTight = loose as { root: Chain } | null;
+console.log(maybeTight?.root.next === first);
+const back = tight as Loose;
+console.log(back.root.mark === Text);
+const long: { mark: symbol; next: { mark: symbol; next: Chain | null } | null } = {
+  mark: Text,
+  next: { mark: Text, next: last },
+};
+const chain = long as Chain;
+console.log(chain.next?.next === last, chain.mark === Text);

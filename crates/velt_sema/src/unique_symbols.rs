@@ -109,9 +109,11 @@ impl Ctx<'_> {
 struct Erase {
     /// A field-only interface becomes the object type of its fields, without their `readonly`.
     ifaces: bool,
-    /// The type is in an object type's field. One that holds itself (`type Tree = { kind: typeof
-    /// K; kids: Tree[] }`) is left as it is there: written out it would never end, and be no
-    /// `Tree` any more.
+    /// For a literal built at the type ([`Ctx::erase_unique_literal`]).
+    literal: bool,
+    /// The type is in an object type's field. For a literal, one that holds itself (`type Tree =
+    /// { kind: typeof K; kids: Tree[] }`) is left as it is there: written out it would never end,
+    /// and be no `Tree` any more. (Two types compared are both written out as far.)
     field: bool,
 }
 
@@ -119,6 +121,15 @@ impl Ctx<'_> {
     /// `t` with each `unique symbol` type a `symbol`, as it is once brands are erased.
     pub(crate) fn erase_unique(&mut self, t: TyId) -> TyId {
         self.erased(t, Erase::default(), 0)
+    }
+
+    /// [`Self::erase_unique`] for a literal asserted to `t`.
+    pub(crate) fn erase_unique_literal(&mut self, t: TyId) -> TyId {
+        let how = Erase {
+            literal: true,
+            ..Erase::default()
+        };
+        self.erased(t, how, 0)
     }
 
     /// Are `a` and `b`, one of them holding a brand, one type once brands are erased?
@@ -131,7 +142,7 @@ impl Ctx<'_> {
         // A field-only interface lowers as the object type of its fields.
         let how = Erase {
             ifaces: true,
-            field: false,
+            ..Erase::default()
         };
         self.erased(a, how, 0) == self.erased(b, how, 0)
     }
@@ -202,7 +213,7 @@ impl Ctx<'_> {
             return t;
         };
         let (module, anon) = (a.module, a.kind == AdtKind::Anon);
-        if how.field && self.reaches_itself(d) {
+        if how.literal && how.field && self.reaches_itself(d) {
             return t;
         }
         let ifaces = how.ifaces;

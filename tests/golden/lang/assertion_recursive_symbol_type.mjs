@@ -29,3 +29,16 @@ const doc = { root: nested, kind: Group };
 console.log(doc.root === nested, show(doc.root));
 const maybe = { mark: Text, next: first };
 console.log(maybe?.next?.next === last);
+const loose = { root: { mark: Text, next: first } };
+const tight = loose;
+console.log(tight.root.mark === Text, tight.root.next === first);
+const maybeTight = loose;
+console.log(maybeTight?.root.next === first);
+const back = tight;
+console.log(back.root.mark === Text);
+const long = {
+  mark: Text,
+  next: { mark: Text, next: last }
+};
+const chain = long;
+console.log(chain.next?.next === last, chain.mark === Text);
