@@ -68,11 +68,19 @@ impl Say for bool {
     fn say(&self) -> Said {
         Said::Num(u64::from(*self))
     }
+
+    fn other(self) -> Self {
+        !self
+    }
 }
 
 impl Say for u32 {
     fn say(&self) -> Said {
         Said::Num(u64::from(*self))
+    }
+
+    fn other(self) -> Self {
+        self + 1
     }
 }
 
@@ -147,6 +155,10 @@ impl<T: Say> Say for Option<T> {
     fn say(&self) -> Said {
         Said::List(self.iter().map(Say::say).collect())
     }
+
+    fn other(self) -> Self {
+        None
+    }
 }
 
 impl<T: Say> Say for [T] {
@@ -158,6 +170,11 @@ impl<T: Say> Say for [T] {
 impl<T: Say> Say for Vec<T> {
     fn say(&self) -> Said {
         self.as_slice().say()
+    }
+
+    fn other(mut self) -> Self {
+        self.pop();
+        self
     }
 }
 

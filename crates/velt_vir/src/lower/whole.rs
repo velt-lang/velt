@@ -59,8 +59,7 @@ macro_rules! questions {
         impl<'h> Whole<'h> {
             $(#[inline]
             pub(super) fn $fact(self) -> $fact_ty {
-                record::asked(stringify!($fact), || ().say(), || self.0.$fact.say());
-                self.0.$fact
+                record::answer(stringify!($fact), (), || self.0.$fact)
             })*
             $(#[inline]
             pub(super) fn $set(self) -> SetOf<'h, $elem> {
@@ -289,15 +288,11 @@ impl<'h, T: Eq + Hash> SetOf<'h, T> {
     where
         T: std::borrow::Borrow<Q>,
     {
-        let yes = self.1.contains(t);
-        record::asked(self.0, || t.say(), || yes.say());
-        yes
+        record::yes(self.0, || t.say(), self.1.contains(t))
     }
 
     pub(super) fn is_empty(self) -> bool {
-        let yes = self.1.is_empty();
-        record::asked(self.0, || ().say(), || yes.say());
-        yes
+        record::yes(self.0, || ().say(), self.1.is_empty())
     }
 
     #[track_caller]
@@ -324,9 +319,7 @@ impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
     }
 
     pub(super) fn is_empty(self) -> bool {
-        let yes = self.1.is_empty();
-        record::asked(self.0, || ().say(), || yes.say());
-        yes
+        record::yes(self.0, || ().say(), self.1.is_empty())
     }
 
     #[track_caller]
@@ -348,23 +341,17 @@ impl<'h, V> ImplTable<'h, V> {
     }
 
     pub(super) fn contains_key(self, imp: &u32) -> bool {
-        let yes = self.1.contains_key(imp);
-        record::asked(self.0, || Said::Imp(*imp), || yes.say());
-        yes
+        record::yes(self.0, || Said::Imp(*imp), self.1.contains_key(imp))
     }
 
     pub(super) fn is_empty(self) -> bool {
-        let yes = self.1.is_empty();
-        record::asked(self.0, || ().say(), || yes.say());
-        yes
+        record::yes(self.0, || ().say(), self.1.is_empty())
     }
 }
 
 impl<'h, T> ListOf<'h, T> {
     pub(super) fn is_empty(self) -> bool {
-        let yes = self.1.is_empty();
-        record::asked(self.0, || ().say(), || yes.say());
-        yes
+        record::yes(self.0, || ().say(), self.1.is_empty())
     }
 
     #[track_caller]
@@ -376,27 +363,21 @@ impl<'h, T> ListOf<'h, T> {
 
 impl<T: PartialEq + Say> ListOf<'_, T> {
     pub(super) fn contains(self, t: &T) -> bool {
-        let yes = self.1.contains(t);
-        record::asked(self.0, || t.say(), || yes.say());
-        yes
+        record::yes(self.0, || t.say(), self.1.contains(t))
     }
 }
 
 impl<T: Ord + Say> ListOf<'_, T> {
     /// Does a list sema sorted hold `t`?
     pub(super) fn sorted_has(self, t: &T) -> bool {
-        let yes = self.1.binary_search(t).is_ok();
-        record::asked(self.0, || t.say(), || yes.say());
-        yes
+        record::yes(self.0, || t.say(), self.1.binary_search(t).is_ok())
     }
 }
 
 impl Hooks<'_> {
     #[inline]
     pub(super) fn contains(self, index: usize) -> bool {
-        let yes = self.0.contains(index);
-        record::asked("hooks_demanded", || index.say(), || yes.say());
-        yes
+        record::yes("hooks_demanded", || index.say(), self.0.contains(index))
     }
 }
 
