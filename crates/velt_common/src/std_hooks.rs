@@ -125,7 +125,7 @@ with_outside_hooks! {
     /// https://veltlang.com/docs/reference/types/ "Numbers".
     float_index => lang_hooks_number, "floatIndex", sig((f64) -> usize), lowered;
     /// A float position argument (`xs.at(i)`, `s.slice(i)`).
-    float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize);
+    float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize), lowered;
     // number_digits.velt: numbers rounded to a number of digits, which std calls by role.
     /// `x.toExponential(digits)` (`digits` below 0: omitted; the prelude's method).
     number_to_exponential => lang_hooks_number_digits, "toExponentialText", sig((f64, i64) -> string),
@@ -451,6 +451,9 @@ with_outside_hooks! {
     /// The microtask step of an `await`: `(cx)`, the ticket; then whether its turn has come:
     /// `(ticket, cx)`.
     sched_await_tick => lang_hooks_sched, "schedAwaitTick", sig((usize) -> u64), lowered, prebuilt;
+    /// The first step of an `await Promise.all([…])` compiled in place, or the place in the queue it keeps
+    /// when an input settles before the others: `(cx, place, settled)`.
+    sched_all_tick => lang_hooks_sched, "schedAllTick", sig((usize, u64, bool) -> u64), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
     /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
     sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;
@@ -707,8 +710,12 @@ with_outside_hooks! {
     proxy_new_any => lang_hooks_proxy, "proxyNewAny", sig((move any, move any) -> any);
     /// `f.call(o)` of a class's method read through `any`: a proxy `o`'s `get` would run twice.
     proxy_call_check => lang_hooks_proxy, "proxyCallCheck", sig((&any) -> void);
-    /// `{ ...o }` of an `any` that may be a proxy: its enumerable own entries.
-    spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), move any) -> void);
+    /// `{ ...o }` of an `any` that may be a proxy: its enumerable own entries, a record's with its symbol keys.
+    spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), &any) -> void);
+    /// The member a symbol constant names, of `{ ...o }` (`record_literal.rs`).
+    spread_any_sym => lang_hooks_proxy, "spreadAnySym", sig((&mut Record(string, any), &any, &string, symbol) -> void);
+    /// The symbol keys the source of `o` has, of `{ ...o }` of an object converted from it.
+    spread_any_source => lang_hooks_proxy, "spreadAnySource", sig((&mut Record(string, any), &any) -> void);
     /// `rest_any` in a program that loads `Proxy`.
     rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
 }

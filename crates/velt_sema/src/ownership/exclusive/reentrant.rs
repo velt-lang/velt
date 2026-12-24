@@ -6,6 +6,10 @@
 //! the function that makes the closure has no part in (what else sees the variable is in a cell of
 //! it already, `crate::moves`), so the closure can still go to another thread with a value that
 //! cannot be copied.
+//!
+//! A class instance is an object of its own, so where the closure never gives the variable another
+//! value, it needs no cell (#6408): its class is counted (`Capture::counted`), which is what holds
+//! the parts of it the outer run borrowed.
 
 use std::cell::OnceCell;
 
@@ -13,7 +17,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::{Ctx, Item};
 use crate::defs::FnKind;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, PassMode, TyId, TyKind};
+use crate::hir::{
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, PassMode, TyId, TyKind,
+};
 use crate::visit_ref::{self, Visit};
 
 use super::fitting::run_by_call;
@@ -24,13 +30,21 @@ use crate::ownership::fn_values::is_fn;
 /// What an async C call keeps a pointer in (std/ffi/held_ptr.velt).
 const HELD_PTR: &str = velt_common::std_item!(ffi_held_ptr, "HeldPtr");
 
-/// The captures (`Capture::inner`) of the closures `fns` that a closure changes and that may be
-/// called again by the code it runs, by closure.
-pub(super) fn captures(
-    cx: &mut Ctx,
-    stores: &Stores,
-    fns: &[DefId],
-) -> FxHashMap<DefId, FxHashSet<LocalId>> {
+/// Captures (`Capture::inner`) by closure.
+type Captures = FxHashMap<DefId, FxHashSet<LocalId>>;
+
+/// The captures a closure changes under its own outer run.
+#[derive(Default)]
+pub(super) struct Again {
+    /// Those that get a cell of the closure's own.
+    pub cells: Captures,
+    /// The class instances that are only counted.
+    pub counted: Captures,
+}
+
+/// The captures of the closures `fns` that a closure changes and that may be called again by the
+/// code it runs.
+pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
     let mut found: Vec<(DefId, LocalId, TyId)> = vec![];
     for &d in fns {
         let info = cx.fn_info(d);
@@ -73,7 +87,7 @@ pub(super) fn captures(
         let again = other.entry(*d);
         *again.or_insert_with(|| runs(&w, vec![*d], *d)) && open_use(&w, *d, *l)
     });
-    let mut out: FxHashMap<DefId, FxHashSet<LocalId>> = FxHashMap::default();
+    let mut out = Again::default();
     if found.is_empty() {
         return out;
     }
@@ -82,7 +96,7 @@ pub(super) fn captures(
     // closure (`sync_hidden_entries`).
     found.retain(|(d, ..)| parents.contains_key(d));
     let threaded = crate::moves::async_captured(cx);
-    for (d, l, _) in found {
+    for (d, l, t) in found {
         // Runs on several threads have their own copies of it, wherever on the way in it is
         // captured by them.
         let (mut at, mut outer, mut one) = (d, l, super::super::cells::boxable_local(cx, d, l));
@@ -97,10 +111,22 @@ pub(super) fn captures(
             one &= !threaded.contains(&(at, outer));
         }
         if one {
-            out.entry(d).or_default().insert(l);
+            let to = match is_class(cx, t) && !closure_reassigns(cx, d, l, 0) {
+                true => &mut out.counted,
+                false => &mut out.cells,
+            };
+            to.entry(d).or_default().insert(l);
         }
     }
     out
+}
+
+/// Is a value of type `t` a class instance?
+fn is_class(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| a.kind == AdtKind::Class),
+        _ => false,
+    }
 }
 
 /// The program, and what its calls give the function params of its named functions.

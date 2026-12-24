@@ -18,7 +18,7 @@ impl<'m> Ctx<'m> {
         let scopes = (modules.iter())
             .map(|m| ModuleScope {
                 is_std: m.is_std,
-                is_library: m.is_std || m.is_dependency,
+                is_library: m.is_std || m.is_dependency(),
                 ..Default::default()
             })
             .collect::<Vec<_>>()
@@ -58,8 +58,6 @@ impl<'m> Ctx<'m> {
             aliases: vec![],
             marked_aliases: Default::default(),
             bad_key_sites: vec![],
-            fn_key_tests: vec![],
-            any_to_fn: false,
             extensions: vec![],
             std_known: Default::default(),
             make_std_known: false,
@@ -91,6 +89,7 @@ impl<'m> Ctx<'m> {
             any_generic_entries: FxHashMap::default(),
             key_order_seen: None,
             erase_twins: Default::default(),
+            without_readonly: Default::default(),
             readonly_widening: vec![],
             recursive: Default::default(),
             any_unknown_views: false,
@@ -151,6 +150,7 @@ impl<'m> Ctx<'m> {
             global_props: Default::default(),
             global_cycles: 0,
             fn_value_depth: 0,
+            cast_range: None,
             thread_local_uses: Vec::new(),
             typing_globals: Vec::new(),
             unions: FxHashMap::default(),
@@ -205,6 +205,7 @@ impl<'m> Ctx<'m> {
             catch_spans: Default::default(),
             written_throws_fns: Default::default(),
             literal_display: Default::default(),
+            written_literals: Default::default(),
             types_shown: Default::default(),
             iface_adapters: FxHashMap::default(),
             dyn_iface_targets: vec![],
@@ -262,6 +263,7 @@ impl<'m> Ctx<'m> {
             in_shared: vec![],
             texts_written: vec![],
             crossing_callbacks: vec![],
+            value_installs: vec![],
             ide: None,
             recovered: FxHashMap::default(),
             poisoned: FxHashSet::default(),
@@ -272,6 +274,7 @@ impl<'m> Ctx<'m> {
             subclasses: None,
             adt_defs: Default::default(),
             symbol_keys: Default::default(),
+            symbol_members: None,
             matching_context: false,
             match_walk: Default::default(),
             checking: vec![],
@@ -302,6 +305,7 @@ impl<'m> Ctx<'m> {
             source_facts: None,
             std_missed: false,
             missing_hooks: vec![],
+            write_refusals: false,
             added_props: false,
             added_hidden: vec![],
             kept_demand: None,
@@ -320,6 +324,7 @@ impl<'m> Ctx<'m> {
             any_uses: FxHashMap::default(),
             any_uses_found: FxHashMap::default(),
             late_returns: Default::default(),
+            key_bodies: Default::default(),
         }
     }
 }

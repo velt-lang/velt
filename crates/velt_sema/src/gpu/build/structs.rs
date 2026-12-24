@@ -102,6 +102,18 @@ impl Builder<'_, '_> {
             ));
             done = Err(Reported);
         }
+        // What goes from corners to pixels, or into an image: `bool` itself is told by its name.
+        let ret = self.program.funcs[func.0].ret;
+        if let Some(field) = ret.and_then(|t| self.bool_field(t)) {
+            let f = self.cx.fn_info(d);
+            let (name, at) = (hir::declared_fn_name(&f.name).to_string(), f.name_span);
+            let ty = self.cx.display(f.ret);
+            let msg = format!("`gpuCode` can't describe `{name}`, which returns a `{ty}`, whose field `{field}` is a `bool`");
+            self.cx.error(Diagnostic::error(msg, at).with_note(
+                "no `bool` goes from corners to pixels or into an image there: make it a `u32`, with 0 and 1",
+            ));
+            done = Err(Reported);
+        }
         done
     }
 
@@ -316,12 +328,4 @@ impl Builder<'_, '_> {
             _ => Ok(None),
         }
     }
-}
-
-/// The error for a call of `gpuCode` with a function that returns a struct.
-pub(in crate::gpu) fn no_struct_result(name: &str, declared: Span, at: Span) -> Diagnostic {
-    let msg = format!("`gpuCode` can't describe `{name}`, which returns a struct");
-    Diagnostic::error(msg, at)
-        .with_label(declared, "declared here")
-        .with_note("a helper it calls can: here, write the struct to an array the function takes")
 }

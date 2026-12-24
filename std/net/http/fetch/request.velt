@@ -13,7 +13,7 @@
 import { JSON } from "velt/prelude/json/json";
 import { JsonError } from "velt/prelude/json/json_error";
 import { IoError } from "velt/io/error";
-import { AbortController, AbortError, AbortSignal } from "velt/task";
+import { AbortError, AbortSignal } from "velt/task";
 import { URL } from "velt/net/url";
 import { BodyParts, bodyParts, impliedType, sourceType } from "velt/net/http/fetch/body";
 import { BodyStream } from "velt/net/http/fetch/body_stream";
@@ -267,7 +267,7 @@ export class Request {
     if (known != null) {
       return known;
     }
-    const made = new AbortController().signal;
+    const made = AbortSignal.never();
     e.idle = made;
     return made;
   }

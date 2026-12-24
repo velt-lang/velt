@@ -17,8 +17,14 @@ use crate::visit::{self, VisitMut};
 
 /// The concrete union defs whose variants are renumbered: each with the def its type is from
 /// here on (itself when only its variants of one erased payload become the first of them) and
-/// each variant's index in that def.
+/// each variant's index in that def, or [`GONE`].
 pub(crate) type Merged = FxHashMap<DefId, (DefId, Vec<u32>)>;
+
+/// The new index of a variant whose payload is nothing: the union was made with an error-set
+/// variable (`V | Error`, the reason of `Promise.all([after(1), bad(2)])`) that solving left
+/// empty. No value is of it, and a `match` drops its arm: in a union left with one member,
+/// where each variant is the whole value, the arm would take that member's values (#6385).
+const GONE: u32 = u32::MAX;
 
 /// What `plan` found: the merged defs, and every concrete union def no type is from here on
 /// (merged, of one member, or a type with error-set variables replaced by its solved type),
@@ -181,8 +187,8 @@ pub(crate) fn plan(
 /// Where each variant of the concrete unions goes once the program is erased with `cache`: to
 /// the variant of the union def its type is from then on (itself, a def it was merged into, or
 /// the solved type of one holding error-set variables) whose payload is the first with its
-/// erased type. Defs whose variants all stay put are left out, and so are unions that are one
-/// member from then on (their variants are the whole value).
+/// erased type, or [`GONE`]. Defs whose variants all stay put are left out, and so are unions that
+/// are one member from then on (their variants are the whole value), but for their gone variants.
 fn renumbering(
     ty: &mut Types,
     twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>,
@@ -194,24 +200,40 @@ fn renumbering(
     for &d in unions {
         let t = ty.intern(TyKind::Adt(d, vec![]));
         let f = erase_ty(ty, twins, cache, t);
-        let TyKind::Adt(r, args) = ty.kind(f).clone() else {
+        let Some(Def::Enum(e)) = &defs[d.0 as usize] else {
             continue;
         };
-        let (Some(Def::Enum(e)), Some(Def::Enum(re))) = (&defs[d.0 as usize], &defs[r.0 as usize])
-        else {
-            continue;
-        };
-        if !args.is_empty() || !re.is_union {
-            continue;
-        }
         let payloads = |e: &crate::hir::EnumDef, ty: &mut Types, cache: &mut FxHashMap<_, _>| {
             (e.variants.iter())
                 .map(|v| v.payload.first().map(|p| erase_ty(ty, twins, cache, *p)))
                 .collect::<Vec<_>>()
         };
-        let (mine, theirs) = (payloads(e, ty, cache), payloads(re, ty, cache));
+        let mine = payloads(e, ty, cache);
+        let never = ty.never;
+        let gone = |p: &Option<TyId>| *p == Some(never);
+        let to = match ty.kind(f) {
+            TyKind::Adt(r, args) => match &defs[r.0 as usize] {
+                Some(Def::Enum(re)) if re.is_union => Some((*r, args.is_empty(), re)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((r, plain, re)) = to else {
+            if f != never && mine.iter().any(gone) {
+                let kept = |(i, p)| if gone(p) { GONE } else { i as u32 };
+                merged.insert(d, (d, mine.iter().enumerate().map(kept).collect()));
+            }
+            continue;
+        };
+        if !plain {
+            continue;
+        }
+        let theirs = payloads(re, ty, cache);
         let perm: Option<Vec<u32>> = (mine.iter())
-            .map(|p| theirs.iter().position(|q| q == p).map(|i| i as u32))
+            .map(|p| match gone(p) {
+                true => Some(GONE),
+                false => theirs.iter().position(|q| q == p).map(|i| i as u32),
+            })
             .collect();
         let Some(perm) = perm else {
             continue;
@@ -277,19 +299,43 @@ struct Renumber<'a> {
     merged: &'a Merged,
 }
 
+impl Renumber<'_> {
+    /// Does `p` match a variant that is [`GONE`]?
+    fn gone(&self, p: &Pat) -> bool {
+        match &p.kind {
+            PatKind::Variant { def, variant, .. } => (self.merged.get(def))
+                .is_some_and(|(_, perm)| perm.get(*variant as usize) == Some(&GONE)),
+            PatKind::Or(ps) => !ps.is_empty() && ps.iter().all(|p| self.gone(p)),
+            _ => false,
+        }
+    }
+}
+
+/// The index `perm` gives `variant`; code for a gone one never runs, and names the first.
+fn at(perm: &[u32], variant: u32) -> u32 {
+    match perm[variant as usize] {
+        GONE => 0,
+        i => i,
+    }
+}
+
 impl VisitMut for Renumber<'_> {
     fn expr(&mut self, e: &mut Expr) {
         match &mut e.kind {
+            // Before the arms' patterns are renumbered: the visit goes on into them.
+            E::Match { arms, .. } if arms.iter().any(|a| !self.gone(&a.pat)) => {
+                arms.retain(|a| !self.gone(&a.pat));
+            }
             E::Variant { def, variant, .. } => {
                 if let Some((rep, perm)) = self.merged.get(def) {
-                    *variant = perm[*variant as usize];
+                    *variant = at(perm, *variant);
                     *def = *rep;
                 }
             }
             E::UnwrapVariant { expr, variant, .. } => {
                 if let TyKind::Adt(d, _) = self.ty.kind(expr.ty) {
                     if let Some((_, perm)) = self.merged.get(d) {
-                        *variant = perm[*variant as usize];
+                        *variant = at(perm, *variant);
                     }
                 }
             }
@@ -298,9 +344,14 @@ impl VisitMut for Renumber<'_> {
     }
 
     fn pat(&mut self, p: &mut Pat) {
+        if let PatKind::Or(ps) = &mut p.kind {
+            if ps.iter().any(|p| !self.gone(p)) {
+                ps.retain(|p| !self.gone(p));
+            }
+        }
         if let PatKind::Variant { def, variant, .. } = &mut p.kind {
             if let Some((rep, perm)) = self.merged.get(def) {
-                *variant = perm[*variant as usize];
+                *variant = at(perm, *variant);
                 *def = *rep;
             }
         }
