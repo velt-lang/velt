@@ -6,6 +6,7 @@ use velt_syntax::ast::{self, ExprKind as E};
 use super::ctor_objects::call_ident;
 use super::setters::synth;
 use crate::body::{FnCx, Want};
+use crate::global_this::GLOBAL_READ;
 use crate::hir::{self, TyId, TyKind};
 
 /// What the values of an operand's type are.
@@ -74,9 +75,11 @@ impl FnCx<'_, '_> {
             let tag = synth(E::Lit(ast::Lit::Str(tag.into())), span);
             binary(ast::BinaryOp::StrictEq, kind, tag)
         };
-        // `typeof v === "number" ? v : Number(v)`: a number is itself.
+        // `typeof v === "number" ? v : Number(v)`: a number is itself. The global `Number`,
+        // whatever the program names so.
+        let to_number = format!("{GLOBAL_READ}Number");
         let number = |v: &ast::Expr, kind: Kind| {
-            let read = call_ident("Number", vec![v.clone()], span);
+            let read = call_ident(&to_number, vec![v.clone()], span);
             let cond = E::Cond {
                 cond: Box::new(is(v, "number")),
                 then: Box::new(v.clone()),

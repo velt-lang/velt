@@ -62,3 +62,8 @@ console.log(after("b", "a"), after(2, "10"), after("b", 1), after(3, 2));
 let reads = 0;
 const read = (v: string | number): string | number => (reads++, v);
 console.log(read("10") < read("9"), read(10) < read("9"), reads);
+{
+  // A name of the program's own is not what compares them.
+  const Number = (x: unknown): number => (x === undefined ? 0 : -1);
+  console.log(read("5") > read(3), Number(1));
+}
