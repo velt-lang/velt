@@ -88,7 +88,7 @@ impl FnLower<'_, '_> {
         let t = self.sub(a.ty);
         let v = self.expr(a);
         let (_, desc) = self.any_parts(v, t);
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let str_ty = self.cx.str_ty();
         let want = self.vtable_addr(VtableKey::Impl(imp, str_ty));
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want)))
