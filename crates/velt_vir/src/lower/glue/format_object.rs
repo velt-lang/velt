@@ -25,14 +25,8 @@ impl FnLower<'_, '_> {
         depth: &Operand,
     ) {
         let shown = self.shown_fields(ty);
-        let anon = matches!(self.cx.kind(ty),
-            TyKind::Adt(d, _) if self.cx.adt_def(d).kind == AdtKind::Anon);
-        let void = shown
-            .iter()
-            .find(|(_, _, t)| anon && matches!(self.cx.kind(*t), TyKind::Unit));
-        if let Some((_, n, _)) = void {
-            let n = n.clone();
-            self.void_field_panic(&n);
+        for (_, n, t) in &shown {
+            self.check_void_field(n, *t);
         }
         if shown.is_empty() {
             let text = match &name {
@@ -45,10 +39,17 @@ impl FnLower<'_, '_> {
         let cut = format!("[{}]", name.as_deref().unwrap_or("Object"));
         // An object with its own key order places its separators at run time too.
         let own = self.cx.order_slot(ty).is_some();
-        let fields = |lw: &mut Self, name, child: &Operand| match own || optional.iter().any(|o| *o)
-        {
-            true => lw.format_fields_optional(buf, name, place, ty, &shown, &optional, child),
-            false => lw.format_fields(buf, name, place, ty, &shown, child),
+        let fields = |lw: &mut Self, name: Option<String>, child: &Operand| {
+            let open = name.as_ref().map(|n| format!("{n} ")).unwrap_or_default();
+            // One with keys its type lacks shows them all (extra_lists.rs).
+            lw.format_extras(buf, &open, (place, ty), child, |lw| {
+                match own || optional.iter().any(|o| *o) {
+                    true => {
+                        lw.format_fields_optional(buf, name, place, ty, &shown, &optional, child)
+                    }
+                    false => lw.format_fields(buf, name, place, ty, &shown, child),
+                }
+            });
         };
         // The depth limit and the cycle check, in std where the program has them checked: the
         // cycle check only where a live type can hold itself (velt_sema `live_constructs.rs`).
@@ -89,18 +90,6 @@ impl FnLower<'_, '_> {
         }
         self.goto(done);
         self.switch_to(done);
-    }
-
-    /// Panic: the object (of an object type) has a field that is `void` after substitution
-    /// (velt_sema `void_fields`, #1411), which keeps no value, so what the program wrote to it
-    /// (`ref: null as any`) can't be shown as Node shows it. Printing or JSON-writing it through
-    /// a generic or an `any`, or reading the field through an `any`, stops here rather than
-    /// showing `undefined`.
-    pub(in crate::lower) fn void_field_panic(&mut self, name: &str) {
-        self.panic_msg(&format!(
-            "TypeError: the field `{name}` is `void` here and keeps no value, so it can't be read \
-             or shown through a generic or an `any` yet (#1411)"
-        ));
     }
 
     /// For each of the `shown` fields: is it optional (`a?: T`), so that it shows only while

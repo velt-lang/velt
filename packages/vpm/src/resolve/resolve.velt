@@ -11,7 +11,7 @@
 // the root's that disagree, or two others the root doesn't settle, are an error naming both.
 
 import { compareUtf8, Manifest } from "registry-core";
-import { realpathSync } from "velt/fs";
+import { sameDirectory } from "../files/real";
 import { Lockfile } from "../lock/lockfile";
 import { Locations } from "../registry/locations";
 import { Unreachable } from "../registry/unreachable";
@@ -20,15 +20,22 @@ import { Candidate } from "./candidate";
 import { Provider } from "./provider";
 import { conflict, describeWant, overriddenVersion, Selected, twoSources } from "./report";
 import { Override, Resolution, ResolvedPackage, Source, Yanked } from "./resolution";
+import { StdModules } from "./std_modules";
 import { acceptsVersion, Asked, Named, sameSource, wantsOf } from "./want";
 
 /** What is selected so far, and what is still to be looked at. */
 type State = { selected: Map<string, Selected>; pending: Asked[] };
 
 /** `state` with `candidate` selected for `asked`, and its dependencies to look at. */
-function select(state: State, asked: Asked, candidate: Candidate): State {
+function select(
+  state: State,
+  asked: Asked,
+  candidate: Candidate,
+  std: StdModules,
+): State throws VpmError {
   const chain = [...asked.chain, `${asked.name} ${candidate.version.toString()}`];
-  const asks = candidate.dependencies.map(
+  const dependencies = std.without(candidate.dependencies, asked.name);
+  const asks = dependencies.map(
     (d: Named): Asked => ({
       name: d.name,
       want: d.want,
@@ -43,7 +50,7 @@ function select(state: State, asked: Asked, candidate: Candidate): State {
       name: asked.name,
       version: candidate.version,
       source: candidate.source,
-      dependencies: candidate.dependencies.map((d: Named): string => d.name),
+      dependencies: dependencies.map((d: Named): string => d.name),
     },
     by: [asked],
   });
@@ -90,7 +97,7 @@ async function solve(
     let first: VpmError | null = null;
     for (const candidate of candidates) {
       try {
-        return await solve(select({ selected, pending }, asked, candidate), provider);
+        return await solve(select({ selected, pending }, asked, candidate, provider.std), provider);
       } catch (e) {
         first = first ?? e;
       }
@@ -156,16 +163,10 @@ async function resolution(asked: Asked[], provider: Provider): Promise<Resolutio
   const warnings = [...provider.warnings];
   warnings.sort(compareUtf8);
   const rootDependencies = asked.map((r: Asked): string => r.name);
-  return { rootDependencies, packages, yanked, warnings, overrides };
-}
-
-/** Whether `a` and `b` are one directory. */
-export function sameDirectory(a: string, b: string): bool {
-  try {
-    return realpathSync(a) == realpathSync(b);
-  } catch (e) {
-    return false;
-  }
+  const inStd = [...provider.std.dropped];
+  inStd.sort(compareUtf8);
+  const unused = inStd.filter((name: string): bool => provider.std.unused.has(name));
+  return { rootDependencies, packages, yanked, warnings, overrides, inStd, unused };
 }
 
 /** Where `source` is, for messages. */
@@ -206,7 +207,8 @@ function refuseRootName(rootDir: string, name: string, found: Resolution): void 
 
 /**
  * The dependencies of the package in `rootDir` (absolute) with the manifest `manifest`. The versions of
- * `prefer`, the lockfile, go first while they fit; `target` is the build's triple, if any.
+ * `prefer`, the lockfile, go first while they fit; `target` is the build's triple, if any, and `std` the
+ * directory of the toolchain's standard library, whose modules no package replaces.
  */
 export async function resolve(
   rootDir: string,
@@ -214,12 +216,22 @@ export async function resolve(
   loc: Locations,
   prefer: Lockfile | null,
   target: string | null,
+  std: string | null = null,
 ): Promise<Resolution> throws VpmError {
   const chain = [`${manifest.name} ${manifest.version}`];
-  const asked = wantsOf(manifest, rootDir, true).map(
-    (d: Named): Asked => ({ name: d.name, want: d.want, chain, by: manifest.name, root: true }),
+  const provider = new Provider(
+    loc,
+    rootDir,
+    prefer,
+    new Map(),
+    target,
+    new StdModules(std, [manifest.name]),
   );
-  const provider = new Provider(loc, rootDir, prefer, new Map(), target);
+  const asked = provider.std
+    .without(wantsOf(manifest, rootDir, true), manifest.name)
+    .map(
+      (d: Named): Asked => ({ name: d.name, want: d.want, chain, by: manifest.name, root: true }),
+    );
   const found = await resolution(asked, provider);
   refuseRootName(rootDir, manifest.name, found);
   return found;
@@ -236,6 +248,7 @@ export async function resolveMembers(
   loc: Locations,
   prefer: Lockfile | null,
   target: string | null,
+  std: string | null = null,
 ): Promise<Resolution> throws VpmError {
   const asked: Asked[] = [];
   for (const [dir, manifest] of members) {
@@ -247,5 +260,7 @@ export async function resolveMembers(
       root: true,
     });
   }
-  return await resolution(asked, new Provider(loc, rootDir, prefer, members, target));
+  const own = asked.map((a: Asked): string => a.name);
+  const provider = new Provider(loc, rootDir, prefer, members, target, new StdModules(std, own));
+  return await resolution(asked, provider);
 }

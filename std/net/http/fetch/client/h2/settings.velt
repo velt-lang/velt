@@ -19,6 +19,7 @@ import { ClientSession } from "velt/net/http/fetch/client/h2/session";
 /// Applies the settings at `s.rbuf[at..at + length)`: false after a connection error.
 export function applySettings(s: ClientSession, at: i64, length: i64): bool {
   const b = s.rbuf;
+  let window = s.peerInitialWindow;
   for (let i = at; i < at + length; i += 6) {
     const id = ((b[i] as i64) << 8) | (b[i + 1] as i64);
     const v = readU32(b, i + 2);
@@ -31,17 +32,25 @@ export function applySettings(s: ClientSession, at: i64, length: i64): bool {
         bad(s, FLOW_CONTROL_ERROR, "SETTINGS_INITIAL_WINDOW_SIZE above 2^31-1");
         return false;
       }
-      const delta = v - s.peerInitialWindow;
-      s.peerInitialWindow = v;
-      for (const st of s.streams.values()) {
-        st.sendWindow += delta;
-      }
+      window = v;
     } else if (id == SETTINGS_MAX_FRAME_SIZE) {
       if (v < MIN_MAX_FRAME_SIZE || v > MAX_MAX_FRAME_SIZE) {
         bad(s, PROTOCOL_ERROR, "SETTINGS_MAX_FRAME_SIZE out of range");
         return false;
       }
       s.peerMaxFrame = v;
+    }
+  }
+  // Once a frame, as the server does (packages/http-server): it may set the window many times.
+  const delta = window - s.peerInitialWindow;
+  s.peerInitialWindow = window;
+  if (delta != 0) {
+    for (const st of s.streams.values()) {
+      st.sendWindow += delta;
+      if (st.sendWindow > MAX_WINDOW) {
+        bad(s, FLOW_CONTROL_ERROR, "a stream window above 2^31-1");
+        return false;
+      }
     }
   }
   s.out.settingsAck();

@@ -17,6 +17,12 @@ describe("the public registry", () => {
     for (const rest of ["", "/api/v1/json/index", "?x=1"]) {
       expect(await fails(() => ask("GET", `${DEFAULT_REGISTRY}${rest}`, {}))).toContain(REFUSED);
     }
+    for (const url of [
+      "HTTPS://Registry.VeltPM.com:443/api/v1/json/index",
+      "https://registry.veltpm.com:443",
+    ]) {
+      expect(await fails(() => ask("GET", url, {}))).toContain(REFUSED);
+    }
     for (const url of [`${DEFAULT_REGISTRY}.example/x`, `${DEFAULT_REGISTRY}:444/x`]) {
       const said = await fails(() => ask("GET", url, {}));
       expect(said).not.toContain(REFUSED);

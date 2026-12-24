@@ -3,7 +3,7 @@
 // module lock's end (sched_module.velt `dropAtExit`) drops them with the shared block.
 
 import { atomicAddress } from "velt/lang/intrinsics";
-import { addressCall3, stateDrop } from "velt/lang/intrinsics/future";
+import { addressCall3 } from "velt/lang/intrinsics/future";
 import { propsMine, setPropsMine } from "./fn_props_here";
 import { lastingRelease, lastingZeroed } from "./mem_raw";
 import * as m from "./sched_mem";
@@ -29,10 +29,9 @@ export const SNAP_IDS = new Atomic<u64>(0);
  */
 export const RELEASE_IDS = new Atomic<u64>(0);
 
-/** The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment, `drop`. */
+/** The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment. */
 const DESC_SIZE: usize = 0;
 const DESC_ALIGN: usize = 8;
-const DESC_DROP: usize = 24;
 /** A block's `ready` count once its last slot is initialized (module_blocks.velt). */
 const ALL_READY: u64 = 0xffff_ffff_ffff_ffff;
 /** The alignment of the C library's blocks (`calloc`, `lastingZeroed`). */
@@ -48,14 +47,16 @@ export function newBlock(desc: usize): usize {
 }
 
 /**
- * Drops block `p` of `desc`, initialized below `n` (only a whole block is dropped: else its values
- * are kept), and frees it.
+ * Drops block `p`, a copy of a block of the snapshot's descriptor initialized below `n` (only a
+ * whole block is dropped: else its values are kept), and frees it. The copy glue drops what it
+ * copied (`src` 0): the slots of `workers.process` modules are `main`'s, not the copy's.
  */
-export function dropBlock(desc: usize, p: usize, n: u64): void {
+export function dropBlock(p: usize, n: u64): void {
   if (n === ALL_READY) {
-    // SAFETY: the descriptor's `drop` drops the block it initialized (here, copied), once.
+    // SAFETY: the copy glue of the descriptor `p` is a block of, with `src` 0, drops the slots
+    // it copied into `p` (velt_vir `_Gmodule_copy`), once.
     unsafe {
-      stateDrop(m.ld(desc + DESC_DROP), p);
+      addressCall3(SNAP_COPY.load("relaxed") as usize, p, 0, n as usize);
     }
   }
   lastingRelease(p);
@@ -81,14 +82,14 @@ export function dropAtExit(): void {
     if (m.ld(e + isoF.E_ISO_DESC) === desc) {
       m.st(e + isoF.E_ISO_DESC, 0);
       setPropsMine(e + isoF.E_ISO_PROPS);
-      dropBlock(desc, m.ld(e + isoF.E_ISO_BLOCK), m.ld(e + isoF.E_ISO_READY) as u64);
+      dropBlock(m.ld(e + isoF.E_ISO_BLOCK), m.ld(e + isoF.E_ISO_READY) as u64);
     }
     // The worker's identities of declared functions, with their properties (fn_props_isolate.velt).
     releaseIds(e + isoF.E_ISO_IDS, e + isoF.E_ISO_PROPS);
     setPropsMine(own);
   }
   SNAP_BLOCK.store(0, "relaxed");
-  dropBlock(desc, s, SNAP_READY.load("relaxed"));
+  dropBlock(s, SNAP_READY.load("relaxed"));
   releaseIds(atomicAddress(SNAP_IDS), 0);
 }
 
