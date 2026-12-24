@@ -60,16 +60,17 @@ impl Parser<'_> {
         default: &Expr,
         before: &[Param],
     ) -> PResult<TypeExpr> {
-        let known = Known {
-            params: (before.iter())
-                .filter(|p| p.pattern.is_none() && !p.rest)
-                .map(|p| (&p.name, &p.ty))
-                .collect(),
-            untyped: (before.iter())
-                .flat_map(|p| bound_names(&p.name, p.pattern.as_ref(), p.rest))
-                .collect(),
+        let mut known = Known {
+            params: vec![],
+            bound: vec![],
             class: self.class_type.as_ref(),
         };
+        for b in before {
+            match b.pattern.is_none() && !b.rest {
+                true => known.params.push((&b.name, &b.ty)),
+                false => known.bind(&b.name, b.pattern.as_ref()),
+            }
+        }
         let found = match pattern {
             Some(p) => known.type_of_pattern(p, default),
             None => known.type_of(default),
@@ -268,51 +269,31 @@ fn out_of_order_error(d: &Expr, why: Unmovable) -> Diagnostic {
 }
 
 /// Give an arrow's untyped parameter whose default uses an earlier one (`(a: number, b = a * 2)`)
-/// the type the default tells, which the function needs to apply it. Any other untyped parameter
-/// keeps its type from the context, or from the value of its default.
+/// the type the default tells, which the function needs to apply it; so do those after it whose
+/// default is no constant, which must run in order (`check_param_defaults`). Any other
+/// untyped parameter keeps its type from the context, or from the value of its default.
 pub(super) fn type_defaults_of_earlier(params: &mut [ArrowParam]) {
-    for i in 1..params.len() {
+    let mut in_order = false;
+    for i in 0..params.len() {
         let (before, p) = params.split_at_mut(i);
         let p = &mut p[0];
-        let open = p.ty.is_none() && p.pattern.is_none() && !p.optional && !p.rest;
-        let Some(d) = p.default.as_ref().filter(|_| open) else {
+        let Some(d) = p.default.as_ref().filter(|_| !p.optional && !p.rest) else {
             continue;
         };
         let names: Vec<&str> = before.iter().map(|b| b.name.name.as_str()).collect();
-        if first_use_of(d, &names).is_some() {
-            let typed = before.iter().filter(|b| b.pattern.is_none() && !b.rest);
-            let known = Known {
-                params: typed
-                    .filter_map(|b| Some((&b.name, b.ty.as_ref()?)))
-                    .collect(),
-                untyped: (before.iter())
-                    .flat_map(|b| {
-                        let hidden = b.rest || b.ty.is_none();
-                        bound_names(&b.name, b.pattern.as_ref(), hidden)
-                    })
-                    .collect(),
-                class: None,
-            };
+        let uses = first_use_of(d, &names).is_some();
+        let open = p.ty.is_none() && p.pattern.is_none();
+        if open && (uses || in_order && !is_constant(d)) {
             let span = d.span;
-            p.ty = known.type_of(d).map(|t| TypeExpr { span, ..t });
+            let found = Known::of_arrow(before).type_of(d);
+            p.ty = found.map(|t| TypeExpr { span, ..t });
         }
+        in_order |= uses;
     }
-}
-
-/// The names a parameter binds whose types aren't known: those of its pattern, or its own when
-/// `hidden`.
-fn bound_names<'p>(name: &'p Ident, pattern: Option<&'p Pattern>, hidden: bool) -> Vec<&'p str> {
-    let mut out = vec![];
-    match pattern {
-        Some(p) => pattern_names(p, &mut out),
-        None if hidden => out.push(name.name.as_str()),
-        None => {}
-    }
-    out
 }
 
 /// The names pattern `p` binds, appended to `out`.
-fn pattern_names<'p>(p: &'p Pattern, out: &mut Vec<&'p str>) {
+pub(super) fn pattern_names<'p>(p: &'p Pattern, out: &mut Vec<&'p str>) {
     match &p.kind {
         PatternKind::Ident(id) => out.push(&id.name),
         PatternKind::Wildcard => {}

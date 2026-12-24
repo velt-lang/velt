@@ -127,7 +127,7 @@ impl Ctx<'_> {
                 let lowered = crate::call_sigs::lower(sigs, members, t.span);
                 self.resolve_type(&lowered, env)
             }
-            ast::TypeExprKind::Query(path) => self.resolve_query(t, path, env),
+            ast::TypeExprKind::Query(path) => self.resolve_named_query(t, path, env),
             ast::TypeExprKind::KeyOf(inner) => self.resolve_keyof(t, inner, env),
             ast::TypeExprKind::Weak(inner) => self.weak_misplaced(t, inner, env),
             ast::TypeExprKind::Conditional(c) => self.resolve_conditional(t, c, env),
@@ -227,6 +227,7 @@ impl Ctx<'_> {
             nothing = Some(nothing.map_or(n, |m| m.join(n)));
         }
         self.join_site_twins(&members, sites);
+        self.known_beside_alias(&mut members, env);
         let u = self.union_with(&members, nothing, t.span);
         // (`undefined | void` is `undefined`.)
         match void && !(members.is_empty() && nothing == Some(Nothing::Undefined)) {

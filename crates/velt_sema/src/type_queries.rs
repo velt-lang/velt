@@ -20,6 +20,9 @@ use crate::defs::{DefInfo, FnSource, RetSource};
 use crate::hir::{AdtKind, DefId, LitValue, TyId, TyKind};
 use crate::resolve::TyEnv;
 
+#[path = "default_queries.rs"]
+mod defaults;
+
 /// Free functions' signatures with a type query that needs a body checked (`ReturnType<typeof
 /// f>` of a function whose result is inferred) wait until collection is finished
 /// (`Ctx::bodies_ok`, `collect::sigs::fill_deferred`).
@@ -66,25 +69,16 @@ impl Ctx<'_> {
             self.err("`typeof this` is not supported yet (#936)", t.span);
             return self.ty.error;
         }
-        // The type of a parameter with only the default `x` (velt_syntax `default_types`) has no
-        // `typeof` before its path: at most the parentheses around it.
-        let inferred = head.span.lo < t.span.lo + "typeof".len() as u32;
+        // Without the word `typeof` the parser wrote it, for a parameter's default (`n = LIMIT`,
+        // `defaults`).
+        let stated = head.span.lo == t.span.lo;
         let local = self
             .query_locals
             .iter()
             .rev()
             .find(|(n, _)| *n == head.name)
             .map(|&(_, ty)| ty);
-        let (mut ty, rest) = match local {
-            // Whether a local constant's literal type widens isn't known here.
-            Some(ty) if inferred && self.widened(ty) != ty => {
-                let name = &head.name;
-                self.err(
-                    format!("cannot infer the type of a parameter from its default `{name}`; write its type"),
-                    t.span,
-                );
-                return self.ty.error;
-            }
+        let (ty, rest) = match local {
             Some(ty) => (ty, &path[1..]),
             None => {
                 // `typeof ns.sub.x`: how many names lead to the member.
@@ -111,8 +105,15 @@ impl Ctx<'_> {
                     .map(|i| i.name.as_str())
                     .collect::<Vec<_>>()
                     .join(".");
+                let member = match (item, rest) {
+                    (Some(Item::Def(d)), [m, ..]) => self.query_member(d, m, stated, t.span),
+                    _ => None,
+                };
+                if let Some(ty) = member {
+                    return self.query_rest(ty, &rest[1..], t.span);
+                }
                 let ty = match item {
-                    Some(Item::Def(d)) => self.query_def(d, &named, t.span, inferred),
+                    Some(Item::Def(d)) => self.query_def(d, &named, t.span),
                     Some(Item::Alias(_)) => {
                         self.only_a_type(&named, t.span);
                         return self.ty.error;
@@ -122,19 +123,28 @@ impl Ctx<'_> {
                         return self.ty.error;
                     }
                 };
+                let ty = match stated && rest.is_empty() {
+                    true => self.default_of_item(item, ty),
+                    false => ty,
+                };
                 (ty, rest)
             }
         };
+        self.query_rest(ty, rest, t.span)
+    }
+
+    /// The type of the fields `rest` of a value of type `ty`, one after the other.
+    fn query_rest(&mut self, mut ty: TyId, rest: &[ast::Ident], span: Span) -> TyId {
         for seg in rest {
             if ty == self.ty.error {
                 return ty;
             }
-            ty = self.query_field(ty, seg, t.span);
+            ty = self.query_field(ty, seg, span);
         }
         if let TyKind::Closure(_) = self.ty.kind(ty) {
             self.err(
                 "`typeof` of a local function value is not supported yet (#936)",
-                t.span,
+                span,
             );
             return self.ty.error;
         }
@@ -148,9 +158,8 @@ impl Ctx<'_> {
         );
     }
 
-    /// The type of the value item `d` (named `name`); `inferred`: for a parameter whose default it
-    /// is.
-    fn query_def(&mut self, d: DefId, name: &str, span: Span, inferred: bool) -> TyId {
+    /// The type of the value item `d` (named `name`).
+    pub(crate) fn query_def(&mut self, d: DefId, name: &str, span: Span) -> TyId {
         match &self.info[d.0 as usize] {
             DefInfo::Fn(_) => self.query_fn(d, name, span),
             DefInfo::Global(g) => {
@@ -172,12 +181,7 @@ impl Ctx<'_> {
                     {
                         return self.ty.f64;
                     }
-                    // It widens for such a parameter, as a `let` given `s` does.
                     return match self.lit_value_of(&lit, span) {
-                        Some(v) if inferred => {
-                            let t = self.lit_type(v);
-                            self.widened(t)
-                        }
                         Some(v) => self.lit_type(v),
                         None => self.ty.error,
                     };

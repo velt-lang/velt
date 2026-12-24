@@ -1,0 +1,7 @@
+// So does an element of a tuple (#5849).
+const o: { t: [string, i32] } = { t: ["", 0] };
+const a: any = o;
+a.t = ["a", 7];
+console.log(o.t[0], o.t[1]);
+a.t = ["a", 2.5];
+console.log(o.t[1]);

@@ -1,0 +1,57 @@
+// error: E2 (#5224): a generator's body runs when something iterates it, not where it is called,
+// so one made before the install may change the state after it.
+import { installOnWorkers } from "velt/task";
+
+let stepped = "a";
+let looped = "a";
+let spread = "a";
+let handed = "a";
+let method = "a";
+let continued = "a";
+function* steppedGen(): Generator<number> {
+  stepped = "b";
+  yield 1;
+}
+function* loopedGen(): Generator<number> {
+  looped = "b";
+  yield 1;
+}
+function* spreadGen(): Generator<number> {
+  spread = "b";
+  yield 1;
+}
+function* handedGen(): Generator<number> {
+  handed = "b";
+  yield 1;
+}
+class Source {
+  *items(): Generator<number> {
+    method = "b";
+    yield 1;
+  }
+}
+function* continuedGen(): Generator<number> {
+  yield 1;
+  continued = "b";
+  yield 2;
+}
+function drain(it: Generator<number>): void { it.next(); }
+
+async function main() {
+  const a = steppedGen();
+  const b = loopedGen();
+  const c = spreadGen();
+  const d = handedGen();
+  const e = new Source().items();
+  const f = continuedGen();
+  f.next();
+  const inst = installOnWorkers((k: string): string => `${stepped} ${looped} ${spread} ${handed} ${method} ${continued} ${k}`);
+  a.next();
+  for (const x of b) {}
+  console.log([...c].length);
+  drain(d);
+  e.next();
+  f.next();
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();
