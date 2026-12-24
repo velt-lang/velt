@@ -150,7 +150,7 @@ Two checks catch them before that:
   generator host the run's own 300 s limit (`VELT_GENERATOR_TIMEOUT`, unless set): a test whose
   heavy work has a fixed wall-clock limit (a hang guard, as in `units_goldens.rs`) may allow more
   time under it, never a test that orders events by timing. Pull requests run it 50 times per file in the
-  `test` job on Linux, from that job's build, and the changed Rust integration test files
+  `test` job on Linux (`steps` when the tests run in shards), from that job's build, and the changed Rust integration test files
   (`crates/<crate>/tests/<name>.rs`, not the sweeps of a whole corpus: `CORPUS` in
   `crates/xtask/src/repeat_rust.rs`) 20 times in a Windows job (`--rust-only`) that starts only
   for them. Run it yourself before pushing a new test that waits on a
@@ -238,7 +238,9 @@ Enforced by review, clippy and `cargo test -p veltc --test standards`:
 
 - **File size**: source files aim for fewer than 400 lines; the hard limit is 800 lines (1000 for
   test files). Past that, split by concern into a module directory (`expr/mod.rs`, `expr/call.rs`,
-  `expr/ops.rs`, …).
+  `expr/ops.rs`, …). Every pull request keeps the files it changes under the limit; only the check
+  of the whole tree allows 50 lines more, so that pull requests that pass it together don't stop a
+  train, and the next one that changes such a file splits it.
 - **One concern per module.** Name modules after what they do (`lexer`, `resolve`, `drops`,
   `abi`), never `utils`, `misc` or `helpers`. `mod.rs` and `lib.rs` hold the public surface and
   the wiring, not the bulk of the logic.
@@ -429,7 +431,8 @@ Reference the issue it resolves (`Closes #123`), and go through the self-check b
 opening it.
 
 - **CI**: every approved pull request runs the checks its changes need (as `scripts/check.sh` selects
-  them) on Linux, as three parallel jobs: lint, test and golden; a change to OS-specific code
+  them) on Linux, as three parallel jobs: lint, test and golden (the tests and the goldens in shards when
+  the change selects most of them); a change to OS-specific code
   (below) is also linted (fmt, clippy) on Windows, and on macOS when the queue checks it there,
   so `cfg(windows)`-only findings show before the queue. The test files the change adds or edits
   run many times at once under load (`cargo xtask repeat`), Rust integration test files

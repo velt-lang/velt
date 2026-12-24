@@ -128,7 +128,8 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - Class vtable entries are always class methods (sema synthesizes a forwarder `C.m` when a
   subclass overrides an interface default that `C` inherits). An `ImplDef` entry whose method has
   a vtable slot in the implementing class is a synthesized trampoline `C.<dyn m>` doing a
-  `Callee::Virtual` call.
+  `Callee::Virtual` call; its promise is a `PromiseWiden` of the call's when the interface's other
+  implementations reject with more than the class's methods.
 - `Match` in statement position has type `Unit` and arms of any type.
 - Borrow-mode pattern bindings refer into the scrutinee place; when any binding moves, the
   scrutinee place is `Move`. Partial moves: `Field { mode: Move }` / `UnwrapSome(_, Move)` out of a
@@ -208,12 +209,18 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Def::Fn`s whose `self_ty` is the extended (possibly builtin) type.
 - `Intrinsic::HoldsNull` (`holdsNull(probe)`, std only) is a constant per
   instantiation: whether the probe's type is an option once substituted, so that a generic
-  `T | null` is `T` itself. `Intrinsic::NullAs` (`nullAs<T>()`, no arguments, type
-  `T`) is that `T`'s `null`; std calls it only where `HoldsNull` is true (lowering of any other `T`
+  `T | null` is `T` itself, or a type whose values may be a view of a nothing ("A nothing in a
+  slot"; velt_vir `FnLower::holds_nothing`), as a `T | null` holds that nothing as its own. `Intrinsic::NullAs` (`nullAs<T>()`, no arguments, type `T`) is that `T`'s `null` (a view of
+  it for the second); std calls it only where `HoldsNull` is true (lowering of any other `T`
   is a run-time internal error). Lowering evaluates a condition built from `HoldsNull` with `!`,
   `&&` and `||` itself (`const_cond`): an `if` lowers only the branch taken and `&&` / `||` only
   the operand that decides, so the code of an instantiation for which the test is false is the
   code without it (std/prelude/map.velt: a `Map` whose `V` excludes null keeps its VIR).
+- `x!` of a `T | undefined` (or `| null`) of a type parameter `T` asks
+  `HoldsNull(T) || HoldsDynamic(T) && MayHoldPrimitive(T)`, a constant per instantiation: where it
+  is true (`U | undefined`, `unknown`, `any`) a missing value is `T`'s own nothing, else a stop. The
+  match is that of any other `x!`, with the constant in its last arm and in the guards of the arms
+  it adds (`param_present.rs`, #5862).
 - `Intrinsic::IsExactClass` (`isExactClass(value)`, std only, `value` of a class type `T`): is
   the object of `T` itself, not of a class that extends it? When no class of the program extends
   `T` it is a constant `true`, taken like `HoldsNull` (`const_cond`; the value is not evaluated),
@@ -584,10 +591,10 @@ to another `() => R2` keeps a rest wrapper one, of `(...args) => o(...args)`. Th
 slot of a function type calls a rest wrapper's function, or a rest entry, with every argument
 too. A program that makes a rest wrapper (or a closure with a rest entry) and tests for one gives
 rest wrappers the wrapper bit and header below with kind 2 (followed as kind 0 is), hidden
-wrappers kind 4 (followed as kind 0 is) with the entry's code after the wrapped value (`{ code, 0
+wrappers kind 4 (followed as kind 0 is; 5 for one of an `any`, followed as kind 1 is) with the entry's code after the wrapped value (`{ code, 0
 }`), and hidden arrows (and method values) kind 3 with the entry's code where a wrapper holds the
 wrapped value and their captures after it (a root for `===`), whether or not it compares function
-values; `RestOf` of a closure with an entry is `{ entry code, its environment }`. In any other
+values; `RestOf` of a closure with an entry is `{ entry code, its environment }`, the bit kept. In any other
 program no value is one, and lowering keeps only the `else` branch.
 
 In JavaScript the converted function is the same object, so a program comparing function values
@@ -709,7 +716,8 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
     returns / throws and the match is exhaustive). Case values are `Lit` patterns (inside `Some`
     on `T | null`, `None` for `case null`), `Variant { args: [Wildcard] }` (or `[]` for enums)
     for discriminants / `typeof` tags / literal members / enum members, and `Binding` + guard
-    `binding == value` for other expressions;
+    `binding == value` for other expressions, and for every case of an `any` or `unknown`
+    (`AnyStrictEq`);
   - or, when a non-empty body falls through into another, `let <case>: i64 = match (x) { case_i
     => i, _ => default index or n }` followed by `if (<case> <= i) { body_i }` per case (the last
     body unconditionally when the switch is exhaustive);
@@ -1519,8 +1527,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   it to `D` is an `AnyTo`, which lowering makes, for an `any` holding a `Record<string, any>` and
   an object type `D`, a new `D` of the record's entries (each converted as `AnyTo` converts it; a
   required field whose key the record lacks is a `TypeError` naming it, an optional one is
-  absent). `AnyTo` of an `any` holding a string to a string literal type, or a union of them,
-  checks the string's content.
+  absent). `AnyTo` of an `any` to a literal type, or a union with one, checks the string's content,
+  the number or the boolean it holds (velt_vir `lower/any_literal.rs`); a value of a literal type
+  is held as that string, number or boolean.
 - `TyOp::Inline(n)` (additive): a conditional, mapped, indexed access, `keyof` or utility type
   (`Partial`, `Required`, `Readonly`, `Pick`, `Omit`) written in a generic definition, not in an
   alias, whose evaluation needs a type parameter (`{ [K in keyof M]: Topic<M[K]> }` in a
@@ -1701,7 +1710,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `TyKind::Option(T, Nothing)`: `Nothing::Null` is `T | null`, `Nothing::Undefined` is
   `T | undefined`, and `Nothing::Both` is `T | null | undefined`. A union `A | B | undefined` is
   `Option(union, Undefined)`. `undefined` alone as a type is `Option(never, Undefined)` (its one
-  value is the nothing).
+  value is the nothing), `null` alone `Option(never, Null)`, and `null | undefined` (also what
+  `await` gives for a `Promise<void> | null`) `Option(never, Both)`.
 - `T | null | undefined` is an option of a `T | null` whose own nothing is
   `undefined`: its payload (`TyTable::payload`, what `WrapSome`, `UnwrapSome` and
   `PatKind::Some` hold) is `Option(T, Null)`, which `TyTable::intern` interns with it. A present
@@ -1809,7 +1819,22 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`ExprKind::Lit(Lit::Str(text))`), says where the value comes from: a mismatch stops with
   `TypeError: <text>: the value is not a <T> (it is <found>)` (additive; sema writes it for
   the arguments of an overload signature's adapted callback, `crate::overload_adapter`).
-  Lowering reads the text while compiling; it is never evaluated. To a `Record<string, V>`, an
+  Lowering reads the text while compiling; it is never evaluated. The second operand may
+  instead be the literal `true` (`ExprKind::Lit(Lit::Bool(true))`, additive, #5420): a number
+  converted to an integer type (one or-null, or a union with an integer member and no float
+  member, #5563) is then kept when it is such an integer and
+  otherwise stops with `TypeError: the number written through `any` doesn't fit the type <t>`,
+  as an argument passed through `any` to an integer parameter converts, instead of ToIntN (`-0`
+  is 0, where a write, `AnySet`, stops). Sema writes it for the integer arguments of `new` of a
+  class held as `any` (`Frame::keep_ints`, `body/expr/ctor_any.rs`), and std for the
+  values its array hooks store (`anyToKept`: `push`, `unshift`, `splice` through `any`).
+  An argument of a std method called through `any` converts this way where the declared
+  parameter is a type parameter (`set(key: K, value: V)` of `Map`, `add(value: T)` of `Set`,
+  #5563), and is truncated where std declares an integer (`charAt(1.5)`). `has`, `get` and
+  `delete` of `Map`, `Set`, `SortedMap` and `BTreeMap` through `any` have no
+  `TypeError`: a key that doesn't convert to the key type is not there (velt_vir
+  `lower/any_ready.rs`, `any_lookup`).
+  To a `Record<string, V>`, an
   object of another type (an object literal, a class instance, an array, a record of other
   values) gives a new record of its own enumerable entries, each converted to `V` (#1219;
   velt_vir `lower/any_to_record.rs`, the hooks `anyToRecordAny` / `anyToRecord`): a copy, as
@@ -1821,6 +1846,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `match AnyToExact(x) { Some(f) => f, None => <closure calling x through any> }`, so a
   function of exactly `T` stays the one value (identity, `Set` / `Map` keys, round trips) and
   costs no call through `any`.
+  With a struct type `T` (additive) it is a copy of the struct `x` holds, of exactly that type:
+  the test of a struct member of a union an `any` converts to, beside another member without one.
 - A union with a dynamic member is that member (`any | null`, `any | string` are `any`; an
   `unknown` likewise unless `any` is also a member). An `any | null` / `unknown | null` that
   still arises (a generic `T | null` with `T = any`: `Map.get`, `find`, `Channel.receive`, a
@@ -1905,7 +1932,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
   call in a user function throws as `throw` does and any other caller reports as uncaught. In
   another program the slots run a throwing function so that its error ends the process with
-  Node's `Uncaught …` report. The `AnyCall` slot of a string, an array, a number
+  Node's `Uncaught …` report. These errors are never a compile error: an `any` leaving for an error type
+  without one goes on as the value of that type it holds, else as uncaught (`any_error_into`), and
+  a program whose check with them has errors is checked without them, then with them off only in
+  the functions and `try` bodies the errors come from (`throws/any_call_fns.rs`, #5681). The `AnyCall` slot of a string, an array, a number
   or a boolean dispatches by name to the hook `anyStr_<name>(s, args)`,
   `anyArr_<name><T>(a, args)`, `anyNum_<name>(n, args)` and `anyBool_<name>(b, args)`
   (std/lang/hooks/any_methods.velt; the arguments packed into an `any[]`, the result an `any`),
@@ -1942,8 +1972,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   names an element by its string), of type `bool`; `x` is borrowed. Lowering evaluates `key`
   before `x`, as JavaScript does, although `x` is the first argument. It runs user code (a
   proxy's `has` trap): in `effects::runs_user_code` and `replaced_holders::glue_args`.
-  The `any` tables get slot 11 `AnyHas (data, key) -> u8` (velt_vir `lower/any_has.rs`; 0 no,
-  1 yes, 2 not supported yet) only when the program has such a test.
+  A third argument, the literal `true` (additive), says that a string key is a string: it finds no
+  member kept under a well-known symbol's name (`"[Symbol.iterator]" in x`). Without it the key
+  may be that name (std's own tests). A third argument of type `symbol` is the well-known symbol
+  whose member `key` names (`Symbol.iterator in x`): a record looks for it among its symbol keys.
+  The `any` tables get slot 11 `AnyHas (data, key, symbol) -> u8` (`symbol` null for any other
+  key; velt_vir `lower/any_has.rs`; 0 no,
+  1 yes, 2 not supported yet, 3 a member a well-known symbol names) only when the program has such
+  a test.
 - `Intrinsic::AnyDelete(x, key)` (std only, `anyDelete`) is `delete x[key]` with a
   `string` key on an `any` `x` that is not a proxy (borrowed), of type `bool`: a record's entry
   is removed (its `[RECORD_DELETE]`), an optional field made absent, a key the value does not have
@@ -2012,7 +2048,16 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `any` is `proxyNewAny(t, h)`. In a program whose own code has a `new Proxy`, `Object.keys(x)` of a
   class instance or object `x` is `IsTypedProxy(x) ? proxyKeysOf(x) : Object.keys(x)`
   (`Intrinsic::IsTypedProxy`, made by sema: a test of the pointer's tag bit, `false` for a type that
-  cannot hold a proxy) and a spread `{ ...x }` first calls `proxySpreadCheck(x)`. Reflection on a
+  cannot hold a proxy). A spread `{ ...x }` (and an object pattern's `...rest`) of such an `x` makes
+  the same test, once: `const <source> = IsTypedProxy(x) ? proxySpreadFields(x, names, taken) as T :
+  x`, an `AnyTo` of a list, which no other `AnyTo` is (velt_sema's `spread_sources.rs`). Lowering
+  gives the variable `x` itself, not counted, or an object of the proxy's entries
+  (`Glue::SpreadCopy`, spread_source.rs), and the literal reads its fields either way as those of a
+  plain object. `FieldPresent` of a required field of it says whether the proxy has the key; the
+  key order comes from the entries (`key_order::PLAN_PROXY`). A class instance's entries are a list
+  instead (`proxySpread(x, taken)`), and each field, its presence and the order are looked up in it
+  (`proxySpreadGet`, `proxySpreadHas`, `proxySpreadOrder`; `spread_proxy.rs`).
+  Reflection on a
   proxy for `JSON.stringify` (`AnyReflect`'s hook operation) gives what `[PROXY_JSON](self)`
   returns. The prelude's own dynamic operations don't set `Program::dyn_members`; a `new Proxy` or a
   `Reflect.*` call in the program's own code does, and a `Reflect.set` call counts as a write of
@@ -2327,7 +2372,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`
   to `F` makes in sema. Lowering calls the one whose result is the target when an `AnyTo` it
   makes inside another conversion (a field of an object type filled from a record or object, an
-  array view's element) meets a function of another type than `F`, if only for what it throws;
+  array view's element, a record's value, a type parameter's type at an instantiation) meets a function of another type than `F`, if only for what it throws;
   it passes the `any`, which the function takes. The glue of a write or a call through `any`
   (`AnySet`, `AnySetIndex`, `AnyCall`, `AnyApply`) converts a value to a member's or a parameter's
   type the same way (#5444): sema lists those function types too, where they are written without

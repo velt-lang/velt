@@ -28,6 +28,8 @@ pub(super) struct Tables<'a> {
     pub(super) kept: &'a FxHashMap<DefId, FxHashSet<LocalId>>,
     pub(super) generators: &'a FxHashMap<DefId, bool>,
     pub(super) nested_only: &'a FxHashSet<LocalId>,
+    /// The variables of a `for (let …)` head, pattern names too, for `Moves::per_iteration`.
+    pub(super) own_in_step: &'a FxHashSet<(DefId, LocalId)>,
     pub(super) per_iteration: &'a FxHashSet<(DefId, LocalId)>,
     pub(super) async_captured: &'a FxHashSet<(DefId, LocalId)>,
     pub(super) shared: &'a [Vec<bool>],
@@ -57,6 +59,9 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         escaping: t.escaping,
         held: input.held.clone(),
         in_step: false,
+        per_iteration: (0..f.body.locals.len())
+            .map(|l| t.own_in_step.contains(&(def, LocalId(l as u32))))
+            .collect(),
         holder: None,
         open: vec![],
         never: t.never,
@@ -81,6 +86,7 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
             false => f.captures.iter().map(|c| c.inner).collect(),
         },
         tries: vec![],
+        taken: vec![],
         late: input.late.clone(),
         capturing: false,
         late_reported: FxHashSet::default(),

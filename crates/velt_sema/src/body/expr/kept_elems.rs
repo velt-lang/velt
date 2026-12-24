@@ -95,6 +95,10 @@ impl FnCx<'_, '_> {
     /// `et`: their union when they differ only in literal types (`("ltr" | "rtl")[]` and
     /// `string[]` spread into a `string[]`), else `cur`.
     pub(super) fn join_literal_sources(&mut self, cur: TyId, et: TyId, span: Span) -> TyId {
+        // An `f32[]` and a `number[]`: numbers.
+        if self.is_f32(cur) && et == self.cx.ty.f64 {
+            return et;
+        }
         let wide = self.cx.widened(cur);
         if cur == et || cur == wide || wide != self.cx.widened(et) {
             return cur;
@@ -197,6 +201,22 @@ impl FnCx<'_, '_> {
             true => None,
             false => self.cx.literals_of(ty),
         }
+    }
+
+    /// The literal type of the plain literal `e` under an `as const`, `"b"` of `{ t: "b" as const }`
+    /// or of `{ t: "b" } as const`, where the program needs it (`crate::body::kept_literals`); else
+    /// `None`, and the literal is noted as one that could have it.
+    pub(crate) fn kept_literal(&mut self, e: &ast::Expr) -> Option<TyId> {
+        let e = strip_parens(e);
+        if !super::widening_consts::plain_lit(e) {
+            return None;
+        }
+        let v = self.cx.lit_value_of(&literal_of(e)?, e.span)?;
+        if self.cx.keeps_literals(e.span) {
+            return Some(self.cx.lit_type(v));
+        }
+        self.cx.note_kept_candidate(e.span, vec![v]);
+        None
     }
 
     /// The union of the literal types `tys`.

@@ -508,7 +508,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.dyn_held.extend(w.into_any.iter().map(|&(t, _)| t));
     for &t in &w.conversions {
         if !cx.lazy.record_conversion {
-            let holds = super::holds_string_record(cx, t, &mut FxHashSet::default());
+            let holds = super::holds_string_record_once(cx, t);
             cx.lazy.record_conversion = holds;
         }
     }
@@ -767,7 +767,7 @@ mod class_methods;
 mod roots;
 pub(super) use constructs::def_name;
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
-pub(crate) use constructs::{too_late, Assumed};
+pub(crate) use constructs::{mark_hook, too_late, Assumed};
 pub(crate) use extra_keys::has_keyed_types;
 use impls::live_impls;
 use roots::seed;

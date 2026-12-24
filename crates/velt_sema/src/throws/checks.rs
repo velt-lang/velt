@@ -88,6 +88,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
         }
         super::conventions::check_group(cx, g);
     }
+    super::slot_generators::check(cx, groups, solved);
     let mut checks = std::mem::take(&mut cx.throw_checks);
     checks.append(&mut cx.object_impls.throw_checks);
     for c in checks {
@@ -142,6 +143,8 @@ fn iface_generator(cx: &mut Ctx, d: DefId, what: &str) {
         return;
     };
     let (name_span, ret) = (cx.fn_info(d).name_span, cx.fn_info(d).ret);
+    // Calls through `any` may throw it: off in this method in the next check (`any_call_fns`).
+    cx.fn_sites.proxy_refused.insert(cx.def_spans[d.0 as usize]);
     let at = site_of(cx, d, m);
     let en = cx.display(m);
     let want = cx.with_generator_error(ret, m);
@@ -257,9 +260,17 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         let site = sites.first().copied();
         let own = own_final(cx, d);
         let stored_at = cx.fn_info(d).span;
+        let before = cx.fn_sites.added;
         let mut matched = own.is_some_and(|own| {
             cx.storing_at(stored_at, |cx| seed_sites(cx, d, used_as, own, &sites))
         });
+        // With no site of its own it goes by the type's shape. Where that adds nothing, the type
+        // takes no more in the next check either: a callback that may not throw (`Mutex.with`),
+        // whose shape another function type of the program has. An `any` of calls through `any`
+        // is then dropped, as where no type has the shape.
+        if sites.is_empty() && cx.fn_sites.added == before && Some(m) == cx.any_type() {
+            matched &= !cx.any_calls_flagged();
+        }
         // An executor that calls a function value whose set, an error-set variable, holds the
         // `any` of calls through `any`: the promise's site takes the solved set. (Any other
         // error is reported, and the program checked again without variables.)
@@ -510,6 +521,7 @@ fn closure_too_early(cx: &mut Ctx, d: DefId, m: TyId) {
 
 fn bound_violation(cx: &mut Ctx, d: DefId, m: TyId, b: &super::groups::GroupBound) {
     let allowed = super::groups::member_bound(cx, b, d);
+    cx.fn_sites.proxy_refused.insert(cx.def_spans[d.0 as usize]);
     if cx.any_call_report(cx.fn_info(d).span, m, allowed) {
         return;
     }
