@@ -167,6 +167,10 @@ impl Ctx<'_> {
             if !self.object_impls.seen.insert(t) {
                 continue;
             }
+            if let Some(members) = self.union_members(t) {
+                todo.extend(members);
+                continue;
+            }
             match self.ty.kind(t).clone() {
                 // A type whose fields never end: the program is rejected
                 // (`crate::expansive_types`). A deep type that is not one is walked to its end.
@@ -202,7 +206,10 @@ impl Ctx<'_> {
                 {
                     self.object_impls.views.classes.push(t);
                 }
+                // What std's collections hold (`cache.get(k)` of an `any`, #5879).
+                TyKind::Adt(d, a) if crate::any_iface_sites::std_def(self, d) => todo.extend(a),
                 TyKind::Array(e) | TyKind::Option(e, _) => todo.push(e),
+                TyKind::Tuple(es) => todo.extend(es),
                 TyKind::Map(k, v) => todo.extend([k, v]),
                 // A function called through `any` converts each argument to its parameter's
                 // type, as `x as T` does, and gives its result as an `any`.

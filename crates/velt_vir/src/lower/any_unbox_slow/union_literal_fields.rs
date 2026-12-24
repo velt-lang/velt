@@ -16,7 +16,8 @@ use velt_sema::hir::{Def, LitValue, TyId, TyKind};
 use crate::lower::any::{SLOT_NUMBER, TAG_NUMBER, TAG_OBJECT};
 use crate::lower::glue::VtableKey;
 use crate::lower::operand::proj;
-use crate::lower::{cint, FnLower};
+use crate::lower::types::UNION_VIEW_VARIANT;
+use crate::lower::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// The literal fields of a member, by name.
@@ -314,5 +315,13 @@ impl FnLower<'_, '_> {
         self.goto(join);
         self.switch_to(join);
         Operand::Copy(r)
+    }
+}
+
+impl Cx<'_> {
+    /// Is variant `v` of the union type `t` the one that holds its view?
+    pub(in crate::lower) fn is_view_variant(&self, t: TyId, v: u32) -> bool {
+        matches!(self.kind(t), TyKind::Adt(d, _) if (self.enum_def(d).variants.get(v as usize))
+            .is_some_and(|x| x.name == UNION_VIEW_VARIANT))
     }
 }
