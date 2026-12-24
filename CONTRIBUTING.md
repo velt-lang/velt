@@ -437,7 +437,10 @@ opening it.
   so `cfg(windows)`-only findings show before the queue. The test files the change adds or edits
   run many times at once under load (`cargo xtask repeat`), Rust integration test files
   (`crates/<crate>/tests/<name>.rs`) on Windows too. The label `ci:full` makes them check everything (add it before
-  pushing, or close and reopen the pull request). A change to velt_sema's `throws/`, the
+  pushing, or close and reopen the pull request). The goldens the change adds or edits are also
+  checked by units (`VELT_UNITS=2`, the checker as the nightly's `golden-units` runs it for every
+  golden): `VELT_UNITS=2 VELT_GOLDEN=<name> cargo test --workspace --test golden` runs one here.
+  A change to velt_sema's `throws/`, the
   site_vars test or its programs also compares every program with and without error-set
   variables (`pr-site-vars`, 4 shards, about 16 minutes), not the one in 8 the other runs
   compare. A change to velt_syntax, velt_sema, velt_vir,

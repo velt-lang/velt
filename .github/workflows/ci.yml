@@ -141,9 +141,11 @@ jobs:
           VELT_ROBUSTNESS: >-
             ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && 'full' || '' }}
           VELT_WASM_GOLDENS: ${{ matrix.part == 'test' && 'skip' || '' }}
+          # The change's own goldens are checked by units too (crates/xtask/src/check/goldens.rs).
+          UNITS_GOLDENS: ${{ matrix.part == 'golden' && steps.plan.outputs.changed_tests || '' }}
         run: >-
           cargo xtask check --part ${{ matrix.part == 'golden' && 'golden,wasm' || matrix.part }}
-          --fast --base HEAD^1
+          --fast --base HEAD^1 --units "$UNITS_GOLDENS"
           ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && '--full' || '' }}
       # The test files the change adds or edits (velt test files, goldens), 50 times each at once
       # on twice as many threads as the runner has cores beside a spinning thread per core, from
@@ -191,6 +193,8 @@ jobs:
       pr_wasm_shards: ${{ steps.plan.outputs.pr_wasm_shards }}
       pr_identity_shards: ${{ steps.plan.outputs.pr_identity_shards }}
       vir_identity_pr: ${{ steps.plan.outputs.vir_identity_pr }}
+      # The goldens and tests the change adds or edits: `pr-golden` checks the goldens by units too.
+      changed_tests: ${{ steps.plan.outputs.changed_tests }}
       zig_goldens: ${{ steps.plan.outputs.zig_goldens }}
       # `true` when the change touches the error-set code (`pr-site-vars`).
       site_vars: ${{ steps.site_vars.outputs.run }}
@@ -268,6 +272,7 @@ jobs:
       vir_identity: ${{ needs.pr-plan.outputs.vir_identity_pr }}
       zig: ${{ needs.pr-plan.outputs.zig_goldens == 'true' }}
       fast: true
+      units: ${{ needs.pr-plan.outputs.changed_tests }}
       # A failed shard leaves the other jobs running: the author sees every failure at once.
       fail-fast: false
 
