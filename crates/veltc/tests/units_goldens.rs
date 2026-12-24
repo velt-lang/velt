@@ -460,3 +460,12 @@ fn a_programs_void_members_are_the_same_beside_stds_unit() {
         "lang/in_on_function",
     ]);
 }
+
+/// The symbol constants that name the program's members (`Ctx::symbol_members`) are found with the
+/// program's code: std's check asked first, found none, and `{ ...o }` of an `any` lost them.
+#[test]
+fn a_spread_of_an_any_keeps_the_members_symbols_name() {
+    let golden = ["lang/any_spread_symbol_keys"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
+}
