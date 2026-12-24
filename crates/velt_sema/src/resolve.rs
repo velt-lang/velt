@@ -62,6 +62,7 @@ impl Ctx<'_> {
     }
 
     fn resolve_form(&mut self, t: &ast::TypeExpr, env: &TyEnv) -> TyId {
+        self.note_object_written(t);
         match &t.kind {
             ast::TypeExprKind::Void => self.ty.unit,
             // `x is T` returns a `boolean`; `asserts x is T` returns nothing (it throws instead
@@ -622,6 +623,8 @@ impl Ctx<'_> {
             self.ty.intern(TyKind::Adt(object, args))
         } else if is_iface {
             self.ty.intern(TyKind::Dyn(d, args))
+        } else if let Some(view) = self.view_type(d, &args) {
+            view
         } else {
             self.ty.intern(TyKind::Adt(d, args))
         }

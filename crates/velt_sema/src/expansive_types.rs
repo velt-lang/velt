@@ -425,3 +425,26 @@ fn callee_name(cx: &Ctx, g: DefId) -> String {
         _ => last.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::hir::TyKind;
+    use crate::types::{Types, MAX_ARG_DEPTH};
+
+    /// Whether a type argument nests too deep is found by looking at each type once per level,
+    /// not at every mention: here a type mentions the one before twice at each of 200 levels.
+    #[test]
+    fn depth_of_types_mentioned_twice() {
+        let mut ty = Types::new();
+        let mut levels = vec![ty.intern(TyKind::Bool)];
+        for i in 0..200 {
+            let t = levels[i];
+            levels.push(ty.intern(TyKind::Tuple(vec![t, t])));
+        }
+        let limit = MAX_ARG_DEPTH as usize;
+        for (depth, deep) in [(0, false), (limit - 1, false), (limit, true), (200, true)] {
+            assert_eq!(ty.args_too_deep(&[levels[depth]]), deep, "{depth} levels");
+        }
+        assert!(!ty.args_too_deep(&[]));
+    }
+}

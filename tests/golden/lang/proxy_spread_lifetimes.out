@@ -1,0 +1,40 @@
+{
+  a: 5,
+  f: [ 7 ],
+  t: 'opt',
+  o: { v: [ 1, 2 ] },
+  s: 'a string longer than one word is7'
+} keys,f,t,o,s,a
+{
+  f: [ 7 ],
+  t: '3',
+  o: { v: [ 1, 2 ] },
+  s: 'a string longer than one word is',
+  a: 5
+} keys,f,t,o,s,a
+{
+  f: [ 7 ],
+  t: 'opt',
+  o: { v: [ 1, 2 ] },
+  s: 'a string longer than one word is',
+  a: 2
+}
+{ a: 1, f: [ 7 ], t: 'opt', o: { v: [ 1, 2 ] }, s: 'z' }
+{ a: 1, f: [ 7 ], t: undefined, o: { v: [ 1, 2 ] }, s: 'z' }
+[{"f":[7],"t":"opt","o":{"v":[1,2]},"s":"a string longer than one word is","a":3},{"f":[7],"t":"opt","o":{"v":[1,2]},"s":"a string longer than one word is","a":0},{"a":7,"s":"other","o":{"v":[]}}] mid {
+  f: [ 7 ],
+  t: 'opt',
+  o: { v: [ 1, 2 ] },
+  s: 'a string longer than one word is',
+  a: 1
+} undefined
+{ a: 5, s: 'pl7', o: { v: [ 3 ] } } [{"a":3,"s":"pl","o":{"v":[3]}},{"a":0,"s":"pl","o":{"v":[3]}},{"a":7,"s":"other","o":{"v":[]}}] mid { a: 0, s: 'pl', o: { v: [ 3 ] } }
+{ a: 2, s: 'pl', o: { v: [ 3 ] } }
+{ a: 4, s: 'z', o: { v: [ 3 ] } }
+{ a: 4, s: 'z', o: { v: [ 3 ] }, t: undefined }
+{ s: 'default', f: [ 7 ], o: { v: [ 1, 2 ] }, a: 1 } { f: [ 7 ], o: { v: [ 1, 2 ] }, a: 1, s: 'later' } { t: 'dt', s: 'ds', f: [ 7 ], o: { v: [ 1, 2 ] }, a: 0 }
+[
+  'a string longer than one word is1',
+  'a string longer than one word is2'
+]
+a string longer than one word is { f: [ 7 ], o: { v: [ 1, 2 ] }, a: 1 }
