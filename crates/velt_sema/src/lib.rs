@@ -179,6 +179,7 @@ mod program;
 mod promise_copies;
 pub mod property_order;
 mod readonly;
+mod record_interfaces;
 mod record_keys;
 pub mod record_traps;
 mod recursive_aliases;
@@ -210,6 +211,7 @@ mod type_level;
 mod type_meanings;
 mod type_queries;
 mod type_reach;
+mod type_walk;
 mod typeof_generic;
 mod types;
 mod undefined_args;
@@ -253,6 +255,7 @@ pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
+pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say};
 pub use units::codec::content::{Aside, Contents};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
@@ -463,8 +466,7 @@ fn check_renaming(
         void_members_kept: voids,
         in_keys,
     } = timings::pass("source scans", || source_scans::program(modules));
-    // What a kept check's reload compares with the edited program's (`kept::probe`), which
-    // stops here.
+    // What a kept check's reload compares with the edited program's: `kept::probe` stops here.
     let facts = kept::wants_facts(input).then(|| {
         let lifted = lifted
             .as_ref()
@@ -558,8 +560,7 @@ fn check_renaming(
             cx.set_closure_groups(&c.groups);
         }
     });
-    // The rewrites' diagnostics: the program's, so not std's unit's (a unit on disk serves other
-    // programs); the app's copy of it takes them.
+    // The rewrites' diagnostics: the program's, taken by the app's copy, not by std's unit.
     let rewrite_diags = on_cx(|cx| {
         cx.diags.extend(merge_diags.iter().cloned());
         if let Some(c) = &closures {
@@ -793,8 +794,7 @@ pub(crate) use analysis::{
     analyze, analyze_after_phase, analyze_bodies, demanded, error_count, retry_sharing,
 };
 
-/// `f`, a function of one check's contexts (their modules' lifetime fixed: a closure's own
-/// parameter would get a lifetime of its own).
+/// `f`, a function of one check's contexts, with the lifetime of their modules fixed.
 fn on_cx<'m, F: Fn(&mut ctx::Ctx<'m>)>(f: F) -> F {
     f
 }

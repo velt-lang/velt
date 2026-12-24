@@ -187,6 +187,9 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
+    /// The anonymous object types std's code made whose shape the program writes too: the
+    /// program's types as well (`any_iface_sites::std_def`).
+    pub(crate) shared_shapes: rustc_hash::FxHashSet<DefId>,
     /// What `crate::readonly::erase` replaced, once it ran.
     pub erasure: Option<crate::readonly::Erasure>,
     /// The entries of generic methods called through `any` (`crate::any_defaults::method_calls`).
@@ -338,8 +341,9 @@ pub(crate) struct Ctx<'m> {
     /// unions are the spellings `union_written` prefers to a body's own types.
     pub decl_spelling: u32,
     pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
-    /// The object types and unions in those, as they are written there.
-    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, std::rc::Rc<str>>>,
+    pub(crate) open_unions: crate::recursive_unions::open_unions::OpenUnions,
+    /// The object types and unions in those, as they are written there, and the parts each has.
+    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, (std::rc::Rc<str>, u32)>>,
     pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,
     /// and its union at each list of arguments.
@@ -366,6 +370,11 @@ pub(crate) struct Ctx<'m> {
     /// Functions whose parameter defaults are checked (or being checked): they are checked on
     /// first use, since a field default or constant may call with fewer arguments.
     pub defaults_checked: FxHashSet<DefId>,
+    /// The functions whose parameter defaults are being checked, each with [`Self::adding`] then.
+    pub defaults_open: Vec<(DefId, u32)>,
+    /// How many batches of std modules are being added, one inside the other
+    /// (`body::added_bodies::check_added`).
+    pub adding: u32,
     /// Per class and vtable slot: the classes below it, deepest first, with the method each
     /// one's vtable calls there (`body::expr::virtual_defaults`).
     pub classes_below: FxHashMap<(DefId, u32), ClassesBelow>,
@@ -373,6 +382,9 @@ pub(crate) struct Ctx<'m> {
     pub fills: FxHashMap<DefId, crate::collect::fill_defaults::Fill>,
     /// What each parameter default that may throw throws, by its span (`defaults::check_default`).
     pub default_throws: FxHashMap<Span, Vec<crate::defs::ThrowSrc>>,
+    /// The parameter defaults of generic functions that hold a closure, by the span of the
+    /// checked default (`defaults::GenericDefault`).
+    pub generic_defaults: FxHashMap<Span, crate::body::defaults::GenericDefault<'m>>,
     /// Implementations of accessor interfaces for object types (`body::expr::iface_from_object`).
     pub object_impls: crate::body::expr::iface_from_object::ObjectImpls,
     /// The adapter of each `toString` / `toJSON` method glue calls through one (`crate::hooks`).
@@ -505,6 +517,8 @@ pub(crate) struct Ctx<'m> {
     /// The literals checked so far that write their keys out of declaration order
     /// (`hir::Program::literal_orders`, #1593).
     pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
+    /// `hir::Program::arrow_defaults`, made after the bodies (`any_defaults::arrows`).
+    pub arrow_defaults: Vec<(velt_common::Span, u32, DefId)>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
     pub enclosing_class: FxHashMap<DefId, DefId>,
@@ -605,6 +619,8 @@ pub(crate) struct Ctx<'m> {
     pub symbol_keys: crate::symbols::KeyNames,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).
     pub matching_context: bool,
+    /// The [`Ctx::match_ty`] being run (`crate::infer`).
+    pub(crate) match_walk: crate::infer::MatchWalk,
     /// Bodies being checked, outermost first (inferring one on it is recursion: `body::returns`).
     pub checking: Vec<DefId>,
     /// Signature comparisons waiting for inferred result types (`body::returns`).
@@ -721,6 +737,8 @@ pub(crate) struct Ctx<'m> {
     /// remembers, and those its last check found.
     pub any_uses: FxHashMap<DefId, FxHashSet<Span>>,
     pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
+    /// The `catch`es of the bodies checked again for a later `return` (`body::late_returns`).
+    pub late_returns: crate::body::late_returns::Decided,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).

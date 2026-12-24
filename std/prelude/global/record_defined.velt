@@ -1,0 +1,4 @@
+// Global, conditional (crates/velt_loader/src/globals): what a read, a write and an `in` through
+// `any` call for a record, whose properties a program that mentions one of these words may define.
+// load when std/prelude/record uses: defineProperty defineProperties
+import "velt/lang/record/defined_any";
