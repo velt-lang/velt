@@ -1,0 +1,91 @@
+const target = {
+    a: 1
+};
+const counted = new Proxy(target, {
+    get (t, k) {
+        return t[k];
+    }
+});
+console.log(counted.a);
+function show(s) {
+    const c = s.value;
+    if (!c) {
+        return "loading";
+    }
+    return c.title;
+}
+const pending = {
+    get state () {
+        return "pending";
+    },
+    get value () {
+        return null;
+    }
+};
+const ready = {
+    state: "ready",
+    value: {
+        title: "tom",
+        n: 3
+    }
+};
+console.log(show(pending), show(ready));
+const cats = [
+    null,
+    {
+        title: "felix",
+        n: 1
+    }
+];
+const none = cats[0];
+const cat = cats[1];
+const e = none;
+const f = cat;
+console.log(e === null, e === undefined, e == null, typeof e, e, `${e}`, e ?? "none", !e);
+console.log(f === null, f === undefined, f == null, typeof f, f?.n, f === cat, !f);
+let g = cat;
+g = none;
+console.log(g, !g);
+g = {
+    title: "zoe",
+    n: 2
+};
+console.log(g.title);
+console.log(none === null, none?.title);
+console.log(cat === null, cat?.title);
+function result(x) {
+    return x;
+}
+function fromAny(x) {
+    return x;
+}
+function given(x) {
+    return x ? x.title : "none";
+}
+const a = result(none);
+const b = fromAny(null);
+console.log(a ? 1 : 2, a?.title, a == null, b ? 1 : 2, b?.title, b ?? "none");
+console.log(result(cat)?.title, fromAny(cat)?.title);
+console.log(given(none), given(cat));
+const held = {
+    cat: none
+};
+const list = [
+    none,
+    cat
+];
+console.log(held.cat ? 1 : 2, list[0] ? 1 : 2, list[1]?.title);
+function back(x) {
+    const c = x;
+    return c ? c.title : "none";
+}
+const missing = undefined;
+console.log(back(undefined), back({
+    title: "ann",
+    n: 1
+}), missing ? 1 : 2);
+const field = {
+    value: undefined
+};
+const holder = field;
+console.log(holder.value ? 1 : 2, holder.value == null);

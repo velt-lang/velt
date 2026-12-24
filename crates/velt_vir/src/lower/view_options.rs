@@ -67,6 +67,19 @@ impl FnLower<'_, '_> {
         Some(self.own_value(Operand::Copy(out), ty))
     }
 
+    /// [`Self::wrap_some_view`] of the payload `v` an `any` was converted to (any.rs `any_unbox`:
+    /// the other nothing, `null` as a `T | undefined`, is a view of it), for a place nothing drops
+    /// yet; `v` where there is none.
+    pub(super) fn unboxed_some(&mut self, v: Operand, inner: TyId, ty: TyId) -> Operand {
+        match self.wrap_some_view(v.clone(), inner, ty) {
+            Some(Operand::Copy(p)) => {
+                self.take_temp(&p);
+                Operand::Copy(p)
+            }
+            some => some.unwrap_or(v),
+        }
+    }
+
     /// [`Self::wrap_some_view`] for an option with a flag: of an interface or a union, whose value
     /// `v` may hold a view of a nothing (a class's `null!` given as either).
     pub(super) fn wrap_some_nothing(

@@ -21,6 +21,10 @@
 //! | a variable with a written type, a written result type, an assignment | `undefined` | `null_place` |
 //! | a parameter of a function called by its name, with no default and not optional | `undefined` | `null_args` |
 //!
+//! In a program with proxies, where a cast between object types goes through `any`
+//! (`comparable_cast`), all this holds of a `T | null` cast to `T | undefined` too
+//! (`state.value as Cat | undefined`, #6287).
+//!
 //! After `v !== undefined` or `typeof v`, which a `null` passes, the reads of `v` as a `T` are
 //! checked too (`null_kept`); after a test a `null` fails (`if (v)`, `v != null`) they need not be.
 
@@ -64,7 +68,11 @@ impl FnCx<'_, '_> {
             return None;
         };
         // One this module made (`split_cast`).
-        if matches!(&expr.kind, ast::ExprKind::Ident(id) if id.name.starts_with(HELD)) {
+        let held = match &expr.kind {
+            ast::ExprKind::NonNull(x) => &x.kind,
+            k => k,
+        };
+        if matches!(held, ast::ExprKind::Ident(id) if id.name.starts_with(HELD)) {
             return None;
         }
         // Its errors are the cast's own check's to report.
@@ -73,7 +81,18 @@ impl FnCx<'_, '_> {
         self.cx.diags.truncate(diags);
         self.takes_null(target).then_some(())?;
         let operand = self.remembered_type(expr)?;
-        self.cx.dynamic(operand).is_some().then_some((expr, ty))
+        let null = self.cx.dynamic(operand).is_some()
+            || self.object_or_null(operand)
+                && self.viewable(self.cx.ty.core(target).unwrap_or(target));
+        null.then_some((expr, ty))
+    }
+
+    /// Is `t` a `T | null` of an object type `T`?
+    fn object_or_null(&mut self, t: TyId) -> bool {
+        self.cx.ty.nothing_of(t) == Some(Nothing::Null)
+            && !self.cx.has_type_params(t)
+            && (self.cx.ty.core(t))
+                .is_some_and(|c| self.cx.dynamic(c).is_none() && self.object_members(c).is_some())
     }
 
     /// Is `t` a `T | undefined` whose `T` holds no `null` itself?
@@ -124,6 +143,8 @@ impl FnCx<'_, '_> {
             span: operand.span,
         };
         let held = self.expr(operand, None, Want::Move);
+        // A `T | null` that is no `null` is a `T`.
+        let present = self.cx.dynamic(held.ty).is_none();
         self.hidden_local(name.clone(), held, false, out);
         let held = synth(ast::ExprKind::Ident(name), operand.span);
         let null = synth(ast::ExprKind::Lit(ast::Lit::Null), span);
@@ -135,6 +156,10 @@ impl FnCx<'_, '_> {
             },
             span,
         );
+        let held = match present {
+            true => synth(ast::ExprKind::NonNull(Box::new(held)), operand.span),
+            false => held,
+        };
         let cast = ast::ExprKind::Cast {
             expr: Box::new(held),
             ty: ty.clone(),

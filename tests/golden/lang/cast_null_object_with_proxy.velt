@@ -1,0 +1,85 @@
+// check: no leaks
+// In a program with a `Proxy`, a cast between object types is a view of the object. A `null` cast to
+// `T | undefined`, or an `undefined` to `T | null`, is still nothing (#6287).
+interface Cat {
+  title: string;
+  n: number;
+}
+type State<T> =
+  | { readonly state: "pending"; readonly value: null }
+  | { readonly state: "ready"; readonly value: T };
+
+const target: any = { a: 1 };
+const counted: any = new Proxy(target, {
+  get(t, k) {
+    return (t as any)[k];
+  },
+});
+console.log(counted.a);
+
+function show(s: State<Cat>): string {
+  const c = s.value as Cat | undefined;
+  if (!c) {
+    return "loading";
+  }
+  return c.title;
+}
+const pending: any = {
+  get state() {
+    return "pending";
+  },
+  get value() {
+    return null;
+  },
+};
+const ready: any = { state: "ready", value: { title: "tom", n: 3 } };
+console.log(show(pending as State<Cat>), show(ready as State<Cat>));
+
+const cats: (Cat | null)[] = [null, { title: "felix", n: 1 }];
+const none = cats[0];
+const cat = cats[1];
+
+// A variable holds the `null`.
+const e = none as Cat | undefined;
+const f = cat as Cat | undefined;
+console.log(e === null, e === undefined, e == null, typeof e, e, `${e}`, e ?? "none", !e);
+console.log(f === null, f === undefined, f == null, typeof f, f?.n, f === cat, !f);
+let g = cat as Cat | undefined;
+g = none as Cat | undefined;
+console.log(g, !g);
+g = { title: "zoe", n: 2 };
+console.log(g.title);
+
+// The cast itself.
+console.log((none as Cat | undefined) === null, (none as Cat | undefined)?.title);
+console.log((cat as Cat | undefined) === null, (cat as Cat | undefined)?.title);
+
+// Where it goes on as a `T | undefined`.
+function result(x: Cat | null): Cat | undefined {
+  return x as Cat | undefined;
+}
+function fromAny(x: any): Cat | undefined {
+  return x as Cat | undefined;
+}
+function given(x: Cat | undefined): string {
+  return x ? x.title : "none";
+}
+const a = result(none);
+const b = fromAny(null);
+console.log(a ? 1 : 2, a?.title, a == null, b ? 1 : 2, b?.title, b ?? "none");
+console.log(result(cat)?.title, fromAny(cat)?.title);
+console.log(given(none as Cat | undefined), given(cat as Cat | undefined));
+const held = { cat: none as Cat | undefined };
+const list: (Cat | undefined)[] = [none as Cat | undefined, cat as Cat | undefined];
+console.log(held.cat ? 1 : 2, list[0] ? 1 : 2, list[1]?.title);
+
+// The other way round.
+function back(x: Cat | undefined): string {
+  const c = x as Cat | null;
+  return c ? c.title : "none";
+}
+const missing: any = undefined;
+console.log(back(undefined), back({ title: "ann", n: 1 }), (missing as Cat | null) ? 1 : 2);
+const field: any = { value: undefined };
+const holder = field as { value: { a: number } | null };
+console.log(holder.value ? 1 : 2, holder.value == null);

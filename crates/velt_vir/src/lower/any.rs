@@ -764,7 +764,7 @@ impl FnLower<'_, '_> {
             // dropped on the `null` path too (where it was never written) and drop the value
             // a second time on this one.
             let some = match vt {
-                Ty::Ptr => v,
+                Ty::Ptr => self.unboxed_some(v, inner, ty),
                 Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
                 Ty::Agg(a) => self.rvalue_temp(
                     vt,
