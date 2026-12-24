@@ -447,6 +447,14 @@ pub const SPREAD_RESULT: &str = "<spread result>";
 /// the literal may replace it (`body/expr/held_order.rs`).
 pub const HELD_SOURCE: &str = "<held source>";
 
+/// As [`HELD_SOURCE`], of a source that stays where it is, but whose type may keep keys it lacks,
+/// which a later part of the literal may change (#6319): another name of the source where objects of
+/// the type keep none.
+pub const KEPT_SOURCE: &str = "<kept source>";
+
+/// As [`HELD_SOURCE`], of a literal with no other spread: nothing asks for the object itself.
+pub const ONLY_SOURCE: &str = "<only source>";
+
 /// A step of a [`PLAN_SOURCE`]'s path: an element of an array, at the index in a variable
 /// (`(STEP_INDEX, index in SpreadLit::sources)`).
 pub const STEP_INDEX: u32 = u32::MAX;
