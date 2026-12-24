@@ -551,6 +551,7 @@ impl FnLower<'_, '_> {
         args: &[velt_sema::hir::Expr],
         ret: velt_sema::hir::TyId,
     ) -> Operand {
+        let raw = std::mem::take(&mut self.raw_leaf);
         let ops: Vec<Operand> = args.iter().map(|a| self.expr(a)).collect();
         // `queueMicrotask` / a `then` callback's turn, and a `resolve` called later, observe
         // `await` steps (await_order.rs `OBSERVERS`, #3081).
@@ -618,8 +619,15 @@ impl FnLower<'_, '_> {
         };
         let d = self.temp(Ty::Ptr);
         self.assign(Place::local(d), Rvalue::Cast(fut, Ty::Ptr));
-        let rt = self.sub(ret);
-        self.owned_result(Some(d), rt)
+        self.leaf_promise(d, ret, raw)
+    }
+}
+
+impl super::Cx<'_> {
+    /// Is `d` one of the runtime's declarations [`FnLower::sched_extern`] calls?
+    pub(super) fn executor_extern(&self, d: velt_sema::hir::DefId) -> bool {
+        matches!(self.hir.def(d), velt_sema::hir::Def::ExternFn(x)
+            if EXTERNS.contains(&x.symbol.as_str()) && x.c.is_none())
     }
 }
 

@@ -67,7 +67,8 @@ impl Cx<'_> {
             Some(d) => self.intern(TyKind::Dyn(d, vec![])),
             None => self.any_ty(),
         };
-        self.intern(TyKind::Promise(unknown, unknown))
+        let p = self.intern(TyKind::Promise(unknown, unknown));
+        self.canon(p)
     }
 }
 
