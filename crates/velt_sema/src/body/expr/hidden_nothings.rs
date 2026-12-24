@@ -57,10 +57,16 @@ impl FnCx<'_, '_> {
                 return Err(h);
             }
         }
-        self.by_state(h, exp)
+        self.by_state(h, exp, None)
     }
 
-    fn by_state(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+    /// `h` as `exp`, each nothing and member of its own (`live`: the members it can be).
+    pub(crate) fn by_state(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+        live: Option<&[u32]>,
+    ) -> Result<hir::Expr, hir::Expr> {
         let sty = h.ty;
         let span = h.span;
         let consume = !is_place(&h) || super::union_coerce::outer_mode(&h) == Some(UseMode::Move);
@@ -89,7 +95,9 @@ impl FnCx<'_, '_> {
             None => vec![(None, core)],
         };
         let def = self.cx.union_def(core).map(|(d, _)| d);
-        for (v, m) in parts {
+        let ruled_out = |v: &Option<u32>| v.is_some_and(|v| live.is_some_and(|l| !l.contains(&v)));
+        let partial = parts.iter().any(|(v, _)| ruled_out(v));
+        for (v, m) in parts.into_iter().filter(|(v, _)| !ruled_out(v)) {
             let (sub, value) = self.member_binding(m, consume, span);
             let Ok(body) = self.try_coerce(value, exp) else {
                 return Err(h);
@@ -114,6 +122,9 @@ impl FnCx<'_, '_> {
                 guard: None,
                 body,
             });
+        }
+        if partial {
+            arms.push(self.unreachable_arm(sty, span));
         }
         let kind = H::Match {
             scrutinee: Box::new(h),

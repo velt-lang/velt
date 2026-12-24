@@ -149,9 +149,30 @@ impl FnCx<'_, '_> {
         (expected, want): (TyId, Want),
     ) -> hir::Expr {
         match self.inferred_from_arg(e, sig, slots, expected) {
+            // `id(v)`: the result has the value's own type.
+            true if self.result_names_param(sig) && self.cast_narrowed_source(e) => {
+                self.as_is_expr(e, Some(expected), want)
+            }
             true => self.generic_arg(e, expected, want),
             false => self.expr(e, Some(expected), want),
         }
+    }
+
+    /// Is parameter type `pty` a type parameter that result type `ret` mentions?
+    fn result_names_param(&self, (pty, ret): (TyId, TyId)) -> bool {
+        let mut in_ret = vec![];
+        crate::types::collect_params(&self.cx.ty, ret, &mut in_ret);
+        matches!(self.cx.ty.kind(pty), hir::TyKind::Param(k) if in_ret.contains(k))
+    }
+
+    /// Is `e` a name or a field path that only a cast assigned to it narrowed
+    /// (`cast_narrowed`)?
+    pub(crate) fn cast_narrowed_source(&mut self, e: &ast::Expr) -> bool {
+        let mut inner = e;
+        while let ast::ExprKind::Paren(x) = &inner.kind {
+            inner = x;
+        }
+        (self.narrowed_source(inner)).is_some_and(|t| self.cast_narrowed(t))
     }
 
     /// Argument `e` of a type parameter the call infers from it, as it is; a maybe-`undefined`
@@ -172,6 +193,29 @@ impl FnCx<'_, '_> {
             || std::iter::once(&self.f)
                 .chain(self.outer.iter())
                 .any(|f| !f.checked_copies.is_empty())
+    }
+
+    /// Is `e`, beside a `+` whose other operand a call may have cleared, a string
+    /// (`string_operand`), also as the result of a call (`s + f()`), which is checked for its type
+    /// and undone?
+    pub(crate) fn text_operand(&mut self, e: &ast::Expr) -> bool {
+        let mut inner = e;
+        while let ast::ExprKind::Paren(x) = &inner.kind {
+            inner = x;
+        }
+        if !matches!(
+            inner.kind,
+            ast::ExprKind::Call { .. } | ast::ExprKind::Await(_)
+        ) {
+            return self.string_operand(e);
+        }
+        let mark = super::recheck::Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let t = self.expr(inner, None, Want::Borrow).ty;
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        let p = self.cx.ty.core(t).unwrap_or(t);
+        self.cx.widened(p) == self.cx.ty.str_
     }
 
     /// `e` checked where its value is used as it is (`s += x` on a string): a narrowed name or
@@ -483,6 +527,9 @@ impl FnCx<'_, '_> {
         let Some(token) = self.existing_field_token(inner) else {
             return true;
         };
+        if self.cast_narrowed(token) {
+            return true;
+        }
         match self.token_path(token) {
             Some((root, path)) => {
                 path.iter().any(|p| p.starts_with('\0')) || self.token_global_ty(root).is_some()
@@ -578,7 +625,7 @@ impl FnCx<'_, '_> {
         self.mk(kind, m, span)
     }
 
-    /// A read of checked copy `l` that does not need its payload: the value as it is.
+    /// A read of checked copy `l` (or one `cast_narrowed`) that does not need its payload: the value as it is.
     pub(crate) fn checked_copy_read(
         &mut self,
         l: LocalId,
@@ -586,7 +633,7 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> Option<hir::Expr> {
-        if !self.is_checked_copy(l)
+        if !(self.is_checked_copy(l) || self.cast_narrowed(l))
             || !(self.is_narrowed(l) || self.allowed_members(l).is_some())
             || self.needs_payload(span, exp, want, false, self.local_ty(l))
         {

@@ -73,7 +73,15 @@ impl FnCx<'_, '_> {
             // Read (and cleared) by `type_assertion` before it checks `expr`.
             let target = self.open_element_errors(expr, ty, target);
             self.open_promise_cast = super::any_promise_cast::rejects_anything(ty);
-            return self.type_assertion(expr, (target, ty), want, span);
+            // `this.v as string | null` of a value a call may have cleared: that value.
+            let as_is = self.cx.ty.nothing_of(target).is_some() && self.cast_narrowed_source(expr);
+            let mark = self.as_is_spans.len();
+            if as_is {
+                self.mark_value(expr, true);
+            }
+            let h = self.type_assertion(expr, (target, ty), want, span);
+            self.as_is_spans.truncate(mark);
+            return h;
         }
         // An integer literal cast to an integer type is an exact integer first, so the cast
         // wraps it: `300 as u8` is `44`, `-1 as u8` is `255`.
