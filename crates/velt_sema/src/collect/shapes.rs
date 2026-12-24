@@ -457,14 +457,15 @@ pub(crate) fn is_string_enum(decl: &ast::EnumDecl) -> bool {
 fn enum_shape(cx: &mut Ctx, d: DefId) {
     let info = cx.enum_info(d).expect("ICE: enum");
     let decl = info.decl.expect("ICE: enum decl");
-    let is_string = is_string_enum(decl);
+    let is_string = super::enum_values::is_string_enum(decl);
+    let values = super::enum_values::enum_values(decl);
     let mut variants: Vec<VariantInfo> = vec![];
     let mut next = 0i64;
-    for v in &decl.variants {
+    for (v, value) in decl.variants.iter().zip(values) {
         let (disc, str_value) = if is_string {
             (variants.len() as i64, string_member(cx, v))
         } else {
-            (numeric_member(cx, v, next), None)
+            (numeric_member(cx, v, value, next), None)
         };
         if variants.iter().any(|w| w.name == v.name.name) {
             cx.err(
@@ -493,15 +494,15 @@ fn enum_shape(cx: &mut Ctx, d: DefId) {
     e.variants = variants;
 }
 
-/// Discriminant of a member of a numeric enum (`next` when it has no initializer).
-fn numeric_member(cx: &mut Ctx, v: &ast::Variant, next: i64) -> i64 {
-    match &v.discriminant {
-        Some(e) => const_int(e).unwrap_or_else(|| {
-            cx.err("enum discriminants must be integer literals", e.span);
-            next
-        }),
-        None => next,
+/// Discriminant of a member of a numeric enum with this `value` (`next` when it has none).
+fn numeric_member(cx: &mut Ctx, v: &ast::Variant, value: Option<i64>, next: i64) -> i64 {
+    if let (Some(e), None) = (&v.discriminant, value) {
+        cx.err(
+            "enum discriminants must be integers: a number, or a constant expression of numbers and the members before",
+            e.span,
+        );
     }
+    value.unwrap_or(next)
 }
 
 /// Value of a member of a string enum: every member needs a string literal initializer.
@@ -519,24 +520,16 @@ fn string_member(cx: &mut Ctx, v: &ast::Variant) -> Option<String> {
     s
 }
 
-/// `"UP"`, `("UP")`.
+/// `"UP"`, `("UP")`, `"U" + "P"`.
 pub(crate) fn const_str(e: &ast::Expr) -> Option<String> {
     match &e.kind {
         ast::ExprKind::Lit(ast::Lit::Str(s)) => Some(s.clone()),
         ast::ExprKind::Paren(x) => const_str(x),
-        _ => None,
-    }
-}
-
-/// `5`, `-3`, `(7)`.
-pub(crate) fn const_int(e: &ast::Expr) -> Option<i64> {
-    match &e.kind {
-        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => i64::try_from(*value).ok(),
-        ast::ExprKind::Unary {
-            op: ast::UnaryOp::Neg,
-            expr,
-        } => const_int(expr).map(|v| -v),
-        ast::ExprKind::Paren(x) => const_int(x),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Add,
+            lhs,
+            rhs,
+        } => Some(const_str(lhs)? + &const_str(rhs)?),
         _ => None,
     }
 }

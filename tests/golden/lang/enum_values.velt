@@ -1,0 +1,107 @@
+// An enum as a value is the object of its members, a numeric one with their names by value (#6080).
+enum Color {
+  Red = "red",
+  Green = "green",
+}
+
+console.log(Object.values(Color), Object.keys(Color));
+
+enum Hue {
+  Red = "red",
+  Green = "green",
+}
+
+const names: string[] = [Hue.Red, Hue.Green];
+console.log(names.join());
+
+function parse(s: string): Hue | undefined {
+  return Object.values(Hue).find((c) => c === s);
+}
+
+function isHue(s: string): s is Hue {
+  return (Object.values(Hue) as string[]).includes(s);
+}
+
+console.log(parse("green"), parse("x"), isHue("red"), (["red", "blue"] as string[]).filter(isHue));
+type K = keyof typeof Hue;
+const k: K = "Red";
+console.log(Hue[k], Hue["Green"]);
+
+enum N {
+  A,
+  B = 5,
+  C,
+}
+
+console.log(Object.keys(N), Object.values(N), Object.entries(N).length, N);
+for (const k in N) {
+  console.log(k);
+}
+const n: number = N.B;
+let i = 5;
+console.log(N[i], n + 1, "A" in N);
+console.log(Object.values(N).filter((v) => typeof v === "number"));
+console.log(N[0], N[5], N[N.C]);
+
+enum Perm {
+  None = 0,
+  Read = 1 << 0,
+  Write = 1 << 1,
+  Exec = 1 << 2,
+  RW = Read | Write,
+  All = ~(~0 << 3),
+}
+
+console.log(Perm.RW, Perm.All, Perm[3], Perm[Perm.Exec], Object.keys(Perm).length, Perm);
+
+const enum Lv {
+  Low = 1,
+  High = Low << 3,
+}
+
+console.log(Lv.High, Lv.Low);
+
+enum Neg {
+  A = -1,
+  B,
+}
+
+// A lower-case name, an enum in a function, more constant expressions.
+enum color {
+  red,
+  green = 7,
+}
+
+console.log(color[7], color[0], color[1], Object.values(color), color.red);
+
+function inner(n: number) {
+  enum L {
+    X = 1,
+    Y = 2,
+  }
+  enum S {
+    P = "p" + "q",
+    Q = "r",
+  }
+  const name = () => L[n];
+  return [Object.values(L).length, name(), L[L.X], Object.values(S).join(), S.P];
+}
+
+console.log(inner(2), inner(8));
+
+function other() {
+  enum L {
+    Z = 9,
+  }
+  return [Object.keys(L), L[9]];
+}
+
+console.log(other());
+
+enum More {
+  A = 2 ** 3,
+  B = -1 >>> 28,
+  C = +4,
+}
+
+console.log(Object.entries(More));
