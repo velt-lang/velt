@@ -196,8 +196,8 @@ impl FnLower<'_, '_> {
     }
 
     /// The vtable of the object `obj` of the proxiable class `cls` (proxy_typed.rs), a proxy's
-    /// its target's, whose methods run with the proxy as `this`; on to `other` for a proxy whose
-    /// target is no `cls`.
+    /// its target's, whose methods run with the proxy as `this` (of a proxy of a proxy, the last
+    /// target's, #6073); on to `other` for a proxy whose target is no `cls`.
     fn proxy_text_vtable(&mut self, obj: &Operand, cls: TyId, other: vir::BlockId) -> Operand {
         let out = Place::local(self.temp(Ty::Ptr));
         let (d, any) = match self.cx.kind(cls) {
@@ -208,12 +208,25 @@ impl FnLower<'_, '_> {
             obj,
             |lw, u| {
                 let pty = lw.cx.proxy_class_ty();
-                let target = lw.proxy_hot_place(&u, pty, 0);
+                let TyKind::Adt(pd, _) = lw.cx.kind(pty) else {
+                    ice("the `Proxy` class");
+                };
+                let at = lw.copy_to_temp(u, Ty::Ptr);
+                let (head, deeper, last) = (lw.new_block(), lw.new_block(), lw.new_block());
+                lw.goto(head);
+                lw.switch_to(head);
+                let target = lw.proxy_hot_place(&Operand::Copy(Place::local(at)), pty, 0);
+                let data = Operand::Copy(proj(&target, Proj::Field(0)));
+                let proxy = lw.instance_test(&target, any, pd);
+                lw.branch(proxy, deeper, last);
+                lw.switch_to(deeper);
+                lw.assign(Place::local(at), Rvalue::Use(data.clone()));
+                lw.goto(head);
+                lw.switch_to(last);
                 let ok = lw.instance_test(&target, any, d);
                 let own = lw.new_block();
                 lw.branch(ok, own, other);
                 lw.switch_to(own);
-                let data = Operand::Copy(proj(&target, Proj::Field(0)));
                 let vt = lw.obj_vtable(data, cls);
                 lw.assign(out.clone(), Rvalue::Use(vt));
             },
@@ -240,14 +253,19 @@ impl FnLower<'_, '_> {
         let place = Place::local(obj);
         let yes = Operand::Const(Const::Bool(true), Ty::Bool);
         let no = Operand::Const(Const::Bool(false), Ty::Bool);
-        let to_string = self.hook(ty, Hook::ToString).is_some();
+        let to_string_hook = self.hook(ty, Hook::ToString);
+        let to_string = to_string_hook.is_some();
         if let Some(m) = self.value_of(ty) {
             let (by_value, other) = (self.new_block(), self.new_block());
             self.branch(hint, by_value, other);
             self.switch_to(by_value);
+            self.proxy_text_get(obj, m, ty);
             self.push_value_of(&buf, &place, ty, m);
             self.terminate(vir::Terminator::Return(yes.clone()));
             self.switch_to(other);
+        }
+        if let Some(m) = to_string_hook {
+            self.proxy_text_get(obj, m, ty);
         }
         let wrote = match to_string {
             true => self.push_to_string(&buf, &place, ty),
