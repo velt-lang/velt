@@ -124,6 +124,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             joins: vec![],
             cancelling: false,
             proxy_routes: false,
+            held_orders: vec![],
             spread_reads: None,
             spread_vars: vec![],
             any_call_routes: false,
