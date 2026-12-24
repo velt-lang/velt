@@ -215,8 +215,8 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
         // break. Its units are at most its bytes: most strings are ruled out without reading.
         onlyText = false;
         const b = l.i;
-        if (b - i > 18 && b - i + indent + 4 > BREAK_LENGTH) {
-          const s = splitString(l.src, i, b, indent);
+        if (b - i > 18 && b - i + (indent - l.origin) + 4 > BREAK_LENGTH) {
+          const s = splitString(l.src, i, b, indent, l.origin);
           const n = strByteLen(s) as u64;
           if (n != 0) {
             sumUnits += units(l, from, i) + utf16Units(s, 0, n);
@@ -303,6 +303,14 @@ function container(l: Layout, open: u64, indent: u64): i64 {
   }
   // Node's `ctx.currentDepth`: the nesting of the container opened last.
   const level = l.level;
+  // A custom inspect's object is formatted by itself: neither its indentation nor how deep it
+  // nests counts in the value around it.
+  const own = isOwnFormat(l, open, openEnd);
+  const origin = l.origin;
+  const lastLevel = l.lastLevel;
+  if (own) {
+    l.origin = indent;
+  }
   l.lastLevel = level;
   l.level = level + 1;
   const base = l.pend.length as u64;
@@ -354,29 +362,39 @@ function container(l: Layout, open: u64, indent: u64): i64 {
     openEnd,
     closeEnd,
     indent,
-    openLen(l, open, openEnd),
+    own ? 1 : openLen(l, open, openEnd),
     units(l, open, openEnd),
     width(l, open, openEnd),
     close == 0x5d,
     l.lastLevel - level,
   );
+  if (own) {
+    l.origin = origin;
+    l.lastLevel = lastLevel;
+  }
   l.nodeBreaks = breaks(l, open, closeEnd);
   arrayTruncate(l.pend, base as usize);
   return index as i64;
 }
 
-/** Node's `braces[0].length + base.length`: the opening text without the space of a base. */
-function openLen(l: Layout, open: u64, openEnd: u64): u64 {
-  // A custom inspect's `Name ` before the brace (`Headers {`): Node formats the object after it
-  // by itself, where only the brace counts. A typed array's `Name(n) ` before the bracket is
-  // the text Node starts the array with.
+/**
+ * Is the container a custom inspect's object, its `Name ` before the brace (`Headers {`)? Node
+ * formats the object after the name by itself, where only the brace counts. A typed array's
+ * `Name(n) ` before the bracket is the text Node starts the array with.
+ */
+function isOwnFormat(l: Layout, open: u64, openEnd: u64): bool {
   const braceAt = openEnd - 1;
   const words = byte(l, braceAt) == 0x5b ? 0 : (l.atoms.length as u64);
   for (let j: u64 = 0; j + 1 < words; j += 2) {
     if (l.atoms[j + 1] == braceAt && l.atoms[j] >= open) {
-      return 1;
+      return true;
     }
   }
+  return false;
+}
+
+/** Node's `braces[0].length + base.length`: the opening text without the space of a base. */
+function openLen(l: Layout, open: u64, openEnd: u64): u64 {
   const base: u64 = startsWith(l, open, "<ref *") ? 1 : 0;
   return units(l, open, openEnd) - base;
 }

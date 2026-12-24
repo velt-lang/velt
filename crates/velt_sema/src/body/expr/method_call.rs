@@ -72,7 +72,7 @@ impl FnCx<'_, '_> {
         // `toString`) can write `b.toString(16)`. A machine-integer radix (velt/math's own
         // `toString(radix: i64)`) is `toStringRadixInt`'s. Not in std, where they call it.
         let std = self.cx.scopes[self.module].is_std;
-        let checked = args.len() == 1 && !std && !radix_literal(&args[0]);
+        let checked = args.len() == 1 && !std && !super::bigint_call::radix_literal(&args[0]);
         if prop.name == "toString" && checked && type_args.is_empty() {
             let t = self.cx.widened(recv.ty);
             if self.is_bigint(t) {
@@ -122,6 +122,15 @@ impl FnCx<'_, '_> {
             if self.any_pattern(prop, args) {
                 return self.any_pattern_call(recv, prop, args, span);
             }
+            // `s.replace(re, wrap(f))`: the function a call gives, made once, then as a variable's.
+            if let Some(at) = self.made_replacer(prop, args) {
+                return self.with_temp("<string>", recv, span, span, |lw, s| {
+                    lw.with_made_replacer(s, prop, args, at, exp, span)
+                });
+            }
+            // `s.lastIndexOf(t, p)` with a `p` that may be NaN, which is the end of the string.
+            let from_nan = self.last_index_from(prop, args);
+            let args = from_nan.as_deref().unwrap_or(args);
             // `s.replace("a", (m, offset) => …)`: a function as the replacement of a string
             // pattern is std's hook too, called with the same arguments.
             let regex = self.regex_string_call(prop, args);
@@ -783,14 +792,5 @@ impl FnCx<'_, '_> {
                 self.cx.dynamic(t),
                 Some(crate::any::Dynamic::Function | crate::any::Dynamic::Any)
             )
-    }
-}
-
-/** Is `e` an integer literal of 2 to 36, a radix `toString` always takes? */
-fn radix_literal(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Paren(inner) => radix_literal(inner),
-        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => (2..=36).contains(value),
-        _ => false,
     }
 }
