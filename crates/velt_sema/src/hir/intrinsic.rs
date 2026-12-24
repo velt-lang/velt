@@ -733,7 +733,8 @@ pub enum Intrinsic {
     IsTypedProxy,
     KeptKey, // `(x: borrow T, k: string, else?: bool) -> bool`: is `k` one of them, else `else`?
     /// `(x: borrow mut T, i: integer literal...)`, after the fields of the spread literal `x` that are
-    /// set after it: each field `i` that a key of a source is the value of is given it (#5360).
+    /// set after it, one that takes kept keys (#5360): the object is given them where the literal is
+    /// `SpreadLit::quiet`, and each field `i` that such a key is the value of its value.
     SpreadClaims,
     KeepsKeys, // `(x: borrow T) -> bool` (`keepsKeys`): has object `x` keys `T` lacks (#5360)?
     /// `(x: borrow T) -> u64`: the identity of the value `x` (velt/reflect `identity`): the address
