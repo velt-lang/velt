@@ -74,7 +74,7 @@ export function appCopy(env: usize): bool {
 
 /** The number of a snapshot of module state, taken now: changes made before are in it. */
 export function taken(): u64 {
-  return TAKEN.fetchAdd(1, "acq_rel") + 1;
+  return TAKEN.add(1, "acqrel") + 1;
 }
 
 /** The worker's copy made next, one at a time, comes from snapshot number `n`. */
