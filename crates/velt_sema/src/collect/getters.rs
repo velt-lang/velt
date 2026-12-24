@@ -237,10 +237,10 @@ pub(super) fn field_setter_converted(
     from: TyId,
 ) -> Option<DefId> {
     let option = cx.ty.opt_payload(from) == Some(ty);
+    let (any, impl_index) = (cx.any_type()?, cx.any_impl()?);
     if !option && cx.dynamic(from).is_none() {
         return None;
     }
-    let (any, impl_index) = (cx.any_type()?, cx.any_impl()?);
     let fname = cx.adt(d).expect("ICE: adt").fields[index].name.clone();
     let unit = cx.ty.unit;
     let some = LocalId(2);
