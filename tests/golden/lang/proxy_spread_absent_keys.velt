@@ -1,0 +1,13 @@
+// Keys a typed proxy leaves out of its `ownKeys`: the value of an earlier or a later spread stays
+// (#4711).
+type W = { x: number | string; y: number | null; o: { v: number }; k?: string };
+const all: W = { x: 1, y: 2, o: { v: 3 } };
+const none: W = new Proxy(all, { ownKeys: () => [] });
+const some: W = new Proxy(all, { ownKeys: () => ["o", "x"] });
+console.log({ x: 9, y: 8, o: { v: 7 }, ...none });
+console.log({ x: 9, y: 8, o: { v: 7 }, ...none });
+console.log({ ...all, ...none }, { ...none, ...all }, { ...all, ...some, y: 0 });
+const w: W = { x: "s", y: 1, o: all.o, k: "k", ...none };
+console.log(w, w.o === all.o);
+const opt = { k: "a", ...none, x: 1, y: 1, o: all.o };
+console.log(opt.k);
