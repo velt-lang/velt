@@ -248,13 +248,14 @@ impl FnLower<'_, '_> {
     }
 
     fn any_to_exact_number(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
-        let outer = (self.any_write, self.any_exact_args);
+        let outer = (self.any_write, self.any_exact_args, self.keeps_members);
         let t = self.sub(ty);
         // A shared instance's type is asked by its glue (shape/glue.rs).
         self.any_write = !self.cx.mentions_ph(t) && self.integer_number(t);
         self.any_exact_args = true;
+        self.keeps_members = true;
         let v = self.any_to(a, ty);
-        (self.any_write, self.any_exact_args) = outer;
+        (self.any_write, self.any_exact_args, self.keeps_members) = outer;
         v
     }
 

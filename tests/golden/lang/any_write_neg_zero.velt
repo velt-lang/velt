@@ -86,3 +86,17 @@ const proxied: any = new Proxy(d, {});
 proxied.a = 7;
 proxied.a = zero;
 console.log(d.a);
+
+// In a member of an object, one in an array and one passed as an argument.
+class F {
+  p: { n: i32 } = { n: 1 };
+  q: { n: i32 }[] = [];
+  take(x: { n: i32 }): i32 {
+    return x.n;
+  }
+}
+const f = new F();
+const yf: any = f;
+yf.p = { n: zero, more: 1 };
+yf.q = [{ n: zero, more: 1 }];
+console.log(f.p.n, f.q[0].n, yf.take({ n: zero, more: 1 }));
