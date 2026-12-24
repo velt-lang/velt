@@ -275,6 +275,21 @@ pub(super) fn compiler_needs_global(words: &Words, module: &ast::Module, name: &
         || (name == "BigInt" && words.has("bigint") && bigint_type::names_bigint(module))
 }
 
+/// Whether module `module` (its source's `words`), which binds the names `own` itself, needs a
+/// global that `names` load. `code`: see [`in_code()`].
+pub(super) fn names_any(
+    names: &[String],
+    (words, module): (&Words, &ast::Module),
+    own: &HashSet<&str>,
+    code: &mut Option<in_code::Code>,
+) -> bool {
+    names.iter().any(|n| {
+        ((!own.contains(n.as_str()) || through_global_this(words.src, n))
+            && names_global(words, module, n, || in_code(words.src, module, n, code)))
+            || compiler_needs_global(words, module, n)
+    })
+}
+
 /// Whether `src` writes `globalThis.<name>` (a type or value that names the global past the
 /// module's own binding of `name`, which otherwise hides it).
 pub(super) fn through_global_this(src: &str, name: &str) -> bool {

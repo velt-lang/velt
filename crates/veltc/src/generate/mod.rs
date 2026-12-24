@@ -202,7 +202,7 @@ fn check_offered(
         }
         let declaring = Declaring::of(modules, &[]);
         let module = generated_module(declaring, &f.module, &f.path, file, ast)?;
-        want_globals(sess, &f.module, &f.text, &module.ast);
+        want_globals(sess, declaring, &f.module, (&f.text, &module.ast));
         sources.push(module);
         input.files.push(file);
         input.modules.push(GenModule {
@@ -508,7 +508,7 @@ fn generate_now(
         let Some(gm) = generated_module(current, &g.declaring, &path, file, ast) else {
             continue;
         };
-        want_globals(sess, &g.declaring, &g.text, &gm.ast);
+        want_globals(sess, current, &g.declaring, (&g.text, &gm.ast));
         let module = GenModule {
             path: path.clone(),
             declaring: g.declaring.clone(),
@@ -584,13 +584,19 @@ fn file_path_of(sm: &velt_common::SourceMap, file: FileId) -> String {
     sm.get(file).path.display().to_string()
 }
 
-/// Note the conditional globals (velt_loader `globals`) not loaded that the code `text`, generated
-/// for module `declaring` and parsed as `ast`, mentions: this check ends, and the program is loaded
+/// Note the globals (velt_loader `globals`) not loaded that the code `text`, generated for module
+/// `declaring` of `modules` and parsed as `ast`, uses: this check ends, and the program is loaded
 /// again with them (`sema_stage`). What std's generators write uses what their std module imports.
-fn want_globals(sess: &mut Session, declaring: &str, text: &str, ast: &velt_syntax::ast::Module) {
+fn want_globals(
+    sess: &mut Session,
+    modules: Declaring,
+    declaring: &str,
+    (text, ast): (&str, &velt_syntax::ast::Module),
+) {
     if !declaring.starts_with(velt_common::std_modules::CANONICAL_PREFIX) {
-        let said = sess.later_globals.said_by(text, ast);
-        sess.globals_wanted.extend(said);
+        let own = modules.modules.iter().find(|m| m.path == declaring);
+        let used = (sess.later_globals).used_by(text, ast, own.map(|m| &m.ast));
+        sess.globals_wanted.extend(used);
     }
 }
 

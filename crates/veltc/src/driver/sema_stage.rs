@@ -17,7 +17,7 @@ use super::{
 /// refused there; the check is then thrown away and the program loaded again with that module up
 /// front ([`CheckScope::preload`]) and checked again, once per such demand. So a module that is
 /// not served in place still loads only in the programs whose live code reaches it. The same for
-/// a conditional global only generated code mentions ([`Session::globals_wanted`]).
+/// a global only generated code uses ([`Session::globals_wanted`]).
 pub(super) fn sema_stage(
     sess: &mut Session,
     opts: &BuildOptions,

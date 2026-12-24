@@ -82,3 +82,25 @@ export function show(req: InstanceRequest, out: Output): void {
         assert_eq!(velt(dir.path(), &["run"], envs).0, "1.50 3 2\n", "{envs:?}");
     }
 }
+
+/// It names globals no module of the program does, as if it were part of the module that declares
+/// the function: `JSON`, a regular expression, `URL`; a name that module binds itself is its own.
+#[test]
+fn generated_code_names_globals_of_its_own() {
+    let dir = test_dir::TestDir::new();
+    let generator = r#"import { InstanceRequest, Output } from "velt/generate";
+export function show(req: InstanceRequest, out: Output): void {
+  const x = req.params[0];
+  out.line(`const u = new URL("http://h/p");`);
+  out.line(`return JSON.stringify([${x}]) + /b+/.test("abc") + u.pathname + new Response().own;`);
+}
+"#;
+    std::fs::write(dir.path().join("gen.velt"), generator).unwrap();
+    let main = "declare generated(\"./gen\") function show<T>(x: number): string throws Error;\n\
+        class Response {\n  own: string = \"mine\";\n}\n\
+        console.log(show<i64>(1.5));\n";
+    std::fs::write(dir.path().join("main.velt"), main).unwrap();
+    for _ in 0..2 {
+        assert_eq!(velt(dir.path(), &["run"], &[]).0, "[1.5]true/pmine\n");
+    }
+}

@@ -316,17 +316,8 @@ impl Loader<'_, '_> {
         let own = globals::bound_names(ast);
         let words = globals::Words::of(src);
         let mut stripped = None;
-        let (wanted, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.globals)
-            .into_iter()
-            .partition(|g| {
-                g.names.iter().any(|n| {
-                    ((!own.contains(n.as_str()) || globals::through_global_this(src, n))
-                        && globals::names_global(&words, ast, n, || {
-                            globals::in_code(src, ast, n, &mut stripped)
-                        }))
-                        || globals::compiler_needs_global(&words, ast, n)
-                })
-            });
+        let (wanted, rest): (Vec<_>, Vec<_>) = (std::mem::take(&mut self.globals).into_iter())
+            .partition(|g| globals::names_any(&g.names, (&words, ast), &own, &mut stripped));
         self.globals = rest;
         let Some(std) = self.opts.std_root.clone() else {
             return;
