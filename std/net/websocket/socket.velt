@@ -14,7 +14,7 @@ import {
 } from "velt/net/websocket/frame";
 import { WsMessage } from "velt/net/websocket/message";
 import { binaryFrame, textFrame } from "velt/net/websocket/publish";
-import { DIRECT, QUEUED, SendQueue, START } from "velt/net/websocket/queue";
+import { DIRECT, QUEUED, RELEASED, SendQueue, START } from "velt/net/websocket/queue";
 import { Reader } from "velt/net/websocket/reader";
 import { other, READ_CHUNK, ReadTurn } from "velt/net/websocket/receive";
 import { BINARY, CLOSED, READ, Step } from "velt/net/websocket/step";
@@ -25,29 +25,21 @@ import {
   subscribe,
   unsubscribe,
 } from "velt/net/websocket/topics";
-import {
-  closeDown,
-  closedHandle,
-  flush,
-  gone,
-  settle,
-  Tx,
-  writeDirect,
-} from "velt/net/websocket/writer";
+import { closeDown, flush, settle, Tx, writeDirect } from "velt/net/websocket/writer";
 
 // Queueing a frame, in plain functions: `send` and `receive` keep only what they await (a task
 // per connection holds their state, so its size is memory per connection), and the queue is
 // used as it is in the handle, so a send that only queues touches no reference count.
 function pushText(ws: WebSocket, text: string): i64 {
   if (ws.tx == null) {
-    throw closedHandle();
+    return RELEASED;
   }
   return ws.tx!.with((q) => q.pushText(OP_TEXT, text));
 }
 
 function pushBytes(ws: WebSocket, data: u8[]): i64 {
   if (ws.tx == null) {
-    throw closedHandle();
+    return RELEASED;
   }
   return ws.tx!.with((q) => q.pushBytes(OP_BINARY, data));
 }
@@ -72,7 +64,7 @@ function begun(ws: WebSocket, r: i64): bool {
 function queueOf(ws: WebSocket): Tx {
   const tx = ws.tx;
   if (tx == null) {
-    throw closedHandle();
+    panic("ICE: a WebSocket without its queue");
   }
   return tx;
 }
@@ -83,7 +75,7 @@ function readTurn(tx: Tx): ReadTurn {
 
 // The reader's first step for a `receive`.
 function firstStep(tx: Tx): Step {
-  return tx.with((q) => q.next(true));
+  return tx.with((q) => q.next());
 }
 
 // What the reading task read, handed to the reader; its next step.
@@ -124,19 +116,13 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
     return this.handle;
   }
 
-  private sending(): Tx {
-    const tx = this.tx;
-    if (tx == null) {
-      throw closedHandle();
-    }
-    return tx;
-  }
-
   /**
    * Sends a text message: returns once it is queued (everything queued goes out in one write),
-   * waiting while more than 1 MiB is queued for this connection.
+   * waiting while more than 1 MiB is queued for this connection. On a connection that isn't open any
+   * more (closed by either side, or broken: `closeCode` tells) it does nothing, as in JavaScript: a loop
+   * that sends and doesn't receive ends with `while (ws.closeCode == 0)`.
    */
-  async send(text: string): Promise<void> {
+  async send(text: string): Promise<void, IoError> {
     const r = pushText(this, text);
     if (r != QUEUED && !begun(this, r)) {
       const waiting = settle(this.stream(), queueOf(this), r);
@@ -145,7 +131,7 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
   }
 
   /** Sends a binary message, queued like `send`. */
-  async sendBytes(data: u8[]): Promise<void> {
+  async sendBytes(data: u8[]): Promise<void, IoError> {
     const r = pushBytes(this, data);
     if (r != QUEUED && !begun(this, r)) {
       const waiting = settle(this.stream(), queueOf(this), r);
@@ -157,10 +143,10 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
    * The next message, or null once there are no more (`closeCode` says why): the peer closed the
    * connection, or sent what breaks the protocol, which is answered with a close frame, or the
    * connection broke (the peer reset it or vanished, a TLS stream was cut off or damaged). In the
-   * last case the handle is released already and the topics are left, `send` throws `IoError`
-   * `EPIPE`, and `close()` does nothing.
+   * last case the handle is released already, the topics are left, and `close()` does nothing.
+   * After `close()`, by any task, there are no more either.
    */
-  async receive(): Promise<WsMessage | null> {
+  async receive(): Promise<WsMessage | null, IoError> {
     const tx = queueOf(this);
     let step = firstStep(tx);
     // The read is the only thing awaited in place: a task that waits here is what an idle
@@ -190,28 +176,29 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
   }
 
   /**
-   * Why the messages ended, as the `code` of a `CloseEvent`: the peer's close code (1005 if it gave
-   * none), 1006 when the connection broke or ended without a close frame, or the code this side
-   * closed it with for what the peer sent: 1002 (protocol error), 1007 (invalid UTF-8) or 1009 (too
-   * large). 0 while they have not ended.
+   * Why the connection closed, as the `code` of a `CloseEvent`: the peer's close code (1005 if it gave
+   * none), 1006 when the connection broke (a `receive` or a `send` found out) or ended without a close
+   * frame, or the code this side closed it with, from the call of `close` on, or for what the peer
+   * sent: 1002 (protocol error), 1007 (invalid UTF-8) or 1009 (too large). 0 while it is open.
    */
   get closeCode(): i64 {
     return this.tx?.with((q) => q.rx.code) ?? 0;
   }
 
-  /** The reason the peer gave with its close code, or what broke the protocol; else "". */
+  /** The reason given with that code, or what broke the protocol; else "". */
   get closeReason(): string {
     return this.tx?.with((q) => q.rx.reason) ?? "";
   }
 
   /**
    * Subscribes this connection to `topic`: messages published to it (`publish`) are sent here
-   * until `unsubscribe(topic)` or the connection closes. Subscribing twice is a no-op.
+   * until `unsubscribe(topic)` or the connection closes. Subscribing twice does nothing, nor does
+   * subscribing a connection that isn't open any more.
    */
-  async subscribe(topic: string): Promise<void> {
-    const tx = this.sending();
-    if (!subscribe(this.handle, tx, topic)) {
-      throw gone(tx);
+  async subscribe(topic: string): Promise<void, IoError> {
+    const tx = this.tx;
+    if (tx != null) {
+      subscribe(this.handle, tx, topic);
     }
   }
 
@@ -264,9 +251,9 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
   /**
    * Sends a close frame (`code` 1000 = normal closure; 1000-1003, 1007-1014 or 3000-4999, else
    * `IoError` "EINVAL", nothing is sent and the connection stays open) after everything queued,
-   * waits until it is written, and releases the handle. Closing a connection the peer already closed, or closing
-   * twice, is fine; other operations on the handle (through any copy) throw `IoError` `EBADF`
-   * afterwards.
+   * waits until it is written, and releases the handle. Closing a connection the peer already closed,
+   * or closing twice, is fine. Afterwards, through any copy of the handle, `send` and `subscribe` do
+   * nothing and `receive` gives null.
    */
   async close(code: i64 = 1000, reason: string = ""): Promise<void> {
     if (!validCloseCode(code)) {
@@ -280,13 +267,11 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
       return;
     }
     const stream = this.stream();
-    const closing = closeDown(stream, tx, closePayload(code, reason));
+    const closing = closeDown(stream, tx, closePayload(code, reason), code, reason);
     const topics = await closing;
     if (topics == null) {
       return;
     }
-    // Unless the peer closed it first.
-    tx.with((q) => q.rx.ended(code, reason));
     for (const topic of topics) {
       leave(tx, topic);
     }
