@@ -347,6 +347,7 @@ mod spread_posts;
 mod spread_proxy;
 mod spread_reads;
 pub(crate) mod static_copy;
+pub(super) mod str_index;
 mod struct_lit_removed;
 mod structured_clone;
 mod supers;
@@ -456,7 +457,7 @@ impl FnCx<'_, '_> {
         // The standard library's own code has no such `any` (`any_fallback`).
         let node =
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
-        let h = self.expr_kind(e, exp, want);
+        let h = self.with_json_value(e, |s| s.expr_kind(e, exp, want));
         let made = node.map(|node| self.any_node_end(e.span, node));
         // A value typed by error-set variables (a rejection reason): its set must be known
         // (`throws::var_known`).
@@ -483,6 +484,7 @@ impl FnCx<'_, '_> {
             true => self.unbrand_instance(h),
             false => h,
         };
+        let h = self.shown_value(h, e.span);
         if self.logical_lhs.last() == Some(&e.span) {
             self.logical_lhs_tys.insert(e.span, h.ty);
         }
