@@ -545,7 +545,8 @@ impl FnCx<'_, '_> {
             .flat_map(|s| s.members.iter().map(|(l, _)| *l))
             .collect();
         locals.into_iter().any(|l| {
-            let nullable = self.cx.ty.opt_payload(self.local_ty(l)).is_some();
+            let nullable = self.cx.ty.opt_payload(self.local_ty(l)).is_some()
+                || self.f.nullable_paths.contains(&l);
             self.allowed_members(l).is_some_and(|vs| vs.is_empty())
                 && (!nullable || self.is_narrowed(l))
         })
