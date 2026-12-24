@@ -18,8 +18,8 @@ use crate::hir::{self, TyId, TyKind};
 impl FnCx<'_, '_> {
     /// `s ?? rhs` where `s` (checked from `lhs`) is never null: `s`, or for an array element
     /// read, the element when the index is in bounds and `rhs` otherwise. `exp` is the type
-    /// expected of the result, `want` how its user takes it: one that reads it where it is
-    /// (`(s ?? rhs).length`) leaves `s` its owner's, who drops it, as `s || rhs` does (#6162).
+    /// expected of the result, `want` how its user takes it: one that only reads it
+    /// (`(s ?? rhs).length`) gets a value it drops ([`Self::value_of_its_own`], #6162).
     pub(super) fn never_null_nullish(
         &mut self,
         lhs: &ast::Expr,
@@ -48,12 +48,17 @@ impl FnCx<'_, '_> {
             .then(|| self.expr(rhs, Some(ty), Want::Move));
         let mut s = s;
         if is_place(&s) {
-            let mode = self.use_mode(ty, want);
+            // A variable gives its value away on its last use, and shares it before.
+            let given = want == Want::Move || matches!(s.kind, hir::ExprKind::Local(..));
+            let mode = match given {
+                true => self.use_mode(ty, Want::Move),
+                false => self.use_mode(ty, Want::Borrow),
+            };
             set_place_mode(&mut s, mode);
         }
         // Except on a field a constructor may leave unset, where `d` (of the field's type) is the
         // value then.
-        match d {
+        let e = match d {
             Some(d) if d.ty == ty => self.unset_nullish(s, d, span),
             // One that converts to it (`ro ?? [6]` on a `readonly number[]`) is of its type.
             Some(d) => match self.try_coerce(d, ty) {
@@ -68,7 +73,40 @@ impl FnCx<'_, '_> {
                 }
             },
             None => s,
+        };
+        match want {
+            Want::Move => e,
+            _ => self.value_of_its_own(e),
         }
+    }
+
+    /// `e` as a value of its own for a user that only reads it: code that runs meanwhile may give
+    /// the variable or the field another one (`(this.items ?? []).forEach(() => { this.items =
+    /// []; })`), or change it, as with any other call's result.
+    fn value_of_its_own(&mut self, mut e: hir::Expr) -> hir::Expr {
+        let (ty, span) = (e.ty, e.span);
+        if self.cx.is_copy(ty) {
+            return e;
+        }
+        if let hir::ExprKind::If { then, els, .. } = &mut e.kind {
+            // Lowering may take a branch as the whole expression (velt_vir `known_branch.rs`).
+            for branch in [then, els] {
+                let b = std::mem::replace(&mut **branch, self.error_expr(span));
+                **branch = self.value_of_its_own(b);
+            }
+            return e;
+        }
+        if !matches!(e.kind, hir::ExprKind::Local(_, hir::UseMode::Move)) {
+            return self.share_if_place(e);
+        }
+        let (l, mode) = self.option_binding(&e, ty, "<nullish>", true);
+        let arms = vec![hir::Arm {
+            pat: self.pat(hir::PatKind::Binding(l, mode), ty, span),
+            guard: None,
+            body: self.mk(hir::ExprKind::Local(l, mode), ty, span),
+        }];
+        let scrutinee = Box::new(e);
+        self.mk(hir::ExprKind::Match { scrutinee, arms }, ty, span)
     }
 
     /// `s ?? d` with `d` of another type than `s`, which TypeScript types as `s`'s type: `s`.
