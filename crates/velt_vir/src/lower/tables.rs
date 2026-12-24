@@ -54,6 +54,11 @@ impl FnLower<'_, '_> {
         super::record::answer_as("table_data", d, || self.find_table_data(d), say)
     }
 
+    /// Whether global `d` is a table stored so (keep/again.rs).
+    pub(super) fn has_table_data(&mut self, d: hir::DefId) -> bool {
+        self.find_table_data(d).is_some()
+    }
+
     fn find_table_data(&mut self, d: hir::DefId) -> Option<(vir::StaticId, usize)> {
         let (data, len) = match self.cx.tables.get(&d) {
             Some(known) => (*known)?,

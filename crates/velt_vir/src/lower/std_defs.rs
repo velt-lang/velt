@@ -99,7 +99,7 @@ impl<'h> Cx<'h> {
     /// The function or class named `name` (qualified: `std/lang/hooks/array_view::ArrayView`),
     /// if the program has one. Lowering asks for a hook through [`Self::std_hook`],
     /// [`Self::std_hook_if_loaded`] or [`Self::std_hook_live`], which say what its absence means.
-    fn prelude_def(&self, name: &str) -> Option<DefId> {
+    pub(in crate::lower) fn prelude_def(&self, name: &str) -> Option<DefId> {
         crate::lower::record::answer("std_def", name, || self.find_prelude_def(name))
     }
 
@@ -108,7 +108,7 @@ impl<'h> Cx<'h> {
     }
 
     /// Does the program load the module of the qualified name `name`?
-    fn std_module_loaded(&self, name: &str) -> bool {
+    pub(in crate::lower) fn std_module_loaded(&self, name: &str) -> bool {
         crate::lower::record::answer("std_module", name, || self.find_std_module_loaded(name))
     }
 

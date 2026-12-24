@@ -79,7 +79,7 @@ fn wrong(codes: &Codes) -> Vec<String> {
     out
 }
 
-const PROGRAMS: [(&str, &str); 12] = [
+const PROGRAMS: [(&str, &str); 14] = [
     (
         "plain",
         "const xs = [\"b\", \"a\"];\nxs.sort();\nconsole.log(xs.join(), new Map([[1, xs]]).size);\n",
@@ -131,6 +131,12 @@ const PROGRAMS: [(&str, &str); 12] = [
     (
         "cycle",
         "class Part { next: Part | null = null; names: string[] = [\"b\", \"a\"]; }\nconst p = new Part();\np.next = new Part();\np.next.next = p;\nconsole.log(p.names.sort().join(), new Map([[1, [\"a\"]]]).size, `${1.5}`, parseFloat(\"2.5\"));\n",
+    ),
+    // One type written as JSON by the program's first generated function, and by its second.
+    ("json", "console.log(JSON.stringify([[1, 2], [3]]));\n"),
+    (
+        "json_second",
+        "console.log(JSON.stringify([\"a\"]), JSON.stringify([[1, 2], [3]]));\n",
     ),
 ];
 
@@ -223,4 +229,52 @@ fn every_golden() {
     eprintln!("{} versions, {again} uses of one a worker had", codes.len());
     let wrong = wrong(&codes);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Kinds of question no later build can ask (lower/keep/again.rs): a function that asked one is
+/// lowered each time. Keep it short: a new question gets its line in the table there.
+const NOT_ASKED_AGAIN: [&str; 8] = [
+    // Of a place in a body, not of a definition.
+    "called_fn",
+    "stores_of_rest",
+    // In the order the program came to them.
+    "generic_slot",
+    "proxy_new",
+    "shape",
+    // Rare.
+    "std_fn",
+    "value_wrap",
+    "wasm_twin",
+];
+
+/// Asked again at the end of the pass, a question has the answer it had.
+#[test]
+fn a_question_asked_again_has_its_answer() {
+    let dir = test_dir::TestDir::new();
+    let mut all = 0;
+    for (name, src) in PROGRAMS {
+        let file = dir.path().join(format!("{name}.velt"));
+        std::fs::write(&file, src).unwrap();
+        let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        c.arg("build").arg(&file).args(["--emit", "vir"]);
+        c.env("VELT_HOME", dir.path().join("home"))
+            .env("VELT_BUILD_STAMP", "off")
+            .env("VELT_ASKED", dir.path().join("asked"))
+            .env("VELT_ASKED_AGAIN", "1");
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{name} does not build");
+        for line in String::from_utf8_lossy(&out.stderr).lines() {
+            assert!(!line.starts_with("again-wrong"), "{name}: {line}");
+            let ["again", what, asked, none, _] = line.split(' ').collect::<Vec<_>>()[..] else {
+                continue;
+            };
+            let known = none == "0" || NOT_ASKED_AGAIN.contains(&what);
+            assert!(
+                known,
+                "{name}: `{what}` can't be asked again: {none} of {asked}"
+            );
+            all += asked.parse::<usize>().unwrap();
+        }
+    }
+    assert!(all > 100_000, "only {all} questions were asked again");
 }

@@ -558,14 +558,6 @@ impl FnLower<'_, '_> {
             return w;
         }
         let table = self.cx.fn_writes.get_or_insert_with(|| fn_writes(hir));
-        // What a function asks is noted by these names.
-        let (summary, names) = match variables {
-            false => (&table.places, ("writes", "hook_writes")),
-            true => (
-                &table.variables,
-                ("variable_writes", "variable_hook_writes"),
-            ),
-        };
         let mut calls = vec![];
         walk_expr_writes(e, &mut |x| match w.direct(hir, x, &[], &mut calls) {
             Apart::No => {}
@@ -587,14 +579,42 @@ impl FnLower<'_, '_> {
             }
         });
         for c in calls {
-            let cw = summary.fns.get(&c);
-            record::asked(names.0, || c.say(), || cw.say());
-            if let Some(cw) = cw {
-                w.add(cw);
+            if let Some(cw) = self.cx.fn_writes_of(c, variables) {
+                w.add(&cw);
             }
         }
-        record::asked(names.1, || ().say(), || summary.hooks.say());
-        w.add(&summary.hooks);
+        w.add(&self.cx.hook_writes(variables));
         w
+    }
+}
+
+impl super::Cx<'_> {
+    /// What a call of `d` may store, or assign of the program's variables (`variables`).
+    pub(super) fn fn_writes_of(&mut self, d: hir::DefId, variables: bool) -> Option<Writes> {
+        let what = match variables {
+            false => "writes",
+            true => "variable_writes",
+        };
+        super::record::answer(what, d, || {
+            self.writes_table(variables).fns.get(&d).cloned()
+        })
+    }
+
+    /// [`Self::fn_writes_of`] the hooks std's runtime calls.
+    pub(super) fn hook_writes(&mut self, variables: bool) -> Writes {
+        let what = match variables {
+            false => "hook_writes",
+            true => "variable_hook_writes",
+        };
+        super::record::answer(what, (), || self.writes_table(variables).hooks.clone())
+    }
+
+    fn writes_table(&mut self, variables: bool) -> &Summary {
+        let hir = self.hir;
+        let table = self.fn_writes.get_or_insert_with(|| fn_writes(hir));
+        match variables {
+            false => &table.places,
+            true => &table.variables,
+        }
     }
 }

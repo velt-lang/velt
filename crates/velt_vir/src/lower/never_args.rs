@@ -17,7 +17,7 @@ impl FnLower<'_, '_> {
 
     /// Does a function of the program take kept arguments, at the start of its body? Not whether
     /// the hooks are there, which a check of all of std up front has in every program.
-    fn never_taken(&self) -> bool {
+    pub(super) fn never_taken(&self) -> bool {
         let hook = velt_common::std_hook!(never_arg);
         let Some(hook) = self.cx.std_hook_if_loaded(hook) else {
             return false;

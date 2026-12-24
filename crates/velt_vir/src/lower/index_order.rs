@@ -15,7 +15,6 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Intrinsic, PassMode, TyId, TyKind};
 
 use super::async_fn::BoxHold;
-use super::record::Say;
 use super::sequence::{any_operand, assigns_local, root_local};
 use super::whole::Whole;
 use super::FnLower;
@@ -227,14 +226,7 @@ impl FnLower<'_, '_> {
         if anon || self.cx.boxing.any_writes.get() {
             return true;
         }
-        let hir = self.cx.hir;
-        let af = self
-            .cx
-            .assigned_fields
-            .get_or_insert_with(|| assigned_fields(hir));
-        let yes = af.any_key || af.fields.contains(&(d, index));
-        super::record::asked("field_assigned", || (d, index).say(), || yes.say());
-        yes
+        self.cx.place_names_field(d, index)
     }
 
     /// Can code in `index` reach the container `c` to store into it? A counted container has
@@ -483,4 +475,15 @@ pub(super) fn root_of(hir: Whole<'_>, mut d: hir::DefId) -> hir::DefId {
         }
     }
     d
+}
+
+impl super::Cx<'_> {
+    /// Does an assignment of the program name field `index` of `d`?
+    pub(super) fn place_names_field(&mut self, d: hir::DefId, index: u32) -> bool {
+        super::record::answer("field_assigned", (d, index), || {
+            let hir = self.hir;
+            let af = (self.assigned_fields).get_or_insert_with(|| assigned_fields(hir));
+            af.any_key || af.fields.contains(&(d, index))
+        })
+    }
 }

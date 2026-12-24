@@ -74,7 +74,7 @@ impl Cx<'_> {
 impl Cx<'_> {
     /// Whether struct `def` is `@repr("transparent")` (sema checked it is a struct of one field,
     /// neither optional nor `void`).
-    fn transparent(&self, def: DefId) -> bool {
+    pub(in crate::lower) fn transparent(&self, def: DefId) -> bool {
         record::answer("transparent", def, || {
             let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(def));
             (uses.map_or(&[][..], Vec::as_slice).iter()).any(|u| {

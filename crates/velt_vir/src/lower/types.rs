@@ -255,7 +255,7 @@ impl<'h> Cx<'h> {
     }
 
     /// Sema's anonymous def with exactly these (concrete) fields, if lowering sees one.
-    fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
+    pub(super) fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
         self.hir.anon_shapes().get(key).copied()
     }
 

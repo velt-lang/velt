@@ -44,11 +44,7 @@ impl Cx<'_> {
     /// The glue `g` (`FnLength` or `FnName`), built last.
     fn fn_table(&mut self, g: Glue) -> FuncId {
         let id = self.find_fn_table(g);
-        super::record::asked(
-            "callee",
-            || super::record::Said::Func(id),
-            || super::record::Said::List(vec![]),
-        );
+        super::record::called(id);
         id
     }
 
