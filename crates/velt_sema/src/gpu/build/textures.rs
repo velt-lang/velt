@@ -20,7 +20,10 @@ impl Builder<'_, '_> {
         let (of, method) = f.name.rsplit_once('.')?;
         let op = match (of, method) {
             (std_item!(gpu_writable_texture_2d, "WritableTexture2D"), "size") => TextureOp::Size,
-            (std_item!(gpu_texture_2d, "Texture2D"), _) => match method {
+            (
+                std_item!(gpu_texture_2d, "Texture2D") | std_item!(gpu_texture_cube, "TextureCube"),
+                _,
+            ) => match method {
                 "sample" => TextureOp::Sample,
                 "sampleLevel" => TextureOp::SampleLevel,
                 "load" => TextureOp::Load,

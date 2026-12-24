@@ -5,7 +5,7 @@ import type { Vec2f } from "velt/gpu/vec2f";
 import { vec2i } from "velt/gpu/vec2i";
 import type { Vec2i } from "velt/gpu/vec2i";
 import { Vec4f } from "velt/gpu/vec4f";
-import { wrapped } from "velt/gpu/wrapped";
+import { half, wrapped } from "velt/gpu/wrapped";
 
 /**
  * An image of colours with its smaller copies, which a `@gpu` function takes as a parameter and only
@@ -117,10 +117,4 @@ export class Texture2D {
       panic(`RangeError: the texture has no level ${level}`);
     }
   }
-}
-
-/** `size` at a smaller copy. */
-function half(size: i32, level: i32): i32 {
-  const s = level > 30 ? 0 : size >> level;
-  return s > 1 ? s : 1;
 }
