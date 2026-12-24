@@ -556,12 +556,7 @@ impl FnCx<'_, '_> {
         let storage = self.cx.ty.is_storage_float(lty);
         // A brand, and a value of a type parameter bounded by a primitive (`s -= x` with `T
         // extends number`, #4025), as its primitive, as for `s - x`.
-        let v = self.unbrand(v);
-        let v = self.bound_operand(v);
-        let v = match self.cx.ty.is_numeric(lty) {
-            true => self.enum_as_number(v),
-            false => v,
-        };
+        let v = self.compound_primitive(v, lty);
         // An `any` on the right needs `as`, as for `=`.
         if storage && self.cx.dynamic(v.ty).is_some() {
             return self.any_as_storage(lty, span);

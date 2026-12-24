@@ -42,6 +42,17 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// What `place op= h` computes with, for a place of type `to`: a brand, a value of a type
+    /// parameter bounded by a primitive and, on a number, an enum's value as the primitive it is.
+    pub(super) fn compound_primitive(&mut self, h: hir::Expr, to: TyId) -> hir::Expr {
+        let h = self.unbrand(h);
+        let h = self.bound_operand(h);
+        match self.cx.ty.is_numeric(to) {
+            true => self.enum_as_number(h),
+            false => h,
+        }
+    }
+
     /// The enum value `h` as the string or the number it is.
     pub(super) fn enum_as_base(&mut self, h: hir::Expr) -> hir::Expr {
         let h = self.enum_as_text(h);
@@ -111,9 +122,8 @@ impl FnCx<'_, '_> {
         if let Some(l) = l.filter(|l| self.narrowed_class(*l).is_some()) {
             let cx = &self.cx;
             for s in &mut self.f.scopes {
-                (s.classes).retain(|(x, k)| {
-                    *x != l || k.class().and_then(|t| cx.enum_base(t)).is_none()
-                });
+                (s.classes)
+                    .retain(|(x, k)| *x != l || k.class().and_then(|t| cx.enum_base(t)).is_none());
             }
         }
     }
