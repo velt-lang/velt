@@ -2254,9 +2254,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   for the method. `JSON.stringify` reads a view of a proxy, or a proxy held as `any`, as
   it writes it, keeps the first error a trap throws and runs no trap after it
   (std/encoding/json/generate/entries.velt, std/lang/hooks/proxy_json.velt); the calling function
-  throws that error, as any other operation's (`json_trap_src`). Node's own `TypeError`s, for a
-  `set` or `deleteProperty` trap that answers `false` too, stay faults: only a `catch` of the
-  function that holds the operation takes one. In glue and in std's code given a record (printing one, say) a trap's error still
+  throws that error, as any other operation's (`json_trap_src`). Node's own `TypeError`s stay
+  faults: only a `catch` of the function that holds the operation takes one. That of a write or a
+  delete whose `set` or `deleteProperty` trap answers `false` is an error the function throws too,
+  in a program with such a trap that may answer something else than `true` (#5474, velt_sema
+  `body/expr/proxy_refusals.rs`). In glue and in std's code given a record (printing one, say) a trap's error still
   ends the process, as does what a getter of a source that is no proxy throws in any view operation.
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
