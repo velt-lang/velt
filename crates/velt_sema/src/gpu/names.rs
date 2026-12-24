@@ -210,8 +210,23 @@ pub(crate) fn used(program: &Program, i: Item) -> Vec<Item> {
         }
         out.push(i);
     }
-    let mut out = vec![];
-    walk(program, i, &mut FxHashSet::default(), &mut out);
+    let (mut seen, mut out) = (FxHashSet::default(), vec![]);
+    walk(program, i, &mut seen, &mut out);
+    out
+}
+
+/// What `i`, a marked function, uses, and the structs in its buffers, which their declarations name.
+pub(crate) fn used_by_root(program: &Program, i: Item, buffers: &[Buffer]) -> Vec<Item> {
+    let types = buffers.iter().filter_map(|b| program.buffers.get(b));
+    let mut out: Vec<Item> = vec![];
+    for t in types {
+        if let Ty::Struct(s) = t {
+            out.extend(used(program, Item::Struct(*s)));
+        }
+    }
+    out.extend(used(program, i));
+    let mut seen = FxHashSet::default();
+    out.retain(|i| seen.insert(*i));
     out
 }
 
@@ -223,14 +238,22 @@ pub(crate) fn written(program: &Program, i: Item) -> FxHashSet<Buffer> {
 }
 
 #[derive(Default)]
-struct Uses {
+struct Uses<'p> {
+    program: Option<&'p Program>,
     /// In the order they are first named.
     items: Vec<Item>,
     written: Vec<Buffer>,
     buffer: Option<Buffer>,
 }
 
-impl Uses {
+impl Uses<'_> {
+    fn buffer(&mut self, b: Buffer) {
+        self.buffer = Some(b);
+        if let Some(t) = self.program.and_then(|p| p.buffers.get(&b)) {
+            self.ty(*t);
+        }
+    }
+
     fn ty(&mut self, t: Ty) {
         if let Ty::Struct(s) = t {
             self.items.push(Item::Struct(s));
@@ -238,13 +261,13 @@ impl Uses {
     }
 }
 
-impl ir::Visit for Uses {
+impl ir::Visit for Uses<'_> {
     fn expr(&mut self, e: &Expr) {
         match e {
             Expr::Make(s, _) => self.items.push(Item::Struct(*s)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
             Expr::Call(f, _) => self.items.push(Item::Func(*f)),
-            Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) => self.buffer = Some(*b),
+            Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) => self.buffer(*b),
             _ => {}
         }
     }
@@ -254,15 +277,18 @@ impl ir::Visit for Uses {
             StmtKind::Call(f, _) => self.items.push(Item::Func(*f)),
             StmtKind::Assign(Place::Elem(b, _), ..) => {
                 self.written.push(*b);
-                self.buffer = Some(*b);
+                self.buffer(*b);
             }
             _ => {}
         }
     }
 }
 
-fn uses(program: &Program, i: Item) -> Uses {
-    let mut u = Uses::default();
+fn uses(program: &Program, i: Item) -> Uses<'_> {
+    let mut u = Uses {
+        program: Some(program),
+        ..Uses::default()
+    };
     match i {
         Item::Struct(s) => (program.structs[s.0].fields.iter()).for_each(|(_, t)| u.ty(*t)),
         Item::Const(_) => {}
@@ -277,6 +303,11 @@ fn uses(program: &Program, i: Item) -> Uses {
 
 /// `name` in ASCII letters, digits and `_`, as every language takes it.
 fn word(name: &str) -> String {
+    // An operator or an iterator: `[Symbol.add]`.
+    let name = (name
+        .strip_prefix("[Symbol.")
+        .and_then(|n| n.strip_suffix(']')))
+    .unwrap_or(name);
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
         match c {
@@ -361,6 +392,7 @@ mod tests {
         assert_eq!(word("_"), "v__");
         assert_eq!(word("gpu_block"), "v_gpu_block");
         assert_eq!(word("velt_x"), "v_velt_x");
+        assert_eq!(word("[Symbol.add]"), "add");
     }
 
     #[test]

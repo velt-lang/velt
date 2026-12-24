@@ -1,0 +1,83 @@
+// Arrays of the program's structs as parameters of a `@gpu` function (velt/gpu): the text, and the
+// description a library makes the buffers from. A struct of 32-bit numbers has the same bytes in
+// Velt's memory and in the graphics card's.
+import { gpu, gpuCode, index } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Vec3 {
+  x: f32;
+  y: f32;
+  z: f32;
+
+  [Symbol.add](o: Vec3): Vec3 {
+    return { x: this.x + o.x, y: this.y + o.y, z: this.z + o.z };
+  }
+
+  times(k: f32): Vec3 {
+    return { x: this.x * k, y: this.y * k, z: this.z * k };
+  }
+}
+
+struct Body {
+  at: Vec3;
+  speed: Vec3;
+  kind: u32;
+}
+
+struct Force {
+  push: Vec3;
+  only: u32;
+}
+
+/** All that act on bodies of a kind. */
+function sum(forces: readonly Force[], kind: u32): Vec3 {
+  let all: Vec3 = { x: 0, y: 0, z: 0 };
+  for (const f of forces) {
+    if (f.only == kind) {
+      all = all + f.push;
+    }
+  }
+  return all;
+}
+
+@gpu
+function step(bodies: Body[], forces: readonly Force[], dt: f32): void {
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i];
+    const speed = b.speed + sum(forces, b.kind).times(dt);
+    bodies[i] = { ...b, at: b.at + speed.times(dt), speed };
+    if (bodies[i].at.y < 0.0) {
+      bodies[i] = { ...bodies[i], at: { ...bodies[i].at, y: 0 }, kind: b.kind + 10 };
+    }
+  }
+}
+
+/** Two for each run, one array handed on to be written and one that is only declared. */
+@gpu
+function pairs(out: Vec3[], from: readonly Body[], unused: readonly Force[], @index i: u32): void {
+  put(out, i * 2, from[i].at);
+  put(out, i * 2 + 1, from[(i + 1) % (from.length as u32)].speed);
+}
+
+function put(to: Vec3[], i: u32, v: Vec3): void {
+  to[i] = v;
+}
+
+const bodies: Body[] = [
+  { at: { x: 0, y: 1, z: 2 }, speed: { x: 1, y: 0, z: 0 }, kind: 1 },
+  { at: { x: 5, y: 0.5, z: 0 }, speed: { x: 0, y: -4, z: 0 }, kind: 2 },
+];
+const forces: Force[] = [
+  { push: { x: 0, y: -1, z: 0 }, only: 1 },
+  { push: { x: 0, y: 0, z: 8 }, only: 2 },
+  { push: { x: 2, y: 0, z: 0 }, only: 1 },
+];
+step(bodies, forces, 0.5);
+console.log(bodies);
+const out: Vec3[] = [bodies[0].at, bodies[0].at, bodies[0].at, bodies[0].at];
+for (let i: u32 = 0; i < 2; i++) {
+  pairs(out, bodies, forces, i);
+}
+console.log(out);
+show(gpuCode(step));
+show(gpuCode(pairs));

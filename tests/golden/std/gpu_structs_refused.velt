@@ -69,23 +69,30 @@ function calls(x: f32[], i: u32): void {
   console.warn(1);
 }
 
-function first(xs: readonly Vec2[]): f32 {
-  return xs[0].x;
+struct Switch {
+  on: bool;
+}
+
+struct Lamp {
+  at: Vec2;
+  switch: Switch;
+}
+
+// A `bool` has no place in a buffer.
+@gpu
+function lit(lamps: Lamp[], i: u32): void {
+  lamps[i] = { at: ORIGIN, switch: { on: true } };
 }
 
 @gpu
-function written(xs: Vec2[], i: u32): void {
-  xs[i] = { x: 1, y: xs[i].y };
+function names(xs: readonly Named[], out: f32[], i: u32): void {
+  out[i] = xs[i].at.x;
 }
 
+// A struct as a whole is written, not its field.
 @gpu
-function only_read(out: f32[], xs: readonly Vec2[], i: u32): void {
-  out[i] = xs[i].x;
-}
-
-@gpu
-function passed_on(xs: Vec2[], out: f32[]): void {
-  out[0] = first(xs);
+function part(xs: Vec2[], i: u32): void {
+  xs[i].x = 1;
 }
 
 // Told as what is left out, not as the call.
