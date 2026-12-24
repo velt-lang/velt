@@ -113,6 +113,7 @@ mod key_order_shapes;
 mod key_order_writes;
 mod lock_copies;
 mod never_made;
+pub mod set_flags;
 mod shown_accessors;
 pub mod transfer_starts;
 mod unshared_locks;

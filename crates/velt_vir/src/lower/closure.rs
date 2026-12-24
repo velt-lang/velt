@@ -82,17 +82,45 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `Intrinsic::FieldUnset` of field place `f`: its slot's first word is 0 (the field holds
     /// no value yet). The place is formed, never read as a value: an unset class pointer must
     /// not be counted. Only a value of a slot type (`unset_slot_ty`) never has 0 there once set; a
-    /// field of any other type here (a type parameter's other instances) is never unset: it
-    /// reads its zero (sema `ctor_logical`).
+    /// field of any other type here (also a type parameter's other instances) is unset until the
+    /// flag beside it is set (velt_sema `set_flags`); one without a flag never is: it reads its
+    /// zero (sema `ctor_logical`).
     pub(super) fn field_unset(&mut self, f: &hir::Expr) -> Operand {
         let t = self.sub(f.ty);
         if !self.unset_slot_ty(t) {
-            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+            return match self.field_set(f) {
+                Some(set) => self.rvalue_temp(Ty::Bool, Rvalue::Unary(crate::vir::UnOp::Not, set)),
+                None => Operand::Const(crate::vir::Const::Bool(false), Ty::Bool),
+            };
         }
         // The test itself isn't a read the slot test guards (unset_reads.rs).
         self.unset_exempt = Some(f.span);
         let p = self.place_expr(f);
         self.slot_empty(p, t)
+    }
+
+    /// The value of the flag beside the field `f` reads (velt_sema `set_flags`), if it has one.
+    fn field_set(&mut self, f: &hir::Expr) -> Option<Operand> {
+        let hir::ExprKind::Field { base, index, .. } = &f.kind else {
+            return None;
+        };
+        let bty = self.sub(base.ty);
+        let TyKind::Adt(d, _) = self.cx.kind(bty) else {
+            return None;
+        };
+        let fields = &self.cx.adt_def(d).fields;
+        let flag = velt_sema::set_flags::flag_name(&fields.get(*index as usize)?.name);
+        let k = fields.iter().position(|f| f.name == flag)?;
+        let flag = hir::Expr {
+            kind: hir::ExprKind::Field {
+                base: base.clone(),
+                index: k as u32,
+                mode: hir::UseMode::Copy,
+            },
+            ty: self.cx.intern(TyKind::Bool),
+            span: f.span,
+        };
+        Some(self.expr(&flag))
     }
 
     /// `Intrinsic::FieldLeftUnset` of field read `f`: as [`Self::field_unset`] where the field is

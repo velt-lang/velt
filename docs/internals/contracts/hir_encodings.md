@@ -988,6 +988,10 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   (#4320): its reads aren't tested, and every use of an array that may be that box (its length,
   an element, `push`, iteration, element destructuring, a std method, printing, `any`) tests
   the array.
+  A constructor's `this.f ??= v` / `||=` on a field of any other type, which code before it may
+  have left unassigned, tests a flag (velt_sema `set_flags`): a private `boolean` field named `#f is
+  set` that sema gives the class beside `f` and sets after each store of `f` through a variable;
+  `Intrinsic::FieldUnset` of `f` is its negation. No other read of `f` looks at it.
   Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does; for an
   `any` or `unknown` its descriptor word, as its first word may hold a primitive) at every
   read of such a field, each place formed through it and each destructuring of it, but not at
