@@ -14,6 +14,7 @@ mod shared;
 mod split;
 mod stmt;
 mod structs;
+mod vectors;
 mod written;
 
 use rustc_hash::FxHashMap;
@@ -107,6 +108,9 @@ struct Body {
     most: Vec<Option<u32>>,
     /// The variables that loops count with.
     counts: FxHashMap<LocalId, loops::Count>,
+    /// What sema keeps in a constant of its own around an operator of vectors, written where it is
+    /// read ([`vectors`]).
+    held: FxHashMap<LocalId, Val>,
     /// The constants that hold a place in an array as a `number`, and whether a `u32` is always that
     /// number.
     places: FxHashMap<LocalId, bool>,
@@ -368,7 +372,11 @@ impl<'c, 'm> Builder<'c, 'm> {
             TyKind::Float(FloatTy::F32) | TyKind::Literal(LitValue::Float(FloatTy::F32, _)) => {
                 Ty::F32
             }
-            _ => return self.struct_id(t).map(Ty::Struct),
+            _ => {
+                return self
+                    .vector_ty(t)
+                    .or_else(|| self.struct_id(t).map(Ty::Struct))
+            }
         })
     }
 
@@ -486,11 +494,18 @@ impl<'c, 'm> Builder<'c, 'm> {
         match e {
             Expr::Lit(_) | Expr::Const(_) | Expr::Len(_) => true,
             Expr::Var(v) => !self.f.vars[v.0].mutable,
-            Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => self.stays(x),
+            Expr::Unary(_, x)
+            | Expr::Convert(_, x)
+            | Expr::Bits(_, x)
+            | Expr::Part(x, ..)
+            | Expr::Load(_, x)
+            | Expr::Store(_, x) => self.stays(x),
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
             Expr::Field(x, ..) => self.stays(x),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
-            Expr::Builtin(_, xs) | Expr::Make(_, xs) => xs.iter().all(|x| self.stays(x)),
+            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) => {
+                xs.iter().all(|x| self.stays(x))
+            }
             Expr::Elem(Array::Const(_), i) => self.stays(i),
             Expr::Elem(Array::Buffer(_), _) | Expr::Call(..) => false,
         }
