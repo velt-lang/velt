@@ -1,8 +1,13 @@
-action: restart
-reason: the identity of function values changed
-get /call: call []
-get /add: added 1
-get /add: added 2
-get /same: same false
-get /drop: dropped 1
-get /call: call [f]
+action: swap
+jit get /call: call [ff]
+jit get /same: same false
+jit get /add: added 3
+jit get /drop: dropped 2
+jit get /drop: dropped 1
+jit get /call: call [f]
+exe get /call: call []
+exe get /add: added 1
+exe get /add: added 2
+exe get /same: same false
+exe get /drop: dropped 1
+exe get /call: call [f]

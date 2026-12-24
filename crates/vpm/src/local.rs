@@ -21,7 +21,7 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
     let mut named = BTreeMap::from([(real(&root), root.clone())]);
     let mut allowed: Vec<String> = vec![];
     while let Some(dir) = todo.pop_front() {
-        let manifest = manifest_of(&dir)?;
+        let manifest = manifest_of(&dir, dir == root)?;
         let name = manifest.package.name.clone();
         match names.get(&name) {
             Some(known) if *known == dir => continue,
@@ -63,14 +63,19 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
     Ok(graph)
 }
 
-/// The manifest of the package in `dir`, a workspace's member with what the workspace says.
-fn manifest_of(dir: &Path) -> Result<Manifest, String> {
+/// The manifest of the package in `dir`, a workspace's member with what the workspace says;
+/// `root`: the package being opened.
+fn manifest_of(dir: &Path, root: bool) -> Result<Manifest, String> {
     if let Some(ws) = Workspace::find(dir)? {
         if let Some(member) = ws.member_at(dir) {
             return Ok(ws.effective_manifest(member));
         }
     }
-    Manifest::from_dir(dir)
+    if root {
+        Manifest::from_dir(dir)
+    } else {
+        Manifest::from_dependency(dir)
+    }
 }
 
 /// The C libraries of `manifest` that aren't checked against headers, for the refusal.

@@ -62,7 +62,14 @@ pub(super) fn held(
         };
         // One of a `workers.perWorker` module, or of a package, may differ by worker, as its
         // module's variables may.
-        if !seen[n] || flags[n] & CROSSES != 0 || !app_props(cx, c) || reported.contains(&c) {
+        if !app_props(cx, c) || reported.contains(&c) {
+            continue;
+        }
+        // What crosses is checked as a crossing, but not what a generator assigns: nothing lists
+        // it but its body, which `check_held` reads.
+        let crosses = flags[n] & CROSSES != 0;
+        let generator = matches!(&cx.defs[c.0 as usize], Some(Def::Fn(f)) if f.is_generator);
+        if crosses && !generator || !crosses && !seen[n] {
             continue;
         }
         out.push(Crossing {

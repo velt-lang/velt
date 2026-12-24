@@ -7,7 +7,7 @@
 
 import { clonedCopy, itemAt, itemCount, lock, propsField, pushItem, unlock } from "./fn_props_core";
 import { adopt, identityEnv, releaseIdentities } from "./fn_props_env";
-import { copied, releaseChanged } from "./fn_props_late";
+import { ownFrom, releaseChanged, taken } from "./fn_props_late";
 import { mapGet, mapKeys, mapSet } from "./fn_props_map";
 
 /**
@@ -45,18 +45,31 @@ export function copyIdentities(from: usize, to: usize, toProps: usize): void {
   }
 }
 
-/** The snapshot of module state was taken, with the identities `copyIdentities` copied. */
-export function snapshotTaken(): void {
-  copied();
+/** The number of the snapshot of module state taken now (fn_props_late.velt `taken`). */
+export function snapshotNumber(): u64 {
+  return taken();
+}
+
+/** The worker's copy made next comes from snapshot number `n`; the lock of the copies is held. */
+export function copyFrom(n: u64): void {
+  ownFrom(n);
+}
+
+/**
+ * The identities in the map held at `ids` are released with their properties, whose entries are
+ * in the map held at `props` (0: the process's).
+ */
+export function releaseIds(ids: usize, props: usize): void {
+  releaseIdentities(ids, props === 0 ? propsField() : props);
 }
 
 /**
  * At a normal end with the debug counters on (sched_isolate_blocks.velt `dropAtExit`, by address,
- * so a program without isolates loads no table of function properties there): the identities in
- * the map held at `ids` are released with their properties, whose entries are in the map held at
- * `props` (0: the process's). Three words, as `addressCall3` passes them.
+ * so a program without isolates loads no table of function properties there): `releaseIds`, and
+ * what fn_props_late.velt noted, which no worker reads any more. Three words, as `addressCall3`
+ * passes them.
  */
 export function releaseIsolate(ids: usize, props: usize, _unused: usize): void {
-  releaseIdentities(ids, props === 0 ? propsField() : props);
+  releaseIds(ids, props);
   releaseChanged();
 }

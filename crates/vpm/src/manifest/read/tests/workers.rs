@@ -116,6 +116,9 @@ fn workers_files_are_the_packages_own_files_on_disk() {
         err.contains("`src/stor.ts`, which is not a file of the package"),
         "{err}"
     );
+    // A package that depends on it doesn't: a published copy has no tests, for one.
+    let dependency = Manifest::from_dependency(root).unwrap();
+    assert_eq!(dependency.workers.unwrap().process.len(), 2);
     // An unreadable manifest is the reader's to report.
     assert!(missing_workers_files(FILE, "export const", root).is_empty());
 }

@@ -269,6 +269,15 @@ pub(crate) fn instantiated_targets(
     out
 }
 
+/// Is `e` a value std installs on the workers? It is kept as `unknown` in std's own list only
+/// (std/task/install.velt) and taken out as its own type: nothing is done with it through `any`.
+fn installed(e: &Expr) -> bool {
+    let E::Call { callee, .. } = &e.kind else {
+        return false;
+    };
+    matches!(callee, Callee::Intrinsic(Intrinsic::WorkerInstall))
+}
+
 /// `e` out of its conversions to dynamic types.
 fn unwrap_to_dyn(mut e: &Expr) -> &Expr {
     while let E::ToDyn { expr, .. } = &e.kind {
@@ -420,7 +429,9 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
                 }
             }
         }
-        E::ToDyn { expr, .. } if to_dynamic(tys.kind(e.ty)) => u.held.push(expr.ty),
+        E::ToDyn { expr, .. } if to_dynamic(tys.kind(e.ty)) && !installed(expr) => {
+            u.held.push(expr.ty);
+        }
         E::Call {
             callee:
                 Callee::Dyn {

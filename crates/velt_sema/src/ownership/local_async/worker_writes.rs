@@ -1,6 +1,6 @@
 //! E1 (#5224): code that runs on the workers changes the app's module state. Each worker gets
 //! its own copy of the program's module state when a value is installed on the workers
-//! (velt/task `installOnWorkers`; `serve`'s handlers are not installed yet), so a change a
+//! (velt/task `installOnWorkers`, which http-server's `serve` calls), so a change a
 //! request handler makes to a module-level variable is made to its worker's copy: Node, with one
 //! copy for the whole process, would see it on every request. Such a change is an error unless
 //! the variable's module says where its state lives (`package.velt` `workers`: `process` keeps
@@ -213,8 +213,11 @@ pub(super) fn isolate_from(
         next.extend(calls.globals.iter().filter_map(|&g| uses.held_by(g)));
         for (callee, args) in calls.slots {
             let recv = args.first().map(|a| a.ty);
-            let t = targets::method_targets(cx, lits, &callee, &args)
-                .or_else(|| targets::targets_by_name(cx, lits, &callee, recv));
+            let t = targets::method_targets(cx, lits, &callee, &args);
+            if t.is_none() {
+                next.extend(targets::class_methods(cx, &callee, recv));
+            }
+            let t = t.or_else(|| targets::targets_by_name(cx, lits, &callee, recv));
             next.extend(t.into_iter().flatten().map(|(g, _)| g));
         }
         for (fv, args) in calls.values {

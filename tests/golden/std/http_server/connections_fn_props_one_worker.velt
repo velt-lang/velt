@@ -1,7 +1,8 @@
 // A program that gives a declared function properties through `any` keeps a server's connections
 // on one worker: the runtime keeps those properties under a lock only worker 0 holds, so a
 // connection served on another worker that reaches them would never answer (#3174's review).
-// Every connection is answered, one after another, as many as there are workers.
+// Every connection is answered, one after another, as many as there are workers, and each reads
+// the property as it was when the handler was installed (a handler that changes it is an error).
 import { HttpRequest, HttpResponse, serveHttp } from "http-server";
 import { connect, spreadsConnections, TcpStream } from "velt/net";
 import { workerCount } from "velt/task";
@@ -27,22 +28,22 @@ async function main() {
   console.log(`spreads connections: ${spreadsConnections()}`);
   const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
     const d: any = decl;
-    d.x = d.x + 1;
-    res.send("ok");
+    res.send(`ok ${d.x}`);
   });
   let answered = 0;
+  let last = "";
   const n = workerCount();
   for (let i: i64 = 0; i < n; i++) {
     const c = await connect(`127.0.0.1:${server.port}`);
     await c.write(`GET /${i} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
     const text = await readAll(c);
     c.close();
-    if (text.endsWith("\r\n\r\nok")) {
+    last = text.slice(text.indexOf("\r\n\r\n") + 4);
+    if (last.startsWith("ok ")) {
       answered++;
     }
   }
   console.log(`every connection answered: ${answered == n}`);
-  const d: any = decl;
-  console.log(`properties written: ${d.x == 1 + n}`);
+  console.log(`property read: ${last == "ok 1"}`);
   await server.shutdown();
 }

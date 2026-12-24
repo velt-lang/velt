@@ -1,6 +1,9 @@
-// A version that starts comparing function values (#2653): every closure then carries an
-// identity, an environment of its own, which the running version's closures do not have and the
-// new code would drop, so `velt dev` restarts instead of swapping.
+// A version that starts comparing function values (#2653): every closure then needs an identity,
+// an environment of its own. A server's closures have one from the start: its handler is
+// installed on the workers (velt/task `installOnWorkers`), kept as an `unknown`. So the new code
+// is swapped in, and the closures the first version made are called, compared and dropped by it.
+// (Closures that get their identity with an edit make `velt dev` restart: velt_vir's
+// tests/counted_seed.rs.)
 import { serve } from "http-server";
 
 let fns: (() => string)[] = [];
@@ -34,3 +37,5 @@ async function main() {
   console.log(`listening on ${server.port}`);
   await sleep(1000000000);
 }
+
+// workers.process: main.velt
