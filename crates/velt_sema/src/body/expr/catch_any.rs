@@ -390,8 +390,8 @@ impl FnCx<'_, '_> {
             matches!(cx.cx.ty.kind(t), Str | Bool | Float(_) | Int(_))
         };
         if t.returns.len() != n.returns.len() {
-            let raises = raises
-                && (t.returns.iter()).all(|&a| n.returns.contains(&a) || plain(self, a));
+            let raises =
+                raises && (t.returns.iter()).all(|&a| n.returns.contains(&a) || plain(self, a));
             return raises && self.wants_returned(at, t.returns.clone(), raises);
         }
         let earlier = self.returned_types();
