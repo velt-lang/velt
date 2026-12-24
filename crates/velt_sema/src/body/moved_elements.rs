@@ -9,12 +9,16 @@
 //!   another name of the array (`const row = m[0]; row.shift()`) or in a closure. In a function
 //!   that moves any array's elements, `const v = xs[0]` holds the element as it is, a checked copy
 //!   (`checked_copies`) that anything but a log or a template reads as what the test left.
+//! - So does one in a function that hands the array, or an object that holds it, to code of the
+//!   program (`drop(xs)`, `this.advance()`, #6099): what that code does isn't asked.
 
+use velt_common::Span;
 use velt_syntax::{ast, visit};
 
 use super::field_narrow::FieldToken;
 use super::narrow::Fact;
 use super::FnCx;
+use crate::ctx::Item;
 use crate::defs::FnSource;
 use crate::hir::{LocalId, Nothing};
 
@@ -66,6 +70,112 @@ fn writes_element(target: &ast::Expr) -> bool {
     }
 }
 
+/// A variable or field path given to a call at offset `at`.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Given {
+    path: Vec<String>,
+    /// The call is a method of it, which reaches the arrays in it, not one that it is itself.
+    inside: bool,
+    at: u32,
+}
+
+/// What a function hands over.
+#[derive(Default)]
+pub(crate) struct Handed {
+    given: Vec<Given>,
+    /// The code that may run again, or before what is written above it: loops and declared functions.
+    again: Vec<Span>,
+}
+
+/// Finds the variables and field paths given to calls: as an argument, in a literal there, or as
+/// the object of a method.
+struct HandedOver<'c, 'a> {
+    /// Is this callee std's, which moves no element but by a method in [`MOVES`]?
+    std_callee: &'c dyn Fn(&'a ast::Expr) -> bool,
+    found: Handed,
+    /// Where the call being looked at is.
+    at: u32,
+}
+
+impl<'a> visit::Visit<'a> for HandedOver<'_, 'a> {
+    fn function(&mut self, _: &'a ast::FnSig, body: &'a ast::Block) {
+        self.found.again.push(body.span);
+    }
+
+    fn stmt(&mut self, s: &'a ast::Stmt) {
+        use ast::StmtKind as S;
+        if matches!(
+            s.kind,
+            S::While { .. } | S::DoWhile { .. } | S::For { .. } | S::ForOf { .. }
+        ) {
+            self.found.again.push(s.span);
+        }
+    }
+
+    fn expr(&mut self, e: &'a ast::Expr) {
+        self.at = e.span.lo;
+        match &e.kind {
+            ast::ExprKind::Call { callee, args, .. } if !(self.std_callee)(callee) => {
+                if let ast::ExprKind::Member { object, .. } = &callee.kind {
+                    self.add(path_of(object), true);
+                }
+                args.iter().for_each(|a| self.given(a));
+            }
+            ast::ExprKind::New { args, .. } => args.iter().for_each(|a| self.given(a)),
+            _ => {}
+        }
+    }
+}
+
+impl HandedOver<'_, '_> {
+    fn add(&mut self, path: Option<Vec<String>>, inside: bool) {
+        let at = self.at;
+        (self.found.given).extend(path.map(|path| Given { path, inside, at }));
+    }
+
+    /// Adds the paths a call gets with argument `e`.
+    fn given(&mut self, e: &ast::Expr) {
+        use ast::ExprKind as E;
+        match &e.kind {
+            E::Paren(x) => self.given(x),
+            E::Cond { then, els, .. } => {
+                self.given(then);
+                self.given(els);
+            }
+            E::Array(xs) => xs.iter().for_each(|x| self.given(x)),
+            E::Object(props) => {
+                for p in props {
+                    match p {
+                        ast::ObjectProp::KeyValue(_, v) => self.given(v),
+                        ast::ObjectProp::Shorthand(k) => {
+                            self.add(Some(vec![k.name.clone()]), false)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => self.add(path_of(e), false),
+        }
+    }
+}
+
+/// The names of `x.a[0]`: the variable's, then each field's and literal index's. `None`: `e` is no
+/// such path.
+fn path_of(e: &ast::Expr) -> Option<Vec<String>> {
+    use ast::ExprKind as E;
+    match &e.kind {
+        E::Ident(id) => Some(vec![id.name.clone()]),
+        E::This => Some(vec!["this".to_string()]),
+        E::Paren(x) | E::NonNull(x) => path_of(x),
+        _ => {
+            let (object, prop) = super::expr::member::member_view(e)?;
+            let mut path = path_of(object)?;
+            path.push(prop.name.clone());
+            Some(path)
+        }
+    }
+}
+
 impl FnCx<'_, '_> {
     /// Is `l` the token of an element tested before its array put another one there
     /// ([`Self::elements_moved`])?
@@ -107,26 +217,93 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `l` the token of an element, or of a path below one, in a function that moves elements
-    /// (module docs)?
-    pub(super) fn element_may_move(&self, l: LocalId) -> bool {
-        self.token_path(l).is_some_and(|(_, p)| has_element(p)) && self.moves_elements()
+    /// (module docs), read at `read`?
+    pub(super) fn element_may_move(&self, l: LocalId, read: Span) -> bool {
+        let Some((root, path)) = self.token_path(l).filter(|(_, p)| has_element(p)) else {
+            return false;
+        };
+        self.moves_elements() || self.is_handed_over(root, path, read)
+    }
+
+    /// Does the function being checked hand an array that `path` of variable `root` goes through to
+    /// code of the program, by itself or in an object that holds it, before the read at `read`?
+    fn is_handed_over(&self, root: LocalId, path: &[String], read: Span) -> bool {
+        let Some(root) = self.f.locals.get(root.0 as usize) else {
+            // The token of a module variable, whose elements are read as they are already.
+            return false;
+        };
+        let handed = self.handed_over.get_or_init(|| {
+            let mut found = HandedOver {
+                std_callee: &|callee| self.is_std_callee(callee),
+                found: Handed::default(),
+                at: 0,
+            };
+            self.walk_body(&mut found);
+            found.found
+        });
+        // The last index of an element: what is given at or above it reaches the element.
+        let last = path.iter().rposition(|p| p.parse::<usize>().is_ok());
+        let held = &path[..last.unwrap_or(0)];
+        let has = |span: &Span, at: u32| (span.lo..span.hi).contains(&at);
+        handed.given.iter().any(|g| {
+            let Some((name, fields)) = g.path.split_first() else {
+                return false;
+            };
+            *name == root.name
+                && held.starts_with(fields)
+                && !(g.inside && held.len() == fields.len())
+                && (g.at < read.lo || handed.again.iter().any(|s| has(s, g.at)))
+        })
+    }
+
+    /// Is `callee` a function of std, or a method of one of its globals (`console.log`)?
+    fn is_std_callee(&self, callee: &ast::Expr) -> bool {
+        let id = match &callee.kind {
+            ast::ExprKind::Ident(id) => id,
+            ast::ExprKind::Member { object, .. } => match &object.kind {
+                ast::ExprKind::Ident(id) => id,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        if self.is_local_name(&id.name) {
+            return false;
+        }
+        match self.cx.lookup_item_at(self.module, &id.name, id.span) {
+            Some(Item::Def(d)) => {
+                let std = |m: usize| self.cx.scopes[m].is_std;
+                matches!(self.cx.prelude.get(&id.name), Some(Item::Def(p)) if *p == d)
+                    || self.cx.try_fn(d).is_some_and(|f| std(f.module))
+            }
+            Some(_) => false,
+            None => true,
+        }
     }
 
     /// Does the function being checked, with the closures in it, move elements of an array?
     fn moves_elements(&self) -> bool {
         *self.moves.get_or_init(|| {
-            let f = self.body_def.map(|d| self.cx.fn_info(d));
-            let Some((f, source)) = f.and_then(|f| Some((f, f.source.get()?))) else {
-                return false;
-            };
             let mut moves = Moves::default();
-            let body = match source {
-                FnSource::Decl(d) => super::driver::decl_body(self.cx.modules[f.module], d),
-                FnSource::Default(_, b) => b,
-            };
-            visit::walk_block(body, &mut moves);
+            self.walk_body(&mut moves);
             moves.0
         })
+    }
+
+    /// Walks the function being checked, with the closures in it; false when it has no source.
+    pub(super) fn walk_body<'v>(&self, v: &mut dyn visit::Visit<'v>) -> bool
+    where
+        Self: 'v,
+    {
+        let f = self.body_def.map(|d| self.cx.fn_info(d));
+        let Some((f, source)) = f.and_then(|f| Some((f, f.source.get()?))) else {
+            return false;
+        };
+        let body = match source {
+            FnSource::Decl(d) => super::driver::decl_body(self.cx.modules[f.module], d),
+            FnSource::Default(_, b) => b,
+        };
+        visit::walk_block(body, v);
+        true
     }
 
     /// The facts `facts` of `a` in `a && b`, where `b` moves elements (`xs[0] !== null && xs.shift()

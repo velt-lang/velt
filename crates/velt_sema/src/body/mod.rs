@@ -142,6 +142,7 @@ pub(crate) mod recursion;
 mod return_stmt;
 pub(crate) mod returns;
 mod scopes;
+mod shown_objects;
 mod stmt;
 mod stmt_shapes;
 mod stored_all;
@@ -221,6 +222,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub body_def: Option<DefId>,
     /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
     pub moves: std::cell::OnceCell<bool>,
+    /// The variables and field paths it hands to code that may do so (`moved_elements`).
+    handed_over: std::cell::OnceCell<moved_elements::Handed>,
     /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
     pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
@@ -586,6 +589,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             owner: None,
             body_def: None,
             moves: Default::default(),
+            handed_over: Default::default(),
             asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
