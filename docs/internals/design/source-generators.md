@@ -385,7 +385,7 @@ of a 60 ms check of a small program), and once per build cache for building the 
 warm, +6.2% cold; `velt check bench/json/parse_typed.velt` +2.6% warm; a program of 40 object
 types and 40 classes each compared with `deepEqual` and `toEqual` (about 240 generated
 functions) +22% warm, +32% cold. Typical programs generate a few functions: the test suites of
-the `sqlite` package and `packages/http-server` check within 2.5% either way.
+the `velt/db/sqlite` package and `packages/http-server` check within 2.5% either way.
 
 ## Diagnostics
 

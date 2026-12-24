@@ -90,6 +90,10 @@ describe("velt add", () => {
     expect(await fails(() => latestVersion(w.loc, "none"))).toBe(
       `package \`none\` is not in the registry \`${w.loc.registry}\``,
     );
+    // A database by its old name.
+    expect(await fails(() => latestVersion(w.loc, "sqlite"))).toBe(
+      `package \`sqlite\` is not in the registry \`${w.loc.registry}\`: the package is \`velt/db/sqlite\``,
+    );
   });
 
   it("pins the package of an archive, downloading it once", async () => {

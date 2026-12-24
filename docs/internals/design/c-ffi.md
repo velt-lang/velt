@@ -33,7 +33,7 @@ of the C signature, and a wrong one corrupts memory. So the design has three par
 crosses** (types and their lowering), **checking the declaration against the library's
 headers**, and **marking and confining the code that relies on it** (`unsafe`, `allowNative`).
 
-The `sqlite` package of [velt-lang/db](https://github.com/velt-lang/db) is the worked example: it calls SQLite's C API directly, each call one direct C
+The `velt/db/sqlite` package of [velt-lang/db](https://github.com/velt-lang/db) is the worked example: it calls SQLite's C API directly, each call one direct C
 call with no glue layer, no handle table and no lock in between, and passes strings without
 copying them:
 
@@ -1187,7 +1187,7 @@ Every library is a logical name in `native.c`, with one source per target:
   (`crates/veltc/src/native/c_decls.rs`). A static library adds only what a program calls, so
   this costs nothing when unused.
 
-The `sqlite` package builds SQLite's amalgamation from its `native/` with the options rusqlite's
+The `velt/db/sqlite` package builds SQLite's amalgamation from its `native/` with the options rusqlite's
 `bundled` build uses as `defines`, and declares its `SQLITE_*` constants with `declare c const`.
 
 ### std's system calls

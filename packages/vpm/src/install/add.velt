@@ -19,6 +19,9 @@ import { VpmError } from "../vpm_error";
 import { Installed, InstallOptions } from "./installed";
 import { install } from "./install";
 
+/** The databases whose package is `velt/db/<name>`: what `velt add <name>` says of an unknown one. */
+const DATABASES = ["postgres", "redis", "sqlite"];
+
 /** Lays out the manifest at a path after an edit (`velt fmt`). */
 export type Format = (path: string) => void throws VpmError;
 
@@ -30,8 +33,9 @@ export async function latestVersion(loc: Locations, name: string): Promise<strin
   checkRegistryName(name);
   const index: PackageIndex | null = await readIndex(loc, name);
   if (index == null) {
+    const missing = `package \`${name}\` is not in the registry \`${loc.forName(name).describe()}\``;
     throw new VpmError(
-      `package \`${name}\` is not in the registry \`${loc.forName(name).describe()}\``,
+      DATABASES.includes(name) ? `${missing}: the package is \`velt/db/${name}\`` : missing,
     );
   }
   let newest: IndexEntry | null = null;
