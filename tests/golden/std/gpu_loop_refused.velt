@@ -200,4 +200,52 @@ function numbered(y: f32[], n: u32, @index i: u32): void {
   }
 }
 
+// Loops inside it whose variable may reach what is another turn's.
+@gpu
+function innerTooFar(y: f32[], n: u32): void {
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 4; k++) {
+      y[i * 3 + k] = 1;
+    }
+    for (let k = 0; k <= 2; k++) {
+      y[i * 3 + k + 1] = 1;
+    }
+    for (let k = 0; k < n; k++) {
+      y[i * 3 + k] = 1;
+    }
+    for (let k: u32 = 0; k < 3; k++) {
+      if (y[i * 3] > 1) {
+        k += 2;
+      }
+      y[i * 3 + k] = 1;
+    }
+  }
+}
+
+@gpu
+function innerInCondition(y: f32[], n: u32): void {
+  for (let i = 0; i < n; i++) {
+    for (let k: u32 = 0; k < 3 && (k += 5) > 0; k++) {
+      y[i * 3 + k] = 1;
+    }
+    for (let k: u32 = 0; k < 3 && k++ < 9; k++) {
+      y[i * 3 + k] = 1;
+    }
+  }
+}
+
+@gpu
+function innerUsed(y: f32[], n: u32): void {
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) {
+      const at = i * 3 + k;
+      y[at] = at as f32;
+      y[at] = (k / 2) as f32;
+    }
+    for (let k = 0; k < 3; k += 2) {
+      y[i * 3 + k] = 1;
+    }
+  }
+}
+
 function main(): void {}

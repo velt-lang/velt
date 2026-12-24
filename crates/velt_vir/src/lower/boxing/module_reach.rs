@@ -9,6 +9,7 @@
 //! interface and dynamic values, and the concrete classes of each hierarchy. That is why it
 //! runs once the pass has built every function.
 
+use crate::lower::record::{self, Say as _};
 use rustc_hash::FxHashSet;
 
 use velt_sema::hir::{DefId, TyId, TyKind};
@@ -20,6 +21,7 @@ impl Cx<'_> {
     /// Record that param `index` of the function being declared got `noalias` or `frozen` at
     /// type `ty` (`unfreeze_module_reach` checks it once the pass is complete).
     pub(in crate::lower) fn note_unique_param(&mut self, index: usize, ty: TyId) {
+        record::named("unique_param", || (index, ty).say());
         self.declared_unique.push((index as u32, ty));
     }
 

@@ -28,8 +28,9 @@ mod items;
 mod jsx;
 mod members;
 mod namespaces;
+mod new_target;
 mod num_arrays;
-mod optional_types;
+pub(crate) mod optional_types;
 mod param_patterns;
 mod param_props;
 mod paren_match;
@@ -176,6 +177,8 @@ pub(crate) struct Parser<'a> {
     /// The block parsed next is a function body (`parse_fn_body`): a `var` may be declared
     /// directly in it.
     fn_body_next: bool,
+    /// In a constructor's body, outside the functions in it (`new_target`).
+    in_ctor: bool,
     /// The next type reference is an expression's (`new Map<K, V>()`) or a heritage clause's
     /// (`extends Base<T>`): its type arguments may start on the next line
     /// (`parse_named_type_with`).
@@ -229,6 +232,7 @@ impl<'a> Parser<'a> {
             fn_in_object: false,
             first_this_param: None,
             fn_body_next: false,
+            in_ctor: false,
             type_args_any_line: false,
             var_ok: false,
             stmt_start: 0,

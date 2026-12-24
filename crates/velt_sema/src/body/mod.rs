@@ -64,6 +64,7 @@ mod field_narrow;
 mod fn_cx_helpers;
 pub(crate) mod for_any;
 mod for_await;
+mod for_entries;
 mod for_helpers;
 mod for_in_nullable;
 pub(crate) mod for_in_proxy;
@@ -73,6 +74,7 @@ mod for_iter;
 mod for_map;
 mod for_map_held;
 mod for_start;
+mod for_tuple;
 mod forward_consts;
 mod forward_trials;
 mod frame;
@@ -88,6 +90,7 @@ mod joined_literal;
 pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
+pub(crate) mod late_returns;
 pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
@@ -428,6 +431,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
+    /// The reads `s[i]` of strings, which may be past the end.
+    pub index_reads: expr::str_index::IndexReads,
     /// The expression a condition, `!` or a ternary's test checks (`test_operand` with a `bool`
     /// expected): only its value's truthiness is used, so `undefined` fits there.
     pub test_span: Option<Span>,
@@ -450,6 +455,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Reads that need the payload of a narrowed module variable, field path or checked copy:
     /// receivers, callees, operands of arithmetic and comparisons, spreads (`global_narrow`).
     pub payload_spans: Vec<Span>,
+    /// The objects of member reads and calls every member of their union has alike
+    /// (`global_narrow::member_receiver`).
+    pub shared_receivers: Vec<Span>,
     /// Reads whose value is used as it is (`"a" + x`): not taken as a payload.
     pub as_is_spans: Vec<Span>,
     /// A field read that is the operand of a type test (`typeof o.f`, `o.f instanceof C`,
@@ -518,6 +526,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub f32_beside: Vec<Span>,
     /// The uses of an `any` that remembers a type (`any_fallback`).
     pub any_uses: any_fallback::AnyUses,
+    /// The `catch`es whose `return`s give a type only a later one tells (`late_returns`).
+    pub late_returns: late_returns::LateReturns,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -569,6 +579,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The span of the argument `console.log` is checking (`printed_expr`): an `l ?? d` that is
     /// all of it may give `d` of another type than `l` (`never_null::other_default`).
     pub printed_arg: Option<Span>,
+    /// The `x ?? d` whose result is only tested (the left side of another `??`, a condition,
+    /// `typeof`): it stays the choice of places the test sees an unset field through, and no code
+    /// runs while it is read (`never_null.rs`).
+    pub tested_nullish: Option<Span>,
 }
 
 impl<'a, 'm> FnCx<'a, 'm> {
@@ -685,6 +699,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             loop_exits: None,
             checked_alone: Default::default(),
             chain_nothing: false,
+            index_reads: Default::default(),
             test_span: None,
             chain_span: None,
             flow_spans: vec![],
@@ -692,6 +707,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             cast_member_test: None,
             cast_member_numbers: vec![],
             payload_spans: vec![],
+            shared_receivers: vec![],
             as_is_spans: vec![],
             field_test: None,
             field_retag: false,
@@ -700,6 +716,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             f32_receiver: vec![],
             f32_beside: vec![],
             any_uses,
+            late_returns: Default::default(),
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,
@@ -719,6 +736,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             rest_packs: Default::default(),
             tdz_thrown: Default::default(),
             printed_arg: None,
+            tested_nullish: None,
         }
     }
 

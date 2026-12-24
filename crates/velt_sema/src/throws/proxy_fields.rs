@@ -10,9 +10,35 @@
 //! (`proxy_field_fns` has the rule). When that is not enough, the reads throw nothing anywhere
 //! ([`Ctx::without_proxy_fields`]).
 
+use velt_common::{Diagnostic, Span};
+
 use crate::ctx::Ctx;
 
+/// What the note of an error at the last check says (`checks::clause_violation`).
+pub(super) const HIT_LIMIT: &str = "that inference hit its limit";
+
 impl Ctx<'_> {
+    /// Before a check is given up for counting what proxies' traps throw: where the inference of
+    /// function types' errors hit its limit in it (#6066). When the program compiles without
+    /// them, a `catch` behind that place misses the trap's error, which is said here. `None` in a
+    /// program without a `catch`.
+    pub(crate) fn missed_at_limit(&self) -> Option<Diagnostic> {
+        let limit = |d: &&Diagnostic| d.notes.iter().any(|n| n.contains(HIT_LIMIT));
+        let d = self.diags.iter().filter(|d| d.is_error()).find(limit)?;
+        let at = d.labels.first().map_or(Span::DUMMY, |l| l.span);
+        let own = |s: &Span| {
+            let module = self.modules.iter().find(|m| m.file == s.file);
+            module.is_some_and(|m| !m.is_std && !m.is_dependency)
+        };
+        self.catch_spans.iter().any(own).then(|| {
+            let msg = "a `catch` misses what a proxy's trap throws through this function";
+            let mut w = Diagnostic::warning(msg, at)
+                .with_note("such an error ends the program as uncaught here. Node catches it");
+            w.notes.extend(d.notes.iter().cloned());
+            w
+        })
+    }
+
     /// The seeds to check the program with again when this check counted a typed proxy's field
     /// read as throwing and reports errors (module docs): the reads throw nothing in the
     /// functions refused as values not turned off yet, or else anywhere. What the checks so far
