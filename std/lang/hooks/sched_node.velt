@@ -403,6 +403,11 @@ function runIn(task: usize, n: usize, taken: bool, lent: usize): void {
   }
   if ((fl & CATCHES) !== 0) {
     if (!nc.runCaught(n)) {
+      // As below: its owner may have dropped it (a function a handler left waiting for a signal).
+      const now = m.load32(n + N_FLAGS);
+      if ((now & (DETACHED | sd.SWEEP)) !== 0) {
+        sd.ended(task, n, now);
+      }
       return;
     }
   } else {
