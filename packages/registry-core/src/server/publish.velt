@@ -163,6 +163,13 @@ function checkedUpload(
       `cannot publish \`${name}\`: this registry doesn't accept packages with native code (\`native\` in ${MANIFEST_FILE})`,
     );
   }
+  // Before anything is stored: its libraries are sent once the version is published, for good.
+  if ((m.native?.targets.length ?? 0) > 0 && !limits.nativeLibraries) {
+    throw new Refusal(
+      400,
+      `cannot publish \`${name}\`: this registry serves no prebuilt native libraries, which \`native.targets\` in ${MANIFEST_FILE} promises: take \`targets\` out, and whoever installs the package builds its sources with \`VELT_NATIVE_FROM_SOURCE=1\``,
+    );
+  }
   return [entries, sum, m];
 }
 
