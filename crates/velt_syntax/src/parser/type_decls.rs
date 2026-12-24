@@ -131,6 +131,7 @@ impl<'a> Parser<'a> {
         });
         self.class_type = outer;
         members?;
+        self.type_setters(&mut decl.methods, &decl.fields);
         Ok(decl)
     }
 
@@ -370,6 +371,7 @@ impl<'a> Parser<'a> {
             p.error("`extend` blocks can only add methods", span);
             Ok(())
         })?;
+        self.type_setters(&mut methods, &[]);
         Ok(ExtendDecl {
             generics,
             target,

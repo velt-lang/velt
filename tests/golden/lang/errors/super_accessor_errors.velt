@@ -1,0 +1,18 @@
+// What `super.x` and `static override` don't take (#6545).
+class A {
+  field = 1;
+
+  get only(): number {
+    return 1;
+  }
+}
+
+class B extends A {
+  f() {
+    super.only = 2;
+    super.field = 2;
+    console.log(super.field);
+  }
+
+  static override make() {}
+}

@@ -201,10 +201,12 @@ impl<'a> Parser<'a> {
             );
         }
         self.decorated_params = true;
+        self.setter_param = mods.is_setter;
         // `this` of a static method is the class itself.
         let class = self.class_type.take_if(|_| mods.is_static);
         let sig = self.parse_sig_rest(lo, name, mods.is_async, star.is_some());
         self.class_type = class.or(self.class_type.take());
+        self.setter_param = false;
         let mut sig = sig?;
         if optional && !self.at(Tok::LBrace) {
             return self.optional_method(lo, sig, &mods);

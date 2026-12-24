@@ -151,7 +151,8 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         if matches!(object.kind, ast::ExprKind::Super) {
-            if let Some(h) = self.super_error_message(prop, span) {
+            let read = self.super_error_message(prop, span);
+            if let Some(h) = read.or_else(|| self.super_property(prop, span)) {
                 return h;
             }
         }

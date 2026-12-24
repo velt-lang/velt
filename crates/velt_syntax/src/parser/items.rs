@@ -634,6 +634,7 @@ impl<'a> Parser<'a> {
         if let Some(d) = &default {
             self.name_fn(&name.name, d);
         }
+        let written = written.or_else(|| self.bare_setter(&name, optional | rest, &default));
         let mut ty = match (written, &default) {
             (Some(t), _) => t,
             (None, Some(d)) if !optional && !rest => {

@@ -1,0 +1,138 @@
+// `super.x` of an accessor, `super` in the arrow functions of a method, a setter's parameter
+// without a type and `static override` (#6545).
+class Base {
+  log: string[] = [];
+
+  constructor(first: number) {
+    this.inner = first;
+  }
+
+  private inner: number;
+
+  get v() {
+    return this.inner;
+  }
+
+  set v(n) {
+    this.log.push(`set ${n}`);
+    this.inner = n;
+  }
+
+  get name(): string {
+    return "base";
+  }
+
+  hi(x: string = "?"): string {
+    return "A" + this.v + x;
+  }
+
+  static make(): string {
+    return "Base";
+  }
+}
+
+class Mid extends Base {
+  override get v(): number {
+    return super.v + 1;
+  }
+
+  override set v(n) {
+    super.v = n * 2;
+  }
+
+  override get name() {
+    return `${super.name}/mid`;
+  }
+
+  static override make(): string {
+    return super.make() + "/Mid";
+  }
+}
+
+class Leaf extends Mid {
+  bump(): number {
+    super.v += 10;
+    super.v++;
+    return (super.v = 3);
+  }
+
+  override get name() {
+    const read = () => super.name;
+    return read() + "/leaf";
+  }
+
+  override hi(x: string = "!"): string {
+    const twice = [1, 2].map((i) => super.hi(x) + i);
+    const later = () => () => super.hi();
+    return twice.join() + later()();
+  }
+
+  async wait(): Promise<string> {
+    await null;
+    const f = async () => super.hi("async");
+    return await f();
+  }
+
+  write(n: number): () => void {
+    return () => {
+      super.v = n;
+    };
+  }
+
+  static override make(): string {
+    const f = () => super.make();
+    return f() + "/Leaf";
+  }
+}
+
+const mid = new Mid(1);
+mid.v = 5;
+console.log(mid.v, mid.name, mid.log);
+const leaf = new Leaf(1);
+console.log(leaf.bump(), leaf.v, leaf.log);
+console.log(leaf.name, leaf.hi(), leaf.hi("."));
+leaf.write(20)();
+console.log(leaf.v, Base.make(), Mid.make(), Leaf.make());
+const asBase: Base = leaf;
+asBase.v = 0;
+console.log(asBase.v, asBase.name);
+
+// The type of a setter's parameter: the getter's, or that of the field it returns.
+class Typed<T> {
+  #items: T[] = [];
+  private _label = "none";
+  private size: number | undefined = undefined;
+
+  get items(): readonly T[] {
+    return this.#items;
+  }
+
+  set items(xs) {
+    this.#items = [...xs];
+  }
+
+  get label() {
+    return this._label;
+  }
+
+  set label(s) {
+    this._label = s.trim();
+  }
+
+  get max() {
+    return this.size;
+  }
+
+  set max(n) {
+    this.size = n === undefined ? undefined : n + 1;
+  }
+}
+
+const typed = new Typed<string>();
+typed.items = ["a", "b"];
+typed.label = " x ";
+typed.max = 2;
+console.log(typed.items.length, typed.label + "|", typed.max);
+typed.max = undefined;
+console.log(typed.max);
+console.log(await leaf.wait());
