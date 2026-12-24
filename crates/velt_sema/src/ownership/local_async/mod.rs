@@ -114,6 +114,8 @@ pub(crate) struct Crossing {
     pub label: String,
     /// Where the closure was made a dynamic value, when that is why it crosses (`Why::made_dyn`).
     pub made_dyn: Option<velt_common::Span>,
+    /// What to say of the value std gave that may hold it ([`labels::given`]).
+    pub given: Option<String>,
     /// It is installed on the workers (`Boundary::Install`, #5224): each worker runs its own copy.
     pub installed: bool,
     /// A closure the program keeps, which the code on the workers may find (`worker_held`): the
@@ -299,6 +301,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
                     at: w.span,
                     label,
                     made_dyn: w.made_dyn.map(|(s, _)| s),
+                    given: labels::given(cx, &w),
                     installed: false,
                     held: None,
                 });
@@ -328,6 +331,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
                     at: w.span,
                     label,
                     made_dyn: w.made_dyn.map(|(s, _)| s),
+                    given: labels::given(cx, &w),
                     installed: w.boundary == Boundary::Install,
                     held: None,
                 });

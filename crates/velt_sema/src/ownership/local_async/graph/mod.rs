@@ -151,6 +151,11 @@ pub(super) struct Graph {
     /// Nodes that a value of a dynamic type flows into from std's generic code, which has it from
     /// where the graph shows no path (`super::from_std`).
     pub std_given: FxHashSet<usize>,
+    /// The results of callbacks, each with the node std gives it to (`xs.map((x) => x.a)`).
+    pub returned_to: FxHashMap<usize, usize>,
+    /// Parameters of callbacks that get a part of a container's elements (`[k, x]` of
+    /// `Object.entries(o).map(…)`), with an edge from the container.
+    pub parts: FxHashSet<usize>,
     /// The fields of a dynamic type that std's generic code fills in the objects it gives
     /// (`super::from_std`), each with whether it is an error a promise rejected with.
     pub std_fields: FxHashMap<(DefId, u32), bool>,
@@ -360,6 +365,7 @@ impl Walk<'_, '_> {
             in_value: false,
             made_dyn: None,
             field: None,
+            given: None,
         })
     }
 

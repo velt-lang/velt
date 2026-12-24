@@ -213,6 +213,17 @@ impl Walk<'_, '_> {
             self.g.given.insert(n);
             self.read(n, Read::Local(c, l));
         }
+        // An element that holds dynamic values (`[k, x]` of an `Object.entries(o)`) is part of the
+        // container, which says what is in it.
+        for (c, l, ty) in containers::given_parts(self.cx, f, args) {
+            let Some(from) = variable(self.cx, &args[0]) else {
+                return;
+            };
+            let from = self.local(from);
+            let n = self.g.node(Node::Local(c, l), ty);
+            self.g.srcs[n].push((from, None));
+            self.g.parts.insert(n);
+        }
     }
 
     pub(super) fn read(&mut self, m: usize, r: Read) {
@@ -285,6 +296,7 @@ impl Walk<'_, '_> {
         for c in gives.returned {
             let r = self.ret_node(c);
             self.g.srcs[m].push((r, None));
+            self.g.returned_to.entry(r).or_insert(m);
         }
         // An element of a container is what was put in it.
         if gives.other && !containers::reads_element(self.cx, e) {
@@ -424,6 +436,24 @@ impl Walk<'_, '_> {
             self.g.srcs[f].push((n, None));
         }
         self.unknown(e, to);
+    }
+}
+
+/// The variable whose value `e` is, or a share of it, or has the same elements
+/// (`Object.entries(o)`).
+fn variable(cx: &crate::ctx::Ctx, e: &Expr) -> Option<LocalId> {
+    match &e.kind {
+        E::Local(l, _) => Some(*l),
+        E::Cast(x) | E::Upcast(x) => variable(cx, x),
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } => variable(cx, args.first()?),
+        E::Call {
+            callee: Callee::Def(f, _),
+            args,
+        } if containers::keeps_elements(cx, *f, args) => variable(cx, args.first()?),
+        _ => None,
     }
 }
 

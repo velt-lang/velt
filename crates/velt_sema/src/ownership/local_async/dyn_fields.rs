@@ -7,6 +7,7 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId};
 
 use super::containers::{followed, Containers};
+use super::from_std::given_by_std;
 use super::graph::{
     field_key, untraced_field, untraced_value, FieldKey, Graph, Node, Why, CROSSES,
 };
@@ -55,6 +56,7 @@ impl Propagation {
             };
             let exact = Why {
                 via: Some(g.tys[n]),
+                given: None,
                 ..w
             };
             let put = held.local(d, l);
@@ -201,9 +203,9 @@ impl Propagation {
         if g.caught.contains(&n) || matches!(w.made_dyn, Some((_, None))) {
             self.thrown.push(w);
         } else if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
-            self.sent.push((n, w));
+            self.sent.push((n, given_by_std(g, n, w)));
         } else {
-            self.dynamic.push(w);
+            self.dynamic.push(given_by_std(g, n, w));
         }
     }
 

@@ -63,6 +63,9 @@ fn a_function_std_hands_on_stays_on_its_task() {
         "const f: any = (e: number): number => { t.n += e; return t.n; }; const got: any = [f].reduce((a, v) => v); const c = got; await run(async () => (c as any)(5));",
         "const f: any = (e: number): number => { t.n += e; return t.n; }; const got: any = await Promise.resolve(1).then((x): any => f); const c = got; await run(async () => (c as any)(5));",
         "const f: any = (e: number): number => { t.n += e; return t.n; }; const rs = await Promise.allSettled([new Promise<any>((ok) => ok(f))]); await run(async () => { const r = rs[0]; return r.status === \"fulfilled\" ? r.value(5) : 0; });",
+            "const f: any = (e: number): number => { t.n += e; return t.n; }; const m: Record<string, any> = { a: f }; const v = Object.entries(m); await run(async () => { v.forEach(([k, x]) => x(5)); return 1; });",
+            "const f: any = (e: number): number => { t.n += e; return t.n; }; const m: Record<string, any> = { a: f }; await run(async () => { Object.entries(m).forEach((p) => p[1](5)); return 1; });",
+            "const f: any = (e: number): number => { t.n += e; return t.n; }; const xs: any[] = [{ a: f }]; const v = xs.filter((x: any) => x !== null).map((x: any) => x.a); await run(async () => v[0](5));",
         ],
         |e| !e.contains("this closure modifies captured `t`"),
     );
@@ -83,8 +86,34 @@ fn what_else_std_hands_on_may_leave() {
         "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const xs: any[] = [1, 2]; const c = xs.reduce((a, v) => a + v, 0); await run(async () => c);",
         "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const m: Record<string, any> = { a: 1 }; const es = Object.entries(m); await run(async () => es[0][0].length);",
         "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const xs: any[] = [1, 2]; const ys = xs.slice(); await run(async () => ys[0]);",
+            "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const m: Record<string, any> = { a: 1 }; const v = Object.entries(m); await run(async () => v.map(([k, x]) => k + String(x)).length);",
+            "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const m: Record<string, any> = { a: 1 }; const v = Object.entries(m); await run(async () => v.map((p) => p[0]).length);",
+            "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const m: Record<string, any> = { a: 1 }; await run(async () => Object.entries(m).map(([k, x]) => k + String(x)).length);",
+            "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const m: Record<string, any> = { a: 1 }; await run(async () => { let s = 0; for (const [k, x] of Object.entries(m)) s += k.length; return s; });",
+            "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const xs: any[] = [{ a: 1 }]; const v = xs.map((x: any) => x); await run(async () => v.length);",
+            "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); let got: any = null; try { await no(1); } catch (e) { got = e; } const c = got; await run(async () => (c as Error).message.length);",
+            "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); let got: any = null; await new Promise<number>((_, r) => r(new Error(\"x\"))).catch((e) => { got = e; return 0; }); const c = got; await run(async () => (c as Error).message.length);",
+            "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const m = new Map<string, any>([[\"a\", 1]]); const v = m.get(\"a\"); await run(async () => v);",
+            "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const xs: any[] = [{ a: 1 }]; const v = xs.map((x: any) => x.a) as number[]; await run(async () => v.length);",
+            "const add: any = (e: number): number => { t.n += e; return t.n; }; add(1); const v = (await new Promise<any>((ok) => ok({ a: 1 }))) as { a: number }; await run(async () => v.a);",
         ],
         |e| e.contains("error"),
     );
     assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+#[test]
+fn the_message_names_the_value_and_what_helps() {
+    let e = errors(
+        "let clicks = 0; const onClick: any = (): void => { clicks++; }; onClick();
+        const v = await new Promise<any>((ok) => ok([1])); await run(async () => v.length);",
+    );
+    let note = "`v` (`any`) comes from std, and may hold any function the program made dynamic: if it holds no such function, give it a type that says what it holds";
+    assert!(e.contains(note), "{e}");
+    let e = errors(
+        "let clicks = 0; const onClick: any = (): void => { clicks++; }; onClick();
+        const xs: any[] = [{ a: 1 }];
+        const v = xs.filter((x: any) => x.a > 0).map((x: any) => x.a); await run(async () => v.length);",
+    );
+    assert!(e.contains("`v` (`any[]`) comes from std"), "{e}");
 }

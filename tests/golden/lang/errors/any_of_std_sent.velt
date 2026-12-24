@@ -1,6 +1,6 @@
 // An `any` that std's generic code gives (a promise's value, awaited or in `then`, what `reduce`
-// gives, a settled result's `value`) holds a function that a spawned job calls (#6679): the job would
-// change a copy of what it captured.
+// gives) holds a function that a spawned job calls (#6679): the job would change a copy of what it
+// captured.
 import { installOnWorkers } from "velt/task";
 
 const workers = installOnWorkers({ n: 1 });
@@ -35,18 +35,8 @@ async function reduced(t: Tool): Promise<void> {
   await run(async () => got(5));
 }
 
-async function settled(t: Tool): Promise<void> {
-  const f: any = (e: number): number => (t.n += e);
-  const rs = await Promise.allSettled([new Promise<any>((resolve) => resolve(f))]);
-  await run(async () => {
-    const r = rs[0];
-    return r.status === "fulfilled" ? r.value(5) : 0;
-  });
-}
-
 const t = new Tool();
 await awaited(t);
 await inThen(t);
 await reduced(t);
-await settled(t);
 console.log(t.n);
