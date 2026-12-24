@@ -1,9 +1,10 @@
 // vpm (internal): a registry's directory, what `$VELT_REGISTRY` names and `velt registry serve`
 // keeps: `<name>/index.json` lists every version with its checksum and its dependencies'
 // requirements, `<name>/<version>/` holds a version's files, and `<name>/<version>.native/<target>/`
-// its prebuilt libraries. A scoped package is two levels down (`@scope/name/`).
+// its prebuilt libraries. A name's `/`s are directories: `acme/auth/` is beside the versions of the
+// package `acme`, which have a `.` where a segment of a name has none.
 
-import { PackageIndex } from "registry-core";
+import { isValidPackageName, PackageIndex } from "registry-core";
 import { readDirSync, readFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { isFile } from "../files/kind";
@@ -24,22 +25,42 @@ function namesIn(dir: string): string[] {
   }
 }
 
-/** The packages of the registry directory `root`, in no order: each directory with an index. */
-export function packageNames(root: string): string[] {
+/** Adds to `names` those that continue `name`, whose directory is `dir`. */
+function addBelow(names: string[], dir: string, name: string): void {
+  for (const inner of namesIn(dir)) {
+    const below = `${name}/${inner}`;
+    if (isValidPackageName(below)) {
+      names.push(below);
+      addBelow(names, join(dir, inner), below);
+    }
+  }
+}
+
+/**
+ * What the registry directory `root` has at the places of packages, published or not, in no order:
+ * everything directly in it, and below that what a name could continue with.
+ */
+export function nameDirectories(root: string): string[] {
   const names: string[] = [];
   for (const name of namesIn(root)) {
+    names.push(name);
     const dir = join(root, name);
-    if (isFile(join(dir, INDEX_FILE))) {
-      names.push(name);
-    } else if (name.startsWith("@")) {
+    if (name.startsWith("@")) {
       for (const inner of namesIn(dir)) {
-        if (isFile(join(join(dir, inner), INDEX_FILE))) {
-          names.push(`${name}/${inner}`);
-        }
+        names.push(`${name}/${inner}`);
       }
+    } else {
+      addBelow(names, dir, name);
     }
   }
   return names;
+}
+
+/** The packages of the registry directory `root`, in no order: each directory with an index. */
+export function packageNames(root: string): string[] {
+  return nameDirectories(root).filter(
+    (name: string): bool => isFile(join(join(root, name), INDEX_FILE)),
+  );
 }
 
 /**

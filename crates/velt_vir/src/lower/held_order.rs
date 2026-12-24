@@ -18,7 +18,8 @@ pub(super) struct HeldOrder {
 
 impl FnLower<'_, '_> {
     /// `let local = init` of such a source (`key_order::HELD_SOURCE`). `false`: `init` is none, or
-    /// a class instance, which the variable holds as any other does.
+    /// a class instance or an object whose type keeps keys, which the variable holds as any other
+    /// does.
     pub(super) fn let_held_source(&mut self, local: hir::LocalId, init: &hir::Expr) -> bool {
         let Some(var) = self.info[local.0 as usize].vir else {
             return false;
@@ -34,7 +35,8 @@ impl FnLower<'_, '_> {
         let [source] = args.as_slice() else {
             return false;
         };
-        if self.cx.is_class(t) {
+        // The keys an object keeps that its type lacks (extra_spread.rs) are read from it later.
+        if self.cx.is_class(t) || self.cx.extras_slot(t).is_some() {
             return false;
         }
         let place = self.place_expr(source);

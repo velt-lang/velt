@@ -1014,7 +1014,12 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   through its write glue, which tests the mark too: the field is left as it was and the write's
   call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
   freezable too). An `AnySet` of type `bool` (std's `anyTrySet`, the write `Reflect.set` makes) is
-  `false` there instead. A write through a proxy that such a target refuses, or a `set` trap, throws
+  `false` there instead. A key with only a getter refuses a write the same way (#6177). Of type `string`
+  it is the message. The test before a typed write is
+  `IsFrozen(o, true)`: `false` for a proxy with a `set` trap, which the write then runs. A trap may not
+  answer `true` for another value of a key a frozen target has: Node's `TypeError` too. The code for
+  refusals is in a program whose own code freezes objects or has a key with only a getter
+  (`Construct::Refusals`). A write through a proxy that such a target refuses, or a `set` trap, throws
   the message std's `proxySetRefused` gives.
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
@@ -2047,7 +2052,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `x ?? d`, `if (x)`, `typeof x`), test for one; a pattern on a `T | null` holding one sees the
   nothing (`None`), and `String(x)` writes `null`. `x || d` of such a type is `IsNullish(x) ? d :
   x`, and `x && y` the `AnyTo` of a `null` where `x` is one. An interface or a union holding a
-  view is tested the same way, and becomes the nothing of a `T | null` it is stored in; where a
+  view is tested the same way (the table of an interface value with one is that of a class that
+  implements the interface and may be a proxy, else one of its own without methods, velt_vir
+  `VtableKey::Nothing`), and becomes the nothing of a `T | null` it is stored in; where a
   narrowing reads the payload of such an option that has none, lowering makes the view again
   (`lower/view_options.rs`). Elsewhere `AnyTo` of a nothing to a
   type that can't hold one (`string`, numbers, a `struct`) stays the `TypeError`.
