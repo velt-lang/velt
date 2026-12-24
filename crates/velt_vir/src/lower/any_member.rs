@@ -151,8 +151,7 @@ impl Cx<'_> {
             .collect()
     }
 
-    /// Can glue box a value of `t` (`any_box_into`)? Literal types, unions with a member of one,
-    /// and generic function values are not reached yet.
+    /// Can glue box a value of `t` (`any_box_into`)? Generic function values are not reached yet.
     pub(super) fn any_boxable(&self, t: TyId) -> bool {
         if self.is_dynamic(t) {
             return true;
@@ -180,7 +179,9 @@ impl Cx<'_> {
             | TyKind::Symbol
             | TyKind::Array(_)
             | TyKind::Tuple(_)
-            | TyKind::FnPtr { .. } => true,
+            | TyKind::FnPtr { .. }
+            // The value its type names, in no storage (any_literal.rs).
+            | TyKind::Literal(_) => true,
             // A promise, boxed as it is (any_await.rs): a field, element or result read through
             // `any` (#924). Only where the executor runs: a program with no async code holds none.
             TyKind::Promise(..) => self.executor_loaded(),
