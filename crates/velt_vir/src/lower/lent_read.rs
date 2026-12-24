@@ -1,6 +1,6 @@
 //! Reads that hold no count (#5633): `const p = s.p` of a counted object shares it, as another
-//! owner of `s` may replace the field while `p` lives. Where no code gives a field on the way
-//! another value, the object `p` refers to is held by `s` for as long as `s` lives, so `p` is a
+//! owner of `s` may replace the field while `p` lives. Where nothing gives a field on the way
+//! another value meanwhile, the object `p` refers to is held by `s` for as long as `s` lives, so `p` is a
 //! plain pointer when
 //!
 //! - `s` holds one value from its declaration to the end of its scope, which `p`'s lies in: it is
@@ -10,10 +10,11 @@
 //!   holds any other binding (a loop's element) may go first.
 //! - `p` is only read: whatever keeps it (a `return`, a closure, a store) moves or captures it.
 //!   A read of it that keeps the object (`kept.push(p)`, used again) shares it there.
-//! - for a field of a class instance, no constructor of it can go on running while `p` lives: a
-//!   constructor may give its own fields several values, which counts as writing none
-//!   (replaceable.rs). So not in a constructor, nor in a function that suspends: one started
-//!   with an unfinished `this` goes on after the constructor did.
+//! - no code of the program assigns the field (`field_assigned`), or the rest of the block that
+//!   declares `p`, with what it calls, does not (scope_stores.rs).
+//!   A constructor may give its own fields several values, which counts as assigning none, so a
+//!   field of a class instance needs the second answer in a constructor, and in a function that
+//!   suspends: one started with an unfinished `this` goes on after the constructor did.
 //!
 //! The object's count then leaves `p` out, so `p` must be nothing whose count is asked for. An
 //! array's is: 1 means that no other name of it exists, and an element is then lent to a call
@@ -51,13 +52,19 @@ impl FnLower<'_, '_> {
                 mode: UseMode::Move,
                 ..
             } if self.counted_part(base) => init,
+            hir::ExprKind::UnwrapSome(base, UseMode::Move)
+                if matches!(&base.kind, hir::ExprKind::Field { base, .. }
+                    if self.counted_part(base)) =>
+            {
+                init
+            }
             _ => shared_place(init)?,
         };
         let from = self.sub(place.ty);
         let own = &self.info[local.0 as usize];
         let plain = !own.cell && own.weak.is_none() && own.cursor.is_none();
         let same = own.ty == from;
-        (plain && same && self.steady(local) && self.held_place(place)).then_some(place)
+        (plain && same && self.steady(local) && self.held_place(local, place)).then_some(place)
     }
 
     /// `let local = place`, uncounted: a pointer to the object, never dropped.
@@ -65,14 +72,21 @@ impl FnLower<'_, '_> {
         let ty = self.info[local.0 as usize].ty;
         self.cx.note_share(ty);
         self.through_counted(place, ty);
-        let v = match &place.kind {
-            hir::ExprKind::Field { base, index, .. } => {
-                let bty = self.sub(base.ty);
-                self.cx.note_part_out(bty, ty);
-                self.field_expr(base, *index, UseMode::Borrow)
-            }
-            _ => self.expr(place),
+        let field = match &place.kind {
+            hir::ExprKind::UnwrapSome(base, _) => base,
+            _ => place,
         };
+        if let hir::ExprKind::Field { base, .. } = &field.kind {
+            let bty = self.sub(base.ty);
+            self.cx.note_part_out(bty, ty);
+        }
+        let mut read = place.clone();
+        if let hir::ExprKind::Field { mode, .. } | hir::ExprKind::UnwrapSome(_, mode) =
+            &mut read.kind
+        {
+            *mode = UseMode::Borrow;
+        }
+        let v = self.expr(&read);
         self.info[local.0 as usize].droppable = false;
         if self.dead() {
             return;
@@ -96,12 +110,12 @@ impl FnLower<'_, '_> {
         let hir::PatKind::Binding(l, _) = pat.kind else {
             return false;
         };
-        self.steady(l) && self.held_place(place)
+        self.steady(l) && self.held_place(l, place)
     }
 
-    /// Does what `place` starts from hold the object it refers to as long as that lives (module
-    /// docs)?
-    fn held_place(&mut self, place: &hir::Expr) -> bool {
+    /// Does what `place` starts from hold the object it refers to as long as `local`, declared
+    /// as it, lives (module docs)?
+    fn held_place(&mut self, local: LocalId, place: &hir::Expr) -> bool {
         let Some(root) = part_root(place) else {
             return false;
         };
@@ -114,7 +128,12 @@ impl FnLower<'_, '_> {
         let whole = steady && (lent || !holder.indirect) && !holder.in_cell;
         let own = holder.weak.is_none() && holder.gen.is_none();
         let bound = self.ref_bindings.contains(&root) && !holder.held;
-        object && whole && own && !bound && !self.frozen_root(place) && self.never_reassigned(place)
+        object
+            && whole
+            && own
+            && !bound
+            && !self.frozen_root(place)
+            && self.never_reassigned(local, place)
     }
 
     /// Is `ty` an object, or an object or null, held as one pointer? Not an array (module docs),
@@ -151,20 +170,21 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Does no code give a field on the way of `place` another value while this function runs?
-    fn never_reassigned(&mut self, place: &hir::Expr) -> bool {
+    /// Does no code give a field on the way of `place` another value while `local` lives?
+    fn never_reassigned(&mut self, local: LocalId, place: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &place.kind {
             K::Local(..) => true,
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 let unfinished = self.ctor_self.is_some() || self.asyncx.is_some();
-                !(unfinished && self.is_class(bty))
-                    && !self.cx.field_assigned(bty, *index)
-                    && self.never_reassigned(base)
+                let assigned =
+                    unfinished && self.is_class(bty) || self.cx.field_assigned(bty, *index);
+                (!assigned || !self.scope_may_write(local, bty, *index))
+                    && self.never_reassigned(local, base)
             }
             K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
-                self.never_reassigned(base)
+                self.never_reassigned(local, base)
             }
             _ => false,
         }
