@@ -6,6 +6,7 @@ mod common;
 
 use common::hir_walk::func;
 use common::programs::{err_src, ok_src};
+use velt_sema::hir::{Def, Program, TyId, TyKind};
 
 const TRAPS: &str = "class TrapError extends Error {}
      function make(): any {
@@ -246,6 +247,20 @@ fn record_program(trap: &str, ops: &[&str]) -> velt_sema::hir::Program {
     ))
 }
 
+/// Is the error type `t` the program's `TrapError`, or a union with it?
+fn holds_trap_error(p: &Program, t: TyId) -> bool {
+    let TyKind::Adt(d, _) = p.types.kind(t) else {
+        return false;
+    };
+    match p.def(*d) {
+        Def::Adt(a) => a.name.ends_with("TrapError"),
+        Def::Enum(e) => {
+            (e.variants.iter()).any(|v| v.payload.iter().any(|&t| holds_trap_error(p, t)))
+        }
+        _ => false,
+    }
+}
+
 #[test]
 fn a_record_operation_throws_what_the_trap_it_runs_throws() {
     let get = "get(t: any, k: any, r: any): any { throw new TrapError(\"t\"); }";
@@ -284,7 +299,10 @@ fn a_record_operation_throws_what_the_trap_it_runs_throws() {
     for trap in [get, set, has, delete, keys, own, quiet] {
         let p = record_program(trap, &ops);
         for (i, (op, runs)) in cases.iter().enumerate() {
-            let throws = func(&p, &format!("op{i}")).throws.is_some();
+            let throws = func(&p, &format!("op{i}")).throws;
+            // A write and a delete may be refused by the object a record views, too: a `TypeError`
+            // (#6523), alone or beside the trap's.
+            let throws = throws.is_some_and(|t| holds_trap_error(&p, t));
             assert_eq!(throws, runs.contains(&trap), "{op} with {trap}");
         }
     }
