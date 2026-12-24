@@ -265,15 +265,14 @@ export function joinOf(w: usize, task: usize): bool {
  * adoption can finish it, and the adopter gets the result from that poll, never through the
  * awaiter's word. Stored there, the waker of the outermost adopter would count as a reference
  * that can wake it: a chain of functions each awaiting the next, the last on a promise nobody
- * can settle, would look alive for ever. Not under a catch, whose adoptions keep the awaiter
- * (sched_node_catch.velt `adoptCaught`).
+ * can settle, would look alive for ever. Not the promise `catchPanic` guards, whose adoption keeps
+ * the awaiter (sched_node_catch.velt `adoptCaught`).
  */
 @inline("always")
 export function nested(e: usize, task: usize, n: usize, cx: usize, fl: u32): bool {
   if (
-    (fl & (nd.RUNNING | nd.QUEUED | nd.CATCHES | nd.ADOPTED)) !== 0 ||
+    (fl & (nd.RUNNING | nd.QUEUED | nc.LENDS | nd.ADOPTED)) !== 0 ||
     m.ld(e + t.E_ADOPTING) === 0 ||
-    m.ld(e + nc.E_CATCHING) >= 2 ||
     task === 0 ||
     wk.taskOf(m.ld(cx + 8)) !== task ||
     m.load(n + nd.N_REFS) !== 2
@@ -384,7 +383,7 @@ function giveUp(task: usize, n: usize): void {
 @noInline
 export function lone(task: usize, n: usize): void {
   const busy =
-    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nc.LENDS | nd.PANICKED | nd.DETACHED;
   const out = nd.ADOPTED | lt.LISTED | sh.HUB_HERE | tr.HANDED_OVER;
   if (
     (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy | out)) !== nd.STARTED ||
@@ -441,7 +440,7 @@ export function dropped(task: usize, n: usize): void {
 @noInline
 export function chained(task: usize, n: usize): usize {
   const busy =
-    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nc.LENDS | nd.PANICKED | nd.DETACHED;
   const out = nd.ADOPTED | lt.LISTED | sh.HUB_HERE | tr.HANDED_OVER;
   const w = m.load(n + aw.N_AWAITER);
   if (
@@ -492,7 +491,7 @@ export function leaveOnHandOver(n: usize, fl: u32): void {
 @noInline
 export function awayIdle(task: usize, n: usize): void {
   const busy =
-    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nc.LENDS | nd.PANICKED | nd.DETACHED;
   const fl = m.load32(n + nd.N_FLAGS);
   if (
     (fl & (nd.STARTED | busy | lt.LISTED | tr.HANDED_OVER)) !== (nd.STARTED | tr.HANDED_OVER) ||
