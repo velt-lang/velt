@@ -166,8 +166,7 @@ impl Builder<'_, '_> {
             self.f.targets.push(Target {
                 label: f.label.cloned(),
                 is_loop: true,
-                broken: false,
-                split: false,
+                ..Target::default()
             });
         }
         if let Some(t) = self.f.targets.last_mut() {
