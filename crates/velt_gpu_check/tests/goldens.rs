@@ -71,8 +71,8 @@ fn module(code: &Value, block: Option<&Value>, passed: Option<&Value>) -> String
     // The number of the run, after the parameters.
     if !code["loop"].is_null() {
         args.push("0u".into());
-        if code["loop"]["row"].is_string() {
-            args.push("0u".into());
+        for more in ["row", "layer"] {
+            args.extend(code["loop"][more].is_string().then(|| "0u".into()));
         }
     }
     if let Some(passed) = passed {
@@ -226,7 +226,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 69, "only {checked} texts were found");
+    assert!(checked >= 72, "only {checked} texts were found");
 }
 
 #[test]

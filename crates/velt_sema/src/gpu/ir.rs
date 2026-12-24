@@ -88,6 +88,9 @@ pub(crate) enum Handle {
     Texture2d,
     /// An image of `F32` colours that is only written.
     Writable2d,
+    /// Several of either, of one size.
+    Texture2dArray,
+    Writable2dArray,
     /// Six images of `F32` colours, read by a direction.
     Cube,
     /// An image of depths, an `F32` for each pixel, that is only read.
@@ -375,8 +378,9 @@ pub(crate) enum StmtKind {
     Let(VarId, Option<Expr>),
     /// `place = value`, or `place op= value`.
     Assign(Place, Option<BinOp>, Expr),
-    /// The pixel at a place (`Ints(2)`) of a texture gets a colour (`Vec(4)`).
-    StoreTexel(Buffer, Expr, Expr),
+    /// The pixel at a place (`Ints(2)`) of a texture, and in a layer (`I32`) of an array of them, gets a
+    /// colour (`Vec(4)`).
+    StoreTexel(Buffer, Expr, Option<Expr>, Expr),
     /// A call for what it does.
     Call(FuncId, Vec<Expr>),
     If(Expr, Vec<Stmt>, Vec<Stmt>),
@@ -610,8 +614,9 @@ pub(crate) fn visit_stmts(stmts: &[Stmt], v: &mut dyn Visit) {
                 }
                 visit_expr(e, v);
             }
-            StmtKind::StoreTexel(_, at, color) => {
+            StmtKind::StoreTexel(_, at, layer, color) => {
                 visit_expr(at, v);
+                layer.iter().for_each(|e| visit_expr(e, v));
                 visit_expr(color, v);
             }
             StmtKind::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
