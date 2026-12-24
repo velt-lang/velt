@@ -12,13 +12,15 @@
 //! The wrapper stays lazy, so dropping it drops `inner` at once, like a `Promise.race` loser: a
 //! runtime leaf (a timer, a signal wait) is cancelled and a started promise keeps running. A
 //! wrapper used as a value starts `inner` instead (`schedStart`), so a widened call runs
-//! when it is created. `inner` is marked handled while wrapped: a combinator that polled the
-//! wrapper, or handled it (`Promise.all` that settles on an earlier input before polling this
-//! one), and drops it handles the rejection, like JS. A wrapper dropped without either (a stored
-//! promise nobody awaited) restores `inner`'s report of an unclaimed rejection (#4158).
+//! when it is created; a race can't be started, so its wrapper is (`promise_widen`). `inner` is
+//! marked handled while wrapped: a combinator that polled the wrapper, or handled it (`Promise.all`
+//! that settles on an earlier input before polling this one), and drops it handles the rejection,
+//! like JS. A wrapper dropped without either (a stored promise nobody awaited) restores `inner`'s
+//! report of an unclaimed rejection (#4158).
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::kept::is_race;
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
@@ -61,6 +63,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         if view && self.cx.promise_error(from).is_some() {
             return self.widen_view(fut, from, to);
+        }
+        if start && is_race(p) {
+            // A race is a future of its own, which can't be started: the wrapper is, as the box of
+            // a race kept without a conversion is (kept.rs). Lazy, it would be polled as the child
+            // of a combinator, on no task the race knows, and settle without the step Node takes
+            // (#6256).
+            let w = self.widen_fut(fut, from, to, false);
+            self.start_kept(w.clone(), to);
+            return w;
         }
         self.widen_fut(fut, from, to, start)
     }
