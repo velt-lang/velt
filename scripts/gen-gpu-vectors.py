@@ -87,6 +87,8 @@ export struct {T} {{''')
     a(f'''  /** Each part between `low` and `high`; `high` where `low` is above it. */
   clamp(low: {T}, high: {T}): {T};
   clamp(low: i32, high: i32): {T};
+  clamp(low: i32, high: {T}): {T};
+  clamp(low: {T}, high: i32): {T};
   clamp(low: {T} | i32, high: {T} | i32): {T} {{
     const least = typeof low == "number" ? {T}.splat(low) : low;
     const most = typeof high == "number" ? {T}.splat(high) : high;
@@ -98,11 +100,12 @@ export struct {T} {{''')
     names = ', '.join(f'`{p}`' for p in ps[:-1]) + f' and `{ps[-1]}`'
     given = ', '.join(f'{p}: i32' for p in ps)
     rest = ', '.join(f'{q}?: i32' for q in 'bcd'[:n - 1])
-    made = ', '.join(f'{p}: {q}' + (' ?? 0' if q != 'a' else '') for p, q in zip(ps, 'abcd'))
+    made = ', '.join(f'{p}: {q}' + (' ?? a' if q != 'a' else '') for p, q in zip(ps, 'abcd'))
     cut = ', '.join(f'{p}: a.{p} as i32' for p in ps)
     a(f'''
-/** The vector of {names}, or of the parts of a `Vec{n}f`, cut off towards 0. */
+/** The vector of {names}, of one number, or of a `Vec{n}f`'s parts, cut off towards 0. */
 export function vec{n}i({given}): {T};
+export function vec{n}i(all: i32): {T};
 export function vec{n}i(v: Vec{n}f): {T};
 export function vec{n}i(a: i32 | Vec{n}f, {rest}): {T} {{
   return typeof a == "number" ? {{ {made} }} : {{ {cut} }};
@@ -255,6 +258,8 @@ export struct {T} {{''')
     a(f'''  /** Each part between `low` and `high`; `high` where `low` is above it. */
   clamp(low: {T}, high: {T}): {T};
   clamp(low: f32, high: f32): {T};
+  clamp(low: f32, high: {T}): {T};
+  clamp(low: {T}, high: f32): {T};
   clamp(low: {T} | f32, high: {T} | f32): {T} {{
     const least = typeof low == "number" ? {T}.splat(low) : low;
     const most = typeof high == "number" ? {T}.splat(high) : high;
@@ -294,18 +299,20 @@ export struct {T} {{''')
 ''')
     a(comparisons(n, T, 'f32').rstrip('\n'))
     a('}\n')
-    a({2:'''/** The vector of `x` and `y`, or of the parts of a `Vec2i`. */
+    a({2:'''/** The vector of `x` and `y`, of one number, or of the parts of a `Vec2i`. */
 export function vec2f(x: f32, y: f32): Vec2f;
+export function vec2f(all: f32): Vec2f;
 export function vec2f(v: Vec2i): Vec2f;
 export function vec2f(a: f32 | Vec2i, b?: f32): Vec2f {
-  return typeof a == "number" ? { x: a, y: b ?? 0 } : { x: a.x as f32, y: a.y as f32 };
-}''',3:'''/** The vector of `x`, `y` and `z`, of a smaller one and `z`, or of the parts of a `Vec3i`. */
+  return typeof a == "number" ? { x: a, y: b ?? a } : { x: a.x as f32, y: a.y as f32 };
+}''',3:'''/** The vector of `x`, `y` and `z`, of one number, of a smaller one and `z`, or of a `Vec3i`'s parts. */
 export function vec3f(x: f32, y: f32, z: f32): Vec3f;
+export function vec3f(all: f32): Vec3f;
 export function vec3f(xy: Vec2f, z: f32): Vec3f;
 export function vec3f(v: Vec3i): Vec3f;
 export function vec3f(a: f32 | Vec2f | Vec3i, b?: f32, c?: f32): Vec3f {
   if (typeof a == "number") {
-    return { x: a, y: b ?? 0, z: c ?? 0 };
+    return { x: a, y: b ?? a, z: c ?? a };
   }
   if (b != null) {
     const xy = a as Vec2f;
@@ -313,14 +320,15 @@ export function vec3f(a: f32 | Vec2f | Vec3i, b?: f32, c?: f32): Vec3f {
   }
   const v = a as Vec3i;
   return { x: v.x as f32, y: v.y as f32, z: v.z as f32 };
-}''',4:'''/** The vector of `x`, `y`, `z` and `w`, of a smaller one and the rest, or of a `Vec4i`'s parts. */
+}''',4:'''/** The vector of its parts, of one number, of a smaller one and the rest, or of a `Vec4i`'s parts. */
 export function vec4f(x: f32, y: f32, z: f32, w: f32): Vec4f;
+export function vec4f(all: f32): Vec4f;
 export function vec4f(xyz: Vec3f, w: f32): Vec4f;
 export function vec4f(xy: Vec2f, z: f32, w: f32): Vec4f;
 export function vec4f(v: Vec4i): Vec4f;
 export function vec4f(a: f32 | Vec2f | Vec3f | Vec4i, b?: f32, c?: f32, d?: f32): Vec4f {
   if (typeof a == "number") {
-    return { x: a, y: b ?? 0, z: c ?? 0, w: d ?? 0 };
+    return { x: a, y: b ?? a, z: c ?? a, w: d ?? a };
   }
   if (b == null) {
     const v = a as Vec4i;
