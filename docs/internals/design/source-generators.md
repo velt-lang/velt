@@ -272,7 +272,8 @@ Generator work is cached in the build cache (`crates/veltc/src/generate/cache.rs
   generators and what they import) are recorded as build-stamp entries, so a changed generator
   misses the cache. A build that switches to another std tree misses it too: the recorded files
   are the other tree's, unchanged, so the key carries the tree (#4209).
-- **Offers** (kind `generated-offer`): per program root and std tree, the generated modules its
+- **Offers** (kind `generated-offer`): per program root, std tree and kind of check (`velt check`
+  does without some of the code a build needs, below), the generated modules its
   last build used, each instance with a fingerprint (`Model::fingerprint`: the model reachable
   from its type arguments, renumbered from them, without positions, and the function's
   signature). The first check is offered them; when they cover the demand, the program is
