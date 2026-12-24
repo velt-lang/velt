@@ -35,7 +35,7 @@ export function gpuBlock(params: readonly GpuParam[], variable: string = "gpu_bl
     const value =
       param.type.fields.length == 0
         ? numberIn(members, param.type, param.symbol, variable)
-        : structIn(members, members.length, param.type, `gpu_${param.symbol}`, variable);
+        : `${param.type.name}${partsIn(members, members.length, param.type, `gpu_${param.symbol}`, variable)}`;
     fields.push({ param, offset, value });
     end = offset + param.type.size;
     if (param.type.align > most) {
@@ -53,10 +53,10 @@ function numberIn(members: string[], type: GpuType, name: string, variable: stri
 
 /**
  * Adds a member for each number of a struct, `<name>_0` and so on from the member `first`, and gives
- * the text that makes the struct of them. A struct as one member would begin at a multiple of 16 and
- * leave gaps, which Velt's memory doesn't have.
+ * them in brackets, which make the struct behind its name. A struct as one member would begin at a
+ * multiple of 16 and leave gaps, which Velt's memory doesn't have.
  */
-function structIn(
+function partsIn(
   members: string[],
   first: usize,
   type: GpuType,
@@ -68,8 +68,9 @@ function structIn(
     values.push(
       field.type.fields.length == 0
         ? numberIn(members, field.type, `${name}_${members.length - first}`, variable)
-        : structIn(members, first, field.type, name, variable),
+        : // In a struct a vector is its numbers.
+        `${field.type.stored}${partsIn(members, first, field.type, name, variable)}`,
     );
   }
-  return `${type.name}(${values.join(", ")})`;
+  return `(${values.join(", ")})`;
 }

@@ -8,7 +8,7 @@ use super::{Builder, Reported, Val, R};
 use crate::ctx::Item;
 use crate::defs::DefInfo;
 use crate::gpu::fold;
-use crate::gpu::ir::{BinOp, Expr, FuncId, Lit, StmtKind, Ty};
+use crate::gpu::ir::{BinOp, Builtin, Expr, FuncId, Lit, StmtKind, Ty};
 use crate::hir::{self, Callee, Def, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
 /// A call that is checked and not yet made.
@@ -146,6 +146,9 @@ impl Builder<'_, '_> {
         args: &[hir::Expr],
         e: &hir::Expr,
     ) -> R<Made> {
+        if let Some(v) = self.vector_call(d, args, e.span) {
+            return v.map(Made::Value);
+        }
         let (params, name) = match &self.cx.defs[d.0 as usize] {
             Some(Def::Fn(f)) => (
                 f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
@@ -315,6 +318,19 @@ impl Builder<'_, '_> {
                     return Err(Reported);
                 };
                 return self.truthy(x, e.span);
+            }
+            I::Same
+                if matches!(
+                    args.first().map(|x| self.plain_ty(x.ty)),
+                    Some(Some(Ty::Vec(_)))
+                ) =>
+            {
+                let vals = self.values(args.iter())?;
+                return Ok(Val {
+                    e: Expr::Builtin(Builtin::Equal, vals.into_iter().map(|v| v.e).collect()),
+                    ty: Ty::Bool,
+                    known: None,
+                });
             }
             I::Share | I::Clone => match args {
                 [x] => return self.expr(x),

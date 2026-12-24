@@ -173,7 +173,7 @@ impl Builder<'_, '_> {
 
     /// `v` where it is written more than once: a variable, unless it is as short as one.
     fn once(&mut self, mut v: Val) -> Val {
-        if !matches!(v.e, Expr::Lit(_) | Expr::Const(_) | Expr::Var(_)) {
+        if !v.e.is_short() {
             let at = self.f.out.len();
             self.keep(&mut v, at);
         }

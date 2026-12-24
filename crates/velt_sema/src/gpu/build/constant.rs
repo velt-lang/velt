@@ -31,7 +31,7 @@ impl Value {
             (Value::F64(x), Ty::I32) => Some(Lit::I32(x as i32)),
             (Value::F64(x), Ty::U32) => Some(Lit::U32(x as u32)),
             (Value::F64(x), Ty::F32) => Some(Lit::F32(x as f32)),
-            (_, Ty::Bool | Ty::Struct(_)) => None,
+            (_, Ty::Bool | Ty::Vec(_) | Ty::Struct(_)) => None,
         }
     }
 
