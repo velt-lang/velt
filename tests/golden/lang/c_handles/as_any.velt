@@ -1,0 +1,106 @@
+// check: no leaks
+// A `NativeHandle<T>` held as `any`, or in an object that is: its getter and methods are found by
+// name, and the private fields of the standard library's class are no property of it, read or
+// called. (`block`, a `readonly` one, was an internal compiler error wherever a program read a
+// member of such an `any`.)
+import { NativeHandle, Ptr } from "velt/ffi";
+
+declare c("c") function malloc(n: usize): Ptr<u8> | null;
+declare c("c") function free(p: Ptr<u8>): void;
+
+/** A block of memory from C's allocator, freed by its handle's release. */
+function block(name: string): NativeHandle<u8> {
+  // SAFETY: a fresh block, whose only owner is the handle made below.
+  const p = unsafe { malloc(8) }!;
+  return new NativeHandle<u8>(p, (q) => {
+    // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
+    unsafe {
+      free(q);
+    }
+    console.log(`released ${name}`);
+  });
+}
+
+class Window {
+  title = "w";
+  readonly handle: NativeHandle<u8> = block("window's");
+}
+
+/** What goes to `any` is a function that gives one: its handle is in a private field. */
+class Mixer {
+  #h: NativeHandle<u8> = block("mixer's");
+  name = "m";
+
+  isOpen(): boolean {
+    return !this.#h.closed;
+  }
+
+  close(): void {
+    this.#h.dispose();
+  }
+}
+
+/** A class of the program's own below the standard library's. */
+class Named extends NativeHandle<u8> {
+  readonly label: string;
+
+  constructor(label: string) {
+    // SAFETY: a fresh block, whose only owner is this handle.
+    const p = unsafe { malloc(8) }!;
+    super(p, (q) => {
+      // SAFETY: the block from `malloc`, freed once by this handle.
+      unsafe {
+        free(q);
+      }
+      console.log("released a named one");
+    });
+    this.label = label;
+  }
+}
+
+/** A method takes a handle: given one held as `any`. */
+class Group {
+  numberIn(h: NativeHandle<u8>): string {
+    return h.closed ? "closed" : "open";
+  }
+}
+
+/** The member of `o` named `key`, known at run time only. */
+function read(o: any, key: string): any {
+  return o[key];
+}
+
+function main() {
+  const h: any = block("a");
+  console.log(h.closed, read(h, "closed"), read(h, "block"), "block" in h);
+  h.dispose();
+  console.log(h.closed);
+  try {
+    h.block();
+  } catch (e) {
+    console.log(String(e));
+  }
+  const w: any = new Window();
+  console.log(w.title, w.handle.closed, w.handle.block, read(w, "missing"));
+  for (const key of Object.keys(w)) {
+    console.log(key, typeof read(w, key));
+  }
+  const make: any = () => new Mixer();
+  const mixer = make();
+  console.log(mixer.name, mixer.isOpen(), read(mixer, "h"));
+  mixer.close();
+  console.log(mixer.isOpen());
+  const group = new Group();
+  const holder: any = { get: () => group };
+  const lent = block("lent");
+  const got = read(holder, "get")();
+  console.log(got.numberIn(lent));
+  lent.dispose();
+  console.log(got.numberIn(lent));
+  const n: any = new Named("n");
+  console.log(n.label, read(n, "label"), n.closed, read(n, "block"), "block" in n);
+  n.dispose();
+  console.log(n.closed);
+}
+
+main();

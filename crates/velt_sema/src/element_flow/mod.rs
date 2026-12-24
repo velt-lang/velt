@@ -254,7 +254,8 @@ pub(crate) fn rows_targets(cx: &mut Ctx) -> Vec<TyId> {
     out.extend(views.given.iter().map(|g| g.0));
     out.sort_unstable();
     out.dedup();
-    out.retain(|&t| cx.holds_rows(t));
+    let mut rows = crate::object_copies::holders::Holders::default();
+    out.retain(|&t| cx.holds_rows(t, &mut rows));
     out
 }
 

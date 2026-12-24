@@ -19,7 +19,7 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
-use crate::object_copies::{holds_by, Seen};
+use crate::object_copies::{holders::Holders, holds_by, Seen};
 
 impl Ctx<'_> {
     /// The pairs (value's type, target) of the generic casts of typed values the program could
@@ -166,32 +166,39 @@ impl Ctx<'_> {
                 dynamic.push(name.clone());
             }
         }
+        let (mut own, mut told) = (Holders::default(), Holders::default());
+        let own_code = &mut |cx: &mut Ctx, x: TyId| cx.has_own_code(x);
+        let written = &mut |cx: &mut Ctx, x: TyId| {
+            (writes.iter()).any(|(at, name)| cx.written_at(x, *at, name))
+        };
+        // Of each object: could the program tell a copy of it, and has it each key written through
+        // an `any`? A plain object without one keeps what is written beside its fields, as a copy
+        // does; an instance of a class never does.
+        let of: Vec<(TyId, bool, bool)> = (sources.iter())
+            .map(|&s| {
+                let tells = own.holds(self, s, own_code) || told.holds(self, s, written);
+                let keeps =
+                    self.class_of(s).is_some() || dynamic.iter().all(|n| self.holds_key(s, n));
+                (s, tells, keeps)
+            })
+            .collect();
         let mut out = vec![];
         for t in given {
-            if self.declared_by_std(t) || self.runs_own_code(t) {
+            if self.declared_by_std(t) || own.holds(self, t, own_code) {
                 continue;
             }
-            // The keys written through an `any` that may hold such an object.
-            let written = match held(self, t) {
-                true if deletes => continue,
-                true => dynamic.clone(),
-                false => vec![],
-            };
-            if written.iter().any(|n| n.is_empty()) {
+            // May the keys written through an `any` be the object's?
+            let held = (deletes || !dynamic.is_empty()) && held(self, t);
+            if held && (deletes || dynamic.iter().any(|n| n.is_empty())) {
                 continue;
             }
-            let told = looked.contains(&t) || self.holds_written(t, &writes);
+            let looked = looked.contains(&t) || told.holds(self, t, written);
             let before = out.len();
-            for &s in sources {
-                // A plain object without the key keeps what is written beside its fields, as a
-                // copy does; an instance of a class never does.
-                let kept =
-                    self.class_of(s).is_some() || written.iter().all(|n| self.holds_key(s, n));
-                let told = told || self.runs_own_code(s) || self.holds_written(s, &writes);
-                if s != t && told && kept {
-                    out.push((s, t));
-                }
-            }
+            out.extend(
+                (of.iter())
+                    .filter(|&&(s, tells, keeps)| s != t && (looked || tells) && (keeps || !held))
+                    .map(|&(s, ..)| (s, t)),
+            );
             if out.len() > before {
                 let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
                 self.object_impls.views.casts.extend(places);
@@ -210,17 +217,20 @@ impl Ctx<'_> {
     /// accessors, a literal's accessors, an interface's, a function in a field? What it writes through `this`, and
     /// what an accessor answers, a copy doesn't show.
     pub(crate) fn runs_own_code(&mut self, t: TyId) -> bool {
-        let mut is = |cx: &mut Ctx, x: TyId| {
-            cx.literal_struct(x)
-                || cx.class_of(x).is_some()
-                || match cx.ty.kind(x) {
-                    TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
-                    // An interface's value: a literal with accessors within another is one.
-                    TyKind::Dyn(..) => cx.dynamic(x).is_none(),
-                    _ => false,
-                }
-        };
+        let mut is = |cx: &mut Ctx, x: TyId| cx.has_own_code(x);
         holds_by(self, t, &mut is, &mut FxHashSet::default())
+    }
+
+    /// [`Self::runs_own_code`] of an object of type `x` itself.
+    pub(crate) fn has_own_code(&self, x: TyId) -> bool {
+        self.literal_struct(x)
+            || self.class_of(x).is_some()
+            || match self.ty.kind(x) {
+                TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+                // An interface's value: a literal with accessors within another is one.
+                TyKind::Dyn(..) => self.dynamic(x).is_none(),
+                _ => false,
+            }
     }
 
     /// Does the program look at a value that may hold an object of type `t` other than by reading

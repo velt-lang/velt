@@ -88,6 +88,8 @@ struct Known {
     frozen: Holders,
     /// What a value that became an `any` (`Uses::to_any`) may be or hold.
     dynamic: Held,
+    /// The types whose objects a program could tell from a copy ([`Ctx::cast_told`]).
+    told: Holders,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -167,6 +169,7 @@ impl Ctx<'_> {
         let mut known = Known {
             frozen: Holders::default(),
             dynamic: Held::of(&uses.to_any),
+            told: Holders::default(),
         };
         sources.retain(|&s| !self.declared_by_std(s));
         pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
@@ -190,7 +193,7 @@ impl Ctx<'_> {
                 && !self.may_hold_frozen(t, &mut known);
             let mut fits = may && self.views_as(s, t, (&uses, &mut known, false), &mut seen);
             // With fields of wider types where a copy could be told from the object.
-            if may && !fits && !getter && self.cast_told(s, t) {
+            if may && !fits && !getter && self.cast_told(s, t, &mut known) {
                 seen.clear();
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
             }
@@ -525,6 +528,10 @@ impl Ctx<'_> {
         };
         let ((sa, ca), (sb, cb)) = (children(&ka), children(&kb));
         let same = match (&ka, &kb) {
+            // Whatever they reject with (`hir::Program::any_rejecting`).
+            (TyKind::Promise(x, _), TyKind::Promise(y, _)) if self.one_promise(*x) => {
+                self.one_shape(*x, *y, seen)
+            }
             _ if sa == sb => ca
                 .into_iter()
                 .zip(cb)

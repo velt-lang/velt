@@ -10,6 +10,7 @@
 
 use velt_syntax::ast;
 
+use super::chain_eq_facts::without_optional;
 use super::expr::generic_instance::Tested;
 use super::FnCx;
 use crate::hir::{DefId, LocalId, Nothing, TyId};
@@ -244,23 +245,10 @@ impl FnCx<'_, '_> {
 
     /// Facts of a nullable tested for truthiness (`if (user)`): when true, it is not null.
     pub(super) fn truthy_facts(&mut self, e: &ast::Expr) -> Vec<Fact> {
-        if let ast::ExprKind::Member {
-            object,
-            prop,
-            optional: true,
-        } = &e.kind
-        {
+        if super::expr::in_optional_chain(e) {
             // `a?.b` is truthy: `a` is not null, and `a.b` is truthy (`if (def?.transform)`).
-            let plain = ast::Expr {
-                kind: ast::ExprKind::Member {
-                    object: object.clone(),
-                    prop: prop.clone(),
-                    optional: false,
-                },
-                ..e.clone()
-            };
-            let mut facts = self.truthy_facts(object);
-            facts.extend(self.truthy_facts(&plain));
+            let mut facts = self.chain_facts(e);
+            facts.extend(self.truthy_facts(&without_optional(e)));
             return facts;
         }
         if let Some(l) = self.nullable_local(e) {
@@ -273,12 +261,15 @@ impl FnCx<'_, '_> {
     }
 
     /// Facts of `lhs == rhs` (true / false).
-    fn eq_facts(
+    pub(super) fn eq_facts(
         &mut self,
         lhs: &ast::Expr,
         rhs: &ast::Expr,
         strict: bool,
     ) -> (Vec<Fact>, Vec<Fact>) {
+        if let Some(facts) = self.chain_eq_facts(lhs, rhs, strict) {
+            return facts;
+        }
         if is_null(lhs) || is_null(rhs) {
             let (other, word) = match nothing_word(rhs) {
                 Some(w) => (lhs, w),
@@ -442,7 +433,14 @@ impl FnCx<'_, '_> {
         self.split_facts(l, nullable, u, &pred, none_matches)
     }
 
-    fn instanceof_facts(&mut self, e: &ast::Expr, ty: &ast::TypeExpr) -> (Vec<Fact>, Vec<Fact>) {
+    pub(super) fn instanceof_facts(
+        &mut self,
+        e: &ast::Expr,
+        ty: &ast::TypeExpr,
+    ) -> (Vec<Fact>, Vec<Fact>) {
+        if let Some(facts) = self.chain_instanceof_facts(e, ty) {
+            return facts;
+        }
         if self.is_promise_ctor(ty) {
             if let Some(facts) = self.open_instance_facts(e, Tested::Promise) {
                 return facts;
@@ -486,6 +484,9 @@ impl FnCx<'_, '_> {
         let Some((l, nullable, u)) = found else {
             if let Some(token) = self.nullable_instance_field(e, class) {
                 return (vec![Fact::NonNull(token)], vec![]);
+            }
+            if let Some(facts) = self.dynamic_instance_field(e, class) {
+                return facts;
             }
             let facts = self.union_instance_field(e, class);
             if !facts.as_ref().is_some_and(|(_, whole)| *whole) {

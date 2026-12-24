@@ -12,7 +12,7 @@ use super::async_fn::BoxHold;
 use super::instance_unions::VariantAt;
 use super::operand::proj;
 use super::{ice, unit, FnLower};
-use crate::vir::{Operand, Place, Proj, Ty};
+use crate::vir::{Operand, Place, Proj, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// Place of field `index` of a value of concrete type `ty` stored at `base`.
@@ -182,7 +182,24 @@ impl FnLower<'_, '_> {
         self.cx.is_unit(field)
     }
 
+    /// The element `base[index]`. An array of `never` has none (`xs[0]` of a `never[]`): the
+    /// read stops as one out of bounds, and an element a cast let in is no value of the type
+    /// the read is used as, so it stops too.
     pub(super) fn index_expr(&mut self, base: &hir::Expr, index: &hir::Expr) -> Operand {
+        let v = self.element(base, index);
+        let bty = self.sub(base.ty);
+        // (A shared body's placeholder stands for no `never`: that has no layout to share.)
+        let never = !self.cx.mentions_ph(bty)
+            && matches!(self.cx.kind(bty), TyKind::Array(e) if self.cx.is_never(e));
+        if !never || self.dead() {
+            return v;
+        }
+        self.panic_msg("TypeError: a value of type `never` was read");
+        self.terminate(Terminator::Unreachable);
+        unit()
+    }
+
+    fn element(&mut self, base: &hir::Expr, index: &hir::Expr) -> Operand {
         let bty = self.sub(base.ty);
         self.note_index_use(base, index, false);
         let mut pre_i = None;
@@ -219,6 +236,9 @@ impl FnLower<'_, '_> {
         };
         let i = pre_i.unwrap_or_else(|| self.expr(index));
         let ity = self.vty(index.ty);
+        if self.undefined_past_end(bty) {
+            return Operand::Copy(self.elem_or_undefined(&arr, bty, i, ity));
+        }
         Operand::Copy(self.elem_place_checked(&arr, bty, i, ity))
     }
 
