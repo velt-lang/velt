@@ -125,7 +125,7 @@ with_outside_hooks! {
     /// https://veltlang.com/docs/reference/types/ "Numbers".
     float_index => lang_hooks_number, "floatIndex", sig((f64) -> usize), lowered;
     /// A float position argument (`xs.at(i)`, `s.slice(i)`).
-    float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize);
+    float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize), lowered;
     // number_digits.velt: numbers rounded to a number of digits, which std calls by role.
     /// `x.toExponential(digits)` (`digits` below 0: omitted; the prelude's method).
     number_to_exponential => lang_hooks_number_digits, "toExponentialText", sig((f64, i64) -> string),
@@ -451,6 +451,9 @@ with_outside_hooks! {
     /// The microtask step of an `await`: `(cx)`, the ticket; then whether its turn has come:
     /// `(ticket, cx)`.
     sched_await_tick => lang_hooks_sched, "schedAwaitTick", sig((usize) -> u64), lowered, prebuilt;
+    /// The first step of an `await Promise.all([…])` compiled in place, or the place in the queue it keeps
+    /// when an input settles before the others: `(cx, place, settled)`.
+    sched_all_tick => lang_hooks_sched, "schedAllTick", sig((usize, u64, bool) -> u64), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
     /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
     sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;

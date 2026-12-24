@@ -151,6 +151,15 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
+    /// A dynamic value of type `from` is made a view of: the view and the program's own variable
+    /// are one object, which is counted, not copied into the value (boxing/mod.rs
+    /// `identity_dyns`).
+    pub(super) fn note_viewed(&mut self, from: TyId) {
+        let any = self.cx.any_ty();
+        self.cx.note_identity(from);
+        self.cx.note_identity(any);
+    }
+
     /// `any_unbox` at a conversion of `Program::object_views`, and of a field read through a view
     /// (whose object's field may be an object of another layout too): an object of a type with
     /// a pair of `ty` (or its payload) becomes a view of it, unless a member of it is no value of
@@ -167,6 +176,7 @@ impl FnLower<'_, '_> {
         if sources.is_empty() {
             return self.any_unbox(p, from, ty);
         }
+        self.note_viewed(from);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let val = Place::local(self.temp(Ty::Ptr));
@@ -257,7 +267,7 @@ impl FnLower<'_, '_> {
 
     /// The object types whose objects may be a view at `ty` (`Program::object_views`); none
     /// where every conversion makes views.
-    fn view_sources(&mut self, ty: TyId) -> Vec<TyId> {
+    pub(super) fn view_sources(&mut self, ty: TyId) -> Vec<TyId> {
         if self.cx.boxing.proxies_anywhere.get() || !self.cx.proxiable(ty) {
             return vec![];
         }
@@ -569,6 +579,41 @@ impl FnLower<'_, '_> {
         self.view_put(data, this);
         self.goto(join);
         self.switch_to(join);
+    }
+
+    /// May a value of the object type `t` be a view of an object of another type?
+    pub(super) fn object_viewed(&mut self, t: TyId) -> bool {
+        self.cx.proxiable(t)
+            && !self.cx.is_class(t)
+            && self.cx.view_fn().is_some()
+            && (self.cx.boxing.proxies_anywhere.get() || !self.view_sources(t).is_empty())
+    }
+
+    /// Where the value at `p`, of a type [`Self::object_viewed`] says so of, is a view: it keeps
+    /// its numbers from here on (any_kept.rs).
+    pub(super) fn keep_object_view(&mut self, p: &Place) {
+        let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(p.clone())));
+        self.proxy_split(
+            &v,
+            |lw, u| {
+                let (pd, pty) = lw.proxy_def();
+                let view = lw.proxy_hot_place(&u, pty, lw.proxy_field_index(pd, "#view"));
+                let done = lw.new_block();
+                lw.when(Operand::Copy(view), done);
+                let kept = lw.proxy_hot_place(&u, pty, lw.proxy_field_index(pd, "#kept"));
+                lw.assign(kept, Rvalue::Use(Self::ctrue()));
+                lw.goto(done);
+                lw.switch_to(done);
+            },
+            |_| {},
+        );
+    }
+
+    /// Whether the `Proxy` at `u` (untagged) is a view that keeps its numbers.
+    pub(super) fn object_view_kept(&mut self, u: &Operand) -> Operand {
+        let (pd, pty) = self.proxy_def();
+        let i = self.proxy_field_index(pd, "#kept");
+        Operand::Copy(self.proxy_hot_place(u, pty, i))
     }
 
     /// The index of the `Proxy` class's field `name`.
