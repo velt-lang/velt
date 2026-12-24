@@ -16,7 +16,7 @@ import { WsMessage } from "velt/net/websocket/message";
 import { binaryFrame, textFrame } from "velt/net/websocket/publish";
 import { DIRECT, QUEUED, SendQueue, START } from "velt/net/websocket/queue";
 import { Reader } from "velt/net/websocket/reader";
-import { broke, other, READ_CHUNK, ReadTurn } from "velt/net/websocket/receive";
+import { other, READ_CHUNK, ReadTurn } from "velt/net/websocket/receive";
 import { BINARY, CLOSED, READ, Step } from "velt/net/websocket/step";
 import {
   leave,
@@ -154,9 +154,11 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
   }
 
   /**
-   * The next message, or null once the peer has closed the connection, or it broke (the peer reset
-   * it or vanished): then the handle is released already and the topics are left, `send` throws
-   * `IoError` `EPIPE`, and `close()` does nothing.
+   * The next message, or null once there are no more (`closeCode` says why): the peer closed the
+   * connection, or sent what breaks the protocol, which is answered with a close frame, or the
+   * connection broke (the peer reset it or vanished, a TLS stream was cut off or damaged). In the
+   * last case the handle is released already and the topics are left, `send` throws `IoError`
+   * `EPIPE`, and `close()` does nothing.
    */
   async receive(): Promise<WsMessage | null> {
     const tx = queueOf(this);
@@ -170,12 +172,11 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
         try {
           r = await this.handle.read(READ_CHUNK);
         } catch (e) {
-          // A connection closed for its silence (`WebSocketKeepAlive`) ends as if the peer
-          // had closed it: nothing read. So does one that broke, which is given back here.
+          // Nothing read: the connection ends as if the peer had closed it. One closed for its
+          // silence (`WebSocketKeepAlive`) is still its owner's to close. Any other broke (reset,
+          // vanished, its TLS records damaged or cut off) or was closed by another task while
+          // this one waited: given back here.
           if (!wasCut(tx)) {
-            if (!broke(e.code)) {
-              throw e;
-            }
             lose(this.handle, tx);
           }
         }
@@ -186,6 +187,21 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
       }
     }
     return message(step);
+  }
+
+  /**
+   * Why the messages ended, as the `code` of a `CloseEvent`: the peer's close code (1005 if it gave
+   * none), 1006 when the connection broke or ended without a close frame, or the code this side
+   * closed it with for what the peer sent: 1002 (protocol error), 1007 (invalid UTF-8) or 1009 (too
+   * large). 0 while they have not ended.
+   */
+  get closeCode(): i64 {
+    return this.tx?.with((q) => q.rx.code) ?? 0;
+  }
+
+  /** The reason the peer gave with its close code, or what broke the protocol; else "". */
+  get closeReason(): string {
+    return this.tx?.with((q) => q.rx.reason) ?? "";
   }
 
   /**
@@ -269,6 +285,8 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
     if (topics == null) {
       return;
     }
+    // Unless the peer closed it first.
+    tx.with((q) => q.rx.ended(code, reason));
     for (const topic of topics) {
       leave(tx, topic);
     }

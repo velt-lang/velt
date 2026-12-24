@@ -2,7 +2,7 @@
 // closed: the messages end, and the stream and the topics are given back at that point.
 import { readDirSync } from "velt/fs";
 import { IoError } from "velt/io";
-import { listen, connect, TcpListener, TcpStream } from "velt/net";
+import { connect, listen, TcpListener, TcpStream } from "velt/net";
 import { publish, WebSocket, webSocketOver } from "velt/net/websocket";
 import { platform } from "velt/os";
 import { afterAll, beforeAll, describe, expect, it } from "velt/test";
@@ -129,18 +129,41 @@ describe("a WebSocket whose peer reset the connection", () => {
     expect(descriptors()).toBe(before);
   });
 
-  it("still throws for frames that break the protocol", async () => {
+  it("says 1006, and no reason", async () => {
     const [ws, _, peer] = await pair();
-    // Not masked.
-    await peer.writeBytes([0x81, 1, 97]);
-    let failed = "";
-    try {
-      await ws.receive();
-    } catch (e) {
-      failed = e.code;
+    expect(ws.closeCode).toBe(0);
+    const all = count(ws);
+    await reset(ws, peer);
+    await all;
+    expect(ws.closeCode).toBe(1006);
+    expect(ws.closeReason).toBe("");
+  });
+
+  it("ends the messages of the tasks that wait while another closes", async () => {
+    // Rounds, as which of the read, the writes and the close learns of the peer first differs.
+    for (let i = 0; i < 100; i++) {
+      const [ws, _, peer] = await pair();
+      await ws.subscribe("race");
+      const [all, second] = [count(ws), count(ws)];
+      const sends = [code(ws.send("x".repeat(3000000))), code(ws.send("y"))];
+      const closing = ws.close();
+      await peer.readable();
+      peer.close();
+      await closing;
+      expect(await all).toBe(0);
+      expect(await second).toBe(0);
+      await Promise.all(sends);
+      expect(ws.closeCode).not.toBe(0);
     }
-    expect(failed).toBe("EILSEQ");
+  });
+
+  it("tells the code and the reason this side closed it with", async () => {
+    const [ws, _, peer] = await pair();
+    const all = count(ws);
+    await ws.close(1001, "going away");
+    expect(await all).toBe(0);
+    expect(ws.closeCode).toBe(1001);
+    expect(ws.closeReason).toBe("going away");
     peer.close();
-    await ws.close();
   });
 });

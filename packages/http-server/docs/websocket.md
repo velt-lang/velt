@@ -24,9 +24,12 @@ extended CONNECT of RFC 8441 (the socket then runs on that one stream).
 On the server side the socket works once the handler has returned the `101`: a `send` before
 that is queued and goes out right after the response, in order, and a `receive` waits for it.
 
-A connection that breaks (its client reset it or vanished) ends as one the client closed: `receive`
-gives null and a `for await` loop ends. It is released and leaves its topics then; `close()` after
-that does nothing.
+The messages end (`receive` gives null, a `for await` loop is over) when the client closes the
+connection, when it breaks (the client reset it or vanished, or a TLS stream was cut off or damaged),
+and when a client's frame breaks the protocol, after it was answered with a close frame. None of them
+throws; `ws.closeCode` and `ws.closeReason` say why, as in JavaScript's `CloseEvent` (1006: it broke).
+Call `close()` after the loop all the same: it releases the connection and leaves its topics (one that
+broke has done both already, except over HTTP/2, where the end of the stream is all the socket sees).
 
 A handler that throws or panics after it accepted a WebSocket (`acceptWebSocket` in a
 `serveHttp` handler, `upgradeWebSocket` in a `serve` one) gets its socket closed with code 1011

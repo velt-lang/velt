@@ -313,6 +313,7 @@ export class SendQueue {
     this.stop("EPIPE");
     const topics = this.release();
     this.rx.lost = true;
+    this.rx.ended(1006, "");
     return topics;
   }
 
