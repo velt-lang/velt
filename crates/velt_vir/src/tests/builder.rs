@@ -561,6 +561,7 @@ impl PB {
             proxy_field_errors: false,
             any_generators: false,
             closes_delegates: false,
+            gives_cause: false,
             object: None,
             function: None,
             unknown: None,

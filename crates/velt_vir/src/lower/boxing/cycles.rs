@@ -633,6 +633,8 @@ impl Cx<'_> {
                     out.extend(vs.iter().copied().map(Node::Ty));
                 }
             }
+            // What an error keeps of a `cause`, in a program that gives none.
+            Node::Ty(t) if self.no_cause(t) => {}
             Node::Ty(t) => {
                 match self.kind(t) {
                     TyKind::FnPtr { .. } => {
@@ -711,6 +713,14 @@ impl Cx<'_> {
 }
 
 impl Cx<'_> {
+    /// Is `t` the class that holds the `cause` of an error (std/prelude/errors.velt), in a program
+    /// that gives no error one? Its other fields are the assigned `stack`'s, a string.
+    fn no_cause(&self, t: TyId) -> bool {
+        const EXTRAS: &str = velt_common::std_item!(prelude_error, "ErrorExtras");
+        let class = |d| matches!(self.hir.def(d), velt_sema::hir::Def::Adt(a) if a.name == EXTRAS);
+        !self.hir.gives_cause() && matches!(self.kind(t), TyKind::Adt(d, _) if class(d))
+    }
+
     /// Does `t`, a type as a definition writes it, mention its type parameter `i`?
     fn mentions_param(&self, t: TyId, i: u32) -> bool {
         match self.raw_kind(t) {

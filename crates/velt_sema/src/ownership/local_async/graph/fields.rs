@@ -105,6 +105,19 @@ impl Walk<'_, '_> {
         Some(n)
     }
 
+    /// In `Error`'s setter of `cause`: the value it is given is in the options the error keeps, as
+    /// one written in a literal of them is. What std stores in its own classes isn't followed.
+    pub(super) fn cause_set(&mut self) {
+        let field = crate::names_cause::options_field(self.cx);
+        let (Some(p), Some((d, i))) = (self.f.params.last(), field) else {
+            return;
+        };
+        let value = self.local(p.local);
+        if let Some(n) = self.dyn_field(d, i) {
+            self.g.srcs[n].push((value, None));
+        }
+    }
+
     /// The node of `place`, if it is a field of a dynamic type.
     pub(super) fn dyn_place(&mut self, place: &Expr) -> Option<usize> {
         let E::Field { base, index, .. } = &place.kind else {
@@ -371,15 +384,23 @@ impl Walk<'_, '_> {
         if !dynamic(e.ty) && types::carries_fn(self.cx, e.ty) {
             self.g.fn_fields.converted.push((self.d, e.ty));
         }
-        let fields = match self.cx.ty.kind(e.ty) {
-            TyKind::Adt(d, _) if !self.std => match &self.cx.info[d.0 as usize] {
-                DefInfo::Adt(a) => (0..a.fields.len() as u32)
-                    .filter_map(|i| self.dyn_field(*d, i))
-                    .collect(),
-                _ => vec![],
-            },
-            _ => vec![],
-        };
+        let mut fields = vec![];
+        if !self.std {
+            // The object may be one of a union, or absent (`new Error(m, o)`, whose options are
+            // optional).
+            let t = self.cx.ty.opt_payload(e.ty).unwrap_or(e.ty);
+            let members = types::union_members(self.cx, t).unwrap_or_else(|| vec![t]);
+            for t in members {
+                let TyKind::Adt(d, _) = *self.cx.ty.kind(t) else {
+                    continue;
+                };
+                let n = match &self.cx.info[d.0 as usize] {
+                    DefInfo::Adt(a) => a.fields.len() as u32,
+                    _ => 0,
+                };
+                fields.extend((0..n).filter_map(|i| self.dyn_field(d, i)));
+            }
+        }
         if !dynamic(x.ty) || (!dynamic(e.ty) && fields.is_empty()) {
             self.value(x, STORE);
             return self.unknown(e, to);
