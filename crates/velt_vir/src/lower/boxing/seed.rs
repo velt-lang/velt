@@ -375,11 +375,12 @@ impl Cx<'_> {
         if seed.is_empty() {
             return b;
         }
+        // Not a twin (`TyTable::twin`), spelled as the type it stands for: lowering never sees
+        // one, so counting it instead left the type itself uncounted.
         let tys: FxHashMap<String, TyId> = (0..self.types.len())
-            .map(|i| {
-                let t = TyId(i as u32);
-                (self.type_key(t), t)
-            })
+            .map(|i| TyId(i as u32))
+            .filter(|&t| self.types.get(self.types.kind(t)) == Some(t))
+            .map(|t| (self.type_key(t), t))
             .collect();
         let defs: FxHashMap<String, DefId> = (0..self.hir.all_defs().len())
             .filter_map(|i| {
