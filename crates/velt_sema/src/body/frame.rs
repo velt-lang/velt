@@ -361,6 +361,8 @@ pub(crate) struct Frame {
     /// The checked copies of elements, which are read as what the test left unless they are used
     /// as they are (`moved_elements`).
     pub element_copies: rustc_hash::FxHashSet<LocalId>,
+    /// Where the last test (or assignment) of each field path token is.
+    pub token_tests: rustc_hash::FxHashMap<LocalId, u32>,
     /// Variables a cast to `T | undefined` initialized that a test told apart from `undefined`,
     /// which a `null` passes (`expr::cast_null`).
     pub null_kept: rustc_hash::FxHashSet<LocalId>,
@@ -572,6 +574,7 @@ impl Frame {
             asserted_paths: Default::default(),
             nullable_paths: Default::default(),
             element_copies: Default::default(),
+            token_tests: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             index_reads: Default::default(),
