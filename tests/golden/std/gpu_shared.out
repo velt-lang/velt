@@ -1,0 +1,50 @@
+[ 1, 2, 1, 3 ] [ 719 ]
+[ 512, -256, -256 ] [ 4, 3, 4 ]
+[ 130, 8 ] [ 1 ] [ 0, 37 ] [ 0, 127 ] [ 1, 7, 35 ]
+fn histogram_f2ccad(i: u32) {
+  let part: u32 = u32(histogram_f2ccad_xs[i] & 255i) * arrayLength(&histogram_f2ccad_counts);
+  atomicAdd(&histogram_f2ccad_counts[part / 256u], 1u);
+  atomicAdd(&histogram_f2ccad_total[0u], histogram_f2ccad_xs[i]);
+}
+
+{"target":"wgsl","name":"histogram","symbol":"histogram_f2ccad","params":[{"name":"counts","symbol":"histogram_f2ccad_counts","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"total","symbol":"histogram_f2ccad_total","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"i32","stored":"atomic<i32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"xs","symbol":"histogram_f2ccad_xs","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":2},"result":null,"items":[{"name":"histogram","symbol":"histogram_f2ccad","text":"fn histogram_f2ccad(i: u32) {\n  let part: u32 = u32(histogram_f2ccad_xs[i] & 255i) * arrayLength(&histogram_f2ccad_counts);\n  atomicAdd(&histogram_f2ccad_counts[part / 256u], 1u);\n  atomicAdd(&histogram_f2ccad_total[0u], histogram_f2ccad_xs[i]);\n}\n","file":"gpu_shared.velt","lines":[8,11,12,13,8]}]}
+fn put_110kb8(at: u32, x: f32) {
+  atomicAdd(&pull_wx9xer_forces[at], i32(x * 1024.0f));
+}
+
+fn pull_wx9xer(i: u32) {
+  put_110kb8(pull_wx9xer_ends[i * 2u], pull_wx9xer_strength[i]);
+  put_110kb8(pull_wx9xer_ends[i * 2u + 1u], -pull_wx9xer_strength[i]);
+  for (var k: u32 = 0u; k < 2u; k += 1u) {
+    atomicSub(&pull_wx9xer_links[pull_wx9xer_ends[i * 2u + k]], 1u);
+  }
+}
+
+{"target":"wgsl","name":"pull","symbol":"pull_wx9xer","params":[{"name":"forces","symbol":"pull_wx9xer_forces","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"i32","stored":"atomic<i32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"links","symbol":"pull_wx9xer_links","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"ends","symbol":"pull_wx9xer_ends","kind":"buffer","written":false,"perRun":2,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"strength","symbol":"pull_wx9xer_strength","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":3},"result":null,"items":[{"name":"put","symbol":"put_110kb8","text":"fn put_110kb8(at: u32, x: f32) {\n  atomicAdd(&pull_wx9xer_forces[at], i32(x * 1024.0f));\n}\n","file":"gpu_shared.velt","lines":[17,18,17]},{"name":"pull","symbol":"pull_wx9xer","text":"fn pull_wx9xer(i: u32) {\n  put_110kb8(pull_wx9xer_ends[i * 2u], pull_wx9xer_strength[i]);\n  put_110kb8(pull_wx9xer_ends[i * 2u + 1u], -pull_wx9xer_strength[i]);\n  for (var k: u32 = 0u; k < 2u; k += 1u) {\n    atomicSub(&pull_wx9xer_links[pull_wx9xer_ends[i * 2u + k]], 1u);\n  }\n}\n","file":"gpu_shared.velt","lines":[22,25,26,27,28,27,22]}]}
+fn weight_g5fmqm(i: u32) -> u32 {
+  return marks_75an0e_xs[i] * 3u;
+}
+
+fn marks_75an0e(i: u32) {
+  let x: u32 = marks_75an0e_xs[i];
+  atomicOr(&marks_75an0e_seen[x >> 5u], 1u << (x & 31u));
+  atomicAnd(&marks_75an0e_all[0u], x);
+  atomicXor(&marks_75an0e_odd[x % 2u], x);
+  let t: u32 = weight_g5fmqm(i) % 2u;
+  var t_1: u32;
+  if (x > 2u) {
+    t_1 = weight_g5fmqm(i);
+  } else {
+    t_1 = 1u;
+  }
+  atomicAdd(&marks_75an0e_sums[t], t_1);
+  marks_75an0e_own[i] += x;
+}
+
+{"target":"wgsl","name":"marks","symbol":"marks_75an0e","params":[{"name":"seen","symbol":"marks_75an0e_seen","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"all","symbol":"marks_75an0e_all","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"odd","symbol":"marks_75an0e_odd","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"sums","symbol":"marks_75an0e_sums","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"own","symbol":"marks_75an0e_own","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"xs","symbol":"marks_75an0e_xs","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":5},"result":null,"items":[{"name":"weight","symbol":"weight_g5fmqm","text":"fn weight_g5fmqm(i: u32) -> u32 {\n  return marks_75an0e_xs[i] * 3u;\n}\n","file":"gpu_shared.velt","lines":[33,34,33]},{"name":"marks","symbol":"marks_75an0e","text":"fn marks_75an0e(i: u32) {\n  let x: u32 = marks_75an0e_xs[i];\n  atomicOr(&marks_75an0e_seen[x >> 5u], 1u << (x & 31u));\n  atomicAnd(&marks_75an0e_all[0u], x);\n  atomicXor(&marks_75an0e_odd[x % 2u], x);\n  let t: u32 = weight_g5fmqm(i) % 2u;\n  var t_1: u32;\n  if (x > 2u) {\n    t_1 = weight_g5fmqm(i);\n  } else {\n    t_1 = 1u;\n  }\n  atomicAdd(&marks_75an0e_sums[t], t_1);\n  marks_75an0e_own[i] += x;\n}\n","file":"gpu_shared.velt","lines":[38,48,49,50,51,52,52,52,52,52,52,52,52,53,38]}]}
+fn votes_e1kagy(i: u32) {
+  atomicAdd(&votes_e1kagy_counts[votes_e1kagy_xs[i]], 1u);
+  votes_e1kagy_own[i] += 1u;
+}
+
+{"target":"wgsl","name":"votes","symbol":"votes_e1kagy","params":[{"name":"counts","symbol":"votes_e1kagy_counts","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"own","symbol":"votes_e1kagy_own","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"xs","symbol":"votes_e1kagy_xs","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"votes","symbol":"votes_e1kagy","text":"fn votes_e1kagy(i: u32) {\n  atomicAdd(&votes_e1kagy_counts[votes_e1kagy_xs[i]], 1u);\n  votes_e1kagy_own[i] += 1u;\n}\n","file":"gpu_shared.velt","lines":[58,60,61,58]}]}

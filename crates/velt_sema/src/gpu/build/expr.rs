@@ -5,6 +5,7 @@
 use velt_common::{Diagnostic, Span};
 
 use super::constant::{plain_op, un_op, Value};
+use super::shared::Does;
 use super::written::with_note;
 use super::{Builder, Reported, Slot, Val, R};
 use crate::ctx::{Ctx, Item};
@@ -57,7 +58,7 @@ impl Builder<'_, '_> {
                 let array = self.array(base)?;
                 let index = self.index(array, index)?;
                 let ty = self.ty(e.ty, "reads an element that", span)?;
-                self.touch(array, &index.e, false, span);
+                self.touch(array, &index.e, Does::Read, span);
                 // A table's element at a constant index is a constant there, too.
                 let known = match (array, index.known.and_then(|n| Value::Lit(n).whole())) {
                     (Array::Const(c), Some(n)) => {

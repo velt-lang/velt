@@ -137,7 +137,10 @@ export struct GpuParam {
 export struct GpuType {
   /** The type in the text: `"f32"`, `"i32"`, `"u32"`, `"bool"` or a struct's name. */
   name: string;
-  /** The type it has in a buffer or a block: `"u32"` for a `bool`, else `name`. */
+  /**
+   * The type it has in a buffer or a block: `"u32"` for a `bool`, `"atomic<u32>"` or `"atomic<i32>"`
+   * for the elements of an array that several runs add to, else `name`.
+   */
   stored: string;
   /** Of `stored`, in bytes; `stride` from one element of an array to the next. */
   size: i64;
@@ -208,7 +211,8 @@ a buffer belong to each run: 1 where the function, or one it calls, uses `xs[i]`
 `xs[i * N + c]` with whole numbers `c < N`: written out, constants, or what an inner loop counts
 with (`k < 3`). Where there are several it is the largest. The library compares `perRun` times the number of runs with the buffer's length before
 it starts, in 64 bits, which also keeps `i * N` within 32 bits. A buffer that is used at other
-places only is a table (0) and may have any length.
+places only is a table (0) and may have any length, and so may one that the runs add to together
+("Adding to one element").
 
 **`bool`** can't lie in a buffer in WGSL. A `bool` parameter is a `u32` in the block, 0 or 1
 (`stored`), and the entry point passes `gpu_block.on != 0u`. A `bool[]` parameter is an error that
@@ -256,12 +260,39 @@ which order its turns ran. These are errors, each at its line with what to write
   followed;
 - a read of another element of an array that is written: the processor sees what an earlier turn
   wrote there;
-- a change of a variable declared outside the loop, a sum among them, or of `i` itself;
+- a change of a variable declared outside the loop, a sum among them (one in an array's element can
+  be split, see below), or of `i` itself;
 - `break` and `return` in it. Loops inside it have theirs;
 - a statement before the loop that isn't a declaration, a second loop beside it, and anything after
   it. What is declared before it, each run works out for itself;
 - a loop that doesn't count from 0, by one, to an array's length or a parameter: `i < y.length`,
   `i < n`, or a `const` made of either.
+
+**Adding to one element.** Turns may add to the same element where nobody can tell which did first:
+
+```ts
+@gpu
+function histogram(counts: u32[], total: i32[], xs: readonly i32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    counts[(xs[i] & 0xff) / 64]++;
+    total[0] += xs[i];
+  }
+}
+```
+
+An array of `u32` or `i32` can be used so when everything the function, and those it calls, does
+with its elements is a statement of one of these groups: `+=`, `-=`, `++` and `--`; `|=`; `&=`; `^=`.
+Then the text has `atomicAdd(&histogram_ft4e79_counts[…], 1u);`, and `GpuType.stored` is
+`atomic<u32>` (`name` stays `u32`, and the bytes are the same), so a library that declares
+`array<stored>` has nothing to do. `perRun` is 0: which elements are used depends on the data. Such a
+loop costs more on the card than one in which each turn writes its own element, and where all
+elements used are the turn's own, the array stays a plain one.
+
+Errors are a read of the array in the loop, the value of `counts[k]++`, two of the groups on one array
+or a plain `=` beside them, each of which shows the order; and `f32`, whose sums depend on it: the
+error suggests whole numbers, `(x * 1024.0) as i32`. With an `@index` the same arrays are atomic, as two
+runs that added to one element would lose one of the two; where the uses don't fit, the function
+stays as it is written, since its author numbers the runs.
 
 **`let i = 0` is a `number`**, an `f64`, and the run's number is a `u32`. They mean the same as an
 index (`y[i]`, and `x[i * 4 + 1]` with whole numbers from 0), beside a whole number in a comparison,
@@ -275,7 +306,7 @@ for a `const at = i * 3 + k` made of such variables.
 two views of an array may overlap. The compiler doesn't see what a library is called with: it has
 `written` for each buffer, and WebGPU refuses a buffer that is bound twice and written.
 
-**Later:** sums and other reductions, other starts and steps, a loop in a loop over rows.
+**Later:** the largest and the smallest of many, other starts and steps, a loop in a loop over rows.
 
 ### Names
 

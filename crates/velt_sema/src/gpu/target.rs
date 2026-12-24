@@ -1,5 +1,6 @@
 //! What a printer is: one language of graphics cards, writing the checked form ([`super::ir`]).
 
+use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::ir::{Buffer, Const, Func, Item, Struct, StructId};
@@ -37,6 +38,13 @@ pub(crate) trait Target {
     fn structure(&self, s: &Struct, name: &str, fields: &[String], names: &dyn Names) -> Text;
     fn constant(&self, c: &Const, name: &str) -> Text;
     /// The function, whose variables are called `vars`; a parameter that is assigned has the name
-    /// of [`super::names::param_symbol`] in its head.
-    fn function(&self, f: &Func, name: &str, vars: &[String], names: &dyn Names) -> Text;
+    /// of [`super::names::param_symbol`] in its head. `atomic`: `ir::Program::atomic`.
+    fn function(
+        &self,
+        f: &Func,
+        name: &str,
+        vars: &[String],
+        names: &dyn Names,
+        atomic: &FxHashSet<Buffer>,
+    ) -> Text;
 }

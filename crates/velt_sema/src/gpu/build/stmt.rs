@@ -3,6 +3,7 @@
 
 use velt_common::{Applicability, Diagnostic, Fix, Span};
 
+use super::shared::Does;
 use super::{Builder, Reported, Slot, Target, Val, R};
 use crate::gpu::ir::{self, Array, BinOp, Case, Expr, Lit, Loop, Place, Stmt, StmtKind, Ty, UnOp};
 use crate::hir::{self, ExprKind as H, FloatTy, PatKind, StmtKind as S, TyKind};
@@ -357,7 +358,7 @@ impl Builder<'_, '_> {
                     return Err(self.refuse("writes to a constant", p.span));
                 };
                 self.f.writes = true;
-                self.touch(array, &index.e, true, p.span);
+                self.touch(array, &index.e, Does::Write, p.span);
                 Ok(Place::Elem(b, index.e))
             }
             H::Global(d) => {
@@ -395,6 +396,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> R<()> {
         let mut place = self.place(place)?;
+        let access = self.f.touched.accesses.len().wrapping_sub(1);
         // The index is written twice where the operator has no form with `=`.
         if matches!(&place, Place::Elem(_, i) if i.has_call()) {
             let at = self.f.out.len();
@@ -415,12 +417,17 @@ impl Builder<'_, '_> {
             // JavaScript reads the old value before it evaluates the other.
             let at = self.keep_index(&mut place, after);
             old = read(self, &place);
-            self.keep(&mut old, at);
+            if !self.unwritten(&place, at) {
+                self.keep(&mut old, at);
+            }
         }
         let before = old.e.clone();
         let new = self.binary(op, old, v, span)?;
         let kind = match new.e {
             Expr::Binary(op, a, b) if *a == before && before == place.read() && !op.compares() => {
+                if matches!(place, Place::Elem(..)) {
+                    self.touch_update(access, op);
+                }
                 StmtKind::Assign(place, Some(op), *b)
             }
             e => StmtKind::Assign(place, None, e),
@@ -517,7 +524,7 @@ impl Builder<'_, '_> {
         let x = self.var(&local.name, ty, local.mutable, None);
         self.f.slots.insert(l, Slot::Var(x));
         let elem = Expr::Elem(array, Box::new(Expr::Var(k)));
-        self.touch(array, &Expr::Var(k), false, iter.span);
+        self.touch(array, &Expr::Var(k), Does::Read, iter.span);
         self.f.targets.push(Target {
             label,
             is_loop: true,
