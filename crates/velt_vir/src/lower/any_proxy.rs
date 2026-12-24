@@ -354,12 +354,7 @@ impl FnLower<'_, '_> {
         self.switch_to(bad);
         // The key is a boxed string (`proxy_key`): its data is the string's address.
         let ka = Operand::Copy(proj(&shown, vir::Proj::Field(0)));
-        self.panic_with_key(
-            "TypeError: 'set' on proxy: trap returned falsish for property '",
-            &ka,
-            "'",
-        );
-        self.terminate(Terminator::Unreachable);
+        self.proxy_set_refused(data, ty, &ka);
         self.switch_to(good);
         self.drop_glue(shown, any);
         self.ret_status(ST_OK);

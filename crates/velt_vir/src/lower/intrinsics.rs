@@ -555,8 +555,8 @@ impl FnLower<'_, '_> {
             (I::AnyApplyThis, [f, this, text, rest @ ..]) => {
                 self.any_call(f, None, Some(this), text, rest, ty)
             }
-            (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false),
-            (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true),
+            (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false, ty),
+            (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true, ty),
             (I::AnyHas, [o, k]) => self.any_has(o, k, None),
             (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
             (I::AnyDelete, [o, k]) => self.any_delete(o, k),

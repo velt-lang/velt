@@ -5,7 +5,7 @@ use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::strings::str_w1;
 use super::{cint, ice, unit, FnLower};
-use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
+use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// Wrap an integer constant to the width/signedness of `ty`.
 pub(super) fn wrap_int(v: i128, ty: Ty) -> i128 {
@@ -196,57 +196,6 @@ impl FnLower<'_, '_> {
                 self.rvalue_temp(Ty::Agg(a), Rvalue::Aggregate(a, fields))
             }
             t => ice(format_args!("null of type {t:?}")),
-        }
-    }
-
-    /// The uninitialized (or moved-from) place `p` of VIR type `t` set to zero, every byte of it: a union's
-    /// layout lists its tag only, so [`zero_value`](Self::zero_value) leaves the payload of its
-    /// first member, which a drop reads, unset.
-    pub(super) fn zero_slot(&mut self, p: &Place, t: Ty) {
-        let Some((size, align)) = self.untold_bytes(t) else {
-            let zero = self.zero_value(t);
-            return self.assign(p.clone(), Rvalue::Use(zero));
-        };
-        let word = if align >= 8 { Ty::U64 } else { Ty::U32 };
-        let step = if align >= 8 { 8 } else { 4 };
-        let base = self.addr(p.clone());
-        for at in (0..size).step_by(step) {
-            let at = cint(i128::from(at), Ty::I64);
-            let w = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, base.clone(), at));
-            let w = self.operand_place(w, Ty::Ptr);
-            self.assign(proj(&w, Proj::Deref(word)), Rvalue::Use(cint(0, word)));
-        }
-    }
-
-    /// The size and alignment of `t` when it is, or holds, an aggregate whose layout doesn't list
-    /// all its fields (a union's).
-    fn untold_bytes(&self, t: Ty) -> Option<(u32, u32)> {
-        let Ty::Agg(a) = t else {
-            return None;
-        };
-        let l = &self.cx.aggs[a.0 as usize];
-        let sizes = (l.fields.iter()).map(|(f, at)| at + self.cx.size_align(*f).0);
-        let end = sizes.max().unwrap_or(0);
-        let inner = l.fields.iter().any(|f| self.untold_bytes(f.0).is_some());
-        (inner || end.next_multiple_of(l.align.max(1)) < l.size).then_some((l.size, l.align))
-    }
-
-    /// An all-zero value of any VIR type (a valid "nothing to drop" state for every type).
-    pub(super) fn zero_value(&mut self, t: Ty) -> Operand {
-        match t {
-            Ty::Agg(a) => {
-                let fields: Vec<Ty> = self.cx.aggs[a.0 as usize]
-                    .fields
-                    .iter()
-                    .map(|f| f.0)
-                    .collect();
-                let ops = fields.into_iter().map(|f| self.zero_value(f)).collect();
-                self.rvalue_temp(t, Rvalue::Aggregate(a, ops))
-            }
-            Ty::F32 | Ty::F64 => Operand::Const(Const::Float(0.0), t),
-            Ty::Bool => Operand::Const(Const::Bool(false), t),
-            Ty::Unit => unit(),
-            t => cint(0, t),
         }
     }
 }
