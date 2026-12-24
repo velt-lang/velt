@@ -6,12 +6,13 @@ use super::common::programs::load_src;
 use super::{check_work, serial};
 
 /// Such a literal with `n` more properties of each kind: values, arrows, accessors with an
-/// expression as the key, and each of them.
+/// expression as the key, and each of them. (The tests' loader serves no demand: the module of
+/// `literalObject` is imported.)
 fn shapes(n: usize) -> [(&'static str, String); 4] {
     let literal = |prop: &dyn Fn(usize) -> String| {
         let props: String = (0..n).map(prop).collect();
         format!(
-            "const k = String(1);\nconst o: any = {{ get [k]() {{ return 1; }}, {props}}};\nconsole.log(o, new Proxy({{}}, {{}}));\n"
+            "import \"velt/lang/hooks/proxy_literal\";\nconst k = String(1);\nconst o: any = {{ get [k]() {{ return 1; }}, {props}}};\nconsole.log(o, new Proxy({{}}, {{}}));\n"
         )
     };
     let get = |i: usize| format!("get [k + {i}]() {{ return {i}; }}, ");
