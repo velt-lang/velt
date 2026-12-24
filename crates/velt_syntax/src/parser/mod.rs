@@ -15,6 +15,7 @@ mod cast_types;
 mod declare_forms;
 mod decorators;
 mod default_exports;
+pub(crate) mod default_types;
 mod expr;
 mod field_types;
 mod fn_exprs;
@@ -165,6 +166,8 @@ pub(crate) struct Parser<'a> {
     /// The `this: T` parameter of the parameter list parsed last (`parse_this_param`): its span
     /// and `T`.
     this_param: Option<(Span, TypeExpr)>,
+    /// The class whose members are being parsed, as a type, where `this` is an instance of it.
+    class_type: Option<TypeExpr>,
     /// The value of the object-literal property being parsed is a function expression
     /// (`{ get: function () { ... } }`), whose `this` TypeScript types as the literal.
     fn_in_object: bool,
@@ -222,6 +225,7 @@ impl<'a> Parser<'a> {
             static_blocks: 0,
             accessor_type: None,
             this_param: None,
+            class_type: None,
             fn_in_object: false,
             first_this_param: None,
             fn_body_next: false,

@@ -69,6 +69,9 @@ pub(crate) fn run<'m>(
     let mut late_views = false;
     // What the first check with errors reported, and what the ones after it are to assume.
     let mut before_kept = None;
+    // Why the errors of calls through `any` were not followed everywhere any more, and the first
+    // `catch` that takes one (`throws::any_missed`).
+    let mut missed = None;
     let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
@@ -114,6 +117,14 @@ pub(crate) fn run<'m>(
                 // checked (`crate::freezable`): their writes are checked against the mark.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
+            } else if crate::object_copies::record_views::grown(
+                &mut cx,
+                &mut assumed.borrow_mut().record_views,
+            ) {
+                // Records passed as records of a wider value type, whose copy a write or an
+                // identity test may tell from them: views of them from the next round on.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: record views", held, &seeds, last, &views);
             } else if object_views {
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
@@ -122,6 +133,11 @@ pub(crate) fn run<'m>(
                 // An interface an `in` took as never made was made (`crate::never_made`).
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: made interfaces", held, &seeds, last, &views);
+            } else if body::literal_unions::grown(&mut cx, &mut assumed.borrow_mut().literal_unions)
+            {
+                // A union a field was refused in is one a function was found to return later.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: returned objects", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
                 && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
             {
@@ -143,11 +159,27 @@ pub(crate) fn run<'m>(
         // and turning them off keeps calls through `any` throwing what they throw, which a
         // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
         // without them turn those calls off.
-        if let Some(s) = cx.without_proxy_fields().or_else(|| cx.without_any_calls()) {
+        let off = cx.without_proxy_fields().or_else(|| {
+            let s = cx.without_any_calls()?;
+            missed = missed.take().or_else(|| cx.missed_catch());
+            Some(s)
+        });
+        if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
             continue 'check;
+        }
+        // A view of a union made from an `any` has uses that don't compile: without them the object
+        // is refused where it converts (`union_views`), and the program compiles.
+        if error_count(&cx) > 0 {
+            if let Some(v) = cx.without_views_from_any() {
+                (seeds, views) = (Default::default(), v);
+                (view_rounds, rounds, held) = (0, 0, true);
+                (first, kept_first) = (None, false);
+                (cx, entry) = new_cx("round: no views from any", held, &seeds, false, &views);
+                continue 'check;
+            }
         }
         if let Some((f, e)) = first.take().filter(|(f, _)| throws::adds_errors(f, &cx)) {
             (cx, entry, kept_first) = (f, e, true);
@@ -201,7 +233,12 @@ pub(crate) fn run<'m>(
                 )))
             }
         };
-        if let Some(s) = cx.without_proxy_fields().or_else(|| cx.without_any_calls()) {
+        let off = cx.without_proxy_fields().or_else(|| {
+            let s = cx.without_any_calls()?;
+            missed = missed.take().or_else(|| cx.missed_catch());
+            Some(s)
+        });
+        if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
@@ -221,6 +258,10 @@ pub(crate) fn run<'m>(
         }
         break generated;
     };
+    let missed = missed.and_then(|m| cx.still_missed(m));
+    if let Some(w) = missed.or_else(|| cx.missed_by_clause()) {
+        cx.diags.push(w);
+    }
     Ok((cx, entry, generated))
 }
 
@@ -235,6 +276,13 @@ fn late_views_round(taken: bool) -> bool {
          (`Ctx::assume_views`)"
     );
     true
+}
+
+/// Starts a round with what the rounds before found of interfaces and literals.
+pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
+    crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
+    body::kept_literals::assume(cx, &a.kept_literals);
+    body::literal_unions::assume(cx, &a.literal_unions);
 }
 
 /// [`crate::never_made::grown`] with the rounds' record of it.

@@ -151,7 +151,9 @@ impl FnCx<'_, '_> {
             None if exp == Some(v) => v,
             None => self.cx.ty.option_of(v, hir::Nothing::Undefined),
         };
-        Some(self.intrinsic(Intrinsic::AnyTo, vec![read], ty, span))
+        let h = self.intrinsic(Intrinsic::AnyTo, vec![read], ty, span);
+        self.note_element_cast(&h);
+        Some(h)
     }
 
     /// `x` of `x as Record<K, V>`, checked, as the `any` whose members are read or written: an

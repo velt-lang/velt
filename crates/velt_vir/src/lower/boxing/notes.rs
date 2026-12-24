@@ -3,7 +3,7 @@
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
-use crate::lower::Cx;
+use crate::lower::{record, Cx};
 
 impl Cx<'_> {
     /// Record that the program makes or calls a function in `shared(...)`.
@@ -200,11 +200,9 @@ impl Cx<'_> {
         let identity = self.boxing.identity_dyns.contains(&dyn_ty)
             || (self.is_dynamic(dyn_ty)
                 && (self.boxing.any_identity.get()
-                    || self
-                        .boxing
-                        .identity_dyns
-                        .all()
-                        .any(|d| self.is_narrow_dynamic(*d))));
+                    || record::answer("narrow_identity", (), || {
+                        (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+                    })));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
             self.facts.shares.insert(t);
