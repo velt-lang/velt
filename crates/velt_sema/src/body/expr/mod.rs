@@ -382,6 +382,7 @@ mod union_coerce;
 mod union_compound;
 mod union_context;
 mod union_iface;
+mod union_ordering;
 mod union_text;
 mod union_view;
 mod union_write;
