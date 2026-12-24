@@ -349,6 +349,9 @@ with_outside_hooks! {
     /// the counters on (`VELT_RC_STATS=1`) and a code of 0, what the static atomics hold goes
     /// first (the table's release); then the `rc stats:` report, and the quarantine's check.
     heap_end => lang_hooks_heap, "heapEnd", sig((i32, usize) -> void), lowered;
+    /// In such a build, after a block that stays to the program's end is made (a static string
+    /// box, velt_vir `str_box.rs`): the counters take it as freed.
+    heap_kept => lang_hooks_heap, "heapKept", sig(() -> void), lowered;
     /// `endProcess`'s calls in such a build (velt_opt `heap_calls`): the report and the check of
     /// `heapEnd`, then the exit.
     heap_exit => lang_hooks_heap, "heapExit", sig((i32) -> never), lowered;
@@ -693,8 +696,6 @@ with_outside_hooks! {
     proxy_new_any => lang_hooks_proxy, "proxyNewAny", sig((move any, move any) -> any);
     /// `f.call(o)` of a class's method read through `any`: a proxy `o`'s `get` would run twice.
     proxy_call_check => lang_hooks_proxy, "proxyCallCheck", sig((&any) -> void);
-    /// `{ ...x }` of an object in a program that makes proxies: a typed proxy is not supported.
-    proxy_spread_check => lang_hooks_proxy, "proxySpreadCheck", sig((&any) -> void);
     /// `{ ...o }` of an `any` that may be a proxy: its enumerable own entries.
     spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), move any) -> void);
     /// `rest_any` in a program that loads `Proxy`.

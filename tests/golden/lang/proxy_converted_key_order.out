@@ -1,34 +1,64 @@
 a,b,c c,a b,a b,a a,b,c f
 trap 1
 x b,a
+a,b,c c,a b,a b,a a,b,c f
 trap
+a,b,c c,a b,a b,a a,b,c f
 1 trap
+a,b,c c,a b,a b,a a,b,c f
 1 trap
 b,a
+a,b,c c,a b,a b,a a,b,c f
 1 trap
+a,b,c c,a b,a b,a a,b,c f
 3 w
+a,b,c c,a b,a b,a a,b,c f
 1
+a,b,c c,a b,a b,a a,b,c f
 1 trap undefined
 false w
+a,b,c c,a b,a b,a a,b,c f
 1 trap
+a,b,c c,a b,a b,a a,b,c f
 trap1 w3 y2
+a,b,c c,a b,a b,a a,b,c f
 trap,trap,1 y,y,2
+a,b,c c,a b,a b,a a,b,c f
 trap x b,a
+a,b,c c,a b,a b,a a,b,c f
 trap x
+a,b,c c,a b,a b,a a,b,c f
 trap,x,w
+a,b,c c,a b,a b,a a,b,c f
 1trap,2y
+a,b,c c,a b,a b,a a,b,c f
 trap false
+a,b,c c,a b,a b,a a,b,c f
 trap w
+a,b,c c,a b,a b,a a,b,c f
 trap y
+a,b,c c,a b,a b,a a,b,c f
+a,b,c c,a b,a b,a a,b,c f
 trap
 y
+a,b,c c,a b,a b,a a,b,c f
 trap1 x1 w3
+a,b,c c,a b,a b,a a,b,c f
+trap 1
+a,b,c c,a b,a b,a a,b,c f
 trap w
+a,b,c c,a b,a b,a a,b,c f
 trap
 trap
 trap
+a,b,c c,a b,a b,a a,b,c f
 trap w false c,b,a,k
+a,b,c c,a b,a b,a a,b,c f
+trap b,a
+w c,b,a
+a,b,c c,a b,a b,a a,b,c f
 trap xtrap,w
+a,b,c c,a b,a b,a a,b,c f
 trap
 x b,a
 trap

@@ -123,6 +123,19 @@ impl super::Cx<'_> {
     /// Indexes into `Program::impls` of the impls of `iface`, in program order (indexed once,
     /// since programs may hold thousands of impls of one interface).
     pub(super) fn impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
+        crate::lower::record::answer_as(
+            "impls_of",
+            iface,
+            || self.find_impls_of(iface),
+            |found| {
+                super::record::Said::List(
+                    found.iter().map(|&i| super::record::Said::Imp(i)).collect(),
+                )
+            },
+        )
+    }
+
+    fn find_impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
         let index = self.iface_impls.get_or_insert_with(|| {
             let mut by_iface: FxHashMap<DefId, Vec<u32>> = FxHashMap::default();
             for (i, imp) in self.hir.all_impls().iter().enumerate() {
