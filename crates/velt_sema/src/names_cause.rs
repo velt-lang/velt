@@ -8,6 +8,7 @@ use velt_syntax::visit::{walk_module, Visit};
 
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
+use crate::defs::DefInfo;
 use crate::hir::{self, Callee, Def, DefId, Intrinsic, TyId, TyKind};
 
 /// The class of what few errors have, their `cause` among it (std/prelude/errors.velt).
@@ -100,7 +101,8 @@ fn named(cx: &Ctx, reads: bool) -> bool {
 /// May the program give an error a `cause`? Reading one (`e.cause`, `const { cause } = e`) gives
 /// none, and std gives none of its own, so without this every error's is `undefined`, and an error
 /// holds nothing of a dynamic type. One is given by
-/// - options for a constructor: any value of type `ErrorOptions`, whatever it was made of;
+/// - options for a constructor: any value of type `ErrorOptions`, whatever it was made of, also in
+///   an initializer, and where the class is called as a value;
 /// - an assignment: the setter, or a write through an `any` by that name or by a key that is not
 ///   written out;
 /// - what writes keys it is given (`Object.assign`, `Object.defineProperty`, `Reflect`);
@@ -121,28 +123,62 @@ fn find_given(cx: &Ctx) -> bool {
         return true;
     };
     let mut found = false;
-    for (i, d) in cx.defs.iter().enumerate() {
-        let Some(Def::Fn(f)) = d else { continue };
-        if found || std_def(cx, DefId(i as u32)) {
-            continue;
-        }
-        crate::visit::exprs(&f.body.block, &mut |e| {
-            found |= match &e.kind {
-                hir::ExprKind::Lit(_) => false,
-                hir::ExprKind::Call { callee, args } => match callee {
-                    Callee::Def(m, _) if *m == set => true,
-                    // Through the table where a class has a `cause` of its own (`AbortError`).
-                    Callee::Virtual { slot } => {
-                        let class = args.first().and_then(|a| cx.class_of(a.ty));
-                        let table = class.and_then(|(c, _)| cx.vtable_of(c));
-                        table.is_some_and(|t| t.get(*slot as usize) == Some(&set))
+    // `std`: in a function or a type of std, which gives none of its own; but the compiler makes
+    // functions there for the program too (an error's class as a value, called with an `any`).
+    let mut look = |std: bool, e: &hir::Expr| {
+        found |= match &e.kind {
+            hir::ExprKind::Lit(_) => false,
+            hir::ExprKind::Call {
+                callee: Callee::Intrinsic(Intrinsic::AnyTo | Intrinsic::AnyToExact),
+                ..
+            } => is_options(cx, e.ty, options),
+            _ if std => false,
+            hir::ExprKind::Call { callee, args } => {
+                is_options(cx, e.ty, options)
+                    || match callee {
+                        Callee::Def(m, _) => *m == set,
+                        // Through the table where a class has a `cause` of its own (`AbortError`).
+                        Callee::Virtual { slot } => {
+                            let class = args.first().and_then(|a| cx.class_of(a.ty));
+                            let table = class.and_then(|(c, _)| cx.vtable_of(c));
+                            table.is_some_and(|t| t.get(*slot as usize) == Some(&set))
+                        }
+                        Callee::Intrinsic(Intrinsic::AnySet) => !args.get(1).is_some_and(other_key),
+                        _ => false,
                     }
-                    Callee::Intrinsic(Intrinsic::AnySet) => !args.get(1).is_some_and(other_key),
-                    _ => false,
-                },
-                _ => false,
-            } || !matches!(e.kind, hir::ExprKind::Lit(_)) && is_options(cx, e.ty, options);
-        });
+            }
+            _ => is_options(cx, e.ty, options),
+        }
+    };
+    for (i, d) in cx.defs.iter().enumerate() {
+        let std = std_def(cx, DefId(i as u32));
+        match d {
+            Some(Def::Fn(f)) => crate::visit::exprs(&f.body.block, &mut |e| look(std, e)),
+            Some(Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut |e| look(std, e)),
+            Some(Def::Adt(a)) => {
+                let defaults = a.fields.iter().filter_map(|f| f.default.as_ref());
+                let inits = a.inherited_inits.iter().map(|i| &i.init);
+                for e in defaults.chain(inits) {
+                    crate::visit_ref::exprs_in(e, &mut |e| look(std, e));
+                }
+            }
+            _ => {}
+        }
+    }
+    // What runs outside the bodies as it was checked: a field's initializer, a static one's, a
+    // module constant's.
+    for (i, info) in cx.info.iter().enumerate() {
+        let std = std_def(cx, DefId(i as u32));
+        let exprs: Vec<&hir::Expr> = match info {
+            DefInfo::Global(g) => g.init.iter().collect(),
+            DefInfo::Adt(a) => (a.fields.iter().filter_map(|f| f.default.as_ref()))
+                .chain(a.redefined.iter().filter_map(|r| r.init.as_ref()))
+                .collect(),
+            _ => vec![],
+        };
+        for e in exprs {
+            crate::visit_ref::exprs_in(e, &mut |e| look(std, e));
+        }
     }
     found
 }

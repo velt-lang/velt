@@ -28,6 +28,7 @@ fn a_program_that_gives_no_error_a_cause() {
 
 #[test]
 fn a_program_that_may_give_one() {
+    let mut missed = vec![];
     for body in [
         "function main() { use(new Error(\"a\", { cause: 1 })); }",
         "function main() { const cause = 1; use(new RangeError(\"a\", { cause })); }",
@@ -39,9 +40,20 @@ fn a_program_that_may_give_one() {
         "function make(o?: ErrorOptions): Error { return new Error(\"a\", o); } function main() { use(make()); }",
         "function main() { const from = { cause: 1 }; use(new Error(\"a\", { ...from })); }",
         "function main() { const e = new Error(\"a\"); Reflect.set(e, \"c\" + \"d\", 1); use(e); }",
+        "function mk(): any { return 1; } class H { e = new Error(\"a\", mk()); } function main() { use(new H().e); }",
+        "function mk(): any { return 1; } class H { static e: Error = new Error(\"a\", mk()); } function main() { use(H.e); }",
+        "function mk(): any { return 1; } export const ge: Error = new Error(\"a\", mk()); function main() { use(ge); }",
+        "function mk(): any { return 1; } let ge: Error = new Error(\"a\", mk()); function main() { use(ge); }",
+        "function mk(): any { return 1; } class B { constructor(public e: Error = new Error(\"a\", mk())) {} } function main() { use(new B().e); }",
+        "function make(C: new (m: string, o?: any) => Error, o: any): Error { return new C(\"a\", o); } function main() { use(make(Error, 1 as any)); }",
+        "function make(C: new (m: string, o?: any) => Error, o: any): Error { return new C(\"a\", o); } function main() { use(make(RangeError, 1 as any)); }",
+        "class E extends Error {} function main() { const C: new (m: string, o?: any) => Error = E; const o: any = 1; use(new C(\"a\", o)); }",
     ] {
-        assert!(gives(body), "{body}");
+        if !gives(body) {
+            missed.push(body);
+        }
     }
+    assert!(missed.is_empty(), "{missed:#?}");
 }
 
 /// What the setter is given is in the error: an async closure that changes a capture stays here.
