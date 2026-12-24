@@ -63,11 +63,13 @@ export class Http1Request extends HttpRequest {
 
   pathIs(p: string): bool {
     const h = this.head;
-    return h.buf.utf8Equals(p, h.targetStart, h.pathEnd);
+    // `http://host` and `http://host?q` have no path: it is `/`.
+    return h.pathStart == h.pathEnd ? p == "/" : h.buf.utf8Equals(p, h.pathStart, h.pathEnd);
   }
 
   path(): string {
-    return this.head.text(this.head.targetStart, this.head.pathEnd);
+    const h = this.head;
+    return h.pathStart == h.pathEnd ? "/" : h.text(h.pathStart, h.pathEnd);
   }
 
   query(): string {
@@ -79,13 +81,23 @@ export class Http1Request extends HttpRequest {
     return this.head.text(this.head.targetStart, this.head.targetEnd);
   }
 
-  /// The absolute URL, `http://host/target` (`https://` when `secure`), the host from the first
-  /// `Host` header or `localhost` (`Received.url`): the origin is kept while the host repeats.
+  /// The path and query of the request's URL. A target that has no path (`*`, a CONNECT's
+  /// `host:port`, `http://host`) has `/`.
+  private urlTail(): string {
+    const h = this.head;
+    return h.buf[h.pathStart] == 47
+      ? h.text(h.pathStart, h.targetEnd)
+      : "/" + h.text(h.pathEnd, h.targetEnd);
+  }
+
+  /// The absolute URL, `http://host/target` (`https://` when `secure`), the host from the target
+  /// if it names one, else from the `Host` header, or `localhost` (`Received.url`): the origin is
+  /// kept while the host repeats.
   absoluteUrl(secure: bool): string {
     const h = this.head;
     const i = h.find("host");
     if (i < 0) {
-      return (secure ? "https://localhost" : "http://localhost") + this.target();
+      return (secure ? "https://localhost" : "http://localhost") + this.urlTail();
     }
     if (
       this.origin == "" ||
@@ -96,7 +108,7 @@ export class Http1Request extends HttpRequest {
       this.origin = (secure ? "https://" : "http://") + this.originHost;
       this.originSecure = secure;
     }
-    return this.origin + this.target();
+    return this.origin + this.urlTail();
   }
 
   header(name: string): string | null {

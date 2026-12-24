@@ -118,7 +118,7 @@ describe("HTTP/2 connection rules", () => {
   });
 
   it("resets requests whose method, path or authority a proxy could pass on wrongly", async () => {
-    // RFC 9113 §8.3.1: `:method` a token, `:path` without spaces or control bytes, and
+    // RFC 9113 §8.3.1: `:method` a token, `:path` without spaces, `#` or control bytes, and
     // `:authority` without userinfo.
     const c = await Client.open(port);
     const bad: string[][] = [
@@ -127,6 +127,7 @@ describe("HTTP/2 connection rules", () => {
       ["GET", "/a b", "x"],
       ["GET", "/a\u007fb", "x"],
       ["GET", "/a\tb", "x"],
+      ["GET", "/a#b", "x"],
       ["GET", "/", "user@x"],
       ["GET", "/", "x/y"],
       ["GET", "/", "x?"],

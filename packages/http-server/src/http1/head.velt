@@ -18,7 +18,9 @@ export class Head {
   methodEnd: i64 = 0;
   targetStart: i64 = 0;
   targetEnd: i64 = 0;
-  /// Where the path ends (`?` or the target's end).
+  /// Where the path starts (the target's start, or past `http://host` in the absolute form) and
+  /// ends (`?` or the target's end).
+  pathStart: i64 = 0;
   pathEnd: i64 = 0;
   /// The headers, four numbers each: name start, name end, value start, value end.
   heads: i64[] = [];
@@ -47,6 +49,7 @@ export class Head {
     this.methodEnd = 0;
     this.targetStart = 0;
     this.targetEnd = 0;
+    this.pathStart = 0;
     this.pathEnd = 0;
     this.bodyMode = BODY_NONE;
     this.bodyStart = 0;
