@@ -11,6 +11,7 @@ import {
   Manifest,
   normalizedName,
   PackageIndex,
+  publishPathProblem,
   sortedKeys,
   Version,
 } from "registry-core";
@@ -193,6 +194,10 @@ async function publishUnlocked(
   }
   // Read once, so what is hashed is what is published.
   const files = readFiles(root, listFiles(root));
+  const refused = publishPathProblem(files);
+  if (refused != null) {
+    throw new VpmError(`cannot publish \`${name}\`: ${refused}`);
+  }
   const entry = new IndexEntry(version.toString(), checksumOf(files));
   entry.description = manifest.description;
   entry.keywords = [...manifest.keywords];
