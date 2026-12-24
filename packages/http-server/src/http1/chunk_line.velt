@@ -1,0 +1,98 @@
+// http-server (internal): what may follow the size on a chunk's line, and the lines after the last
+// chunk (RFC 9112 §7.1.1, §7.1.2). The server uses neither, but reads both as strictly as a head: a
+// proxy that finds the end of a malformed one elsewhere would see other requests than the server.
+
+import { isTchar } from "../fields";
+
+const TAB: u8 = 9;
+const SP: u8 = 32;
+const QUOTE: u8 = 34;
+const COLON: u8 = 58;
+const SEMICOLON: u8 = 59;
+const EQUALS: u8 = 61;
+const BACKSLASH: u8 = 92;
+const DEL: u8 = 127;
+
+/// Whether `c` may be in a field value: no control but TAB.
+function visible(c: u8): bool {
+  return c >= SP ? c != DEL : c == TAB;
+}
+
+/// The first byte of `b[from..to)` that is not a space or TAB, or `to`.
+function pastSpace(b: u8[], from: i64, to: i64): i64 {
+  let i = from;
+  while (i < to && (b[i] == SP || b[i] == TAB)) {
+    i++;
+  }
+  return i;
+}
+
+/// The end of the token at `b[from]` (`from` when there is none).
+function pastToken(b: u8[], from: i64, to: i64): i64 {
+  let i = from;
+  while (i < to && isTchar(b[i])) {
+    i++;
+  }
+  return i;
+}
+
+/// The end of the quoted string at `b[from]`, past its closing quote, or -1 when it has none
+/// before `to` or holds a control.
+function pastQuoted(b: u8[], from: i64, to: i64): i64 {
+  let i = from + 1;
+  while (i < to) {
+    if (b[i] == QUOTE) {
+      return i + 1;
+    }
+    if (b[i] == BACKSLASH) {
+      i++;
+    }
+    if (i >= to || !visible(b[i])) {
+      return -1;
+    }
+    i++;
+  }
+  return -1;
+}
+
+/// Whether `b[from..to)`, what follows a chunk's size, is nothing or extensions: `;name`,
+/// `;name=token` or `;name="quoted"`, whitespace only before a `;` and around a `=` and after a `;`
+/// (RFC 9112 §7.1.1). An empty value passes, as in Node.
+export function areExtensions(b: u8[], from: i64, to: i64): bool {
+  let i = from;
+  while (i < to) {
+    i = pastSpace(b, i, to);
+    if (i == to || b[i] != SEMICOLON) {
+      return false;
+    }
+    const name = pastSpace(b, i + 1, to);
+    i = pastToken(b, name, to);
+    if (i == name) {
+      return false;
+    }
+    const equals = pastSpace(b, i, to);
+    if (equals < to && b[equals] == EQUALS) {
+      const value = pastSpace(b, equals + 1, to);
+      i = value < to && b[value] == QUOTE ? pastQuoted(b, value, to) : pastToken(b, value, to);
+      if (i < 0) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/// Whether `b[from..to)` is a field line: a token, a colon right after it, a value without
+/// controls.
+export function isFieldLine(b: u8[], from: i64, to: i64): bool {
+  const name = pastToken(b, from, to);
+  if (name == from || name >= to || b[name] != COLON) {
+    return false;
+  }
+  for (let i = name + 1; i < to; i++) {
+    if (!visible(b[i])) {
+      return false;
+    }
+  }
+  return true;
+}

@@ -2,7 +2,7 @@
 // target, as in Deno and Bun; `http://localhost` without a `Host` (HTTP/1.0). It is made only
 // when read, and over a keep-alive connection the origin is kept while the host repeats: a
 // request naming another host gets its own, and one naming the first host again gets that one.
-import { serve } from "../src/lib";
+import { HttpRequest, HttpResponse, serve, serveHttp } from "../src/lib";
 import { connect, TcpStream } from "velt/net";
 import { afterAll, beforeAll, describe, expect, it } from "velt/test";
 
@@ -83,4 +83,125 @@ describe("a received request's url", () => {
     );
     expect(got).toEqual(["http://a/", "http://ab/x", "http://a/y"]);
   });
+});
+
+describe("the forms of a request target", () => {
+  // A target is a path, `http://host/path`, `*` for OPTIONS or `host:port` for CONNECT (RFC 9112
+  // §3.2). The host of a handler's URL is the one its target names, else the `Host` header's, and
+  // no other target gets to a handler. (Node 22 refuses those that are not a path, `*` or a URL.)
+  let ports: number[] = [];
+  let close = () => {};
+  beforeAll(async () => {
+    const web = await serve({ port: 0 }, (req: Request): Response => {
+      const u = new URL(req.url);
+      return new Response(`${u.host} ${u.pathname}${u.search} host=${req.headers.get("host")}`);
+    });
+    const plain = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      const root = req.pathIs(req.path()) && !req.pathIs("/other");
+      res.send(`${req.header("host")} ${req.path()} ?${req.query()} ${root} ${req.target()}`);
+    });
+    ports = [web.port, plain.port];
+    close = () => {
+      web.close();
+      plain.close();
+    };
+  });
+  afterAll(() => close());
+
+  async function both(line: string): Promise<string[]> {
+    const raw = `${line} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`;
+    return [(await bodies(ports[0], raw)).join("|"), (await bodies(ports[1], raw)).join("|")];
+  }
+
+  it("a URL names the host, and Host is ignored", async () => {
+    expect(await both("GET http://y:81/a/b?q=1")).toEqual([
+      "y:81 /a/b?q=1 host=y:81",
+      "y:81 /a/b ?q=1 true http://y:81/a/b?q=1",
+    ]);
+    expect(await both("GET HTTPS://Y/a")).toEqual(["y /a host=Y", "Y /a ? true HTTPS://Y/a"]);
+  });
+
+  it("a URL without a path has the path /", async () => {
+    expect(await both("GET http://y")).toEqual(["y / host=y", "y / ? true http://y"]);
+    expect(await both("GET http://y?q")).toEqual(["y /?q host=y", "y / ?q true http://y?q"]);
+  });
+
+  it("is only the request's: the next one on the connection has its own", async () => {
+    const got = await bodies(
+      ports[0],
+      "GET http://y/a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    );
+    expect(got).toEqual(["y /a host=y", "x /b host=x"]);
+  });
+
+  it("OPTIONS * and CONNECT have no path", async () => {
+    expect(await both("OPTIONS *")).toEqual(["x / host=x", "x * ? true *"]);
+    expect(await both("CONNECT y:443")).toEqual(["y:443 / host=y:443", "y:443 y:443 ? true y:443"]);
+  });
+
+  it("without a host, or with an empty one, the host is localhost", async () => {
+    // Not `http:///y/a`, whose host a URL parser finds to be `y`.
+    for (const head of ["GET /y/a HTTP/1.1\r\nHost:\r\n", "GET /y/a HTTP/1.0\r\nHost: \r\n"]) {
+      const raw = `${head}Connection: close\r\n\r\n`;
+      expect(await bodies(ports[0], raw)).toEqual(["localhost /y/a host="]);
+    }
+    expect(await bodies(ports[0], "GET //y/a HTTP/1.0\r\n\r\n")).toEqual([
+      "localhost //y/a host=null",
+    ]);
+    // The host of the request before it is not its own.
+    const both =
+      "GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /y/a HTTP/1.1\r\nHost:\r\nConnection: close\r\n\r\n";
+    expect(await bodies(ports[0], both)).toEqual(["x /a host=x", "localhost /y/a host="]);
+  });
+
+  it("an HTTP/1.0 request without Host has the host its target names", async () => {
+    expect(await bodies(ports[0], "GET http://y/a HTTP/1.0\r\n\r\n")).toEqual(["y /a host=null"]);
+  });
+
+  it("a method that starts like CONNECT takes a path", async () => {
+    expect((await both("COPY /a"))[0]).toBe("x /a host=x");
+  });
+
+  it("a path may hold a host's characters", async () => {
+    expect((await both("GET /@y/a:b"))[0]).toBe("x /@y/a:b host=x");
+    expect((await both("GET //y/a"))[0]).toBe("x //y/a host=x");
+  });
+
+  const refused = [
+    "GET @y/a",
+    "GET .y/a",
+    "GET :80@y/a",
+    "GET y/a",
+    "GET ?q",
+    "GET \\\\y\\a",
+    "GET x:80",
+    "GET *",
+    "GET **",
+    "OPTIONS *a",
+    "GET /a#b",
+    "GET #",
+    "GET http:///a",
+    "GET http://",
+    "GET http://u@y/a",
+    "GET http://y\\a",
+    "GET http://y#a",
+    "GET http:/y/a",
+    "GET ftp://y/a",
+    "GET file:///a",
+    "CONNECT u@y:443",
+    "CONNECT http://y",
+    "CONNECT /y",
+    "CONNECT *",
+    "CONNECT y",
+    "CONNECT y:",
+    "CONNECT :443",
+    "GET /é",
+    "GET /\u007f",
+    "GET http://y/é",
+  ];
+  for (const line of refused) {
+    it(`refuses ${line}`, async () => {
+      expect(await both(line)).toEqual(["Bad Request", "Bad Request"]);
+    });
+  }
 });
