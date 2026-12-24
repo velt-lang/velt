@@ -25,6 +25,7 @@ velt completions bash|zsh|fish|powershell
 velt help  [<command>]                 # = velt <command> --help
 velt add   <pkg>[@<req>] [--path <dir>]
 velt add   <https-url> [--path <dir>]  # a release archive; velt add pins its sha256
+velt remove <pkg>                      # takes it out of package.velt and installs
 velt install [--locked]
 velt update
 velt publish [--native-artifacts <dir>] [--native-only]

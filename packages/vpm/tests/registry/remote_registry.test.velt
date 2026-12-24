@@ -89,6 +89,40 @@ describe("a registry server", () => {
     server.close();
   });
 
+  it("says that the variable's token was refused, not to sign in", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(server.url);
+    server.user("alice");
+    setEnv("VELT_REGISTRY", server.url);
+    setEnv("VELT_REGISTRY_TOKEN", "velt_old");
+    const lib = makePackage("lib", "1.0.0");
+    expect(await fails(() => publish(lib, loc))).toContain(
+      `$VELT_REGISTRY_TOKEN is what was sent: set it to a valid token, or unset it to use the one \`velt login ${server.url}\` stores`,
+    );
+    removeEnv("VELT_REGISTRY_TOKEN");
+    removeEnv("VELT_REGISTRY");
+    server.close();
+  });
+
+  it("says what it could not do when no answer comes", async () => {
+    at("http://127.0.0.1:1");
+    const r = new RemoteRegistry("http://127.0.0.1:1");
+    const cannot = async (what: string, run: () => Promise<void, Error>): Promise<void> => {
+      const said = await fails(run);
+      expect(said).toContain(`cannot reach the registry http://127.0.0.1:1 to ${what}: `);
+      expect(said).toContain("run the command again: nothing is done twice");
+    };
+    await cannot("publish `lib` 1.0.0", () => r.publish("lib", "1.0.0", "sha256:x", []));
+    await cannot("yank `lib` 1.0.0", () => r.yank("lib", "1.0.0", true));
+    await cannot("change the owners of `lib`", () => r.setOwner("lib", "bob", true));
+    await cannot("search it", async () => {
+      await r.search("x");
+    });
+    await cannot("download it", async () => {
+      await r.archive("lib", "1.0.0");
+    });
+  });
+
   it("lists and changes owners of packages and roots", async () => {
     const server = await RegistryServer.start();
     const loc = at(server.url);
