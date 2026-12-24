@@ -142,6 +142,11 @@ impl Cx<'_> {
             let TyKind::Array(e) = self.raw_kind(t).clone() else {
                 continue;
             };
+            // Atomics are used where they are, and an array of anything else holds none: an
+            // `any` holds the array itself or a `TypeError` says so (#5986).
+            if self.is_atomic(e) {
+                continue;
+            }
             if next.array_views.insert(t) {
                 next.boxes.insert(t);
                 self.inner_arrays(e, &mut work, &mut seen);
