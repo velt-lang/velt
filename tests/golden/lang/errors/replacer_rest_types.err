@@ -1,0 +1,10 @@
+replacer_rest_types.velt:13:50
+error: this rest parameter can't hold a replacer's arguments as `string[]`
+replacer_rest_types.velt:14:45
+error: this rest parameter can't hold a replacer's arguments as `(string | f64)[]`
+replacer_rest_types.velt:15:44
+error: this rest parameter can't hold a replacer's arguments as `(string | f64)[]`
+replacer_rest_types.velt:16:33
+error: this rest parameter can't hold a replacer's arguments as `string[]`
+replacer_rest_types.velt:17:32
+error: this rest parameter can't hold a replacer's arguments as `f64[]`

@@ -1,0 +1,182 @@
+// The whole way of a package whose release has its prebuilt C libraries (`native.prebuilt`, #2473):
+// built and archived, uploaded, published, added to another project, run, updated, and what stops it.
+// It compiles C with the pinned zig; without `VELT_ZIG` it would download it, so it says so and passes.
+
+import { readFileBytesSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { hostTriple as host } from "../../vpm/src/toolchain/host";
+import { FileServer } from "../../vpm/tests/url/_files";
+import { Env, Sandbox } from "./support/sandbox";
+
+const FROM_SOURCE: string = "VELT_NATIVE_FROM_SOURCE";
+
+/** Another target than this machine's, for a package that has no library here. */
+function elsewhere(): string {
+  return host().includes("apple") ? "x86_64-unknown-linux-gnu" : "aarch64-apple-darwin";
+}
+
+function hasZig(): bool {
+  if ((process.env.VELT_ZIG ?? "") != "") {
+    return true;
+  }
+  console.log("skipped: VELT_ZIG names no zig to compile C with");
+  return false;
+}
+
+class World {
+  readonly s: Sandbox;
+  readonly server: FileServer;
+
+  constructor(s: Sandbox, server: FileServer) {
+    this.s = s;
+    this.server = server;
+  }
+
+  static async make(): Promise<World, Error> {
+    return new World(await Sandbox.make(), await FileServer.start());
+  }
+
+  /** The package `acme/fast` of `version`, whose C function gives `answer`, with libraries for `targets`. */
+  write(version: string, answer: i64, targets: string[]): void {
+    const list = targets.map((t: string): string => `"${t}"`).join(", ");
+    const { origin } = this.server;
+    this.s.write("fast/package.velt", `export const pkg: Package = {
+  name: "acme/fast",
+  version: "${version}",
+  native: {
+    targets: [${list}],
+    prebuilt: { url: "${origin}/v{version}/fast-{triple}.bundle" },
+    c: { fast: { sources: ["native/fast.c"], unchecked: true } },
+  },
+};
+`);
+    this.s.write("fast/native/fast.c", `int fast_answer(void) { return ${answer}; }\n`);
+    this.s.write("fast/src/lib.velt", `declare c("fast") function fast_answer(): i32;
+
+export function answer(): i32 {
+  // SAFETY: it takes nothing and touches nothing.
+  return unsafe { fast_answer() };
+}
+`);
+  }
+
+  /** Builds the libraries and puts them into the release of `version`. */
+  async release(version: string, targets: string[]): Promise<void, Error> {
+    const said = await this.s.ok("fast", ["native", "build", "--archive", `dist/${version}`]);
+    for (const target of targets) {
+      const file = `fast-${target}.bundle`;
+      expect(said).toContain(file);
+      const bytes = readFileBytesSync(join(this.s.dir, `fast/dist/${version}/${file}`));
+      this.server.put(`/v${version}/${file}`, { body: bytes });
+    }
+  }
+
+  /** A program in `dir` that prints the package's answer. */
+  program(dir: string, allow: string = `allowNative: ["acme/fast"], `): void {
+    this.s.write(
+      `${dir}/package.velt`,
+      `export const pkg: Package = { name: "${dir}", version: "0.1.0", ${allow}dependencies: { "acme/fast": "1" } };\n`,
+    );
+    this.s.write(
+      `${dir}/src/main.velt`,
+      `import { answer } from "acme/fast";\n\nfunction main(): void {\n  console.log(\`answer \${answer()}\`);\n}\n`,
+    );
+  }
+
+  /** How many files were asked for. */
+  get asked(): i64 {
+    return this.server.heads.length as i64;
+  }
+}
+
+describe("a package whose release has its libraries", () => {
+  it("is published, added, run, updated, and taken from the cache without a network", async () => {
+    if (!hasZig()) {
+      return;
+    }
+    const w = await World.make();
+    const { s } = w;
+    const both = [host(), elsewhere()];
+    w.write("1.0.0", 41, both);
+    // The release comes first.
+    expect(await s.fails("fast", ["publish"])).toContain("doesn't exist (HTTP 404)");
+    expect(s.has("home/registry/acme/fast")).toBe(false);
+    await w.release("1.0.0", both);
+    const published = await s.ok("fast", ["publish"]);
+    expect(published).toContain("Published `acme/fast` 1.0.0");
+    expect(published).toContain(`library for ${host()} in the package's release`);
+
+    w.program("app");
+    const before = w.asked;
+    expect(await s.ok("app", ["run"])).toContain("answer 41");
+    expect(w.asked).toBe(before + 1);
+    expect(await s.ok("app", ["build", "--release"])).not.toContain(
+      `Building native library of \`acme/fast\` 1.0.0 for ${host()}`,
+    );
+    // Another version, made the same way.
+    w.write("1.1.0", 42, both);
+    await w.release("1.1.0", both);
+    await s.ok("fast", ["publish", "--native-artifacts", "target/velt-native"]);
+    expect(await s.ok("app", ["run"])).toContain("answer 41");
+    await s.ok("app", ["update"]);
+    expect(await s.ok("app", ["run"])).toContain("answer 42");
+    // Another project has it from the cache, with the release out of reach.
+    w.server.close();
+    w.program("second");
+    expect(await s.ok("second", ["run"])).toContain("answer 42");
+  });
+
+  it("stops at a file that isn't the one published, and at none", async () => {
+    if (!hasZig()) {
+      return;
+    }
+    const w = await World.make();
+    const { s } = w;
+    w.write("1.0.0", 41, [host()]);
+    await w.release("1.0.0", [host()]);
+    await s.ok("fast", ["publish"]);
+    // The author builds again, and replaces the file.
+    w.write("1.0.0", 7, [host()]);
+    await w.release("1.0.0", [host()]);
+    w.program("app");
+    const always: Env = { VELT_NATIVE_FROM_SOURCE: "1" };
+    const swapped = await s.fails("app", ["run"]);
+    expect(swapped).toContain("checksum mismatch");
+    expect(swapped).toContain("it isn't the file `acme/fast` 1.0.0 was published with");
+    expect(await s.fails("app", ["run"], always)).toContain("checksum mismatch");
+    // Gone: an error that says how to go on.
+    w.server.put(`/v1.0.0/fast-${host()}.bundle`, { to: "/gone" });
+    expect(await s.fails("app", ["run"])).toContain(`set ${FROM_SOURCE}=1 to build it here`);
+    const built = await s.ok("app", ["run"], always);
+    expect(built).toContain("so its native library is built here");
+    expect(built).toContain("answer 41");
+    w.server.close();
+  });
+
+  it("is built from its sources for a target it doesn't list, once allowed", async () => {
+    if (!hasZig()) {
+      return;
+    }
+    const w = await World.make();
+    const { s } = w;
+    w.write("1.0.0", 41, [elsewhere()]);
+    await w.release("1.0.0", [elsewhere()]);
+    await s.ok("fast", ["publish"]);
+    w.program("app", "");
+    expect(await s.fails("app", ["run"])).toContain("allowNative");
+    w.program("app");
+    const never: Env = { VELT_NATIVE_FROM_SOURCE: "0" };
+    expect(await s.fails("app", ["run"], never)).toContain("says that none is built here");
+    const first = await s.ok("app", ["run"]);
+    expect(first).toContain(`Building native library of \`acme/fast\` 1.0.0 for ${host()}`);
+    expect(first).toContain("answer 41");
+    // An install that allowed it doesn't allow it for good.
+    expect(await s.fails("app", ["run"], never)).toContain("says that none is built here");
+    w.program("second");
+    const second = await s.ok("second", ["run"]);
+    expect(second).not.toContain(`Building native library of \`acme/fast\` 1.0.0 for ${host()}`);
+    expect(second).toContain("answer 41");
+    w.server.close();
+  });
+});

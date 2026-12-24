@@ -1,0 +1,52 @@
+// check: no leaks
+// A tuple with number and boolean literals as elements, seen as a read-only array (#5408) and as a
+// tuple type with an array rest: read as the number or the literal it is. The output is Node's.
+const a: [string, 7] = ["a", 7];
+const wide: readonly (string | number)[] = a;
+const own: readonly (string | 7)[] = a;
+console.log(wide.join(), wide[1], own[1] === 7, own.indexOf(7));
+const u: [string, 1 | 2] = ["b", 2];
+const uw: readonly (string | number)[] = u;
+u[1] = 1;
+console.log(uw.length, uw[1], typeof uw[1]);
+const c: [1 | 2, string] = [2, "s"];
+const cv: readonly (1 | 2 | 3 | string)[] = c;
+c[0] = 1;
+console.log(cv.join(), cv[0] === 1);
+const mixed: [7, 1.5, string] = [7, 1.5, "q"];
+const mv: readonly (number | string)[] = mixed;
+let sum = 0;
+for (const x of mv) {
+  if (typeof x === "number") {
+    sum += x;
+  }
+}
+console.log(sum, mv.includes(1.5), mv.map((x) => typeof x).join());
+const gap: [7 | null, string] = [7, "g"];
+const gv: readonly (number | string | null)[] = gap;
+gap[0] = null;
+console.log(gv[0], gv.length);
+const on: [true, string] = [true, "s"];
+const ov: readonly (true | string)[] = on;
+const bv: readonly (boolean | string)[] = on;
+console.log(ov[0] === true, ov.indexOf(true), bv.join());
+const both: [true, false] = [true, false];
+const all: readonly (true | false)[] = both;
+console.log(all.join(), all.filter((x) => x).length);
+
+// By position, and an object or an array past them.
+type Json = string | number | boolean | null | (readonly Json[]) | { readonly [k: string]: Json };
+const t: [string, number[], { id: number }] = ["a", [1], { id: 2 }];
+const tv: readonly [string, ...Json[]] = t;
+t[1].push(5);
+t[2].id = 4;
+console.log(tv[0], JSON.stringify(tv), tv.length);
+const [head, ...rest] = tv;
+console.log(head, JSON.stringify(rest));
+const l: [7, string, true] = [7, "x", true];
+const lv: readonly [7, ...(string | boolean)[]] = l;
+console.log(lv[0] + 1, lv[1], lv[2]);
+const r: [{ id: number }, string] = [{ id: 1 }, "z"];
+const rv: readonly [{ readonly [k: string]: Json }, ...string[]] = r;
+r[0].id = 2;
+console.log(rv[0]["id"], JSON.stringify(rv[0]), rv[1]);

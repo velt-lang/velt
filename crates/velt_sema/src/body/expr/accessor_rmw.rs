@@ -473,6 +473,11 @@ impl FnCx<'_, '_> {
         let l = self.new_local(name, ty, false, span, LocalKind::Temp);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");
         scope.names.insert(name.to_string(), l);
+        // `(xs ??= v)[i] = x` with a `v` that is `any` (`nullish_assigned_read`): still tested
+        // where it is used.
+        if matches!(init.kind, H::Block(_)) {
+            self.note_trusted_local(l, None, Some(&init));
+        }
         let init = Some(init);
         stmts.push(stmt(hir::StmtKind::Let { local: l, init }, span));
         l

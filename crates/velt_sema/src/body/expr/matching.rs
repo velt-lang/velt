@@ -116,7 +116,7 @@ impl FnCx<'_, '_> {
                     let e = self.undefined_test(s, span);
                     return self.negated(e, !is_eq, span);
                 }
-                (false, _, Some(n)) if n.has_undefined() || union => {
+                (false, _, Some(n)) if n.has_undefined() || union || self.void_is_nothing() => {
                     let b = self.cx.ty.bool_;
                     let e = self.intrinsic(hir::Intrinsic::IsNullish, vec![s], b, span);
                     return self.negated(e, !is_eq, span);
@@ -204,7 +204,8 @@ impl FnCx<'_, '_> {
             Some((_, members)) => members,
             None => vec![core],
         };
-        members.iter().any(|m| self.instance_valued(*m))
+        // (A `void | null` holds its `undefined` as a `T | null` at `T = void` does.)
+        core == self.cx.ty.unit || members.iter().any(|m| self.instance_valued(*m))
     }
 
     /// Is `t` a type parameter, or a deferred type standing for one instantiation's value type
@@ -512,6 +513,9 @@ impl FnCx<'_, '_> {
         let s = self.only_tested(lhs, |s| {
             s.chain_operand(lhs, |s| s.test_operand(lhs, None, Want::Borrow))
         });
+        if let Some(h) = self.empty_element_nullish(lhs, &s, rhs, exp, span) {
+            return h;
+        }
         // A read narrowed to no member stops before the right side.
         if s.ty == self.cx.ty.never {
             self.expr(rhs, exp, Want::Move);

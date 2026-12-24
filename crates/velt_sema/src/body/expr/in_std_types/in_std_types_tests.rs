@@ -18,6 +18,7 @@ fn module(
         path: path.into(),
         is_std,
         package: None,
+        worker_class: Default::default(),
         extra: false,
         file: FileId(file),
         ast,

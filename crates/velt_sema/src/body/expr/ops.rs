@@ -5,7 +5,6 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use super::sentinel::sentinel;
 use super::type_tests::LitEq;
 use crate::body::narrow::{is_null, nothing_word, typeof_compare};
 use crate::body::{FnCx, Want};
@@ -211,7 +210,7 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.literal_cast_compare(op, lhs, rhs, exp, span) {
                 return h;
             }
-            let (l, r) = (sentinel(lhs), sentinel(rhs));
+            let (l, r) = (self.sentinel(lhs), self.sentinel(rhs));
             if l.is_some() || r.is_some() {
                 let (l, r) = (l.unwrap_or(lhs), r.unwrap_or(rhs));
                 return self.binary(op, l, r, exp, want, span);
@@ -278,20 +277,17 @@ impl FnCx<'_, '_> {
             (self.hint(exp)).filter(|t| self.cx.ty.is_numeric(*t) || Some(*t) == str_)
         };
         // `==` compares what each side holds, also a narrowed one a call cleared.
-        let as_is = self.as_is_spans.len();
-        if matches!(op, B::Eq | B::NotEq) && self.has_breakable_narrowing() {
-            self.mark_value(lhs, true);
-            self.mark_value(rhs, true);
-        }
+        let marks = self.mark_operands(matches!(op, B::Eq | B::NotEq), lhs, rhs);
         let lit_eq = matches!(op, B::Eq | B::NotEq)
             .then(|| {
                 (self.unique_symbol_eq(lhs, rhs, op == B::NotEq, span))
+                    .or_else(|| self.asserted_eq(lhs, rhs, op == B::NotEq, span))
                     .or_else(|| self.literal_eq(lhs, rhs, op == B::NotEq, span))
             })
             .flatten();
         let operands = match lit_eq {
             Some(LitEq::Done(h)) => {
-                self.as_is_spans.truncate(as_is);
+                self.unmark_operands(marks);
                 return h;
             }
             Some(LitEq::Operands(l, r)) => (l, r),
@@ -310,7 +306,7 @@ impl FnCx<'_, '_> {
                 self.erased_operands(l, r)
             }
         };
-        self.as_is_spans.truncate(as_is);
+        self.unmark_operands(marks);
         let (l, r) = operands;
         // An operand narrowed to no member stops there.
         let (l, r) = match self.never_operands(l, r) {
