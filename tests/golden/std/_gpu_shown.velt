@@ -16,7 +16,10 @@ export function show<F>(code: GpuCode<F>): void {
   // Few have to be uniform.
   const params = code.params.map(({ uniform, ...rest }) => rest);
   const loop = code.loop?.row == null ? withoutRow(code.loop) : code.loop;
-  console.log(JSON.stringify({ target, name, symbol, params, loop, result, items }));
+  const all = JSON.stringify({ target, name, symbol, params, loop, result, items });
+  // A field is mostly called the same in the text.
+  const field = /"name":"(\w+)","symbol":"(\w+)","type"/g;
+  console.log(all.replace(field, (f, n, symbol) => (n == symbol ? `"name":"${n}","type"` : f)));
 }
 
 /** Most loops are over one thing. */
