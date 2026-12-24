@@ -1,0 +1,125 @@
+// Optional interface methods filled by async, inherited, overridden, generic and throwing methods.
+interface Life {
+  start(): void;
+  stop?(): Promise<string>;
+  onError?(e: Error): boolean;
+  label?: string;
+}
+
+class Bad extends Error {}
+
+class A implements Life {
+  constructor(private n: number) {}
+  start(): void {
+    console.log("start", this.n);
+  }
+  async stop(): Promise<string> {
+    if (this.n > 1) {
+      throw new Bad("stop" + this.n);
+    }
+    return "stopped" + this.n;
+  }
+  onError(e: Error): boolean {
+    return e.message.length > this.n;
+  }
+}
+
+class B extends A {
+  override onError(e: Error): boolean {
+    return !super.onError(e);
+  }
+}
+
+class Cc implements Life {
+  start(): void {
+    console.log("c");
+  }
+}
+
+class T<X> implements Life {
+  constructor(private x: X) {}
+  start(): void {}
+  onError(): boolean {
+    console.log("t", this.x);
+    return true;
+  }
+}
+
+async function run(l: Life): Promise<void> {
+  l.start();
+  try {
+    console.log(await l.stop?.());
+  } catch (e) {
+    console.log(String(e), l.onError?.(e as Error));
+  }
+  console.log(l.onError?.(new Error("abc")), l.label ?? "no label");
+}
+
+async function main(): Promise<void> {
+  for (const l of [new A(1), new A(5), new B(1), new Cc(), new T<string>("x")]) {
+    await run(l);
+  }
+}
+
+main();
+
+interface Handler {
+  go(): void;
+  id: number;
+  handle: (s: string) => string;
+}
+
+class H implements Handler {
+  go(): void {}
+  id = 1;
+  private log: string[] = [];
+  handle(s: string): string {
+    this.log.push(s);
+    return s + this.log.length;
+  }
+}
+
+const h: Handler = new H();
+console.log(h.handle("a"), h.handle("b"));
+const fns = [h.handle];
+console.log(fns.length);
+
+interface Th {
+  go(): void;
+  run?(n: number): number;
+}
+
+class X implements Th {
+  go(): void {}
+  run(n: number): number {
+    if (n > 1) {
+      throw new RangeError("r" + n);
+    }
+    return n;
+  }
+}
+
+const t: Th = new X();
+try {
+  console.log(t.run?.(1));
+  console.log(t.run?.(2));
+} catch (e) {
+  console.log(String(e));
+}
+
+abstract class Base implements Th {
+  go(): void {}
+  abstract run(n: number): number;
+}
+
+class Im extends Base {
+  run(n: number): number {
+    return n * 2;
+  }
+}
+
+function go(t: Th): number {
+  return t.run?.(21) ?? 0;
+}
+
+console.log(go(new Im()));

@@ -11,7 +11,7 @@ import { leafCandidate, NO_SLOT } from "velt/collections/btree/leaf";
  */
 export function descendMany<K extends Comparable<K>, V>(
   p: Pool<K, V>,
-  keys: K[],
+  keys: readonly K[],
   start: usize,
   m: usize,
   leaves: u32[],

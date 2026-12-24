@@ -1,0 +1,65 @@
+// A recursive generic type's object and its fields written out are one type (#5554): a value of
+// one is the same object as the other, in both directions. With an interface the compiler
+// stopped.
+type Tree<T> = { v: T } | { kids: Tree<T>[]; n: number };
+const t: Tree<number> = { kids: [{ v: 1 }], n: 3 };
+if ("kids" in t) {
+  const o: { kids: Tree<number>[]; n: number } = t;
+  o.n = 77;
+  o.kids.push({ v: 2 });
+  console.log(t.n, t.kids.length);
+  t.n = 78;
+  console.log(o.n, o === t);
+}
+type Kids = { kids: Tree<number>[]; n: number };
+
+interface IKids {
+  kids: Tree<number>[];
+  n: number;
+}
+
+const written: Kids = { kids: [], n: 1 };
+const tree: Tree<number> = written;
+const named: IKids = written;
+written.n = 5;
+if ("kids" in tree) {
+  console.log(tree.n, named.n);
+  tree.n = 6;
+  console.log(written.n, named.n);
+}
+
+type Chain<V> = { v: V; c: Chain<V>[] } | null;
+const chain: Chain<string> = { v: "a", c: [null, { v: "b", c: [] }] };
+const link: { v: string; c: Chain<string>[] } = chain;
+link.v = "z";
+console.log(chain, link.c[1]);
+
+interface List<T> {
+  v: T;
+  next: List<T> | null;
+}
+
+const list: List<number> = { v: 1, next: { v: 2, next: null } };
+const first: { v: number; next: List<number> | null } = list;
+first.v = 7;
+console.log(list.v, first.next);
+const more: List<number> = { v: 0, next: first };
+
+function head(l: { v: number; next: List<number> | null }): number {
+  l.v += 1;
+  return l.v;
+}
+
+console.log(head(more), head(list), more.v, first.v);
+
+function pushAll<T>(l: List<T>, out: List<T>[]): void {
+  for (let p: List<T> | null = l; p !== null; p = p.next) {
+    out.push(p);
+  }
+}
+
+const all: List<number>[] = [];
+pushAll(more, all);
+console.log(all.length, all[1] === list, JSON.stringify(all[1]));
+const any: { [key: string]: { v: number; next: List<number> | null } } = { a: list };
+console.log(any["a"]!.v);

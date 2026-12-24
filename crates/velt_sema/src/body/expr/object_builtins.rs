@@ -405,6 +405,7 @@ impl FnCx<'_, '_> {
         }
         crate::body::pure_init::check_identity(self.cx, [&l, &r]);
         let (l, r) = (self.unbrand(l), self.unbrand(r));
+        let (l, r) = self.enum_operands(l, r, true);
         let (l, r) = self.nullable_operands(l, r);
         let (l, r) = self.union_operands(l, r);
         let (l, r) = self.identity_operands(l, r);
@@ -488,6 +489,7 @@ impl FnCx<'_, '_> {
             // A freezable type's value (`crate::freezable`): its mark set.
             if self.cx.frozen_checked(h.ty) {
                 let t = h.ty;
+                self.cx.frozen_through_proxy(span);
                 return self.intrinsic(Intrinsic::Freeze, vec![h], t, span);
             }
             return h;

@@ -6,6 +6,9 @@
 //! dropped like `r.name`: assigning `r` or `r[k]`, or `delete r[k]`, drops it. A narrowed read
 //! is checked again where it happens (`UnwrapSome` of a value that is not a local), as for
 //! fields: a call in between may have deleted the key.
+//!
+//! So is an element with a literal index (`if (os[0].f !== null) os[0].f(7)`, #5604); what may put
+//! another element there is in `moved_elements`.
 
 use velt_syntax::ast;
 

@@ -348,6 +348,36 @@ fn computed_keys_are_spreads_of_the_prelude_function() {
 }
 
 #[test]
+fn an_accessor_of_an_object_literal_needs_a_key_the_compiler_knows() {
+    let e = expr("x = { get [\"b\"]() { return 1; }, set [KEY](v) {}, get [E.A]() { return 2; } }");
+    let ExprKind::Assign { value, .. } = &e.kind else {
+        panic!("not an assignment: {e:?}");
+    };
+    let ExprKind::Object(props) = &value.kind else {
+        panic!("not an object literal");
+    };
+    let names: Vec<&str> = (props.iter())
+        .filter_map(|p| match p {
+            ObjectProp::KeyValue(k, _) => Some(k.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, ["b", "[KEY]", "[E.A]"]);
+    let run_time = "a getter or setter in an object literal needs a key the compiler knows";
+    assert_eq!(
+        errors("const o = { get [a + b]() { return 1; }, c: 1 };"),
+        vec![run_time]
+    );
+    assert_eq!(errors("const o = { set [f()](v) {} };"), vec![run_time]);
+    assert_eq!(
+        errors("const o = { get [Symbol.toStringTag]() { return \"x\"; } };"),
+        vec!["a getter or setter named by a well-known symbol is not supported in an object literal yet: declare a class with it"]
+    );
+    // Members named `get` and `set`.
+    parse_ok("const o = { get: 1, set() {}, x: { get() { return 1; } } };");
+}
+
+#[test]
 fn import_meta_and_dynamic_import() {
     let m = parse_ok("const u = import.meta.url;\nfunction f() { return import.meta; }");
     let last = m.items.last().expect("an item");
