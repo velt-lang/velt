@@ -12,11 +12,11 @@
 //!   aggregates of async state machines (`… state`, `… promise`) are named only: their layout
 //!   follows from the poll function that owns them, and the code that embeds them is recompiled
 //!   through its reference to that poll function (`classify`), so a child's new layout does not
-//!   count as an edit of every function that awaits it (or of `main`). Aggregates nested deeper
-//!   than 16 levels and statics deeper than 8 are named only, for speed. The location an error
-//!   records for an `Uncaught …` report (the argument of std's `setThrownAt`) is left out:
-//!   nearly every call into the standard library records one, so counting it would make an edit
-//!   that only moves lines change `main` and force a restart.
+//!   count as an edit of every function that awaits it (or of `main`). A text names an aggregate
+//!   by the digest of its spelling, and statics deeper than 8 levels are named only, for speed.
+//!   The location an error records for an `Uncaught …` report (the argument of std's
+//!   `setThrownAt`) is left out: nearly every call into the standard library records one, so
+//!   counting it would make an edit that only moves lines change `main` and force a restart.
 //! - [`Mode::Link`] (the cached std object, docs/internals/design/std-object.md): whether a
 //!   function's code compiled elsewhere is right for this program. Nothing recompiles a function
 //!   the other way, so every omission above is unsound there: state aggregates and every nesting
@@ -76,6 +76,10 @@ pub struct Canon<'p> {
     program: &'p Program,
     mode: Mode,
     aggs: Vec<String>,
+    /// How [`Mode::HotReload`]'s texts name each aggregate: a digest of its spelling. A module
+    /// state's tuple holds every module-level value, and each function that reads one names it:
+    /// spelled out, the texts of 480 modules' functions were 667 MB.
+    agg_names: Vec<String>,
     statics: Vec<Fingerprint>,
     /// The symbol of std's `setThrownAt` (std/lang/hooks/uncaught.velt), whose argument
     /// [`Mode::HotReload`] leaves out.
@@ -89,14 +93,20 @@ impl<'p> Canon<'p> {
             program,
             mode,
             aggs: vec![],
+            agg_names: vec![],
             statics: vec![],
             set_thrown_at: crate::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
         };
         let mut aggs = vec![None; program.aggs.len()];
         for i in 0..program.aggs.len() {
-            canon.agg_text(AggId(i as u32), 0, &mut aggs);
+            canon.agg_text(AggId(i as u32), &mut aggs);
         }
         canon.aggs = aggs.into_iter().map(Option::unwrap_or_default).collect();
+        if mode == Mode::HotReload {
+            canon.agg_names = (canon.aggs.iter())
+                .map(|text| format!(" {}", digest(text)))
+                .collect();
+        }
         canon.statics = (0..program.statics.len())
             .map(|i| canon.static_print(StaticId(i as u32), &mut vec![]))
             .collect();
@@ -177,39 +187,52 @@ impl<'p> Canon<'p> {
         out
     }
 
-    /// The spelling of aggregate `id`. Hot reload: computed per path (state machines and levels
-    /// past 16 by name). Link: whole, once per aggregate (`memo`; aggregates nest by value, never
-    /// in a cycle).
-    fn agg_text(&self, id: AggId, depth: u32, memo: &mut Vec<Option<String>>) -> String {
-        let link = self.mode == Mode::Link;
-        if let Some(Some(done)) = memo.get(id.0 as usize).filter(|_| link || depth == 0) {
+    /// The spelling of aggregate `id`, once per aggregate (`memo`; aggregates nest by value, never
+    /// in a cycle). Link: whole. Hot reload: one inside it by the digest of its spelling, state
+    /// machines by name.
+    fn agg_text(&self, id: AggId, memo: &mut Vec<Option<String>>) -> String {
+        if let Some(Some(done)) = memo.get(id.0 as usize) {
             return done.clone();
         }
+        let link = self.mode == Mode::Link;
         let Some(layout) = self.program.aggs.get(id.0 as usize) else {
             return format!("agg?{}", id.0);
         };
-        if !link && (is_state_layout(&layout.name) || depth > 16) {
-            return format!("{{{}}}", layout.name);
-        }
-        let mut out = format!("{{{} {}/{}", layout.name, layout.size, layout.align);
-        for (ty, offset) in &layout.fields {
-            match ty {
-                Ty::Agg(inner) => {
-                    let inner = self.agg_text(*inner, depth + 1, memo);
-                    let _ = write!(out, " {inner}@{offset}");
-                }
-                scalar => {
-                    let _ = write!(out, " {scalar:?}@{offset}");
+        let mut out = format!("{{{}", layout.name);
+        if link || !is_state_layout(&layout.name) {
+            let _ = write!(out, " {}/{}", layout.size, layout.align);
+            for (ty, offset) in &layout.fields {
+                match ty {
+                    Ty::Agg(inner) => {
+                        let mut inner = self.agg_text(*inner, memo);
+                        if !link {
+                            inner = digest(&inner);
+                        }
+                        let _ = write!(out, " {inner}@{offset}");
+                    }
+                    scalar => {
+                        let _ = write!(out, " {scalar:?}@{offset}");
+                    }
                 }
             }
         }
         out.push('}');
-        if link || depth == 0 {
-            if let Some(slot) = memo.get_mut(id.0 as usize) {
-                *slot = Some(out.clone());
-            }
+        if let Some(slot) = memo.get_mut(id.0 as usize) {
+            *slot = Some(out.clone());
         }
         out
+    }
+
+    /// How a function's text names aggregate `id`: the same for two aggregates exactly when their
+    /// spellings are.
+    fn agg_name(&self, id: AggId) -> &str {
+        match self.mode {
+            Mode::Link => self.agg(id),
+            Mode::HotReload => self
+                .agg_names
+                .get(id.0 as usize)
+                .map_or("?", String::as_str),
+        }
     }
 
     /// The fingerprint of static `id`'s contents and of what its relocations point at. Hot
@@ -256,7 +279,7 @@ impl<'p> Canon<'p> {
 
     fn ty(&self, out: &mut String, ty: Ty) {
         match ty {
-            Ty::Agg(id) => out.push_str(self.agg(id)),
+            Ty::Agg(id) => out.push_str(self.agg_name(id)),
             scalar => {
                 let _ = write!(out, " {scalar:?}");
             }
@@ -362,7 +385,7 @@ impl<'p> Canon<'p> {
                 }
                 Proj::Cast(id) => {
                     out.push_str(" as ");
-                    out.push_str(self.agg(*id));
+                    out.push_str(self.agg_name(*id));
                 }
             }
         }
@@ -401,7 +424,7 @@ impl<'p> Canon<'p> {
             }
             Rvalue::Aggregate(id, ops) => {
                 out.push_str(" agg ");
-                out.push_str(self.agg(*id));
+                out.push_str(self.agg_name(*id));
                 ops.iter().for_each(|op| self.operand(out, op));
             }
             Rvalue::Intrinsic(i, ops) => {
@@ -587,6 +610,11 @@ fn hook_entries() -> &'static std::collections::HashMap<String, String> {
             .map(|h| (crate::mangle::mangle(&h.qualified()), prebuilt::symbol(h)))
             .collect()
     })
+}
+
+/// The [`fingerprint`] of an aggregate's spelling, as a word of a text.
+fn digest(text: &str) -> String {
+    format!("#{:x}", fingerprint(text))
 }
 
 /// Two independent 64-bit hashes of `text` (std's SipHash with fixed keys, so the result is the

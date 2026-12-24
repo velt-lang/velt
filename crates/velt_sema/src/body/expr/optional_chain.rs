@@ -24,14 +24,22 @@ impl FnCx<'_, '_> {
         if let Some((inner, prop)) = self.nothing_link_parts(object, nothing) {
             return self.nothing_link(inner, prop, span, f);
         }
-        let s = self.link_object(object, nothing, |s| {
-            s.test_operand(object, None, Want::Borrow)
-        });
+        let s = self.link_object(object, nothing, |s| s.chain_operand_of(object, missing));
         let s = match missing {
             true => self.missing_option(s),
             false => s,
         };
         self.optional_chain_rest(s, Some(object), nothing, span, f)
+    }
+
+    /// The object of a chain, as it is. A copy of a tested element (`moved_elements`) is what the
+    /// test left, checked, where the chain's reader takes no `undefined` (`takes`): TypeScript
+    /// gives the chain no `undefined` there.
+    pub(super) fn chain_operand_of(&mut self, object: &ast::Expr, takes: bool) -> hir::Expr {
+        if !takes && self.names_element_copy(object) && self.narrowed_copy(object) {
+            return self.payload_expr(object, None, Want::Borrow);
+        }
+        self.test_operand(object, None, Want::Borrow)
     }
 
     /// `optional_chain` once its object is checked (`s`; `object` its syntax, when it has one).
@@ -275,7 +283,8 @@ impl FnCx<'_, '_> {
     /// the pattern of the other arm. An option of a type parameter that allows `undefined`
     /// (`x?: T`), or a union with one (`T | Mod<T> | undefined`): at `T = X | null` or
     /// `T = unknown` the present value may be a nothing, which `??` and `?.` take as one, as
-    /// in JavaScript. The payload is tested at run time (`Intrinsic::IsNullish`).
+    /// in JavaScript. The payload is tested at run time (`Intrinsic::IsNullish`). So is that of
+    /// a `T | null` in the program's own code, for the `undefined` of a `T = void`.
     pub(super) fn present_guard(
         &mut self,
         sty: TyId,
@@ -285,6 +294,7 @@ impl FnCx<'_, '_> {
     ) -> (Option<hir::Expr>, hir::Pat) {
         let generic = self.param_payload(sty)
             && (self.param_union(sty)
+                || self.void_is_nothing()
                 || (self.cx.ty.nothing_of(sty)).is_some_and(|n| n.has_undefined()));
         if !generic {
             return (None, self.nothing_pat(sty, span));
@@ -294,6 +304,13 @@ impl FnCx<'_, '_> {
         let test = self.intrinsic(hir::Intrinsic::IsNullish, vec![bound], b, span);
         let guard = self.negated(test, true, span);
         (Some(guard), self.pat(P::Wildcard, sty, span))
+    }
+
+    /// Does `== null`, `??` or `?.` on a `T | null` here take a `void` in it (`T = void`) as the
+    /// `undefined` it is? Not in std, whose `T | null` says whether there is a value
+    /// (`Channel<void>.receive()`).
+    pub(super) fn void_is_nothing(&self) -> bool {
+        !self.cx.scopes[self.module].is_std
     }
 
     /// `match (s) { l => r (wrapped as `T | undefined`), nothing => undefined }`: the short-circuit of

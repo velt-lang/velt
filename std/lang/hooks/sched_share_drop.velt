@@ -98,7 +98,7 @@ export function release(h: usize, f: usize): void {
     wt.removeWaiter(h, i);
     if (i === 0 && (m.load32(h + sh.H_FLAGS) & (sh.AWAY | sh.DONE)) === sh.AWAY) {
       // The next waiter is woken by the node's finish now.
-      away.watch(h);
+      away.watch(h, 0);
     }
   }
   if (m.dec(h + sh.H_ROLES) !== 1) {

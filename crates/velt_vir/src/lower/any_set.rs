@@ -258,7 +258,7 @@ impl FnLower<'_, '_> {
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
                 // An optional field that keeps "absent" apart (`a?: T`) is present once written.
-                if let Some(slot) = self.cx.presence_slot(ty, i as u32) {
+                if let Some(slot) = self.cx.written_slot(ty, i as u32) {
                     let mut flag = fp.clone();
                     if let Some(crate::vir::Proj::Field(x)) = flag.proj.last_mut() {
                         *x = slot;
@@ -375,7 +375,8 @@ impl FnLower<'_, '_> {
         if self.cx.extras_slot(ty).is_none() {
             self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN_ADD));
         }
-        for name in OBJECT_PROTO {
+        self.any_set_proto(key, v);
+        for name in OBJECT_PROTO.into_iter().filter(|n| *n != "__proto__") {
             let next = self.on_key(key, name);
             self.any_set_refuse(v, ST_UNSUPPORTED);
             self.switch_to(next);
@@ -543,6 +544,7 @@ impl FnLower<'_, '_> {
             let st = lw.direct_glue(Glue::AnySetIndex, ty, vec![arg(data), i, arg(v)]);
             lw.terminate(Terminator::Return(st));
         };
+        self.any_set_proto(key, v);
         let no_index = |lw: &mut Self| lw.any_set_refuse(v, ST_UNSUPPORTED);
         self.on_index_key(key, super::any_get_builtin::ARRAY_INDEX_MAX, at, no_index);
         self.any_set_refuse(v, ST_UNSUPPORTED);

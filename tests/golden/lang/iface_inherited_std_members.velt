@@ -1,0 +1,30 @@
+// A program class that inherits std members and implements an interface with them (#6458): the
+// methods and accessors are called through the interface, which hands over what std keeps.
+interface Adds { add(x: { n: string }): this; has(x: { n: string }): boolean }
+class S extends Set<{ n: string }> implements Adds {}
+interface Puts { set(k: string, v: string[]): this; has(k: string): boolean }
+class M extends Map<string, string[]> implements Puts {}
+function fill(a: Adds, p: Puts): void {
+  for (let i = 0; i < 2; i++) {
+    const o = { n: "object " + i };
+    a.add(o);
+    a.add({ n: "other " + i });
+    const xs = ["list " + i];
+    p.set("key " + i, xs).set("more " + i, xs);
+    console.log(o.n, a.has(o), xs, p.has("more " + i));
+  }
+}
+const s = new S();
+const m = new M();
+fill(s, m);
+console.log([...s].map((x) => x.n), [...m.entries()]);
+interface Named { name: string; message: string; tell(): string }
+class E1 extends Error implements Named {
+  tell(): string { return this.name + ": " + this.message; }
+}
+const n: Named = new E1("said " + Math.max(1, 2));
+for (let i = 0; i < 3; i++) {
+  const s = "name " + i;
+  n.name = s;
+  console.log(s, n.name, n.tell());
+}
