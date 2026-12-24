@@ -7,15 +7,17 @@ use crate::ctx::Ctx;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
 /// What one definition of a non-std module tells `record_hooks_needed`: the types in its
-/// code, its `AnyTo` targets and the `(value, any)` types of its `ToDyn`s.
+/// code, the type arguments it gives, its `AnyTo` targets and the `(value, any)` types of its
+/// `ToDyn`s.
 pub(super) fn note_user_conversions(
     cx: &mut Ctx,
     types: &[TyId],
+    (targs, asked): (&[TyId], &mut FxHashSet<TyId>),
     to: &[TyId],
     into: &[(TyId, TyId)],
 ) {
     if !cx.lazy.user_record {
-        cx.lazy.user_record = types.iter().any(|&t| holds_string_record_once(cx, t));
+        cx.lazy.user_record = gives_record(cx, types, targs, asked);
     }
     let held: Vec<TyId> = (into.iter())
         .filter(|(_, d)| cx.dynamic(*d).is_some())
@@ -34,6 +36,34 @@ pub(super) fn note_user_conversions(
                 .iter()
                 .any(|&t| matches!(record_args(cx, t), Some((k, _)) if k == cx.ty.str_));
     }
+}
+
+/// May a type parameter of the program's own code be a type holding a record with string keys:
+/// does this code give one as a type argument (`targs`), or have a value of a class that extends
+/// one given it (`class Rows extends Table<Record<string, number>>`)? Only the program's own code
+/// gives its generic functions and classes their types. `asked`: the types found to be none.
+fn gives_record(cx: &mut Ctx, types: &[TyId], targs: &[TyId], asked: &mut FxHashSet<TyId>) -> bool {
+    let mut holds = |cx: &mut Ctx, t: TyId| {
+        holds_string_record_once(cx, t) || method_takes_record(cx, t, asked)
+    };
+    if targs.iter().any(|&t| holds(cx, t)) {
+        return true;
+    }
+    for &t in types {
+        let mut class = cx.class_of(t).map(|(d, _)| d);
+        while let Some(d) = class {
+            let Some(a) = cx.adt(d).filter(|a| !cx.modules[a.module].is_std) else {
+                break;
+            };
+            let base = a.base;
+            let given = base.map(|b| crate::types::children(cx.ty.kind(b)));
+            if given.into_iter().flatten().any(|g| holds(cx, g)) {
+                return true;
+            }
+            class = base.and_then(|b| cx.class_of(b)).map(|(d, _)| d);
+        }
+    }
+    false
 }
 
 /// Does a value of type `t` held in an `any` have a member, element or value of a type holding a

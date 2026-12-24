@@ -713,8 +713,9 @@ pub(super) fn format_bit(cx: &mut Ctx, t: TyId) -> ConstructSet {
 /// the constructs of live code, std's included.
 pub(super) fn note_program_code(
     cx: &mut Ctx,
-    w: &super::Walk,
+    w: &mut super::Walk,
     (types, conversions, into_any, first_text): (usize, usize, usize, usize),
+    targs: usize,
 ) {
     cx.lazy.live.texts.extend(&w.texts[first_text..]);
     note_program_dyn(cx, &w.into_any[into_any..]);
@@ -732,6 +733,7 @@ pub(super) fn note_program_code(
         super::super::record_conversions::note_user_conversions(
             cx,
             &w.types[types..],
+            (&w.targs[targs..], &mut w.asked_records),
             &w.conversions[conversions..],
             &w.into_any[into_any..],
         );

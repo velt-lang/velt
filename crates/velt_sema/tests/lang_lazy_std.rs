@@ -461,6 +461,17 @@ fn the_record_hooks_are_checked_only_for_a_program_that_may_convert_to_a_record(
             "{h} is checked with an unrelated any"
         );
     }
+    // A type parameter's value in an `any`, in a program that has types with records in them
+    // but gives none for the parameter: `new Response` alone has one in its options.
+    for body in [
+        "const r: Record<string, number> = { a: 1 };\n  log(5);\n  console.log(r.a, new Response(\"a\").status);\n}\nfunction log<T>(x: T) {\n  console.error(\"failed:\", x);",
+        "const r: Record<string, number> = { a: 1 };\n  console.log(new Leaf().load(r.a));\n}\nclass Repo<T> {\n  load(x: any): T {\n    return x;\n  }\n}\nclass Leaf extends Repo<number> {",
+    ] {
+        let names = unchecked(&ok_src(&format!("function main() {{\n  {body}\n}}\n")));
+        for h in RECORD_HOOKS {
+            assert!(names.contains(&h.to_string()), "{h} is checked: {body}");
+        }
+    }
     // `any` converted to a record, explicitly; through a member written through `any` (the
     // glue converts it to the field's type); to an object type holding a record.
     for body in [
@@ -468,6 +479,10 @@ fn the_record_hooks_are_checked_only_for_a_program_that_may_convert_to_a_record(
         "const n: { props: Record<string, any> } = { props: {} };\n  const h: any = n;\n  h.props = { id: 1 };\n  console.log(n.props.id);",
         "const x: any = { props: { a: 1 } };\n  const n = x as { props: Record<string, number> };\n  console.log(n.props.a);",
         "const n = conv<Record<string, number>>({ a: 1 });\n  console.log(n.a);\n}\nfunction conv<T>(x: any): T {\n  return x;",
+        // The type a class gives the one it extends, whose method is called through an interface.
+        "const l: Loader = new Leaf();\n  l.load({ a: 1 });\n}\ninterface Loader {\n  load(x: any): void;\n}\nclass Repo<T> {\n  load(x: any): void {\n    keep<T>(x);\n  }\n}\nfunction keep<U>(x: any): U {\n  return x;\n}\nclass Mid<U> extends Repo<{ data: U }> {}\nclass Leaf extends Mid<Record<string, number>> implements Loader {",
+        // A type whose method takes a record, called through the `any`.
+        "console.log(call(new Held()));\n}\nclass Held {\n  put(m: Record<string, number>): number {\n    return m.n;\n  }\n}\nfunction call<T>(x: T): any {\n  const a: any = x;\n  return a.put({ n: 6 });",
         // A class found to hold no record before (`no_string_record`), then a type holding it
         // and a record.
         "console.log(new Inner().n);\n  const x: any = { inner: new Inner(), props: { a: 1 } };\n  const n = x as { inner: Inner, props: Record<string, number> };\n  console.log(n.props.a);\n}\nclass Inner {\n  n: number = 1;",
