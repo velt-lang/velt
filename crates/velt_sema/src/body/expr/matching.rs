@@ -507,6 +507,9 @@ impl FnCx<'_, '_> {
             return h;
         }
         let s = self.chain_operand(lhs, |s| s.test_operand(lhs, None, Want::Borrow));
+        if let Some(h) = self.empty_element_nullish(lhs, &s, rhs, exp, span) {
+            return h;
+        }
         // A read narrowed to no member stops before the right side.
         if s.ty == self.cx.ty.never {
             self.expr(rhs, exp, Want::Move);
