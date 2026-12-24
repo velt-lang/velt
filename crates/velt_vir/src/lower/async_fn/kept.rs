@@ -14,6 +14,7 @@
 
 use velt_sema::hir::{self, Intrinsic, TyId};
 
+use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
 use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
@@ -86,6 +87,44 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.start_kept(v.clone(), t);
         v
+    }
+
+    /// `spawn(Promise.all(ps))` whose inputs give nothing counted (promise type `t`): the new task
+    /// drives the join, and the inputs that run on here are handed over to it (`schedAllHand`);
+    /// where one can't be, the join starts here (`spawned_value`). `None` for any other promise.
+    pub(super) fn spawned_all(&mut self, p: &hir::Expr, t: TyId) -> Option<Operand> {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(Intrinsic::PromiseAll),
+            args,
+        } = &p.kind
+        else {
+            return None;
+        };
+        let [ps] = &args[..] else { return None };
+        // The array of the results is made for the new task; what the inputs gave may be held here.
+        let arr = self.sub(ps.ty);
+        let input = self.elem_ty(arr);
+        let slot = self.cx.promise_slot(input);
+        if self.cx.promise_error(t).is_some() || self.cx.root_holds_counted(slot) {
+            return None;
+        }
+        let Some((w, elem)) = self.all_join(ps) else {
+            return Some(unit());
+        };
+        let join = Operand::Copy(proj(&Place::local(w), Proj::Field(1)));
+        let join = self.as_usize(join);
+        let handed = hooks::sched_all_hand(self, ty::USize::arg(join))
+            .emit(self)
+            .op();
+        let v = self.all_boxed(w, elem, p.ty);
+        let v = self.take_owned(v);
+        let (start, on) = (self.new_block(), self.new_block());
+        self.branch(handed, on, start);
+        self.switch_to(start);
+        self.start_kept(v.clone(), t);
+        self.goto(on);
+        self.switch_to(on);
+        Some(v)
     }
 
     /// Is the promise `p` this task's to drive when it is spawned: anything but a call that

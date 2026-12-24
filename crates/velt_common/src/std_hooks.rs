@@ -442,6 +442,8 @@ with_outside_hooks! {
     /// `Promise.all` over an array: `(futs, n, result_size, results, result_drop, reject)`, the
     /// join's heap future (#2944).
     sched_all => lang_hooks_sched_all, "schedAll", sig((usize, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
+    /// The join `schedAll` just made goes to another task with its inputs: whether they could.
+    sched_all_hand => lang_hooks_sched_all, "schedAllHand", sig((usize) -> bool), lowered, prebuilt;
     /// `Promise.race` and `Promise.any` over an array: `(futs, n, result_size, reject_drop,
     /// first_ok)`, the race's heap future (#2196).
     sched_race => lang_hooks_sched_race, "schedRace", sig((usize, u64, u64, usize, bool) -> usize), lowered, prebuilt;

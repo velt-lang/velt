@@ -125,10 +125,13 @@ impl FnLower<'_, '_> {
                 self.pop_scope();
                 fut
             }
-            _ => {
-                let fut = self.take_promise(p);
-                self.spawned_value(spawned(p), fut, pty)
-            }
+            _ => match self.spawned_all(spawned(p), pty) {
+                Some(fut) => fut,
+                None => {
+                    let fut = self.take_promise(p);
+                    self.spawned_value(spawned(p), fut, pty)
+                }
+            },
         };
         if !self.dead() {
             self.transfer_result(fut.clone(), pty);
