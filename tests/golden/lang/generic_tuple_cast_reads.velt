@@ -1,0 +1,143 @@
+// check: no leaks
+// A tuple asserted in generic code whose elements are only read is a copy, which nobody can tell
+// from the one tuple; where the tuple is written between the assertion and a read, by the
+// function itself, a call, a closure, an iterator or after an `await`, the read gives the new
+// value, as in Node (#4516).
+class P {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+function direct<T>(p: [T | null, number]): number {
+  return (p as [T, number])[1] + 1;
+}
+
+function read<T>(p: [T | null, number], rounds: number): number {
+  let sum = 0;
+  for (let i = 0; i < rounds; i++) {
+    const v = p as [T, number];
+    if (i % 2 === 0) {
+      sum += v[1];
+    } else {
+      sum -= v[1] / 2;
+    }
+  }
+  return sum;
+}
+
+function element<T>(p: [T | null, number]): T {
+  const v = p as [T, number];
+  const first = v[0];
+  return first;
+}
+
+function parts<T>(p: [T | null, string]): string {
+  const [a, b] = p as [T, string];
+  return `${a} ${b}`;
+}
+
+function store<T>(p: [T | null, number]): number {
+  const v = p as [T, number];
+  p[1] = 10;
+  return v[1];
+}
+
+function late<T>(p: [T | null, number]): number {
+  const v = p as [T, number];
+  const before = v[1];
+  p[1] = before + 1;
+  return before;
+}
+
+function loop<T>(p: [T | null, number]): number {
+  const v = p as [T, number];
+  let sum = 0;
+  for (let i = 0; i < 3; i++) {
+    sum += v[1];
+    p[1] = 100;
+  }
+  return sum;
+}
+
+function bump<T>(p: [T | null, number]): void {
+  p[1] += 5;
+}
+
+function call<T>(p: [T | null, number]): number {
+  const v = p as [T, number];
+  bump(p);
+  return v[1];
+}
+
+function closure<T>(p: [T | null, number]): number {
+  const v = p as [T, number];
+  const n = v[1];
+  const f = () => {
+    v[1] = n + 1;
+  };
+  f();
+  return n;
+}
+
+function* steps(p: [number | null, number]): Generator<number> {
+  p[1] = 50;
+  yield 1;
+}
+
+function iterate<T>(p: [T | null, number], it: Iterable<number>): number {
+  const v = p as [T, number];
+  let sum = 0;
+  for (const x of it) {
+    sum += x + v[1];
+  }
+  return sum;
+}
+
+async function wait<T>(p: [T | null, number]): Promise<number> {
+  const v = p as [T, number];
+  await Promise.resolve(0);
+  return v[1];
+}
+
+function object<T>(p: [T | null, { n: number }]): void {
+  const v = p as [T, { n: number }];
+  v[1].n = 6;
+  const o = v[1];
+  o.n++;
+}
+
+function made<T>(mk: () => [T | null, number]): number {
+  const v = mk() as [T, number];
+  return v[1] * 2;
+}
+
+function inner<T>(p: [[T | null, number], number]): void {
+  const v = p as [[T, number], number];
+  const i = v[0];
+  i[1] = 8;
+}
+
+async function main() {
+  const p: [number | null, number] = [1, 2];
+  console.log(direct<number>(p), read<number>(p, 5), element<number>(p));
+  const q: [P | null, number] = [new P(3), 4];
+  element<P>(q).n = 5;
+  console.log(JSON.stringify(q), element<P>(q) === q[0], read<P>(q, 3));
+  console.log(parts<string>(["a", "b"]), parts<number>([1, "c"]));
+  console.log(store<number>(p), late<number>(p), loop<number>(p), call<number>(p));
+  console.log(closure<number>(p), p[1], iterate<number>(p, steps(p)));
+  const w = wait<number>(p);
+  p[1] = 60;
+  console.log(await w);
+  console.log(p[1], made<number>(() => p));
+  const o: [string | null, { n: number }] = ["s", { n: 1 }];
+  object<string>(o);
+  console.log(JSON.stringify(o));
+  const n: [[string | null, number], number] = [["s", 1], 2];
+  inner<string>(n);
+  console.log(JSON.stringify(n));
+}
+
+main();
