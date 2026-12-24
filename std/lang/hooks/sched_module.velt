@@ -71,9 +71,10 @@ const READY_BEFORE: usize = 8;
 /** `velt_module_state`: the block, to reach slot `slot` of the program's descriptor `desc`. */
 export function state(desc: usize, slot: u64): usize {
   if (HELD.get() < IN_POLL) {
-    take(t.here());
+    take();
   }
-  if (DESC.load("acquire") as usize === desc && slot < READY.load("acquire")) {
+  // Relaxed: this thread holds the lock, under which they change.
+  if (DESC.load("relaxed") as usize === desc && slot < READY.load("relaxed")) {
     return BLOCK.load("relaxed") as usize;
   }
   return lookUp(desc, slot);
@@ -106,9 +107,9 @@ function keep(desc: usize, p: usize): void {
 /** `velt_module_block`: the block without the slot check (the root file's `main`). */
 export function block(desc: usize): usize {
   if (HELD.get() < IN_POLL) {
-    take(t.here());
+    take();
   }
-  if (DESC.load("acquire") as usize === desc) {
+  if (DESC.load("relaxed") as usize === desc) {
     return BLOCK.load("relaxed") as usize;
   }
   const p: usize = hookCall("module_block", desc);
@@ -157,13 +158,17 @@ export function readyOf(desc: usize): u64 {
 }
 
 /**
- * Takes the lock for worker `e`'s task being polled (touched from now on), or outside a task: on
+ * Takes the lock for the task this worker polls (touched from now on), or outside a task: on
  * a worker between polls, or on a thread no worker runs on (`e` 0: the program's start, whose
  * initializers may start the executor, until it hands over; a C library's thread, which waits
  * for the tasks as the runtime's lock made it). Held for a callback already (`withStart`), it is
  * kept from now on as any access keeps it.
+ *
+ * A call: inlined into `state`, it made every access save the registers it needs.
  */
-function take(e: usize): void {
+@noInline
+function take(): void {
+  const e = t.here();
   if (HELD.get() === NOT_HELD) {
     // About to wait for it. A held `Mutex` is counted in a `velt dev` build only
     // (mutex_held.velt): `USED` stays 0 in any other, which reads no count.
@@ -220,7 +225,7 @@ export function touch(): void {
 @noInline
 function touchSlow(): void {
   if (isolated() === 0) {
-    take(t.here());
+    take();
   }
 }
 
