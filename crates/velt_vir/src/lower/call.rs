@@ -220,6 +220,7 @@ impl FnLower<'_, '_> {
             Some(_) => None,
             None => self.record_routed(def, &modes, args, &argv, ret),
         };
+        let routed = self.record_view_caught(routed, def, &modes, args, &argv, ret);
         let fault = refusable.is_none() && self.fault_call(&f.name);
         let (fid, argv, throws) = refusable.unwrap_or((fid, argv, throws));
         let callee = vir::Callee::Func(fid);
