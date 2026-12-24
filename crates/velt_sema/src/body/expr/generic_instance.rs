@@ -1,9 +1,10 @@
 //! `x instanceof C` and `x instanceof Promise` where `x` is of a type parameter, or of a union
 //! with one among its members (`T | Promise<T>`): the type argument may hold an instance too
 //! (`T = number | Promise<number>`), so such a member's value is asked, per instantiation, as
-//! `typeof` asks it (`typeof_member.rs`). Where the test holds, TypeScript has `Promise<T> |
-//! (T & Promise<any>)`: read here as the promise or the class tested for, converted from the
-//! member's value, or as an `any` where no one type says what is read.
+//! `typeof` asks it (`typeof_member.rs`). Where the test holds, the members written in the union
+//! that pass it are what is left, as under `tsc`, and a value held in the type parameter is read
+//! as one of them, converted and checked ([`FnCx::open_held_view`]). With none, it is read as the
+//! class tested for, or as an `any` for a promise or a generic class.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -13,7 +14,9 @@ use super::typeof_member::bind_payload;
 use crate::body::narrow::Fact;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::Ctx;
-use crate::hir::{self, DefId, ExprKind as H, Intrinsic, LocalId, TyId, TyKind, UseMode};
+use crate::hir::{
+    self, DefId, ExprKind as H, Intrinsic, LocalId, PatKind as P, TyId, TyKind, UseMode,
+};
 
 /// What an `instanceof` tests for.
 #[derive(Clone, Copy)]
@@ -146,9 +149,10 @@ impl FnCx<'_, '_> {
         test.expr
     }
 
-    /// The facts of [`Self::open_instance_test`] on `e`, a local or a field path: where it holds, the members that
-    /// may be an instance, read as [`Self::tested_view`]; where it fails, those that may be none.
-    /// `None` for a value without a member known only per instantiation.
+    /// The facts of [`Self::open_instance_test`] on `e`, a local or a field path whose members
+    /// written in the type all fail it: a value that passes sits in a type parameter. `None`
+    /// where some may pass: then the facts are those of these members, as without a type
+    /// parameter ([`Self::open_held_view`] reads the value).
     pub(crate) fn open_instance_facts(
         &mut self,
         e: &ast::Expr,
@@ -165,67 +169,40 @@ impl FnCx<'_, '_> {
         if !open {
             return None;
         }
-        let (mut yes, mut no, mut fixed) = (vec![], vec![], vec![]);
+        let mut held = vec![];
         for (i, &m) in members.iter().enumerate() {
-            let kind = match self.per_instance(m) {
-                true => None,
-                false => Some(self.tested_kind(m, what).unwrap_or(Instance::No)),
-            };
-            if kind != Some(Instance::No) {
-                yes.push(i as u32);
-            }
-            if kind != Some(Instance::Yes) {
-                no.push(i as u32);
-            }
-            match kind {
-                Some(Instance::Yes) => fixed.push(m),
-                Some(Instance::Maybe(t)) => fixed.push(t),
-                _ => {}
+            if self.per_instance(m) {
+                held.push(i as u32);
+            } else if self.tested_kind(m, what) != Ok(Instance::No) {
+                return None;
             }
         }
-        let view = self.tested_view(what, &fixed)?;
-        let (mut t, mut f) = (vec![], vec![]);
+        let view = match what {
+            Tested::Class(class) if self.cx.adt(class)?.generics.len() == 0 => {
+                self.cx.ty.intern(TyKind::Adt(class, vec![]))
+            }
+            _ => self.any_ty()?,
+        };
+        let mut t = vec![];
         if self.cx.union_def(u).is_some() {
-            t.push(Fact::Members(l, yes));
-            f.push(Fact::Members(l, no));
+            t.push(Fact::Members(l, held));
         }
         if nullable {
             t.push(Fact::NonNull(l));
         }
         t.push(Fact::Class(l, view));
-        Some((t, f))
+        Some((t, vec![]))
     }
 
-    /// The type a value that passed the test is read as, `fixed` being what its other members
-    /// that may pass it are then: the class, when it has no type parameters, or the one type in
-    /// `fixed`; an `any` otherwise.
-    fn tested_view(&mut self, what: Tested, fixed: &[TyId]) -> Option<TyId> {
-        if let Tested::Class(class) = what {
-            if self.cx.adt(class)?.generics.len() == 0 {
-                return Some(self.cx.ty.intern(TyKind::Adt(class, vec![])));
-            }
-        }
-        match (fixed, what) {
-            ([one], Tested::Promise) => Some(*one),
-            ([one], Tested::Class(c)) if self.cx.class_of(*one).is_some_and(|(d, _)| d == c) => {
-                Some(*one)
-            }
-            _ => self.any_ty(),
-        }
-    }
-
-    /// `e`, a read of local or field token `l`, as the class or promise `target` it is narrowed
-    /// to ([`Self::open_instance_facts`]): a member known only per instantiation converted from
-    /// its value, checked. `Err` gives `e` back otherwise.
+    /// `e`, a read of local or field token `l` narrowed to its type parameters' members, as the
+    /// class `target` ([`Self::open_instance_facts`]). `Err` gives `e` back otherwise.
     pub(super) fn open_instance_view(
         &mut self,
         l: LocalId,
         e: hir::Expr,
         target: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
-        let instance =
-            self.cx.class_of(target).is_some() || self.cx.ty.promise_payload(target).is_some();
-        if !instance || !self.open_members(e.ty).1 {
+        if self.cx.class_of(target).is_none() || !self.open_members(e.ty).1 {
             return Err(e);
         }
         if self.cx.union_def(e.ty).is_none() {
@@ -233,30 +210,80 @@ impl FnCx<'_, '_> {
         }
         let live = self.allowed_members(l);
         self.map_members_in(e, target, live, &mut |s, value| {
+            let open = s.per_instance(value.ty);
+            open.then(|| s.instance_from_any(value, target).ok())?
+        })
+    }
+
+    /// Is `l`, of union type `u`, narrowed to classes or promises, its type parameters' members
+    /// left out: by an `instanceof`, which a value held in one of those passes too? The members
+    /// left and those.
+    pub(super) fn open_held(&mut self, l: LocalId, u: TyId) -> Option<(Vec<TyId>, Vec<u32>)> {
+        self.cx.union_def(u)?;
+        let left = self.allowed_members(l).filter(|vs| !vs.is_empty())?;
+        if self.holds_assigned_member(l) {
+            return None;
+        }
+        let (members, open) = self.open_members(u);
+        if !open {
+            return None;
+        }
+        let kept: Vec<TyId> = left.iter().map(|v| members[*v as usize]).collect();
+        let instances = kept.iter().all(|&m| {
+            !self.per_instance(m)
+                && (self.cx.class_of(m).is_some() || self.cx.ty.promise_payload(m).is_some())
+        });
+        if !instances {
+            return None;
+        }
+        let live = (0..members.len() as u32)
+            .filter(|i| left.contains(i) || self.per_instance(members[*i as usize]))
+            .collect();
+        Some((kept, live))
+    }
+
+    /// `e`, a read of the whole union local or field token `l` that is narrowed to some of its
+    /// classes and promises, as those: a value held in a type parameter converted, checked.
+    /// `Err` gives `e` back otherwise.
+    pub(crate) fn open_held_view(
+        &mut self,
+        l: LocalId,
+        e: hir::Expr,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let Some((kept, live)) = self.open_held(l, e.ty) else {
+            return Err(e);
+        };
+        let class = self
+            .narrowed_class(l)
+            .filter(|&c| kept.iter().all(|&m| m == c || self.downcast_applies(m, c)));
+        let target = match (class, kept.as_slice()) {
+            (Some(c), _) => c,
+            (None, [one]) => *one,
+            _ => self.cx.union_of(&kept, false, e.span),
+        };
+        self.map_members_in(e, target, Some(live), &mut |s, value| {
             if value.ty == target {
                 return Some(value);
             }
             if s.per_instance(value.ty) {
                 return s.instance_from_any(value, target).ok();
             }
-            if s.downcast_applies(value.ty, target) {
+            if class.is_some() {
                 let span = value.span;
                 return Some(s.mk(H::Downcast(Box::new(value)), target, span));
             }
-            s.downcast_applies(target, value.ty)
-                .then(|| s.coerce(value, target))
+            Some(s.coerce(value, target))
         })
     }
 
-    /// `e`, whose type is known only per instantiation, through an `any` as `target`. A variable
-    /// read as a promise is asked first: false in most instantiations, whatever it holds, which
-    /// are then compiled without the conversion (lowering's `promise_folded`).
+    /// `e`, whose type is known only per instantiation, through an `any` as `target`: a class, a
+    /// promise or a union of those. A variable is asked for it first: in an instantiation whose
+    /// type can hold none, that is false whatever the value is, and the conversion is not
+    /// compiled (lowering's `promise_folded`, `instance_folded`).
     fn instance_from_any(&mut self, e: hir::Expr, target: TyId) -> Result<hir::Expr, hir::Expr> {
         let (span, ty) = (e.span, e.ty);
         let asked = match e.kind {
-            H::Local(b, _) if self.cx.class_of(target).is_none() => {
-                Some(self.mk(H::Local(b, UseMode::Borrow), ty, span))
-            }
+            H::Local(b, _) => Some(self.mk(H::Local(b, UseMode::Borrow), ty, span)),
             _ => None,
         };
         let v = self.generic_as_any(e)?;
@@ -264,14 +291,40 @@ impl FnCx<'_, '_> {
         let Some(Ok(asked)) = asked.map(|a| self.generic_as_any(a)) else {
             return Ok(v);
         };
-        let (b, never) = (self.cx.ty.bool_, self.cx.ty.never);
-        let msg = self.str_lit("TypeError: the value is not a Promise", span);
+        let Some(test) = self.held_test(asked, target, span) else {
+            return Ok(v);
+        };
+        let name = self.cx.display(target);
+        let msg = format!("TypeError: the value held in a type parameter is not a `{name}`");
+        let msg = self.str_lit(&msg, span);
+        let never = self.cx.ty.never;
         let kind = H::If {
-            cond: Box::new(self.intrinsic(Intrinsic::AnyIsPromise, vec![asked], b, span)),
+            cond: Box::new(test),
             then: Box::new(v),
             els: Box::new(self.intrinsic(Intrinsic::Panic, vec![msg], never, span)),
         };
         Ok(self.mk(kind, target, span))
+    }
+
+    /// Does the `any` `v` hold one of the classes `target` is, or, for promises, a promise?
+    /// `None` for a mix of both.
+    fn held_test(&mut self, v: hir::Expr, target: TyId, span: Span) -> Option<hir::Expr> {
+        let members = (self.cx.union_members(target)).unwrap_or_else(|| vec![target]);
+        if (members.iter()).all(|&m| self.cx.ty.promise_payload(m).is_some()) {
+            let b = self.cx.ty.bool_;
+            return Some(self.intrinsic(Intrinsic::AnyIsPromise, vec![v], b, span));
+        }
+        let any = v.ty;
+        let mut alts = vec![];
+        for m in members {
+            let (class, _) = self.cx.class_of(m)?;
+            alts.push(self.pat(P::InstanceOf(class), any, span));
+        }
+        let yes = match alts.len() {
+            1 => alts.pop(),
+            _ => Some(self.pat(P::Or(alts), any, span)),
+        };
+        Some(self.bool_match(v, yes, span))
     }
 
     /// The type `t` of local or field token `l` is read as by [`Self::open_instance_view`].
@@ -291,10 +344,13 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<hir::Expr> {
         let ty = self.local_ty(l);
-        if exp != Some(ty) || want == Want::BorrowMut || self.narrowed_class(l).is_none() {
+        if exp != Some(ty) || want == Want::BorrowMut {
             return None;
         }
         let core = self.cx.ty.core(ty).unwrap_or(ty);
+        if self.narrowed_class(l).is_none() && self.open_held(l, core).is_none() {
+            return None;
+        }
         if !self.open_members(core).1 || self.closure_assignment(l).is_some() {
             return None;
         }

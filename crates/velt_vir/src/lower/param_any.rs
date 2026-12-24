@@ -5,7 +5,7 @@
 //! `undefined`, a union the member it holds, a literal type its value, an enum its number or
 //! string.
 
-use velt_sema::hir::{self, FloatTy, LitValue, Nothing, TyId, TyKind};
+use velt_sema::hir::{self, DefId, FloatTy, LitValue, Nothing, PatKind, TyId, TyKind};
 
 use super::any::TYPEOF;
 
@@ -207,6 +207,48 @@ impl FnLower<'_, '_> {
         let t = self.sub(boxed_local(a)?.ty);
         self.static_typeof(t)?;
         Some(matches!(self.cx.kind(t), TyKind::Promise(..)))
+    }
+
+    /// [`promise_folded`](Self::promise_folded) of `x instanceof C` (`match (x) { InstanceOf(C)
+    /// => true, _ => false }`, or one of several classes): decided for a type that is no class,
+    /// and for a class that is `C` or one of its subclasses, or unrelated to it.
+    pub(super) fn instance_folded(
+        &mut self,
+        scrutinee: &hir::Expr,
+        arms: &[hir::Arm],
+    ) -> Option<bool> {
+        let local = boxed_local(scrutinee)?;
+        let [yes, no] = arms else {
+            return None;
+        };
+        let answer = |a: &hir::Arm, is: bool| {
+            a.guard.is_none()
+                && matches!(a.body.kind, hir::ExprKind::Lit(hir::Lit::Bool(b)) if b == is)
+        };
+        if !answer(yes, true) || !answer(no, false) || !matches!(no.pat.kind, PatKind::Wildcard) {
+            return None;
+        }
+        let class = |p: &hir::Pat| match p.kind {
+            PatKind::InstanceOf(d) => Some(d),
+            _ => None,
+        };
+        let classes: Vec<DefId> = match &yes.pat.kind {
+            PatKind::Or(alts) => alts.iter().map(class).collect::<Option<_>>()?,
+            _ => vec![class(&yes.pat)?],
+        };
+        let t = self.sub(local.ty);
+        self.static_typeof(t)?;
+        let TyKind::Adt(own, _) = self.cx.kind(t) else {
+            return Some(false);
+        };
+        if !self.cx.is_class(t) {
+            return Some(false);
+        }
+        if (classes.iter()).any(|&c| c == own || self.cx.extends(own, c)) {
+            return Some(true);
+        }
+        let maybe = classes.iter().any(|&c| self.cx.extends(c, own));
+        (!maybe).then_some(false)
     }
 
     /// The `typeof` of every value of the concrete type `t`, if the type fixes it.
