@@ -13,7 +13,7 @@
 
 /// The functions that throw the error to one another (each calls another or throws it), by full
 /// name.
-pub const TEXT_FAULTS: [&str; 38] = [
+pub const TEXT_FAULTS: &[&str] = &[
     "std/lang/hooks/any_text::anyString",
     "std/lang/hooks/any_text::anyConcatText",
     "std/lang/hooks/any_text::anyConcatPlain",
