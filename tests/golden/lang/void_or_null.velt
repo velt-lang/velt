@@ -1,0 +1,74 @@
+// A `void` in a `T | null` at `T = void` is `undefined`: `== null`, `??` and `??=` take it as nothing,
+// `=== null` does not, as in Node.
+function or<T, U>(x: T | null, d: U): T | U {
+  return x ?? d;
+}
+
+console.log(or<number, number>(1, 3), or<string, number>(null, 3));
+console.log(or<void, number>(undefined, 3), or<void, number>(null, 3));
+
+function loose<T>(x: T | null): boolean[] {
+  return [x == null, x === null, x != null, x !== null];
+}
+
+console.log(loose<void>(undefined), loose<void>(null));
+
+function has<T>(x: T | null): string {
+  if (x != null) {
+    return "some";
+  }
+  return "none";
+}
+
+console.log(has<void>(undefined), has<void>(null), has<number>(0));
+
+function assign<T>(x: T | null, d: T): string {
+  let y = x;
+  let n = 0;
+  y ??= (n++, d);
+  return `${n} ${y}`;
+}
+
+console.log(
+  assign<void>(undefined, undefined),
+  assign<void>(null, undefined),
+  assign<number>(4, 5),
+);
+
+interface Box<T> {
+  v: T | null;
+  w?: T;
+}
+
+function chain<T>(b: Box<T>): unknown[] {
+  return [b.v ?? "d", b.w ?? "e"];
+}
+
+console.log(
+  chain<void>({ v: undefined, w: undefined }),
+  chain<void>({ v: null }),
+  chain<number>({ v: 1, w: 2 }),
+);
+
+class Holder<T> {
+  current: T | null = null;
+  set(x: T) {
+    this.current = x;
+  }
+  get(d: string) {
+    return this.current ?? d;
+  }
+}
+
+const h = new Holder<void>();
+console.log(h.get("a"));
+h.set(undefined);
+console.log(h.get("b"), h.current === null, h.current == null);
+
+function both<T, U>(x: T | null | undefined, d: U): T | U {
+  return x ?? d;
+}
+
+console.log(both<void, string>(undefined, "x"), both<void, string>(null, "y"));
+const vn: (void | null)[] = [undefined, null];
+console.log(vn.map((x) => x == null), vn.map((x) => x === null), vn.map((x) => x ?? "d"), vn);

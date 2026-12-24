@@ -75,8 +75,8 @@ impl FnCx<'_, '_> {
         if let Some(facts) = self.enum_predicate_facts((Some(target), index), args) {
             return facts;
         }
-        let Some(found) = self.predicate_facts_of(callee, arg, target) else {
-            return self.field_predicate_facts(arg, target).unwrap_or_default();
+        let Some(found) = self.predicate_facts_of(callee, arg, target, span) else {
+            return (self.field_predicate_facts(arg, target, span)).unwrap_or_default();
         };
         let out = (found.when_true.clone(), found.when_false.clone());
         self.f.checked_predicates.insert((span.lo, span.hi), found);
@@ -100,12 +100,13 @@ impl FnCx<'_, '_> {
         &mut self,
         arg: &ast::Expr,
         target: TyId,
+        span: Span,
     ) -> Option<(Vec<Fact>, Vec<Fact>)> {
         if self.cx.class_of(target).is_some() {
             return None;
         }
         let (token, nullable, u, _) = self.field_with_members(arg)?;
-        self.predicate_type_facts(token, nullable, u, target)
+        self.predicate_type_facts(token, nullable, u, target, (arg, span))
     }
 
     fn predicate_facts_of(
@@ -113,6 +114,7 @@ impl FnCx<'_, '_> {
         callee: &ast::Expr,
         arg: &ast::Expr,
         target: TyId,
+        span: Span,
     ) -> Option<CheckedPredicate> {
         // The variable itself (not `(x = next())`): the check reads it again after the call.
         if !is_plain_name(arg) {
@@ -121,7 +123,7 @@ impl FnCx<'_, '_> {
         let (l, nullable, u) = self.local_with_members(arg)?;
         let (when_true, when_false) = match self.cx.class_of(target) {
             Some((class, _)) => self.class_facts(arg, class),
-            None => self.predicate_type_facts(l, nullable, u, target)?,
+            None => self.predicate_type_facts(l, nullable, u, target, (arg, span))?,
         };
         if when_true.is_empty() && when_false.is_empty() {
             return None;
@@ -141,15 +143,17 @@ impl FnCx<'_, '_> {
     }
 
     /// Facts of a predicate `v is target` (not a class) on local `l` of type `u` (`u | null`
-    /// when `nullable`): when `true`, the members that a value of `target` can be (a member
-    /// `target` or one of its parts is, or whose type a literal part has); when `false`, the
-    /// members `target` does not name exactly. `None` when a part of `target` is no member.
+    /// when `nullable`), for the call at `at` on that argument: when `true`, the members that a
+    /// value of `target` can be (a member `target` or one of its parts is, whose type a literal
+    /// part has, or that `target` covers: `predicate_covers`); when `false`, those `target`
+    /// neither names exactly nor covers. `None` when a part of `target` is no member.
     fn predicate_type_facts(
         &mut self,
         l: LocalId,
         nullable: bool,
         u: TyId,
         target: TyId,
+        at: (&ast::Expr, Span),
     ) -> Option<(Vec<Fact>, Vec<Fact>)> {
         let null_matches = self.cx.ty.opt_payload(target).is_some();
         let wanted: Vec<TyId> = self
@@ -173,11 +177,26 @@ impl FnCx<'_, '_> {
             }
             holds.extend(found);
         }
+        // Another member may be a `target` too (a `{ size, n }` for a `{ size }`): the predicate
+        // may be `true` for it, and never is `false`, as in TypeScript.
+        let covered: Vec<TyId> = (parts.iter().copied())
+            .filter(|&m| !holds.contains(&m) && self.predicate_covers(m, target))
+            .collect();
+        // Several members can't be all that one can (`x === f`, `{ ...x }`): where that is an error,
+        // the program is checked with the one `target` is, and the call stops at another.
+        let one = !covered.is_empty()
+            && tested_name(at.0).is_some_and(|x| self.cx.note_one_member(at.1, &x));
+        if !one {
+            holds.extend(&covered);
+        }
         let (mut t, mut f) = (vec![], vec![]);
         if self.cx.union_def(u).is_some() {
             let all = 0..parts.len() as u32;
             let yes = all.clone().filter(|&i| holds.contains(&parts[i as usize]));
-            let no = all.filter(|&i| !wanted.contains(&parts[i as usize]));
+            let no = all.filter(|&i| {
+                let m = parts[i as usize];
+                !wanted.contains(&m) && !covered.contains(&m)
+            });
             t.push(Fact::Members(l, yes.collect()));
             f.push(Fact::Members(l, no.collect()));
         }
@@ -336,7 +355,10 @@ impl FnCx<'_, '_> {
                 let (l, nullable, u) = self.local_with_members(arg)?;
                 match self.cx.class_of(target) {
                     Some((class, _)) => self.class_facts(arg, class).0,
-                    None => self.predicate_type_facts(l, nullable, u, target)?.0,
+                    None => {
+                        self.predicate_type_facts(l, nullable, u, target, (arg, e.span))?
+                            .0
+                    }
                 }
             }
         };

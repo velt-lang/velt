@@ -322,6 +322,7 @@ mod upcast;
 mod view_options;
 mod view_table;
 mod view_unswitch;
+mod void_fields;
 mod weak;
 mod weak_captures;
 mod weak_fields;
