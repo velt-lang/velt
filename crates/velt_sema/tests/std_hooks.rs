@@ -531,6 +531,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // `%o`'s line breaking, for a program with `%o` only (`Construct::FormatHidden`).
             "inspect_layout_hidden",
             "weak_release",
+            "weak_gone",
             "weak_map_new",
             "weak_map_set",
             "weak_map_set_traced",
