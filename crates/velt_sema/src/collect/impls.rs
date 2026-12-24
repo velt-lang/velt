@@ -350,7 +350,7 @@ pub(super) fn accessor_slot(
     want: TyId,
 ) -> DefId {
     let def = f.def();
-    cx.fn_info_mut(def).fixed_modes = true;
+    cx.fix_modes(def);
     match cx.vslot(d, key) {
         Some(slot) => trampoline(cx, d, self_ty, f, (slot, Some(want))),
         None => def,
@@ -388,7 +388,7 @@ fn impl_method(
                 check_method_sig(cx, def, &owner_args, names, &full_args, Some(imp), shorter);
             let later = cx.unless_converts.take();
             this_result_impl(cx, p, m, def, before);
-            cx.fn_info_mut(def).fixed_modes = true;
+            cx.fix_modes(def);
             // A result that converts to the interface's (`super::covariant`).
             let conv = want.and_then(|w| match later.is_some() {
                 true => Some(super::covariant::Conv::Later(w)),

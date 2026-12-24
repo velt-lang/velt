@@ -156,6 +156,8 @@ them during the passes after the bodies:
 - an override or instance raises a std method's or a std generated function's pass modes
   (`ownership::mutation`'s groups);
 - a program implementation raises a std interface slot's modes;
+- a program's class implements an interface with a method or an accessor it inherits from std,
+  whose modes stay as declared from then on (`Ctx::fix_modes`);
 - a program member's errors join a std function's throw group (`throws::infer`).
 
 The app's stage keeps these beside std's definitions instead (`units/raised.rs`). The app's
