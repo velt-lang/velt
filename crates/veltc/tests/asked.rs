@@ -79,7 +79,7 @@ fn wrong(codes: &Codes) -> Vec<String> {
     out
 }
 
-const PROGRAMS: [(&str, &str); 11] = [
+const PROGRAMS: [(&str, &str); 12] = [
     (
         "plain",
         "const xs = [\"b\", \"a\"];\nxs.sort();\nconsole.log(xs.join(), new Map([[1, xs]]).size);\n",
@@ -126,6 +126,11 @@ const PROGRAMS: [(&str, &str); 11] = [
     (
         "unchanged",
         "type Item = { n: number };\nconst item = (n: number): Item => ({ n });\nconst r: Record<string, Item> = { a: null!, b: item(1) };\nconsole.log({ ...r, d: item(4) }, JSON.stringify(r));\n",
+    ),
+    // A class on a cycle, whose objects the cycle collector follows.
+    (
+        "cycle",
+        "class Part { next: Part | null = null; names: string[] = [\"b\", \"a\"]; }\nconst p = new Part();\np.next = new Part();\np.next.next = p;\nconsole.log(p.names.sort().join(), new Map([[1, [\"a\"]]]).size, `${1.5}`, parseFloat(\"2.5\"));\n",
     ),
 ];
 

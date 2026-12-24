@@ -122,8 +122,11 @@ pub(crate) struct Assumed {
     pub(crate) made_ifaces: Vec<String>,
     pub(crate) made_rounds: usize,
     pub(crate) made_off: bool,
-    /// The array literals that keep their elements' literal types (`crate::body::kept_literals`).
+    /// The literal types arrays keep (`body::kept_literals`), and the types of untyped fields.
     pub(crate) kept_literals: crate::body::kept_literals::Kept,
+    pub(crate) field_types: crate::field_inference::Found,
+    /// The unions of returned object literals known from the start (`crate::body::literal_unions`).
+    pub(crate) literal_unions: Vec<String>,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -132,9 +135,8 @@ pub(crate) struct Assumed {
     pub(in super::super) defs: Vec<(DefId, String)>,
     /// A conversion to a record that those passes made ([`super::super::RECORD_HOOKS`]).
     pub(in super::super) record_conversion: bool,
-    /// Code running on the executor that those passes reached ([`super::live::Live::tasks`]).
+    /// Code running on the executor, and module state, that those passes reached.
     pub(in super::super) tasks: bool,
-    /// Module state that those passes reached ([`super::live::Live::module_state`]).
     pub(in super::super) module_state: bool,
     /// A promise type that those passes reached ([`super::live::Live::has_promises`]).
     pub(in super::super) promises: bool,
@@ -144,12 +146,10 @@ pub(crate) struct Assumed {
     /// Hooks (`HOOKS` indexes) that a `hookCall` reached by those passes calls: their modules are
     /// demanded when the call is checked ([`super::hook_stubs`]).
     pub(in super::super) hooks: Vec<usize>,
-    /// The program reads objects through views, which the round before found only once its
-    /// bodies were checked (`Ctx::views_too_late`): `Proxy` is loaded before the bodies, which
-    /// are checked as in a program that makes proxies.
+    /// The program reads objects through views, found only once the bodies were checked
+    /// (`Ctx::views_too_late`): `Proxy` is loaded before them, as in a program that makes proxies.
     pub(crate) views: bool,
-    /// The round before found an operation a view can't do (`Ctx::views_refused`): no conversion
-    /// makes a view.
+    /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
 }
 
@@ -612,20 +612,19 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
 /// of its call sites being listed for the right construct (velt_common `hook_demand.rs`).
 /// `CatchUnwind` is its own bit: it demands std's panic path, which only a program that catches
 /// needs (and a source generator must not reach); so are `PowFloat`, std's `pow`, `PowInt`, its
-/// integer `powI64`, `Clock`,
-/// `Weak`: it demands the weak core, which only a program with weak collections needs, and which
-/// prints nothing, `Mutex`, std's inline lock, `MutexHeld`, its count in a `velt dev` build
-/// (a program that prints a number must not load it), `Transfer`, std's transfer map, `FnProps`,
-/// std's table of function properties, for a program that writes through `any`, `NativeCallback`,
-/// velt/ffi's callback slots, `CFunction`, a thunk's wait for output, `ErrorMessage`, std's
-/// `errorMessage` for the `any` glue of a program with `get message()` on an error class,
-/// `AddedProps`, std's table of properties added to objects, for a program that adds one, and
-/// `FormatHidden`, the glue's `%o` branches for a program with `%o`. `TextFloat` is its own too,
-/// which `Dynamic` implies: a numeric key read through `any` is a float's text. A program that
-/// converts, formats or prints nothing that may hold a float checks no float hook. `WriteFloat`, `console.log`'s float
-/// writers, is its own as well, so that a program that prints only floats checks none of the text
-/// hooks; `TextFloat` implies it (an optional float printed alone is written by them too, and a
-/// type that may hold a float may be such a value).
+/// integer `powI64`, `Clock`, `Weak`: it demands the weak core, which only a program with weak
+/// collections needs, and which prints nothing, `Mutex`, std's inline lock, `MutexHeld`, its count
+/// in a `velt dev` build (a program that prints a number must not load it), `Transfer`, std's
+/// transfer map, `FnProps`, std's table of function properties, for a program that writes through
+/// `any`, `NativeCallback`, velt/ffi's callback slots, `CFunction`, a thunk's wait for output,
+/// `ErrorMessage`, std's `errorMessage` for the `any` glue where an error class has a `message`
+/// getter, `AddedProps`, std's table of added properties, for a program that adds one,
+/// `FormatHidden`, the glue's `%o` branches for a program with `%o`, and `Cycles`, std's cycle
+/// collector, for a class that may hold a cycle. `TextFloat` is its own too, which `Dynamic`
+/// implies: a numeric key read through `any` is a float's text. A program that converts, formats or
+/// prints nothing that may hold a float checks no float hook. `WriteFloat`, `console.log`'s float
+/// writers, is its own too: a program that prints only floats checks no text hook; `TextFloat`
+/// implies it (they also write an optional float printed alone, which its type may be).
 pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
     let alone = Construct::CatchUnwind.bit()
         | Construct::PowFloat.bit()
@@ -648,6 +647,7 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::CFunction.bit()
         | Construct::FormatHidden.bit()
         | Construct::AddedProps.bit()
+        | Construct::Cycles.bit()
         | Construct::ExtraKeys.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
@@ -762,7 +762,7 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, record_views, made_ifaces, made_rounds, made_off, kept_literals, constructs, defs,
-        record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
+        frozen, record_views, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
+        constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
     }
 }

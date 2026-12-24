@@ -51,13 +51,6 @@ impl FnLower<'_, '_> {
         if !self.cx.executor_loaded() {
             return;
         }
-        // A `Promise<void>` that can't reject (a field's or parameter's type written so, not a
-        // cast's: that one rejects with `unknown`) has no result to convert into, and the
-        // wrapper no slot for it: only its own table converts, as before.
-        let slot = self.cx.promise_slot(ty);
-        if self.cx.ty(slot) == Ty::Unit {
-            return;
-        }
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         // The commonest held type, a promise of the same value type that doesn't reject (a
         // typed `Promise<T>`): taken out of its box and widened, one wrapper with no conversion.

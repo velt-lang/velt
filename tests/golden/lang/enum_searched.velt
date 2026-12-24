@@ -1,0 +1,73 @@
+// Numbers and strings that are no enum member are not found; `typeof` and `Object.is` of enum values (#5739, #1273).
+// check: no leaks
+enum Kind {
+  Text = "text",
+  Num = "num",
+}
+
+enum Lv {
+  Lo = 1,
+  Hi = 2,
+}
+
+enum N {
+  M = -1,
+  Z = 0,
+}
+
+const n: number = 77;
+const two: number = 2;
+const s: string = "none";
+const ls: Lv[] = [Lv.Lo, Lv.Hi];
+const ks: Kind[] = [Kind.Text];
+console.log(
+  ls.includes(n as Lv),
+  ls.indexOf(n as Lv),
+  ls.lastIndexOf(two as Lv),
+  new Set<Lv>(ls).has(n as Lv),
+  new Map<Lv, string>([[Lv.Hi, "h"]]).get(two as Lv),
+  new Map<Lv, string>().get(n as Lv),
+  new Map<Lv, string>([[Lv.Hi, "h"]]).has(n as Lv),
+  [1, 77].includes(n as Lv),
+);
+const m: number = -1;
+console.log([N.M].includes(m as N), [N.Z].includes(m as N), (m as N) === N.M, N.Z === (n as N));
+console.log(
+  ks.includes(s as Kind),
+  ks.indexOf("text" as string as Kind),
+  new Set(ks).has(s as Kind),
+);
+const t: string = "text";
+const one: number = 1;
+console.log(
+  Object.is(t, Kind.Text),
+  Object.is(Kind.Text, "text"),
+  Object.is(Kind.Num, t),
+  Object.is(Lv.Lo, 1),
+  Object.is(one, Lv.Hi),
+);
+type Q = Kind | boolean | null;
+type R = Lv | string;
+const q = (x: Q): string => (typeof x === "string" ? x.toUpperCase() : typeof x);
+const r = (x: R): string => {
+  switch (typeof x) {
+    case "number":
+      return "n" + x;
+    case "string":
+      return "s" + x;
+  }
+  return "-";
+};
+console.log(
+  typeof Kind.Text,
+  typeof Lv.Lo,
+  typeof ks[0],
+  typeof ls[0] === "number",
+  q(Kind.Text),
+  q(true),
+  q(null),
+  r(Lv.Hi),
+  r("a"),
+);
+const either = (x: Kind | Lv): string => (typeof x === "number" ? x.toFixed(1) : x.slice(1));
+console.log(either(Lv.Lo), either(Kind.Num));

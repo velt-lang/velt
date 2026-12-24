@@ -338,6 +338,12 @@ impl super::Cx<'_> {
         if let Some(id) = &self.module_desc {
             role(*id, "module", ().say());
         }
+        for (t, id) in &self.cycle_descs {
+            role(*id, "cycle descriptor", t.say());
+        }
+        if let Some(id) = &self.cycle_table {
+            role(*id, "cycle descriptors", ().say());
+        }
         if let Some(id) = &self.symbol_records.table {
             role(*id, "symbols", ().say());
         }
