@@ -73,7 +73,8 @@ impl FnLower<'_, '_> {
                 if owns {
                     self.drop_glue(p.clone(), ty);
                 }
-                self.assign(p, Rvalue::Use(v));
+                self.assign(p.clone(), Rvalue::Use(v));
+                self.mark_written(place, &p);
             }
         }
         unit()
@@ -109,7 +110,8 @@ impl FnLower<'_, '_> {
         let unstored = v.clone();
         let write = |this: &mut Self, p: Place| {
             let old = this.copy_to_temp(Operand::Copy(p.clone()), vt);
-            this.assign(p, Rvalue::Use(v));
+            this.assign(p.clone(), Rvalue::Use(v));
+            this.mark_written(place, &p);
             this.drop_glue(Place::local(old), ty);
         };
         self.write_pinned(pin, p, write, |this| this.drop_unstored(&unstored, ty));

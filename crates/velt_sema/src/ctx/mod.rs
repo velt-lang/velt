@@ -126,11 +126,6 @@ pub(crate) struct Ctx<'m> {
     /// Sites of `globalThis` whose variable key is not one of the listed keys, with the key
     /// (`body::expr::checked_key`): the key's error is the site's only one.
     pub bad_key_sites: Vec<(velt_common::Span, velt_common::Span)>,
-    /// Where the program tests a function value for a key with `in`, and the key
-    /// (`body::expr::fn_keys`).
-    pub fn_key_tests: Vec<(String, velt_common::Span)>,
-    /// The program converts an `any` to a function type, which leaves its properties behind.
-    pub any_to_fn: bool,
     pub extensions: Vec<Extension>,
     /// What the check has of std's functions without their bodies, and whether it is the check
     /// of all of std that finds it (`crate::std_known`).
@@ -328,6 +323,9 @@ pub(crate) struct Ctx<'m> {
     /// checked inside the module constant being checked: a read of the constant there runs
     /// later, once it is initialized (`body::driver::ensure_global`).
     pub fn_value_depth: u32,
+    /// The type written in the assertion being checked, whose value is converted from `any`
+    /// (`crate::throws` `promise_sites.rs`).
+    pub cast_range: Option<velt_common::Span>,
     /// The receivers of `ThreadLocal` `get`/`set` calls, checked once every module constant is
     /// (`crate::thread_locals`): the constant's `DefId` when the receiver is one, and the span.
     pub thread_local_uses: Vec<(Option<DefId>, velt_common::Span)>,
@@ -462,6 +460,9 @@ pub(crate) struct Ctx<'m> {
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
     /// (`add(): this`) shows as `this`.
     pub literal_display: std::cell::RefCell<Vec<DefId>>,
+    /// By module: the array literals whose elements the program may write through `any`
+    /// (`body::expr::written_literals`), found on first use.
+    pub(crate) written_literals: FxHashMap<usize, FxHashSet<Span>>,
     /// How many types the message being written shows so far (`display.rs`).
     pub types_shown: std::cell::Cell<u32>,
     /// The adapters converting generic interface values to `unknown` type arguments
@@ -576,9 +577,8 @@ pub(crate) struct Ctx<'m> {
     pub gen_throw: bool,
     /// A user module writes `R | Promise<R> | null` (`hir::Program::void_members_kept`).
     pub void_members_kept: bool,
-    /// The keys the program tests with `in`, and whether it writes a member of that name
-    /// (`source_scans::in_keys`).
-    pub in_keys: std::collections::BTreeMap<String, bool>,
+    /// The keys the program tests with `in` (`source_scans::in_keys`).
+    pub in_keys: std::collections::BTreeSet<String>,
     /// Names of overloaded methods (`crate::overloads::Rewritten::methods`).
     pub overloaded_methods: FxHashSet<String>,
     /// Each JSX module's runtime, resolved on first use (`None` after its errors).
@@ -602,6 +602,8 @@ pub(crate) struct Ctx<'m> {
     /// Callbacks a library runs on other threads, checked for changes through calls once
     /// mutation inference is done (`ownership::local_async::changes`).
     pub crossing_callbacks: Vec<crate::ownership::Crossing>,
+    /// The calls that install a value on the workers.
+    pub value_installs: Vec<crate::ownership::ValueInstall>,
     /// Side tables for [`crate::ide`] (`None` when compiling).
     pub ide: Option<Box<crate::ide::record::Recorder>>,
     /// Memoized `Ctx::is_shared_value` answers (asked for every local of every body).
@@ -749,6 +751,8 @@ pub(crate) struct Ctx<'m> {
     pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
     /// The `catch`es of the bodies checked again for a later `return` (`body::late_returns`).
     pub late_returns: crate::body::late_returns::Decided,
+    /// The bodies whose reads by an asserted key are their fields' type (`expr::key_tests`).
+    pub key_bodies: crate::body::expr::KeyBodies,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).

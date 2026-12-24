@@ -230,7 +230,8 @@ impl KeptLiterals {
 /// What the errors of the check that ended in `cx` ask the next to assume, and what the last ones do
 /// when errors are left: with the tags tested, then with every tag of those names (`tag_tests`).
 fn asked(cx: &mut Ctx) -> (Kept, [Kept; 2]) {
-    let k = std::mem::take(&mut cx.objects.kept_literals);
+    let mut k = std::mem::take(&mut cx.objects.kept_literals);
+    cx.objects.kept_literals.guards.several = std::mem::take(&mut k.guards.several);
     let guards = asked_guards::chosen(cx, &k.guards);
     let left_out = k.left_out.chosen();
     let [asked, tags, named] = literals(cx, &k).unwrap_or_default().map(|literals| Kept {
