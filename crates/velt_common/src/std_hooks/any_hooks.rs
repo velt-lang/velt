@@ -173,6 +173,8 @@ macro_rules! with_any_hooks {
             // any_ops.velt: operators on `any` values holding objects (`ToPrimitive` first).
             /// `ToPrimitive(v, hint)` of an `any` holding an object or a function.
             any_primitive => lang_hooks_any_ops, "anyPrimitive", sig((&any, &string, &string) -> any throws TypeError), lowered;
+            /// `ToPropertyKey(k)` of an `any` that holds no string (velt_sema `in_any_key.rs`).
+            any_property_key => lang_hooks_any_ops, "anyPropertyKey", sig((move any, &string) -> any throws TypeError), lowered;
             /// `ToPrimitive(v, hint)` of an object no class method of the program answers (`any_prim.rs`).
             any_primitive_plain => lang_hooks_any_ops, "anyPrimitivePlain", sig((move any, &string, &string) -> any throws TypeError), lowered;
             /// What a `valueOf()`, `toString()` or `[Symbol.toPrimitive]` returned, checked a primitive.
