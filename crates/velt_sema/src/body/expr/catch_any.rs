@@ -680,13 +680,16 @@ fn used(blk: &ast::Block, name: &str) -> bool {
 }
 
 /// Does `blk` read or write a member (`a.b`, `a.m()`), or write an element (`a[k] = v`, whose
-/// `set` trap's `false` on a proxy is a `TypeError`, #3917), outside nested functions too?
-pub(crate) fn reads_member(blk: &ast::Block) -> bool {
-    struct Reads(bool);
+/// `set` trap's `false` on a proxy is a `TypeError`, #3917), outside nested functions too? In code
+/// of the program's (`elements`), also: does it read an element (`a[k]` of a view, whose element
+/// may not be of the view's type, #5314), or loop over a value's?
+pub(crate) fn reads_member(blk: &ast::Block, elements: bool) -> bool {
+    struct Reads(bool, bool);
     impl<'a> velt_syntax::visit::Visit<'a> for Reads {
         fn expr(&mut self, e: &'a ast::Expr) {
             match &e.kind {
                 ast::ExprKind::Member { .. } => self.0 = true,
+                ast::ExprKind::Index { .. } => self.0 |= self.1,
                 ast::ExprKind::Assign { target, .. }
                     if matches!(target.kind, ast::ExprKind::Index { .. }) =>
                 {
@@ -695,8 +698,12 @@ pub(crate) fn reads_member(blk: &ast::Block) -> bool {
                 _ => {}
             }
         }
+
+        fn stmt(&mut self, s: &'a ast::Stmt) {
+            self.0 |= self.1 && matches!(s.kind, ast::StmtKind::ForOf { .. });
+        }
     }
-    let mut r = Reads(false);
+    let mut r = Reads(false, elements);
     velt_syntax::visit::walk_expr(&wrap(blk), &mut r);
     r.0
 }
