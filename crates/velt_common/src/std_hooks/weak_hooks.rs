@@ -109,6 +109,10 @@ macro_rules! with_weak_hooks {
             /// That identity if it was made, else 0.
             fn_prop_identity_of => lang_hooks_fn_props, "fnPropIdentityOf", sig((u64) -> u64),
                 lowered, constructs(FnProps);
+            /// `(code)`: in a worker's copy of module state, the function with that code is one
+            /// whose properties only the program changes (#5423).
+            fn_prop_owned => lang_hooks_fn_props, "fnPropOwned", sig((u64) -> void), lowered,
+                constructs(FnProps);
             /// `(env, key)`: the property's index, or -1; `fn_prop_at` gives a share of its value.
             fn_prop_index => lang_hooks_fn_props, "fnPropIndex", sig((u64, &string) -> i64),
                 lowered, constructs(FnProps);
@@ -118,7 +122,7 @@ macro_rules! with_weak_hooks {
                 constructs(FnProps);
             /// `(env, key, value)`: the property set, the value taken over, or defined when the
             /// value is std's descriptor (`addedDefine`'s); a status: 0 done, 1 not writable, 2
-            /// an accessor, 3 a definition the property refuses.
+            /// an accessor, 3 a definition the property refuses, 4 one of the app's in a worker.
             fn_prop_set => lang_hooks_fn_props, "fnPropSet", sig((u64, &string, move any) -> i64),
                 lowered, constructs(FnProps);
             /// `(env, key)`: the property removed; false when it is not configurable (the delete

@@ -1,0 +1,35 @@
+// check: no leaks
+// Copies that stay copies although a view sees an object of their type as another type: an array
+// cast to another element type, and an object given a field its own type lacks (#5788).
+type M = { height: number; width?: number };
+type Style = { width?: number; height?: number };
+
+const px = new Proxy({ a: 1 }, {});
+console.log(px.a);
+
+const rows = [
+  { height: 1, deep: 1 },
+  { height: 2, deep: 2 },
+];
+const ms = rows as M[];
+console.log(ms[1].height);
+const m: M = { height: 4 };
+const st: Style = m;
+st.height = 3;
+console.log(st.height, m.height);
+
+type Box = { side: number; scale?: number };
+type Scaled = { scale?: number; side?: number };
+
+function area(s: Scaled): number {
+  if (s.scale === undefined) {
+    s.scale = 2;
+  }
+  return s.scale * (s.side ?? 0);
+}
+
+const small = { side: 5, deep: 1 };
+const box: Box = small;
+console.log(area(box));
+const list: Scaled[] = [{ scale: 1, side: 2 }];
+console.log(JSON.stringify(list));

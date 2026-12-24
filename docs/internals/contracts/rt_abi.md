@@ -1241,7 +1241,14 @@ given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on e
 worker's isolate (#5224, "Isolates" above) keeps the entries of the functions its tasks make or
 copy, and its identities, in maps of its own, which only its thread reaches and so without the
 lock (std/lang/hooks/fn_props_open.velt); a function leaving it for another thread takes its entry
-to the process's map.
+to the process's map. As a worker's copy of module state is made, its copy glue
+(`_Gmodule_copy`) calls `fnPropOwned(code)` for each declared function of
+`hir::ModuleState::fns` whose value the program takes: the worker's identity of it is marked
+(the word after the environment's header), and from then on `fnPropSet` on it answers 6 there
+(the slot's 11, `ST_FN_IN_WORKER`: a `TypeError` at the write site), a definition 3 and
+`fnPropDelete` false; `fnPropIndex` answers -2 for a property the program changed after the
+snapshot (the member slot's 5, `ST_FN_CHANGED`: a `TypeError` where it is read or called), and
+`in` and `Object.keys` panic with that text (std/lang/hooks/fn_props_late.velt, #5423).
 
 ## Added properties
 
@@ -1340,6 +1347,39 @@ the field, where a type that keeps none stops with the fixed shape's `TypeError`
 was absent at the conversion comes after the source's keys). Static field reads and writes never
 read the field. The hooks are loaded where the program's own code converts an `any` to a type that
 may get such a key (`Construct::ExtraKeys`).
+
+What writes all the members of such an object goes by those keys too (velt_vir
+`lower/extra_lists.rs`). Reflection's entries of one that has kept keys are all its keys
+(`AnyReflect`'s count, names and values), so std's JSON and deep equality of an `any` see them. The
+generated writers and comparisons of a type whose objects may have some (the model's
+`Type.keepsKeys`) ask `Intrinsic::KeepsKeys(x)` first, a test of the field for null, `false` for a
+type without it, and go on with the `any` the object converts to; an object without kept keys
+keeps the generated path. `console.log` calls `extraInspect(buf, x, depth)` for its members, inside
+the depth limit and the cycle check every object has. Two things are the type's and not the
+source's: `console.log` shows no class name or `[Object: null prototype]`, and deep equality of two
+converted objects doesn't compare their prototypes.
+
+`Object.keys(x)` of the typed object, and `for…in` and `Object.hasOwn`, which use it, list the kept
+keys as the `AnyKeys` slot does (`Intrinsic::KeysInOrder`). `k in x` of a key the type lacks is
+`Intrinsic::KeptKey(x, k)`: `false` for a type whose objects keep none, else the test of the field
+and the `AnyHas` slot. A union's members are told apart by the keys their types have, so `in` on
+one looks at those alone.
+
+An object spread takes the kept keys along (velt_vir `lower/extra_spread.rs`): `{ ...t, k: v }`,
+the rest of a pattern, and an object made of another one by a conversion between object types. The
+literal lists its parts (`SpreadLit::kept`), and its type keeps keys where a source's does
+(velt_sema `extra_keys::with_spreads`). When a source has some, the new object's `ExtraKeys` is
+made part by part, in the order the literal adds the keys: `extraSpread()`, then
+`extraPlaced(e, keys)` for fields of the new type and `extraTaken(e, keys, own, fields, from)` for a
+source that has kept keys. A kept key that the new type declares and no later part gives a value
+(`extraClaims(e, key)`, asked once the object is made) gives the field its value, `extraClaim(e,
+key)`, converted as `v as X` converts an `any`: a catchable `TypeError` where it doesn't fit.
+Where no value of the literal runs code of the program (`SpreadLit::quiet`), the object is made as one
+without kept keys, and the sources' hidden fields are looked at last, or-ed in one test: an object
+that gets none costs that test. In a literal whose optional fields are set after it
+(`SpreadLit::finished_later`), `Intrinsic::SpreadClaims(x, fields...)` is the end of the object.
+The drop of the hidden field is out of line (`Glue::ExtrasDrop`) and counts its own depth, so the drop
+of an object without kept keys is that of a type that keeps none, and a test.
 
 The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
 type written on one is not seen on the other. So a member of the source's that uses `this` could

@@ -1,0 +1,32 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// E1 (#5224) is about changes: a handler that only reads the app's module state, and changes
+// values of its own made from it, compiles. Values made for threads (`shared`, an `Atomic`)
+// are changed in place for every worker.
+import { installOnWorkers, workerCount } from "velt/task";
+
+const names = ["a", "b"];
+const limits = { max: 3 };
+const total = new Atomic<i64>(0);
+const counted = shared(new Mutex<number[]>([]));
+
+async function main() {
+  const inst = installOnWorkers((k: number): string => {
+    const copy = names.slice();
+    copy.push(`${k}`);
+    total.add(1, "relaxed");
+    counted.with((xs) => {
+      xs.push(k);
+    });
+    return `${copy.join(",")} max ${limits.max}`;
+  });
+  let last = "";
+  for (let w = 0; w < workerCount(); w++) {
+    last = await inst.spawnOn(w, async (f: (k: number) => string): Promise<string> => f(1));
+  }
+  console.log(last);
+  console.log("every worker counted:", total.load("relaxed") === workerCount());
+  console.log("names:", names.join(","));
+}
+
+await main();
