@@ -28,6 +28,7 @@ pub fn check_command(args: &CheckArgs) -> ExitCode {
         return fix_command(args, mode);
     }
     let mut sess = Session::new();
+    sess.verbose = args.verbose;
     let (result, lint) = check_and_lint(&mut sess, args, false);
     report_and_exit(&sess, args, result, &lint, None)
 }
