@@ -133,6 +133,7 @@ table! {
     lang_hooks_json => "lang/hooks/json",
     lang_hooks_json_fault => "lang/hooks/json_fault",
     lang_hooks_json_replace => "lang/hooks/json_replace",
+    lang_hooks_json_revive => "lang/hooks/json_revive",
     lang_hooks_locale_case => "lang/hooks/locale_case",
     lang_hooks_locale_compare => "lang/hooks/locale_compare",
     lang_hooks_console_format_plan => "lang/hooks/console_format_plan",
@@ -305,6 +306,7 @@ table! {
     ffi_held_lease => "ffi/held_lease",
     ffi_held_ptr => "ffi/held_ptr",
     /// `velt/gpu`: `@gpu`, `gpuCode` and what a call of it compiles to (docs/internals/design/gpu.md).
+    gpu => "gpu",
     gpu_gpu => "gpu/gpu",
     gpu_code => "gpu/code",
     gpu_vec2f => "gpu/vec2f",
@@ -322,6 +324,13 @@ table! {
     gpu_texture_2d => "gpu/texture_2d",
     gpu_writable_texture_2d => "gpu/writable_texture_2d",
     gpu_sampler => "gpu/sampler",
+    gpu_depth_texture_2d_array => "gpu/depth_texture_2d_array",
+    gpu_depth_texture_2d => "gpu/depth_texture_2d",
+    gpu_depth_texture_multisampled_2d => "gpu/depth_texture_multisampled_2d",
+    gpu_texture_2d_array => "gpu/texture_2d_array",
+    gpu_writable_texture_2d_array => "gpu/writable_texture_2d_array",
+    gpu_texture_cube => "gpu/texture_cube",
+    gpu_compare_sampler => "gpu/compare_sampler",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",
@@ -444,16 +453,18 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// The standard library modules that call functions through `any` on their caller's behalf
 /// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
 /// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
+/// callback of `then`, `catch` and `finally` on a promise held as `any`, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
 /// spread or an array pattern of one, or for one a typed function returns, the callback or comparator of an array method run on a
 /// proxy, the accessors of an object literal whose keys are known at run time):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 9] = [
+pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/this_fn",
     "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
     "std/lang/hooks/any_values",
+    "std/lang/hooks/any_promise",
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
     "std/lang/proxy/array_visit",

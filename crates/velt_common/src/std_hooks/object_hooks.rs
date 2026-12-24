@@ -12,6 +12,8 @@ macro_rules! with_object_hooks {
         with_tls_hooks! {
             $($rows)*
             // any_object.velt: `Object.*`, spreads, prototypes and `delete` of an `any`.
+            /// The object an object converted from an `any` was converted from (`body/expr/names.rs`).
+            any_original => lang_hooks_any_object, "anyOriginal", sig((move any) -> any);
             /// `{ ...o }` of an `any` in an object literal (`velt_sema` `record_literal.rs`).
             spread_any => lang_hooks_any_object, "spreadAny", sig((&mut Record(string, any), &any) -> void);
             /// `{ ...r }` of a `Record<string, V>` of the literal's own type, its only property (`velt_sema` `record_literal.rs`): `r` itself where nothing else reaches it.
@@ -22,6 +24,8 @@ macro_rules! with_object_hooks {
             rest_any => lang_hooks_any_object, "restAny", sig((&any, &any) -> any);
             /// `Object.hasOwn(o, k)` of an `any` (`velt_sema` `object_own.rs`).
             any_has_own => lang_hooks_any_object, "anyHasOwn", sig((&any, &union(string, symbol)) -> bool);
+            /// `o[i]` of a string an `any` holds (`velt_vir` `any_index_body`).
+            any_string_index => lang_hooks_any_methods, "anyCharIndex", sig((&string, f64) -> any), lowered;
             /// Member `k` (one of `Object.keys(o)`) of an `any`: std's `spreadAny` & co. call it, not the compiler.
             any_member => lang_hooks_any_object, "anyMember", sig((&any, &string) -> any);
             /// `Object.values(o)` of an `any` (`velt_sema` `object_keys.rs`).

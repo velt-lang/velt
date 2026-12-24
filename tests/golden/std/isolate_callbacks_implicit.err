@@ -1,0 +1,10 @@
+isolate_callbacks_implicit.velt:14:7: error: this closure changes captured `texts`, but each worker runs its own copy of it
+isolate_callbacks_implicit.velt:42:16: what the workers run is installed here, and may call it
+isolate_callbacks_implicit.velt:20:7: error: this closure changes captured `numbers`, but each worker runs its own copy of it
+isolate_callbacks_implicit.velt:42:16: what the workers run is installed here, and may call it
+isolate_callbacks_implicit.velt:26:7: error: this closure changes captured `spreads`, but each worker runs its own copy of it
+isolate_callbacks_implicit.velt:42:16: what the workers run is installed here, and may call it
+isolate_callbacks_implicit.velt:32:7: error: this closure changes captured `loops`, but each worker runs its own copy of it
+isolate_callbacks_implicit.velt:42:16: what the workers run is installed here, and may call it
+isolate_callbacks_implicit.velt:38:7: error: this closure changes captured `called`, but each worker runs its own copy of it
+isolate_callbacks_implicit.velt:42:16: what the workers run is installed here, and may call it
