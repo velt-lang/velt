@@ -117,4 +117,5 @@ export {
 } from "./server/answer";
 export { publishPathProblem } from "./server/publish_policy";
 export { Refusal } from "./server/refusal";
+export { isRegistryName } from "./server/registry_name";
 export { uploadBody } from "./server/upload_body";

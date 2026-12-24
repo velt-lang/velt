@@ -192,6 +192,17 @@ describe("names with `/`", () => {
     );
   });
 
+  it("have at most 128 characters, also with one segment", async () => {
+    const r = new TestRegistry();
+    const alice = r.user("alice");
+    expect((await r.publish("a".repeat(128), "1.0.0", alice)).status).toBe(201);
+    const long = "a".repeat(129);
+    expect((await r.publish(long, "1.0.0", alice)).status).toBe(400);
+    for (const path of ["index", "1.0.0", "1.0.0/readme"]) {
+      expect((await r.call("GET", `${long}/${path}`)).status).toBe(400);
+    }
+  });
+
   it("are refused when they aren't package names", async () => {
     const r = new TestRegistry();
     const alice = r.user("alice");

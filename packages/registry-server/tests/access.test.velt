@@ -322,6 +322,41 @@ describe("a root", () => {
     registry.close();
   });
 
+  it("of the project's is given out by an administrator only", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    for (const name of ["velt/web", "velvet", "velvet/physics"]) {
+      const refused = await registry.publish(name, "1.0.0", alice);
+      expect(refused.status).toBe(403);
+      expect(refused.text).toContain("is reserved (Velt's own packages)");
+      expect(refused.text).toContain("`velt registry owner add ");
+    }
+    expect(registry.has("velt")).toBe(false);
+    expect((await registry.call("GET", "velt/owners")).status).toBe(404);
+    expect(await setOwnerByAdmin(registry.root, "velt", "alice", true)).toEqual(["alice"]);
+    expect((await registry.call("GET", "velt/owners")).text).toBe("alice\n");
+    expect((await registry.publish("velt/web", "1.0.0", bob)).status).toBe(403);
+    expect((await registry.publish("velt/web", "1.0.0", alice)).status).toBe(201);
+    expect(registry.owners("velt")).toEqual(["alice"]);
+    expect(await fails(() => setOwnerByAdmin(registry.root, "acme", "alice", true))).toContain(
+      "no package `acme`",
+    );
+    registry.close();
+    // Without users there is nobody to keep it from.
+    const open = await TestRegistry.start();
+    expect((await open.publish("velt/web", "1.0.0")).status).toBe(201);
+    open.close();
+  });
+
+  it("with too long a name is refused, not failed", async () => {
+    const { registry, alice } = await registryWithLib();
+    for (const name of ["a".repeat(129), "a".repeat(300)]) {
+      expect((await registry.publish(name, "1.0.0", alice)).status).toBe(400);
+      expect((await registry.call("GET", `${name}/index`)).status).toBe(400);
+      expect((await registry.call("GET", `${name}/owners`)).status).toBe(400);
+    }
+    registry.close();
+  });
+
   it("isn't claimed by owners a publish left without its package", async () => {
     const { registry, bob } = await registryWithLib();
     put(registry.root, "acme/owners.json", `{ "owners": ["alice"] }`);
