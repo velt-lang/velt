@@ -4,6 +4,7 @@
 use velt_common::{Applicability, Diagnostic, Fix, Span};
 
 use super::shared::{is_made_update, update_of, Does};
+use super::vectors::{loaded, stored};
 use super::{Builder, Reported, Slot, Target, Val, R};
 use crate::gpu::ir::{self, Array, BinOp, Case, Expr, Lit, Loop, Place, Stmt, StmtKind, Ty, UnOp};
 use crate::hir::{self, ExprKind as H, FloatTy, PatKind, StmtKind as S, TyKind};
@@ -207,8 +208,15 @@ impl Builder<'_, '_> {
             Some(e) => Some(self.expr(e)?),
             None => None,
         };
-        let known = init.as_ref().and_then(|v| v.known);
         let mutable = local.mutable || init.is_none();
+        let init = match init {
+            Some(v) if !mutable && self.is_held(&local.name, &v) => {
+                self.f.held.insert(l, v);
+                return Ok(());
+            }
+            init => init,
+        };
+        let known = init.as_ref().and_then(|v| v.known);
         let v = self.var(&local.name, ty, mutable, known);
         if let Some(e) = init.as_ref().filter(|_| !mutable) {
             self.is_line(v, &e.e);
@@ -321,7 +329,8 @@ impl Builder<'_, '_> {
                     self.emit(StmtKind::Assign(place, Some(op), by));
                     return Ok(());
                 }
-                self.emit(StmtKind::Assign(place, None, v.e));
+                let e = stored(&place, v);
+                self.emit(StmtKind::Assign(place, None, e));
                 Ok(())
             }
             H::CompoundAssign { op, place, value } => self.compound(*op, place, value, e.span),
@@ -416,9 +425,10 @@ impl Builder<'_, '_> {
         let v = self.expr(value)?;
         let read = |s: &Self, place: &Place| {
             let e = place.read();
+            let ty = s.expr_ty(&e);
             Val {
-                ty: s.expr_ty(&e),
-                e,
+                ty,
+                e: loaded(ty, e),
                 known: None,
             }
         };
@@ -440,7 +450,10 @@ impl Builder<'_, '_> {
                 }
                 StmtKind::Assign(place, Some(op), *b)
             }
-            e => StmtKind::Assign(place, None, e),
+            e => {
+                let e = stored(&place, Val { e, ..new });
+                StmtKind::Assign(place, None, e)
+            }
         };
         self.emit(kind);
         Ok(())
@@ -533,7 +546,7 @@ impl Builder<'_, '_> {
         let ty = self.ty(local.ty, "goes over elements, each of which", binding.span)?;
         let x = self.var(&local.name, ty, local.mutable, None);
         self.f.slots.insert(l, Slot::Var(x));
-        let elem = Expr::Elem(array, Box::new(Expr::Var(k)));
+        let elem = loaded(ty, Expr::Elem(array, Box::new(Expr::Var(k))));
         self.touch(array, &Expr::Var(k), Does::Read, iter.span);
         self.f.targets.push(Target {
             label,

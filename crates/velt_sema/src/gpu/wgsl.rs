@@ -228,6 +228,19 @@ const USED: &[&str] = &[
     "tan",
     "tanh",
     "trunc",
+    "vec2",
+    "vec3",
+    "vec4",
+    "all",
+    "cross",
+    "distance",
+    "dot",
+    "fract",
+    "length",
+    "mix",
+    "normalize",
+    "reflect",
+    "step",
 ];
 
 fn builtin(f: Builtin) -> &'static str {
@@ -257,6 +270,16 @@ fn builtin(f: Builtin) -> &'static str {
         Builtin::Tan => "tan",
         Builtin::Tanh => "tanh",
         Builtin::Trunc => "trunc",
+        Builtin::Cross => "cross",
+        Builtin::Distance => "distance",
+        Builtin::Dot => "dot",
+        Builtin::Equal => "all",
+        Builtin::Fract => "fract",
+        Builtin::Length => "length",
+        Builtin::Mix => "mix",
+        Builtin::Normalize => "normalize",
+        Builtin::Reflect => "reflect",
+        Builtin::Step => "step",
     }
 }
 
@@ -271,9 +294,40 @@ impl Target for Wgsl {
         let mut out = Text::default();
         out.line(0, &format!("struct {name} {{"), s.span);
         for ((_, t), field) in s.fields.iter().zip(fields) {
-            out.line(1, &format!("{field}: {},", ty(*t, names)), s.span);
+            let t = match t {
+                Ty::Vec(n) => names.item(Item::Memory(*n)),
+                t => ty(*t, names),
+            };
+            out.line(1, &format!("{field}: {t},"), s.span);
         }
         out.line(0, "}", s.span);
+        out
+    }
+
+    fn vector(&self, i: Item, n: u8, span: Span, names: &dyn Names) -> Text {
+        let mut out = Text::default();
+        let (name, own) = (names.item(i), ty(Ty::Vec(n), names));
+        let memory = names.item(Item::Memory(n));
+        let fields = &["x", "y", "z", "w"][..n.into()];
+        let parts: Vec<String> = fields.iter().map(|f| format!("v.{f}")).collect();
+        let parts = parts.join(", ");
+        match i {
+            Item::Load(_) => {
+                out.line(0, &format!("fn {name}(v: {memory}) -> {own} {{"), span);
+                out.line(1, &format!("return {own}({parts});"), span);
+            }
+            Item::Store(_) => {
+                out.line(0, &format!("fn {name}(v: {own}) -> {memory} {{"), span);
+                out.line(1, &format!("return {memory}({parts});"), span);
+            }
+            _ => {
+                out.line(0, &format!("struct {name} {{"), span);
+                for f in fields {
+                    out.line(1, &format!("{f}: f32,"), span);
+                }
+            }
+        }
+        out.line(0, "}", span);
         out
     }
 
@@ -352,20 +406,21 @@ impl Target for Wgsl {
     }
 }
 
-/// A type that is no struct.
+/// A type that is no struct and no vector.
 fn number(t: Ty) -> &'static str {
     match t {
         Ty::F32 => "f32",
         Ty::I32 => "i32",
         Ty::U32 => "u32",
         Ty::Bool => "bool",
-        Ty::Struct(_) => "",
+        Ty::Vec(_) | Ty::Struct(_) => "",
     }
 }
 
 fn ty(t: Ty, names: &dyn Names) -> String {
     match t {
         Ty::Struct(s) => names.item(Item::Struct(s)),
+        Ty::Vec(n) => format!("vec{n}<f32>"),
         t => number(t).into(),
     }
 }
@@ -376,7 +431,7 @@ fn zero(t: Ty, names: &dyn Names) -> String {
         Ty::I32 => "0i".into(),
         Ty::U32 => "0u".into(),
         Ty::Bool => "false".into(),
-        Ty::Struct(_) => format!("{}()", ty(t, names)),
+        Ty::Vec(_) | Ty::Struct(_) => format!("{}()", ty(t, names)),
     }
 }
 
@@ -539,16 +594,41 @@ impl Printer<'_> {
             Expr::Make(s, xs) => {
                 format!("{}({})", self.names.item(Item::Struct(*s)), self.list(xs))
             }
+            Expr::Vec(n, xs) => format!("vec{n}<f32>({})", self.list(xs)),
+            Expr::Part(x, first, count) => {
+                let (first, count) = (usize::from(*first), usize::from(*count));
+                format!("{}.{}", self.bracketed(x), &"xyzw"[first..first + count])
+            }
+            Expr::Load(n, x) => format!("{}({})", self.names.item(Item::Load(*n)), self.expr(x)),
+            Expr::Store(n, x) => format!("{}({})", self.names.item(Item::Store(*n)), self.expr(x)),
             Expr::Field(x, s, k) => format!("{}.{}", self.expr(x), self.names.field(*s, *k)),
             Expr::Select(xs) => {
                 let [cond, then, els] = &**xs;
                 format!("select({})", self.list([els, then, cond]))
+            }
+            Expr::Builtin(Builtin::Equal, xs) => {
+                let [a, b] = &xs[..] else {
+                    unreachable!("ICE: two vectors are compared")
+                };
+                let (a, b) = (
+                    self.side(BinOp::Eq, a, false),
+                    self.side(BinOp::Eq, b, true),
+                );
+                format!("all({a} == {b})")
             }
             Expr::Builtin(f, xs) => {
                 let f = builtin(*f);
                 format!("{f}({})", self.list(xs))
             }
             Expr::Call(f, xs) => format!("{}({})", self.names.item(Item::Func(*f)), self.list(xs)),
+        }
+    }
+
+    /// What a `.` may follow.
+    fn bracketed(&self, e: &Expr) -> String {
+        match e {
+            Expr::Binary(..) | Expr::Unary(..) => format!("({})", self.expr(e)),
+            _ => self.expr(e),
         }
     }
 

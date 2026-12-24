@@ -4,6 +4,7 @@
 
 use velt_common::{Diagnostic, Span};
 
+use super::vectors::{loaded, made_of};
 use super::{Builder, Reported, Slot, Val, R};
 use crate::defs::DefInfo;
 use crate::gpu::ir::{self, Expr, FuncId, Lit, StmtKind, StructId, Ty};
@@ -133,20 +134,17 @@ impl Builder<'_, '_> {
 
     /// `{ x: 1, y: 2 }`, whose fields are in the struct's order.
     pub(super) fn make_struct(&mut self, fields: &[hir::Expr], e: &hir::Expr) -> R<Val> {
-        let Some(Ty::Struct(s)) = self.plain_ty(e.ty) else {
-            return Err(self.refuse_value(e));
+        let ty = match self.plain_ty(e.ty) {
+            Some(ty @ (Ty::Struct(_) | Ty::Vec(_))) => ty,
+            _ => return Err(self.refuse_value(e)),
         };
         let vals = self.values(fields.iter())?;
-        Ok(Val {
-            e: Expr::Make(s, vals.into_iter().map(|v| v.e).collect()),
-            ty: Ty::Struct(s),
-            known: None,
-        })
+        Ok(made_of(ty, vals))
     }
 
     /// `base.field`, by the field's place.
     pub(super) fn field(&mut self, base: &hir::Expr, index: u32, e: &hir::Expr) -> R<Val> {
-        let Some(Ty::Struct(_)) = self.plain_ty(base.ty) else {
+        let Some(Ty::Struct(_) | Ty::Vec(_)) = self.plain_ty(base.ty) else {
             let plain = self.plain_ty(e.ty);
             return match plain.and_then(|ty| self.value(e)?.to(ty)) {
                 Some(l) => self.lit(l, e.span),
@@ -158,17 +156,22 @@ impl Builder<'_, '_> {
     }
 
     fn field_of(&self, base: Expr, ty: Ty, index: u32) -> Val {
-        let Ty::Struct(s) = ty else {
-            unreachable!("ICE: a field of a number")
+        let s = match ty {
+            Ty::Struct(s) => s,
+            Ty::Vec(_) => return self.part(base, index),
+            _ => unreachable!("ICE: a field of a number"),
         };
         let ty = self.program.structs[s.0].fields[index as usize].1;
         let e = match base {
             // The language evaluates what is made of constants while it makes the program, and
             // refuses an overflow there, which the check of a constant expression has to see.
             Expr::Make(_, mut xs) if !xs.iter().any(Expr::has_call) => {
-                xs.swap_remove(index as usize)
+                match xs.swap_remove(index as usize) {
+                    Expr::Store(_, x) => *x,
+                    x => x,
+                }
             }
-            base => Expr::Field(Box::new(base), s, index),
+            base => loaded(ty, Expr::Field(Box::new(base), s, index)),
         };
         let known = match &e {
             Expr::Lit(l) => Some(*l),
@@ -181,7 +184,7 @@ impl Builder<'_, '_> {
 
     /// `const { x, y: { z } } = init`: a variable for each name.
     pub(super) fn declare_fields(&mut self, fields: &[(u32, hir::Pat)], init: &hir::Expr) -> R<()> {
-        let Some(Ty::Struct(_)) = self.plain_ty(init.ty) else {
+        let Some(Ty::Struct(_) | Ty::Vec(_)) = self.plain_ty(init.ty) else {
             return Err(self.refuse_value(init));
         };
         let mut whole = self.expr(init)?;
@@ -220,7 +223,7 @@ impl Builder<'_, '_> {
                     self.emit(StmtKind::Let(var, Some(part.e)));
                     self.f.slots.insert(*l, Slot::Var(var));
                 }
-                PatKind::Adt { fields } if matches!(part.ty, Ty::Struct(_)) => {
+                PatKind::Adt { fields } if matches!(part.ty, Ty::Struct(_) | Ty::Vec(_)) => {
                     self.take_fields(fields, part)?;
                 }
                 PatKind::Wildcard => {}
@@ -256,10 +259,10 @@ impl Builder<'_, '_> {
         let Some(ty) = self.plain_ty(e.ty) else {
             return Ok(None);
         };
-        let Ty::Struct(s) = ty else {
+        if !matches!(ty, Ty::Struct(_) | Ty::Vec(_)) {
             let value = self.value(e).and_then(|v| v.to(ty));
             return value.map(|l: Lit| self.lit(l, e.span)).transpose();
-        };
+        }
         match &e.kind {
             H::AdtLit {
                 fields,
@@ -269,15 +272,11 @@ impl Builder<'_, '_> {
                 let mut made = vec![];
                 for f in fields {
                     match self.written_out(f, depth + 1)? {
-                        Some(v) => made.push(v.e),
+                        Some(v) => made.push(v),
                         None => return Ok(None),
                     }
                 }
-                Ok(Some(Val {
-                    e: Expr::Make(s, made),
-                    ty,
-                    known: None,
-                }))
+                Ok(Some(made_of(ty, made)))
             }
             H::Global(d) => match self.cx.info.get(d.0 as usize) {
                 Some(DefInfo::Global(g)) if !g.mutable => match g.init.clone() {
@@ -287,6 +286,20 @@ impl Builder<'_, '_> {
                 _ => Ok(None),
             },
             H::Upcast(x) => self.written_out(x, depth + 1),
+            // `vec3f(0, -9.8, 0)`.
+            H::Call {
+                callee: Callee::Def(d, _),
+                args,
+            } if self.makes_vector(*d) => {
+                let mut made = vec![];
+                for a in args {
+                    match self.written_out(a, depth + 1)? {
+                        Some(v) => made.push(v),
+                        None => return Ok(None),
+                    }
+                }
+                self.vector_of(*d, made, e.span).transpose()
+            }
             H::Call {
                 callee: Callee::Intrinsic(Intrinsic::Share | Intrinsic::Clone),
                 args,

@@ -14,6 +14,10 @@ pub(crate) enum Ty {
     I32,
     U32,
     Bool,
+    /// Two, three or four `F32`. Where it lies in memory, as an element of a buffer or a field of a
+    /// struct, it is its numbers ([`Item::Memory`]), which the graphics card's own type isn't: that
+    /// is aligned to 8 or 16. [`Expr::Load`] and [`Expr::Store`] make one of the other.
+    Vec(u8),
     Struct(StructId),
 }
 
@@ -108,7 +112,7 @@ impl BinOp {
     }
 }
 
-/// A function every graphics card has, on `f32`s.
+/// A function every graphics card has, on `f32`s and vectors of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Builtin {
     Abs,
@@ -136,6 +140,18 @@ pub(crate) enum Builtin {
     Tan,
     Tanh,
     Trunc,
+    // On vectors only.
+    Cross,
+    Distance,
+    Dot,
+    /// Is each part of one that of the other? A `Bool`.
+    Equal,
+    Fract,
+    Length,
+    Mix,
+    Normalize,
+    Reflect,
+    Step,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +173,14 @@ pub(crate) enum Expr {
     /// `cond ? then : els`, no structs, neither holding a call: both may be evaluated.
     Select(Box<[Expr; 3]>),
     Builtin(Builtin, Vec<Expr>),
+    /// A vector of so many parts: of numbers and smaller vectors, or of one number for all.
+    Vec(u8, Vec<Expr>),
+    /// So many parts of a vector from this one on, or one number of a vector in memory.
+    Part(Box<Expr>, u8, u8),
+    /// The vector of so many parts whose numbers lie in memory.
+    Load(u8, Box<Expr>),
+    /// The numbers of a vector of so many parts, for memory.
+    Store(u8, Box<Expr>),
     /// A struct with these values of its fields, in their order.
     Make(StructId, Vec<Expr>),
     /// A field of a value of the struct, by its place.
@@ -175,11 +199,49 @@ impl Expr {
             | Expr::Unary(_, x)
             | Expr::Convert(_, x)
             | Expr::Bits(_, x)
+            | Expr::Part(x, ..)
+            | Expr::Load(_, x)
+            | Expr::Store(_, x)
             | Expr::Field(x, ..) => x.has_call(),
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
-            Expr::Builtin(_, xs) | Expr::Make(_, xs) => xs.iter().any(Expr::has_call),
+            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) => {
+                xs.iter().any(Expr::has_call)
+            }
             Expr::Call(..) => true,
+        }
+    }
+
+    /// May it be written more than once: a name, a number, a part of a variable, or a vector of
+    /// such?
+    pub(crate) fn is_short(&self) -> bool {
+        match self {
+            Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) => true,
+            Expr::Part(x, ..) => matches!(**x, Expr::Var(_)),
+            Expr::Vec(_, xs) => xs.iter().all(Expr::is_short),
+            _ => false,
+        }
+    }
+
+    /// Is it made of constants alone? The other side works such a one out while it makes the
+    /// program, and refuses one that overflows.
+    pub(crate) fn is_constant(&self) -> bool {
+        match self {
+            Expr::Lit(_) | Expr::Const(_) => true,
+            Expr::Var(_) | Expr::Len(_) | Expr::Call(..) => false,
+            Expr::Elem(a, x) => matches!(a, Array::Const(_)) && x.is_constant(),
+            Expr::Unary(_, x)
+            | Expr::Convert(_, x)
+            | Expr::Bits(_, x)
+            | Expr::Part(x, ..)
+            | Expr::Load(_, x)
+            | Expr::Store(_, x)
+            | Expr::Field(x, ..) => x.is_constant(),
+            Expr::Binary(_, a, b) => a.is_constant() && b.is_constant(),
+            Expr::Select(xs) => xs.iter().all(Expr::is_constant),
+            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) => {
+                xs.iter().all(Expr::is_constant)
+            }
         }
     }
 }
@@ -303,11 +365,18 @@ pub(crate) struct Program {
     pub structs: Vec<Struct>,
     pub consts: Vec<Const>,
     pub funcs: Vec<Func>,
+    /// Where velt/gpu declares its vectors, by their number of parts.
+    pub vectors: FxHashMap<u8, Span>,
 }
 
 /// Something printed: a struct, a constant or a function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Item {
+    /// The numbers of a vector as they lie in memory.
+    Memory(u8),
+    /// The function that makes a vector of them, and the one that makes them of a vector.
+    Load(u8),
+    Store(u8),
     Struct(StructId),
     Const(ConstId),
     Func(FuncId),
@@ -327,13 +396,16 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
         | Expr::Unary(_, x)
         | Expr::Convert(_, x)
         | Expr::Bits(_, x)
+        | Expr::Part(x, ..)
+        | Expr::Load(_, x)
+        | Expr::Store(_, x)
         | Expr::Field(x, ..) => visit_expr(x, v),
         Expr::Binary(_, a, b) => {
             visit_expr(a, v);
             visit_expr(b, v);
         }
         Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
-        Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Call(_, xs) => {
+        Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) | Expr::Call(_, xs) => {
             xs.iter().for_each(|x| visit_expr(x, v))
         }
     }
