@@ -229,10 +229,8 @@ impl<'a> Walk<'a, '_> {
                 && matches!(target.kind, E::Ident(_))
                 && matches!(unparen(value).kind, E::This) => {}
             E::Assign { target, .. } | E::Update { target, .. } => {
-                if let (Some(paths), E::Member { .. } | E::Index { .. }) =
-                    (self.paths.as_deref_mut(), &target.kind)
-                {
-                    paths.push(target);
+                if let Some(paths) = self.paths.as_deref_mut() {
+                    target_paths(target, paths);
                 }
                 if self.direct {
                     // Also every variable a destructuring target names (`[a, b] = [b, a]`).
@@ -387,6 +385,26 @@ pub(crate) fn target_names<'a>(t: &'a ast::Expr, out: &mut Vec<&'a ast::Ident>) 
                     }
                     ast::ObjectProp::Shorthand(id) => out.push(id),
                     ast::ObjectProp::Method(_) => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The fields and elements that the assignment target `t` writes: itself, or those of a pattern
+/// (`[a, o.v] = pair`).
+fn target_paths<'a>(t: &'a ast::Expr, out: &mut Vec<&'a ast::Expr>) {
+    use ast::ExprKind as E;
+    match &t.kind {
+        E::Member { .. } | E::Index { .. } => out.push(t),
+        E::Paren(x) | E::Spread(x) => target_paths(x, out),
+        E::Assign { target, .. } => target_paths(target, out),
+        E::Array(items) => items.iter().for_each(|x| target_paths(x, out)),
+        E::Object(props) => {
+            for p in props {
+                if let ast::ObjectProp::KeyValue(_, x) | ast::ObjectProp::Spread(x) = p {
+                    target_paths(x, out);
                 }
             }
         }
