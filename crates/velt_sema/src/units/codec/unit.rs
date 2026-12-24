@@ -119,11 +119,11 @@ unit_fields! {
         field_inference,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
-        never_call_memo, write_refusals,
+        never_call_memo,
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
-        kept_demand,
+        kept_demand, write_refusals,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
         arrow_defaults,
         // What the source rewrites found, installed again by every check.
