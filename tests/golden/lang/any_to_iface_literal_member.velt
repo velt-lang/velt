@@ -1,0 +1,81 @@
+// An object literal held as an `any` converts to an interface with a method and members of
+// literal types (#5840). A member that holds another value than its literal is refused.
+interface P {
+  k: "a";
+  go(): number;
+}
+
+const a: any = { k: "a", go: () => 1 };
+const d = a as P;
+console.log(d.k, d.go());
+
+// Strings, numbers, booleans, and unions of them.
+interface Every {
+  k: "a";
+  n: 1 | 2;
+  minus: -3;
+  yes: true;
+  m: "x" | "y";
+  maybe?: "p" | "q";
+  go(): number;
+}
+
+const every: any = { k: "a", n: 2, minus: -3, yes: true, m: "y", go: () => 2 };
+const e = every as Every;
+console.log(e.k, e.n, e.minus, e.yes, e.m, e.maybe, e.go());
+console.log(e.n === 2, e.m === "y", e.m === "x");
+
+// The object's own members are unions of literals.
+type Source = { k: "a" | "b"; n: number; go: () => number };
+
+interface Target {
+  k: "a" | "b" | "c";
+  n: 1 | 2;
+  go(): number;
+}
+
+function viaAny(s: Source): Target {
+  const x: any = s;
+  return x as Target;
+}
+
+for (const s of [viaAny({ k: "a", n: 1, go: () => 3 }), viaAny({ k: "b", n: 2, go: () => 4 })]) {
+  console.log(s.k, s.n, s.go());
+}
+
+// As a parameter and a result of a method.
+interface Turn {
+  turn(x: "on" | "off", by: 1 | 2): "left" | "right";
+}
+
+const turns: any = { turn: (x: string, by: number) => (x === "on" && by === 2 ? "left" : "right") };
+const t = turns as Turn;
+console.log(t.turn("on", 2), t.turn("off", 2), t.turn("on", 1));
+
+// Told apart by the literal.
+interface Circle {
+  kind: "circle";
+  r: number;
+  area(): number;
+}
+
+interface Square {
+  kind: "square";
+  side: number;
+  area(): number;
+}
+
+type Shape = Circle | Square;
+
+function show(x: any): string {
+  const s = x as Shape;
+  switch (s.kind) {
+    case "circle":
+      return `circle ${s.r} ${s.area()}`;
+    case "square":
+      return `square ${s.side} ${s.area()}`;
+  }
+}
+
+console.log(show({ kind: "circle", r: 2, area: () => 12 }));
+console.log(show({ kind: "square", side: 3, area: () => 9 }));

@@ -1,0 +1,49 @@
+none
+off true false true string
+text false true false string
+none
+1 true false true number false
+7 false true false number false
+Error: x false false false object true
+0
+off true false
+3
+text false true
+4
+0
+off true string
+text false string
+c off
+c text
+[
+  { status: 'rejected', reason: 'off' },
+  { status: 'rejected', reason: 'text' }
+]
+none
+off true false false false string
+text false true false false string
+1 false false true false number
+7 false false false true number
+zz false true
+on true false
+off true
+q false
+fin
+text!
+fin
+off
+text false
+off true
+a
+on
+3
+3
+1
+text false
+1
+off true
+on
+m
+TEXT4false OFF3true
+6 2 -1
+texttext,text!false offoff,off!true E

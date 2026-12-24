@@ -52,8 +52,14 @@ function returned(x: f32): { a: number } {
   return o;
 }
 
+function mapped(xs: f32[], ns: number[]): void {
+  const v = xs.map((e) => Math.sqrt(e)).concat(ns.map((v) => v * 2));
+  console.log(v);
+}
+
 untouched(2, [2, 3]);
 pushed(2, 0.5, [2, 3]);
 added(2, 0.5);
 member(2, 0.5);
 console.log(returned(2));
+mapped([2, 3], [0.5]);

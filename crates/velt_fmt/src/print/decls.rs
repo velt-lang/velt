@@ -298,9 +298,9 @@ impl<'a> Printer<'a> {
             }
         }
         let optional = if f.optional { "?" } else { "" };
-        // `count = 0;`: the parser took the type from the initializer (its span is the
-        // initializer's), so none is written.
-        let inferred = f.default.as_ref().is_some_and(|d| d.span == f.ty.span);
+        // `count = 0;`, `m = new Map([])`: the parser took the type from the initializer (its
+        // span is in there), so none is written.
+        let inferred = (f.default.as_ref()).is_some_and(|d| d.span.lo <= f.ty.span.lo);
         let ty = if inferred {
             nil()
         } else {

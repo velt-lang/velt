@@ -1,0 +1,8 @@
+// A generic function as a callback, where the result's type asks for the index as the integer it is.
+function pair<A, B>(a: A, b: B): [A, B] {
+  return [a, b];
+}
+
+const typed: [string, i64][] = ["a", "b"].map(pair);
+const half: i64 = typed[1][1] / 2;
+console.log(typed, half);

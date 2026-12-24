@@ -8,7 +8,7 @@ import { Proxy } from "velt/lang/proxy";
 import { PROXY_GET, PROXY_IS_ARRAY, PROXY_KEYS } from "velt/lang/hooks/keys";
 import { appendJsonString } from "velt/encoding/json/append";
 import { enter, jsonPresent, writeJsonAny } from "velt/encoding/json/any";
-import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
+import { jsonKeyListPause, jsonKeyListResume, jsonKeysListed } from "velt/encoding/json/key_list";
 import { jsonFaulted, jsonThrew } from "velt/lang/hooks/json_fault";
 import { stdUsed } from "velt/lang/intrinsics";
 import { endVisit } from "velt/reflect";
@@ -62,12 +62,9 @@ function writeElements(w: StringBuilder, p: Proxy, self: any): void {
 function writeMembers(w: StringBuilder, p: Proxy, self: any): void {
   w.append("{");
   let first = true;
-  for (const k of readKeys(p)) {
+  for (const k of proxyJsonKeys(p)) {
     if (jsonFaulted()) {
       break;
-    }
-    if (stdUsed("jsonKeyList") && jsonKeyLeftOut(k)) {
-      continue;
     }
     const x = readMember(p, k, self);
     if (!jsonPresent(x)) {
@@ -115,14 +112,16 @@ function readMember(p: Proxy, key: string, self: any): any {
   }
 }
 
-function readKeys(p: Proxy): string[] {
-  if (!stdUsed("jsonKeyList")) {
-    return p[PROXY_KEYS]();
+/**
+ * The keys to write: those of the key list where there is one, as in Node, which asks the proxy for
+ * its keys only without one (#6085).
+ */
+export function proxyJsonKeys(p: Proxy): string[] {
+  if (stdUsed("jsonKeyList")) {
+    const listed = jsonKeysListed();
+    if (listed != null) {
+      return listed;
+    }
   }
-  const list = jsonKeyListPause();
-  try {
-    return p[PROXY_KEYS]();
-  } finally {
-    jsonKeyListResume(list);
-  }
+  return p[PROXY_KEYS]();
 }
