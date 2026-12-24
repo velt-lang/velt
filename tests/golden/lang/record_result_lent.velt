@@ -1,0 +1,113 @@
+// check: no leaks
+// A record a function fills in a closure that ends with the call it is passed to is new, one a
+// closure or another function keeps is not: a write to it shows through the wider name (#5945).
+type S = Record<string, string>;
+type W = Record<string, string | number | undefined>;
+const words = ["a", "b", "c"];
+
+function each(): S {
+  const o: S = {};
+  words.forEach((k) => {
+    o[k] = k + "!";
+  });
+  return o;
+}
+function nested(): S {
+  const o: S = {};
+  new Map([["m", words]]).forEach((ks, m) => {
+    ks.forEach((k) => (o[m + k] = o[m] ?? k));
+  });
+  return o;
+}
+function visit(xs: string[], at: number, f: (x: string) => void): void {
+  if (at === xs.length) return;
+  f(xs[at]);
+  visit(xs, at + 1, f);
+}
+function walked(): S {
+  const o: S = {};
+  visit(words, 0, (k) => {
+    if (!(k in o)) o[k] = String(Object.keys(o).length);
+  });
+  return o;
+}
+function folded(): S {
+  return words.reduce((o, k) => {
+    o[k] = "f" + k;
+    return o;
+  }, {} as S);
+}
+function spread(): S {
+  return words.reduce((o, k) => ({ ...o, [k]: "s" + k }), {} as S);
+}
+
+// Kept: by a closure, by the function it is passed to, by what the closure does with it.
+const later: ((k: string) => void)[] = [];
+function on(f: (k: string) => void): void {
+  later.push(f);
+}
+function listened(): S {
+  const o: S = { a: "old" };
+  on((k) => {
+    o[k] = "new";
+  });
+  return o;
+}
+function through(): S {
+  const o: S = { a: "old" };
+  const pass = (f: (k: string) => void) => on(f);
+  pass((k) => {
+    o[k] = "new";
+  });
+  return o;
+}
+const held: S[] = [];
+function stored(): S {
+  const o: S = { a: "old" };
+  words.forEach((k) => {
+    if (k === "a") held.push(o);
+  });
+  return o;
+}
+const shared: S = { a: "old" };
+function swapped(): S {
+  let o: S = {};
+  words.forEach(() => {
+    o = shared;
+  });
+  return o;
+}
+function foldedHeld(): S {
+  return words.reduce((o) => o, shared);
+}
+function foldedInto(): S {
+  return words.reduce(() => shared, {} as S);
+}
+function foldedKept(): S {
+  return words.reduce((o, k) => {
+    o[k] = "old";
+    if (k === "a") held.push(o);
+    return o;
+  }, {} as S);
+}
+
+function main(): void {
+  const made: W[] = [each(), nested(), walked(), folded(), spread()];
+  for (const w of made) console.log(w);
+
+  const a: W = listened();
+  const b: W = through();
+  for (const f of later) f("a");
+  console.log(a.a, b.a);
+  const c: W = stored();
+  const d: W = foldedKept();
+  for (const h of held) h.a = "new";
+  console.log(c.a, d.a);
+  const e: W = swapped();
+  const f: W = foldedHeld();
+  const g: W = foldedInto();
+  const h: W = words.reduce((o) => o, shared);
+  shared.a = "new";
+  console.log(e.a, f.a, g.a, h.a);
+}
+main();

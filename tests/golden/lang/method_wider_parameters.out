@@ -1,0 +1,13 @@
+2
+s! 4 6 A true 3
+3
+[ 1, [ 1, 2 ], { a: 5 } ] true true
+f 3
+undefined
+many 1
+6
+null 0 -1
+p31 p4 2
+lownumberpq1 lownumberpq 2
+ownnull own null
+lowstringpq 7

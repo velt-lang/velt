@@ -1,0 +1,6 @@
+method_parameters_not_wider.velt:21:3: error: method `more` has a different signature than required by `Sink`
+method_parameters_not_wider.velt:28:3: error: method `put` does not have the same signature as the base class method it overrides
+method_parameters_not_wider.velt:29:12: error: method `take` does not have the same signature as the base class method it overrides
+method_parameters_not_wider.velt:16:3: error: method `dog` has a different signature than required by `Sink`
+method_parameters_not_wider.velt:17:3: error: method `num` has a different signature than required by `Sink`
+method_parameters_not_wider.velt:18:3: error: method `both` has a different signature than required by `Sink`

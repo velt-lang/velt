@@ -446,6 +446,11 @@ impl FnLower<'_, '_> {
         self.type_error_key_fault(before, key, "' of object '#<Object>'");
     }
 
+    /// As [`Self::frozen_key_fault`], of a key the frozen object doesn't have.
+    pub(super) fn frozen_add_fault(&mut self, key: &Operand) {
+        self.type_error_key_fault("Cannot add property ", key, ", object is not extensible");
+    }
+
     /// Node's `TypeError: <before><key><after>`, the key the string at address `key`, as a
     /// runtime fault as `frozen_key_fault`'s. Ends the block.
     pub(super) fn type_error_key_fault(&mut self, before: &str, key: &Operand, after: &str) {

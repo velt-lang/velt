@@ -1,0 +1,11 @@
+// So does a record written through a cast to a record (#5849).
+class O {
+  r: Record<string, i32 | null> = {};
+}
+const o = new O();
+const a: any = o;
+const r = a as Record<string, any>;
+r["r"] = { k: 2, n: null };
+console.log(o.r["k"], o.r["n"]);
+r["r"] = { k: 2.5 };
+console.log(o.r["k"]);

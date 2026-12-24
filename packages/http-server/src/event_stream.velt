@@ -13,29 +13,49 @@ export class EventStream {
 
   /**
    * Writes an event: `data` (each of its lines a `data:` line), with an `event` name and an
-   * `id` when given. Resolves once the connection took it.
+   * `id` when given. Resolves once the connection took it. Throws `TypeError` for a line break in
+   * `event` or `id`, which would start another field.
    */
   async send(data: string, event: string | null = null, id: string | null = null) {
     let text = "";
     if (event != null) {
-      text += `event: ${event}\n`;
+      text += `event: ${oneLine("event", event)}\n`;
     }
     if (id != null) {
-      text += `id: ${id}\n`;
+      text += `id: ${oneLine("id", id)}\n`;
     }
-    for (const line of data.split("\n")) {
-      text += `data: ${line}\n`;
-    }
+    text += prefixed("data: ", data);
     await this.stream.write(text + "\n");
   }
 
-  /** Writes a comment line, which clients ignore: a keep-alive through idle proxies. */
+  /**
+   * Writes a comment (each of its lines a comment line), which clients ignore: a keep-alive
+   * through idle proxies.
+   */
   async comment(text: string = "") {
-    await this.stream.write(`: ${text}\n\n`);
+    await this.stream.write(prefixed(": ", text) + "\n");
   }
 
   /** Ends the stream. */
   async end() {
     await this.stream.end();
   }
+}
+
+/// `value` for field `name`, which is one line.
+function oneLine(name: string, value: string): string {
+  if (value.includes("\n") || value.includes("\r")) {
+    throw new TypeError(`a line break in an event's ${name}`);
+  }
+  return value;
+}
+
+/// Each line of `text` after `prefix`. A client ends a line at CR LF, LF and a CR alone.
+function prefixed(prefix: string, text: string): string {
+  const lf = text.includes("\r") ? text.replaceAll("\r\n", "\n").replaceAll("\r", "\n") : text;
+  let out = "";
+  for (const line of lf.split("\n")) {
+    out += `${prefix}${line}\n`;
+  }
+  return out;
 }

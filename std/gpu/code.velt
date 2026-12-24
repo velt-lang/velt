@@ -5,7 +5,7 @@ import { gpuText } from "velt/gpu/item";
 import type { GpuItem } from "velt/gpu/item";
 import type { GpuParam } from "velt/gpu/param";
 import type { GpuLoop } from "velt/gpu/loop";
-import { numberType } from "velt/gpu/type";
+import { numberType, typeOf } from "velt/gpu/type";
 import type { GpuType } from "velt/gpu/type";
 
 /** The languages `gpuCode` prints. */
@@ -27,7 +27,7 @@ export struct GpuCode<F> {
   loop: GpuLoop | null;
   /** What it returns, `null` for `void`. */
   result: GpuType | null;
-  /** The constants and helpers it uses, and last the function itself. */
+  /** The structs, constants and helpers it uses, and last the function itself. */
   items: GpuItem[];
 
   /** The function, to be called on the processor. */
@@ -42,7 +42,8 @@ export struct GpuCode<F> {
 /**
  * The code of `f`, the name of a function marked `@gpu`, in the language `target`, and a
  * description of its parameters. It is made from a constant of the program: call it once and keep
- * the result.
+ * the result. A loop whose turns add to the same elements (`counts[k] += 1`) uses atomic numbers,
+ * which cost more there than an element for each turn.
  */
 export function gpuCode<F>(f: F, target: GpuTarget = "wgsl"): GpuCode<F> {
   panic("`gpuCode` is called by its name, with the name of a `@gpu` function");
@@ -73,7 +74,7 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
       written: buffer && all[at + 3].startsWith("w"),
       perRun: buffer ? Number(all[at + 3].slice(1)) as u32 : 0,
       index: all[at + 3] == "i",
-      type: numberType(all[at + 4]),
+      type: typeOf(all[at + 4]),
     });
     at += 5;
   }
