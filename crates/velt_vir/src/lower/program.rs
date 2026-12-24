@@ -7,22 +7,13 @@ use std::collections::VecDeque;
 use velt_sema::hir::{self, DefId, TyId};
 
 use super::layout::Layouts;
+pub(super) use super::numbering::Numbered;
+use super::record::{self, Said, Say};
 use super::rt::Rt;
 use super::whole::Whole;
 use super::{ice, Cx, Work};
 use crate::vir::Ty;
 use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
-
-/// What [`Cx::number_of`] numbers.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Numbered {
-    /// A type a view, an error tag or a generic function's table names.
-    Type,
-    /// A source file.
-    File,
-    /// A definition.
-    Def,
-}
 
 impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
@@ -265,6 +256,13 @@ impl<'h> Cx<'h> {
     }
 
     fn func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
+        let id = self.find_func_in(work, mode);
+        // Its symbol is in the code, and may say more than what it is called with here.
+        record::asked("callee", || Said::Func(id), || ().say());
+        id
+    }
+
+    fn find_func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         use super::LkMode as M;
         // At a placeholder type inside a shared instance: a dictionary entry (shape/).
         if let Some(id) = self.shape_work(&work, mode) {
@@ -324,14 +322,6 @@ impl<'h> Cx<'h> {
         id
     }
 
-    /// A number for the type, file or definition `id`, for a symbol or a key in the program, in
-    /// the order lowering meets them: never the id itself, which depends on what sema loaded and
-    /// when, and the VIR must not (docs/internals/design/lazy-std.md "Loading on demand").
-    pub(super) fn number_of(&mut self, kind: Numbered, id: u32) -> u32 {
-        let next = self.numbered.len() as u32 + 1;
-        *self.numbered.entry((kind, id)).or_insert(next)
-    }
-
     /// `work` for an instance of a generated function built from its generated definition
     /// instead (`hir::Program::generated`; docs/internals/design/source-generators.md).
     fn generated_instance(&mut self, mut work: Work) -> Work {
@@ -372,6 +362,11 @@ impl<'h> Cx<'h> {
             return;
         }
         self.glue_slots.enter(fid);
+        super::record::enter();
+        if let Some(d) = work_def(work) {
+            // Its body: one of the program makes the function the program's own.
+            record::asked("body", || d.say(), || Said::Content(d, true));
+        }
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
         if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {
@@ -438,6 +433,7 @@ impl<'h> Cx<'h> {
             log.push(fid);
         }
         self.building.remove(&fid);
+        super::record::leave(fid);
         self.glue_slots.leave();
         self.claim_deferred(fid, deferred_mark);
     }

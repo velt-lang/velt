@@ -10,8 +10,7 @@
 //!   meanwhile (`ensure_body` of a callee) don't depend on its locals, so they keep their
 //!   results: each one's additions form a contiguous part of the lists, recorded in its [`Frame`]
 //!   (`recheck_parts`), as those of what is made once per program ([`made_once`]) do. The
-//!   closures the first check created are created again, in the same order, by the next one,
-//!   which reuses their definitions (and names), so none is left behind.
+//!   closures it created are created again in order, their definitions (and names) reused.
 
 use super::recheck_parts::{keep_ranges, outermost, Lens, Part, PartOf};
 use crate::ctx::Ctx;
