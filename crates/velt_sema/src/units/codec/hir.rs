@@ -660,7 +660,9 @@ enums! {
         269 => KeepsKeys,
         270 => KeptKey,
         271 => SpreadClaims,
-        // The next new one is 272 (a tag is a `u16`, #4702).
+        272 => AnyRecordSymbols,
+        273 => AnySymbolField,
+        // The next new one is 274 (a tag is a `u16`, #4702).
     }
 }
 
