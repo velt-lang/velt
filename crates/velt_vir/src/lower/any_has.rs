@@ -35,6 +35,8 @@ pub(super) const SLOT_HAS: i128 = 11;
 const HAS_NO: i128 = 0;
 pub(super) const HAS_YES: i128 = 1;
 pub(super) const HAS_UNSUPPORTED: i128 = 2;
+/// The key no program can spell that a frozen object answers `true` for.
+const FROZEN_ASKED: &str = "\u{FFFF}frozen";
 /// Has the low bit of `HAS_YES`, which a test for a symbol's key reads.
 const HAS_SYMBOL: i128 = 3;
 
@@ -345,6 +347,13 @@ impl FnLower<'_, '_> {
             self.added_has(data, key, HAS_YES);
         }
         self.has_known(key, &OBJECT_PROTO);
+        // std's question whether the object is frozen (proxy_delete.velt).
+        let vp = self.any_value_place(data, ty);
+        if let Some(frozen) = self.frozen_test(&vp, ty) {
+            let next = self.on_key(key, FROZEN_ASKED);
+            self.ret_present(frozen, "");
+            self.switch_to(next);
+        }
         self.ret_status(HAS_NO)
     }
 

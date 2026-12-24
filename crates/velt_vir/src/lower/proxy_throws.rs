@@ -281,8 +281,8 @@ impl FnLower<'_, '_> {
     /// only a getter, std tells whether a trap or the target refused it. Ends the block.
     pub(super) fn proxy_set_refused(&mut self, obj: vir::Local, pty: TyId, key: &Operand) {
         let saved = std::mem::replace(&mut self.refusing, true);
-        let index = velt_common::std_hooks::hook_index::proxy_set_refused;
-        if self.cx.hir.hooks_demanded().contains(index) {
+        let hook = velt_common::std_hook!(proxy_set_refused);
+        if self.cx.write_refusals() && self.cx.std_hook_callable(hook) {
             let any = self.cx.any_ty();
             let p = self.proxy_receiver(obj, pty);
             let k = self.copy_to_temp(key.clone(), Ty::Ptr);

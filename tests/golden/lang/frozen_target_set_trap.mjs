@@ -36,3 +36,21 @@ change(new Proxy(trapped, {}));
 change(new Proxy(target, {}));
 change(target);
 console.log(target, traps);
+const agrees = new Proxy(target, {
+    set () {
+        return true;
+    }
+});
+function answered(o, key, value) {
+    try {
+        o[key] = value;
+        console.log("answered", key, o[key]);
+    } catch (e) {
+        console.log(text(e));
+    }
+}
+change(agrees);
+answered(agrees, "x", 9);
+answered(agrees, "x", 2);
+answered(agrees, "other", 1);
+answered(new Proxy(agrees, {}), "x", 9);

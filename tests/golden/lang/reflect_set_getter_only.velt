@@ -8,6 +8,17 @@ class Shape {
   }
 }
 
+// A symbol's key; an inherited getter is its own class's in the message.
+const tag = Symbol("tag");
+
+class Tagged {
+  get [tag](): number {
+    return 1;
+  }
+}
+
+class Square extends Shape {}
+
 const literal = {
   n: 1,
   get twice(): number {
@@ -42,3 +53,16 @@ written(
   }),
   "area",
 );
+written(new Square(), "area");
+
+function tagged(o: any): void {
+  try {
+    o[tag] = 2;
+  } catch (e) {
+    console.log(text(e));
+  }
+}
+
+console.log(Reflect.set(new Tagged(), tag, 1));
+tagged(new Tagged());
+tagged(new Proxy(new Tagged(), {}));

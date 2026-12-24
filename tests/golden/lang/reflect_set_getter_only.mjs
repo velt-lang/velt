@@ -4,6 +4,14 @@ class Shape {
         return this.sides * 2;
     }
 }
+const tag = Symbol("tag");
+class Tagged {
+    get [tag]() {
+        return 1;
+    }
+}
+class Square extends Shape {
+}
 const literal = {
     n: 1,
     get twice () {
@@ -32,3 +40,14 @@ written(new Proxy(new Shape(), {
         return Reflect.set(target, key, value);
     }
 }), "area");
+written(new Square(), "area");
+function tagged(o) {
+    try {
+        o[tag] = 2;
+    } catch (e) {
+        console.log(text(e));
+    }
+}
+console.log(Reflect.set(new Tagged(), tag, 1));
+tagged(new Tagged());
+tagged(new Proxy(new Tagged(), {}));

@@ -394,8 +394,8 @@ impl FnCx<'_, '_> {
                 // typed by what its `try` throws (`expr::catch_any`). So may a key with only a
                 // getter.
                 let objects = &self.cx.objects;
-                let refuses = !(objects.brands.added.is_empty() && objects.frozen_keys.is_empty());
-                if refuses || self.f.catch_depth > 0 && self.program_getter_only() {
+                let added = !objects.brands.added.is_empty();
+                if self.may_refuse_writes() || added {
                     self.note_frozen_fault();
                 }
                 self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span)
@@ -405,6 +405,11 @@ impl FnCx<'_, '_> {
                 let (o, n, k) = (ty::Any::of(obj), ty::Str::of(n), ty::Symbol::of(k));
                 match self.uses_proxy() {
                     true => hooks::any_set_sym(o, n, k, ty::Any::of(v)).emit(self, unit, span),
+                    false if self.may_refuse_writes() => {
+                        self.demand_any_sym();
+                        hooks::any_set_sym_fault(o, n, k, ty::Any::of(v))
+                            .emit_fault(self, unit, span)
+                    }
                     false => {
                         self.demand_any_sym();
                         hooks::any_set_sym_plain(o, n, k, ty::Any::of(v)).emit(self, unit, span)

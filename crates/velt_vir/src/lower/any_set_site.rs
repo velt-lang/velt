@@ -29,6 +29,15 @@ pub(super) enum SetKey {
     Num(Operand),
 }
 
+impl super::Cx<'_> {
+    /// Does the program's own code have what refuses a write through `any`
+    /// (`Construct::Refusals`)?
+    pub(super) fn write_refusals(&self) -> bool {
+        let index = velt_common::std_hooks::hook_index::write_refused;
+        self.hir.hooks_demanded().contains(index)
+    }
+}
+
 impl FnLower<'_, '_> {
     /// `AnySet` (`index`: `AnySetIndex`): `o[k] = v`. The receiver, the key and the value are
     /// evaluated in that order; a `null` / `undefined` receiver throws after them, as in
@@ -284,6 +293,29 @@ impl FnLower<'_, '_> {
         self.locals[w.local.0 as usize].ty == Ty::Bool
     }
 
+    /// `throw new TypeError(text)` of the message in the `any` at `text` (taken) to the `catch` of
+    /// this function that takes it, ending the block; `false`, with nothing emitted, where none does.
+    fn throw_write_refused(&mut self, text: Place) -> bool {
+        let Some((_, te)) = self.type_error_routed() else {
+            return false;
+        };
+        let Some(h) = (self.cx).std_hook_if_loaded(velt_common::std_hook!(write_refused)) else {
+            return false;
+        };
+        let any = self.cx.any_ty();
+        let fid = self.cx.func_for(h, vec![]);
+        let str_ = self.cx.str_ty();
+        let text = self.any_unbox(&text, any, str_);
+        let at = self.operand_addr(text, Ty::Agg(STR_AGG));
+        self.push_scope(super::ScopeKind::Block);
+        self.finish_call(crate::vir::Callee::Func(fid), vec![at], any, Some(te));
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
+        self.pop_scope();
+        true
+    }
+
     /// `written`, a `bool`, made `false`.
     fn set_refused(&mut self, written: Option<&Place>) {
         if let Some(w) = written {
@@ -301,6 +333,9 @@ impl FnLower<'_, '_> {
         written: Option<&Place>,
         good: crate::vir::BlockId,
     ) {
+        if !self.cx.write_refusals() {
+            return;
+        }
         let is = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_REFUSED, Ty::U8));
         let is = self.rvalue_temp(Ty::Bool, is);
         let (yes, no) = (self.new_block(), self.new_block());
@@ -318,7 +353,7 @@ impl FnLower<'_, '_> {
             }
             self.goto(good);
         } else {
-            if !self.throw_type_error_text(vp.clone()) {
+            if !self.throw_write_refused(vp.clone()) {
                 // A string in an `any`: its data is the string's address.
                 let text = Operand::Copy(proj(vp, Proj::Field(0)));
                 self.type_error_key_fault("", &text, "");

@@ -20,7 +20,8 @@
 //! fault a `catch` of that function takes) or, in `Reflect.set`, answers `false` (`anyTrySet`), and so
 //! for `ST_FROZEN_ADD`, a key the frozen object lacks, and so for `ST_FN_READ_ONLY`, `ST_FN_GETTER_ONLY` and
 //! `ST_FN_REDEFINE`: a function's property `Object.defineProperty` made refused the write. A key with only a
-//! getter is `ST_REFUSED`: `*v` is the message of Node's `TypeError`.
+//! getter is `ST_REFUSED`: `*v` is the message of Node's `TypeError`; in a program that declares none (std's own classes have some), the slot
+//! stops with it.
 //!
 //! What each concrete type takes: fields of class instances and object types (not `readonly`
 //! ones, nor optional fields that keep a present `null` apart), setters, keys of a
@@ -362,12 +363,18 @@ impl FnLower<'_, '_> {
                     // literal's getter (its struct may be a class) is `#<Object>`'s.
                     let name = match self.literal_accessor(ty, m) {
                         true => "Object".to_string(),
-                        false => self.cx.type_name(ty),
+                        false => self.cx.type_name(m.owner),
                     };
-                    let msg = format!(
-                        "Cannot set property {} of #<{name}> which has only a getter",
-                        m.name
-                    );
+                    // A symbol's key as the program names it.
+                    let key = m.name.trim_start_matches('\u{FFFF}');
+                    let msg =
+                        format!("Cannot set property {key} of #<{name}> which has only a getter");
+                    if !self.cx.write_refusals() {
+                        self.panic_msg(&format!("TypeError: {msg}"));
+                        self.terminate(Terminator::Unreachable);
+                        self.switch_to(next);
+                        continue;
+                    }
                     let any = self.cx.any_ty();
                     let str_ = self.cx.str_ty();
                     let vp = self.any_out(v);

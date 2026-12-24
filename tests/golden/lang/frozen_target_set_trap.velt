@@ -45,3 +45,25 @@ change(new Proxy(trapped, {}));
 change(new Proxy(target, {}));
 change(target);
 console.log(target, traps);
+
+// A trap may not answer `true` for another value of a key the frozen object has.
+const agrees: any = new Proxy(target, {
+  set(): boolean {
+    return true;
+  },
+});
+
+function answered(o: any, key: string, value: any): void {
+  try {
+    o[key] = value;
+    console.log("answered", key, o[key]);
+  } catch (e) {
+    console.log(text(e));
+  }
+}
+
+change(agrees as Point);
+answered(agrees, "x", 9);
+answered(agrees, "x", 2);
+answered(agrees, "other", 1);
+answered(new Proxy(agrees, {}), "x", 9);
