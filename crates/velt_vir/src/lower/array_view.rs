@@ -60,6 +60,8 @@ pub(super) enum ViewSync {
     Last,
     /// The elements at these indices (`u64` operands) up to date (`arrayViewSyncAt`).
     Slots(Vec<Operand>),
+    /// A place for the element at this index, which a store replaces unread (`arrayViewSyncSet`).
+    Store(Operand),
 }
 
 /// What a change through a view writes back to the original (`view_flush`).
@@ -347,15 +349,13 @@ impl FnLower<'_, '_> {
         let here = self.addr(hdr);
         self.assign(at.clone(), Rvalue::Use(here));
         let (yes, join) = (self.new_block(), self.new_block());
-        if let ViewSync::Slots(at) = &sync {
-            if let [i] = &at[..] {
-                // A view's own header has length 0: an index below the header's length is
-                // a plain array's element, read with no test of the view bit.
-                let inb = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, i.clone(), len));
-                let test = self.new_block();
-                self.branch(inb, join, test);
-                self.switch_to(test);
-            }
+        if let Some(i) = sync.one() {
+            // A view's own header has length 0: an index below the header's length is
+            // a plain array's element, read with no test of the view bit.
+            let inb = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, i.clone(), len));
+            let test = self.new_block();
+            self.branch(inb, join, test);
+            self.switch_to(test);
         }
         self.branch(is, yes, join);
         self.switch_to(yes);
@@ -365,6 +365,7 @@ impl FnLower<'_, '_> {
         // view's type throws it here (#5314); converted in std's code it would stop the program.
         let caught = self.user_body && self.cast_error_caught();
         match sync {
+            ViewSync::Store(i) => self.view_store_sync(v.clone(), e, i, caught),
             ViewSync::All if caught => {
                 let msg = hooks::array_view_check(self, [e], view())
                     .emit(self)

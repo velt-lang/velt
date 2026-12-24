@@ -18,7 +18,7 @@ impl<'m> Ctx<'m> {
         let scopes = (modules.iter())
             .map(|m| ModuleScope {
                 is_std: m.is_std,
-                is_library: m.is_std || m.is_dependency,
+                is_library: m.is_std || m.is_dependency(),
                 ..Default::default()
             })
             .collect::<Vec<_>>()
@@ -86,10 +86,12 @@ impl<'m> Ctx<'m> {
             anon: FxHashMap::default(),
             readonly_twins: FxHashMap::default(),
             array_twins: FxHashMap::default(),
+            shared_shapes: Default::default(),
             erasure: None,
             any_generic_entries: FxHashMap::default(),
             key_order_seen: None,
             erase_twins: Default::default(),
+            without_readonly: Default::default(),
             readonly_widening: vec![],
             any_unknown_views: false,
             never_call_memo: FxHashMap::default(),
@@ -155,6 +157,7 @@ impl<'m> Ctx<'m> {
             union_written: FxHashMap::default(),
             decl_spelling: 0,
             canon_keys: FxHashMap::default(),
+            open_unions: Default::default(),
             canon_parts: Default::default(),
             recursive_unions: FxHashMap::default(),
             generic_recursive: FxHashMap::default(),
@@ -269,6 +272,7 @@ impl<'m> Ctx<'m> {
             subclasses: None,
             adt_defs: Default::default(),
             symbol_keys: Default::default(),
+            symbol_members: None,
             matching_context: false,
             match_walk: Default::default(),
             checking: vec![],
@@ -299,6 +303,7 @@ impl<'m> Ctx<'m> {
             source_facts: None,
             std_missed: false,
             missing_hooks: vec![],
+            write_refusals: false,
             added_props: false,
             added_hidden: vec![],
             kept_demand: None,
@@ -316,6 +321,7 @@ impl<'m> Ctx<'m> {
             any_fields: FxHashMap::default(),
             any_uses: FxHashMap::default(),
             any_uses_found: FxHashMap::default(),
+            late_returns: Default::default(),
         }
     }
 }

@@ -1,0 +1,13 @@
+export class Session {
+  name: string;
+  private key: i64;
+
+  constructor(name: string, key: i64) {
+    this.name = name;
+    this.key = key;
+  }
+
+  shown(): string {
+    return `${this.name} with key ${this.key}`;
+  }
+}
