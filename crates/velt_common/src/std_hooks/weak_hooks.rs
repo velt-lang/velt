@@ -70,9 +70,10 @@ macro_rules! with_weak_hooks {
             /// The normal end, module state dropped: the root set outside every task collected.
             cycles_exit => lang_hooks_cycles, "cyclesExit", sig(() -> void), lowered,
                 constructs(Cycles), prebuilt;
-            /// The program's descriptor table: `(at, n)`, `n` pairs `(trace glue, descriptor)`.
-            cycle_table_set => lang_hooks_cycles, "cycleTableSet", sig((usize, usize) -> void),
-                lowered, constructs(Cycles), prebuilt;
+            /// The program's descriptor table: `(at, n, slots)`, `n` pairs `(trace glue,
+            /// descriptor)`, and the program's word for the address of the tracked objects' slots.
+            cycle_table_set => lang_hooks_cycles, "cycleTableSet",
+                sig((usize, usize, usize) -> void), lowered, constructs(Cycles), prebuilt;
             // cycles_due.velt: compiled with the program, which inlines the test.
             /// Before a `new` of a tracked class in the program's code: a due collection runs.
             cycle_safepoint => lang_hooks_cycles_due, "cycleSafepoint", sig(() -> void), lowered,

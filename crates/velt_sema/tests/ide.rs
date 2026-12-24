@@ -571,3 +571,20 @@ function main() {
     assert_eq!(ty("s = a").as_deref(), Some("{ done: f64 }"));
     assert_eq!(ty("f = a").as_deref(), Some("f64[]"));
 }
+
+/// An initializer that uses `this` is checked as a method (`init_this`): what is in it still has
+/// its places and types, and no member shows that the program doesn't declare.
+#[test]
+fn an_initializer_with_this_is_analyzed_where_it_is() {
+    let src = "class A { n = 1; add = (k: number) => this.n + k; twice = this.n * 2; }
+function main() { const a = new A(); console.log(a.add(1), a.twice); }
+";
+    let (a, file) = analyze(src);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let ty = |needle, d| a.type_at(file, at(src, needle, 0, d));
+    assert_eq!(ty("this.n + k", 5).as_deref(), Some("f64"));
+    assert_eq!(ty("a.twice", 2).as_deref(), Some("f64"));
+    let members = a.members_of_type_at(file, at(src, "a = new", 0, 0));
+    let names: Vec<&str> = members.iter().map(|(n, _, _)| n.as_str()).collect();
+    assert_eq!(names, ["n", "add", "twice"]);
+}

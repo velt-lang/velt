@@ -48,6 +48,7 @@ mod any_has_builtin;
 mod any_iface;
 mod any_index_key;
 mod any_index_match;
+mod any_kept;
 mod any_keys;
 mod any_known_source;
 mod any_length;
@@ -132,6 +133,7 @@ mod class_test;
 mod cleanup;
 mod closure;
 mod closure_assigns;
+mod code_cache;
 mod console;
 mod console_format;
 mod cpu_checks;
@@ -260,6 +262,7 @@ mod rt;
 mod rw_calls;
 mod same;
 mod saturated_int;
+mod say;
 mod scalar_ty;
 mod sequence;
 mod set_identity;
@@ -285,9 +288,11 @@ mod symbols;
 mod system_views;
 mod tables;
 mod takes_out;
+mod tell;
 mod template;
 mod this_fn;
 mod thread_local;
+mod too_large;
 mod track_caller;
 mod tracked;
 mod transfer;
@@ -319,6 +324,7 @@ mod whole;
 mod widen;
 mod work;
 mod write_effects;
+mod zero;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
@@ -444,6 +450,9 @@ struct FnLower<'c, 'h> {
     /// Converting the arguments of a program's own method called through `any`: an integer
     /// parameter takes them as a write does (any_ready.rs `any_method_params`).
     any_exact_args: bool,
+    /// The code of the function value called, whose arrow's defaults its missing arguments take
+    /// (fn_shapes.rs `arrow_default_into`).
+    any_fn_code: Option<Operand>,
     /// The view bit tests and loops lowered, for versioning (view_unswitch/mod.rs).
     view_loops: view_unswitch::ViewLoops,
     /// Where a string local's bytes are, with the number of scopes open where that was worked

@@ -1,0 +1,101 @@
+// velt/ffi (tests): white-box tests, run by `velt test std/`.
+//
+// An array's memory lent to C (std/ffi/lend.velt): the C library's `memcpy` reads and writes
+// arrays whose element type only the caller knows.
+import { describe, expect, it } from "velt/test";
+import { lendArray, lendArrayReadonly, Ptr } from "velt/ffi";
+
+declare c("c") function memcpy(to: Ptr<void>, from: Ptr<void>, n: usize): Ptr<void>;
+
+struct Vec3 {
+  x: f32;
+  y: f32;
+  z: f32;
+}
+
+struct Body {
+  at: Vec3;
+  speed: Vec3;
+  id: u32;
+}
+
+/** Fields of several sizes: C puts 7 bytes behind `kind` and 6 behind `far`. */
+struct Mixed {
+  kind: u8;
+  weight: f64;
+  far: i16;
+}
+
+declare c struct Pair {
+  a: i32;
+  b: f32;
+}
+
+/** What a library does: from an array to a buffer of bytes, and back. */
+function save<T>(xs: readonly T[]): u8[] {
+  // SAFETY: `memcpy` keeps neither address.
+  return unsafe { lendArrayReadonly(xs, (from, bytes) => {
+    const out: u8[] = Buffer.alloc(bytes);
+    lendArray(out, (to, size) => memcpy(to, from, size));
+    return out;
+  }) };
+}
+
+function load<T>(xs: T[], saved: readonly u8[]): void {
+  // SAFETY: as above.
+  unsafe {
+    lendArray(xs, (to, bytes) => {
+      expect(bytes).toBe(saved.length as usize);
+      lendArrayReadonly(saved, (from, size) => memcpy(to, from, size));
+    });
+  }
+}
+
+const body = (n: f32): Body => ({
+  at: { x: n, y: n + 1, z: n + 2 },
+  speed: { x: -n, y: 0.5, z: 0 },
+  id: n as u32,
+});
+
+describe("velt/ffi's lendArray", () => {
+  it("gives the bytes of numbers", () => {
+    expect(save([1, 258] as u16[])).toEqual([1, 0, 2, 1]);
+    const back: i32[] = [0, 0];
+    load(back, save([-5, 7] as i32[]));
+    expect(back).toEqual([-5, 7]);
+  });
+
+  it("gives structs field after field, one behind the other", () => {
+    const bodies = [body(1), body(8)];
+    const numbers: f32[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    load(numbers, save(bodies));
+    expect(numbers.slice(0, 6)).toEqual([1, 2, 3, -1, 0.5, 0]);
+    expect(numbers.slice(7, 13)).toEqual([8, 9, 10, -8, 0.5, 0]);
+  });
+
+  it("takes structs back", () => {
+    const bodies = [body(0), body(0), body(0)];
+    load(bodies, save([body(3), body(4), body(5)]));
+    expect(bodies).toEqual([body(3), body(4), body(5)]);
+    const pairs: Pair[] = [{ a: 0, b: 0 }];
+    load(pairs, save([{ a: -2, b: 1.5 }] as Pair[]));
+    expect(pairs[0].a).toBe(-2);
+    expect(pairs[0].b).toBe(1.5);
+  });
+
+  it("lays fields of several sizes out as C does", () => {
+    const saved = save([{ kind: 3, weight: 1, far: 258 }] as Mixed[]);
+    expect(saved.length).toBe(24);
+    expect(saved[0]).toBe(3);
+    expect(saved.slice(8, 18)).toEqual([0, 0, 0, 0, 0, 0, 240, 63, 2, 1]);
+  });
+
+  it("gives an empty array no NULL", () => {
+    const none: Body[] = [];
+    // SAFETY: the address isn't used.
+    unsafe {
+      expect(lendArrayReadonly(none, (_, bytes) => bytes)).toBe(0);
+      expect(lendArray(none, (at, _) => Ptr.addressOf(at) == 0)).toBe(false);
+    }
+  });
+});
