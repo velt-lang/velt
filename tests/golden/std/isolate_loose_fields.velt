@@ -1,0 +1,45 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// Fields and variables of type `any`, `unknown` and `object` that never hold a function (#5423):
+// installed code that reads them, and calls functions of its own, finds none of the callbacks
+// `main` keeps, which change `main`'s variables.
+import { installOnWorkers } from "velt/task";
+
+interface Config {
+  port: number;
+  extra?: any;
+}
+
+class Failure {
+  cause: unknown = null;
+  detail: object = { code: 7 };
+  code = 5;
+}
+
+const settings: Config = { port: 80 };
+const loose: any = { port: 8000, tags: ["a", 1] };
+const failure = new Failure();
+
+async function main() {
+  let count = 0;
+  const job = {
+    onDone: (): void => {
+      count++;
+    },
+    toString: (): string => {
+      count++;
+      return "job";
+    },
+  };
+  const cfg: any = { limit: 3 };
+  const inst = installOnWorkers((n: number): string => {
+    const f = (): void => {};
+    f();
+    return `${n + settings.port} ${loose.port} ${cfg.limit} ${failure.code} ${failure.cause}`;
+  });
+  job.onDone();
+  const text = `${job}`;
+  console.log(await inst.spawnOn(0, async (f: (n: number) => string) => f(2)), text, count);
+}
+
+main();

@@ -12,6 +12,7 @@
 //! registry. The compiler compares the result with an install record's ([`crate::record`]), and
 //! the editor names a registry to `velt` ([`crate::registry`]).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The public registry: where packages come from and go to when neither `$VELT_REGISTRY` nor the
@@ -21,9 +22,12 @@ pub const DEFAULT_REGISTRY: &str = "https://registry.veltpm.com";
 /// The environment variable that names the registry.
 pub const REGISTRY_VAR: &str = "VELT_REGISTRY";
 
-/// Whether a registry location is a URL rather than a directory.
+/// Whether a registry location is a URL rather than a directory, whatever case its scheme is in.
 pub fn is_url(s: &str) -> bool {
-    s.starts_with("http://") || s.starts_with("https://")
+    ["http://", "https://"].iter().any(|scheme| {
+        s.get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    })
 }
 
 /// The environment variable `name` as a path, unless it is unset or empty.
@@ -56,6 +60,8 @@ pub struct Locations {
     /// `remote` is [`DEFAULT_REGISTRY`] only because nothing named a registry: the root
     /// package's `registry` replaces it ([`Locations::with_registry`]).
     pub remote_is_default: bool,
+    /// The registry's URL of every package under a root, by root ([`Locations::for_name`]).
+    pub registries: BTreeMap<String, String>,
 }
 
 impl Locations {
@@ -66,6 +72,7 @@ impl Locations {
             cache: home.join("cache"),
             remote: None,
             remote_is_default: false,
+            registries: BTreeMap::new(),
         }
     }
 
@@ -105,6 +112,30 @@ impl Locations {
         self
     }
 
+    /// The registry `registries` names for package `name`'s root. Roots that differ only in `-` and
+    /// `_` are one, as they are to a registry.
+    pub fn own_registry(&self, name: &str) -> Option<&str> {
+        let spelled = |root: &str| root.replace('-', "_");
+        let root = spelled(crate::manifest::root_of(name));
+        let mut own = self
+            .registries
+            .iter()
+            .filter(|(key, _)| spelled(key) == root);
+        own.next().map(|(_, url)| url.as_str())
+    }
+
+    /// Where package `name` comes from: its root's registry when `registries` names one, and only
+    /// that, so a public package can't stand in for a private one. Not even `$VELT_REGISTRY`
+    /// replaces it.
+    pub fn for_name(&self, name: &str) -> Locations {
+        let mut loc = self.clone();
+        if let Some(url) = self.own_registry(name) {
+            loc.remote = Some(url.to_string());
+            loc.remote_is_default = false;
+        }
+        loc
+    }
+
     /// The registry's URL or directory.
     pub fn describe(&self) -> String {
         match &self.remote {
@@ -117,6 +148,25 @@ impl Locations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_roots_packages_come_from_its_registry_only() {
+        let mut loc = Locations::from_vars("/h".into(), Some("https://env.example".into()));
+        (loc.registries).insert("acme".into(), "https://acme.example".into());
+        (loc.registries).insert("my-corp".into(), "https://corp.example".into());
+        assert_eq!(
+            loc.own_registry("my_corp/auth"),
+            Some("https://corp.example")
+        );
+        for name in ["acme", "acme/auth", "acme/auth/keys"] {
+            let own = loc.for_name(name);
+            assert_eq!(own.remote.as_deref(), Some("https://acme.example"));
+        }
+        for name in ["json", "acme-x", "velt/acme", "acmex/a"] {
+            let other = loc.for_name(name);
+            assert_eq!(other.remote.as_deref(), Some("https://env.example"));
+        }
+    }
 
     const NAMED: Option<&str> = Some("https://r.example");
 
@@ -154,6 +204,7 @@ mod tests {
         let url = "https://registry-staging.veltpm.com";
         let loc = Locations::from_vars("/h".into(), Some(url.into()));
         assert_eq!(loc.with_registry(NAMED).describe(), url);
-        assert!(is_url("https://x") && !is_url("C:/x"));
+        assert!(is_url("https://x") && is_url("HTTPS://X") && is_url("Http://x"));
+        assert!(!is_url("C:/x") && !is_url("https:/x") && !is_url("httpé://x"));
     }
 }

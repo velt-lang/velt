@@ -214,7 +214,7 @@ jobs:
     if: inputs.goldens
     name: shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ${{ inputs.os }}
@@ -337,11 +337,11 @@ jobs:
     if: inputs.wasm_shards != '[]'
     name: wasm shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         shard: ${{ fromJSON(inputs.wasm_shards) }}
     runs-on: ${{ inputs.os }}
-    # Each job runs its share of the test's 16 parts side by side, plus setup. With 8 parts in 4
+    # Each job runs its share of the test's 24 parts side by side, plus setup. With 8 parts in 4
     # jobs, Windows's test runs took 42 to 53 minutes and macOS's up to 49 (the nightly of
     # 2026-12-19); Windows now has 8 jobs (`WASM_SHARDS`). Linux's shard 2 of 4 took 32 minutes on
     # a quiet day and passed 40 on busy runners (2026-12-14).
@@ -380,7 +380,7 @@ jobs:
     if: inputs.identity_shards != '[]'
     name: identity shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         shard: ${{ fromJSON(inputs.identity_shards) }}
     runs-on: ${{ inputs.os }}

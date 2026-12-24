@@ -1,3 +1,9 @@
-promise_all_typed_converted.velt:13:50: error: `Promise.race` with its type argument would convert this `Promise<f64>` to a `Promise<string | f64>`, which is not supported yet
-promise_all_typed_converted.velt:14:47: error: `Promise.all` with its type argument would convert this `Promise<f64>` to a `Promise<f64 | null>`, which is not supported yet
-promise_all_typed_converted.velt:16:49: error: `Promise.all` with its type argument would convert this `Promise<f64, Error>` to a `Promise<string | f64, Error>`, which is not supported yet
+promise_all_typed_converted.velt:24:40: error: `Promise.race` with its type argument would convert this `Promise<Dog>` to a `Promise<Named>`, which is not supported yet
+  = note: a converted promise settles a step after its own, so another promise could settle or reject first where Node has this one first (#4011)
+  = note: make the promise with that type (`async function f(): Promise<A | B>`), or leave out the type argument when the promises have one type
+promise_all_typed_converted.velt:24:47: error: `Promise.race` with its type argument would convert this `Promise<Dog>` to a `Promise<Named>`, which is not supported yet
+  = note: a converted promise settles a step after its own, so another promise could settle or reject first where Node has this one first (#4011)
+  = note: make the promise with that type (`async function f(): Promise<A | B>`), or leave out the type argument when the promises have one type
+promise_all_typed_converted.velt:25:40: error: `Promise.all` with its type argument would convert this `Promise<"a" | "b">` to a `Promise<string>`, which is not supported yet
+  = note: a converted promise settles a step after its own, so another promise could settle or reject first where Node has this one first (#4011)
+  = note: make the promise with that type (`async function f(): Promise<A | B>`), or leave out the type argument when the promises have one type

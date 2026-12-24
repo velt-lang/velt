@@ -14,6 +14,11 @@
 //! converted to a function type holds (`KIND_ANY`), whose table says `FN_VALUE_ID` in its class
 //! id word when it holds a function value.
 //!
+//! An `any` may hold a function with properties (`Object.assign(fn, { … })`), an object to lowering.
+//! A wrapper of that `any` is a function without them, so where the wrapper is held as an `any`
+//! again, that is the `any` it wraps ([`FnLower::fn_to_any`], #5477): `"stamp" in f`, `f === held`
+//! and a read of `stamp` see the one function, as in JavaScript.
+//!
 //! What reads an environment through a function value takes the bit off first
 //! ([`FnLower::closure_env`]): the drop, clone, share, transfer and many-threads glue of
 //! function values, which put it back on the copy they make, and a wrapper's own code
@@ -179,6 +184,14 @@ impl Cx<'_> {
             Some(FnWrapped::Entry(h)) => self.marked_wrapper(*h),
             _ => self.marked_wrapper(def),
         }
+    }
+
+    /// May a function value of type `ty` stand for an `any` that holds a function with properties
+    /// (module docs)?
+    pub(in crate::lower) fn unwraps_to_any(&self, ty: TyId) -> bool {
+        self.boxing.callable_anys.get()
+            && self.boxing.fn_wrappers.get()
+            && matches!(self.kind(ty), TyKind::FnPtr { .. })
     }
 
     /// Do some function values carry the wrapper bit (`marked_wrapper`)?
@@ -656,6 +669,78 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.goto(head);
         self.switch_to(done);
         cur
+    }
+
+    /// Is function value `e` a declared function, or a closure made here (or by the `let` of the
+    /// variable it is) that is no wrapper? It needs no test, and without one LLVM may still see
+    /// that nothing keeps the environment.
+    pub(in crate::lower) fn wraps_nothing(&mut self, e: &velt_sema::hir::Expr) -> bool {
+        use velt_sema::hir::ExprKind;
+        let made = match e.kind {
+            ExprKind::FnRef(..) => return true,
+            ExprKind::Closure(d) => Some(d),
+            ExprKind::Local(l, _) => self.let_closure(l),
+            _ => None,
+        };
+        made.is_some_and(|d| self.cx.marked_wrapper(d).is_none())
+    }
+
+    /// The owned function value `v` of type `cty` as an `any` `ty` (through `impl_index`): the
+    /// `any` it wraps where that holds a function with properties, else the function.
+    pub(in crate::lower) fn fn_to_any(
+        &mut self,
+        v: Operand,
+        cty: TyId,
+        (ty, impl_index): (TyId, u32),
+    ) -> Operand {
+        let vt = self.cx.ty(ty);
+        let out_local = self.temp(vt);
+        let out = Place::local(out_local);
+        let closure = self.cx.ty(cty);
+        let p = Place::local(self.copy_to_temp(v, closure));
+        let env = Operand::Copy(proj(&p, Proj::Field(1)));
+        let bit = self.env_bit(env);
+        let tagged = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::I64)));
+        let (wraps, held) = (self.new_block(), self.new_block());
+        let (plain, done) = (self.new_block(), self.new_block());
+        self.branch(tagged, wraps, plain);
+        // The root of a wrapper of such an `any`, or of a hidden arrow, is its environment, with no
+        // code (`fn_root`).
+        self.switch_to(wraps);
+        let root = self.fn_root_call(&p);
+        let (code, env) = (proj(&root, Proj::Field(0)), proj(&root, Proj::Field(1)));
+        let own = self.new_block();
+        let coded = self.non_null(Operand::Copy(code));
+        self.branch(coded, plain, own);
+        self.switch_to(own);
+        let wa = self.cx.wrapper_env_agg();
+        let ep = self.operand_place(Operand::Copy(env), Ty::Ptr);
+        let base = proj(&ep, Proj::Deref(Ty::Agg(wa)));
+        let kind = Operand::Copy(proj(&base, Proj::Field(KIND)));
+        let hidden = cint(KIND_HIDDEN, Ty::Ptr);
+        let hidden = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind, hidden));
+        self.branch(hidden, plain, held);
+        self.switch_to(held);
+        let wrapped = proj(&base, Proj::Field(WRAPPED));
+        let w = |k: u32| Rvalue::Use(Operand::Copy(proj(&wrapped, Proj::Field(k))));
+        let any = Place::local(self.temp(vt));
+        self.assign(proj(&any, Proj::Field(0)), w(0));
+        self.assign(proj(&any, Proj::Field(1)), w(1));
+        let share = self.share_value(Operand::Copy(any), ty);
+        self.assign(out.clone(), Rvalue::Use(share));
+        self.drop_glue(p.clone(), cty);
+        self.goto(done);
+        self.switch_to(plain);
+        let r = self.value_to_dyn_boxed(Operand::Copy(p), cty, ty, impl_index);
+        // The value made here is the joined one's, which owns it.
+        let owned = matches!(&r, Operand::Copy(rp) if self.take_temp(rp));
+        self.assign(out.clone(), Rvalue::Use(r));
+        self.goto(done);
+        self.switch_to(done);
+        if owned {
+            self.own_temp(out_local, ty);
+        }
+        Operand::Copy(out)
     }
 
     /// Do the `any` tables `xa` and `xb` both hold function values (`FN_VALUE_ID`)?

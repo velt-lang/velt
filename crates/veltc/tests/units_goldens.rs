@@ -165,6 +165,20 @@ fn std_s_promises_reject_with_the_program_s_errors() {
     run_by_units(&["std/net_tls_transport_error"]);
 }
 
+/// The functions a program may hold as `any` are its own and those of the std code it has: one of
+/// another std module that takes more parameters refuses no conversion of the program's
+/// (`fn_hiding::boxed_fns`).
+#[test]
+fn std_s_functions_held_as_any_refuse_no_conversion() {
+    run_by_units(&[
+        "lang/fewer_param_hiding_any",
+        "lang/fewer_param_hiding_dynamic",
+        "lang/generic_fn_values_casts",
+        "lang/hidden_args_paths",
+        "std/or_any_typed_uses",
+    ]);
+}
+
 /// Calls through `any` that std makes for the program throw what the program's do.
 #[test]
 fn std_s_calls_through_any_throw_the_program_s_errors() {
@@ -263,6 +277,15 @@ fn a_check_in_one_context_reports_the_program_s_crossing_closures() {
         }
     }
     assert!(failed.is_empty(), "{failed}");
+}
+
+/// An object type std's code has too (`{ name?: string }`), in a module the program doesn't load,
+/// is the program's own where it writes one: what is asked of every type is asked of it
+/// (`lazy_std::defs_of`), and it has no name of std's (`units::own_names`).
+#[test]
+fn a_shape_std_has_too_is_the_program_s() {
+    run_by_units(&["lang/frozen_view_other_fields"]);
+    errors_by_units(&["lang/errors/bound_narrower_fields.velt"]);
 }
 
 /// What std's own code reads of an `any` gives a program no member slots unless it has that
@@ -445,6 +468,35 @@ fn a_programs_void_members_are_the_same_beside_stds_unit() {
         "lang/void_type_argument_async",
         "lang/in_on_function",
     ]);
+}
+
+/// A field std's TLS code writes through `any`, which the program never reaches, is no write of the
+/// program's: it kept the copy a view sees a copy, which showed too few fields and missed a write.
+#[test]
+fn a_write_in_std_out_of_the_program_s_reach_keeps_no_copy() {
+    let golden = ["lang/object_view_of_copy"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
+}
+
+/// The program's own `ProxyHandler<T>` is the type std's `Proxy` takes in a round without error-set
+/// variables too: the seeded errors of the traps in one and their variable in the other were two
+/// types, and the round after the report lost what the traps throw.
+#[test]
+fn a_handler_of_the_program_is_the_type_std_s_proxy_takes() {
+    run_by_units(&[
+        "lang/proxy_typed_field_handler_destructured",
+        "lang/proxy_rest_throws",
+        "lang/proxy_trap_throws_async",
+    ]);
+}
+
+/// The closures std puts around the traps of a handler held as `any` throw what the program's traps
+/// do: std's unit had them throwing nothing, and a call through the trap read a result they never
+/// wrote.
+#[test]
+fn std_s_closures_around_traps_throw_the_program_s_errors() {
+    run_by_units(&["lang/proxy_method_throws", "lang/proxy_json_key_list_reads"]);
 }
 
 /// Which object types may keep keys they lack (#5360) is asked by std's generators, of what the
