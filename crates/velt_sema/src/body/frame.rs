@@ -241,6 +241,9 @@ pub(crate) struct Frame {
     /// The `catch` variables that are an `any`, in a program whose calls through `any` throw
     /// (`throws::any_calls`): without those the variable may have a type its uses rely on.
     pub any_caught: Vec<LocalId>,
+    /// The `catch` variables whose type holds a `TypeError` for the errors of Velt's own checks
+    /// alone (`expr::catch_any`): thrown again, it is none of the function's errors.
+    pub fault_catch: Vec<LocalId>,
     /// The temporaries of optional chains on an `any` (`o.m?.()`), with how a `TypeError`
     /// names the value each holds (`o.m`; dynamic_member.rs `callee_text`).
     pub chain_texts: Vec<(LocalId, String)>,
@@ -457,6 +460,7 @@ impl Frame {
             tries: vec![],
             caught: vec![],
             any_caught: vec![],
+            fault_catch: vec![],
             chain_texts: vec![],
             any_calls: 0,
             frozen_faults: 0,
