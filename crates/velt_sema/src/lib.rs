@@ -49,6 +49,7 @@ mod array_rest;
 mod asserted_targets;
 mod assigned_fields;
 mod ast_walk;
+mod ast_walk_mut;
 mod atomic_copies;
 mod augment_scope;
 pub mod back_links;
@@ -131,6 +132,7 @@ mod impl_fns;
 mod index_signatures;
 mod infer;
 mod infer_rest;
+mod init_this;
 mod inst_sites;
 mod instantiation_cycles;
 pub mod interface;
@@ -256,7 +258,7 @@ pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use units::at::{units_auto, units_on_disk, units_say};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
-pub use visit::rebase_detached_locals;
+pub use visit::{init_this_of, rebase_detached_locals};
 
 pub(crate) use rounds::FN_SITE_ROUNDS;
 
@@ -439,6 +441,8 @@ fn check_renaming(
     let (brands, branded) =
         timings::pass("rewrite: defined_props", || defined_props::rewrite(modules));
     let modules = branded.as_deref().unwrap_or(modules);
+    let inits = timings::pass("rewrite: init_this", || init_this::rewrite(modules));
+    let modules = inits.as_deref().unwrap_or(modules);
     let copied = timings::pass("rewrite: param_copies", || param_copies::rewrite(modules));
     if let Some(c) = &copied {
         renamed.extend(c.renamed.iter().cloned());
@@ -673,7 +677,6 @@ fn check_renaming(
                 rewrite_diags(&mut cx);
             }
         }
-        // A round of the app's stage starts from std's unit, not fresh: it takes them too.
         rounds::assume(&mut cx, &assumed.borrow());
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
@@ -773,6 +776,7 @@ fn check_renaming(
             vec(globals),
             vec(accessors),
             vec(branded),
+            vec(inits),
             (
                 closures.as_ref().map(|c| c.modules.as_ptr()),
                 Box::new(closures),
