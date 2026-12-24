@@ -227,7 +227,11 @@ impl FnCx<'_, '_> {
         let (strict, written) = (op.is_strict(), op);
         let op = op.loose();
         match op {
-            B::And | B::Or => return self.logical(op, lhs, rhs, exp, want, span),
+            B::And => {
+                return self
+                    .with_shown_there(lhs, rhs, |s| s.logical(op, lhs, rhs, exp, want, span));
+            }
+            B::Or => return self.logical(op, lhs, rhs, exp, want, span),
             B::In => {
                 if let Some(h) = self.browser_global_in(lhs, rhs, span) {
                     return h;
@@ -462,6 +466,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         if op == B::Add && t == self.cx.ty.str_ {
+            let (l, r) = (self.missing_text(l), self.missing_text(r));
             return self.concat(l, r, span);
         }
         if matches!(op, B::Eq | B::NotEq) && !self.primitive_eq(t) {
@@ -474,6 +479,10 @@ impl FnCx<'_, '_> {
         if op == B::Div {
             return self.divide(l, r, t, span);
         }
+        let (l, r) = match self.missing_order(op, l, r, span) {
+            Ok(h) => return h,
+            Err(lr) => *lr,
+        };
         let ty = if is_comparison(op) {
             self.cx.ty.bool_
         } else {
