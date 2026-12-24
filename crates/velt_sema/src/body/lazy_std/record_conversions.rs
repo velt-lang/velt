@@ -102,7 +102,7 @@ fn takes_record(cx: &Ctx, d: DefId) -> bool {
 
 /// The key and value types of record type `t`, also of one with named members next to its index
 /// signature (`{ a?: X } & Record<string, unknown>`), which is that record once lowered.
-fn record_args(cx: &Ctx, t: TyId) -> Option<(TyId, TyId)> {
+pub(crate) fn record_args(cx: &Ctx, t: TyId) -> Option<(TyId, TyId)> {
     let t = cx.record_view(t).map_or(t, |(base, _)| base);
     cx.record_type_args(t)
 }

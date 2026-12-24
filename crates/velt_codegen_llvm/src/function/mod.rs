@@ -101,6 +101,8 @@ struct Emitter<'a> {
     wide_pointer_slots: bool,
     /// `Math.floor` & co. round through a conversion to `i64` (`Target::rounds_by_conversion`).
     rounds_by_conversion: bool,
+    /// `Math.min` and `Math.max` of `f32`s are one instruction (`Target::float_minimum`).
+    float_minimum: bool,
     /// What the SIMD helpers depend on of the target.
     simd: crate::simd::Arch,
     /// What the SIMD helpers may use of the target's CPUs (`Target::simd_caps`).
@@ -242,6 +244,7 @@ pub(crate) fn emit_function(
         dbg_suffix: String::new(),
         wide_pointer_slots: target.wide_pointer_slots(),
         rounds_by_conversion: target.rounds_by_conversion(),
+        float_minimum: target.float_minimum(),
         simd: crate::simd::Arch::of(target),
         simd_caps: target.simd_caps(),
         half_native: target.half_native(),
