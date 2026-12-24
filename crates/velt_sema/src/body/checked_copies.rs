@@ -24,6 +24,7 @@ use velt_syntax::ast;
 
 use super::narrow::Fact;
 use super::{FnCx, Want};
+use crate::any::Dynamic;
 use crate::hir::{self, ExprKind as H, LocalId, TyId};
 
 impl FnCx<'_, '_> {
@@ -53,6 +54,14 @@ impl FnCx<'_, '_> {
         // A `C | undefined` narrowed where a `C` is expected, `C` a type parameter.
         if exp.is_some_and(|t| t != raw && self.cx.ty.core(raw) == Some(t)) {
             return true;
+        }
+        // An `object` or a `Function` holds no nothing, nor a primitive member of a union.
+        let object = exp.filter(|&t| {
+            let d = self.cx.dynamic(t);
+            matches!(d, Some(Dynamic::Object | Dynamic::Function))
+        });
+        if let Some(t) = object {
+            return self.cx.dynamic(raw).is_none() && !self.fits_as_is(raw, t);
         }
         exp.is_some_and(|t| {
             self.cx.dynamic(t).is_none()

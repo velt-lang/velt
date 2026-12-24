@@ -85,13 +85,29 @@ impl FnCx<'_, '_> {
         let H::UnwrapSome(base, _) = &recv.kind else {
             return recv;
         };
-        if !matches!(base.kind, H::Local(..)) || self.resolve_method(recv.ty, name).is_some() {
+        if !matches!(base.kind, H::Local(..)) || self.member_named(recv.ty, name) {
             return recv;
         }
         let H::UnwrapSome(base, _) = recv.kind else {
             unreachable!("ICE: matched above")
         };
         *base
+    }
+
+    /// Does `t` have a method or a field `name`? A read-only array and a tuple have an array's
+    /// methods, and a union of arrays the methods they share.
+    fn member_named(&mut self, t: hir::TyId, name: &str) -> bool {
+        if self.cx.dynamic(t).is_some() || matches!(self.cx.ty.kind(t), TyKind::Tuple(_)) {
+            return true;
+        }
+        if let Some(members) = self.cx.union_members(t) {
+            return members.into_iter().all(|m| self.member_named(m, name));
+        }
+        let twin = self.cx.ty.mutable_twin(t);
+        self.resolve_method(twin, name).is_some()
+            || self.field_of(t, name).is_some()
+            || self.iface_field_of(t, name).is_some()
+            || self.cx.record_view_member(t, name).is_some()
     }
 
     /// Is field `name` of type `t` (and not a method of it) an optional function value?

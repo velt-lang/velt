@@ -1,0 +1,101 @@
+// check: no leaks
+// What a test or an assignment leaves of an optional value is used as itself: `map` is the one of a
+// read-only array, a tuple or the object, a field given a conditional is present, and an `object`
+// is what the test proved.
+interface Mapper {
+  map(n: number): number;
+}
+
+class Own {
+  map = (n: number): number => n * 2;
+  unwrap(): string {
+    return "own";
+  }
+}
+
+function lengths(ps: (readonly string[]) | undefined, qs: ReadonlyArray<number> | null): string {
+  if (ps && qs !== null) {
+    return ps.map((p) => p.length).join() + ":" + qs.map((q) => q + 1).join();
+  }
+  return "none";
+}
+
+function mapped(
+  o: { map: (n: number) => number } | undefined,
+  m: Mapper | null,
+  t: [number, string] | undefined,
+  r: (readonly [number, number]) | undefined,
+  u: string[] | (readonly number[]) | undefined,
+  k: Own | undefined,
+): string {
+  return [
+    o ? o.map(2) : "-",
+    m ? m.map(3) : "-",
+    t ? t.map((x) => x + "!").join("") : "-",
+    r ? r.map((x) => x + 1).join("") : "-",
+    u ? u.map((x) => 1).length : "-",
+    k ? k.map(4) + k.unwrap() : "-",
+  ].join(" ");
+}
+
+let top: (readonly string[]) | undefined;
+top = ["q"];
+if (top) {
+  console.log(top.map((x) => x + "?").join());
+}
+console.log(lengths(["a", "bc"], [1, 2]), lengths(undefined, []));
+console.log(mapped({ map: (n) => n + 1 }, { map: (n) => n }, [1, "a"], [1, 2], ["a"], new Own()));
+console.log(mapped(undefined, null, undefined, undefined, undefined, undefined));
+
+class Memo {
+  p: Promise<number> | null = null;
+  n?: number;
+  either?: number | string;
+  get(c: boolean): Promise<number> {
+    this.p = c ? Promise.resolve(1) : Promise.resolve(2);
+    return this.p;
+  }
+  size(c: string | undefined): number {
+    this.n = c === undefined ? 0 : c.length;
+    this.touch();
+    return this.n;
+  }
+  cleared(c: boolean): number | undefined {
+    this.n = c ? 1 : 2;
+    this.drop();
+    return this.n;
+  }
+  one(c: boolean): number | string {
+    this.either = c ? 1 : "a";
+    return this.either;
+  }
+  touch(): void {}
+  drop(): void {
+    this.n = undefined;
+  }
+}
+
+const memo = new Memo();
+console.log(await memo.get(true), await memo.get(false), memo.size("abc"), memo.size(undefined));
+console.log(memo.cleared(true), memo.one(true), memo.one(false));
+
+function claim(o: object): string {
+  return Object.keys(o).join("+");
+}
+
+type Init = {
+  locals?: Record<string, unknown>;
+  list: number[] | null;
+  o: string | { a: number } | null;
+};
+
+function claims(i: Init): string {
+  const a = i.locals ? claim(i.locals) : "-";
+  const b = i.list !== null && claim(i.list);
+  const c = i.o !== null && typeof i.o !== "string" ? claim(i.o) : "-";
+  return [a, b, c].join();
+}
+
+const locals = { x: 1 };
+console.log(claims({ locals, list: [1], o: { a: 1 } }), claims({ locals, list: null, o: "s" }));
+console.log(claims({ list: null, o: null }));

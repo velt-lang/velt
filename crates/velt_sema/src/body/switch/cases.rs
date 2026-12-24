@@ -356,7 +356,7 @@ impl FnCx<'_, '_> {
     }
 }
 
-pub(in crate::body) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
+pub(crate) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
     match &e.kind {
         ast::ExprKind::Paren(inner) => strip_parens(inner),
         _ => e,

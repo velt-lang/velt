@@ -15,7 +15,8 @@
 //!
 //! A literal under an `as const` outside an array (`{ t: "b" as const }`, `{ t: "b" } as const`,
 //! `const s = "b" as const`) goes the same way: a `string`, as an object of a `"b"` doesn't convert
-//! to one of a `string`, until a mismatch asks for the `"b"`.
+//! to one of a `string`, until a mismatch asks for the `"b"`. So does a class's field `kind = "b" as
+//! const`, which a member missing on a union of such classes asks for as well.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Diagnostics, Span};
@@ -129,6 +130,15 @@ impl Ctx<'_> {
         self.objects.kept_literals.asked.push(Ask {
             at: Some(at),
             literals: vec![],
+            inside: false,
+        });
+    }
+
+    /// Literals `v` that could keep their type are to keep it.
+    pub(crate) fn ask_literal(&mut self, v: LitValue) {
+        self.objects.kept_literals.asked.push(Ask {
+            at: None,
+            literals: vec![v],
             inside: false,
         });
     }
