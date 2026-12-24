@@ -381,6 +381,10 @@ fn adt_shape(cx: &mut Ctx, d: DefId) {
         fi.readonly |= value || decl.c_struct;
         push_field(cx, &mut fields, fi);
     }
+    if kind == AdtKind::Class {
+        let flags = super::set_flags::flags(cx, d, decl, &fields);
+        fields.extend(flags);
+    }
     let base = decl
         .extends
         .as_ref()
