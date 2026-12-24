@@ -455,12 +455,12 @@ impl FnLower<'_, '_> {
                             .op(),
                     )
                 }
-                (Job::AllTick, [cx, mark, settled]) => {
+                (Job::AllTick, [cx, place, settled]) => {
                     let cx = self.as_usize(cx.clone());
                     let c = hooks::sched_all_tick(
                         self,
                         ty::USize::arg(cx),
-                        ty::U64::arg(mark.clone()),
+                        ty::U64::arg(place.clone()),
                         ty::Bool::arg(settled.clone()),
                     );
                     Some(c.emit(self).op())
