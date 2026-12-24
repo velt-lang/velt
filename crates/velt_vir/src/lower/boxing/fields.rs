@@ -38,6 +38,7 @@ impl Boxing {
             any_applies
             set_fns
             any_promise_types
+            any_never_calls
             any_call_keys
             any_write_keys
             recursive
