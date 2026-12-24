@@ -265,21 +265,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if !list || self.cx.promise_error(pel).is_some() {
             return;
         }
-        let at = self.temp(Ty::Ptr);
-        self.assign(Place::local(at), Rvalue::Use(futs.clone()));
-        let k = self.temp(Ty::U64);
-        self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
-        self.count_loop(k, n.clone(), |lw, k| {
-            let skip = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, k, cint(8, Ty::U64)));
-            let at = Operand::Copy(Place::local(at));
-            let slot = lw.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, at, skip));
-            let slot = lw.operand_place(slot, Ty::Ptr);
-            let f = lw.rvalue_temp(
-                Ty::Ptr,
-                Rvalue::Use(Operand::Copy(proj(&slot, Proj::Deref(Ty::Ptr)))),
-            );
-            lw.start_kept(f, pel);
-        });
+        let drop = self.unclaimed_drop_fn(pel);
+        self.sched_job(Job::FutsStart, vec![futs.clone(), n.clone(), drop], None);
     }
 
     /// The combinator handles the rejections of the `n` promises at `futs` (element type

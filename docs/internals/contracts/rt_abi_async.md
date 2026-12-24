@@ -140,6 +140,9 @@ each polled until done, done-flags in the state): no allocation.
 
 `const p = f()` compiles to `p = f(args)` (the boxed constructor, `schedBox`) followed by
 `schedStart(p, result_drop)`. Direct `await f()` and `spawn(f())` never box or start.
+A `Promise.all` that cannot reject is boxed but not started where it is made; a combinator over
+promises of lists starts those of its inputs that are not (`schedStartJoins`), as Node queues
+each one's reaction.
 - Starting runs the state's poll right away (so `f` runs until its first suspension, like JS)
   and adds `p` to the **local set** of the task being polled. Every task root (`block_on`,
   `schedSpawn`, HTTP handler requests) first polls its woken local promises, then its own

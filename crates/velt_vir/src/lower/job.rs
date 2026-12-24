@@ -20,6 +20,8 @@ pub(super) enum Job {
     FutStart,
     /// [`Job::FutStart`], whose rejection nothing may handle yet.
     FutStartRejecting,
+    /// The lazy promises of a combinator's array started now.
+    FutsStart,
     /// A started promise nobody awaits any more runs on alone.
     FutDetach,
     /// A promise handed to another task.
@@ -67,6 +69,7 @@ impl Job {
             | Job::FutViews
             | Job::FutStart
             | Job::FutStartRejecting
+            | Job::FutsStart
             | Job::FutDetach
             | Job::FutTransfer
             | Job::FutsHandled
