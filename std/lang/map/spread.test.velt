@@ -69,6 +69,38 @@ describe("a map whose keys pile up", () => {
     expect([m.get("k7"), m.get("new"), m.size as i64]).toEqual([-7, 8, 5001]);
   });
 
+  it("does so with strings in a union, nullable or in any", () => {
+    const union = piling<string | i64, i64>();
+    const nullable = piling<string | null, i64>();
+    const dynamic = piling<unknown, i64>();
+    nullable.set(null, -1);
+    dynamic.set(null, -1);
+    for (let i: i64 = 0; i < 5000; i++) {
+      union.set(`k${i}`, i);
+      union.set(i, -i);
+      nullable.set(`k${i}`, i);
+      dynamic.set(`k${i}`, i);
+      dynamic.set(i as number, -i);
+    }
+    expect([union.secret, nullable.secret, dynamic.secret].includes(1)).toBe(false);
+    expect(displacement(union)).toBeLessThan(20);
+    expect(displacement(nullable)).toBeLessThan(20);
+    expect(displacement(dynamic)).toBeLessThan(20);
+    let found = 0;
+    for (let i: i64 = 0; i < 5000; i++) {
+      found += union.get(`k${i}`) == i && union.get(i) == -i ? 1 : 0;
+      found += nullable.get(`k${i}`) == i ? 1 : 0;
+      found += dynamic.get(`k${i}`) == i && dynamic.get(i as number) == -i ? 1 : 0;
+    }
+    expect(found).toBe(15000);
+    expect([nullable.get(null), dynamic.get(null)]).toEqual([-1, -1]);
+    expect([union.has("k5000"), nullable.has("k5000"), dynamic.has("k5000")]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
   it("does so with deleted entries, and with values that may be null", () => {
     const m = piling<i64, i64 | null>();
     for (let i: i64 = 0; i < 150; i++) {
@@ -168,6 +200,10 @@ describe("hashBySecret", () => {
       expect(utf8KeyHashBySecret(utf8Encode(s), secret)).toBe(strHashBySecret(s, secret));
       expect(strHashBySecret(s, secret) == strHashBySecret(s, secret + 2)).toBe(false);
     }
+    // A string is one key whatever type holds it.
+    expect(hashBySecret("a" as (string | number), secret)).toBe(strHashBySecret("a", secret));
+    expect(hashBySecret("a" as string | null, secret)).toBe(strHashBySecret("a", secret));
+    expect(hashBySecret("a" as unknown, secret)).toBe(strHashBySecret("a", secret));
     expect(hashBySecret(5 as i64, secret)).toBe(5 * secret);
     expect(hashBySecret(-0.0, secret)).toBe(0);
     expect(hashBySecret(2.5, secret)).toBe(hash(2.5) * secret);

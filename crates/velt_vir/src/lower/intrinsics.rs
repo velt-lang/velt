@@ -530,7 +530,7 @@ impl FnLower<'_, '_> {
             }
             (I::HoldsString, [a]) => {
                 let t = self.sub(a.ty);
-                let b = matches!(self.cx.kind(t), velt_sema::hir::TyKind::Str);
+                let b = self.may_be_string(t);
                 Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
             (I::HoldsDynamicOrClass, [a]) => {

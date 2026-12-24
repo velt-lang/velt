@@ -223,23 +223,6 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Where a map with the secret `secret` (a `U64`) places the key of type `ty` at `place`
-    /// (std/lang/map/spread.velt): a string by the hash made with the secret, as strings with one
-    /// hash can be chosen; any other key by its hash times the secret, which is odd.
-    pub(in crate::lower) fn hash_by_secret(
-        &mut self,
-        place: &Place,
-        ty: TyId,
-        secret: Operand,
-    ) -> Operand {
-        if matches!(self.cx.kind(ty), TyKind::Str) {
-            let a = self.addr(place.clone());
-            return self.str_hash_by_secret(a, secret);
-        }
-        let h = self.hash_value(place, ty);
-        self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, h, secret))
-    }
-
     /// The hash `h` of the interface value at `place` (of type `ty`, `data` its data pointer),
     /// or, holding a `struct` value, its content's hash: agreeing with same.rs
     /// `dyn_values_same`.

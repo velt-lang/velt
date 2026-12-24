@@ -449,7 +449,7 @@ impl FnLower<'_, '_> {
                 args,
             } => {
                 let t = self.sub(args.first()?.ty);
-                Some(matches!(self.cx.kind(t), velt_sema::hir::TyKind::Str))
+                Some(self.may_be_string(t))
             }
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsDynamicOrClass),

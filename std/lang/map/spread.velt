@@ -5,13 +5,15 @@
 // keys (a client whose JSON or form a server reads) can therefore choose ones that have one home, or
 // homes in a row, and make each insertion walk or move all of them. So a map looks at how long its runs
 // of taken slots get. Past what a map with other keys hardly ever sees, it draws a secret from the OS
-// and places its keys again by it, and all later ones: strings by another hash made with the secret, any
-// other key by its hash times the secret, which gives any two different hashes one home for few of all
+// and places its keys again by it, and all later ones: strings (also in a map whose keys are of a union
+// or `any`) by another hash made with the secret, any other key by its hash times the secret, which gives any two different hashes one home for few of all
 // secrets. No program draws a secret that has no such map.
 //
 // Looking at each insertion would cost a tenth of its time, so a map looks at one of its newest keys
 // every `LOOK_EVERY` entries: until then, too few pile up to matter. One with objects as keys doesn't
 // look, as nobody can choose where an object is.
+//
+// Keys chosen to stay just under the limit cost each operation about six times what others do.
 //
 // A tuple, a `struct` value or a bigint has a hash made of its parts', which may be the same for
 // different keys: such keys stay together whatever the secret.
@@ -46,7 +48,7 @@ export const ONE_SPREAD: u64 = 0x100000000000000;
 
 /**
  * The scrambled hash `key` is placed by in `m`: what the operations look it up by (its hash times the
- * map's factor), but for a string in a map with a secret, whose `lookup` sees to that.
+ * map's factor), but for keys that may be strings in a map with a secret, whose `lookup` sees to that.
  */
 export function mapPlace<K, V>(m: Map<K, V>, key: K): u64 {
   if (m.shift >= SPREAD) {
@@ -65,7 +67,7 @@ export function textBySecret<K>(key: K, secret: u64): u64 {
 }
 
 /**
- * Sees to a string key just put in slot `at`, when the map has a secret or it is time to look. With a
+ * Sees to a key that may be a string, just put in slot `at`, when the map has a secret or it is time to look. With a
  * secret, it marks the slot with the place the key has by it: `mapAppend` has the one by the known
  * hash. When a run is too long, the map draws a secret (another one).
  */
@@ -117,7 +119,7 @@ function runTooLong(slots: readonly u64[], p: u64, shift: u64, edits: u64): bool
 }
 
 /**
- * `mapWatch` for keys that are no strings, when it is time to look: places the keys again by a secret
+ * `mapWatch` for keys that can be no strings, when it is time to look: places the keys again by a secret
  * when a run is too long, and returns it, else 0. `secret`: what they are placed by now. It takes the
  * map's parts, not the map: one no call is given can stay in registers.
  */

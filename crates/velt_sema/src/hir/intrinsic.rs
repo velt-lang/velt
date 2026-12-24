@@ -246,8 +246,8 @@ pub enum Intrinsic {
     /// instantiated with `any`, `unknown` or `object`? The probe is not evaluated. The condition of
     /// the `if` that writes a `T` value's text (hir_encodings.md "Text of a type parameter").
     HoldsDynamic,
-    /// `(probe: borrow T) -> bool`, whether `T` is `string` (`holdsString`): a constant per
-    /// instantiation, as `HoldsDynamic`.
+    /// `(probe: borrow T) -> bool`, whether a `T` may be a string (`holdsString`): it is `string`,
+    /// a union with it or a dynamic type. A constant per instantiation, as `HoldsDynamic`.
     HoldsString,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, `HoldsDynamic` or `T` a class: the
     /// condition of the text of a `T` value in a string `+`, which asks a class instance for its
