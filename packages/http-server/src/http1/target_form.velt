@@ -11,9 +11,8 @@ const SLASH: u8 = 47;
 const QUESTION: u8 = 63;
 
 /**
- * Where the host in the target of `req` starts, for a target that does not start with `/`: past
- * `http://` or `https://`, at the start for CONNECT, or -1 for `OPTIONS *`. Throws `BadRequest`
- * for any other target.
+ * Where the host in the target of `req` starts: past `http://` or `https://`, at the start for
+ * CONNECT, or -1 for a path and `OPTIONS *`. Throws `BadRequest` for any other target.
  */
 export function authorityStart(req: Head): i64 {
   const b = req.buf;
@@ -21,6 +20,9 @@ export function authorityStart(req: Head): i64 {
   const end = req.targetEnd;
   if (b.utf8Equals("CONNECT", req.methodStart, req.methodEnd)) {
     return start;
+  }
+  if (b[start] == SLASH) {
+    return -1;
   }
   if (b.utf8Equals("*", start, end) && b.utf8Equals("OPTIONS", req.methodStart, req.methodEnd)) {
     return -1;
@@ -50,4 +52,13 @@ export function authorityEnd(b: u8[], start: i64, end: i64): i64 {
     throw new BadRequest(400);
   }
   return i;
+}
+
+/** Whether the host `b[start..end)` ends in a port (`host:443`), as a CONNECT's must. */
+export function hasPort(b: u8[], start: i64, end: i64): bool {
+  let i = end;
+  while (i > start && b[i - 1] >= 48 && b[i - 1] <= 57) {
+    i--;
+  }
+  return i < end && i > start + 1 && b[i - 1] == 58;
 }

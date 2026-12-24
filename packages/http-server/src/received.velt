@@ -86,7 +86,10 @@ export class Received implements RequestSource, Peer {
     if (req instanceof Http1Request) {
       return req.absoluteUrl(this.secure);
     }
-    const host = req.header("host") ?? "localhost";
+    // Without a host, or with an empty one, after which a parser would take the path's first
+    // segment for it.
+    const named = req.header("host") ?? "";
+    const host = named == "" ? "localhost" : named;
     // `*` and a CONNECT's authority have no path.
     const target = req.target();
     return (this.secure ? "https://" : "http://") + host + (target.startsWith("/") ? target : "/");

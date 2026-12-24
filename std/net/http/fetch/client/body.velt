@@ -19,6 +19,7 @@ import {
   BODY_NONE,
   malformed,
 } from "velt/net/http/fetch/client/head";
+import { areExtensions } from "velt/net/http/fetch/client/chunk_extensions";
 import { plainText } from "velt/net/http/fetch/client/head_chars";
 import { setBytes } from "velt/lang/bytes/copy";
 
@@ -310,7 +311,7 @@ export class BodyReader {
   }
 }
 
-/** The hex size of a chunk-size line `buf[s..e]` (extensions after `;` ignored), or -1. */
+/** The hex size of a chunk-size line `buf[s..e]` (extensions ignored), or -1. */
 function chunkSize(buf: u8[], s: i64, e: i64): i64 {
   let n: i64 = 0;
   let digits: i64 = 0;
@@ -335,16 +336,5 @@ function chunkSize(buf: u8[], s: i64, e: i64): i64 {
   if (digits == 0) {
     return -1;
   }
-  // What may follow the digits: whitespace and extensions, which hold no control characters.
-  while (i < e) {
-    const c = buf[i];
-    if (c == 59) {
-      return plainText(buf, i, e) ? n : -1;
-    }
-    if (c != 32 && c != 9) {
-      return -1;
-    }
-    i += 1;
-  }
-  return n;
+  return i == e || areExtensions(buf, i, e) ? n : -1;
 }

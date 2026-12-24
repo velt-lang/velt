@@ -133,7 +133,7 @@ export function parseHead(buf: u8[], from: i64, to: i64, method: string): Head t
     }
     status = status * 10 + d - 48;
   }
-  if (status < 100) {
+  if (status < 100 || (e > from + 12 && buf[from + 12] != 32)) {
     throw malformed("status code");
   }
   h.status = status;

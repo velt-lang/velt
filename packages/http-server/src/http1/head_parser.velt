@@ -15,7 +15,7 @@ import { isAuthorityByte, isTchar } from "../fields";
 import { BODY_BUFFERED, BODY_CHUNKED, BODY_LENGTH, BODY_NONE, Head } from "./head";
 import { setBytes } from "../bytes";
 import { hostRunEnd, wordEnd } from "./byte_runs";
-import { authorityEnd, authorityStart } from "./target_form";
+import { authorityEnd, authorityStart, hasPort } from "./target_form";
 
 const CR: u8 = 13;
 const LF: u8 = 10;
@@ -119,12 +119,12 @@ export class HeadParser {
     }
     p++;
     req.targetStart = p;
-    // Visible characters (and bytes past ASCII): it ends at the first control, space, DEL or `#`
-    // (a target has no fragment), 16 bytes at a time; the path at the first `?` before that.
+    // Visible ASCII: it ends at the first other byte or `#` (a target has no fragment), 16 bytes
+    // at a time; the path at the first `?` before that.
     req.pathEnd = -1;
     while (true) {
       const v = u8x16.load(b, p as usize);
-      const stop = v.le(this.space).or(v.eq(this.del)).or(v.eq(this.hash));
+      const stop = v.le(this.space).or(v.ge(this.del)).or(v.eq(this.hash));
       const query = v.eq(this.question);
       if (req.pathEnd < 0 && query.any()) {
         const q = query.first() as i64;
@@ -149,17 +149,20 @@ export class HeadParser {
     req.pathStart = req.targetStart;
     let hostStart: i64 = -1;
     let hostEnd: i64 = -1;
-    if (b[req.targetStart] != 47) {
+    // `C`: CONNECT, which has no path.
+    if (b[req.targetStart] != 47 || b[req.methodStart] == 67) {
       hostStart = authorityStart(req);
       if (hostStart >= 0) {
         hostEnd = authorityEnd(b, hostStart, req.targetEnd);
         if (hostStart > req.targetStart) {
           req.pathStart = hostEnd;
-        } else if (hostEnd != req.targetEnd) {
+        } else if (hostEnd != req.targetEnd || !hasPort(b, hostStart, hostEnd)) {
           throw new BadRequest(400);
         }
       }
     }
+    req.hostStart = hostStart;
+    req.hostEnd = hostEnd;
     p++;
     // Exactly `HTTP/1.0` or `HTTP/1.1`.
     if (
@@ -356,12 +359,19 @@ export class HeadParser {
   private transferCodings(b: u8[], start: i64, end: i64, te: i64): i64 {
     // A header without codings still counts: it is refused for not ending in `chunked`.
     let state = te | TE_SEEN;
+    if (start == end && (te & TE_LAST_CHUNKED) != 0) {
+      throw new BadRequest(400);
+    }
     let at = start;
     while (at < end) {
       at = this.element(b, at, end);
       const s = this.elementStart;
       const n = this.elementEnd - s;
       if (n == 0) {
+        // `chunked,` is a list, but one other readers may not find `chunked` last in.
+        if ((state & TE_LAST_CHUNKED) != 0) {
+          throw new BadRequest(400);
+        }
         continue;
       }
       if (n == 7 && this.nameIs(b, s, n, this.chunked)) {

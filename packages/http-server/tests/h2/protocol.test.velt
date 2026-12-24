@@ -147,6 +147,23 @@ describe("HTTP/2 connection rules", () => {
       c.headers(id, f.concat(["host", host]), true);
       id += 2;
     }
+    // A `host` other than the `:authority`, an empty one beside it, two of them; `*` for a method
+    // other than OPTIONS; bytes past ASCII in a path; a CONNECT to no port.
+    const x = [":method", "GET", ":scheme", "http", ":path", "/", ":authority", "x"];
+    const alone = [":method", "GET", ":scheme", "http", ":path", "/", "host", "x"];
+    for (const f of [
+      x.concat(["host", "y"]),
+      x.concat(["host", "x:1"]),
+      x.concat(["host", ""]),
+      x.concat(["host", "x", "host", "x"]),
+      alone.concat(["host", "y"]),
+      [":method", "GET", ":scheme", "http", ":path", "*", ":authority", "x"],
+      [":method", "GET", ":scheme", "http", ":path", "/é", ":authority", "x"],
+      [":method", "CONNECT", ":authority", "x"],
+    ]) {
+      c.headers(id, f, true);
+      id += 2;
+    }
     // Still served: a method of tchars, a path with `%`, `?`, `'`, an IPv6 authority and port.
     const good = [":method", "M-1!", ":scheme", "http", ":path", "/a%20b?c='d'&e"];
     c.headers(id, good.concat([":authority", "[::1]:8080"]), true);

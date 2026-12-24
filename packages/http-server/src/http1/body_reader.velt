@@ -229,7 +229,7 @@ export class BodyReader {
   }
 
   /// The chunk size on the line ending at `lf` (its CR at `lf - 1`): hex digits, then only
-  /// whitespace and `;` extensions (http1/chunk_line.velt; skipped).
+  /// `;` extensions (http1/chunk_line.velt; skipped).
   private chunkSize(lf: i64): i64 {
     const p = this.parser;
     const last = lf - 1;
