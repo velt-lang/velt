@@ -42,6 +42,10 @@ export struct Limits {
   /// How long a client may take nothing of what was written (`writeTimeout`; 0: no limit).
   writeMs: number;
   maxHeaders: i64;
+  /// The most connections open at once (`maxConnections`; 0: no limit), and how many are, counted
+  /// only with a limit.
+  maxOpen: i64;
+  open: shared<i64>;
   webSockets: WebSocketKeepAlive | null;
   /// The server's head parts and byte classes, read in place by all its connections on every
   /// worker (`shared`: one copy, not one per connection task).

@@ -1,0 +1,26 @@
+// http-server (internal): `maxConnections`, the most connections a server has open at once.
+
+import { TcpStream } from "velt/net";
+import { Limits } from "./http1/connection";
+
+/**
+ * Whether the server may serve `conn`, just accepted: with as many open as `maxConnections` says it
+ * is closed, as Node does. A connection that may is counted until `counted` ends.
+ */
+export function admitted(conn: TcpStream, limits: Limits): bool {
+  if (limits.maxOpen == 0 || limits.open.add(1) <= limits.maxOpen) {
+    return true;
+  }
+  limits.open.add(-1);
+  conn.close();
+  return false;
+}
+
+/** `served`, the task of a connection `admitted` counted, which ends with it. */
+export async function counted(served: Promise<void>, open: shared<i64>): Promise<void> {
+  try {
+    await served;
+  } finally {
+    open.add(-1);
+  }
+}

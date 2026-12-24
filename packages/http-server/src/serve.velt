@@ -151,6 +151,8 @@ async function serveOn<E>(
       requestMs: timeLimit(opts.requestTimeout, REQUEST_MS) as i64,
       writeMs: timeLimit(opts.writeTimeout, WRITE_MS),
       maxHeaders: maxHeaders,
+      maxOpen: (opts.maxConnections ?? 0) as i64,
+      open: shared(0),
       webSockets: webSockets,
       parts: shared(new HeadParts()),
       classes: shared(byteClasses()),
