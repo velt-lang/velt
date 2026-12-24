@@ -114,7 +114,7 @@ impl FnLower<'_, '_> {
                 let other = self.new_block();
                 self.branch(own, yes, other);
                 self.switch_to(other);
-                if ask != Fits::Own {
+                if ask != Fits::Own && !self.when_members_fit(vp, t, yes) {
                     self.when_converts(vp, t, yes);
                 }
             }
