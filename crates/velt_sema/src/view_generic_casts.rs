@@ -110,6 +110,70 @@ impl Ctx<'_> {
         false
     }
 
+    /// The pairs of `sources` and the members of the unions the program casts dynamic values to
+    /// (`Views::members`) whose copy it could tell from the object: by a write to either or to an
+    /// object within, by a look at the member ([`Self::looked_at`]), or by code of the object's own
+    /// ([`Self::runs_own_code`]). A program that only reads the fields of plain objects copies
+    /// them, which costs less.
+    pub(crate) fn member_pairs(&mut self, sources: &[TyId]) -> Vec<(TyId, TyId)> {
+        let views = &self.object_impls.views;
+        if views.members.is_empty() {
+            return vec![];
+        }
+        let (members, looked) = (views.members.clone(), views.looked.clone());
+        let writes: Vec<_> = (views.writes.iter())
+            .map(|(at, name, _)| (*at, name.clone()))
+            .collect();
+        let mut out = vec![];
+        for t in members {
+            if self.declared_by_std(t) {
+                continue;
+            }
+            let told =
+                looked.contains(&t) || self.runs_own_code(t) || self.holds_written(t, &writes);
+            for &s in sources {
+                if s != t && (told || self.runs_own_code(s) || self.holds_written(s, &writes)) {
+                    out.push((s, t));
+                }
+            }
+        }
+        out
+    }
+
+    /// Has an object of type `t`, or one within it, code of its own: a class instance's methods and
+    /// accessors, a literal's accessors, an interface's, a function in a field? What it writes through `this`, and
+    /// what an accessor answers, a copy doesn't show.
+    fn runs_own_code(&mut self, t: TyId) -> bool {
+        let mut is = |cx: &mut Ctx, x: TyId| {
+            cx.literal_struct(x)
+                || cx.class_of(x).is_some()
+                || match cx.ty.kind(x) {
+                    TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+                    // An interface's value: a literal with accessors within another is one.
+                    TyKind::Dyn(..) => cx.dynamic(x).is_none(),
+                    _ => false,
+                }
+        };
+        holds_by(self, t, &mut is, &mut FxHashSet::default())
+    }
+
+    /// Does the program look at a value that may hold an object of type `t` other than by reading
+    /// its fields: an identity test, or a look at the whole object (`JSON.stringify`, a spread, a
+    /// conversion to `any`), which has the fields its type lacks? `seen`: the looks
+    /// (`object_copies::Copies::seen`).
+    pub(crate) fn looked_at(&mut self, t: TyId, seen: &[(TyId, Span, Seen)]) -> bool {
+        let mut types: Vec<TyId> = (seen.iter())
+            .filter(|(_, _, how)| !matches!(how, Seen::FromDynamic))
+            .map(|(x, ..)| *x)
+            .collect();
+        types.sort_unstable_by_key(|x| x.0);
+        types.dedup();
+        let mut is = |cx: &mut Ctx, x: TyId| cx.either(x, t, t);
+        (types.into_iter()).any(|x| {
+            self.has_type_params(x) || holds_by(self, x, &mut is, &mut FxHashSet::default())
+        })
+    }
+
     /// Is `t` the type `from` or `to`, once lowered?
     fn either(&mut self, t: TyId, from: TyId, to: TyId) -> bool {
         let t = self.core_of(t);

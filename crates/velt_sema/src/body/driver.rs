@@ -167,8 +167,10 @@ fn field_init(
     fcx.owner = Some(d);
     fcx.fn_name = fn_name;
     let site = fcx.cx.decl_site(at, ty);
-    let h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
-    (h, std::mem::take(&mut fcx.f.uncaught))
+    let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
+    let throws = std::mem::take(&mut fcx.f.uncaught);
+    super::detached_closures::make_apart(cx, &mut h, names.len());
+    (h, throws)
 }
 
 /// Check a module-level constant (on first use or in declaration order).
@@ -497,10 +499,16 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
             break;
         }
         mark.rollback_own(cx);
-        if inferred && !recursive {
+        // A `catch` that takes an error may give the result another type (`late_returns`), which
+        // a call of the function in its own body has too.
+        let result = inferred && (late || !recursive);
+        if result {
             cx.fn_info_mut(def).ret_source = RetSource::Body;
         }
         fndef = check_body(cx, def, src);
+        if result && recursive && recursion::needs_second_pass(cx, def, &mark) {
+            fndef = check_body(cx, def, src);
+        }
     }
     literal_locals::finish(cx, def, mark.lens().diags());
     if copy_of.is_some() {
