@@ -303,6 +303,57 @@ impl<'h> Cx<'h> {
         ice("union variant not in its canonical union")
     }
 
+    /// Does anonymous def `d` reach itself through the fields of object types
+    /// (`interface List<T> { tail?: List<T> }`, #376)? Its instances stay as they are, as in
+    /// sema (velt_sema `anon.rs`): canonicalizing one would canonicalize its own fields without
+    /// end.
+    pub(super) fn reaches_itself(&mut self, d: DefId) -> bool {
+        if let Some(&r) = self.anon.recursive.get(&d) {
+            return r;
+        }
+        let hir = self.hir;
+        let fields = |x: DefId| match hir.def(x) {
+            hir::Def::Adt(a) if a.kind == AdtKind::Anon => a.fields.iter().map(|f| f.ty).collect(),
+            hir::Def::Enum(e) if e.is_union => e.variants.iter().map(|v| v.payload[0]).collect(),
+            _ => vec![],
+        };
+        let mut seen = FxHashSet::default();
+        let mut stack: Vec<TyId> = fields(d);
+        let mut found = false;
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match self.kind(t) {
+                TyKind::Adt(x, _) if x == d => {
+                    found = true;
+                    break;
+                }
+                TyKind::Adt(x, args) | TyKind::Dyn(x, args) => {
+                    stack.extend(fields(x));
+                    stack.extend(args);
+                }
+                TyKind::Tuple(es) | TyKind::Op(_, es) => stack.extend(es),
+                TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => stack.push(e),
+                TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
+                    stack.extend([a, b]);
+                }
+                TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    ..
+                } => {
+                    stack.extend(params);
+                    stack.extend([ret, throws]);
+                }
+                _ => {}
+            }
+        }
+        self.anon.recursive.insert(d, found);
+        found
+    }
+
     /// Sema's anonymous def with exactly these (concrete) fields, if lowering sees one.
     fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
         self.hir.anon_shapes.get(key).copied()
@@ -720,7 +771,7 @@ pub(super) struct AnonShapes {
     /// The same for unions, by sorted member list.
     union_reps: FxHashMap<Vec<TyId>, TyId>,
     /// Anonymous defs that reach themselves through fields (`Cx::reaches_itself`).
-    pub(super) recursive: FxHashMap<DefId, bool>,
+    recursive: FxHashMap<DefId, bool>,
     /// The generic instances that reach themselves, by shape (`Cx::recursive_shape`).
     pub(super) recursive_shapes: FxHashMap<Vec<ShapeField>, TyId>,
     /// `hir::Program::type_ops` by canonical arguments (`Cx::reduce_op`), built on first miss.
