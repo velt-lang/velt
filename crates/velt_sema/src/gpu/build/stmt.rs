@@ -4,7 +4,6 @@
 use velt_common::{Applicability, Diagnostic, Fix, Span};
 
 use super::shared::{is_made_update, update_of, Does};
-use super::vectors::{loaded, stored};
 use super::{Builder, Reported, Slot, Target, Val, R};
 use crate::gpu::ir::{self, Array, BinOp, Case, Expr, Lit, Loop, Place, Stmt, StmtKind, Ty, UnOp};
 use crate::hir::{self, ExprKind as H, FloatTy, PatKind, StmtKind as S, TyKind};
@@ -329,7 +328,7 @@ impl Builder<'_, '_> {
                     self.emit(StmtKind::Assign(place, Some(op), by));
                     return Ok(());
                 }
-                let e = stored(&place, v);
+                let e = self.stored(&place, v);
                 self.emit(StmtKind::Assign(place, None, e));
                 Ok(())
             }
@@ -428,7 +427,10 @@ impl Builder<'_, '_> {
             let ty = s.expr_ty(&e);
             Val {
                 ty,
-                e: loaded(ty, e),
+                e: match place {
+                    Place::Elem(..) => s.element(ty, e),
+                    Place::Var(_) => e,
+                },
                 known: None,
             }
         };
@@ -451,7 +453,7 @@ impl Builder<'_, '_> {
                 StmtKind::Assign(place, Some(op), *b)
             }
             e => {
-                let e = stored(&place, Val { e, ..new });
+                let e = self.stored(&place, Val { e, ..new });
                 StmtKind::Assign(place, None, e)
             }
         };
@@ -546,7 +548,7 @@ impl Builder<'_, '_> {
         let ty = self.ty(local.ty, "goes over elements, each of which", binding.span)?;
         let x = self.var(&local.name, ty, local.mutable, None);
         self.f.slots.insert(l, Slot::Var(x));
-        let elem = loaded(ty, Expr::Elem(array, Box::new(Expr::Var(k))));
+        let elem = self.element(ty, Expr::Elem(array, Box::new(Expr::Var(k))));
         self.touch(array, &Expr::Var(k), Does::Read, iter.span);
         self.f.targets.push(Target {
             label,

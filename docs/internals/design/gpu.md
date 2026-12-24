@@ -228,9 +228,7 @@ function lit(scale: f32, camera: Camera, near: bool): f32 { … }
 
 `size` is 24, and `members` has a line for each of the six. `param.type.fields` says where the
 fields lie from the struct's start. A `bool` in such a struct is an error where `gpuCode` is called
-for the function: its byte would not be the block's `u32`. A `Mat4f` (below, not yet implemented)
-fits in the same way: `gpuBlock` can begin it at a multiple of 16 and write four numbers in a row as
-one `vec4<f32>` member, which has the same bytes and is read as cheaply as a `mat4x4<f32>`.
+for the function: its byte would not be the block's `u32`.
 
 **The index** is a `u32` parameter marked `@index` (`GpuParam.index`): the number of the run, from
 0, which the graphics card gives. The compiler can't tell it from another `u32`, and a library that
@@ -473,7 +471,7 @@ says where each field lies, by its name in Velt.
 Not yet: a struct as the result of the function `gpuCode` is called with, a table of the module, and
 compared as a whole.
 
-### Vectors
+### Vectors and matrices
 
 `Vec2f`, `Vec3f` and `Vec4f` of velt/gpu are `struct`s of `f32`, called `x`, `y`, `z` and `w`:
 
@@ -499,6 +497,9 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
 - **In memory** they are their numbers, 8, 12 and 16 bytes aligned to 4, in an array and in another
   struct. WGSL aligns its own vectors to 8 and 16. Nothing is padded for that where a program would
   see it.
+- **`Mat3f` and `Mat4f`** are `struct`s of their columns, `c0`, `c1` and so on, each a `Vec3f` or a
+  `Vec4f`: 36 and 64 bytes. `m * v` and `m * n`, `transpose()`, `Mat4f.identity()`, and
+  `mat4f(c0, c1, c2, c3)` to make one.
 - **`normalize` of a zero vector** is `NaN` in each part on the processor, and undefined there.
 - **`clamp` with `low` above `high`** gives `high`.
 
@@ -547,10 +548,23 @@ fn step_zk092m(wind: vec3<f32>, dt: f32, i: u32) {
 }
 ```
 
+**A `Vec4f` or `Mat4f` at a multiple of 16** in a struct whose size is one too, and one that is an
+element of an array by itself, lies there just as WGSL's own does. So it is a `vec4<f32>` or
+`mat4x4<f32>` there, read at once; with the numbers of a matrix, each vertex of an object would read
+16. A struct that holds one so begins at a multiple of 16 itself: where a larger one has it at another
+place, it is a struct of its numbers there (`Item_numbers_…`, `load_Item_…`). The bytes are Velt's in
+every case, and nothing of it shows in the program.
+
+| Field at | In a struct of | `Vec3f` | `Vec4f` | `Mat4f` |
+|---|---|---|---|---|
+| 0, 16, 32, … | 16, 32, 48, … bytes | `velt_vec3f` | `vec4<f32>` | `mat4x4<f32>` |
+| elsewhere, or | another size | `velt_vec3f` | `velt_vec4f` | `velt_mat4f` |
+
 One part, `b.at.x`, is read without making the vector. `GpuType.name` is `vec3<f32>` and `stored`
 `velt_vec3f`, with the fields `x`, `y` and `z`; these items have no tag, as their text is the same in
 every program. In the uniform block a vector is its numbers, too, and `gpuBlock` gives
-`vec3<f32>(…)` for one. A function may return a vector, a colour.
+`vec3<f32>(…)` for one. A value that holds a `vec4<f32>` has `align` 16 and begins at a multiple of it
+in the block, where that is one member. A function may return a vector, a colour.
 
 | | Text |
 |---|---|
@@ -842,7 +856,8 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 These extend the design without changing it:
 
-- **Matrices**, and a `Vec4f` at a multiple of 16 as `vec4<f32>` in memory, too.
+- **Vectors of whole numbers**, comparisons of vectors that give a mask, and `any`, `all` and a
+  choice by one.
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
 - **Textures and samplers** as further kinds of parameters, and what a pixel function returns.

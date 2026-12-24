@@ -11,14 +11,15 @@ export struct GpuType {
    */
   name: string;
   /**
-   * The type it has in a buffer or a struct: `"u32"` for a `bool`, for a vector the struct of its
-   * numbers, `"velt_vec3f"`, `"atomic<u32>"` or `"atomic<i32>"` for the elements of an array that
-   * several runs add to, else `name`.
+   * The type it has in a buffer or a struct: `"u32"` for a `bool`, for a vector or matrix the struct
+   * of its numbers, `"velt_vec3f"`, where its own would lie otherwise than in Velt's memory,
+   * `"atomic<u32>"` or `"atomic<i32>"` for the elements of an array that several runs add to, else
+   * `name`.
    */
   stored: string;
   /** The bytes of a `stored`. */
   size: i64;
-  /** What its place in a buffer is a multiple of. */
+  /** What its place in a buffer is a multiple of: 4, or 16 for one that holds a `vec4<f32>`. */
   align: i64;
   /** The bytes from one element of an array to the next. */
   stride: i64;
@@ -68,6 +69,7 @@ function structOf(words: string[], at: i64): Read {
   const fields: GpuField[] = [];
   let next = at + 3;
   let size: i64 = 0;
+  let align: i64 = words[at + 1] == "vec4<f32>" ? 16 : 4;
   for (let k = 0; k < count; k++) {
     const name = words[next];
     const isNumber = ["f32", "i32", "u32"].includes(words[next + 1]);
@@ -75,6 +77,9 @@ function structOf(words: string[], at: i64): Read {
       isNumber ? { type: numberType(words[next + 1]), next: next + 2 } : structOf(words, next + 1);
     fields.push({ name, type: read.type, offset: size, memoryOffset: size });
     size += read.type.size;
+    if (read.type.align > align) {
+      align = read.type.align;
+    }
     next = read.next;
   }
   const name = words[at];
@@ -82,7 +87,7 @@ function structOf(words: string[], at: i64): Read {
     name,
     stored: words[at + 1],
     size,
-    align: 4,
+    align,
     stride: size,
     sameInMemory: true,
     fields,

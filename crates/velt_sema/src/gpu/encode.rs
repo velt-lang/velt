@@ -103,6 +103,9 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         let text = names::print(program, &Wgsl, i, names);
         let name = match i {
             // The name in the text is the only one there is.
+            Item::Memory(Ty::Struct(s))
+            | Item::Load(Ty::Struct(s))
+            | Item::Store(Ty::Struct(s)) => &program.structs[s.0].name,
             Item::Memory(_) | Item::Load(_) | Item::Store(_) => &names.item(i),
             Item::Struct(s) => &program.structs[s.0].name,
             Item::Const(c) => &program.consts[c.0].name,
@@ -128,6 +131,8 @@ fn ty_name(t: Ty) -> &'static str {
         Ty::Vec(2) => "vec2<f32>",
         Ty::Vec(3) => "vec3<f32>",
         Ty::Vec(_) => "vec4<f32>",
+        Ty::Mat(3) => "mat3x3<f32>",
+        Ty::Mat(_) => "mat4x4<f32>",
     }
 }
 
@@ -136,27 +141,45 @@ fn ty_name(t: Ty) -> &'static str {
 const WORD: char = '\u{2}';
 
 fn ty_text(t: Ty, program: &Program, names: &ProgramNames) -> String {
-    let s = match t {
-        Ty::Struct(s) => s,
-        // As a struct, with the name it has in memory before the number of its fields.
-        Ty::Vec(n) => {
-            let fields = ["x", "y", "z", "w"].iter().take(n.into());
-            let fields: String = fields.map(|f| format!("{WORD}{f}{WORD}f32")).collect();
-            let memory = names.item(Item::Memory(n));
-            return format!("{}{WORD}{memory}{WORD}{n}{fields}", ty_name(t));
-        }
-        _ => return ty_name(t).into(),
-    };
-    let fields = &program.structs[s.0].fields;
-    let name = names.item(Item::Struct(s));
-    let mut out = format!("{name}{WORD}{name}{WORD}{}", fields.len());
-    for (name, t) in fields {
-        out.push(WORD);
-        out.push_str(name);
-        out.push(WORD);
-        out.push_str(&ty_text(*t, program, names));
-    }
+    let mut out = String::new();
+    describe(t, program.in_buffer(t), program, names, &mut out);
     out
+}
+
+/// Adds the words of `t`, which lies in memory as its `numbers` or as it is.
+fn describe(t: Ty, numbers: bool, program: &Program, names: &ProgramNames, out: &mut String) {
+    let own = match t {
+        Ty::Struct(s) => names.item(Item::Struct(s)),
+        _ => ty_name(t).into(),
+    };
+    out.push_str(&own);
+    let fields: Vec<(&str, Ty, bool)> = match t {
+        Ty::Struct(s) => {
+            let s = &program.structs[s.0];
+            let fields = s.fields.iter().zip(&s.numbers);
+            // The numbers of a struct are its fields' numbers.
+            let held = |t: Ty, held: bool| held || numbers && program.has_numbers(t);
+            (fields.map(|((name, t), h)| (name.as_str(), *t, held(*t, *h)))).collect()
+        }
+        Ty::Mat(n) => {
+            let columns = ["c0", "c1", "c2", "c3"].into_iter().take(n.into());
+            columns.map(|f| (f, Ty::Vec(n), numbers)).collect()
+        }
+        Ty::Vec(n) => {
+            let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
+            parts.map(|f| (f, Ty::F32, false)).collect()
+        }
+        _ => return,
+    };
+    let lies = match numbers {
+        true => names.item(Item::Memory(t)),
+        false => own,
+    };
+    out.push_str(&format!("{WORD}{lies}{WORD}{}", fields.len()));
+    for (name, t, numbers) in fields {
+        out.push_str(&format!("{WORD}{name}{WORD}"));
+        describe(t, numbers, program, names, out);
+    }
 }
 
 /// Puts what the calls of `gpuCode` give into the calls of `gpuCodeOf` (`made`) that stand for
