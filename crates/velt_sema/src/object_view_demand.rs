@@ -220,13 +220,18 @@ impl Ctx<'_> {
     /// Does an object of type `t`, or one within it, have a field one of `writes` names, of an
     /// object of its type, through an interface or through `any`?
     pub(crate) fn holds_written(&mut self, t: TyId, writes: &[(Option<TyId>, String)]) -> bool {
-        let mut is = |cx: &mut Ctx, x: TyId| {
-            writes.iter().any(|(at, name)| match at {
-                Some(a) => related(cx, *a, x),
-                None => cx.is_object_type(x) && (name.is_empty() || cx.has_field(x, name)),
-            })
-        };
+        let mut is =
+            |cx: &mut Ctx, x: TyId| writes.iter().any(|(at, name)| cx.written_at(x, *at, name));
         !writes.is_empty() && holds_by(self, t, &mut is, &mut FxHashSet::default())
+    }
+
+    /// Does an object of type `x` itself have the field a write names: `name` (any when empty) of
+    /// an `at`, or through an interface or `any`?
+    pub(crate) fn written_at(&mut self, x: TyId, at: Option<TyId>, name: &str) -> bool {
+        match at {
+            Some(a) => related(self, a, x),
+            None => self.is_object_type(x) && (name.is_empty() || self.has_field(x, name)),
+        }
     }
 
     /// Is `t` a type a view can be made at: an object type (an anonymous one or a field-only
