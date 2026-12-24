@@ -324,6 +324,7 @@ fn reachable_types(model: &velt_sema::generated::model::Model, roots: &[u32]) ->
             out.push(map.to_string());
         }
         let refs = (t.args.iter().chain(&t.arms).chain(&t.subclasses))
+            .chain(&t.generic_subclasses)
             .copied()
             .chain(t.base)
             .chain(t.fields.iter().map(|f| f.ty));
@@ -536,6 +537,7 @@ fn model_json(m: &velt_sema::generated::model::Model) -> Value {
                     "perObject": t.per_object,
                     "base": opt(t.base),
                     "subclasses": t.subclasses,
+                    "genericSubclasses": t.generic_subclasses,
                     "members": t.members.iter().map(|m| json!({
                         "name": m.name,
                         "value": m.value,

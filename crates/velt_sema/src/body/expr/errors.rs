@@ -110,8 +110,9 @@ impl FnCx<'_, '_> {
             catch.is_some() && self.f.using_tries.contains(&span) && self.catches_nothing(&srcs);
         let c = match catch.filter(|_| !dead) {
             Some((pat, blk)) => {
-                // Only a call through `any` or a runtime fault widens a typed `catch` (#4690).
-                let widens = called_any || faulted;
+                // Only an operation on an `any` or a runtime fault widens a typed `catch`
+                // (#4690), not a member read that may meet a view of a nothing.
+                let widens = called_any || read_any || faulted;
                 let calls = (calls_any, widens, self.f.json_calls != json_calls);
                 Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
             }
@@ -131,7 +132,7 @@ impl FnCx<'_, '_> {
 
     /// `catch (e) { ... }`: `e` has the union of what `srcs` throw. A binding-less `catch`
     /// still gets a local when something is caught (lowering stores the error there). `widens`: the
-    /// `try` calls through `any` or faults; `json`: it calls `JSON.stringify`.
+    /// `try` calls through `any`, reads or writes a member of one, or faults; `json`: it calls `JSON.stringify`.
     fn catch_clause(
         &mut self,
         srcs: Vec<ThrowSrc>,

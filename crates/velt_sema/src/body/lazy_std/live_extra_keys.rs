@@ -73,6 +73,15 @@ pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize
     }
     if let Some(proxy) = cx.prelude_adt("Proxy") {
         let is = |t: TyId| matches!(cx.ty.kind(t), TyKind::Adt(a, _) if *a == proxy);
-        cx.lazy.live.makes_proxies = w.into_any[into_any..].iter().any(|&(t, _)| is(t));
+        if !w.into_any[into_any..].iter().any(|&(t, _)| is(t)) {
+            return;
+        }
+        cx.lazy.live.makes_proxies = true;
+        // The glue of a typed proxy converts an argument or a field from `any` to each member of
+        // a union, whether or not other code has a value of it (`live_types_of` for later ones).
+        let seen: Vec<TyId> = cx.lazy.live.types.iter().copied().collect();
+        for t in seen {
+            w.types.extend(cx.union_members(t).into_iter().flatten());
+        }
     }
 }
