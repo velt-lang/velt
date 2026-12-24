@@ -67,6 +67,8 @@ pub(super) struct SlotSig {
     pub name: String,
     pub params: Vec<ParamSig>,
     pub ret: TyId,
+    /// What it throws as declared, or rejects with when it gives a promise.
+    pub throws: Option<TyId>,
     /// How many type parameters the method has of its own.
     pub own: u32,
 }
@@ -80,6 +82,7 @@ fn slot_sigs(cx: &Ctx, iface: DefId) -> Option<Vec<SlotSig>> {
             name: m.name.clone(),
             params: m.params.clone(),
             ret: m.ret,
+            throws: m.throws.and_then(|t| t.ty),
             own: m.generics.names.len() as u32,
         });
     }
@@ -88,6 +91,7 @@ fn slot_sigs(cx: &Ctx, iface: DefId) -> Option<Vec<SlotSig>> {
             name: format!("<{}>", f.name),
             params: vec![],
             ret: f.ty,
+            throws: None,
             own: 0,
         });
     }
@@ -197,6 +201,8 @@ pub(super) struct Mode {
     /// what they are, and only those are type parameters outside a generic adapter.
     pub own_params: bool,
     pub in_fn: bool,
+    /// One of the two is at a `never` (`iface_adapt_never`): a promise in it isn't converted yet.
+    pub at_never: bool,
 }
 
 impl Mode {
@@ -274,11 +280,16 @@ pub(super) fn adaptable(
     let own = from.len() as u32;
     // The slots of this interface are positions of its own, not of a function type around it.
     let in_fn = std::mem::replace(&mut m.in_fn, false);
+    let outer = m.at_never;
+    m.at_never |= super::iface_adapt_never::at_never(cx, from, to);
     let ok = sigs.iter().all(|s| {
         if s.own > 0 || unresolved_slot(cx, s, own, &fa, &ta) {
             return true;
         }
         let (rf, rt) = (cx.subst(s.ret, &fa), cx.subst(s.ret, &ta));
+        if m.at_never && super::iface_adapt_never::rejects_otherwise(cx, s, rt, &fa, &ta) {
+            return false;
+        }
         value_ok(cx, rf, rt, false, m)
             && s.params.iter().all(|p| {
                 let (pf, pt) = (cx.subst(p.ty, &fa), cx.subst(p.ty, &ta));
@@ -286,6 +297,7 @@ pub(super) fn adaptable(
             })
     });
     m.in_fn = in_fn;
+    m.at_never = outer;
     ok
 }
 
@@ -373,7 +385,7 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
         (TyKind::Dyn(i, xs), TyKind::Dyn(j, ys)) if i == j => adaptable(cx, i, &xs, &ys, m),
         // A result that is a promise of a type that converts (`adapt_promise`).
         (TyKind::Promise(a, x), TyKind::Promise(b, y)) if !param => {
-            x == y && super::iface_adapt_promise::settled_ok(cx, a, b, m)
+            !m.at_never && x == y && super::iface_adapt_promise::settled_ok(cx, a, b, m)
         }
         // A result that is an object type, or a union of them, whose fields convert
         // (`IteratorResult<[any, any]>` as `IteratorResult<any>`): a copy (`object_copy`).
