@@ -28,7 +28,10 @@ impl Walk<'_, '_> {
                 match exact {
                     Some(m) if from != exact => self.g.srcs[n].push((m, None)),
                     Some(_) => {}
-                    None if !self.std && self.g.consts.is_empty() && is_element(self.cx, self.g.tys[n]) => {
+                    None if !self.std
+                        && self.g.consts.is_empty()
+                        && is_element(self.cx, self.g.tys[n]) =>
+                    {
                         self.read(n, Read::Local(self.d, *l))
                     }
                     None => self.g.opaque[n] = true,
