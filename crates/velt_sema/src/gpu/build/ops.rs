@@ -181,7 +181,12 @@ impl Builder<'_, '_> {
             Expr::Len(_) => Ty::U32,
             Expr::Unary(_, x) => self.expr_ty(x),
             Expr::Binary(op, a, b) => match (op.compares(), self.expr_ty(a)) {
-                (true, _) => Ty::Bool,
+                (true, Ty::Vec(n) | Ty::Ints(n)) => Ty::Bools(n),
+                (true, _) => match self.expr_ty(b) {
+                    // `k < v`, a number for all parts.
+                    Ty::Vec(n) | Ty::Ints(n) => Ty::Bools(n),
+                    _ => Ty::Bool,
+                },
                 // A number or a matrix times a vector is one.
                 (_, Ty::F32 | Ty::I32 | Ty::Mat(_)) => self.expr_ty(b),
                 (_, ty) => ty,
@@ -191,7 +196,7 @@ impl Builder<'_, '_> {
             Expr::Field(_, s, k) => self.program.structs[s.0].fields[*k as usize].1,
             Expr::Select(xs) => self.expr_ty(&xs[1]),
             Expr::Builtin(f, xs) => match f {
-                Builtin::Equal => Ty::Bool,
+                Builtin::Equal | Builtin::Any | Builtin::All => Ty::Bool,
                 Builtin::Dot | Builtin::Length | Builtin::Distance => Ty::F32,
                 // `mix(a, b, t)` and `max(a, b)` give what they take.
                 _ => self.expr_ty(&xs[0]),
@@ -204,12 +209,14 @@ impl Builder<'_, '_> {
             },
             Expr::Load(t, _) | Expr::Store(t, _) => *t,
             Expr::Ints(n, _) => Ty::Ints(*n),
+            Expr::Bools(n, _) => Ty::Bools(*n),
             Expr::Texture(op, ..) => match op {
                 TextureOp::Sample | TextureOp::SampleLevel | TextureOp::Load => Ty::Vec(4),
                 TextureOp::Size => Ty::Ints(2),
             },
             Expr::Part(x, _, n) => match (self.expr_ty(x), n) {
                 (Ty::Ints(_), 1) => Ty::I32,
+                (Ty::Bools(_), 1) => Ty::Bool,
                 (Ty::Ints(_), n) => Ty::Ints(*n),
                 (_, 1) => Ty::F32,
                 (_, n) => Ty::Vec(*n),

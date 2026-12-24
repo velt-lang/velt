@@ -32,8 +32,8 @@ use crate::hir::DefId;
 
 pub(crate) use encode::fill;
 pub(crate) use mark::{
-    check as check_mark, code_role, handle_roles, ints_roles, matrix_roles, roles as mark_roles,
-    vector_roles,
+    check as check_mark, code_role, handle_roles, ints_roles, mask_roles, matrix_roles,
+    roles as mark_roles, vector_roles,
 };
 pub(crate) use site::share_params;
 
@@ -51,8 +51,10 @@ pub(crate) struct Gpu {
     pub vectors: Vec<(DefId, u8)>,
     /// The same of `Mat3f` and `Mat4f`.
     pub matrices: Vec<(DefId, u8)>,
-    /// The same of `Vec2i`.
+    /// The same of `Vec2i`, `Vec3i` and `Vec4i`.
     pub ints: Vec<(DefId, u8)>,
+    /// The same of `Vec2b`, `Vec3b` and `Vec4b`.
+    pub masks: Vec<(DefId, u8)>,
     /// `Texture2D`, `WritableTexture2D` and `Sampler`.
     pub handles: Vec<(DefId, ir::Handle)>,
     /// The marked function of each call of `gpuCode`; the call has its place here as its number.
