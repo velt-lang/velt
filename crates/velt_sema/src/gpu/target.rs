@@ -36,6 +36,9 @@ pub(crate) trait Target {
     fn reserved(&self, name: &str) -> bool;
     /// The struct, whose fields are called `fields`.
     fn structure(&self, s: &Struct, name: &str, fields: &[String], names: &dyn Names) -> Text;
+    /// What the vector of `n` parts, declared at `span`, needs to lie in memory: `i` is one of
+    /// [`Item::Memory`], [`Item::Load`] and [`Item::Store`].
+    fn vector(&self, i: Item, n: u8, span: Span, names: &dyn Names) -> Text;
     fn constant(&self, c: &Const, name: &str) -> Text;
     /// The function, whose variables are called `vars`; a parameter that is assigned has the name
     /// of [`super::names::param_symbol`] in its head. `atomic`: `ir::Program::atomic`.

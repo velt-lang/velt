@@ -4,6 +4,7 @@
 //! never meet, which lets a library put several texts into one.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Span;
 
 use super::ir::{
     self, Array, Buffer, Expr, Func, FuncId, Item, Place, Program, StmtKind, Struct, StructId, Ty,
@@ -30,9 +31,19 @@ fn field(fields: &[Vec<String>], s: StructId, k: u32) -> String {
     (fields.get(s.0)).map_or(String::new(), |f| f[k as usize].clone())
 }
 
+/// What velt/gpu's vectors need has one text in every program, and a name without a tag.
+fn vector_item(i: Item) -> Option<String> {
+    match i {
+        Item::Memory(n) => Some(format!("velt_vec{n}f")),
+        Item::Load(n) => Some(format!("velt_load{n}")),
+        Item::Store(n) => Some(format!("velt_store{n}")),
+        _ => None,
+    }
+}
+
 impl Names for ProgramNames {
     fn item(&self, i: Item) -> String {
-        self.items.get(&i).cloned().unwrap_or_default()
+        (self.items.get(&i).cloned().or_else(|| vector_item(i))).unwrap_or_default()
     }
 
     fn buffer(&self, b: Buffer) -> String {
@@ -57,7 +68,11 @@ struct Plain<'p> {
 
 impl Names for Plain<'_> {
     fn item(&self, i: Item) -> String {
+        if let Some(name) = vector_item(i) {
+            return name;
+        }
         word(match i {
+            Item::Memory(_) | Item::Load(_) | Item::Store(_) => unreachable!("ICE: named above"),
             Item::Struct(s) => &self.program.structs[s.0].name,
             Item::Const(c) => &self.program.consts[c.0].name,
             Item::Func(f) => &self.program.funcs[f.0].name,
@@ -185,7 +200,9 @@ fn tag(h: u64, len: usize) -> String {
 
 /// Prints item `i` with `names`.
 pub(crate) fn print(program: &Program, target: &dyn Target, i: Item, names: &dyn Names) -> Text {
+    let vector = |n: u8| program.vectors.get(&n).copied().unwrap_or(Span::DUMMY);
     match i {
+        Item::Memory(n) | Item::Load(n) | Item::Store(n) => target.vector(i, n, vector(n), names),
         Item::Struct(s) => {
             let s = &program.structs[s.0];
             target.structure(s, &names.item(i), &field_names(s, target), names)
@@ -220,8 +237,10 @@ pub(crate) fn used_by_root(program: &Program, i: Item, buffers: &[Buffer]) -> Ve
     let types = buffers.iter().filter_map(|b| program.buffers.get(b));
     let mut out: Vec<Item> = vec![];
     for t in types {
-        if let Ty::Struct(s) = t {
-            out.extend(used(program, Item::Struct(*s)));
+        match t {
+            Ty::Struct(s) => out.extend(used(program, Item::Struct(*s))),
+            Ty::Vec(n) => out.push(Item::Memory(*n)),
+            _ => {}
         }
     }
     out.extend(used(program, i));
@@ -250,7 +269,14 @@ impl Uses<'_> {
     fn buffer(&mut self, b: Buffer) {
         self.buffer = Some(b);
         if let Some(t) = self.program.and_then(|p| p.buffers.get(&b)) {
-            self.ty(*t);
+            self.in_memory(*t);
+        }
+    }
+
+    fn in_memory(&mut self, t: Ty) {
+        match t {
+            Ty::Vec(n) => self.items.push(Item::Memory(n)),
+            t => self.ty(t),
         }
     }
 
@@ -265,6 +291,8 @@ impl ir::Visit for Uses<'_> {
     fn expr(&mut self, e: &Expr) {
         match e {
             Expr::Make(s, _) => self.items.push(Item::Struct(*s)),
+            Expr::Load(n, _) => self.items.push(Item::Load(*n)),
+            Expr::Store(n, _) => self.items.push(Item::Store(*n)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
             Expr::Call(f, _) => self.items.push(Item::Func(*f)),
             Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) => self.buffer(*b),
@@ -290,8 +318,11 @@ fn uses(program: &Program, i: Item) -> Uses<'_> {
         ..Uses::default()
     };
     match i {
-        Item::Struct(s) => (program.structs[s.0].fields.iter()).for_each(|(_, t)| u.ty(*t)),
-        Item::Const(_) => {}
+        Item::Memory(_) | Item::Const(_) => {}
+        Item::Load(n) | Item::Store(n) => u.items.push(Item::Memory(n)),
+        Item::Struct(s) => {
+            (program.structs[s.0].fields.iter()).for_each(|(_, t)| u.in_memory(*t));
+        }
         Item::Func(f) => {
             let f = &program.funcs[f.0];
             (f.vars.iter().map(|v| v.ty).chain(f.ret)).for_each(|t| u.ty(t));
