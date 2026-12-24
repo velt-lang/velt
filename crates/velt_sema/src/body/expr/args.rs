@@ -530,7 +530,7 @@ impl FnCx<'_, '_> {
             let owned = p.mode == PassMode::Owned;
             self.arrow_result_core((&args[i], p.ty, owned), ret_core, slots, &mut known);
             let outer = self.cx.type_level.use_site.replace(args[i].span);
-            let open = self.cx.has_tuple_rest_field(p.ty) && tuple_shaped(&args[i]);
+            let open = tuple_shaped(&args[i]) && self.cx.has_tuple_rest_field(p.ty);
             let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
             let expected = self.cx.subst_known(p.ty, &known);
             self.cx.type_level.open_rest = shut;

@@ -356,9 +356,7 @@ pub(super) fn demand_gated(cx: &mut Ctx) -> bool {
 /// value of a type parameter makes an `any` able to hold anything ([`may_cycle`]).
 pub(super) fn note_program_dyn(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
     for &(t, _) in into_any {
-        cx.ty.visit(t, &mut |k| {
-            cx.lazy.dyn_generic |= matches!(k, TyKind::Param(_))
-        });
+        cx.lazy.dyn_generic |= cx.ty.mentions_param(t);
     }
 }
 
