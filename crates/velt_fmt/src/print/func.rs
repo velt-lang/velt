@@ -164,11 +164,10 @@ impl<'a> Printer<'a> {
                 if param.rest {
                     return cat![mods, "...", name, ": ", p.ty(&param.ty)];
                 }
-                // `status = 302`: the type comes from the default (it has the default's span).
-                let inferred = param
-                    .default
-                    .as_ref()
-                    .is_some_and(|d| d.span == param.ty.span);
+                // `status = 302`: the type comes from the default (it has the default's span);
+                // `set x(v)`: from the getter (it has the name's).
+                let inferred = param.ty.span == param.name.span
+                    || (param.default.as_ref()).is_some_and(|d| d.span == param.ty.span);
                 // A default the function applies itself has the parser's `| undefined`
                 // (zero-width), which `ty_optional` leaves out.
                 let mut doc = if inferred {

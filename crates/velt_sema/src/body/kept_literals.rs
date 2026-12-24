@@ -15,7 +15,8 @@
 //!
 //! A literal under an `as const` outside an array (`{ t: "b" as const }`, `{ t: "b" } as const`,
 //! `const s = "b" as const`) goes the same way: a `string`, as an object of a `"b"` doesn't convert
-//! to one of a `string`, until a mismatch asks for the `"b"`.
+//! to one of a `string`, until a mismatch asks for the `"b"`. So does a class's field `kind = "b" as
+//! const`, which a member missing on a union of such classes asks for as well.
 //!
 //! So does an array literal of different types `as const` (`["a", { id: 7 }] as const`, #6287): an
 //! array of their union, which may be written through a cast, until errors are left after every
@@ -158,6 +159,15 @@ impl Ctx<'_> {
         });
     }
 
+    /// Literals `v` that could keep their type are to keep it.
+    pub(crate) fn ask_literal(&mut self, v: LitValue) {
+        self.objects.kept_literals.asked.push(Ask {
+            at: None,
+            literals: vec![v],
+            inside: false,
+        });
+    }
+
     /// Where `want` has literal types and `have`, a type of the same form, their base type: the
     /// literals of each such place, and how deep it is.
     fn literals_wanted(&mut self, want: TyId, have: TyId, depth: u32, out: &mut Wanted) {
@@ -224,6 +234,11 @@ impl Ctx<'_> {
 }
 
 impl KeptLiterals {
+    /// May errors ask for literal types, for the narrowing of a guard's call, or for tuples?
+    fn may_ask(&self) -> bool {
+        !self.asked.is_empty() || self.guards.any() || !self.mixed.is_empty()
+    }
+
     fn at(&self, span: Span) -> Option<&Vec<LitValue>> {
         self.narrowed
             .iter()

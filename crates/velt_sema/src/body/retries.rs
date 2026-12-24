@@ -60,6 +60,11 @@ pub(crate) struct Retries {
     tuples: Vec<Span>,
 }
 
+/// Did the check that ended in `cx` note anything that a check after it could read otherwise?
+pub(crate) fn may_ask(cx: &Ctx) -> bool {
+    cx.objects.kept_literals.may_ask() || number_reads::noted(cx)
+}
+
 /// How many checks look for the array literals `as const` that are tuples along variables: an error
 /// may hide another behind it.
 const TUPLE_CHECKS: u32 = 4;

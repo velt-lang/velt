@@ -100,6 +100,7 @@ fn read_data<T>(
         diags: Vec::new(),
         values: 0,
         too_many: false,
+        installed: false,
     };
     let init = reader.declaration(&module);
     let value = init.and_then(|e| reader.value(e));
@@ -150,6 +151,8 @@ struct Reader<'s> {
     diags: Diagnostics,
     values: usize,
     too_many: bool,
+    /// An installed package, not the user's own ([`Manifest::installed_at`]).
+    installed: bool,
 }
 
 impl Reader<'_> {
@@ -314,6 +317,7 @@ impl Reader<'_> {
     fn manifest(&mut self, value: &Value) -> Manifest {
         let mut manifest = Manifest {
             c_targets: Vec::new(),
+            c_prebuilt: None,
             registry: None,
             private: false,
             registries: BTreeMap::new(),
@@ -400,7 +404,7 @@ impl Reader<'_> {
                 "host" => manifest.host = self.host(v),
                 "jsx" => manifest.jsx = self.jsx(v),
                 "define" => manifest.define = self.define(v),
-                "native" => (manifest.c_libraries, manifest.c_targets) = self.native(v),
+                "native" => self.native(v, &mut manifest),
                 "allowNative" => manifest.allow_native = self.allow_native(v),
                 "nativeThreads" => manifest.native_threads = self.native_threads(v),
                 "tsCompat" => manifest.ts_compat = self.ts_compat(v),

@@ -1,74 +1,90 @@
 //! The functions a program holds as dynamic values, and which of them may be stored as a type
 //! listing fewer parameters than they take (`fn_hiding`'s dynamic hides).
 
+use super::instances::Sites;
 use super::{arity, instances};
+use crate::body::lazy_std;
 use crate::ctx::Ctx;
-use crate::hir::{DefId, TyId, TyKind};
+use crate::hir::{DefId, Expr, ExprKind, TyId, TyKind};
 
 /// The function types of the values the program converts to a dynamic type (`ToDyn`), those in the
 /// members of an object among them (`Reflect.get` reads one), those of the std code it has
-/// included: one in a generic body at each type its instantiations make (`instances`).
-pub(super) fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
+/// included. One in a generic body is of each type its instantiations make (`instances`), a type
+/// parameter itself too: `function box<T>(x: T): any { return x; }` (#6363).
+pub(super) fn boxed_fns(cx: &mut Ctx, sites: &mut Sites) -> Vec<TyId> {
     let mut boxed = rustc_hash::FxHashSet::default();
     // A check by units has all of std: what a function the program doesn't reach converts is
     // no value of the program's.
-    crate::body::lazy_std::prepare_walk(cx);
-    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-        let Some(crate::hir::Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
-        crate::visit_ref::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {
-            if let crate::hir::ExprKind::ToDyn { expr, .. } = &e.kind {
-                boxed.insert((expr.ty, Some(DefId(i as u32))));
-            }
-        });
-    }
-    let mut held: rustc_hash::FxHashMap<TyId, Vec<TyId>> = Default::default();
-    let mut found = rustc_hash::FxHashSet::default();
-    for (t, d) in boxed {
-        let fns = held.entry(t).or_insert_with(|| held_fns(cx, t));
-        found.extend(fns.iter().map(|&f| (f, d)));
-    }
-    let mut items: Vec<(TyId, Option<DefId>)> = found.into_iter().collect();
-    items.sort_unstable_by_key(|(t, d)| (t.0, d.map(|d| d.0)));
-    let open = items.iter().any(|(t, _)| instances::has_param(cx, *t));
-    let insts = match open {
-        true => instances::of(cx, &items),
-        false => vec![None; items.len()],
-    };
-    let mut out = rustc_hash::FxHashSet::default();
-    for ((t, _), i) in items.into_iter().zip(insts) {
-        match i {
-            Some(ts) if instances::has_param(cx, t) => out.extend(ts),
-            _ => {
-                out.insert(t);
+    lazy_std::prepare_walk(cx);
+    let cx_now = &*cx;
+    let mut note = |d: DefId, std: bool, e: &Expr| {
+        if let ExprKind::ToDyn { expr, .. } = &e.kind {
+            // An interface value that std makes of a generic type (a `Map`'s iterator) is no
+            // dynamic one, and std gives it to the program as that interface.
+            let iface = std && cx_now.dynamic(e.ty).is_none();
+            if !iface || !instances::holds_param(cx_now, expr.ty) {
+                boxed.insert((expr.ty, Some(d)));
             }
         }
+    };
+    for i in lazy_std::walked(cx_now, cx_now.defs.len()) {
+        let Some(crate::hir::Def::Fn(f)) = &cx_now.defs[i] else {
+            continue;
+        };
+        let d = DefId(i as u32);
+        let std = (cx_now.try_fn(d)).is_some_and(|f| cx_now.scopes[f.module].is_std);
+        crate::visit_ref::exprs(&f.body.block, &mut |e| note(d, std, e));
     }
-    out.into_iter().collect()
+    // The initializers of fields, static ones, and the module's variables and constants.
+    let walks = |d: DefId| lazy_std::walks(cx_now, d);
+    crate::inst_sites::for_each_init_of(&cx_now.ty, &cx_now.info, true, &walks, &mut |_, d, e| {
+        note(d, cx_now.declared_in_std(d), e)
+    });
+    // The types first, then what they hold: a `T` holds the functions its instantiations are.
+    let mut items: Vec<(TyId, Option<DefId>)> = boxed.into_iter().collect();
+    items.sort_unstable_by_key(|(t, d)| (t.0, d.map(|d| d.0)));
+    let (mut tys, unknown) = instances::of_all(cx, sites, &items);
+    // One whose instantiations can't all be followed may hold what any type parameter stands for.
+    if unknown {
+        tys.extend(instances::type_args(cx, sites));
+    }
+    let mut out = rustc_hash::FxHashSet::default();
+    for t in tys {
+        out.extend(held_fns(cx, t));
+    }
+    let mut out: Vec<TyId> = out.into_iter().collect();
+    out.sort_unstable_by_key(|t| t.0);
+    out
 }
 
-/// The function types a value of type `t` holds: `t` itself, or those of its members, elements and
-/// the type arguments of a class (a `Map`'s values).
+/// The function types a value of type `t` holds: `t` itself, or those of its members, elements,
+/// and the type arguments and fields of a class (a `Map`'s values), wherever in `t` the class is.
 fn held_fns(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
     let mut out = vec![];
     let mut seen = rustc_hash::FxHashSet::default();
     let mut work = vec![t];
     while let Some(t) = work.pop() {
-        if !seen.insert(t) || seen.len() > 64 {
+        if !seen.insert(t) || seen.len() > 512 {
             continue;
         }
         out.extend(cx.fn_types_in(t));
-        if let TyKind::Adt(d, args) = cx.ty.kind(t).clone() {
-            work.extend(args.iter().copied());
-            let class = cx.class_of(t).is_some();
-            let fields = cx.adt(d).filter(|_| class).map(|a| {
-                let own = a.fields.iter().map(|f| f.ty);
-                own.collect::<Vec<_>>()
-            });
-            for f in fields.unwrap_or_default() {
-                work.push(cx.subst(f, &args));
+        match cx.ty.kind(t).clone() {
+            TyKind::Adt(d, args) => {
+                work.extend(args.iter().copied());
+                let fields = cx.adt(d).map(|a| {
+                    let own = a.fields.iter().map(|f| f.ty);
+                    own.collect::<Vec<_>>()
+                });
+                for f in fields.unwrap_or_default() {
+                    work.push(cx.subst(f, &args));
+                }
+                work.extend(cx.union_members(t).unwrap_or_default());
             }
+            TyKind::Array(x) | TyKind::Option(x, _) => work.push(x),
+            TyKind::Tuple(xs) => work.extend(xs),
+            // What a promise resolves and rejects with.
+            TyKind::Map(k, v) | TyKind::Promise(k, v) => work.extend([k, v]),
+            _ => {}
         }
     }
     out.retain(|&f| arity(cx, f).is_some());
