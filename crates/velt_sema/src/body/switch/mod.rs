@@ -64,7 +64,7 @@ impl FnCx<'_, '_> {
         // Without `default`, the values no case takes skip the `switch` (TypeScript accepts a
         // switch that does not cover every member): after it they are what is left.
         let skipped = (!complete).then_some(missing);
-        let checked = self.case_bodies(&s, cases, sels, skipped);
+        let checked = self.case_bodies(&s, disc, cases, sels, skipped);
         let lp = self.exit_loop();
         stmts.extend(self.dispatch(s, checked, complete, span));
         let stmts = match (lp.has_break, lp.hir_label()) {
@@ -86,6 +86,7 @@ impl FnCx<'_, '_> {
     fn case_bodies(
         &mut self,
         s: &Scrut,
+        disc: &ast::Expr,
         cases: &[ast::SwitchCase],
         sels: Vec<(Option<Sel>, Span)>,
         skipped: Option<Vec<usize>>,
@@ -104,6 +105,9 @@ impl FnCx<'_, '_> {
         let name = s.local.map(|l| self.f.locals[l.0 as usize].name.clone());
         // The state where the previous body fell through into this one.
         let mut fell: Option<super::locals::NarrowState> = None;
+        // Where the run of cases this one shares its body with starts (`case A: case B: …`), when
+        // no body falls into it.
+        let mut run = Some(0);
         let mut literals = super::narrow::literal_facts::CaseLiterals::default();
         // The state at each `break` is exact unless a `finally` runs between it and the exit.
         let exact = !cases.iter().any(|c| c.body.iter().any(has_finally));
@@ -133,6 +137,9 @@ impl FnCx<'_, '_> {
             literals.leave(&c.body);
             if entered {
                 self.typeof_case_view(s, c.test.as_ref());
+            }
+            if let Some(start) = run {
+                self.enum_case_facts(disc, &cases[start..=i]);
             }
             let mut stmts = vec![];
             self.stmts_into(&c.body, &mut stmts);
@@ -169,6 +176,10 @@ impl FnCx<'_, '_> {
             if falls {
                 fell = Some(self.narrow_state());
             }
+            run = match falls {
+                true => run.filter(|_| c.body.is_empty()),
+                false => Some(i + 1),
+            };
             out.push(Case { sel, body, falls });
         }
         if let Some(skipped) = skipped {
@@ -237,8 +248,10 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(inner).is_some() {
             let scrut = self.cx.ty.core(s.expr.ty).unwrap_or(s.expr.ty);
             if self.cx.union_def(scrut).is_some() {
-                let vs = reach.iter().filter_map(|&k| s.slots[k].variant).collect();
+                let vs: Vec<u32> = (reach.iter()).filter_map(|&k| s.slots[k].variant).collect();
+                let view = self.enum_view(l, inner, &vs);
                 facts.push(Fact::Members(l, vs));
+                facts.extend(view);
             } else if reach.is_empty() {
                 facts.push(Fact::Members(l, vec![]));
             }
