@@ -1,0 +1,50 @@
+// A copy of an element that another was moved to: passed on as a wider union, and its shared property.
+type J = { kind: "a"; n: number } | { kind: "b"; s: string } | { kind: "c" };
+
+const wide = (j: J | null): void => {
+  if (j !== null) {
+    console.log(j.kind, j);
+  }
+};
+const more = (j: J | string): string => (typeof j === "string" ? j : j.kind);
+
+function f(js: J[]): void {
+  if (js[0].kind === "a") {
+    js.shift();
+    const v = js[0];
+    wide(v);
+    console.log(more(v), v.kind, `${v.kind}`);
+    const w: J | undefined = v;
+    console.log(w);
+    const list: (J | null)[] = [v];
+    console.log(list);
+  }
+}
+
+f([
+  { kind: "a", n: 1 },
+  { kind: "b", s: "x" },
+]);
+f([
+  { kind: "a", n: 1 },
+  { kind: "a", n: 2 },
+]);
+
+function g(js: J[]): void {
+  if (js[0].kind === "a") {
+    const v = js[0];
+    wide(v);
+    console.log(v.n, more(v));
+    js.shift();
+    wide(v);
+    if (v.kind === "a") {
+      wide(v);
+      console.log(v.n);
+    }
+  }
+}
+
+g([
+  { kind: "a", n: 1 },
+  { kind: "b", s: "x" },
+]);
