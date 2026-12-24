@@ -337,7 +337,7 @@ impl FnLower<'_, '_> {
         }
         let v = self.detach(v, place.ty);
         let fty = self.sub(place.ty);
-        let out = match (want, self.cx.needs_drop(fty)) {
+        let out = match (want, self.cx.tracked(fty)) {
             (false, _) => super::unit(),
             (true, false) => {
                 let fvt = self.cx.ty(fty);
@@ -392,7 +392,7 @@ impl FnLower<'_, '_> {
             return super::unit();
         }
         let v = self.binop(op, Operand::Copy(Place::local(old)), r, place.ty, place.ty);
-        let v = match self.cx.needs_drop(fty) {
+        let v = match self.cx.tracked(fty) {
             true => self.take_owned(v),
             false => v,
         };

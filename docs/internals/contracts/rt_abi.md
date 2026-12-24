@@ -585,7 +585,13 @@ which rounds by MXCSR: the same bits, since Velt never changes MXCSR from round-
 that does, through a native package, changes these conversions too).
 `sqrt_f32(x: f32): f32` is not a conversion: the correctly rounded f32 square root (LLVM's
 `llvm.sqrt.f32`, Cranelift's `sqrt`), which lowering emits for `Math.sqrt(x) as f16` (or
-`as bf16`) of a value of that format, before the one narrowing (`velt_vir` `lower/half.rs`).
+`as bf16`) of a value of that format, before the one narrowing (`velt_vir` `lower/half.rs`), and
+for `Math.sqrt` of an `f32`.
+`floor_f32 ceil_f32 trunc_f32 round_f32 fabs_f32 sign_f32` (`(f32) -> f32`) and `min_f32 max_f32`
+(`(f32, f32) -> f32`) are the `Math` functions of `f32`s (#3375), as is `sqrt_f32`: each gives the
+bits of the f64 operation rounded once, computed in f32 (bench/math_f32/exhaustive.velt compares
+them on every `f32`). `min_f32` and `max_f32` are NaN if either value is, and order `-0` below `0`:
+one instruction on arm64 and WebAssembly, comparisons on x86-64.
 `fma_f64(a: f64, b: f64, c: f64): f64` is `a * b + c` rounded once (IEEE 754's
 fusedMultiplyAdd): LLVM's `llvm.fma.f64` and Cranelift's `fma`, one instruction where the target
 has FMA (arm64, x86-64 with `--cpu x86-64-v3`, a function gated on `fma-x86`) and C's `fma`
@@ -947,6 +953,22 @@ Within one call of a compiled function (until the poll ends, or until `main`'s r
 the same block, still initialized up to `s`, with the lock still held. The compiler reuses it
 instead of calling again (`velt_opt` `module_state`), so a runtime change must keep this.
 
+**Isolates** (#5224). A program whose code calls std's `schedIsolateAsk` (velt/task
+`installOnWorkers`, which lowering sees when it builds that function: velt_vir `module_state.rs`
+`note_isolates`) reaches module state through `schedModuleStateIso(desc, copy, slot)` and
+`schedModuleBlockIso(desc, copy)` (std/lang/hooks/sched_isolate.velt), where `copy` is the program's copy glue
+`_Gmodule_copy(dst, src, n)`: each slot of block `src` below `n` cloned into block `dst`, zeroed
+(a `weak` slot left empty), in a transfer the caller opens, so a value two slots reach is copied
+once. A task flagged `ISOLATED` (sched_isolate_fields.velt) is in its worker's isolate: its accesses reach
+that worker's copy of the block, made from a snapshot on the first one, without the module lock;
+every other access is the one above, and the first one after an install's ask takes the snapshot
+(the lock held). A program that never installs keeps the hooks above and builds no copy glue.
+Within one call the block stays valid as above: a task in an isolate never leaves its worker.
+Function properties held as `any` are the isolate's too (its own table, reached without the
+table's lock: "Function properties" below), so `schedModuleTouch` and `schedModuleWith` take no
+module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
+snapshot and their identities are dropped with the shared block.
+
 ## Process statics
 
 ```c
@@ -1096,9 +1118,9 @@ records a view just made, copied or transferred, unless `obj` has one already;
 `viewRemove(obj, view)` forgets the entry if it is `view`'s. A view's transfer glue removes its
 entry before its `#target` may be replaced by a copy for another thread and puts it under the new
 `#target` afterwards; its clone glue puts the copy under the copied target. One table for the
-process, behind a lock (a task moves between worker threads at an `await`): two address maps
-(std/lang/hooks/fn_props_map.velt) in static atomics' words, whose blocks are freed as they
-empty.
+process, behind a lock (a task moves between worker threads at an `await`): two maps in static
+atomics' words (this one an address map, std/lang/hooks/fn_props_map.velt; the array views' one
+below keyed by pairs, std/lang/hooks/views_map.velt), whose blocks are freed as they empty.
 
 Record views (velt_vir `lower/record_view.rs`) use the array views' table below, one per object
 and record type (records of two value types are laid out differently, so one object's views as
@@ -1111,13 +1133,14 @@ header, as `arrayViewRemove` does), before it releases the source.
 
 The `arrayView*` hooks keep a second table the same way for array views (velt_vir
 `lower/array_view.rs`, hir_encodings.md "Array views"): from (`arr`, the data pointer of the
-`any` holding the original array; `ty`, a number the compiler gives the view type, unique
-within the program) to `view`, the view's box: per array, a map of its views by `ty + 1`. A
-conversion asks it first and records the view it makes; the view's drop glue removes the entry,
-and so does a transfer that turns the view into a plain array in place. `arrayViewRemove` takes
-the view's view object (the `ArrayView`, untagged) and removes the entry if it is that object's
-view: if the entry's box header holds `object | 1`. So the view's own box is never an argument,
-and the backend need not assume that a call may change a box of a view type.
+`any` holding the original array; `ty`, a number the compiler gives the view type, unique within
+the program) to `view`, the view's box: one map for all arrays, keyed by (`arr`, `ty + 1`). The
+map keeps the size its most entries at once needed until the last one goes. A conversion asks it
+first and records the view it makes; the view's drop glue removes the entry, and so does a
+transfer that turns the view into a plain array in place. `arrayViewRemove` takes the view's
+view object (the `ArrayView`, untagged) and removes the entry if it is that object's view: if
+the entry's box header holds `object | 1`. So the view's own box is never an argument, and the
+backend need not assume that a call may change a box of a view type.
 
 Tuple views (velt_vir `lower/tuple_view.rs`, hir_encodings.md "Tuple views") use the same
 table, with the view's box as `view` and the tuple view type's number as `ty`. The box's first
@@ -1196,7 +1219,11 @@ shared as any `any` is and transferred through its table's transfer entry (as th
 transfer, which the checks see at the function), never under the table's lock. One table for the
 process, behind its own lock, which never yields the core (a source generator may write through
 `any`); its words are static atomics, its blocks the compiled code's allocator's (counted, and
-given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
+given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target. A
+worker's isolate (#5224, "Isolates" above) keeps the entries of the functions its tasks make or
+copy, and its identities, in maps of its own, which only its thread reaches and so without the
+lock (std/lang/hooks/fn_props_open.velt); a function leaving it for another thread takes its entry
+to the process's map.
 
 ## Added properties
 
