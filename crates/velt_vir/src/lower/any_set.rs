@@ -95,27 +95,6 @@ impl FnLower<'_, '_> {
         self.any_set_refuse(v, ST_FROZEN);
     }
 
-    /// Has the object of type `ty` at `vp` its field `i`? `None` for one that is not optional.
-    pub(super) fn optional_there(&mut self, vp: &Place, ty: TyId, i: u32) -> Option<Operand> {
-        if let Some(slot) = self.cx.presence_slot(ty, i) {
-            let mut flag = self.field_place(vp, ty, i);
-            if let Some(Proj::Field(x)) = flag.proj.last_mut() {
-                *x = slot;
-            }
-            return Some(self.rvalue_temp(Ty::Bool, Rvalue::Use(Operand::Copy(flag))));
-        }
-        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
-            return None;
-        };
-        // Another optional field is there while it holds a value (any_has.rs).
-        let fty = self.cx.member_ty(ty, i);
-        let optional = self.cx.adt_def(d).fields[i as usize].optional;
-        (optional && matches!(self.cx.kind(fty), TyKind::Option(..))).then(|| {
-            let fp = self.field_place(vp, ty, i);
-            self.option_present(&fp, fty)
-        })
-    }
-
     /// `any_set_refuse` with `ST_UNSUPPORTED`, or (`keep`) that status with `*v` left as it is.
     fn any_set_refuse_or_keep(&mut self, v: vir::Local, keep: bool) {
         match keep {
