@@ -1,10 +1,10 @@
-// velt/gpu (internal): the functions and constants of a printed text.
+// velt/gpu (internal): the functions, structs and constants of a printed text.
 
-/** One function or constant of the printed text. */
+/** One function, struct or constant of the printed text. */
 export struct GpuItem {
   /** Its name in Velt. */
   name: string;
-  /** Its name in the text, which no other function or constant has. */
+  /** Its name in the text, which nothing else in it has. */
   symbol: string;
   /** Whole lines, the last one ended too. */
   text: string;

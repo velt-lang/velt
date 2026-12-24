@@ -1,0 +1,117 @@
+// What a `@gpu` function can't do with structs and objects, and calls the graphics card lacks: each
+// error names what is written.
+import { gpu, gpuCode } from "velt/gpu";
+
+struct Vec2 {
+  x: f32;
+  y: f32;
+}
+
+struct Named {
+  at: Vec2;
+  name: string;
+}
+
+interface Point {
+  x: f32;
+}
+
+class Ball {
+  x: f32 = 1.0;
+}
+
+const ORIGIN: Vec2 = { x: 0, y: 0 };
+let moving: Vec2 = { x: 0, y: 0 };
+const MADE: Vec2 = both(1.0);
+const BALL = new Ball();
+
+function both(v: f32): Vec2 {
+  return { x: v, y: v };
+}
+
+function maybe(v: f32): Vec2 | null {
+  return v > 0.0 ? both(v) : null;
+}
+
+function wide(v: f32): number {
+  return v;
+}
+
+@gpu
+function structs(x: f32[], i: u32): void {
+  const a: Named = { at: ORIGIN, name: "a" };
+  const b: Point = { x: 1 };
+  const c = new Ball();
+  x[0] = BALL.x;
+  x[1] = moving.x;
+  x[2] = MADE.x;
+  x[3] = both(1.0) == ORIGIN ? 1 : 0;
+  const d = maybe(x[0]);
+  // Told by its value: the graphics card's language refuses it, too.
+  x[4] = ({ x: 1e38, y: 1 } as Vec2).x * 1e10;
+}
+
+@gpu
+function calls(x: f32[], i: u32): void {
+  x[0] = performance.now() as f32;
+  const t = performance.now();
+  const w = wide(x[0]);
+  const s = x.slice(1);
+  const m = new Map<number, number>();
+  x.reverse();
+  if (x.includes(1)) {
+    x[1] = 2;
+  }
+  console.warn(1);
+}
+
+function first(xs: readonly Vec2[]): f32 {
+  return xs[0].x;
+}
+
+@gpu
+function written(xs: Vec2[], i: u32): void {
+  xs[i] = { x: 1, y: xs[i].y };
+}
+
+@gpu
+function only_read(out: f32[], xs: readonly Vec2[], i: u32): void {
+  out[i] = xs[i].x;
+}
+
+@gpu
+function passed_on(xs: Vec2[], out: f32[]): void {
+  out[0] = first(xs);
+}
+
+// Told as what is left out, not as the call.
+function later(k: u32, x: u32 = k): u32 {
+  return x;
+}
+
+function maybe_later(k: u32, x?: u32): u32 {
+  return x == null ? k : x;
+}
+
+@gpu
+function left_out(n: u32[], i: u32): void {
+  n[0] = later(1);
+  n[1] = maybe_later(1);
+}
+
+// One error, of the types.
+@gpu
+function changed(x: f32[], i: u32): void {
+  const p = both(1.0);
+  p.x = 3.0;
+  x[0] = p.y;
+}
+
+@gpu
+function taken(v: Vec2): f32 {
+  return v.x + v.y;
+}
+
+function main() {
+  gpuCode(taken);
+}
