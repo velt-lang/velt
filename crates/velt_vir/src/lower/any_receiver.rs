@@ -24,6 +24,9 @@ use super::{cfunc, cint, Cx, FnLower, ThunkKind, Work};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
 pub(super) const SLOT_ACCESSOR: i128 = 21;
+/// The lengths of the accessors' names, an integer ([`Cx::accessor_lengths`]): a read of a key of
+/// another length makes no call, and the slot before it is not looked at where this is 0.
+pub(super) const SLOT_LENGTHS: i128 = 22;
 
 /// The slot's answer that the accessor is there.
 const THERE: i128 = 1;
@@ -41,21 +44,7 @@ impl Cx<'_> {
 
     /// The entry of `ty`'s `any` table for the slot, `None` for null.
     pub(super) fn accessor_entry(&mut self, ty: TyId) -> Option<(i128, Const)> {
-        if !self.asks_accessors() {
-            return None;
-        }
-        let has = match self.raw_kind(ty) {
-            &TyKind::Adt(d, _) => {
-                self.declares_accessors(d)
-                    // One held as its base class.
-                    || self.is_class(ty)
-                        && (0..self.hir.all_defs().len() as u32)
-                            .map(DefId)
-                            .any(|s| self.extends(s, d) && self.declares_accessors(s))
-            }
-            _ => false,
-        };
-        if !has {
+        if !self.asks_accessors() || self.accessor_lengths(ty) == 0 {
             return None;
         }
         self.note_std_use(SOME);
@@ -63,9 +52,31 @@ impl Cx<'_> {
         Some((SLOT_ACCESSOR, Const::Func(f)))
     }
 
-    fn declares_accessors(&self, d: DefId) -> bool {
-        let members = self.hir.dyn_members().as_ref().and_then(|m| m.get(&d));
-        members.is_some_and(|ms| ms.iter().any(|m| self.program_accessor(m)))
+    /// The word of [`SLOT_LENGTHS`]: bit `n % 64` is set where an accessor of `ty`, or of a class
+    /// held as `ty`, has a name of `n` bytes.
+    pub(super) fn accessor_lengths(&self, ty: TyId) -> u64 {
+        let &TyKind::Adt(d, _) = self.raw_kind(ty) else {
+            return 0;
+        };
+        let mut classes = vec![d];
+        if self.is_class(ty) {
+            let all = (0..self.hir.all_defs().len() as u32).map(DefId);
+            classes.extend(all.filter(|&s| self.extends(s, d)));
+        }
+        let mut word = 0;
+        for d in classes {
+            let members = self.hir.dyn_members().as_ref().and_then(|m| m.get(&d));
+            for m in members.into_iter().flatten() {
+                if self.program_accessor(m) {
+                    word |= match m.name.is_ascii() {
+                        true => 1 << (m.name.len() % 64),
+                        // (A string's length isn't its bytes; a symbol's name is such a one.)
+                        false => u64::MAX,
+                    };
+                }
+            }
+        }
+        word
     }
 
     /// Is `m` a getter or setter that is no built-in's?
@@ -101,17 +112,27 @@ impl FnLower<'_, '_> {
         // The key: a string where the `any` holds it, so none is copied for it.
         let part = |i| Operand::Copy(proj(&kp, Proj::Field(i)));
         let out = Place::local(self.temp(vt));
-        let f = self.dispatch(desc.clone(), SLOT_ACCESSOR);
-        let has = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, f, cint(0, Ty::Ptr)));
-        let (some, string, other) = (self.new_block(), self.new_block(), self.new_block());
-        let (no, done) = (self.new_block(), self.new_block());
-        self.branch(has, some, no);
-        self.switch_to(some);
+        let lengths = self.dispatch_word(desc.clone(), SLOT_LENGTHS);
+        let (string, other) = (self.new_block(), self.new_block());
+        let (named, no, done) = (self.new_block(), self.new_block(), self.new_block());
         let tag = self.any_tag_of(part(1));
         let is = Rvalue::Binary(BinOp::Eq, tag, cint(TAG_STRING as i128, Ty::U64));
         let is = self.rvalue_temp(Ty::Bool, is);
         self.branch(is, string, other);
         self.switch_to(string);
+        let str_ = self.cx.str_ty();
+        let kl = self.copy_to_temp(part(0), Ty::Ptr);
+        let text = self.deref_param(kl, str_);
+        let n = self.str_len(Operand::Copy(text));
+        let n = Rvalue::Binary(BinOp::BitAnd, n, cint(63, Ty::U64));
+        let n = self.rvalue_temp(Ty::U64, n);
+        let bit = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Shr, lengths.clone(), n));
+        let bit = Rvalue::Binary(BinOp::BitAnd, bit, cint(1, Ty::U64));
+        let bit = self.rvalue_temp(Ty::U64, bit);
+        let may = Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64));
+        let may = self.rvalue_temp(Ty::Bool, may);
+        self.branch(may, named, no);
+        self.switch_to(named);
         let asks = vt == Ty::Bool;
         let to = match asks {
             true => cint(0, Ty::Ptr),
@@ -125,14 +146,16 @@ impl FnLower<'_, '_> {
             self.assign(out.clone(), there);
         }
         self.goto(done);
-        for (at, answer) in [(other, true), (no, false)] {
+        for at in [other, no] {
             self.switch_to(at);
-            match asks {
-                true => {
-                    let answer = Operand::Const(Const::Bool(answer), Ty::Bool);
-                    self.assign(out.clone(), Rvalue::Use(answer));
-                }
-                false => self.any_nothing_into(Nothing::Undefined, &out),
+            if asks {
+                let there = match at == other {
+                    true => Rvalue::Binary(BinOp::Ne, lengths.clone(), cint(0, Ty::U64)),
+                    false => Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
+                };
+                self.assign(out.clone(), there);
+            } else {
+                self.any_nothing_into(Nothing::Undefined, &out);
             }
             self.goto(done);
         }
