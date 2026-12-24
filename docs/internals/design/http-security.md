@@ -91,4 +91,6 @@ A change to a parser keeps to three rules:
 
 | Kind | Known from | Velt | Tests |
 |---|---|---|---|
-| Control frames too long or in pieces, message limits, a wrong `Origin` | | **Open**: not all tested | |
+| Frames that break the rules: unmasked, control frames too long or in pieces, reserved bits, invalid UTF-8 | | the connection closes with 1002 or 1007 | `std/net/websocket/protocol` |
+| Messages too long, in one frame or in many | | 64 MiB, then 1009 | `std/net/websocket/protocol` |
+| A page of another origin that connects with the user's cookies | CVE-2024-26135 (MeshCentral) | left to the handler, which has the `Origin` header, as in Node's `ws` | none |
