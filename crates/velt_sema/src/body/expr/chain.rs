@@ -95,7 +95,10 @@ impl FnCx<'_, '_> {
         let takes = self.takes_past_end(exp, e.span);
         if takes {
             if let Some((present, read)) = self.present_element(object) {
-                let r = self.past_object(e, link, &read, (true, true), exp, want)?;
+                let at = read.span;
+                let r = self.reading(at, |s| {
+                    s.past_object(e, link, &read, (true, true), exp, want)
+                })?;
                 return Some(self.where_present(present, r, e.span));
             }
             self.asks_for_element(object);

@@ -10,6 +10,9 @@
 //! xs[i]?.f        →  i >= 0 && i < xs.length ? xs[i].f : undefined
 //! ```
 //!
+//! An operand that is the value of such an expression is asked for too: the `xs[i]` of
+//! `(ws[0] || xs[i]) || d` and of `(c ? xs[i] : d) || e`.
+//!
 //! Any other array (`line.split(" ")[2]`) is read by std's `[ARRAY_GET]` (`checked_array_read`).
 
 use velt_common::Span;
@@ -34,7 +37,81 @@ impl FnCx<'_, '_> {
             self.index_reads.link = Some(e.span);
         } else if matches!(e.kind, E::Index { .. }) {
             self.open_element(e.span);
+        } else {
+            self.ask_values(e);
         }
+    }
+
+    /// Notes the reads whose value may be that of `e`, whose left operands ask on their own.
+    fn ask_values(&mut self, e: &ast::Expr) {
+        let e = strip_parens(e);
+        match &e.kind {
+            E::Binary { op, lhs, rhs } => match op {
+                ast::BinaryOp::Or | ast::BinaryOp::Nullish => self.ask_values(rhs),
+                ast::BinaryOp::And => {
+                    self.ask_values(lhs);
+                    self.ask_values(rhs);
+                }
+                _ => {}
+            },
+            E::Cond { then, els, .. } => {
+                self.ask_values(then);
+                self.ask_values(els);
+            }
+            E::Index { .. } | E::Await(_) => {
+                self.index_reads.values.insert(e.span);
+            }
+            _ if super::optional_chain::in_optional_chain(e) => {
+                self.index_reads.values.insert(e.span);
+            }
+            _ => {}
+        }
+    }
+
+    /// May the value of `e` be a read that `ask_values` noted?
+    pub(super) fn value_asked(&self, e: &ast::Expr) -> bool {
+        if self.index_reads.values.is_empty() {
+            return false;
+        }
+        let e = strip_parens(e);
+        match &e.kind {
+            E::Binary { op, lhs, rhs } => match op {
+                ast::BinaryOp::Or | ast::BinaryOp::Nullish => self.value_asked(rhs),
+                ast::BinaryOp::And => self.value_asked(lhs) || self.value_asked(rhs),
+                _ => false,
+            },
+            E::Cond { then, els, .. } => self.value_asked(then) || self.value_asked(els),
+            _ => self.index_reads.values.contains(&e.span),
+        }
+    }
+
+    /// The read `read` of an element that is there (`present_element`), checked.
+    fn read_present(&mut self, read: &ast::Expr, want: Want) -> hir::Expr {
+        self.reading(read.span, |s| s.expr(read, None, want))
+    }
+
+    /// `f`, in which the element read at `span` is of one that is there.
+    pub(super) fn reading<R>(&mut self, span: Span, f: impl FnOnce(&mut Self) -> R) -> R {
+        let asked = self.index_reads.values.remove(&span);
+        let r = f(self);
+        if asked {
+            self.index_reads.values.insert(span);
+        }
+        r
+    }
+
+    /// The element type of the array that `e` reads an element of.
+    fn element_type(&mut self, e: &ast::Expr) -> Option<TyId> {
+        let E::Index { object, .. } = &strip_parens(e).kind else {
+            return None;
+        };
+        let of = self.peek_ty(object)?;
+        self.cx.ty.array_elem(of)
+    }
+
+    /// Is `e` an element read of an array, which gives `undefined` past the end when asked for?
+    pub(super) fn may_be_past_end(&mut self, e: &ast::Expr) -> bool {
+        self.element_type(e).is_some()
     }
 
     /// The element read at `span` is asked for being there.
@@ -45,6 +122,7 @@ impl FnCx<'_, '_> {
     /// Is the element read at `span` asked for being there, so that its test may be written out?
     pub(super) fn element_asked(&self, span: Span) -> bool {
         self.index_reads.asked && self.index_reads.open == Some(span)
+            || self.index_reads.values.contains(&span)
     }
 
     /// Does the optional chain (or `await` of one) at `span`, expected as `exp`, take the
@@ -52,6 +130,7 @@ impl FnCx<'_, '_> {
     /// does, or a value nothing takes?
     pub(super) fn takes_past_end(&self, exp: Option<TyId>, span: Span) -> bool {
         self.index_reads.link == Some(span)
+            || self.index_reads.values.contains(&span)
             || exp == Some(self.cx.ty.unit)
             || self.takes_undefined(exp, span)
     }
@@ -66,7 +145,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<TyId> {
-        if self.index_reads.open != Some(span) {
+        if self.index_reads.open != Some(span) && !self.index_reads.values.contains(&span) {
             return exp;
         }
         self.index_reads.open = None;
@@ -118,10 +197,52 @@ impl FnCx<'_, '_> {
     /// The element read `e` tested for truthiness, as a `bool`: false past the end.
     pub(in crate::body) fn tested_element(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
         let (present, read) = self.present_element(e)?;
-        let value = self.expr(&read, None, Want::Borrow);
+        let value = self.read_present(&read, Want::Borrow);
         let truthy = self.truthy(value);
         let test = self.logic_op(true, present.cond, truthy, e.span);
         Some(self.with_temps_value(present.stmts, test))
+    }
+
+    /// `typeof e === tag` (`negate`: `!==`) of an element read: the bounds decide past the end,
+    /// the element's own `typeof` where it is there.
+    pub(super) fn typeof_element(
+        &mut self,
+        e: &ast::Expr,
+        tag: &str,
+        negate: bool,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let elem = self.element_type(e)?;
+        let null = self.cx.ty.nothing_of(elem).is_some();
+        let (present, read) = self.present_element(e)?;
+        let undefined = tag == "undefined";
+        // The `null` of a `T | null` is no `undefined`, which its test would ask for (#930).
+        let there = match undefined && null {
+            true => self.bool_lit(false, span),
+            false => self.reading(read.span, |s| s.typeof_present(&read, tag, false, span)),
+        };
+        let test = match undefined {
+            true => {
+                let missing = self.negated(present.cond, true, span);
+                self.logic_op(false, missing, there, span)
+            }
+            false => self.logic_op(true, present.cond, there, span),
+        };
+        let test = self.negated(test, negate, span);
+        Some(self.with_temps_value(present.stmts, test))
+    }
+
+    /// What `switch (typeof e)` matches for an element read `e` whose type fixes its `typeof`, and
+    /// that type: `true` where the element is there, which is all the `switch` asks.
+    pub(in crate::body) fn switched_element(&mut self, e: &ast::Expr) -> Option<(hir::Expr, TyId)> {
+        let ty = self.element_type(e)?;
+        let union = self.cx.union_def(ty).is_some() || self.cx.ty.nothing_of(ty).is_some();
+        if union || self.open_member(ty) {
+            return None;
+        }
+        let (present, _) = self.present_element(e)?;
+        let there = self.bool_lit(true, e.span);
+        Some((self.where_present(present, there, e.span), ty))
     }
 
     /// The element read `object[index]`, asked for at `span` (`IndexReads::open`), as a
@@ -144,7 +265,7 @@ impl FnCx<'_, '_> {
             self.index_reads.open = Some(span);
             return None;
         };
-        let value = self.expr(&read, None, Want::Move);
+        let value = self.read_present(&read, Want::Move);
         Some(self.where_present(present, value, span))
     }
 
@@ -200,6 +321,32 @@ impl FnCx<'_, '_> {
         let e = self.mk(kind, ty, span);
         self.with_temps_value(present.stmts, e)
     }
+}
+
+/// `a ?? xs[i] ?? d` (`lhs` is `a ?? xs[i]`) as `a` and `xs[i] ?? d`, the same value, whose
+/// element is tested where it is read.
+pub(super) fn regrouped<'a>(
+    lhs: &'a ast::Expr,
+    rhs: &ast::Expr,
+) -> Option<(&'a ast::Expr, ast::Expr)> {
+    let op = ast::BinaryOp::Nullish;
+    let E::Binary {
+        op: inner,
+        lhs: a,
+        rhs: m,
+    } = &strip_parens(lhs).kind
+    else {
+        return None;
+    };
+    if *inner != op || !matches!(strip_parens(m).kind, E::Index { .. }) {
+        return None;
+    }
+    let kind = E::Binary {
+        op,
+        lhs: m.clone(),
+        rhs: Box::new(rhs.clone()),
+    };
+    Some((a, at(kind, m.span.to(rhs.span))))
 }
 
 fn at(kind: E, span: Span) -> ast::Expr {

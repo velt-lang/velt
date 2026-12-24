@@ -509,6 +509,16 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.asserted_dynamic_nullish(lhs, rhs, exp, span) {
             return h;
         }
+        if let Some((a, right)) = super::past_end::regrouped(lhs, rhs) {
+            return self.nullish(a, &right, exp, want, span);
+        }
+        // `(a && xs[i]) ?? d`; `xs[i] ?? d` itself is `never_null_nullish`'s.
+        if matches!(
+            super::object_builtins::strip_parens(lhs).kind,
+            ast::ExprKind::Binary { .. } | ast::ExprKind::Cond { .. }
+        ) {
+            self.asks_for_element(lhs);
+        }
         let s = self.only_tested(lhs, |s| {
             s.chain_operand(lhs, |s| s.test_operand(lhs, None, Want::Borrow))
         });
@@ -613,6 +623,8 @@ impl FnCx<'_, '_> {
                 payload
             }
             (_, Some(e)) if !super::ops::untyped(rhs) => e,
+            // `(a ?? xs[i]) || b`: `undefined` past the end (`past_end`).
+            _ if self.value_asked(rhs) => self.cx.ty.option_of(payload, Nothing::Undefined),
             // `x ?? (c ? y : null)`: a default that may be nothing makes the result an option
             // too, as in TypeScript.
             _ => match nothing_branch(rhs) {

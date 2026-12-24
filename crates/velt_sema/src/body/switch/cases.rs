@@ -87,6 +87,15 @@ impl FnCx<'_, '_> {
                 if let Some(tag) = self.global_typeof_value(expr, disc.span) {
                     return self.value_scrut(tag, None, what, pre);
                 }
+                if let Some((x, ty)) = self.switched_element(expr) {
+                    let mut s = self.scrut(x, ScrutKind::TypeOf, None, what, pre);
+                    for slot in s.slots.iter_mut().filter(|x| x.member.is_some()) {
+                        slot.member = Some(ty);
+                        slot.name = format!("\"{}\"", self.cx.typeof_tag(ty));
+                    }
+                    return s;
+                }
+                self.asks_for_element(expr);
                 let x = self.expr(expr, None, Want::Borrow);
                 let local = self.switched(expr);
                 self.scrut(x, ScrutKind::TypeOf, local, what, pre)

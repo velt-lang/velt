@@ -1,0 +1,253 @@
+// check: no leaks
+// An element read past the end is `undefined` also where `typeof xs[i]` is compared or switched on,
+// where the read is the value of an operand of `||`, `&&`, `??` or `?:` that is asked for being there
+// (`(ws[0] || ws[i]) || d`), as in Node.
+function typeofTests(): void {
+  const xs = [1];
+  const ws = ["", "b"];
+  const i: number = 9;
+  console.log(
+    typeof xs[i] === "undefined",
+    typeof xs[i] !== "undefined",
+    typeof xs[0] === "undefined",
+    typeof xs[i] === "number",
+    typeof xs[0] == "number",
+    "undefined" === typeof xs[i],
+    typeof xs[i] === "object",
+  );
+  if (typeof xs[i] === "number") {
+    console.log("never");
+  } else {
+    console.log("else");
+  }
+  if (typeof xs[0] === "number") {
+    console.log(xs[0] + 1);
+  }
+  if (typeof xs[i] !== "undefined" && xs[i] > 0) {
+    console.log("never");
+  }
+  switch (typeof xs[i]) {
+    case "undefined":
+      console.log("u");
+      break;
+    case "number":
+      console.log("n");
+      break;
+  }
+  switch (typeof ws[0]) {
+    case "undefined":
+      console.log("u");
+      break;
+    case "string":
+      console.log("s");
+      break;
+    default:
+      console.log("d");
+  }
+  switch (typeof ws[i]) {
+    case "string":
+      console.log("s");
+      break;
+    default:
+      console.log("d");
+  }
+}
+
+function words(): void {
+  const ws = ["", "b"];
+  const i: number = 9;
+  const c = i > 100;
+  console.log(
+    ws[0] || ws[i] || "end",
+    (ws[0] && ws[i]) || "d",
+    (c ? ws[i] : "q") || "d",
+    (c ? "q" : ws[i]) || "d",
+    ws[i] || ws[i] || ws[1],
+    ws[i] || ws[0] || ws[i] || "z",
+    (ws[1] && ws[i]) || "e",
+    ((ws[1] && ws[i]) || ws[i]) || "f",
+  );
+  const s: string = ws[0] || ws[i] || "end2";
+  const s2: string = (ws[1] && ws[i]) || "d2";
+  const s3: string = (c ? "q" : ws[i]) || "d3";
+  console.log(s, s2, s3, ws[1] || ws[i] || "x");
+}
+
+function objects(): void {
+  const os = [{ v: 1 }];
+  const i: number = 5;
+  console.log(
+    (os[i] || os[i] || os[0]).v,
+    ((i > 3 ? os[i] : os[0]) || { v: 7 }).v,
+    (os[0] && os[i]) || "none",
+    (os[i] || os[i])?.v,
+    typeof (os[i] || os[i]),
+    !(os[i] || os[i]),
+    (os[i] ?? os[i]) || "nn",
+    (os[i]?.v || os[i]?.v) || 3,
+    typeof os[i]?.v === "undefined",
+    typeof os[0]?.v === "number",
+  );
+  const o = os[i] || os[i + 1] || os[0];
+  console.log(o.v);
+}
+
+function members(): void {
+  const bs = [false, true];
+  const i: number = 5;
+  console.log(
+    bs[0] || bs[i] || "x",
+    (bs[1] && bs[i]) || "y",
+    typeof bs[i] === "boolean",
+    typeof bs[1] === "boolean",
+  );
+  const fs = [() => 1];
+  console.log(
+    typeof fs[i] === "function",
+    typeof fs[0] === "function",
+    (fs[i] || fs[i] || fs[0])(),
+  );
+  if (typeof fs[0] === "function") {
+    console.log(fs[0]());
+  }
+  if (typeof fs[i] === "function") {
+    console.log(fs[i]());
+  }
+  type U = string | number;
+  const us: U[] = ["a", 1];
+  const t = (k: number): string => {
+    const v = us[k];
+    return typeof us[k] === "string"
+      ? "S" + (us[k] as string).length
+      : typeof us[k] === "number" ? "N" : "none";
+  };
+  console.log(t(0), t(1), typeof us[i] === "string", us[i] || us[i] || "uu");
+}
+
+function evaluatedOnce(): void {
+  let n = 0;
+  const next = (): number => {
+    n++;
+    return n + 4;
+  };
+  const g = (): string[] => {
+    n += 10;
+    return ["", "z"];
+  };
+  const w = ["", "k"];
+  console.log(
+    typeof w[next()] === "undefined",
+    n,
+    w[0] || w[next()] || "e",
+    n,
+    typeof g()[next()] === "string",
+    n,
+    g()[0] || g()[next()] || "m",
+    n,
+  );
+  switch (typeof w[next()]) {
+    case "undefined":
+      console.log("u", n);
+      break;
+    default:
+      console.log("d", n);
+  }
+}
+
+function generic(): void {
+  function f<T>(xs: T[], i: number, d: T): T {
+    return xs[0] || xs[i] || d;
+  }
+  function has<T>(xs: T[], i: number): boolean {
+    return typeof xs[i] !== "undefined";
+  }
+  console.log(f([0, 1], 9, 4), f(["", ""], 9, "q"), has([1], 0), has([1], 1), has([{ a: 1 }], 3));
+  const an: any[] = [0, "s"];
+  const i: number = 4;
+  console.log(an[0] || an[i] || "any", typeof an[i] === "undefined", typeof an[1] === "string");
+  const grid = [[0, 1], [2]];
+  console.log(
+    grid[0][0] || grid[1][i] || "g",
+    typeof grid[1][i] === "undefined",
+    (grid[i] || grid[0])[1],
+    (grid[i]?.[0] || grid[1]?.[i]) || "h",
+  );
+}
+
+function loops(): void {
+  const xs = [3, 4];
+  let i = 0;
+  let sum = 0;
+  while (typeof xs[i] !== "undefined") {
+    sum += xs[i];
+    i++;
+  }
+  console.log(sum, i);
+  const m = new Map<string, number[]>([["a", [0]]]);
+  console.log((m.get("a")?.[3] || m.get("b")?.[0]) || "mm", typeof m.get("a")?.[3] === "undefined");
+  let z = "";
+  z = z || ["p"][i] || "zz";
+  console.log(z);
+  z ||= ["p"][i] || "yy";
+  const r = [xs[0] || xs[i] || 1, (xs[i] || xs[i]) || 2];
+  console.log(r, `${xs[i] || xs[i + 1] || "tpl"}`);
+}
+
+function nullish(): void {
+  const ss = ["", "a"];
+  const i: number = 5;
+  const c = i > 3;
+  const ns: (number | null)[] = [null, 0];
+  console.log(
+    (ss[i] ?? ss[i]) || "nn",
+    (ss[i] ?? ss[1]) || "mm",
+    (ss[i] ?? (c ? ss[i] : "k")) || "oo",
+    (ns[0] ?? ns[i]) || 4,
+    (ns[0] ?? ns[1]) || 5,
+    typeof (ss[i] ?? ss[i]),
+    !(ss[i] ?? ss[i]),
+    ((ss[1] && ss[i]) ?? "q") || "p",
+  );
+  const m = new Map([["k", 0]]);
+  console.log((m.get("z") ?? ss[i]) || "mz", (m.get("k") ?? ss[i]) || "mk");
+  if ((ss[0] || ss[i]) && c) {
+    console.log("never");
+  }
+  const f = (k: number): string => (ss[k] && ss[k + 9]) || (ss[k] ? ss[k + 8] : ss[k]) || `f${k}`;
+  console.log(f(0), f(1), f(2));
+  let calls = 0;
+  const at = (k: number): number => {
+    calls++;
+    return k;
+  };
+  console.log((ss[at(0)] || ss[at(7)]) || ss[at(8)] || "z", calls);
+}
+
+function nullishChains(): void {
+  const m = new Map([["k", 3]]);
+  const xs = [1];
+  const i: number = 5;
+  console.log(
+    m.get("z") ?? xs[i] ?? 9,
+    m.get("k") ?? xs[i] ?? 9,
+    xs[i] ?? xs[i + 1] ?? xs[0] ?? 9,
+    (i > 3 ? xs[i] : 2) ?? 8,
+    xs[i] ?? 7,
+  );
+  const d: number = m.get("z") ?? xs[i] ?? 10;
+  const o: { a?: number } = {};
+  o.a = o.a ?? xs[i] ?? 4;
+  console.log(d, o);
+  const os = [{ t: ["q"] }];
+  console.log((os[i] ?? os[i + 1] ?? os[0]).t[0], os[i]?.t[0] ?? os[0]?.t[i] ?? "deep");
+}
+
+typeofTests();
+words();
+objects();
+members();
+evaluatedOnce();
+generic();
+loops();
+nullish();
+nullishChains();

@@ -370,7 +370,12 @@ impl FnCx<'_, '_> {
             rhs: m,
         } = &super::object_builtins::strip_parens(lhs).kind
         {
-            if *inner == op && exp.is_some_and(|e| e != b) {
+            // An `xs[i]` in the middle is tested where it is read (`past_end`).
+            let middle = matches!(
+                super::object_builtins::strip_parens(m).kind,
+                ast::ExprKind::Index { .. }
+            );
+            if *inner == op && (exp.is_some_and(|e| e != b) || exp.is_none() && middle && !is_and) {
                 let right = ast::Expr {
                     kind: ast::ExprKind::Binary {
                         op,

@@ -60,6 +60,17 @@ impl FnCx<'_, '_> {
         let ty = s.ty;
         let tested = self.tested_nullish == Some(span);
         if let Some((stmts, cond, read)) = self.element_test(lhs) {
+            // `(xs[i] ?? xs[j]) || d` (`past_end`).
+            let ty = match self.value_asked(rhs)
+                && !self
+                    .cx
+                    .ty
+                    .nothing_of(ty)
+                    .is_some_and(hir::Nothing::has_undefined)
+            {
+                true => self.cx.ty.option_of(ty, hir::Nothing::Undefined),
+                false => ty,
+            };
             let ast = mk(
                 E::Cond {
                     cond: Box::new(cond),

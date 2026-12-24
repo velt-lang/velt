@@ -42,6 +42,8 @@ pub(crate) struct IndexReads {
     pub(super) open: Option<velt_common::Span>,
     /// Is `open` one that is asked for (`past_end`), whose test may be written out?
     pub(super) asked: bool,
+    /// The reads that are the value of an expression asked for being there (`past_end`).
+    pub(super) values: FxHashSet<Span>,
 }
 
 impl FnCx<'_, '_> {
