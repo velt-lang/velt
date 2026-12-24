@@ -397,18 +397,28 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     super::once_errors::global_done(cx, d, mark.lens().diags());
 }
 
-/// Module state cannot hold a promise itself: it is initialized before `main` runs, outside
-/// async code, where a promise does not start until something awaits it (in Node it starts at
-/// once). A class, an array or a `Map` in module state may hold promises that tasks put there:
-/// each read is another holder of the shared promise (#212), and the tasks that use module
-/// state run one at a time.
+/// Module state cannot start as a promise: it is initialized before `main` runs, outside async
+/// code, where a promise does not start until something awaits it (in Node it starts at once). A
+/// variable that starts as `undefined` or `null` may hold one that a task puts there (`p ??=
+/// open()`), as a class, an array or a `Map` in module state may: each read is another holder of
+/// the shared promise (#212), and the tasks that use module state run one at a time.
 pub(crate) fn promise_in_state(
     cx: &mut Ctx,
     d: DefId,
     ty: crate::hir::TyId,
     span: velt_common::Span,
 ) {
-    if !holds_promise_by_value(cx, ty, 0) {
+    let init = match &cx.info[d.0 as usize] {
+        DefInfo::Global(g) => g.src.init,
+        _ => None,
+    };
+    let empty = init.is_none_or(|e| {
+        matches!(
+            e.kind,
+            ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined)
+        )
+    });
+    if empty || !holds_promise_by_value(cx, ty, 0) {
         return;
     }
     cx.state_refused.push(d);

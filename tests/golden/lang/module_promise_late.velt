@@ -1,0 +1,55 @@
+// check: no leaks
+// A module variable that starts as `undefined` or `null` holds a promise a task puts there, as
+// in Node (#6247): the usual way to do something once (`opening ??= open()`). It was refused, as
+// a variable that starts as a promise still is.
+class Store {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+let opening: Promise<Store | null> | undefined;
+let last: Promise<string> | null = null;
+let opened = 0;
+
+async function open(): Promise<Store> {
+  opened++;
+  await Promise.resolve(0);
+  return new Store(opened);
+}
+
+function store(): Promise<Store | null> {
+  opening ??= open().then((s) => s);
+  return opening;
+}
+
+async function use(name: string): Promise<string> {
+  const s = await store();
+  if (s) {
+    s.n += 10;
+  }
+  return `${name} ${s?.n}`;
+}
+
+function after(name: string): Promise<string> {
+  const before = last;
+  last = (async () => (before ? (await before) + ">" : "") + name)();
+  return last;
+}
+
+async function main() {
+  console.log(opening === undefined, last === null);
+  const all = await Promise.all([use("a"), use("b"), use("c")]);
+  console.log(all.join(), opened);
+  console.log(store() === opening, (await opening)?.n);
+  void after("x");
+  void after("y");
+  console.log(await after("z"), await last);
+  opening = undefined;
+  last = null;
+  console.log((await store())?.n, opened);
+  opening = undefined;
+}
+
+main();
