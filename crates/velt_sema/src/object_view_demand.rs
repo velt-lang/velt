@@ -45,8 +45,8 @@ pub(crate) struct Views {
     pub no_fills: bool,
     /// The program's own code deletes a key through an `any` (`delete a.k`).
     pub deletes: bool,
-    /// The program writes, through an `any`, a key known only at run time that isn't a number: one
-    /// that is names an element of an array (`o.list[i] = v`), and no field of an object.
+    /// The program writes, through an `any`, a key known only at run time, other than the index
+    /// of an array's element (`o.list[i] = v`, `FnCx::is_element_index`): it may be any field.
     pub unknown_keys: bool,
     /// Those of `members` and the `targets` with fields of wider types that the program looks at
     /// as a whole (`Ctx::note_looked`), once its bodies are checked.

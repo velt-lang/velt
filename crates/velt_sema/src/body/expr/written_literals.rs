@@ -63,14 +63,37 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[m].is_std {
             return false;
         }
+        self.written_in_module().literals.contains(&span)
+    }
+
+    fn written_in_module(&mut self) -> &Written {
+        let m = self.module;
         if !self.cx.written_literals.contains_key(&m) {
             let mut found = Found::default();
             visit::walk_module(&self.cx.modules[m].ast, &mut found);
-            let spans = found.literals();
-            self.cx.written_literals.insert(m, spans);
+            let written = Written {
+                indexes: found.array_indexes(),
+                literals: found.literals(),
+            };
+            self.cx.written_literals.insert(m, written);
         }
-        self.cx.written_literals[&m].contains(&span)
+        &self.cx.written_literals[&m]
     }
+
+    /// Does the write at `index` (`o.list[i] = v`) name an element of an array: is a variable or a
+    /// member of that name given an array literal in this module?
+    pub(super) fn is_element_index(&mut self, index: Span) -> bool {
+        self.written_in_module().indexes.contains(&index)
+    }
+}
+
+/// What the names of a module say of its arrays (module docs).
+#[derive(Clone, Default)]
+pub(crate) struct Written {
+    /// The array literals whose elements are written.
+    literals: FxHashSet<Span>,
+    /// The indexes written of what is given an array literal ([`FnCx::is_element_index`]).
+    indexes: FxHashSet<Span>,
 }
 
 /// What holds an array: the variable or the member of that name.
@@ -98,11 +121,22 @@ struct Found<'a> {
     given: Vec<(Holder<'a>, &'a ast::Expr)>,
     /// Those that are properties of object literals, by their keys.
     properties: Vec<(&'a str, &'a ast::Expr)>,
+    /// The indexes written, by what they are of.
+    indexes: Vec<(Holder<'a>, Span)>,
     /// The names of the fields declared with an array of one type.
     typed: FxHashSet<&'a str>,
 }
 
 impl<'a> Found<'a> {
+    fn array_indexes(&self) -> FxHashSet<Span> {
+        let mut arrays: FxHashSet<Holder> = self.given.iter().map(|(n, _)| *n).collect();
+        arrays.extend(self.properties.iter().map(|(n, _)| Holder::Member(n)));
+        (self.indexes.iter())
+            .filter(|(n, _)| arrays.contains(n))
+            .map(|(_, at)| *at)
+            .collect()
+    }
+
     /// The literals of the names written, with the array literals in them.
     fn literals(self) -> FxHashSet<Span> {
         let mut out = FxHashSet::default();
@@ -169,8 +203,10 @@ impl<'a> Found<'a> {
 
     /// `d[0] = …`: `d` is written.
     fn write(&mut self, target: &'a ast::Expr, value: Kind) {
-        if let E::Index { object, .. } = &strip_parens(target).kind {
-            self.put(holder(object), value);
+        if let E::Index { object, index, .. } = &strip_parens(target).kind {
+            let to = holder(object);
+            self.put(to, value);
+            self.indexes.extend(to.map(|n| (n, index.span)));
         }
     }
 
@@ -201,15 +237,15 @@ fn kind(e: &ast::Expr) -> Kind {
     }
 }
 
-/// Is `t` an array type (or a union with one) whose elements have a type other than `any` and
-/// `unknown`?
+/// Is `t` an array type (or a union with one) whose elements have one type: not `any`,
+/// `unknown` or a union?
 fn array_of_one(t: &ast::TypeExpr) -> bool {
     use ast::TypeExprKind as T;
     let named = |t: &ast::TypeExpr, names: [&str; 2]| match &t.kind {
         T::Named { path, .. } => matches!(&path[..], [n] if names.contains(&n.name.as_str())),
         _ => false,
     };
-    let one = |e: &ast::TypeExpr| !named(e, ["any", "unknown"]);
+    let one = |e: &ast::TypeExpr| !named(e, ["any", "unknown"]) && !matches!(e.kind, T::Union(_));
     match &t.kind {
         T::Array(e) => one(e),
         T::Named { args, .. } => {

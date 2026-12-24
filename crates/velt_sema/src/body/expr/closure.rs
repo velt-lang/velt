@@ -565,6 +565,7 @@ impl FnCx<'_, '_> {
                         self.inferred_result(e);
                         let shape = self.result_shape(e);
                         let h = self.expr(e, shape, Want::Move);
+                        let h = self.void_read_result(h);
                         self.f.widening_result = self.fresh_depth(e);
                         h
                     }

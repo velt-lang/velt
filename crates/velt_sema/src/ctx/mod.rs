@@ -462,7 +462,7 @@ pub(crate) struct Ctx<'m> {
     pub literal_display: std::cell::RefCell<Vec<DefId>>,
     /// By module: the array literals whose elements the program may write through `any`
     /// (`body::expr::written_literals`), found on first use.
-    pub(crate) written_literals: FxHashMap<usize, FxHashSet<Span>>,
+    pub(crate) written_literals: FxHashMap<usize, crate::body::expr::written_literals::Written>,
     /// How many types the message being written shows so far (`display.rs`).
     pub types_shown: std::cell::Cell<u32>,
     /// The adapters converting generic interface values to `unknown` type arguments

@@ -121,7 +121,7 @@ unit_fields! {
         field_inference,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
-        never_call_memo, open_unions, symbol_members,
+        never_call_memo, open_unions,
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
@@ -156,6 +156,8 @@ unit_fields! {
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins, without_readonly,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
+        // The program's constants are not known while std is checked.
+        symbol_members,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.

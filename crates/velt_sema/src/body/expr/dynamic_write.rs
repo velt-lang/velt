@@ -490,11 +490,11 @@ impl FnCx<'_, '_> {
         } else {
             // A key known only at run time may name any field.
             self.note_dynamic_write("", index.span);
-            if !matches!(
-                self.cx.ty.kind(kt),
-                hir::TyKind::Int(_) | hir::TyKind::Float(_)
-            ) {
-                self.cx.object_impls.views.unknown_keys |= !self.cx.scopes[self.module].is_std;
+            if !self.cx.scopes[self.module].is_std {
+                let kind = self.cx.ty.kind(kt);
+                let number = matches!(kind, hir::TyKind::Int(_) | hir::TyKind::Float(_));
+                let element = number && self.is_element_index(index.span);
+                self.cx.object_impls.views.unknown_keys |= !element;
             }
         }
         if self.cx.dynamic(k.ty) == Some(Dynamic::Any) || kt == str_ {
