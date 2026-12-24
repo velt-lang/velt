@@ -315,6 +315,7 @@ impl Reader<'_> {
         let mut manifest = Manifest {
             c_targets: Vec::new(),
             registry: None,
+            private: false,
             registries: BTreeMap::new(),
             package: Package {
                 name: String::new(),
@@ -384,6 +385,13 @@ impl Reader<'_> {
                         manifest.registry = Some(s.to_string());
                     }
                 }
+                "private" => match v.kind {
+                    ValueKind::Bool(b) => manifest.private = b,
+                    ref other => self.error(
+                        format!("`private` must be a boolean, not {}", other.describe()),
+                        v.span,
+                    ),
+                },
                 "registries" => manifest.registries = self.registries(v),
                 "dependencies" => manifest.dependencies = self.dependencies(v),
                 "paths" => manifest.paths = self.paths(v),
