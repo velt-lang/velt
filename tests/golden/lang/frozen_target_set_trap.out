@@ -1,0 +1,23 @@
+written 2
+added n2
+deleted undefined
+'set' on proxy: trap returned falsish for property 'x'
+'set' on proxy: trap returned falsish for property 'name'
+deleted undefined
+'set' on proxy: trap returned falsish for property 'x'
+'set' on proxy: trap returned falsish for property 'name'
+deleted undefined
+Cannot assign to read only property 'x' of object '#<Object>'
+Cannot define property name, object is not extensible
+deleted undefined
+Cannot assign to read only property 'x' of object '#<Object>'
+Cannot add property name, object is not extensible
+deleted undefined
+{ x: 2 } 6
+'set' on proxy: trap returned truish for property 'x' which exists in the proxy target as a non-configurable and non-writable data property with a different value
+added undefined
+deleted undefined
+'set' on proxy: trap returned truish for property 'x' which exists in the proxy target as a non-configurable and non-writable data property with a different value
+answered x 2
+answered other undefined
+'set' on proxy: trap returned truish for property 'x' which exists in the proxy target as a non-configurable and non-writable data property with a different value

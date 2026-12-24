@@ -396,13 +396,11 @@ impl FnLower<'_, '_> {
     /// The `(data, descriptor)` of the `any` operand `v`.
     pub(super) fn any_parts(&mut self, v: Operand, ty: TyId) -> (Operand, Operand) {
         let p = self.place_of(v, ty);
-        (
-            Operand::Copy(proj(&p, Proj::Field(0))),
-            Operand::Copy(proj(&p, Proj::Field(1))),
-        )
+        let part = |i| Operand::Copy(proj(&p, Proj::Field(i)));
+        (part(0), part(1))
     }
 
-    /// The `typeof` tag of descriptor `desc` (its tag word without [`TAG_ARRAY_BIT`]).
+    /// The `typeof` tag of descriptor `desc` (its tag word without the bits above it).
     pub(super) fn any_tag_of(&mut self, desc: Operand) -> Operand {
         let word = self.any_tag_word(desc);
         let mask = cint(TAG_MASK as i128, Ty::U64);
@@ -521,6 +519,7 @@ impl FnLower<'_, '_> {
             self.cx.note_tuple_view_source(src);
         }
         self.note_array_view_of_tuple(a, ty);
+        self.note_nothing_iface(a, ty);
         if let Some(v) = self.any_length_read(a, ty) {
             return v;
         }

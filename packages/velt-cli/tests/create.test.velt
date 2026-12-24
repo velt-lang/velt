@@ -92,6 +92,25 @@ describe("a new package", () => {
   });
 });
 
+describe("a new package with segments in its name", () => {
+  it("is in a directory called its last segment, and so is its program", async () => {
+    const s = await Sandbox.make();
+    expect(await s.ok("", ["new", "acme/tools/hello"])).toContain("package `acme/tools/hello`");
+    expect(s.has("acme")).toBe(false);
+    expect(s.read("hello/package.velt")).toContain(`name: "acme/tools/hello"`);
+    await s.ok("hello", ["build"]);
+    expect(s.has(`hello/target/velt/hello${EXE_SUFFIX}`)).toBe(true);
+    expect(await s.out("hello", ["run", "--", "Ada"])).toBe("Hello, Ada!\n");
+    expect(s.read("hello/README.md")).toContain("optimized binary: target/velt/hello\n");
+    await s.ok("", ["new", "acme/kit", "--lib"]);
+    const readme = s.read("kit/README.md");
+    expect(readme).toContain("velt add acme/kit --path ../kit ");
+    expect(readme).toContain(`from "acme/kit";`);
+    expect(await s.fails("", ["new", "acme/con"])).toContain("the segment `con`");
+    expect(await s.fails("", ["new", "std/hello"])).toContain("reserved");
+  });
+});
+
 describe("velt init", () => {
   it("overwrites only with --force, and then only its own files", async () => {
     const s = await Sandbox.make();
