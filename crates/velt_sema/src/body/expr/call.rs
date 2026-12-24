@@ -506,11 +506,11 @@ impl FnCx<'_, '_> {
     /// Call through a function value (`TyKind::FnPtr`).
     pub(crate) fn call_value(&mut self, f: hir::Expr, args: &[ast::Expr], span: Span) -> hir::Expr {
         self.cx.reject_called(f.ty);
+        let f = self.bound_callee(f);
         let f = match self.dynamic_apply(f, args, span) {
             Ok(h) => return h,
             Err(f) => f,
         };
-        let f = self.fn_bound_value(f).unwrap_or_else(|f| f);
         // An overloaded function's value (`overload_sets`).
         let f = match self.overload_set_call("", f, &[], args, None, span) {
             Ok(h) => return h,
@@ -769,7 +769,8 @@ impl FnCx<'_, '_> {
             _ => {
                 // A narrowed union that may hold a view stays the union (`union_view`).
                 self.view_receiver = super::member::is_name(object);
-                let recv = self.receiver_expr(object);
+                let shared = self.shared_method_object(object, &prop.name);
+                let recv = shared.unwrap_or_else(|| self.receiver_expr(object));
                 self.view_receiver = false;
                 recv
             }
