@@ -36,6 +36,7 @@ pub use codec::{
 };
 pub use js_number::js_number;
 pub use parser::default_types::destructured_default_type;
+pub use parser::optional_types::or_undefined;
 /// The names code reads without declaring them, scope-aware (sema checks the root file's early
 /// uses with these).
 pub use parser::script_names::{

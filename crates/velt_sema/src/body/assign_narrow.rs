@@ -57,6 +57,8 @@ impl FnCx<'_, '_> {
         let copy = !matches!(place.kind, H::Local(..)) && self.narrowed_copy(value);
         let token = match place.kind {
             H::Local(l, _) => Some(l),
+            // A module variable: the members of the value, also of a union that is never null.
+            H::Global(_) => self.switched_global(target),
             _ if copy || never || matches!(v.kind, H::WrapSome(_)) => self.field_token(target),
             _ => None,
         };
@@ -176,7 +178,7 @@ impl FnCx<'_, '_> {
         let H::Variant { def, variant, .. } = &inner.kind else {
             return;
         };
-        if self.token_path(token).is_some() || self.token_global_ty(token).is_some() {
+        if self.token_path(token).is_some() {
             return;
         }
         let union = self.cx.ty.core(ty).unwrap_or(ty);
@@ -191,6 +193,10 @@ impl FnCx<'_, '_> {
                 return;
             }
             self.narrow(&Fact::Members(token, vec![*variant]));
+            // Any call may set a module variable again.
+            if self.token_global_ty(token).is_some() {
+                return;
+            }
             if let Some(s) = self.f.scopes.last_mut() {
                 s.held.push(token);
             }
@@ -214,10 +220,7 @@ impl FnCx<'_, '_> {
         let Some((udef, _)) = self.cx.union_def(union) else {
             return;
         };
-        if v.ty != union
-            || self.token_path(token).is_some()
-            || self.token_global_ty(token).is_some()
-        {
+        if v.ty != union || self.token_path(token).is_some() {
             return;
         }
         // A union with a view (`crate::union_views`, a variant after the members) may hold the
