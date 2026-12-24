@@ -6,6 +6,7 @@ use crate::hir::DefId;
 
 /// The bodies checked before [`super::lazy_std::reach`], of the definitions from `from` on.
 pub(super) fn check_bodies_from(cx: &mut Ctx, from: u32) {
+    crate::collect::optional_members::build_method_getters(cx);
     super::literal_hosts::find(cx, from);
     let all: Vec<DefId> = (from..cx.info.len() as u32).map(DefId).collect();
     for &d in &all {

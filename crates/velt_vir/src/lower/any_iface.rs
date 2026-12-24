@@ -17,6 +17,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::glue::Glue;
 use super::operand::proj;
+use super::record::Say;
 use super::{Cx, FnLower, ScopeKind, VtableKey, Work};
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -237,8 +238,22 @@ impl Cx<'_> {
         }
     }
 
+    /// Does some `any` value made so far hold a `t`?
+    pub(super) fn held_as_any(&self, t: TyId) -> bool {
+        super::record::answer("held_as_any", t, || self.facts.dyn_types.contains(&t))
+    }
+
     /// The types `any` values hold that convert to the interface type `ty` (module docs).
     fn iface_sources(&mut self, ty: TyId) -> Vec<Source> {
+        super::record::answer_as(
+            "iface_sources",
+            ty,
+            || self.find_iface_sources(ty),
+            |found| found.iter().map(|s| s.desc_ty).collect::<Vec<_>>().say(),
+        )
+    }
+
+    fn find_iface_sources(&mut self, ty: TyId) -> Vec<Source> {
         let TyKind::Dyn(iface, to) = self.kind(ty) else {
             return vec![];
         };
@@ -402,7 +417,9 @@ impl FnLower<'_, '_> {
             // A generic closure's table is per instance: `any_to_generic_fn` finds it.
             .filter(|s| !matches!(self.cx.kind(s.imp_ty), TyKind::Closure(_)))
             .collect();
-        if self.cx.boxing.proxies_anywhere.get() || self.cx.facts.proxy_new {
+        let new = self.cx.facts.proxy_new;
+        super::record::asked("proxy_new", || ().say(), || new.say());
+        if self.cx.boxing.proxies_anywhere.get() || new {
             self.proxy_to_iface(data, desc, &dest, ty, &sources);
         }
         // Many types that differ only in their tables share the code that takes one: with a copy

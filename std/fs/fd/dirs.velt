@@ -30,7 +30,7 @@ declare c("c", { errno: true }) function openat(
   fd: i32,
   path: readonly u8[],
   oflag: i32,
-  ...args: CVarArgs,
+  ...args: CVarArgs
 ): i32;
 declare c("c", { errno: true }) function unlinkat(fd: i32, path: readonly u8[], flag: i32): i32;
 declare c("c", { errno: true }) function rmdir(path: readonly u8[]): i32;

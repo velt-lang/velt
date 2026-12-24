@@ -350,10 +350,9 @@ impl Ctx<'_> {
         Some(self.ty.intern(TyKind::Adt(d2, args2)))
     }
 
-    /// Does anonymous def `d` reach itself through the fields of object types
-    /// (`interface List<T> { tail?: List<T> }`, #376)? Such an instance stays as it is:
-    /// canonicalizing it would canonicalize its own fields without end, and no written object
-    /// type spells its shape without naming it.
+    /// Does anonymous def `d` reach itself through the fields of object types and unions
+    /// (`interface List<T> { tail?: List<T> }`, #376)? Such an instance stays as it is: making
+    /// it canonical has no end, and no written object type has its shape without naming it.
     pub(crate) fn reaches_itself(&self, d: DefId) -> bool {
         let object = |x: DefId| {
             self.adt(x)
@@ -373,6 +372,7 @@ impl Ctx<'_> {
                 if object(*x) {
                     stack.extend(self.anon_field_tys(*x));
                 }
+                stack.extend(self.union_payloads(*x));
             }
             stack.extend(crate::types::children(k));
         }
