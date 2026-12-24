@@ -370,6 +370,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         lookers: &lookers,
         record,
         converted: Converted::default(),
+        asked: FxHashSet::default(),
     };
     let mut bodies: Vec<(DefId, Uses, News)> = vec![];
     // The closures that pass their arguments on in a rest array (`body/expr/rest_wrappers.rs`),
@@ -480,6 +481,9 @@ struct Walk<'a> {
     record: Option<DefId>,
     /// The implementations values are converted to, and the types converted to a dynamic one.
     converted: Converted,
+    /// The conversions to `any` that are only asked what they hold ([`uses::asked`]), by address:
+    /// noted at the expression that asks, which is visited before them.
+    asked: FxHashSet<*const Expr>,
 }
 
 impl Walk<'_> {
@@ -512,7 +516,12 @@ impl Walk<'_> {
                 pointees(self.ids.tys, u, *t, e.span);
             }
         }
-        uses_of(self.ids.tys, u, e, self.looks, self.parsers, self.record);
+        if let Some(boxed) = uses::asked(self.ids.tys, e) {
+            self.asked.insert(std::ptr::from_ref(boxed));
+        }
+        if !self.asked.contains(&std::ptr::from_ref(e)) {
+            uses_of(self.ids.tys, u, e, self.looks, self.parsers, self.record);
+        }
         if self.looks {
             identity::generated_look(self.lookers, e, &mut u.direct);
         }

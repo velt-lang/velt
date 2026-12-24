@@ -12,6 +12,7 @@ fn module(src: &str, is_std: bool) -> SourceModule {
         path: "main".into(),
         is_std,
         package: None,
+        worker_class: Default::default(),
         extra: false,
         file: FileId(0),
         ast,

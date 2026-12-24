@@ -85,6 +85,9 @@ impl Reach {
     }
 }
 
+/// A type and what its type parameters stand for (`None`: it has none, or they are not known).
+type Walked = (TyId, Option<Vec<Reach>>);
+
 /// The implicit calls of the program: the hooks of each class, its generator functions and the
 /// initializers that run code.
 pub(crate) struct Implicit {
@@ -117,7 +120,10 @@ pub(crate) struct Implicit {
     /// A type's own [`Reach`] misses what the first visit found, so a second visit stops `memo`
     /// from storing the types around it (`cut`). What a type's arguments reach goes elsewhere,
     /// so that is a walk of its own (`adt_reach`).
-    visited: RefCell<FxHashSet<(TyId, Option<Vec<Reach>>)>>,
+    visited: RefCell<FxHashSet<Walked>>,
+    /// The complete [`Reach`] of the types of several parts ([`Self::parts_in`]), each with what
+    /// its type parameters stand for.
+    parts: RefCell<FxHashMap<Walked, Reach>>,
 }
 
 impl Implicit {
@@ -211,6 +217,7 @@ impl Implicit {
             memo: RefCell::new(FxHashMap::default()),
             cut: std::cell::Cell::new(usize::MAX),
             visited: RefCell::default(),
+            parts: RefCell::default(),
         };
         im.captures_reach = im.captures.iter().any(|&t| {
             let r = im.reach(cx, t);
@@ -273,20 +280,12 @@ impl Implicit {
             }
             TyKind::Option(x, _) | TyKind::Shared(x) => self.reach_in(cx, *x, env, stack, out),
             TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
-                let (a, b) = (*a, *b);
-                self.reach_in(cx, a, env, stack, out);
-                self.reach_in(cx, b, env, stack, out);
+                self.parts_in(cx, t, &[*a, *b], env, stack, out)
             }
-            TyKind::Tuple(ts) => {
-                for &x in ts {
-                    self.reach_in(cx, x, env, stack, out);
-                }
-            }
+            TyKind::Tuple(ts) => self.parts_in(cx, t, ts, env, stack, out),
             // A deferred type is made of its arguments, and may hold functions of them.
             TyKind::Op(_, args) => {
-                for &x in args {
-                    self.reach_in(cx, x, env, stack, out);
-                }
+                self.parts_in(cx, t, args, env, stack, out);
                 out.fns = true;
             }
             TyKind::Adt(d, args) => {
@@ -334,6 +333,45 @@ impl Implicit {
                     self.reach_in(cx, imp.ty, None, stack, out);
                 }
             }
+        }
+    }
+
+    /// [`Self::reach_in`] of `t`, a type of several `parts`: walked once. Each part may be the
+    /// next one twice (`[L, L]`), and a walk of each doubles with every level.
+    fn parts_in(
+        &self,
+        cx: &Ctx,
+        t: TyId,
+        parts: &[TyId],
+        env: Option<&[Reach]>,
+        stack: &mut Vec<DefId>,
+        out: &mut Reach,
+    ) {
+        // A type without type parameters reaches the same whatever `env` is.
+        let known = env
+            .filter(|_| super::has_params(cx, t))
+            .map(<[Reach]>::to_vec);
+        let key = (t, known);
+        if let Some(r) = self.parts.borrow().get(&key) {
+            out.add(r);
+            return;
+        }
+        if self.visited.borrow().contains(&key) {
+            self.cut.set(0);
+            return;
+        }
+        let outer = self.cut.replace(usize::MAX);
+        let mut mine = Reach::default();
+        for &x in parts {
+            self.reach_in(cx, x, env, stack, &mut mine);
+        }
+        let cut = self.cut.get();
+        self.cut.set(outer.min(cut));
+        out.add(&mine);
+        // One that came back to a type on the stack is not complete: seen in this walk only.
+        match cut >= stack.len() {
+            true => drop(self.parts.borrow_mut().insert(key, mine)),
+            false => drop(self.visited.borrow_mut().insert(key)),
         }
     }
 

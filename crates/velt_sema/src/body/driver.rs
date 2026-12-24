@@ -232,6 +232,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     fcx.owner = owner;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&d).cloned().unwrap_or_default();
     fcx.late_returns_of(d);
+    fcx.key_body_of(d);
     // Where its type is written, for the sites in it (`throws::promise_sites`).
     let written = ann.or(init_expr.and_then(crate::throws::written_init_type));
     if let (Some(w), DefInfo::Global(g)) = (written, &fcx.cx.info[d.0 as usize]) {
@@ -262,6 +263,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         }
         (Some(e), None) => {
             self_typed::self_typed(&mut fcx, d, e);
+            fcx.note_key_use(e, super::expr::KeyUse::Inferred);
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
@@ -301,7 +303,8 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     }
     let failed = mark.own_errors(cx);
     let any_uses = super::any_fallback::decide(cx, d, failed);
-    if super::late_returns::decide(cx, d, failed) || any_uses {
+    let keys = super::expr::key_reads_decide(cx, d, failed);
+    if super::late_returns::decide(cx, d, failed) || any_uses || keys {
         mark.rollback(cx);
         cx.display_params = saved;
         cx.literal_hosts.in_constants -= 1;
@@ -481,6 +484,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         let failed = mark.own_errors(cx);
         // And the `catch`es a later `return` lets take an error (`late_returns`).
         let late = super::late_returns::decide(cx, def, failed);
+        let late = super::expr::key_reads_decide(cx, def, failed) || late;
         if !super::any_fallback::decide(cx, def, failed) && !literals && !late {
             break;
         }
@@ -628,6 +632,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.literal.decided = decided;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&def).cloned().unwrap_or_default();
     fcx.late_returns_of(def);
+    fcx.key_body_of(def);
     fcx.bounds = f.generics.bounds.clone();
     fcx.constraints = f.generics.constraints.clone();
     fcx.fn_name = f.name.clone();
@@ -687,6 +692,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     fcx.wrap_adopted(&mut block);
     fcx.drop_unread_wholes(&fcx.f.typed_cases, &mut block);
+    fcx.cx.drop_same_widenings(&mut block);
     super::stored_all::inline_stored_joins(fcx.cx, f.is_async, &mut block);
     // The body lives through lowering: no room beyond its statements (#5249).
     block.stmts.shrink_to_fit();
