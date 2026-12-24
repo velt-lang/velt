@@ -54,7 +54,10 @@ impl FnLower<'_, '_> {
         match &s.kind {
             S::Let { local, init } => self.let_stmt(*local, init.as_ref()),
             S::LetPat { pat, init } => self.let_pat(pat, init),
-            S::Expr(e) => self.expr_stmt(e),
+            S::Expr(e) => {
+                self.check_void_read(e);
+                self.expr_stmt(e)
+            }
             S::Return(e) => self.return_stmt(e.as_ref()),
             S::If { cond, then, els } => self.if_stmt(cond, then, els.as_ref()),
             S::While {
@@ -148,6 +151,11 @@ impl FnLower<'_, '_> {
         {
             return;
         }
+        self.let_value(local, init);
+    }
+
+    /// The storage of `let local = init` and its value.
+    pub(super) fn let_value(&mut self, local: LocalId, init: Option<&hir::Expr>) {
         if let Some(place) = init.and_then(|e| self.lent_read(local, e)) {
             return self.lend(local, place);
         }

@@ -129,14 +129,15 @@ impl FnCx<'_, '_> {
                 ast::ObjectProp::KeyValue(k, v) => {
                     plan.push(super::key_order_sites::PlanItem::Key(k.name.clone()));
                     writes.push((None, vec![k.name.clone()]));
-                    let effects = self.effects(v);
+                    let effects = self.prop_effects(v);
                     parts.push(Part::prop(k, Some(v), effects, lets.len()));
                     vec![(k.name.clone(), Value::Prop(k.clone(), Some(v)))]
                 }
                 ast::ObjectProp::Shorthand(k) => {
                     plan.push(super::key_order_sites::PlanItem::Key(k.name.clone()));
                     writes.push((None, vec![k.name.clone()]));
-                    let effects = self.name_effects(k);
+                    let effects =
+                        self.prop_effects(&super::ctor_objects::ident_expr(&k.name, k.span));
                     parts.push(Part::prop(k, None, effects, lets.len()));
                     vec![(k.name.clone(), Value::Prop(k.clone(), None))]
                 }

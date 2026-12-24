@@ -277,6 +277,8 @@ an emptied one's first word). Slot `n` is at
 `T[n >> 15] + 16 * (n & 0x7fff)`, `T` a table of segments std makes: the program has a writable
 word for `T`'s address, which std sets before it hands out a number, and again when it replaces
 a full `T` by a larger copy (the old one stays allocated).
+While a collection in steps is under way (cycles.md "A collection in steps"), that count is a note of
+the search, and slots move only in its first pass; compiled code reads neither.
 The collector finds a child's descriptor by its trace glue in the program's table
 (`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
 program's word for `T`). A descriptor is five
@@ -928,7 +930,9 @@ one copy, the object's or the loaded module's. velt_opt's pass (#1571) knows the
 `velt_module_state` returns the process's module state block, for an access to slot `slot`:
 allocated zeroed with `size`/`align` and filled by `init` on the first call (the block is current
 while `init` runs). `init` calls `velt_module_ready(state, i + 1)` after it stored slot `i`
-(`u64::MAX` after the last slot); it stops before the root file's slots, which the root file's
+(`u64::MAX` after the last slot), which the word before the block then holds: compiled code that
+has the block reads there how many of its slots are initialized, without a further call (velt_opt
+`module_state`). `init` stops before the root file's slots, which the root file's
 `main` initializes where its statements reach them, on the block `velt_module_block` returns
 (the same block, allocated and initialized the same way, without the slot check). An access to a
 slot whose initializer has not run yet (through a function an earlier initializer or statement
@@ -1239,7 +1243,14 @@ given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on e
 worker's isolate (#5224, "Isolates" above) keeps the entries of the functions its tasks make or
 copy, and its identities, in maps of its own, which only its thread reaches and so without the
 lock (std/lang/hooks/fn_props_open.velt); a function leaving it for another thread takes its entry
-to the process's map.
+to the process's map. As a worker's copy of module state is made, its copy glue
+(`_Gmodule_copy`) calls `fnPropOwned(code)` for each declared function of
+`hir::ModuleState::fns` whose value the program takes: the worker's identity of it is marked
+(the word after the environment's header), and from then on `fnPropSet` on it answers 6 there
+(the slot's 11, `ST_FN_IN_WORKER`: a `TypeError` at the write site), a definition 3 and
+`fnPropDelete` false; `fnPropIndex` answers -2 for a property the program changed after the
+snapshot (the member slot's 5, `ST_FN_CHANGED`: a `TypeError` where it is read or called), and
+`in` and `Object.keys` panic with that text (std/lang/hooks/fn_props_late.velt, #5423).
 
 ## Added properties
 
