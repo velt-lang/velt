@@ -113,7 +113,12 @@ impl FnLower<'_, '_> {
     /// method on the object read before, so the receiver gets a reference of its own for the
     /// call, as a class method's receiver does (`lower_args`). Arguments that run no code that
     /// can change memory or write a local leave the receiver as it was read.
-    pub(super) fn hold_receiver(&mut self, rv: Operand, args: &[hir::Expr], transfer: bool) -> Operand {
+    pub(super) fn hold_receiver(
+        &mut self,
+        rv: Operand,
+        args: &[hir::Expr],
+        transfer: bool,
+    ) -> Operand {
         // A frozen receiver changes for nobody, and is not counted (frozen.rs).
         if transfer || self.frozen_root(&args[0]) {
             return rv;

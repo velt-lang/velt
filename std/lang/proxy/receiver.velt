@@ -1,24 +1,30 @@
 // velt/lang/proxy (internal): the accessors of an object run on another one, the receiver of
 // `Reflect.get(target, key, receiver)` and `Reflect.set` (velt_vir `lower/any_receiver.rs`).
 
-import { noteStdUse } from "velt/lang/intrinsics";
+import { anyAccessor, anyHasAccessor, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import { plainKey } from "velt/lang/proxy/keys";
 
-/** Has `target` accessors? Asked first: it makes no string, as the others do. */
-export function hasAccessors(target: any): boolean {
+/**
+ * May the property `key` of `target` be a getter (`setter`: a setter)? Asked first: it makes no
+ * function, and in a program without accessors it is no code.
+ */
+export function mayHaveAccessor(target: any, key: any, setter: bool): boolean {
   noteStdUse("receiver");
-  return target["￿accessors"] !== undefined;
+  return stdUsed("accessors") && anyHasAccessor(target, key, setter);
 }
 
 /**
- * The getter of `target`'s property `key` as a function of its `this`; `undefined` where the
- * property has none.
+ * The getter (`setter`: the setter) of the property `key` of `target` as a function of its `this`
+ * (and the value); `undefined` where the property has none.
  */
-export function getterOf(target: any, key: any): any {
-  return target[`￿get ${String(plainKey(key))}`];
+export function accessorOf(target: any, key: any, setter: bool): any {
+  return anyAccessor(target, plainKey(key), setter);
 }
 
-/** The setter of `target`'s property `key`, as `getterOf`: a function of its `this` and the value. */
-export function setterOf(target: any, key: any): any {
-  return target[`￿set ${String(plainKey(key))}`];
+/** Is the property `key` of `target` a getter or a setter? */
+export function accessorOn(target: any, key: any): boolean {
+  return (
+    (mayHaveAccessor(target, key, false) && accessorOf(target, key, false) !== undefined) ||
+    (mayHaveAccessor(target, key, true) && accessorOf(target, key, true) !== undefined)
+  );
 }

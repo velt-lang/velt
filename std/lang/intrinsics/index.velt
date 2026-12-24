@@ -25,6 +25,8 @@ export {
 export {
   anyDelete,
   anyIsList,
+  anyAccessor,
+  anyHasAccessor,
   anyProxyTarget,
   anyRecordSymbols,
   anyZeroSign,

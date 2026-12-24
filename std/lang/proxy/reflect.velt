@@ -33,7 +33,7 @@ import {
   proxyKey,
   reflectTarget,
 } from "velt/lang/proxy/keys";
-import { getterOf, hasAccessors, setterOf } from "velt/lang/proxy/receiver";
+import { accessorOf, accessorOn, mayHaveAccessor } from "velt/lang/proxy/receiver";
 import { Proxy } from "velt/lang/proxy";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
@@ -46,10 +46,10 @@ export class Reflect {
       if (target instanceof Proxy) {
         return target[PROXY_GET](key, receiver);
       }
-      if (receiver !== target && !Array.isArray(target) && hasAccessors(target)) {
-        // A getter runs with `this` = the receiver; any other property is the target's.
-        const getter = getterOf(target, key);
-        if (getter !== undefined) {
+      // A getter runs with `this` = the receiver; any other property is the target's.
+      if (mayHaveAccessor(target, key, false) && receiver !== target) {
+        const getter = accessorOf(target, key, false);
+        if (typeof getter === "function") {
           return getter(receiver);
         }
       }
@@ -98,13 +98,16 @@ export class Reflect {
       const self: any = target;
       return target[PROXY_SET](key, value, receiver != null ? receiver : self);
     }
-    if (receiver != null && receiver !== target && !Array.isArray(target) && hasAccessors(target)) {
-      const setter = setterOf(target, key);
-      if (setter !== undefined) {
-        setter(receiver, value);
-        return true;
+    if (receiver != null) {
+      if (mayHaveAccessor(target, key, true) && receiver !== target) {
+        const setter = accessorOf(target, key, true);
+        if (typeof setter === "function") {
+          setter(receiver, value);
+          return true;
+        }
       }
-      if (getterOf(target, key) !== undefined) {
+      // One with only a getter.
+      if (receiver !== target && accessorOn(target, key)) {
         return false;
       }
     }
@@ -117,10 +120,8 @@ export class Reflect {
         }
       } else if (receiver !== target) {
         // The property is written on the receiver, unless that has it as an accessor of its own.
-        if (hasAccessors(receiver)) {
-          if (setterOf(receiver, key) !== undefined || getterOf(receiver, key) !== undefined) {
-            return false;
-          }
+        if (accessorOn(receiver, key)) {
+          return false;
         }
         return Reflect.set(receiver, key, value);
       }

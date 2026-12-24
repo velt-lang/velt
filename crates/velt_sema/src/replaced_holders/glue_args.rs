@@ -191,6 +191,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyRecordSymbols
         | I::AnySymbolField
         | I::AnyProxyTarget
+        | I::AnyAccessor
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed

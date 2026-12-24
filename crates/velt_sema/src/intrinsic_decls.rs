@@ -46,6 +46,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyIsList", Op(I::AnyIsList)),
     ("anyRecordSymbols", Op(I::AnyRecordSymbols)),
     ("anyProxyTarget", Op(I::AnyProxyTarget)),
+    ("anyHasAccessor", Op(I::AnyAccessor)),
+    ("anyAccessor", Op(I::AnyAccessor)),
     ("anyZeroSign", Op(I::AnyZeroSign)),
     ("anyMethodCalled", Op(I::AnyMethodCalled)),
     ("anyToPrimitive", AnyToPrimitive),

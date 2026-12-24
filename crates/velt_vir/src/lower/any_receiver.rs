@@ -1,8 +1,8 @@
 //! The accessors of an object as functions that take their `this` first (#1732, #823): what
 //! `Reflect.get(o, k, receiver)` and `Reflect.set` (std/lang/proxy/receiver.velt) call to run a
-//! getter or setter of `o` on another object. The `AnyGet` slot (any_glue.rs) gives them under a
-//! key that no property has, [`GET`] or [`SET`] and the property's name, in a program that asks
-//! (std's note [`ASKS`]); `undefined` where the property is none of that kind:
+//! getter or setter of `o` on another object. Slot 21 of a type's `any` table gives them
+//! (`Glue::AnyAccessor`), in a program that asks (std's note [`ASKS`]); it is null for a type that
+//! declares none, whose properties are then read without a call. An accessor is:
 //!
 //! - of a class instance, the accessor's method: its `this` must be an instance of the class that
 //!   declares it, or a proxy of one (the class is then proxiable, proxy_typed.rs);
@@ -11,82 +11,210 @@
 //!   doesn't use `this` drops the argument).
 //!
 //! The call is one of a function held as `any`, so another `this` is the `TypeError` of that
-//! argument, and what the accessor throws goes where the call's errors go.
+//! argument, and what the accessor throws goes where the call's errors go. A built-in's accessor
+//! (`Map.size`) is none: it runs on the object that has it.
 
-use velt_sema::hir::{DefId, DynMemberKind, Nothing, TyId, TyKind};
+use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
 
+use super::any::TAG_STRING;
 use super::any_member::ST_OK;
-use super::{cfunc, cint, FnLower, ThunkKind, Work};
-use crate::vir::{self, Operand, Place, Rvalue, Ty};
+use super::glue::Glue;
+use super::operand::proj;
+use super::{cfunc, cint, Cx, FnLower, ThunkKind, Work};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
+
+pub(super) const SLOT_ACCESSOR: i128 = 21;
+
+/// The slot's answer that the accessor is there.
+const THERE: i128 = 1;
 
 /// std's note that it asks for the functions.
 const ASKS: &str = "receiver";
-/// What the keys start with (std/lang/proxy/receiver.velt has them too).
-const GET: &str = "\u{FFFF}get ";
-const SET: &str = "\u{FFFF}set ";
-/// The key that is there where the type has any such function.
-const ANY_OF_THEM: &str = "\u{FFFF}accessors";
+/// The note that a type held as `any` has any, which std reads to ask at all.
+const SOME: &str = "accessors";
+
+impl Cx<'_> {
+    /// Do the `any` tables have the slot (module docs)?
+    pub(super) fn asks_accessors(&self) -> bool {
+        self.std_used(ASKS)
+    }
+
+    /// The entry of `ty`'s `any` table for the slot, `None` for null.
+    pub(super) fn accessor_entry(&mut self, ty: TyId) -> Option<(i128, Const)> {
+        if !self.asks_accessors() {
+            return None;
+        }
+        let has = match self.raw_kind(ty) {
+            &TyKind::Adt(d, _) => {
+                self.declares_accessors(d)
+                    // One held as its base class.
+                    || self.is_class(ty)
+                        && (0..self.hir.all_defs().len() as u32)
+                            .map(DefId)
+                            .any(|s| self.extends(s, d) && self.declares_accessors(s))
+            }
+            _ => false,
+        };
+        if !has {
+            return None;
+        }
+        self.note_std_use(SOME);
+        let f = self.func(Work::Glue(Glue::AnyAccessor, ty));
+        Some((SLOT_ACCESSOR, Const::Func(f)))
+    }
+
+    fn declares_accessors(&self, d: DefId) -> bool {
+        let members = self.hir.dyn_members().as_ref().and_then(|m| m.get(&d));
+        members.is_some_and(|ms| ms.iter().any(|m| self.program_accessor(m)))
+    }
+
+    /// Is `m` a getter or setter that is no built-in's?
+    fn program_accessor(&self, m: &DynMember) -> bool {
+        let std = velt_common::std_modules::CANONICAL_PREFIX;
+        matches!(m.kind, DynMemberKind::Getter | DynMemberKind::Setter)
+            && match self.raw_kind(m.owner) {
+                TyKind::Adt(o, _) => !self.adt_def(*o).name.starts_with(std),
+                _ => false,
+            }
+    }
+}
 
 impl FnLower<'_, '_> {
-    /// In the `AnyGet` slot of the object type `ty` (its value at `data`): the keys of its
-    /// accessors' functions (module docs). On in the block for any other key.
-    pub(super) fn accessor_keys(
+    /// `AnyAccessor(x, key, setter)`: with a `bool` result whether `key` of the object `x` holds may
+    /// name such an accessor, a symbol by its type having any; else the accessor of the string `key`
+    /// as a function (module docs), or `undefined`, owned.
+    pub(super) fn any_accessor(
         &mut self,
-        (data, key): (vir::Local, vir::Local),
-        out: &Place,
-        (ty, d): (TyId, DefId),
-    ) {
-        if !self.cx.std_used(ASKS) {
-            return;
+        (x, key, setter): (&hir::Expr, &hir::Expr, &hir::Expr),
+        ty: TyId,
+    ) -> Operand {
+        let ty = self.sub(ty);
+        let vt = self.cx.ty(ty);
+        let (data, desc) = self.any_receiver(x);
+        let kt = self.sub(key.ty);
+        let k = self.expr(key);
+        let set = self.expr(setter);
+        if self.dead() {
+            return self.zero_value(vt);
         }
-        let mut found = false;
-        for m in self.dyn_members_of(d) {
-            // A built-in's getter (`Map.size`) runs on the object that has it.
-            let std = match self.cx.kind(m.owner) {
-                TyKind::Adt(o, _) => self.std_class(o),
-                _ => false,
-            };
-            if std {
-                continue;
-            }
-            let (start, hidden, held) = match m.kind {
-                DynMemberKind::Getter => (GET, "#get ", m.name.clone()),
-                DynMemberKind::Setter => (SET, "#set ", format!("set {}", m.name)),
-                _ => continue,
-            };
-            let hidden = format!("{hidden}{}", m.name);
-            let fields = &self.cx.adt_def(d).fields;
-            let field = |n: &str| fields.iter().position(|f| f.name == n);
-            let at = field(&hidden).or_else(|| field(&held));
-            let Some(i) = at else {
-                if let Some(r) = self.ready_with(ty, &m, true) {
-                    found = true;
-                    let next = self.on_key(key, &format!("{start}{}", m.name));
-                    if self.accessor_method_into((r.def, &r.targs), out) {
-                        self.ret_status(ST_OK);
-                    } else {
-                        self.ret_status(super::any_member::ST_UNSUPPORTED);
-                    }
-                    self.switch_to(next);
+        let kp = self.place_of(k, kt);
+        // The key: a string where the `any` holds it, so none is copied for it.
+        let part = |i| Operand::Copy(proj(&kp, Proj::Field(i)));
+        let out = Place::local(self.temp(vt));
+        let f = self.dispatch(desc.clone(), SLOT_ACCESSOR);
+        let has = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, f, cint(0, Ty::Ptr)));
+        let (some, string, other) = (self.new_block(), self.new_block(), self.new_block());
+        let (no, done) = (self.new_block(), self.new_block());
+        self.branch(has, some, no);
+        self.switch_to(some);
+        let tag = self.any_tag_of(part(1));
+        let is = Rvalue::Binary(BinOp::Eq, tag, cint(TAG_STRING as i128, Ty::U64));
+        let is = self.rvalue_temp(Ty::Bool, is);
+        self.branch(is, string, other);
+        self.switch_to(string);
+        let asks = vt == Ty::Bool;
+        let to = match asks {
+            true => cint(0, Ty::Ptr),
+            false => self.addr(out.clone()),
+        };
+        let args = vec![data, part(0), set, to];
+        let params = vec![Ty::Ptr, Ty::Ptr, Ty::Bool, Ty::Ptr];
+        let st = self.any_slot(desc, SLOT_ACCESSOR, args, params);
+        if asks {
+            let there = Rvalue::Binary(BinOp::Eq, st, cint(THERE, Ty::U8));
+            self.assign(out.clone(), there);
+        }
+        self.goto(done);
+        for (at, answer) in [(other, true), (no, false)] {
+            self.switch_to(at);
+            match asks {
+                true => {
+                    let answer = Operand::Const(Const::Bool(answer), Ty::Bool);
+                    self.assign(out.clone(), Rvalue::Use(answer));
                 }
-                continue;
-            };
-            let fty = self.cx.member_ty(ty, i as u32);
-            found = true;
-            let next = self.on_key(key, &format!("{start}{}", m.name));
-            let vp = self.any_value_place(data, ty);
-            let fp = self.field_place(&vp, ty, i as u32);
-            let f = self.share_value(Operand::Copy(fp), fty);
-            self.any_box_into(f, fty, out);
-            self.ret_status(ST_OK);
-            self.switch_to(next);
+                false => self.any_nothing_into(Nothing::Undefined, &out),
+            }
+            self.goto(done);
         }
-        if found {
-            let next = self.on_key(key, ANY_OF_THEM);
-            self.any_nothing_into(Nothing::Null, out);
-            self.ret_status(ST_OK);
-            self.switch_to(next);
+        self.switch_to(done);
+        match asks {
+            true => Operand::Copy(out),
+            false => self.own_value(Operand::Copy(out), ty),
         }
+    }
+
+    /// The body of `Glue::AnyAccessor` for `ty`: `(data, key: *string, setter: bool, out: *any)`; with
+    /// a null `out` only the answer, [`THERE`] or 0.
+    pub(super) fn any_accessor_body(
+        &mut self,
+        (data, key, setter, out): (vir::Local, vir::Local, vir::Local, vir::Local),
+        ty: TyId,
+    ) {
+        let Some((d, _)) = self.plain_adt(ty) else {
+            super::ice("the accessors of a type that is no object's")
+        };
+        self.any_subclass_dispatch(Glue::AnyAccessor, ty, d, &[data, key, setter, out]);
+        let asks = Rvalue::Binary(
+            BinOp::Eq,
+            Operand::Copy(Place::local(out)),
+            cint(0, Ty::Ptr),
+        );
+        let asks = self.rvalue_temp(Ty::Bool, asks);
+        let outp = self.any_out(out);
+        let (set, get) = (self.new_block(), self.new_block());
+        self.branch(Operand::Copy(Place::local(setter)), set, get);
+        let members = self.dyn_members_of(d);
+        for (at, kind) in [(set, DynMemberKind::Setter), (get, DynMemberKind::Getter)] {
+            self.switch_to(at);
+            for m in members.iter().filter(|m| m.kind == kind) {
+                if !self.cx.program_accessor(m) {
+                    continue;
+                }
+                let next = self.on_key(key, &m.name);
+                let (answer, give) = (self.new_block(), self.new_block());
+                self.branch(asks.clone(), answer, give);
+                self.switch_to(answer);
+                self.ret_status(THERE);
+                self.switch_to(give);
+                if !self.accessor_into((data, ty, d), m, &outp) {
+                    self.any_nothing_into(Nothing::Undefined, &outp);
+                }
+                self.ret_status(ST_OK);
+                self.switch_to(next);
+            }
+            let (answer, give) = (self.new_block(), self.new_block());
+            self.branch(asks.clone(), answer, give);
+            self.switch_to(answer);
+            self.ret_status(ST_OK);
+            self.switch_to(give);
+            self.any_nothing_into(Nothing::Undefined, &outp);
+            self.ret_status(ST_OK);
+        }
+    }
+
+    /// The accessor `m` of the object at `data`, as a function, into `out`. `false`: it can't be one.
+    fn accessor_into(
+        &mut self,
+        (data, ty, d): (vir::Local, TyId, DefId),
+        m: &DynMember,
+        out: &Place,
+    ) -> bool {
+        let (hidden, held) = match m.kind {
+            DynMemberKind::Getter => (format!("#get {}", m.name), m.name.clone()),
+            _ => (format!("#set {}", m.name), format!("set {}", m.name)),
+        };
+        let fields = &self.cx.adt_def(d).fields;
+        let field = |n: &str| fields.iter().position(|f| f.name == n);
+        let Some(i) = field(&hidden).or_else(|| field(&held)) else {
+            let r = self.ready_with(ty, m, true);
+            return r.is_some_and(|r| self.accessor_method_into((r.def, &r.targs), out));
+        };
+        let fty = self.cx.member_ty(ty, i as u32);
+        let vp = self.any_value_place(data, ty);
+        let fp = self.field_place(&vp, ty, i as u32);
+        let f = self.share_value(Operand::Copy(fp), fty);
+        self.any_box_into(f, fty, out);
+        true
     }
 
     /// The accessor `def<targs>` of a class as a function value, `this` its first parameter, into

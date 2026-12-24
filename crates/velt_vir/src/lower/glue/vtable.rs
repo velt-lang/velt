@@ -219,6 +219,12 @@ impl Cx<'_> {
             Some(_) => n.max(super::super::any::SLOT_TAG + HIDDEN + 1),
             None => n,
         };
+        // The slot of the accessors, null in a table without them (any_receiver.rs).
+        let any = tag.is_some() || matches!(key, VtableKey::Nothing(_));
+        let n = match any && self.asks_accessors() {
+            true => n.max(super::super::any_receiver::SLOT_ACCESSOR + HIDDEN + 1),
+            false => n,
+        };
         // The weak slot of every `any` table when `object` is a weak key (weak_object.rs).
         let weak = match key {
             VtableKey::Impl(index, ty) if self.is_any_impl(index) && self.weak_object() => {

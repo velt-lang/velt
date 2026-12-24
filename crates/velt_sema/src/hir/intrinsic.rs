@@ -723,6 +723,11 @@ pub enum Intrinsic {
     AnySymbolField, // `(x: borrow any, name: string) -> bool`: velt_vir `any_symbol_fields.rs`.
     /// std only: `(x: borrow any) -> any`: the target of the `Proxy` `x` holds, else `x` (shared).
     AnyProxyTarget,
+    /// std only (`Reflect`): `(x: borrow any, key: borrow any, setter: bool) -> any`: the
+    /// getter or setter `key` of the object `x` holds, a function that takes its `this` first, or
+    /// `undefined`; with a result of type `bool` whether it may have it (velt_vir
+    /// `any_receiver.rs`). Additive.
+    AnyAccessor,
     AnyZeroSign, // std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`.
     /// std only: `(name: string literal)`: nothing runs. Where it is lowered, the program can reach
     /// this code, so `StdUsed(name)` is true for the whole program.
