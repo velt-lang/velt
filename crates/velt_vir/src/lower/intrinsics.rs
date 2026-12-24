@@ -589,6 +589,7 @@ impl FnLower<'_, '_> {
                 self.proxy_tagged(v)
             }
             (I::KeepsKeys, [x]) => self.keeps_keys(x),
+            (I::SpreadClaims, [x, fields @ ..]) => self.spread_claims_after(x, fields),
             (I::KeptKey, [x, k, rest @ ..]) => self.kept_key(x, k, rest.first()),
             (I::AnyIsArray, [a]) => self.any_is_array(a),
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
