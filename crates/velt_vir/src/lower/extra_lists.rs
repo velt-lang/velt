@@ -1,0 +1,226 @@
+//! What lists all the members of an object that keeps keys its type lacks (#5360, extra_keys.rs):
+//! `console.log` (`extraInspect`), and the entries velt/reflect reads (any_reflect.rs), on which
+//! std writes such an object as JSON and compares it. Generated code asks `keepsKeys(x)` first and
+//! goes on with the `any` the object converts to; one with none keeps its own code path. The names
+//! are `Object.keys`'s through `any`, a value what reading that key gives.
+
+use velt_common::std_hooks::Construct;
+use velt_sema::hir::{self, TyId, TyKind};
+
+use super::any_reflect::{OP_COUNT, OP_NAME, OP_VALUE};
+use super::hook_calls::{self as hooks, ty, HookTy};
+use super::operand::proj;
+use super::{cint, FnLower, ScopeKind};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
+
+impl FnLower<'_, '_> {
+    /// Has the object at `vp` of type `ty` keys its type lacks (Bool operand)? `None` for a type
+    /// whose objects keep none.
+    pub(super) fn has_extras(&mut self, vp: &Place, ty: TyId) -> Option<Operand> {
+        let ep = self.extras_place(vp, ty)?;
+        let e = Operand::Copy(ep);
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, e, cint(0, Ty::Ptr))))
+    }
+
+    /// `KeepsKeys(x)`.
+    pub(super) fn keeps_keys(&mut self, x: &hir::Expr) -> Operand {
+        let t = self.sub(x.ty);
+        let no = Operand::Const(Const::Bool(false), Ty::Bool);
+        if self.cx.extras_slot(t).is_none() {
+            return no;
+        }
+        let v = self.expr(x);
+        if self.dead() {
+            return no;
+        }
+        let p = self.place_of(v, t);
+        self.has_extras(&p, t).unwrap_or(no)
+    }
+
+    /// `KeptKey(x, k, other)`: has the object `x` the key `k`, which its type lacks? `other` is
+    /// the answer for an object with its type's keys alone, `false` without one.
+    pub(super) fn kept_key(
+        &mut self,
+        x: &hir::Expr,
+        k: &hir::Expr,
+        other: Option<&hir::Expr>,
+    ) -> Operand {
+        let t = self.sub(x.ty);
+        let bool_ = self.cx.intern(TyKind::Bool);
+        let expr = |kind, ty| hir::Expr {
+            kind,
+            ty,
+            span: x.span,
+        };
+        // As sema answers `"k" in x` for a type without `k` (`key_in`).
+        let no = || {
+            let arm = hir::Arm {
+                pat: hir::Pat {
+                    kind: hir::PatKind::Wildcard,
+                    ty: x.ty,
+                    span: x.span,
+                },
+                guard: None,
+                body: expr(hir::ExprKind::Lit(hir::Lit::Bool(false)), bool_),
+            };
+            let kind = hir::ExprKind::Match {
+                scrutinee: Box::new(x.clone()),
+                arms: vec![arm],
+            };
+            expr(kind, bool_)
+        };
+        if self.cx.extras_slot(t).is_none() {
+            return match other {
+                Some(e) => self.expr(e),
+                None => self.expr(&no()),
+            };
+        }
+        let v = self.expr(x);
+        if self.dead() {
+            return Operand::Const(Const::Bool(false), Ty::Bool);
+        }
+        let p = self.place_of(v, t);
+        let Some(has) = self.has_extras(&p, t) else {
+            return Operand::Const(Const::Bool(false), Ty::Bool);
+        };
+        let out = Place::local(self.temp(Ty::Bool));
+        let (all, own, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(has, all, own);
+        self.switch_to(all);
+        self.push_scope(ScopeKind::Block);
+        let any = self.cx.any_ty();
+        let o = self.as_any(&p, t);
+        self.own_temp(o.local, any);
+        let has = self.any_has_key(&o, k);
+        self.assign(out.clone(), Rvalue::Use(has));
+        self.pop_scope();
+        self.goto(done);
+        self.switch_to(own);
+        self.push_scope(ScopeKind::Block);
+        let has = match other {
+            Some(e) => self.expr(e),
+            None => Operand::Const(Const::Bool(false), Ty::Bool),
+        };
+        self.assign(out.clone(), Rvalue::Use(has));
+        self.pop_scope();
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
+    }
+
+    /// The object at `vp` of type `ty` as an `any` of its own, which the caller drops.
+    fn as_any(&mut self, vp: &Place, ty: TyId) -> Place {
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let out = Place::local(self.temp(avt));
+        let v = self.share_value(Operand::Copy(vp.clone()), ty);
+        self.any_into(v, ty, any, &out);
+        out
+    }
+
+    /// `console.log` of the object at `vp` of type `ty`, whose members are at depth `child`: all
+    /// of them where it keeps keys its type lacks, after `open` (its name and a space, or
+    /// nothing), else on in `rest`.
+    pub(super) fn format_extras(
+        &mut self,
+        buf: &Operand,
+        open: &str,
+        (vp, ty): (&Place, TyId),
+        child: &Operand,
+        rest: impl FnOnce(&mut Self),
+    ) {
+        let Some(has) = self.has_extras(vp, ty) else {
+            return rest(self);
+        };
+        let (all, own, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(has, all, own);
+        self.switch_to(all);
+        self.push_text(buf, open);
+        let x = self.as_any(vp, ty);
+        let xa = self.addr(x.clone());
+        let any = self.cx.any_ty();
+        self.push_scope(ScopeKind::Block);
+        hooks::extra_inspect(
+            self,
+            Construct::ExtraKeys,
+            ty::Str::arg(buf.clone()),
+            ty::Any::arg(xa),
+            ty::U32::arg(child.clone()),
+        )
+        .emit(self);
+        self.pop_scope();
+        self.drop_glue(x, any);
+        self.goto(done);
+        self.switch_to(own);
+        rest(self);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// In the `AnyReflect` slot body of object type `ty`: `op` answered for an object at `data`
+    /// that keeps keys its type lacks, by all its keys; on in a new block for one that doesn't.
+    pub(super) fn reflect_extras(
+        &mut self,
+        (data, index): (vir::Local, vir::Local),
+        ty: TyId,
+        op: i128,
+        out: &Place,
+    ) {
+        let vp = self.any_value_place(data, ty);
+        let Some(has) = self.has_extras(&vp, ty) else {
+            return;
+        };
+        let Some((d, _)) = self.plain_adt(ty) else {
+            return;
+        };
+        let (all, own) = (self.new_block(), self.new_block());
+        self.branch(has, all, own);
+        self.switch_to(all);
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let names = self.field_keys(Some(data), &vp, ty, d, 0);
+        self.extras_list(&vp, ty, &names);
+        let arr = self.content(&names, sa);
+        let len = Operand::Copy(proj(&arr, Proj::Field(1)));
+        let len = self.rvalue_temp(Ty::U64, Rvalue::Use(len));
+        let zero = cint(0, Ty::U64);
+        if op == OP_COUNT {
+            self.drop_glue(names, sa);
+            self.terminate(Terminator::Return(len));
+        } else if op == OP_NAME || op == OP_VALUE {
+            let i = Operand::Copy(Place::local(index));
+            let inside = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, i.clone(), len));
+            let (yes, none) = (self.new_block(), self.new_block());
+            self.branch(inside, yes, none);
+            self.switch_to(yes);
+            let name = self.elem_place(&arr, i, str_);
+            if op == OP_NAME {
+                let k = self.share_value(Operand::Copy(name), str_);
+                self.assign(out.clone(), Rvalue::Use(k));
+            } else {
+                let x = self.as_any(&vp, ty);
+                let (xa, k) = (self.addr(x.clone()), self.addr(name));
+                let any = self.cx.any_ty();
+                self.push_scope(ScopeKind::Block);
+                let (xa, k) = (ty::Any::arg(xa), ty::Str::arg(k));
+                let v = hooks::extra_read(self, Construct::ExtraKeys, xa, k).emit_std(self);
+                self.pop_scope();
+                self.store(out.clone(), v);
+                self.drop_glue(x, any);
+            }
+            self.drop_glue(names.clone(), sa);
+            self.terminate(Terminator::Return(zero));
+            self.switch_to(none);
+            self.drop_glue(names, sa);
+            let (text, value) = match op == OP_NAME {
+                true => (Some(out), None),
+                false => (None, Some(out)),
+            };
+            self.reflect_nothing(text, value);
+        } else {
+            self.drop_glue(names, sa);
+            self.terminate(Terminator::Return(zero));
+        }
+        self.switch_to(own);
+    }
+}
