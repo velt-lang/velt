@@ -3,8 +3,8 @@
 //! JavaScript's (docs/internals/design/gpu.md "`Math`").
 //!
 //! Sema gives an `f32` call of `Math` one of three forms (body/expr/math_f32.rs): an operation of
-//! the compiler, a hook (`min`, `max`, `sign`), or the `number` function converted back:
-//! `Math.exp(x as number) as f32`, where no `f64` need be.
+//! the compiler, a hook (`min`, `sin`, `exp`, …), or the `number` function converted back:
+//! `Math.atan(x as number) as f32`, where no `f64` need be.
 
 use velt_common::{std_hook, Span};
 
@@ -133,13 +133,15 @@ impl Builder<'_, '_> {
                     )
                 }))
             }
-            _ => {
-                let does = format!("calls `Math.{name}`");
-                Err(self.refuse_with(&does, span, |d| {
-                    d.with_note("a graphics card has no function for it")
-                }))
-            }
+            _ => Err(self.no_function(name, span)),
         }
+    }
+
+    fn no_function(&mut self, name: &str, span: Span) -> Reported {
+        let does = format!("calls `Math.{name}`");
+        self.refuse_with(&does, span, |d| {
+            d.with_note("a graphics card has no function for it")
+        })
     }
 
     /// An argument: an `f32` that was made a `number`, or a constant.
@@ -232,12 +234,23 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// The hooks of `Math.min`, `max` and `sign` of `f32`s: `None` when `d` is none of them.
+    /// The hooks of `Math`'s functions of `f32`s: `None` when `d` is none of them.
     pub(super) fn math_hook(&mut self, d: DefId, args: &[hir::Expr], span: Span) -> Option<R<Val>> {
         let f = match self.cx.try_fn(d).map(|f| f.name.as_str()) {
             Some(std_hook!(math_min_f32)) => Builtin::Min,
             Some(std_hook!(math_max_f32)) => Builtin::Max,
             Some(std_hook!(math_sign_f32)) => Builtin::Sign,
+            Some(std_hook!(math_cos_f32)) => Builtin::Cos,
+            Some(std_hook!(math_cosh_f32)) => Builtin::Cosh,
+            Some(std_hook!(math_exp_f32)) => Builtin::Exp,
+            Some(std_hook!(math_log_f32)) => Builtin::Log,
+            Some(std_hook!(math_log2_f32)) => Builtin::Log2,
+            Some(std_hook!(math_sin_f32)) => Builtin::Sin,
+            Some(std_hook!(math_sinh_f32)) => Builtin::Sinh,
+            Some(std_hook!(math_tan_f32)) => Builtin::Tan,
+            Some(std_hook!(math_tanh_f32)) => Builtin::Tanh,
+            Some(std_hook!(math_expm1_f32)) => return Some(Err(self.no_function("expm1", span))),
+            Some(std_hook!(math_log10_f32)) => return Some(Err(self.no_function("log10", span))),
             _ => return None,
         };
         Some(match self.values(args.iter()) {

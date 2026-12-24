@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::file::{Record, CLOSED, SKIPS};
+use super::file::{Record, CLOSED, CLOSED_BEYOND, SKIPS, SKIPS_BEYOND};
 use super::{set_modes, tag, StdKnown};
 use crate::ctx::{Ctx, Item};
 use crate::defs::{BodyState, DeclaredThrows, DefInfo, RetSource};
@@ -37,7 +37,7 @@ type Source<'a> = (
     &'a [SourceModule],
     &'a crate::defined_props::Brands,
     &'a crate::namespaces::GlobalNamespaces,
-    [bool; 4],
+    [bool; 5],
 );
 
 /// Gives check `cx` its `loads`, with the table only when the program can use it as far as its
@@ -51,7 +51,7 @@ pub(crate) fn install<'m>(
 ) {
     let usable = || {
         opts.check_only
-            && !found.contains(&true)
+            && !found[..4].contains(&true) // the last one changes nothing std's facts tell
             && !crate::units::disk::shapes_std(modules, brands, global_namespaces)
     };
     cx.loads = loads.map(|l| Loads {
@@ -173,7 +173,11 @@ fn function(cx: &mut Ctx, table: &StdKnown, d: DefId, r: Record) {
     let Some((classes, thrown)) = errors(cx, table, r.throws) else {
         return;
     };
-    if r.flags & CLOSED == 0 || is_extended(cx, table, r.classes) {
+    let (closed, skips) = match table.knows_beyond() {
+        true => (CLOSED_BEYOND, SKIPS_BEYOND),
+        false => (CLOSED, SKIPS),
+    };
+    if r.flags & closed == 0 || is_extended(cx, table, r.classes) {
         if cx.fn_info(d).declared_throws.is_none() {
             cx.first_guess(d, None, &classes);
         }
@@ -192,7 +196,7 @@ fn function(cx: &mut Ctx, table: &StdKnown, d: DefId, r: Record) {
             f.throws = thrown;
         }
     }
-    if r.flags & SKIPS != 0 {
+    if r.flags & skips != 0 {
         cx.std_known.skips.insert(d, u32::from(r.modes));
     }
 }

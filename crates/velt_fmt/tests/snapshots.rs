@@ -644,3 +644,161 @@ fn c_types() {
         "declare c type sqlite3;\nexport declare c type sqlite3_stmt;\n",
     );
 }
+
+/// TypeScript and JavaScript allow no comma after a rest parameter (TS1013).
+#[test]
+fn no_comma_after_a_rest_parameter() {
+    assert_fmt(
+        "function logEverything(firstMessage: string, secondMessage: string, ...remainingMessagesOfTheProgram: string[]): void {}\n",
+        "function logEverything(
+  firstMessage: string,
+  secondMessage: string,
+  ...remainingMessagesOfTheProgram: string[]
+): void {}
+",
+    );
+    assert_fmt(
+        "const logEverything = (firstMessage: string, secondMessage: string, ...remainingMessagesOfTheProgram: string[]) => {};\n",
+        "const logEverything = (
+  firstMessage: string,
+  secondMessage: string,
+  ...remainingMessagesOfTheProgram: string[]
+) => {};
+",
+    );
+    assert_fmt(
+        "class Logger { constructor(private readonly prefix: string, separator: string, ...remainingMessagesOfTheProgram: string[]) {} }\n",
+        "class Logger {
+  constructor(
+    private readonly prefix: string,
+    separator: string,
+    ...remainingMessagesOfTheProgram: string[]
+  ) {}
+}
+",
+    );
+    assert_fmt(
+        "const o = { log(firstMessage: string, secondMessage: string, ...remainingMessagesOfTheProgram: string[]): void {} };\n",
+        "const o = {
+  log(
+    firstMessage: string,
+    secondMessage: string,
+    ...remainingMessagesOfTheProgram: string[]
+  ): void {},
+};
+",
+    );
+    // With a comment after it, and with one that breaks a short list.
+    assert_fmt(
+        "function f(a: string, // first\n  ...rest: string[] // the others\n) {}\n",
+        "function f(
+  a: string, // first
+  ...rest: string[] // the others
+) {}
+",
+    );
+}
+
+/// The same for a rest element of a pattern (JavaScript: "Rest element must be last element").
+#[test]
+fn no_comma_after_a_rest_element() {
+    assert_fmt(
+        "const [firstElementOfTheWholeLongList, secondElementOfTheWholeLongList, ...remainingElementsOfTheWholeLongList] = elements;\n",
+        "const [
+  firstElementOfTheWholeLongList,
+  secondElementOfTheWholeLongList,
+  ...remainingElementsOfTheWholeLongList
+] = elements;
+",
+    );
+    assert_fmt(
+        "const { firstPropertyOfIt, secondPropertyOfTheObject: renamed, ...remainingPropertiesOfTheWholeLongObject } = object;\n",
+        "const {
+  firstPropertyOfIt,
+  secondPropertyOfTheObject: renamed,
+  ...remainingPropertiesOfTheWholeLongObject
+} = object;
+",
+    );
+}
+
+/// An assignment's target is an array or object literal in the AST, its rest element a spread.
+#[test]
+fn no_comma_after_a_rest_element_of_an_assignment_target() {
+    assert_fmt(
+        "[firstElementOfTheWholeLongList, secondElementOfTheWholeLongList, ...remainingElementsOfTheWholeLongList] = [...allElements];\n",
+        "[
+  firstElementOfTheWholeLongList,
+  secondElementOfTheWholeLongList,
+  ...remainingElementsOfTheWholeLongList
+] = [...allElements];
+",
+    );
+    assert_fmt(
+        "({ firstPropertyOfIt, secondPropertyOfTheObject: renamed, ...remainingPropertiesOfTheWholeLongObject } = object);\n",
+        "(
+  {
+    firstPropertyOfIt,
+    secondPropertyOfTheObject: renamed,
+    ...remainingPropertiesOfTheWholeLongObject
+  } = object
+);
+",
+    );
+    // Nested, with and without a default.
+    assert_fmt(
+        "[[a, // c\n ...b], { k: [d, // c\n ...e] = [f, // c\n ...g] }] = h;\n",
+        "[
+  [
+    a, // c
+    ...b
+  ],
+  {
+    k:
+      [
+        d, // c
+        ...e
+      ] = [
+        f, // c
+        ...g,
+      ],
+  },
+] = h;
+",
+    );
+    assert_fmt(
+        "for ([a, // c\n ...b] of [c, // c\n ...d]) {}\n",
+        "for ([
+  a, // c
+  ...b
+] of [
+  c, // c
+  ...d,
+]) {}
+",
+    );
+}
+
+/// A spread is no rest element: the comma after it stays.
+#[test]
+fn comma_after_a_spread() {
+    assert_fmt(
+        "const all = [firstElementOfTheWholeLongList, secondElementOfTheWholeLongList, ...remainingElementsOfTheWholeLongList, ...more];\n",
+        "const all = [
+  firstElementOfTheWholeLongList,
+  secondElementOfTheWholeLongList,
+  ...remainingElementsOfTheWholeLongList,
+  ...more,
+];
+",
+    );
+    assert_fmt(
+        "logEverything(firstMessageOfTheProgram, secondMessageOfTheProgram, ...remainingMessagesOfTheWholeProgram);\n",
+        "logEverything(
+  firstMessageOfTheProgram,
+  secondMessageOfTheProgram,
+  ...remainingMessagesOfTheWholeProgram,
+);
+",
+    );
+}

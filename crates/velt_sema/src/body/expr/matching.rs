@@ -7,7 +7,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use crate::body::places::is_place;
+use crate::body::places::{is_place, seen_place};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, UseMode};
 
@@ -23,7 +23,7 @@ impl FnCx<'_, '_> {
         let copy = self.cx.is_copy(payload);
         let mode = if copy {
             UseMode::Copy
-        } else if is_place(s) && !consume {
+        } else if seen_place(s) && !consume {
             UseMode::Borrow
         } else {
             UseMode::Move
@@ -79,7 +79,7 @@ impl FnCx<'_, '_> {
             return self.constant_test(s, holds == is_eq, span);
         }
         if self.never_nullish(s.ty) {
-            if self.may_hold_nothing(s.ty) {
+            if self.parts_may_hold_nothing(s.ty) {
                 return self.nothing_compare(other, s, (word, strict, is_eq), span);
             }
             // TS accepts a test of a value that is never nullish (a defensive check). An array
@@ -369,7 +369,7 @@ impl FnCx<'_, '_> {
         if nothing_lit(inner).is_some() {
             return self.asserted_nothing(inner, exp, span);
         }
-        let mut h = self.expr(inner, None, Want::Borrow);
+        let mut h = self.asserted_read(inner, exp, want, span);
         let payload = self.cx.ty.opt_payload(h.ty);
         if let (Want::Move, H::Global(d)) = (want, &h.kind) {
             // `const v = K!` takes over what `K` names, as `const v = K` does (a table is
@@ -523,7 +523,7 @@ impl FnCx<'_, '_> {
             return self.param_nullish(s, rhs, span);
         }
         if self.never_nullish(s.ty) {
-            if self.may_hold_nothing(s.ty) {
+            if self.parts_may_hold_nothing(s.ty) {
                 return self.nothing_nullish(lhs, s, rhs, exp, span);
             }
             // TS accepts `??` on a value that is never nullish: the value itself.

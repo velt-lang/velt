@@ -191,7 +191,7 @@ impl FnCx<'_, '_> {
             },
             false => h,
         };
-        let h = match self.fn_bound_value(h) {
+        let h = match self.fn_bound_as(h, exp) {
             Ok(f) if f.ty == exp || matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. }) => {
                 return self.try_coerce_value(f, exp)
             }
@@ -290,8 +290,7 @@ impl FnCx<'_, '_> {
         // callable object type at other type arguments, #379) can still take it.
         if self.cx.is_callable_object(h.ty) && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. })
         {
-            let f = self.callable_as_fn(h.clone());
-            return self.try_coerce(f, exp).map_err(|_| h);
+            return self.callable_coerced(h, exp);
         }
         // A function with properties as an object type with no call signature (`const o: O =
         // f` for `interface O { a: number }`): Velt would copy the properties into an object,
@@ -473,7 +472,7 @@ impl FnCx<'_, '_> {
             {
                 // A `U | null` local narrowed to some members of `U` (`typeof x !== "number"`)
                 // converts as the narrowed union: the other variants are unreachable.
-                let members = self.narrowed_variants(&h);
+                let members = self.typed_variants(&h);
                 return self.option_to_option_narrowed(h, exp, members);
             }
             if self.cx.ty.opt_payload(h.ty).is_none() {
@@ -502,8 +501,8 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(h.ty).is_some() {
             return self.union_to_common(h, exp);
         }
-        if exp == self.cx.ty.str_ && self.is_string_enum(h.ty) {
-            return Ok(self.string_enum_to_str(h));
+        if self.cx.enum_base(h.ty) == Some(exp) {
+            return Ok(self.enum_as_base(h));
         }
         if self.cx.same_layout(h.ty, exp) {
             // Object types that differ only in `readonly`, or containers of a base and its
