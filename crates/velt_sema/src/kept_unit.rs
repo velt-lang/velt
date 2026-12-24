@@ -8,10 +8,18 @@ use velt_syntax::ast::FnDecl;
 
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnSource};
-use crate::hir::DefId;
+use crate::hir::{Def, DefId, Program};
 
-/// The kept check's finished context `cx` as a finished unit, which nothing writes any more.
-pub(crate) fn finish(cx: &mut Ctx) {
+/// The kept check's context `cx` as a finished unit, which nothing writes any more, with the types
+/// and definitions its program got as it was finished (`done`): a type or definition an edit
+/// makes comes after them.
+pub(crate) fn finish<'m>(cx: &mut Ctx<'m>, done: &Ctx<'m>) {
+    cx.ty = done.ty.clone();
+    for i in cx.info.len()..done.info.len() {
+        cx.info.push(done.info[i].clone());
+        cx.def_spans.push(done.def_spans[i]);
+        cx.defs.push(done.defs[i].clone());
+    }
     crate::units::finish_std(cx);
     crate::body::lazy_std::adopt_walk(cx);
     cx.body_records = None;
@@ -31,6 +39,19 @@ pub(crate) fn check<'m>(
     cx.stack_base = crate::stack_address();
     let kept = cx.info.len();
     let was: Vec<_> = (edited.iter()).map(|&(d, _)| interface(cx, d)).collect();
+    // What the bodies reported as they were goes with them.
+    let places: Vec<velt_common::Span> = (edited.iter())
+        .filter_map(|&(d, _)| match before.fn_info(d).source.get() {
+            Some(FnSource::Decl(decl)) => Some(decl.body.span),
+            _ => None,
+        })
+        .collect();
+    cx.diags.retain(|d| {
+        let at = d.labels.first().map(|l| l.span);
+        !at.is_some_and(|s| {
+            (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
+        })
+    });
     let from = cx.diags.len();
     crate::timings::pass("unit: bodies", || {
         for &(d, decl) in edited {
@@ -101,4 +122,61 @@ fn raised(cx: &Ctx, kept: usize) -> Option<&'static str> {
     }
     (!r.vtables.is_empty() || !r.added.is_empty() || !r.added_fills.is_empty())
         .then_some("the method tables")
+}
+
+/// The kept `program` with the functions checked again in `cx` ([`check`]) in place of theirs,
+/// finished as `crate::program` finished the rest from `done`. `Err` says what of the program the
+/// edit adds to or changes besides.
+pub(crate) fn replace(cx: &mut Ctx, done: &Ctx, program: &Program) -> Result<Program, String> {
+    let kept = program.defs.len();
+    if !done.object_impls.widen.widened.is_empty()
+        || done.objects.layouts.families.values().any(|f| f.used)
+    {
+        return Err("the program widens object layouts".into());
+    }
+    if !done.fn_sites.vars.is_empty() {
+        return Err("the program solves error-set variables".into());
+    }
+    if let Some(what) = grown(cx, done) {
+        return Err(format!("the edit adds to {what}"));
+    }
+    let mut ids: Vec<usize> = cx.unit_glue.iter().map(|d| d.0 as usize).collect();
+    ids.extend(kept..cx.info.len());
+    ids.sort_unstable();
+    if (ids.iter()).any(|&i| !matches!(cx.info[i], DefInfo::Fn(_))) {
+        return Err("the edit makes a type".into());
+    }
+    cx.thaw_defs();
+    crate::union_views::finish_in(cx, Some(ids.clone()));
+    cx.erasure = done.erasure.clone();
+    let mut out = program.clone();
+    for i in ids {
+        crate::finalize::finish_fn(cx, i);
+        let Some(Def::Fn(mut f)) = cx.defs[i].clone() else {
+            return Err("a function the edit left without a body".into());
+        };
+        cx.erase_fn(&mut f);
+        match i < kept {
+            true => out.defs[i] = Def::Fn(f),
+            false => out.defs.push(Def::Fn(f)),
+        }
+    }
+    out.types = cx.ty.table.clone();
+    Ok(out)
+}
+
+/// The program-wide facts the edit added to, if any: each only grows while bodies are checked.
+fn grown(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
+    let sizes = |c: &Ctx| {
+        [
+            ("the implementations", c.impls.len()),
+            ("the counted types", c.counted_objects.len()),
+            ("the readonly types", c.readonly_twins.len()),
+            ("the branded types", c.brands.len()),
+            ("the unset fields", c.unset_fields.len()),
+            ("the object views", c.object_impls.views.accepted.len()),
+            ("the module state", c.kept_consts.len()),
+        ]
+    };
+    (sizes(cx).into_iter().zip(sizes(done))).find_map(|(a, b)| (a.1 > b.1).then_some(a.0))
 }

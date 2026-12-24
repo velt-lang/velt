@@ -29,7 +29,9 @@ pub(crate) fn build_checked(
     generated: Bound,
 ) -> (hir::Program, Diagnostics) {
     if std::env::var_os(CLONE_CHECK_ENV).is_none() {
-        return build(cx, entry, generated);
+        let out = build(cx, entry, generated);
+        crate::kept::stash_program(&out.0);
+        return out;
     }
     let twin = build(cx.clone(), entry, generated.clone());
     let out = build(cx, entry, generated);
@@ -282,6 +284,7 @@ fn build(
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
     let kept_closures = crate::ownership::kept_closures(&cx);
+    crate::kept::stash_finished(&cx);
     let ctx::Ctx {
         ty,
         defs,
