@@ -389,6 +389,7 @@ impl<'m> Ctx<'m> {
         crate::decorators::check(self, from.defs);
         crate::std_known::refuse_proxy(self);
         crate::body::lazy_std::plan_added(self, &ms, from.defs);
+        crate::object_view_demand::load_proxy(self);
         crate::body::check_added(self, from);
     }
 }

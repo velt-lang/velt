@@ -285,6 +285,8 @@ const ALWAYS: &[&str] = &[
     "lang/any_literal_this_value_generic.velt",
     "lang/any_literal_this_value_identity.velt",
     "lang/any_literal_this_value_throws.velt",
+    // A record of views: std's record views were checked before `Proxy` was loaded.
+    "lang/element_cast_views.velt",
     // Views of objects, which demand `Proxy`'s module: with std up front it was not served, so
     // the program had no views (and one with an interface's field written failed to build).
     "lang/object_view_reads_whole.velt",

@@ -121,14 +121,21 @@ pub(crate) fn proxy_demanded(cx: &Ctx) -> bool {
     cx.any.is_some() && cx.object_impls.views.expected
 }
 
+/// Load `Proxy`'s module in a check that expects views. The modules an earlier round demanded
+/// before it are added before it (`crate::std_load`), and their bodies are to be checked with it
+/// there, as with std up front: what they call on an `any` depends on it (`FnCx::uses_proxy`).
+pub(crate) fn load_proxy(cx: &mut Ctx) {
+    if proxy_demanded(cx) && cx.prelude_adt("Proxy").is_none() {
+        cx.demand_std(PROXY_GLOBAL);
+    }
+}
+
 /// Demand `Proxy` in a check that expects views (module docs).
 pub(crate) fn demand_proxy(cx: &mut Ctx) {
     if !proxy_demanded(cx) {
         return;
     }
-    if cx.prelude_adt("Proxy").is_none() {
-        cx.demand_std(PROXY_GLOBAL);
-    }
+    load_proxy(cx);
     // A view written as text is the object it views written as an `any`, with the hint of `+`
     // or the string one (velt_vir `push_view_text`, #4795).
     cx.hook_fn(&HOOKS[hook_index::any_string], Span::default());
