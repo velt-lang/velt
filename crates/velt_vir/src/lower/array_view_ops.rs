@@ -207,7 +207,18 @@ impl FnLower<'_, '_> {
             let (_, view) = lw.array_view_of_hdr(&hdr);
             let last = Operand::Const(Const::Bool(false), Ty::Bool);
             let (vw, last) = (ty::ArrayView::arg(view.clone()), ty::Bool::arg(last));
-            _ = hooks::array_view_sync_len(lw, [e], vw, last).emit(lw);
+            match lw.user_body && lw.cast_error_caught() {
+                // Where an element is not of the view's type, the value isn't pushed.
+                true => {
+                    let ok = hooks::array_view_check_len(lw, [e], vw, last).emit(lw).op();
+                    let v = v.clone();
+                    lw.view_checked(view.clone(), e, ok, |lw| {
+                        let p = lw.place_of(v, e);
+                        lw.drop_glue(p, e);
+                    });
+                }
+                false => _ = hooks::array_view_sync_len(lw, [e], vw, last).emit(lw),
+            }
             let seen = lw.view_field(&view, e, "seen");
             let at = Place::local(lw.copy_to_temp(Operand::Copy(seen), Ty::Ptr));
             let mirror = proj(&at, Proj::Deref(payload));
