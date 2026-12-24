@@ -1,10 +1,11 @@
 //! WGSL, the first printer.
 
+use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::ir::{
-    Array, BinOp, Builtin, Const, Expr, Func, Item, Lit, Loop, Place, Stmt, StmtKind, Struct, Ty,
-    UnOp, VarId,
+    Array, BinOp, Buffer, Builtin, Const, Expr, Func, Item, Lit, Loop, Place, Stmt, StmtKind,
+    Struct, Ty, UnOp, VarId,
 };
 use super::names::param_symbol;
 use super::target::{Names, Target, Text};
@@ -195,6 +196,12 @@ const USED: &[&str] = &[
     "bool",
     "array",
     "arrayLength",
+    "atomic",
+    "atomicAdd",
+    "atomicAnd",
+    "atomicOr",
+    "atomicSub",
+    "atomicXor",
     "select",
     "abs",
     "acos",
@@ -300,8 +307,16 @@ impl Target for Wgsl {
         out
     }
 
-    fn function(&self, f: &Func, name: &str, vars: &[String], names: &dyn Names) -> Text {
+    fn function(
+        &self,
+        f: &Func,
+        name: &str,
+        vars: &[String],
+        names: &dyn Names,
+        atomic: &FxHashSet<Buffer>,
+    ) -> Text {
         let mut p = Printer {
+            atomic,
             f,
             vars,
             names,
@@ -427,6 +442,18 @@ fn op_text(op: BinOp) -> &'static str {
     }
 }
 
+/// The function that does `op=` with an atomic number, whose own value is dropped.
+fn atomic_text(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "atomicAdd",
+        BinOp::Sub => "atomicSub",
+        BinOp::BitAnd => "atomicAnd",
+        BinOp::BitOr => "atomicOr",
+        BinOp::BitXor => "atomicXor",
+        _ => panic!("ICE: an atomic number has no `{}=`", op_text(op)),
+    }
+}
+
 /// How tightly the operators bind that WGSL lets stand beside each other without brackets.
 fn binds(op: BinOp) -> Option<u8> {
     match op {
@@ -448,6 +475,7 @@ struct Printer<'p> {
     f: &'p Func,
     vars: &'p [String],
     names: &'p dyn Names,
+    atomic: &'p FxHashSet<Buffer>,
     out: Text,
 }
 
@@ -605,6 +633,10 @@ impl Printer<'_> {
                 let init = init.as_ref().map(|e| format!(" = {}", self.expr(e)));
                 let init = init.unwrap_or_default();
                 format!("{word} {}: {}{init}", self.var(*v), ty(var.ty, self.names))
+            }
+            StmtKind::Assign(Place::Elem(b, i), Some(op), e) if self.atomic.contains(b) => {
+                let place = format!("&{}[{}]", self.names.buffer(*b), self.expr(i));
+                format!("{}({place}, {})", atomic_text(*op), self.expr(e))
             }
             StmtKind::Assign(place, op, e) => {
                 let place = match place {

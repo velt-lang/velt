@@ -8,20 +8,16 @@
 //!    bidirectionally (with type-argument inference) and desugar into HIR. Closures become
 //!    their own function defs. [`instantiation_cycles`] then rejects generic recursion whose
 //!    type arguments grow (it would have infinitely many instantiations).
-//! 3. [`ownership`]: infer which params / receivers / bindings take ownership (fixpoint) and
-//!    patch call sites; string moves become soft (strings are values); reject moves out of
-//!    borrowed places.
+//! 3. [`ownership`]: infer which params / receivers / bindings take ownership (fixpoint), patch
+//!    call sites, make string moves soft (strings are values); reject moves out of borrowed places.
 //! 4. [`throws`]: infer each function's thrown type (fixpoint over the call graph); then
-//!    [`record_keys`] (every `Record` key type, per instantiation), [`json`] (what JSON glue is
-//!    generated for) and [`void_fields`] (no `void` fields).
-//! 5. [`moves`]: flow-sensitive use-after-move / use-before-init analysis over the HIR; soft moves
-//!    (async-call arguments, strings) used again become clones (`ownership::clone_reused`); then exclusive
-//!    access per call (`ownership::check_exclusive`), thread boundaries, and what `Mutex.with`
-//!    callbacks let past the lock (`ownership::check_locked`).
+//!    [`record_keys`], [`json`] (what JSON glue is generated for) and [`void_fields`].
+//! 5. [`moves`]: flow-sensitive use-after-move / use-before-init analysis; soft moves (async-call
+//!    arguments, strings) used again become clones (`ownership::clone_reused`); then exclusive
+//!    access (`check_exclusive`), thread boundaries, and what gets past a lock (`check_locked`).
 //! 6. `main` validation, [`finalize`] into a `hir::Program`.
 //!
 //! [`ide::check_for_ide`] runs steps 1–5 with side tables recorded for editors instead.
-//! Semantic decisions other stages rely on are documented on [`body`] and the modules above.
 
 #[cfg(test)] // by its name, for the integration tests' loader (`script_locals_tests.rs`)
 extern crate self as velt_sema;
@@ -50,6 +46,7 @@ mod array_rest;
 mod asserted_targets;
 mod assigned_fields;
 mod ast_walk;
+mod ast_walk_mut;
 mod atomic_copies;
 mod augment_scope;
 pub mod back_links;
@@ -132,6 +129,7 @@ mod impl_fns;
 mod index_signatures;
 mod infer;
 mod infer_rest;
+mod init_this;
 mod inst_sites;
 mod instantiation_cycles;
 pub mod interface;
@@ -261,7 +259,7 @@ pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say};
 pub use units::codec::content::{Aside, Contents};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
-pub use visit::rebase_detached_locals;
+pub use visit::{init_this_of, rebase_detached_locals};
 
 pub(crate) use rounds::FN_SITE_ROUNDS;
 
@@ -444,6 +442,8 @@ fn check_renaming(
     let (brands, branded) =
         timings::pass("rewrite: defined_props", || defined_props::rewrite(modules));
     let modules = branded.as_deref().unwrap_or(modules);
+    let inits = timings::pass("rewrite: init_this", || init_this::rewrite(modules));
+    let modules = inits.as_deref().unwrap_or(modules);
     let copied = timings::pass("rewrite: param_copies", || param_copies::rewrite(modules));
     if let Some(c) = &copied {
         renamed.extend(c.renamed.iter().cloned());
@@ -678,7 +678,6 @@ fn check_renaming(
                 rewrite_diags(&mut cx);
             }
         }
-        // A round of the app's stage starts from std's unit, not fresh: it takes them too.
         rounds::assume(&mut cx, &assumed.borrow());
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
@@ -778,6 +777,7 @@ fn check_renaming(
             vec(globals),
             vec(accessors),
             vec(branded),
+            vec(inits),
             (
                 closures.as_ref().map(|c| c.modules.as_ptr()),
                 Box::new(closures),
@@ -794,8 +794,7 @@ pub(crate) use analysis::{
     analyze, analyze_after_phase, analyze_bodies, demanded, error_count, retry_sharing,
 };
 
-/// `f`, a function of one check's contexts (their modules' lifetime fixed: a closure's own
-/// parameter would get a lifetime of its own).
+/// `f`, a function of one check's contexts, with the lifetime of their modules fixed.
 fn on_cx<'m, F: Fn(&mut ctx::Ctx<'m>)>(f: F) -> F {
     f
 }

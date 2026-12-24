@@ -32,6 +32,7 @@ use crate::lower::cleanup::Awaited;
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
+use crate::lower::record::{self, Say as _};
 use crate::lower::sequence::Later;
 use crate::lower::{cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -371,7 +372,7 @@ impl FnLower<'_, '_> {
         &mut self,
         drop_held: impl for<'a, 'b, 'c> Fn(&'c mut FnLower<'a, 'b>) + 'static,
     ) -> bool {
-        if self.dead() || self.cx.no_await_steps || self.entry_no_steps {
+        if self.dead() || self.cx.takes_no_steps() || self.entry_no_steps {
             return false;
         }
         let cx = self.poll_cx();
@@ -555,6 +556,40 @@ impl FnLower<'_, '_> {
 const TLA_MARK: &str = velt_common::std_hook!(top_level_await_at);
 
 impl super::super::Cx<'_> {
+    /// Can nothing observe an `await` step (`Cx::no_await_steps`)?
+    pub(in crate::lower) fn takes_no_steps(&self) -> bool {
+        record::asked("no_await_steps", || ().say(), || self.no_await_steps.say());
+        self.no_await_steps
+    }
+
+    /// Can nothing observe the steps of the entry (`Cx::entry_no_steps`)?
+    pub(in crate::lower) fn entry_takes_no_steps(&self) -> bool {
+        record::asked("entry_no_steps", || ().say(), || self.entry_no_steps.say());
+        self.entry_no_steps
+    }
+
+    /// Does closure `def` at `targs` take its scalar parameters by pointer
+    /// (`Cx::by_ref_params`)?
+    pub(in crate::lower) fn by_ref_param(&self, def: DefId, targs: &[TyId]) -> bool {
+        let on = self.by_ref_params.contains(&(def, targs.to_vec()));
+        record::asked("by_ref_param", || (def, targs).say(), || on.say());
+        on
+    }
+
+    /// Where closure `def` is made (`Cx::closure_parents`).
+    pub(in crate::lower) fn closure_parent(&self, def: DefId) -> Option<(Option<DefId>, bool)> {
+        let parent = self.closure_parents.get(&def).copied();
+        record::asked("closure_parent", || def.say(), || parent.say());
+        parent
+    }
+
+    /// Was closure `def` made with a rest parameter (`Cx::rest_closures`)?
+    pub(in crate::lower) fn rest_closure(&self, def: DefId) -> bool {
+        let on = self.rest_closures.contains(&def);
+        record::asked("rest_closure", || def.say(), || on.say());
+        on
+    }
+
     /// The prelude's `topLevelAwaitAt`, once looked up (none when the program lacks it).
     pub(in crate::lower) fn tla_mark(&mut self) -> Option<DefId> {
         crate::lower::record::answer("tla_mark", (), || self.find_tla_mark())

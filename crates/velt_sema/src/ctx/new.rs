@@ -86,6 +86,7 @@ impl<'m> Ctx<'m> {
             anon: FxHashMap::default(),
             readonly_twins: FxHashMap::default(),
             array_twins: FxHashMap::default(),
+            shared_shapes: Default::default(),
             erasure: None,
             any_generic_entries: FxHashMap::default(),
             key_order_seen: None,
@@ -155,6 +156,7 @@ impl<'m> Ctx<'m> {
             union_written: FxHashMap::default(),
             decl_spelling: 0,
             canon_keys: FxHashMap::default(),
+            open_unions: Default::default(),
             canon_parts: Default::default(),
             recursive_unions: FxHashMap::default(),
             generic_recursive: FxHashMap::default(),
@@ -212,6 +214,7 @@ impl<'m> Ctx<'m> {
             iface_generators: vec![],
             unless_converts: None,
             converted_results: vec![],
+            converted_params: vec![],
             promise_forwarders: vec![],
             nested: vec![],
             nested_locals: FxHashMap::default(),
@@ -315,6 +318,7 @@ impl<'m> Ctx<'m> {
             any_fields: FxHashMap::default(),
             any_uses: FxHashMap::default(),
             any_uses_found: FxHashMap::default(),
+            late_returns: Default::default(),
         }
     }
 }
