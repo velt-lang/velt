@@ -1,6 +1,6 @@
-// A function value that is no literal cast to a callable object type (a variable, a call's
-// result, behind `as unknown`), its members written right after: sigx's `callWith() as
-// ServerFnCallable<…>` in @sigx/server.
+// A call's result cast to a callable object type (also behind `as unknown`), its members
+// written right after: sigx's `callWith() as ServerFnCallable<…>` in @sigx/server. A function
+// the program names is refused (errors/callable_cast_named_fn).
 interface Runner {
   (n: number): string;
   label: string;
@@ -12,10 +12,10 @@ type Callable<A extends unknown[], R> = ((...args: A) => Promise<R>) & {
   key: string;
 };
 
-function fromVariable(): Runner {
-  const g = (n: number): string => `g${n}`;
-  const r = g as Runner;
-  r.label = "variable";
+function fromFactory(): Runner {
+  const make = (): ((n: number) => string) => (n: number): string => `g${n}`;
+  const r = make() as Runner;
+  r.label = "factory";
   r.runs = 1;
   return r;
 }
@@ -28,8 +28,8 @@ function fromCall(): Runner {
 }
 
 function throughUnknown(): Runner {
-  const g = (n: number): string => `u${n}`;
-  const r = g as unknown as Runner;
+  const make = (): ((n: number) => string) => (n: number): string => `u${n}`;
+  const r = make() as unknown as Runner;
   r.label = "unknown";
   return r;
 }
@@ -44,7 +44,7 @@ function callable<A extends unknown[]>(f: (...args: A) => string): Callable<A, s
 }
 
 async function main() {
-  for (const r of [fromVariable(), fromCall(), throughUnknown()]) {
+  for (const r of [fromFactory(), fromCall(), throughUnknown()]) {
     console.log(r(7), r.label, r.runs ?? "none");
   }
   const c = callable((a: number, b: number) => String(a + b));
