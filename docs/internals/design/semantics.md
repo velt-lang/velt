@@ -422,10 +422,11 @@ reaches it through one of the places above, never through a runtime hook of its 
   program or a package gives std one). A call in a library's code runs only those
   that got to the library: also held by the type of what the workers' code gives a library or
   returns, or of one of the above that the library reads. A closure written where it is given
-  counts as that one, not as its type. `any` and `unknown` hold every function; inside std's own
-  types, and captured by a library's closure, what the program or a package converts to them
-  somewhere, a type parameter the type arguments they name, and a promise's `unknown` error what
-  they throw. A method of an installed object that changes a module variable is an error like a
+  counts as that one, not as its type. `any`, `unknown` and `object` hold what the
+  program or a package converts to them somewhere other than to read it or write it as text
+  (`holds.rs` `Converts`), a type parameter the type arguments they name, and a promise's
+  `unknown` error what they throw. A kept object literal's `toString`, `valueOf`, `toJSON` and
+  `[Symbol.iterator]` count as called where one is called unwritten (`worker_implicit.rs`). A method of an installed object that changes a module variable is an error like a
   function's.
 - **Properties of the app's functions** (`(tag as any).hits = 1`) are one per process in Node, and
   one copy per worker here (#5423). A change by code on the workers, or by the program after the

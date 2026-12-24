@@ -13,12 +13,13 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_common::Diagnostic;
+use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
+use super::callbacks::assigned_captures;
 use super::graph::{Graph, CROSSES, STORED};
 use super::labels::share_fix;
 use super::targets::Literals;
@@ -112,7 +113,14 @@ pub(super) fn check_held(
                 own.push(c.inner);
             }
         }
-        for (name, at) in &cx.fn_info(x.closure).mutated_captures {
+        // A generator's information has no list of what it assigns: its body says it.
+        let mutated: Vec<(String, Span)> = match f.is_generator {
+            true => (assigned_captures(cx, f, false).into_iter())
+                .map(|(l, at)| (f.body.locals[l.0 as usize].name.clone(), at))
+                .collect(),
+            false => cx.fn_info(x.closure).mutated_captures.clone(),
+        };
+        for (name, at) in &mutated {
             let cap = (f.captures.iter())
                 .map(|c| (c.inner, &f.body.locals[c.inner.0 as usize]))
                 .find(|(_, l)| &l.name == name);

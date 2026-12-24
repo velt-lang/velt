@@ -36,7 +36,8 @@ use super::module_installs::initializer;
 use super::reach::constructor;
 use super::targets::{self, Literals, Read};
 use super::worker_implicit::{
-    any_member, any_targets, classes_in, hook_methods, initializers, with_bases, Member,
+    any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
+    Member,
 };
 use super::worker_roots::{app_fn, app_slot, rooted, Returns};
 use super::worker_uses::{made, Uses};
@@ -244,6 +245,11 @@ pub(super) fn isolate_from(
                 for c in classes_in(cx, lits, t, &mut types) {
                     if cx.adt(c).is_some_and(|a| !is_std(cx, a.module)) {
                         next.extend(hook_methods(cx, c));
+                        let fields = hook_fields(cx, lits, c);
+                        let (ours, theirs): (Vec<_>, Vec<_>) = (fields.into_iter())
+                            .partition(|&g| holds.is_some() && !library_fn(cx, g));
+                        next.extend(theirs);
+                        waiting.extend(ours.into_iter().map(|g| (g, false)));
                     }
                 }
             }

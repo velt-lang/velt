@@ -297,7 +297,7 @@ fn each_expr(b: &Block, f: &mut dyn FnMut(&Expr)) {
 /// The captured variables closure `f` assigns (`x = …`, `x += …`, `x++`), itself or in a
 /// closure it makes (`const bump = () => { x++; }`), with the first assignment of each;
 /// `nested_only`: only in the closures it makes.
-fn assigned_captures(cx: &Ctx, f: &FnDef, nested_only: bool) -> Vec<(LocalId, Span)> {
+pub(super) fn assigned_captures(cx: &Ctx, f: &FnDef, nested_only: bool) -> Vec<(LocalId, Span)> {
     // `f`'s captures, by the local each one is in the function being searched.
     let caps: FxHashMap<LocalId, LocalId> = f.captures.iter().map(|c| (c.inner, c.inner)).collect();
     let mut out: Vec<(LocalId, Span)> = vec![];
