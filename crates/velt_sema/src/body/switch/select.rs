@@ -5,7 +5,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use super::cases::{source_text, strip_parens, Scrut, ScrutKind, Slot};
+use super::cases::{nothing_tag, source_text, strip_parens, Scrut, ScrutKind, Slot};
 use crate::body::narrow::literal_of;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::Item;
@@ -253,10 +253,9 @@ impl FnCx<'_, '_> {
         if let Some(sel) = self.open_typeof_sel(s, &tag, span) {
             return sel;
         }
-        let none = nothing_tag(self.cx, s.expr.ty);
         let found = self.slot_sel(s, span, &|cx, slot| match slot.member {
             Some(m) => cx.cx.typeof_tag(m) == tag,
-            None => tag == none,
+            None => tag == nothing_tag(slot.nothing),
         });
         found.unwrap_or_else(|| {
             // On a type that fixes the run-time `typeof` of its values, here also a union local
@@ -529,17 +528,18 @@ impl FnCx<'_, '_> {
     fn open_typeof_sel(&mut self, s: &Scrut, tag: &str, span: Span) -> Option<Sel> {
         let ty = s.expr.ty;
         let core = self.cx.ty.core(ty).unwrap_or(ty);
-        let members = self.cx.union_members(core)?;
+        let Some(members) = self.cx.union_members(core) else {
+            return self.param_typeof_sel(s, tag, span);
+        };
         if !members.iter().any(|m| self.open_member(*m)) {
             return None;
         }
-        let none = nothing_tag(self.cx, ty);
         let (mut touched, mut covered) = (vec![], vec![]);
         for (k, slot) in s.slots.iter().enumerate() {
             let open = slot.member.is_some_and(|m| self.open_member(m));
             let takes = match slot.member {
                 Some(m) => !open && self.cx.typeof_tag(m) == tag,
-                None => tag == none,
+                None => tag == nothing_tag(slot.nothing),
             };
             if open || takes {
                 touched.push(k);
@@ -561,6 +561,37 @@ impl FnCx<'_, '_> {
             guard: Some(guard),
             touched,
             covered,
+        })
+    }
+
+    /// Has the scrutinee a member whose `typeof` the instantiation decides?
+    fn has_open_slot(&self, s: &Scrut) -> bool {
+        (s.slots.iter()).any(|x| x.member.is_some_and(|m| self.open_member(m)))
+    }
+
+    /// `case "string":` on `typeof x` with `x` a `T` (or `T | undefined`): the value is bound and
+    /// tested in a guard as by `typeof x === "string"`, for the type the instantiation gives.
+    fn param_typeof_sel(&mut self, s: &Scrut, tag: &str, span: Span) -> Option<Sel> {
+        let ty = s.expr.ty;
+        if !self.has_open_slot(s) {
+            return None;
+        }
+        let l = self.new_local("<case>", ty, false, span, LocalKind::Bind);
+        let cur = self.mk(hir::ExprKind::Local(l, UseMode::Borrow), ty, span);
+        let cur = self.param_as_any(cur);
+        let guard = self.typeof_test_of(cur, tag, false, span);
+        let nothing = |x: &Slot| x.member.is_none() && nothing_tag(x.nothing) == tag;
+        let slots = || s.slots.iter().enumerate();
+        Some(Sel {
+            pat: self.pat(P::Binding(l, UseMode::Borrow), ty, span),
+            guard: Some(guard),
+            touched: (slots().filter(|(_, x)| x.member.is_some() || nothing(x)))
+                .map(|(k, _)| k)
+                .collect(),
+            covered: slots()
+                .filter(|(_, x)| nothing(x))
+                .map(|(k, _)| k)
+                .collect(),
         })
     }
 
@@ -601,6 +632,10 @@ impl FnCx<'_, '_> {
     /// The discriminant or `typeof` tag of `cur` (a value of the scrutinee's type): a `match`
     /// over the slots. `None` when the discriminants have different types.
     fn slot_key(&mut self, s: &Scrut, cur: hir::Expr, span: Span) -> Option<hir::Expr> {
+        if s.kind == ScrutKind::TypeOf && self.has_open_slot(s) {
+            let cur = self.param_as_any(cur);
+            return Some(self.typeof_of(cur, span));
+        }
         let mut arms = vec![];
         for slot in &s.slots {
             let body = match (&s.kind, slot.member, slot.variant) {
@@ -608,7 +643,7 @@ impl FnCx<'_, '_> {
                     self.base_lit_expr(&vals[v as usize], span)
                 }
                 (ScrutKind::TypeOf, Some(m), _) => self.str_lit(self.cx.typeof_tag(m), span),
-                (ScrutKind::TypeOf, None, _) => self.str_lit(nothing_tag(self.cx, s.expr.ty), span),
+                (ScrutKind::TypeOf, None, _) => self.str_lit(nothing_tag(slot.nothing), span),
                 _ => return None,
             };
             arms.push(hir::Arm {
@@ -713,15 +748,6 @@ impl FnCx<'_, '_> {
         self.cx
             .rec_ref(prop.span, crate::ide::record::Target::Variant(d, v));
         Some(v)
-    }
-}
-
-/// `typeof` of the nothing of option type `t`: `"undefined"` for `T | undefined`, else
-/// `"object"` (`typeof null`).
-fn nothing_tag(cx: &crate::ctx::Ctx, t: crate::hir::TyId) -> &'static str {
-    match cx.ty.nothing_of(t) {
-        Some(crate::hir::Nothing::Undefined) => "undefined",
-        _ => "object",
     }
 }
 

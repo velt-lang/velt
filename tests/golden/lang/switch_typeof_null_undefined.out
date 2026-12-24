@@ -1,0 +1,17 @@
+undefined null number 2.0
+undefined true null true string 2 number 2
+left undefined null point 4
+u ou s
+is undefined is no undefined is object
+is no object is boolean
+u o v
+u other other
+no size
+null size
+size 3
+no size
+string default object default object
+is string false no string false is object true
+undefined false is object true
+[ 'primitive a' ] [ 'primitive 1' ] [ 'object' ] [ 'null' ]
+[ 'undefined', 'primitive s' ] [ 'object' ] [ 'primitive true' ]

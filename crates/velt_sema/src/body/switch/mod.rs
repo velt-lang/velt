@@ -24,7 +24,7 @@ mod undefined_box;
 use velt_common::Span;
 use velt_syntax::ast;
 
-use self::cases::{Scrut, ScrutKind};
+use self::cases::{Scrut, ScrutKind, Slot};
 use self::select::Sel;
 use super::narrow::Fact;
 use super::{FnCx, LocalKind};
@@ -290,6 +290,14 @@ impl FnCx<'_, '_> {
         let inner = self.cx.ty.core(local_ty).unwrap_or(local_ty);
         if inner != local_ty && reach.iter().all(|&k| s.slots[k].member.is_some()) {
             facts.push(Fact::NonNull(l));
+        } else {
+            // `case null:` of a `T | null | undefined`, or `case "object":` of its `typeof`.
+            for nothing in [hir::Nothing::Undefined, hir::Nothing::Null] {
+                let is = |x: &Slot| x.nothing == Some(nothing);
+                if s.slots.iter().any(is) && !reach.iter().any(|&k| is(&s.slots[k])) {
+                    facts.push(Fact::Excludes(l, nothing));
+                }
+            }
         }
         if self.cx.union_def(inner).is_some() {
             let scrut = self.cx.ty.core(s.expr.ty).unwrap_or(s.expr.ty);
