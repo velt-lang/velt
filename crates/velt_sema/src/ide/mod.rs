@@ -133,6 +133,8 @@ fn analyze(
     let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
     let overloaded = crate::overloads::rewrite(modules);
     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
+    let inits = crate::init_this::rewrite(modules);
+    let modules = inits.as_deref().unwrap_or(modules);
     let closures = crate::nested_closures::rewrite(modules);
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
     // The array literals that keep their literal types (`crate::body::kept_literals`).

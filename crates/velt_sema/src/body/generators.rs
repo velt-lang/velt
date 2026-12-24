@@ -363,7 +363,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn generator_call_ret(&mut self, d: DefId, ret: TyId, span: Span) -> TyId {
         let e = crate::body::returns::throws_now(self.cx, d, &[], span);
         let never = self.cx.ty.never;
-        self.cx.throw_checks.push(ThrowCheck {
+        self.throw_check(ThrowCheck {
             srcs: vec![ThrowSrc::Call(d, vec![], span)],
             observed: e,
             exact: true,
