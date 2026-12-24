@@ -110,6 +110,8 @@ describe("the selected members", () => {
 describe("a glob", () => {
   it("matches a scoped name with and without its scope", () => {
     expect(nameMatches("server*", "@org/server")).toBe(true);
+    expect(nameMatches("server", "acme/net/server")).toBe(true);
+    expect(nameMatches("net", "acme/net/server")).toBe(false);
     expect(nameMatches("@org/*", "@org/server")).toBe(true);
     expect(nameMatches("*", "@org/server")).toBe(true);
     expect(nameMatches("org*", "@org/server")).toBe(false);

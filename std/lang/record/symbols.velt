@@ -7,8 +7,10 @@
 
 import "./any_syms";
 import { objectPrototypeKey } from "velt/lang/hooks/record";
+import { noInline } from "velt/lang/intrinsics/decorators";
 import { recordShapedGet, recordShapedHas } from "velt/lang/hooks/record_shaped";
 import {
+  noteStdUse,
   recordShapedIs,
   recordViewDelete,
   recordViewGet,
@@ -19,6 +21,7 @@ import {
   recordViewSet,
 } from "velt/lang/intrinsics";
 import {
+  MAP_MARK,
   RECORD_ACCESSOR,
   RECORD_DEFINE_ACCESSOR,
   RECORD_DEFINE_DATA,
@@ -44,6 +47,7 @@ import {
   RECORD_SET_SYM,
   RECORD_SYMBOL_BAG,
 } from "velt/lang/hooks/keys";
+import { DEFINES } from "velt/lang/map/layout";
 
 /**
  * A property key, as in TypeScript's lib: a string, a number (converted to its string) or a
@@ -165,6 +169,7 @@ extend<K, V> Record<K, V> {
     configurable: bool,
     data: bool,
   ) {
+    noteStdUse("recordAccessors");
     const old = this[RECORD_ACCESSOR](key);
     if (old != null && !old[2]) {
       panic(`TypeError: Cannot redefine property: ${keyText(key)}`);
@@ -175,6 +180,7 @@ extend<K, V> Record<K, V> {
       const made: Map<K | symbol, [(() => V) | null, ((value: V) => void) | null, bool, bool]> = new Map();
       made.set(key, [get, set, configurable, data]);
       this.accessors = made;
+      this.entries[MAP_MARK](DEFINES);
     } else {
       t.set(key, [get, set, configurable, data]);
     }
@@ -255,6 +261,7 @@ extend<K, V> Record<K, V> {
   }
 
   /** `r[k] = v` with a `string | symbol` key: an accessor's setter, else the entry. */
+  @noInline
   [RECORD_SET_KEYED](key: K | symbol, value: V) {
     if (this.accessors != null) {
       const a = this[RECORD_ACCESSOR](key);

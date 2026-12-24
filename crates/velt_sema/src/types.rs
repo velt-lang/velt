@@ -5,6 +5,7 @@ mod any_twins;
 
 use crate::array_rest::ArrayRest;
 use crate::hir::{FloatTy, IntTy, Nothing, TyId, TyKind, TyTable};
+use crate::type_walk::Walked;
 
 #[derive(Clone)]
 pub(crate) struct Types {
@@ -333,7 +334,7 @@ impl Types {
 
     /// The element type of `t` if it is a read-only array (no hashing in a program without one:
     /// `Types::map` asks for every node).
-    fn readonly_elem(&self, t: TyId) -> Option<&TyId> {
+    pub fn readonly_elem(&self, t: TyId) -> Option<&TyId> {
         match self.readonly_elems.is_empty() {
             true => None,
             false => self.readonly_elems.get(&t),
@@ -458,14 +459,6 @@ impl Types {
         })
     }
 
-    pub(crate) fn visit(&self, t: TyId, f: &mut dyn FnMut(&TyKind)) {
-        let k = self.kind(t);
-        f(k);
-        for c in children(k) {
-            self.visit(c, f);
-        }
-    }
-
     /// Replace `Param(i)` by `args[i]` (params beyond `args` are kept).
     pub fn subst(&mut self, t: TyId, args: &[TyId]) -> TyId {
         if args.is_empty() {
@@ -487,96 +480,58 @@ impl Types {
         })
     }
 
-    /// Does `t` mention `Error` outside its error types (what a promise rejects with, what a
-    /// function type throws)?
-    pub fn has_error_outside_error_types(&self, t: TyId) -> bool {
-        let any = |ts: &[TyId]| ts.iter().any(|x| self.has_error_outside_error_types(*x));
-        match self.kind(t) {
-            TyKind::Error => true,
-            TyKind::Promise(v, _) => self.has_error_outside_error_types(*v),
-            TyKind::FnPtr { params, ret, .. } => any(params) || any(&[*ret]),
-            TyKind::Adt(_, args)
-            | TyKind::Dyn(_, args)
-            | TyKind::Tuple(args)
-            | TyKind::Op(_, args) => any(args),
-            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) | TyKind::Ptr(e) => {
-                any(&[*e])
-            }
-            TyKind::Map(a, b) | TyKind::Result(a, b) => any(&[*a, *b]),
-            _ => false,
-        }
+    /// Rebuild `t` bottom-up; `f` may replace a node (returning `Some`), the same for each
+    /// mention of a type: it isn't asked for every one.
+    pub fn map(&mut self, t: TyId, f: &mut dyn FnMut(&TyKind) -> Option<TyId>) -> TyId {
+        self.map_in(t, f, &mut Walked::default())
     }
 
-    /// `t` with every error type (of a promise, thrown by a function type) made `Error`, i.e.
-    /// unconstrained: `Promise<T>` as a contextual type says nothing about what it rejects with.
-    pub fn without_error_types(&mut self, t: TyId) -> TyId {
-        let error = self.error;
-        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.without_error_types(x)) {
+    fn map_in(
+        &mut self,
+        t: TyId,
+        f: &mut dyn FnMut(&TyKind) -> Option<TyId>,
+        walked: &mut Walked<TyId>,
+    ) -> TyId {
+        if let Some(r) = walked.known(t) {
             return r;
         }
-        if let Some(&e) = self.readonly_elem(t) {
-            let e = self.without_error_types(e);
-            return self.readonly_array(e);
-        }
-        if self.is_void_union(t) {
-            let p = self.void_plain(t);
-            let p = self.without_error_types(p);
-            return self.void_union(p);
-        }
-        let k = self.kind(t).clone();
-        let m = |s: &mut Self, x: TyId| s.without_error_types(x);
-        let nk = match k {
-            TyKind::Promise(v, _) => TyKind::Promise(m(self, v), error),
-            TyKind::FnPtr {
-                params, ret, rest, ..
-            } => TyKind::FnPtr {
-                params: params.iter().map(|a| m(self, *a)).collect(),
-                ret: m(self, ret),
-                throws: error,
-                rest,
-            },
-            TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|a| m(self, *a)).collect()),
-            TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|a| m(self, *a)).collect()),
-            TyKind::Array(e) => TyKind::Array(m(self, e)),
-            TyKind::Map(a, b) => TyKind::Map(m(self, a), m(self, b)),
-            TyKind::Tuple(ts) => TyKind::Tuple(ts.iter().map(|a| m(self, *a)).collect()),
-            TyKind::Option(e, n) => TyKind::Option(m(self, e), n),
-            TyKind::Result(a, b) => TyKind::Result(m(self, a), m(self, b)),
-            TyKind::Shared(e) => TyKind::Shared(m(self, e)),
-            TyKind::Ptr(e) => TyKind::Ptr(m(self, e)),
-            _ => return t,
-        };
-        self.intern(nk)
+        let r = self.map_of(t, f, walked);
+        walked.done(t, r);
+        r
     }
 
-    /// Rebuild `t` bottom-up; `f` may replace a node (returning `Some`).
-    pub fn map(&mut self, t: TyId, f: &mut dyn FnMut(&TyKind) -> Option<TyId>) -> TyId {
+    fn map_of(
+        &mut self,
+        t: TyId,
+        f: &mut dyn FnMut(&TyKind) -> Option<TyId>,
+        walked: &mut Walked<TyId>,
+    ) -> TyId {
         let k = self.kind(t).clone();
         if let Some(r) = f(&k) {
             return r;
         }
         // A read-only array stays one (its kind is `T[]`'s), and a `T | void` one.
-        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.map(x, f)) {
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.map_in(x, f, walked)) {
             return r;
         }
         if let Some(&e) = self.readonly_elem(t) {
-            let e = self.map(e, f);
+            let e = self.map_in(e, f, walked);
             return self.readonly_array(e);
         }
         if self.is_void_union(t) {
             let p = self.void_plain(t);
-            let p = self.map(p, f);
+            let p = self.map_in(p, f, walked);
             return self.void_union(p);
         }
         if let Some(&(any, fallback)) = self.any_fallbacks.get(&t) {
             let overload = self.overload_first(t).is_some();
-            let fallback = self.map(fallback, f);
+            let fallback = self.map_in(fallback, f, walked);
             return match overload {
                 true => self.overload_any(any, fallback),
                 false => self.any_or(any, fallback),
             };
         }
-        let mut m = |s: &mut Self, x: TyId| s.map(x, f);
+        let mut m = |s: &mut Self, x: TyId| s.map_in(x, f, walked);
         let nk = match k {
             TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|a| m(self, *a)).collect()),
             TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|a| m(self, *a)).collect()),
@@ -729,15 +684,23 @@ pub(crate) fn map_children(k: &TyKind, f: &mut dyn FnMut(TyId) -> TyId) -> TyKin
 
 /// The generic parameters `t` mentions, in order of first occurrence (appended to `out`).
 pub(crate) fn collect_params(ty: &Types, t: TyId, out: &mut Vec<u32>) {
+    collect_params_in(ty, t, out, &mut Walked::default());
+}
+
+fn collect_params_in(ty: &Types, t: TyId, out: &mut Vec<u32>, walked: &mut Walked<()>) {
     if let TyKind::Param(i) = ty.kind(t) {
         if !out.contains(i) {
             out.push(*i);
         }
         return;
     }
-    for c in children(ty.kind(t)) {
-        collect_params(ty, c, out);
+    if walked.known(t).is_some() {
+        return;
     }
+    for c in children(ty.kind(t)) {
+        collect_params_in(ty, c, out, walked);
+    }
+    walked.done(t, ());
 }
 
 pub(crate) fn int_name(i: IntTy) -> &'static str {

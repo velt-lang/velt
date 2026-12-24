@@ -175,15 +175,15 @@ pub struct Program {
     /// field by field. A fact of the whole program, kept out of the definitions so a definition's
     /// checked form doesn't depend on what else the program does (#2943).
     pub assigned_objects: HashSet<DefId>,
-    /// The class fields (class, field index) that may hold nothing when read: a constructor
-    /// lets `this` escape (a closure made, a method called on it, `this` handed on) before it
-    /// assigns them, or it is a base constructor that does so while a subclass's fields are
-    /// unassigned (velt_sema `ctor_reads`). Only fields of a class instance, `Map`, function or
-    /// type parameter. Lowering tests the slot at every read of such a field, a destructuring
-    /// too, and stops with a `TypeError` where it holds nothing (a type parameter only where it
-    /// is one of those types); stores aren't tested. Every subclass's entry is listed too. A
-    /// fact of the whole program, as `assigned_objects` is. Additive.
+    /// The class fields (class, field index) that may hold nothing when read: `this` escapes a
+    /// constructor before it assigns them (velt_sema `ctor_reads`). Only fields of a class
+    /// instance, `Map`, function or type parameter, listed for every subclass too. Lowering
+    /// tests the slot at every read, and stops with a `TypeError` where it holds nothing (a
+    /// type parameter only where it is one of those types); stores aren't tested. Additive.
     pub unset_fields: HashSet<(DefId, u32)>,
+    /// Closures lent to a callee that may keep them (velt_sema `ownership/kept_closures.rs`): where
+    /// functions are compared, all it keeps of one is one function (#1417). Additive.
+    pub kept_closures: HashSet<DefId>,
     /// The object types (`Def::Adt`) whose values may be frozen at run time (#2623): a type
     /// `Object.freeze` is given a value of that the program writes, or whose values reach
     /// `Object.isFrozen`, and the types sharing its storage (`same_layout`). Each is a counted
@@ -338,13 +338,13 @@ pub struct Program {
     /// word, a nullable reference to std's `ExtraKeys` (std/lang/hooks/extra_keys.velt), which
     /// a conversion fills with the source's other keys and the `any` slots read. Additive.
     pub extra_keys: Vec<DefId>,
-    /// The object and record types the program holds as `any`, which objects of those types may be
-    /// converted from; empty when `extra_keys` is.
+    /// The object and record types held as `any`, which objects of those types may come from.
     pub extra_sources: Vec<TyId>,
-    /// The members of the program's own types that matter where an object keeps its source's
-    /// keys (velt_vir `extra_members.rs`): each accessor, with how it uses `this`, and each
-    /// method that does. Sorted; empty when `extra_keys` is.
+    /// The members of the program's own types that matter where an object keeps its source's keys
+    /// (velt_vir `extra_members.rs`): the accessors, and the methods using `this`. Sorted.
     pub source_members: Vec<(DefId, ThisUse)>,
+    /// The key names of members, each with the symbol constant naming it (with `record_fills`).
+    pub symbol_members: Vec<(String, DefId)>,
     /// The impls of `extend … implements I` blocks (by index into `impls`) with the bounds on
     /// their type parameters: such an impl fits a type only where they hold, and a type without
     /// an impl of its own (or a base class's) gets the most specific that fits (A over B when
@@ -397,12 +397,12 @@ pub struct Program {
     /// (`Intrinsic::KeysInOrder`, `console.log`), as JavaScript lists an object's keys in the
     /// order they were added (#1593). Additive.
     pub key_orders: Vec<(DefId, Vec<u32>)>,
-    /// The object literals of struct and object types that write their keys in an order other
-    /// than their declaration's or leave one out: `(the literal's span, field indices in written
-    /// order)`, sorted.
-    /// A literal of a type whose objects each carry their own key order (velt_sema `key_order`)
-    /// stores the order it writes (#1593). Additive.
+    /// The object literals that write their keys out of declaration order or leave one out:
+    /// `(span, field indices in written order)`, sorted. One of a type whose objects carry their
+    /// own key order (velt_sema `key_order`) stores the order it writes (#1593). Additive.
     pub literal_orders: Vec<(Span, Vec<u32>)>,
+    /// `(arrow's span, parameter, function giving its default)`, sorted (`any_defaults::arrows`).
+    pub arrow_defaults: Vec<(Span, u32, DefId)>,
 }
 
 impl Program {

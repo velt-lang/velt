@@ -38,8 +38,8 @@ impl FnCx<'_, '_> {
                 Err(back) => h = back,
             }
         }
-        for (v, t) in targets.iter().enumerate() {
-            match self.try_coerce(h, *t) {
+        for v in self.promises_first(h.ty, &targets) {
+            match self.try_coerce(h, targets[v]) {
                 Ok(c) => return Ok(self.member_variant(v, c, exp, &targets)),
                 Err(back) => h = back,
             }
@@ -61,6 +61,19 @@ impl FnCx<'_, '_> {
         };
         let base = self.cx.lit_base(&lit);
         targets.iter().position(|t| *t == base)
+    }
+
+    /// The members of `targets` in the order a value of type `ty` tries them: as they are, but for
+    /// a promise beside an `unknown` first those that are promises. `R | Promise<R>` at `R =
+    /// unknown` has both: the `unknown` takes any value, and an `await` of the union awaits only
+    /// what the promise member holds (#5777).
+    fn promises_first(&self, ty: TyId, targets: &[TyId]) -> Vec<usize> {
+        let promise = |t: TyId| self.cx.ty.promise_payload(t).is_some();
+        let mut order: Vec<usize> = (0..targets.len()).collect();
+        if promise(ty) && targets.iter().any(|&t| self.cx.dynamic(t).is_some()) {
+            order.sort_by_key(|&v| !promise(targets[v]));
+        }
+        order
     }
 
     /// For a function value whose result holds a promise (`Promise<void> | undefined`), the
@@ -109,7 +122,40 @@ impl FnCx<'_, '_> {
     /// `exp` or converts to one (a literal to its base, a subclass to its base class, ...).
     fn retag(&mut self, h: hir::Expr, exp: TyId, targets: &[TyId]) -> Result<hir::Expr, hir::Expr> {
         let live = self.typed_variants(&h);
-        self.retag_in(h, exp, targets, live)
+        let h = match self.retag_in(h, exp, targets, live.clone()) {
+            Ok(r) => return Ok(r),
+            Err(h) => h,
+        };
+        match self.without_valueless(h.ty, live) {
+            Some(rest) => self.retag_in(h, exp, targets, Some(rest)),
+            None => Err(h),
+        }
+    }
+
+    /// The variants of the union `ty` (of `live`, `None`: all) that can hold a value, where
+    /// some can't: `{ ok: true; value: never }` of a `Result<never, string>`, which TypeScript
+    /// assigns to every `Result<T, string>`.
+    fn without_valueless(&mut self, ty: TyId, live: Option<Vec<u32>>) -> Option<Vec<u32>> {
+        let members = self.cx.union_members(ty).unwrap_or_default();
+        let live = live.unwrap_or_else(|| (0..members.len() as u32).collect());
+        let mut rest = live.clone();
+        rest.retain(|&v| !self.valueless(members[v as usize]));
+        (rest.len() < live.len() && !rest.is_empty()).then_some(rest)
+    }
+
+    /// Is `t` an object type with a member of type `never`, so that no value has it?
+    fn valueless(&mut self, t: TyId) -> bool {
+        let hir::TyKind::Adt(d, args) = self.cx.ty.kind(t).clone() else {
+            return false;
+        };
+        if !self.cx.is_object_type(t) {
+            return false;
+        }
+        let fields: Vec<TyId> = (self.cx.adt(d).into_iter())
+            .flat_map(|a| a.fields.iter().filter(|f| !f.optional).map(|f| f.ty))
+            .collect();
+        let never = self.cx.ty.never;
+        (fields.into_iter()).any(|f| self.cx.subst(f, &args) == never)
     }
 
     /// Union value `h` that holds one of its variants `live` (`None`: any) → union `exp`, as
@@ -142,8 +188,8 @@ impl FnCx<'_, '_> {
                     Err(back) => value = back,
                 }
             }
-            for (j, t) in targets.iter().enumerate() {
-                match s.try_coerce(value, *t) {
+            for j in s.promises_first(value.ty, targets) {
+                match s.try_coerce(value, targets[j]) {
                     Ok(c) => return Some(s.member_variant(j, c, exp, targets)),
                     Err(back) => value = back,
                 }

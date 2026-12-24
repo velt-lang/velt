@@ -182,6 +182,11 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
       const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
       out.line(`if (isProxy(${v})) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
     }
+    // One with keys its type lacks is written as the `any` it converts to, which lists them.
+    if (t.keepsKeys) {
+      const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+      out.line(`if (keepsKeys(${v})) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
+    }
     writeSubclasses(out, model, t, v, key, raw);
     const m = toJsonMethod(t);
     const date = t.kind == "date" || extendsDate(model, t);

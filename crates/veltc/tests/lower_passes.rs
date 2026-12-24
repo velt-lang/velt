@@ -352,3 +352,45 @@ fn shared_instances_keep_the_fixpoint() {
     let (whole, _) = lower(SHARED_VIEWS, &[("VELT_LOWER_WHOLE", "1")]);
     assert!(vir == whole, "VIR differs from lowering every pass whole");
 }
+
+/// Object types that each name the one before twice double their fields at every step, and the
+/// zero a `null` of one leaves in its payload was written field by field (#5657): fourteen took
+/// a build seconds, twenty never ended. It is one block now.
+#[test]
+fn a_null_of_nested_object_types_is_one_block() {
+    let statements = |levels: usize| {
+        let mut src = "type L0 = { a: string; b: number };\n".to_string();
+        for i in 1..levels {
+            src += &format!("type L{i} = {{ l: L{p}; r: L{p} }};\n", p = i - 1);
+        }
+        src += &format!(
+            "function f(x: L{} | null): number {{\n  return x === null ? 1 : 0;\n}}\nconsole.log(f(null));\n",
+            levels - 1
+        );
+        let (vir, _) = lower(&src, &[]);
+        vir.lines().filter(|l| l.contains(" = ")).count()
+    };
+    let (few, many) = (statements(8), statements(18));
+    assert!(many <= few + 100, "{few} for 8 levels, {many} for 18");
+}
+
+/// The same for types that are small as values, at a depth with a billion mentions: lowering's
+/// walks over a type look at each part once.
+#[test]
+fn thirty_levels_of_function_and_map_types_are_built() {
+    for body in ["(a: L#, b: L#) => L#", "Map<string, [L#, L#]>"] {
+        let mut src = "type L0 = { v: number };\n".to_string();
+        for i in 1..30 {
+            let used = body.replace("L#", &format!("L{}", i - 1));
+            src += &format!("type L{i} = {used};\n");
+        }
+        src += "function id<T>(x: T): T { return x; }
+async function g(): Promise<L29 | null> { return null; }
+const xs: L29[] = [];
+let u: L29 | undefined;
+console.log(xs.map((q) => id(q)).length, id(u) === undefined);
+g().then((r) => console.log(r === null));
+";
+        lower(&src, &[]);
+    }
+}

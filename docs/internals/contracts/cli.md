@@ -52,7 +52,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   current dir, object file next to it. If the file lives inside a package, its deps are installed
   first.
 - **Package mode** (no file argument): finds `package.velt` upward from the cwd, builds its entry,
-  output `<pkg>/target/velt/<name>[.exe]`. Library-only packages can't be run.
+  output `<pkg>/target/velt/<name>[.exe]`, where `<name>` is the package name's last segment. Library-only packages can't be run.
 - `build --json`: instead of diagnostics on stderr, one JSON document on stdout:
   `{"executable": string|null, "debugInfo": bool|null, "lldbScript": string|null, "diagnostics",
   "errors", "warnings"}`. `executable` is the absolute path of the linked program (`null` on
@@ -71,7 +71,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `--workspace`, `-p <glob>` / `--package <glob>` (repeatable; `-p=`/`--package=` too),
   `--affected [<base>]` (`--affected=<base>`) and `--fail-fast`; `run` and `dev` take `-p
   <member>` (`run`: only before its file, whose following arguments are the program's). A glob
-  matches a member's name, or a scoped name's part after the `/`. They are read before the
+  matches a member's name, or its last segment (`server` of `acme/server`). They are read before the
   command's own options (`commands::members::intercept`): outside a workspace they are an error,
   and so is a file argument with them. Without them, those five commands at a workspace root
   outside its packages select every member (`run`/`dev` there: an error listing the runnable
@@ -850,7 +850,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   is not exported or takes parameters is reported and skipped. Tests registered at run time with
   `describe`, `it` and `test` (`velt/test`, or `vitest`) run too. Prints `ok <name>` / `FAILED
   <name>` and a summary; exit 1 on any failure. Test binaries in `<pkg or cwd>/target/velt/test/`.
-- `new` creates `<name>/` with `package.velt`, `src/main.velt` (or `src/lib.velt` with `--lib`),
+- `new` creates `<name>/` (for `acme/tool`, `tool/`) with `package.velt`, `src/main.velt` (or `src/lib.velt` with `--lib`),
   `.gitignore` and `.gitattributes` (`*.velt linguist-language=TypeScript`).
 - **Templates**: `new --template <t>` (default `app`; `--lib` = `--template
   lib`) also writes `README.md` and `tests/*.test.velt`; every template builds, passes `velt test`
@@ -862,7 +862,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   dependency on the Velt repository, at the toolchain's release tag (on `main` for a toolchain
   built from another commit). `lib`: `src/lib.velt` exports with `/** */` doc comments for `velt
   doc`, and a manifest with a `description` to edit. Templates are in the toolchain's
-  `share/velt/templates/`; `{{name}}` in them becomes the package name.
+  `share/velt/templates/`; `{{name}}` in them becomes the program's name (the package
+  name's last segment), in a library the package name, and `{{directory}}` its directory's.
 - `init`: the same files in the current directory; the package is named after the
   directory (lower-cased, each run of other characters → one `-`, a lone `_` kept) unless
   `--name`. Files the template would

@@ -24,7 +24,7 @@ use velt_syntax::ast;
 use crate::SourceModule;
 
 /// The modules with their interfaces merged and their augmentation blocks removed, or `None`
-/// when no module has either (the common case: nothing is copied); with the errors found.
+/// when no module needs it (the common case: nothing is copied); with the errors found.
 pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, Vec<Diagnostic>) {
     if !modules.iter().any(needs_rewrite) {
         return (None, vec![]);
@@ -34,7 +34,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
         .map(|m| SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
-            is_dependency: m.is_dependency,
+            package: m.package.clone(),
             extra: m.extra,
             file: m.file,
             ast: m.ast.clone(),
@@ -46,6 +46,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
     let mut diags = vec![];
     for m in out.iter_mut() {
         merge_repeated(&mut m.ast.items, &mut diags);
+        crate::record_interfaces::rewrite(&mut m.ast.items);
     }
     let by_path: FxHashMap<String, usize> = out
         .iter()
@@ -133,14 +134,15 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
     (Some(out), diags)
 }
 
-/// Does module `m` have an augmentation block or an interface declared twice?
+/// Does module `m` have an augmentation block, an interface declared twice or one that extends
+/// a record (`crate::record_interfaces`)?
 fn needs_rewrite(m: &SourceModule) -> bool {
     let mut seen = rustc_hash::FxHashSet::default();
     m.ast.items.iter().any(|i| match &i.kind {
         ast::ItemKind::Augment(_) => true,
         ast::ItemKind::Interface(d) => !seen.insert(d.name.name.as_str()),
         _ => false,
-    })
+    }) || crate::record_interfaces::needed(&m.ast.items)
 }
 
 /// Merges each interface declared again in `items` into its first declaration.

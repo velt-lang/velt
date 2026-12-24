@@ -5,7 +5,14 @@
 // `Response` it returns is written through the connection's `HttpResponse`.
 
 import { IoError } from "velt/io";
-import { BodyKind, Request, Response, responseParts, serverRequest } from "velt/net/http";
+import {
+  BodyKind,
+  Request,
+  Response,
+  responseParts,
+  serverRequest,
+  statusText,
+} from "velt/net/http";
 import { Received } from "./received";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
@@ -68,23 +75,34 @@ async function serveOne<E, F>(
   try {
     res = await handler(serverRequest(received), new ServeInfo(received));
   } catch (e) {
-    console.error("request handler failed:", e);
+    // A body the client did not send right is not the handler's failure: answered, not logged.
+    if (received.fault == 0) {
+      console.error("request handler failed:", e);
+    }
     // A WebSocket it accepted (`upgradeWebSocket`) before it threw is closed (1011).
     await closeFailedSocket(out);
   }
   received.release();
-  await answer(res, out);
+  await answer(res, out, received.fault);
   received.responded();
 }
 
-/** Sends what the handler returned, `res`, or a 500 if it failed. */
-async function answer(res: Response | null, out: HttpResponse) {
+/**
+ * Sends what the handler returned, `res`, or, if it failed, a 500, or the status of the client's
+ * fault (`Received.fault`).
+ */
+async function answer(res: Response | null, out: HttpResponse, fault: number) {
   if (out.upgraded()) {
     // The handler switched the connection (`upgradeConnection`): its 101 was sent.
     return;
   }
   if (res == null) {
-    failed(out);
+    if (fault != 0) {
+      out.status(fault);
+      out.send(statusText(fault));
+    } else {
+      failed(out);
+    }
     return;
   }
   try {
