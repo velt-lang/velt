@@ -17,7 +17,7 @@ impl Walk<'_, '_> {
     pub(super) fn bind_from(&mut self, p: &Pat, from: Option<usize>, exact: Option<usize>) {
         match &p.kind {
             PatKind::Binding(l, _) => {
-                let n = self.local(*l);
+                let n = self.local(*l, p.ty);
                 self.g.unknown[n] = true;
                 if exact.is_none() {
                     self.g.fn_fields.loosen(n);
@@ -28,7 +28,7 @@ impl Walk<'_, '_> {
                 match exact {
                     Some(m) if from != exact => self.g.srcs[n].push((m, None)),
                     Some(_) => {}
-                    None if !self.std && is_element(self.cx, self.g.tys[n]) => {
+                    None if !self.std && self.g.consts.is_empty() && is_element(self.cx, self.g.tys[n]) => {
                         self.read(n, Read::Local(self.d, *l))
                     }
                     None => self.g.opaque[n] = true,
@@ -55,7 +55,7 @@ impl Walk<'_, '_> {
             PatKind::Array { elems, rest } => {
                 elems.iter().for_each(|a| self.bind_from(a, from, None));
                 if let Some(l) = rest {
-                    let n = self.local(*l);
+                    let n = self.local(*l, p.ty);
                     self.g.unknown[n] = true;
                     self.g.fn_fields.loosen(n);
                     self.g.opaque[n] = true;
@@ -73,7 +73,7 @@ impl Walk<'_, '_> {
         match &scrutinee.kind {
             E::Local(l, _) => {
                 self.value(scrutinee, To::Drop);
-                self.local(*l)
+                self.local(*l, scrutinee.ty)
             }
             _ => {
                 let k = self.g.scrutinees;
