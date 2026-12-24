@@ -52,28 +52,53 @@ fn held(cx: &Ctx, since: usize) -> Option<TyId> {
 
 /// Converts what entry `def` returns to its result type; false when it doesn't convert.
 fn convert(cx: &mut Ctx, def: hir::DefId, at: Option<Span>) -> bool {
+    let want = cx.fn_info(def).ret;
+    in_entry(cx, def, |g, stmts| {
+        // A method that returns something for one that returns nothing: as it is.
+        let Some(hir::Stmt {
+            kind: S::Return(result @ Some(_)),
+            ..
+        }) = stmts.last_mut()
+        else {
+            return true;
+        };
+        let mut value = result.take().expect("ICE: just matched");
+        value.span = at.unwrap_or(value.span);
+        // The implementing method may give an array or a record it keeps: a read-only array of
+        // another element type is a view of it, as of a variable's (`readonly_array_cast`), and a
+        // record of another value type is copied or viewed as one (`widen_record_copy`), so it is
+        // read from one.
+        let mut lets = vec![];
+        if g.reads_kept_as(value.ty, want) {
+            let (ty, span) = (value.ty, value.span);
+            let l = g.let_temp("<result>", value, false, &mut lets);
+            value = g.mk(ExprKind::Local(l, UseMode::Move), ty, span);
+        }
+        let (value, converts) = match g.try_coerce(value, want) {
+            Ok(v) => (v, true),
+            Err(v) => (v, false),
+        };
+        *result = Some(value);
+        stmts.splice(stmts.len() - 1..stmts.len() - 1, lets);
+        converts
+    })
+}
+
+/// Runs `f` as the check of synthesized method `def`'s body, on its statements.
+pub(super) fn in_entry<R>(
+    cx: &mut Ctx,
+    def: hir::DefId,
+    f: impl FnOnce(&mut FnCx, &mut Vec<hir::Stmt>) -> R,
+) -> R {
     let info = cx.fn_info(def);
     let (module, owner, name) = (info.module, info.owner, info.name.clone());
     let (names, want) = (info.generics.names.clone(), info.ret);
     let (kinds, mut srcs) = (info.local_kinds.clone(), info.throw_srcs.clone());
-    let Some(Def::Fn(f)) = &mut cx.defs[def.0 as usize] else {
+    let Some(Def::Fn(body)) = &mut cx.defs[def.0 as usize] else {
         panic!("ICE: a synthesized method has a body");
     };
-    let Some(last) = f.body.block.stmts.pop() else {
-        panic!("ICE: a synthesized method returns its call");
-    };
-    let value = match last.kind {
-        S::Return(Some(value)) => hir::Expr {
-            span: at.unwrap_or(value.span),
-            ..value
-        },
-        // A method that returns something for one that returns nothing: as it is.
-        kind => {
-            f.body.block.stmts.push(hir::Stmt { kind, ..last });
-            return true;
-        }
-    };
-    let locals = std::mem::take(&mut f.body.locals);
+    let mut stmts = std::mem::take(&mut body.body.block.stmts);
+    let locals = std::mem::take(&mut body.body.locals);
     let env = TyEnv::new(module, &names);
     let mut g = FnCx::new(cx, module, env, Frame::new(FnKind::Method, Some(want)));
     g.fn_name = name;
@@ -82,38 +107,19 @@ fn convert(cx: &mut Ctx, def: hir::DefId, at: Option<Span>) -> bool {
     g.f.locals = locals;
     g.f.kinds = kinds;
     g.cx.checking.push(def);
-    // The implementing method may give an array or a record it keeps: a read-only array of another
-    // element type is a view of it, as of a variable's (`readonly_array_cast`), and a record of
-    // another value type is copied or viewed as one (`widen_record_copy`), so it is read from one.
-    let mut lets = vec![];
-    let value = match g.reads_kept_as(value.ty, want) {
-        true => {
-            let (ty, span) = (value.ty, value.span);
-            let l = g.let_temp("<result>", value, false, &mut lets);
-            g.mk(ExprKind::Local(l, UseMode::Move), ty, span)
-        }
-        false => value,
-    };
-    let (value, converts) = match g.try_coerce(value, want) {
-        Ok(v) => (v, true),
-        Err(v) => (v, false),
-    };
+    let out = f(&mut g, &mut stmts);
     g.cx.checking.pop();
     let frame = std::mem::replace(&mut g.f, Frame::new(FnKind::Method, None));
     drop(g);
-    if let Some(Def::Fn(f)) = &mut cx.defs[def.0 as usize] {
-        f.body.locals = frame.locals;
-        f.body.block.stmts.extend(lets);
-        f.body.block.stmts.push(hir::Stmt {
-            kind: S::Return(Some(value)),
-            span: last.span,
-        });
+    if let Some(Def::Fn(body)) = &mut cx.defs[def.0 as usize] {
+        body.body.locals = frame.locals;
+        body.body.block.stmts = stmts;
     }
     srcs.extend(frame.uncaught);
     let info = cx.fn_info_mut(def);
     info.local_kinds = frame.kinds;
     info.throw_srcs = srcs;
-    converts
+    out
 }
 
 impl FnCx<'_, '_> {

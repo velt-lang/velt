@@ -151,6 +151,7 @@ export function endBody(c: H2Connection, s: H2Stream) {
 
 /// Sends what the windows allow of the body waiting in `s`; waits in `c.blocked` for the rest.
 export function pumpStream(c: H2Connection, s: H2Stream) {
+  let sent = false;
   while (!s.reset && (s.pending > 0 || (s.endAfter && !s.localEnded))) {
     const pending = s.pending;
     let n = room(c, s);
@@ -161,11 +162,17 @@ export function pumpStream(c: H2Connection, s: H2Stream) {
       if (!s.queued) {
         s.queued = true;
         c.blocked.push(s);
+        sent = true;
+      }
+      if (sent) {
+        // It waits from now on: since just now, or since it took what the window let through.
+        c.windowAwaited(s);
       }
       return;
     }
     const fin = s.endAfter && n == pending;
     c.out.data(s.id, fin ? endFlag(s) : 0, s.out, s.outStart, s.outStart + n);
+    sent = true;
     s.outStart += n;
     s.sendWindow -= n;
     c.sendWindow -= n;
@@ -189,6 +196,11 @@ export function pumpAll(c: H2Connection) {
   const waiting = c.blocked;
   c.blocked = [];
   for (const s of waiting) {
+    if (s.sendWindow <= 0 && !s.reset) {
+      // Its own window is what it waits for, and its time (`windowAwaited`) runs on.
+      c.blocked.push(s);
+      continue;
+    }
     s.queued = false;
     if (!s.reset) {
       pumpStream(c, s);
