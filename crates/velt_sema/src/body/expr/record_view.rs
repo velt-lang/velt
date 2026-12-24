@@ -31,7 +31,11 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         let span = h.span;
-        let msg = "TypeError: the record has no value at this key";
+        let h = match self.key_read_present(h, None, span) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
+        let msg = super::record_present::NO_VALUE;
         Ok(self.checked_present(h, msg, Some(exp), true, span))
     }
 
@@ -57,7 +61,7 @@ impl FnCx<'_, '_> {
                 },
                 span,
             );
-            let msg = "TypeError: the record has no value at this key";
+            let msg = super::record_present::NO_VALUE;
             let msg = synth(E::Lit(ast::Lit::Str(msg.into())), span);
             let or_null = synth(
                 E::Binary {

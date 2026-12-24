@@ -218,8 +218,11 @@ mod json_callbacks;
 mod json_layout;
 pub(crate) mod jsx;
 mod kept_casts;
+mod key_casts;
+mod key_consts;
 mod key_index;
 mod key_order_sites;
+mod key_tests;
 mod late_let_update;
 mod lit;
 mod literal_iface;
@@ -512,6 +515,7 @@ impl FnCx<'_, '_> {
         use ast::ExprKind as A;
         let span = e.span;
         self.keep_tested_casts(e);
+        self.note_tested_reads(e);
         if let Some(h) = self.literal_typed(e, exp) {
             return h;
         }

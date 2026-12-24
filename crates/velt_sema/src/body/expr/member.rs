@@ -432,6 +432,8 @@ impl FnCx<'_, '_> {
                 s.index_of(v, index, want, span)
             });
         }
+        let key = self.key_const_index(object, index);
+        let index = key.as_ref().unwrap_or(index);
         let h = self.process_env_index(object, index, span);
         if let Some(h) =
             h.or_else(|| self.any_as_record_index(object, (index, false), exp, want, span))
@@ -441,7 +443,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.symbol_record_read(object, index, span) {
             return h;
         }
-        if let Some(h) = self.keyed_read(object, index, want, span) {
+        if let Some(h) = self.keyed_read(object, index, exp, want, span) {
             return h;
         }
         if let Some(h) = self.generic_key_index(object, index, want, span) {

@@ -82,6 +82,10 @@ impl FnCx<'_, '_> {
                 }
                 self.kept_option_casts
                     .extend(super::expr::tested_init_cast(v, &stmts[i + 1..]));
+                self.note_tested_init(v, &stmts[i + 1..]);
+                if self.key_const_decl(v, s.span, &stmts[i + 1..], out) {
+                    continue;
+                }
                 if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
                     // The rest of the block runs in a `try` whose `finally` disposes (using.rs).
                     return self.using_decl(v, s.span, &stmts[i + 1..], out);

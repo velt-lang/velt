@@ -21,6 +21,9 @@ use velt_syntax::ast;
 use crate::body::FnCx;
 use crate::hir::{self, Nothing, TyId};
 
+/// The message of an open record's missing value where its `V` is needed.
+pub(super) const NO_VALUE: &str = "TypeError: the record has no value at this key";
+
 impl FnCx<'_, '_> {
     /// The `V` that `h` is used as: `h` is an open record's read (or a trusted local's) of type
     /// `V | undefined`, where `V` holds no nothing of its own and is not dynamic.
@@ -83,7 +86,10 @@ impl FnCx<'_, '_> {
             },
             _ => str_expr("TypeError: Cannot read properties of undefined", span),
         };
-        self.checked_present_with(h, msg, Some(v), true, span)
+        match self.key_read_present(h, Some(&msg), span) {
+            Ok(h) => h,
+            Err(h) => self.checked_present_with(h, msg, Some(v), true, span),
+        }
     }
 
     /// `f`, the value called by `callee(…)`, as its `V`: Node's `TypeError` names the callee.
@@ -104,7 +110,7 @@ impl FnCx<'_, '_> {
             return h;
         };
         if v != self.cx.ty.f64 {
-            return self.record_present(h, "TypeError: the record has no value at this key");
+            return self.record_present(h, NO_VALUE);
         }
         let span = h.span;
         let nan = ast::Expr {
@@ -239,7 +245,11 @@ impl FnCx<'_, '_> {
             return h;
         };
         let span = h.span;
-        self.checked_present(h, msg, Some(v), true, span)
+        let text = (!msg.starts_with(NO_VALUE)).then(|| str_expr(msg, span));
+        match self.key_read_present(h, text.as_ref(), span) {
+            Ok(h) => h,
+            Err(h) => self.checked_present(h, msg, Some(v), true, span),
+        }
     }
 
     /// Does `r[k] op= v` / `r[k]++` on an open record with values `v` read `r[k]` as a `V`: a
@@ -315,11 +325,17 @@ impl FnCx<'_, '_> {
         let lazy = self.lazy_value(h);
         if let Some(v) = lazy.or_else(|| self.trusted_value(h)) {
             self.f.trusted_locals.insert(l, (v, lazy.is_some()));
+            if let Some(of) = self.f.key_reads.get(&h.span).cloned() {
+                self.f.key_locals.insert(l, of);
+            }
         }
     }
 
     /// A read of local `l` at `span`: a trusted local's read is a record read.
     pub(super) fn note_trusted_read(&mut self, l: hir::LocalId, span: Span) {
+        if let Some(of) = self.f.key_locals.get(&l).cloned() {
+            self.f.key_reads.insert(span, of);
+        }
         match self.f.trusted_locals.get(&l) {
             Some(&(v, false)) => self.f.record_reads.insert(span, v),
             Some(&(v, true)) => self.f.lazy_reads.insert(span, v),
