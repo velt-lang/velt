@@ -47,7 +47,6 @@ fn an_alias_in_a_union_held_by_value_is_an_error() {
     for ty in [
         "string | (T | number)",
         "string | [T | number]",
-        "string | { next: T | number }",
         "string | [T | number][] | [[T | null | number]]",
     ] {
         let e = err_src(&format!(
@@ -71,6 +70,8 @@ fn an_alias_in_a_union_of_its_own_body() {
         ("string | number | (T | string)[]", "[\"s\", 1, [\"t\"]]"),
         ("string | ((x: T | number) => T | number)", "(x) => 1"),
         ("string | Map<string, T | number>", "\"s\""),
+        // A field of an object type holds it too, in a union of its own or not (#5554).
+        ("string | { next: T | number }", "{ next: { next: 1 } }"),
     ] {
         ok_src(&format!(
             "type T = {ty}; function main() {{ const t: T = {value}; console.log(typeof t); }}"
