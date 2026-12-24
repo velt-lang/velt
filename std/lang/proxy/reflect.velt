@@ -156,9 +156,9 @@ export class Reflect {
         target[RECORD_SYM_SET](key, value);
         return true;
       }
-      return anyTrySet(target, plainKey(key), value);
+      return anyTrySet<bool, any>(target, plainKey(key), value);
     }
-    return anyTrySet(target, key, value);
+    return anyTrySet<bool, any>(target, key, value);
   }
 
   /** `key in target`. */

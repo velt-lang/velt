@@ -146,12 +146,6 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
                 p.name.span,
             );
         }
-        if ty == cx.ty.unit {
-            cx.err(
-                format!("parameter `{}` cannot have type `void`", p.name.name),
-                p.ty.span,
-            );
-        }
         let mode = declared_mode(cx, ty);
         if crate::body::is_readonly_array(&p.ty) {
             cx.sigq.readonly_params.insert(p.name.span);

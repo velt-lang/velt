@@ -13,6 +13,8 @@
 //! | `OP_HOOK` | `*value` = what the class's `toJSON(*text)` returns (`undefined` without one); for a proxy, the value its traps give (`Proxy[PROXY_JSON]`); for a `Map` or `Record` with string keys and `*text` = U+0001 `size`, its live entries' count | 0, or 1 when the `toJSON` or a trap threw what is in `*value` |
 //! | `OP_OPTIONAL` | | 1 when entry `index` is a field that may be absent (an object or struct type's optional field, not a class's; read from the type: no getter runs), else 0 |
 //!
+//! An object that keeps keys its type lacks (extra_lists.rs) has all its keys as entries.
+//!
 //! Entries: the fields of an object, class or struct in JavaScript's key order (ES private
 //! fields, symbol keys and functions left out; an object literal's getter is run for its
 //! value; an absent optional field is `undefined`), the elements of an array or a tuple (no
@@ -256,18 +258,22 @@ impl FnLower<'_, '_> {
         self.ret_u64(0);
         // Count.
         self.switch_to(blocks[OP_COUNT as usize]);
+        self.reflect_extras((data, index), ty, OP_COUNT, &tp);
         self.reflect_count(data, ty, &entries);
         // Name.
         self.switch_to(blocks[OP_NAME as usize]);
         self.reflect_all_members((data, index), ty, &entries, Some(&tp));
+        self.reflect_extras((data, index), ty, OP_NAME, &tp);
         self.reflect_entry(data, index, ty, &entries, Some(&tp), None);
         // Value.
         self.switch_to(blocks[OP_VALUE as usize]);
+        self.reflect_extras((data, index), ty, OP_VALUE, &vp);
         self.reflect_entry(data, index, ty, &entries, None, Some(&vp));
         // Optional: asked of a type with an optional field only (else no entry is one).
         self.switch_to(blocks[OP_OPTIONAL as usize]);
         self.reflect_all_members((data, index), ty, &entries, None);
         if self.lists_optional(&entries) {
+            self.reflect_extras((data, index), ty, OP_OPTIONAL, &tp);
             self.reflect_entry(data, index, ty, &entries, None, None);
         } else {
             self.ret_u64(0);
@@ -385,16 +391,11 @@ impl FnLower<'_, '_> {
             Entries::None => self.ret_u64(0),
             Entries::Unlisted => self.ret_u64(UNLISTED),
             Entries::Fields(d, fields) => {
-                // A field an object type's instance has as `void` (#1411) keeps no value.
-                if self.cx.adt_def(*d).kind == hir::AdtKind::Anon {
-                    for &i in fields {
-                        let fty = self.cx.member_ty(ty, i);
-                        if matches!(self.cx.kind(fty), TyKind::Unit) {
-                            let name = self.cx.adt_def(*d).fields[i as usize].name.clone();
-                            self.void_field_panic(&name);
-                            return self.ret_u64(UNLISTED);
-                        }
-                    }
+                // What an `any` gave a `void` field is lost (#1411).
+                for &i in fields {
+                    let fty = self.cx.member_ty(ty, i);
+                    let name = self.cx.adt_def(*d).fields[i as usize].name.clone();
+                    self.check_void_field(&name, fty);
                 }
                 self.ret_u64(fields.len() as i128)
             }
@@ -485,7 +486,10 @@ impl FnLower<'_, '_> {
                 });
                 for (&f, b) in fields.iter().zip(blocks) {
                     self.switch_to(b);
-                    let name = self.cx.adt_def(*d).fields[f as usize].name.clone();
+                    let name = match self.cx.is_error_name(*d, f) {
+                        true => "name".to_string(),
+                        false => self.cx.adt_def(*d).fields[f as usize].name.clone(),
+                    };
                     if let Some(tp) = text {
                         let s = self.str_lit(&name);
                         self.assign(tp.clone(), Rvalue::Use(s));
@@ -606,7 +610,7 @@ impl FnLower<'_, '_> {
     }
 
     /// No entry: the name `""`, the value `undefined`.
-    fn reflect_nothing(&mut self, text: Option<&Place>, value: Option<&Place>) {
+    pub(super) fn reflect_nothing(&mut self, text: Option<&Place>, value: Option<&Place>) {
         if let Some(tp) = text {
             let s = self.str_lit("");
             self.assign(tp.clone(), Rvalue::Use(s));
@@ -677,6 +681,21 @@ impl FnLower<'_, '_> {
             .unwrap_or_else(|| super::ice("fields of a non-ADT"));
         let optional = self.cx.adt_def(d).fields[f as usize].optional;
         let fp = self.field_place(&vp, ty, f);
+        // An error's own `name`: `undefined` until it is set.
+        if self.cx.is_error_name(d, f) {
+            if let Some(named) = self.error_named(&vp, ty, d) {
+                let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+                self.branch(named, yes, no);
+                self.switch_to(yes);
+                self.reflect_box(Operand::Copy(fp), fty, out, false);
+                self.goto(done);
+                self.switch_to(no);
+                self.any_nothing_into(Nothing::Undefined, out);
+                self.goto(done);
+                self.switch_to(done);
+                return;
+            }
+        }
         // A field a constructor let escape unset is `undefined` (unset_reads.rs).
         let after = self.when_unset(&fp, ty, f, |lw| {
             lw.any_nothing_into(Nothing::Undefined, out);

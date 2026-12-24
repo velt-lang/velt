@@ -141,10 +141,11 @@ fn a_match_looks_at_a_pair_of_types_once() {
     assert!(more(3) <= 4 * more(2).max(500), "{steps:?}");
 }
 
-/// Every other walk over a type (its parameters, its spelling, what it holds): thirty levels
-/// have a billion mentions, so this ends only where each type is looked at once.
+/// Every other walk over a type (its parameters, its spelling, what it holds): sixty levels
+/// have 2^60 mentions, so this ends only where each type is looked at once. (At thirty a walk of
+/// every mention still ended, after minutes.)
 #[test]
-fn thirty_levels_of_each_kind_of_type_are_checked() {
+fn sixty_levels_of_each_kind_of_type_are_checked() {
     let _serial = serial();
     for (first, body) in [
         ("[string, number]", "[L#, L#]"),
@@ -157,18 +158,18 @@ fn thirty_levels_of_each_kind_of_type_are_checked() {
         ),
     ] {
         let mut src = format!("type L0 = {first};\n");
-        for i in 1..30 {
+        for i in 1..60 {
             let used = body.replace("L#", &format!("L{}", i - 1));
             src += &format!("type L{i} = {used};\n");
         }
         src += "function id<T>(x: T): T { return x; }
-function f(x: L29 | null): number { return x === null ? 1 : 0; }
-async function g(): Promise<L29 | null> { return null; }
+function f(x: L59 | null): number { return x === null ? 1 : 0; }
+async function g(): Promise<L59 | null> { return null; }
 function main() {
-  const xs: L29[] = [];
-  let u: L29 | undefined;
+  const xs: L59[] = [];
+  let u: L59 | undefined;
   const y = id(u);
-  const h = (z: L29 | null) => f(z);
+  const h = (z: L59 | null) => f(z);
   console.log(xs.map((q) => id(q)).length, y === undefined, h(null));
   g().then((r) => console.log(r === null));
 }
@@ -177,4 +178,27 @@ function main() {
         let (program, diags) = loaded.check();
         assert!(program.is_some(), "{body}: {}", loaded.render(&diags));
     }
+}
+
+/// A value of such a type converted to `any`: the hooks it reaches (`replaced_holders::implicit`)
+/// and whether it holds a type parameter's value (`fn_hiding::instances::holds_param`) are asked
+/// once of each type in it, not once per way to it, twice as many with each level.
+#[test]
+fn sixty_levels_held_as_any_are_looked_at_once() {
+    let _serial = serial();
+    let mut src = "type L0 = [string, number];\n".to_string();
+    for i in 1..60 {
+        src += &format!("type L{i} = [L{p}, L{p}];\n", p = i - 1);
+    }
+    src += "function hold(x: L59 | null): any { return x; }
+function box<T>(x: T): any { return x; }
+function main() {
+  const less = box(() => 5) as () => number;
+  const more: (n: number) => number = less;
+  console.log(hold(null) === null, more(1));
+}
+";
+    let loaded = load_src(&src);
+    let (program, diags) = loaded.check();
+    assert!(program.is_some(), "{}", loaded.render(&diags));
 }

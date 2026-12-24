@@ -1,8 +1,10 @@
 //! Whether live code may build an object with keys its type lacks (`crate::extra_keys`, #5360),
 //! which demands the hooks that keep them ([`Construct::ExtraKeys`]).
 
+use rustc_hash::FxHashSet;
 use velt_common::std_hooks::Construct;
 
+use crate::any_iface_sites::taken::Targets;
 use crate::any_iface_sites::KeySources;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
@@ -32,18 +34,42 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills {
         return;
     }
+    if let Some((targets, held, written)) = live_targets(cx) {
+        let keyed = has_keyed_types(cx);
+        if crate::extra_keys::may_exceed(cx, targets, held, &written, keyed) {
+            cx.lazy.live.present |= bit;
+        }
+    }
+}
+
+/// What live code converts an `any` to whose objects may keep extra keys, if anything, what it
+/// holds as `any` and the keys it writes through one.
+#[allow(clippy::type_complexity)] // three lists for one caller each
+fn live_targets(cx: &mut Ctx) -> Option<(Targets, Vec<TyId>, Vec<Option<String>>)> {
+    let live = &cx.lazy.live;
     let (own, written) = (live.extra_targets.clone(), live.any_written.clone());
     let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
     let mut targets = crate::any_iface_sites::taken::targets(cx, &held, &written);
     (targets.types).retain(|&t| crate::extra_keys::may_keep(cx, t));
     targets.types.extend(own);
-    if targets.is_none() {
-        return;
+    (!targets.is_none()).then_some((targets, held, written))
+}
+
+/// The object types whose objects may have extra keys, as far as live code tells once every body
+/// is checked, for the generators (`crate::generated::model`): none in a program that keeps none.
+pub(crate) fn live_keepers(cx: &mut Ctx) -> FxHashSet<DefId> {
+    super::units_walk::as_walked(cx, keepers_now)
+}
+
+fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
+    if cx.lazy.live.present & Construct::ExtraKeys.bit() == 0 {
+        return FxHashSet::default();
     }
+    let Some((targets, held, written)) = live_targets(cx) else {
+        return FxHashSet::default();
+    };
     let keyed = has_keyed_types(cx);
-    if crate::extra_keys::may_exceed(cx, targets, held, &written, keyed) {
-        cx.lazy.live.present |= bit;
-    }
+    crate::extra_keys::keepers(cx, targets, held, &written, keyed)
 }
 
 /// Has live code a record or a map?

@@ -5,7 +5,7 @@
 //! `undefined`, a union the member it holds, a literal type its value, an enum its number or
 //! string.
 
-use velt_sema::hir::{self, FloatTy, LitValue, Nothing, TyId, TyKind};
+use velt_sema::hir::{self, DefId, FloatTy, LitValue, Nothing, PatKind, TyId, TyKind};
 
 use super::any::TYPEOF;
 
@@ -198,6 +198,122 @@ impl FnLower<'_, '_> {
         }
         self.switch_to(done);
         Some(Operand::Copy(out))
+    }
+
+    /// Whether a variable whose type is a type parameter, boxed only to ask it (`x instanceof
+    /// Promise`, sema's `open_instance_test`), holds a promise, when the instantiation's type
+    /// says so. `None` when the box must be asked. `args`: the box, and a literal `true` when the
+    /// promise is to settle with a value of the same type ([`Self::settles_within`]).
+    pub(super) fn promise_folded(&mut self, args: &[hir::Expr]) -> Option<bool> {
+        let t = self.sub(boxed_local(args.first()?)?.ty);
+        if args.len() == 2 && !self.settles_within(t) {
+            return Some(false);
+        }
+        self.folded_over(t, &mut |lw, t| {
+            Some(matches!(lw.cx.kind(t), TyKind::Promise(..)))
+        })
+    }
+
+    /// Is what a promise held in a `t` settles with a `t` again: where it is `any`, `unknown` or
+    /// `object`, or a union with what each of its promises gives (`number | Promise<number>`)? Not a
+    /// promise type, or one that may be missing.
+    fn settles_within(&mut self, t: TyId) -> bool {
+        if let TyKind::Option(inner, _) = self.cx.kind(t) {
+            return self.settles_within(inner);
+        }
+        if !self.cx.is_union(t) {
+            return self.cx.is_dynamic(t);
+        }
+        let members = self.union_members(t);
+        let mut found = false;
+        for &m in &members {
+            if let TyKind::Promise(v, _) = self.cx.kind(m) {
+                if !members.contains(&v) {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+
+    /// The answer of `each`, a test of an object, for every value of the concrete type `t`: of all
+    /// members of a union, and of an option's payload (nothing is no object, so only `false` holds
+    /// for that too). `None` where a value decides it, as one held in an `any` or an interface.
+    fn folded_over(
+        &mut self,
+        t: TyId,
+        each: &mut dyn FnMut(&mut Self, TyId) -> Option<bool>,
+    ) -> Option<bool> {
+        if let TyKind::Option(inner, _) = self.cx.kind(t) {
+            let payload = self.folded_over(inner, each)?;
+            return (!payload).then_some(false);
+        }
+        if self.cx.is_union(t) {
+            let members = self.union_members(t);
+            // A literal member has no payload (`B | "none"`): it is no object.
+            let literals = match self.cx.kind(t) {
+                TyKind::Adt(d, _) => self.cx.enum_def(d).variants.len() > members.len(),
+                _ => return None,
+            };
+            let mut answer = literals.then_some(false);
+            for m in members {
+                let of = self.folded_over(m, each)?;
+                if answer.is_some_and(|a| a != of) {
+                    return None;
+                }
+                answer = Some(of);
+            }
+            return answer;
+        }
+        if matches!(self.cx.kind(t), TyKind::Never) {
+            return Some(false);
+        }
+        self.static_typeof(t)?;
+        each(self, t)
+    }
+
+    /// [`promise_folded`](Self::promise_folded) of `x instanceof C` (`match (x) { InstanceOf(C)
+    /// => true, _ => false }`, or one of several classes): decided for a type that is no class,
+    /// and for a class that is `C` or one of its subclasses, or unrelated to it.
+    pub(super) fn instance_folded(
+        &mut self,
+        scrutinee: &hir::Expr,
+        arms: &[hir::Arm],
+    ) -> Option<bool> {
+        let local = boxed_local(scrutinee)?;
+        let [yes, no] = arms else {
+            return None;
+        };
+        let answer = |a: &hir::Arm, is: bool| {
+            a.guard.is_none()
+                && matches!(a.body.kind, hir::ExprKind::Lit(hir::Lit::Bool(b)) if b == is)
+        };
+        if !answer(yes, true) || !answer(no, false) || !matches!(no.pat.kind, PatKind::Wildcard) {
+            return None;
+        }
+        let class = |p: &hir::Pat| match p.kind {
+            PatKind::InstanceOf(d) => Some(d),
+            _ => None,
+        };
+        let classes: Vec<DefId> = match &yes.pat.kind {
+            PatKind::Or(alts) => alts.iter().map(class).collect::<Option<_>>()?,
+            _ => vec![class(&yes.pat)?],
+        };
+        let t = self.sub(local.ty);
+        self.folded_over(t, &mut |lw, t| {
+            let TyKind::Adt(own, _) = lw.cx.kind(t) else {
+                return Some(false);
+            };
+            if !lw.cx.is_class(t) {
+                return Some(false);
+            }
+            if (classes.iter()).any(|&c| c == own || lw.cx.extends(own, c)) {
+                return Some(true);
+            }
+            let maybe = classes.iter().any(|&c| lw.cx.extends(c, own));
+            (!maybe).then_some(false)
+        })
     }
 
     /// The `typeof` of every value of the concrete type `t`, if the type fixes it.

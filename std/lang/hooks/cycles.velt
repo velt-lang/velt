@@ -27,31 +27,40 @@
 // object (velt_common `std_hooks/prebuilt.rs`), which programs call; what they run at each `new`,
 // the test of whether a collection is due, is cycles_due.velt's, compiled with the program.
 //
-// Only objects of this task's set are counted or freed: a child of another set (its slot's set
+// Only objects of this task's set are counted or freed: a child of another set (its chunk's set
 // word) is a reference from outside the graph (it keeps nothing alive that is not). An object
-// made during a transfer, or sent away, is in no set (`UNTRACKED`) until a release or a
+// made during a transfer, or sent away, is in no set until a release or a
 // collection adds it.
 
 import { fnAddress, noInline } from "velt/lang/intrinsics";
 import { ld, st } from "./weak_mem";
 import { collect, collectCompacted } from "./cycles_collect";
+import { beginHold, endHold, heldOff } from "./cycles_holds";
+import { step } from "./cycles_steps";
+import { addPause, pauseEnds, pauseStarts, setClock, statOf } from "./cycles_stats";
+import { dropSet, isEmpty, untrackAll } from "./cycles_walks";
 import * as ts from "./cycles_roots";
+import { numberOf, setWord } from "./cycles_slots";
 import { setTable } from "./cycles_table";
 import { DUE, STATE } from "./cycles_due";
 import { xferActive } from "./transfer";
 import { ownerSet, setTaskEnd, takeTaskSet, taskSet } from "#cycles-owner";
 
-export { cycleCollections, cycleFreed } from "./cycles_collect";
+export { cycleCollections, cycleFreed } from "./cycles_stats";
 export { cycleHold, cycleSafepoint, cycleUnhold } from "./cycles_due";
 
-/** Sets the program's table of cycle-capable types: `n` pairs `(trace, descriptor)` at `src`. */
-export function cycleTableSet(src: usize, n: usize): void {
+/**
+ * Sets the program's table of cycle-capable types: `n` pairs `(trace, descriptor)` at `src`.
+ * `slots`: the program's word for the slots' address (cycles_slots.velt `setWord`).
+ */
+export function cycleTableSet(src: usize, n: usize, slots: usize): void {
+  setWord(slots);
   setTable(src, n);
 }
 
 /** A tracked object `obj` is freed or sent to another task: its slot is emptied. */
 export function cycleUntrack(obj: usize): void {
-  if (ld(obj - ts.TRACKED_AT) !== ts.UNTRACKED) {
+  if (numberOf(obj) !== 0) {
     ts.leave(obj);
   }
 }
@@ -61,9 +70,16 @@ export function cycleUntrack(obj: usize): void {
 export function cycleCollectDue(): void {
   STATE.set(0);
   const set = ownerSet();
-  if (set !== 0 && ld(set + ts.TS_NEW) >= ld(set + ts.TS_THRESHOLD) && !xferActive()) {
-    due(set);
+  if (set === 0 || ts.joins(set) < ld(set + ts.TS_THRESHOLD) || xferActive()) {
+    return;
   }
+  // Held off: asked again when the joins have filled another chunk.
+  if (heldOff(set, ts.joins(set))) {
+    return;
+  }
+  const from = pauseStarts();
+  due(set);
+  pauseEnds(from);
 }
 
 /**
@@ -78,13 +94,18 @@ export function cycleAdopt(obj: usize, desc: usize): void {
   if (xferActive()) {
     return;
   }
-  const set = ownSet();
-  ts.add(set, obj, desc);
-  const n = ld(set + ts.TS_NEW) + 1;
-  st(set + ts.TS_NEW, n);
-  if (n >= ld(set + ts.TS_THRESHOLD)) {
-    STATE.set(STATE.get() | DUE);
+  const set = ownerSet();
+  if (set === 0) {
+    adoptFirst(obj, desc);
+    return;
   }
+  ts.add(set, obj, desc);
+}
+
+/** `cycleAdopt` of the running owner's first object. */
+@noInline
+function adoptFirst(obj: usize, desc: usize): void {
+  ts.add(ownSet(), obj, desc);
 }
 
 /**
@@ -102,7 +123,49 @@ function due(set: usize): void {
     // Compacted just now, each object's count in its slot.
     collectCompacted(set, live);
   } else {
-    st(set + ts.TS_NEW, grown);
+    ts.setJoins(set, grown);
+  }
+}
+
+/** Whether the running owner's set may be collected here: no drop runs, nor a transfer. */
+function mayCollect(): bool {
+  return STATE.get() <= DUE && !xferActive();
+}
+
+/**
+ * One step of a collection of the running owner's set (cycles_steps.velt), a new one only if the
+ * set grew enough (`step`); whether there is more to do now.
+ */
+export function cycleStep(): bool {
+  const set = ownerSet();
+  return set !== 0 && mayCollect() && step(set, false);
+}
+
+/** Collects the running owner's set until a collection frees nothing. */
+export function cycleCollectAll(): void {
+  const set = ownerSet();
+  if (set !== 0 && mayCollect()) {
+    while (collect(set) !== 0) {}
+  }
+}
+
+/**
+ * No collection of the running owner's set starts by itself until `cycleHoldEnds` of the hold this
+ * returns, unless `growth` objects joined it since the last one.
+ */
+export function cycleHoldBegins(growth: u64): usize {
+  return beginHold(ownSet(), growth as usize);
+}
+
+/**
+ * The end of hold `h`, on any task. The running owner's set, if it is due, is collected at the next
+ * `new`; that of another owner, when it asks next (`cycleCollectDue`).
+ */
+export function cycleHoldEnds(h: usize): void {
+  const set = ownerSet();
+  endHold(h, set);
+  if (set !== 0 && ts.joins(set) >= ld(set + ts.TS_THRESHOLD)) {
+    STATE.set(STATE.get() | DUE);
   }
 }
 
@@ -137,11 +200,11 @@ export function cyclesTaskEnd(k: usize): void {
     return;
   }
   // A set whose objects were all freed (or sent away) has nothing to collect or give up.
-  if (!ts.isEmpty(set)) {
+  if (!isEmpty(set)) {
     while (collect(set) !== 0) {}
-    ts.untrackAll(set);
+    untrackAll(set);
   }
-  ts.dropSet(takeTaskSet(k));
+  dropSet(takeTaskSet(k));
 }
 
 /** `cyclesTaskEnd`, as the executor calls it: through `T_CYCLES_END`, with the task as a word. */
@@ -157,4 +220,19 @@ function ownSet(): usize {
   }
   setTaskEnd(fnAddress(endOfTask));
   return ts.ownSet();
+}
+
+/** `cycles` of velt/mem: collections are timed from now on, with the clock at `f`. */
+export function cycleClock(f: usize): void {
+  setClock(f);
+}
+
+/** A pause of `ns` nanoseconds in `cycles.collect`. */
+export function cyclePaused(ns: u64): void {
+  addPause(ns);
+}
+
+/** A count of `cycles.stats` (cycles_stats.velt `statOf`). */
+export function cycleStat(which: u32): u64 {
+  return statOf(which);
 }
