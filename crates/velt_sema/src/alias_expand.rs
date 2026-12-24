@@ -108,12 +108,13 @@ impl Ctx<'_> {
             return self.alias_body(a, args, span);
         }
         let key = (a, args.clone());
-        if let Some(&t) = self.type_level.expanded.types.get(&key) {
-            return t;
+        if let Some((t, sites)) = self.type_level.expanded.types.get(&key) {
+            self.fn_sites.add_resolved(sites);
+            return *t;
         }
         let (reported, met) = (self.diags.len(), self.type_level.expanded.self_uses);
         let open = std::mem::replace(&mut self.type_level.open_union, false);
-        let t = self.alias_body(a, args, span);
+        let (t, sites) = self.resolving_sites(|cx| cx.alias_body(a, args, span));
         let lost = std::mem::replace(&mut self.type_level.open_union, open);
         self.type_level.open_union |= lost;
         let as_anywhere = !lost
@@ -122,7 +123,7 @@ impl Ctx<'_> {
             && !self.has_type_params(t)
             && !self.ty.has_error(t);
         if as_anywhere {
-            self.type_level.expanded.types.insert(key, t);
+            self.type_level.expanded.types.insert(key, (t, sites));
         }
         t
     }

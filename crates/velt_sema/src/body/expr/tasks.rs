@@ -269,6 +269,7 @@ impl FnCx<'_, '_> {
             if e != self.cx.ty.never {
                 self.throw_src(ThrowSrc::Direct(e, h.span));
             }
+            self.await_site(h);
         }
     }
 
@@ -390,7 +391,7 @@ impl FnCx<'_, '_> {
         name == "TaskScope.spawn" && self.cx.scopes[f.module].is_std
     }
 
-    pub(super) fn is_async_fn(&self, d: DefId) -> bool {
+    pub(crate) fn is_async_fn(&self, d: DefId) -> bool {
         self.cx
             .try_fn(d)
             .is_some_and(|f| f.is_async && f.kind != FnKind::Extern)

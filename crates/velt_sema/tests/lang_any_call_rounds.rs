@@ -107,6 +107,37 @@ fn flagged_in_one_round_when_converted_first() {
     // conversion settles all of them at once, not one in each round.
     let generic = [5, 20, 40].map(|n| rounds(&generic_methods(n)).0);
     assert_eq!(generic, [3; 3]);
+    // What a promise rejects with goes through a chain of async functions and fields in one
+    // check, not one step in each (`throws::promise_flows`).
+    let load = "const api: any = { load: async (x: number) => check(x) };\n";
+    let from_any = "api.load(1) as Promise<number>";
+    let chains = [2, 8, 30].map(|n| rounds(&format!("{load}{}", promise_chain(n, from_any))).0);
+    assert_eq!(chains, [2; 3]);
+    let load = "async function load(x: number): Promise<number> {\n  return check(x);\n}\n";
+    let chains = [2, 8, 30].map(|n| rounds(&format!("{load}{}", promise_chain(n, "load(1)"))).0);
+    assert_eq!(chains, [2; 3]);
+}
+
+/// `n` async functions, each awaiting the promise in one class's field and stored in the next
+/// one's; the first field holds `first`.
+fn promise_chain(n: usize, first: &str) -> String {
+    let mut out = format!(
+        "class C0 {{\n  p: Promise<number>;\n  constructor() {{\n    this.p = {first};\n  }}\n}}\n"
+    );
+    for i in 1..=n {
+        let from = i - 1;
+        out += &format!(
+            "async function next{i}(c: C{from}): Promise<number> {{\n  return (await c.p) + 1;\n}}\n\
+             class C{i} {{\n  p: Promise<number>;\n  constructor(c: C{from}) {{\n    this.p = next{i}(c);\n  }}\n}}\n"
+        );
+    }
+    out += "async function main(): Promise<void> {\n  const c0 = new C0();\n";
+    for i in 1..=n {
+        out += &format!("  const c{i} = new C{i}(c{});\n", i - 1);
+    }
+    out + &format!(
+        "  try {{\n    console.log(await c{n}.p);\n  }} catch (e) {{\n    console.log(\"caught\");\n  }}\n}}\nmain();\n"
+    )
 }
 
 /// A class with `n` generic methods that throw and `n` that await a callback, each called

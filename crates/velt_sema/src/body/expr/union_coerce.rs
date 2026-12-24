@@ -406,9 +406,11 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The variants a (narrowed) union local read `h` can hold, if narrowed.
+    /// The variants a (narrowed) union local read `h` can hold, if narrowed. A checked copy read as
+    /// it is may hold any: what it was copied from may have changed since the test.
     pub(super) fn narrowed_variants(&self, h: &hir::Expr) -> Option<Vec<u32>> {
         match &h.kind {
+            H::Local(l, _) if self.is_checked_copy(*l) => None,
             H::Local(l, _) => self.allowed_members(*l),
             H::UnwrapSome(base, _) => self.narrowed_variants(base),
             _ => None,

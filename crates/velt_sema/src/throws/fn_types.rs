@@ -284,6 +284,9 @@ pub(crate) struct FnSites {
     /// Where the values of each site are stored (an argument read from a parameter), so what
     /// is stored into a site is stored into those too.
     pub(super) flows: FxHashMap<Span, Vec<Span>>,
+    /// The promises of async calls stored into sites: the function, its type arguments and the
+    /// site (`promise_flows`).
+    pub(super) async_stores: Vec<(DefId, Vec<TyId>, Span)>,
     /// How many errors were added to `found`.
     pub added: usize,
     pub(super) last: bool,

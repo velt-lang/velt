@@ -774,6 +774,7 @@ impl LInfo {
             cell: false,
             in_cell: false,
             gen: None,
+            gen_object: None,
             fixed: false,
             weak: None,
             cursor: None,
