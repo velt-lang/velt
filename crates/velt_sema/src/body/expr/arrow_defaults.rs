@@ -23,11 +23,12 @@ use crate::hir::{TyId, TyKind};
 impl FnCx<'_, '_> {
     /// Slots nothing inferred take their defaults (while the slots before them are known); an
     /// error type parameter nothing fixed (it appears only as a promise's or function's error
-    /// type) is `never`.
+    /// type) is `never`. `given`: the types of the arguments.
     pub(super) fn default_slots(
         &mut self,
         c: &Callable,
         slots: &mut [Option<TyId>],
+        given: &[TyId],
         signature_result: Option<TyId>,
     ) {
         for (k, slot) in slots.iter_mut().enumerate() {
@@ -51,7 +52,15 @@ impl FnCx<'_, '_> {
                 }
                 any_member
             };
-            if unconstrained_error || member_only() {
+            let member = !unconstrained_error && member_only();
+            // One with a default of its own (`k: K | undefined = n as unknown as K`) holds what
+            // that gives: left open here for `nothing_inferred` below.
+            let made = member
+                && (c.params.iter()).any(|p| {
+                    self.cx.sigq.defaulted_params.contains(&p.span)
+                        && union_member_only(self.cx, p.ty, k as u32) == Some(true)
+                });
+            if unconstrained_error || member && !made {
                 *slot = Some(self.cx.ty.never);
             }
         }
@@ -83,7 +92,9 @@ impl FnCx<'_, '_> {
         // tuple with an array rest, which is not supported yet (#943). Only where the result
         // doesn't have it: `never` there would let any use of the result through (`R |
         // undefined` would be `undefined`). An unconstrained one in the result is `unknown`, as
-        // TypeScript infers it; a constrained one stays unknown ("cannot infer"). Not for an
+        // TypeScript infers it; a constrained one stays unknown ("cannot infer"). Also `unknown`:
+        // an unconstrained one whose parameters are all left out (`key?: (x: T) => K`), as the
+        // function may make values of it itself (`key ?? ((x: T) => x as unknown as K)`). Not for an
         // overload signature calling its implementation: a slot it leaves open is `void` below.
         let in_signature = self.signature_body().is_some();
         let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
@@ -100,8 +111,10 @@ impl FnCx<'_, '_> {
             }
             let mut inside = false;
             for &t in &tys {
+                let member = union_member_only(self.cx, t, k as u32) == Some(true);
                 match nested_member_only(self.cx, t, k as u32) {
                     Some(b) => inside |= b,
+                    None if member => inside = true,
                     None => {
                         inside = false;
                         break;
@@ -115,14 +128,22 @@ impl FnCx<'_, '_> {
             // unknown as K`).
             let made = c.params.iter().find(|p| {
                 self.cx.sigq.defaulted_params.contains(&p.span)
-                    && nested_member_only(self.cx, p.ty, k as u32) == Some(true)
+                    && (nested_member_only(self.cx, p.ty, k as u32) == Some(true)
+                        || union_member_only(self.cx, p.ty, k as u32) == Some(true))
             });
             if let Some(p) = made {
                 *slot = self.nothing_inferred(c, k, &known, p.span);
                 continue;
             }
             let constrained = c.constraints.get(k).copied().flatten().is_some();
+            let left_out = c.params.iter().enumerate().all(|(i, p)| {
+                let nothing = given.get(i).is_none_or(|t| {
+                    *t == self.cx.ty.unit || self.cx.ty.core(*t) == Some(self.cx.ty.never)
+                });
+                nothing || nested_member_only(self.cx, p.ty, k as u32) == Some(false)
+            });
             *slot = match in_result.contains(&(k as u32)) {
+                _ if left_out && !constrained => unknown,
                 false => Some(self.cx.ty.never),
                 true if !constrained => unknown,
                 true => None,

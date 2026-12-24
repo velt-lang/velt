@@ -171,7 +171,9 @@ impl FnCx<'_, '_> {
             || (reported
                 && slots.iter().any(Option::is_none)
                 && checked.iter().any(|h| self.cx.ty.has_error(h.ty)));
-        self.default_slots(c, &mut slots, signature_result.filter(|_| !quiet));
+        let given: Vec<TyId> = checked.iter().map(|h| h.ty).collect();
+        let result = signature_result.filter(|_| !quiet);
+        self.default_slots(c, &mut slots, &given, result);
         // An explicit type argument is where its slot's bound is checked; then the arguments.
         let typed = explicit.iter().filter_map(|&(k, s)| {
             let t = slots.get(k).copied().flatten()?;

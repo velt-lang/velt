@@ -1,0 +1,6 @@
+number string
+2 1 1
+1 1 1
+2 1 1
+string number
+Map(2) { 1 => [ 1, 1 ], 2 => [ 2 ] } Map(2) { 2 => [ 'aa' ], 1 => [ 'b' ] }

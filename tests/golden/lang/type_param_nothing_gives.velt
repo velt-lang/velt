@@ -1,0 +1,59 @@
+// A type parameter that no argument gives a type is `unknown`, as TypeScript infers it, also where
+// it is only in an optional parameter, in a function held as a value or in a method called through
+// an interface: the function may make values of it itself (#6671).
+// check: no leaks
+function f<K>(n: number, k: K | undefined = n as unknown as K): string {
+  return typeof k;
+}
+
+console.log(f(1), f(1, "s"));
+
+function uniq<T, K>(xs: T[], key: (x: T) => K = (x) => x as unknown as K): number {
+  return new Set(xs.map((x) => key(x))).size;
+}
+
+const g = uniq;
+console.log(g([2, 3]), g(["a", "b"], (s) => s.length), uniq([1, 1]));
+
+interface I<T> {
+  pick<K>(key?: (x: T) => K): number;
+}
+
+class A<T> implements I<T> {
+  constructor(private xs: T[]) {}
+  pick<K>(key: (x: T) => K = (x) => x as unknown as K): number {
+    return new Set(this.xs.map(key)).size;
+  }
+}
+
+const i: I<number> = new A([1, 1]);
+console.log(i.pick(), i.pick((x) => x + 1), new A(["q"]).pick());
+
+function count<T, K>(xs: T[], key?: (x: T) => K): number {
+  const k = key ?? ((x: T) => x as unknown as K);
+  return new Set(xs.map(k)).size;
+}
+
+console.log(count([1, 1, 2]), count([1, 1, 2], (x) => x % 1), count(["a"], undefined));
+
+function either<T>(x: T | string): string {
+  return typeof x;
+}
+
+console.log(either("s"), either(1));
+
+function groups<T, K>(xs: T[], key?: (x: T) => K): Map<unknown, T[]> {
+  const m = new Map<unknown, T[]>();
+  for (const x of xs) {
+    const k = key ? key(x) : (x as unknown as K);
+    const l = m.get(k);
+    if (l) {
+      l.push(x);
+    } else {
+      m.set(k, [x]);
+    }
+  }
+  return m;
+}
+
+console.log(groups([1, 2, 1]), groups(["aa", "b"], (s) => s.length));
