@@ -229,6 +229,23 @@ impl Ctx<'_> {
             ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.clone()),
             _ => None,
         };
+        // `Events["change"]` of a record with named members (`crate::index_signatures`).
+        if let Some((base, _)) = self.record_view(t) {
+            let v = self.record_type_args(base).map(|(_, v)| v);
+            let reads: Option<Vec<TyId>> = (self.literal_strings(k))
+                .filter(|names| !names.is_empty())
+                .and_then(|names| {
+                    (names.iter())
+                        .map(|n| self.record_view_member(t, n).or(v))
+                        .collect()
+                });
+            match (reads.as_deref(), v) {
+                (Some([one]), _) => return *one,
+                (Some(tys), _) => return self.union_of(tys, false, key.span),
+                (None, Some(v)) if k == self.ty.str_ => return v,
+                _ => {}
+            }
+        }
         // A record: a closed one (`Record<"a" | "b", V>`) has those keys as fields; an open
         // one (`Record<string, V>`) gives `V` for any string key.
         let fields = match self.record_type_args(t) {

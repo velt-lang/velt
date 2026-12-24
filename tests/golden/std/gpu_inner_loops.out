@@ -1,0 +1,59 @@
+[ 0.5, 0, 17, 3.25, 4.25, 2 ] [ 1, -2, -30, 0.5, -0.5, -6 ]
+[
+  10716458, 114,
+       217,  20,
+       124, 227,
+  10716468, 124,
+       227,  30,
+       134, 237
+]
+[ 14, 20 ]
+fn move_1wa6sp(dt: f32, count: u32, i: u32) {
+  var length: f32 = 0.0f;
+  for (var k: u32 = 0u; k < 3u; k += 1u) {
+    let here: u32 = i * 3u + k;
+    move_1wa6sp_at[here] = move_1wa6sp_at[here] + move_1wa6sp_speed[here] * dt;
+    if ((move_1wa6sp_at[here] < 0.0f) || (move_1wa6sp_at[here] > move_1wa6sp_size[k])) {
+      move_1wa6sp_speed[here] = -move_1wa6sp_speed[here];
+      continue;
+    }
+    length += move_1wa6sp_speed[here] * move_1wa6sp_speed[here];
+  }
+  for (var k_1: u32 = 0u; (k_1 < 3u) && (length > 100.0f); k_1 += 1u) {
+    move_1wa6sp_speed[i * 3u + k_1] *= 0.5f;
+  }
+}
+
+{"target":"wgsl","name":"move","symbol":"move_1wa6sp","params":[{"name":"at","symbol":"move_1wa6sp_at","kind":"buffer","written":true,"perRun":3,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"speed","symbol":"move_1wa6sp_speed","kind":"buffer","written":true,"perRun":3,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"size","symbol":"move_1wa6sp_size","kind":"buffer","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"dt","symbol":"dt","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"count","symbol":"count","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":4},"result":null,"items":[{"name":"move","symbol":"move_1wa6sp","text":"fn move_1wa6sp(dt: f32, count: u32, i: u32) {\n  var length: f32 = 0.0f;\n  for (var k: u32 = 0u; k < 3u; k += 1u) {\n    let here: u32 = i * 3u + k;\n    move_1wa6sp_at[here] = move_1wa6sp_at[here] + move_1wa6sp_speed[here] * dt;\n    if ((move_1wa6sp_at[here] < 0.0f) || (move_1wa6sp_at[here] > move_1wa6sp_size[k])) {\n      move_1wa6sp_speed[here] = -move_1wa6sp_speed[here];\n      continue;\n    }\n    length += move_1wa6sp_speed[here] * move_1wa6sp_speed[here];\n  }\n  for (var k_1: u32 = 0u; (k_1 < 3u) && (length > 100.0f); k_1 += 1u) {\n    move_1wa6sp_speed[i * 3u + k_1] *= 0.5f;\n  }\n}\n","file":"gpu_inner_loops.velt","lines":[10,13,14,15,16,17,18,19,17,21,14,23,24,23,10]}]}
+fn pairs_zw83bm() -> u32 {
+  var s: u32 = 0u;
+  for (var k: u32 = 0u; k < arrayLength(&tables_rkaja5_xs); k += 1u) {
+    for (var j: u32 = k; j < arrayLength(&tables_rkaja5_xs); j += 1u) {
+      s = s * 3u + tables_rkaja5_xs[k] * tables_rkaja5_xs[j];
+    }
+  }
+  return s;
+}
+
+fn tables_rkaja5(n: u32, i: u32) {
+  for (var row: u32 = 0u; row < 2u; row += 1u) {
+    for (var col: i32 = 0i; col <= 2i; col += 1i) {
+      tables_rkaja5_out[(i * 2u + row) * 3u + u32(col)] = tables_rkaja5_xs[i + row] * 10u + u32(col);
+    }
+    for (var col_1: u32 = 1u; col_1 < 3u; col_1 += 1u) {
+      tables_rkaja5_out[i * 6u + row * 3u + col_1] += tables_rkaja5_xs[col_1 * 2u] + col_1 * 100u;
+    }
+  }
+  tables_rkaja5_out[i * 6u + (n & 1u)] ^= pairs_zw83bm();
+}
+
+{"target":"wgsl","name":"tables","symbol":"tables_rkaja5","params":[{"name":"out","symbol":"tables_rkaja5_out","kind":"buffer","written":true,"perRun":6,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"xs","symbol":"tables_rkaja5_xs","kind":"buffer","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"n","symbol":"n","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":2},"result":null,"items":[{"name":"pairs","symbol":"pairs_zw83bm","text":"fn pairs_zw83bm() -> u32 {\n  var s: u32 = 0u;\n  for (var k: u32 = 0u; k < arrayLength(&tables_rkaja5_xs); k += 1u) {\n    for (var j: u32 = k; j < arrayLength(&tables_rkaja5_xs); j += 1u) {\n      s = s * 3u + tables_rkaja5_xs[k] * tables_rkaja5_xs[j];\n    }\n  }\n  return s;\n}\n","file":"gpu_inner_loops.velt","lines":[46,47,48,49,50,49,48,53,46]},{"name":"tables","symbol":"tables_rkaja5","text":"fn tables_rkaja5(n: u32, i: u32) {\n  for (var row: u32 = 0u; row < 2u; row += 1u) {\n    for (var col: i32 = 0i; col <= 2i; col += 1i) {\n      tables_rkaja5_out[(i * 2u + row) * 3u + u32(col)] = tables_rkaja5_xs[i + row] * 10u + u32(col);\n    }\n    for (var col_1: u32 = 1u; col_1 < 3u; col_1 += 1u) {\n      tables_rkaja5_out[i * 6u + row * 3u + col_1] += tables_rkaja5_xs[col_1 * 2u] + col_1 * 100u;\n    }\n  }\n  tables_rkaja5_out[i * 6u + (n & 1u)] ^= pairs_zw83bm();\n}\n","file":"gpu_inner_loops.velt","lines":[30,33,34,35,34,37,38,37,33,41,30]}]}
+fn blur_bpjms1(reach: u32, i: u32) {
+  var sum: f32 = 0.0f;
+  for (var k: u32 = 0u; k < reach; k += 1u) {
+    sum += blur_bpjms1_xs[i + k] * (f32(k) + 1.0f);
+  }
+  blur_bpjms1_out[i] = sum;
+}
+
+{"target":"wgsl","name":"blur","symbol":"blur_bpjms1","params":[{"name":"out","symbol":"blur_bpjms1_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"xs","symbol":"blur_bpjms1_xs","kind":"buffer","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"reach","symbol":"reach","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"blur","symbol":"blur_bpjms1","text":"fn blur_bpjms1(reach: u32, i: u32) {\n  var sum: f32 = 0.0f;\n  for (var k: u32 = 0u; k < reach; k += 1u) {\n    sum += blur_bpjms1_xs[i + k] * (f32(k) + 1.0f);\n  }\n  blur_bpjms1_out[i] = sum;\n}\n","file":"gpu_inner_loops.velt","lines":[56,58,59,60,59,62,56]}]}

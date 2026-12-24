@@ -1,0 +1,39 @@
+string a
+number 1
+0 a
+1 1
+[ 'a', 1 ] 2 [ 'a!', '1!' ]
+2
+2 left 2
+33
+4
+1
+undefined
+true true undefined
+32
+p q 2
+x [ 1, 2 ] 3
+y [ 3, 4 ] 7
+x
+1
+2
+y
+3
+4
+[ 'x', 1, 2, 'y', 3, 4 ] 6
+3
+a1
+b2
+1 x
+1 1
+2 x
+8
+9
+[ 'a', 1 ]
+0 2 2
+r1
+r2
+2
+3
+p
+5
