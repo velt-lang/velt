@@ -29,7 +29,7 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 
 pub(crate) use encode::fill;
-pub(crate) use mark::{check as check_mark, code_role, roles as mark_roles};
+pub(crate) use mark::{check as check_mark, code_role, roles as mark_roles, vector_roles};
 pub(crate) use site::share_params;
 
 /// What the check of a program knows of its `@gpu` functions; empty without velt/gpu.
@@ -41,6 +41,8 @@ pub(crate) struct Gpu {
     pub indices: Vec<(DefId, u32)>,
     /// velt/gpu's `gpuCode`, when the program loads it.
     pub code: Option<DefId>,
+    /// velt/gpu's `Vec2f`, `Vec3f` and `Vec4f`, when the program loads them.
+    pub vectors: Vec<DefId>,
     /// The marked function of each call of `gpuCode`; the call has its place here as its number.
     pub calls: Vec<DefId>,
     /// What each of [`Gpu::calls`] gives, once the functions are checked.

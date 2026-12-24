@@ -306,6 +306,9 @@ table! {
     /// `velt/gpu`: `@gpu`, `gpuCode` and what a call of it compiles to (docs/internals/design/gpu.md).
     gpu_gpu => "gpu/gpu",
     gpu_code => "gpu/code",
+    gpu_vec2f => "gpu/vec2f",
+    gpu_vec3f => "gpu/vec3f",
+    gpu_vec4f => "gpu/vec4f",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",
