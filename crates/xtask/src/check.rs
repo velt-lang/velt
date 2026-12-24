@@ -14,6 +14,7 @@ use crate::plan::{Goldens, Plan};
 use halves::Half;
 
 mod archive;
+mod goldens;
 mod halves;
 mod shard;
 mod test_archive;
@@ -135,6 +136,8 @@ pub struct Options {
     pub pack: Option<String>,
     /// `--archive <file>`: run them from this file (made by `--pack`) without building.
     pub archive: Option<String>,
+    /// `--units <list>`: the goldens a change adds or edits, checked by units too (check/goldens.rs).
+    pub units: Option<String>,
     /// Print the commands instead of running them.
     pub dry_run: bool,
     /// The revision the change is checked against (`--base`, else origin/main or main): an
@@ -249,7 +252,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         };
         if goldens {
             let test = archived(&manifest, |m| m.test.clone(), "golden")?;
-            let golden = || golden_test(root, &ws, test.as_deref());
+            let golden = || goldens::golden_test(root, &ws, test.as_deref());
             let mut goldens = golden();
             if let Some(path) = path_with_rust_lld(root) {
                 goldens.env("PATH", path);
@@ -271,6 +274,9 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
             // The subset's own selection is too big for a second run: the usual few.
             let linked = plan.golden_env().filter(|_| !plan.os_subset);
             gate.bundled_linker_goldens(golden(), linked, modes)?;
+            if let Some(list) = &opts.units {
+                gate.goldens_by_units(golden(), list)?;
+            }
         }
         if wasm {
             let test = archived(&manifest, |m| m.wasm.clone(), "wasm")?;
@@ -333,23 +339,6 @@ fn archived(
             format!("the archive has no test binary for `--part {part}` (pack it with that part)")
         }),
     }
-}
-
-/// veltc's golden test: through cargo, or the binary `test` (relative to `root`) from an archive.
-/// `VELT_GOLDEN_SHARD` passes through from the environment.
-fn golden_test(root: &Path, ws: &[String], test: Option<&str>) -> Command {
-    let mut c = match test {
-        Some(test) => Command::new(root.join(test)),
-        None => {
-            // `--workspace` resolves like the build above (`-p veltc` would compile velt_opt and
-            // veltc again); `--exact golden` leaves velt_syntax's parser goldens to the tests.
-            let mut c = cargo(&["test"]);
-            c.args(ws).args(["--test", "golden", "--"]);
-            c
-        }
-    };
-    c.args(["--nocapture", "--exact", "golden"]);
-    c
 }
 
 /// veltc's test of the VIR identity (crates/veltc/tests/eager_std_identity.rs).

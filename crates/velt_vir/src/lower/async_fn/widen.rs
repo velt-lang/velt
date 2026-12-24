@@ -61,6 +61,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.dead() {
             return unit();
         }
+        if from == to {
+            // One promise type (promise_payloads.rs): the promise itself.
+            let own = Operand::Copy(Place::local(self.copy_to_temp(fut, Ty::Ptr)));
+            if start {
+                let drop = self.unclaimed_drop_fn(from);
+                self.sched_job(Job::FutStartRejecting, vec![own.clone(), drop], None);
+            }
+            return self.own_value(own, from);
+        }
         if view && self.cx.promise_error(from).is_some() {
             return self.widen_view(fut, from, to);
         }

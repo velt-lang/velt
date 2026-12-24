@@ -1,0 +1,6 @@
+hull 0, sky m, hull 1, 0, l0, text, t0, 2, 3 points, 1, hull 9, l0, sky r, hull 0 0 l0 1
+nothing, nothing, nothing, -, -, nothing, -, 0, nothing, 0, nothing, -, nothing, -
+3 points, sky m, hull 3, 8, l2, text, t2, 2, 3 points, 1, hull 9, l2, sky r, hull 2 2 l2 1
+hull 3, sky m, hull 4, 27, l3, sky t, t3, 2, 3 points, 1, hull 9, -, nothing, nothing 3 l3 1
+sky h4, sky m, hull 5, 0, l4, text, t4, 2, 3 points, 1, hull 9, l4, sky r, hull 4 4 l4 1
+nothing, nothing, nothing, -, -, nothing, -, 0, nothing, 0, nothing, -, nothing, -

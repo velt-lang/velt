@@ -20,6 +20,7 @@ impl<'h> Cx<'h> {
     /// interned) and the counted types `boxing`.
     pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
+            rejecting: Default::default(),
             numbered: Default::default(),
             hir,
             prelude_proxy: None,
@@ -86,6 +87,7 @@ impl<'h> Cx<'h> {
             sched_used: false,
             isolates: false,
             isolate_mark: None,
+            app_fn_values: Default::default(),
             sched_observers: Default::default(),
             sched_steps: false,
             module_hooks_declared: std::cell::OnceCell::new(),

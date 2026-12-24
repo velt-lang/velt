@@ -48,6 +48,9 @@ pub(super) struct Scrut {
     pub kind: ScrutKind,
     /// The local that case bodies narrow (a union / nullable local, or the object of `x.kind`).
     pub local: Option<LocalId>,
+    /// The type (without its nothings) whose members the slots count: of the object of `x.kind`
+    /// also where the value matched is the `kind` read from it (`view_keyed`).
+    pub of: TyId,
     pub slots: Vec<Slot>,
     /// Some variants were ruled out by flow narrowing (they have no slot).
     pub partial: bool,
@@ -59,6 +62,13 @@ impl FnCx<'_, '_> {
     /// Check the `switch` discriminant; statements storing a temporary go to `pre`.
     pub(super) fn scrutinee(&mut self, disc: &ast::Expr, pre: &mut Vec<hir::Stmt>) -> Scrut {
         let what = source_text(disc);
+        if let Some(own) = self.asserted_discriminant(disc) {
+            return self.scrutinee(&own, pre);
+        }
+        let tells = std::mem::take(&mut self.index_reads.switch);
+        if let Some(h) = self.asserted_value(disc) {
+            return self.value_scrut(h, None, what, pre);
+        }
         match &strip_parens(disc).kind {
             ast::ExprKind::Member {
                 object,
@@ -77,7 +87,8 @@ impl FnCx<'_, '_> {
                     return self.view_keyed(s, prop, pre);
                 }
                 let h = self.member_of(obj, prop, Want::Borrow, disc.span);
-                self.value_scrut(h, None, what, pre)
+                let local = self.switched_path(disc);
+                self.value_scrut(h, local, what, pre)
             }
             ast::ExprKind::Unary {
                 op: ast::UnaryOp::TypeOf,
@@ -93,6 +104,11 @@ impl FnCx<'_, '_> {
             }
             _ => {
                 let h = self.expr(disc, None, Want::Borrow);
+                // An `s[i]` that may be `undefined`, in a `switch` that can tell (#5927).
+                if tells && self.maybe_missing(&h) {
+                    let h = self.missing_option(h);
+                    return self.value_scrut(h, None, what, pre);
+                }
                 // A value of a type parameter bounded by a primitive is compared as that
                 // primitive (`case 1:` with `T extends number`, #4025), or by a union of its
                 // literals as that union, whose cases can cover it; its variable keeps its type.
@@ -105,12 +121,30 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The local or module variable (its token) `e` names, which the case bodies narrow.
+    /// The local, or the token of the module variable or field path, that `e` names and the case
+    /// bodies narrow.
     fn switched(&mut self, e: &ast::Expr) -> Option<LocalId> {
         match self.named_local(e) {
             Some(l) => Some(l),
-            None => self.switched_global(e),
+            None => (self.switched_global(e)).or_else(|| self.switched_path(e)),
         }
+    }
+
+    /// The token of field path `e` of a union type (`switch (o.shape.kind)`). A body may change
+    /// what is there (`case "idle": this.start(); return this.state.kind;`), so its reads take
+    /// the member only where the union won't do, as those of a path tested through `x!`.
+    fn switched_path(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        let path = matches!(
+            strip_parens(e).kind,
+            ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
+        );
+        if !path || self.not_a_value(e) || crate::body::expr::in_optional_chain(e) {
+            return None;
+        }
+        let (token, _, u, _) = self.field_with_members(e)?;
+        self.cx.union_def(u)?;
+        self.f.asserted_paths.insert(token);
+        Some(token)
     }
 
     /// For editors: the discriminant refers to the field of the union's first member.
@@ -183,6 +217,7 @@ impl FnCx<'_, '_> {
         let expr = self.place_scrutinee(h, pre);
         let (slots, partial) = self.slots(&expr, &kind);
         Scrut {
+            of: self.cx.ty.core(expr.ty).unwrap_or(expr.ty),
             expr,
             kind,
             local,
