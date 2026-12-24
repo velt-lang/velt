@@ -34,6 +34,7 @@ impl Propagation {
         }
         changed |= self.cross_any_stores(cx, g);
         self.dynamic.extend(dynamic.holders);
+        self.thrown.extend(dynamic.thrown);
         let sent = std::mem::take(&mut self.sent);
         let reads = std::mem::take(&mut self.reads);
         if dynamic.containers.is_empty() && sent.is_empty() && reads.is_empty() {
@@ -99,6 +100,36 @@ impl Propagation {
         changed
     }
 
+    /// What the program made dynamic crosses for the reasons in `dynamic` since the last call
+    /// (`done`: how many of them and of `thrown` it saw), and for those in `thrown` what it threw.
+    /// False when there are none.
+    pub(super) fn cross_made(&mut self, cx: &Ctx, g: &Graph, done: &mut (usize, usize)) -> bool {
+        // The first reason of the batch, or one that ranks before it: a node keeps the first
+        // reason it gets, so one is enough.
+        let best = |ws: &[Why]| {
+            let rest = ws.iter().copied();
+            rest.reduce(|best, w| if w.before(&best, cx) { w } else { best })
+        };
+        let any = best(&self.dynamic[done.0..]);
+        let thrown = best(&self.thrown[done.1..]);
+        *done = (self.dynamic.len(), self.thrown.len());
+        for d in &g.dynamic {
+            let why = any.or(thrown.filter(|_| d.ty.is_none()));
+            let (n, Some(why)) = (d.node, why) else {
+                continue;
+            };
+            if self.flags[n] & CROSSES == 0 {
+                let w = Why {
+                    via: None,
+                    made_dyn: Some((d.span, d.ty)),
+                    ..why
+                };
+                self.set(n, CROSSES, Some(w));
+            }
+        }
+        any.is_some() || thrown.is_some()
+    }
+
     /// The value of node `n` crosses: one of a dynamic type that the graph can't trace
     /// (`for (const k of KEPT)` over an `unknown[]`) holds what was made dynamic (#2865), or what
     /// its container does; one it traces crosses where its values come from instead.
@@ -108,10 +139,16 @@ impl Propagation {
         }
         let ty = g.tys[n];
         let untraced = untraced_value(cx, g, n) || g.std_fed.binary_search(&n).is_ok();
+        if untraced && types::throws_dynamic(cx, ty) {
+            self.thrown.push(w);
+        }
         if !untraced || !types::dynamic_root(cx, ty) {
             return;
         }
-        if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
+        // A `catch` variable, or what is thrown on: a value the program threw.
+        if g.caught.contains(&n) || matches!(w.made_dyn, Some((_, None))) {
+            self.thrown.push(w);
+        } else if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
             self.sent.push((n, w));
         } else {
             self.dynamic.push(w);
