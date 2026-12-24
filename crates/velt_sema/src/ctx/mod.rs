@@ -460,6 +460,9 @@ pub(crate) struct Ctx<'m> {
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
     /// (`add(): this`) shows as `this`.
     pub literal_display: std::cell::RefCell<Vec<DefId>>,
+    /// By module: the array literals whose elements the program may write through `any`
+    /// (`body::expr::written_literals`), found on first use.
+    pub(crate) written_literals: FxHashMap<usize, FxHashSet<Span>>,
     /// How many types the message being written shows so far (`display.rs`).
     pub types_shown: std::cell::Cell<u32>,
     /// The adapters converting generic interface values to `unknown` type arguments
@@ -502,6 +505,10 @@ pub(crate) struct Ctx<'m> {
     pub gpu: crate::gpu::Gpu,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
+    /// The decorated declarations `crate::decorators::check` has checked, by address: a std module
+    /// added while the program's signatures are collected is checked when it is added and must not
+    /// be again by the program's own pass (each `@export` recorded twice, #6407).
+    pub decorated_checked: FxHashSet<usize>,
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
     /// C may call them on any thread, so module state is refused in them as in `c_exports`.
     pub c_thunks: Vec<(crate::hir::DefId, velt_common::Span)>,

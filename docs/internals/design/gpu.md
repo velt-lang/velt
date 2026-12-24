@@ -934,17 +934,22 @@ A pixel that is discarded has to go on where one beside it still needs it for th
 
 - `f32`, `i32`, `u32` and `bool`, and structs of them (above); `T[]` of these but `bool`, as a
   parameter only.
-- `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break` and `continue` of the
-  innermost loop, `return`, `switch` over whole numbers (a `case` that runs on into the next is an
+- `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break` and `continue`, also of an
+  outer loop by its name (a variable says so behind the inner one, `if (leaves) { break; }`),
+  `return`, `switch` over whole numbers (a `case` that runs on into the next is an
   error), the operators, conversions with `as` between these types, and calls of functions that keep
   to the same rules, generic ones included. One with overloads isn't: nothing there tells the types
   of a value apart. velt/gpu's own are known.
 - `Math` on `f32` (below), `**` on `f32`, `x.toBits()` and `f32.fromBits(n)`.
 - `let [a, b]: [u32, u32] = [n, 0]` is two variables; a tuple that is kept, passed or returned is an
   error.
-- Constants of the module that are a number, a `bool`, a struct, or an array of numbers or `bool`s
-  written out (`const PRIMES: readonly u32[] = [2, 3, 5]`). An array prints as `const …: array<u32, 3>`. A
-  constant or expression that is `NaN` or infinite is an error: WGSL can't write either.
+- Constants of the module that are a number, a `bool`, a vector, a matrix, a struct, or an array of
+  these, written out: `const PRIMES: readonly u32[] = [2, 3, 5]`, `const TAPS: readonly Tap[] = [{ at:
+  vec2f(0, 1), weight: 0.5 }, …]`. An array prints as `const …: array<u32, 3>`, with the numbers of a
+  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. An array that the
+  program writes to, or passes or keeps as a whole, is an error unless it is declared `readonly`: the text
+  has the elements it began with. A constant
+  or expression that is `NaN` or infinite is an error: WGSL can't write either.
 - A field of a constant object (`GRID.width`, `GRID.cell.size as f32`) and a member of an enum of
   numbers (`Kind.Wall as u32`), printed as the value. The program may do nothing with the object that
   could change it: write to it, or pass or keep it as a whole. A `struct` never changes.
@@ -1205,7 +1210,6 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
-- **Leaving an outer loop** from an inner one or a `switch`.
 - **An array written pixel by pixel** in a loop over a texture.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small

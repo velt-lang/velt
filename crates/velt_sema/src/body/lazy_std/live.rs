@@ -413,8 +413,7 @@ fn walk_set(cx: &mut Ctx) {
                 seed(cx);
                 own_json::own_json_root(cx, seeded);
             }
-            dynamic::bigint_root(cx);
-            collections::collections_root(cx);
+            roots::of_live_types(cx);
             assumed_live(cx);
             open(cx);
             super::hook_stubs::check_loaded_declared(cx);

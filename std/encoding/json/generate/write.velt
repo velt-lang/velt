@@ -84,7 +84,6 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     t.kind == "string" ||
     t.kind == "boolean" ||
     t.kind == "literal" ||
-    t.kind == "void" ||
     t.kind == "never" ||
     t.kind == "enum" ||
     t.kind == "interface" ||

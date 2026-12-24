@@ -128,7 +128,8 @@ function awaitedIdle(n: usize, cw: usize): void {
 
 /**
  * The poll with waker `cw` keeps no waker on what it awaits, which nothing can finish any more
- * (a join handle of a task parked for good, sched_join.velt `joinPollAs`): where `cw` is the
+ * (a join handle of a task parked for good, sched_join.velt `joinPollAs`; a signal nothing can
+ * abort, std/task/signal_core.velt): where `cw` is the
  * root's waker of the task this thread is polling, its park may find it with no promise listed.
  */
 @noInline

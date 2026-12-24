@@ -142,16 +142,25 @@ impl Target for Wgsl {
         out
     }
 
-    fn constant(&self, c: &Const, name: &str) -> Text {
+    fn constant(&self, c: &Const, name: &str, names: &dyn Names) -> Text {
         let mut out = Text::default();
-        let ty = number(c.ty);
+        let ty = ty(c.ty, names);
         if !c.table {
             let value = c.values.first().map_or(String::new(), |v| lit(*v));
             out.line(0, &format!("const {name}: {ty} = {value};"), c.span);
             return out;
         }
-        let array = format!("array<{ty}, {}>", c.values.len());
-        let values: Vec<String> = c.values.iter().map(|v| lit(*v)).collect();
+        let array = array_ty(c.ty, c.len() as u32, names);
+        let mut values: Vec<String> = c.values.iter().map(|v| lit(*v)).collect();
+        // They name no variable.
+        let p = Printer {
+            atomic: &FxHashSet::default(),
+            f: &Func::default(),
+            vars: &[],
+            names,
+            out: Text::default(),
+        };
+        values.extend(c.made.iter().map(|e| p.expr(e)));
         let line = format!("const {name}: {array} = {array}({});", values.join(", "));
         if line.len() <= 100 {
             out.line(0, &line, c.span);
@@ -421,6 +430,9 @@ impl Printer<'_> {
             }
             Expr::Convert(t, x) => format!("{}({})", number(*t), self.expr(x)),
             Expr::Bits(t, x) => format!("bitcast<{}>({})", number(*t), self.expr(x)),
+            Expr::Held(t, xs) => {
+                format!("{}({})", self.names.item(Item::Memory(*t)), self.list(xs))
+            }
             Expr::Make(s, xs) => {
                 format!("{}({})", self.names.item(Item::Struct(*s)), self.list(xs))
             }

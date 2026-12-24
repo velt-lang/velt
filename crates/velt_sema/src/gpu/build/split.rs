@@ -279,8 +279,8 @@ impl Builder<'_, '_> {
         self.f.targets.push(Target {
             label: f.label.cloned(),
             is_loop: true,
-            broken: false,
             split: true,
+            ..Target::default()
         });
         let body = self.block(f.body);
         self.f.targets.pop();
