@@ -33,6 +33,10 @@ impl FnLower<'_, '_> {
             return self.spawn_if(cond, [then, els], worker, ty, detached, handled);
         }
         let pty = self.sub(ty);
+        // Its error may be one that ends only the task: decided where an unclaimed rejection is
+        // reported, from the slot, which a detached task's wrapper has none of (client_gone.rs).
+        let detached = detached
+            && !(self.cx.promise_error(pty)).is_some_and(|e| self.cx.may_be_client_gone(e));
         let slot = self.cx.promise_slot(pty);
         let st = self.cx.ty(slot);
         let rsize = cint(self.cx.size_align(st).0 as i128, Ty::U64);

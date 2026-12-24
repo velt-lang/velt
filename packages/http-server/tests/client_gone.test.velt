@@ -1,0 +1,137 @@
+// A streamed response written by a task the handler spawned, whose client leaves: the write throws
+// `ClientGoneError`, which ends the loop, runs its `finally`, and ends that task only, without a
+// report. The server goes on, for `res.stream()` and `res.sse()`, and so for a promise nobody awaits.
+import { connect } from "velt/net";
+import { ClientGoneError } from "velt/net/http";
+import { channel, Channel } from "velt/sync";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import {
+  EventStream,
+  HttpRequest,
+  HttpResponse,
+  HttpServer,
+  HttpStream,
+  serveHttp,
+} from "../src/lib";
+import { Client } from "./h2/_h2";
+
+const LIMIT: i64 = 10000;
+
+async function writes(s: HttpStream, ended: Channel<string>): Promise<void> {
+  try {
+    while (true) {
+      await s.write("x".repeat(1000));
+      await yieldNow();
+    }
+  } finally {
+    ended.trySend("stream");
+  }
+}
+
+// Ends with a value, which nobody gets.
+async function sends(s: EventStream, ended: Channel<string>): Promise<string> {
+  try {
+    for (let i = 0; i >= 0; i++) {
+      await s.send(`${i}`);
+      await yieldNow();
+    }
+    return "never";
+  } finally {
+    ended.trySend("sse");
+  }
+}
+
+// What it caught, thrown again as an `unknown`: still that error.
+async function again(s: HttpStream, ended: Channel<string>): Promise<void> {
+  try {
+    while (true) {
+      await s.write("x");
+      await yieldNow();
+    }
+  } catch (e) {
+    ended.trySend(e instanceof ClientGoneError ? "caught" : `other ${e}`);
+    throw e;
+  }
+}
+
+// The handler waits for the end of the task without awaiting it, so that the stream stays open.
+async function server(ended: Channel<string>): Promise<HttpServer> {
+  return await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+    const signal = res.signal();
+    switch (req.path()) {
+      case "/stream":
+        spawn(writes(await res.stream(), ended));
+        break;
+      case "/sse":
+        spawn(sends(await res.sse(), ended));
+        break;
+      case "/again":
+        spawn(again(await res.stream(), ended));
+        break;
+      // Promises nobody awaits, not tasks.
+      case "/kept":
+        void writes(await res.stream(), ended);
+        break;
+      case "/kept/sse":
+        void sends(await res.sse(), ended);
+        break;
+      default:
+        res.send("still here");
+        return;
+    }
+    await signal.whenAborted();
+    // The task finds out by itself.
+    await sleep(1); // timing: the handler stays while the task writes to a client that is gone
+  });
+}
+
+const CASES: [string, string][] = [
+  ["/stream", "stream"],
+  ["/sse", "sse"],
+  ["/again", "caught"],
+  ["/kept", "stream"],
+];
+const KEPT: [string, string][] = [
+  ["/kept", "stream"],
+  ["/kept/sse", "sse"],
+];
+
+describe("a response written by a spawned task whose client leaves", () => {
+  it("ends the task and not the server, over HTTP/1.1", async () => {
+    const ended = channel<string>(8);
+    const s = await server(ended);
+    for (const [path, said] of CASES) {
+      for (let i = 0; i < 5; i++) {
+        const c = await connect(`127.0.0.1:${s.port}`);
+        await c.write(`GET ${path} HTTP/1.1\r\nhost: x\r\n\r\n`);
+        await c.readable();
+        c.close();
+        expect(await timeout(ended.receive(), LIMIT)).toBe(said);
+      }
+    }
+    expect(await (await fetch(`http://127.0.0.1:${s.port}/`)).text()).toBe("still here");
+    await s.shutdown();
+    ended.close();
+  });
+
+  // Over HTTP/2 a response belongs to its connection's task: written by a promise nobody awaits.
+  it("ends the promise and not the server, over HTTP/2", async () => {
+    const ended = channel<string>(8);
+    const s = await server(ended);
+    for (const [path, said] of KEPT) {
+      const c = await Client.open(s.port);
+      c.get(1, path);
+      await c.flush();
+      await c.next();
+      // RST_STREAM (type 3) with CANCEL (8).
+      c.frame(3, 0, 1, [0, 0, 0, 8]);
+      await c.flush();
+      expect(await timeout(ended.receive(), LIMIT)).toBe(said);
+      c.close();
+    }
+    expect(await (await fetch(`http://127.0.0.1:${s.port}/`)).text()).toBe("still here");
+    await s.shutdown();
+    ended.close();
+  });
+});

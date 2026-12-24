@@ -1,0 +1,23 @@
+// velt/net/http (internal): `ClientGoneError`, what a server's write fails with once the client left.
+
+import { IoError } from "velt/io/error";
+
+/**
+ * For a server: a write to a response failed because the client went away. It ends the loop that writes
+ * (a `finally` and a `catch` run), and nothing more: uncaught in a task of its own, it ends that task
+ * without a report, never the program, as clients leave all the time. `code` says how it was noticed
+ * (`ECONNRESET`, `EPIPE`, `ETIMEDOUT`).
+ */
+export class ClientGoneError extends IoError {
+  constructor(code: string = "ECONNRESET") {
+    super(code, "the client went away");
+  }
+}
+
+/**
+ * A `ClientGoneError` to throw, as the `IoError` it is: a `catch` that asks for an `IoError` and its
+ * `code` goes on as it did.
+ */
+export function clientGone(code: string = "ECONNRESET"): IoError {
+  return new ClientGoneError(code);
+}

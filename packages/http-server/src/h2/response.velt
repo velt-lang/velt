@@ -5,7 +5,7 @@
 // socket: a fast producer waits for a slow client.
 
 import { IoError } from "velt/io";
-import { BodyStream } from "velt/net/http";
+import { BodyStream, clientGone } from "velt/net/http";
 import { INTERNAL_ERROR } from "velt/net/http/h2";
 import { AbortSignal } from "velt/task";
 import { TcpStream } from "velt/net";
@@ -164,7 +164,7 @@ export class H2Response extends HttpResponse implements BodySink {
   async piece(data: string | u8[] | Uint8Array) {
     const s = this.s;
     if (s.reset) {
-      throw new IoError("ECONNRESET", "the client reset the stream");
+      throw clientGone();
     }
     if (!this.streaming) {
       if (this.noBody && this.done) {
@@ -373,7 +373,7 @@ export class H2Response extends HttpResponse implements BodySink {
           await taken(c.conn, QUEUED as number, c.opts.writeTimeout);
         } catch (e) {
           this.lost = true;
-          throw e;
+          throw clientGone(e.code);
         }
       }
     }
@@ -381,7 +381,7 @@ export class H2Response extends HttpResponse implements BodySink {
       await s.waitForWindow();
     }
     if (s.reset) {
-      throw new IoError("ECONNRESET", "the client reset the stream");
+      throw clientGone();
     }
   }
 }
