@@ -28,6 +28,18 @@ function after(name) {
     last = (async ()=>(before ? await before + ">" : "") + name)();
     return last;
 }
+let plain;
+async function again() {
+    plain ??= open();
+    const s = await plain;
+    s.n += 5;
+    if (plain) {
+        s.n += (await plain).n;
+    }
+    plain = open();
+    const t = await plain;
+    return s.n * 100 + t.n;
+}
 async function main() {
     console.log(opening === undefined, last === null);
     const all = await Promise.all([
@@ -43,6 +55,8 @@ async function main() {
     opening = undefined;
     last = null;
     console.log((await store())?.n, opened);
+    console.log(await again(), (await plain)?.n, opened);
+    plain = undefined;
     opening = undefined;
 }
 main();

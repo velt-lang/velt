@@ -426,11 +426,11 @@ pub(crate) fn promise_in_state(
     let shown = cx.display(ty);
     cx.error(
         velt_common::Diagnostic::error(
-            format!("module-level `{name}` holds a promise (`{shown}`): module state cannot hold one"),
+            format!("module-level `{name}` holds a promise (`{shown}`): module state cannot start as one"),
             span,
         )
         .with_note("module state is initialized before `main` runs, outside async code, where a promise would not start until something awaits it")
-        .with_note("start the work in `main` (`const p = work();`) and pass the promise, or its result, where it is needed"),
+        .with_note("let it start empty (`let p: Promise<T> | undefined`) and start the work where it is needed (`p ??= work()`), or start it in `main` and pass the promise, or its result, on"),
     );
 }
 

@@ -38,6 +38,20 @@ function after(name: string): Promise<string> {
   return last;
 }
 
+let plain: Promise<Store> | undefined;
+
+async function again(): Promise<number> {
+  plain ??= open();
+  const s = await plain;
+  s.n += 5;
+  if (plain) {
+    s.n += (await plain).n;
+  }
+  plain = open();
+  const t = await plain;
+  return s.n * 100 + t.n;
+}
+
 async function main() {
   console.log(opening === undefined, last === null);
   const all = await Promise.all([use("a"), use("b"), use("c")]);
@@ -49,6 +63,8 @@ async function main() {
   opening = undefined;
   last = null;
   console.log((await store())?.n, opened);
+  console.log(await again(), (await plain)?.n, opened);
+  plain = undefined;
   opening = undefined;
 }
 
