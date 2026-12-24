@@ -91,6 +91,9 @@ pub(crate) enum Handle {
 pub(crate) enum TextureOp {
     /// Of a place (`Vec(2)`) and a level (`F32`), through a sampler: the colour, a `Vec(4)`.
     SampleLevel,
+    /// Of a place, through a sampler, at the level that fits how it moves between neighbouring pixels
+    /// ([`super::level`]): the colour.
+    Sample,
     /// Of a pixel (`Ints(2)`) and a level (`I32`): its colour.
     Load,
     /// Of a level (`I32`), or of a texture that is written, which has one: the width and height, an

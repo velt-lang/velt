@@ -205,7 +205,7 @@ impl Builder<'_, '_> {
             Expr::Load(t, _) | Expr::Store(t, _) => *t,
             Expr::Ints(n, _) => Ty::Ints(*n),
             Expr::Texture(op, ..) => match op {
-                TextureOp::SampleLevel | TextureOp::Load => Ty::Vec(4),
+                TextureOp::Sample | TextureOp::SampleLevel | TextureOp::Load => Ty::Vec(4),
                 TextureOp::Size => Ty::Ints(2),
             },
             Expr::Part(x, _, n) => match (self.expr_ty(x), n) {
