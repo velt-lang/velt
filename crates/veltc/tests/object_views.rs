@@ -358,8 +358,9 @@ fn a_record_cast_is_a_view_only_where_a_copy_shows() {
     }
 }
 
-/// Records filled before they are cast, in the program's own statements and in a function called
-/// more than once, beside a write through `any` that reaches neither.
+/// Records filled before they are cast: in the program's own statements, in a function called more
+/// than once and in one that returns it, beside writes, through `any` and to another record, that
+/// reach none of them.
 const FILLED: &str = "const full: Record<string, number> = {};
 for (const k of [\"p\", \"s\"]) full[k] = k.length;
 const f = full as unknown as Flags;
@@ -371,7 +372,20 @@ function make(n: number): number {
 }
 const other: any = { q: 1 };
 other.q = 2;
-console.log(f.p, make(1), make(2), other.q);
+function made(): Record<string, number> {
+  const r: Record<string, number> = {};
+  r[\"p\"] = 3;
+  return r;
+}
+const m = made() as unknown as Flags;
+const counts: Record<string, number> = {};
+function count(k: string): void {
+  counts[k] = 1;
+}
+const lit: Record<string, number> = { p: 4 };
+const l = lit as unknown as Flags;
+count(\"a\");
+console.log(f.p, make(1), make(2), other.q, m.p, l.p);
 ";
 
 /// Uses of a view and of dynamic values beside it: its fields, its keys, `in`, `delete` and JSON.

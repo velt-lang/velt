@@ -186,3 +186,43 @@ function param1(p: Record<string, number>): void { p["a"] = 70; } param1(y); con
 { let r: Record<string, number> = { a: 1 }; const q: Record<string, number> = { a: 5 }; const swap = () => { r = q; }; swap(); const o = q as unknown as Late; r["a"] = 12; console.log(o.a); }
 { const q: Record<string, number> = { a: 5 }; const o = q as unknown as Late; const set = () => { q["a"] = 13; }; set(); console.log(o.a); }
 { const q: Record<string, number> = { a: 5 }; const n: Record<string, number> | null = Date.now() > 0 ? q : null; const z: Record<string, number> = n ?? {}; const o = q as unknown as Late; z["a"] = 14; console.log(o.a); }
+
+// A module constant that a function writes to, or reads after the record was written; records that
+// reach the cast through functions and stay written to by others.
+const held1: Record<string, number> = { a: 1 };
+const held1o = held1 as unknown as Late;
+function setHeld(): void {
+  held1o.a = 5;
+}
+setHeld();
+held1["b"] = 6;
+function readHeld(): number {
+  return held1o.a + (held1o.b ?? 0);
+}
+console.log(held1["a"], readHeld(), (held1o as unknown) === held1);
+const leaked: Record<string, number>[] = [];
+function leak(): Record<string, number> {
+  const r: Record<string, number> = { a: 1 };
+  leaked.push(r);
+  return r;
+}
+const fromLeak = leak() as unknown as Late;
+leaked[0]["a"] = 9;
+let currentR: Record<string, number> = { a: 1 };
+const same = (r: Record<string, number>): Record<string, number> => r;
+const fromSame = same(currentR) as unknown as Late;
+currentR["a"] = 8;
+class Store {
+  private r: Record<string, number> = {};
+  set(k: string, v: number): void {
+    this.r[k] = v;
+  }
+  get(): Late {
+    return this.r as unknown as Late;
+  }
+}
+const store = new Store();
+store.set("a", 2);
+const fromStore = store.get();
+store.set("a", 3);
+console.log(fromLeak.a, fromSame.a, fromStore.a);

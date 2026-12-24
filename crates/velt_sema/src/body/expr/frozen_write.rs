@@ -132,6 +132,28 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `h`, a cast of a record: where it would make a copy the program could tell from the record
+    /// (`Views::stopped`), the `TypeError` a value of another type gets.
+    pub(super) fn stopped_record_cast(&mut self, h: hir::Expr) -> hir::Expr {
+        let hir::ExprKind::Call { args, .. } = &h.kind else {
+            return h;
+        };
+        let at = args.first().map(|a| a.span);
+        if !at.is_some_and(|at| self.cx.object_impls.views.stopped.contains(&at)) {
+            return h;
+        }
+        self.cx
+            .demand_std(velt_common::std_module!(lang_hooks_frozen));
+        let (unit, span) = (self.cx.ty.unit, h.span);
+        let t = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        let shown = self.cx.display(t);
+        let article = super::iface_notes::article(&shown);
+        let said = format!("the value is not {article} {shown} (it is an object)");
+        let said = ty::Str::of(self.str_lit(&said, span));
+        let kind = hir::StmtKind::Expr(hooks::write_refused(said).emit_fault(self, unit, span));
+        self.with_lets(vec![hir::Stmt { kind, span }], h)
+    }
+
     /// Before `delete object.name` of an optional field: the test of the mark of `object` (a value
     /// of type `t`), as [`Self::frozen_write_check`] has it for a write, which reports what can't
     /// be tested. Deleting a field the object lacks does nothing, also in Node.

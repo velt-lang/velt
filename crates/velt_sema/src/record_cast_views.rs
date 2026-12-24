@@ -12,9 +12,12 @@
 //! its result, which the record would not see, stops with a `TypeError`
 //! ([`Ctx::lost_record_writes`]).
 
+mod order;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
+use self::order::{RecordCall, Source, Var, CONSTANTS, FIELDS};
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -30,16 +33,9 @@ struct Cast {
     at: Span,
     from: TyId,
     to: TyId,
-    /// The function it is in, and the variable the record is read from.
+    /// The function it is in, and where the record comes from.
     f: DefId,
-    of: Option<LocalId>,
-}
-
-/// A call that is given a record first, as a write to one is.
-struct RecordCall {
-    at: Span,
-    f: DefId,
-    of: Option<LocalId>,
+    of: Source,
 }
 
 /// The casts of records in the program's code, and the writes to a field of the result of one:
@@ -59,19 +55,33 @@ struct Casts<'a, 'm> {
     captured: FxHashMap<(DefId, LocalId), (DefId, LocalId)>,
     writes: Vec<Write>,
     calls: Vec<RecordCall>,
-    /// The loops, and the variables given a record made there.
     loops: Vec<(DefId, Span)>,
-    fresh: FxHashSet<(DefId, LocalId)>,
+    /// What the variables that hold records are given where they are declared.
+    given: FxHashMap<Var, (Span, Source)>,
+    /// Where such a variable is used otherwise than to read or write its record's entries.
+    shared: Vec<(Var, DefId, Span)>,
+    /// The variables whose entries are read or written, where.
+    receivers: FxHashSet<(DefId, Span)>,
+    /// What each function returns.
+    returned: FxHashMap<DefId, Vec<Source>>,
     /// A record is held as an `any` that is no part of a cast: a write through `any` may reach it.
     held: bool,
+    /// The types of the objects whose fields the program writes.
+    wrote: Vec<TyId>,
     /// The records made dynamic by the casts found.
     made: Vec<Span>,
     /// The functions in which other code of the program may run, or that make a closure.
     busy: FxHashSet<DefId>,
     /// The variables given another value.
-    assigned: FxHashSet<(DefId, LocalId)>,
+    assigned: Vec<Var>,
     /// The variables used otherwise than by reading a field.
     whole: FxHashSet<(DefId, LocalId)>,
+    /// The expressions a field is read of, and the variables and casts of which a field that
+    /// holds an object, an array or the like is used itself.
+    bases: FxHashSet<Span>,
+    /// The casts a field is read of where they are.
+    read_casts: FxHashSet<Span>,
+    parts: Vec<Holder>,
     /// The variables whose field is read, where.
     fields: FxHashSet<(DefId, LocalId, Span)>,
 }
@@ -116,14 +126,14 @@ impl Casts<'_, '_> {
             from,
             to,
             f: self.f,
-            of: made_from(value).and_then(variable),
+            of: made_from(value).map_or(Source::Other, |e| self.source(e)),
         })
     }
 
     /// Is `l` the hidden variable (`#d0`) a pattern with defaults takes apart
     /// (`body::pattern_defaults`)?
     fn taken_apart(&self, l: LocalId) -> bool {
-        let Some(Def::Fn(f)) = &self.cx.defs[self.f.0 as usize] else {
+        let Some(Some(Def::Fn(f))) = self.cx.defs.get(self.f.0 as usize) else {
             return false;
         };
         let name = f.body.locals.get(l.0 as usize).map(|l| l.name.as_str());
@@ -172,66 +182,22 @@ impl Casts<'_, '_> {
         at
     }
 
-    /// Has the copy `c` makes what the write to a record at `at` wrote, or is that write to
-    /// another record? It has where the write is over before the cast in each run of the function
-    /// they are in, with none to its record in a later run.
-    fn over_before(&self, cx: &Ctx, at: Span, c: &Cast) -> bool {
-        let Some(w) = self.calls.iter().find(|w| w.at == at) else {
-            return false;
-        };
-        // Two variables, each given a record made there, hold two records.
-        let made = |f: DefId, of: Option<LocalId>| {
-            let at = self.declared((f, of?));
-            let again = self.assigned.iter().any(|a| self.declared(*a) == at);
-            (self.fresh.contains(&at) && !again).then_some(at)
-        };
-        if let (Some(a), Some(b)) = (made(w.f, w.of), made(c.f, c.of)) {
-            if a != b {
-                return true;
+    /// Is nothing used of `c`'s result but primitives its fields, and those of the objects in
+    /// them, hold?
+    fn read_to_values(&self, c: &Cast) -> bool {
+        let part = self.parts.iter().any(|p| match p {
+            Holder::Cast(x) => x.at == c.at,
+            Holder::Local(f, l) => {
+                let held = self.locals.get(&self.declared((*f, *l)));
+                held.is_some_and(|h| h.0.at == c.at)
             }
-        }
-        if w.f != c.f {
-            return self.read_undisturbed(c);
-        }
-        let within = |l: &(DefId, Span), s: Span| l.0 == c.f && l.1.lo <= s.lo && s.hi <= l.1.hi;
-        // The program's or a module's top-level statements (`velt_syntax::is_script_main`).
-        let once = matches!(&cx.info[c.f.0 as usize], DefInfo::Fn(i) if {
-            let name = i.name.rsplit("::").next().unwrap_or("");
-            i.name_span.lo == i.name_span.hi && ["main", velt_syntax::SCRIPT_MAIN].contains(&name)
+            Holder::Global(d) => self.globals.get(d).is_some_and(|x| x.at == c.at),
         });
-        let own = w.of.is_some() && w.of == c.of;
-        w.at.file == c.at.file
-            && w.at.hi <= c.at.lo
-            && !(self.loops.iter()).any(|l| within(l, w.at) && within(l, c.at))
-            && (once || own && made(c.f, c.of).is_some())
-    }
-
-    /// Are the fields of `c`'s result all that is read of it, in a function during which no other
-    /// code of the program runs? Then no other function writes to the record meanwhile.
-    fn read_undisturbed(&self, c: &Cast) -> bool {
-        let kept = |(at, (held, _)): (&(DefId, LocalId), &(Cast, Option<TyId>))| {
-            (held.at == c.at).then(|| !self.whole.contains(at))
-        };
-        let read = self.once.contains(&c.at) || self.locals.iter().find_map(kept) == Some(true);
-        read && !self.busy.contains(&c.f)
-    }
-
-    /// May code of the program run in the call `callee(args)`: any but of std's functions on
-    /// primitives and records?
-    fn runs_program(&self, callee: &Callee, args: &[Expr]) -> bool {
-        let plain = |a: &Expr| {
-            let t = self.cx.ty.opt_payload(a.ty).unwrap_or(a.ty);
-            let primitive = matches!(
-                self.cx.ty.kind(t),
-                TyKind::Str | TyKind::Bool | TyKind::Float(_) | TyKind::Int(_) | TyKind::Literal(_)
-            );
-            primitive || self.cx.view_record(t).is_some()
-        };
-        match callee {
-            Callee::Intrinsic(Intrinsic::AnyTo | Intrinsic::Share) => false,
-            Callee::Def(d, _) => !std_def(self.cx, *d) || !args.iter().all(plain),
-            _ => true,
-        }
+        let mut kept = self.locals.iter().filter(|(_, h)| h.0.at == c.at);
+        let held = kept.next().is_some_and(|(at, _)| !self.whole.contains(at));
+        // Read where it is: `(r as unknown as X).a.z`.
+        let read = self.read_casts.contains(&c.at);
+        !part && (read || held && kept.next().is_none())
     }
 
     /// The writes to the result of a cast, or (with the type of its field) to what one of its
@@ -273,23 +239,18 @@ fn made_from(e: &Expr) -> Option<&Expr> {
     }
 }
 
-/// Is `e` an object made there: `new`, or a literal's block, whose value is the variable it gives
-/// the new object to?
-fn made_there(e: &Expr) -> bool {
-    match &e.kind {
-        E::New { .. } => true,
-        E::Block(b) => {
-            let l = b.value.as_ref().and_then(|v| variable(v));
-            b.stmts.iter().any(|s| match &s.kind {
-                S::Let {
-                    local,
-                    init: Some(init),
-                } => Some(*local) == l && matches!(init.kind, E::New { .. }),
-                _ => false,
-            })
-        }
-        _ => false,
-    }
+/// Are the values of type `t` primitives (or nothing)?
+fn plain(cx: &Ctx, t: TyId) -> bool {
+    let core = cx.ty.opt_payload(t).unwrap_or(t);
+    matches!(
+        cx.ty.kind(core),
+        TyKind::Str
+            | TyKind::Bool
+            | TyKind::Float(_)
+            | TyKind::Int(_)
+            | TyKind::Literal(_)
+            | TyKind::Unit
+    )
 }
 
 /// The variable `e` reads.
@@ -314,12 +275,16 @@ impl Visit for Casts<'_, '_> {
             init: Some(init),
         } = &s.kind
         {
-            // A record literal.
-            if self.cx.view_record(init.ty).is_some() && made_there(init) {
-                self.fresh.insert((self.f, *local));
+            if self.cx.view_record(init.ty).is_some() {
+                let given = (s.span, self.source(init));
+                self.given.insert(Var::Local(self.f, *local), given);
             }
         }
         match &s.kind {
+            S::Return(Some(e)) => {
+                let of = self.source(e);
+                self.returned.entry(self.f).or_default().push(of);
+            }
             S::LetPat { init, .. } => self.once.extend(self.cast(init).map(|c| c.at)),
             S::Let {
                 local,
@@ -351,6 +316,7 @@ impl Visit for Casts<'_, '_> {
     }
 
     fn expr(&mut self, e: &Expr) {
+        self.note_shared(e);
         match &e.kind {
             E::Await(_) | E::Closure(_) => {
                 self.busy.insert(self.f);
@@ -359,8 +325,16 @@ impl Visit for Casts<'_, '_> {
                 self.busy.insert(self.f);
             }
             E::Field { base, .. } => {
-                if let E::Local(l, _) = &base.kind {
-                    self.fields.insert((self.f, *l, base.span));
+                let mut of = &**base;
+                while let E::UnwrapSome(x, _) = &of.kind {
+                    of = x;
+                }
+                self.bases.insert(of.span);
+                if let E::Local(l, _) = &of.kind {
+                    self.fields.insert((self.f, *l, of.span));
+                }
+                if !self.bases.contains(&e.span) && !plain(self.cx, e.ty) {
+                    self.parts.extend(self.part_of(base).map(|p| p.0));
                 }
             }
             E::Local(l, _) if !self.fields.contains(&(self.f, *l, e.span)) => {
@@ -369,12 +343,22 @@ impl Visit for Casts<'_, '_> {
             _ => {}
         }
         match &e.kind {
-            E::Field { base, .. } => self.once.extend(self.cast(base).map(|c| c.at)),
+            E::Field { base, .. } => {
+                let c = self.cast(base).map(|c| c.at);
+                self.once.extend(c);
+                self.read_casts.extend(c);
+            }
             E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
-                if let E::Local(l, _) = &place.kind {
-                    self.assigned.insert((self.f, *l));
+                match &place.kind {
+                    E::Local(l, _) => self.assigned.push(Var::Local(self.f, *l)),
+                    E::Global(d) => self.assigned.push(Var::Global(*d)),
+                    _ => {}
                 }
                 if let E::Field { base, .. } = &place.kind {
+                    let t = self.cx.ty.opt_payload(base.ty).unwrap_or(base.ty);
+                    if !self.wrote.contains(&t) {
+                        self.wrote.push(t);
+                    }
                     let at = place.span;
                     let write = |(to, below)| Write { to, below, at };
                     self.writes.extend(self.part_of(base).map(write));
@@ -403,7 +387,7 @@ impl Visit for Casts<'_, '_> {
                         .extend(args.first().filter(record).map(|a| RecordCall {
                             at: e.span,
                             f: self.f,
-                            of: variable(a),
+                            of: self.source(a),
                         }));
                 }
             }
@@ -432,8 +416,12 @@ impl Ctx<'_> {
         let found = self.find_record_casts();
         let late =
             |c: &&Cast| dynamic && found.held || at.iter().any(|&w| !found.over_before(self, w, c));
-        let looked: Vec<TyId> = found.all.iter().filter(late).map(|c| c.to).collect();
-        self.object_impls.views.looked.extend(looked);
+        let late: Vec<(Span, TyId)> = (found.all.iter().filter(late))
+            .map(|c| (c.at, c.to))
+            .collect();
+        let views = &mut self.object_impls.views;
+        views.looked.extend(late.iter().map(|c| c.1));
+        views.late = late.into_iter().map(|c| c.0).collect();
     }
 
     /// The pairs of a record and the object type the program casts it to, where the result is
@@ -463,6 +451,82 @@ impl Ctx<'_> {
             }
         }
         out
+    }
+
+    /// Are the values of a field of type `t` primitives, also of a union of them?
+    fn plain_field(&mut self, t: TyId) -> bool {
+        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let members = self.union_members(core).unwrap_or_else(|| vec![core]);
+        members.into_iter().all(|m| plain(self, m))
+    }
+
+    /// The casts that make a copy of a record where the program could tell it from the record, by
+    /// the span of the value cast.
+    fn told_record_copies(&mut self) -> Vec<Span> {
+        let found = self.find_record_casts();
+        let (all, once) = (found.all.clone(), found.once.clone());
+        let wrote = found.wrote.clone();
+        let read: FxHashSet<Span> = (all.iter().filter(|c| found.read_to_values(c)))
+            .map(|c| c.at)
+            .collect();
+        let views = &self.object_impls.views;
+        // Those noted (setters, generic code, through `any`), and those of what a record's entry
+        // holds, which are not.
+        let mut writes: Vec<_> = (views.writes.iter())
+            .map(|(at, name, _)| (*at, name.clone()))
+            .collect();
+        writes.extend(wrote.into_iter().map(|t| (Some(t), String::new())));
+        let mut out = vec![];
+        for c in all {
+            let views = &self.object_impls.views;
+            let told = views.late.contains(&c.at) || views.looked.contains(&c.to);
+            if views.accepted.contains(&(c.from, c.to)) {
+                continue;
+            }
+            // A field that is converted holds an object of its own in the copy.
+            let of = self.view_record(c.from);
+            let fields = self.view_fields(c.to).unwrap_or_default();
+            let converted = of.is_some_and(|v| {
+                fields.iter().any(|f| {
+                    !self.plain_field(f.1)
+                        && (self.dynamic(v).is_some() || !self.record_holds(v, f.1, true))
+                })
+            });
+            if once.contains(&c.at) && !converted {
+                continue;
+            }
+            // Followed no further than the variable it is given to.
+            if converted && !read.contains(&c.at) {
+                out.push(c.at);
+                continue;
+            }
+            let written = self.holds_written(c.to, &writes)
+                || converted && of.is_some_and(|v| self.holds_written(v, &writes));
+            if told || written {
+                out.push(c.at);
+            }
+        }
+        out
+    }
+
+    /// A cast of a record that is no view builds a copy from the entries, which takes what a program
+    /// that reads members of an `any` has; without it lowering stops the program there. Is that to
+    /// be had in the next round? Then each cast that makes a copy the program could tell stops
+    /// (`FnCx::stopped_record_cast`), as all of them do otherwise.
+    pub(crate) fn build_records(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
+        let views = &self.object_impls.views;
+        let built = views.built || !self.any.is_some_and(|a| a.members);
+        if !self.copies_checked || views.records.is_empty() || !built {
+            return false;
+        }
+        let mut told = self.told_record_copies();
+        told.retain(|at| !assumed.record_stopped.contains(at));
+        if assumed.records_built && told.is_empty() {
+            return false;
+        }
+        assumed.records_built = true;
+        assumed.record_stopped.extend(told);
+        true
     }
 
     /// Did this round find writes to a copy of a record a cast made, where no view works for it?
@@ -495,35 +559,63 @@ impl Ctx<'_> {
             cx: self,
             all: vec![],
             once: FxHashSet::default(),
-            f: DefId(0),
+            f: CONSTANTS,
             locals: FxHashMap::default(),
             globals: FxHashMap::default(),
             captured: FxHashMap::default(),
             writes: vec![],
             calls: vec![],
             loops: vec![],
-            fresh: FxHashSet::default(),
+            given: FxHashMap::default(),
+            shared: vec![],
+            receivers: FxHashSet::default(),
+            returned: FxHashMap::default(),
             held: false,
+            wrote: vec![],
             made: vec![],
-            // The function the constants' initializers are taken to be in.
-            busy: FxHashSet::from_iter([DefId(0)]),
-            assigned: FxHashSet::default(),
+            busy: FxHashSet::from_iter([CONSTANTS, FIELDS]),
+            assigned: vec![],
             whole: FxHashSet::default(),
+            bases: FxHashSet::default(),
+            read_casts: FxHashSet::default(),
+            parts: vec![],
             fields: FxHashSet::default(),
         };
         let own = |i: &usize| !std_def(self, DefId(*i as u32));
         for i in (0..self.defs.len()).filter(own) {
-            if let Some(Def::Global(g)) = &self.defs[i] {
-                let held = out.cast(&g.init).map(|c| (DefId(i as u32), c));
-                out.globals.extend(held);
-                visit::expr(&g.init, &mut out);
+            let d = DefId(i as u32);
+            let init = match (&self.defs[i], &self.info[i]) {
+                (Some(Def::Global(g)), _) => Some(&g.init),
+                (_, DefInfo::Global(g)) => g.init.as_ref(),
+                (_, DefInfo::Adt(a)) => {
+                    out.f = FIELDS;
+                    for e in a.fields.iter().filter_map(|f| f.default.as_ref()) {
+                        visit::expr(e, &mut out);
+                    }
+                    out.f = CONSTANTS;
+                    None
+                }
+                _ => None,
+            };
+            let Some(init) = init else {
+                continue;
+            };
+            out.globals.extend(out.cast(init).map(|c| (d, c)));
+            if self.view_record(init.ty).is_some() {
+                let given = (init.span, out.source(init));
+                out.given.insert(Var::Global(d), given);
             }
+            visit::expr(init, &mut out);
         }
         for i in (0..self.defs.len()).filter(own) {
             if let Some(Def::Fn(f)) = &self.defs[i] {
                 out.f = DefId(i as u32);
                 if f.is_generator {
                     out.busy.insert(out.f);
+                }
+                if let Some(e) = &f.body.block.value {
+                    let of = out.source(e);
+                    out.returned.entry(out.f).or_default().push(of);
                 }
                 visit::block(&f.body.block, &mut out);
             }

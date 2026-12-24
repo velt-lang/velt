@@ -85,6 +85,12 @@ pub(crate) struct Views {
     /// The writes a round before found that go to a copy of a record, by the span of the field
     /// written (`crate::record_cast_views`).
     pub lost: Vec<Span>,
+    /// The casts of a record the program may write to after, by the span of the value cast.
+    pub late: Vec<Span>,
+    /// What rounds before found of casts of records (`Ctx::build_records`): copies are built, but
+    /// for these.
+    pub built: bool,
+    pub stopped: Vec<Span>,
 }
 
 impl Views {
@@ -115,7 +121,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads, records, lost }
+    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads, records, lost, late, built, stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -171,6 +177,8 @@ impl Ctx<'_> {
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
         self.object_impls.views.lost = assumed.record_lost.clone();
+        self.object_impls.views.built = assumed.records_built;
+        self.object_impls.views.stopped = assumed.record_stopped.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;
@@ -354,8 +362,11 @@ impl FnCx<'_, '_> {
             self.cx.view_record(from).is_some()
         });
         if record {
-            // A copy is built from the entries, which lowering reads through the member slots.
-            self.cx.note_dyn_members(self.body_def);
+            // A copy is built from the entries, which lowering reads through the member slots
+            // (`Ctx::build_records`).
+            if self.cx.object_impls.views.built {
+                self.cx.note_dyn_members(self.body_def);
+            }
             if !self.cx.object_impls.views.records.contains(&core) {
                 self.cx.object_impls.views.records.push(core);
             }

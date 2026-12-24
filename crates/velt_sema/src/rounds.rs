@@ -141,6 +141,10 @@ pub(crate) fn run<'m>(
                 // Object literals that lost a field of a spread, which the program could see.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: left out fields", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0 && cx.build_records(&mut assumed.borrow_mut()) {
+                // Copies of records, known once views and writes are.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: copies of records", held, &seeds, last, &views);
             } else if object_views {
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;

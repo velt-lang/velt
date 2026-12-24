@@ -24,4 +24,30 @@ function make(n) {
 make(1);
 make(2);
 console.log(kept.map((k) => k.scale));
+// A record a function makes, one beside a function that writes to another, one in a module
+// constant that a function reads, and a converted field read down to a number.
+function parse(s) {
+    const r = {};
+    for (const kv of s.split(",")) {
+        const [k, v] = kv.split("=");
+        r[k] = Number(v);
+    }
+    return r;
+}
+const parsed = parse("scale=2,shift=3");
+const counts = {};
+function count(k) {
+    counts[k] = (counts[k] ?? 0) + 1;
+}
+count("a");
+const plain = { scale: 4 };
+const asOpts = plain;
+count("a");
+function use() {
+    return sum(asOpts, 3);
+}
+console.log(sum(parsed, 10), use(), Object.keys(counts));
+const nested = { a: { z: 1 } };
+const read = nested;
+console.log(read.a.z + (read.a.y ?? 1));
 export {};

@@ -200,4 +200,43 @@ console.log(yo.a);
     z["a"] = 14;
     console.log(o.a);
 }
+// A module constant that a function writes to, or reads after the record was written; records that
+// reach the cast through functions and stay written to by others.
+const held1 = { a: 1 };
+const held1o = held1;
+function setHeld() {
+    held1o.a = 5;
+}
+setHeld();
+held1["b"] = 6;
+function readHeld() {
+    return held1o.a + (held1o.b ?? 0);
+}
+console.log(held1["a"], readHeld(), held1o === held1);
+const leaked = [];
+function leak() {
+    const r = { a: 1 };
+    leaked.push(r);
+    return r;
+}
+const fromLeak = leak();
+leaked[0]["a"] = 9;
+let currentR = { a: 1 };
+const same = (r) => r;
+const fromSame = same(currentR);
+currentR["a"] = 8;
+class Store {
+    r = {};
+    set(k, v) {
+        this.r[k] = v;
+    }
+    get() {
+        return this.r;
+    }
+}
+const store = new Store();
+store.set("a", 2);
+const fromStore = store.get();
+store.set("a", 3);
+console.log(fromLeak.a, fromSame.a, fromStore.a);
 export {};
