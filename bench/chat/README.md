@@ -21,11 +21,16 @@ Build the servers and the load generator (from this directory; `velt` is a built
 `../../target/release/velt` with `VELT_STD=../../std`):
 
 ```sh
-velt build --release velt/server.velt -o .work/chat-velt
+VELT_NATIVE_FROM_SOURCE=1 velt build --release velt/server.velt -o .work/chat-velt
 (cd go && go build -o chat-go .)
 (cd node && npm ci)
 (cd load && cargo build --release)
 ```
+
+The `sqlite` package comes from [velt-lang/db](https://github.com/velt-lang/db) at the commit `package.velt` pins. An
+installed velt fetches it; for a `velt` that cargo built, `. bench/velt_cli.sh <that velt>` (from the
+repository's root) builds the command that does and names it in `VELT_CLI`. Its C sources build here
+with `VELT_NATIVE_FROM_SOURCE=1`, which the script sets too.
 
 Start one server on a port (`.work/chat-velt 8080`, `go/chat-go 8080`, `node node/server.js 8080`
 or `bun bun/server.ts 8080`), then:

@@ -156,8 +156,8 @@ The **runtime** is std: native programs have no Rust runtime since #2196 M5, onl
 `velt_support`'s archive (mimalloc, which std's heap hooks call, and the compiler helpers). The
 standard library does its own I/O (file system, sockets, timers, processes) on its executor's
 reactor (`std/lang/hooks/reactor_*.velt`). TLS (`std/net/tls`) and HTTP are
-written in Velt (`std/net/http`), and the database drivers are packages (`packages/sqlite`,
-`packages/postgres`, `packages/redis`). On native targets the executor that runs tasks, microtasks
+written in Velt (`std/net/http`), and the database drivers are packages in a repository
+of their own ([velt-lang/db](https://github.com/velt-lang/db)). On native targets the executor that runs tasks, microtasks
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
 call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
 own. WebAssembly has no runtime crate: its programs run on the same executor in Velt, on their one

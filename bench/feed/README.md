@@ -13,9 +13,14 @@ one vCPU serves, so CPU per request is the number that decides it.
 ```sh
 git clone https://github.com/arjaythedev/twelve-dollar-server-challenge challenge
 bash challenge/seed/make-seed.sh                     # feed.db and tokens.json; needs node, sqlite3
-velt build --release bench/feed/velt/server.velt -o feed-velt
+VELT_NATIVE_FROM_SOURCE=1 velt build --release bench/feed/velt/server.velt -o feed-velt
 bench/feed/measure.py --seed challenge/seed rust=<a Rust submission's binary> velt=./feed-velt
 ```
+
+The `sqlite` package comes from [velt-lang/db](https://github.com/velt-lang/db) at the commit `package.velt` pins. An
+installed velt fetches it; for a `velt` that cargo built, `. bench/velt_cli.sh <that velt>` (from the
+repository's root) builds the command that does and names it in `VELT_CLI`. Its C sources build here
+with `VELT_NATIVE_FROM_SOURCE=1`, which the script sets too.
 
 The Rust bar used so far is the challenge's `rust-axum-SvetlinZarev` submission (axum, rusqlite,
 per-thread read connections, a writer thread with group commit).

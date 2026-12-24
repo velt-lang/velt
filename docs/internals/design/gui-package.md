@@ -86,7 +86,7 @@ with `ForeignLoopWake.callback(gui_wake, null)`, a two-line C function in the pa
 | Size | ~200 KB per target | ~1.5-2 MB | smallest | (a)'s |
 | Rendering | GL/Vulkan contexts, or none (`GLFW_NO_API`) for WebGPU | GL/Vulkan/Metal, `SDL_Renderer` 2D, SDL_GPU | WebGPU on the native handle | WebGPU (wgpu-native's C API) on the window's native handle, later |
 
-**Recommendation: (c), starting with GLFW.** GLFW is small enough to vendor like `packages/sqlite`'s amalgamation, compiles with plain `zig cc` on every target, and its blocking wait plus thread-safe empty event is exactly the shape `ForeignLoop` was built for. SDL3 gives more (audio, gamepads, a 2D renderer) but is ~15x larger and needs a generated configuration per target; nothing in the first steps needs it. Native backends (AppKit through the Objective-C runtime's C API, Win32, Wayland) can replace GLFW per OS later without changing the Velt API, when live resize and modal loops matter.
+**Recommendation: (c), starting with GLFW.** GLFW is small enough to vendor like the `sqlite` package's amalgamation, compiles with plain `zig cc` on every target, and its blocking wait plus thread-safe empty event is exactly the shape `ForeignLoop` was built for. SDL3 gives more (audio, gamepads, a 2D renderer) but is ~15x larger and needs a generated configuration per target; nothing in the first steps needs it. Native backends (AppKit through the Objective-C runtime's C API, Win32, Wayland) can replace GLFW per OS later without changing the Velt API, when live resize and modal loops matter.
 
 Rendering is a later PR: WebGPU through wgpu-native's C API (`webgpu.h`, a prebuilt library per target, as the design's `system`/prebuilt path), surface from GLFW's native handle; or GLFW's GL context as a stopgap.
 

@@ -224,12 +224,12 @@ entries that are fixed already.
 
 ### 8. Libraries live outside std
 
-std is the core. Database drivers and the HTTP server are packages under `packages/`, written
-only on public std APIs, so that anyone could write them: `packages/sqlite` (the driver and the
-pure-Velt engine), `packages/postgres`, `packages/redis` and `packages/http-server` (HTTP/1.1,
-HTTP/2, TLS; `serve` with web-standard handlers, and a WebSocket server). Each has `src/lib.velt`
+std is the core. The HTTP server (`packages/http-server`: HTTP/1.1, HTTP/2, TLS; `serve` with
+web-standard handlers, and a WebSocket server) is a package under `packages/`, and the database
+drivers (`sqlite`, `postgres`, `redis`) are packages in [velt-lang/db](https://github.com/velt-lang/db), all written only on
+public std APIs, so that anyone could write them. Each has `src/lib.velt`
 (its API, named re-exports), `tests/`, a `README.md`, and `native/` and `docs/` where it needs
-them; `crates/veltc/tests/packages.rs` runs `velt test` in every package. What the drivers and the
+them; `crates/veltc/tests/packages.rs` runs `velt test` in every package here. What the drivers and the
 server need from std is public API: `velt/db` decodes rows and binds parameters, `velt/net/http`
 has the server-side parts of `Request` and `Response`, `velt/net/http/h2` the HTTP/2 framing, and
 `velt/dev` the graceful stop on reload.

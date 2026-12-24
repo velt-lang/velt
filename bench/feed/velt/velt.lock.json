@@ -1,7 +1,10 @@
 {
   "version": 1,
   "allowNative": [
-    "sqlite"
+    {
+      "name": "sqlite",
+      "git": "https://github.com/velt-lang/db"
+    }
   ],
   "packages": [
     {
@@ -12,7 +15,8 @@
     {
       "name": "sqlite",
       "version": "0.2.0",
-      "source": "path+../../../packages/sqlite"
+      "source": "git+https://github.com/velt-lang/db?rev=f03725b79f5d1dd15efcab75d0b33217c9c4ed2f&path=packages/sqlite&sparse=1#f03725b79f5d1dd15efcab75d0b33217c9c4ed2f",
+      "checksum": "sha256:85c5cbfa93981257e389af03ba83cee4d14aa027ec1bd0609552796e3df0ef10"
     }
   ]
 }

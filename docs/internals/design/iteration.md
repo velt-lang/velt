@@ -372,9 +372,9 @@ caller (section 4): no allocation per item, the same runtime calls as the pull l
 | `FileReader` (`std/fs/file_reader.velt`) | `async *lines(): AsyncGenerator<string, IoError>` | remaining lines | `IoError` |
 | `velt/process` (`std/process/stdin.velt`) | `export async function* lines()` | remaining lines of stdin | `IoError` |
 | `WebSocket` (`std/net/websocket/socket.velt`) | `implements AsyncIterable<WsMessage, IoError>` | messages until the peer closed | `IoError` |
-| `RedisSubscriber` (`packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
+| `RedisSubscriber` (velt-lang/db, `packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
 | `Ticker` (`std/time/ticker.velt`) | `implements AsyncIterable<i64>` | tick numbers 1, 2, … until stopped | `never` |
-| `CopyReader` (`packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
+| `CopyReader` (velt-lang/db, `packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
 
 `FileReader` and stdin have a `lines()` method rather than being iterable themselves: a reader
 also reads bytes and chunks, so the line view is named, like Node's `filehandle.readLines()`.

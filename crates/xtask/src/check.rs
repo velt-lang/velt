@@ -248,8 +248,6 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
             None => None,
         };
         if goldens {
-            let mut bundles = crate::zig::bundle_builds(root, plan).into_iter();
-            bundles.try_for_each(|(name, mut build)| gate.step(&name, &mut build))?;
             let test = archived(&manifest, |m| m.test.clone(), "golden")?;
             let golden = || golden_test(root, &ws, test.as_deref());
             let mut goldens = golden();

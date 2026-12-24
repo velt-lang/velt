@@ -46,7 +46,7 @@ slow-timeout = { period = "60s", terminate-after = 20 }
 [profile.queue.junit]
 path = "junit.xml"
 
-# The nightly's whole gate (`VELT_NEXTEST_PROFILE=nightly`, nightly.yml's `gate-with-services`):
+# The nightly's whole gate (`VELT_NEXTEST_PROFILE=nightly`, nightly.yml's `gate`):
 # the `ci` profile, with longer bounds for the tests its settings make slowest (overrides below).
 # There one runner runs half of every test, with every golden described for the debugger
 # (VELT_DEBUG_VARS=all), and the wasm32-wasip1 golden shards took 19 to 25 minutes (2026-12-15
@@ -99,7 +99,7 @@ test-group = "end-to-end"
 filter = """
 test(/^prefixes_never_panic_/) \
 | test(=examples_compile_and_run) | test(=random_programs_match_interpreter) | binary(reload) \
-| test(/^std_modules_pass_their_tests_shard_/) | (binary(packages) & test(=debug::sqlite)) \
+| test(/^std_modules_pass_their_tests_shard_/) \
 | test(/^corpus_is_idempotent_and_preserves_ast_and_comments_/)\
 """
 priority = 90
