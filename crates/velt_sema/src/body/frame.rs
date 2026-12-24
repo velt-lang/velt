@@ -184,7 +184,13 @@ pub(crate) struct Frame {
     /// Locals TypeScript types `V` that may hold `undefined`: one declared without a type from
     /// an open record's read (`const e = r[k]`), and a parameter whose `any` default may be
     /// `undefined` (#2666). Each read is a record read (`record_reads`) of this `V`.
-    pub trusted_locals: FxHashMap<LocalId, TyId>,
+    /// With `true`, one declared from a conditional (`lazy_reads`).
+    pub trusted_locals: FxHashMap<LocalId, (TyId, bool)>,
+    /// Conditionals with an arm that reads an open record (`c ? r[k] : d`), with the type
+    /// TypeScript gives them, and each read of a local declared from one. They are a `T |
+    /// undefined` to every rule that takes one, and a `T` where nothing else would do
+    /// (`lazy_value_as`).
+    pub lazy_reads: FxHashMap<velt_common::Span, TyId>,
     /// Checking a compound assignment or an update (`x.a += 1`, `x.a++`), which reads its
     /// target before it writes it (`field_access`).
     pub update_target: bool,
@@ -465,6 +471,7 @@ impl Frame {
             assign_hint: None,
             record_reads: Default::default(),
             trusted_locals: Default::default(),
+            lazy_reads: Default::default(),
             update_target: false,
             write_target: false,
             readonly_exempt: None,

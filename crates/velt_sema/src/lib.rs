@@ -180,6 +180,7 @@ mod program;
 mod promise_copies;
 pub mod property_order;
 mod readonly;
+mod record_interfaces;
 mod record_keys;
 pub mod record_traps;
 mod recursive_aliases;

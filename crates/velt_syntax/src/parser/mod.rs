@@ -29,7 +29,7 @@ mod jsx;
 mod members;
 mod namespaces;
 mod num_arrays;
-mod optional_types;
+pub(crate) mod optional_types;
 mod param_patterns;
 mod param_props;
 mod paren_match;
