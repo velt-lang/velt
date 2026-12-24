@@ -155,6 +155,7 @@ mod keep_pretest;
 mod known_calls;
 mod lent_read;
 mod lent_variant;
+mod loop_cells;
 mod loop_element;
 mod lower_profile;
 mod moved_args;
@@ -243,6 +244,7 @@ mod ret_abi;
 mod rt;
 mod rw_calls;
 mod same;
+mod saturated_int;
 mod scalar_ty;
 mod sequence;
 mod set_identity;
@@ -596,6 +598,8 @@ struct FnLower<'c, 'h> {
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
+    /// The `for (let …)` loops around the code (loop_cells.rs).
+    for_heads: Vec<velt_sema::for_head::ForHead>,
     /// The object the target being formed again lies in, read before the right-hand side, by the
     /// address of its HIR expression (assign_target.rs `place_after`).
     pinned_base: Option<(usize, Place)>,
