@@ -275,7 +275,8 @@ fn seen_as(cx: &mut Ctx, t: TyId, all: &[(TyId, TyId)], back: bool) -> Vec<TyId>
 /// (`source`) tell the copy from the source? It shows the fields the copy left out, also where
 /// nothing uses the source again (`Copy::fresh`), or the source has a field its type doesn't name
 /// and the copy's does. Where something uses it, a write of a copied field misses the other
-/// object, and an identity test takes two copies of it for two objects.
+/// object, one of a field only the copy has room for is missing where the source is shown, and an
+/// identity test takes two copies of it for two objects.
 fn told_through(cx: &mut Ctx, c: &Copy, (types, source): (&[TyId], &[TyId]), uses: &Uses) -> bool {
     if shows_lost(cx, c, types, uses.looks) {
         return true;
@@ -287,7 +288,8 @@ fn told_through(cx: &mut Ctx, c: &Copy, (types, source): (&[TyId], &[TyId]), use
         && (types
             .iter()
             .any(|&t| compared_as(cx, t, uses.looks).is_some())
-            || written_through(cx, c, (types, source), uses).is_some())
+            || written_through(cx, c, (types, source), uses).is_some()
+            || added_through(cx, c, (types, source), uses).is_some())
 }
 
 /// Do the views of `c`'s objects (`types`) show that it left fields out?
@@ -305,18 +307,16 @@ fn tells<'c>(
     uses: &Uses<'_, 'c>,
 ) -> Option<Why<'c>> {
     if !derived::lost_fields(cx, c).is_empty() {
-        for &(x, at, how) in uses.looks.seen {
-            let shows = matches!(how, Seen::Printed | Seen::Serialized | Seen::Keys);
-            let x_itself = cx.ty.core(x).unwrap_or(x);
-            if shows && types.iter().any(|&t| related(cx, x_itself, t)) {
-                return Some(Why::Seen(x, at, how));
-            }
+        if let Some((x, at, how)) = shown_itself(cx, types, uses.looks) {
+            return Some(Why::Seen(x, at, how));
         }
     }
     if c.fresh {
         return None;
     }
-    if let Some(w) = written_through(cx, c, (types, source), uses) {
+    let write = written_through(cx, c, (types, source), uses)
+        .or_else(|| added_through(cx, c, (types, source), uses));
+    if let Some(w) = write {
         return Some(Why::Write(w));
     }
     let look = types.iter().find_map(|&t| compared_as(cx, t, uses.looks));
@@ -332,6 +332,15 @@ fn compared_as(cx: &mut Ctx, t: TyId, looks: &Dynamic) -> Option<(TyId, Span, Se
         .find(|&(x, _, how)| matches!(how, Seen::Identity | Seen::Key) && hit(cx, x))
 }
 
+/// Where the program prints, serializes or lists the keys of a value of one of `types`.
+fn shown_itself(cx: &mut Ctx, types: &[TyId], looks: &Dynamic) -> Option<(TyId, Span, Seen)> {
+    (looks.seen.iter().copied()).find(|&(x, _, how)| {
+        let x = cx.ty.core(x).unwrap_or(x);
+        matches!(how, Seen::Printed | Seen::Serialized | Seen::Keys)
+            && types.iter().any(|&t| related(cx, x, t))
+    })
+}
+
 /// A write of a field of `c` that the other object would miss: of a type its objects (`types`) or
 /// its source's (`source`) are seen as, or through `any`, where one of those is made an `any`.
 fn written_through<'c>(
@@ -341,16 +350,41 @@ fn written_through<'c>(
     uses: &Uses<'_, 'c>,
 ) -> Option<&'c Write> {
     let seen_as: Vec<TyId> = types.iter().chain(source).copied().collect();
+    let named = |w: &Write| w.name.is_empty() || c.fields.contains(&w.name);
+    write_of(cx, &named, &seen_as, uses)
+}
+
+/// A write, through a type the objects of `c` are seen as (`types`), of a field the source doesn't
+/// have, where the program shows the source: Node lists the field there too.
+fn added_through<'c>(
+    cx: &mut Ctx,
+    c: &Copy,
+    (types, source): (&[TyId], &[TyId]),
+    uses: &Uses<'_, 'c>,
+) -> Option<&'c Write> {
+    let sources: Vec<TyId> = source.iter().copied().chain([c.from]).collect();
+    shown_itself(cx, &sources, uses.looks)?;
+    write_of(cx, &|w| c.absent.contains(&w.name), types, uses)
+}
+
+/// A write that is `named` one asked for, of one of `types` or through `any`, where a value of one
+/// of them is made an `any`.
+fn write_of<'c>(
+    cx: &mut Ctx,
+    named: &dyn Fn(&Write) -> bool,
+    types: &[TyId],
+    uses: &Uses<'_, 'c>,
+) -> Option<&'c Write> {
     let mut any: Option<bool> = None;
     uses.writes.iter().find(|w| {
-        (w.name.is_empty() || c.fields.contains(&w.name))
+        named(w)
             && match w.ty {
-                Some(x) => !w.dynamic && seen_as.iter().any(|&t| related(cx, x, t)),
+                Some(x) => !w.dynamic && types.iter().any(|&t| related(cx, x, t)),
                 None if !w.dynamic => false,
                 None => *any.get_or_insert_with(|| {
                     (uses.looks.seen.iter()).any(|&(x, _, how)| {
                         matches!(how, Seen::Dynamic(_))
-                            && seen_as.iter().any(|&t| uses.looks.holds(cx, x, t))
+                            && types.iter().any(|&t| uses.looks.holds(cx, x, t))
                     })
                 }),
             }
