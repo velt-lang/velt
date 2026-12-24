@@ -40,7 +40,10 @@ export function parseYank(args: string[]): YankArgs throws UsageError {
 export async function yankCommand(args: YankArgs): Promise<void> throws VpmError {
   const loc = currentRegistry();
   await yank(loc, args.name, args.version, !args.undo);
-  status(args.undo ? "Unyanked" : "Yanked", `\`${args.name}\` ${args.version} (${loc.describe()})`);
+  status(
+    args.undo ? "Unyanked" : "Yanked",
+    `\`${args.name}\` ${args.version} (${loc.forName(args.name).describe()})`,
+  );
 }
 
 /** `velt owner`: `user` is null for `list`. */
@@ -64,7 +67,7 @@ export function parseOwner(args: string[]): OwnerArgs throws UsageError {
 }
 
 export async function ownerCommand(args: OwnerArgs): Promise<void> throws VpmError {
-  const loc = currentRegistry();
+  const loc = currentRegistry().forName(args.pkg);
   if (loc.remote == null) {
     throw new VpmError(
       `packages have owners only on a registry server; \`${loc.describe()}\` is a local registry (set \`registry\` in package.velt or $VELT_REGISTRY to a URL)`,
