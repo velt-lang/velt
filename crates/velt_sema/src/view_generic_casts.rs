@@ -112,8 +112,9 @@ impl Ctx<'_> {
 
     /// The pairs of `sources` and the members of the unions the program casts dynamic values to
     /// (`Views::members`) whose copy it could tell from the object: by a write to either or to an
-    /// object within, or by a look at the member ([`Self::looked_at`]). A program that only reads
-    /// the member's fields copies it, which costs less.
+    /// object within, by a look at the member ([`Self::looked_at`]), or by code of the object's own
+    /// ([`Self::runs_own_code`]). A program that only reads the fields of plain objects copies
+    /// them, which costs less.
     pub(crate) fn member_pairs(&mut self, sources: &[TyId]) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
         if views.members.is_empty() {
@@ -128,14 +129,27 @@ impl Ctx<'_> {
             if self.declared_by_std(t) {
                 continue;
             }
-            let told = looked.contains(&t) || self.holds_written(t, &writes);
+            let told =
+                looked.contains(&t) || self.runs_own_code(t) || self.holds_written(t, &writes);
             for &s in sources {
-                if s != t && (told || self.holds_written(s, &writes)) {
+                if s != t && (told || self.runs_own_code(s) || self.holds_written(s, &writes)) {
                     out.push((s, t));
                 }
             }
         }
         out
+    }
+
+    /// Has an object of type `t`, or one within it, code of its own: a class instance's methods and
+    /// accessors, a literal's accessors, a function in a field? What it writes through `this`, and
+    /// what an accessor answers, a copy doesn't show.
+    fn runs_own_code(&mut self, t: TyId) -> bool {
+        let mut is = |cx: &mut Ctx, x: TyId| {
+            cx.literal_struct(x)
+                || cx.class_of(x).is_some()
+                || matches!(cx.ty.kind(x), TyKind::FnPtr { .. } | TyKind::Closure(_))
+        };
+        holds_by(self, t, &mut is, &mut FxHashSet::default())
     }
 
     /// Does the program look at a value that may hold an object of type `t` other than by reading
