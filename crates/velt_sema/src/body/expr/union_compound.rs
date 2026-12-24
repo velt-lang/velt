@@ -28,7 +28,7 @@ impl FnCx<'_, '_> {
         hir_binop(op)?;
         let (token, cur) = match self.narrowed_target(place, target) {
             Some((token, cur)) => (Some(token), cur.ty),
-            None if op == ast::BinaryOp::Add && self.missing_text(place, target) => {
+            None if op == ast::BinaryOp::Add && self.may_miss_text(place, target) => {
                 (self.target_token(place, target), self.cx.ty.str_)
             }
             None => return None,
@@ -62,7 +62,8 @@ impl FnCx<'_, '_> {
         Some(self.mk(kind, unit, span))
     }
 
-    /// `target++` / `--target` (`place`) when it is narrowed here to a number, else `None`.
+    /// `target++` / `--target` (`place`) when it is narrowed here to a number, or an error where
+    /// its type isn't known yet (`untyped_update`), else `None`.
     pub(super) fn narrowed_update(
         &mut self,
         place: &hir::Expr,
@@ -71,6 +72,9 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> Option<hir::Expr> {
+        if self.untyped_update(place, span) {
+            return Some(self.error_expr(span));
+        }
         let (_, old) = self.narrowed_target(place, target)?;
         if !self.cx.ty.is_numeric(old.ty) {
             return None;
@@ -134,7 +138,7 @@ impl FnCx<'_, '_> {
     /// Is `target`, to which `+=` appends, a variable or field path of type `string | null` or
     /// `string | undefined`? A string appended to `null` gives `"nullz"`; `x + v` says whether `v`
     /// can be.
-    fn missing_text(&mut self, place: &hir::Expr, target: &ast::Expr) -> bool {
+    fn may_miss_text(&mut self, place: &hir::Expr, target: &ast::Expr) -> bool {
         matches!(place.kind, H::Local(..) | H::Global(_) | H::Field { .. })
             && is_path(target)
             && self.cx.ty.core(place.ty) == Some(self.cx.ty.str_)

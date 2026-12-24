@@ -45,6 +45,8 @@ pub(crate) struct Frame {
     /// annotation: as in TypeScript, the value its body or a `return` gives is evaluated and
     /// dropped (`(s: string) => void` takes `(s) => out.push(s)` whatever `push` returns).
     pub discards_value: bool,
+    /// The body has a `return` statement of its own.
+    pub has_return: bool,
     /// An arrow without a written result type asserted to a function type (`(() => …) as F`):
     /// a returned `any` / `unknown` converts to the result, checked (`returns::returned`).
     pub asserted_ret: bool,
@@ -93,6 +95,8 @@ pub(crate) struct Frame {
     /// The innermost `try` with a `catch` is one whose calls through `any` throw nothing
     /// (`throws::any_call_fns`).
     pub any_try_off: bool,
+    /// A call in that `try` throws nothing for that (`throws::any_missed`).
+    pub any_off_seen: bool,
     /// Body of a closure whose error type is written or expected (not inferred): a proxy's
     /// errors from a call `o.m(args)` through `any` in it are not what it throws (`proxy.rs`,
     /// `proxy_errors_carried`).
@@ -239,6 +243,9 @@ pub(crate) struct Frame {
     /// The `catch` variables that are an `any`, in a program whose calls through `any` throw
     /// (`throws::any_calls`): without those the variable may have a type its uses rely on.
     pub any_caught: Vec<LocalId>,
+    /// The `catch` variables whose type holds a `TypeError` for the errors of Velt's own checks
+    /// alone (`expr::catch_any`): thrown again, it is none of the function's errors.
+    pub fault_catch: Vec<LocalId>,
     /// The temporaries of optional chains on an `any` (`o.m?.()`), with how a `TypeError`
     /// names the value each holds (`o.m`; dynamic_member.rs `callee_text`).
     pub chain_texts: Vec<(LocalId, String)>,
@@ -254,7 +261,7 @@ pub(crate) struct Frame {
     /// Conversions out of a dynamic value that may fail with a `TypeError` (`AnyTo`), in user
     /// modules: a runtime fault a `catch` of the same function takes (#4712), as `frozen_faults`.
     pub cast_faults: u32,
-    /// How many members and elements were read through `any` (`catch_any`).
+    /// How many members and elements were read or written through `any` (`catch_any`).
     pub any_reads: u32,
     pub uncaught: Vec<ThrowSrc>,
     /// An `any` converted to an integer type here keeps its number or stops, as a write through
@@ -402,6 +409,7 @@ impl Frame {
             captures: vec![],
             escaping: false,
             discards_value: false,
+            has_return: false,
             asserted_ret: false,
             never_end: false,
             never_ctx: false,
@@ -416,6 +424,7 @@ impl Frame {
             try_kept: vec![],
             any_calls_kept: false,
             any_try_off: false,
+            any_off_seen: false,
             err_fixed: false,
             proxy_call_srcs: vec![],
             proxy_kept: false,
@@ -464,6 +473,7 @@ impl Frame {
             tries: vec![],
             caught: vec![],
             any_caught: vec![],
+            fault_catch: vec![],
             chain_texts: vec![],
             any_calls: 0,
             frozen_faults: 0,

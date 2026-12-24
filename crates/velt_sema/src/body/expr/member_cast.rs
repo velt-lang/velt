@@ -143,9 +143,17 @@ impl FnCx<'_, '_> {
         let inner = self.bound_operand(inner);
         // An integer from the standard library made a number (`xs.length as usize`,
         // `s.charCodeAt(i) as i64`) converts from the integer itself: the same value, since
-        // such numbers are below 2^53, without a round trip through `f64`.
+        // such numbers are below 2^53, without a round trip through `f64`. Not to a type that
+        // doesn't hold them all (`xs.length as u8`): the number saturates, as it does through a
+        // name, where the integer would wrap. One converted to another type before
+        // (`(xs.length as u8) as i32`) keeps that conversion.
+        let number = inner.ty == self.cx.ty.f64;
         let inner = match inner.kind {
-            H::Cast(x) if self.cx.ty.is_int(target) && self.is_std_api_value(&x) => *x,
+            H::Cast(x)
+                if number && self.is_std_api_value(&x) && self.std_int_fits(x.ty, target) =>
+            {
+                *x
+            }
             kind => hir::Expr { kind, ..inner },
         };
         let src = inner.ty;
@@ -295,7 +303,15 @@ impl FnCx<'_, '_> {
             self.flow_into(&inner, site);
         }
         let outer = self.set_target(site);
-        let asserted = kept.map_or_else(|| self.assert_value(inner, target, span), Ok);
+        // `s as Named` of an interface `Named` extends goes first: a view of it, which it could be
+        // in a program with proxies, gives the objects made as an `s` no implementation of
+        // `Named`. Not in `assert_value`, which `nothing_assertion` asks about a value without
+        // its `undefined`: `(x as Shape | undefined) as Named` is refused.
+        let asserted = match kept {
+            Some(h) => Ok(h),
+            None => (self.extending_iface_cast(inner, target, span))
+                .or_else(|h| self.assert_value(h, target, span)),
+        };
         self.set_target(outer);
         let h = match asserted {
             Ok(h) => h,
@@ -394,6 +410,7 @@ impl FnCx<'_, '_> {
             .or_else(|h| self.generic_assertion(h, target))
             .or_else(|h| self.comparable_cast(h, target, span))
             .or_else(|h| self.generic_fixed_assertion(h, target))
+            .or_else(|h| self.base_class_value_cast(h, target, span))
             .or_else(|h| self.nothing_assertion(h, target, span))
     }
 

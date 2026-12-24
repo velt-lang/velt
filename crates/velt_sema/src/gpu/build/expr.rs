@@ -255,6 +255,11 @@ impl Builder<'_, '_> {
             if let Some(l) = self.value(x).and_then(|v| v.to(ty)) {
                 return self.lit(l, e.span);
             }
+            if ty == Ty::F32 {
+                if let Some(v) = self.math_cast(x, e.span) {
+                    return v;
+                }
+            }
             // As an `i32` a `number` from 2^31 on is the largest one, and a `u32` below 0. No buffer
             // has 2^30 elements of 4 bytes, so `i + 2^30` stays under it.
             let run = self.wide_run(x);
