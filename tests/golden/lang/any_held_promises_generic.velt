@@ -1,0 +1,60 @@
+// check: no leaks
+// A cast to a type with a promise of a type parameter in it, beside a promise that rejects held as
+// `any`: it gives the object itself, and the promise rejects as it does (#5937).
+type Box1<T> = { p: Promise<T>; n: number };
+
+async function bad(): Promise<string> {
+  throw new Error("no");
+}
+
+async function good<T>(v: T): Promise<T> {
+  await null;
+  return v;
+}
+
+function open<T>(x: any): Box1<T> {
+  return x as Box1<T>;
+}
+
+async function get<T>(x: any): Promise<T> {
+  const b = x as { p: Promise<T>; n: number };
+  b.n++;
+  return await b.p;
+}
+
+async function all<T>(xs: any): Promise<T[]> {
+  const out: T[] = [];
+  for (const x of xs as Promise<T>[]) {
+    out.push(await x);
+  }
+  return out;
+}
+
+async function main(): Promise<void> {
+  const r: any = { p: bad(), n: 1 };
+  try {
+    await open<string>(r).p;
+  } catch (e) {
+    console.log("open", (e as Error).message);
+  }
+  const g: any = { p: good("s"), n: 1 };
+  const o = open<string>(g);
+  o.n = 7;
+  console.log(g.n, await o.p);
+  console.log(await get<string>(g), g.n);
+  const h: any = { p: good(5), n: 1 };
+  console.log(await get<number>(h), h.n);
+  try {
+    await get<string>({ p: bad(), n: 1 });
+  } catch (e) {
+    console.log("get", (e as Error).message);
+  }
+  console.log(await all<number>([good(1), good(2)]));
+  try {
+    await all<string>([bad()]);
+  } catch (e) {
+    console.log("all", (e as Error).message);
+  }
+}
+
+main();

@@ -235,8 +235,9 @@ impl FnCx<'_, '_> {
 
     /// The callback `h` as a function taking `params` (what the promise passes it): one whose
     /// parameters are wider (`(v: any) => …` for a `Promise<number>`) is wrapped so each
-    /// argument converts (`fn_widen`). `None` after reporting a parameter the value doesn't
-    /// convert to, or more parameters than are passed. One taking fewer is passed as it is.
+    /// argument converts (`fn_widen`), and so is one taking fewer, as it is called with all of
+    /// them. `None` after reporting a parameter the value doesn't convert to, or more parameters
+    /// than are passed.
     fn callback_takes(&mut self, h: hir::Expr, params: &[TyId]) -> Option<hir::Expr> {
         let TyKind::FnPtr {
             params: own,
@@ -247,9 +248,9 @@ impl FnCx<'_, '_> {
         else {
             return Some(h);
         };
-        // Fewer parameters are fine (the value is not read); more that must be passed, or a
-        // rest parameter, are a mismatch (no argument would be there), as for any callback.
-        if (!rest && own.len() < params.len()) || (!rest && own == params) {
+        // More parameters that must be passed, or a rest parameter, are a mismatch (no argument
+        // would be there), as for any callback.
+        if !rest && own == params {
             return Some(h);
         }
         let exp = self.cx.ty.intern(TyKind::FnPtr {
@@ -258,7 +259,7 @@ impl FnCx<'_, '_> {
             throws,
             rest,
         });
-        match self.try_coerce(h, exp) {
+        match (self.try_coerce(h, exp)).or_else(|h| self.adapt_fn(h, exp)) {
             Ok(h) => Some(h),
             Err(h) => {
                 self.report_mismatch(exp, &h);
