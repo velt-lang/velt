@@ -63,6 +63,8 @@ export { Texture2D } from "velt/gpu/texture_2d";
 /** An image a `@gpu` function writes. */
 export { WritableTexture2D } from "velt/gpu/writable_texture_2d";
 export type { Sampler } from "velt/gpu/sampler";
+/** An image of what is all around, read by a direction. */
+export { TextureCube } from "velt/gpu/texture_cube";
 /** Images of depths a `@gpu` function reads and compares with, as for shadows, and how it does. */
 export { DepthTexture2D } from "velt/gpu/depth_texture_2d";
 export { DepthTextureMultisampled2D } from "velt/gpu/depth_texture_multisampled_2d";
