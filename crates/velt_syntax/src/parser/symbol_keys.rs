@@ -42,7 +42,7 @@ impl<'a> Parser<'a> {
 
     /// The number of tokens of `[Symbol.<name>]` (or `[globalThis.Symbol.<name>]`) starting `n`
     /// tokens after the cursor, or 0.
-    fn well_known_key_len(&mut self, n: usize) -> usize {
+    pub(super) fn well_known_key_len(&mut self, n: usize) -> usize {
         if self.nth(n) != Tok::LBracket {
             return 0;
         }

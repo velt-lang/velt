@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use velt_common::std_modules;
 
+use super::packages::Classified;
 use super::spec::ModuleRef;
 
 /// Answers "where is dependency `name` of the package containing `importer`?" (implemented by
@@ -15,6 +16,21 @@ use super::spec::ModuleRef;
 pub trait PackageResolver {
     /// Root directory of dependency `name`, or an error message (`not a dependency`).
     fn dependency_root(&self, importer: &Path, name: &str) -> Result<PathBuf, String>;
+
+    /// The dependency of the package containing `importer` that the import `spec` is of: the one
+    /// with the longest name that is `spec` or its first segments.
+    fn declared(&self, importer: &Path, spec: &str) -> Option<String> {
+        vpm::manifest::prefixes(spec)
+            .find(|name| self.dependency_root(importer, name).is_ok())
+            .map(str::to_string)
+    }
+
+    /// The other package of the program that has a module path of the dependency `name`'s
+    /// ([`vpm::PackageGraph::clash`]).
+    fn clash(&self, importer: &Path, name: &str) -> Option<vpm::graph::Clash> {
+        let _ = (importer, name);
+        None
+    }
 
     /// The module path (no source extension) a `paths` alias of the package containing
     /// `importer` maps `spec` to, if one matches.
@@ -53,6 +69,14 @@ pub trait PackageResolver {
 impl PackageResolver for vpm::PackageGraph {
     fn dependency_root(&self, importer: &Path, name: &str) -> Result<PathBuf, String> {
         vpm::PackageGraph::dependency_root(self, importer, name)
+    }
+
+    fn declared(&self, importer: &Path, spec: &str) -> Option<String> {
+        vpm::PackageGraph::declared(self, importer, spec)
+    }
+
+    fn clash(&self, importer: &Path, name: &str) -> Option<vpm::graph::Clash> {
+        vpm::PackageGraph::clash(self, importer, name)
     }
 
     fn path_alias(&self, importer: &Path, spec: &str) -> Option<PathBuf> {
@@ -219,11 +243,10 @@ pub(crate) fn target(
             })
         }
         ModuleRef::Package { name, sub } => {
-            let root = match packages {
-                Some(p) => p
-                    .dependency_root(importer, &name)
-                    .map_err(|e| (e, vec![]))?,
-                None => return Err((vpm::graph::not_a_dependency(&name), vec![])),
+            let root = packages.and_then(|p| p.dependency_root(importer, &name).ok());
+            let Some(root) = root else {
+                let spec = sub.map_or(name.clone(), |s| format!("{name}/{s}"));
+                return Err((vpm::graph::not_provided(&spec), vec![]));
             };
             let src = root.join(vpm::manifest::SRC_DIR);
             let (candidates, canonical) = match &sub {
@@ -309,19 +332,19 @@ pub(super) fn relative_files(file: PathBuf) -> Vec<Vec<PathBuf>> {
 }
 
 /// The npm package module bare specifier `spec` names ([`vpm::npm`]), unless the importing
-/// package has a Velt dependency of that name (which wins) or `spec` is not bare
-/// (`classified`: what [`resolve_spec`] made of it). `None`: no npm package of that name.
+/// package has a Velt dependency it is of (which wins) or `spec` is not bare
+/// (`classified`: what [`super::packages::classify`] made of it). `None`: no npm package of that
+/// name.
 pub(super) fn npm_module(
     npm: &mut vpm::npm::NpmResolver,
     packages: Option<&dyn PackageResolver>,
     importer: &Path,
     spec: &str,
-    classified: &Result<ModuleRef, String>,
+    classified: &Classified,
 ) -> Option<Result<PathBuf, vpm::npm::NpmError>> {
-    let bare = match classified {
-        Ok(ModuleRef::Package { name, .. }) => {
-            packages.is_none_or(|p| p.dependency_root(importer, name).is_err())
-        }
+    let bare = match &classified.module {
+        _ if classified.declared => false,
+        Ok(ModuleRef::Package { .. }) => true,
         Ok(_) => false,
         Err(_) => {
             spec != "std"
@@ -407,7 +430,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             err.0,
-            "package `json` is not a dependency (add it with `velt add json`)"
+            "package `json` is not a dependency, and no npm package of that name was found (add it with `velt add json`, or install it into `node_modules`)"
         );
     }
 }

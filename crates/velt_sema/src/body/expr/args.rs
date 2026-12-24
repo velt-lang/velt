@@ -130,14 +130,14 @@ impl FnCx<'_, '_> {
             }
             None => args,
         };
-        // Trailing `void` parameters may be left out, as in TS: `resolve()` for a
-        // `Promise<void>`'s `resolve: (value: void) => void`.
+        // Trailing `void` parameters may be left out, as in TS (a `Promise<void>`'s `resolve()`).
         let min = c
             .params
             .iter()
             .rposition(|p| p.default.is_none() && p.ty != self.cx.ty.unit)
             .map_or(0, |i| i + 1);
         if args.len() < min || args.len() > c.params.len() {
+            self.cx.ask_left_out(c.params.len(), args.len());
             self.arg_count_error(&c.what, min, c.params.len(), args.len(), span);
             self.check_args_loose(args);
             return self.failed_call(c, &slots);
@@ -219,9 +219,8 @@ impl FnCx<'_, '_> {
             Some((self.cx.ty.param(k as u32), t, s))
         });
         let typed: Vec<super::constraints::ArgSite> = typed.collect();
-        let sites: Vec<super::constraints::ArgSite> = (typed.into_iter())
-            .chain((c.params.iter().zip(&checked)).map(|(p, h)| (p.ty, h.ty, h.span)))
-            .collect();
+        let sites: Vec<_> = (typed.into_iter().chain(arg_sites)).collect();
+        self.note_open_fns(c, &checked);
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
