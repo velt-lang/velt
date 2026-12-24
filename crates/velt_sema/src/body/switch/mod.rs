@@ -222,7 +222,7 @@ impl FnCx<'_, '_> {
         let Some(ast::ExprKind::Lit(ast::Lit::Str(tag))) = test.map(|t| &t.kind) else {
             return;
         };
-        let ty = self.narrowable_ty(l);
+        let ty = self.local_ty(l);
         if self.cx.dynamic(ty).is_some() {
             let facts = self.dynamic_tag_facts(l, tag);
             facts.iter().for_each(|f| self.narrow(f));
@@ -231,6 +231,7 @@ impl FnCx<'_, '_> {
         let Some(vs) = self.allowed_members(l) else {
             return;
         };
+        let ty = self.narrowable_ty(l);
         let u = self.cx.ty.core(ty).unwrap_or(ty);
         if let Some(f) = self.typeof_view(l, u, &vs, tag) {
             self.narrow(&f);

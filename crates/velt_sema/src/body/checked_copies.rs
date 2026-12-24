@@ -713,6 +713,7 @@ impl FnCx<'_, '_> {
         let element = self.f.element_copies.contains(&l);
         let generic = |t: TyId| matches!(self.cx.ty.kind(t), hir::TyKind::Param(_));
         let as_is = self.raw_read == Some(span) || self.as_is_spans.contains(&span);
+        // The receiver of a shared read is taken as it is (`global_narrow::member_receiver`).
         let shared = self.shared_receivers.contains(&span);
         if !shared
             && (!copy && !as_is && exp.is_some_and(generic)
