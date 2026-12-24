@@ -66,6 +66,7 @@ import {
   RECORD_EXTEND,
   RECORD_EXTEND_FROM,
   RECORD_EXTEND_MAYBE,
+  RECORD_EXTEND_SYMBOLS,
   RECORD_FROM_MAP,
   RECORD_GET,
   RECORD_HAS,
@@ -316,6 +317,16 @@ export class Record<K, V> {
       }
     }
     // A spread copies the symbol keys too, as in Node.
+    const t = other.symbols;
+    if (t != null) {
+      for (const [s, v] of t.entries()) {
+        this[RECORD_PUT_SYM](s, v);
+      }
+    }
+  }
+
+  /** The symbol-keyed entries of `other`, which `[RECORD_EXTEND]` copies last. */
+  [RECORD_EXTEND_SYMBOLS](other: Record<K, V>) {
     const t = other.symbols;
     if (t != null) {
       for (const [s, v] of t.entries()) {

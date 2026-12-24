@@ -4,13 +4,15 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any::{TAG_NUMBER, TAG_STRING};
-use super::any_member::ST_OK;
+use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::any_set::{
     SLOT_SET, SLOT_SET_INDEX, ST_FN_GETTER_ONLY, ST_FN_READ_ONLY, ST_FN_REDEFINE, ST_FROZEN,
     ST_MISSING,
 };
+use super::any_try_set::{SLOT_TRY_SET, ST_SLOW};
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -149,15 +151,18 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let vp = proj(&self.operand_place(v_addr, Ty::Ptr), Proj::Deref(avt));
+        let taken;
         let (st, k) = match &key {
             SetKey::Str(k) => {
                 self.any_nullish_check_as(desc, NullKey::Str(k), Some(&vp));
+                taken = self.any_set_refused(data, desc, &key, &vp);
                 let args = vec![data.clone(), k.clone(), v];
                 let st = self.any_slot(desc.clone(), SLOT_SET, args, vec![Ty::Ptr; 3]);
                 (st, Some(k))
             }
             SetKey::Num(i) => {
                 self.any_nullish_check_as(desc, NullKey::Num(i), Some(&vp));
+                taken = self.any_set_refused(data, desc, &key, &vp);
                 let args = vec![data.clone(), i.clone(), v];
                 let p = vec![Ty::Ptr, Ty::F64, Ty::Ptr];
                 (self.any_slot(desc.clone(), SLOT_SET_INDEX, args, p), None)
@@ -214,7 +219,86 @@ impl FnLower<'_, '_> {
         }
         self.terminate(Terminator::Unreachable);
         self.switch_to(good);
+        if let Some(t) = taken {
+            self.goto(t);
+            self.switch_to(t);
+        }
         self.proxy_join(done);
+    }
+
+    /// Before the write of the `any` at `vp` under `key` to the object `(data, desc)`, where a
+    /// `catch` takes a `TypeError`: the object's own write (any_try_set.rs), and the `TypeError` of
+    /// a value it can't hold (std's `writeRefusal`), which elsewhere stops the program in the
+    /// conversion. The block returned goes on where the object took the value; the current one
+    /// with the write every value takes. An element by its number is only asked of an array.
+    fn any_set_refused(
+        &mut self,
+        data: &Operand,
+        desc: &Operand,
+        key: &SetKey,
+        vp: &Place,
+    ) -> Option<crate::vir::BlockId> {
+        if !self.routes_view_refusal() {
+            return None;
+        }
+        let hook = match key {
+            SetKey::Str(_) => velt_common::std_hook!(any_write_refused),
+            SetKey::Num(_) => velt_common::std_hook!(any_element_refused),
+        };
+        self.cx.std_hook_if_loaded(hook)?;
+        self.cx.note_any_try_set();
+        let (taken, rest) = (self.new_block(), self.new_block());
+        let ka = match key {
+            SetKey::Str(k) => k.clone(),
+            SetKey::Num(_) => {
+                let id = self.vtable_class_id(desc.clone());
+                let array = Rvalue::Binary(BinOp::Eq, id, cint(ARRAY_ID as i128, Ty::U64));
+                let array = self.rvalue_temp(Ty::Bool, array);
+                let ask = self.new_block();
+                self.branch(array, ask, rest);
+                self.switch_to(ask);
+                // (An array doesn't look at the key.)
+                let none = self.str_lit("");
+                self.operand_addr(none, Ty::Agg(crate::vir::STR_AGG))
+            }
+        };
+        let va = self.addr(vp.clone());
+        let args = vec![data.clone(), ka.clone(), va];
+        let st = self.any_slot(desc.clone(), SLOT_TRY_SET, args, vec![Ty::Ptr; 3]);
+        let refused = self.new_block();
+        self.terminate(Terminator::Switch {
+            value: st.clone(),
+            cases: vec![(ST_OK, taken), (ST_UNSUPPORTED, rest), (ST_SLOW, rest)],
+            default: refused,
+        });
+        self.switch_to(refused);
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        // The object as an `any`, borrowed, and the value, dropped on the error's way out.
+        let o = Place::local(self.temp(avt));
+        self.assign(proj(&o, Proj::Field(0)), Rvalue::Use(data.clone()));
+        self.assign(proj(&o, Proj::Field(1)), Rvalue::Use(desc.clone()));
+        self.push_scope(super::ScopeKind::Block);
+        self.own_place(vp.clone(), any);
+        let (oa, va) = (self.addr(o), self.addr(vp.clone()));
+        let (o, v) = (ty::Any::arg(oa), ty::Any::arg(va));
+        let st = self.rvalue_temp(Ty::I32, Rvalue::Cast(st, Ty::I32));
+        let st = ty::I32::arg(st);
+        match key {
+            SetKey::Str(_) => {
+                hooks::any_write_refused(self, o, ty::Str::arg(ka), v, st).emit_std(self)
+            }
+            SetKey::Num(i) => {
+                let i = ty::F64::arg(i.clone());
+                hooks::any_element_refused(self, o, i, v, st).emit_std(self)
+            }
+        };
+        self.pop_scope();
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
+        self.switch_to(rest);
+        Some(taken)
     }
 
     /// Node's `TypeError` for status `st` of a write of key `k` (a string's address) when it is one

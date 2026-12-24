@@ -1,6 +1,6 @@
 //! The end of a record view (record_view.rs): its drop, and its change into the plain record of
-//! its mirror before it goes to another thread or takes a write its source's shape can't. Each
-//! removes the view's entry from std's table of views and releases its source.
+//! its mirror before it goes to another thread. Each removes the view's entry from std's table of
+//! views and releases its source.
 
 use velt_sema::hir::TyId;
 
@@ -16,15 +16,6 @@ impl FnLower<'_, '_> {
     pub(super) fn record_view_detach(&mut self, r: &Place, ty: TyId) {
         // A shaped record arrives as a plain one too (record_shaped.rs).
         self.record_unshape(r, ty);
-        self.record_view_unview(r, ty, true);
-    }
-
-    /// The record of the view type `ty` at `r` made a plain record of its mirror, as
-    /// [`Self::record_view_detach`] makes it (`resync`: the mirror brought up to date first;
-    /// else it is already what the record holds): before a write or delete its source's fixed
-    /// shape can't take, it is the copy the conversion made before views (std/lang/hooks/
-    /// any_record.velt).
-    pub(super) fn record_view_unview(&mut self, r: &Place, ty: TyId, resync: bool) {
         if !self.cx.record_view(ty) {
             return;
         }
@@ -34,9 +25,7 @@ impl FnLower<'_, '_> {
         let me = Operand::Copy(r.clone());
         let at = r.clone();
         self.when_view(r, ty, |lw, src, mirror| {
-            if resync {
-                lw.view_resync(src.clone(), mirror, ty);
-            }
+            lw.view_resync(src.clone(), mirror, ty);
             let sp = lw.record_place(src);
             let target = lw.field_place(&sp, sty, 0);
             let key = lw.record_view_key(&target);

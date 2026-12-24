@@ -384,6 +384,9 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let unit = self.cx.ty.unit;
+        if matches!(key, WriteKey::Str(_) | WriteKey::Num(_)) {
+            self.view_refusal_src(None, span);
+        }
         match key {
             // A setter reached through the write may throw: counted as a call through `any`
             // (`throws/any_calls.rs`), its error goes to a `catch` here (velt_vir any_set.rs).

@@ -1,0 +1,71 @@
+// check: no leaks
+// The `TypeError` of a write a view's object can't take (record_view_refused_caught.velt) leaves
+// the function that makes it, as in JavaScript: a caller's `catch` takes it, through a method, a
+// callback and an `async` function too, and what the functions on its way hold is dropped.
+class P {
+  n = 1;
+  s = "a";
+}
+
+function set(r: Record<string, unknown>, k: string, v: unknown): void {
+  const held = [k, k + "!"];
+  r[k] = v;
+  console.log("set", held.length);
+}
+
+function drop(r: Record<string, unknown>, k: string): void {
+  delete r[k];
+}
+
+function merge(r: Record<string, unknown>, from: Record<string, unknown>): void {
+  Object.assign(r, from);
+}
+
+class Store {
+  readonly all: Record<string, unknown>;
+  constructor(all: Record<string, unknown>) {
+    this.all = all;
+  }
+  put(k: string, v: unknown): this {
+    this.all[k] = v;
+    return this;
+  }
+}
+
+async function later(r: Record<string, unknown>): Promise<void> {
+  await Promise.resolve();
+  r.n = "late";
+}
+
+async function main(): Promise<void> {
+  const x: any = new P();
+  const r = x as Record<string, unknown>;
+  const steps: (() => void)[] = [
+    () => set(r, "n", 2),
+    () => set(r, "n", "two"),
+    () => set(r, "z", 1),
+    () => drop(r, "s"),
+    () => merge(r, { s: "b", n: false }),
+    () => {
+      new Store(r).put("s", "c").put("s", 1);
+    },
+    () => ["n", "s"].forEach((k) => {
+      r[k] = [k];
+    }),
+  ];
+  for (const step of steps) {
+    try {
+      step();
+    } catch (e) {
+      console.log(e instanceof TypeError, (e as Error).message);
+    }
+  }
+  try {
+    await later(r);
+  } catch (e) {
+    console.log("async", (e as Error).message);
+  }
+  console.log(x.n, x.s);
+}
+
+main();

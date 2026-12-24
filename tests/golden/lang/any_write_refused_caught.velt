@@ -1,0 +1,43 @@
+// check: no leaks
+// A value of another kind written through `any` to a field or an element that can't hold it is a
+// `TypeError` a `catch` takes, of the writing function or of a caller, as one written through a
+// record view is (record_view_refused_caught.velt); the object keeps its value. Node stores it.
+class P {
+  n = 1;
+  s = "a";
+  tags: string[] = ["t"];
+}
+
+function put(o: any, v: unknown): void {
+  o.n = v;
+}
+
+const x: any = new P();
+try {
+  x.n = "three";
+} catch (e) {
+  console.log(e instanceof TypeError, (e as Error).message);
+}
+try {
+  x.other = 1;
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  x.tags[0] = 5;
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  put(x, 2);
+  put(x, { a: 1 });
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  x.tags[0] = "u";
+  x.s = "b";
+} catch (e) {
+  console.log("not reached");
+}
+console.log(x.n, x.s, x.tags[0]);
