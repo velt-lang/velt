@@ -84,31 +84,80 @@ pub(super) fn note_sources(cx: &mut Ctx) {
     }
 }
 
+/// Notes the collector where a cycle goes through a dynamic value: one of the classes whose objects
+/// live code puts into an `any`, or a class those lead to, holds an `any` itself, which may hold any
+/// of them. Asked once the walk of live code stands still, and again when more is put into one.
+pub(super) fn note_held(cx: &mut Ctx) {
+    let seen = (cx.lazy.dyn_held.len(), cx.lazy.live.adts.len());
+    if cx.lazy.live.present & Construct::Cycles.bit() != 0
+        || cx.lazy.live.held_seen == seen
+        || !crate::body::lazy_std::lowers(cx)
+    {
+        return;
+    }
+    cx.lazy.live.held_seen = seen;
+    let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
+    let (mut todo, _) = classes_in(cx, held);
+    let mut met = FxHashSet::default();
+    while let Some(d) = todo.pop() {
+        if !met.insert(d) || tabled(cx, d) {
+            continue;
+        }
+        let (more, dynamic) = held_by(cx, d);
+        if dynamic {
+            cx.lazy.live.present |= Construct::Cycles.bit();
+            return;
+        }
+        todo.extend(more);
+    }
+}
+
+/// Is `d` a class with subclasses, whose objects have a table and are not tracked?
+fn tabled(cx: &Ctx, d: DefId) -> bool {
+    (cx.lazy.subclasses.get(&d)).is_some_and(|s| !s.is_empty())
+}
+
 /// The classes whose objects an object of class `d` may hold by a reference that a collection
-/// follows, and the object types that keep one of their own ([`keeps_source`]): those the types of its fields name, through arrays, options, tuples, maps, structs,
-/// unions and type arguments. Not through a function, interface or dynamic value, a promise or a
-/// `shared` value, nor by a `weak` field. None for a class of a hierarchy, whose objects have a
-/// table and are not tracked, nor for one std marks `@acyclic()`.
+/// follows, and the object types that keep one of their own ([`keeps_source`]): those the types of
+/// its fields name ([`classes_in`]), but for a `weak` field's. None for a class of a hierarchy, whose
+/// objects have a table and are not tracked, nor for one std marks `@acyclic()`.
 fn held_classes(cx: &Ctx, d: DefId) -> Vec<DefId> {
-    let mut out = vec![];
+    held_by(cx, d).0
+}
+
+/// [`held_classes`], and whether a field may hold a dynamic value.
+fn held_by(cx: &Ctx, d: DefId) -> (Vec<DefId>, bool) {
     let Some(a) = cx.adt(d) else {
-        return out;
+        return (vec![], false);
     };
     if a.base.is_some() || crate::decorators::acyclic::marked(cx, d) {
-        return out;
+        return (vec![], false);
     }
+    classes_in(
+        cx,
+        a.fields.iter().filter(|f| !f.weak).map(|f| f.ty).collect(),
+    )
+}
+
+/// The classes the types `todo` name, through arrays, options, tuples, maps, structs, unions and
+/// type arguments, and whether an `any` or `unknown` is among them. Not through a function or
+/// interface value, a promise or a `shared` value.
+fn classes_in(cx: &Ctx, mut todo: Vec<TyId>) -> (Vec<DefId>, bool) {
+    let (mut out, mut dynamic) = (vec![], false);
     let mut seen = FxHashSet::default();
     let mut parts = FxHashSet::default();
-    let mut todo: Vec<TyId> = a.fields.iter().filter(|f| !f.weak).map(|f| f.ty).collect();
     while let Some(t) = todo.pop() {
         if !seen.insert(t) {
             continue;
         }
         let kind = cx.ty.kind(t);
         match kind {
+            TyKind::Dyn(..) => {
+                dynamic |= cx.dynamic(t).is_some();
+                continue;
+            }
             TyKind::FnPtr { .. }
             | TyKind::Closure(_)
-            | TyKind::Dyn(..)
             | TyKind::Promise(..)
             | TyKind::Shared(_) => continue,
             TyKind::Adt(c, _) if parts.insert(*c) => match cx.adt(*c) {
@@ -124,5 +173,5 @@ fn held_classes(cx: &Ctx, d: DefId) -> Vec<DefId> {
         }
         todo.extend(crate::types::contents(kind));
     }
-    out
+    (out, dynamic)
 }

@@ -67,6 +67,9 @@ pub(in crate::lower) struct CycleCapable {
     pub(in crate::lower) roots: FxHashSet<DefId>,
     /// Those of `roots` on a cycle the collector can walk (cycles_walked.rs): the ones it tracks.
     pub(in crate::lower) walked: FxHashSet<DefId>,
+    /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
+    /// (`Cx::traces_any`), and every `any` table says how (weak_object.rs).
+    pub(in crate::lower) any_walked: bool,
     /// Other counted types: arrays, object types, boxed values.
     pub(in crate::lower) tys: FxHashSet<TyId>,
     /// The closure environments (and their captured variables' cells), by key.
@@ -96,7 +99,8 @@ pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) Option<CycleCapabl
 
 impl PartialEq for ClosedCycles {
     fn eq(&self, other: &Self) -> bool {
-        self.0.as_ref().map(|c| &c.walked) == other.0.as_ref().map(|c| &c.walked)
+        let read = |c: &Self| c.0.as_ref().map(|c| (c.walked.clone(), c.any_walked));
+        read(self) == read(other)
     }
 }
 
@@ -122,6 +126,15 @@ impl Cx<'_> {
             && !self.lock_counted(ty)
             && !self.freezable(ty)
             && (!self.weak_capable(ty) || self.weak_ref_only(ty))
+    }
+
+    /// Does a collection look into dynamic values (did the last pass close them as on a cycle the
+    /// collector can walk)?
+    pub(in crate::lower) fn traces_any(&self) -> bool {
+        self.collects_cycles()
+            && crate::lower::record::answer("traces_any", (), || {
+                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.any_walked)
+            })
     }
 
     /// Does the class `ty` reach a class of its own hierarchy through the static types of its
@@ -256,7 +269,7 @@ impl Cx<'_> {
                 Node::Dynamics => out.dynamics = true,
             }
         }
-        out.walked = self.walked_roots(&g, &out.roots);
+        (out.walked, out.any_walked) = self.walked_roots(&g, &out.roots);
         self.unreduced.truncate(mark);
         let disposed = self.disposed_parts(&g, &out.walked, &edges);
         (out, witnesses, disposed)

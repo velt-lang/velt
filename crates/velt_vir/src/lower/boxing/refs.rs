@@ -195,7 +195,20 @@ impl Cx<'_> {
                     || (b.unwrap_or(&self.boxing).weak_object.get()
                         && b.unwrap_or(&self.boxing).dyn_to_any.contains(&d)) =>
             {
-                if b.unwrap_or(&self.boxing).weak_object.get() && self.enter_ref(w, Node::Held) {
+                let weak = b.unwrap_or(&self.boxing).weak_object.get();
+                // The cycle analysis asks before the glue looks into them (`Cx::traces_any`).
+                let cycles = match w.links {
+                    Some(_) => self.collects_cycles(),
+                    None => b.is_none() && self.traces_any(),
+                };
+                if cycles && !weak {
+                    // What the program puts into one is known once the pass is over.
+                    if let (Some(m), Some(at)) = (&mut w.memo, w.at) {
+                        m.refer.push(at);
+                        return;
+                    }
+                }
+                if (weak || cycles) && self.enter_ref(w, Node::Held) {
                     let from = w.at.replace(Node::Held);
                     self.walk_held(b, w);
                     w.at = from;
@@ -263,7 +276,11 @@ impl Cx<'_> {
 
     /// The types a dynamic value may hold.
     fn walk_held(&mut self, b: Option<&Boxing>, w: &mut RefsWalk) {
-        let mut tys: Vec<TyId> = (b.unwrap_or(&self.boxing).dyn_types.all().copied()).collect();
+        let bx = b.unwrap_or(&self.boxing);
+        let mut tys: Vec<TyId> = match bx.weak_object.get() {
+            true => bx.dyn_types.all().copied().collect(),
+            false => self.facts.dyn_types.iter().copied().collect(),
+        };
         tys.sort_by_key(|t| t.0);
         for d in tys {
             let counted = match b {
