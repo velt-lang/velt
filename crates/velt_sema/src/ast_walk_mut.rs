@@ -1,7 +1,7 @@
 //! A walk over a program's AST that may change it: every body, initializer and default, also in
 //! nested functions and classes. A rewrite implements what it changes and lets the rest walk.
 
-use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
+use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, PatternKind as P, StmtKind as S};
 
 use crate::ast_walk::children_mut;
 
@@ -37,8 +37,9 @@ pub(crate) trait MutWalk {
     }
 
     fn func(&mut self, f: &mut ast::FnDecl) {
-        for e in f.sig.params.iter_mut().filter_map(|p| p.default.as_mut()) {
-            self.expr(e);
+        for p in &mut f.sig.params {
+            self.opt_expr(p.default.as_mut());
+            self.pattern(p.pattern.as_mut());
         }
         self.block(&mut f.body);
     }
@@ -57,7 +58,10 @@ pub(crate) trait MutWalk {
 
     fn stmt(&mut self, s: &mut ast::Stmt) {
         match &mut s.kind {
-            S::Var(v) => self.opt_expr(v.init.as_mut()),
+            S::Var(v) => {
+                self.opt_expr(v.init.as_mut());
+                self.pattern(Some(&mut v.pattern));
+            }
             S::Expr(e) | S::Throw(e) | S::Return(Some(e)) => self.expr(e),
             S::If { cond, then, els } => {
                 self.expr(cond);
@@ -119,14 +123,32 @@ pub(crate) trait MutWalk {
         }
     }
 
+    /// The defaults in a pattern (`{ a = e }`).
+    fn pattern(&mut self, p: Option<&mut ast::Pattern>) {
+        match p.map(|p| &mut p.kind) {
+            Some(P::Object { fields, .. }) => {
+                fields.iter_mut().for_each(|(_, q)| self.pattern(Some(q)));
+            }
+            Some(P::Array { elems, .. }) => {
+                elems.iter_mut().for_each(|q| self.pattern(Some(q)));
+            }
+            Some(P::Default { pattern, value }) => {
+                self.pattern(Some(pattern));
+                self.expr(value);
+            }
+            Some(P::Ident(_) | P::Wildcard) | None => {}
+        }
+    }
+
     /// The body and the parameters' defaults of an arrow.
     fn arrow_inside(&mut self, params: &mut [ast::ArrowParam], body: &mut ast::ArrowBody) {
         match body {
             ast::ArrowBody::Block(b) => self.block(b),
             ast::ArrowBody::Expr(x) => self.expr(x),
         }
-        for d in params.iter_mut().filter_map(|p| p.default.as_mut()) {
-            self.expr(d);
+        for p in params {
+            self.opt_expr(p.default.as_mut());
+            self.pattern(p.pattern.as_mut());
         }
     }
 }
