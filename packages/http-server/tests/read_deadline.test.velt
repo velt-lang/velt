@@ -27,16 +27,25 @@ describe("ReadDeadline", () => {
     // An earlier deadline needs a timer of its own, and ends the wait.
     expect(await waits.readable(s, (Date.now() as i64) + 5, server.signal)).toBe(false);
     expect(waits.timers).toBe(2);
-    // A timer armed for an earlier deadline doesn't end a wait with a later one.
-    const late = waits.readable(s, (Date.now() as i64) + 60000, server.signal);
-    await sleep(10); // timing: past the deadline above
+    // A timer still pending from a wait with an earlier deadline doesn't end one with a later one.
+    const t0 = Date.now() as i64;
+    await c.write("x");
+    expect(await waits.readable(s, t0 + 60, server.signal)).toBe(true);
+    await s.read();
+    const late = waits.readable(s, t0 + 60000, other.signal);
+    await sleep(120); // timing: past the deadline above
     await c.write("x");
     expect(await late).toBe(true);
     await s.read();
-    // Either signal ends a wait with it.
-    const stopped = waits.readable(s, (Date.now() as i64) + 60000, other.signal);
+    // Either signal ends a wait with it, long before its deadline.
+    const begun = Date.now() as i64;
+    const first = waits.readable(s, begun + 60000, server.signal);
+    server.abort();
+    expect(await first).toBe(false);
+    const second = waits.readable(s, begun + 60000, other.signal);
     other.abort();
-    expect(await stopped).toBe(false);
+    expect(await second).toBe(false);
+    expect((Date.now() as i64) - begun < 30000).toBe(true);
     c.close();
     s.close();
     l.close();
