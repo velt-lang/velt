@@ -286,11 +286,11 @@ impl FnLower<'_, '_> {
         let st = ty::I32::arg(st);
         match key {
             SetKey::Str(_) => {
-                hooks::any_write_refused(self, o, ty::Str::arg(ka), v, st).emit_std(self)
+                hooks::any_write_refused(self, o, ty::Str::arg(ka), v, st).emit_thrown(self)
             }
             SetKey::Num(i) => {
                 let i = ty::F64::arg(i.clone());
-                hooks::any_element_refused(self, o, i, v, st).emit_std(self)
+                hooks::any_element_refused(self, o, i, v, st).emit_thrown(self)
             }
         };
         self.pop_scope();

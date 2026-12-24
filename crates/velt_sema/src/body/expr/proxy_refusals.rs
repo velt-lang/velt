@@ -32,7 +32,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `TypeError`, unless a check without these errors is under way.
-    fn counted_type_error(&self) -> Option<TyId> {
+    fn counted_type_error(&mut self) -> Option<TyId> {
         if self.cx.fn_sites.seeds.proxy_fields_off {
             return None;
         }

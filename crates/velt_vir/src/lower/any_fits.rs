@@ -13,7 +13,7 @@
 //!   write, as for a field of the integer type;
 //! - an array, a `Record<string, V>`: an array, an object, each element or entry of which its type
 //!   takes. Their conversion looks at an element only when it is read (array_view.rs), so they are
-//!   looked at here (std's `recordViewItems`), unless the value is of the field's own type. A type
+//!   looked at here (std's `anyItems`), unless the value is of the field's own type. A type
 //!   may hold itself this way (`type Json = string | Json[]`), so the test of an element type is a
 //!   function of its own (`Glue::AnyItemsFit`);
 //! - anything else (an object type, a class, an interface, a tuple, a function): what `AnyTo` of
@@ -258,7 +258,7 @@ impl FnLower<'_, '_> {
         let lvt = self.cx.ty(list);
         let lp = Place::local(self.temp(lvt));
         let v = ty::Any::arg(self.addr(vp.clone()));
-        hooks::record_view_items(self, v).emit_to(self, lp.clone());
+        hooks::any_items(self, v).emit_to(self, lp.clone());
         let arr = self.content(&lp, list);
         let ok = Place::local(self.temp(Ty::Bool));
         self.assign(ok.clone(), Rvalue::Use(Self::ctrue()));

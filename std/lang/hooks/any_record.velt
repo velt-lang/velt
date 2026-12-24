@@ -9,7 +9,7 @@ import {
   RECORD_GET,
   RECORD_SET,
 } from "velt/lang/hooks/keys";
-import { writeRefusal } from "velt/lang/hooks/class_object";
+import { anyEntry, writeRefusal } from "velt/lang/hooks/class_object";
 import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
 import {
   anyReflectCount,
@@ -44,15 +44,6 @@ export function anyToRecord<V>(o: any): Record<string, V> {
     r[k] = anyEntry(o, k) as V;
   }
   return r;
-}
-
-/**
- * The value of the own key `k` of `o` (an array's element by its index), as `Object.keys` and a
- * member read give it. Reading an element through `any` by number is most of what checking
- * these hooks costs a program that mentions `Record`.
- */
-function anyEntry(o: any, k: string): any {
-  return Array.isArray(o) ? o[Number(k)] : o[k];
 }
 
 // Record views (#379; velt_vir `lower/record_view.rs`): `x as Record<string, any>` of an `any`
@@ -251,19 +242,6 @@ export function recordViewHasOne(s: RecordViewSource, k: string): bool {
 /** Whether `k in` the source: an own key, or one it inherits (a class's method, `toString`). */
 export function recordViewInOne(s: RecordViewSource, k: string): bool {
   return k in s.target;
-}
-
-/**
- * The elements of the array `v` holds, or the values of the object it holds: what the source's own
- * write looks at to tell whether a field of an array or record type takes `v` (velt_vir
- * lower/any_fits.rs).
- */
-export function recordViewItems(v: any): any[] {
-  const items: any[] = [];
-  for (const k of Object.keys(v)) {
-    items.push(anyEntry(v, k));
-  }
-  return items;
 }
 
 /** `v` written to the source under `k` (a `TypeError` where it can't hold it). */

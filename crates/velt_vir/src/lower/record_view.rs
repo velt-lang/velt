@@ -45,12 +45,11 @@ use super::any_member::{SLOT_GET, ST_OK};
 use super::any_proxy::ProxyKey;
 use super::any_try_set::{SLOT_TRY_SET, ST_FROZEN_FIELD};
 use super::boxing::Boxing;
-use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::record_view_own::literal_true;
-use super::{cint, unit, Cx, FnLower, Work};
-use crate::vir::{BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
+use super::{cint, unit, Cx, FnLower};
+use crate::vir::{BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// Whether the program has record views at all (its calls: `hook_calls.rs`).
 const VIEW_NEW: &str = velt_common::std_hook!(record_view_new);
@@ -278,7 +277,7 @@ impl FnLower<'_, '_> {
                         let (v, st) = (ty::Any::moved(v), ty::I32::arg(status));
                         match throws {
                             true => hooks::record_view_set_rest_or_throw(self, src, key, v, st)
-                                .emit_std(self),
+                                .emit_thrown(self),
                             false => {
                                 hooks::record_view_set_rest(self, src, key, v, st).emit_std(self)
                             }
@@ -293,7 +292,7 @@ impl FnLower<'_, '_> {
                         let key = ty::Str::shared(kp);
                         match self.throws_refusals() {
                             true => hooks::record_view_delete_one_or_throw(self, src, key)
-                                .emit_std(self),
+                                .emit_thrown(self),
                             false => hooks::record_view_delete_one(self, src, key).emit_std(self),
                         };
                         unit()

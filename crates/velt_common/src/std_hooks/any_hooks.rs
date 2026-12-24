@@ -120,8 +120,6 @@ macro_rules! with_any_hooks {
             record_view_in_one => lang_hooks_any_record, "recordViewInOne", sig((&RecordViewSource, &string) -> bool), lowered;
             /// A value written to a view's source under one key.
             record_view_set_one => lang_hooks_any_record, "recordViewSetOne", sig((&RecordViewSource, &string, move any) -> void), lowered;
-            /// The elements of the array, or the values of the object, a view's write is given.
-            record_view_items => lang_hooks_any_record, "recordViewItems", sig((&any) -> [any]), lowered;
             /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
             record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
@@ -185,6 +183,8 @@ macro_rules! with_any_hooks {
             /// The `TypeError` of a write through `any` of a value its object can't hold.
             any_write_refused => lang_hooks_class_object, "anyWriteRefused", sig((&any, &string, &any, i32) -> void throws TypeError), lowered;
             any_element_refused => lang_hooks_class_object, "anyElementRefused", sig((&any, f64, &any, i32) -> void throws TypeError), lowered;
+            /// The elements of the array, or the values of the object, a write through `any` or a record view is given.
+            any_items => lang_hooks_class_object, "anyItems", sig((&any) -> [any]), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
             any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any) -> any);
             /// `r.constructor` of an `any` holding a record.

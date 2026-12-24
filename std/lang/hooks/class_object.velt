@@ -123,6 +123,28 @@ export function anyElementRefused(t: any, i: number, v: any, status: i32): void 
 }
 
 /**
+ * The value of the own key `k` of `o` (an array's element by its index), as `Object.keys` and a
+ * member read give it. Reading an element through `any` by number is most of what checking
+ * these hooks costs a program that mentions `Record`.
+ */
+export function anyEntry(o: any, k: string): any {
+  return Array.isArray(o) ? o[Number(k)] : o[k];
+}
+
+/**
+ * The elements of the array `v` holds, or the values of the object it holds: what the source's own
+ * write looks at to tell whether a field of an array or record type takes `v` (velt_vir
+ * lower/any_fits.rs).
+ */
+export function anyItems(v: any): any[] {
+  const items: any[] = [];
+  for (const k of Object.keys(v)) {
+    items.push(anyEntry(v, k));
+  }
+  return items;
+}
+
+/**
  * The object of a class (or a kind of values) that prints as `printed`, whose `name` is `name`
  * (Node's: `B`, `Map`, `""` for an anonymous class), stopping with `msg` when called. One closure
  * for every class, so one type and one descriptor: velt_vir reads its captures, in this order,
