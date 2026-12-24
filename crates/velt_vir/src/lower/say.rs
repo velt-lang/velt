@@ -187,6 +187,7 @@ impl Say for super::VtableKey {
             Self::Impl(i, t) => ("impl", Said::List(vec![Said::Imp(*i), t.say()])),
             Self::Closure(i, t) => ("closure", Said::List(vec![Said::Imp(*i), t.say()])),
             Self::ClosureAny(i, t) => ("closure any", Said::List(vec![Said::Imp(*i), t.say()])),
+            Self::Nothing(t) => ("nothing", t.say()),
         };
         Said::List(vec![kind.say(), of])
     }

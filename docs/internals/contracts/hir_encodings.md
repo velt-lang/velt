@@ -2052,7 +2052,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `x ?? d`, `if (x)`, `typeof x`), test for one; a pattern on a `T | null` holding one sees the
   nothing (`None`), and `String(x)` writes `null`. `x || d` of such a type is `IsNullish(x) ? d :
   x`, and `x && y` the `AnyTo` of a `null` where `x` is one. An interface or a union holding a
-  view is tested the same way, and becomes the nothing of a `T | null` it is stored in; where a
+  view is tested the same way (the table of an interface value with one is that of a class that
+  implements the interface and may be a proxy, else one of its own without methods, velt_vir
+  `VtableKey::Nothing`), and becomes the nothing of a `T | null` it is stored in; where a
   narrowing reads the payload of such an option that has none, lowering makes the view again
   (`lower/view_options.rs`). Elsewhere `AnyTo` of a nothing to a
   type that can't hold one (`string`, numbers, a `struct`) stays the `TypeError`.
