@@ -29,6 +29,8 @@ pub(super) struct Part<'e> {
     /// For a property, its effects; for a spread, those of evaluating its source (bound before
     /// the literal is made): `Writes` or `Reads`, as its fields are read.
     pub(super) effects: Effects,
+    /// Whether evaluating it may change something, not only throw.
+    pub(super) changes: bool,
     /// The number of statements bound before the literal when it is written (after its own,
     /// for a spread).
     pub(super) at: usize,
@@ -54,8 +56,12 @@ impl<'e> Part<'e> {
         effects: Effects,
         at: usize,
     ) -> Self {
-        let kind = PartKind::Prop(key, value);
-        Part { kind, effects, at }
+        Part {
+            kind: PartKind::Prop(key, value),
+            effects,
+            changes: effects == Effects::Writes,
+            at,
+        }
     }
 }
 
@@ -70,8 +76,16 @@ impl<'e> FnCx<'_, '_> {
             true => Effects::Writes,
             false => Effects::Reads,
         };
-        let kind = PartKind::Spread(span);
-        Part { kind, effects, at }
+        let changes = stmts.iter().any(|s| match &s.kind {
+            S::Let { init: Some(h), .. } | S::Expr(h) => self.changes_something(h),
+            _ => true,
+        });
+        Part {
+            kind: PartKind::Spread(span),
+            effects,
+            changes,
+            at,
+        }
     }
 
     /// Binds the parts of a spread literal that would otherwise be evaluated out of written
