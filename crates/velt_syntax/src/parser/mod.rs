@@ -29,6 +29,7 @@ mod jsx;
 mod members;
 mod namespaces;
 mod num_arrays;
+mod object_accessors;
 mod optional_types;
 mod param_patterns;
 mod param_props;

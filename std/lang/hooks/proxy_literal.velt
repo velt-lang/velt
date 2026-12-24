@@ -1,0 +1,130 @@
+// velt/lang/hooks (internal): an object literal with a getter or setter whose key is known only at
+// run time (`{ get [key]() { … } }`, #6005). A record holds values, and no accessors that are
+// listed with them, so the object is a proxy of a record: the record has every key, in order, and
+// the accessors are in a table beside it. Sema writes the literal as calls that add one property
+// after the other, each evaluated in its place (velt_sema's `run_time_accessors.rs`).
+
+import { cold } from "velt/lang/intrinsics/decorators";
+import { PropertyDescriptor, Proxy, ProxyHandler, Reflect } from "velt/lang/proxy";
+
+/** The getter and setter of one key, which the record holds as its value. */
+class LiteralAccessor {
+  get: any = undefined;
+  set: any = undefined;
+
+  /** What `console.log` shows, which reads the record. */
+  [Symbol.for("nodejs.util.inspect.custom")](): string {
+    if (this.get === undefined) {
+      return "[Setter]";
+    }
+    return this.set === undefined ? "[Getter]" : "[Getter/Setter]";
+  }
+}
+
+type Accessors = Map<string | symbol, LiteralAccessor>;
+
+/** The object of a literal, made one property after the other. */
+export class LiteralObject {
+  private record: any;
+  private accessors: Accessors = new Map();
+
+  constructor() {
+    const record: Record<string, any> = {};
+    this.record = record;
+  }
+
+  /** `key: value`: an accessor before it with that key is gone. */
+  @cold
+  value(key: any, value: any): LiteralObject {
+    const k = propertyKey(key);
+    this.accessors.delete(k);
+    this.record[k] = value;
+    return this;
+  }
+
+  /** `...from`: each property is read, as `value` adds it. */
+  @cold
+  spread(from: any): LiteralObject {
+    const own: any = { ...from };
+    for (const k of Reflect.ownKeys(own)) {
+      this.value(k, own[k]);
+    }
+    return this;
+  }
+
+  /** `get [key]() { … }`, beside a setter of that key before it. */
+  @cold
+  getter(key: any, get: any): LiteralObject {
+    this.accessor(propertyKey(key)).get = get;
+    return this;
+  }
+
+  /** `set [key](v) { … }`, beside a getter of that key before it. */
+  @cold
+  setter(key: any, set: any): LiteralObject {
+    this.accessor(propertyKey(key)).set = set;
+    return this;
+  }
+
+  private accessor(k: string | symbol): LiteralAccessor {
+    const known = this.accessors.get(k);
+    if (known !== undefined) {
+      return known;
+    }
+    const made = new LiteralAccessor();
+    this.accessors.set(k, made);
+    this.record[k] = made;
+    return made;
+  }
+
+  /** The object. */
+  @cold
+  done(): any {
+    return new Proxy(this.record, handlerOf(this.accessors));
+  }
+}
+
+function propertyKey(key: any): string | symbol {
+  return typeof key === "symbol" ? (key as symbol) : String(key);
+}
+
+function handlerOf(accessors: Accessors): ProxyHandler<any> {
+  return {
+    get: (t: any, k: string | symbol, r: any): any => {
+      const a = accessors.get(k);
+      if (a === undefined) {
+        return Reflect.get(t, k, r);
+      }
+      const get = a.get;
+      return get === undefined ? undefined : get();
+    },
+    set: (t: any, k: string | symbol, v: any, _r: any): boolean => {
+      const a = accessors.get(k);
+      if (a === undefined) {
+        t[k] = v;
+        return true;
+      }
+      const set = a.set;
+      if (set === undefined) {
+        return false;
+      }
+      set(v);
+      return true;
+    },
+    deleteProperty: (t: any, k: string | symbol): boolean => {
+      accessors.delete(k);
+      return Reflect.deleteProperty(t, k);
+    },
+    getOwnPropertyDescriptor: (t: any, k: string | symbol): PropertyDescriptor | undefined => {
+      const a = accessors.get(k);
+      if (a === undefined) {
+        return Reflect.getOwnPropertyDescriptor(t, k);
+      }
+      return { get: a.get, set: a.set, enumerable: true, configurable: true };
+    },
+    defineProperty: (t: any, k: string | symbol, d: PropertyDescriptor): boolean => {
+      accessors.delete(k);
+      return Reflect.defineProperty(t, k, d);
+    },
+  };
+}
