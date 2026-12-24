@@ -53,6 +53,8 @@ mod vars;
 mod walk;
 #[cfg(test)]
 mod walk_tests;
+mod wrappers;
+pub(crate) use wrappers::casts_to_params;
 mod written_params;
 
 use rustc_hash::FxHashSet;

@@ -690,7 +690,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `fn_type`, ending in a rest parameter when `rest`.
-    fn fn_type_rest(
+    pub(super) fn fn_type_rest(
         &mut self,
         params: Vec<TyId>,
         ret: TyId,

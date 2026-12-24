@@ -15,7 +15,7 @@ mod any_promise_members;
 mod any_record_cast;
 pub(crate) mod any_text;
 mod arg_order;
-mod args;
+pub(crate) mod args;
 mod args_rounds;
 mod array_arg_infer;
 mod array_callback_arg;

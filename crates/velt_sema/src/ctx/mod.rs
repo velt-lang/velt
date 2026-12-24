@@ -453,6 +453,8 @@ pub(crate) struct Ctx<'m> {
     /// The closures with a call through `any` whose error their function type can't take
     /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
     pub any_kept_fns: FxHashSet<DefId>,
+    /// The parameters whose function casts to their type parameter (`throws::wrappers`).
+    pub wrapped_params: Option<std::rc::Rc<FxHashSet<Span>>>,
     /// Where the `catch` clauses checked are, but for std's.
     pub catch_spans: FxHashSet<Span>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
