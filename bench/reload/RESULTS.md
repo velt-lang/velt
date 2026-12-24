@@ -39,3 +39,36 @@ All three runs on 2026-10-01, compiler commit not recorded:
   Excluding the target directory from real-time scanning should remove the latter (not
   measured).
 - No connection is refused during a reload (the reload goldens' probe checks it in both modes).
+
+## By phase, 2026-12-24
+
+`node bench/reload/measure.mjs --velt target/release/velt` (its header says what the programs and
+the edits are): the median time in ms from writing the file until the running program shows the new
+code, and what `velt dev -v` says each phase took. Main e4593ea1c6, release `velt`, Linux x86_64, 4
+vCPUs, nothing else running, `VELT_DEV_WARM=1`; 5 saves each (`large` and `views`: 3) after a first
+one that isn't counted.
+
+| Program (lines) | Edit | Visible | sema | lower | jit | parse | outside the phases | Front end |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| loop (20) | same length | **351** | 256 | 27 | 18 | | 44 | warm |
+| | other length | 1278 | 915 | 95 | 47 | 19 | 177 | cold |
+| | constant | 1275 | 951 | 99 | 37 | 19 | 143 | cold |
+| | constant with an array | 1215 | 921 | 100 | 36 | 18 | 114 | cold |
+| server | same length | **1094** | 804 | 100 | 80 | | 89 | warm |
+| | other length | 4015 | 2190 | 910 | 180 | 137 | 487 | cold |
+| | constant | 3542 | 2092 | 799 | 173 | 122 | 253 | cold |
+| | constant with an array | 3758 | 2111 | 872 | 171 | 131 | 364 | cold |
+| large, 50 modules (11,800) | same length | **733** | 552 | 55 | 43 | | 69 | warm |
+| | other length | 2803 | 1681 | 476 | 111 | 67 | 385 | cold |
+| | constant | 2817 | 1854 | 485 | 119 | 73 | 205 | cold |
+| | constant with an array | 3065 | 2049 | 532 | 139 | 69 | 184 | cold |
+| views, 50 modules of components (4,700) | same length | 3176 | 1426 | 520 | 941 | 50 | 167 | cold |
+| | other length | 3139 | 1377 | 521 | 899 | 51 | 221 | cold |
+| | constant | 2812 | 1272 | 458 | 823 | 47 | 152 | cold |
+| | constant with an array | 3090 | 1387 | 484 | 986 | 47 | 122 | cold |
+
+- One kind of edit takes the warm front end: the same length, in a function with a name. A
+  component is an arrow function given to a call at module level, which never does.
+- A warm save's sema is 22 passes over the whole program and the std code it uses: 211 of 270 ms for
+  the 20 lines of `loop`, in one save with `VELT_SEMA_TIMINGS=1`.
+- `views` spends eight times as long in the JIT as `large`, which has more than twice its lines.
