@@ -389,30 +389,28 @@ impl FnCx<'_, '_> {
         if cands.len() == 1 && self.only_record_member(u).is_none() && dynamic.is_none() {
             return Ok(cands.pop());
         }
-        // Those a spread gives too, which would be left out of a member without them (#6115).
-        let spread = self.spread_names(props);
-        let mut names: Vec<&str> = vec![];
-        for p in props {
-            match p {
+        let names: Vec<&str> = props
+            .iter()
+            .filter_map(|p| match p {
                 ast::ObjectProp::KeyValue(k, _) | ast::ObjectProp::Shorthand(k) => {
-                    names.push(&k.name)
+                    Some(k.name.as_str())
                 }
-                ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => {}
-            }
-        }
-        for n in &spread {
-            if !names.contains(&n.as_str()) {
-                names.push(n);
-            }
-        }
-        let holders = self.holders(props, &cands, &names);
-        let exact: Vec<TyId> = cands
-            .into_iter()
-            .filter(|m| {
-                self.field_names(*m)
-                    .is_some_and(|fs| same_names(&fs, &names))
+                ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => None,
             })
             .collect();
+        let holders = self.holders(props, &cands, &names);
+        // One that has a spread's fields too, which are left out of the others (#6115).
+        let spread = self.spread_names(props);
+        let mut all = names.clone();
+        for n in &spread {
+            if !all.contains(&n.as_str()) {
+                all.push(n);
+            }
+        }
+        let mut exact = self.with_just(&cands, &all);
+        if exact.is_empty() {
+            exact = self.with_just(&cands, &names);
+        }
         // A member takes only a literal its fields can hold: `{ w: null }` is the second's of
         // `{ w?: number[] } | { w: string | null; g?: number }`, and `{ default: "s" }` of a
         // `Mod<number> | unknown` is the `unknown`'s.
@@ -436,18 +434,18 @@ impl FnCx<'_, '_> {
         })
     }
 
+    /// Those of `cands` whose fields are `names`.
+    fn with_just(&mut self, cands: &[TyId], names: &[&str]) -> Vec<TyId> {
+        let has = |m: &&TyId| (self.field_names(**m)).is_some_and(|fs| same_names(&fs, names));
+        cands.iter().filter(has).copied().collect()
+    }
+
     /// Those of `cands` that can hold a literal of `props`, named `names`: they have them all, for
     /// such values, and their others are optional (`{ f: "s" }` for `{ f?: string | number; k?:
     /// number }`).
     fn holders(&mut self, props: &[ast::ObjectProp], cands: &[TyId], names: &[&str]) -> Vec<TyId> {
         // What a spread adds is not known here.
-        let named = |p: &ast::ObjectProp| {
-            matches!(
-                p,
-                ast::ObjectProp::KeyValue(..) | ast::ObjectProp::Shorthand(_)
-            )
-        };
-        if !props.iter().all(named) {
+        if names.len() != props.len() {
             return vec![];
         }
         let mut out = vec![];

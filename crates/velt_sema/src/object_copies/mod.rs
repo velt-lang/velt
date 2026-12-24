@@ -56,14 +56,17 @@ pub(crate) use crate::fresh_returns::Holder;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_views::Why;
 
+mod built;
 mod call_local;
 mod sees;
 mod verdict;
+use built::built_types;
 use sees::sees;
 use verdict::Verdict;
 mod added_hidden;
 mod alike;
 mod derived;
+pub(crate) mod left_out;
 pub(crate) mod record_views;
 mod record_widen;
 mod report;
@@ -216,6 +219,8 @@ pub(crate) struct Copies {
     pub spread_after: FxHashMap<Span, Vec<String>>,
     /// The record copies that are views of the record instead (`record_views`).
     pub record_views: record_views::RecordViews,
+    /// The object literals that lost a field of a spread (`left_out`).
+    pub left_out: left_out::LeftOut,
 }
 
 /// A symbol brand defined on a local (`Copies::defines`): the key's span, where the local is
@@ -240,7 +245,7 @@ pub(crate) struct Frozen {
 
 impl Copies {
     /// How many of each there are now (`body::recheck::Lens`).
-    pub(crate) fn mark(&self) -> [usize; 9] {
+    pub(crate) fn mark(&self) -> [usize; 10] {
         [
             self.copies.len(),
             self.writes.len(),
@@ -251,11 +256,12 @@ impl Copies {
             self.view_casts.len(),
             self.frozen.len(),
             self.defines.len(),
+            self.left_out.made.len(),
         ]
     }
 
     /// Drop what was added since `mark`.
-    pub(crate) fn rollback(&mut self, mark: [usize; 9]) {
+    pub(crate) fn rollback(&mut self, mark: [usize; 10]) {
         self.copies.truncate(mark[0]);
         self.writes.truncate(mark[1]);
         self.seen.truncate(mark[2]);
@@ -265,6 +271,7 @@ impl Copies {
         self.view_casts.truncate(mark[6]);
         self.frozen.truncate(mark[7]);
         self.defines.truncate(mark[8]);
+        self.left_out.made.truncate(mark[9]);
     }
 
     /// The index of key `k` in `in_keys` (for `Seen::In`).
@@ -325,6 +332,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         spread_after,
         dynamic_records,
         mut record_views,
+        mut left_out,
         ..
     } = {
         let mut c = taken(cx);
@@ -397,6 +405,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic: Default::default(),
         generic: Default::default(),
     };
+    left_out::find_shown(cx, &mut left_out, (&seen, &in_keys), (&spreads, &looks));
+    cx.object_copies.left_out = left_out;
     moved_copies(cx, &mut copies, (&writes, &record_writes, &in_keys), &looks);
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
@@ -758,40 +768,4 @@ pub(crate) fn holds_by(
 /// Is `t` an anonymous object type?
 fn anon(cx: &Ctx, t: TyId) -> bool {
     matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.adt(*d).is_some_and(|a| a.kind == crate::hir::AdtKind::Anon))
-}
-
-/// The types of the object literals (`AdtLit`) in the program's bodies and constants. Generated
-/// code is left out: the objects a generator builds (a value `JSON.parse` decodes) are made as
-/// the compiler's own glue made them, which no literal of the program built.
-fn built_types(cx: &mut Ctx) -> Vec<TyId> {
-    struct Lits(FxHashSet<TyId>);
-    impl crate::visit_ref::Visit for Lits {
-        fn expr(&mut self, e: &crate::hir::Expr) {
-            if let crate::hir::ExprKind::AdtLit { .. } = e.kind {
-                self.0.insert(e.ty);
-            }
-        }
-    }
-    let mut v = Lits(FxHashSet::default());
-    let generated: Vec<bool> = (0..cx.defs.len())
-        .map(|i| match cx.info.get(i) {
-            Some(crate::defs::DefInfo::Fn(f)) => cx.is_generated_module(f.module),
-            _ => false,
-        })
-        .collect();
-    for (i, d) in cx.defs.iter().enumerate() {
-        if let Some(crate::hir::Def::Fn(f)) = d {
-            if !generated[i] {
-                crate::visit_ref::block(&f.body.block, &mut v);
-            }
-        }
-    }
-    for i in cx.info.iter() {
-        if let crate::defs::DefInfo::Global(g) = i {
-            if let Some(e) = &g.init {
-                crate::visit_ref::expr(e, &mut v);
-            }
-        }
-    }
-    v.0.into_iter().collect()
 }

@@ -224,7 +224,7 @@ impl FnCx<'_, '_> {
                 _ => false,
             };
         // What a spread adds that `elem` lacks would be left out of an `elem` without an error.
-        let spreads = self.spread_lost(e, elem);
+        let spreads = self.spreads_more(e, elem) || self.spread_apart(e, elem, e.span);
         let nested = nested || spreads;
         // `elem` is only what the first element suggests: a narrowed module variable or field
         // that a call may have cleared is read as it is (`checked_copies`).
@@ -285,9 +285,22 @@ impl FnCx<'_, '_> {
         if t == elem || self.cx.ty.has_error(t) || self.cx.dynamic(elem).is_some() {
             return false;
         }
-        // A literal beside a value of no such type converts to nothing: the types join anyway.
-        let object = matches!(strip_parens(e).kind, ast::ExprKind::Object(_));
-        let own = (object || self.holds_objects(elem)) && self.field_lost(e, elem);
+        let names = match strip_parens(e).kind {
+            ast::ExprKind::Object(_) => self.field_names(t),
+            _ => None,
+        };
+        let own = match names {
+            Some(own) => {
+                let core = self.cx.ty.core(elem).unwrap_or(elem);
+                let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+                !members.into_iter().any(|m| {
+                    let known = self.field_names(m).unwrap_or_default();
+                    own.iter().all(|f| known.contains(f))
+                })
+            }
+            None => false,
+        };
+        let own = own || self.own_field_lost(e, elem);
         self.object_elems.own += u32::from(own);
         own
     }

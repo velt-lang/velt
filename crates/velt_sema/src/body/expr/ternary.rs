@@ -24,10 +24,13 @@ impl FnCx<'_, '_> {
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
         // An argument whose parameter is a type still being inferred says nothing either.
-        let error = self.cx.ty.error;
-        let exp = match exp {
-            Some(e) if e != error => exp,
-            _ => (self.differing_branches(then, els, [&when_true, &when_false], span)).or(exp),
+        let inferred = exp == Some(self.cx.ty.error);
+        let exp = match exp.is_none() || inferred {
+            true => {
+                (self.differing_branches((then, els), [&when_true, &when_false], span, inferred))
+                    .or(exp)
+            }
+            false => exp,
         };
         let outer = exp;
         // The branch a condition constant while compiling never takes (`dead_code.rs`).
@@ -103,7 +106,7 @@ impl FnCx<'_, '_> {
             let f = branch(self, els, &when_false, exp);
             let after = self.narrow_state();
             self.restore_narrowing(&before);
-            apart = open && self.branches_apart((then, &when_true), (els, &when_false, f.ty));
+            apart = open && self.branches_apart((then, &when_true), (els, &when_false, f.ty), span);
             let h = if apart {
                 None
             } else {
@@ -117,7 +120,7 @@ impl FnCx<'_, '_> {
             let t = branch(self, then, &when_true, exp);
             let after = self.narrow_state();
             self.restore_narrowing(&before);
-            apart = open && self.branches_apart((els, &when_false), (then, &when_true, t.ty));
+            apart = open && self.branches_apart((els, &when_false), (then, &when_true, t.ty), span);
             let h = if apart {
                 None
             } else {
@@ -127,7 +130,7 @@ impl FnCx<'_, '_> {
             let f = self.beside_f32s(&before, |s| branch(s, els, &when_false, h));
             self.meet_narrowing(&after);
             // Each is a member of the union expected.
-            apart |= exp.is_some_and(|e| self.members_apart(e, (then, t.ty), (els, f.ty)));
+            apart |= exp.is_some_and(|e| self.members_apart((e, span), (then, t.ty), (els, f.ty)));
             (t, f)
         };
         // A declaration's `c ? ("a" as const) : ("b" as const)`, and a `const`'s `c ? "a" :

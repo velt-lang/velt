@@ -606,7 +606,7 @@ impl FnCx<'_, '_> {
         };
         // `known ?? { a: 2, ...n }`: a default with fields of its own (`spread_lost.rs`).
         let open = exp.is_none_or(|e| e == self.cx.ty.error);
-        let apart = open && self.spread_lost(rhs, payload);
+        let apart = open && self.spread_apart(rhs, payload, rhs.span);
         let d = self.expr(rhs, (!apart).then_some(hint), Want::Move);
         let d = self.any_right(payload, d, rhs);
         self.nullish_match(s, (l, mode), payload, (d, apart), exp, span)
