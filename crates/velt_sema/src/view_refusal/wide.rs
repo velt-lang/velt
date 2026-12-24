@@ -1,9 +1,9 @@
 //! The fields of a view (`crate::view_refusal`) whose type holds the object's among others: a
 //! `string | number`, a `string | null` or an `unknown` of a `string`, a union of object types of
-//! an object one of them fits. A read of one converts what the object holds, which costs more than
-//! a copy's field, so a pair with such a field is a view only where the program could tell a copy
-//! from the object ([`Ctx::cast_told`]); a write must store a value of the object's own type, as
-//! to any other field that is not of the object's type.
+//! an object one of them fits, an array of objects of another type. A read of one converts what
+//! the object holds, which costs more than a copy's field, so a pair with such a field is a view
+//! only where the program could tell a copy from the object ([`Ctx::cast_told`]); a write must
+//! store a value of the object's own type, as to any other field that is not of the object's type.
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
@@ -21,9 +21,24 @@ impl Ctx<'_> {
             return None;
         }
         // A field that holds anything (one written `null` or `undefined` in the literal) is read as
-        // what it holds; an object in it would be converted at each read.
+        // what it holds, an array as one view.
         if self.dynamic(self.view_core(have)).is_some() {
-            return self.only_primitives(want).then(Vec::new);
+            let core = self.view_core(want);
+            if self.only_primitives(want) || self.array_of_objects(core) {
+                return Some(vec![]);
+            }
+            // An object it may hold is a view too, where each object type of the program that has
+            // the type's fields is one (`next: null` in the last object of a list).
+            if !self.view_object(core) {
+                return None;
+            }
+            let mut parts: Vec<(TyId, TyId)> = vec![];
+            for s in self.view_sources() {
+                if s != core && self.may_be(s, core) && !parts.contains(&(s, core)) {
+                    parts.push((s, core));
+                }
+            }
+            return Some(parts);
         }
         if self.dynamic(want).is_some() {
             return Some(vec![]);
@@ -39,6 +54,9 @@ impl Ctx<'_> {
         };
         if !holds {
             return None;
+        }
+        if let Some(parts) = self.element_parts(h, w) {
+            return Some(parts);
         }
         let of = self.union_members(h).unwrap_or_else(|| vec![h]);
         let to = self.union_members(w).unwrap_or_else(|| vec![w]);
@@ -70,6 +88,26 @@ impl Ctx<'_> {
             }
         }
         Some(parts)
+    }
+
+    /// Where an array of type `have` is a view at `want`, an array of objects: the types of its
+    /// elements, each a view as it is read (std/lang/hooks/array_view.velt). None for one without a
+    /// type of its own (`[]`, an `any[]`), whose elements are seen as what they are.
+    fn element_parts(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
+        let (&TyKind::Array(h), &TyKind::Array(w)) = (self.ty.kind(have), self.ty.kind(want))
+        else {
+            return None;
+        };
+        if matches!(self.ty.kind(h), TyKind::Never) || self.dynamic(h).is_some() {
+            return self.array_of_objects(want).then(Vec::new);
+        }
+        if let Some(parts) = self.element_parts(h, w) {
+            return Some(parts);
+        }
+        match self.view_fit((h, false), (w, false))? {
+            Fit::Checked(part) => part.map(|p| vec![p]),
+            _ => None,
+        }
     }
 
     /// Is each value of type `t` a string, a number, a boolean, `null` or `undefined`?
@@ -122,7 +160,7 @@ impl Ctx<'_> {
     }
 
     /// Has object type `t`, or one within it, a field of a type that holds others: a union, a
-    /// dynamic type, or an option that isn't an optional field's?
+    /// dynamic type, an array of objects, or an option that isn't an optional field's?
     fn has_wide_field(&mut self, t: TyId) -> bool {
         let mut is = |cx: &mut Ctx, x: TyId| {
             let TyKind::Adt(d, _) = *cx.ty.kind(x) else {
@@ -138,10 +176,28 @@ impl Ctx<'_> {
                 let core = cx.view_core(f);
                 cx.dynamic(core).is_some()
                     || cx.union_members(core).is_some()
+                    || cx.array_of_objects(core)
                     || core != f && !optional
             })
         };
         holds_by(self, t, &mut is, &mut FxHashSet::default())
+    }
+
+    /// Has object type `t`, or one within it, an array of object types?
+    pub(crate) fn holds_rows(&mut self, t: TyId) -> bool {
+        let mut is = |cx: &mut Ctx, x: TyId| cx.array_of_objects(x);
+        self.view_object(t) && holds_by(self, t, &mut is, &mut FxHashSet::default())
+    }
+
+    /// Is `t` an array of object types, or of such arrays?
+    fn array_of_objects(&self, t: TyId) -> bool {
+        match *self.ty.kind(t) {
+            TyKind::Array(e) => {
+                let e = self.view_core(e);
+                self.view_object(e) || self.array_of_objects(e)
+            }
+            _ => false,
+        }
     }
 
     /// Could the program tell a copy at type `to` from the object of type `from` it is cast from: by
@@ -158,6 +214,7 @@ impl Ctx<'_> {
         let views = &self.object_impls.views;
         let writes: Vec<_> = (views.writes.iter())
             .map(|(at, name, _)| (*at, name.clone()))
+            .chain(views.element_writes.iter().filter(|w| w.1.is_empty()).cloned())
             .collect();
         self.holds_written(to, &writes) || self.holds_written(from, &writes)
     }

@@ -41,7 +41,8 @@ pub(crate) struct Views {
     /// reach such an element (`Ctx::element_pairs`).
     pub elements: Vec<TyId>,
     /// The type and the field's name, as in `writes`, of those writes
-    /// (`crate::element_flow::element_writes`).
+    /// (`crate::element_flow::element_writes`). One without a name also stands for a move of such
+    /// elements within their array.
     pub element_writes: Vec<(Option<TyId>, String)>,
     /// Where an element is converted as it is read, by the span of the value converted
     /// (`FnCx::note_element_cast`).

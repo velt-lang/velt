@@ -344,7 +344,9 @@ pub(crate) fn check(cx: &mut Ctx) {
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
         cx.note_looked(&seen);
-        if !cx.object_impls.views.elements.is_empty() {
+        if !cx.object_impls.views.elements.is_empty()
+            || !crate::element_flow::rows_targets(cx).is_empty()
+        {
             cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
         }
     }

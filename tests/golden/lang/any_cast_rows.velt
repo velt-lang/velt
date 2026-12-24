@@ -1,0 +1,168 @@
+// check: no leaks
+// An object held as `any`, cast to a type with an array of objects or a `T | null` in a field, is
+// that one object: its rows are the array's own, read, written, moved and compared through the
+// cast. Before, such a cast stopped with "the value is not a Doc (it is an object)", or a write went
+// to a copy.
+interface Point {
+  x: number;
+  y: number;
+}
+
+interface Shape {
+  name: string;
+  points: Point[];
+}
+
+interface Doc {
+  shapes: Shape[];
+}
+
+const doc: any = {
+  version: 3,
+  shapes: [
+    {
+      name: "a",
+      color: "red",
+      points: [
+        { x: 1, y: 2, z: 0 },
+        { x: 3, y: 4, z: 0 },
+      ],
+    },
+  ],
+};
+
+function move(d: Doc, by: number): void {
+  for (const s of d.shapes) {
+    for (const p of s.points) {
+      p.x += by;
+      p.y -= by;
+    }
+    s.name += "'";
+  }
+}
+
+move(doc as Doc, 10);
+console.log(JSON.stringify(doc));
+console.log((doc as Doc).shapes.flatMap((s) => s.points).reduce((sum, p) => sum + p.x * p.y, 0));
+
+// A tree: the innermost arrays are empty.
+interface Tree {
+  id: number;
+  children: Tree[];
+}
+
+function double(t: Tree): number {
+  t.id *= 2;
+  return t.id + t.children.reduce((sum, c) => sum + double(c), 0);
+}
+
+const tree: any = {
+  id: 1,
+  w: 1,
+  children: [
+    { id: 2, w: 2, children: [] },
+    { id: 3, w: 3, children: [{ id: 4, w: 4, children: [] }] },
+  ],
+};
+console.log(double(tree as Tree), JSON.stringify(tree));
+
+// Optional, nullable, nested and readonly arrays.
+interface Row {
+  m: number;
+}
+
+interface Table {
+  rows?: Row[];
+  more: Row[] | null;
+  grid: Row[][];
+  readonly fixed: readonly Row[];
+}
+
+const table: any = {
+  rows: [{ m: 1, n: "a" }],
+  more: null,
+  grid: [[{ m: 2, n: "b" }], []],
+  fixed: [{ m: 3, n: "c" }],
+};
+const t = table as Table;
+t.rows![0].m = 10;
+t.grid[0][0].m = 20;
+t.fixed[0].m = 30;
+console.log(
+  t.rows!.length,
+  t.more,
+  t.grid[1].length,
+  table.rows[0],
+  table.grid[0][0],
+  table.fixed[0],
+);
+
+// A list and a tree whose ends are `null`, and an object given later.
+interface Link {
+  v: number;
+  next: Link | null;
+}
+
+const list: any = { v: 1, k: "a", next: { v: 2, k: "b", next: { v: 3, k: "c", next: null } } };
+for (let at: Link | null = list as Link; at; at = at.next) {
+  at.v *= 10;
+}
+console.log(JSON.stringify(list));
+
+interface Person {
+  name: string;
+  parent: Person | null;
+  boss?: Person;
+}
+
+const person: any = { name: "a", x: 1, parent: null };
+const p = person as Person;
+person.parent = { name: "root", x: 2, parent: null };
+p.parent!.name = "ROOT";
+console.log(person.parent.name, p.parent === p.parent, p.boss);
+p.parent = null;
+console.log(person.parent);
+
+// The rows of a class's object, and one row found again.
+class Item {
+  n = "i";
+  m: number;
+  constructor(m: number) {
+    this.m = m;
+  }
+  get twice(): number {
+    return this.m * 2;
+  }
+}
+
+class Holder {
+  rows = [new Item(1), new Item(2)];
+}
+
+const holder = new Holder();
+const held: any = holder;
+const h = held as { rows: Row[] };
+h.rows.find((r) => r.m === 2)!.m = 40;
+const seen = new Map<Row, string>();
+h.rows.forEach((r, i) => seen.set(r, `row ${i}`));
+console.log(holder.rows[1].twice, h.rows[1] === h.rows[1], seen.get(h.rows[1]));
+
+// Moving the rows keeps what the type doesn't name.
+const box: any = {
+  rows: [
+    { m: 3, n: 1 },
+    { m: 2, n: 2 },
+    { m: 1, n: 3 },
+  ],
+};
+const rows = (box as { rows: Row[] }).rows;
+rows.reverse();
+console.log(JSON.stringify(box.rows));
+[rows[0], rows[2]] = [rows[2], rows[0]];
+rows.unshift(rows.pop()!);
+console.log(JSON.stringify(box.rows));
+
+// Only read, as elements that aren't objects are.
+const other: any = { list: [1, 2], pair: ["k", 1], rows: [{ m: 5, n: 5 }] };
+const o = other as { list: unknown[]; pair: [string, number]; rows: Row[] };
+console.log(o.list.length, o.pair[0], o.rows.map((r) => r.m));

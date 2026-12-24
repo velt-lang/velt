@@ -257,12 +257,18 @@ impl Ctx<'_> {
                     Some(t) => (self.view_fields(t))
                         .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
                 };
-                let never = matches!(fit, Fit::Unwritten(_) | Fit::Read);
+                // The object may have the field always, which can't be deleted then.
+                let never = matches!(fit, Fit::Unwritten(_) | Fit::Read)
+                    || w.delete && matches!(fit, Fit::Wide(_));
                 if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
                     return false;
                 }
             }
-            if uses.dynamic.iter().any(|n| hit(n))
+            // A field that holds anything takes what is written through `any`.
+            let takes_all =
+                matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
+            if !takes_all
+                && uses.dynamic.iter().any(|n| hit(n))
                 && *dynamic.get_or_insert_with(|| self.may_be_any(to, uses))
             {
                 return false;
@@ -297,7 +303,7 @@ impl Ctx<'_> {
                         self.getter_alone(from, &name) || self.readonly_field(from, &name);
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
-                        None if wide && o == optional => Fit::Wide(self.wide_fit(h, w)?),
+                        None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w)?),
                         None => return None,
                     };
                     let fit = match fit {

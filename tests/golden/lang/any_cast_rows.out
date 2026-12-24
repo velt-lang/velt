@@ -1,0 +1,11 @@
+{"version":3,"shapes":[{"name":"a'","color":"red","points":[{"x":11,"y":-8,"z":0},{"x":13,"y":-6,"z":0}]}]}
+-166
+20 {"id":2,"w":1,"children":[{"id":4,"w":2,"children":[]},{"id":6,"w":3,"children":[{"id":8,"w":4,"children":[]}]}]}
+1 null 0 { m: 10, n: 'a' } { m: 20, n: 'b' } { m: 30, n: 'c' }
+{"v":10,"k":"a","next":{"v":20,"k":"b","next":{"v":30,"k":"c","next":null}}}
+ROOT true undefined
+null
+80 true row 1
+[{"m":1,"n":3},{"m":2,"n":2},{"m":3,"n":1}]
+[{"m":1,"n":3},{"m":3,"n":1},{"m":2,"n":2}]
+2 k [ 5 ]

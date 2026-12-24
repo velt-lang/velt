@@ -2,9 +2,9 @@
 //! (velt_vir `any_object_fill.rs`): an object type with optional or literal-typed fields, or
 //! fields an object literal's own field types may differ from (`any`, `unknown` and `object`,
 //! options and unions: `{ reason: 1 }` held as `unknown`, then converted to an interface with
-//! `reason: unknown`, #2554; `never`, which no value is, #3121), and a function with properties
-//! (`#call` first), built from the
-//! members of a value of another type, which lowering reads through `any`.
+//! `reason: unknown`, #2554; tuples and arrays of such types; `never`, which no value is, #3121),
+//! and a function with properties (`#call` first), built from the members of a value of another
+//! type, which lowering reads through `any`.
 
 use velt_common::Span;
 
@@ -31,9 +31,27 @@ impl FnCx<'_, '_> {
                 || self.cx.dynamic(f.ty).is_some()
                 || self.cx.ty.opt_payload(f.ty).is_some()
                 || self.cx.union_def(f.ty).is_some()
+                || self.array_of_wider(f.ty)
         });
         if fill {
             self.cx.note_dyn_members(self.body_def);
+        }
+    }
+
+    /// Is `t` a tuple, or an array whose elements an array literal's own may differ from: an
+    /// object type (`{ n: number }[]` of a literal whose objects have more fields), a union, an
+    /// option or a dynamic type?
+    fn array_of_wider(&self, t: TyId) -> bool {
+        match *self.cx.ty.kind(t) {
+            TyKind::Tuple(_) => true,
+            TyKind::Array(e) => {
+                self.cx.is_object_type(e)
+                    || self.cx.dynamic(e).is_some()
+                    || self.cx.ty.opt_payload(e).is_some()
+                    || self.cx.union_def(e).is_some()
+                    || self.array_of_wider(e)
+            }
+            _ => false,
         }
     }
 }
