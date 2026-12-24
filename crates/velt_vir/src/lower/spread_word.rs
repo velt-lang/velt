@@ -721,6 +721,9 @@ impl FnLower<'_, '_> {
 
     /// A read of variable `local`, when it has storage.
     fn local_read(&mut self, local: hir::LocalId) -> Option<hir::Expr> {
+        if let Some(source) = self.named_again.get(&local) {
+            return Some(source.clone());
+        }
         let info = self.info.get(local.0 as usize)?;
         info.vir?;
         let ty = info.ty;

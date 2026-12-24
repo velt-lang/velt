@@ -1,0 +1,80 @@
+// The keys an object keeps that its type lacks are taken where the spread stands: a later part of the
+// literal that adds, changes or deletes one changes the source alone (#6319).
+// check: no leaks
+interface T {
+  d?: number;
+  q?: string;
+}
+
+interface N {
+  name: string;
+  tags?: string[];
+  inner?: { a: number };
+}
+
+const src = (n: number): any => ({ x: "a" + n, d: n, y: [n, n + 1] });
+const add = (a: any): number => {
+  a.late = 5;
+  return 1;
+};
+const change = (a: any): number => {
+  a.x = "changed";
+  a.y.push(9);
+  return 2;
+};
+const drop = (a: any): number => {
+  delete a.x;
+  return 3;
+};
+const field = (t: T): string => {
+  t.d = 77;
+  delete t.d;
+  return "f";
+};
+let t: T = src(1);
+console.log({ ...t, w: add(t) }, t);
+console.log({ ...t, w: change(t) }, t);
+console.log({ ...t, w: drop(t) }, t);
+t = src(2);
+console.log({ ...t, w: field(t) }, t);
+console.log({ w: add(t), ...t, v: drop(t), ...t });
+const t3: T = src(3);
+const made = { a: 1, ...t, b: add(t), ...t3, c: change(t) };
+console.log(made);
+const o: { t: T; list: T[] } = { t: src(4), list: [src(5), { d: 1 }] };
+console.log(
+  { ...o.t, z: add(o.t) },
+  { ...o.list[0]!, z: drop(o.list[0]) },
+  { ...o.list[1]!, z: add(o.list[1]) },
+);
+const raw: any = { extra: { k: [1] }, name: "n1", tags: ["a"], inner: { a: 1, b: 2 } };
+const n: N = raw;
+const m = { ...n, w: add(n) };
+console.log(m, n, m.tags === n.tags, m.inner === n.inner);
+const maybe = (x: T | undefined): any => ({ ...x, r: x === undefined ? 0 : add(x) });
+console.log(maybe(undefined), maybe(src(6)));
+const { d, ...rest } = { ...t, e: change(t) };
+console.log(d, rest);
+
+async function later(x: T): Promise<void> {
+  const one = { ...x, p: await Promise.resolve(add(x)), s: drop(x) };
+  console.log(one, x);
+}
+
+const run = (): string => {
+  const same: T = src(8);
+  try {
+    const got = {
+      ...same,
+      bad: ((): number => {
+        add(same);
+        throw new Error("no");
+      })(),
+    };
+    return String(got.bad);
+  } catch (e) {
+    return (e as Error).message + Object.keys(same as any).join();
+  }
+};
+console.log(run());
+later(src(9));
