@@ -17,9 +17,7 @@ async function main() {
     n += 1;
     return n + (label[0] == "count" ? 0 : 1);
   };
-  // Out of an array: handing over `f` itself, used afterwards, is an error (#2014).
-  const fs = [f];
-  const t = spawn(callMany(fs[0], 100000));
+  const t = spawn(callMany(f, 100000));
   for (let i = 0; i < 100000; i++) {
     f();
   }

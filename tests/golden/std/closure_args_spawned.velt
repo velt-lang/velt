@@ -14,8 +14,6 @@ async function run(a: () => i64, b: () => i64): Promise<i64> {
 async function main() {
   const bag = new Bag();
   bag.items.push(5);
-  // Kept as `any` too: a change the task makes to a value read afterwards is an error (#2014).
-  const kept: any[] = [bag];
   const got = await spawn(
     run(
       () => bag.items.length,
@@ -25,5 +23,5 @@ async function main() {
       },
     ),
   );
-  console.log(got, kept[0].items.length);
+  console.log(got, bag.items.length);
 }

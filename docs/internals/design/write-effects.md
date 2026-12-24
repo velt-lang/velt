@@ -160,30 +160,31 @@ makes every heap call of that type given a reached `Ctx` an error.
 
 ### Spawn
 
-A spawned call is an error when it changes a slot of one of its arguments, its receiver or a
-capture, directly or through a new value that holds it, and the program reads that value
-afterwards (`local_async/spawned.rs`, [#2014](https://github.com/velt-lang/velt/issues/2014)). It
-uses the walk of the handlers' check, for the spawned function, an async closure
-(`spawn(async () => { c.add(1); })`), the call a plain closure returns (`spawn(go())` of
-`go = () => work(c)`) and the closures handed to the task.
+A spawned call is an error when it surely changes a part of one of its arguments, its receiver or a
+capture, and the program surely reads that part afterwards (`local_async/spawned.rs`,
+[#2014](https://github.com/velt-lang/velt/issues/2014)). A handler's check refuses what it can't
+see through, as a request can't be allowed to lose a write; most spawned calls lose nothing, so
+here what isn't certain is no error.
 
-- **Afterwards** goes by the paths through the body (`spawned/flow.rs`, a graph of its reads,
-  assignments and calls), and only a use that is certain counts: the read always follows the
-  `spawn`, or the `spawn` always comes before the read. So the other branch of an `if`, the code
-  after an early `return` and a read under a condition of its own are none; nor is a read after
-  another value may have been assigned, or of another field than the one changed (`c.name` when `n`
-  changed).
+- **What the task runs**: the spawned function, an async closure (`spawn(async () => { c.add(1);
+  })`), or the call a plain closure returns (`spawn(go())` of `go = () => work(c)`). The handlers'
+  walk says first whether it may change the value at all (`Memo::exact`).
+- **The change** (`spawned/touched.rs`, `Touched::changes`): the fields and elements the body
+  assigns, and the arrays, `Map`s and `Set`s it changes by their methods, on every way through it,
+  also in a method it calls on the value. Not one under a condition, in a function it gives the value
+  to, or in a closure it was given.
+- **Afterwards** goes by the ways through the body (`spawned/flow.rs`, a graph of its reads,
+  assignments, calls and `await`s): the read is on every way on from the `spawn`, or from the
+  `await` of the task when that waits before it makes the change, and no other value may have been
+  assigned in between. A loop is taken to run. The next turn of a loop that gives the value to a
+  task again is a use of it.
+- **The same part**: `c.n`, or `c` given to a function or method that always reads its `n`. Not
+  another field, a length, or which object it is.
 - **By which name**: the variable, another name of it, or what holds it (`jobs.push(job);
-  spawn(run(job)); jobs.map((j) => j.out)`). The next turn of a loop that gives the value to a task
-  again is a use of it; a last use, a fresh value and an element of its own for each task are none.
+  spawn(run(job)); jobs.map((j) => j.out)`).
 - **A parameter handed on** (`start(c) { return spawn(work(c)); }`) is judged where the function is
   called, and a capture where the body that made the closure calls it, by its name or through an
   array's method.
-- **Only what is known** (`Memo::exact`). A handler's check takes a part of a type that may be
-  anything (`any`, a type parameter) to hold the captured value, and a call it can't see through to
-  change it: a request can't be allowed to lose a write. A spawned call that changes nothing is
-  common and right, so here such a part and such a call count for nothing, and of a call that may
-  run several functions each must make a change.
 
 ## Compilation
 

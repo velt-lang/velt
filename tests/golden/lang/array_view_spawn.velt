@@ -12,12 +12,9 @@ async function count(xs: Item[]): Promise<number> {
 }
 
 async function main() {
-  // Kept as `any` too: a task's change to a value read afterwards is an error (#2014).
-  const sent: (string | number)[] = ["a", 1];
-  const kept: any[] = [sent];
-  console.log(await spawn(count(sent as Item[])), kept[0].length, (kept[0] as Item[]).length);
   const raw: (string | number)[] = ["a", 1];
   const v = raw as Item[];
+  console.log(await spawn(count(v)), raw.length, v.length);
   console.log(await count(v), raw.length, v.length, raw);
   const c = v.clone();
   c.push(null);

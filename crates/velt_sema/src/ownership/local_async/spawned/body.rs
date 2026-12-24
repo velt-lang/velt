@@ -84,19 +84,6 @@ impl Visit for InitOf<'_> {
     }
 }
 
-/// The locals assigned as a whole, and where.
-pub(super) struct Assigned<'a>(pub &'a mut Vec<(LocalId, Span)>);
-
-impl Visit for Assigned<'_> {
-    fn expr(&mut self, e: &Expr) {
-        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
-            if let E::Local(l, _) = place.kind {
-                self.0.push((l, e.span));
-            }
-        }
-    }
-}
-
 /// The values a body returns.
 pub(super) struct Returned<'a>(pub &'a mut Vec<Expr>);
 

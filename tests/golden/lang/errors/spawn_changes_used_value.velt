@@ -22,10 +22,6 @@ async function first(cs: C[]): Promise<void> {
   cs[0].n = 1;
 }
 
-async function run(done: () => void): Promise<void> {
-  done();
-}
-
 // Judged where it is called.
 function start(c: C): Promise<void> {
   return spawn(work(c));
@@ -55,13 +51,6 @@ async function main(): Promise<void> {
   await spawn(first(list));
   console.log(element.n);
 
-  const entry = new C();
-  const map = new Map<string, C>([["a", entry]]);
-  await spawn(async () => {
-    map.get("a")!.n = 1;
-  });
-  console.log(entry.n);
-
   const wrapped = new C();
   await start(wrapped);
   console.log(wrapped.n);
@@ -74,14 +63,6 @@ async function main(): Promise<void> {
   const go = () => work(plain);
   await spawn(go());
   console.log(plain.n);
-
-  const called = new C();
-  await spawn(
-    run(() => {
-      called.n = 1;
-    }),
-  );
-  console.log(called.n);
 
   // Two tasks, each with a copy of its own.
   const both = new C();

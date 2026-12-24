@@ -23,9 +23,7 @@ async function main() {
     b.n += 1;
     return b.n;
   };
-  // Kept as `any`: a change the task makes to what is used afterwards is an error (#2014).
-  const kept: any[] = [fb];
   const t = spawn(keep(fb));
-  const here = kept[0]();
-  console.log(await t, here, kept[0]());
+  const here = fb();
+  console.log(await t, here, fb());
 }

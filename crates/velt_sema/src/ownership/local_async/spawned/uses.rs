@@ -5,18 +5,18 @@
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S,
+    Callee, Def, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S, TyId,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::super::changes::{Memo, Root, Roots};
 use super::super::reach::{is_part, plain, reached_locals, reaches};
 use super::body::{declared, locals_of, Used};
-use super::flow::{Flow, Read};
+use super::flow::{meet, touch, Ask, Flow, Place, Read, Spawned};
+use super::touched::{element, Changed, Into, Touched};
 use super::{unshared, Whose};
 
 /// Of so many values changed in one body it is asked whether they are read out of what holds them:
@@ -26,14 +26,25 @@ const MAX_THROUGH: usize = 64;
 /// How often a body's locals are looked at for what they are made of, at most.
 const MAX_ROUNDS: usize = 32;
 
-/// Reads of a value, and the locals each names.
-type Reads = Vec<(usize, Vec<LocalId>)>;
+/// A read of a value out of what holds it.
+struct Held {
+    at: usize,
+    /// The locals it names.
+    by: Vec<LocalId>,
+    /// The fields read of a value of this type, a part of the one asked about or itself; without
+    /// them where it is of what holds that.
+    ty: TyId,
+    fields: Vec<String>,
+    into: Option<Into>,
+}
+
+type Reads = Vec<Held>;
 
 pub(super) struct Uses {
     /// The order it runs in.
     flow: Flow,
     /// The places read and the calls made, once one is asked about ([`Uses::through`]).
-    places: Option<Vec<(usize, Expr)>>,
+    places: Option<Vec<Place>>,
     /// The locals whose object the body freezes.
     frozen: FxHashSet<LocalId>,
     /// What each local is by itself, and what the values it was made of are ([`own_roots`]).
@@ -72,12 +83,10 @@ impl Uses {
         self.frozen.contains(&l)
     }
 
-    /// Is `v` certain to be used after the call at `at`, which changes `fields` of it: later in the
-    /// body, or in the next turn of the loop around the call? `whole`: the task was given the value
-    /// itself, not an element of it, of which the next turn may give another
-    /// (`spawn(run(jobs[i]))`).
-    pub fn after(&self, v: Whose, at: Span, fields: &[String], whole: bool) -> Option<Used> {
-        self.flow.after(v, at, fields, whole).map(|r| match r {
+    /// Is `v` certain to be used after the change `s` of it: later in the body, or in the next turn
+    /// of the loop around the call?
+    pub fn after(&self, v: Whose, s: Spawned, ask: Ask) -> Option<Used> {
+        self.flow.after(v, s, ask).map(|r| match r {
             Read::Later => Used::After,
             Read::Again => Used::NextTurn,
         })
@@ -89,6 +98,11 @@ impl Uses {
         self.flow.reassigned(l)
     }
 
+    /// May what the body changes change after the call of it returned?
+    pub fn late(&self) -> bool {
+        self.flow.late
+    }
+
     /// Is the value of local `l` read after the call at `at` by another name (`const ys = xs;`), or
     /// out of what holds it (`jobs.push(job)`, then `jobs[0].out` or `jobs.map((j) => j.out)`)?
     pub fn through(
@@ -96,8 +110,8 @@ impl Uses {
         cx: &mut Ctx,
         f: &FnDef,
         l: LocalId,
-        at: Span,
-        memo: &mut Memo,
+        (s, changed): (Spawned, &Changed),
+        (memo, touched): (&mut Memo, &mut Touched),
     ) -> bool {
         if self.reassigned(l) {
             return false;
@@ -112,7 +126,19 @@ impl Uses {
             let found = self.find_through(cx, f, l, memo);
             self.through.insert(l, found);
         }
-        self.flow.after_through(at, &self.through[&l])
+        let mut reads = vec![];
+        for r in &self.through[&l] {
+            let fields = changed.from(r.ty).unwrap_or_default();
+            let reads_it = meet(&r.fields, fields)
+                && touch(&r.fields, r.into, fields, &mut |i, rest| {
+                    touched.of(cx, i, rest)
+                })
+                .reads;
+            if reads_it {
+                reads.push((r.at, r.by.clone()));
+            }
+        }
+        self.flow.after_through(s, &reads)
     }
 
     fn find_through(&self, cx: &mut Ctx, f: &FnDef, l: LocalId, memo: &mut Memo) -> Reads {
@@ -123,30 +149,52 @@ impl Uses {
             return vec![];
         }
         let mut out = vec![];
-        for (n, e) in self.places.iter().flatten() {
+        for p in self.places.iter().flatten() {
+            let e = &p.expr;
+            let value = e.ty == ty || element(cx, ty) == Some(e.ty);
+            // Read further: what that gives is a place of its own.
+            if !value && !p.fields.is_empty() {
+                continue;
+            }
+            let by = locals_of(cx, e);
+            for (t, into) in gives_part(cx, e, ty, &taint, memo) {
+                out.push(Held {
+                    at: p.at,
+                    by: by.clone(),
+                    ty: t,
+                    fields: vec![],
+                    into: Some(into),
+                });
+            }
             let itself = matches!(e.kind, E::Local(x, _) if x == l);
             let part = !itself
                 && !plain(cx, e.ty)
                 && reaches(cx, e, &taint, memo).is_some_and(|(_, direct)| direct);
-            if part || gives_part(cx, e, ty, &taint, memo) {
-                out.push((*n, locals_of(cx, e)));
+            if part {
+                out.push(Held {
+                    at: p.at,
+                    by,
+                    ty: e.ty,
+                    fields: p.fields.clone(),
+                    into: p.into,
+                });
             }
         }
         out
     }
 }
 
-/// Does call `e` give a part of the value `taint` follows, of type `root`, to a closure it is given
-/// (`jobs.map((j) => j.out)`)?
+/// The parameters, with their types, to which call `e` gives a part of the value `taint` follows, of
+/// type `root`, of the closures it is given (`jobs.map((j) => j.out)`).
 fn gives_part(
     cx: &mut Ctx,
     e: &Expr,
-    root: crate::hir::TyId,
+    root: TyId,
     taint: &Roots,
     memo: &mut Memo,
-) -> bool {
+) -> Vec<(TyId, Into)> {
     let E::Call { args, .. } = &e.kind else {
-        return false;
+        return vec![];
     };
     let closures: Vec<_> = (args.iter())
         .filter_map(|a| match a.kind {
@@ -155,20 +203,23 @@ fn gives_part(
         })
         .collect();
     if closures.is_empty() || !args.iter().any(|a| reaches(cx, a, taint, memo).is_some()) {
-        return false;
+        return vec![];
     }
+    let mut out = vec![];
     for k in closures {
         let params: Vec<_> = match &cx.defs[k.0 as usize] {
-            Some(Def::Fn(k)) => (k.params.iter().skip(k.captures.len()))
-                .map(|p| k.body.locals[p.local.0 as usize].ty)
+            Some(Def::Fn(f)) => (f.params.iter().skip(f.captures.len()))
+                .map(|p| (f.body.locals[p.local.0 as usize].ty, (k, p.local)))
                 .collect(),
             _ => vec![],
         };
-        if params.into_iter().any(|t| is_part(cx, t, root, memo)) {
-            return true;
+        for (t, into) in params {
+            if is_part(cx, t, root, memo) {
+                out.push((t, into));
+            }
         }
     }
-    false
+    out
 }
 
 /// A local a body declares.
