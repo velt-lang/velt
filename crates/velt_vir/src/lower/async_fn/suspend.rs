@@ -551,6 +551,10 @@ const TLA_MARK: &str = velt_common::std_hook!(top_level_await_at);
 impl super::super::Cx<'_> {
     /// The prelude's `topLevelAwaitAt`, once looked up (none when the program lacks it).
     pub(in crate::lower) fn tla_mark(&mut self) -> Option<DefId> {
+        crate::lower::record::answer("tla_mark", (), || self.find_tla_mark())
+    }
+
+    fn find_tla_mark(&mut self) -> Option<DefId> {
         let hir = self.hir;
         *self.tla_mark.get_or_insert_with(|| {
             (0..hir.all_defs().len() as u32)

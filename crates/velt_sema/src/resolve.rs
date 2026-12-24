@@ -62,6 +62,7 @@ impl Ctx<'_> {
     }
 
     fn resolve_form(&mut self, t: &ast::TypeExpr, env: &TyEnv) -> TyId {
+        self.note_object_written(t);
         match &t.kind {
             ast::TypeExprKind::Void => self.ty.unit,
             // `x is T` returns a `boolean`; `asserts x is T` returns nothing (it throws instead
@@ -536,9 +537,13 @@ impl Ctx<'_> {
             }
             "Promise" => {
                 let e = args.get(1).copied().unwrap_or(self.ty.never);
-                if let Some(w) = written.get(1) {
-                    self.no_void_error(e, w.span);
-                }
+                let e = match written.get(1) {
+                    Some(w) => {
+                        self.no_void_error(e, w.span);
+                        self.with_enum_members(e, w, env)
+                    }
+                    None => e,
+                };
                 let e = self.canon_error(Some(e)).unwrap_or(self.ty.never);
                 TyKind::Promise(args[0], e)
             }

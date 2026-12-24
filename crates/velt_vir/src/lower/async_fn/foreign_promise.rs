@@ -17,6 +17,10 @@ use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminato
 impl Cx<'_> {
     /// `{ result: T, inner: ptr }` state of the adopting wrapper of promise type `p`.
     fn adopt_agg(&mut self, p: TyId) -> AggId {
+        crate::lower::record::answer("adopt", p, || self.find_adopt_agg(p))
+    }
+
+    fn find_adopt_agg(&mut self, p: TyId) -> AggId {
         if let Some(&a) = self.lay.adopt_boxes.get(&p) {
             return a;
         }

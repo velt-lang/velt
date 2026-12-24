@@ -110,6 +110,7 @@ impl FnLower<'_, '_> {
     fn let_stmt(&mut self, local: LocalId, init: Option<&hir::Expr>) {
         if let Some(e) = init {
             self.note_let_deref(local, e);
+            self.note_const_closure(local, e);
         }
         // In a `read` callback, a variable bound to what the caller's captured variable holds
         // (`const old = out`) and never given another value holds an object the caller made:
@@ -143,7 +144,8 @@ impl FnLower<'_, '_> {
         if self.init_local(local) {
             self.declare_init_local(local, init);
         }
-        if init.is_some_and(|e| self.let_spread_source(local, e)) {
+        if init.is_some_and(|e| self.let_held_source(local, e) || self.let_spread_source(local, e))
+        {
             return;
         }
         if let Some(place) = init.and_then(|e| self.lent_read(local, e)) {

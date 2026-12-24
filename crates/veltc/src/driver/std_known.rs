@@ -8,9 +8,12 @@
 //!   only when every std module of its load is one of those with the contents it has now, which
 //!   std's snapshot knows without reading the file; std modules the check demands later are
 //!   compared as they come ([`super::StdLoad::serve`]).
+//! - A check with much of std compares the files of the hooks and prelude modules it hasn't loaded
+//!   as well, and does without the bodies of the functions that run those too ([`MANY`]).
 //! - No table, or one that is damaged, of another compiler or of another std: the check looks at
 //!   every body, and says nothing of it.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use velt_loader::LoadState;
@@ -57,15 +60,55 @@ pub(super) fn open(
         match std_modules().find(|m| !is_same(&table, state, &sess.sm, m)) {
             Some(m) => trace(|| format!("{}: made from another {}", path.display(), m.path)),
             None => {
-                trace(|| format!("{}: used", path.display()));
                 if own {
                     cache.used_own(&path);
                 }
-                return Some(table);
+                let modules: Vec<&str> = std_modules().map(|m| m.path.as_str()).collect();
+                let beyond = modules.len() >= MANY && beyond_is_same(&table, state, &modules);
+                if beyond {
+                    trace(|| "with what is beyond the loaded modules".into());
+                }
+                trace(|| format!("{}: used", path.display()));
+                return Some(match beyond {
+                    true => table.knowing_beyond(),
+                    false => table,
+                });
             }
         }
     }
     None
+}
+
+/// How many std modules a program loads for its check to compare the files of those beyond them too
+/// (`StdKnown::beyond`, about 200 files). For the prelude alone, also about 200 modules, that would
+/// take as long as the bodies the check then does without; a program with a server or a TLS client
+/// has about 700, and its check does a fifth less.
+const MANY: usize = 300;
+
+/// Are the std modules that the functions of std `modules` run code of, but don't import (hooks of
+/// the language, prelude modules loaded on use), the ones `table` was made from? By the contents of
+/// their files, which aren't parsed.
+pub(super) fn beyond_is_same(table: &StdKnown, state: &LoadState, modules: &[&str]) -> bool {
+    let beyond = table.beyond(modules.iter().copied());
+    let (Some(beyond), Some(std)) = (beyond, velt_loader::std_root()) else {
+        return false;
+    };
+    let loaded: HashSet<&str> = modules.iter().copied().collect();
+    let other = (beyond.into_iter())
+        .filter(|m| !loaded.contains(m))
+        .find(|m| hash_of(state, &std, m).as_ref() != table.module_hash(m));
+    if let Some(m) = other {
+        trace(|| format!("not beyond what is loaded: made from another {m}"));
+    }
+    other.is_none()
+}
+
+/// The hash of the contents of std module `path`'s file, which the check may not have loaded.
+fn hash_of(state: &LoadState, std: &Path, path: &str) -> Option<[u8; 32]> {
+    let rel = path.strip_prefix("std/")?;
+    let files = [format!("{rel}.velt"), format!("{rel}/index.velt")];
+    let hash = |file: &String| state.std_file_hash_unread(&std.join(file));
+    bytes_of(&files.iter().find_map(hash)?)
 }
 
 /// `VELT_STD_KNOWN_TRACE`: which table a check took, and why not another.
