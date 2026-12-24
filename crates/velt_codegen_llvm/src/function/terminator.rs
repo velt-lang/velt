@@ -454,11 +454,12 @@ impl Emitter<'_> {
     /// `runtime::inline_helper`, defining it); `None` for an operation that calls its runtime
     /// function (none today: `runtime.rs`'s `classification` test checks every one is inline).
     pub(super) fn math_target(&mut self, op: MathOp) -> Option<String> {
-        let helper = match op.rounding() {
-            Some(how) => rounding::helper(how, self.rounds_by_conversion),
-            None => {
-                crate::half::helper(op, self.half_native).or_else(|| runtime::inline_helper(op))
-            }
+        let helper = match (op.rounding(), op.rounding_f32()) {
+            (Some(how), _) => rounding::helper(how, self.rounds_by_conversion),
+            (_, Some(how)) => Some(rounding::helper_f32(how, self.rounds_by_conversion)),
+            _ => crate::half::helper(op, self.half_native)
+                .or_else(|| runtime::min_max_f32(op, self.float_minimum))
+                .or_else(|| runtime::inline_helper(op)),
         };
         if let Some((name, definitions)) = helper {
             for d in definitions {
