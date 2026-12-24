@@ -1,0 +1,9 @@
+// The same store on a plain array whose type has views in the program.
+class O {
+  x: i32[] = [];
+}
+const o = new O();
+const a: any = o;
+o.x[0] = 1;
+o.x[2] = 3;
+a.x = [2];

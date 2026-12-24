@@ -346,6 +346,32 @@ export function arrayViewSyncSet<T>(v: ArrayView<T>, i: usize) {
 }
 
 /**
+ * `v[i] = x` of a view, before its write-back ([`arrayViewFlushAt`]): the mirror's element `i` is
+ * `x`, also at the original's length, which the write-back makes one longer. No element is read or
+ * converted: `x` stands for those before it that the mirror doesn't hold yet, until a read brings
+ * them up to date. `false`, and nothing done, past the length.
+ */
+export function arrayViewStore<T>(v: ArrayView<T>, i: usize, x: T): bool {
+  const seen = v.seen;
+  const n = v.target.length as number;
+  if ((i as number) > n) {
+    return false;
+  }
+  if ((seen.length as number) > n) {
+    seen.truncate(n as i64);
+  }
+  if (i < seen.length) {
+    seen[i] = x;
+    return true;
+  }
+  while (seen.length < i) {
+    seen.push(x);
+  }
+  seen.push(x);
+  return true;
+}
+
+/**
  * The mirror cut to the original's length, and grown up to the original's element `i` with its first
  * element, which stands for the others until a read brings one up to date. `false` when it holds
  * none yet to grow with.

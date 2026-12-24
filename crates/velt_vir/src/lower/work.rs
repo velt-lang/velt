@@ -80,6 +80,11 @@ pub(super) enum Work {
     /// stores elements keeps one compare and one call on the path that appends, not the push's
     /// capacity test, growth and stores (assign.rs `assign_at_length`).
     ArrayAppend(TyId),
+    /// `(arr: ptr, i: u64, v: elem) -> u64`: `arr[i] = v` of the view of type `TyId` at `arr`,
+    /// before its write-back. The
+    /// answer is `u64::MAX`, or the length where `i` is past it and nothing was stored
+    /// (array_view_index.rs `view_assign_at`). `rare`, as `ArrayAppend`.
+    ViewStoreAt(TyId),
     /// `(block: ptr)`: the call of the function in the first word of `block`, the owner of an
     /// array's buffer (`addressArrayOwned`, lower/array), never inlined: the array drops that
     /// call it don't call through a pointer themselves (a release build's std cache keeps such

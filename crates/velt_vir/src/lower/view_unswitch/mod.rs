@@ -25,6 +25,8 @@
 //!   in the original there too, whatever its box. So the copy reads only a plain array's
 //!   element, with no way on from the test where the index may be past the length: the index
 //!   is known to be below it after the test, which lets `velt_opt` keep it an integer.
+//! - A store that may append (`v[v.length] = x`) always goes on in the original there: the copy
+//!   makes no call for it, so its header stays known.
 //! - Except where the copy knows the header is plain (view_unswitch/plain.rs): the same header
 //!   a test before found plain, with nothing in between that may write memory. A view test of
 //!   it is false in the copy, and an access past its length is a plain array's, which is only
@@ -72,6 +74,9 @@ pub(super) struct ViewLoops {
     /// The tests of an element access's index against the header's length, whose false side
     /// tests the view bit (array_view_index.rs).
     slows: FxHashSet<Local>,
+    /// Those of `slows` whose way past the length may append (`v[v.length] = x`): the copy of a loop
+    /// always goes on in the original there, or the call would keep the copy's header in memory.
+    pub(super) grows: FxHashSet<Local>,
     /// The tests of a header's length against 0, whose false side is a plain array's (a view's
     /// own header has length 0).
     pub(super) zeros: FxHashSet<Local>,

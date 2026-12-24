@@ -1,0 +1,10 @@
+// A store past the length of an array seen through a view stops and names the original's length.
+class O {
+  x: i32[] = [];
+}
+const o = new O();
+const a: any = o;
+a.x = [1, 2.5];
+o.x[2] = 3;
+console.log(o.x.length);
+o.x[4] = 5;

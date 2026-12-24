@@ -299,6 +299,7 @@ impl<'h> Cx<'h> {
                 | Work::ArrayTooLong
                 | Work::RcOverflow
                 | Work::ArrayAppend(_)
+                | Work::ViewStoreAt(_)
                 | Work::ArrayOwnerDrop
                 | Work::KeyOrderMove
                 | Work::Oob(_)

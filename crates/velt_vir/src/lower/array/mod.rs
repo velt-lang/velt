@@ -160,11 +160,25 @@ impl FnLower<'_, '_> {
             self.branch(eq, at_len, past);
             self.switch_to(past);
         }
+        self.index_past(arr, arr_ty, len, (i, ity), at_len.is_some());
+        self.switch_to(ok_bb);
+        self.elem_place(arr, iu, elem)
+    }
+
+    /// Stops: the index `i` (of int type `ity`) is past the length `len` of the array of type
+    /// `arr_ty` at `arr`; `set`: in a store.
+    pub(super) fn index_past(
+        &mut self,
+        arr: &Place,
+        arr_ty: TyId,
+        len: Operand,
+        (i, ity): (Operand, Ty),
+        set: bool,
+    ) {
         let signed = ity.is_signed();
-        let shown = if signed {
-            self.cast_to(i, ity, Ty::I64)
-        } else {
-            iu.clone()
+        let shown = match signed {
+            true => self.cast_to(i, ity, Ty::I64),
+            false => self.cast_to(i, ity, Ty::U64),
         };
         let at = self.panic_at();
         // An array that may be the `undefined` box: the out-of-line helper tells it, with
@@ -172,7 +186,6 @@ impl FnLower<'_, '_> {
         let (f, args) = match self.cx.may_be_undefined_array(arr_ty) {
             true => {
                 let p = self.addr(arr.clone());
-                let set = at_len.is_some();
                 (
                     self.cx.func(Work::UndefinedIndex(signed, set)),
                     vec![p, len, shown, at],
@@ -182,8 +195,6 @@ impl FnLower<'_, '_> {
         };
         self.call(vir::Callee::Func(f), args, None, false);
         self.terminate(vir::Terminator::Unreachable);
-        self.switch_to(ok_bb);
-        self.elem_place(arr, iu, elem)
     }
 
     /// Panic with [`crate::ARRAY_LEN_MESSAGE`] unless an array of `stride`-byte elements may

@@ -2222,7 +2222,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   bytes, and has elements; an empty one has bit 0 of its address cleared where it is made, and an
   owned one, `addressArrayOwned`, has a capacity). A view first
   syncs the mirror as far as the access needs (`arrayViewSyncAt` for an `Index` or a `for...of`
-  step, `arrayViewSyncSet` before a store over an element, which reads none, `arrayViewSyncLen`
+  step, `arrayViewSyncSet` before a store over an element, which reads none (`v[i] = x` as a statement
+  puts `x` into the mirror by `arrayViewStore` instead, also at the length), `arrayViewSyncLen`
   before a `push` / `pop` / `truncate`, `arrayViewSync` for the rest: an
   element still `===` the original's is kept, others are converted again; elements are converted in
   order as first reached) and the access runs on the mirror; `ArrayLen` is the original's length

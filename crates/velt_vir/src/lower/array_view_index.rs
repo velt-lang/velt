@@ -8,7 +8,8 @@ use velt_sema::hir::{self, TyId};
 use super::array_view::ViewSync;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::FnLower;
+use super::work::Work;
+use super::{cint, unit, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// What an element or a field is reached for; an assignment's target with its `view_writes_mark`.
@@ -45,6 +46,47 @@ impl ViewSync {
             ViewSync::Slots(at) if at.len() == 1 => at.first(),
             _ => None,
         }
+    }
+}
+
+/// What `Work::ViewStoreAt` answers where it stored.
+fn stored_mark() -> Operand {
+    cint(i128::from(u64::MAX), Ty::U64)
+}
+
+impl<'c, 'h> FnLower<'c, 'h> {
+    /// `Work::ViewStoreAt` of the array type `t`.
+    pub(super) fn build_view_store_at(cx: &'c mut Cx<'h>, t: TyId) -> vir::Function {
+        let mut lw = FnLower::bare(cx, vec![]);
+        let e = lw.elem_ty(t);
+        let vt = lw.cx.ty(e);
+        let arr = lw.new_local(Ty::Ptr, Some("arr".into()));
+        let i = lw.new_local(Ty::U64, Some("i".into()));
+        // An aggregate element through a pointer to it, moved from there (`build_array_append`).
+        let by_ptr = matches!(vt, Ty::Agg(_));
+        let pt = if by_ptr { Ty::Ptr } else { vt };
+        let v = lw.new_local(pt, Some("v".into()));
+        let i = Operand::Copy(Place::local(i));
+        let payload = lw.cx.payload_ty(t);
+        let hdr = proj(&Place::local(arr), Proj::Deref(payload));
+        let (_, vw) = lw.array_view_of_hdr(&hdr);
+        let given = ty::Gen::moved(Operand::Copy(Place::local(v)));
+        let (w, at) = (ty::ArrayView::arg(vw.clone()), ty::USize::arg(i.clone()));
+        let ok = hooks::array_view_store(&mut lw, [e], w, at, given);
+        let ok = ok.emit(&mut lw).op();
+        let (stored, not) = (lw.new_block(), lw.new_block());
+        lw.branch(ok, stored, not);
+        lw.switch_to(stored);
+        lw.terminate(vir::Terminator::Return(stored_mark()));
+        lw.switch_to(not);
+        let n = hooks::array_view_len(&mut lw, [e], ty::ArrayView::arg(vw));
+        let n = n.emit(&mut lw).op();
+        lw.terminate(vir::Terminator::Return(n));
+        let sym = format!("_Gview_store_at_{}", lw.cx.type_symbol(t));
+        let mut f = lw.finish(sym, vec![Ty::Ptr, Ty::U64, pt], Ty::U64);
+        f.rare = true;
+        f.inline = vir::Inline::Never;
+        f
     }
 }
 
@@ -212,6 +254,76 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
         let vt = self.cx.ty(e);
         Some(proj(&ep, Proj::Deref(vt)))
+    }
+
+    /// `arr[i] = v` of the array at `arr` of the view type `t` (`mark`: the `view_writes` before its
+    /// barrier), where `i` (of int type `ity`) may be its length: it grows by one, a view's original
+    /// too. A view's mirror takes `v` as it is and converts no element for it, as JavaScript reads
+    /// none; the write-back stores it. `to`: the assignment's place, its value, and whether the
+    /// place is shared (`store_assigned`).
+    pub(super) fn view_assign_at(
+        &mut self,
+        (arr, t, mark): (&Place, TyId, usize),
+        (i, ity): (Operand, Ty),
+        v: Operand,
+        (place, value, shared): (&hir::Expr, &hir::Expr, bool),
+    ) -> Operand {
+        let iu = self.view_index(i.clone(), ity);
+        self.view_write_at(mark, t, iu.clone());
+        let prev = self.enter_span(place.span);
+        let e = self.elem_ty(t);
+        let payload = self.cx.payload_ty(t);
+        let base = self.retained_hop(arr, t);
+        let hdr = proj(&base, Proj::Deref(payload));
+        let len = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Use(Operand::Copy(proj(&hdr, Proj::Field(1)))),
+        );
+        let inb = Rvalue::Binary(BinOp::Lt, iu.clone(), len.clone());
+        let inb = self.rvalue_temp(Ty::Bool, inb);
+        let (fast, slow, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.note_view_slow(&hdr, &inb);
+        if let Operand::Copy(at) = &inb {
+            self.view_loops.grows.insert(at.local);
+        }
+        self.branch(inb, fast, slow);
+        self.switch_to(slow);
+        let (is, _) = self.array_view_of_hdr(&hdr);
+        let (view, plain) = (self.new_block(), self.new_block());
+        let (past, append) = (self.new_block(), self.new_block());
+        self.branch(is, view, plain);
+        // One call for a view, so that a function storing elements stays small.
+        self.switch_to(view);
+        let n = Place::local(self.temp(Ty::U64));
+        let given = self.elem_operand(t, v.clone());
+        let f = self.cx.func(Work::ViewStoreAt(t));
+        let at = self.addr(hdr.clone());
+        let args = vec![at, iu.clone(), given];
+        self.call(vir::Callee::Func(f), args, Some(n.clone()), false);
+        let stored = Rvalue::Binary(BinOp::Eq, Operand::Copy(n.clone()), stored_mark());
+        let stored = self.rvalue_temp(Ty::Bool, stored);
+        self.branch(stored, done, past);
+        // A plain array's store at its length: the append of a type without views, which
+        // velt_opt's `append_versions` knows.
+        self.switch_to(plain);
+        self.assign(n.clone(), Rvalue::Use(len.clone()));
+        let end = Rvalue::Binary(BinOp::Eq, iu.clone(), len);
+        let end = self.rvalue_temp(Ty::Bool, end);
+        self.branch(end, append, past);
+        self.switch_to(append);
+        self.array_append(hdr.clone(), t, v.clone());
+        self.goto(done);
+        self.switch_to(past);
+        self.index_past(&hdr, t, Operand::Copy(n), (i, ity), true);
+
+        self.switch_to(fast);
+        self.restore_loc(prev);
+        let p = self.elem_place(&hdr, iu, e);
+        let drops = self.cx.needs_drop(e);
+        self.store_assigned_absent(value, place, p, v, e, shared, drops);
+        self.goto(done);
+        self.switch_to(done);
+        unit()
     }
 
     /// The element place of step `k` of a `for...of` over the array at `arr` of the view type

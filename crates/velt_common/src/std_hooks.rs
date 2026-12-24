@@ -584,6 +584,8 @@ with_outside_hooks! {
     array_view_sync_at => lang_hooks_array_view, "arrayViewSyncAt", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
     /// Before a store over element `i` of a view: the mirror has a place for it, nothing read.
     array_view_sync_set => lang_hooks_array_view, "arrayViewSyncSet", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
+    /// `v[i] = x` of a view: `x` put into the mirror; `false` when `i` is past the length.
+    array_view_store => lang_hooks_array_view, "arrayViewStore", sig(<A>(&mut ArrayView(A), usize, move A) -> bool), lowered;
     /// At a conversion to a view type whose `TypeError` a `catch` takes: the elements not in the
     /// mirror yet converted; `undefined`, or the first failure's message.
     array_view_check => lang_hooks_array_view, "arrayViewCheck", sig(<A>(&mut ArrayView(A)) -> any), lowered;

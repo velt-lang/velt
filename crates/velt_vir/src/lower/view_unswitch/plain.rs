@@ -243,7 +243,10 @@ impl FnLower<'_, '_> {
             _ => false,
         };
         let mut slows: FxHashSet<BlockId> = (region.iter().copied())
-            .filter(|&b| cond(b).is_some_and(|c| tests.slows.contains(&c)) && on_in_loop(b))
+            .filter(|&b| {
+                let grows = |c| self.view_loops.grows.contains(&c);
+                on_in_loop(b) && cond(b).is_some_and(|c| tests.slows.contains(&c) && !grows(c))
+            })
             .collect();
         // Assume every access past the length is proved (its way on stays in the copy), and
         // drop those that are not until the rest are proved with the copy they make.

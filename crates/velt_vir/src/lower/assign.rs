@@ -102,13 +102,13 @@ impl FnLower<'_, '_> {
         unit()
     }
 
-    /// `xs[i] = v` on an array (not a view) where `i` may be its length: an append there, as
+    /// `xs[i] = v` on an array where `i` may be its length: an append there, as
     /// JavaScript grows the array by one (#1526); any other index is the checked store of an
     /// element, which panics past the end. `None` (nothing emitted) for any other target, and
     /// in std code, which never writes at the length (that panicked) and whose loops would pay
     /// for the path (a 5% base64 row). The array and the index are formed as `place_expr_with`
     /// forms them, after `v`; `shared` (the array is reached through a counted object) goes to
-    /// the element's store as there.
+    /// the element's store as there. An array that may be a view: [`Self::view_assign_at`].
     fn assign_at_length(
         &mut self,
         place: &hir::Expr,
@@ -122,13 +122,13 @@ impl FnLower<'_, '_> {
         let bty = self.sub(base.ty);
         if !self.user_body
             || !matches!(self.cx.kind(bty), TyKind::Array(_))
-            || self.cx.array_view(bty)
             || self.captured_root(place)
             || self.cx.ty(ty) == Ty::Unit
         {
             return None;
         }
         let arr = self.index_target_base(base, index, pre, true);
+        let mark = self.view_writes_mark();
         if !self.captured_root(base) {
             self.target_barrier(&arr, bty);
         }
@@ -141,6 +141,10 @@ impl FnLower<'_, '_> {
             false => v,
         };
         let ity = self.vty(index.ty);
+        if self.cx.array_view(bty) {
+            let to = (place, value, shared);
+            return Some(self.view_assign_at((&arr, bty, mark), (i, ity), v, to));
+        }
         // The header itself, for an array boxed in a counted object of its own.
         let hdr = self.content(&arr, bty);
         let (append, done) = (self.new_block(), self.new_block());
@@ -151,24 +155,34 @@ impl FnLower<'_, '_> {
         self.store_assigned_absent(value, place, p, v.clone(), ty, shared, drops);
         self.goto(done);
         self.switch_to(append);
-        // The append is one call of an out-of-line, rare helper: the loops that store elements
-        // keep their size and their facts (a call that writes only that array's header).
+        self.array_append(hdr, bty, v);
+        self.goto(done);
+        self.switch_to(done);
+        Some(unit())
+    }
+
+    /// `v` (owned) pushed onto the array of type `bty` at `hdr`. One call of an out-of-line, rare
+    /// helper: the loops that store elements keep their size and their facts (a call that writes
+    /// only that array's header).
+    pub(super) fn array_append(&mut self, hdr: Place, bty: TyId, v: Operand) {
         let a = self.addr(hdr);
         let f = self.cx.func(super::work::Work::ArrayAppend(bty));
-        // An aggregate element goes through a slot of this path's own (`build_array_append`).
+        let v = self.elem_operand(bty, v);
+        self.call(crate::vir::Callee::Func(f), vec![a, v], None, false);
+    }
+
+    /// The value `v` of the array type `bty`'s elements as a call takes it: an aggregate through a
+    /// slot of its own.
+    pub(super) fn elem_operand(&mut self, bty: TyId, v: Operand) -> Operand {
         let elem = self.elem_ty(bty);
         let vt = self.cx.ty(elem);
-        let v = match vt {
+        match vt {
             Ty::Agg(_) => {
                 let slot = self.copy_to_temp(v, vt);
                 self.addr(Place::local(slot))
             }
             _ => v,
-        };
-        self.call(crate::vir::Callee::Func(f), vec![a, v], None, false);
-        self.goto(done);
-        self.switch_to(done);
-        Some(unit())
+        }
     }
 
     /// The store of `place = v` into `p`, dropping the old value when `drops`.
