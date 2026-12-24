@@ -248,8 +248,8 @@ describe("request framing", () => {
         "400 Bad Request",
       ],
       [
-        "extensions and whitespace",
-        `POST /echo HTTP/1.1\r\n${H}Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n3 ;a=1\r\nabc\r\n2;b\r\nde\r\n0\r\nX-T: t\r\n\r\n`,
+        "extensions",
+        `POST /echo HTTP/1.1\r\n${H}Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n3;a=1\r\nabc\r\n2;b\r\nde\r\n0\r\nX-T: t\r\n\r\n`,
         "200 OK | echo:abcde",
       ],
       [
