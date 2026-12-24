@@ -21,7 +21,7 @@
 
 use velt_common::Diagnostic;
 
-use super::impls::check_method_sig;
+use super::impl_sigs::check_method_sig;
 use crate::ctx::Ctx;
 use crate::defs::Bound;
 use crate::hir::{DefId, ImplBound, ImplDef, TyId, TyKind};

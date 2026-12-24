@@ -46,6 +46,7 @@ mod generator_sig;
 pub(crate) mod getters;
 pub(crate) mod host_sig;
 pub(crate) mod iface_extends;
+mod impl_sigs;
 pub(crate) mod impls;
 mod imports;
 mod iterable;
