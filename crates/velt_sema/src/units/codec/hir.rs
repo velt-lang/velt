@@ -42,8 +42,8 @@ structs! {
     ImplDef { ty, generics, iface, iface_args, methods }
     // Bodies.
     Block { stmts, value, span }
+    // `Expr`: content.rs.
     Stmt { kind, span }
-    Expr { kind, ty, span }
     Arm { pat, guard, body }
     Pat { kind, ty, span }
     ConstArray { elem, values }
@@ -655,8 +655,10 @@ enums! {
         265 => RecordShapeKeyStr,
         266 => ArrayClearPair,
         267 => DropMayDispose,
-        // Free: 175; the next new one is 268 (a tag is a `u16`, #4702).
-        268 => ArrayTake,
+        175 => GeneratorClosing,
+        268 => GeneratorDispose,
+        269 => ArrayTake,
+        // The next new one is 270 (a tag is a `u16`, #4702).
     }
 }
 

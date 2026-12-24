@@ -561,6 +561,7 @@ pub(crate) fn check_frozen(
             new_object_type(cx, d, l).map(|t| (s, t))
         })
         .collect();
+    let mut found_peers: Vec<TyId> = vec![];
     for f in &frozen {
         let f = &union_member(cx, f);
         // The brands defined on the frozen `const` local before the freeze: they define the
@@ -592,6 +593,24 @@ pub(crate) fn check_frozen(
             true => std::slice::from_ref(&f.from),
             false => &[f.from, f.to],
         };
+        let peers = match freezable && !iface && cx.program_constructs_proxies() {
+            true => crate::freezable::frozen_peers(cx, f.from, seen),
+            false => vec![],
+        };
+        let is_peer = |cx: &mut Ctx, t: TyId| peers.iter().any(|&p| related(cx, t, p));
+        let peer_asked = (cx.objects.is_frozen_types.clone().into_iter()).any(|t| is_peer(cx, t));
+        let peer_written = peer_asked
+            || (writes.iter()).any(|w| {
+                // Of any field: the object may have some that the frozen type doesn't name.
+                checked_write(w)
+                    && match w.ty {
+                        Some(t) => is_peer(cx, t),
+                        None => !peers.is_empty() && w.dynamic,
+                    }
+            });
+        if peer_written {
+            found.extend(marked);
+        }
         // Of a generic type, asked of a type of an instance's shape too (below).
         let generic_shape = cx.has_type_params(f.from);
         let asked = generic_asked
@@ -600,6 +619,9 @@ pub(crate) fn check_frozen(
                     || related(cx, t, f.to)
                     || (generic_shape && instance_shaped(cx, t, &names))
             });
+        if freezable && (asked || peer_written) {
+            found_peers.extend(&peers);
+        }
         if freezable && asked {
             found.extend(marked);
             found_ifaces.extend(iface.then_some(f.span));
@@ -642,6 +664,7 @@ pub(crate) fn check_frozen(
         });
         let Some(w) = hit else {
             if checked {
+                found_peers.extend(&peers);
                 found.extend(marked);
                 found_ifaces.extend(iface.then_some(f.span));
             }
@@ -682,6 +705,7 @@ pub(crate) fn check_frozen(
             .map(|f| f.from),
     );
     crate::freezable::close_over_views(cx, &found);
+    crate::freezable::found_peers(cx, &found_peers);
     crate::freezable::finish(cx);
 }
 

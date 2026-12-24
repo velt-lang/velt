@@ -86,6 +86,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::AsyncGeneratorResume
         | I::AsyncGeneratorReturn
         | I::AsyncGeneratorDispose
+        | I::GeneratorDispose
         // Operations on an `any` that run what the value held does: its getters, setters,
         // methods, proxy traps, conversions and hooks.
         | I::AnyLooseEq
@@ -173,6 +174,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::NeedsTransfer
         | I::NeedsDrop
         | I::DropMayDispose
+        | I::GeneratorClosing
         | I::ModuleStateUsed
         | I::MayAlias
         | I::IsUnique

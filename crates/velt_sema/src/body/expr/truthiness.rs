@@ -26,7 +26,7 @@ use crate::hir::{
 
 /// How a value of some type is tested.
 #[derive(Clone, Copy, PartialEq)]
-enum Test {
+pub(super) enum Test {
     /// `bool`, a union of `bool` literals (or `never` / an error, which already reported).
     Bool,
     /// Any integer width: falsy when `0`.
@@ -105,7 +105,7 @@ impl FnCx<'_, '_> {
         }
     }
 
-    fn test_of(&mut self, t: TyId) -> Test {
+    pub(super) fn test_of(&mut self, t: TyId) -> Test {
         if self.cx.dynamic(t).is_some() {
             return Test::Dynamic;
         }
@@ -453,16 +453,7 @@ impl FnCx<'_, '_> {
             // that reads it where it is (`(a || b).length`, an argument that is borrowed)
             // leaves `a` its owner's, who drops it.
             let r = self.scoped(&facts, |s| s.expr(rhs, Some(l.ty), Want::Move));
-            let mut l = l;
-            match want {
-                Want::Move => self.force_move(&mut l),
-                Want::Borrow => {}
-                Want::BorrowMut if crate::body::places::is_place(&l) => {
-                    crate::body::places::set_place_mode(&mut l, hir::UseMode::BorrowMut)
-                }
-                Want::BorrowMut => {}
-            }
-            return self.object_or(l, r);
+            return self.object_or(l, r, want, span);
         }
         let r = self.scoped(&facts, |s| s.expr(rhs, rhint, Want::Move));
         if test == Test::Object {
