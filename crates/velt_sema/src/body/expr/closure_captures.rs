@@ -27,7 +27,7 @@ impl FnCx<'_, '_> {
             };
             if mode == PassMode::BorrowMut {
                 let place = self.mk(H::Local(c.outer, hir::UseMode::BorrowMut), ty, span);
-                self.require_capture_mut(&place, c.outer);
+                self.require_capture_mut(&place, c.outer, c.replaced);
             }
             out.push(hir::Capture {
                 outer: c.outer,
@@ -39,8 +39,14 @@ impl FnCx<'_, '_> {
         out
     }
 
-    /// A non-escaping closure mutates enclosing variable `outer`.
-    fn require_capture_mut(&mut self, place: &hir::Expr, outer: LocalId) {
+    /// A non-escaping closure mutates enclosing variable `outer`; `replaced`: gives the variable
+    /// itself a value.
+    fn require_capture_mut(&mut self, place: &hir::Expr, outer: LocalId, replaced: bool) {
+        // A write to an element of a tuple changes what a `const` holds, not the `const`.
+        if !replaced && !self.cx.declared_struct(place.ty) {
+            self.mark_mutated(outer, place.span);
+            return;
+        }
         if self.local_kind(outer) == LocalKind::Const && self.cx.is_copy(place.ty) {
             let name = self.f.locals[outer.0 as usize].name.clone();
             self.cx
