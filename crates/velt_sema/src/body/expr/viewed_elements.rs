@@ -7,7 +7,9 @@
 //!   string]: KeyJson }`);
 //! - an object of an object literal type, or a record, as a record with string keys whose value
 //!   type takes each member's (velt_vir lower/any_to_record.rs): a view of the one object, as
-//!   where `Record<string, any>` is expected (`record_view_cast.rs`).
+//!   where `Record<string, any>` is expected (`record_view_cast.rs`);
+//! - a function with properties as one of the same properties whose call can't be made
+//!   (`never_call.rs`, #5373): the one object.
 //!
 //! Each as itself or as a member of a union, at any depth.
 
@@ -42,9 +44,18 @@ impl FnCx<'_, '_> {
             return holds;
         }
         pairs.insert((x, u), true);
-        let holds = self.tuple_element_fits(x, u) || self.parts_viewed(x, u, pairs);
+        let holds = self.tuple_element_fits(x, u)
+            || self.never_call_member(x, u)
+            || self.parts_viewed(x, u, pairs);
         pairs.insert((x, u), holds);
         holds
+    }
+
+    /// Is `x` a function with properties that `u`, or a member of it, takes as one whose call
+    /// can't be made? Also in generic code (`Ref<A, R>` as `Ref<never, unknown>`).
+    fn never_call_member(&mut self, x: TyId, u: TyId) -> bool {
+        self.cx.is_callable_object(x)
+            && (self.members_or_self(u).into_iter()).any(|m| self.cx.never_call_view(x, m))
     }
 
     /// [`Self::viewed_in`] for an `x` that doesn't convert as a single value.
@@ -65,6 +76,7 @@ impl FnCx<'_, '_> {
         let booleans = of(self, true) && of(self, false);
         (self.members_or_self(x).into_iter()).all(|x| {
             (booleans && matches!(self.cx.ty.kind(x), TyKind::Bool))
+                || self.never_call_member(x, u)
                 || self.tuple_element_fits(x, u)
                 || members.iter().any(|&m| match self.viewed_inside(x, m) {
                     Some(i) => (i.parts.iter()).all(|&p| self.viewed_in(p, i.read_as, pairs)),
@@ -101,6 +113,7 @@ impl FnCx<'_, '_> {
         let parts = match self.record_args(x) {
             Some((k, v)) if k == self.cx.ty.str_ => vec![v],
             Some(_) => return None,
+            None if self.cx.is_callable_object(x) => return None,
             None if self.implicit_index_signature(x) => {
                 let holds = self.cx.ty.nothing_of(read_as);
                 let holds = matches!(holds, Some(Nothing::Undefined | Nothing::Both));
@@ -134,8 +147,10 @@ impl FnCx<'_, '_> {
     /// lower/any_unbox_slow/union_literal_fields.rs), so it may read as that one.
     pub(super) fn record_or_object(&mut self, x: TyId, members: &[TyId]) -> bool {
         (self.implicit_index_signature(x) || self.record_args(x).is_some())
+            && !self.cx.is_callable_object(x)
             && members.iter().any(|&m| self.record_args(m).is_some())
-            && members.iter().any(|&m| self.implicit_index_signature(m))
+            && (members.iter())
+                .any(|&m| self.implicit_index_signature(m) && !self.cx.is_callable_object(m))
             && !(members.iter()).any(|&m| m == x || self.cx.erased_alike(x, m))
     }
 }
