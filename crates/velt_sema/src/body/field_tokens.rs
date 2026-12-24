@@ -6,9 +6,11 @@
 //! unions. The first member of one is none of another, so the token of a path says which union its
 //! facts are of ([`FieldToken::of`]), and a read of another type ignores them.
 //!
-//! Also the reads of a path that a test left some members of, as the union of those.
+//! Also the reads of a path that a test left some members of, as the union of those, and which tokens
+//! a write drops.
 
 use velt_common::Span;
+use velt_syntax::ast;
 
 use super::field_narrow::FieldToken;
 use super::{FnCx, LocalKind};
@@ -119,5 +121,99 @@ impl FnCx<'_, '_> {
         let r = self.retag_live(h, target, Some(vs));
         self.field_retag = outer;
         r.unwrap_or_else(|h| h)
+    }
+
+    /// Assigning field path `e` (or its root local) drops the narrowing of it and every path
+    /// below it.
+    pub(crate) fn unnarrow_fields(&mut self, e: &ast::Expr) {
+        for t in self.tokens_from(e) {
+            self.unnarrow(t);
+        }
+        // `xs[i] = v` may be any of its elements.
+        if let ast::ExprKind::Index { object, index, .. } = &e.kind {
+            if self.path_key(index).is_none() {
+                self.elements_moved(object);
+            }
+        }
+    }
+
+    /// The tokens of field path `e` (or of a module variable `e`) and of every path below it.
+    fn tokens_from(&mut self, e: &ast::Expr) -> Vec<LocalId> {
+        let Some((root, path)) = self.field_path(e, false) else {
+            // Assigning a module variable drops its narrowing and its field paths'.
+            return self.existing_global_token(e).into_iter().collect();
+        };
+        let tokens = self.f.field_tokens.iter();
+        tokens
+            .filter(|t| t.root == root && t.path.starts_with(&path))
+            .map(|t| t.token)
+            .collect()
+    }
+
+    /// A loop may run its body again after it writes a field path (`o.v = 5`, `delete r[k]`):
+    /// the narrowing of what `s` writes does not hold inside (or after) it (#1280).
+    pub(crate) fn unnarrow_written_in(&mut self, s: &ast::Stmt) {
+        for t in self.tokens_written_in(s) {
+            self.unnarrow(t);
+        }
+    }
+
+    /// The tokens of the field paths `s` writes, and of those below them.
+    pub(super) fn tokens_written_in(&mut self, s: &ast::Stmt) -> Vec<LocalId> {
+        if self.f.field_tokens.is_empty() {
+            return vec![];
+        }
+        let mut paths = vec![];
+        super::assigned::written_paths(s, &mut paths);
+        for p in &paths {
+            if let ast::ExprKind::Index { object, index, .. } = &p.kind {
+                if self.path_key(index).is_none() {
+                    self.elements_moved(object);
+                }
+            }
+        }
+        paths
+            .into_iter()
+            .flat_map(|p| self.tokens_from(p))
+            .collect()
+    }
+
+    /// The token of field path `e` if a test in this function made one.
+    pub(crate) fn existing_field_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        if self.f.field_tokens.is_empty() {
+            return None;
+        }
+        let (root, path) = self.field_path(e, false)?;
+        self.find_token(root, &path)
+    }
+
+    /// The tokens of the field paths rooted at local `l`.
+    pub(crate) fn field_tokens_of(&self, l: LocalId) -> Vec<LocalId> {
+        let tokens = self.f.field_tokens.iter();
+        tokens.filter(|t| t.root == l).map(|t| t.token).collect()
+    }
+
+    /// The root local and field names of field token `token`.
+    pub(crate) fn token_path(&self, token: LocalId) -> Option<(LocalId, &[String])> {
+        let mut tokens = self.f.field_tokens.iter();
+        tokens
+            .find(|t| t.token == token)
+            .map(|t| (t.root, t.path.as_slice()))
+    }
+
+    /// The local or the token of the field path `e` names, when a test made one.
+    pub(crate) fn known_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        if let Some(l) = self.named_local(e) {
+            return Some(l);
+        }
+        let (root, path) = self.field_path(e, false)?;
+        self.find_token(root, &path)
+    }
+
+    pub(super) fn find_token(&self, root: LocalId, path: &[String]) -> Option<LocalId> {
+        let mut tokens = self.f.field_tokens.iter();
+        tokens
+            .find(|t| t.root == root && t.path == path)
+            .map(|t| t.token)
     }
 }
