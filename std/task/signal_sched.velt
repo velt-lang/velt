@@ -4,6 +4,7 @@
 import { promiseAt } from "velt/lang/intrinsics";
 import { publishOutput } from "#sync-output";
 import * as c from "velt/task/signal_core";
+import { waitFuture } from "velt/task/signal_wait";
 
 /** A new signal that is not aborted. */
 export function signalNew(): u64 {
@@ -19,6 +20,26 @@ export function signalRetain(s: u64): u64 {
 /** Releases a reference to signal `s`. */
 export function signalFree(s: u64): void {
   c.release(s as usize);
+}
+
+/**
+ * The maker of signal `s` (`signalNew`), which still holds a reference to it, will not abort it any
+ * more, nor will anyone it gave it to: a wait for it that is pending or comes later never completes.
+ */
+export function signalEnd(s: u64): void {
+  c.endAborts(s as usize);
+}
+
+/** `signalEnd` for a signal of `signalFollowing`: `source` no longer aborts it either. */
+export function signalEndFollowing(s: u64): void {
+  c.endFollowing(s as usize);
+}
+
+/** A new signal its maker may abort, aborted as soon as `source` is (with its reason), until its maker's `signalEndFollowing`. */
+export function signalFollowing(source: u64): u64 {
+  const s = c.create();
+  c.link(source as usize, s);
+  return s as u64;
 }
 
 /**
@@ -46,7 +67,7 @@ export function signalReason(s: u64): string {
  */
 export function signalWait(s: u64, timed: bool): Promise<void> {
   // SAFETY: a new heap future of a unit result, owned by the promise.
-  return unsafe { promiseAt<void>(c.waitFuture(s as usize, timed)) };
+  return unsafe { promiseAt<void>(waitFuture(s as usize, timed)) };
 }
 
 /**
@@ -60,5 +81,7 @@ export function signalAny(signals: u64[]): u64 {
       break;
     }
   }
+  // Only its sources abort it.
+  c.endAborts(any);
   return any as u64;
 }

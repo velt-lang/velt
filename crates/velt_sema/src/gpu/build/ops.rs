@@ -204,7 +204,7 @@ impl Builder<'_, '_> {
                 _ => self.expr_ty(&xs[0]),
             },
             Expr::Vec(n, _) => Ty::Vec(*n),
-            Expr::List(t, _) => *t,
+            Expr::List(t, _) | Expr::Held(t, _) => *t,
             Expr::Mat(n, _) => Ty::Mat(*n),
             Expr::Column(x, _) => match self.expr_ty(x) {
                 Ty::Mat(n) => Ty::Vec(n),
@@ -227,6 +227,7 @@ impl Builder<'_, '_> {
                 (_, n) => Ty::Vec(*n),
             },
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),
+            Expr::AtomicAdd(b, _) => self.program.buffers[b],
         }
     }
 

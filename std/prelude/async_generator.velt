@@ -7,8 +7,9 @@ import {
   asyncGeneratorValue,
   generatorClosing,
 } from "velt/lang/intrinsics";
-import { GENERATOR_RETURN_VALUE } from "velt/lang/hooks/keys";
+import { GENERATOR_RETURN_VALUE, INSPECT } from "velt/lang/hooks/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
+import { endUncaught } from "velt/lang/iterator/uncaught";
 
 /**
  * An async generator (`async function*`, https://veltlang.com/docs/reference/functions/ "Async generators"): what
@@ -207,4 +208,39 @@ async function asyncGeneratorWidenStep<T, E, F>(
   } catch (e) {
     throw e as F;
   }
+}
+
+// An async generator that may throw what a function called through `any` does, as an iterable
+// whose type names no error: `EndingGenerator` (iter.velt) for async ones.
+class EndingAsyncGenerator<T, E> implements AsyncIterator<T>, AsyncIterable<T>, AsyncIterableIterator<T> {
+  #g: AsyncGenerator<T, E>;
+
+  constructor(g: AsyncGenerator<T, E>) {
+    this.#g = g;
+  }
+
+  async next(): Promise<IteratorResult<T>> {
+    try {
+      return await this.#g.next();
+    } catch (e) {
+      endUncaught<E>(e);
+    }
+  }
+
+  async return(): Promise<IteratorResult<T>> {
+    return await this.#g.return();
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<T> {
+    return this;
+  }
+
+  // Printed as Node prints an async generator.
+  [INSPECT](): string {
+    return "Object [AsyncGenerator] {}";
+  }
+}
+
+function asyncGeneratorEnding<T, E>(g: AsyncGenerator<T, E>): EndingAsyncGenerator<T, E> {
+  return new EndingAsyncGenerator<T, E>(g);
 }

@@ -170,7 +170,7 @@ impl<'a> Parser<'a> {
             None if self.at_abstract_class() => ItemKind::Class(self.parse_abstract_class()?),
             None if self.at_unsafe_fn() => ItemKind::Function(self.parse_unsafe_fn(lo)?),
             Some(Kw::Interface) => self.parse_interface()?,
-            Some(Kw::Enum) => ItemKind::Enum(self.parse_enum()?),
+            Some(Kw::Enum | Kw::Const) if self.at_enum() => ItemKind::Enum(self.parse_enum()?),
             Some(Kw::Type) if Self::is_ident_like(self.nth(1)) => self.parse_type_alias_item()?,
             Some(Kw::Const | Kw::Let) if self.at_class_binding() => {
                 ItemKind::Class(self.parse_class_binding()?)
@@ -307,7 +307,7 @@ impl<'a> Parser<'a> {
         }
         sig.decorators = decorators;
         let this_param = self.this_param.take();
-        let body = self.parse_body_of(false)?;
+        let body = self.parse_member_body(false)?;
         // `this` in a function declaration is sema's to report, but for `this: void`. A
         // function whose body doesn't use `this` (or with overloads or a generator, not
         // supported yet) is called without it.
@@ -634,6 +634,7 @@ impl<'a> Parser<'a> {
         if let Some(d) = &default {
             self.name_fn(&name.name, d);
         }
+        let written = written.or_else(|| self.bare_setter(&name, optional | rest, &default));
         let mut ty = match (written, &default) {
             (Some(t), _) => t,
             (None, Some(d)) if !optional && !rest => {

@@ -1,0 +1,16 @@
+// @jsxImportSource ./_jsx_automatic
+// With TypeScript's automatic runtime a type parameter takes its default too (#6199): one that the
+// type arguments on the tag leave out was refused, one that no prop gives a value was `unknown`.
+import { render } from "./_jsx_automatic/component";
+
+type Props<T, V> = { items: T[]; chosen?: V };
+
+function Choice<T, V = T>(p: Props<T, V>): any {
+  const seen: V[] = p.chosen === undefined ? [] : [p.chosen];
+  return `${p.items.length} ${seen.length}`;
+}
+
+console.log(render(<Choice<string> items={["abc"]} />));
+console.log(render(<Choice<string> items={["abc", "d"]} chosen="d" />));
+console.log(render(<Choice items={["abcd"]} />));
+console.log(render(<Choice items={[1]} chosen="x" />));

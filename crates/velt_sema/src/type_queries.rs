@@ -202,6 +202,9 @@ impl Ctx<'_> {
                 crate::body::ensure_global(self, d);
                 self.global(d).map_or(self.ty.error, |g| g.ty)
             }
+            DefInfo::Enum(_) if self.declared_enum(d).is_some() => {
+                self.enum_object_type(d).unwrap_or(self.ty.error)
+            }
             DefInfo::Adt(_) | DefInfo::Enum(_) => {
                 self.error(
                     Diagnostic::error(

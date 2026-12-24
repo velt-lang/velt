@@ -8,6 +8,7 @@ mod call;
 mod constant;
 mod discard;
 mod expr;
+mod leave;
 mod loops;
 mod math;
 mod ops;
@@ -17,6 +18,7 @@ mod shared;
 mod split;
 mod stmt;
 mod structs;
+mod taken;
 mod textures;
 mod vectors;
 mod written;
@@ -92,6 +94,7 @@ enum Slot {
 }
 
 /// What a `break` or `continue` may leave.
+#[derive(Default)]
 struct Target {
     label: Option<String>,
     is_loop: bool,
@@ -99,6 +102,11 @@ struct Target {
     broken: bool,
     /// The loop whose turns are the runs ([`split`]).
     split: bool,
+    /// What says from inside another loop or `switch` that it is left, or goes on ([`leave`]).
+    leaves: Option<VarId>,
+    goes_on: Option<VarId>,
+    /// What stands behind it then, of those for a target around it.
+    behind: Vec<leave::Behind>,
 }
 
 /// The function being checked.
@@ -156,12 +164,17 @@ pub(crate) struct Builder<'c, 'm> {
     frames: Vec<Frame>,
     f: Body,
     touched: Vec<own::Touched>,
+    /// What sema keeps for a constant whose fields are in another order, by its own locals
+    /// ([`Self::written_out`]).
+    written: FxHashMap<LocalId, Val>,
     /// The names of the arrow functions that constants hold.
     arrows: FxHashMap<DefId, String>,
     /// What `root` splits, once it is checked.
     split: Option<split::Split>,
     /// `root` returns `null` somewhere.
     discards: bool,
+    /// Where `root` calls `atomicAdd` first.
+    takes: Option<Span>,
     /// What an error in std's code says, for the call that led there.
     in_std: Option<String>,
 }
@@ -177,9 +190,11 @@ impl<'c, 'm> Builder<'c, 'm> {
             frames: vec![],
             f: Body::default(),
             touched: vec![],
+            written: FxHashMap::default(),
             arrows: FxHashMap::default(),
             split: None,
             discards: false,
+            takes: None,
             in_std: None,
         }
     }
@@ -197,6 +212,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         let span = self.cx.fn_info(d).name_span;
         self.split = None;
         self.discards = false;
+        self.takes = None;
         let func = self.instance((d, vec![], arrays), span).ok()?;
         let split = self.split.take();
         self.no_bool_in_block(d, func).ok()?;
@@ -241,6 +257,10 @@ impl<'c, 'm> Builder<'c, 'm> {
                 let row = split.as_ref().and_then(|s| s.row.as_ref()).map(|r| r.run);
                 let layer = split.as_ref().and_then(|s| s.layer.as_ref()).map(|r| r.run);
                 self.own(root, func, (run, row, layer), name).ok()?
+            }
+            None if self.takes.is_some() => {
+                self.takes_without_runs(frame(self));
+                return None;
             }
             None => FxHashMap::default(),
         };
@@ -598,12 +618,14 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
+            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
             | Expr::Mat(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),
-            Expr::Elem(Array::Buffer(_) | Array::Local(_), _) | Expr::Call(..) => false,
+            Expr::Elem(Array::Buffer(_) | Array::Local(_), _) => false,
+            Expr::Call(..) | Expr::AtomicAdd(..) => false,
         }
     }
 }
