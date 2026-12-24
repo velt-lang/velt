@@ -1,0 +1,95 @@
+// The keys of a typed proxy's spread (#4711): union members, many keys, optional ones added and
+// deleted later, frozen targets.
+interface A {
+  kind: "a";
+  x: number;
+}
+
+interface B {
+  kind: "b";
+  y: string;
+}
+
+type U = A | B;
+const ra: A = { kind: "a", x: 1 };
+const pa: A = new Proxy(ra, {});
+const u: U = pa;
+if (u.kind === "a") {
+  const s = { ...u, x: 5 };
+  console.log(s, ra.x);
+}
+
+interface Big {
+  a0: number;
+  a1: number;
+  a2: number;
+  a3: number;
+  a4: number;
+  a5: number;
+  a6: number;
+  a7: number;
+  a8: number;
+  a9: number;
+  b0: number;
+  b1: number;
+  b2: number;
+  b3: number;
+  b4: number;
+  b5: number;
+  b6: number;
+  o?: number;
+}
+
+const big: Big = {
+  a0: 0,
+  a1: 1,
+  a2: 2,
+  a3: 3,
+  a4: 4,
+  a5: 5,
+  a6: 6,
+  a7: 7,
+  a8: 8,
+  a9: 9,
+  b0: 0,
+  b1: 1,
+  b2: 2,
+  b3: 3,
+  b4: 4,
+  b5: 5,
+  b6: 6,
+};
+const pb: Big = new Proxy(big, {});
+console.log({ ...pb }.b6, Object.keys({ ...pb }).length, Object.keys({ ...pb, o: 1 }).length);
+const small: { b6: number; a0: number } = { ...pb };
+console.log(small.b6);
+
+interface One {
+  v?: number;
+}
+
+const one: One = new Proxy({} as One, {});
+console.log({ ...one }, { v: 3, ...one }, { ...one, v: 2 });
+
+interface T3 {
+  x: number;
+  y?: number;
+  z?: number;
+}
+
+const t3: T3 = { x: 1 };
+t3.z = 3;
+t3.y = 2;
+const pt: T3 = new Proxy(t3, {});
+console.log({ ...pt }, { ...t3 }, Object.keys({ ...pt, x: 9 }).join());
+delete pt.z;
+pt.z = 5;
+console.log({ ...pt }, { y: 0, ...pt }, { ...pt, ...t3 });
+const pf = Object.freeze({ a: 1, b: "f" });
+const pfp: { readonly a: number; readonly b: string } = new Proxy(pf, {});
+console.log({ ...pfp, a: 2 });
+let m: T3 = pt;
+m = { ...m, x: 100 };
+console.log(m.x, t3.x);
+const s1 = { ...pt, ...{ z: 7 }, q: { ...pt } };
+console.log(s1);

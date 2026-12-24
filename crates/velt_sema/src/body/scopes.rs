@@ -70,6 +70,8 @@ pub(crate) struct CaptureCx {
     pub mutated: bool,
     /// Where the closure first mutates it (for async closures, where that is an error).
     pub mutated_at: Option<Span>,
+    /// The variable itself is given a value, not only a part of what it holds.
+    pub replaced: bool,
     /// The variable was narrowed where the closure was created, and the closure body starts
     /// from that narrowing (so the body must not assign it).
     pub narrowed: bool,

@@ -53,6 +53,7 @@ impl Builder<'_, '_> {
                 let array = self.array(base)?;
                 let index = self.index(array, index)?;
                 let ty = self.ty(e.ty, "reads an element that", span)?;
+                self.touch(array, &index.e, false, span);
                 // A table's element at a constant index is a constant there, too.
                 let known = match (array, index.known.and_then(|n| Value::Lit(n).whole())) {
                     (Array::Const(c), Some(n)) => {
@@ -74,6 +75,7 @@ impl Builder<'_, '_> {
 
     fn local(&mut self, l: hir::LocalId, e: &hir::Expr) -> R<Val> {
         match self.f.slots.get(&l) {
+            Some(Slot::Var(_)) if self.is_wide_run(l) => Err(self.refuse_value(e)),
             Some(Slot::Var(v)) => {
                 let var = &self.f.vars[v.0];
                 Ok(Val {
@@ -100,6 +102,13 @@ impl Builder<'_, '_> {
         let mut v = Locals(&self.f.slots, false);
         crate::visit_ref::expr(e, &mut v);
         v.1
+    }
+
+    fn is_number(&self, t: hir::TyId) -> bool {
+        matches!(
+            self.cx.ty.kind(t),
+            TyKind::Float(FloatTy::F64) | TyKind::Int(_)
+        )
     }
 
     fn whole_array(&mut self, span: Span) -> Reported {
@@ -176,8 +185,11 @@ impl Builder<'_, '_> {
     }
 
     /// `e`, of a type the graphics card lacks, when it is only a wider form of a whole number it
-    /// has: `i as number`, `xs.length`.
-    fn whole(&mut self, e: &hir::Expr) -> R<Val> {
+    /// has: `i as number`, `xs.length`, the variable of the loop the runs are made of.
+    pub(super) fn whole(&mut self, e: &hir::Expr) -> R<Val> {
+        if let Some(v) = self.wide_run(e) {
+            return Ok(v);
+        }
         match &e.kind {
             H::Cast(x) if keeps_whole(self.cx, e.ty) => {
                 let v = match self.plain_ty(x.ty) {
@@ -242,6 +254,19 @@ impl Builder<'_, '_> {
             // `1024 as f32`: the `f64` is gone when the program runs.
             if let Some(l) = self.value(x).and_then(|v| v.to(ty)) {
                 return self.lit(l, e.span);
+            }
+            if ty == Ty::F32 {
+                if let Some(v) = self.math_cast(x, e.span) {
+                    return v;
+                }
+            }
+            // As an `i32` a `number` from 2^31 on is the largest one, and a `u32` below 0. No buffer
+            // has 2^30 elements of 4 bytes, so `i + 2^30` stays under it.
+            let run = self.wide_run(x);
+            let fits =
+                |n: &Val| ty != Ty::I32 || self.line(&n.e).is_some_and(|l| l.plus <= 1 << 30);
+            if let Some(n) = run.filter(fits) {
+                return self.convert(ty, n, e.span);
             }
             // `xs.length as u32`. No other: a wider number may have more bits than it keeps.
             let mut inner = x;
@@ -378,6 +403,9 @@ impl Builder<'_, '_> {
                 return self.index_value(x);
             }
         }
+        if let Some(v) = self.wide_index(e) {
+            return Ok(v);
+        }
         // As a `usize` a number below 0 is outside every array, as it is itself.
         let e = match &e.kind {
             H::Cast(x) if matches!(self.cx.ty.kind(e.ty), TyKind::Int(IntTy::USize)) => x,
@@ -462,6 +490,7 @@ impl Builder<'_, '_> {
                     d.with_note("which array a line reads must be known while compiling: choose between the elements")
                 })
             }
+            _ if self.is_number(t) && self.uses_wide_run(e) => return self.wide_run_used(e),
             _ if is_f64 && reads_length(e) => {
                 return self.refuse_with("calculates with an array's `length`, a `number`", e.span, |d| {
                     d.with_note("write `xs.length as u32`")
