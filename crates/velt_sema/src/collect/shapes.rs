@@ -229,17 +229,26 @@ pub(crate) fn iface_bound(cx: &mut Ctx, t: &ast::TypeExpr, env: &TyEnv) -> Optio
     }
 }
 
-fn field_info(
-    cx: &mut Ctx,
+fn field_info<'m>(
+    cx: &mut Ctx<'m>,
     owner: DefId,
-    f: &ast::Field,
+    f: &'m ast::Field,
     env: &TyEnv,
     place: WeakPlace,
 ) -> FieldInfo {
     cx.decl_spelling += 1;
-    let (mut ty, mut weak) = cx.resolve_weak_annotation(&f.ty, env, place, &mut |cx, t, env| {
-        cx.resolve_field_type(t, env)
-    });
+    let untyped = crate::field_inference::unstated(f)
+        || (f.default.as_ref())
+            .is_some_and(|e| crate::field_inference::lacks_args(cx, env.module, &f.ty, e));
+    let (mut ty, mut weak) = match untyped {
+        true => {
+            let ty = crate::field_inference::field_type(cx, owner, env.module, f);
+            (ty, false)
+        }
+        false => cx.resolve_weak_annotation(&f.ty, env, place, &mut |cx, t, env| {
+            cx.resolve_field_type(t, env)
+        }),
+    };
     cx.decl_spelling -= 1;
     if weak && f.optional {
         cx.err("`weak` with `?` is not implemented yet (#3119)", f.ty.span);
