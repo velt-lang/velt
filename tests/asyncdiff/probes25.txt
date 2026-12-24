@@ -1,0 +1,30 @@
+//== handled in many ways, never reported
+class A extends Error {} class B extends Error {}
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(k: number, h = 0): Promise<number> { for (let i = 0; i < h; i++) await null; if (k) throw new A("a" + k); return 1; } async function b(k: number, h = 0): Promise<number> { for (let i = 0; i < h; i++) await null; if (k) throw new B("b" + k); return 2; }
+async function main() {
+  const r1 = await Promise.allSettled([a(1), b(1, 3)]); console.log(r1.map((x) => x.status));
+  const ps = [a(1, 2), b(1)]; const q = ps.map((p) => p.catch((e: unknown) => (e as Error).message)); console.log(await Promise.all(q));
+  const xs: Promise<number>[] = []; xs.push(a(1, 1)); xs.push(b(1, 4)); const both = Promise.all(xs); try { await both; } catch (e) { console.log("all", (e as Error).message); }
+  const f = async (p: Promise<number>): Promise<string> => { try { return "v" + (await p); } catch (e) { return "f" + (e as Error).message; } }; const ys = [a(1), b(0)]; console.log(await Promise.all(ys.map(f)));
+  const zs = [a(1), b(0)]; zs[0]!.catch(() => {}); await wait(3); console.log(zs.length);
+  const late = [a(1, 5), b(0)]; await wait(0).catch(() => {}); console.log("end");
+}
+main().catch(() => {});
+//== returned converted
+class A extends Error {} class B extends Error {}
+async function a(k: number): Promise<number> { if (k) throw new A("a"); return 1; } async function b(k: number): Promise<number> { if (k) throw new B("b"); return 2; }
+function pickp(k: number): Promise<number> { const ps = [a(k), b(0)]; return ps[0]!; }
+async function main() { try { await pickp(1); } catch (e) { console.log((e as Error).message); } console.log(await pickp(0)); const l = [a(1), b(1)]; for (const p of l) { p.catch(() => {}); } await new Promise<void>((r) => setTimeout(r, 2)); console.log(l.length); }
+main();
+//== race loser and any
+class A extends Error {} class B extends Error {}
+async function a(k: number, h = 0): Promise<number> { for (let i = 0; i < h; i++) await null; if (k) throw new A("a"); return 1; } async function b(k: number, h = 0): Promise<number> { for (let i = 0; i < h; i++) await null; if (k) throw new B("b"); return 2; }
+async function main() { const ps = [a(0), b(1, 3)]; console.log(await Promise.race(ps), await Promise.any(ps), ps.length); const qs = [a(1, 4), b(0, 1)]; console.log(await Promise.any(qs)); console.log(await Promise.race([Promise.race(qs), b(1, 9)])); await new Promise<void>((r) => setTimeout(r, 2)); console.log("end", qs.length); }
+main();
+//== dropped unhandled inside function
+class A extends Error {} class B extends Error {}
+async function a(k: number): Promise<number> { if (k) throw new A("a"); return 1; } async function b(k: number): Promise<number> { if (k) throw new B("b"); return 2; }
+function drop(): number { const ps = [a(1), b(0)]; return ps.length; }
+async function main() { console.log(drop()); await new Promise<void>((r) => setTimeout(r, 2)); console.log("not here"); }
+main();

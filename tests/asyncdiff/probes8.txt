@@ -1,0 +1,81 @@
+//== narrow record given wide then mutated in then
+type U = { id: number; name?: string };
+async function load(): Promise<{ id: number }> { return { id: 1 }; }
+async function main() { const u: U = await load(); u.name = "x"; console.log(u, Object.keys(u)); const v = await load().then((x): U => x); v.name = "z"; console.log(JSON.stringify(v)); }
+main();
+//== shared state object through promise as wider optional type
+type S = { n: number; msg?: string }; const base = { n: 1 };
+async function get(): Promise<S> { return base; }
+async function main() { const s = await get(); s.n = 5; s.msg = "hi"; console.log(base.n, JSON.stringify(base), (await get()).msg); }
+main();
+//== Promise.all tuple into typed records
+type T1 = { a: number; b?: number };
+async function main() { const x = { a: 1 }; const [p, q]: [T1, T1] = await Promise.all([Promise.resolve(x), Promise.resolve(x)]); p.b = 3; console.log(q.b, p === q, x.a); }
+main();
+//== resolve of union member then in narrowing
+type Sh = { k: "c"; r: number } | { k: "s"; w: number; h?: number };
+async function mk(k: string): Promise<Sh> { if (k === "c") return { k: "c", r: 2 }; const s: Sh = { k: "s", w: 3 }; s.h = 4; return s; }
+async function main() { for (const k of ["c", "s"]) { const s = await mk(k); switch (s.k) { case "c": s.r *= 2; break; case "s": s.h = (s.h ?? 0) + s.w; } console.log(s, JSON.stringify(s)); } }
+main();
+//== array widened
+async function nums(): Promise<number[]> { return [1, 2]; }
+async function main() { const xs: (number | string)[] = await nums(); xs.push("a"); console.log(xs); const ys: readonly (number | null)[] = await nums(); console.log(ys.length, ys.at(-1)); const p: Promise<(number | string)[]> = nums(); (await p).push("q"); console.log(await p); }
+main();
+//== unknown to array cast mutate
+const store: number[] = [1];
+async function get(): Promise<unknown> { return store; }
+async function main() { const a = (await get()) as number[]; a.push(2); console.log(store); const b = (await get()) as (number | string)[]; b.push("x"); console.log(store.length, store[2] as unknown); }
+main();
+//== any through promise writes
+const conf = { port: 1, host: "h", tags: ["a"] };
+async function get(): Promise<any> { return conf; }
+async function main() { const c = await get(); c.port = 80; c.tags.push("b"); c.host += "!"; console.log(conf); const d: { port: number } = await get(); d.port++; console.log(conf.port, d.port); }
+main();
+//== function values from promises
+async function mk(n: number): Promise<{ inc(): number; get: () => number }> { let c = n; return { inc() { return ++c; }, get: () => c }; }
+async function main() { const a = await mk(5), b = await mk(1); a.inc(); a.inc(); b.inc(); console.log(a.get(), b.get()); const { get } = a; a.inc(); console.log(get()); }
+main();
+//== class hierarchy through Promise<Base>
+class An { legs = 4; name() { return "an"; } } class Bird extends An { override legs = 2; fly = true; override name() { return "bird"; } }
+async function find(b: boolean): Promise<An> { return b ? new Bird() : new An(); }
+async function main() { for (const b of [true, false]) { const a = await find(b); if (a instanceof Bird) a.fly = false; console.log(a.name(), a.legs, a); } const ps: Promise<An>[] = [find(true), Promise.resolve(new Bird())]; for (const x of await Promise.all(ps)) console.log(x instanceof Bird, x.name()); }
+main();
+//== optional results with defaults in params
+async function f({ a = 1, b }: { a?: number; b?: string } = {}): Promise<string> { await null; return `${a}${b}`; }
+async function main() { console.log(await f(), await f({ a: undefined, b: "x" }), await f(await Promise.resolve({ a: 3 }))); const g = async (n = 5, ...r: number[]) => n + r.length; console.log(await g(), await g(undefined, 1, 2), await g(1)); }
+main();
+//== rest and spread of awaited
+async function xs(): Promise<number[]> { return [3, 1, 2]; }
+async function main() { console.log(Math.max(...(await xs())), [...(await xs()), ...(await xs())].sort(), { ...(await Promise.resolve({ a: 1, b: 2 })), b: 3 }); const [h, ...t] = await xs(); console.log(h, t); const { a, ...rest } = await Promise.resolve({ a: 1, b: 2, c: "z" }); console.log(a, rest); }
+main();
+//== generic repository
+interface Ent { id: string } class Repo<T extends Ent> { private m = new Map<string, T>(); async save(x: T): Promise<T> { this.m.set(x.id, x); return x; } async find(id: string): Promise<T | undefined> { return this.m.get(id); } async update(id: string, p: Partial<T>): Promise<T> { const x = await this.find(id); if (!x) throw new Error("no " + id); const n = { ...x, ...p }; this.m.set(id, n); return n; } async all(f?: (x: T) => boolean): Promise<T[]> { const v = [...this.m.values()]; return f ? v.filter(f) : v; } }
+type Us = { id: string; age: number; nick?: string };
+async function main() { const r = new Repo<Us>(); const u = await r.save({ id: "a", age: 1 }); u.age = 7; console.log(await r.find("a")); console.log(await r.update("a", { nick: "n" }), await r.update("a", { nick: undefined }), u); await r.save({ id: "b", age: 3 }); console.log((await r.all((x) => x.age > 5)).length); try { await r.update("q", {}); } catch (e) { console.log(String(e)); } }
+main();
+//== conditional promise types
+async function main() { for (const n of [0, 1, 2]) { const v = await (n === 0 ? Promise.resolve(1) : n === 1 ? "s" : Promise.resolve(null)); console.log(v, typeof v); } const z = await (Math.random() < 2 ? Promise.resolve([1]) : undefined); z?.push(2); console.log(z); }
+main();
+//== object with toJSON / getters via promise
+class P { constructor(private _n: number) {} get n() { return this._n; } set n(v: number) { this._n = v * 2; } toJSON() { return { n: this._n }; } }
+async function main() { const p = await Promise.resolve(new P(1)); p.n = 4; p.n += 1; console.log(p.n, JSON.stringify({ p })); const q = await Promise.all([p].map(async (x) => { x.n = 1; return x; })); console.log(p.n, JSON.stringify(q)); }
+main();
+//== string enum and literal unions
+type St = "idle" | "busy" | "done"; 
+class M { st: St = "idle"; hist: St[] = []; async go(): Promise<St> { this.set("busy"); await null; this.set("done"); return this.st; } private set(s: St) { this.st = s; this.hist.push(s); } }
+async function main() { const m = new M(); const p = m.go(); console.log(m.st); console.log(await p, m.st, m.hist); if (m.st === "done") m.st = "idle"; console.log(m.st); }
+main();
+//== narrowing kept across await
+let cur: { n: number } | null = { n: 1 }; async function clear() { cur = null; }
+async function main() { if (cur) { console.log(cur.n); await clear(); console.log(cur === null, (cur as { n: number } | null)?.n); } let v: string | undefined = "a"; const f = async () => { v = undefined; }; if (v) { await f(); console.log(v, typeof v); } }
+main();
+//== error subclasses through generic result
+class NotFound extends Error { readonly code = "NF"; } class Denied extends Error { readonly code = "DN"; constructor(public who: string) { super("denied " + who); } }
+async function act(n: number): Promise<number> { if (n === 1) throw new NotFound("nf"); if (n === 2) throw new Denied("bob"); return n; }
+async function safe<T>(f: () => Promise<T>): Promise<[T, null] | [null, NotFound | Denied]> { try { return [await f(), null]; } catch (e) { if (e instanceof NotFound || e instanceof Denied) return [null, e]; throw e; } }
+async function main() { for (const n of [0, 1, 2]) { const [v, e] = await safe(() => act(n)); console.log(v, e?.code, e instanceof Denied ? e.who : "-", e?.message); } }
+main();
+//== finally order with nested async try
+async function s(n: number, log: string[]): Promise<number> { try { log.push("t" + n); if (n === 0) throw new Error("z"); return await s(n - 1, log); } catch (e) { log.push("c" + n); if (n < 2) throw e; return n; } finally { await null; log.push("f" + n); } }
+async function main() { const l: string[] = []; console.log(await s(3, l), l.join()); }
+main();

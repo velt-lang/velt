@@ -1,0 +1,78 @@
+//== 0 union both
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { for await (const x of [u(), ub()]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 1 union reject 2nd
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { for await (const x of [u(), Promise.reject<number | string>(new Error("now"))]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 2 then nested promise first
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { for await (const x of [a().then<number>((v) => a()), Promise.reject<number>(new Error("now"))]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 3 first rejects later
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { for await (const x of [slow(), Promise.reject<number>(new Error("now"))]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 4 first then rejects later
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { for await (const x of [slow().then((v) => v), Promise.reject<number>(new Error("now"))]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 5 first async rejects
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { const s = async (): Promise<number> => { await wait(10); throw new RangeError("f"); }; for await (const x of [s(), Promise.reject<number>(new Error("now"))]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 6 vars, first rejects later
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { const p = slow(), q = Promise.reject<number>(new Error("now")); console.log(await p, await q); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 7 array loop, first rejects later
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { const ps = [slow(), Promise.reject<number>(new Error("now"))]; for (const p of ps) console.log(await p); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 8 for await var, first rejects later
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { const ps = [slow(), Promise.reject<number>(new Error("now"))]; for await (const p of ps) console.log(p); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 9 first then nested rejects
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { for await (const x of [slow().then<number>((v) => a()), Promise.reject<number>(new Error("now"))]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 10 different error classes
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { const s = async (): Promise<number> => { await wait(10); throw new RangeError("f"); }; const t = async (): Promise<number> => { await wait(1); throw new TypeError("t"); }; for await (const x of [s(), t()]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 11 different classes vars
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { const s = async (): Promise<number> => { await wait(10); throw new RangeError("f"); }; const t = async (): Promise<number> => { await wait(1); throw new TypeError("t"); }; const ps = [s(), t()]; for (const p of ps) console.log(await p); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== 12 first never fails, 2nd class
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function u(): Promise<number | string> { await wait(10); return 1; } async function ub(): Promise<number | string> { await wait(1); throw new Error("early"); }
+const slow = () => new Promise<number>((res, rej) => { setTimeout(() => rej(new RangeError("first")), 10); });
+async function main() { try { const t = async (): Promise<number> => { await wait(1); throw new TypeError("t"); }; for await (const x of [a(), t()]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();

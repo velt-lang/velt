@@ -1,0 +1,73 @@
+//== race in function, loser mutates locals and returned object
+const zz = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function run(): Promise<{ log: string[] }> { const st = { log: [] as string[] }; let n = 0; const w = async (id: string, ms: number) => { for (let i = 0; i < 3; i++) { await zz(ms); n++; st.log.push(id + i + ":" + n); } return id; }; st.log.push("win " + await Promise.race([w("a", 2), w("b", 9)])); return st; }
+async function main() { const s = await run(); console.log(s.log.length); await zz(60); console.log(s.log); }
+main();
+//== all rejects, siblings mutate after
+const zz = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function main() { let done = 0; const job = async (n: number) => { await zz(n * 4); if (n === 1) throw new Error("j1"); done += n; return n; }; try { await Promise.all([job(1), job(2), job(3)]); } catch (e) { console.log(String(e), done); } await zz(30); console.log(done); }
+main();
+//== all rejects synchronously, later siblings still start
+async function main() { let started = 0; const job = async (n: number) => { started++; if (n === 0) throw new Error("j" + n); await null; started += 10; return n; }; try { await Promise.all([job(0), job(1), job(2)]); } catch (e) { console.log(String(e), started); } await new Promise<void>((r) => setTimeout(r, 1)); console.log(started); }
+main();
+//== race over map with this
+class W { hits: string[] = []; async go(n: number): Promise<number> { await new Promise<void>((r) => setTimeout(r, n)); this.hits.push("h" + n); return n; } async best(xs: number[]): Promise<number> { return Promise.race(xs.map((x) => this.go(x))); } }
+async function main() { const w = new W(); console.log(await w.best([20, 4, 12])); console.log(w.hits); await w.go(40); console.log(w.hits); }
+main();
+//== many children
+async function main() { const N = 3000; let live = 0, peak = 0; const xs = await Promise.all(Array.from({ length: N }, async (_, i) => { live++; peak = Math.max(peak, live); await null; if (i % 3 === 0) await new Promise<void>((r) => setTimeout(r, i % 7)); live--; return i * 2; })); console.log(xs.length, xs[2999], xs.reduce((a, b) => a + b, 0), live, peak); }
+main();
+//== arguments evaluated in order in Promise.all
+async function main() { const o: string[] = []; const f = async (s: string) => { o.push("start " + s); await null; o.push("end " + s); return s; }; const v = (s: string) => { o.push("sync " + s); return s; }; const r = await Promise.all([f("a"), v("b"), f(v("c")), (o.push("x"), 1)]); console.log(r, o); }
+main();
+//== variable reassigned between promise creation and await
+async function main() { let x = 1; const p = (async () => { await null; return x; })(); x = 2; console.log(await p); let q: Promise<number> = Promise.resolve(1); const keep = q; q = q.then((v) => v + 1); q = q.then((v) => v * 10); console.log(await q, await keep); let c = 0; const ps = [1, 2, 3].map(async () => { const m = c; await null; c = m + 1; return c; }); console.log(await Promise.all(ps), c); }
+main();
+//== generator held and dropped, then finally
+async function* g(o: string[]): AsyncGenerator<number> { try { yield 1; yield 2; } finally { o.push("fin"); } }
+async function main() { const o: string[] = []; { const it = g(o); await it.next(); } await new Promise<void>((r) => setTimeout(r, 3)); console.log(o); const it2 = g(o); await it2.return(undefined); console.log(o, (await it2.next()).done); const it3 = g(o); await it3.next(); console.log(await it3.return(5 as unknown as undefined).then((r) => r.done), o); }
+main();
+//== generator concurrent next
+async function* g(): AsyncGenerator<number> { for (let i = 0; i < 3; i++) { await new Promise<void>((r) => setTimeout(r, 3 - i)); yield i; } }
+async function main() { const it = g(); const rs = await Promise.all([it.next(), it.next(), it.next(), it.next(), it.next()]); console.log(rs.map((r) => r.done ? "D" : r.value)); }
+main();
+//== generator consuming shared iterator twice
+async function* g(): AsyncGenerator<number> { let i = 0; while (true) yield i++; }
+async function main() { const it = g(); const a: number[] = []; for await (const x of it) { a.push(x); if (x === 2) break; } for await (const x of it) { a.push(x); if (x > 5) break; } console.log(a); }
+main();
+//== labelled loops with awaits & finally
+async function main() { const o: string[] = []; outer: for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) { try { await null; if (j === 1 && i === 0) continue outer; if (i === 2) break outer; o.push(`${i}${j}`); } finally { o.push("f"); } } o.push("never0"); } console.log(o.join()); }
+main();
+//== switch fallthrough with awaits
+async function f(n: number): Promise<string> { let s = ""; switch (await Promise.resolve(n)) { case 1: s += "1"; await null; case 2: s += "2"; break; default: s += "d"; case 3: s += "3"; } return s; }
+async function main() { console.log(await Promise.all([0, 1, 2, 3].map(f))); }
+main();
+//== closures capturing mutated let in timers
+async function main() { const o: number[] = []; let i = 0; while (i < 3) { const j = i; setTimeout(() => o.push(j * 10 + i), 1); i++; } for (var v = 0; v < 2; v++) setTimeout(() => o.push(100 + v), 1); await new Promise<void>((r) => setTimeout(r, 6)); console.log(o); }
+main();
+//== recursion async fib and memo
+const memo = new Map<number, Promise<number>>(); function fib(n: number): Promise<number> { const m = memo.get(n); if (m) return m; const p = n < 2 ? Promise.resolve(n) : (async () => (await fib(n - 1)) + (await fib(n - 2)))(); memo.set(n, p); return p; }
+async function main() { console.log(await fib(50), memo.size, 0.1 + (await fib(3))); }
+main();
+//== await in class field order, constructor started promise
+class R { ready: Promise<void>; val = 0; constructor() { this.ready = this.init(); this.val = 1; } private async init() { this.val = 5; await null; this.val += 10; } }
+async function main() { const r = new R(); console.log(r.val); await r.ready; console.log(r.val); }
+main();
+//== try/catch around non-awaited returned promise
+async function bad(): Promise<number> { await null; throw new Error("late"); }
+async function a(): Promise<number> { try { return bad(); } catch { return -1; } } async function b(): Promise<number> { try { return await bad(); } catch { return -1; } }
+async function main() { console.log(await a().catch((e: Error) => "outer " + e.message), await b()); }
+main();
+//== compound ops with awaits
+async function v<T>(x: T): Promise<T> { await null; return x; }
+async function main() { let a = 5; a -= await v(2); a **= await v(2); a %= await v(5); a <<= await v(3); console.log(a); let s: string | null = null; s ??= await v("d"); s &&= s + await v("e"); s ||= await v("z"); console.log(s); const o: Record<string, number> = {}; o[await v("k")] = await v(1); o["k"]! += await v(4); console.log(o, (await v(0)) || (await v(7)), (await v(1)) && (await v(8)), !(await v(false)), typeof (await v("q")), -(await v(3)), (await v([1, 2]))[1], (await v({ f: () => 6 })).f()); }
+main();
+//== timers with zero negative NaN delay
+async function main() { const o: string[] = []; setTimeout(() => o.push("nan"), NaN); setTimeout(() => o.push("neg"), -5); setTimeout(() => o.push("zero"), 0); setTimeout(() => o.push("frac"), 1.9); setTimeout(() => o.push("one"), 1); setTimeout(() => o.push("two"), 2); await new Promise<void>((r) => setTimeout(r, 12)); console.log(o.join()); }
+main();
+//== interval changes
+async function main() { let n = 0; const o: string[] = []; const h = setInterval(() => { o.push("i" + n++); }, 5); setTimeout(() => { clearInterval(h); o.push("clr"); }, 18); await new Promise<void>((r) => setTimeout(r, 40)); console.log(o.length === n + 1, o.at(-1)); }
+main();
+//== a thrown object kept identical through all layers
+async function main() { const why = { code: 1 }; const p = new Promise<number>((_, r) => r(why)); const seen: unknown[] = []; await p.catch((e) => { seen.push(e); }); await p.finally(() => {}).catch((e) => { seen.push(e); }); await Promise.all([p]).catch((e) => { seen.push(e); }); const [s] = await Promise.allSettled([p]); if (s.status === "rejected") seen.push(s.reason); await Promise.race([p]).catch((e) => seen.push(e)); why.code = 2; console.log(seen, seen.every((x) => x === why)); }
+main();

@@ -1,0 +1,60 @@
+//== 0 await in literal, any
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<any>[] = [one(1), Promise.resolve<any>(await one(2))]; console.log(await Promise.race(ps)); }
+main();
+//== 1 await in literal, same type
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<number>[] = [one(1), Promise.resolve(await one(2))]; console.log(await Promise.race(ps)); }
+main();
+//== 2 await in literal, union
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<number | string>[] = [one(1), Promise.resolve<number | string>(await one(2))]; console.log(await Promise.race(ps)); }
+main();
+//== 3 no await, any
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<any>[] = [one(1), Promise.resolve<any>(2)]; console.log(await Promise.race(ps)); }
+main();
+//== 4 settled before race, any
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<any>[] = [one(1), Promise.resolve<any>(2)]; for (let i = 0; i < 5; i++) await null; console.log(await Promise.race(ps)); }
+main();
+//== 5 two thens first, any, await later
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<any>[] = [one(1).then((x) => x).then((x) => x), Promise.resolve<any>(await one(2).then((x) => x).then((x) => x).then((x) => x).then((x) => x))]; console.log(await Promise.race(ps)); }
+main();
+//== 6 race literal direct any
+async function one(v: number): Promise<number> { return v; }
+async function main() { console.log(await Promise.race<any>([one(1), Promise.resolve<any>(await one(2))])); }
+main();
+//== 7 any combinator
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<any>[] = [one(1), Promise.resolve<any>(await one(2))]; console.log(await Promise.any(ps)); }
+main();
+//== 8 unknown
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<unknown>[] = [one(1), Promise.resolve<unknown>(await one(2))]; console.log(await Promise.race(ps)); }
+main();
+//== 9 variables
+async function one(v: number): Promise<number> { return v; }
+async function main() { const p: Promise<any> = one(1); const v = await one(2); const q: Promise<any> = Promise.resolve<any>(v); console.log(await Promise.race([p, q])); }
+main();
+//== 10 push
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<any>[] = []; ps.push(one(1)); await null; await null; ps.push(Promise.resolve<any>(2)); console.log(await Promise.race(ps)); }
+main();
+//== 11 object element
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<any>[] = [Promise.resolve({ v: 7 }), Promise.resolve<any>(await Promise.resolve({ v: 9 }))]; console.log(await Promise.race(ps)); }
+main();
+//== 12 catch first
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<any>[] = [Promise.reject<number>(new Error("e")).catch(() => 7), Promise.resolve<any>(await Promise.any([one(5)]))]; console.log(await Promise.race(ps)); }
+main();
+//== 13 catch catch first
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<any>[] = [Promise.reject<number>(new Error("e")).catch(() => 7).catch(() => 8), Promise.resolve<any>(await Promise.any([one(5)]))]; console.log(await Promise.race(ps)); }
+main();
+//== 14 catch catch first one await
+async function one(v: number): Promise<number> { return v; }
+async function main() { const ps: Promise<any>[] = [Promise.reject<number>(new Error("e")).catch(() => 7).catch(() => 8), Promise.resolve<any>(await one(3))]; console.log(await Promise.race(ps)); }
+main();

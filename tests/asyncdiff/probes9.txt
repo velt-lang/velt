@@ -1,0 +1,84 @@
+//== builtin errors in async caught
+async function t(n: number): Promise<unknown> { switch (n) { case 0: return "x".repeat(-1); case 1: return JSON.parse("{bad"); case 2: return (1.5).toFixed(200); case 3: return new Date(NaN).toISOString(); case 4: return decodeURIComponent("%"); case 5: return [].reduce((a: number, b: number) => a + b); case 6: return BigInt("zz"); case 7: return new Array(-1).length; case 8: return (5).toString(99); case 9: return new RegExp("(").source; default: return "ok"; } }
+async function main() { for (let i = 0; i <= 10; i++) { try { console.log(i, await t(i)); } catch (e) { console.log(i, (e as Error).name, e instanceof Error); } } }
+main();
+//== repeat only
+async function t(n: number): Promise<string> { return "x".repeat(n); }
+async function main() { try { console.log(await t(-1)); } catch (e) { console.log((e as Error).name); } }
+main();
+//== json parse
+async function t(s: string): Promise<{ a: number }> { return JSON.parse(s) as { a: number }; }
+async function main() { for (const s of ['{"a":1}', "{", ""]) await t(s).then((x) => console.log(x.a), (e: unknown) => console.log(e instanceof SyntaxError, (e as Error).name)); }
+main();
+//== toFixed
+async function t(n: number): Promise<string> { return (1.5).toFixed(n); }
+async function main() { try { console.log(await t(2), await t(200)); } catch (e) { console.log((e as Error).name); } }
+main();
+//== date
+async function t(n: number): Promise<string> { return new Date(n).toISOString(); }
+async function main() { try { console.log(await t(0), await t(NaN)); } catch (e) { console.log((e as Error).name); } }
+main();
+//== uri
+async function t(n: string): Promise<string> { return decodeURIComponent(n); }
+async function main() { try { console.log(await t("%20a"), await t("%")); } catch (e) { console.log((e as Error).name, e instanceof URIError); } }
+main();
+//== reduce empty
+async function t(xs: number[]): Promise<number> { return xs.reduce((a, b) => a + b); }
+async function main() { try { console.log(await t([1, 2]), await t([])); } catch (e) { console.log((e as Error).name); } }
+main();
+//== bigint
+async function t(s: string): Promise<bigint> { return BigInt(s); }
+async function main() { try { console.log(String(await t("12")), String(await t("zz"))); } catch (e) { console.log((e as Error).name); } }
+main();
+//== radix
+async function t(n: number): Promise<string> { return (5).toString(n); }
+async function main() { try { console.log(await t(2), await t(99)); } catch (e) { console.log((e as Error).name); } }
+main();
+//== regexp
+async function t(s: string): Promise<boolean> { return new RegExp(s).test("a("); }
+async function main() { try { console.log(await t("a"), await t("(")); } catch (e) { console.log((e as Error).name); } }
+main();
+//== array length
+async function t(n: number): Promise<number> { return new Array<number>(n).length; }
+async function main() { try { console.log(await t(3), await t(-1)); } catch (e) { console.log((e as Error).name); } }
+main();
+//== getter and constructor throw
+class G { constructor(n: number) { if (n < 0) throw new RangeError("neg"); this.n = n; } n: number; get half(): number { if (this.n % 2) throw new Error("odd"); return this.n / 2; } static of(n: number) { return new G(n); } }
+async function main() { for (const n of [4, 3, -1]) { try { console.log(await (async () => G.of(n).half)()); } catch (e) { console.log(String(e)); } } const r = await Promise.allSettled([4, 3, -1].map(async (n) => new G(n).half)); console.log(r.map((x) => x.status === "fulfilled" ? x.value : String(x.reason))); }
+main();
+//== callbacks throwing in array methods
+async function main() { const f = async (k: number) => { const xs = [3, 1, 2]; switch (k) { case 0: return xs.map((x) => { if (x === 1) throw new Error("map"); return x; }).length; case 1: xs.sort((a, b) => { throw new Error("sort"); }); return 0; case 2: xs.forEach((x) => { if (x === 2) throw new TypeError("each"); }); return 1; case 3: return xs.find((x) => { if (x === 2) throw new Error("find"); return false; }) ?? 0; default: return -1; } }; for (let k = 0; k < 5; k++) try { console.log(await f(k)); } catch (e) { console.log(String(e)); } }
+main();
+//== handlers in fields and maps
+class Bus { private hs = new Map<string, ((x: number) => Promise<void>)[]>(); on(k: string, f: (x: number) => Promise<void>) { const l = this.hs.get(k); if (l) l.push(f); else this.hs.set(k, [f]); } async emit(k: string, x: number): Promise<number> { let bad = 0; for (const f of this.hs.get(k) ?? []) { try { await f(x); } catch (e) { bad++; console.log("err", (e as Error).message); } } return bad; } }
+async function main() { const b = new Bus(); let sum = 0; b.on("a", async (x) => { sum += x; }); b.on("a", async (x) => { await null; if (x > 1) throw new Error("too big " + x); }); console.log(await b.emit("a", 1), await b.emit("a", 5), sum, await b.emit("z", 1)); }
+main();
+//== recursion depth with error
+async function walk(n: number): Promise<number> { if (n === 0) throw new RangeError("bottom"); await null; return 1 + (await walk(n - 1)); }
+async function main() { try { await walk(500); } catch (e) { console.log(String(e)); } const p = walk(3); const q = p.catch(() => 7).then((x) => x + 1); console.log(await q, (await Promise.allSettled([p]))[0].status); }
+main();
+//== interface with throwing impl
+interface Src { read(n: number): Promise<string> } class Ok implements Src { async read(n: number) { return "r" + n; } } class No implements Src { async read(n: number): Promise<string> { if (n) throw new Error("no " + n); return "z"; } }
+async function main() { const ss: Src[] = [new No(), new Ok()]; for (const n of [0, 1]) { let got = ""; for (const s of ss) { try { got = await s.read(n); break; } catch (e) { console.log("next", (e as Error).message); } } console.log(got); } }
+main();
+//== any-held functions reject
+async function main() { const o: any = { f: async (x: number) => { if (x) throw new Error("any " + x); return x; } }; console.log(await o.f(0)); try { await o.f(1); } catch (e) { console.log(String(e)); } console.log(await o.f(2).catch((e: any) => e.message)); const [r] = await Promise.allSettled([o.f(3)]); console.log(r.status, r.status === "rejected" ? r.reason.message : 0); const p: any = o.f(4); await p.then(() => console.log("no"), (e: any) => console.log(e.message)).finally(() => console.log("fin")); }
+main();
+//== Promise<any> chains
+async function j(s: string): Promise<any> { return JSON.parse(s); }
+async function main() { const x = await j('{"a":{"b":[1,2,{"c":"d"}]}}'); console.log(x.a.b[2].c, x.a.b.length, x.q, x.a?.z?.y); const [a, b] = await Promise.all([j("[1,2]"), j('"s"')]); a.push(b); console.log(a, typeof b); const w = await Promise.race([j("5"), new Promise<any>(() => undefined)]); console.log(w + 1); for (const k in await j('{"x":1,"y":2}')) console.log(k); }
+main();
+//== async callbacks in forEach not awaited
+async function main() { const o: number[] = []; [3, 1, 2].forEach(async (x) => { await new Promise<void>((r) => setTimeout(r, x * 5)); o.push(x); }); console.log(o.length); await new Promise<void>((r) => setTimeout(r, 40)); console.log(o); }
+main();
+//== concurrency limit with race & set
+async function main() { const run = new Set<Promise<void>>(); const o: string[] = []; for (const n of [4, 1, 3, 2]) { const p: Promise<void> = (async () => { o.push("s" + n); await new Promise<void>((r) => setTimeout(r, n * 6)); o.push("e" + n); })().finally(() => { run.delete(p); }); run.add(p); if (run.size >= 2) await Promise.race(run); } await Promise.all(run); console.log(o.join(), run.size); }
+main();
+//== generator pipeline with errors
+async function* src(): AsyncGenerator<number> { for (let i = 0; i < 5; i++) { if (i === 3) throw new Error("src " + i); yield i; } }
+async function* dbl(s: AsyncIterable<number>): AsyncGenerator<number> { try { for await (const x of s) yield x * 2; } catch (e) { yield -1; throw new Error("dbl", { cause: e }); } finally { console.log("dbl fin"); } }
+async function main() { const o: number[] = []; try { for await (const x of dbl(src())) o.push(x); } catch (e) { console.log((e as Error).message, ((e as Error).cause as Error).message); } console.log(o); }
+main();
+//== process events
+async function main() { process.on("exit", (c) => console.log("exit", c)); await null; process.exitCode = 0; console.log("m"); }
+main();

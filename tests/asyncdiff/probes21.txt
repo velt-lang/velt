@@ -1,0 +1,70 @@
+//== finally 2nd
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a(), b().finally(() => {})]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== then 2nd
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a(), b().then((v) => v + 1)]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== catch throws 2nd
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a(), b().catch((): number => { throw new Error("again"); })]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== then 1st plain 2nd
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a().then((v) => v), b()]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== both then
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a().then((v) => v), b().then((v) => v)]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== var both then
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { const ps = [a().then((v) => v), b().then((v) => v)]; for await (const x of ps) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== two vars then
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { const p = a().then((v) => v), q = b().then((v) => v); console.log(await p, await q); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== finally rejecting reason other
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a(), b().finally(async () => { await wait(2); })]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== async iife 2nd
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a(), (async (): Promise<number> => { throw new Error("now"); })()]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== reject 2nd
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a(), Promise.reject<number>(new Error("now"))]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== new promise 2nd
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a(), new Promise<number>((_, r) => setTimeout(() => r(new Error("np")), 1))]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== mixed element types
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a(), b().then((v) => String(v))]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== widened literal
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [a().then((v): number | string => v), b().catch((): number => { throw new Error("w"); })]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();
+//== all inside 1st
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function a(): Promise<number> { await wait(10); return 1; } async function b(): Promise<number> { await wait(1); throw new Error("early"); }
+async function main() { try { for await (const x of [Promise.all([a()]).then((v) => v.length), b().finally(() => {})]) console.log(x); } catch (e) { console.log("caught", (e as Error).message); } console.log("end"); }
+main();

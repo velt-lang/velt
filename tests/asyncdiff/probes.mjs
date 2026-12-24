@@ -1,0 +1,6 @@
+// node probes.mjs <file> [--release]: splits a file of small programs and runs each with node and velt
+import fs from "node:fs"; import { execFileSync, spawnSync } from "node:child_process";
+const [, , f, ...o] = process.argv; const dir = `pr_${f.replace(/\.txt$/, "")}`; fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir);
+const ps = fs.readFileSync(f, "utf8").split("//== ").slice(1); ps.forEach((p, i) => { const j = p.indexOf("\n"); fs.writeFileSync(`${dir}/p${i}.ts`, p.slice(j + 1)); fs.writeFileSync(`${dir}/p${i}.title`, p.slice(0, j)); });
+console.log(spawnSync("node", ["check.mjs", dir], { encoding: "utf8" }).stdout); console.log(spawnSync("node", ["run.mjs", dir, ...o], { encoding: "utf8" }).stdout.split("\n").filter((l) => /^\w+ \d+ (p\d|$)/.test(l)).join("\n"));
+for (const r of JSON.parse(fs.readFileSync(`${dir}/res${o.includes("--release") ? ".release" : ""}.json`))) { if (r.k === "ok") continue; console.log(`===== ${r.n} ${r.k} | ${fs.readFileSync(`${dir}/${r.n}.title`)}`); if (r.k === "refused" || r.k === "ice" || r.k === "flaky") console.log((r.er ?? "").split("\n").map((l) => l.slice(0, 220)).slice(0, 5).join("\n")); else console.log("node", r.ncode, JSON.stringify(r.node), "\nvelt", r.code, JSON.stringify(r.velt), (r.er ?? "").slice(0, 300)); }

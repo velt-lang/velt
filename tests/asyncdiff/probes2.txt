@@ -1,0 +1,115 @@
+//== promise widened record identity
+interface A { id: number } interface B extends A { name: string }
+async function mk(): Promise<B> { return { id: 1, name: "b" }; }
+async function main() { const p = mk(); const w: Promise<A> = p; const a = await w; a.id = 5; const b = await p; console.log(b.id, b, a); }
+main();
+//== promise of class to interface
+interface Named { name: string; hello(): string } class P implements Named { constructor(public name: string) {} hello() { return "hi " + this.name; } }
+async function main() { const p = new P("x"); const n: Named = await Promise.resolve<Named>(p); n.name = "y"; console.log(p.hello(), p.name, (n as unknown) === p); }
+main();
+//== then returning union
+type R = { ok: true; v: number } | { ok: false; e: string };
+async function f(n: number): Promise<R> { return n > 0 ? { ok: true, v: n } : { ok: false, e: "neg" }; }
+async function main() { for (const r of await Promise.all([f(1), f(-1)])) console.log(r.ok ? r.v : r.e, r); const r = await f(2).then((x) => { if (x.ok) x.v++; return x; }); console.log(r); }
+main();
+//== result pattern with caught errors
+type Res<T> = { ok: true; value: T } | { ok: false; error: unknown };
+async function wrap<T>(p: Promise<T>): Promise<Res<T>> { try { return { ok: true, value: await p }; } catch (error) { return { ok: false, error }; } }
+async function main() { const a = await wrap(Promise.resolve({ n: 1 })); if (a.ok) { a.value.n++; console.log(a); } const b = await wrap(Promise.reject<number>(new RangeError("r"))); if (!b.ok) console.log(b.error instanceof RangeError, String(b.error)); const c = await wrap((async () => { const o: any = null; return o.x.y as number; })()); console.log(c.ok, !c.ok && c.error instanceof TypeError); }
+main();
+//== typeerror from null any in async caught
+async function f(o: any): Promise<string> { return o.name.toUpperCase(); }
+async function main() { for (const v of [{ name: "a" }, {}, null, { name: 5 }]) { try { console.log(await f(v)); } catch (e) { console.log(e instanceof TypeError); } } console.log(await f({}).catch((e: unknown) => e instanceof TypeError ? "TE" : "?")); const rs = await Promise.allSettled([f({}), f({ name: "z" })]); console.log(rs.map((r) => r.status)); }
+main();
+//== any promise member calls
+async function main() { const api: any = { get: async (u: string) => ({ status: 200, json: async () => ({ u, items: [1, 2] }) }) }; const r = await api.get("/x"); const j = await r.json(); j.items.push(3); console.log(j.u, j.items.length, j); const all: any[] = await Promise.all(["a", "b"].map((u) => api.get(u).then((r: any) => r.json()))); console.log(all.map((x) => x.u)); }
+main();
+//== generic maybe promise
+async function val<T>(x: T | Promise<T>): Promise<T> { return await x; }
+async function main() { const o = { n: 1 }; const a = await val(o); a.n = 2; const b = await val(Promise.resolve(o)); b.n += 5; console.log(o, a === b); console.log(await val<number | string>("s"), await val<number | undefined>(undefined)); }
+main();
+//== callbacks sync or async
+type Mw = (ctx: { log: string[] }, next: () => Promise<void>) => void | Promise<void>;
+async function run(ms: Mw[]) { const ctx = { log: [] as string[] }; const d = async (i: number): Promise<void> => { const m = ms[i]; if (m) await m(ctx, () => d(i + 1)); }; await d(0); return ctx.log; }
+async function main() { console.log(await run([async (c, n) => { c.log.push("a1"); await n(); c.log.push("a2"); }, (c, n) => { c.log.push("b"); return n(); }, (c) => { c.log.push("c"); }])); }
+main();
+//== error cause and fields through layers
+class HttpError extends Error { constructor(public status: number, m: string, o?: ErrorOptions) { super(m, o); this.name = "HttpError"; } }
+async function low(): Promise<number> { throw new HttpError(404, "nf"); }
+async function mid(): Promise<number> { try { return await low(); } catch (e) { throw new Error("mid", { cause: e }); } }
+async function main() { try { await mid(); } catch (e) { if (e instanceof Error) { console.log(e.message, e.cause instanceof HttpError, (e.cause as HttpError).status); } } const s = await low().catch((e) => { if (e instanceof HttpError && e.status === 404) return -1; throw e; }); console.log(s); }
+main();
+//== catch narrows by several classes
+class A1 extends Error { a = 1; } class B1 extends A1 { b = 2; } class C1 extends Error { c = 3; }
+async function t(n: number): Promise<string> { if (n === 0) throw new A1("a"); if (n === 1) throw new B1("b"); if (n === 2) throw new C1("c"); if (n === 3) throw "str"; return "fine"; }
+async function main() { for (let i = 0; i < 5; i++) { try { console.log(await t(i)); } catch (e) { if (e instanceof B1) console.log("B", e.a, e.b); else if (e instanceof A1) console.log("A", e.a); else if (e instanceof Error) console.log("E", e.message); else console.log("other", e); } } const r = await Promise.allSettled([0, 1, 2, 3, 4].map(t)); console.log(r.map((x) => x.status === "rejected" ? (x.reason instanceof A1) : x.value)); }
+main();
+//== promise in object fields and spread
+async function main() { const s: { p: Promise<number[]> | null; n: number } = { p: null, n: 0 }; const load = () => s.p ??= (async () => { s.n++; await null; return [s.n]; })(); const [a, b] = await Promise.all([load(), load()]); a.push(9); console.log(b, s.n, a === b); const c = { ...s }; (await c.p!).push(4); console.log(await s.p); }
+main();
+//== array of tasks results mutated
+async function main() { const users = [{ id: 1, tags: [] as string[] }, { id: 2, tags: [] as string[] }]; const out = await Promise.all(users.map(async (u) => { await null; u.tags.push("t" + u.id); return u; })); out[0]!.id = 10; console.log(users, out[0] === users[0]); const m = new Map(await Promise.all(users.map(async (u) => [u.id, u] as const))); m.get(2)!.tags.push("z"); console.log(users[1]); }
+main();
+//== async reduce into object
+async function main() { const acc = await ["a", "bb", "c"].reduce(async (p, s) => { const o = await p; o[s] = s.length; return o; }, Promise.resolve({} as Record<string, number>)); console.log(acc); const g = await (async () => { const r: Record<string, number[]> = {}; for await (const [k, v] of (async function* (): AsyncGenerator<[string, number]> { yield ["x", 1]; yield ["y", 2]; yield ["x", 3]; })()) (r[k] ??= []).push(v); return r; })(); console.log(g); }
+main();
+//== yielded object identity
+async function* g(o: { n: number }): AsyncGenerator<{ n: number }> { yield o; console.log("seen", o.n); yield o; }
+async function main() { const o = { n: 0 }; for await (const x of g(o)) x.n += 5; console.log(o); }
+main();
+//== yielded wider type
+interface Ev { type: string } class Click implements Ev { type = "click"; x = 1; }
+async function* g(c: Click): AsyncGenerator<Ev> { yield c; yield { type: "other" }; }
+async function main() { const c = new Click(); for await (const e of g(c)) { e.type += "!"; if (e instanceof Click) console.log("x", e.x); console.log(e); } console.log(c.type); }
+main();
+//== Promise unknown then narrow
+async function get(k: string): Promise<unknown> { return k === "n" ? 1 : k === "o" ? { a: [1] } : k === "u" ? undefined : k; }
+async function main() { const o = await get("o"); (o as { a: number[] }).a.push(2); console.log(o, typeof await get("n"), await get("u"), (await get("zz") as string).length); const ps: Promise<unknown>[] = [get("n"), get("o")]; console.log(await Promise.all(ps)); }
+main();
+//== async function returning void values
+async function v(): Promise<void> { return; } async function u(): Promise<undefined> { return undefined; }
+async function main() { console.log(await v(), await u(), await Promise.all([v(), u()])); const x: void | number = await v(); console.log(x); console.log(await Promise.resolve()); console.log(await v().then(() => 3), await v().then((q) => q)); }
+main();
+//== nullable results
+async function find(n: number): Promise<{ n: number } | null> { return n > 1 ? { n } : null; }
+async function main() { console.log((await find(1))?.n, (await find(2))?.n, await find(1) ?? "none"); const xs = (await Promise.all([1, 2, 3].map(find))).filter((x) => x !== null); console.log(xs.length, xs); const [a = { n: -1 }] = [await find(3)]; console.log(a); }
+main();
+//== overloaded handlers map
+type H = (a: number) => Promise<number> | number;
+const hs: Record<string, H> = { dbl: (a) => a * 2, slow: async (a) => { await null; return a + 1; }, boom: async () => { throw new Error("boom"); } };
+async function main() { for (const k of ["dbl", "slow", "boom", "none"]) { try { const h = hs[k]; if (!h) { console.log("no", k); continue; } const r = h(4); console.log(k, r instanceof Promise, await r); } catch (e) { console.log(k, String(e)); } } }
+main();
+//== class with async state machine
+class Q<T> { #xs: T[] = []; #ws: Array<(v: T) => void> = []; push(x: T) { const w = this.#ws.shift(); w ? w(x) : this.#xs.push(x); } pop(): Promise<T> { if (this.#xs.length) return Promise.resolve(this.#xs.shift()!); return new Promise((r) => this.#ws.push(r)); } get size() { return this.#xs.length; } }
+async function main() { const q = new Q<{ v: number } | string>(); const got = Promise.all([q.pop(), q.pop(), q.pop()]); const o = { v: 1 }; q.push(o); q.push("two"); q.push({ v: 3 }); const r = await got; o.v = 99; console.log(r, q.size); }
+main();
+//== semaphore
+class Sem { private w: (() => void)[] = []; constructor(private n: number) {} async acquire() { if (this.n > 0) { this.n--; return; } await new Promise<void>((r) => this.w.push(r)); } release() { const f = this.w.shift(); if (f) f(); else this.n++; } }
+async function main() { const s = new Sem(2); let cur = 0, max = 0; const out: number[] = []; await Promise.all([5, 3, 1, 4].map(async (n, i) => { await s.acquire(); try { cur++; max = Math.max(max, cur); await new Promise<void>((r) => setTimeout(r, n * 4)); out.push(i); } finally { cur--; s.release(); } })); console.log(max, cur, out); }
+main();
+//== debounce
+function debounce<A extends unknown[]>(f: (...a: A) => void, ms: number): (...a: A) => void { let h: ReturnType<typeof setTimeout> | undefined; return (...a: A) => { if (h !== undefined) clearTimeout(h); h = setTimeout(() => f(...a), ms); }; }
+async function main() { const d = debounce((s: string, n: number) => console.log("call", s, n), 5); d("a", 1); d("b", 2); setTimeout(() => d("c", 3), 1); await new Promise<void>((r) => setTimeout(r, 30)); d("e", 5); }
+main();
+//== async getter-like props & this in then
+class S { private n = 1; get val(): Promise<number> { return Promise.resolve(this.n); } bump() { return Promise.resolve().then(() => { this.n++; return this; }); } }
+async function main() { const s = new S(); const t = await s.bump(); console.log(await t.val, t === s, await (await t.bump()).val); }
+main();
+//== json through promises
+async function main() { const p = Promise.resolve('{"a":[1,{"b":null}],"c":"d"}').then(JSON.parse); const o = await p; o.a[1].b = 5; o.z = true; console.log(JSON.stringify(o), JSON.stringify(await p)); const t = (await Promise.resolve('{"id":3}').then((s) => JSON.parse(s) as { id: number; n?: string })); console.log(t.id, t.n, t); }
+main();
+//== number kinds
+async function n(): Promise<number> { return 7; } async function main() { console.log((await n()) / 2, await n().then((x) => x / 2), (await Promise.all([n(), 0.5]))[0]! / 2, await Promise.race([n(), n()]) / 4, 1 / (await Promise.resolve(-0))); let t = 0; for await (const x of [n(), 1.5]) t += x; console.log(t); console.log(await Promise.resolve(2 ** 40) + 1, (await n()) | 0, await n() % 4); }
+main();
+//== bigint/date/map results
+async function main() { const d = await Promise.resolve(new Date(0)); d.setFullYear(2000); console.log(d.toISOString()); const m = new Map([["a", 1]]); const m2 = await Promise.resolve(m); m2.set("b", 2); console.log(m.size, m); const s = await Promise.resolve(new Set([1])).then((s) => s.add(2)); console.log(s); }
+main();
+//== readonly & tuple
+async function f(): Promise<readonly [number, string[]]> { return [1, ["a"]]; }
+async function main() { const p = f(); const [, xs] = await p; xs.push("b"); console.log((await p)[1], await p); let [a, b] = await Promise.all([f(), f()]); console.log(a[0] + b[0]); }
+main();
+//== subclass error from promise reject typed
+class V extends Error { constructor(readonly fields: string[]) { super("invalid: " + fields.join()); } }
+const check = (n: number) => new Promise<number>((res, rej) => { if (n < 0) rej(new V(["n"])); else if (n === 0) rej("zero"); else res(n); });
+async function main() { for (const n of [1, 0, -1]) await check(n).then((v) => console.log("v", v), (e) => console.log(e instanceof V ? e.fields : e)); const r = await Promise.all([check(1), check(-1), check(0)]).catch((e: unknown) => e instanceof V ? e.message : typeof e); console.log(r); }
+main();

@@ -1,0 +1,37 @@
+//== typed array element conversion
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function s(): Promise<number> { throw new RangeError("lost"); } async function t(k: number): Promise<number> { if (k) throw new TypeError("t"); return 1; }
+async function main() { const ps = [s(), t(0)]; await wait(20); console.log("still here", ps.length); }
+main();
+//== same class
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function s(): Promise<number> { throw new TypeError("lost"); } async function t(k: number): Promise<number> { if (k) throw new TypeError("t"); return 1; }
+async function main() { const ps = [s(), t(0)]; await wait(20); console.log("still here", ps.length); }
+main();
+//== push into array
+class A extends Error {} class B extends Error {}
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function s(): Promise<number> { throw new A("lost"); } async function t(k: number): Promise<number> { if (k) throw new B("t"); return 1; }
+async function main() { const ps: Promise<number>[] = []; ps.push(s()); ps.push(t(0)); await wait(20); console.log("still here", ps.length); }
+main();
+//== field
+class A extends Error {} class B extends Error {}
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function s(): Promise<number> { throw new A("lost"); } async function t(k: number): Promise<number> { if (k) throw new B("t"); return 1; }
+async function main() { const o: { p: Promise<number> } = { p: t(0) }; await o.p; o.p = s(); await wait(20); console.log("still here"); }
+main();
+//== map value
+class A extends Error {} class B extends Error {}
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function s(): Promise<number> { throw new A("lost"); } async function t(k: number): Promise<number> { if (k) throw new B("t"); return 1; }
+async function main() { const m = new Map<string, Promise<number>>([["a", s()], ["b", t(0)]]); await wait(20); console.log("still here", m.size); }
+main();
+//== handled later than checkpoint is still reported
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function s(): Promise<number> { throw new RangeError("lost"); } async function t(k: number): Promise<number> { if (k) throw new TypeError("t"); return 1; }
+async function main() { const ps = [s(), t(0)]; await wait(5); for (const p of ps) { try { console.log(await p); } catch (e) { console.log("late", (e as Error).name); } } }
+main();
+//== handled at once stays quiet
+async function s(): Promise<number> { throw new RangeError("lost"); } async function t(k: number): Promise<number> { if (k) throw new TypeError("t"); return 1; }
+async function main() { const ps = [s(), t(0)]; const r = await Promise.allSettled(ps); console.log(r.map((x) => x.status)); for (const p of ps) p.catch(() => {}); console.log("end"); }
+main();
