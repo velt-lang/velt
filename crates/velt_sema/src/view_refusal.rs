@@ -43,7 +43,7 @@
 //! own writes' test doesn't see, so no pair holding a type the program freezes is one
 //! ([`Ctx::may_hold_frozen`]).
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
@@ -52,7 +52,8 @@ use crate::hir::{
     AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, TyId, TyKind,
 };
 use crate::key_order::SPREAD_RESULT;
-use crate::object_copies::{holds_by, related};
+use crate::object_copies::holders::{Held, Holders};
+use crate::object_copies::related;
 use crate::visit_ref as visit;
 
 /// A write to a field of an object type, or to an interface's member of that name (no type).
@@ -75,6 +76,14 @@ struct Uses {
     dynamic: Vec<String>,
     /// The types converted to `any`.
     to_any: Vec<TyId>,
+}
+
+/// What the pass found out about types, each looked at once however many pairs it is in.
+struct Known {
+    /// The types whose values may hold a frozen one ([`Ctx::may_hold_frozen`]).
+    frozen: Holders,
+    /// What a value that became an `any` (`Uses::to_any`) may be or hold.
+    dynamic: Held,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -143,12 +152,17 @@ impl Ctx<'_> {
             return (vec![], true);
         }
         let uses = self.view_uses();
+        let mut known = Known {
+            frozen: Holders::default(),
+            dynamic: Held::of(&uses.to_any),
+        };
+        let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
         for (i, (s, t)) in pairs.into_iter().enumerate() {
             let (s, t) = (self.view_core(s), self.view_core(t));
             let getter = i < getters.len();
-            if s == t || out.contains(&(s, t)) || !getter && self.one_type(s, t) {
+            if s == t || found.contains(&(s, t)) || !getter && self.one_type(s, t) {
                 continue;
             }
             if getter && self.setter_stores(s, t, &uses) {
@@ -158,17 +172,13 @@ impl Ctx<'_> {
             let mut seen = FxHashSet::default();
             if (self.view_object(s) || self.literal_struct(s) || self.view_class(s))
                 && self.view_object(t)
-                && !self.may_hold_frozen(s)
-                && !self.may_hold_frozen(t)
-                && self.views_as(s, t, &uses, &mut seen)
+                && !self.may_hold_frozen(s, &mut known)
+                && !self.may_hold_frozen(t, &mut known)
+                && self.views_as(s, t, (&uses, &mut known), &mut seen)
             {
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
-                out.extend(
-                    seen.into_iter()
-                        .filter(|p| !out.contains(p))
-                        .collect::<Vec<_>>(),
-                );
+                out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
             }
@@ -193,7 +203,7 @@ impl Ctx<'_> {
         &mut self,
         from: TyId,
         to: TyId,
-        uses: &Uses,
+        (uses, known): (&Uses, &mut Known),
         seen: &mut FxHashSet<(TyId, TyId)>,
     ) -> bool {
         let (from, to) = (self.view_core(from), self.view_core(to));
@@ -246,13 +256,13 @@ impl Ctx<'_> {
                 }
             }
             if uses.dynamic.iter().any(|n| hit(n))
-                && *dynamic.get_or_insert_with(|| self.may_be_any(to, uses))
+                && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
                 return false;
             }
             parts.extend(*part);
         }
-        (parts.into_iter()).all(|(h, w)| self.views_as(h, w, uses, seen))
+        (parts.into_iter()).all(|(h, w)| self.views_as(h, w, (uses, known), seen))
     }
 
     /// Does the program spread a value of type `t` (`{ ...x }`)?
@@ -390,16 +400,8 @@ impl Ctx<'_> {
         self.ty.opt_payload(t).unwrap_or(t)
     }
 
-    /// May a value of object type `t` (or one that holds one) have become an `any`?
-    fn may_be_any(&mut self, t: TyId, uses: &Uses) -> bool {
-        uses.to_any.iter().any(|&x| {
-            let mut is = |cx: &mut Ctx, x: TyId| x == t || cx.same_plain(x, t);
-            holds_by(self, x, &mut is, &mut FxHashSet::default())
-        })
-    }
-
     /// May a value of type `t`, or one it holds, be one the program froze?
-    fn may_hold_frozen(&mut self, t: TyId) -> bool {
+    fn may_hold_frozen(&mut self, t: TyId, known: &mut Known) -> bool {
         let frozen = self.object_impls.views.frozen.clone();
         if frozen.is_empty() {
             return false;
@@ -407,7 +409,7 @@ impl Ctx<'_> {
         let mut is = |cx: &mut Ctx, x: TyId| {
             (frozen.iter()).any(|&f| related(cx, x, f) || cx.one_type(x, f))
         };
-        holds_by(self, t, &mut is, &mut FxHashSet::default())
+        known.frozen.holds(self, t, &mut is)
     }
 
     /// Does the program store a value that may be of type `to`, which an object's field of type
@@ -465,10 +467,7 @@ impl Ctx<'_> {
         if self.same_plain(a, b) {
             return true;
         }
-        let twins = self.readonly_twins.clone();
-        let mut cache = FxHashMap::default();
-        let mut erased = |t: TyId| crate::readonly::erase_ty(&mut self.ty, &twins, &mut cache, t);
-        let (a, b) = (erased(a), erased(b));
+        let (a, b) = (self.without_readonly(a), self.without_readonly(b));
         self.one_shape(a, b, &mut vec![])
     }
 
