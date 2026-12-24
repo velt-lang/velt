@@ -1,0 +1,165 @@
+// What a `@gpu` function can't do with structs and objects, and calls the graphics card lacks: each
+// error names what is written.
+import { gpu, gpuCode } from "velt/gpu";
+
+struct Vec2 {
+  x: f32;
+  y: f32;
+
+  times(k: f32, more?: f32, last: f32 = 1): f32 {
+    return this.x * k * (more ?? 1) * last;
+  }
+}
+
+struct Named {
+  at: Vec2;
+  name: string;
+}
+
+interface Point {
+  x: f32;
+}
+
+class Ball {
+  x: f32 = 1.0;
+}
+
+const ORIGIN: Vec2 = { x: 0, y: 0 };
+let moving: Vec2 = { x: 0, y: 0 };
+const MADE: Vec2 = both(1.0);
+const BALL = new Ball();
+
+function both(v: f32): Vec2 {
+  return { x: v, y: v };
+}
+
+function maybe(v: f32): Vec2 | null {
+  return v > 0.0 ? both(v) : null;
+}
+
+function wide(v: f32): number {
+  return v;
+}
+
+@gpu
+function structs(x: f32[], i: u32): void {
+  const a: Named = { at: ORIGIN, name: "a" };
+  const b: Point = { x: 1 };
+  const c = new Ball();
+  x[0] = BALL.x;
+  x[1] = moving.x;
+  x[2] = MADE.x;
+  x[3] = both(1.0) == ORIGIN ? 1 : 0;
+  const d = maybe(x[0]);
+  // Told by its value: the graphics card's language refuses it, too.
+  x[4] = ({ x: 1e38, y: 1 } as Vec2).x * 1e10;
+}
+
+@gpu
+function calls(x: f32[], i: u32): void {
+  x[0] = performance.now() as f32;
+  const t = performance.now();
+  const w = wide(x[0]);
+  const s = x.slice(1);
+  const m = new Map<number, number>();
+  x.reverse();
+  if (x.includes(1)) {
+    x[1] = 2;
+  }
+  console.warn(1);
+}
+
+struct Switch {
+  on: bool;
+}
+
+struct Lamp {
+  at: Vec2;
+  switch: Switch;
+}
+
+// A `bool` has no place in a buffer.
+@gpu
+function lit(lamps: Lamp[], i: u32): void {
+  lamps[i] = { at: ORIGIN, switch: { on: true } };
+}
+
+@gpu
+function names(xs: readonly Named[], out: f32[], i: u32): void {
+  out[i] = xs[i].at.x;
+}
+
+// A struct as a whole is written, not its field.
+@gpu
+function part(xs: Vec2[], i: u32): void {
+  xs[i].x = 1;
+}
+
+// Told as what is left out, not as the call.
+function later(k: u32, x: u32 = k): u32 {
+  return x;
+}
+
+function maybe_later(k: u32, x?: u32): u32 {
+  return x == null ? k : x;
+}
+
+@gpu
+function left_out(n: u32[], i: u32): void {
+  n[0] = later(1);
+  n[1] = maybe_later(1);
+  n[2] = ORIGIN.times(2) as u32;
+}
+
+// One error, of the types.
+@gpu
+function changed(x: f32[], i: u32): void {
+  const p = both(1.0);
+  p.x = 3.0;
+  x[0] = p.y;
+}
+
+function two(v: f32): [f32, f32] {
+  return [v, v + 1.0];
+}
+
+// One error for each call: what it was to give is told by it.
+@gpu
+function tuples(x: f32[], i: u32): void {
+  const [a, b] = two(x[i]);
+  x[0] = a + b;
+  let c: f32 = 1.0;
+  let d: f32 = 2.0;
+  [c, d] = two(3.0);
+  x[1] = c + d;
+}
+
+@gpu
+function given(x: f32): Vec2 {
+  return { x, y: x };
+}
+
+// No error for `Lamp` without `gpuCode`: a function that is marked may be a helper.
+@gpu
+function glow(l: Lamp, x: f32): f32 {
+  return l.switch.on ? x : 0;
+}
+
+@gpu
+function shine(x: f32, l: Lamp): f32 {
+  return glow(l, x);
+}
+
+struct Weights {
+  all: f32[];
+}
+
+@gpu
+function weigh(w: Weights): f32 {
+  return 1.0;
+}
+
+function main() {
+  gpuCode(given);
+  gpuCode(shine);
+}

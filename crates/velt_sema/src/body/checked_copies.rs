@@ -65,7 +65,7 @@ impl FnCx<'_, '_> {
     /// `raw` (`Box | null` where a `Box | null | undefined` or a `Base | null` is expected) and
     /// each of its value's members converts to `t`'s value (`string | number` where a `string |
     /// number | null` is, `S1 | S2` subclasses where a `Base | null` is)?
-    fn fits_as_is(&mut self, raw: TyId, t: TyId) -> bool {
+    pub(super) fn fits_as_is(&mut self, raw: TyId, t: TyId) -> bool {
         if raw == t {
             return true;
         }
@@ -335,6 +335,13 @@ impl FnCx<'_, '_> {
     /// prints `undefined`, and no type the program sees changes. Elsewhere the chain keeps its own
     /// type, printed as it was.
     pub(crate) fn printed_expr(&mut self, e: &ast::Expr) -> hir::Expr {
+        let h = self.shown_literal(e, |s| s.text_expr(e));
+        self.missing_option(h)
+    }
+
+    /// `printed_expr` of a value written in text, where a missing `s[i]` stays one
+    /// (`missing_text`).
+    pub(crate) fn text_expr(&mut self, e: &ast::Expr) -> hir::Expr {
         let mut inner = e;
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
@@ -349,13 +356,12 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.shown_cast_null(e, Self::printed_expr_in) {
             return h;
         }
-        let views = self.uses_proxy();
         if !self.has_breakable_narrowing() {
-            return self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));
+            return self.chain_object(e, true, |s| s.expr(e, None, Want::Borrow));
         }
         let mark = self.as_is_spans.len();
         self.mark_shown(e);
-        let h = self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));
+        let h = self.chain_object(e, true, |s| s.expr(e, None, Want::Borrow));
         self.as_is_spans.truncate(mark);
         h
     }
@@ -526,15 +532,16 @@ impl FnCx<'_, '_> {
         token.filter(|t| self.is_narrowed(*t))
     }
 
-    /// The member a `typeof` test narrowed `inner` to, when it is a field path of a module
-    /// variable or an `r[k]` (a field path of a local is read as its payload, as before).
+    /// The members a test or an assignment narrowed `inner` to, when it is a module variable, a field path
+    /// of one or an `r[k]` (a field path of a local is read as its payload, as before).
     fn member_source(&mut self, inner: &ast::Expr) -> Option<Vec<u32>> {
-        // A copy of a copy (`const d = c`).
+        // A copy of a copy (`const d = c`), or of a module variable.
         if let ast::ExprKind::Ident(_) = &inner.kind {
-            let l = self
-                .named_local(inner)
-                .filter(|l| self.is_checked_copy(*l))?;
-            return self.allowed_members(l).filter(|vs| vs.len() == 1);
+            let copied = match self.named_local(inner) {
+                Some(l) => Some(l).filter(|l| self.is_checked_copy(*l)),
+                None => return self.narrowed_global_members(inner),
+            }?;
+            return self.allowed_members(copied).filter(|vs| !vs.is_empty());
         }
         if !matches!(
             inner.kind,
@@ -706,8 +713,11 @@ impl FnCx<'_, '_> {
         let element = self.f.element_copies.contains(&l);
         let generic = |t: TyId| matches!(self.cx.ty.kind(t), hir::TyKind::Param(_));
         let as_is = self.raw_read == Some(span) || self.as_is_spans.contains(&span);
-        if !copy && !as_is && exp.is_some_and(generic)
-            || self.needs_payload(span, exp, want, !copy || element, self.local_ty(l))
+        // The receiver of a shared read is taken as it is (`global_narrow::member_receiver`).
+        let shared = self.shared_receivers.contains(&span);
+        if !shared
+            && (!copy && !as_is && exp.is_some_and(generic)
+                || self.needs_payload(span, exp, want, !copy || element, self.local_ty(l)))
         {
             return None;
         }

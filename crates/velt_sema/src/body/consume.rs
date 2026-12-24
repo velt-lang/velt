@@ -207,6 +207,7 @@ impl FnCx<'_, '_> {
         let span = src.span;
         // A string literal union is the string it is: `Array.from(s)`, `new Set(s)`, `[a] = s`.
         let src = self.widen_str_literals(src);
+        let src = self.tuple_as_elements(src);
         if self.is_iterable(src.ty) {
             let s = self.iter_source(src, span)?;
             let elem = self.iter_source_elem(&s)?;
@@ -356,7 +357,7 @@ impl FnCx<'_, '_> {
             Ok(values) => return values,
             Err(h) => h,
         };
-        if !self.is_consumable(h.ty) {
+        if !self.is_consumable(h.ty) && self.tuple_elem(h.ty, h.span).is_none() {
             return h;
         }
         let span = h.span;

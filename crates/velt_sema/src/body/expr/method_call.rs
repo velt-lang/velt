@@ -280,14 +280,10 @@ impl FnCx<'_, '_> {
         // (#3061). The twin is the same array for lowering.
         let mut recv = recv;
         recv.ty = self.cx.ty.mutable_twin(recv.ty);
-        // So has an array of read-only ones those of an array of arrays that only read it
-        // (`flat()` of a `(readonly T[])[]`, #5960).
-        if matches!(prop.name.as_str(), "flat" | "join") {
-            if let Some(e) = self.cx.ty.array_elem(recv.ty) {
-                let e = self.cx.ty.mutable_twin(e);
-                recv.ty = self.cx.ty.array(e);
-            }
-        }
+        let recv = match self.flat_of_tuples(recv, prop, args, span) {
+            Ok(h) => return h,
+            Err(recv) => recv,
+        };
         let Some(r) = self.resolve_method(recv.ty, &prop.name) else {
             // A method of an interface every member of a union extends.
             // `xs.slice(1)` on a `number[] | string[]` (#5142).

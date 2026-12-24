@@ -1,0 +1,29 @@
+9
+race 1 5 undefined
+race literal 1 4 9
+any 1 5 undefined
+all 1 5 [null,3,4]
+all later 1 6 [7,null,9]
+all rejects 1 4 Error: r1
+allSettled 1 5 ["fulfilled","fulfilled"]
+race 2 6 undefined
+race literal 2 5 9
+any 2 6 undefined
+all 2 6 [null,3,4]
+all later 2 6 [7,null,9]
+all rejects 2 5 Error: r2
+allSettled 2 6 ["fulfilled","fulfilled"]
+race 3 7 undefined
+race literal 3 6 9
+any 3 7 undefined
+all 3 7 [null,3,4]
+all later 3 7 [7,null,9]
+all rejects 3 6 Error: r3
+allSettled 3 7 ["fulfilled","fulfilled"]
+race 4 8 undefined
+race literal 4 7 9
+any 4 8 undefined
+all 4 8 [null,3,4]
+all later 4 8 [7,null,9]
+all rejects 4 7 Error: r4
+allSettled 4 8 ["fulfilled","fulfilled"]

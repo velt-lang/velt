@@ -30,9 +30,7 @@ impl FnLower<'_, '_> {
         f: &FnDef,
         p: &hir::Param,
     ) -> Option<Vec<TyId>> {
-        if !self.cx.rest_closures.contains(&def)
-            || f.params.last().map(|l| l.local) != Some(p.local)
-        {
+        if !self.cx.rest_closure(def) || f.params.last().map(|l| l.local) != Some(p.local) {
             return None;
         }
         let ty = self.sub(p.ty);

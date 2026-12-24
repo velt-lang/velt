@@ -1,0 +1,35 @@
+gpu_advice.velt:16:13: error: mismatched types
+  gpu_advice.velt:15:11: `next` is an object without a type: write `next: Grain = …`
+  = note: expected Grain, found { x: f32; y: f32; id: u32 }
+
+gpu_advice.velt:25:12: error: mismatched types
+  gpu_advice.velt:24:11: `h` is a `number`, an `f64`: for an `f32` write `h: f32 = …`
+  = note: expected f32, found f64
+
+gpu_advice.velt:32:12: error: mismatched types
+  gpu_advice.velt:31:12: `i` is a `number`, an `f64`: for an `f32` write `i as f32` or `i: f32 = …`
+  = note: expected f32, found f64
+
+gpu_advice.velt:15:18: error: `spread` makes an object without a type: this can't run on the graphics card
+  = note: write `const next: Grain = …`
+  = note: `spread` is marked `@gpu`
+
+gpu_advice.velt:24:11: error: `half` has a `number` in `h`, which is an `f64`: this can't run on the graphics card
+  = note: write `const h: f32 = …`
+  = note: `half` is marked `@gpu`
+
+gpu_advice.velt:40:7: error: this writes `y` at another place than `row`, so the loop can't be split into runs for the graphics card
+  = note: the runs are the turns of one loop: for rows and columns write `for (let i: u32 = 0; i < y.length; i++)` with `const row = i / width` and `const column = i % width`, and `y[i] = …`
+  = note: `rows` is marked `@gpu`
+
+gpu_advice.velt:50:7: error: this writes `y` at another place than `x`, so the loop can't be split into runs for the graphics card
+  = note: the runs are the turns of one loop: for rows and columns write `for (let i: u32 = 0; i < y.length; i++)` with `const r = i / width` and `const x = i % width`, and `y[i] = …`
+  = note: `columns` is marked `@gpu`
+
+gpu_advice.velt:59:5: error: this writes `y` at another place than `x`, so the loop can't be split into runs for the graphics card
+  = note: its turns run there at once: each writes only its own element, `y[x]`, or `y[x * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, x * 4 + c)`; for anything else number the runs yourself, with a parameter `@index x: u32`
+  = note: `last` is marked `@gpu`
+
+gpu_advice.velt:67:13: error: `scaled` uses an `f64`: this can't run on the graphics card
+  = note: a graphics card has `f32`: a `number` is an `f64`, `x as f32` converts it
+  = note: `scaled` is marked `@gpu`

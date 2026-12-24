@@ -382,7 +382,7 @@ impl FnCx<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)] // one parameter per part of the `for (...)` header
-    fn for_loop(
+    pub(super) fn for_loop(
         &mut self,
         init: Option<&ast::Stmt>,
         cond: Option<&ast::Expr>,
@@ -480,6 +480,9 @@ impl FnCx<'_, '_> {
         if !p.await_each && self.cx.dynamic(it.ty) == Some(crate::any::Dynamic::Any) {
             return self.for_of_any(it, p, out);
         }
+        if self.tuple_elem(it.ty, p.iter_span).is_some() {
+            return self.for_of_tuple(it, p, out);
+        }
         let mut it = self.array_bound_value(it, false).unwrap_or_else(|it| it);
         if self.is_iterable(it.ty) {
             return self.for_of_iterable(it, p, out);
@@ -504,7 +507,15 @@ impl FnCx<'_, '_> {
             }
         };
         let array_pat = matches!(p.pattern.kind, ast::PatternKind::Array { .. });
-        let by_position = self.is_consumable(elem) || self.cx.ty.array_rest_of(elem).is_some();
+        // `const [n, ...ps]` of a tuple too: the rest is a tuple of the others.
+        let rest = matches!(
+            p.pattern.kind,
+            ast::PatternKind::Array { rest: Some(_), .. }
+        ) && self.tuple_elem(elem, p.span).is_some();
+        let by_position = rest
+            || self.is_consumable(elem)
+            || self.cx.ty.array_rest_of(elem).is_some()
+            || self.is_regexp_match(elem);
         if array_pat && by_position || self.split_nested(p.pattern, elem).is_some() {
             return self.for_of_destructuring(it, p, out);
         }
