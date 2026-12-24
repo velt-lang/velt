@@ -129,6 +129,7 @@ impl Builder<'_, '_> {
     /// What messages and the text call `d`, whose qualified name is `full`: an arrow function has
     /// the name of the constant that holds it.
     pub(super) fn fn_name(&self, d: DefId, full: &str) -> String {
+        let full = crate::overloads::sig_of(full).unwrap_or(full);
         match self.arrows.get(&d) {
             Some(name) => name.clone(),
             // `Vec2.[Symbol.add]`.
@@ -146,6 +147,9 @@ impl Builder<'_, '_> {
         args: &[hir::Expr],
         e: &hir::Expr,
     ) -> R<Made> {
+        if let Some(v) = self.texture_call(d, args) {
+            return v.map(Made::Value);
+        }
         if let Some(v) = self.vector_call(d, args, e.span) {
             return v.map(Made::Value);
         }
@@ -173,7 +177,7 @@ impl Builder<'_, '_> {
         // The arrays are part of which copy of the function is called; the rest is passed.
         let (mut arrays, mut rest) = (vec![], vec![]);
         for (a, ty) in args.iter().zip(&params) {
-            match self.is_array(*ty) {
+            match self.is_bound(*ty) {
                 true => arrays.push(self.array(a)?),
                 false => rest.push(a),
             }
@@ -185,8 +189,15 @@ impl Builder<'_, '_> {
         let func = match made {
             Ok(f) => f,
             Err(r) => {
-                if self.frames.last().is_some_and(|f| f.is_std) {
+                if self.frames.last().is_some_and(|f| f.told_at_call) {
                     self.in_std = self.in_std.take().or(std_error);
+                } else if self.is_signature(d) && !self.called_std(d) {
+                    if std_error.is_some() {
+                        let does = format!("calls `{name}`, which has overloads");
+                        self.refuse_with(&does, e.span, |d| {
+                            d.with_note("nothing there tells the types of a value apart: write a function for each")
+                        });
+                    }
                 } else if self.called_std(d) {
                     let does = format!("calls `{name}`");
                     self.refuse_with(&does, e.span, |d| match std_error {
@@ -273,7 +284,14 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn called_std(&self, d: DefId) -> bool {
+    /// Is `d` a signature of a function with overloads? Its body passes the arguments on to the
+    /// implementation ([`crate::overloads`]).
+    pub(super) fn is_signature(&self, d: DefId) -> bool {
+        let info = self.cx.try_fn(d);
+        info.is_some_and(|f| crate::overloads::sig_of(&f.name).is_some())
+    }
+
+    pub(super) fn called_std(&self, d: DefId) -> bool {
         match self.cx.info.get(d.0 as usize) {
             Some(crate::defs::DefInfo::Fn(f)) => {
                 self.cx.modules.get(f.module).is_some_and(|m| m.is_std)
@@ -322,7 +340,7 @@ impl Builder<'_, '_> {
             I::Same
                 if matches!(
                     args.first().map(|x| self.plain_ty(x.ty)),
-                    Some(Some(Ty::Vec(_)))
+                    Some(Some(Ty::Vec(_) | Ty::Ints(_)))
                 ) =>
             {
                 let vals = self.values(args.iter())?;

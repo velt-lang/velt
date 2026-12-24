@@ -1,0 +1,53 @@
+gpu_textures_refused.velt:15:15: error: `kept` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:16:17: error: `kept` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:17:25: error: `kept` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:18:27: error: `kept` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:19:13: error: `kept` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:20:18: error: `kept` compares whole values: this can't run on the graphics card
+  = note: compare the numbers in them
+  = note: `kept` is marked `@gpu`
+
+gpu_textures_refused.velt:30:18: error: `chosen` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `chosen` is marked `@gpu`
+
+gpu_textures_refused.velt:31:21: error: `chosen` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `chosen` is marked `@gpu`
+
+gpu_textures_refused.velt:32:11: error: `chosen` uses a texture or sampler that is no parameter: this can't run on the graphics card
+  = note: each is a variable the library declares there: take it as a parameter, and use it by that name
+  = note: `chosen` is marked `@gpu`
+
+gpu_textures_refused.velt:36:15: error: `held` has a parameter that is of type `Look`: this can't run on the graphics card
+  = note: its field `image` is of type `Texture2D`
+  = note: `held` is marked `@gpu`
+
+gpu_textures_refused.velt:41:18: error: `several` takes an array whose element is of type `Texture2D`: this can't run on the graphics card
+  = note: `several` is marked `@gpu`
+
+gpu_textures_refused.velt:47:10: error: this divides a whole number by zero
+  = note: it stops the program on the processor, and has no meaning on the graphics card
+  = note: `zero` is marked `@gpu`
+
+gpu_textures_refused.velt:50:1: error: `gives` returns something that is of type `Texture2D`: this can't run on the graphics card
+  = note: `gives` is marked `@gpu`
+
+gpu_textures_refused.velt:52:10: error: `gives` gives a texture or sampler away: this can't run on the graphics card
+  = note: there a texture is read (`t.load(at, 0)`) and either is passed to a function, nothing else
+  = note: `gives` is marked `@gpu`

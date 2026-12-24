@@ -5,7 +5,7 @@ use velt_common::{Diagnostic, Span};
 use super::constant::plain_op;
 use super::{Builder, Val, R};
 use crate::gpu::fold::{self, Folded, NoValue};
-use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, Ty, UnOp};
+use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, TextureOp, Ty, UnOp};
 use crate::hir;
 
 impl Builder<'_, '_> {
@@ -143,7 +143,7 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn division_by_zero(&mut self, span: Span) -> super::Reported {
+    pub(super) fn division_by_zero(&mut self, span: Span) -> super::Reported {
         let d = Diagnostic::error("this divides a whole number by zero", span).with_note(
             "it stops the program on the processor, and has no meaning on the graphics card",
         );
@@ -183,7 +183,7 @@ impl Builder<'_, '_> {
             Expr::Binary(op, a, b) => match (op.compares(), self.expr_ty(a)) {
                 (true, _) => Ty::Bool,
                 // A number or a matrix times a vector is one.
-                (_, Ty::F32 | Ty::Mat(_)) => self.expr_ty(b),
+                (_, Ty::F32 | Ty::I32 | Ty::Mat(_)) => self.expr_ty(b),
                 (_, ty) => ty,
             },
             Expr::Convert(ty, _) | Expr::Bits(ty, _) => *ty,
@@ -203,8 +203,17 @@ impl Builder<'_, '_> {
                 ty => ty,
             },
             Expr::Load(t, _) | Expr::Store(t, _) => *t,
-            Expr::Part(_, _, 1) => Ty::F32,
-            Expr::Part(_, _, n) => Ty::Vec(*n),
+            Expr::Ints(n, _) => Ty::Ints(*n),
+            Expr::Texture(op, ..) => match op {
+                TextureOp::SampleLevel | TextureOp::Load => Ty::Vec(4),
+                TextureOp::Size => Ty::Ints(2),
+            },
+            Expr::Part(x, _, n) => match (self.expr_ty(x), n) {
+                (Ty::Ints(_), 1) => Ty::I32,
+                (Ty::Ints(_), n) => Ty::Ints(*n),
+                (_, 1) => Ty::F32,
+                (_, n) => Ty::Vec(*n),
+            },
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),
         }
     }

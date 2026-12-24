@@ -95,6 +95,11 @@ impl Builder<'_, '_> {
                     known: self.f.known[v.0],
                 })
             }
+            Some(Slot::Array(_)) if self.handle(e.ty).is_some() => Err(self.refuse_with(
+                "gives a texture or sampler away",
+                e.span,
+                |d| d.with_note("there a texture is read (`t.load(at, 0)`) and either is passed to a function, nothing else"),
+            )),
             Some(Slot::Array(_)) => Err(self.whole_array(e.span)),
             Some(Slot::Bad) => Err(Reported),
             // Captured by a nested function, whose making was told.
@@ -388,9 +393,10 @@ impl Builder<'_, '_> {
             // The same array as one that is only read.
             H::Upcast(x) => self.array(x),
             H::Call {
-                callee: Callee::Intrinsic(Intrinsic::Share),
+                callee: Callee::Intrinsic(Intrinsic::Share | Intrinsic::Clone),
                 args,
-            } if args.len() == 1 => self.array(&args[0]),
+            } if args.len() == 1 && self.is_bound(e.ty) => self.array(&args[0]),
+            _ if self.handle(e.ty).is_some() && !self.uses_bad(e) => Err(self.no_parameter(e.span)),
             _ => Err(self.refuse_value(e)),
         }
     }

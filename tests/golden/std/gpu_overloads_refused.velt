@@ -1,0 +1,37 @@
+// A function with overloads in a `@gpu` function: the error stands at the call, not in the overload.
+import { gpu } from "velt/gpu";
+
+struct V {
+  x: f32;
+  y: f32;
+
+  [Symbol.mul](o: V): V;
+  [Symbol.mul](k: f32): V;
+  [Symbol.mul](o: V | f32): V {
+    if (typeof o == "number") {
+      return { x: this.x * o, y: this.y * o };
+    }
+    return { x: this.x * o.x, y: this.y * o.y };
+  }
+}
+
+function size(x: f32): f32;
+function size(v: V): f32;
+function size(a: f32 | V): f32 {
+  return typeof a == "number" ? a : a.x + a.y;
+}
+
+function helper(v: V): f32 {
+  return size(v);
+}
+
+@gpu
+function scaled(xs: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    const v: V = { x: xs[i], y: 1 };
+    const w = v * v;
+    xs[i] = size(xs[i]);
+    xs[i] = helper(v);
+    xs[i] = w.x;
+  }
+}

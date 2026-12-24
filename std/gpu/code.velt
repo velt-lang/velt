@@ -5,7 +5,7 @@ import { gpuText } from "velt/gpu/item";
 import type { GpuItem } from "velt/gpu/item";
 import type { GpuParam } from "velt/gpu/param";
 import type { GpuLoop } from "velt/gpu/loop";
-import { typeOf } from "velt/gpu/type";
+import { handleType, typeOf } from "velt/gpu/type";
 import type { GpuType } from "velt/gpu/type";
 
 /** The languages `gpuCode` prints. */
@@ -66,15 +66,16 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
   const params: GpuParam[] = [];
   let at = 8;
   for (let k = 0; k < count; k++) {
-    const buffer = all[at + 2] == "buffer";
+    const kind = kindOf(all[at + 2]);
+    const buffer = kind == "buffer";
     params.push({
       name: all[at],
       symbol: all[at + 1],
-      kind: buffer ? "buffer" : "value",
+      kind,
       written: buffer && all[at + 3].startsWith("w"),
       perRun: buffer ? Number(all[at + 3].slice(1)) as u32 : 0,
       index: all[at + 3] == "i",
-      type: typeOf(all[at + 4]),
+      type: buffer || kind == "value" ? typeOf(all[at + 4]) : handleType(all[at + 4]),
     });
     at += 5;
   }
@@ -97,6 +98,19 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
     all[5] == "" ? null : { name: all[5], symbol: all[6], count: Number(all[7]) as u32 };
   const result = all[3] == "" ? null : typeOf(all[3]);
   return { target: "wgsl", name: all[1], symbol: all[2], params, loop, result, items, call };
+}
+
+function kindOf(text: string): "buffer" | "value" | "texture" | "sampler" {
+  switch (text) {
+    case "buffer":
+      return "buffer";
+    case "texture":
+      return "texture";
+    case "sampler":
+      return "sampler";
+    default:
+      return "value";
+  }
 }
 
 struct Place {
