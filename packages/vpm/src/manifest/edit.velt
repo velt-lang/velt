@@ -1,5 +1,5 @@
-// vpm: `velt add`'s change of a `package.velt`: the dependency is put into the text where it belongs
-// and everything else, comments too, stays as it is. `velt fmt` lays the result out, which is up to
+// vpm: `velt add`'s and `velt remove`'s changes of a `package.velt`: the dependency is put into the text
+// where it belongs, or taken out, and everything else, comments too, stays as it is. `velt fmt` lays the result out, which is up to
 // the caller.
 
 import {
@@ -139,6 +139,36 @@ export function withDependency(
   }
   const out = apply(text, changes);
   check(out, `${MANIFEST_FILE} with \`${name}\`: `);
+  return out;
+}
+
+/** The manifest `text` without its dependency `name`. `velt fmt` still has to lay the text out. */
+export function withoutDependency(text: string, name: string): string throws VpmError {
+  check(text, `${MANIFEST_FILE}: `);
+  let out = "";
+  try {
+    const dependencies = parseManifest(text).get("dependencies");
+    const key = dependencies?.keySpan(name) ?? null;
+    const value = dependencies?.get(name) ?? null;
+    if (key == null || value == null) {
+      const names = dependencies?.keys ?? [];
+      const has =
+        names.length == 0 ? "none" : names.map((n: string): string => `\`${n}\``).join(", ");
+      throw new VpmError(
+        `\`${name}\` is not in the \`dependencies\` of ${MANIFEST_FILE}, which has ${has}`,
+      );
+    }
+    // With the comma after it, if there is one: only blanks may stand between, or it is left, and what
+    // is before it then ends the property before.
+    const rest = utf8DecodeLossy(utf8Encode(text).slice(value.span.hi));
+    const comma = rest.length - rest.trimStart().length;
+    const hi =
+      rest.trimStart().startsWith(",") ? value.span.hi + (comma as i64) + 1 : value.span.hi;
+    out = apply(text, [{ lo: key.lo, hi, text: "" }]);
+  } catch (e) {
+    throw e instanceof VpmError ? e : new VpmError(`${MANIFEST_FILE}: ${(e as Error).message}`);
+  }
+  check(out, `${MANIFEST_FILE} without \`${name}\`: `);
   return out;
 }
 

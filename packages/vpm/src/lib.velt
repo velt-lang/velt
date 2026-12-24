@@ -86,7 +86,9 @@ export {
   describeDependency,
   Format,
   latestVersion,
+  removeDependency,
 } from "./install/add";
+export { Unreachable } from "./registry/unreachable";
 export {
   FetchedTree,
   GraphPackage,
