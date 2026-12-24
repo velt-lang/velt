@@ -31,6 +31,8 @@ struct Env {
     text: AggId,
     /// `{ vtable: ptr, name: text }`
     object: AggId,
+    /// `{ ptr }`
+    holder: AggId,
 }
 
 fn env() -> Env {
@@ -41,6 +43,7 @@ fn env() -> Env {
     let drop = pb.ext("drop", &[Ptr], Unit, false);
     let text = pb.agg("text", 24, 8, &[(U64, 0), (U64, 8), (U64, 16)]);
     let object = pb.agg("object", 32, 8, &[(Ptr, 0), (Agg(text), 8)]);
+    let holder = pb.agg("holder", 8, 8, &[(Ptr, 0)]);
     Env {
         pb,
         alloc,
@@ -48,6 +51,7 @@ fn env() -> Env {
         drop,
         text,
         object,
+        holder,
     }
 }
 
@@ -206,6 +210,42 @@ fn a_copy_changed_through_its_address_is_unknown() {
             let word = fb.local(Ptr);
             fb.assign(b, word, bin(BinOp::PtrAdd, copy_local(q), int(16, I64)));
             fb.push(b, Stmt::Assign(deref(word, U64), Rvalue::Use(n)));
+        })
+    });
+    assert_eq!(drops_left(&p), 1);
+}
+
+#[test]
+fn a_copy_changed_through_a_pointer_a_local_struct_holds_is_unknown() {
+    // `h = { &old }; *(h.0) = { 7, 7, n }` between the copy and the test.
+    let p = program(|env, fb, b, p, n| {
+        env.replace_name(fb, b, p, |fb, b, q| {
+            let h = fb.local(Agg(env.holder));
+            fb.assign(b, h, Rvalue::Aggregate(env.holder, vec![copy_local(q)]));
+            let at = Place {
+                local: h,
+                proj: vec![Proj::Field(0), Proj::Deref(Agg(env.text))],
+            };
+            let words = vec![int(7, U64), int(7, U64), n];
+            fb.push(b, Stmt::Assign(at, Rvalue::Aggregate(env.text, words)));
+        })
+    });
+    assert_eq!(drops_left(&p), 1);
+}
+
+#[test]
+fn a_copy_changed_through_a_pointer_the_object_holds_is_unknown() {
+    // `p.vtable = &old; *(p.vtable) = { 7, 7, n }` between the copy and the test.
+    let p = program(|env, fb, b, p, n| {
+        env.replace_name(fb, b, p, |fb, b, q| {
+            let mut at = Place {
+                local: p,
+                proj: vec![Proj::Deref(Agg(env.object)), Proj::Field(0)],
+            };
+            fb.push(b, Stmt::Assign(at.clone(), Rvalue::Use(copy_local(q))));
+            at.proj.push(Proj::Deref(Agg(env.text)));
+            let words = vec![int(7, U64), int(7, U64), n];
+            fb.push(b, Stmt::Assign(at, Rvalue::Aggregate(env.text, words)));
         })
     });
     assert_eq!(drops_left(&p), 1);

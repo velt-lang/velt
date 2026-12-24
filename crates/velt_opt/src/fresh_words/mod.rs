@@ -21,7 +21,7 @@ use velt_vir::vir::{
 use crate::fresh::access::{size, Access};
 use crate::fresh::{walk, Observer, Pos, Shape};
 use crate::heap_sroa::Allocator;
-use crate::visit::{stmt_operands_mut, term_operands_mut};
+use crate::visit::{derefs, stmt_operands_mut, term_operands_mut};
 
 /// Forward known integers of new objects in `func`; returns whether anything changed.
 pub(crate) fn run(aggs: &[AggLayout], allocator: Option<Allocator>, func: &mut Function) -> bool {
@@ -222,10 +222,13 @@ fn forward(func: &mut Function, shape: &Shape, copy: &Copied) -> bool {
         stmt_operands_mut(s, &mut swap);
         let keeps = match s {
             Stmt::Assign(d, _) => {
-                let through = matches!(d.proj.first(), Some(Proj::Deref(_)));
-                match through {
-                    // A store through a pointer changes the copy only when that may point at it.
-                    true => !taken || d.local == copy.ptr,
+                // A store into the object itself, not through a pointer the object holds.
+                let object = d.local == copy.ptr
+                    && matches!(d.proj.first(), Some(Proj::Deref(_)))
+                    && !d.proj[1..].iter().any(|p| matches!(p, Proj::Deref(_)));
+                match derefs(d) {
+                    // Any other pointer may point at the copy once its address is taken.
+                    true => !taken || object,
                     false => d.local != copy.dst && d.local != copy.ptr,
                 }
             }
