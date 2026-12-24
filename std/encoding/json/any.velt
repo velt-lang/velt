@@ -21,7 +21,6 @@ import {
   jsonFault,
   jsonFaulted,
 } from "velt/lang/hooks/json_fault";
-import { mayToJSON, OwnResult, ownToJSON } from "velt/encoding/json/own_hook";
 import { JsonValue } from "velt/prelude/json/json_value";
 import {
   anyIsPromise,
@@ -32,7 +31,6 @@ import {
   stdUsed,
 } from "velt/lang/intrinsics";
 import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
-import { RuntimeType } from "velt/reflect/runtime_type";
 import { beginVisit, endVisit, entryCount, entryName, identity, typeOf } from "velt/reflect";
 
 /** Whether the dynamic value `v` has a JSON form: not `undefined`, a function or a symbol. */
@@ -102,8 +100,6 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
       writeJsonAny(w, anyReflectValue(v, 0), key);
       endVisit();
     }
-  } else if (stdUsed("ownToJSON") && writeOwnHooked(w, v, t, key)) {
-    return;
   } else if (kind == "class" && t.hasHook("toJSON")) {
     writeHooked(w, v, key);
   } else if (kind == "map" || kind == "set") {
@@ -198,41 +194,6 @@ export function jsonHookResult(v: any, key: string): any {
   return anyReflectHook(v, key);
 }
 
-/** `v` (of type `t`) as JavaScript writes it under `key`: what its `toJSON` returns, else `v`. */
-export function jsonCalledValue(v: any, t: RuntimeType, key: string): any {
-  if (stdUsed("ownToJSON")) {
-    const own = jsonOwnResult(v, t, key);
-    if (own != null) {
-      return own.value;
-    }
-  }
-  if (t.kind == "proxy" || (t.kind == "class" && t.hasHook("toJSON"))) {
-    return jsonHookResult(v, key);
-  }
-  return v;
-}
-
-/** `ownToJSON`, run as `jsonHookResult` runs a class's `toJSON`: `null` when `v` has none. */
-export function jsonOwnResult(v: any, t: RuntimeType, key: string): OwnResult | null {
-  if (stdUsed("jsonKeyList")) {
-    const list = jsonKeyListPause();
-    const r = ownToJSON(v, t, key);
-    jsonKeyListResume(list);
-    return r;
-  }
-  return ownToJSON(v, t, key);
-}
-
-/** Writes what the function `v` has as its own `toJSON` returns; false, nothing written, without one. */
-function writeOwnHooked(w: StringBuilder, v: any, t: RuntimeType, key: string): bool {
-  const r = jsonOwnResult(v, t, key);
-  if (r == null) {
-    return false;
-  }
-  writeJsonResult(w, r.value, key);
-  return true;
-}
-
 /** `entryValue(v, i)` (velt/reflect), which runs a getter: as `jsonHookResult` runs a `toJSON`. */
 export function jsonMemberValue(v: any, i: i64): any {
   if (jsonFaulted()) {
@@ -255,14 +216,14 @@ export function jsonMemberValue(v: any, i: i64): any {
 export function writeJsonResult(w: StringBuilder, r: any, key: string): void {
   if (jsonPresent(r) && !holdsJsonValue(r)) {
     const t = typeOf(r);
-    if (mayToJSON(t)) {
+    if (t.kind == "class" && t.hasHook("toJSON")) {
       if (t.name == "Date") {
         // No enumerable own properties, as in Node.
         w.append("{}");
         return;
       }
       if (enter(w, r)) {
-        writeMembers(w, r, t.kind == "record" ? recordOrder(r) : null);
+        writeMembers(w, r, null);
         endVisit();
       }
       return;

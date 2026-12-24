@@ -343,16 +343,6 @@ impl FnCx<'_, '_> {
     /// key naming a variable (an error expression where the key was reported).
     pub(super) fn pattern_key_read(&mut self, tmp: &Expr, key: &ast::Ident) -> Expr {
         let read = match self.key_read(key) {
-            // `[KEY]` of a symbol: a record or a proxy has it by the symbol, not by its name.
-            KeyRead::Member(k) if k.name.starts_with('\u{FFFF}') && Self::computed(key) => {
-                let name = key.name[1..key.name.len() - 1].to_string();
-                E::Index {
-                    object: Box::new(tmp.clone()),
-                    index: Box::new(mk(E::Ident(ident(&name, key.span)), key.span)),
-                    optional: false,
-                    more: Vec::new(),
-                }
-            }
             KeyRead::Index(k) => E::Index {
                 object: Box::new(tmp.clone()),
                 index: Box::new(mk(E::Ident(k), key.span)),
@@ -403,13 +393,6 @@ impl FnCx<'_, '_> {
                 KeyRead::Reported => continue,
             });
         }
-        // The names of those taken, a symbol's among them (`REST_SYMBOLS`).
-        let names: Vec<Expr> = (fields.iter())
-            .filter_map(|(key, _)| match self.key_read(key) {
-                KeyRead::Member(k) => Some(mk(E::Lit(ast::Lit::Str(k.name)), key.span)),
-                _ => None,
-            })
-            .collect();
         let taken = ty::Any::of(any(mk(E::Array(taken), span), true));
         let call = match self.uses_proxy() {
             true => hooks::rest_any_proxy(ty::Any::of(tmp.clone()), taken),
@@ -417,19 +400,7 @@ impl FnCx<'_, '_> {
         };
         // The keys and values are read through the value's descriptor.
         self.note_dyn_members();
-        let call = call.ast(span);
-        if !self.uses_proxy() {
-            return call;
-        }
-        let callee = mk(E::Ident(ident(crate::body::REST_SYMBOLS, span)), span);
-        let args = [call, tmp.clone()].into_iter().chain(names).collect();
-        let call = E::Call {
-            callee: Box::new(callee),
-            type_args: vec![],
-            args,
-            optional: false,
-        };
-        mk(call, span)
+        call.ast(span)
     }
 }
 

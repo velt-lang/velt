@@ -27,8 +27,6 @@ import {
   proxyEntries,
   proxyRest,
   proxyValues,
-  restWithSymbols,
-  spreadNamed,
   spreadProxy,
   spreadRecordSymbols,
   spreadSource,
@@ -61,44 +59,39 @@ import {
 export function spreadAnyProxy(r: Record<string, any>, o: any): void {
   let proxy = o instanceof Proxy;
   if (stdUsed("proxy") && proxy) {
-    return spreadProxy(r, share(o), share(o), null);
+    return spreadProxy(r, share(o), share(o));
   }
   spreadAny(r, o);
   if (o instanceof Record) {
-    spreadRecordSymbols(r, o as any, null);
+    spreadRecordSymbols(r, o as any);
   }
 }
 
 /** The part of `{ ...o }` into `r` that is the symbol keys of the record `o` was converted from. */
 export function spreadAnySource(r: Record<string, any>, o: any): void {
   if (stdUsed("extraSource")) {
-    spreadSource(r, o, o, null);
+    spreadSource(r, o, o);
   }
 }
 
 /**
  * The part of `{ ...o }` of an `any` `o` into `r` that is the symbol constant `key`, which names the
- * member `name` of some object type of the program: a field of `o`, or a key it keeps; of a proxy, a
- * field of its target.
+ * member `name` of some object type of the program: a field of `o`, or a key it keeps.
  */
 export function spreadAnySym(r: Record<string, any>, o: any, name: string, key: symbol): void {
-  spreadNamed(r, o, name, key);
+  askSymbol(key);
+  if (name in o) {
+    r[RECORD_SET_SYM](key, o[name]);
+  }
 }
 
 /** `const { a, ...rest } = o` of an `any` `o`: a proxy's other enumerable own entries, else `restAny`. */
 export function restAnyProxy(o: any, taken: any): any {
   const recv: any = o;
   if (stdUsed("proxy") && o instanceof Proxy) {
-    return proxyRest(recv, taken);
+    return proxyRest(o, recv, taken);
   }
-  return restWithSymbols(restAny(o, taken), recv, taken);
-}
-
-/** `spreadAnySym` into `rest`, the object of a rest pattern. */
-export function restAnySym(rest: any, o: any, name: string, key: symbol): void {
-  if (rest instanceof Record) {
-    spreadNamed(rest as Record<string, any>, o, name, key);
-  }
+  return restAny(o, taken);
 }
 
 /** `Object.hasOwn(o, k)` of an `any` `o`: a proxy's `getOwnPropertyDescriptor` trap. */

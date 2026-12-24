@@ -19,7 +19,6 @@ import {
   writable,
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
-import { ownRecordHook, ownRecordTest, ownToJson } from "velt/encoding/json/generate/own_hook";
 import { unwritten, unwrittenTest } from "velt/encoding/json/generate/unwritten";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { entryLoop, entryRead } from "velt/encoding/json/generate/entries";
@@ -136,10 +135,6 @@ function dispatch(out: Output, model: Model, id: i64, hook: bool, w: Walk): bool
     out.line(`return undefined;`);
     return true;
   }
-  if (ownRecordHook(model, t)) {
-    const call = `replaceJsonAny(jsonHeld(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
-    out.line(`if (${ownRecordTest(v)}) { return ${call}; }`);
-  }
   if (t.kind == "record" && isDynamic(model.type(t.args[1]))) {
     // A record view (`x as Record<string, any>`): the `any` it views, as `writeJson` writes it.
     const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
@@ -167,12 +162,6 @@ function dispatch(out: Output, model: Model, id: i64, hook: bool, w: Walk): bool
   if (t.qualifiedName == "std/prelude/json/json_value::JsonValue") {
     // JSON data: its `toJSON()` is its text, as `writeJson` writes it; its members are replaced.
     return false;
-  }
-  if (ownToJson(model, t)) {
-    out.line(
-      `return replaceJsonAny(jsonHeld(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook});`,
-    );
-    return true;
   }
   if (t.mayBeProxy) {
     const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;

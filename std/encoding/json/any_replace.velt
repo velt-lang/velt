@@ -7,12 +7,10 @@
 // when the walk reaches it (std/prelude/json/this_walk.velt).
 
 import { StringBuilder } from "velt/text/string_builder";
-import { OwnResult } from "velt/encoding/json/own_hook";
 import { JsonReads } from "velt/encoding/json/reads";
 import {
   holdsJsonValue,
   jsonHookResult,
-  jsonOwnResult,
   jsonMemberValue,
   jsonPresent,
   recordOrder,
@@ -33,7 +31,7 @@ import { JsonReplacer } from "velt/prelude/json/layout";
 import { entryCount, entryName, identity, typeOf } from "velt/reflect";
 import { RuntimeType } from "velt/reflect/runtime_type";
 import { jsonFaulted, jsonStop } from "velt/lang/hooks/json_fault";
-import { noInline, stdUsed } from "velt/lang/intrinsics";
+import { noInline } from "velt/lang/intrinsics";
 
 /**
  * The dynamic value `v` under `key` replaced (`raw`: its view in its parent's, if that holds
@@ -85,15 +83,11 @@ function replaceAny(
   let reads = reads0;
   let at = at0;
   let hook = hook0;
-  let own: OwnResult | null = null;
-  if (stdUsed("ownToJSON") && hook) {
-    own = jsonOwnResult(v, t, key);
-  }
-  if (own != null || (hook && t.kind == "class" && t.hasHook("toJSON") && !holdsJsonValue(v))) {
+  if (hook && t.kind == "class" && t.hasHook("toJSON") && !holdsJsonValue(v)) {
     // What it returns is written as it is: its own `toJSON` isn't called (`return this` too).
     // Walked here, not by calling this again: a deep value nests a frame of this per level, and
     // the depth limit must fit the stack.
-    const r = own != null ? own.value : jsonHookResult(v, key);
+    const r = jsonHookResult(v, key);
     if (jsonFaulted()) {
       jsonStop();
     }

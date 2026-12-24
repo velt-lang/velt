@@ -65,8 +65,7 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub(crate) use live::{own_json_used, OWN_JSON_MODULE};
-pub use live::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
 };
