@@ -1,0 +1,119 @@
+// A `@gpu` function with an ordinary loop: on the processor it is one like any other, and its code
+// for the graphics card is one turn, with the loop's variable as the last parameter.
+import { gpu, gpuCode } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const TABLE: readonly f32[] = [1, 2, 3, 4];
+
+@gpu
+function rise(y: f32[], speed: readonly f32[], dt: f32): void {
+  for (let i = 0; i < y.length; i++) {
+    y[i] = y[i] + speed[i] * dt;
+  }
+}
+
+function put(to: f32[], at: u32, x: f32): void {
+  to[at] = x;
+}
+
+// The number of the run in all that needs no type; `a` is read at other places only, `y` in a
+// function; what is before the loop, and `k`, is each run's own.
+@gpu
+function all(y: f32[], a: readonly f32[], count: u32, wide: i32): void {
+  const half: f32 = a[0] / 2;
+  outer: for (let i = 0, k: i32 = wide * 2; i < count; i += 1) {
+    if (i == 3 || i + 1 >= 10) {
+      continue;
+    }
+    let s: f32 = a[i + 1] + a[2 + i] + half;
+    for (let j: i32 = 0; j < k; j++) {
+      if (s > 100) {
+        continue outer;
+      }
+      if (j == 5) {
+        break;
+      }
+      if (j == 4) {
+        continue;
+      }
+      s += TABLE[(i as u32) % 4] + (i as f32);
+    }
+    const at = i as u32;
+    put(y, at, s);
+  }
+}
+
+// Counted by a constant that is the array's length, with a sign.
+@gpu
+function signed(y: i32[]): void {
+  const n = y.length as i32;
+  for (let i: i32 = 0; i < n; i = i + 1) {
+    const me = i;
+    switch (y[me] & 3) {
+      case 0:
+        continue;
+      case 1:
+        y[me] = 7;
+        break;
+      default:
+        y[me] -= i * 2;
+    }
+    y[me]++;
+  }
+}
+
+// Another array counts the runs, and the plain example with its type written.
+@gpu
+function other(y: u32[], x: readonly u32[]): void {
+  for (let i: u32 = 0; i < x.length; ++i) {
+    y[i] = x[i] * i + x[x.length as u32 - 1 - i];
+  }
+}
+
+// Three elements for each turn: written out, by a constant, in a variable and in a function.
+const PARTS: u32 = 3;
+
+@gpu
+function points(to: f32[], from: readonly f32[], ends: readonly f32[], high: f32): void {
+  for (let i = 0; i < from.length; i++) {
+    to[i * 3] = from[i];
+    to[1 + i * PARTS] = high;
+    const at = (i as u32) * PARTS;
+    put(to, at + 2, to[at] + to[at + 1] + ends[i * 2 + 1]);
+  }
+}
+
+// Without an array of its own to write to, or without a loop, nothing is split.
+@gpu
+function once(y: f32[]): void {
+  if (y.length > 1) {
+    y[0] = 1;
+  }
+}
+
+const y: f32[] = [1, 2, 3];
+rise(y, [10, 20, 30], 0.5);
+console.log(y);
+const z: f32[] = [];
+const a: f32[] = [];
+for (let i = 0; i < 14; i++) {
+  z.push(-1);
+  a.push(i == 8 ? 200 : i as f32);
+}
+all(z, a, 12, 4);
+console.log(z);
+const s: i32[] = [0, 1, 2, 3, 4, 5, -6];
+signed(s);
+console.log(s);
+const u: u32[] = [0, 0, 0];
+other(u, [5, 6, 7]);
+console.log(u);
+const to: f32[] = [0, 0, 0, 0, 0, 0];
+points(to, [1, 2], [10, 20, 30, 40], 0.5);
+console.log(to);
+show(gpuCode(rise));
+show(gpuCode(all));
+show(gpuCode(signed));
+show(gpuCode(other));
+show(gpuCode(points));
+show(gpuCode(once));

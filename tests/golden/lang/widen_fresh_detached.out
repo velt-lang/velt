@@ -1,0 +1,7 @@
+hi a,hi b [ 'p', 'q', 3 ] { k: 'v', none: null } 1 hi a,hi b [ 'p', 'q', null ] hi a,hi b [ 'p', 'q' ]
+3 3 [ 'p', 'q' ]
+[ 'p', 'q' ] [ 'p', 'q', 7 ] [ 'p', 'q' ]
+hi a,hi b [ 'p', 'q', 4 ] [ 'p', 'q' ] hi a,hi b [ 'p', 'q' ] [ [ 'p', 'q' ], 1 ] [ 'hi a,hi b', 'hi a,hi b' ] { k: 'v' }
+hi a,hi bp;q;1 hi a,hi bp;q;1 hi a,hi bp;q 2 [ 'p!', 'q!' ] [ 2 ]
+true 34
+hi a,hi b

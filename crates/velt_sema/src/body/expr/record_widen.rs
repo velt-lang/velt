@@ -44,7 +44,10 @@ impl FnCx<'_, '_> {
         // rules: a view through `any`, or one conversion per instantiation.
         let generic = self.cx.has_type_params(h.ty) || self.cx.has_type_params(target);
         let dynamic = self.cx.dynamic(v1).is_some() || self.cx.dynamic(v2).is_some();
-        if self.detached || k1 != k2 || v1 == v2 || dynamic || generic {
+        // A type argument still to be found (`Record<string, T | undefined>` of a call's literal):
+        // the copy would have another type than the one expected, and be copied again.
+        let open = self.cx.ty.has_error(target) || self.cx.ty.has_error(h.ty);
+        if k1 != k2 || v1 == v2 || dynamic || generic || open {
             return Err(h);
         }
         // The expected type itself, not a record view of it: a view brands the record it is.

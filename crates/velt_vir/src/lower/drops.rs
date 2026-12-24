@@ -50,6 +50,21 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// [`Self::pop_scope`] of the scope that `v`, of type `ty`, was evaluated in, whose temporaries
+    /// may hold the place it reads (`pairs()[0]`, `flags()[1]`): it is read before they go. The
+    /// value, for what follows.
+    pub(super) fn pop_temps(&mut self, v: Operand, ty: Ty) -> Operand {
+        let temps = self.scopes.last().is_some_and(|s| !s.drops.is_empty());
+        let v = match &v {
+            Operand::Copy(p) if temps && ty != Ty::Unit && !p.proj.is_empty() => {
+                Operand::Copy(Place::local(self.copy_to_temp(v, ty)))
+            }
+            _ => v,
+        };
+        self.pop_scope();
+        v
+    }
+
     /// Emit (without popping) the cleanup of every scope at index `>= depth`, innermost first.
     /// Used by `return`/`break`/`continue`/`throw`, which leave several scopes at once.
     /// A cleanup pad emitted on that edge drops only what the edge hasn't dropped yet: the
