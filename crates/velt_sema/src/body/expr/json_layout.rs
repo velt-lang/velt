@@ -58,6 +58,7 @@ impl FnCx<'_, '_> {
             return Some(self.error_expr(span));
         }
         let text = self.call(callee, type_args, &args[..1], false, None, span);
+        let text = self.json_tried_call(text, &args[0], span);
         let replacer = self.json_replacer_fn(&args[1]);
         let space = match args.get(2) {
             Some(a) => self.json_space(a),
@@ -77,6 +78,28 @@ impl FnCx<'_, '_> {
             || walk == ix::json_stringify_this_spaced;
         let walk = (&HOOKS[walk], replaced);
         Some(self.json_spaced_call(text, walk, extra, space, span))
+    }
+
+    /// `JSON.stringify(x)`, checked as `call`, as `json_spaced_call` takes it. Inside a remembered
+    /// trial it is a placeholder of its type (`json_literal_iface`): a call of a placeholder of
+    /// `x`'s type then, which the trial drops, so that what the walk throws is still noted (#6149).
+    fn json_tried_call(&mut self, call: hir::Expr, x: &ast::Expr, span: Span) -> hir::Expr {
+        if self.memo_trials == 0 || matches!(call.kind, H::Call { .. }) {
+            return call;
+        }
+        let Some(d) = self.cx.hook_fn(&HOOKS[ix::json_stringify_spaced], span) else {
+            return self.error_expr(span);
+        };
+        let Some(t) = self.remembered_type(x) else {
+            return self.error_expr(span);
+        };
+        let mut value = self.error_expr(x.span);
+        value.ty = t;
+        let kind = H::Call {
+            callee: Callee::Def(d, vec![t]),
+            args: vec![value],
+        };
+        self.mk(kind, call.ty, span)
     }
 
     /// The parts of a literal that a call only writes: the value of `JSON.stringify({ v })`, the
