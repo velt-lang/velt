@@ -12,10 +12,15 @@
 //!   `x: T`);
 //! - of literals of the type of the object's (`"a" | "b"` for a `string`), or an array of them
 //!   for its array, which no write names;
-//! - an optional field the object lacks, which no write names (at least one isn't).
+//! - an optional field the object lacks. A write to it is Node's new property: an object whose
+//!   type can keep keys it doesn't declare (`crate::extra_keys::keeps`) gets it (#5791,
+//!   [`Views::extended`](crate::object_view_demand::Views)); no write names one of another object,
+//!   a class instance say. An object that has none of the type's fields is a view only where the
+//!   program writes one of them.
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of an interface,
-//! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
+//! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none
+//! may name one either, nor a
 //! class's `readonly` field. A view of a class instance or of a literal with accessors goes
 //! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
 //! end the process on an error: no delete may name a field of one, and no accessor of one in the
@@ -92,9 +97,11 @@ enum Fit {
     Same,
     /// A type whose writes are checked (the two types, where both are object types).
     Checked(Option<(TyId, TyId)>),
-    /// An optional field the object lacks, or a getter without a setter (its part, as in
-    /// `Checked`), which no write may name.
+    /// A getter without a setter, a `readonly` field (its part, as in `Checked`), or an optional
+    /// field the object lacks and can't get, which no write may name.
     Unwritten(Option<(TyId, TyId)>),
+    /// An optional field the object lacks, which a write adds to it.
+    Missing,
     /// One type, which a view can't write yet ([`Ctx::view_writes`]): no write may name it.
     Read,
 }
@@ -112,28 +119,34 @@ impl Ctx<'_> {
         if !self.copies_checked || views.refused || !views.expected && !views.asked() {
             return false;
         }
-        let (accepted, all) = self.accepted_views();
+        let (accepted, all, extended) = self.accepted_views();
+        // The hooks that keep an added key are demanded in a round that knows of one.
+        let late = !extended.is_empty() && !self.object_impls.views.extends;
         self.object_impls.views.accepted = accepted;
+        self.object_impls.views.extended = extended;
         let any = !self.object_impls.views.accepted.is_empty();
         if self.object_impls.views.expected && !(any && all) {
             assumed.no_views = true;
             return true;
         }
-        if any && all && !self.object_impls.views.expected {
+        if any && all && (late || !self.object_impls.views.expected) {
             assumed.views = true;
+            assumed.view_extends |= late;
             return true;
         }
         if !all {
             // The bodies weren't checked for the others either.
             self.object_impls.views.accepted.clear();
+            self.object_impls.views.extended.clear();
         }
         false
     }
 
     /// The pairs (object type, view type) a cast may make a view of: those of the types cast to
     /// and the object types converted to `any`, those the getters read, and those of their
-    /// object fields. And whether every pair a getter reads is one.
-    fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool) {
+    /// object fields. Whether every pair a getter reads is one. And the object types that get a
+    /// field through one ([`Ctx::extended_by`]).
+    fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool, Vec<TyId>) {
         let mut casts = self.object_impls.views.targets.clone();
         casts.extend(self.instantiated_view_targets());
         casts.retain(|&t| !self.declared_by_std(t));
@@ -151,7 +164,7 @@ impl Ctx<'_> {
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
         if pairs.is_empty() {
-            return (vec![], true);
+            return (vec![], true, vec![]);
         }
         let uses = self.view_uses();
         let mut known = Known {
@@ -185,7 +198,8 @@ impl Ctx<'_> {
                 all &= !getter;
             }
         }
-        (out, all)
+        let extended = self.extended_by(&out, &uses);
+        (out, all, extended)
     }
 
     /// Is object type `t` (or the core of an optional one) an interface or a class of std? An
@@ -216,6 +230,11 @@ impl Ctx<'_> {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
+        if fits.iter().all(|f| matches!(f.2, Fit::Missing))
+            && !self.writes_one(to, &names, uses, false)
+        {
+            return false;
+        }
         // A spread lists the type's fields, where Node lists the object's own keys.
         let more = (self.view_fields(from))
             .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
@@ -227,7 +246,9 @@ impl Ctx<'_> {
         // through `any` yet.
         let undeletable = self.view_class(from) || self.literal_struct(from);
         for (name, have, fit) in &fits {
-            if undeletable
+            // One a view added is kept beside the object's own (`crate::extra_keys`).
+            let own = undeletable && !matches!(fit, Fit::Missing);
+            if own
                 && (uses.writes.iter()).any(|w| w.delete && (w.name.is_empty() || w.name == *name))
             {
                 return false;
@@ -240,7 +261,7 @@ impl Ctx<'_> {
                     }
                     continue;
                 }
-                Fit::Same => continue,
+                Fit::Same | Fit::Missing => continue,
                 Fit::Read => &None,
                 Fit::Checked(part) | Fit::Unwritten(part) => part,
             };
@@ -265,6 +286,20 @@ impl Ctx<'_> {
             parts.extend(*part);
         }
         (parts.into_iter()).all(|(h, w)| self.views_as(h, w, (uses, known), seen))
+    }
+
+    /// Does the program write one of the fields `names` of a value of object type `t`, or, where
+    /// `any` counts them, one of an interface's or of a type parameter's, which may be of `t`?
+    fn writes_one(&mut self, t: TyId, names: &[&str], uses: &Uses, any: bool) -> bool {
+        let writes = |n: &str| names.iter().any(|&f| n.is_empty() || n == f);
+        (uses.writes.iter()).any(|w| {
+            !w.delete
+                && writes(&w.name)
+                && match w.at {
+                    Some(at) => at == t || self.one_type(at, t),
+                    None => any,
+                }
+        })
     }
 
     /// Does the program spread a value of type `t` (`{ ...x }`)?
@@ -297,13 +332,40 @@ impl Ctx<'_> {
                     };
                     (h, fit)
                 }
-                None if optional && self.undefined_option(w) => (w, Fit::Unwritten(None)),
+                None if optional && self.undefined_option(w) => (w, self.missing_fit(from, w)),
                 None => return None,
             };
+            shared |= matches!(fit, Fit::Missing);
             out.push((name, h, fit));
         }
-        // An object with none of the type's fields (all optional) is no object of that type.
         shared.then_some(out)
+    }
+
+    /// How a view's optional field of type `want` fits an object of type `from` that lacks it.
+    fn missing_fit(&mut self, from: TyId, want: TyId) -> Fit {
+        let keeps = match *self.ty.kind(from) {
+            TyKind::Adt(d, _) => crate::extra_keys::keeps(self, d),
+            _ => false,
+        };
+        match keeps && self.view_writes(want) {
+            true => Fit::Missing,
+            false => Fit::Unwritten(None),
+        }
+    }
+
+    /// Those of the objects of the accepted `pairs` that a write through a view adds a field to.
+    fn extended_by(&mut self, pairs: &[(TyId, TyId)], uses: &Uses) -> Vec<TyId> {
+        let mut out = vec![];
+        for &(from, to) in pairs {
+            let fits = self.view_fits(from, to).unwrap_or_default();
+            let missing: Vec<&str> = (fits.iter().filter(|f| matches!(f.2, Fit::Missing)))
+                .map(|f| f.0.as_str())
+                .collect();
+            if !out.contains(&from) && self.writes_one(to, &missing, uses, true) {
+                out.push(from);
+            }
+        }
+        out
     }
 
     /// How a view's field of type `want` fits the object's, of type `have`, if it does.

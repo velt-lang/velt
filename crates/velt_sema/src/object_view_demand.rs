@@ -72,8 +72,17 @@ pub(crate) struct Views {
     pub getters: Vec<DefId>,
     /// The pairs (object type, view type) a view works for (`Ctx::accepted_views`).
     pub accepted: Vec<(TyId, TyId)>,
+    /// The object types among them that a write through a view adds a field to, which keep the
+    /// keys their type lacks (`crate::extra_keys`, #5791).
+    pub extended: Vec<TyId>,
+    /// A round before found one (`Assumed::view_extends`): the hooks that keep such keys are
+    /// demanded.
+    pub extends: bool,
     /// The classes whose instances are converted to `any`.
     pub classes: Vec<TyId>,
+    /// The program's interfaces whose values are converted to `any`: the objects are of the object
+    /// types that implement one (`Ctx::iface_objects`).
+    pub ifaces: Vec<TyId>,
     /// The types the program calls `Object.freeze` at.
     pub frozen: Vec<TyId>,
     /// The types of the values whose keys the program copies: spreads (`{ ...x }`, a rest
@@ -83,7 +92,7 @@ pub(crate) struct Views {
 
 impl Views {
     /// What lowering makes views of.
-    pub(crate) fn into_program(mut self) -> hir::ObjectViews {
+    pub(crate) fn into_program(mut self, extended: Vec<DefId>) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
         if self.accepted.is_empty() {
@@ -94,6 +103,7 @@ impl Views {
             pairs: self.accepted,
             casts: self.casts,
             getters: self.getters,
+            extended,
         }
     }
 
@@ -108,7 +118,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, extended, extends, classes, ifaces, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -156,6 +166,7 @@ impl Ctx<'_> {
     /// (`Ctx::views_changed`).
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
+        self.object_impls.views.extends = assumed.view_extends && !assumed.no_views;
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;

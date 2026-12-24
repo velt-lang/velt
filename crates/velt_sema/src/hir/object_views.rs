@@ -14,4 +14,7 @@ pub struct ObjectViews {
     /// By the span of the value converted.
     pub casts: Vec<Span>,
     pub getters: Vec<DefId>,
+    /// The object types of `Program::extra_keys` that a write through a view adds a key to,
+    /// sorted.
+    pub extended: Vec<DefId>,
 }

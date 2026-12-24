@@ -352,8 +352,7 @@ impl FnLower<'_, '_> {
         };
         self.cx.note_dyn_to_any(iface);
         let p = self.place_of(v, cty);
-        // The object an adapter wraps, not the adapter (adapters.rs): `any` reads and writes
-        // its members and compares its identity, as Node sees the one object.
+        // The object an adapter wraps, not the adapter (adapters.rs): Node has only the one.
         let p = self.owned_unwrapped(p, cty);
         let data = Operand::Copy(proj(&p, Proj::Field(0)));
         let table = Operand::Copy(proj(&p, Proj::Field(1)));

@@ -151,6 +151,8 @@ pub(crate) struct Assumed {
     /// The program reads objects through views, found only once the bodies were checked
     /// (`Ctx::views_too_late`): `Proxy` is loaded before them, as in a program that makes proxies.
     pub(crate) views: bool,
+    /// One of them adds a field to its object (`Views::extended`).
+    pub(crate) view_extends: bool,
     /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
 }
@@ -767,6 +769,6 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 crate::units::codec::structs! {
     Assumed {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
-        constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
+        constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, view_extends, no_views,
     }
 }

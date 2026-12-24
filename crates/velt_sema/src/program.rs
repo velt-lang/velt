@@ -259,7 +259,9 @@ fn build(
     let any_generators = cx.any_generators();
     let c_callbacks = c_callbacks(&cx);
     let code_written = crate::ownership::code_written(&cx);
-    let (extra_keys, extra_sources) = crate::extra_keys::program_types(&mut cx, &hooks_demanded);
+    let extended = crate::extra_keys::extended(&mut cx);
+    let (extra_keys, extra_sources) =
+        crate::extra_keys::program_types(&mut cx, &hooks_demanded, &extended);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],
@@ -305,7 +307,7 @@ fn build(
         ..
     } = cx;
     let any_fn_views = fn_views.into_program();
-    let object_views = object_impls.views.into_program();
+    let object_views = object_impls.views.into_program(extended);
     let mut program = hir::Program {
         types: ty.table,
         defs: (defs.into_vec().into_iter())

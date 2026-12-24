@@ -269,7 +269,7 @@ impl FnLower<'_, '_> {
 
     /// Drop the fields of the class object at `p` and free it, without its `[Symbol.dispose]()`.
     fn drop_fields_and_free(&mut self, p: &Place, ty: TyId, from: u32) {
-        for (i, t) in self.cx.adt_field_tys(ty).into_iter().enumerate() {
+        for (i, t) in self.cx.part_types(ty).into_iter().enumerate() {
             if i as u32 >= from && self.cx.needs_drop(t) {
                 let fp = self.field_place(p, ty, i as u32);
                 self.drop_glue(fp, t);

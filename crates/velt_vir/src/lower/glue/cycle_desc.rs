@@ -42,7 +42,7 @@ impl FnLower<'_, '_> {
     fn cycle_fields_body(&mut self, obj: vir::Local, ty: TyId) {
         let p = Place::local(obj);
         self.leave_views(Operand::Copy(p.clone()), ty);
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             self.drop_field(&p, ty, i as u32, t, None);
         }

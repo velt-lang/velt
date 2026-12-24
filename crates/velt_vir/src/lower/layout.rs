@@ -382,6 +382,8 @@ impl Cx<'_> {
             tys.extend((0..rec.words).map(|_| Ty::U64));
             fields = rest;
         }
+        // The keys the type of an object literal lacks, after them (extra_keys.rs).
+        fields.extend(self.extras_part(t));
         tys.extend(self.stored_tys(fields));
         let name = format!("{}{}", self.type_name(t), crate::OBJECT_AGG_SUFFIX);
         self.lay.laying.push(t);

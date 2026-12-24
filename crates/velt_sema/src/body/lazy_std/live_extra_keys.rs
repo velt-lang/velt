@@ -29,6 +29,10 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     if live.present & bit != 0 {
         return;
     }
+    if cx.object_impls.views.extends {
+        cx.lazy.live.present |= bit;
+        return;
+    }
     // Where conversions make views of the object, which have every key, only a record's fill
     // builds one (velt_vir `any_view.rs`, `any_record.rs`).
     if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills {

@@ -6,8 +6,9 @@
 //! are those the program's conversions target, a generic one's as each site instantiating it
 //! makes it, or a call or write through `any` does (`any_iface_sites::taken`), and the object types of their fields, which the same conversion fills (to the depth
 //! a fill goes, velt_vir `any_record::FILL_DEPTH`). A type is one only where a value the program holds as `any`, or
-//! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). A program with
-//! none has the slot nowhere.
+//! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). So are the types
+//! of the objects a view adds a field to (`crate::view_refusal`, #5791). A program with none has
+//! the slot nowhere.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -165,12 +166,14 @@ fn may_be_bits(cx: &Ctx, d: DefId, depth: u32) -> bool {
 
 /// Is `d` an object type of the program's (an anonymous one, a field-only interface's, a
 /// `struct` that is never copied as plain bits), not a class, whose objects can keep extra keys?
+/// An object literal whose methods use `this` is one too, though its hidden type is a class.
 pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
     let Some(a) = cx.adt(d) else {
         return false;
     };
     let object = a.kind == AdtKind::Anon
         || (a.kind == AdtKind::Struct && !may_be_bits(cx, d, 0))
+        || (a.kind == AdtKind::Class && cx.literal_structs.contains(&d))
         || cx.field_only_of.contains_key(&d);
     object
         && !a.fields.is_empty()
@@ -224,6 +227,7 @@ fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
 pub(crate) fn program_types(
     cx: &mut Ctx,
     demanded: &velt_common::hook_demand::HookSet,
+    extended: &[DefId],
 ) -> (Vec<DefId>, Vec<TyId>) {
     let from = velt_common::std_hooks::hook_index::extra_from;
     if !demanded.contains(from) || cx.any.is_none() {
@@ -233,6 +237,7 @@ pub(crate) fn program_types(
     let (targets, sources) = crate::any_iface_sites::conversions_and_keys(cx, &mut keep);
     let mut out = targets_of(cx, targets);
     out.retain(|&d| sources.may_exceed(cx, d));
+    out.extend(extended);
     if out.is_empty() {
         return Default::default();
     }
@@ -240,7 +245,39 @@ pub(crate) fn program_types(
         .into_iter()
         .collect();
     out.sort_unstable();
+    out.dedup();
     (out, sources.objects)
+}
+
+/// The definitions of the object types that a view adds a field to (`Views::extended`), with
+/// every one that is the same type once lowered, sorted.
+pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
+    let types = std::mem::take(&mut cx.object_impls.views.extended);
+    let mut out: Vec<DefId> = vec![];
+    for t in types {
+        let TyKind::Adt(own, args) = cx.ty.kind(t).clone() else {
+            continue;
+        };
+        out.push(own);
+        for d in (0..cx.info.len() as u32).map(DefId) {
+            let same = |cx: &Ctx| {
+                let names = |d: DefId| {
+                    (cx.adt(d)).map(|a| a.fields.iter().map(|f| &f.name).collect::<Vec<_>>())
+                };
+                keeps(cx, d) && names(d) == names(own)
+            };
+            if d == own || !args.is_empty() || !same(cx) {
+                continue;
+            }
+            let other = cx.ty.intern(TyKind::Adt(d, vec![]));
+            if cx.one_type(other, t) {
+                out.push(d);
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// `hir::Program::source_members`, of `members` (`Program::dyn_members`) in a program whose types
