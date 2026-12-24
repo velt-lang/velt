@@ -356,8 +356,9 @@ impl FnCx<'_, '_> {
     }
 
     /// `names`, the keys of the value bound to `l` in declaration order, left to lowering when
-    /// `ty` is a struct or object type of two keys or more: the program's literals may write them
-    /// in another order (`Intrinsic::KeysInOrder`, #1593). A class keeps its declaration order,
+    /// `ty` is a struct or object type with keys: the program's literals may write them in
+    /// another order (`Intrinsic::KeysInOrder`, #1593), and an object converted from an `any` may
+    /// have keys the type lacks (#5360). A class keeps its declaration order,
     /// as TS-compiled classes define every field in their constructor.
     fn keys_in_order(
         &mut self,
@@ -372,7 +373,7 @@ impl FnCx<'_, '_> {
             _ => return names,
         };
         let ordered = (self.cx.adt(d)).is_some_and(|a| a.kind != AdtKind::Class && !a.c_struct);
-        if !ordered || keys < 2 {
+        if !ordered || keys == 0 {
             return names;
         }
         let x = self.mk(H::Local(l, hir::UseMode::Borrow), ty, span);

@@ -53,9 +53,9 @@ const WORD = "\u0002";
 
 /**
  * The type `text` describes: a number's name, alone or in `atomic<…>`, or for a struct or vector its
- * name in the text, the name of its bytes in memory, the number of its fields, and for each its name
- * and its type. Every number has 4 bytes, so the fields lie one behind the other, there as in Velt's
- * memory.
+ * name in the text, the name of its bytes in memory, the number of its fields, and for each its name,
+ * its name in the text and its type. Every number has 4 bytes, so the fields lie one behind the other,
+ * there as in Velt's memory.
  */
 export function typeOf(text: string): GpuType {
   const words = text.split(WORD);
@@ -76,11 +76,11 @@ function structOf(words: string[], at: i64): Read {
   let size: i64 = 0;
   let align: i64 = words[at + 1].startsWith("vec4<") ? 16 : 4;
   for (let k = 0; k < count; k++) {
-    const name = words[next];
-    const isNumber = ["f32", "i32", "u32"].includes(words[next + 1]);
+    const [name, symbol, of] = [words[next], words[next + 1], words[next + 2]];
+    const isNumber = ["f32", "i32", "u32"].includes(of);
     const read: Read =
-      isNumber ? { type: numberType(words[next + 1]), next: next + 2 } : structOf(words, next + 1);
-    fields.push({ name, type: read.type, offset: size, memoryOffset: size });
+      isNumber ? { type: numberType(of), next: next + 3 } : structOf(words, next + 2);
+    fields.push({ name, symbol, type: read.type, offset: size, memoryOffset: size });
     size += read.type.size;
     if (read.type.align > align) {
       align = read.type.align;

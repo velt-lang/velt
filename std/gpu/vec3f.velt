@@ -121,6 +121,8 @@ export struct Vec3f {
   /** Each part between `low` and `high`; `high` where `low` is above it. */
   clamp(low: Vec3f, high: Vec3f): Vec3f;
   clamp(low: f32, high: f32): Vec3f;
+  clamp(low: f32, high: Vec3f): Vec3f;
+  clamp(low: Vec3f, high: f32): Vec3f;
   clamp(low: Vec3f | f32, high: Vec3f | f32): Vec3f {
     const least = typeof low == "number" ? Vec3f.splat(low) : low;
     const most = typeof high == "number" ? Vec3f.splat(high) : high;
@@ -234,13 +236,14 @@ export struct Vec3f {
   }
 }
 
-/** The vector of `x`, `y` and `z`, of a smaller one and `z`, or of the parts of a `Vec3i`. */
+/** The vector of `x`, `y` and `z`, of one number, of a smaller one and `z`, or of a `Vec3i`'s parts. */
 export function vec3f(x: f32, y: f32, z: f32): Vec3f;
+export function vec3f(all: f32): Vec3f;
 export function vec3f(xy: Vec2f, z: f32): Vec3f;
 export function vec3f(v: Vec3i): Vec3f;
 export function vec3f(a: f32 | Vec2f | Vec3i, b?: f32, c?: f32): Vec3f {
   if (typeof a == "number") {
-    return { x: a, y: b ?? 0, z: c ?? 0 };
+    return { x: a, y: b ?? a, z: c ?? a };
   }
   if (b != null) {
     const xy = a as Vec2f;
