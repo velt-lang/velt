@@ -158,7 +158,7 @@ fn probe_check(
         l.modules.push(velt_sema::SourceModule {
             path: path.to_string(),
             is_std: true,
-            is_dependency: false,
+            package: None,
             extra: false,
             file,
             ast,
@@ -794,7 +794,7 @@ fn what_only_an_uncalled_dependency_function_calls_stays_unchecked() {
         let dep = (l.modules.iter())
             .position(|m| m.path.ends_with("dep"))
             .expect("the dependency module");
-        l.modules[dep].is_dependency = dependency;
+        l.modules[dep].package = dependency.then(|| "dep".to_string());
         let (p, d) = l.check();
         assert!(d.iter().all(|d| !d.is_error()), "{}", l.render(&d));
         let names = unchecked(&p.expect("a program"));

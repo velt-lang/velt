@@ -1,12 +1,12 @@
 // velt/net/http's WebSocket handshake (`acceptWebSocket`, `res.upgrade`) and a client from
 // velt/net/websocket talking to it.
 import { utf8Encode } from "velt/encoding";
-import { HttpRequest, HttpResponse, serveHttp } from "../../src/lib";
+import { HttpRequest, HttpResponse, serve, serveHttp } from "../../src/lib";
 import { connect } from "velt/net";
 import { afterAll, beforeAll, describe, expect, it } from "velt/test";
 import "velt/test/http";
 import { connectWebSocket } from "velt/net/websocket";
-import { acceptWebSocket } from "../../src/websocket";
+import { acceptWebSocket, upgradeWebSocket } from "../../src/websocket";
 
 // Sends `head` (and `extra` right after it, in the same write), half-closes, reads everything.
 async function raw(port: number, head: string, extra: u8[] = []): Promise<string> {
@@ -148,5 +148,97 @@ describe("a WebSocket on velt/net/http", () => {
     const early = await raw(port, handshake("GET", "13", key), frame);
     expect(firstLine(early)).toBe("HTTP/1.1 101 Switching Protocols");
     expect(early).toContain("echo hi");
+  });
+});
+
+describe("a WebSocket server that checks Origin", () => {
+  // A browser sends the page's origin with the handshake, and the user's cookies for this
+  // server: a server that knows its users by cookie refuses other origins before it accepts,
+  // so another site cannot act as the user (cross-site WebSocket hijacking). acceptWebSocket
+  // leaves the check to the handler, as Node's `ws` does; this is the check the docs show.
+  const key = "dGhlIHNhbXBsZSBub25jZQ==";
+  const ALLOWED = ["https://app.example"];
+  let port = 0;
+  let close = () => {};
+  beforeAll(async () => {
+    const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      const origin = req.header("origin");
+      if (origin != null && !ALLOWED.includes(origin)) {
+        res.status(403);
+        res.send("this origin may not open a WebSocket here");
+        return;
+      }
+      const ws = acceptWebSocket(req, res);
+      if (ws == null) {
+        return;
+      }
+      spawn(async () => {
+        for await (const m of ws) {
+          await ws.send(`echo ${m.text}`);
+        }
+        await ws.close();
+      });
+    });
+    port = server.port;
+    close = () => server.close();
+  });
+  afterAll(() => close());
+
+  function from(origin: string | null): string {
+    const line = origin == null ? "" : `Origin: ${origin}\r\n`;
+    return `GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n${line}` +
+      `Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${key}\r\n\r\n`;
+  }
+
+  it("refuses another origin with 403, before any frame is read", async () => {
+    // A masked text frame "hi" along with the request: never echoed.
+    const frame: u8[] = [0x81, 0x82, 0, 0, 0, 0, 0x68, 0x69];
+    const other = await raw(port, from("https://evil.example"), frame);
+    expect(firstLine(other)).toBe("HTTP/1.1 403 Forbidden");
+    expect(other).not.toContain("echo");
+    expect(other).toContain("this origin may not open a WebSocket here");
+    // `null` is what a browser sends from a sandboxed page or a file: refused too.
+    expect(firstLine(await raw(port, from("null")))).toBe("HTTP/1.1 403 Forbidden");
+    // The same host on another scheme or port is another origin.
+    expect(firstLine(await raw(port, from("http://app.example")))).toBe("HTTP/1.1 403 Forbidden");
+    expect(firstLine(await raw(port, from("https://app.example:8443")))).toBe(
+      "HTTP/1.1 403 Forbidden",
+    );
+  });
+
+  it("accepts the allowed origin, and a client that sends none (not a browser)", async () => {
+    const frame: u8[] = [0x81, 0x82, 0, 0, 0, 0, 0x68, 0x69];
+    const allowed = await raw(port, from("https://app.example"), frame);
+    expect(firstLine(allowed)).toBe("HTTP/1.1 101 Switching Protocols");
+    expect(allowed).toContain("echo hi");
+    const none = await raw(port, from(null), frame);
+    expect(firstLine(none)).toBe("HTTP/1.1 101 Switching Protocols");
+    expect(none).toContain("echo hi");
+  });
+
+  it("is the same check on a serve server, with upgradeWebSocket", async () => {
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      const origin = req.headers.get("origin");
+      if (origin != null && !ALLOWED.includes(origin)) {
+        return new Response("this origin may not open a WebSocket here", { status: 403 });
+      }
+      const up = upgradeWebSocket(req);
+      const ws = up.socket;
+      spawn(async () => {
+        for await (const m of ws) {
+          await ws.send(`echo ${m.text}`);
+        }
+        await ws.close();
+      });
+      return up.response;
+    });
+    const frame: u8[] = [0x81, 0x82, 0, 0, 0, 0, 0x68, 0x69];
+    const other = await raw(server.port, from("https://evil.example"), frame);
+    expect(firstLine(other)).toBe("HTTP/1.1 403 Forbidden");
+    expect(other).not.toContain("echo");
+    const allowed = await raw(server.port, from("https://app.example"), frame);
+    expect(firstLine(allowed)).toBe("HTTP/1.1 101 Switching Protocols");
+    expect(allowed).toContain("echo hi");
+    await server.shutdown();
   });
 });

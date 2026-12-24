@@ -177,15 +177,36 @@ pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> 
     out
 }
 
-/// Is `d` (a function, a type or a module constant; a unit) defined in the standard library?
+/// Is `d` (a function, a type or a module constant; a unit) defined in the standard library? Not
+/// an object type of a shape the program writes too: std's code only met it first.
 pub(crate) fn std_def(cx: &Ctx, d: DefId) -> bool {
     let module = match cx.info.get(d.0 as usize) {
         Some(DefInfo::Fn(f)) => f.module,
+        Some(DefInfo::Adt(_)) if cx.shared_shapes.contains(&d) => return false,
         Some(DefInfo::Adt(a)) => a.module,
         Some(DefInfo::Global(g)) => g.module,
         _ => return false,
     };
     cx.modules.get(module).is_some_and(|m| m.is_std)
+}
+
+impl Ctx<'_> {
+    /// `module` has a type of the shape of the anonymous object def `d`, which is there already:
+    /// where std's code made it and `module` is the program's, the def, and the twin lowering
+    /// sees for it, is the program's too ([`Self::shared_shapes`]).
+    pub(crate) fn note_shared_shape(&mut self, d: DefId, module: usize) {
+        let std = |cx: &Self, m: usize| cx.modules.get(m).is_some_and(|m| m.is_std);
+        if std(self, module) || !self.adt(d).is_some_and(|a| std(self, a.module)) {
+            return;
+        }
+        if self.shared_shapes.insert(d) {
+            let readonly = self.readonly_twins.get(&d).map(|t| t.0);
+            let twins = [readonly, self.array_twins.get(&d).copied()];
+            for t in twins.into_iter().flatten() {
+                self.note_shared_shape(t, module);
+            }
+        }
+    }
 }
 
 /// The parameter types of the functions in a value of type `t`: itself, its options, elements

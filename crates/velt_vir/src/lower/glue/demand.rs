@@ -40,6 +40,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::vtable::HIDDEN;
 use super::{Glue, SLOT_CLONE, SLOT_FORMAT, SLOT_SHARE, SLOT_TRANSFER};
+use crate::lower::record::{self, Say as _};
 use crate::lower::{ice, Cx, FnLower, Work};
 use crate::vir::{Const, StaticId};
 
@@ -91,9 +92,11 @@ impl Cx<'_> {
     /// Something dispatches `slot` on values of interface `iface`: the tables of that interface
     /// built so far get the entry, and so does every one built from now on (module docs).
     pub(in crate::lower) fn demand_iface_glue(&mut self, slot: i128, iface: DefId) {
+        record::named("dispatches", || (slot, iface).say());
         if !self.glue_slots.iface.demanded.insert((slot, iface)) {
             return;
         }
+        let _apart = record::apart();
         let Some(tables) = self.glue_slots.iface.pending.remove(&(slot, iface)) else {
             return;
         };

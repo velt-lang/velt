@@ -50,6 +50,11 @@ impl FnLower<'_, '_> {
         let hir::ExprKind::Global(d) = e.kind else {
             return None;
         };
+        let say = |t: &Option<(vir::StaticId, usize)>| super::record::stored_def(d, t.is_some());
+        super::record::answer_as("table_data", d, || self.find_table_data(d), say)
+    }
+
+    fn find_table_data(&mut self, d: hir::DefId) -> Option<(vir::StaticId, usize)> {
         let (data, len) = match self.cx.tables.get(&d) {
             Some(known) => (*known)?,
             None => {

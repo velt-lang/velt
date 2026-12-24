@@ -179,8 +179,8 @@ Panic messages carry source locations, not function names, and are unaffected.
 `crates/velt_vir/src/lower/shape/` holds the key (`key.rs`), the dictionaries (`dict.rs`), the
 `any` glue (`glue.rs`) and the rewrite of pseudo ids into dictionary loads (`rewrite.rs`). The
 shared definitions are listed in `shape/mod.rs` (`SHARED`): the prelude's array-view sync helpers
-(`arrayViewSync`, `arrayViewSyncAt`, `arrayViewSyncLen`, `arrayViewFlush`, `arrayViewFlushFrom`,
-`arrayViewFlushAt`, `arrayViewLen`) and the array `truncate` they call at their element type.
+(`arrayViewSync`, `arrayViewSyncAt`, `arrayViewSyncSet`, `arrayViewSyncLen`, `arrayViewFlush`,
+`arrayViewFlushFrom`, `arrayViewFlushAt`, `arrayViewLen`) and the array `truncate` they call at their element type.
 
 `LowerOptions::shapes` turns sharing on; the driver sets it for debug builds.
 `VELT_SHAPES=off` turns it off and `VELT_SHAPES=all` turns it on in every build, for A/B
