@@ -199,22 +199,24 @@ tuples! {
     4: A a B b C c D d;
 }
 
+/// The scalars by number.
+pub(super) const SCALARS: [Ty; 13] = [
+    Ty::I8,
+    Ty::I16,
+    Ty::I32,
+    Ty::I64,
+    Ty::U8,
+    Ty::U16,
+    Ty::U32,
+    Ty::U64,
+    Ty::F32,
+    Ty::F64,
+    Ty::Bool,
+    Ty::Ptr,
+    Ty::V128,
+];
+
 /// The scalar whose `Debug` form is `name`.
 fn scalar_named(name: &str) -> Option<Ty> {
-    let all = [
-        Ty::I8,
-        Ty::I16,
-        Ty::I32,
-        Ty::I64,
-        Ty::U8,
-        Ty::U16,
-        Ty::U32,
-        Ty::U64,
-        Ty::F32,
-        Ty::F64,
-        Ty::Bool,
-        Ty::Ptr,
-        Ty::V128,
-    ];
-    all.into_iter().find(|s| format!("{s:?}") == name)
+    SCALARS.into_iter().find(|s| format!("{s:?}") == name)
 }
