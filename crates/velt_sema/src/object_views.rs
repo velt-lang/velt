@@ -240,8 +240,9 @@ pub(crate) fn check_frozen_dynamic(
         // The writes let through are tested from the next round on: the type (and those sharing
         // its storage, `close_over_views`) becomes freezable.
         if let (None, Some(ft)) = (hit, marked) {
+            // One through `any` may add a key the type lacks, which a frozen object refuses too.
             if writes.iter().any(|w| {
-                (w.dynamic || w.checkable) && (w.name.is_empty() || names.contains(&w.name))
+                w.dynamic || (w.checkable && (w.name.is_empty() || names.contains(&w.name)))
             }) {
                 freezable.push(ft);
             }
@@ -641,7 +642,8 @@ pub(crate) fn check_frozen(
                 && !own
                     .iter()
                     .any(|&(s, t)| s == w.span && !related(cx, t, f.from))
-                && (w.name.is_empty() || names.contains(&w.name))
+                // One through `any` may add a key the type lacks, which the mark refuses too.
+                && (w.name.is_empty() || names.contains(&w.name) || (w.dynamic && freezable))
                 && w.ty
                     .is_none_or(|t| shaped(cx, t) || related(cx, t, f.from) || related(cx, t, f.to))
                 && (!w.dynamic
