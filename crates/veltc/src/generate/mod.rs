@@ -80,6 +80,9 @@ pub(crate) fn check(
         sess.pending_kept = None;
         // Not covered: forget what checking with it reported, and start from scratch.
         sess.diagnostics.truncate(mark);
+        if !sess.globals_wanted.is_empty() {
+            return None;
+        }
     }
     let mut st = Rounds::default();
     let program = rounds(
@@ -198,13 +201,18 @@ fn check_offered(
             return None;
         }
         let declaring = Declaring::of(modules, &[]);
-        sources.push(generated_module(declaring, &f.module, &f.path, file, ast)?);
+        let module = generated_module(declaring, &f.module, &f.path, file, ast)?;
+        want_globals(sess, &f.module, &f.text, &module.ast);
+        sources.push(module);
         input.files.push(file);
         input.modules.push(GenModule {
             path: f.path,
             declaring: f.module,
             access: f.access,
         });
+    }
+    if !sess.globals_wanted.is_empty() {
+        return None;
     }
     input.instances = offer.instances;
     // Generated code a check would rewrite (`needs_rewrite`) is checked as a program module.
@@ -500,6 +508,7 @@ fn generate_now(
         let Some(gm) = generated_module(current, &g.declaring, &path, file, ast) else {
             continue;
         };
+        want_globals(sess, &g.declaring, &g.text, &gm.ast);
         let module = GenModule {
             path: path.clone(),
             declaring: g.declaring.clone(),
@@ -518,6 +527,9 @@ fn generate_now(
             text: g.text,
             access: g.access,
         });
+    }
+    if !sess.globals_wanted.is_empty() {
+        return None;
     }
     for inst in &mut generated.instances {
         inst.body_module = module_path(&inst.module, batch_no);
@@ -570,6 +582,16 @@ fn generated_module(
 
 fn file_path_of(sm: &velt_common::SourceMap, file: FileId) -> String {
     sm.get(file).path.display().to_string()
+}
+
+/// Note the conditional globals (velt_loader `globals`) not loaded that the code `text`, generated
+/// for module `declaring` and parsed as `ast`, mentions: this check ends, and the program is loaded
+/// again with them (`sema_stage`). What std's generators write uses what their std module imports.
+fn want_globals(sess: &mut Session, declaring: &str, text: &str, ast: &velt_syntax::ast::Module) {
+    if !declaring.starts_with(velt_common::std_modules::CANONICAL_PREFIX) {
+        let said = sess.later_globals.said_by(text, ast);
+        sess.globals_wanted.extend(said);
+    }
 }
 
 /// Whether module `m` declares a generated function.

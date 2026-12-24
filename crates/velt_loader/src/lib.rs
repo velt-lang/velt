@@ -82,6 +82,7 @@ use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span}
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
+pub use globals::LaterGlobals;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{
@@ -103,6 +104,8 @@ pub struct Loaded {
     pub root: usize,
     /// What [`load_more`] goes on from.
     pub state: LoadState,
+    /// The globals left out that generated code may need.
+    pub later: LaterGlobals,
 }
 
 /// Read and parse the root file, the extra roots ([`LoadOptions::extra_roots`]) and everything
@@ -193,9 +196,15 @@ pub fn load_program(
     loader.check_ambients();
     loader.declare_global_types();
     let modules = std::mem::take(&mut loader.modules);
+    let canonical = |file: &Path| {
+        let std = opts.std_root.clone().unwrap_or_default();
+        Origin::Std(std).canonical(file)
+    };
+    let later = LaterGlobals::of(std::mem::take(&mut loader.globals), &modules, canonical);
     Ok(Loaded {
         modules,
         root: root_index,
+        later,
         state: loader.into_state(),
     })
 }

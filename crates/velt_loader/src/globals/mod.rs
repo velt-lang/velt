@@ -30,10 +30,12 @@
 mod bigint_type;
 mod console_json;
 mod in_code;
+mod later;
 mod perf_now;
 mod run_time_accessors;
 
 pub(super) use in_code::in_code;
+pub use later::LaterGlobals;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -70,6 +72,7 @@ pub(super) struct Said {
 impl Said {
     /// The files of the conditional globals of `globals` due: their std module is loaded and a
     /// non-std module of `modules` (which only grows between calls) mentions one of their words.
+    /// What a source generator of the program writes is not read here ([`LaterGlobals`]).
     pub fn due(
         &mut self,
         globals: &[Global],
@@ -87,16 +90,9 @@ impl Said {
                 let said = Words::of(sm.get(m.file).text());
                 #[cfg(test)]
                 SPLITS.with(|n| n.set(n.get() + 1));
-                // What a source generator of the program writes is not read here: it may mention
-                // any of them.
-                let generates = generates(&m.ast);
                 for g in globals {
                     if let Some((_, words)) = &g.when {
-                        let says = |w: &String| {
-                            mentions_word(&said, &m.ast, w)
-                                || (w == "Proxy" && makes_proxy(&said, &m.ast))
-                        };
-                        if generates || words.iter().any(says) {
+                        if says_any(&said, &m.ast, words) {
                             self.files.insert(g.file.clone());
                         }
                     }
@@ -111,12 +107,12 @@ impl Said {
     }
 }
 
-/// Whether `module` declares a generated function (`declare generated("…") function`).
-fn generates(module: &ast::Module) -> bool {
-    module
-        .items
-        .iter()
-        .any(|item| matches!(&item.kind, ast::ItemKind::Function(f) if f.sig.generator.is_some()))
+/// Whether module `module` (its source's words `said`) mentions one of a conditional global's
+/// `words`.
+fn says_any(said: &Words, module: &ast::Module, words: &[String]) -> bool {
+    let says =
+        |w: &String| mentions_word(said, module, w) || (w == "Proxy" && makes_proxy(said, module));
+    words.iter().any(says)
 }
 
 impl super::Loader<'_, '_> {
