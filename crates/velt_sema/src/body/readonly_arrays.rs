@@ -467,7 +467,7 @@ impl FnCx<'_, '_> {
             _ => return None,
         };
         let spread = (elems.iter()).any(|x| matches!(x.kind, ast::ExprKind::Spread(_)));
-        if spread || !self.cx.const_tuples() {
+        if spread || !self.cx.const_tuple_at(e.span) {
             return None;
         }
         let (mut types, mut nested) = (vec![], false);

@@ -82,7 +82,8 @@ impl FnCx<'_, '_> {
     }
 
     /// `args` with each spread of a known length replaced by its elements, and the literals for a
-    /// `const` type parameter `as const` ([`Self::const_args`]); `None` when there is none. `Err` after reporting a spread that no parameter can take.
+    /// `const` type parameter `as const` ([`Self::const_args`]); `None` when there is none. `Err`
+    /// after reporting a spread that no parameter can take.
     pub(super) fn expand_spreads(
         &mut self,
         c: &Callable,

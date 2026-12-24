@@ -1,11 +1,11 @@
 //! `const` type parameters (`function f<const K>(k: K)`, TypeScript 5.0, #6287): a literal a call
 //! passes for `K` is typed as if written with `as const`, so `f(["user", { id: 7 }])` gives `K` a
 //! tuple. As TypeScript does, only for literals written in the call: the argument itself, an
-//! element or a property whose type is `K`, and the result an arrow gives. A variable keeps its
-//! type.
+//! element or a property whose type is `K`, either side of a `?:`, and the result an arrow gives. A
+//! variable keeps its type.
 //!
-//! As a mixed array `as const` is, it is made only in the check that follows the others of a
-//! program with errors (`Ctx::const_tuples`).
+//! As a mixed array `as const` is, it is made only in the checks that follow the others of a
+//! program with errors, for the calls whose arguments those are about (`Ctx::const_tuple_at`).
 
 use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E};
@@ -25,10 +25,27 @@ impl FnCx<'_, '_> {
         if c.consts.is_empty() {
             return None;
         }
-        let made: Vec<Option<ast::Expr>> = (args.iter().zip(&c.params))
-            .map(|(a, p)| self.as_const_for(a, p.ty, &c.consts))
-            .collect();
-        if made.iter().all(Option::is_none) || !self.cx.const_tuples() {
+        let mut made = vec![];
+        let mut now = false;
+        for (i, a) in args.iter().enumerate() {
+            let rest = c.rest && i + 1 >= c.params.len();
+            // Which parameter takes what follows a spread is not known here.
+            if !rest && matches!(a.kind, E::Spread(_)) {
+                break;
+            }
+            let at = if rest { c.params.len() - 1 } else { i };
+            let Some(p) = c.params.get(at) else {
+                break;
+            };
+            let of = match *self.cx.ty.kind(p.ty) {
+                TyKind::Array(el) if rest => el,
+                _ => p.ty,
+            };
+            let m = self.as_const_for(a, of, &c.consts);
+            now |= m.is_some() && self.cx.const_tuple_at(a.span);
+            made.push(m);
+        }
+        if !now {
             return None;
         }
         let mut out = args.to_vec();
@@ -50,6 +67,20 @@ impl FnCx<'_, '_> {
         let kind = self.cx.ty.kind(t).clone();
         let made = match (&e.kind, kind) {
             (E::Paren(x), _) => E::Paren(Box::new(self.as_const_for(x, t, consts)?)),
+            (E::Cond { cond, then, els }, _) => {
+                let (a, b) = (
+                    self.as_const_for(then, t, consts),
+                    self.as_const_for(els, t, consts),
+                );
+                if a.is_none() && b.is_none() {
+                    return None;
+                }
+                E::Cond {
+                    cond: cond.clone(),
+                    then: a.map_or_else(|| then.clone(), Box::new),
+                    els: b.map_or_else(|| els.clone(), Box::new),
+                }
+            }
             (_, TyKind::Param(i)) => {
                 if !consts.get(i as usize).is_some_and(|c| *c) {
                     return None;
