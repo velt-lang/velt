@@ -89,9 +89,10 @@ impl FnCx<'_, '_> {
         let keep = h.clone();
         let (from, span, exact) = (h.ty, h.span, self.exact_fn(&h));
         let made = self.adapt_fn(h, exp);
-        self.cx.recursive.wrapping.pop();
+        let fits = matches!(&made, Ok(w) if !mark.own_failed(self.cx) && w.ty == exp);
+        self.cx.wrapped_fn(fits);
         match made {
-            Ok(w) if !mark.own_failed(self.cx) && w.ty == exp => {
+            Ok(w) if fits => {
                 // A rest parameter taking only `exp`'s arguments hides the others; a function
                 // taking fewer parameters is widened (`crate::fn_hiding`).
                 if matches!(self.cx.ty.kind(from), TyKind::FnPtr { rest: true, .. })

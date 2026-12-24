@@ -6,7 +6,7 @@
 //! function or object than the one stored. So a value of one is a value of the other as it is
 //! ([`Ctx::one_recursive`]), and lowering has one type for the two ([`seeds`], `crate::union_layouts::plan`).
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
@@ -16,11 +16,11 @@ use crate::types::Types;
 /// How many pairs of types one comparison looks at, at most.
 const MOST_PAIRS: u32 = 4096;
 
-/// How many conversions of functions nest, at most: types that grow in themselves
-/// (`F<T> = () => F<T[]>`) meet no pair twice.
+/// How many conversions of functions between types that name themselves nest, at most: ones that
+/// grow in themselves (`F<T> = () => F<T[]>`) meet no pair twice. Any others end by themselves.
 const MOST_NESTED: usize = 24;
 
-/// How many are made inside one, at most, however they nest: each level may convert the next
+/// How many of those are made inside one, at most, however they nest: each level may convert the next
 /// more than once (a trial, then the conversion; two methods), which doubles them per level.
 const MOST_INSIDE: u32 = 512;
 
@@ -29,10 +29,14 @@ const MOST_INSIDE: u32 = 512;
 pub(crate) struct Recursive {
     /// The unions and object types a value was converted between as it is.
     pub(crate) same: Vec<(TyId, TyId)>,
-    /// The function conversions being made: `(from, to)`.
-    pub(crate) wrapping: Vec<(TyId, TyId)>,
-    /// How many were started inside the outermost of them.
+    /// The function conversions being made: from, to, and whether both types name themselves.
+    pub(crate) wrapping: Vec<(TyId, TyId, bool)>,
+    /// How many between types that name themselves are around the one being made.
+    pub(crate) deep: usize,
+    /// How many of those were started inside the outermost.
     pub(crate) inside: u32,
+    /// The pairs that didn't convert inside the outermost: no other way to them tries again.
+    pub(crate) refused: FxHashSet<(TyId, TyId)>,
     /// The patterns and types being matched around the one being matched (`Ctx::match_ty`).
     pub(crate) matching: Vec<(TyId, TyId)>,
 }
@@ -243,16 +247,40 @@ impl Ctx<'_> {
     }
 
     /// Starts converting a function of type `from` to `to` by a wrapper; false when that is
-    /// being done already around it (the wrapper would hold itself), or too deep.
+    /// being done already around it (the wrapper would hold itself), was found not to convert, or
+    /// has no end in sight. [`Self::wrapped_fn`] ends it.
     pub(crate) fn wraps_fn(&mut self, from: TyId, to: TyId) -> bool {
-        let r = &mut self.recursive;
-        let open = &mut r.wrapping;
-        r.inside = if open.is_empty() { 0 } else { r.inside + 1 };
-        if open.len() >= MOST_NESTED || r.inside > MOST_INSIDE || open.contains(&(from, to)) {
+        if self.recursive.wrapping.is_empty() {
+            self.recursive.inside = 0;
+            self.recursive.refused.clear();
+        }
+        let pair = (from, to);
+        let open = (self.recursive.wrapping.iter()).any(|w| (w.0, w.1) == pair);
+        if open || self.recursive.refused.contains(&pair) {
             return false;
         }
-        open.push((from, to));
+        let recursive = self.holds_itself(from) && self.holds_itself(to);
+        let r = &mut self.recursive;
+        if recursive {
+            r.inside += 1;
+            if r.deep >= MOST_NESTED || r.inside > MOST_INSIDE {
+                return false;
+            }
+        }
+        r.deep += usize::from(recursive);
+        r.wrapping.push((from, to, recursive));
         true
+    }
+
+    /// Ends the conversion [`Self::wraps_fn`] started last; `made`: there is a wrapper.
+    pub(crate) fn wrapped_fn(&mut self, made: bool) {
+        let r = &mut self.recursive;
+        if let Some((from, to, recursive)) = r.wrapping.pop() {
+            r.deep -= usize::from(recursive);
+            if !made {
+                r.refused.insert((from, to));
+            }
+        }
     }
 }
 

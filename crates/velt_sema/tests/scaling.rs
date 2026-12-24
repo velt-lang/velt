@@ -665,6 +665,7 @@ fn conversions_that_never_end_are_given_up() {
         grows("next: () => @<T[]>; prev: () => @<T[]>"),
         cycle(8),
         cycle(16),
+        cycle(100),
     ] {
         let loaded = load_src(&program);
         let before = check_work().closure_checks;
@@ -673,6 +674,24 @@ fn conversions_that_never_end_are_given_up() {
         eprintln!("{c} arrows checked");
         assert!(c < 20_000, "{c} arrows checked for\n{program}");
     }
+}
+
+/// Types that end are converted however many functions they hold: the bound above is for those
+/// that name themselves.
+#[test]
+fn conversions_of_types_that_end_are_all_made() {
+    let holder = |name: &str, ret: &str| {
+        let ms: String = (0..200)
+            .map(|i| format!("  m{i}: (x: number) => {ret};\n"))
+            .collect();
+        format!("interface {name} {{\n{ms}}}\n")
+    };
+    let _serial = serial();
+    ok_src(&format!(
+        "{}{}function f(x: () => A): () => B {{ return x; }}\nfunction main() {{}}\n",
+        holder("A", "number"),
+        holder("B", "number | string")
+    ));
 }
 
 /// Each shape that tries an argument before checking it, nested `n` deep.
