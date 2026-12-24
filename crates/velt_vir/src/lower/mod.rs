@@ -223,6 +223,7 @@ mod literal_moves;
 mod match_switch;
 mod matching;
 mod math;
+mod module_copy;
 mod module_lock;
 mod module_state;
 mod narrowed_paths;
