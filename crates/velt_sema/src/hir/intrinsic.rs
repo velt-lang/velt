@@ -708,7 +708,7 @@ pub enum Intrinsic {
     AnyDelete,
     /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`. Additive.
     AnyPromise,
-    /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic. Additive.
+    /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic (of a type parameter: `, true`).
     AnyIsPromise,
     /// std only: `(name: string literal) -> bool`, a constant: can the program call array method
     /// `name` through `any`, so its generic algorithm on a proxy can run (velt/lang/proxy/array)?

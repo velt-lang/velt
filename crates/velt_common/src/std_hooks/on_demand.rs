@@ -142,9 +142,6 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/mutex_slow",
     // The errors of a write to a frozen object (#2623), demanded by sema's test of the mark.
     "std/lang/hooks/frozen",
-    // An object literal with an accessor whose key is known at run time (#6005), demanded by sema
-    // where it writes one.
-    "std/lang/hooks/proxy_literal",
     // A program's own symbol as a key of an `any` without `Proxy` (#5353): a record's table of
     // symbol keys, demanded where sema writes such a key.
     "std/lang/hooks/any_sym",

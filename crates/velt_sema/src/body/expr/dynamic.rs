@@ -136,6 +136,10 @@ impl FnCx<'_, '_> {
             Ok(kept) => return kept,
             Err(h) => h,
         };
+        // `reject(e)` of a promise without a written error type: checked again with what it takes,
+        // which drops this report (`throws::promise_sites`).
+        let never = self.cx.ty.never;
+        (self.cx).storing_at(h.span, |cx| cx.seed_reject(h.ty, never));
         let f = self.cx.display(h.ty);
         let mut d = Diagnostic::error(format!("an `{f}` value cannot be a `never`"), h.span)
             .with_note("no value has type `never`");
@@ -570,7 +574,6 @@ impl FnCx<'_, '_> {
         // A function: called through `any`, whatever types it was made with (dynamic_as_fn).
         let mut h = h;
         if let TyKind::FnPtr { params, .. } = self.cx.ty.kind(exp).clone() {
-            self.cx.any_to_fn |= !self.cx.scopes[self.module].is_std;
             match self.dynamic_as_fn(h, exp, params.len()) {
                 Ok(g) => return g,
                 Err(back) => h = back,
