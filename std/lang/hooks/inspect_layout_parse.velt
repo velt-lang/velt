@@ -10,8 +10,8 @@
 // `isBelowBreakLength`, `groupArrayElements`: inspect_layout_container.velt) and written down in
 // preorder; a long string is split where it is read (inspect_layout_string.velt).
 // inspect_layout_render.velt then writes the text. Lengths are measured as byte counts, which they
-// are in printable ASCII; text with any other byte is read again, measured exactly (UTF-16 units,
-// display columns, line breaks).
+// are in printable ASCII (`plainText`, asked first, 8 bytes at a time); in text with any other
+// byte they are measured exactly (UTF-16 units, display columns, line breaks).
 
 import { BREAK_LENGTH } from "velt/lang/hooks/inspect_layout_columns";
 import {
@@ -27,7 +27,12 @@ import {
 } from "velt/lang/hooks/inspect_layout_container";
 import { isMoreAt, isNumberAt } from "velt/lang/hooks/inspect_layout_pieces";
 import { splitString } from "velt/lang/hooks/inspect_layout_string";
-import { displayWidth, plainRun, utf16Units } from "velt/lang/hooks/inspect_layout_width";
+import {
+  displayWidth,
+  plainRun,
+  plainText,
+  utf16Units,
+} from "velt/lang/hooks/inspect_layout_width";
 import {
   addressLoad,
   arrayTruncate,
@@ -55,23 +60,14 @@ export function parseLayout(l: Layout, src: string, start: u64, end: u64, atoms:
   if (end <= start) {
     return false;
   }
-  l.reuse(share(src), data, start, end, atoms, false);
-  if (entry(l, -1, 0) != END_EOF) {
-    return false;
-  }
-  if (!l.unplain) {
-    return true;
-  }
-  // Read again, measured exactly, into the same layout emptied.
-  l.release();
-  l.reuse(share(src), data, start, end, atoms, true);
+  l.reuse(share(src), data, start, end, atoms, !plainText(data as u64, start, end));
   return entry(l, -1, 0) == END_EOF;
 }
 
 /**
  * The bytes below 0x80 the scanner stops at, as two masks (bit `b` for byte `b`, then bit `b - 64`):
- * ` ,:<'"\`{[()`, and the control characters, which (with the bytes past ASCII) make the text not
- * plain. Everything else is plain text.
+ * ` ,:<'"\`{[()`, and the control characters, which (as the bytes past ASCII) aren't measured as a
+ * unit and a column each. Everything else is plain text.
  */
 const SPECIAL_LOW: u64 = 0x14001385ffffffff;
 const SPECIAL_HIGH: u64 = 0x8800000108000000;
@@ -83,11 +79,6 @@ function special(b: u8): bool {
   }
   const bit = b as u64;
   return ((bit < 64 ? SPECIAL_LOW >> bit : SPECIAL_HIGH >> (bit - 64)) & 1) != 0;
-}
-
-/** Is `c` outside printable ASCII? */
-function unplainByte(c: u8): bool {
-  return c < 0x20 || c >= 0x7f;
 }
 
 /** Byte `k` of the text (below `end`). */
@@ -130,9 +121,9 @@ function width(l: Layout, a: u64, b: u64): u64 {
   return l.exact ? displayWidth(l.src, a, b) : b - a;
 }
 
-/** Raw line breaks in bytes `a..b` (atoms' only); none outside exact measuring. */
+/** Raw line breaks in bytes `a..b`: custom inspect text's (an atom's), the only ones. */
 function breaks(l: Layout, a: u64, b: u64): u64 {
-  if (!l.exact) {
+  if (!l.exact || l.atoms.length == 0) {
     return 0;
   }
   let n: u64 = 0;
@@ -162,17 +153,15 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
   let onlyText = true;
   let innerBreaks: u64 = 0;
   while (true) {
-    while (l.i < l.end && !special(byte(l, l.i))) {
-      l.i += 1;
+    let i = l.i;
+    while (i < l.end && !special(byte(l, i))) {
+      i += 1;
     }
-    const i = l.i;
+    l.i = i;
     if (l.atoms.length != 0) {
       const atomEnd = atomEndAt(l, i);
       if (atomEnd != 0) {
         // Custom inspect text: plain text, whatever it looks like.
-        for (let j = i; j < atomEnd; j++) {
-          l.unplain = l.unplain || unplainByte(byte(l, j));
-        }
         l.i = atomEnd;
         continue;
       }
@@ -258,7 +247,6 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
       parens -= 1;
       l.i += 1;
     } else {
-      l.unplain = l.unplain || unplainByte(c);
       l.i += 1;
     }
   }
@@ -395,7 +383,6 @@ function skipQuoted(l: Layout): bool {
     } else if (c == quote) {
       break;
     } else {
-      l.unplain = l.unplain || unplainByte(c);
       j += 1;
     }
   }
@@ -408,7 +395,6 @@ function skipBracketed(l: Layout): bool {
   let depth: u64 = 0;
   for (let j = l.i; j < l.end; j++) {
     const c = byte(l, j);
-    l.unplain = l.unplain || unplainByte(c);
     if (c == 0x5b) {
       depth += 1;
     } else if (c == 0x5d) {

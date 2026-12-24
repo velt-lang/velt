@@ -77,8 +77,6 @@ export class Layout {
   atoms: u64[];
   /** Where the scanner is. */
   i: u64;
-  /** Measuring bytes, a byte was met that needs exact measuring. */
-  unplain: bool = false;
   /** The entries of the open containers, `PEND_WORDS` each. */
   pend: u64[] = [];
   /** The last entry read: its bytes and its length laid out, whether it spans lines. */
@@ -145,7 +143,6 @@ export class Layout {
     // last entry (`eStart` and the rest) where each entry ends, `nodeBreaks` where each container
     // closes, the writer's places where `renderLayout` starts. These two are only ever set.
     this.changed = false;
-    this.unplain = false;
     this.level = 0;
     this.lastLevel = 0;
     // `ent` is empty and its buffer holds at least `entRoom` words: the constructor's room is
