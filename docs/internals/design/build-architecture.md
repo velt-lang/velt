@@ -250,7 +250,7 @@ unit). What still reads a std module's syntax in the app's stage:
    tables of re-exporting `index.velt` files, `export_walk.rs`, `imports.rs` and namespace
    lookups), module order (`module_state.rs` `evaluates`: a value import or a type-only one) and
    `js_api.rs` read std's `Import` items.
-2. **Whole-program rewrites** run over every module before the check (`lib.rs`): overloads,
+2. **Whole-program rewrites** run over every module before the check (`whole_check.rs`): overloads,
    generic arrows, alias expansion, namespaces, nested and closure groups. A unit loaded from disk
    gets std's share of their facts back from what the rewrites of this load found (`install`), and
    some take std's names as inputs for the program's code (`overloads::std_lookups`,

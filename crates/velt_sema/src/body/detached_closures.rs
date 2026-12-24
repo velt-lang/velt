@@ -16,19 +16,19 @@ use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, ParamSig};
 use crate::hir::{self, Def, DefId, ExprKind as H, Intrinsic, LocalId, PassMode, TyKind, UseMode};
 
-/// Has a function of its own make each closure of `e` that captures a temporary of `e` (module
-/// docs).
-pub(super) fn make_apart(cx: &mut Ctx, e: &mut hir::Expr) {
+/// Has a function of its own make each closure of `e`, checked with `own` type parameters, that
+/// captures a temporary of `e` (module docs).
+pub(super) fn make_apart(cx: &mut Ctx, e: &mut hir::Expr, own: usize) {
     crate::visit::exprs_in(e, &mut |x| {
         let H::Closure(c) = x.kind else { return };
-        if let Some(call) = maker_call(cx, c, x) {
+        if let Some(call) = maker_call(cx, c, x, own) {
             x.kind = call;
         }
     });
 }
 
 /// The call making closure `c`, which `x` makes; `None` when it captures nothing.
-fn maker_call(cx: &mut Ctx, c: DefId, x: &hir::Expr) -> Option<H> {
+fn maker_call(cx: &mut Ctx, c: DefId, x: &hir::Expr, own: usize) -> Option<H> {
     let Some(Def::Fn(f)) = &mut cx.defs[c.0 as usize] else {
         return None;
     };
@@ -52,7 +52,12 @@ fn maker_call(cx: &mut Ctx, c: DefId, x: &hir::Expr) -> Option<H> {
     }
     let span = x.span;
     let of = cx.fn_info(c);
-    let (module, generics) = (of.module, of.generics.clone());
+    let (module, mut generics) = (of.module, of.generics.clone());
+    // A generic function value's closure has the type parameters of its type after them
+    // (`body::expr::generic_values`), which only a call of it gives.
+    generics.names.truncate(own);
+    generics.bounds.truncate(own);
+    generics.constraints.truncate(own);
     let name = format!("{}#make", of.name);
     let mut info =
         crate::collect::fn_placeholder(name.clone(), span, span, module, FnKind::Free, None);
