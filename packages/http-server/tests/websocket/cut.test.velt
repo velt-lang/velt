@@ -90,7 +90,7 @@ describe("a WebSocket over TLS whose connection breaks", () => {
         far.close();
         near.close();
       }
-      expect(await timeout(seen.receive(), 5000)).toBe("ended after 1, send EPIPE, topic 0");
+      expect(await timeout(seen.receive(), 5000)).toBe("ended after 1, send , topic 0");
       far.close();
       near.close();
       expect((await timeout(ending(ws), 5000)).startsWith("ended")).toBe(true);

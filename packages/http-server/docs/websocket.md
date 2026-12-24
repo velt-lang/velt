@@ -28,6 +28,9 @@ The messages end (`receive` gives null, a `for await` loop is over) when the cli
 connection, when it breaks (the client reset it or vanished, or a TLS stream was cut off or damaged),
 and when a client's frame breaks the protocol, after it was answered with a close frame. None of them
 throws; `ws.closeCode` and `ws.closeReason` say why, as in JavaScript's `CloseEvent` (1006: it broke).
+A `send` or `subscribe` on a connection that isn't open any more does nothing, as in JavaScript, so a
+client that leaves while the handler works on its message needs no `catch`. A loop that sends and
+doesn't receive asks `ws.closeCode`: `while (ws.closeCode == 0) { await ws.send(…); … }`.
 Call `close()` after the loop all the same: it releases the connection and leaves its topics (one that
 broke has done both already, except over HTTP/2, where the end of the stream is all the socket sees).
 
