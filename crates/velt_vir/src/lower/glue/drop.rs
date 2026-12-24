@@ -93,18 +93,24 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `Glue::ExtrasDrop`: the kept keys of an object, at `*p`, an `ExtraKeys` or a source object
+    /// `Glue::ExtrasDrop`, bracketed (drop_depth.rs): the kept keys of an object, at `*p`, an `ExtraKeys` or a source object
     /// (extra_tags.rs).
     pub(super) fn extras_drop_body(&mut self, p: vir::Local, ty: TyId) {
         let place = self.deref_param(p, ty);
-        let done = self.new_block();
-        self.extras_split((&place, ty), done, |lw, src, _, any| lw.drop_glue(src, any));
-        if let TyKind::Adt(d, _) = self.cx.kind(ty) {
-            let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
-            self.drop_class(obj, ty, d);
-        }
-        self.goto(done);
-        self.switch_to(done);
+        let at = place.clone();
+        self.bracket(
+            |lw| lw.queue_value(at, ty),
+            |lw| {
+                let done = lw.new_block();
+                lw.extras_split((&place, ty), done, |lw, src, _, any| lw.drop_glue(src, any));
+                if let TyKind::Adt(d, _) = lw.cx.kind(ty) {
+                    let obj = lw.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
+                    lw.drop_class(obj, ty, d);
+                }
+                lw.goto(done);
+                lw.switch_to(done);
+            },
+        );
         self.terminate(Terminator::Return(unit()));
     }
 

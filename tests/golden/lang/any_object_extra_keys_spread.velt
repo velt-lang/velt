@@ -61,6 +61,31 @@ function defaults(): void {
   }
 }
 
+// Also one that is optional in the defaults, whose values are set after the object is made.
+interface Partly {
+  retries?: number;
+  name?: string;
+  names?: string[];
+}
+
+const some = (): any => ({ retries: 2, name: "n", names: ["a"], more: 1 });
+
+function optional(): void {
+  const opts: Opts = some();
+  const base: Partly = { retries: 1, name: "d", names: ["z"] };
+  const m: Partly = { ...base, ...opts };
+  m.names!.push("c");
+  console.log(m, m.name + "!", base, Object.keys(m));
+  // What is spread after it wins, where it is there.
+  const last: Partly = { name: "last" };
+  console.log({ ...base, ...opts, ...last }, { ...opts, ...base }, { ...last, ...opts, name: "k" });
+  let cur: Partly = {};
+  for (const o of [opts, { retries: 7 }, opts]) {
+    cur = { ...cur, ...o, ...{ retries: 9 } };
+    console.log(cur, "name" in cur);
+  }
+}
+
 // Each has its own: a write or a `delete` in one is not seen in the other.
 function apart(): void {
   const t: T = src();
@@ -101,6 +126,7 @@ spreads();
 rests();
 missing();
 defaults();
+optional();
 apart();
 let cur: T = src();
 for (let i = 0; i < 3; i++) {

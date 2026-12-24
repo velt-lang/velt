@@ -18,6 +18,7 @@ use crate::hir::{
     AdtKind, Def, DefId, DynMember, DynMemberKind, Expr, ExprKind as E, FnDef, LocalId, ThisUse,
     TyId, TyKind, TyOp,
 };
+use crate::key_order::{plan_parts, PlanPart};
 use crate::visit_ref;
 
 /// How deep the fields of a target are followed: velt_vir's `FILL_DEPTH`.
@@ -337,4 +338,22 @@ fn this_use(cx: &Ctx, f: DefId, keepers: &[DefId]) -> ThisUse {
         n if n == v.fields.len() && v.fields.iter().all(kept) => ThisUse::KeptKeys,
         _ => ThisUse::Yes,
     }
+}
+
+/// The fields, of the `n` of a spread literal with the parts `kept` (`SpreadLit::kept`), that a key
+/// some source keeps may be the value of: those the source's type lacks, given no value after it.
+pub fn claimable(kept: &[u32], n: u32) -> Vec<u32> {
+    let mut claimed: Vec<u32> = vec![];
+    for p in plan_parts(kept) {
+        match p {
+            PlanPart::Source { pairs, .. } => {
+                claimed.extend((0..n).filter(|i| pairs.iter().all(|p| p[0] != *i)));
+            }
+            PlanPart::Key(i) => claimed.retain(|c| *c != i),
+            PlanPart::Proxy { .. } => {}
+        }
+    }
+    claimed.sort_unstable();
+    claimed.dedup();
+    claimed
 }

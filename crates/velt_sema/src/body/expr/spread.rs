@@ -15,7 +15,6 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use super::spread_posts::set_sources;
 use super::spread_proxy::{ProxyOrder, ProxyRead};
 use super::written_order::Part;
 use crate::body::places::{is_place, set_place_mode};
@@ -178,7 +177,7 @@ impl FnCx<'_, '_> {
             None => self.spread_anon(entries, span, &mut lets),
         };
         let sources = self.note_spread_plan(lit.ty, &plan, span);
-        set_sources(&mut lit, &mut lets, sources);
+        self.set_sources(&mut lit, &mut lets, sources);
         self.cx.object_copies.spread_into(&looks, lit.ty);
         self.cx.object_copies.written_after(&writes);
         self.with_lets(lets, lit)
@@ -455,7 +454,7 @@ impl FnCx<'_, '_> {
             .collect();
         let mut part = self.spread_anon(entries, span, lets);
         let sources = self.note_spread_plan(part.ty, &plan, span);
-        set_sources(&mut part, lets, sources);
+        self.set_sources(&mut part, lets, sources);
         Ok(part)
     }
 
