@@ -2,6 +2,7 @@
 
 use velt_common::{Diagnostic, Span};
 
+use super::scopes::pat_indices;
 use super::state::{join, Flow, Path, UNWRAP, VARIANT};
 use super::Moves;
 use crate::hir::{Arm, Callee, DefId, Expr, ExprKind, LocalId, PassMode, UseMode};
@@ -259,10 +260,12 @@ impl Moves<'_> {
         for arm in arms {
             let mut s = start.clone();
             Self::init_pat(&arm.pat, &mut s);
-            if let Some(g) = &arm.guard {
-                self.expr(g, &mut s);
-            }
-            self.expr(&arm.body, &mut s);
+            self.scope(pat_indices(&arm.pat), &mut s, |m, s| {
+                if let Some(g) = &arm.guard {
+                    m.expr(g, s);
+                }
+                m.expr(&arm.body, s);
+            });
             out = join(out, s);
         }
         *st = out;
@@ -323,7 +326,7 @@ impl Moves<'_> {
             // A second escaping closure capturing a variable that one of them assigns.
             if escaping && matches!(c.mode, PassMode::Owned | PassMode::Copy) && self.boxable[i] {
                 let prev = st.as_ref().and_then(|s| s.captured(i));
-                if prev.is_some_and(|(_, _, w)| w || writes(&c)) {
+                if prev.is_some_and(|p| p.writes || writes(&c)) {
                     self.boxed.insert(c.outer);
                 }
             }
@@ -367,8 +370,7 @@ impl Moves<'_> {
                 // run before `holder` leaves its block, and what it wrote is read after (#2833).
                 let holder = holder.filter(|_| !kept(&c) && !w);
                 if let Some(s) = st {
-                    let before = s.captured(i).is_some_and(|(_, _, x)| x);
-                    s.set_captured(i, Some((span, holder.map(|h| h.0 as usize), w || before)));
+                    s.capture(i, span, holder.map(|h| h.0 as usize), w);
                 }
             }
             // A closure that doesn't escape, but makes one that keeps this variable by value (an
@@ -376,8 +378,7 @@ impl Moves<'_> {
             // and by no local.
             if !escaping && kept(&c) {
                 if let Some(s) = st {
-                    let before = s.captured(i).is_some_and(|(_, _, x)| x);
-                    s.set_captured(i, Some((span, None, before)));
+                    s.capture(i, span, None, false);
                 }
             }
         }

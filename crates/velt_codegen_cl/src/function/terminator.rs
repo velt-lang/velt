@@ -416,8 +416,8 @@ impl Translator<'_, '_> {
     /// functions, `rounding.rs`; ToInt32 and the int32 add). No math operation has a runtime
     /// function to call.
     pub(super) fn math_value(&mut self, op: MathOp, args: &[ir::Value]) -> ir::Value {
-        if let Some(how) = op.rounding() {
-            return self.round_f64(args[0], how);
+        if let Some(how) = op.rounding().or(op.rounding_f32()) {
+            return self.round_float(args[0], how);
         }
         if let Some(v) = self.half_conversion(op, args[0]) {
             return v;
@@ -434,7 +434,20 @@ impl Translator<'_, '_> {
             MathOp::Sqrt | MathOp::SqrtF32 => self.builder.ins().sqrt(args[0]),
             // One instruction where the ISA has FMA, else a call of C's `fma`.
             MathOp::FmaF64 => self.builder.ins().fma(args[0], args[1], args[2]),
-            MathOp::Abs => self.builder.ins().fabs(args[0]),
+            MathOp::Abs | MathOp::AbsF32 => self.builder.ins().fabs(args[0]),
+            MathOp::SignF32 => {
+                use ir::condcodes::FloatCC;
+                let ins = &mut self.builder;
+                let (one, minus) = (ins.ins().f32const(1.0), ins.ins().f32const(-1.0));
+                let zero = ins.ins().f32const(0.0);
+                let above = ins.ins().fcmp(FloatCC::GreaterThan, args[0], zero);
+                let below = ins.ins().fcmp(FloatCC::LessThan, args[0], zero);
+                let rest = ins.ins().select(below, minus, args[0]);
+                ins.ins().select(above, one, rest)
+            }
+            // Cranelift's are JS's: NaN if either is, and `-0` below `0`.
+            MathOp::MinF32 => self.builder.ins().fmin(args[0], args[1]),
+            MathOp::MaxF32 => self.builder.ins().fmax(args[0], args[1]),
             MathOp::Clz32 | MathOp::Clz64 => self.builder.ins().clz(args[0]),
             MathOp::Ctz64 => self.builder.ins().ctz(args[0]),
             MathOp::Popcount64 => self.builder.ins().popcnt(args[0]),
@@ -468,7 +481,13 @@ impl Translator<'_, '_> {
             | MathOp::Floor
             | MathOp::Ceil
             | MathOp::Trunc
-            | MathOp::Round => unreachable!("ICE: rounding and half conversions are handled above"),
+            | MathOp::Round
+            | MathOp::FloorF32
+            | MathOp::CeilF32
+            | MathOp::TruncF32
+            | MathOp::RoundF32 => {
+                unreachable!("ICE: rounding and half conversions are handled above")
+            }
         }
     }
 

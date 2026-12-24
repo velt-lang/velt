@@ -521,3 +521,33 @@ fn a_filter_with_a_guard_has_the_type_the_program_needs() {
     let t = a.type_at(file, at(&needed, "known", 0, 1)).expect("type");
     assert!(!t.contains("null"), "{t}");
 }
+
+/// A `Math` function of `f32`s gives an `f32` in the editor too, which loads no module for the
+/// functions `min` and `max` compile to (`body/expr/math_f32.rs`).
+#[test]
+fn math_of_f32s_is_an_f32() {
+    let src = "function f(x: f32, xs: f32[], n: number): f32 {
+  const low = Math.min(x, 0.5);
+  const high = Math.max(...xs, 1);
+  const root = Math.sqrt(x);
+  const sign = Math.sign(x);
+  const mixed = Math.max(x, n);
+  const all: f32 = low + high + root + sign;
+  return mixed > 1 ? all : low;
+}
+f(1, [2], 3);
+";
+    let (a, file) = analyze(src);
+    let errors: Vec<_> = a.diagnostics().iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    for (name, ty) in [
+        ("low", "f32"),
+        ("high", "f32"),
+        ("root", "f32"),
+        ("sign", "f32"),
+        ("mixed", "f64"),
+    ] {
+        let d = a.def_at(file, at(src, name, 0, 0)).expect(name);
+        assert!(d.detail.ends_with(&format!(": {ty}")), "{}", d.detail);
+    }
+}

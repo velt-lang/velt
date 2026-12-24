@@ -3,7 +3,8 @@
 use velt_common::Span;
 
 use super::ir::{
-    Array, BinOp, Const, Expr, Func, Item, Lit, Loop, Place, Stmt, StmtKind, Ty, UnOp, VarId,
+    Array, BinOp, Builtin, Const, Expr, Func, Item, Lit, Loop, Place, Stmt, StmtKind, Ty, UnOp,
+    VarId,
 };
 use super::names::param_symbol;
 use super::target::{Names, Target, Text};
@@ -221,6 +222,36 @@ const USED: &[&str] = &[
     "tanh",
     "trunc",
 ];
+
+fn builtin(f: Builtin) -> &'static str {
+    match f {
+        Builtin::Abs => "abs",
+        Builtin::Acos => "acos",
+        Builtin::Acosh => "acosh",
+        Builtin::Asin => "asin",
+        Builtin::Asinh => "asinh",
+        Builtin::Atan => "atan",
+        Builtin::Atan2 => "atan2",
+        Builtin::Atanh => "atanh",
+        Builtin::Ceil => "ceil",
+        Builtin::Cos => "cos",
+        Builtin::Cosh => "cosh",
+        Builtin::Exp => "exp",
+        Builtin::Floor => "floor",
+        Builtin::Log => "log",
+        Builtin::Log2 => "log2",
+        Builtin::Max => "max",
+        Builtin::Min => "min",
+        Builtin::Pow => "pow",
+        Builtin::Sign => "sign",
+        Builtin::Sin => "sin",
+        Builtin::Sinh => "sinh",
+        Builtin::Sqrt => "sqrt",
+        Builtin::Tan => "tan",
+        Builtin::Tanh => "tanh",
+        Builtin::Trunc => "trunc",
+    }
+}
 
 pub(crate) struct Wgsl;
 
@@ -457,6 +488,10 @@ impl Printer<'_> {
             Expr::Select(xs) => {
                 let [cond, then, els] = &**xs;
                 format!("select({})", self.list([els, then, cond]))
+            }
+            Expr::Builtin(f, xs) => {
+                let f = builtin(*f);
+                format!("{f}({})", self.list(xs))
             }
             Expr::Call(f, xs) => format!("{}({})", self.names.item(Item::Func(*f)), self.list(xs)),
         }

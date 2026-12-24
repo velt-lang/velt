@@ -210,6 +210,13 @@ pub(super) fn is_dynamic_arg(cx: &Ctx, t: TyId) -> bool {
     matches!(cx.dynamic(t), Some(Dynamic::Any | Dynamic::Unknown))
 }
 
+/// Is `t` one of the members of the union `whole`, or what the nullable `whole` holds?
+pub(crate) fn has_member(cx: &mut Ctx, whole: TyId, t: TyId) -> bool {
+    cx.dynamic(whole).is_none()
+        && (cx.ty.opt_payload(whole) == Some(t)
+            || cx.union_members(whole).is_some_and(|ms| ms.contains(&t)))
+}
+
 /// Can a value of `iface<from>` be adapted to `iface<to>`: each expected argument is the
 /// value's own or dynamic, and every slot's parameters and result convert ([`value_ok`]).
 /// In a generic adapter, an argument for a dynamic one is a type parameter of the adapter
@@ -222,9 +229,9 @@ pub(super) fn adaptable(
     m: &mut Mode,
 ) -> bool {
     let generic = m.generic;
-    let arg_ok = |cx: &Ctx, a: TyId, b: TyId| match is_dynamic_arg(cx, b) {
+    let arg_ok = |cx: &mut Ctx, a: TyId, b: TyId| match is_dynamic_arg(cx, b) {
         true => !generic || matches!(cx.ty.kind(a), TyKind::Param(_)) || !has_params(cx, a),
-        false => a == b,
+        false => a == b || (!generic && has_member(cx, b, a)),
     };
     if from.len() != to.len()
         || from == to
@@ -322,6 +329,11 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
         }
         return true;
     }
+    // A result of a wider union's member, and an argument of the union where one member is taken,
+    // checked at run time (`union_as_member`).
+    if !m.generic && (!param && has_member(cx, to, from) || param && has_member(cx, from, to)) {
+        return true;
+    }
     if let (Some(a), Some(b)) = (cx.ty.opt_payload(from), cx.ty.opt_payload(to)) {
         return cx.ty.nothing_of(from) == cx.ty.nothing_of(to) && value_ok(cx, a, b, false, m);
     }
@@ -368,6 +380,13 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
         // passed to or returned by a function value (`withKids(f: (k: Tree<T>[]) => void)`,
         // `kidsFn: () => Tree<T>[]`), whose uses of the new array are not checked
         // (`iface_field`).
+        // An array of any other type as an `any[]` or `unknown[]`: a view of it, as elsewhere
+        // (`dynamic_array_view`).
+        (TyKind::Array(a), TyKind::Array(b))
+            if !param && !m.in_fn && viewed_array(cx, a, b, m.generic) =>
+        {
+            true
+        }
         (TyKind::Array(a), TyKind::Array(b)) if !param => {
             let same = match (cx.ty.kind(a), cx.ty.kind(b)) {
                 (TyKind::Dyn(i, _), TyKind::Dyn(j, _)) => i == j,
@@ -384,6 +403,15 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
         }
         _ => false,
     }
+}
+
+/// Is an `a[]` a view as a `b[]` inside an adapter: is `b` `any`, `unknown` or a union with
+/// `a` in it, and `a` a type of its own (in a generic adapter also a type parameter: a view at each instance)?
+fn viewed_array(cx: &mut Ctx, a: TyId, b: TyId, generic: bool) -> bool {
+    (is_dynamic_arg(cx, b) || has_member(cx, b, a))
+        && cx.dynamic(a).is_none()
+        && (generic || !has_params(cx, a))
+        && !cx.holds_lock(a)
 }
 
 /// Is adapter `a` usable? A check rolled back after making it (`recheck::Mark::rollback`)
@@ -594,6 +622,20 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The union (or nullable) `h`, an adapter's argument, as its member `exp`: through `any`, so a
+    /// value of another member is a `TypeError`.
+    pub(super) fn union_as_member(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let Some(any) = self.any_ty() else {
+            return Err(h);
+        };
+        let a = self.try_coerce(h, any)?;
+        self.coerce_dynamic(a, exp, true)
+    }
+
     /// An array of interface values `h` as the array type `exp` of other instances of the
     /// interface, inside an adapter (a field `kids: Tree<T>[]` read through `Tree<any>`):
     /// `{ const src = h; const f = (e) => e; src.map(f) }`, the arrow checked against
@@ -604,6 +646,13 @@ impl FnCx<'_, '_> {
         else {
             return Err(h);
         };
+        if viewed_array(self.cx, a, b, true) {
+            let Some(any) = self.any_ty() else {
+                return Err(h);
+            };
+            let boxed = self.try_coerce(h, any)?;
+            return self.coerce_dynamic(boxed, exp, true);
+        }
         let (TyKind::Dyn(i, _), TyKind::Dyn(j, _)) = (self.cx.ty.kind(a), self.cx.ty.kind(b))
         else {
             return Err(h);
