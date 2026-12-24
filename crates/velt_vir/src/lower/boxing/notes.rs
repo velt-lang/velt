@@ -8,13 +8,13 @@ use crate::lower::{record, Cx};
 impl Cx<'_> {
     /// Record that the program makes or calls a function in `shared(...)`.
     pub(in crate::lower) fn note_shared_fn(&mut self) {
-        self.facts.shared_fns = true;
+        self.facts.shared_fns.set();
     }
 
     /// Record that a value whose type can hold a cycle and reach a function is walked
     /// (`Boxing::cycle_walks`).
     pub(in crate::lower) fn note_cycle_walk(&mut self) {
-        self.facts.cycle_walks = true;
+        self.facts.cycle_walks.set();
     }
 
     /// Record that a value of type `t` is shared.
@@ -67,80 +67,78 @@ impl Cx<'_> {
 
     /// Record that `any` values are compared by identity (see [`Boxing::any_identity`]).
     pub(in crate::lower) fn note_any_identity(&mut self) {
-        self.facts.any_identity = true;
+        self.facts.any_identity.set();
     }
 
     /// Record that function values are compared by identity.
     pub(in crate::lower) fn note_fn_identity(&mut self) {
-        self.facts.fn_compared = true;
+        self.facts.fn_compared.set();
     }
 
     /// Record that a function wrapper is made (`Boxing::fn_wrappers`).
     pub(in crate::lower) fn note_fn_wrapper(&mut self) {
-        self.facts.fn_wrapper = true;
+        self.facts.fn_wrapper.set();
     }
 
     /// Record that a rest wrapper is made (`Boxing::rest_wrappers`).
     pub(in crate::lower) fn note_rest_wrapper(&mut self) {
-        self.facts.rest_wrapper = true;
+        self.facts.rest_wrapper.set();
     }
 
     /// Record that a function value is tested for a rest wrapper (`Boxing::rest_wrappers`).
     pub(in crate::lower) fn note_rest_unwrap(&mut self) {
-        self.facts.rest_unwrap = true;
+        self.facts.rest_unwrap.set();
     }
 
     /// Record that a member is written through `any`.
     /// A member slot is called in a program sema gave none (`Boxing::any_members`).
     pub(in crate::lower) fn note_any_member_call(&mut self) {
-        self.facts.any_member_call = true;
+        self.facts.any_member_call.set();
     }
 
     pub(in crate::lower) fn note_any_set(&mut self) {
-        self.facts.any_set = true;
+        self.facts.any_set.set();
     }
 
     /// Record that a record view's source is written through its try-write slot.
     pub(in crate::lower) fn note_any_try_set(&mut self) {
-        self.facts.any_try_set = true;
+        self.facts.any_try_set.set();
     }
 
     /// Record that `key in x` is tested on an `any`.
     pub(in crate::lower) fn note_any_has(&mut self) {
-        self.facts.any_has = true;
+        self.facts.any_has.set();
     }
 
     /// Record that an array whose buffer has an owner is made (`addressArrayOwned`).
     pub(in crate::lower) fn note_array_owner(&mut self) {
-        self.facts.array_owners = true;
+        self.facts.array_owners.set();
     }
 
     /// Record that a property of an `any` is deleted.
     pub(in crate::lower) fn note_any_delete(&mut self) {
-        self.facts.any_delete = true;
+        self.facts.any_delete.set();
     }
 
     /// Record that `Object.keys` of an `any` is listed.
     pub(in crate::lower) fn note_any_keys(&mut self) {
-        self.facts.any_keys = true;
+        self.facts.any_keys.set();
     }
 
     /// Record that an `any` is reflected on (velt/reflect).
     pub(in crate::lower) fn note_any_reflect(&mut self) {
-        self.facts.any_reflect = true;
+        self.facts.any_reflect.set();
     }
 
     /// Record that a method named `name` (`""`: any name) is called through `any`.
     pub(in crate::lower) fn note_any_call_key(&mut self, name: &str) {
-        if !self.facts.any_call_keys.contains(name) {
-            self.facts.any_call_keys.insert(name.to_string());
-        }
+        self.facts.any_call_keys.insert_name(name);
     }
 
     /// Record that the program enters an async context, whose frame words have type `frame`
     /// (`Frame | null`).
     pub(in crate::lower) fn note_contexts(&mut self, frame: TyId) {
-        self.facts.contexts = Some(frame);
+        _ = self.facts.contexts.insert(frame);
     }
 
     /// The type of a frame word when the program enters an async context (see
@@ -151,12 +149,12 @@ impl Cx<'_> {
 
     /// Record that an `any` is converted to a number.
     pub(in crate::lower) fn note_any_number(&mut self) {
-        self.facts.any_number = true;
+        self.facts.any_number.set();
     }
 
     /// Record that a value held as `any` is called.
     pub(in crate::lower) fn note_any_apply(&mut self) {
-        self.facts.any_applies = true;
+        self.facts.any_applies.set();
     }
 
     /// Record that code looks for the instantiations of generic class `d` by their tables
@@ -214,7 +212,7 @@ impl Cx<'_> {
     /// its calls alone, which `close_boxing` follows (tuples.rs), and a poll function's state holds
     /// its inputs alone (async_fn/spill).
     pub(in crate::lower) fn sketches(&self) -> bool {
-        self.may_sketch && self.facts.unmet
+        self.may_sketch && self.facts.unmet.peek()
     }
 
     /// Record a borrow of a `value`-typed place reached through a `container`-typed value.

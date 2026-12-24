@@ -23,8 +23,15 @@ impl FnCx<'_, '_> {
         let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
-        let exp =
-            exp.or_else(|| self.differing_branches(then, els, [&when_true, &when_false], span));
+        // An argument whose parameter is a type still being inferred says nothing either.
+        let inferred = exp == Some(self.cx.ty.error);
+        let exp = match exp.is_none() || inferred {
+            true => {
+                (self.differing_branches((then, els), [&when_true, &when_false], span, inferred))
+                    .or(exp)
+            }
+            false => exp,
+        };
         let outer = exp;
         // The branch a condition constant while compiling never takes (`dead_code.rs`).
         let known = crate::body::dead_code::const_bool(cond);
@@ -81,6 +88,10 @@ impl FnCx<'_, '_> {
             && kept_arm(then, plain)
             && kept_arm(els, plain);
         let before = self.narrow_state();
+        // One has fields from a spread that the other's type lacks (`spread_lost.rs`).
+        let mut apart = false;
+        // Two literals were asked for already (`differing_branches`).
+        let ask = open && !(super::is_object_literal(then) && super::is_object_literal(els));
         let (t, f) = if const_arms {
             let hint = self.as_const_literal(then);
             self.kept_arms = Some(super::object_builtins::strip_parens(then).span);
@@ -97,7 +108,12 @@ impl FnCx<'_, '_> {
             let f = branch(self, els, &when_false, exp);
             let after = self.narrow_state();
             self.restore_narrowing(&before);
-            let h = self.second_hint(exp, &f, then);
+            apart = ask && self.branches_apart((then, &when_true), (els, &when_false, f.ty), span);
+            let h = if apart {
+                None
+            } else {
+                self.second_hint(exp, &f, then)
+            };
             let before = self.f32_places(&f);
             let t = self.beside_f32s(&before, |s| branch(s, then, &when_true, h));
             self.meet_narrowing(&after);
@@ -106,10 +122,17 @@ impl FnCx<'_, '_> {
             let t = branch(self, then, &when_true, exp);
             let after = self.narrow_state();
             self.restore_narrowing(&before);
-            let h = self.second_hint(exp, &t, els);
+            apart = ask && self.branches_apart((els, &when_false), (then, &when_true, t.ty), span);
+            let h = if apart {
+                None
+            } else {
+                self.second_hint(exp, &t, els)
+            };
             let before = self.f32_places(&t);
             let f = self.beside_f32s(&before, |s| branch(s, els, &when_false, h));
             self.meet_narrowing(&after);
+            // Each is a member of the union expected.
+            apart |= exp.is_some_and(|e| self.members_apart((e, span), (then, t.ty), (els, f.ty)));
             (t, f)
         };
         // A declaration's `c ? ("a" as const) : ("b" as const)`, and a `const`'s `c ? "a" :
@@ -131,6 +154,9 @@ impl FnCx<'_, '_> {
                 let u = self.cx.union_of(&[t.ty, f.ty], false, span);
                 (self.coerce(t, u), self.coerce(f, u), u)
             }
+            (_, (t, f, None)) if apart && self.both_known(t.ty, f.ty) => {
+                self.union_join(t, f, span)
+            }
             (_, (t, f, None)) => self.unify_branches(t, f, exp),
         };
         // `const name = short ? shorts[key] : key`: a `string` where one is needed.
@@ -143,6 +169,13 @@ impl FnCx<'_, '_> {
             els: Box::new(f),
         };
         self.mk(kind, ty, span)
+    }
+
+    /// Are `a` and `b` two types, each of a value?
+    pub(super) fn both_known(&self, a: TyId, b: TyId) -> bool {
+        let ty = &self.cx.ty;
+        let known = |t: TyId| t != ty.error && t != ty.unit && !ty.is_bottom(t);
+        a != b && known(a) && known(b)
     }
 
     /// Does `h` convert to `t`?
