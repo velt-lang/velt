@@ -1,0 +1,18 @@
+0 7
+1 7
+2 7
+0 1
+1 true false strict
+2 true false strict
+0 2
+1 2
+2 false false loose
+0 2
+1 false true looser
+2 false true looser
+3
+false false jammed
+false true locked
+steady
+false false broken
+true false ended

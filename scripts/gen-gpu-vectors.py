@@ -37,6 +37,29 @@ def comparisons(n, T, number):
     return '\n'.join(out)
 
 
+def by_number(n, T, number):
+    """A part by its number, read and changed."""
+    ps = P[:n]
+    pick = ''.join(f'i < {k + 1} ? this.{p} : ' for k, p in enumerate(ps[:-1])) + f'this.{ps[-1]}'
+
+    def new(k):
+        cond = {0: 'i < 1', n - 1: f'!(i < {k})'}.get(k, f'i >= {k} && i < {k + 1}')
+        return f'{ps[k]}: {cond} ? value : this.{ps[k]}'
+    return f'''  /**
+   * The part with the number `i`: 0 is `x`. Outside the vector it is the nearest one, the first or
+   * the last, on the graphics card as well; `-1` is no way to the last.
+   */
+  component(i: number): {number} {{
+    return {pick};
+  }}
+
+  /** This vector with `value` for the part `component(i)` gives. */
+  withComponent(i: number, value: {number}): {T} {{
+    return {{ {', '.join(new(k) for k in range(n))} }};
+  }}
+'''
+
+
 def ints(n):
     T, ps = f'Vec{n}i', P[:n]
     obj = lambda f: '{ ' + ', '.join(f'{p}: {f(p)}' for p in ps) + ' }'
@@ -95,6 +118,7 @@ export struct {T} {{''')
     return this.max(least).min(most);
   }}
 ''')
+    a(by_number(n, T, 'i32'))
     a(comparisons(n, T, 'i32').rstrip('\n'))
     a('}')
     names = ', '.join(f'`{p}`' for p in ps[:-1]) + f' and `{ps[-1]}`'
@@ -297,6 +321,7 @@ export struct {T} {{''')
     return {obj(lambda p:f'this.{p} ** p.{p}')};
   }}
 ''')
+    a(by_number(n, T, 'f32'))
     a(comparisons(n, T, 'f32').rstrip('\n'))
     a('}\n')
     a({2:'''/** The vector of `x` and `y`, of one number, or of the parts of a `Vec2i`. */
