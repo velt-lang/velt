@@ -47,7 +47,7 @@ impl super::Cx<'_> {
     /// The pairs of `Program::object_views` whose types lowering tells apart, as it names them.
     pub(super) fn object_view_pairs(&mut self) -> Vec<(TyId, TyId)> {
         let hir = self.hir;
-        (hir.object_views.pairs.iter())
+        (hir.object_views().pairs.iter())
             .map(|&(s, t)| (self.canon(s), self.canon(t)))
             .filter(|(s, t)| s != t)
             .collect()
@@ -56,7 +56,7 @@ impl super::Cx<'_> {
     /// Is the conversion of a value written at `span`, in the function being lowered, one of
     /// `Program::object_views`?
     pub(super) fn view_site(&self, span: velt_common::Span) -> bool {
-        let views = &self.hir.object_views;
+        let views = &self.hir.object_views();
         !views.pairs.is_empty()
             && (views.casts.contains(&span)
                 || self.cur_def.is_some_and(|d| views.getters.contains(&d)))
@@ -136,7 +136,8 @@ impl FnLower<'_, '_> {
 
     /// `any_unbox` at a conversion of `Program::object_views`, and of a field read through a view
     /// (whose object's field may be an object of another layout too): an object of a type with
-    /// a pair of `ty` (or its payload) becomes a view of it.
+    /// a pair of `ty` (or its payload) becomes a view of it, unless a member of it is no value of
+    /// `ty`'s literal type for it (`literal_members_fit`): that conversion fails as any other.
     pub(super) fn any_unbox_view(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
         let core = match self.cx.kind(ty) {
             TyKind::Option(inner, _) => inner,
@@ -150,7 +151,19 @@ impl FnLower<'_, '_> {
         let out = Place::local(self.temp(vt));
         let val = Place::local(self.temp(Ty::Ptr));
         let (made, done) = (self.new_block(), self.new_block());
-        self.for_view_sources(p, &sources, |lw| lw.any_view(p, core, &val, made));
+        self.for_view_sources(p, &sources, |lw| {
+            match lw.literal_members_fit(p, &sources, core) {
+                None => lw.any_view(p, core, &val, made),
+                Some(fits) => {
+                    let (view, not) = (lw.new_block(), lw.new_block());
+                    lw.branch(fits, view, not);
+                    lw.switch_to(view);
+                    lw.any_view(p, core, &val, made);
+                    lw.goto(not);
+                    lw.switch_to(not);
+                }
+            }
+        });
         let v = self.any_unbox(p, from, ty);
         if !self.dead() {
             self.assign(out.clone(), Rvalue::Use(v));
@@ -195,7 +208,7 @@ impl FnLower<'_, '_> {
     /// Where the `any` at `p` holds an object of one of `sources`: `yes`, whose current block
     /// then goes on with the others.
     fn for_view_sources(&mut self, p: &Place, sources: &[TyId], yes: impl Fn(&mut Self)) {
-        let Some(imp) = self.cx.hir.any_impl.filter(|_| !sources.is_empty()) else {
+        let Some(imp) = self.cx.hir.any_impl().filter(|_| !sources.is_empty()) else {
             return;
         };
         let (hit, no) = (self.new_block(), self.new_block());
@@ -587,7 +600,7 @@ impl super::Cx<'_> {
         if let Some(f) = self.view_fn {
             return f;
         }
-        let found = self.hir.defs.iter().position(|d| match d {
+        let found = self.hir.all_defs().iter().position(|d| match d {
             hir::Def::Fn(f) => f.name == PROXY_VIEW && f.params.len() == 1,
             _ => false,
         });
@@ -597,8 +610,8 @@ impl super::Cx<'_> {
         // a stub of `Proxy` there). Without it every cast that should make a view would throw
         // `TypeError: the value is not a V`, so the build refuses and is built whole-program
         // (`crate::refusing`).
-        let views = !self.hir.object_views.pairs.is_empty()
-            && (self.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::view_get);
+        let views = !self.hir.object_views().pairs.is_empty()
+            && (self.hir.hooks_demanded()).contains(velt_common::std_hooks::hook_index::view_get);
         if f.is_none() && views {
             crate::refusing::refuse("the `Proxy` class without `[PROXY_VIEW]`");
         }

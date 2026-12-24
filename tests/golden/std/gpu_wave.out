@@ -5,24 +5,25 @@ at 95, 63: -0.000494
 all of it 100.3738
 checksum 1592cc6
 the order matters: false
-fn at_s601nq(wide: i32, high: i32, x: i32, y: i32) -> f32 {
+fn at_1703t3(wide: i32, high: i32, x: i32, y: i32) -> f32 {
   let cx: i32 = select(select(x, wide - 1i, x >= wide), 0i, x < 0i);
   let cy: i32 = select(select(y, high - 1i, y >= high), 0i, y < 0i);
-  return spread_8esxwb_now[cy * wide + cx];
+  return spread_hj3b6x_now[cy * wide + cx];
 }
 
 const PACE_xcq1tb: f32 = 0.25f;
 
 const KEPT_t0sf12: f32 = 0.9980469f;
 
-fn spread_8esxwb(wide: i32, high: i32, i: u32) {
-  let x: i32 = i32(i) % wide;
+fn spread_hj3b6x(wide: i32, high: i32, i: u32) {
+  let t: i32 = i32(i);
+  let x: i32 = select(t - wide * (t / wide), 0i, wide == 0i);
   let y: i32 = i32(i) / wide;
-  let own: f32 = spread_8esxwb_now[i];
-  let beside: f32 = at_s601nq(wide, high, x - 1i, y) + at_s601nq(wide, high, x + 1i, y);
-  let above: f32 = at_s601nq(wide, high, x, y - 1i) + at_s601nq(wide, high, x, y + 1i);
+  let own: f32 = spread_hj3b6x_now[i];
+  let beside: f32 = at_1703t3(wide, high, x - 1i, y) + at_1703t3(wide, high, x + 1i, y);
+  let above: f32 = at_1703t3(wide, high, x, y - 1i) + at_1703t3(wide, high, x, y + 1i);
   let pull: f32 = (beside + above - own * 4.0f) * PACE_xcq1tb;
-  spread_8esxwb_next[i] = own + (own - spread_8esxwb_last[i]) * KEPT_t0sf12 + pull;
+  spread_hj3b6x_next[i] = own + (own - spread_hj3b6x_last[i]) * KEPT_t0sf12 + pull;
 }
 
-{"target":"wgsl","name":"spread","symbol":"spread_8esxwb","params":[{"name":"next","symbol":"spread_8esxwb_next","kind":"buffer","written":true,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"now","symbol":"spread_8esxwb_now","kind":"buffer","written":false,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"last","symbol":"spread_8esxwb_last","kind":"buffer","written":false,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"wide","symbol":"wide","kind":"value","written":false,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"high","symbol":"high","kind":"value","written":false,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"result":null,"items":[{"name":"at","symbol":"at_s601nq","text":"fn at_s601nq(wide: i32, high: i32, x: i32, y: i32) -> f32 {\n  let cx: i32 = select(select(x, wide - 1i, x >= wide), 0i, x < 0i);\n  let cy: i32 = select(select(y, high - 1i, y >= high), 0i, y < 0i);\n  return spread_8esxwb_now[cy * wide + cx];\n}\n","file":"gpu_wave.velt","lines":[10,11,12,13,10]},{"name":"PACE","symbol":"PACE_xcq1tb","text":"const PACE_xcq1tb: f32 = 0.25f;\n","file":"gpu_wave.velt","lines":[6]},{"name":"KEPT","symbol":"KEPT_t0sf12","text":"const KEPT_t0sf12: f32 = 0.9980469f;\n","file":"gpu_wave.velt","lines":[7]},{"name":"spread","symbol":"spread_8esxwb","text":"fn spread_8esxwb(wide: i32, high: i32, i: u32) {\n  let x: i32 = i32(i) % wide;\n  let y: i32 = i32(i) / wide;\n  let own: f32 = spread_8esxwb_now[i];\n  let beside: f32 = at_s601nq(wide, high, x - 1i, y) + at_s601nq(wide, high, x + 1i, y);\n  let above: f32 = at_s601nq(wide, high, x, y - 1i) + at_s601nq(wide, high, x, y + 1i);\n  let pull: f32 = (beside + above - own * 4.0f) * PACE_xcq1tb;\n  spread_8esxwb_next[i] = own + (own - spread_8esxwb_last[i]) * KEPT_t0sf12 + pull;\n}\n","file":"gpu_wave.velt","lines":[16,25,26,27,28,29,30,31,16]}]}
+{"target":"wgsl","name":"spread","symbol":"spread_hj3b6x","params":[{"name":"next","symbol":"spread_hj3b6x_next","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"now","symbol":"spread_hj3b6x_now","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"last","symbol":"spread_hj3b6x_last","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"wide","symbol":"wide","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"high","symbol":"high","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"at","symbol":"at_1703t3","text":"fn at_1703t3(wide: i32, high: i32, x: i32, y: i32) -> f32 {\n  let cx: i32 = select(select(x, wide - 1i, x >= wide), 0i, x < 0i);\n  let cy: i32 = select(select(y, high - 1i, y >= high), 0i, y < 0i);\n  return spread_hj3b6x_now[cy * wide + cx];\n}\n","file":"gpu_wave.velt","lines":[10,11,12,13,10]},{"name":"PACE","symbol":"PACE_xcq1tb","text":"const PACE_xcq1tb: f32 = 0.25f;\n","file":"gpu_wave.velt","lines":[6]},{"name":"KEPT","symbol":"KEPT_t0sf12","text":"const KEPT_t0sf12: f32 = 0.9980469f;\n","file":"gpu_wave.velt","lines":[7]},{"name":"spread","symbol":"spread_hj3b6x","text":"fn spread_hj3b6x(wide: i32, high: i32, i: u32) {\n  let t: i32 = i32(i);\n  let x: i32 = select(t - wide * (t / wide), 0i, wide == 0i);\n  let y: i32 = i32(i) / wide;\n  let own: f32 = spread_hj3b6x_now[i];\n  let beside: f32 = at_1703t3(wide, high, x - 1i, y) + at_1703t3(wide, high, x + 1i, y);\n  let above: f32 = at_1703t3(wide, high, x, y - 1i) + at_1703t3(wide, high, x, y + 1i);\n  let pull: f32 = (beside + above - own * 4.0f) * PACE_xcq1tb;\n  spread_hj3b6x_next[i] = own + (own - spread_hj3b6x_last[i]) * KEPT_t0sf12 + pull;\n}\n","file":"gpu_wave.velt","lines":[16,25,25,26,27,28,29,30,31,16]}]}
