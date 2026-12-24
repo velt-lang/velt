@@ -125,25 +125,31 @@ For a specifier that isn't relative or a `#name`, in every source file type, aft
    first segments. The rest of the specifier is a module below that package's `src/`; no rest is
    `src/lib`. A transitive dependency is never found this way. The longest match is final: when that
    package has no such module, that is the error, and neither a shorter name nor npm is tried.
-3. **npm**, as "npm packages" below says.
+3. **npm**, as "npm packages" below says; never for `velt/…`.
 4. Otherwise one error for both: no dependency and no npm package provides it. When the specifier is
    an official package's name or below it, the error says "`velt/net/http/server` is a separate
    package: run `velt add velt/net/http/server`".
 
-When a dependency is chosen and an npm package would have resolved the same specifier, the dependency
-wins, with one warning per package and name (#2619).
+When a dependency is chosen in the program's own modules and another npm package has the same module,
+the dependency wins, with one warning per dependency (#2619). A dependency whose own directory has a
+`package.json` too is no other package.
+
+`vpm::PackageGraph::declared` finds the dependency, for a build and the editor alike
+(`velt_loader`'s `packages::classify`). The modules of a package are told by its name
+(`SourceModule::package`), never by the first part of their path: `velt/web` and `velt/db/sqlite` are
+two packages.
 
 ### Clashes
 - **A package and a module of another.** `acme` clashes with `acme/auth` when `acme` has a source file
   `src/auth.*` or one anywhere below `src/auth/`; the same for any two names where one continues the
-  other. The loader checks every pair in the program's graph, whoever depends on them, and refuses
-  the program, naming both packages and the file. The root package is left out: nothing imports an
-  application by its name.
+  other. Test files don't count, as no other package can import them. The loader refuses an import of
+  either package when both are in the program's graph, whoever depends on them, naming both and the
+  file. The root package is left out: nothing imports an application by its name.
 - A registry refuses to publish either side of such a pair. It compares the version being published
   with the newest version of the other that isn't yanked, so a package can move a module out into a
   package of its own: publish the version without the module first. It takes the module paths from
   the uploaded archive, and keeps them where it likes; the index doesn't carry them.
-- **A package and std.** No package has the path of a std module, or a path with std modules below it
+- **A package and std.** An import of such a package is refused. No package has the path of a std module, or a path with std modules below it
   (`velt/net` can't be a package; `velt/net/http/server` can, below `velt/net/http`). Std never gains a
   module below an official package's name without taking over the whole package.
 
@@ -502,8 +508,8 @@ package directory inside it, which the record would still vouch for.
 - `name` (`vpm::manifest::is_valid_package_name`): see "Package names". No segment has `__` or `.`,
   so a C library's file name `velt_c_<package>__<library>` says where the package's name ends, and
   `rt`, `sig` and `native` are ordinary names.
-- `import ... from "json"` / `"json/sub"` resolve through `dependencies`; `"velt/x"` and `"./x"`
-  never do.
+- `import ... from "json"` / `"json/sub"` resolve through `dependencies` ("Which package an import
+  names"); `"./x"` never does.
 - `paths`: a bare specifier matching a pattern resolves to the target, relative to the package
   root, before `dependencies` are consulted (`"velt/x"` and `"./x"` are never aliased). A
   pattern has at most one `*`, at its end, and so has its target (both or neither); the longest
