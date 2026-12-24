@@ -34,6 +34,7 @@ export {
   isSafePath,
   LEGACY_MANIFEST_FILE,
   MANIFEST_FILE,
+  NATIVE_LIBRARIES_FILE,
   OLD_MANIFEST_FILE,
   packArchive,
   readArchive,
@@ -49,6 +50,8 @@ export { HostConfig } from "./manifest/host_config";
 export { LintConfig } from "./manifest/lint_config";
 export { Manifest } from "./manifest/manifest";
 export { hasSources, NativeConfig } from "./manifest/native_config";
+export { prebuiltFile, prebuiltUrl, prebuiltUrlProblem } from "./manifest/prebuilt_url";
+export { librariesOf, nativeLibrariesJson, parseNativeLibraries } from "./native/native_libraries";
 export { checkPrefix, escaped, gitIdentity, prefixMatches } from "./manifest/source_url";
 export {
   archiveUrlProblem,
@@ -108,7 +111,7 @@ export { tokens } from "./manifest/lexer";
 export { Token, TokenKind } from "./manifest/token";
 // For a server that answers requests of its own beside `Registry`'s (`registry-server`'s native
 // libraries), with the same callers, refusals and upload limits.
-export { isRegistryUrl, NATIVE_TARGETS } from "./manifest/checks";
+export { checkNativeTarget, isRegistryUrl, NATIVE_TARGETS } from "./manifest/checks";
 export { authorize, ownerOf, writer } from "./server/access";
 export {
   archive as archiveAnswer,

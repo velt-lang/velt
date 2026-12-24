@@ -1,0 +1,297 @@
+// Prebuilt libraries in the release of a package's author (`native.prebuilt`, #2473): published with
+// their checksums, downloaded from there, and never replaced by another file.
+
+import { existsSync, readFileSync, rmSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { removeEnv, setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { ArchiveEntry, contentChecksum, packArchive, Version } from "registry-core";
+import { packageChecksum } from "../../src/cache/contents";
+import { downloadLibrary } from "../../src/cache/fetch";
+import { Unavailable } from "../../src/cache/unavailable";
+import { FetchedTree, Installed, InstallOptions } from "../../src/install/installed";
+import { libraryFiles } from "../../src/native/native_meta";
+import { addNative, publish } from "../../src/registry/publish";
+import { bundle, LINUX, MAC, placed, WINDOWS } from "../native/_bundles";
+import { fails } from "../registry/_packages";
+import { FileServer } from "../url/_files";
+import { packageOf, PLAIN, World } from "./_world";
+
+const VAR: string = "VELT_NATIVE_FROM_SOURCE";
+const FOR_LINUX: InstallOptions = { ...PLAIN, target: LINUX };
+const FOR_WINDOWS: InstallOptions = { ...PLAIN, target: WINDOWS };
+
+/** A server with `db` 1.0.0's libraries for Linux and macOS, a registry with `db`, and an app. */
+class Release {
+  readonly w: World;
+  readonly server: FileServer;
+
+  private constructor(w: World, server: FileServer) {
+    this.w = w;
+    this.server = server;
+  }
+
+  static async make(source: string = `sources: ["native/db.c"]`): Promise<Release, Error> {
+    removeEnv(VAR);
+    const r = new Release(new World(), await FileServer.start());
+    r.has(LINUX, bundle(LINUX, "linux v1"));
+    r.has(MAC, bundle(MAC, "mac v1"));
+    await r.w.publish("db", "1.0.0", r.fields(source), "export {};\n");
+    r.w.depends(`db: "1.0"`, `allowNative: ["db"]`);
+    return r;
+  }
+
+  fields(source: string = `sources: ["native/db.c"]`): string {
+    return `native: { targets: ["${LINUX}", "${MAC}"], prebuilt: { url: "${this.server.origin}/v{version}/db-{triple}.bundle" }, c: { db: { ${source}, unchecked: true } } }`;
+  }
+
+  path(target: string): string {
+    return `/v1.0.0/db-${target}.bundle`;
+  }
+
+  /** The release has `entries` for `target`. */
+  has(target: string, entries: ArchiveEntry[]): void {
+    this.server.put(this.path(target), { body: packArchive(entries) });
+  }
+
+  get cached(): string {
+    return this.w.loc.cachedNative("db", Version.parse("1.0.0"), LINUX);
+  }
+}
+
+function shared(installed: Installed): string {
+  const dir = packageOf(installed, "db").prebuilt ?? "none";
+  return readFileSync(join(dir, libraryFiles("db", "db", LINUX).shared));
+}
+
+describe("publishing", () => {
+  it("puts the checksums of the release's files into the package", async () => {
+    const r = await Release.make();
+    const published = join(r.w.loc.registry, "db/1.0.0");
+    const sums = readFileSync(join(published, "native-libraries.json"));
+    expect(sums).toContain(`"checksum": "${contentChecksum(bundle(LINUX, "linux v1"))}"`);
+    expect(sums).toContain(`"checksum": "${contentChecksum(bundle(MAC, "mac v1"))}"`);
+    // Not into the author's directory, nor does one there count.
+    const dir = join(r.w.root, "published/db-1.0.0");
+    expect(existsSync(join(dir, "native-libraries.json"))).toBe(false);
+    writeFileSync(join(dir, "native-libraries.json"), "stale");
+    const text = readFileSync(join(dir, "package.velt"));
+    writeFileSync(join(dir, "package.velt"), text.replace(`"1.0.0"`, `"1.0.1"`));
+    // The files of 1.0.0 are not 1.0.1's.
+    r.server.put(`/v1.0.1/db-${LINUX}.bundle`, { body: packArchive(bundle(LINUX, "linux v1")) });
+    expect(await fails(() => publish(dir, r.w.loc))).toContain("not of `db 1.0.1`");
+    expect(existsSync(join(r.w.loc.registry, "db/1.0.1"))).toBe(false);
+    r.server.close();
+  });
+
+  it("needs every file in the release first", async () => {
+    const r = await Release.make();
+    const wanted = r.fields().replace(`"${MAC}"`, `"${MAC}", "${WINDOWS}"`);
+    const error = await fails(() => r.w.publish("db", "1.0.0", wanted.replace("db-", "x-")));
+    expect(error).toContain("already published");
+    const other = await fails(() => r.w.publish("dc", "1.0.0", wanted.replace("db-", "x-")));
+    expect(other).toContain(`/v1.0.0/x-${LINUX}.bundle doesn't exist (HTTP 404)`);
+    expect(other).toContain(`velt native build --target ${LINUX} --archive <dir>`);
+    expect(existsSync(join(r.w.loc.registry, "dc"))).toBe(false);
+    const dir = join(r.w.root, "published/db-1.0.0");
+    const extra = new Map([[LINUX, placed(bundle(LINUX, "linux v1"))]]);
+    expect(await fails(() => addNative(dir, r.w.loc, extra))).toContain("in its release");
+    r.server.close();
+  });
+});
+
+describe("publishing with the libraries that were built", () => {
+  it("compares them with the release's", async () => {
+    const r = await Release.make();
+    const dir = join(r.w.root, "published/db-1.0.0");
+    rmSync(join(r.w.loc.registry, "db"), { recursive: true });
+    const other = new Map([[LINUX, placed(bundle(LINUX, "another"))]]);
+    expect(await fails(() => publish(dir, r.w.loc, other))).toContain(
+      `the release's library for ${LINUX} is not the one built here`,
+    );
+    expect(existsSync(join(r.w.loc.registry, "db/index.json"))).toBe(false);
+    const same = new Map([[LINUX, placed(bundle(LINUX, "linux v1"))]]);
+    expect((await publish(dir, r.w.loc, same)).native.size).toBe(0);
+    r.server.close();
+  });
+});
+
+describe("a library in the release", () => {
+  it("is downloaded once, and checked", async () => {
+    const r = await Release.make();
+    const asked = r.server.heads.length;
+    const installed = await r.w.install(FOR_LINUX);
+    expect(shared(installed)).toBe("linux v1");
+    expect(r.server.paths.slice(asked)).toEqual([r.path(LINUX)]);
+    const tree = installed.trees.find((t: FetchedTree): bool => t.kind == "native");
+    expect(tree?.checksum).toBe(contentChecksum(bundle(LINUX, "linux v1")));
+    // The package's checksum covers it: the lockfile needs nothing more.
+    expect(r.w.lock.get("db")?.native.size).toBe(0);
+    r.server.close();
+    // From the cache, with no network; a changed cache is noticed.
+    expect(shared(await r.w.install({ ...FOR_LINUX, locked: true }))).toBe("linux v1");
+    writeFileSync(join(r.cached, libraryFiles("db", "db", LINUX).shared), "evil");
+    expect(await r.w.error(FOR_LINUX)).toContain("cannot download");
+  });
+
+  it("that is another file stops the install, and nothing is built instead", async () => {
+    const r = await Release.make();
+    r.has(LINUX, bundle(LINUX, "evil"));
+    for (const setting of ["", "1"]) {
+      setEnv(VAR, setting);
+      const error = await r.w.error(FOR_LINUX);
+      expect(error).toContain(`checksum mismatch for the ${LINUX} native library of \`db\` 1.0.0`);
+      expect(error).toContain("it isn't the file `db` 1.0.0 was published with");
+      expect(existsSync(r.cached)).toBe(false);
+    }
+    removeEnv(VAR);
+    r.server.close();
+  });
+
+  it("that is gone is an error, or built when the user says so", async () => {
+    const r = await Release.make();
+    r.server.put(r.path(LINUX), { to: "/nowhere" });
+    const error = await r.w.error(FOR_LINUX);
+    expect(error).toContain("doesn't exist (HTTP 404)");
+    expect(error).toContain(`set ${VAR}=1 to build it here`);
+    setEnv(VAR, "1");
+    const installed = await r.w.install(FOR_LINUX);
+    const db = packageOf(installed, "db");
+    expect(installed.warnings.join("\n")).toContain("so its native library is built here");
+    expect(db.prebuilt).toBe(null);
+    expect(db.fromSource ?? "").toContain(`${LINUX}-source`);
+    removeEnv(VAR);
+    r.server.close();
+  });
+
+  it("isn't asked for over plain http for a package from another machine", async () => {
+    const r = await Release.make();
+    await r.w.install();
+    r.w.loc.remote = "https://registry.example";
+    expect(await r.w.error({ ...FOR_LINUX, locked: true })).toContain("refusing plain http://");
+    r.server.close();
+  });
+
+  it("is asked for only once allowNative names the package", async () => {
+    const r = await Release.make();
+    r.w.depends(`db: "1.0"`);
+    const asked = r.server.heads.length;
+    expect(await r.w.error(FOR_LINUX)).toContain("allowNative");
+    expect(await r.w.error(FOR_WINDOWS)).toContain("allowNative");
+    expect(r.server.heads.length).toBe(asked);
+    r.server.close();
+  });
+});
+
+describe("what a registry says", () => {
+  it("doesn't count for a package whose release has the libraries", async () => {
+    const r = await Release.make();
+    const index = join(r.w.loc.registry, "db/index.json");
+    const text = readFileSync(index);
+    const sum = `sha256:${"0".repeat(64)}`;
+    const more = `"checksum": `;
+    expect(text.split(more).length).toBe(2);
+    writeFileSync(
+      index,
+      text.replace(
+        more,
+        `"native_abi": 3,\n      "native": { "${LINUX}": "${sum}", "${WINDOWS}": "${sum}" },\n      ${more}`,
+      ),
+    );
+    expect(shared(await r.w.install(FOR_LINUX))).toBe("linux v1");
+    const windows = packageOf(await r.w.install(FOR_WINDOWS), "db");
+    expect(windows.fromSource ?? "").toContain(`${WINDOWS}-source`);
+    r.server.close();
+  });
+});
+
+describe("a target the package has no library for", () => {
+  it("is built from C sources, unless the user says never", async () => {
+    const r = await Release.make();
+    const db = packageOf(await r.w.install(FOR_WINDOWS), "db");
+    expect(db.fromSource ?? "").toContain(`${WINDOWS}-source`);
+    setEnv(VAR, "0");
+    expect(await r.w.error(FOR_WINDOWS)).toContain(`${VAR}=0 says that none is built here`);
+    expect(shared(await r.w.install(FOR_LINUX))).toBe("linux v1");
+    removeEnv(VAR);
+    r.server.close();
+  });
+
+  it("isn't one because the package names a target velt doesn't know", async () => {
+    const r = await Release.make();
+    // As a newer velt would publish it, with a library for a target of its own.
+    const musl = "x86_64-unknown-linux-musl";
+    const published = join(r.w.loc.registry, "db/1.0.0");
+    const manifest = readFileSync(join(published, "package.velt"));
+    writeFileSync(
+      join(published, "package.velt"),
+      manifest
+        .replace(`"${MAC}"`, `"${MAC}", "${musl}"`)
+        .replace("prebuilt: {", `prebuilt: { sums: "x",`),
+    );
+    const sums = readFileSync(join(published, "native-libraries.json"));
+    const was = packageChecksum(published);
+    const index = join(r.w.loc.registry, "db/index.json");
+    const entry = readFileSync(index);
+    const pinned = entry.slice(entry.indexOf("sha256:"), entry.indexOf("sha256:") + 71);
+    writeFileSync(index, entry.replace(pinned, was));
+    // Listed without a checksum: an error, not "no library for it".
+    expect(await r.w.error(FOR_LINUX)).toContain("native-libraries.json has libraries for");
+    const zero = `sha256:${"0".repeat(64)}`;
+    writeFileSync(
+      join(published, "native-libraries.json"),
+      sums.replace(`"libraries": {`, `"libraries": { "${musl}": { "checksum": "${zero}" },`),
+    );
+    writeFileSync(index, entry.replace(pinned, packageChecksum(published)));
+    expect(shared(await r.w.install(FOR_LINUX))).toBe("linux v1");
+    // One's own package may not name it.
+    const dir = join(r.w.root, "published/db-1.0.0");
+    const own = readFileSync(join(dir, "package.velt"));
+    writeFileSync(join(dir, "package.velt"), own.replace(MAC, musl));
+    expect(await fails(() => publish(dir, r.w.loc))).toContain(
+      `target \`${musl}\` is not supported`,
+    );
+    r.server.close();
+  });
+
+  it("is an error when the variable isn't one of its settings", async () => {
+    const r = await Release.make();
+    setEnv(VAR, "true");
+    expect(await r.w.error(FOR_WINDOWS)).toContain(`${VAR} is \`true\``);
+    removeEnv(VAR);
+    r.server.close();
+  });
+
+  it("is built from a Rust crate only when the user says so", async () => {
+    const r = await Release.make(`crate: "native/db"`);
+    expect(await r.w.error(FOR_WINDOWS)).toContain(`Set ${VAR}=1 to build its Rust crate here`);
+    setEnv(VAR, "1");
+    expect(packageOf(await r.w.install(FOR_WINDOWS), "db").fromSource ?? "").toContain(WINDOWS);
+    removeEnv(VAR);
+    r.server.close();
+  });
+});
+
+describe("downloading a library", () => {
+  it("tells a file that is too large from one that can't be had", async () => {
+    const server = await FileServer.start();
+    const url = server.put("/a", { body: [1, 2, 3, 4, 5, 6, 7, 8] });
+    const kind = async (address: string, max: i64): Promise<string> => {
+      try {
+        await downloadLibrary(address, max);
+        return "downloaded";
+      } catch (e) {
+        return e instanceof Unavailable ? "unavailable" : "wrong";
+      }
+    };
+    expect(await kind(url, 8)).toBe("downloaded");
+    expect(await kind(url, 7)).toBe("wrong");
+    expect(await kind(`${url}/no`, 8)).toBe("unavailable");
+    // A signed address is nobody's to read in a message.
+    server.put("/signed", { to: "http://other.example/f?sig=secret" });
+    const error = await fails(() => downloadLibrary(`${server.origin}/signed`));
+    expect(error).toContain("http://other.example/f");
+    expect(error).not.toContain("secret");
+    server.close();
+  });
+});

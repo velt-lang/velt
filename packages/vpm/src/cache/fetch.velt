@@ -6,10 +6,12 @@
 import { ArchiveEntry, isValidDependencyName, readPackageArchive, Version } from "registry-core";
 import { isDirectory } from "../files/kind";
 import { placeFiles } from "../files/place";
-import { openBundleArchive, readBundle } from "../native/bundle";
+import { BundleId, openBundleArchive, readBundle } from "../native/bundle";
 import { Locations } from "../registry/locations";
 import { RemoteRegistry } from "../registry/remote_registry";
+import { download, TooLarge } from "../url/download";
 import { VpmError } from "../vpm_error";
+import { Unavailable } from "./unavailable";
 import { checksumOf, listFiles, packageChecksum, readFiles } from "./contents";
 
 /** Whether the directory `dir` holds a package that hashes to `checksum`. */
@@ -114,6 +116,50 @@ export async function fetchNative(
         `checksum mismatch for ${what}: expected ${checksum}, the registry's hashes to ${actual}`,
       );
     }
+  }
+  placeFiles(entries, dir);
+  return dir;
+}
+
+/** The largest library a release may have. */
+const MAX_LIBRARY: i64 = 256 * 1024 * 1024;
+
+/** The file at `url` of a package's release. */
+export async function downloadLibrary(
+  url: string,
+  max: i64 = MAX_LIBRARY,
+): Promise<u8[]> throws VpmError | Unavailable {
+  try {
+    return await download(url, max);
+  } catch (e) {
+    throw e instanceof TooLarge ? e : new Unavailable(e.message);
+  }
+}
+
+/**
+ * The cache's directory of the prebuilt libraries of `id`, whose files hash to `checksum`
+ * (`native-libraries.json`'s, in the package): the one there, else it is downloaded from `url`, in the
+ * release of the package's author. Throws `Unavailable` when it can't be downloaded.
+ */
+export async function fetchPrebuilt(
+  loc: Locations,
+  id: BundleId,
+  version: Version,
+  url: string,
+  checksum: string,
+): Promise<string> throws VpmError | Unavailable {
+  const dir = loc.cachedNative(id.name, version, id.target);
+  if (holdsBundle(dir, checksum)) {
+    return dir;
+  }
+  const archive = await downloadLibrary(url);
+  let entries: ArchiveEntry[];
+  try {
+    entries = openBundleArchive(archive, checksum, id, url);
+  } catch (e) {
+    throw new VpmError(
+      `${e.message}\nit isn't the file \`${id.name}\` ${id.version} was published with, so it isn't used: tell the package's author`,
+    );
   }
   placeFiles(entries, dir);
   return dir;

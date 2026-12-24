@@ -23,6 +23,7 @@ fn the_key_covers_what_a_library_is_built_from() {
             out: Path::new("unused"),
             origin: NativeOrigin::BuiltFromSource,
             velt_h: None,
+            compiling: &|| {},
         })
         .unwrap()
     };
@@ -104,6 +105,7 @@ fn the_key_covers_the_target_s_platforms() {
             out: Path::new("unused"),
             origin: NativeOrigin::BuiltFromSource,
             velt_h: None,
+            compiling: &|| {},
         };
         key(&req).unwrap()
     };
@@ -355,6 +357,7 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
             out: Path::new("unused"),
             origin: NativeOrigin::BuiltFromSource,
             velt_h,
+            compiling: &|| {},
         })
         .unwrap()
     };
