@@ -15,6 +15,7 @@ import { isAuthorityByte, isTchar } from "../fields";
 import { BODY_BUFFERED, BODY_CHUNKED, BODY_LENGTH, BODY_NONE, Head } from "./head";
 import { setBytes } from "../bytes";
 import { hostRunEnd, wordEnd } from "./byte_runs";
+import { authorityEnd, authorityStart, hasPort } from "./target_form";
 
 const CR: u8 = 13;
 const LF: u8 = 10;
@@ -88,6 +89,7 @@ export class HeadParser {
   private space: u8x16 = u8x16.splat(SP);
   private del: u8x16 = u8x16.splat(DEL);
   private question: u8x16 = u8x16.splat(63);
+  private hash: u8x16 = u8x16.splat(35);
   private chunked: u8x16 = nameVector("chunked");
 
   constructor(maxBody: i64, maxHeaders: i64, classes: shared<u8[]>) {
@@ -117,12 +119,12 @@ export class HeadParser {
     }
     p++;
     req.targetStart = p;
-    // Visible characters (and bytes past ASCII): it ends at the first control, space or DEL,
-    // 16 bytes at a time; the path at the first `?` before that.
+    // Visible ASCII: it ends at the first other byte or `#` (a target has no fragment), 16 bytes
+    // at a time; the path at the first `?` before that.
     req.pathEnd = -1;
     while (true) {
       const v = u8x16.load(b, p as usize);
-      const stop = v.le(this.space).or(v.eq(this.del));
+      const stop = v.le(this.space).or(v.ge(this.del)).or(v.eq(this.hash));
       const query = v.eq(this.question);
       if (req.pathEnd < 0 && query.any()) {
         const q = query.first() as i64;
@@ -143,6 +145,24 @@ export class HeadParser {
     if (req.targetEnd == req.targetStart || b[p] != SP) {
       throw new BadRequest(400);
     }
+    // A path, or one of the other forms (http1/target_form.velt), which may name the host.
+    req.pathStart = req.targetStart;
+    let hostStart: i64 = -1;
+    let hostEnd: i64 = -1;
+    // `C`: CONNECT, which has no path.
+    if (b[req.targetStart] != 47 || b[req.methodStart] == 67) {
+      hostStart = authorityStart(req);
+      if (hostStart >= 0) {
+        hostEnd = authorityEnd(b, hostStart, req.targetEnd);
+        if (hostStart > req.targetStart) {
+          req.pathStart = hostEnd;
+        } else if (hostEnd != req.targetEnd || !hasPort(b, hostStart, hostEnd)) {
+          throw new BadRequest(400);
+        }
+      }
+    }
+    req.hostStart = hostStart;
+    req.hostEnd = hostEnd;
     p++;
     // Exactly `HTTP/1.0` or `HTTP/1.1`.
     if (
@@ -233,6 +253,12 @@ export class HeadParser {
             throw new BadRequest(400);
           }
           i = hostRunEnd(b, i + 1, valueEnd);
+        }
+        if (hostStart >= 0) {
+          // The target names the host: it takes the header's place (RFC 9112 §3.2.2).
+          const n = req.heads.length as i64;
+          req.heads[n - 2] = hostStart;
+          req.heads[n - 1] = hostEnd;
         }
       } else if (len == 14 && this.nameIs(b, nameStart, len, this.contentLength)) {
         // Two of them, even equal, are refused: a proxy may have used the other (§6.3).
@@ -331,7 +357,10 @@ export class HeadParser {
   /// `te` (`TE_*` bits) after the codings of a Transfer-Encoding value, in order: `chunked`
   /// twice is refused.
   private transferCodings(b: u8[], start: i64, end: i64, te: i64): i64 {
-    // A header without codings still counts: it is refused for not ending in `chunked`.
+    // An empty one names no coding: other readers may take it for the only one, or for none.
+    if (start == end) {
+      throw new BadRequest(400);
+    }
     let state = te | TE_SEEN;
     let at = start;
     while (at < end) {
@@ -339,6 +368,10 @@ export class HeadParser {
       const s = this.elementStart;
       const n = this.elementEnd - s;
       if (n == 0) {
+        // `chunked,` is a list, but one other readers may not find `chunked` last in.
+        if ((state & TE_LAST_CHUNKED) != 0) {
+          throw new BadRequest(400);
+        }
         continue;
       }
       if (n == 7 && this.nameIs(b, s, n, this.chunked)) {

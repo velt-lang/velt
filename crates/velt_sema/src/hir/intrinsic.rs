@@ -644,7 +644,7 @@ pub enum Intrinsic {
     /// `TypeError` naming the expected and found types. `T`: a concrete type, a class or subclass,
     /// `U | null` (`null`, `undefined` give `null`), `any` or `unknown`. An optional literal `text:
     /// string` starts the `TypeError` (`TypeError: <text>: …`; hir_encodings.md "any and unknown").
-    /// A literal `true` in its place instead (std's `anyToKept`, #5420): a number converted to an
+    /// A `bool` in its place instead (std's `anyToKept`, #5420), where true: a number converted to an
     /// integer type is kept or stops as a write through `any` keeps it (`TypeError: the number
     /// written through `any` doesn't fit the type <t>`), not cut to an integer (`-0` is 0, as
     /// for any argument). Additive.

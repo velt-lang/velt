@@ -1,0 +1,25 @@
+gpu_members_refused.velt:19:12: error: `changed` reads a field of `CHANGED`, an object that may change: this can't run on the graphics card
+  gpu_members_refused.velt:4:7: it holds an array, or the program does more with it than read its fields
+  = note: make `CHANGED` a `struct`, or its field a constant
+  = note: `changed` is marked `@gpu`
+
+gpu_members_refused.velt:26:12: error: `passed` reads a field of `PASSED`, an object that may change: this can't run on the graphics card
+  gpu_members_refused.velt:5:7: it holds an array, or the program does more with it than read its fields
+  = note: make `PASSED` a `struct`, or its field a constant
+  = note: `passed` is marked `@gpu`
+
+gpu_members_refused.velt:33:11: error: `wide` has a `number` in `half`, which is an `f64`: this can't run on the graphics card
+  = note: write `const half: f32 = …`
+  = note: `wide` is marked `@gpu`
+
+gpu_members_refused.velt:34:12: error: `wide` uses an `f64`: this can't run on the graphics card
+  = note: a graphics card has `f32`: a `number` is an `f64`, `x as f32` converts it
+  = note: `wide` is marked `@gpu`
+
+gpu_members_refused.velt:35:12: error: `wide` reads a field of `HALF`, an object that may change: this can't run on the graphics card
+  gpu_members_refused.velt:6:7: it holds an array, or the program does more with it than read its fields
+  = note: make `HALF` a `struct`, or its field a constant
+  = note: `wide` is marked `@gpu`
+
+gpu_members_refused.velt:42:15: error: `named` uses a value of type `Name`: this can't run on the graphics card
+  = note: `named` is marked `@gpu`

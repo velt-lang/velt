@@ -13,15 +13,30 @@ import {
   cycleUnhold,
   cycleUntrack,
 } from "velt/lang/hooks/cycles";
-import { RC_FROZEN, RC_IMMORTAL, ld, ld64, st64 } from "velt/lang/hooks/weak_mem";
+import { alloc, free, ld, ld64, st64 } from "velt/lang/hooks/weak_mem";
+import {
+  CH_BIAS,
+  CH_SLOTS,
+  REFS_LIVE,
+  fillCounted,
+  giveChunk,
+  lessRef,
+  numberOf,
+  putNumber,
+  setOfSlot,
+  setSlotRefs,
+  slotAt,
+  slotDesc,
+  slotObject,
+  slotRefs,
+  takeChunk,
+} from "velt/lang/hooks/cycles_slots";
 import {
   FIRST_THRESHOLD,
   SLOT,
-  S_OBJ,
-  S_SET,
-  TS_NEW,
   TS_THRESHOLD,
   dropSet,
+  joins,
   newSet,
   ownSet,
   trackedCount,
@@ -32,8 +47,6 @@ import {
   count,
   disposed,
   disposing,
-  field,
-  freeObj,
   isTracked,
   live,
   newObj,
@@ -50,13 +63,6 @@ function pair(): usize[] {
   const b = newObj(retain(a), 0, 0);
   setField(a, 0, retain(b));
   return [a, b];
-}
-
-/** The test's own end for blocks the collector keeps by design (marked): each block freed. */
-function freeKept(objs: usize[]): void {
-  for (const o of objs) {
-    freeObj(o as u64);
-  }
 }
 
 /** A cycle made and dropped in a task of its own: its set holds it until the task ends. */
@@ -111,6 +117,128 @@ describe("the cycle collector", () => {
     expect(trackedCount(set) - n).toBe(0);
   });
 
+  it("keeps an object's count and its slot's number apart in the count word", () => {
+    setUp();
+    const o = newObj(0, 0, 0);
+    expect(count(o)).toBe(1);
+    for (let i = 0; i < 100; i++) {
+      retain(o);
+    }
+    release(o);
+    expect(isTracked(o)).toBe(true);
+    expect(count(o)).toBe(100);
+    const at = trackedAt(o);
+    expect(slotAt(numberOf(o))).toBe(at);
+    retain(o);
+    expect(count(o)).toBe(101);
+    expect(trackedAt(o)).toBe(at);
+    cycleUntrack(o);
+    expect(isTracked(o)).toBe(false);
+    expect(count(o)).toBe(101);
+    // Released to a count of 1 it is in a set again, and its last release still frees it.
+    for (let i = 0; i < 100; i++) {
+      release(o);
+    }
+    expect(isTracked(o)).toBe(true);
+    expect(count(o)).toBe(1);
+    const before = live();
+    release(o);
+    expect(live() - before).toBe(-1);
+    expect(slotObject(at)).toBe(0);
+  });
+
+  it("gives the slots of a dropped set to the next one", () => {
+    setUp();
+    const own = ownerSet();
+    const track = (n: i32): usize[] => {
+      const objs: usize[] = [];
+      for (let i = 0; i < n; i++) {
+        const o = newObj(0, 0, 0);
+        retain(o);
+        release(o);
+        objs.push(o);
+      }
+      return objs;
+    };
+    // Enough for the thread's pool of chunks to be full and the process's list used.
+    let most: usize = 0;
+    for (let round = 0; round < 4; round++) {
+      const set = newSet();
+      setOwnerSet(set);
+      const objs = track(50_000);
+      let top: usize = 0;
+      for (const o of objs) {
+        expect(slotObject(trackedAt(o)) === o).toBe(true);
+        top = numberOf(o) > top ? numberOf(o) : top;
+        release(o);
+      }
+      if (round === 0) {
+        most = top;
+      }
+      expect(top <= most * 2).toBe(true);
+      dropSet(set);
+    }
+    setOwnerSet(own);
+  });
+
+  it("finds each slot by its number once the table of segments has grown", () => {
+    setUp();
+    const o = newObj(0, 0, 0);
+    retain(o);
+    release(o);
+    const at = trackedAt(o);
+    // More chunks than the first table's 32 segments of 32,768 slots have.
+    const chunks: usize[] = [];
+    for (let i = 0; i < 4200; i++) {
+      chunks.push(takeChunk(8));
+    }
+    const word = alloc(8);
+    let wrong = 0;
+    for (const ch of chunks) {
+      st64(word, 1);
+      putNumber(word + 8, ch + CH_SLOTS, ld64(ch + CH_BIAS));
+      if (
+        slotAt(numberOf(word + 8)) !== ch + CH_SLOTS ||
+        setOfSlot(ch + CH_SLOTS, numberOf(word + 8)) !== 8
+      ) {
+        wrong++;
+      }
+    }
+    expect(wrong).toBe(0);
+    expect(trackedAt(o)).toBe(at);
+    expect(slotObject(at)).toBe(o);
+    free(word);
+    for (const ch of chunks) {
+      giveChunk(ch);
+    }
+    release(o);
+  });
+
+  it("keeps a collection's count beside the addresses in a slot", () => {
+    const s = alloc(16);
+    const o: usize = 0x7fff_ffff;
+    const d: usize = 0x1234_5678;
+    for (const k of [0, 1, 0xffff, 0x1_0000, 0x1_0001, 0x7fff_ffff] as usize[]) {
+      fillCounted(s, o, d, k);
+      expect(slotRefs(s)).toBe(k);
+      lessRef(s);
+      expect(slotRefs(s)).toBe(k === 0 ? 0 : k - 1);
+      expect(slotObject(s)).toBe(o);
+      expect(slotDesc(s)).toBe(d);
+    }
+    setSlotRefs(s, REFS_LIVE);
+    expect(slotRefs(s)).toBe(REFS_LIVE);
+    expect(slotObject(s)).toBe(o);
+    expect(slotDesc(s)).toBe(d);
+    // The most it counts never goes down to 0, nor is it a mark.
+    fillCounted(s, o, d, 0xffff_ffff);
+    for (let i = 0; i < 70_000; i++) {
+      lessRef(s);
+    }
+    expect(slotRefs(s) >= 0xffff_0000 && slotRefs(s) < REFS_LIVE - 1).toBe(true);
+    free(s);
+  });
+
   it("empties a freed object's slot, and a collection moves the objects after it down", () => {
     setUp();
     cycleCollect();
@@ -124,18 +252,18 @@ describe("the cycle collector", () => {
       objs.push(o);
     }
     const at = trackedAt(objs[0]);
-    expect(ld(at + S_OBJ)).toBe(objs[0]);
-    expect(ld(at + S_SET)).toBe(set);
+    expect(slotObject(at)).toBe(objs[0]);
+    expect(setOfSlot(at, numberOf(objs[0]))).toBe(set);
     expect(trackedAt(objs[1])).toBe(at + SLOT);
     // The free empties the slot; the objects after it keep theirs until the next collection.
     release(objs[0]);
-    expect(ld(at + S_OBJ)).toBe(0);
+    expect(slotObject(at)).toBe(0);
     expect(trackedCount(set) - n).toBe(2);
     expect(trackedAt(objs[2])).toBe(at + 2 * SLOT);
     cycleCollect();
     expect(trackedAt(objs[1])).toBe(at);
     expect(trackedAt(objs[2])).toBe(at + SLOT);
-    expect(ld(at + SLOT + S_OBJ)).toBe(objs[2]);
+    expect(slotObject(at + SLOT)).toBe(objs[2]);
     release(objs[1]);
     release(objs[2]);
     expect(trackedCount(set) - n).toBe(0);
@@ -147,7 +275,7 @@ describe("the cycle collector", () => {
     const set = ownSet();
     const n = trackedCount(set);
     const before = live();
-    // 2,000 objects joined (five chunks), every other one freed: the rest stay, in order.
+    // 2,000 objects joined (eight chunks), every other one freed: the rest stay, in order.
     const objs: usize[] = [];
     for (let i = 0; i < 2000; i++) {
       const o = newObj(0, 0, 0);
@@ -166,8 +294,8 @@ describe("the cycle collector", () => {
     cycleCollect();
     expect(live() - before).toBe(1000);
     for (let i = 0; i < kept.length; i++) {
-      expect(ld(trackedAt(kept[i]) + S_OBJ)).toBe(kept[i]);
-      expect(ld(trackedAt(kept[i]) + S_SET)).toBe(set);
+      expect(slotObject(trackedAt(kept[i]))).toBe(kept[i]);
+      expect(setOfSlot(trackedAt(kept[i]), numberOf(kept[i]))).toBe(set);
     }
     expect(trackedCount(set) - n).toBe(1000);
     for (const o of kept) {
@@ -271,6 +399,32 @@ describe("the cycle collector", () => {
     expect(n - trackedCount(set)).toBe(2);
   });
 
+  it("keeps an object in no set with more references than a slot counts", () => {
+    setUp();
+    // One reference is the garbage's, the others the program's: 2^32 of them, and 2^32 - 1, whose
+    // low 32 bits are a count of 0 and a mark.
+    for (const refs of [0x1_0000_0001, 0x1_0000_0000] as u64[]) {
+      const before = live();
+      const child = newObj(0, 0, 0);
+      const grandchild = newObj(0, 0, 0);
+      setField(child, 0, grandchild);
+      const [a, b] = pair();
+      setField(a, 1, child);
+      st64(child - 8, refs);
+      release(a);
+      release(b);
+      expect(isTracked(child)).toBe(false);
+      cycleCollect();
+      expect(live() - before).toBe(2);
+      expect(count(child)).toBe(refs - 1);
+      expect(count(grandchild)).toBe(1);
+      cycleUntrack(child);
+      st64(child - 8, 1);
+      release(child);
+      expect(live() - before).toBe(0);
+    }
+  });
+
   it("runs a collection at a safe point once enough objects joined the set", () => {
     setUp();
     const before = live();
@@ -301,14 +455,14 @@ describe("the cycle collector", () => {
       cycleSafepoint();
     }
     expect(cycleCollections() - runs).toBe(0);
-    expect(ld(set + TS_NEW) < th).toBe(true);
+    expect(joins(set) < th).toBe(true);
   });
 
   it("sets the threshold to twice what a collection left, at least the first one", () => {
     setUp();
     cycleCollect();
     const set = ownSet();
-    expect(ld(set + TS_NEW)).toBe(0);
+    expect(joins(set)).toBe(0);
     const th = ld(set + TS_THRESHOLD);
     const kept: usize[] = [];
     for (let i: usize = 0; i < th; i++) {
@@ -319,9 +473,9 @@ describe("the cycle collector", () => {
     }
     const left = trackedCount(set);
     // The last join reached the threshold: the next safe point's collection left every object.
-    expect(ld(set + TS_NEW)).toBe(th);
+    expect(joins(set)).toBe(th);
     cycleSafepoint();
-    expect(ld(set + TS_NEW)).toBe(0);
+    expect(joins(set)).toBe(0);
     expect(ld(set + TS_THRESHOLD)).toBe(left * 2);
     for (const o of kept) {
       release(o);
@@ -363,40 +517,6 @@ describe("the cycle collector", () => {
     expect(live() - before).toBe(0);
   });
 
-  it("takes an immortal count as referenced from outside: never counted down or freed", () => {
-    setUp();
-    const before = live();
-    const imm = newObj(0, 0, 0);
-    st64(imm - 8, RC_IMMORTAL);
-    const [a, b] = pair();
-    setField(a, 1, imm);
-    release(a);
-    release(b);
-    const freed = cycleFreed();
-    cycleCollect();
-    expect(cycleFreed() - freed).toBe(2);
-    expect(live() - before).toBe(1);
-    // The collection itself never writes it; the garbage's field drop releases its reference
-    // with the plain sequence, as lowering's does.
-    expect(ld64(imm - 8)).toBe(RC_IMMORTAL - 1);
-    freeObj(imm as u64);
-  });
-
-  it("takes a block with a mark in its count word as referenced from outside", () => {
-    setUp();
-    const before = live();
-    const [a, b] = pair();
-    release(a);
-    release(b);
-    st64(b - 8, ld64(b - 8) | RC_FROZEN);
-    const word = ld64(b - 8);
-    cycleCollect();
-    expect(live() - before).toBe(2);
-    expect(field(a, 0)).toBe(b);
-    expect(ld64(b - 8)).toBe(word);
-    freeKept([a, b]);
-  });
-
   it("frees a cycle whose dispose clears a field pointing into that cycle", () => {
     setUp();
     const before = live();
@@ -421,7 +541,7 @@ describe("the cycle collector", () => {
     const x = newObj(y, 0, 0);
     const set = ownSet();
     const fill: usize[] = [];
-    while (ld(set + TS_NEW) + 1 < ld(set + TS_THRESHOLD)) {
+    while (joins(set) + 1 < ld(set + TS_THRESHOLD)) {
       const o = newObj(0, 0, 0);
       retain(o);
       release(o);

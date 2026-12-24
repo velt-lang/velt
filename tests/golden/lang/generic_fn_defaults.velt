@@ -1,0 +1,76 @@
+// check: no leaks
+// A function as the default of a parameter whose type has a type parameter: each call gets it for
+// its own types.
+function kind(v: unknown): string {
+  return typeof v;
+}
+const size = (v: unknown) => String(v).length;
+
+function show<T>(x: T, as: (x: T) => string = kind): string {
+  return as(x);
+}
+console.log(show(1), show("a"), show([1]), show(2, (n) => (n + 1).toFixed(1)));
+
+type Key<T> = (x: T) => string;
+interface Options<T> {
+  key: Key<T>;
+}
+function keyed<T>(x: T, options: Options<T> = { key: kind }, more: Key<T> | null = String): string {
+  return options.key(x) + ":" + more?.(x);
+}
+console.log(keyed(1), keyed(true), keyed("s", { key: (s) => s + s }, null));
+
+class Counter<T> {
+  private readonly counts = new Map<string, number>();
+  constructor(private readonly key: Key<T> = String) {}
+  add(x: T, weigh: (x: T) => number = size): this {
+    const k = this.key(x);
+    this.counts.set(k, (this.counts.get(k) ?? 0) + weigh(x));
+    return this;
+  }
+  entries(): [string, number][] {
+    return [...this.counts];
+  }
+}
+console.log(new Counter<number>().add(10).add(10).add(7, (n) => n).entries());
+console.log(new Counter<boolean>((b) => (b ? "y" : "n")).add(true).add(false).entries());
+
+// Called where the caller has type parameters of its own, and through another default.
+function both<A, B>(a: A, b: B, join: (a: string, b: string) => string = (x, y) => x + "+" + y) {
+  return join(show(a), show(b));
+}
+console.log(both(1, "x"), both([1], null));
+const identity = <U,>(u: U): U => u;
+function through<T>(x: T, f: (x: T) => T = identity): T {
+  return f(x);
+}
+console.log(through(5), through("t"), [1, 2].map((n) => show(n)).join());
+
+// A constructor a subclass inherits, whose type arguments are the declaring class's.
+function shout<T>(t: T): string {
+  return String(t) + "!";
+}
+class Shown<T> {
+  constructor(
+    private x: T,
+    private g: (t: T) => string = String,
+    private h: (t: T) => string = shout,
+  ) {}
+  s(): string {
+    return this.g(this.x) + this.h(this.x);
+  }
+}
+class ShownNumber extends Shown<number> {}
+class ShownText extends Shown<string> {}
+class Second<A, U> extends Shown<U> {
+  a?: A;
+}
+class Lists<U> extends Shown<U[]> {}
+class Below extends ShownNumber {
+  constructor() {
+    super(4);
+  }
+}
+class Deeper extends Second<string, boolean> {}
+console.log(new ShownNumber(3).s(), new ShownNumber(5, (n) => "n" + n).s(), new ShownText("t").s());
+console.log(new Second<string, number>(6).s(), new Lists([1, 2]).s(), new Below().s(), new Deeper(true).s());
