@@ -216,6 +216,13 @@ async function main(): Promise<void> {
     }
     l.push("done");
   });
+  await T("tuple", async (l: L): Promise<number | void> => {
+    const t: [number, Promise<number>, string] = [1, Promise.resolve(2), "3"];
+    for await (const v of t) {
+      l.push("v" + v);
+    }
+    l.push("done");
+  });
 }
 
 await main();

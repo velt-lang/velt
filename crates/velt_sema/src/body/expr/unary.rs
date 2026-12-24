@@ -25,6 +25,22 @@ impl FnCx<'_, '_> {
         self.error_expr(span)
     }
 
+    /// Is `+v` of a `t` JavaScript's `Number(v)`: text, a `boolean`, `null`, `undefined`, a
+    /// `Date`, or a union of these and numbers?
+    fn plus_is_number(&mut self, t: TyId) -> bool {
+        if let Some(members) = self.cx.union_members(t) {
+            return members.into_iter().all(|m| self.plus_is_number(m));
+        }
+        if let Some(payload) = self.cx.ty.opt_payload(t) {
+            return payload == self.cx.ty.never || self.plus_is_number(payload);
+        }
+        let base = self.cx.widened(t);
+        let ty = &self.cx.ty;
+        let date =
+            matches!(ty.kind(base), TyKind::Adt(d, _) if self.cx.prelude_adt("Date") == Some(*d));
+        base == ty.str_ || base == ty.bool_ || base == ty.f64 || date
+    }
+
     pub(crate) fn unary(
         &mut self,
         op: ast::UnaryOp,
@@ -106,6 +122,10 @@ impl FnCx<'_, '_> {
                 inner = self.unary_literal_operand(inner);
                 let number =
                     self.cx.ty.is_numeric(inner.ty) || self.cx.ty.is_storage_float(inner.ty);
+                let to_number = self.cx.prelude_fn("Number");
+                if let Some(d) = to_number.filter(|_| !number && self.plus_is_number(inner.ty)) {
+                    return self.number_of(d, inner, span);
+                }
                 if !number && !self.cx.ty.is_bottom(inner.ty) {
                     return self.unary_error("+", inner.ty, span);
                 }

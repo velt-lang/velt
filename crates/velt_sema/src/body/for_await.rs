@@ -64,6 +64,10 @@ impl FnCx<'_, '_> {
 
     /// Over the checked sync source `it` (module docs).
     fn for_await_sync(&mut self, it: hir::Expr, p: ForOfParts<'_>, out: &mut Vec<hir::Stmt>) {
+        // Each element of a tuple is awaited, a promise or not.
+        if self.tuple_elem(it.ty, p.iter_span).is_some() {
+            return self.for_await_promises(it, p, false, out);
+        }
         match self.cx.ty.array_elem(it.ty) {
             Some(e) if matches!(self.cx.ty.kind(e), TyKind::Promise(..)) => {
                 self.for_await_promises(it, p, true, out)

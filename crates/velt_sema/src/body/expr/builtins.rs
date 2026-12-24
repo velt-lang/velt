@@ -318,6 +318,15 @@ impl FnCx<'_, '_> {
         {
             return Some(self.array_from(args, exp, span));
         }
+        // `Array.of(a, b)` is `[a, b]`, also of one number.
+        if (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) == ("Array", "of")
+        {
+            let list = super::setters::synth(ast::ExprKind::Array(args.to_vec()), span);
+            return Some(self.expr(&list, exp, Want::Move));
+        }
         let intr = match (
             crate::global_this::global_spelling(&ns.name),
             prop.name.as_str(),

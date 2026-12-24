@@ -16,4 +16,5 @@ inner await: t0 t1 t2 v1 t3 t4 t5 v2 t6 t7 done t8 END t9 t10 t11 t12 t13 t14 t1
 let: t0 t1 t2 t3 t4 t5 s5 t6 END5 t7 t8 t9 t10 t11 t12 t13 t14 t15
 grow: t0 t1 v1 t2 t3 v9 t4 t5 done t6 END t7 t8 t9 t10 t11 t12 t13 t14 t15
 two: t0 t1 v1 t2 t3 t4 t5 v2 t6 done t7 END t8 t9 t10 t11 t12 t13 t14 t15
+tuple: t0 t1 v1 t2 t3 v2 t4 t5 v3 t6 t7 done t8 END t9 t10 t11 t12 t13 t14 t15
 o0 o1 o2 v1 o3 o4 v2 o5
