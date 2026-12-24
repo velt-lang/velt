@@ -3,8 +3,7 @@
 //! and `errno` captured right after it when the declaration asks (`lastOsError()` reads it).
 //! On `wasm32-wasip1`, std may call the C library `c`, which is wasi-libc
 //! (docs/internals/design/wasi-libc.md). Any other WebAssembly call can't be made: an error once
-//! lowering is done (extern_args.rs `unavailable_diagnostics`). C constants (`declare c const`) are
-//! read here too.
+//! lowering is done (extern_args.rs `unavailable_diagnostics`). `declare c const` is read here too.
 
 use velt_sema::hir::{self, CTy, DefId, IntTy, TyId, TyKind};
 
@@ -59,6 +58,7 @@ impl FnLower<'_, '_> {
         let (symbol, ret) = (x.symbol.clone(), x.ret);
         if !self.c_callable(x.span, &c.library) && !self.js_host_links(x.span, &c.library, &symbol)
         {
+            super::record::own("a C function the target hasn't");
             self.cx
                 .unavailable
                 .push((def, self.cx.cur_def, self.cx.user_site));
@@ -353,6 +353,7 @@ impl FnLower<'_, '_> {
                 cargs[k] = self.rvalue_temp(*want, Rvalue::Cast(v, *want));
             }
         }
+        super::record::named("c_fn", || super::record::Say::say(&def));
         self.cx.c_symbols.entry(link.to_string()).or_insert(CDecl {
             span: x.span,
             at: decl.clone(),
