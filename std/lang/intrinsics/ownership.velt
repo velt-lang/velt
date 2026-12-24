@@ -20,6 +20,14 @@ export declare function share<T>(value: T): T;
 export declare function transfer<T>(value: Owned<T>): T;
 
 /**
+ * `value` itself, installed on the workers (velt/task `installOnWorkers`, #5224): each worker
+ * gets its own copy of it with its copy of module state. Nothing runs; the compiler checks what
+ * it captures (a handler that changes a captured variable, a resource that can't be copied).
+ */
+@intrinsic
+export declare function workerInstall<T>(value: Owned<T>): T;
+
+/**
  * Whether `value`, an object, box or array, is reached by no other reference, so that changing it
  * in place shows nowhere else: what copy-on-write code asks before changing a node it may share
  * (velt/encoding/json's tree). A counted value's whole count word is compared with 1, so any flag
