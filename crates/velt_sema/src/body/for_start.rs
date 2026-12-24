@@ -7,7 +7,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::loop_facts::{Checked, Entry, Known};
+use super::loop_facts::{Checked, Entry, Kept};
 use super::narrow::Fact;
 use super::FnCx;
 use crate::hir;
@@ -42,8 +42,8 @@ impl FnCx<'_, '_> {
         if entry.known.is_empty() {
             return self.for_parts_once(lp, &entry, false).value;
         }
-        self.keeping_known(&entry, lp.span, &mut |s, _| {
-            s.for_parts_once(lp, &entry, true)
+        self.keeping_known(entry, lp.span, &mut |s, entry, _| {
+            s.for_parts_once(lp, entry, true)
         })
     }
 
@@ -93,9 +93,9 @@ impl FnCx<'_, '_> {
             }
         }
         let step = lp.update.map(|u| self.expr_stmt(u));
-        let holds = match goes_round {
+        let kept = match goes_round {
             true => self.still_known(entry),
-            false => Known::Holds,
+            false => Kept::default(),
         };
         self.pop_scope();
         if ends {
@@ -108,10 +108,6 @@ impl FnCx<'_, '_> {
             step,
             when_false: if has_break { vec![] } else { when_false },
         };
-        Checked {
-            value,
-            holds,
-            exits,
-        }
+        Checked { value, kept, exits }
     }
 }
