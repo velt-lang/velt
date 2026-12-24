@@ -13,6 +13,7 @@ export const pkg: Package = {
   description: "Says hello",    // optional: one line, shown by `velt search`
   keywords: ["greeting"],       // optional: search words
   entry: "src/main.velt",       // optional: the default, inside the package
+  private: true,                // optional: `velt publish` refuses the package
   registry: "https://registry.example.com",  // optional: the root package's registry
   registries: { acme: "https://packages.acme.example" },  // optional: a root's own registry
   dependencies: {
@@ -91,8 +92,8 @@ talk to hosts the checkout names); `$VELT_REGISTRY` is always asked. A package u
 
 A package's name is its import path: `velt/net/http/server` is what `velt add` installs and what
 `import` names (#6262). This section is the agreement between the registry, vpm and the loader.
-Where another section still describes less (one-word names, `@scope/name` in a registry), it says
-what is built today, and changes with the code.
+Where another section still describes less (one-word names), it says what is built today, and changes
+with the code.
 
 ### Form
 - A name is one or more **segments** joined by `/`: `sqlite`, `acme/auth`, `velt/net/http/server`.
@@ -109,7 +110,9 @@ what is built today, and changes with the code.
 - The same form serves packages that are never published. An application or a `path` dependency
   usually has a one-word name, and needs no root.
 - A Velt name has no `@`. `@scope/name` is an npm package's: a key of `dependencies` may be one with a
-  `path`, `git` or `url` source, as today, but not with only a `version`, and a registry refuses one.
+  `path`, `git` or `url` source, but not with only a `version`, and a registry refuses one. vpm says so
+  before it asks: "`@acme/db` can't come from a registry: names there are `acme/db`"
+  (`packages/vpm/src/registry/registry_name.velt`), for `velt add`, an install and `velt publish`.
 - Two names that are equal once `-` is written `_` are one name to a registry, segment by segment, so
   `my-app` and `my_app` can't be two roots.
 - The **last segment** names what a package builds when nothing else does: the executable, the
@@ -248,10 +251,9 @@ names have the paths they always had.
 ## Scoped names
 - `name` and the keys of `dependencies` may be scoped, `@scope/name`, each part lowercase
   letters and digits (starting with either) joined by single `-` or `_`, not a Windows device
-  name (`vpm::manifest::is_valid_dependency_name`); `is_valid_package_name` refuses them. A
-  registry holds scoped packages too (the first publisher of one claims its scope), so a scoped
-  dependency may be a `version`. A scoped package can't have native code ("a package with a
-  scoped name (`@scope/name`) cannot have `native` code yet").
+  name (`vpm::manifest::is_valid_dependency_name`); `is_valid_package_name` refuses them. No
+  registry holds one, so a scoped dependency needs a `path`, `git` or `url`. A scoped package can't
+  have native code ("a package with a scoped name (`@scope/name`) cannot have `native` code yet").
   `"@scope/name/sub"` imports the dependency's `src/sub`.
 
 ## `define`
@@ -627,6 +629,9 @@ shows that as a warning. `velt registry serve` and `velt registry user|owner` wo
 ```ts ignore
 registry: "https://registry.example.com",
 ```
+- `private: true`: `velt publish` refuses the package before it builds or reads anything of it,
+  `--native-only` too, whichever registry it would go to. A package with it can still be a `path` or
+  `git` dependency. The client checks it, not the registry.
 - A root package's `registry` URL (or `$VELT_REGISTRY` set to an `http(s)://` URL, which takes
   precedence) replaces the default registry (and a `$VELT_REGISTRY` directory) for resolution, `velt
   add`, `velt install` and `velt publish`. Protocol (`velt registry serve`,

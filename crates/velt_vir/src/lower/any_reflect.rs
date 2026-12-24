@@ -401,16 +401,11 @@ impl FnLower<'_, '_> {
             Entries::None => self.ret_u64(0),
             Entries::Unlisted => self.ret_u64(UNLISTED),
             Entries::Fields(d, fields) => {
-                // A field an object type's instance has as `void` (#1411) keeps no value.
-                if self.cx.adt_def(*d).kind == hir::AdtKind::Anon {
-                    for &i in fields {
-                        let fty = self.cx.member_ty(ty, i);
-                        if matches!(self.cx.kind(fty), TyKind::Unit) {
-                            let name = self.cx.adt_def(*d).fields[i as usize].name.clone();
-                            self.void_field_panic(&name);
-                            return self.ret_u64(UNLISTED);
-                        }
-                    }
+                // What an `any` gave a `void` field is lost (#1411).
+                for &i in fields {
+                    let fty = self.cx.member_ty(ty, i);
+                    let name = self.cx.adt_def(*d).fields[i as usize].name.clone();
+                    self.check_void_field(&name, fty);
                 }
                 self.ret_u64(fields.len() as i128)
             }

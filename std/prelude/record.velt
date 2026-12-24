@@ -16,12 +16,7 @@
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
-import {
-  MAP_AT,
-  MAP_IS_MARKED,
-  MAP_LIVE_POSITIONS,
-  MAP_MARK,
-} from "velt/lang/hooks/keys";
+import { MAP_AT, MAP_IS_MARKED, MAP_LIVE_POSITIONS, MAP_MARK } from "velt/lang/hooks/keys";
 import { arrayIndex, inOrder, objectPrototypeKey, setAdded } from "velt/lang/hooks/record";
 import {
   recordShapedClear,
@@ -311,8 +306,7 @@ export class Record<K, V> {
       return true;
     }
     if (stdUsed("recordAccessors")) {
-      const marked = this.entries != null &&
-        this.entries[MAP_IS_MARKED](NULL_PROTO | DEFINES);
+      const marked = this.entries != null && this.entries[MAP_IS_MARKED](NULL_PROTO | DEFINES);
       return marked ? this.inherits(key) : objectPrototypeKey(String(key));
     }
     return !this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(String(key));
@@ -325,7 +319,10 @@ export class Record<K, V> {
       (!recordViewIs(this) && !this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(String(key)));
   }
 
-  /** `{ ...other }`: every entry of `other`, later entries replacing earlier ones. */
+  /**
+   * `{ ...other }`: every entry of `other`, later entries replacing earlier ones, and its symbol
+   * keys, as in Node.
+   */
   [RECORD_EXTEND](other: Record<K, V>) {
     if (recordShapedIs(this)) {
       recordUnshape(this);
@@ -368,7 +365,6 @@ export class Record<K, V> {
         }
       }
     }
-    // A spread copies the symbol keys too, as in Node.
     const t = other.symbols;
     if (t != null) {
       for (const [s, v] of t.entries()) {
