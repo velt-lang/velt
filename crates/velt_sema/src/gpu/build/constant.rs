@@ -31,7 +31,7 @@ impl Value {
             (Value::F64(x), Ty::I32) => Some(Lit::I32(x as i32)),
             (Value::F64(x), Ty::U32) => Some(Lit::U32(x as u32)),
             (Value::F64(x), Ty::F32) => Some(Lit::F32(x as f32)),
-            (_, Ty::Bool) => None,
+            (_, Ty::Bool | Ty::Struct(_)) => None,
         }
     }
 
@@ -219,10 +219,10 @@ impl Builder<'_, '_> {
         Ok(ConstId(self.program.consts.len() - 1))
     }
 
-    fn not_written_out(&mut self, name: &str, span: Span) -> Reported {
+    pub(super) fn not_written_out(&mut self, name: &str, span: Span) -> Reported {
         let does = format!("reads `{name}`, whose value isn't written out");
         self.refuse_with(&does, span, |d| {
-            d.with_note("a constant it reads is a number, a `bool` or an array of them, of literals and other constants")
+            d.with_note("a constant it reads is a number, a `bool`, a struct or an array of numbers or `bool`s, of literals and other constants")
         })
     }
 

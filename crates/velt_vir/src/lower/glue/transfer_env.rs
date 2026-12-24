@@ -21,6 +21,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `{ code, env }`: a heap env goes through its transfer entry; a null env (no captures)
     /// or one without a transfer entry (a frame env, closure.rs) has nothing of its own to move.
     pub(super) fn transfer_closure(&mut self, place: &Place) {
+        self.keep_before_transfer(place);
         let envp = proj(place, Proj::Field(1));
         let (env, bit) = self.closure_env(place);
         let done = self.new_block();

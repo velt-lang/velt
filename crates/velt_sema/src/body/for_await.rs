@@ -48,6 +48,10 @@ impl FnCx<'_, '_> {
         if elem.is_none() && self.method_exists(it.ty, SYMBOL_ASYNC_ITERATOR) {
             return self.for_await_iterable(it, p, out);
         }
+        // Each element of a tuple is awaited, which an element that is no promise passes through.
+        if self.tuple_elem(it.ty, p.iter_span).is_some() {
+            return self.for_await_promises(it, p, false, out);
+        }
         match elem {
             Some(e) if matches!(self.cx.ty.kind(e), TyKind::Promise(..)) => {
                 self.for_await_promises(it, p, true, out)

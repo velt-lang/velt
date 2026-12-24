@@ -46,6 +46,11 @@ impl Builder<'_, '_> {
     pub(super) fn binary(&mut self, op: hir::BinOp, a: Val, b: Val, span: Span) -> R<Val> {
         use hir::BinOp as B;
         match (op, a.ty) {
+            (_, Ty::Struct(_)) => {
+                return Err(self.refuse_with("compares whole structs", span, |d| {
+                    d.with_note("compare their fields")
+                }))
+            }
             (B::Pow, Ty::F32) => return self.power(a, b, span),
             (B::Pow, _) => return Err(self.refuse("uses `**` on whole numbers", span)),
             // Shifted without its sign, the result taken as before.
@@ -172,7 +177,7 @@ impl Builder<'_, '_> {
             Expr::Const(c) => self.program.consts[c.0].ty,
             Expr::Var(v) => self.f.vars[v.0].ty,
             Expr::Elem(Array::Const(c), _) => self.program.consts[c.0].ty,
-            Expr::Elem(Array::Buffer(b), _) => super::buffer_ty(self.cx, *b),
+            Expr::Elem(Array::Buffer(b), _) => self.program.buffers[b],
             Expr::Len(_) => Ty::U32,
             Expr::Unary(_, x) => self.expr_ty(x),
             Expr::Binary(op, a, _) => match op.compares() {
@@ -180,6 +185,8 @@ impl Builder<'_, '_> {
                 false => self.expr_ty(a),
             },
             Expr::Convert(ty, _) | Expr::Bits(ty, _) => *ty,
+            Expr::Make(s, _) => Ty::Struct(*s),
+            Expr::Field(_, s, k) => self.program.structs[s.0].fields[*k as usize].1,
             Expr::Select(xs) => self.expr_ty(&xs[1]),
             Expr::Builtin(..) => Ty::F32,
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),

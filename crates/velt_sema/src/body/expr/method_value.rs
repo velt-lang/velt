@@ -444,7 +444,7 @@ impl FnCx<'_, '_> {
     }
 
     /// [`method_sig`](Self::method_sig)'s parameter types and result.
-    pub(super) fn method_param_tys(
+    pub(crate) fn method_param_tys(
         &mut self,
         t: TyId,
         prop: &ast::Ident,

@@ -518,6 +518,9 @@ impl FnCx<'_, '_> {
         };
         if self.frameless() {
             let wrap = if discard { Wrap::Discard } else { Wrap::Call };
+            // Its rejections go into the `Promise<T>` member written in the function type, as
+            // below (#6186).
+            self.cx.fn_sites.async_args.push((span, span));
             return Some(self.immediate_wrapper(e, async_ty, (shape, &shape.same()), wrap, exp));
         }
         // It takes what the function type it stands for takes (`Self::open_executor`).

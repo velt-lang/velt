@@ -254,7 +254,7 @@ mod tests {
             found.unwrap_or_default().to_string()
         };
         assert!(line("test_shards").contains(r#""windows-latest":["1/3","2/3","3/3"]"#));
-        assert!(line("golden_shards").contains(r#""windows-latest":["1/8","2/8","#));
+        assert!(line("golden_shards").contains(r#""windows-latest":["1/10","2/10","#));
         // The VIR identity's sample, as in the queue, never every golden (`all`).
         assert_eq!(line("vir_identity"), "sample", "{text}");
         let none = github_output_text(&decide(Event::Push, Tested::Queue, false, None));
