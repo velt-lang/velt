@@ -9,7 +9,8 @@ use std::path::Path;
 use crate::dev::edits::{located, located_since, Snapshot};
 use crate::driver::{self, BuildOptions, Session};
 
-use super::warm_harness::{by_content, mutate, Rng};
+use super::compare::comparable;
+use super::warm_harness::{mutate, Rng};
 
 mod lazy_return;
 
@@ -166,12 +167,6 @@ impl Differential {
             warm_diags, diags,
             "{files:?}: the warm diagnostics, then the cold ones"
         );
-        // A kept program keeps the functions nothing reaches any more (the ids are the kept
-        // lowering's), and numbers new static data after the kept data: compared without them.
-        let comparable = |mut p: velt_vir::vir::Program| {
-            velt_opt::remove_unused_functions(&mut p);
-            by_content(&p.to_string())
-        };
         let (warm, cold) = (comparable(program), comparable(built));
         if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
@@ -472,6 +467,55 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
     // The comparison means something only if some reloads were warm, and spliced.
     assert!(warm > 0, "{warm} warm, {refused} refused");
     assert!(spliced > 0, "{warm} warm, none spliced");
+}
+
+/// [`random_body_edits_reload_warm_to_the_cold_program`] over the `lang` goldens: every one whose
+/// place in the sorted list is `VELT_WARM_SHARD` (`<k>/<n>`, all without it), `VELT_WARM_EDITS`
+/// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
+#[test]
+#[ignore = "long: the nightly runs a shard of it"]
+fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
+    let var = |name: &str| std::env::var(name).ok();
+    let shard = var("VELT_WARM_SHARD").and_then(|s| {
+        let (k, n) = s.split_once('/')?;
+        Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))
+    });
+    let (k, n) = shard.unwrap_or((0, 1));
+    let edits: usize = (var("VELT_WARM_EDITS").and_then(|e| e.parse().ok())).unwrap_or(6);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    let mut names: Vec<_> = (std::fs::read_dir(dir).expect("the goldens"))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "velt") && p.with_extension("out").exists())
+        .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
+    for (at, name) in names.iter().enumerate().filter(|(i, _)| i % n == k) {
+        let run = std::panic::AssertUnwindSafe(|| {
+            let src = golden(name);
+            let mut d = Differential::start(&[("main.velt", &src)])?;
+            let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((at as u64 + 1) * 0x1234_5678));
+            let (mut now, mut done) = (src.clone(), (0, 0));
+            for _ in 0..edits {
+                let Some(next) = mutate(&now, &mut rng) else {
+                    continue;
+                };
+                now = next;
+                match d.reload(&[("main.velt", &now)]) {
+                    Reload::Warm => done.0 += 1,
+                    Reload::Refused(_) => done.1 += 1,
+                }
+            }
+            Some((done, d.spliced))
+        });
+        match std::panic::catch_unwind(run) {
+            Ok(Some(((w, r), s))) => (warm, refused, spliced) = (warm + w, refused + r, spliced + s),
+            Ok(None) => {}
+            Err(_) => bad.push(name.clone()),
+        }
+    }
+    println!("{warm} warm reloads ({spliced} spliced), {refused} refused; wrong: {bad:?}");
+    assert!(bad.is_empty(), "{bad:?}");
 }
 
 /// A generator with an `any` default used as a value goes through a wrapper made by the reading

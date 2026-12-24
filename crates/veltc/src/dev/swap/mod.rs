@@ -132,12 +132,31 @@ pub struct Carried {
     pub dev_program: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
 }
 
-/// Whether `velt dev` keeps a check to reload body edits from: `VELT_DEV_WARM=1` (or `on`)
-/// turns it on. Off by default until #3822 is fixed: a JIT host that reloads warm now and then
-/// crashes in the reload's check (memory the kept check or lowering reads is gone).
+/// Whether `velt dev` keeps a check to reload body edits from: unless `VELT_DEV_WARM=off` (or
+/// `0`) turns it off.
 pub fn warm_enabled() -> bool {
-    std::env::var("VELT_DEV_WARM").is_ok_and(|v| v == "1" || v == "on")
+    warm_by(std::env::var("VELT_DEV_WARM").ok().as_deref())
 }
+
+/// [`warm_enabled`] for a value of the variable.
+fn warm_by(value: Option<&str>) -> bool {
+    !matches!(value, Some("0" | "off"))
+}
+
+/// The session of a version built cold, from the counted types `running` of the version that runs.
+fn cold_session(flags: Report, running: &velt_vir::CountedSeed) -> Session {
+    let mut sess = Session::of_reload();
+    sess.show_details = flags.details;
+    sess.verbose = flags.verbose;
+    sess.counted_seed = Some(running.clone());
+    sess.keep_check = flags.verbose || warm_enabled();
+    sess.keep_lowering = warm_enabled();
+    sess.interfaces = flags.verbose.then(Default::default);
+    sess
+}
+
+/// What `VELT_DEV_VERIFY=1` says of a warm version that isn't the cold one.
+const UNLIKE_COLD: &str = "the warm version is not the cold one";
 
 /// What `-v` says of a kept check: its size, and the process's memory with it kept.
 pub fn kept_report(kept: &velt_sema::KeptCheck) -> String {
@@ -172,17 +191,11 @@ fn reload_with(
     load: impl FnOnce(&Session) -> Result<(), String>,
 ) -> Reloaded {
     let verbose = flags.verbose;
-    let mut sess = Session::of_reload();
-    sess.show_details = flags.details;
-    sess.verbose = verbose;
     // The running version's counted types are what live values were made with: they stay the
     // baseline until a version is taken in (swapped in, or restarted into). A version that fails
     // after lowering never ran, so its seed must not become the next comparison's baseline.
     let running = carried.seed.take().unwrap_or_default();
-    sess.counted_seed = Some(running.clone());
-    sess.keep_check = verbose || warm_enabled();
-    sess.keep_lowering = warm_enabled();
-    sess.interfaces = verbose.then(Default::default);
+    let mut sess = cold_session(flags, &running);
     // A save that edits function bodies alone is checked from the kept check; anything else, or
     // anything it refuses, goes through the cold front end (which keeps a new check).
     let mut warm = false;
@@ -211,6 +224,7 @@ fn reload_with(
             }
             found
         };
+        let started = Instant::now();
         let out = driver::compile_for_jit_warm(&mut sess, opts, cold_files, edited);
         snapshot = taken.lock().ok().and_then(|mut c| c.take());
         carried.kept = sess.kept.take();
@@ -223,21 +237,26 @@ fn reload_with(
                 warm = true;
                 carried.warm_reloads += 1;
                 program = Some(Ok(p));
+                if let (true, Some(Ok(p))) = (compare::verify_enabled(), &program) {
+                    let mut cold = cold_session(flags, &running);
+                    if let Err((built, why)) = compare::verify(opts, &sess, p, &mut cold) {
+                        // The cold version is the right one: it goes on as if built first.
+                        crate::style::error(&format!("velt dev: {UNLIKE_COLD}: {why}"));
+                        (warm, sess, program) = (false, cold, Some(built));
+                    }
+                }
             }
             Ok(None) => {
                 if verbose {
                     let why = sess.warm_refused.take().unwrap_or_default();
                     crate::style::line(format_args!("velt dev: the cold front end: {why}"));
                 }
-                // The cold build starts from a fresh session (its timings, files, diagnostics).
-                let details = sess.show_details;
-                sess = Session::of_reload();
-                sess.show_details = details;
-                sess.verbose = verbose;
-                sess.counted_seed = Some(running.clone());
-                sess.keep_check = true;
-                sess.keep_lowering = true;
-                sess.interfaces = verbose.then(Default::default);
+                // The cold build starts from a fresh session (its files, diagnostics); its timings
+                // say what the warm front end took until it gave up.
+                let before = sess.before;
+                sess = cold_session(flags, &running);
+                sess.before = before;
+                sess.record_time("warm try", started.elapsed());
             }
             Err(e) => program = Some(Err(e)),
         }
@@ -333,6 +352,7 @@ fn reload_with(
     }
 }
 
+mod compare;
 #[cfg(test)]
 mod std_use_tests;
 #[cfg(test)]

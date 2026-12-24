@@ -17,8 +17,8 @@
 // holds an array.
 //
 // The phases are those of `velt dev -v`; `visible` is the whole time as a user sees it, `other` what no
-// phase accounts for: noticing the change, reading it, handing over, the program's next frame, and
-// before a cold build what the warm front end took until it gave up.
+// phase accounts for: noticing the change, reading it, handing over, the program's next frame.
+// `warm try` is what the warm front end took before it left the save to the cold one.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -303,7 +303,7 @@ async function measure(program, edit) {
 
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 const all = [];
-const NAMES = ["parse", "sema", "sema (warm)", "interfaces", "lower", "verify", "optimize", "jit"];
+const NAMES = ["warm try", "parse", "sema", "sema (warm)", "interfaces", "lower", "verify", "optimize", "jit"];
 console.log(`| Program | Edit | Visible, median (least to most) | ${NAMES.join(" | ")} | other | how |`);
 console.log(`|---|---|---:|${NAMES.map(() => "---:").join("|")}|---:|---|`);
 for (const program of opts.programs.split(",")) {
