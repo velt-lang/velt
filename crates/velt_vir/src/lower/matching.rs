@@ -329,8 +329,11 @@ impl FnLower<'_, '_> {
         let at = shared_place(init).unwrap_or(init);
         let by_ref = binds_by_ref(pat);
         let (how, written) = if by_ref && local_place(at) {
-            let others =
-                self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at);
+            // A counted object is held to the end of the scope (`own_rest`), whatever happens to
+            // the place: a part stays unless something writes a field on the way to it.
+            let held = self.cx.counted(ty) && self.init_locals.is_none();
+            let others = !held
+                && (self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at));
             match others {
                 true => (RefBinds::Share, true),
                 false => (RefBinds::Proven, false),
