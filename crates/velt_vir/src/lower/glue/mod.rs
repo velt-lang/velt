@@ -127,6 +127,10 @@ pub(crate) enum Glue {
     BitsEq,
     /// `(p) -> u64`: a `struct` value's hash, agreeing with `BitsEq`.
     BitsHash,
+    /// `(a, b) -> bool`, `(p) -> u64`: `BitsEq` and `BitsHash` of a counted `struct`, given the
+    /// data pointers of `any` or interface values holding it (its boxes).
+    DataBitsEq,
+    DataBitsHash,
     ObjDrop,
     /// `(obj)`: `ObjDrop` without the dispose hook, which a `using` cleanup called (drop.rs).
     ObjDropDisposed,
@@ -298,6 +302,8 @@ impl Glue {
             Glue::Hash => "hash",
             Glue::BitsEq => "bitseq",
             Glue::BitsHash => "bitshash",
+            Glue::DataBitsEq => "databitseq",
+            Glue::DataBitsHash => "databitshash",
             Glue::ObjDrop => "objdrop",
             Glue::ObjDropDisposed => "objdropdisposed",
             Glue::CycleDispose => "cycledispose",
@@ -418,10 +424,15 @@ impl Glue {
             | Glue::ManyBoxScoped
             | Glue::DynTransfer => (vec![Ptr], Ptr),
             Glue::Format | Glue::ObjFormat | Glue::DynFormat => (vec![Ptr, Ptr, U32], Unit),
-            Glue::Eq | Glue::Same | Glue::SameValue | Glue::KeySame | Glue::BitsEq => {
+            Glue::Eq
+            | Glue::Same
+            | Glue::SameValue
+            | Glue::KeySame
+            | Glue::BitsEq
+            | Glue::DataBitsEq => {
                 (vec![Ptr, Ptr], Bool)
             }
-            Glue::Hash | Glue::BitsHash => (vec![Ptr], U64),
+            Glue::Hash | Glue::BitsHash | Glue::DataBitsHash => (vec![Ptr], U64),
             Glue::Trace | Glue::TraceIn | Glue::ObjTrace | Glue::WeakBoxTrace => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
@@ -489,6 +500,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::Hash => lw.hash_body(args[0], ty),
             Glue::BitsEq => lw.bits_eq_body(args[0], args[1], ty),
             Glue::BitsHash => lw.bits_hash_body(args[0], ty),
+            Glue::DataBitsEq => lw.data_bits_eq_body(args[0], args[1], ty),
+            Glue::DataBitsHash => lw.data_bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
             Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => {
@@ -664,6 +677,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 | Glue::Hash
                 | Glue::BitsEq
                 | Glue::BitsHash
+                | Glue::DataBitsEq
+                | Glue::DataBitsHash
         ) {
             self.note_fn_compared_in(ty);
         }
