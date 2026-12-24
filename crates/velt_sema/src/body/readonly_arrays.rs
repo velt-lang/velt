@@ -427,24 +427,61 @@ impl FnCx<'_, '_> {
     /// literal types (TypeScript's `readonly ["a", "b"]`): it is an array of their union (of
     /// the one literal type, `"a"[]`, for `["a"] as const`), so iterating or indexing it gives
     /// `"a" | "b"`. A literal is of its base type, unless the program needs its literal type
-    /// (`kept_literal`). Anything else is typed as `e` alone.
+    /// (`kept_literal`). An array literal whose elements have different types is a tuple of them
+    /// where the program needs it (`as_const_tuple_ty`). Anything else is typed as `e` alone.
     pub(super) fn as_const(
         &mut self,
         e: &ast::Expr,
         exp: Option<TyId>,
         want: super::Want,
     ) -> hir::Expr {
-        let exp = match exp {
-            Some(t) => Some(t),
-            None => match self.as_const_array_ty(e) {
-                Some(t) => Some(t),
-                None => self.kept_literal(e),
-            },
-        };
         let outer = std::mem::replace(&mut self.in_as_const, true);
+        let exp = match exp {
+            // Being inferred by a call.
+            Some(t) if t == self.cx.ty.error => self.as_const_tuple_ty(e).or(exp),
+            Some(t) => Some(t),
+            None => (self.as_const_array_ty(e))
+                .or_else(|| self.as_const_tuple_ty(e))
+                .or_else(|| self.kept_literal(e)),
+        };
         let h = self.expr(e, exp, want);
         self.in_as_const = outer;
         h
+    }
+
+    /// `[number, { id: number }]` for `[1, { id: 7 }] as const` (TypeScript's `readonly [1, {
+    /// readonly id: 7 }]`, #6287), an array literal in it in the same way. One of elements of one
+    /// type is an array of it: `[string, number][]` for `[["a", 1], ["b", 2]] as const`, `None`
+    /// where that is no tuple. `None` too for one with a spread.
+    pub(super) fn as_const_tuple_ty(&mut self, e: &ast::Expr) -> Option<TyId> {
+        let elems = match &e.kind {
+            ast::ExprKind::Paren(inner) => return self.as_const_tuple_ty(inner),
+            ast::ExprKind::Array(elems) if !elems.is_empty() => elems,
+            _ => return None,
+        };
+        let spread = (elems.iter()).any(|x| matches!(x.kind, ast::ExprKind::Spread(_)));
+        if spread || !self.cx.const_tuples() {
+            return None;
+        }
+        let (mut types, mut nested) = (vec![], false);
+        for x in elems {
+            let t = match (super::narrow::nothing_word(x), self.as_const_tuple_ty(x)) {
+                (Some("null"), _) => self.cx.ty.null_alone(),
+                (_, Some(t)) => {
+                    nested = true;
+                    t
+                }
+                _ => {
+                    let t = self.remembered_type(x)?;
+                    self.cx.widened(t)
+                }
+            };
+            types.push(t);
+        }
+        match types.iter().any(|t| *t != types[0]) {
+            true => Some(self.cx.ty.intern(TyKind::Tuple(types))),
+            false => nested.then(|| self.cx.ty.array(types[0])),
+        }
     }
 
     fn as_const_array_ty(&mut self, e: &ast::Expr) -> Option<TyId> {
