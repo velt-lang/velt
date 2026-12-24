@@ -96,6 +96,9 @@ struct Known {
     dynamic: Held,
     /// The types whose objects a program could tell from a copy ([`Ctx::cast_told`]).
     told: Holders,
+    /// [`Ctx::view_sources`], once a field that holds anything asked for them: the list may take a
+    /// walk over the whole program.
+    sources: Option<Vec<TyId>>,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -199,6 +202,7 @@ impl Ctx<'_> {
             frozen: Holders::default(),
             dynamic: Held::of(&uses.to_any),
             told: Holders::default(),
+            sources: None,
         };
         sources.retain(|&s| !self.declared_by_std(s));
         pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
@@ -269,7 +273,7 @@ impl Ctx<'_> {
         if !seen.insert((from, to)) {
             return true;
         }
-        let Some(fits) = self.view_fits(from, to, wide) else {
+        let Some(fits) = self.view_fits(from, to, wide.then_some(&mut *known)) else {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
@@ -343,8 +347,13 @@ impl Ctx<'_> {
     }
 
     /// The fields of `to` with the object's types of them and how each fits; `None` where one
-    /// doesn't.
-    fn view_fits(&mut self, from: TyId, to: TyId, wide: bool) -> Option<Vec<(String, TyId, Fit)>> {
+    /// doesn't. `wide`: with fields of wider types.
+    fn view_fits(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        mut wide: Option<&mut Known>,
+    ) -> Option<Vec<(String, TyId, Fit)>> {
         let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
         let (mut out, mut shared) = (vec![], false);
         for (name, w, optional) in want {
@@ -356,11 +365,13 @@ impl Ctx<'_> {
                     }
                     let unwritten =
                         self.getter_alone(from, &name) || self.readonly_field(from, &name);
-                    let fit = match self.view_fit((h, o), (w, optional)) {
-                        Some(fit) => fit,
-                        None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w)?),
-                        None if wide => Fit::Wide(self.present_fit(h, w)?),
-                        None => return None,
+                    let fit = match (self.view_fit((h, o), (w, optional)), &mut wide) {
+                        (Some(fit), _) => fit,
+                        (None, Some(known)) if optional || !o => {
+                            Fit::Wide(self.wide_fit(h, w, known)?)
+                        }
+                        (None, Some(known)) => Fit::Wide(self.present_fit(h, w, known)?),
+                        (None, None) => return None,
                     };
                     let fit = match fit {
                         Fit::Same if unwritten => Fit::Unwritten(None),
