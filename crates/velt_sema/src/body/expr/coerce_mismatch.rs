@@ -54,6 +54,7 @@ impl FnCx<'_, '_> {
             }
         }
         self.cx.ask_literals(expected, found.ty, found.span);
+        self.cx.ask_defaults(expected, found.ty);
         if self.array_rest_error(expected, found) {
             return;
         }

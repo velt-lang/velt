@@ -20,6 +20,9 @@ use crate::defs::{DefInfo, FnSource, RetSource};
 use crate::hir::{AdtKind, DefId, LitValue, TyId, TyKind};
 use crate::resolve::TyEnv;
 
+#[path = "default_queries.rs"]
+mod defaults;
+
 /// Free functions' signatures with a type query that needs a body checked (`ReturnType<typeof
 /// f>` of a function whose result is inferred) wait until collection is finished
 /// (`Ctx::bodies_ok`, `collect::sigs::fill_deferred`).
@@ -66,8 +69,8 @@ impl Ctx<'_> {
             self.err("`typeof this` is not supported yet (#936)", t.span);
             return self.ty.error;
         }
-        // Without the word `typeof` the parser wrote it, for a parameter's default (`n = LIMIT`):
-        // the type TypeScript infers from that value.
+        // Without the word `typeof` the parser wrote it, for a parameter's default (`n = LIMIT`,
+        // `defaults`).
         let stated = head.span.lo == t.span.lo;
         let local = self
             .query_locals
@@ -107,7 +110,7 @@ impl Ctx<'_> {
                     _ => None,
                 };
                 if let Some(ty) = member {
-                    return self.query_rest(ty, &rest[1..], (stated, t.span));
+                    return self.query_rest(ty, &rest[1..], t.span);
                 }
                 let ty = match item {
                     Some(Item::Def(d)) => self.query_def(d, &named, t.span),
@@ -120,24 +123,23 @@ impl Ctx<'_> {
                         return self.ty.error;
                     }
                 };
+                let ty = match stated && rest.is_empty() {
+                    true => self.default_of_item(item, ty),
+                    false => ty,
+                };
                 (ty, rest)
             }
         };
-        self.query_rest(ty, rest, (stated, t.span))
+        self.query_rest(ty, rest, t.span)
     }
 
-    /// The type of the fields `rest` of a value of type `ty`, one after the other; widened when
-    /// it is a default's (`stated`).
-    fn query_rest(&mut self, mut ty: TyId, rest: &[ast::Ident], at: (bool, Span)) -> TyId {
-        let (stated, span) = at;
+    /// The type of the fields `rest` of a value of type `ty`, one after the other.
+    fn query_rest(&mut self, mut ty: TyId, rest: &[ast::Ident], span: Span) -> TyId {
         for seg in rest {
             if ty == self.ty.error {
                 return ty;
             }
             ty = self.query_field(ty, seg, span);
-        }
-        if stated {
-            ty = self.widened(ty);
         }
         if let TyKind::Closure(_) = self.ty.kind(ty) {
             self.err(
@@ -149,19 +151,6 @@ impl Ctx<'_> {
         ty
     }
 
-    /// `Limits.max`, a static field of class `d`, and `Level.High` of enum `d` as a default
-    /// (`stated`), which is a `Level`. `None` for any other member.
-    fn query_member(&mut self, d: DefId, m: &ast::Ident, stated: bool, at: Span) -> Option<TyId> {
-        match &self.info[d.0 as usize] {
-            DefInfo::Enum(_) if stated => Some(self.ty.intern(TyKind::Adt(d, vec![]))),
-            DefInfo::Adt(a) => {
-                let field = *a.statics.get(&m.name)?;
-                Some(self.query_def(field, &m.name, at))
-            }
-            _ => None,
-        }
-    }
-
     fn only_a_type(&mut self, name: &str, span: Span) {
         self.err(
             format!("`{name}` is a type, not a value: `typeof` needs a value"),
@@ -170,7 +159,7 @@ impl Ctx<'_> {
     }
 
     /// The type of the value item `d` (named `name`).
-    fn query_def(&mut self, d: DefId, name: &str, span: Span) -> TyId {
+    pub(crate) fn query_def(&mut self, d: DefId, name: &str, span: Span) -> TyId {
         match &self.info[d.0 as usize] {
             DefInfo::Fn(_) => self.query_fn(d, name, span),
             DefInfo::Global(g) => {

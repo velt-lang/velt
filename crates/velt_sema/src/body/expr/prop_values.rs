@@ -89,9 +89,11 @@ impl FnCx<'_, '_> {
         self.note_answer(name, value, exp);
         // Where a union is expected (`union_context.rs`).
         let exp = exp.or_else(|| value.and_then(|v| self.context_of(v)));
-        // A function no context types, whose callers may leave out what has a default.
+        // A function no context types, whose callers leave out what has a default.
         let typed = match value.map(|v| (v, &v.kind)) {
-            Some((v, ast::ExprKind::Arrow { .. })) if exp.is_none() => defaults_typed(v),
+            Some((v, ast::ExprKind::Arrow { params, .. })) if exp.is_none() => {
+                self.defaults_typed(v, params)
+            }
             _ => None,
         };
         let value = typed.as_ref().or(value);
@@ -142,12 +144,20 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// Arrow `e` with its untyped parameters typed by their defaults (`typed_by_defaults`).
-fn defaults_typed(e: &ast::Expr) -> Option<ast::Expr> {
-    let mut e = e.clone();
-    let ast::ExprKind::Arrow { params, .. } = &mut e.kind else {
-        return None;
-    };
-    *params = velt_syntax::typed_by_defaults(params)?;
-    Some(e)
+impl FnCx<'_, '_> {
+    /// Arrow `e` with its untyped parameters typed by their defaults (`typed_by_defaults`), when
+    /// a caller leaves one out (`body::asked_defaults`).
+    fn defaults_typed(&mut self, e: &ast::Expr, params: &[ast::ArrowParam]) -> Option<ast::Expr> {
+        let typed = velt_syntax::typed_by_defaults(params)?;
+        let given = |p: &ast::ArrowParam| p.default.is_none() && !p.optional && !p.rest;
+        let first = params.iter().rposition(given).map_or(0, |i| i + 1);
+        if !self.cx.defaults_left_out(e.span, params.len(), first) {
+            return None;
+        }
+        let mut e = e.clone();
+        if let ast::ExprKind::Arrow { params, .. } = &mut e.kind {
+            *params = typed;
+        }
+        Some(e)
+    }
 }

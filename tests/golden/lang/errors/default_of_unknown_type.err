@@ -1,0 +1,4 @@
+default_of_unknown_type.velt:7:22: error: cannot infer the type of this parameter from its default `Number.MAX_SAFE_INTEGER`
+  = note: write its type: `x: T = ...`
+default_of_unknown_type.velt:10:19: error: cannot infer the type of this parameter from its default `C.make`
+default_of_unknown_type.velt:17:6: error: mismatched types
