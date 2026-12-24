@@ -13,6 +13,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PrintErr
         | I::ToString
         | I::ErrorText
+        | I::Uncaught
         | I::Inspect
         | I::TemplateToString
         | I::ConcatToString
