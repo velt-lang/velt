@@ -721,7 +721,7 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
         }
         adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten().copied());
         for m in class_methods::with_class(cx, d) {
-            if loaded_for(cx, m, Some(d)) {
+            if loaded_for(cx, m, Some(d)) && !crate::std_known::unseen(cx, m) {
                 mark(cx, m);
             }
         }
