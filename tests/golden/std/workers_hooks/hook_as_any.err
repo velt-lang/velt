@@ -1,0 +1,2 @@
+hook_as_any.velt:8:5: error: this closure changes captured `count`, but each worker runs its own copy of it
+hook_as_any.velt:10:16: what the workers run is installed here, and may call it

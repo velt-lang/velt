@@ -5,7 +5,6 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use super::sentinel::sentinel;
 use super::type_tests::LitEq;
 use crate::body::narrow::{is_null, nothing_word, typeof_compare};
 use crate::body::{FnCx, Want};
@@ -211,7 +210,7 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.literal_cast_compare(op, lhs, rhs, exp, span) {
                 return h;
             }
-            let (l, r) = (sentinel(lhs), sentinel(rhs));
+            let (l, r) = (self.sentinel(lhs), self.sentinel(rhs));
             if l.is_some() || r.is_some() {
                 let (l, r) = (l.unwrap_or(lhs), r.unwrap_or(rhs));
                 return self.binary(op, l, r, exp, want, span);
@@ -243,7 +242,7 @@ impl FnCx<'_, '_> {
                     _ => self.key_in(lhs, rhs, span),
                 };
             }
-            B::Nullish => return self.nullish(lhs, rhs, exp, span),
+            B::Nullish => return self.nullish(lhs, rhs, exp, want, span),
             B::Eq | B::NotEq if is_null(rhs) || is_null(lhs) => {
                 let (other, word) = match nothing_word(rhs) {
                     Some(w) => (lhs, w),

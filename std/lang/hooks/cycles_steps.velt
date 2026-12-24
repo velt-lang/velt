@@ -1,0 +1,358 @@
+// velt/lang/hooks (internal): a collection of the cycle collector in steps (`cycles.collect({
+// maxMs })` of velt/mem; docs/internals/design/cycles.md "A collection in steps"): a search over a
+// tracked set that stops after a few objects and goes on at the next call, with the program
+// running in between.
+//
+// The program may change the graph between two steps, so what a search finds is only a guess:
+// nothing is freed on its word. It gives groups of objects that seem to be cyclic garbage, and
+// cycles_group.velt counts each group's references again, in one go, before it frees anything. Real
+// garbage is always found: nothing refers to it but itself, so nothing changes it while the
+// search looks. A live object the search takes for garbage costs its group's check.
+//
+// The passes, each over the set's slots in order (a freed object's slot is emptied and skipped;
+// slots move only in the first pass):
+// - COMPACT moves the objects down over emptied slots and notes each one's count;
+// - SUBTRACT takes off the references from other objects of the set (an object in no set that one
+//   reaches joins it, as in cycles_collect.velt);
+// - MARK marks what still has references, and what that reaches, as live;
+// - PICK makes a list of the rest, the candidates;
+// - LINK joins the candidates that refer to each other into groups;
+// - GROUPS checks and frees one group per step.
+//
+// While a search is under way a slot's count (`slotRefs`) holds a note: `NEW` in the slot of an
+// object that joined since (it takes no part), `ONE` plus the references left, `GROUPED` plus the
+// candidate's index, or `REFS_LIVE`. A collection of the whole set, or its end, gives the search up
+// (cycles_roots.velt `dropRun`).
+
+import { addressCall3, fnAddress } from "velt/lang/intrinsics";
+import { alloc, ld, ld64, st, vat, vecPop, vlen, vpush, vset } from "./weak_mem";
+import { D_TRACE, descOf } from "./cycles_table";
+import { group, visitMark } from "./cycles_group";
+import { noteCollection } from "./cycles_stats";
+import { CH_BIAS, CH_END } from "./cycles_slots";
+import {
+  GROUPED,
+  NEW,
+  ONE,
+  R_AT,
+  R_CANDIDATES,
+  R_CHUNK,
+  R_FREED,
+  R_HELD,
+  R_JOINS,
+  R_LINKS,
+  R_PHASE,
+  R_SET,
+  R_STACK,
+  R_TO,
+  R_TO_CHUNK,
+  RUN,
+  lower,
+  note,
+  noteOf,
+} from "./cycles_notes";
+import * as ts from "./cycles_roots";
+
+const COMPACT: usize = 0;
+const SUBTRACT: usize = 1;
+const MARK: usize = 2;
+const PICK: usize = 3;
+const LINK: usize = 4;
+const GROUPS: usize = 5;
+
+/** The objects one step looks at. */
+const BATCH: usize = 64;
+
+/**
+ * One step of a search over `set`; whether there is more to do. With none under way one starts,
+ * if the set grew by half of what makes a collection due, or `always`.
+ */
+export function step(set: usize, always: bool): bool {
+  if (ld(set + ts.TS_BUSY) !== 0) {
+    return false;
+  }
+  let r = ld(set + ts.TS_RUN);
+  if (r === 0) {
+    if (ld(set + ts.TS_FIRST) === 0) {
+      return false;
+    }
+    if (!always && ts.joins(set) * 2 < ld(set + ts.TS_THRESHOLD)) {
+      return false;
+    }
+    r = begin(set);
+  }
+  st(set + ts.TS_BUSY, 1);
+  const more = advance(set, r);
+  if (!more) {
+    finish(set, r);
+  }
+  st(set + ts.TS_BUSY, 0);
+  return more;
+}
+
+function begin(set: usize): usize {
+  const r = alloc(RUN);
+  st(r + R_SET, set);
+  st(r + R_JOINS, ts.joins(set));
+  st(set + ts.TS_RUN, r);
+  rewind(set, r, COMPACT);
+  st(r + R_TO_CHUNK, ld(r + R_CHUNK));
+  st(r + R_TO, ld(r + R_AT));
+  return r;
+}
+
+/** The cursor at the set's first slot, for pass `phase`. */
+function rewind(set: usize, r: usize, phase: usize): void {
+  const ch = ld(set + ts.TS_FIRST);
+  st(r + R_CHUNK, ch);
+  st(r + R_AT, ch + ts.CH_SLOTS);
+  st(r + R_PHASE, phase);
+}
+
+/** One step of the pass the search is in; false: the search is over. */
+function advance(set: usize, r: usize): bool {
+  const phase = ld(r + R_PHASE);
+  if (phase === LINK) {
+    link(r);
+    return true;
+  }
+  if (phase === GROUPS) {
+    return groups(set, r);
+  }
+  for (let k: usize = 0; k < BATCH; k++) {
+    if (phase === MARK && vlen(ld(r + R_STACK)) !== 0) {
+      trace(r, vecPop(r + R_STACK), fnAddress(visitMark));
+      continue;
+    }
+    const s = next(set, r);
+    if (s === 0) {
+      endPass(set, r, phase);
+      return true;
+    }
+    if (ts.slotObject(s) !== 0) {
+      look(r, s, phase);
+    }
+  }
+  return true;
+}
+
+/** The slot at the cursor, which goes to the one after it; 0 at the set's end. */
+function next(set: usize, r: usize): usize {
+  let s = ld(r + R_AT);
+  if (s === ld(set + ts.TS_END)) {
+    return 0;
+  }
+  if (s === ld(r + R_CHUNK) + CH_END) {
+    // Full when the cursor came here, and an object joined since: the set goes on after it.
+    const ch = ld(ld(r + R_CHUNK) + ts.CH_NEXT);
+    st(r + R_CHUNK, ch);
+    s = ch + ts.CH_SLOTS;
+  }
+  st(r + R_AT, s + ts.SLOT);
+  return s;
+}
+
+/** What pass `phase` does with the object in slot `s`. */
+function look(r: usize, s: usize, phase: usize): void {
+  if (phase === COMPACT) {
+    moveDown(r, s);
+    return;
+  }
+  const v = ts.slotRefs(s);
+  if (v === NEW || v >= GROUPED) {
+    return;
+  }
+  if (phase === SUBTRACT) {
+    trace(r, s, fnAddress(visitSubtract));
+  } else if (phase === MARK) {
+    if (v !== ONE) {
+      ts.setSlotRefs(s, ts.REFS_LIVE);
+      st(r + R_STACK, vpush(ld(r + R_STACK), s));
+    }
+  } else {
+    const i = vlen(ld(r + R_CANDIDATES));
+    st(r + R_CANDIDATES, vpush(ld(r + R_CANDIDATES), s));
+    // A group of its own: its own parent, and next in its ring of members.
+    st(r + R_LINKS, vpush(vpush(ld(r + R_LINKS), i), i));
+    ts.setSlotRefs(s, GROUPED + i);
+  }
+}
+
+/** COMPACT: the object in slot `s` moves to the first free slot, its count noted. */
+function moveDown(r: usize, s: usize): void {
+  let w = ld(r + R_TO);
+  if (w === ld(r + R_TO_CHUNK) + CH_END) {
+    const ch = ld(ld(r + R_TO_CHUNK) + ts.CH_NEXT);
+    st(r + R_TO_CHUNK, ch);
+    w = ch + ts.CH_SLOTS;
+  }
+  const o = ts.slotObject(s);
+  if (w !== s) {
+    ts.moveSlot(w, s, ld64(ld(r + R_TO_CHUNK) + CH_BIAS));
+  }
+  note(w, ts.countOf(o));
+  st(r + R_TO, w + ts.SLOT);
+  st(r + R_HELD, ld(r + R_HELD) + 1);
+}
+
+/** The pass is over: the next one starts. */
+function endPass(set: usize, r: usize, phase: usize): void {
+  if (phase === COMPACT) {
+    ts.shrink(set, ld(r + R_TO_CHUNK), ld(r + R_TO));
+  }
+  if (phase === PICK) {
+    st(r + R_AT, 0);
+    st(r + R_PHASE, LINK);
+  } else {
+    rewind(set, r, phase + 1);
+  }
+}
+
+/** Runs the trace glue of slot `s`'s object, if it still has one, with `visit` and the search. */
+function trace(r: usize, s: usize, visit: usize): void {
+  if (ts.slotObject(s) === 0) {
+    return;
+  }
+  const t = ld(ts.slotDesc(s) + D_TRACE);
+  if (t !== 0) {
+    // SAFETY: the trace glue of a live object, which calls `visit` with the search `r`.
+    unsafe {
+      addressCall3(t, ts.slotObject(s), visit, r);
+    }
+  }
+}
+
+/** SUBTRACT: one reference to `child` is from the set; in no set, it joins this one. */
+function visitSubtract(ctx: u64, child: u64, t: u64): void {
+  if (child === 0) {
+    return;
+  }
+  const d = descOf(t as usize);
+  if (d === 0) {
+    return;
+  }
+  const r = ctx as usize;
+  const o = child as usize;
+  const set = ld(r + R_SET);
+  if (ts.numberOf(o) === 0) {
+    const s = ts.add(set, o, d);
+    if (s !== 0) {
+      const k = ts.countOf(o);
+      note(s, k === 0 ? 0 : k - 1);
+      st(r + R_HELD, ld(r + R_HELD) + 1);
+      // No growth of the program's: the search made it join.
+      st(r + R_JOINS, ld(r + R_JOINS) + 1);
+    }
+    return;
+  }
+  const s = noteOf(o, set);
+  if (s !== 0) {
+    lower(s);
+  }
+}
+
+// A candidate's words in `R_LINKS`: its parent in the tree of its group at twice its index, and
+// after it the next one in the ring of the group's members.
+
+/** The first candidate of the group of `i`, the path to it halved. */
+function rootOf(links: usize, from: usize): usize {
+  let i = from;
+  while (true) {
+    const p = vat(links, i * 2);
+    if (p === i) {
+      return i;
+    }
+    const q = vat(links, p * 2);
+    vset(links, i * 2, q);
+    i = q;
+  }
+}
+
+/** LINK: the candidates `BATCH` objects refer to are of their groups. */
+function link(r: usize): void {
+  const all = ld(r + R_CANDIDATES);
+  const n = vlen(all);
+  for (let k: usize = 0; k < BATCH; k++) {
+    const i = ld(r + R_AT);
+    if (i === n) {
+      st(r + R_AT, 0);
+      st(r + R_PHASE, GROUPS);
+      return;
+    }
+    trace(r, vat(all, i), fnAddress(visitLink));
+    st(r + R_AT, i + 1);
+  }
+}
+
+function visitLink(ctx: u64, child: u64, t: u64): void {
+  if (child === 0 || descOf(t as usize) === 0) {
+    return;
+  }
+  const r = ctx as usize;
+  const n = ts.numberOf(child as usize);
+  if (n === 0) {
+    return;
+  }
+  const s = ts.slotAt(n);
+  if (ts.setOfSlot(s, n) !== ld(r + R_SET)) {
+    return;
+  }
+  const v = ts.slotRefs(s);
+  if (v < GROUPED || v >= ts.REFS_DEAD) {
+    return;
+  }
+  const links = ld(r + R_LINKS);
+  const a = rootOf(links, ld(r + R_AT));
+  const b = rootOf(links, v - GROUPED);
+  if (a !== b) {
+    // Two rings with their first members' next ones exchanged are one ring.
+    const after = vat(links, a * 2 + 1);
+    vset(links, a * 2 + 1, vat(links, b * 2 + 1));
+    vset(links, b * 2 + 1, after);
+    vset(links, b * 2, a);
+  }
+}
+
+/** GROUPS: the next group is checked and freed (cycles_group.velt); false when there is none. */
+function groups(set: usize, r: usize): bool {
+  const all = ld(r + R_CANDIDATES);
+  const links = ld(r + R_LINKS);
+  const n = vlen(all);
+  let i = ld(r + R_AT);
+  for (let k: usize = 0; k < BATCH; k++) {
+    if (i === n) {
+      return false;
+    }
+    if (vat(all, i) !== 0) {
+      let members: usize = 0;
+      let j = i;
+      do {
+        const s = vat(all, j);
+        vset(all, j, 0);
+        if (ts.slotObject(s) !== 0) {
+          members = vpush(members, s);
+        }
+        j = vat(links, j * 2 + 1);
+      } while (j !== i);
+      st(r + R_AT, i + 1);
+      const freed = group(set, r, members);
+      st(r + R_FREED, ld(r + R_FREED) + freed);
+      noteCollection(0, freed);
+      return true;
+    }
+    i++;
+  }
+  st(r + R_AT, i);
+  return true;
+}
+
+/** The search is over: what it left sets the next threshold, as after a collection. */
+function finish(set: usize, r: usize): void {
+  const held = ld(r + R_HELD);
+  const freed = ld(r + R_FREED);
+  const joined = ts.joins(set);
+  const before = ld(r + R_JOINS);
+  ts.settle(set, held > freed ? held - freed : 0, joined > before ? joined - before : 0);
+  ts.dropRun(set);
+  noteCollection(1, 0);
+}

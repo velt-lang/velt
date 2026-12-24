@@ -7,12 +7,14 @@
 import { TcpStream } from "velt/net";
 import { WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
+import { ConnectionLimit } from "../connection_limit";
 import { closeFailedSocket } from "../websocket/failed";
 import { statusText } from "velt/net/http";
 import { BadRequest } from "./bad_request";
 import { H2Options } from "../h2/options";
 import { serveH2 } from "../h2/serve";
 import { linger } from "../linger";
+import { takenOrDropped } from "../unsent";
 import { ReadDeadline } from "../read_deadline";
 import { HttpRequest } from "../request";
 import { HttpResponse } from "../response";
@@ -38,7 +40,11 @@ const CHECK_MS: i64 = 2500;
 export struct Limits {
   headMs: i64;
   requestMs: i64;
+  /// How long a client may take nothing of what was written (`writeTimeout`; 0: no limit).
+  writeMs: number;
   maxHeaders: i64;
+  /// The limit of `maxConnections`, or null: none.
+  connections: shared<Mutex<ConnectionLimit>> | null;
   webSockets: WebSocketKeepAlive | null;
   /// The server's head parts and byte classes, read in place by all its connections on every
   /// worker (`shared`: one copy, not one per connection task).
@@ -73,6 +79,7 @@ export async function connection<E>(
   const req = new Http1Request(parser, conn, idle, limits.requestMs);
   const res = new Http1Response(conn, stopped, req.head, req.watch, limits.parts);
   res.webSockets = limits.webSockets;
+  res.writeMs = limits.writeMs;
   let open = true;
   let rejected = false;
   // When the head being read began to arrive (`Date.now()`), or -1 between requests.
@@ -212,6 +219,7 @@ export async function connection<E>(
             if (failed) {
               await closeFailedSocket(res);
             }
+            limits.connections?.with((l) => l.take(conn));
             return;
           }
           if (!res.sent()) {
@@ -240,6 +248,7 @@ export async function connection<E>(
           const next =
             res.clientGone() ? req.bodyRead() && req.keepAlive : finished && res.reusable();
           open = next && !stopped.aborted;
+          res.endRequest();
           parser.release();
         }
         // Part of the next head is here already: its time runs from now.
@@ -271,5 +280,6 @@ export async function connection<E>(
   } catch (e) {
     // Already gone.
   }
+  await takenOrDropped(conn, limits.writeMs);
   conn.close();
 }
