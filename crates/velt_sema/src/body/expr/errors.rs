@@ -56,14 +56,18 @@ impl FnCx<'_, '_> {
         if catch.is_some() {
             self.open_try_kept(outer, before.clone());
         }
-        let try_off = self.f.any_try_off;
+        let (try_off, off_seen) = (self.f.any_try_off, self.f.any_off_seen);
         if catch.is_some() {
             let off = &self.cx.fn_sites.seeds.any_calls_off_in;
             self.f.any_try_off = off.contains(&body.span);
+            self.f.any_off_seen = false;
         }
         let b = self.block(body);
         self.f.any_try_off = try_off;
         if catch.is_some() {
+            if std::mem::replace(&mut self.f.any_off_seen, off_seen) {
+                self.cx.any_off_catches.insert(span);
+            }
             self.close_try_kept();
         }
         // A member read may meet a view of a nothing (`null!` in a `Foo` slot), whose
@@ -71,7 +75,9 @@ impl FnCx<'_, '_> {
         // a read by a key through `any` (`x[k]` of a `null`).
         let called_any = self.f.any_calls != any_calls;
         let read_any = self.f.any_reads != reads;
-        let calls_any = called_any || read_any || super::catch_any::reads_member(body);
+        let calls_any = called_any
+            || read_any
+            || super::catch_any::reads_member(body, !self.cx.scopes[self.module].is_std);
         // A write of a frozen value raises its `TypeError` the same way (`emit_fault`); the
         // writes it guards (a member's or an element's) don't make the `try` any less plain.
         let frozen = self.f.frozen_faults != faults;
@@ -106,8 +112,9 @@ impl FnCx<'_, '_> {
             catch.is_some() && self.f.using_tries.contains(&span) && self.catches_nothing(&srcs);
         let c = match catch.filter(|_| !dead) {
             Some((pat, blk)) => {
-                // Only a call through `any` or a runtime fault widens a typed `catch` (#4690).
-                let widens = called_any || faulted;
+                // Only an operation on an `any` or a runtime fault widens a typed `catch`
+                // (#4690), not a member read that may meet a view of a nothing.
+                let widens = called_any || read_any || faulted;
                 let calls = (calls_any, widens, self.f.json_calls != json_calls);
                 Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
             }
@@ -127,7 +134,7 @@ impl FnCx<'_, '_> {
 
     /// `catch (e) { ... }`: `e` has the union of what `srcs` throw. A binding-less `catch`
     /// still gets a local when something is caught (lowering stores the error there). `widens`: the
-    /// `try` calls through `any` or faults; `json`: it calls `JSON.stringify`.
+    /// `try` calls through `any`, reads or writes a member of one, or faults; `json`: it calls `JSON.stringify`.
     fn catch_clause(
         &mut self,
         srcs: Vec<ThrowSrc>,
@@ -139,6 +146,9 @@ impl FnCx<'_, '_> {
         if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
             let caught = &mut self.cx.unit_sums.caught;
             caught.entry(d).or_default().extend(srcs.iter().cloned());
+        }
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.catch_spans.insert(span);
         }
         let thrown = self.catch_type(srcs.clone(), span);
         let calls = (calls_any, widens, json);
