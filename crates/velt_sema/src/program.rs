@@ -104,6 +104,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         weak_crossed,
         glue_bodies,
         null_proto_records,
+        void_members_kept,
         record_fills,
         fn_shapes,
         module_state,
@@ -121,6 +122,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         any_calls_throw,
         proxy_field_errors,
         any_generators,
+        closes_delegates,
         upcasts,
         upcast_impls,
         cpu_targets,
@@ -170,6 +172,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("weak_crossed", set(weak_crossed)),
         ("glue_bodies", set(glue_bodies)),
         ("null_proto_records", one(null_proto_records)),
+        ("void_members_kept", one(void_members_kept)),
         ("record_fills", one(record_fills)),
         ("fn_shapes", set(fn_shapes)),
         ("module_state", one(module_state)),
@@ -185,6 +188,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
             one((any_calls_throw, proxy_field_errors)),
         ),
         ("any_generators", one(any_generators)),
+        ("closes_delegates", one(closes_delegates)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
         ("cpu_targets", set(cpu_targets)),
@@ -241,7 +245,7 @@ fn build(
     let union_shapes = anon::concrete_unions(&cx);
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
-    crate::delegate_close::finish(&mut cx, &any_call_names);
+    let closes_delegates = crate::delegate_close::finish(&mut cx, &any_call_names);
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
@@ -280,6 +284,7 @@ fn build(
         objects,
         any,
         gen_throw,
+        void_members_kept,
         super_calls,
         cpu_targets,
         generic_called,
@@ -315,6 +320,7 @@ fn build(
         glue_bodies: glue_bodies.into_iter().collect(),
         fn_shapes: fn_shapes.into_iter().collect(),
         null_proto_records: objects.null_proto_records,
+        void_members_kept,
         record_fills: objects.record_fills,
         module_state,
         type_ops: type_ops.into_iter().collect(),
@@ -330,6 +336,7 @@ fn build(
         any_calls_throw,
         proxy_field_errors,
         any_generators,
+        closes_delegates,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,

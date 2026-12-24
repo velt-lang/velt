@@ -334,14 +334,8 @@ impl FnLower<'_, '_> {
     ) -> Vec<(Place, TyId)> {
         let std = velt_common::std_modules::CANONICAL_PREFIX;
         let std = def.filter(|d| self.cx.fn_def(*d).name.starts_with(std));
-        let exact: Vec<bool> = match std {
-            None => vec![true; params.len()],
-            // The first parameter is `this`.
-            Some(d) => (self.cx.fn_def(d).params[1..].iter())
-                .map(|p| self.takes_type_param(p.ty))
-                .collect(),
-        };
-        match (rest, params.split_last()) {
+        let exact = self.exact_params(std, params);
+        let args = match (rest, params.split_last()) {
             (true, Some((&last, fixed))) => {
                 let mut args = self.any_fixed_params(argv, argc, fixed, &exact);
                 self.any_exact_args = exact[fixed.len()];
@@ -350,7 +344,11 @@ impl FnLower<'_, '_> {
                 args
             }
             _ => self.any_params(argv, argc, params, &exact),
+        };
+        if std.is_none() {
+            self.keep_any_never(argv, argc, params);
         }
+        args
     }
 
     /// A place for a parameter's value of type `t`; a stand-in one where `t` has no storage (a
@@ -358,15 +356,6 @@ impl FnLower<'_, '_> {
     pub(super) fn param_slot(&mut self, t: TyId) -> Place {
         let vt = self.cx.ty(t);
         Place::local(self.temp(if vt == Ty::Unit { Ty::U8 } else { vt }))
-    }
-
-    /// Is `t`, a parameter's declared type, a type parameter (`K`, `T | null`, a rest `...T[]`)?
-    fn takes_type_param(&self, t: TyId) -> bool {
-        match self.cx.raw_kind(t) {
-            TyKind::Param(_) => true,
-            TyKind::Option(x, _) | TyKind::Array(x) => self.takes_type_param(*x),
-            _ => false,
-        }
     }
 
     /// Is the method `def`, with the parameters `params`, a lookup of a key in one of std's keyed
@@ -447,6 +436,10 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let mut out = vec![];
         for (k, &p) in params.iter().enumerate() {
+            if exact.get(k) == Some(&true) && self.takes_never(p) {
+                // Kept once the others are converted (never_args.rs).
+                continue;
+            }
             // A missing argument of a `void` parameter is fine.
             let unit = self.cx.is_unit(p);
             let slot = self.param_slot(p);

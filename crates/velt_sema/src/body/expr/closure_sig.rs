@@ -330,7 +330,13 @@ impl FnCx<'_, '_> {
                 (None, Some(t)) => t,
                 (None, None) if p.default.is_some() => {
                     let e = p.default.as_ref().expect("ICE: checked above");
-                    crate::body::defaults::untyped_param(self.cx, self.module, e)
+                    // `({ a = 1 } = {})`: with the names the pattern has a default for.
+                    let named = (p.pattern.as_ref())
+                        .and_then(|q| velt_syntax::destructured_default_type(q, e));
+                    match named {
+                        Some(t) => self.resolve(&t),
+                        None => crate::body::defaults::untyped_param(self.cx, self.module, e),
+                    }
                 }
                 (None, None) if untyped.is_some() => {
                     if self.overload_any.callbacks {
