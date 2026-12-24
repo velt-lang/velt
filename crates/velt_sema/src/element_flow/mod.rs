@@ -192,7 +192,8 @@ fn shape(cx: &Ctx, t: TyId) -> Option<Vec<String>> {
     cx.adt(d).map(shape_of)
 }
 
-fn shape_of(a: &AdtInfo) -> Vec<String> {
+/// The names of the fields of `a`, sorted.
+pub(crate) fn shape_of(a: &AdtInfo) -> Vec<String> {
     let mut names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
     names.sort_unstable();
     names
