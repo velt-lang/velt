@@ -1,0 +1,11 @@
+ok 1
+loaded 1
+done 1
+caught RangeError: check 2
+caught TypeError: load 2
+done 2
+outer true
+1
+2
+a
+b
