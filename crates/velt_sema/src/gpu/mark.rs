@@ -87,6 +87,14 @@ pub(crate) fn handle_roles(cx: &Ctx) -> Vec<(DefId, Handle)> {
     let types = [
         (std_item!(gpu_texture_2d, "Texture2D"), Handle::Texture2d),
         (std_item!(gpu_texture_cube, "TextureCube"), Handle::Cube),
+        (
+            std_item!(gpu_texture_2d_array, "Texture2DArray"),
+            Handle::Texture2dArray,
+        ),
+        (
+            std_item!(gpu_writable_texture_2d_array, "WritableTexture2DArray"),
+            Handle::Writable2dArray,
+        ),
         (std_item!(gpu_sampler, "Sampler"), Handle::Sampler),
         (
             std_item!(gpu_writable_texture_2d, "WritableTexture2D"),
