@@ -7,15 +7,43 @@
 //! JavaScript reads `undefined` past the end (`normalize(c)[0] ?? empty()`), where Velt's
 //! `xs[i]` panics (a string's gives `""`, str_index.rs). Its test checks the index instead (`i >= 0 && i <
 //! xs.length`), so the result is the one Node gives.
+//!
+//! And `x ?? d` on a value that is nothing else: `d`.
 
 use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp as B, ExprKind as E};
 
 use crate::body::places::{is_path, is_place, set_place_mode};
 use crate::body::{FnCx, Want};
-use crate::hir::{self, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
+    /// `s ?? rhs` where `s` is `null` or `undefined` alone (an option of `never`): `rhs`, after
+    /// `s` is evaluated.
+    pub(super) fn always_nullish(
+        &mut self,
+        s: hir::Expr,
+        rhs: &ast::Expr,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let hint = exp.filter(|_| !super::ops::untyped(rhs));
+        let d = self.expr(rhs, hint, Want::Move);
+        if matches!(s.kind, H::Lit(_) | H::Local(..)) {
+            return d;
+        }
+        let ty = d.ty;
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(s),
+                span,
+            }],
+            value: Some(Box::new(d)),
+            span,
+        };
+        self.mk(H::Block(block), ty, span)
+    }
+
     /// `s ?? rhs` where `s` (checked from `lhs`) is never null: `s`, or for an array element
     /// read, the element when the index is in bounds and `rhs` otherwise. `exp` is the type
     /// expected of the result, `want` how its user takes it: one that only reads it
