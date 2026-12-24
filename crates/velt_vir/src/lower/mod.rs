@@ -131,6 +131,7 @@ mod class_test;
 mod cleanup;
 mod closure;
 mod closure_assigns;
+mod code_cache;
 mod console;
 mod console_format;
 mod cpu_checks;
