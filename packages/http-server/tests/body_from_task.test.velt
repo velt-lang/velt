@@ -77,6 +77,10 @@ async function handler(req: HttpRequest, res: HttpResponse, seen: Channel<string
       expect(await said.receive()).toBe("one");
       res.send("returned");
       break;
+    case "/waits":
+      await go.receive();
+      res.send("waited");
+      break;
     case "/leaves":
       res.send("left");
       break;
@@ -155,6 +159,33 @@ describe("a request's body read by a spawned task, over HTTP/1.1", () => {
     }
     await s.shutdown();
     expect(seen.tryReceive()).toBe(null);
+  });
+
+  it("arrives after a request whose handler waited and did not read", async () => {
+    const seen = channel<string>(64);
+    const s = await server(seen);
+    for (const path of ["/waits", "/pieces"]) {
+      const conn = await connect(`127.0.0.1:${s.port}`);
+      for (let round = 0; round < 5; round++) {
+        await conn.write(head(path, "content-length: 6") + "abc");
+        expect(await timeout(seen.receive(), LIMIT)).toBe(path);
+        await sleep(2); // timing: the handler waits, mostly
+        // The next request comes with the end of this body, and its own end later.
+        await conn.write("def" + head("/pieces", "content-length: 6") + "one");
+        if (path == "/waits") {
+          await sleep(2); // timing: it is there before the handler goes on, mostly
+          go.trySend("go");
+        }
+        expect(await timeout(answers(conn, 1), LIMIT)).toEqual([
+          path == "/waits" ? "waited" : "abcdef",
+        ]);
+        expect(await timeout(seen.receive(), LIMIT)).toBe("/pieces");
+        await conn.write("two");
+        expect(await timeout(answers(conn, 1), LIMIT)).toEqual(["onetwo"]);
+      }
+      conn.close();
+    }
+    await s.shutdown();
   });
 
   it("is asked for with 100 Continue, and refused when it is too large", async () => {

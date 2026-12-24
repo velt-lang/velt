@@ -24,8 +24,9 @@ export class BodyDesk {
   /// The request answered now, counted per connection, and whether its body may be asked for.
   private request: i64 = 0;
   private open: bool = false;
-  /// `serve` runs, and reads for another task just now.
-  private serving: bool = false;
+  /// The request `serve` runs for (0: none; the one of the request before may still have to leave),
+  /// and whether it reads for another task just now.
+  private serving: i64 = 0;
   private reading: bool = false;
 
   /// A new request; `open`: with a body that is still to come.
@@ -68,8 +69,8 @@ export class BodyDesk {
 
   /// The handler waits, with some of the body to come: from now on other tasks are answered.
   listen(req: HttpRequest) {
-    if (this.open && !this.serving) {
-      this.serving = true;
+    if (this.open && this.serving != this.request) {
+      this.serving = this.request;
       void this.serve(req, this.request);
     }
   }
@@ -121,6 +122,8 @@ export class BodyDesk {
       }
       this.reading = false;
     }
-    this.serving = false;
+    if (this.serving == n) {
+      this.serving = 0;
+    }
   }
 }
