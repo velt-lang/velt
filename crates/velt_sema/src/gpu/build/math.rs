@@ -6,7 +6,7 @@
 //! the compiler, a hook (`min`, `sin`, `exp`, …), or the `number` function converted back:
 //! `Math.atan(x as number) as f32`, where no `f64` need be.
 
-use velt_common::{std_hook, Span};
+use velt_common::{std_hook, std_item, Span};
 
 use super::{Builder, Reported, Val, R};
 use crate::defs::DefInfo;
@@ -173,7 +173,7 @@ impl Builder<'_, '_> {
 
     /// `v` where it is written more than once: a variable, unless it is as short as one.
     fn once(&mut self, mut v: Val) -> Val {
-        if !matches!(v.e, Expr::Lit(_) | Expr::Const(_) | Expr::Var(_)) {
+        if !v.e.is_short() {
             let at = self.f.out.len();
             self.keep(&mut v, at);
         }
@@ -237,6 +237,7 @@ impl Builder<'_, '_> {
     /// The hooks of `Math`'s functions of `f32`s: `None` when `d` is none of them.
     pub(super) fn math_hook(&mut self, d: DefId, args: &[hir::Expr], span: Span) -> Option<R<Val>> {
         let f = match self.cx.try_fn(d).map(|f| f.name.as_str()) {
+            Some(std_item!(gpu_fract, "fract")) => Builtin::Fract,
             Some(std_hook!(math_min_f32)) => Builtin::Min,
             Some(std_hook!(math_max_f32)) => Builtin::Max,
             Some(std_hook!(math_sign_f32)) => Builtin::Sign,

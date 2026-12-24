@@ -21,6 +21,7 @@ static TYPE_SEARCH: AtomicU64 = AtomicU64::new(0);
 static CLOSURE_CHECKS: AtomicU64 = AtomicU64::new(0);
 static EXPR_CHECKS: AtomicU64 = AtomicU64::new(0);
 static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
+static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
 static MISSED_CATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
@@ -35,6 +36,8 @@ static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
 static MATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
+static HELD_TYPES: AtomicU64 = AtomicU64::new(0);
+static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
@@ -74,6 +77,12 @@ pub(crate) fn add_literal_slot() {
     add(&LITERAL_SLOTS, 1);
 }
 
+/// Adds `n` spreads and looks asked for one kind of literal that lost a field
+/// (`object_copies::left_out`).
+pub(crate) fn add_left_out(n: u64) {
+    add(&LEFT_OUT, n);
+}
+
 /// Adds `n` module items or export names the resolution of exports looked at.
 pub(crate) fn add_export_work(n: u64) {
     add(&EXPORTS, n);
@@ -88,6 +97,11 @@ pub(crate) fn add_memo_trial() {
 /// function value may run.
 pub(crate) fn add_keyed_work(n: u64) {
     add(&KEYED, n);
+}
+
+/// Adds a type looked into for what its values hold (`crate::object_copies::holds_by`).
+pub(crate) fn add_held_type() {
+    add(&HELD_TYPES, 1);
 }
 
 /// Adds `n` steps of the walk of a module's scopes for its decorators, or of a lookup in them.
@@ -143,6 +157,11 @@ pub(crate) fn add_guard_flow_steps(n: u64) {
     add(&GUARD_FLOW_STEPS, n);
 }
 
+/// Adds `n` places and edges looked at to find where a value may get to (`element_flow`).
+pub(crate) fn add_element_flow_steps(n: usize) {
+    add(&ELEMENT_FLOW_STEPS, n as u64);
+}
+
 /// Adds `n` parts of types written in a canonical spelling (`canon_key`).
 pub(crate) fn add_type_spelling(n: u64) {
     add(&TYPE_SPELLING, n);
@@ -165,12 +184,17 @@ pub struct CheckWork {
     /// Functions made for literals held as `any` to be the interfaces cast to
     /// (`literal_ifaces_via_any`).
     pub literal_slots: u64,
+    /// Spreads and looks asked for the literals that lost a field of a spread
+    /// (`object_copies::left_out`).
+    pub left_out: u64,
     /// Module items and export names the resolution of exports looked at (`export *` chains,
     /// export lists, export tables).
     pub exports: u64,
     /// Summary entries applied, key sets combined and fields looked at by the check of stores by
     /// key, and function values tried against the type of a call through a function value.
     pub keyed: u64,
+    /// Types looked into for what their values hold (`object_copies::holds_by`).
+    pub held_types: u64,
     /// Remembered trials run, not counting those answered from memory (`trial_memo`).
     pub memo_trials: u64,
     /// Nodes the walk of a module's scopes for its decorators looked at, and regions its lookups
@@ -197,6 +221,9 @@ pub struct CheckWork {
     /// Expressions, names and scopes looked at to find the type guards that the errors of a check
     /// ask for (`body::asked_guards`).
     pub guard_flow_steps: u64,
+    /// Places and edges looked at to find which writes reach an element or an object held as a
+    /// dynamic value (`element_flow`).
+    pub element_flow_steps: u64,
     /// Parts of types written in the spellings that unions order their members by (`canon_key`).
     pub type_spelling: u64,
 }
@@ -209,8 +236,10 @@ pub fn check_work() -> CheckWork {
         missed_catch_steps: MISSED_CATCH_STEPS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
         literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
+        left_out: LEFT_OUT.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
+        held_types: HELD_TYPES.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),
@@ -222,6 +251,7 @@ pub fn check_work() -> CheckWork {
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
         match_steps: MATCH_STEPS.load(Ordering::Relaxed),
         guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
+        element_flow_steps: ELEMENT_FLOW_STEPS.load(Ordering::Relaxed),
         type_spelling: TYPE_SPELLING.load(Ordering::Relaxed),
     }
 }
