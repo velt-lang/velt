@@ -153,6 +153,10 @@ pub(crate) struct Parser<'a> {
     /// The next signature parsed is a setter's, whose parameter may have no type
     /// (`setter_types`).
     setter_param: bool,
+    /// The next function body parsed is a class member's, whose `super` is the class's base.
+    member_body: bool,
+    /// In a function or an object literal's method, which has no such `super` (`new_target`).
+    no_super: bool,
     /// Where the item being parsed starts after its decorators: before an `export` it may have.
     after_decorators: u32,
     /// Where the module first mentions `import.meta` (`import_meta`).
@@ -252,6 +256,8 @@ impl<'a> Parser<'a> {
             saw_module_syntax: false,
             decorated_params: false,
             setter_param: false,
+            member_body: false,
+            no_super: false,
             after_decorators: 0,
             import_meta: None,
             using_decl: false,

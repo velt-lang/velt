@@ -16,3 +16,27 @@ class B extends A {
 
   static override make() {}
 }
+
+class C extends A {
+  override get only(): number {
+    return super.only(1);
+  }
+
+  get both(): number {
+    return 1;
+  }
+
+  set both(n) {}
+}
+
+class D extends C {
+  override get both(): number {
+    return 2;
+  }
+}
+
+class E extends D {
+  go(): void {
+    super.both = 5;
+  }
+}

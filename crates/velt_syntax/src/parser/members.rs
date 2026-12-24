@@ -220,7 +220,7 @@ impl<'a> Parser<'a> {
         if self.at(Tok::Semi) || (!self.at(Tok::LBrace) && self.line_break_before()) {
             return self.method_overload(sig, &mods);
         }
-        let body = self.parse_body_of(false)?;
+        let body = self.parse_member_body(false)?;
         Ok(Member::Method(Method {
             decl: FnDecl {
                 sig,
@@ -494,7 +494,7 @@ impl<'a> Parser<'a> {
             this_param: None,
             span: self.span_from(lo),
         };
-        let mut body = self.parse_body_of(true)?;
+        let mut body = self.parse_member_body(true)?;
         self.store_param_props(&mut body, &fields);
         Ok((
             FnDecl {

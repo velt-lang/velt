@@ -108,3 +108,50 @@ console.log(typed.items.length, typed.label + "|", typed.max);
 typed.max = void 0;
 console.log(typed.max);
 console.log(await leaf.wait());
+class Kept {
+  k = 2;
+  text = "x";
+  list = [1];
+  fn = (n) => n;
+  get c() {
+    return this.text;
+  }
+  set c(s) {
+    this.text = s;
+  }
+  get xs() {
+    return this.list;
+  }
+  set xs(v) {
+    this.list = v;
+  }
+  get f() {
+    return this.fn;
+  }
+  set f(h) {
+    this.fn = h;
+  }
+  get mul() {
+    return (n) => n * this.k;
+  }
+}
+class Uses extends Kept {
+  run() {
+    const r = super.c = null;
+    const e = super.xs = [];
+    e.push(4);
+    const h = super.f = (n) => n * 2;
+    const inner = {
+      make() {
+        class Own extends Kept {
+          read() {
+            return super.mul(1);
+          }
+        }
+        return String(new Own().read());
+      }
+    };
+    return `${r} ${super.c} ${super.xs} ${h(3)} ${super.f(4)} ${super.mul(5)} ${inner.make()}`;
+  }
+}
+console.log(new Uses().run());

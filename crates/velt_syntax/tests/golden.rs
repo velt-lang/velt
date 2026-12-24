@@ -75,6 +75,7 @@ fn golden_m1_files_parse() {
                 | "decorators_class_binding.velt"
                 | "new_target_outside.velt"
                 | "setter_without_type.velt"
+                | "super_not_the_class.velt"
         ) {
             continue;
         }

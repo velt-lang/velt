@@ -1,4 +1,8 @@
 super_accessor_errors.velt:17:19: error: method `make` is marked `override` but no base class has a method `make`
-super_accessor_errors.velt:12:5: error: `super.only = …` calls a setter of the base class, which has none for `only`
+super_accessor_errors.velt:12:11: error: cannot assign to `only`: it is a getter
+= note: define a setter `set only(v)` to make it assignable
 super_accessor_errors.velt:13:5: error: `super.field = …` calls a setter of the base class, which has none for `field`
 super_accessor_errors.velt:14:17: error: `super` can only be used as `super(...)` in a constructor, `super.method(...)`, `super.x` of an accessor or `super[Symbol.split](...)`
+super_accessor_errors.velt:22:18: error: `only` is a getter, not a method
+super_accessor_errors.velt:40:11: error: cannot assign to `both`: it is a getter
+= note: define a setter `set both(v)` to make it assignable

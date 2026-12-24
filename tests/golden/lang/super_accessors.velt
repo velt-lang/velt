@@ -136,3 +136,62 @@ console.log(typed.items.length, typed.label + "|", typed.max);
 typed.max = undefined;
 console.log(typed.max);
 console.log(await leaf.wait());
+
+// The value of an assignment has the setter's type, and a getter's function is called.
+class Kept {
+  k = 2;
+  private text: string | null = "x";
+  private list: number[] = [1];
+  private fn: (n: number) => number = (n) => n;
+
+  get c() {
+    return this.text;
+  }
+
+  set c(s) {
+    this.text = s;
+  }
+
+  get xs() {
+    return this.list;
+  }
+
+  set xs(v) {
+    this.list = v;
+  }
+
+  get f() {
+    return this.fn;
+  }
+
+  set f(h) {
+    this.fn = h;
+  }
+
+  get mul(): (n: number) => number {
+    return (n) => n * this.k;
+  }
+}
+
+class Uses extends Kept {
+  run(): string {
+    const r = (super.c = null);
+    const e = (super.xs = []);
+    e.push(4);
+    const h = (super.f = (n) => n * 2);
+    // A class expression in a method, and one in an object literal's, has its own `super`.
+    const inner = {
+      make(): string {
+        class Own extends Kept {
+          read(): number {
+            return super.mul(1);
+          }
+        }
+        return String(new Own().read());
+      },
+    };
+    return `${r} ${super.c} ${super.xs} ${h(3)} ${super.f(4)} ${super.mul(5)} ${inner.make()}`;
+  }
+}
+
+console.log(new Uses().run());

@@ -214,20 +214,41 @@ impl FnCx<'_, '_> {
     /// `super.prop` of an accessor: the base class's getter, called directly. `None` where the
     /// base class has no getter of the name.
     pub(super) fn super_property(&mut self, prop: &ast::Ident, span: Span) -> Option<hir::Expr> {
-        self.base_accessor(&prop.name)?;
+        self.base_getter(&prop.name)?;
         Some(self.super_method_call(prop, &[], None, span))
     }
 
-    /// Has the base class an accessor `key` (`set x` for a setter)?
-    fn base_accessor(&mut self, key: &str) -> Option<()> {
+    /// Has the base class a getter `name`?
+    fn base_getter(&mut self, name: &str) -> Option<()> {
         if self.static_this.is_some() {
             return None;
         }
         let base = self.this_base()?;
         let (bd, bargs) = self.cx.class_of(base)?;
-        let found = crate::collect::lookup_method(self.cx, bd, &bargs, key)?;
-        let getter = self.cx.fn_info(found.def()).is_getter;
-        (!found.is_static() && (getter || key.starts_with("set "))).then_some(())
+        let found = crate::collect::lookup_method(self.cx, bd, &bargs, name)?;
+        (!found.is_static() && self.cx.fn_info(found.def()).is_getter).then_some(())
+    }
+
+    /// `super.f(args)`: the base class's method, or a call of what its getter `f` returns.
+    pub(super) fn super_call(
+        &mut self,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let Some(f) = self.super_property(prop, span) else {
+            return self.super_method_call(prop, args, exp, span);
+        };
+        if self.callable_value(f.ty) || self.cx.ty.is_bottom(f.ty) {
+            return self.call_value(f, args, span);
+        }
+        self.cx.err(
+            format!("`{}` is a getter, not a method", prop.name),
+            prop.span,
+        );
+        self.check_args_loose(args);
+        self.error_expr(span)
     }
 
     /// `super.prop++` (`super_assign`); `old`: its value, the one before, is used.
@@ -287,17 +308,21 @@ impl FnCx<'_, '_> {
             name: format!("set {}", prop.name),
             span: prop.span,
         };
-        if self.base_accessor(&key.name).is_none() {
-            self.cx.err(
-                format!(
-                    "`super.{0} = …` calls a setter of the base class, which has none for `{0}`",
-                    prop.name
-                ),
-                span,
-            );
+        let base = self.this_base().filter(|_| self.static_this.is_none());
+        let Some(base) = base.filter(|b| self.has_setter(*b, &prop.name)) else {
+            // One with a getter alone: the error of `this.x = …`.
+            if !base.is_some_and(|b| self.reject_getter_assign(b, prop)) {
+                self.cx.err(
+                    format!(
+                        "`super.{0} = …` calls a setter of the base class, which has none for `{0}`",
+                        prop.name
+                    ),
+                    span,
+                );
+            }
             self.expr(value, None, Want::Borrow);
             return Some(self.error_expr(span));
-        }
+        };
         use ast::BinaryOp::{And, Nullish, Or};
         let value = match op {
             None => value.clone(),
@@ -319,7 +344,11 @@ impl FnCx<'_, '_> {
             return Some(self.super_method_call(&key, &[value], None, span));
         }
         let mut stmts = vec![];
-        let h = self.expr(&value, None, Want::Move);
+        let takes = self.setter_param_ty(base, &prop.name);
+        let mut h = self.expr(&value, takes, Want::Move);
+        if let Some(ty) = takes {
+            h = self.coerce(h, ty);
+        }
         let given = self.temp_ident("#super", h, &mut stmts);
         let set = self.super_method_call(&key, std::slice::from_ref(&given), None, span);
         stmts.push(hir::Stmt {
