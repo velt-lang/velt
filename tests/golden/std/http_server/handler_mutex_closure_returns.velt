@@ -1,0 +1,92 @@
+// check: no leaks
+// What `Mutex.with` hands its closure is the one value every request shares, whatever the closure
+// returns: a message or null, an object it captured, a copy of a captured list. A change to it is
+// not a change of the list of keys the handler captured.
+import { serve } from "http-server";
+
+type Badge = { owner: string; at: number };
+
+class Guest {
+  owner: string;
+  tags: string[] = [];
+  seen: number = 0;
+  constructor(owner: string) {
+    this.owner = owner;
+  }
+}
+
+class Hall {
+  guests: Map<number, Guest> = new Map<number, Guest>();
+  asked: number = 0;
+  enter(id: number, badge: Badge) {
+    this.guests.set(id, new Guest(badge.owner));
+  }
+  // The reason it can't be done, or null.
+  rename(id: number, badge: Badge, now: number): string | null {
+    this.asked++;
+    const g = this.guests.get(id);
+    if (g == null) {
+      return "nobody";
+    }
+    g.seen += now;
+    g.owner = `${badge.owner}!`;
+    return null;
+  }
+  tag(id: number, tag: string): number | undefined {
+    const g = this.guests.get(id);
+    g?.tags.push(tag);
+    return g?.tags.length;
+  }
+}
+
+// Not a new value by its type alone: the badge or the reason there is none.
+function badgeOf(name: string, keys: string[]): Badge | string {
+  if (keys.length == 0) {
+    return { owner: name, at: 0 };
+  }
+  if (!keys.includes(name)) {
+    return "refused";
+  }
+  return { owner: name, at: 1 };
+}
+
+// A hall of the request's own, changed by a function given it.
+function change<T>(hall: Hall, f: (h: Hall) => T): T {
+  return f(hall);
+}
+
+async function visit(id: number, name: string, hall: shared<Mutex<Hall>>, keys: string[]): Promise<string> {
+  const badge = badgeOf(name, keys);
+  if (typeof badge === "string") {
+    return badge;
+  }
+  const early = hall.with((h) => h.rename(id, badge, 5));
+  hall.with((h) => h.enter(id, badge));
+  const late = hall.with((h) => h.rename(id, badge, 5));
+  const same = hall.with((h) => {
+    h.tag(id, name);
+    return badge;
+  });
+  const copy = hall.with((h) => {
+    h.tag(id, keys[0]);
+    return keys.slice();
+  });
+  const own = change(new Hall(), (h) => h.rename(id, badge, 5));
+  return `${own ?? "ok"} ${early ?? "ok"} ${late ?? "ok"} ${same.owner} ${copy.length}`;
+}
+
+async function main() {
+  const keys = ["ann", "bo"];
+  const hall = shared(new Mutex<Hall>(new Hall()));
+  const inside = hall.clone();
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const name = new URL(req.url).pathname.slice(1);
+    return new Response(await visit(name.length, name, inside, keys.clone()));
+  });
+  for (const name of ["ann", "bo", "eve", "ann"]) {
+    const r = await fetch(`http://127.0.0.1:${server.port}/${name}`);
+    console.log(name, await r.text());
+  }
+  console.log(keys.join(), hall.with((h) => [...h.guests.values()].map((g) => `${g.owner} ${g.seen} ${g.tags.join("+")}`).join()));
+  await server.shutdown();
+}
