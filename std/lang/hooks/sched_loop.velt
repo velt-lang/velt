@@ -57,6 +57,7 @@ export function turnSolo(e: usize): void {
     }
   }
   run.run(e, k, 0);
+  polled(e);
   ioCountdown(e, 0);
 }
 
@@ -214,6 +215,7 @@ export function turnLazy(e: usize): bool {
     }
   }
   run.run(e, k, t.M_LAZY);
+  polled(e);
   if (!alone(e)) {
     adopted(e);
     return false;
@@ -404,10 +406,16 @@ function after(e: usize, mode: u32, watched: bool): void {
   counted(e, mode);
 }
 
-/** A poll of worker `e` counted (`E_POLLS`); every `HELP` polls, the spread. */
+/** A poll of worker `e` counted (`E_POLLS`). */
+@inline("always")
+function polled(e: usize): void {
+  m.st(e + t.E_POLLS, m.ld(e + t.E_POLLS) + 1);
+}
+
+/** `polled`; every `HELP` polls, the spread. */
 @inline("always")
 function counted(e: usize, mode: u32): void {
-  m.st(e + t.E_POLLS, m.ld(e + t.E_POLLS) + 1);
+  polled(e);
   if ((mode & t.M_SPREAD) !== 0) {
     const left = m.ld(e + t.E_HELP) - 1;
     if (left === 0) {

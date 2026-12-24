@@ -45,13 +45,13 @@ impl Cx<'_> {
     /// Does the program call a member through `any`?
     pub(super) fn calls_members(&self) -> bool {
         // The names under U+0001 are std's notes, no calls (`Cx::std_used`).
-        (self.boxing.any_call_keys.iter()).any(|k| !k.starts_with('\u{1}'))
+        (self.boxing.any_call_keys.all()).any(|k| !k.starts_with('\u{1}'))
     }
 
     /// Do the `any` tables have the slot (module docs)?
     pub(super) fn member_slot(&self) -> bool {
-        !self.hir.extra_keys.is_empty()
-            && (!self.hir.source_members.is_empty() || self.calls_members())
+        !self.hir.extra_keys().is_empty()
+            && (!self.hir.source_members().is_empty() || self.calls_members())
     }
 }
 
@@ -89,7 +89,7 @@ impl FnLower<'_, '_> {
         }
         let mut names: Vec<(String, i128)> = vec![];
         for m in members {
-            let uses = (self.cx.hir.source_members.iter())
+            let uses = (self.cx.hir.source_members().all().iter())
                 .find(|(f, _)| *f == m.def)
                 .map_or(ThisUse::No, |(_, u)| *u);
             let reads = match uses {

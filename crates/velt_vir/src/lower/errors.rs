@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
+use super::drops::Carried;
 use super::frozen_mark::UncaughtVia;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind};
@@ -33,7 +34,7 @@ impl FnLower<'_, '_> {
         if let Some(Some((depth, handler, slot, ty))) = handler {
             // An `any` `JSON.stringify` threw as a fault, at a `catch` whose type takes only some
             // of its classes (frozen_mark.rs `frozen_fault`): any other is uncaught.
-            let some = self.cx.hir.any_impl.is_some()
+            let some = self.cx.hir.any_impl().is_some()
                 && from == self.cx.any_ty()
                 && !self.takes_error(ty, from);
             let err = match some {
@@ -44,7 +45,12 @@ impl FnLower<'_, '_> {
                 return;
             }
             self.store(Place::local(slot), err);
-            self.emit_drops_from(depth + 1);
+            let carried = Carried {
+                place: Place::local(slot),
+                ty,
+                tag: None,
+            };
+            self.emit_exit(depth + 1, Some(carried));
             self.goto(handler);
             return;
         }
@@ -54,8 +60,8 @@ impl FnLower<'_, '_> {
         // as one (the callee's own `throw`, in a union with the `any`), any other is reported
         // as uncaught, as in a program whose calls through `any` throw nothing.
         // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`).
-        let leaves_any = (self.cx.hir.any_calls_throw || self.cx.hir.proxy_field_errors)
-            && self.cx.hir.any_impl.is_some()
+        let leaves_any = (self.cx.hir.any_calls_throw() || self.cx.hir.proxy_field_errors())
+            && self.cx.hir.any_impl().is_some()
             && from == self.cx.any_ty();
         let (err, from) = match leaves_any {
             true => match self.throws.map(|t| (t, self.takes_error(t, from))) {
@@ -69,7 +75,11 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
-            let name = match self.cx.cur_def.map(|d| &self.cx.hir.defs[d.0 as usize]) {
+            let name = match self
+                .cx
+                .cur_def
+                .map(|d| &self.cx.hir.all_defs()[d.0 as usize])
+            {
                 Some(hir::Def::Fn(f)) => f.name.as_str(),
                 _ => "?",
             };
@@ -78,9 +88,9 @@ impl FnLower<'_, '_> {
             ))
         };
         let err = self.widen_error(err, from, to);
-        self.write_err(err);
+        let carried = self.write_err(err, to);
         let saved = self.save_throw_loc(0);
-        self.emit_drops_from(0);
+        self.emit_exit(0, Some(carried));
         self.restore_throw_loc(saved);
         if self.asyncx.is_some() && !self.dead() {
             self.finish_poll_err();
@@ -115,8 +125,9 @@ impl FnLower<'_, '_> {
         self.exit_uncaught();
     }
 
-    /// Write `Err(err)` through the out-pointer (`ret_ty` is the declared or implied Result).
-    fn write_err(&mut self, err: Operand) {
+    /// Write `Err(err)` through the out-pointer (`ret_ty` is the declared or implied Result), an
+    /// error of type `ty`: where it is now.
+    fn write_err(&mut self, err: Operand, ty: TyId) -> Carried {
         let rty = match self.throws {
             Some(e) => {
                 let ret = self.ret_ty.unwrap_or_else(|| ice("ret"));
@@ -129,10 +140,21 @@ impl FnLower<'_, '_> {
             .out_ptr
             .unwrap_or_else(|| ice("Err return without out-pointer"));
         let base = proj(&Place::local(out), Proj::Deref(rv));
-        self.assign(proj(&base, Proj::Field(0)), Rvalue::Use(cint(1, Ty::U8)));
+        let tag = proj(&base, Proj::Field(0));
+        self.assign(tag.clone(), Rvalue::Use(cint(1, Ty::U8)));
         let ev = self.cx.view(rty, 1);
+        let place = proj(&proj(&base, Proj::Cast(ev)), Proj::Field(1));
+        let mut ty = ty;
         if self.cx.aggs[ev.0 as usize].fields.len() > 1 {
-            self.store(proj(&proj(&base, Proj::Cast(ev)), Proj::Field(1)), err);
+            self.store(place.clone(), err);
+        } else {
+            // Nothing is stored of an error without a value.
+            ty = self.cx.intern(TyKind::Unit);
+        }
+        Carried {
+            place,
+            ty,
+            tag: Some((tag, 1)),
         }
     }
 
@@ -149,8 +171,69 @@ impl FnLower<'_, '_> {
         if !self.hands_on_error(inner) {
             self.record_throw_loc();
         }
-        self.route_error(v, from);
+        if !self.throw_fault(&v, from) {
+            self.route_error(v, from);
+        }
         unit()
+    }
+
+    /// `throw e` of a `catch` variable that holds the `TypeError` of one of Velt's own checks
+    /// (velt_sema `body/expr/rethrow.rs`), where neither the `catch` around it nor the function
+    /// takes one: thrown again it is what the check throws there (any_not_fn.rs), the uncaught
+    /// error Node reports, after the `finally` blocks it leaves. Any other error `v` of type
+    /// `from` holds goes where a `throw` of it does. `false`, with nothing emitted, for any
+    /// other `throw`.
+    fn throw_fault(&mut self, v: &Operand, from: TyId) -> bool {
+        if self.dead() {
+            return false;
+        }
+        let Some((_, te)) = self.type_error_def() else {
+            return false;
+        };
+        let members = match self.cx.is_union(from) {
+            true => self.union_members(from),
+            false => vec![from],
+        };
+        if !members.contains(&te) || members.iter().all(|&m| self.thrown_taken(m)) {
+            return false;
+        }
+        if from == te {
+            self.uncaught_fault(v.clone(), te);
+            return true;
+        }
+        let vt = self.cx.ty(from);
+        let src = Place::local(self.copy_to_temp(v.clone(), vt));
+        // One nothing here takes is the check's, or one a test before the `throw` ruled out.
+        self.for_each_member(&src, from, |lw, payload, m| match lw.thrown_taken(m) {
+            true => lw.route_error(payload, m),
+            false => lw.uncaught_fault(payload, m),
+        });
+        true
+    }
+
+    /// Does the innermost `catch` here, or the function's error type where there is none, take
+    /// an error of type `e`?
+    fn thrown_taken(&mut self, e: TyId) -> bool {
+        let scopes = self.scopes.iter().enumerate().rev();
+        let mut inside = scopes.filter(|(i, _)| !self.left_by_edge(*i));
+        let to = inside.find_map(|(_, s)| match &s.kind {
+            ScopeKind::Try { ty, .. } => Some(Some(*ty)),
+            ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
+            _ => None,
+        });
+        let to = to.unwrap_or(self.throws);
+        to.is_some_and(|to| self.takes_error(to, e))
+    }
+
+    /// Report the owned error `err` of type `ty` as uncaught, after what leaving the function
+    /// runs.
+    fn uncaught_fault(&mut self, err: Operand, ty: TyId) {
+        let vt = self.cx.ty(ty);
+        let held = Operand::Copy(Place::local(self.copy_to_temp(err, vt)));
+        self.emit_drops_from(0);
+        if !self.dead() {
+            self.uncaught_error(held, ty);
+        }
     }
 
     /// Is `inner` (a `throw`'s operand) the error a call's guard caught from a default of an
@@ -218,9 +301,7 @@ impl FnLower<'_, '_> {
         if self.cx.locs.is_none() || self.dead() {
             return None;
         }
-        let runs_finally =
-            (self.scopes[depth..].iter()).any(|s| matches!(s.kind, ScopeKind::Finally(Some(_))));
-        if !runs_finally {
+        if !self.exit_runs_finally(depth) {
             return None;
         }
         Some(self.thrown_at())
@@ -371,7 +452,8 @@ impl FnLower<'_, '_> {
         }
         // The handler's statements are lowered here, not through `block`.
         self.note_scope_ends(handler, false);
-        for s in &handler.stmts {
+        for (i, s) in handler.stmts.iter().enumerate() {
+            self.note_spread_reads(s, (&handler.stmts[i + 1..], handler.value.as_deref()));
             self.stmt(s);
         }
         if let Some(v) = &handler.value {

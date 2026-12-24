@@ -225,6 +225,9 @@ impl FnCx<'_, '_> {
         }
         self.guard_async_defaults = self.async_fn(def);
         let ck = self.check_call(&c, slots, args, exp, span);
+        if cname == "Math" && self.cx.prelude_adt("Math") == Some(d) {
+            return self.math_call(def, &prop.name, args, ck, span);
+        }
         self.def_call(def, ck, span)
     }
 
@@ -354,8 +357,9 @@ impl FnCx<'_, '_> {
 
     /// The class's type parameters that a static method's signature doesn't use (always the
     /// case in TypeScript, where statics can't use them) default to `void`, so `Box.wrap(4)`
-    /// needs no type arguments, bounded (`class Box<T extends Named>`) or not: nothing of the
-    /// call depends on it, so its bound isn't checked.
+    /// needs no type arguments, bounded (by an interface or by
+    /// a type, `T extends A | B`) or not: nothing of the call depends on it, so its bound isn't
+    /// checked.
     pub(super) fn default_unused_owner_slots(&mut self, c: &mut Callable, owner_generics: usize) {
         let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).chain([c.ret]).collect();
         let unused = self.unused_owner_slots(&tys, owner_generics);
@@ -365,6 +369,9 @@ impl FnCx<'_, '_> {
             c.defaults[i].get_or_insert(self.cx.ty.unit);
             if let Some(b) = c.bounds.get_mut(i) {
                 b.clear();
+            }
+            if let Some(b) = c.constraints.get_mut(i) {
+                *b = None;
             }
         }
     }

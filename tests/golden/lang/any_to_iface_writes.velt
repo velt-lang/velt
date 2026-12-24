@@ -1,0 +1,60 @@
+// A field written through an interface an `any` was cast to, whose types differ from the object's
+// (#5529): the write reaches the object's field, or its setter, with the value converted; what the
+// setter throws is caught.
+interface S {
+  value: number;
+  label: string;
+  tag: number;
+  m<R>(f: () => R): R;
+}
+
+let v: unknown = 1;
+const raw: any = {
+  get value(): unknown {
+    return v;
+  },
+  set value(x: unknown) {
+    v = x;
+  },
+  label: "a",
+  tag: 1 as any,
+  m(f: any): any {
+    return f();
+  },
+};
+const s = raw as S;
+s.value = 5;
+s.label = "b";
+s.tag = 9;
+s.value += 2;
+console.log(s.value, v, s.label, raw.label, s.tag, raw.tag);
+
+interface N {
+  items: number[];
+  m<R>(f: () => R): R;
+}
+
+let held: any = [1];
+const n =
+  {
+    get items(): any {
+      return held;
+    },
+    set items(x: any) {
+      if (x.length === 0) {
+        throw new Error("empty");
+      }
+      held = x;
+    },
+    m(f: any): any {
+      return f();
+    },
+  } as any as N;
+const next = [1, 2];
+n.items = next;
+console.log(held === next, n.items.length);
+try {
+  n.items = [];
+} catch (e) {
+  console.log((e as Error).message);
+}

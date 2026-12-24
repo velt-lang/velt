@@ -115,7 +115,8 @@ impl FnLower<'_, '_> {
         }
         // An `any` or `unknown` key (std's table of added properties, added_props.velt) may
         // hold any type dynamic values hold, as an `object` converted from one does.
-        let object = matches!(self.cx.kind(kt), TyKind::Dyn(d, _) if Some(d) == self.cx.hir.object);
+        let object =
+            matches!(self.cx.kind(kt), TyKind::Dyn(d, _) if Some(d) == self.cx.hir.object());
         if iface.is_none() && !object {
             self.cx.note_to_object(None);
         }
@@ -334,7 +335,7 @@ impl FnLower<'_, '_> {
         tv: (crate::vir::Local, crate::vir::Local),
     ) {
         let fns = self.cx.held_fns();
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let done = self.new_block();
         for &c in fns.iter() {
             let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, c));
@@ -360,7 +361,7 @@ impl Cx<'_> {
         if let Some(fns) = &self.refs.held_fns {
             return fns.clone();
         }
-        let mut fns: Vec<TyId> = (self.boxing.dyn_types.iter().copied())
+        let mut fns: Vec<TyId> = (self.boxing.dyn_types.all().copied())
             .filter(|&t| matches!(self.kind(t), TyKind::FnPtr { .. }))
             .collect();
         fns.sort_by_key(|t| t.0);

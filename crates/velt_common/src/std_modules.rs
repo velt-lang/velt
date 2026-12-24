@@ -141,6 +141,7 @@ table! {
     lang_hooks_inspect_layout => "lang/hooks/inspect_layout",
     lang_hooks_inspect_layout_text => "lang/hooks/inspect_layout_text",
     lang_hooks_inspect_quote => "lang/hooks/inspect_quote",
+    lang_hooks_math_f32 => "lang/hooks/math_f32",
     lang_hooks_module_blocks => "lang/hooks/module_blocks",
     lang_hooks_number => "lang/hooks/number",
     lang_hooks_int_store => "lang/hooks/int_store",
@@ -165,6 +166,7 @@ table! {
     lang_hooks_frozen => "lang/hooks/frozen",
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
+    lang_hooks_proxy_spread => "lang/hooks/proxy_spread",
     lang_hooks_proxy_equal => "lang/hooks/proxy_equal",
     lang_hooks_proxy_json => "lang/hooks/proxy_json",
     lang_hooks_proxy_record => "lang/hooks/proxy_record",
@@ -223,6 +225,7 @@ table! {
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",
     lang_record_reflect => "lang/record/reflect",
+    lang_record_symbol_in => "lang/record/symbol_in",
     lang_record_spread => "lang/record/spread",
     lang_record_spread_defined => "lang/record/spread_defined",
     lang_sort => "lang/sort",
@@ -291,6 +294,9 @@ table! {
     ffi_owned_lease => "ffi/owned_lease",
     ffi_held_lease => "ffi/held_lease",
     ffi_held_ptr => "ffi/held_ptr",
+    /// `velt/gpu`: `@gpu`, `gpuCode` and what a call of it compiles to (docs/internals/design/gpu.md).
+    gpu_gpu => "gpu/gpu",
+    gpu_code => "gpu/code",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",

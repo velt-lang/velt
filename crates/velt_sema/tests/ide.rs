@@ -505,3 +505,49 @@ fn as_const_elements_have_the_type_the_program_needs() {
     let (a, _) = analyze(&wrong);
     assert_eq!(a.diagnostics().len(), 1, "{:?}", a.diagnostics());
 }
+
+/// `filter` with a type guard gives the narrowed type where the program needs it
+/// (`asked_guards`), in the editor as in `velt check`.
+#[test]
+fn a_filter_with_a_guard_has_the_type_the_program_needs() {
+    let plain = "function main() {\n  const ns: (number | null)[] = [1, null];\n  const known = ns.filter((n) => n !== null);\n  console.log(known.length);\n}\n";
+    let (a, file) = analyze(plain);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let t = a.type_at(file, at(plain, "known", 0, 1)).expect("type");
+    assert!(t.contains("null"), "{t}");
+    let needed = plain.replace("known.length", "known.map((k) => k + 1).length");
+    let (a, file) = analyze(&needed);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let t = a.type_at(file, at(&needed, "known", 0, 1)).expect("type");
+    assert!(!t.contains("null"), "{t}");
+}
+
+/// A `Math` function of `f32`s gives an `f32` in the editor too, which loads no module for the
+/// functions `min` and `max` compile to (`body/expr/math_f32.rs`).
+#[test]
+fn math_of_f32s_is_an_f32() {
+    let src = "function f(x: f32, xs: f32[], n: number): f32 {
+  const low = Math.min(x, 0.5);
+  const high = Math.max(...xs, 1);
+  const root = Math.sqrt(x);
+  const sign = Math.sign(x);
+  const mixed = Math.max(x, n);
+  const all: f32 = low + high + root + sign;
+  return mixed > 1 ? all : low;
+}
+f(1, [2], 3);
+";
+    let (a, file) = analyze(src);
+    let errors: Vec<_> = a.diagnostics().iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    for (name, ty) in [
+        ("low", "f32"),
+        ("high", "f32"),
+        ("root", "f32"),
+        ("sign", "f32"),
+        ("mixed", "f64"),
+    ] {
+        let d = a.def_at(file, at(src, name, 0, 0)).expect(name);
+        assert!(d.detail.ends_with(&format!(": {ty}")), "{}", d.detail);
+    }
+}

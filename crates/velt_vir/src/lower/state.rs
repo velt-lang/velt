@@ -29,6 +29,8 @@ pub(super) struct LInfo {
     /// instead of being recorded in `moved_fields`: set when the static record would be wrong
     /// on some path (drop flags, a field move in a conditional region).
     pub(super) zero_parts: bool,
+    /// The body gives it another value after its declaration (`l = …`).
+    pub(super) assigned: bool,
     /// The local is a shared cell (cells.rs): `vir` holds the cell pointer. When the local is
     /// `droppable` this function owns a reference, and dropping the local releases it (a
     /// captured cell's reference belongs to the closure environment).
@@ -52,6 +54,11 @@ pub(super) struct LInfo {
     /// `Some(false)`, in a program where a field read may run a proxy trap, counts what it is
     /// given (its values are borrowed places all the same).
     pub(super) cursor: Option<bool>,
+    /// Whether the local holds the value it is given to the end of its scope (`flags::Scan`).
+    pub(super) fate: u8,
+    /// A binding by reference whose object lives to the end of its scope: held by a count of its
+    /// own, or by what it was read from (lent_read.rs `held_place`).
+    pub(super) held: bool,
 }
 
 /// A pending drop obligation.

@@ -26,7 +26,7 @@ impl Cx<'_> {
                 _ => super::ice("a conversion to a function type that is no function"),
             };
             // The first one of a type, as made.
-            (hir.any_fn_views.iter().rev())
+            (hir.any_fn_views().all().iter().rev())
                 .map(|&d| (ret(d), d))
                 .collect()
         });
@@ -47,7 +47,7 @@ impl FnLower<'_, '_> {
         done: vir::BlockId,
     ) {
         // Only then do functions' `any` tables have the slots read here.
-        if !self.cx.is_generic_fn_value(ty) || !self.cx.boxing.generic_any {
+        if !self.cx.is_generic_fn_value(ty) || !self.cx.boxing.generic_any.get() {
             return;
         }
         let tag = self.any_tag_of(desc.clone());

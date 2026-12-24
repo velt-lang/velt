@@ -87,9 +87,14 @@ impl FnCx<'_, '_> {
         label: Option<&ast::Ident>,
         out: &mut Vec<hir::Stmt>,
     ) {
+        if self.loop_by_case(s, label, out) {
+            return;
+        }
+        if self.loop_over_held(s, label, out) {
+            return;
+        }
         let span = s.span;
-        self.unnarrow_assigned_in(s);
-        self.unnarrow_written_in(s);
+        self.unnarrow_loop(s);
         match &s.kind {
             ast::StmtKind::While { cond, body } => {
                 let (when_true, when_false) = self.narrowing(cond);

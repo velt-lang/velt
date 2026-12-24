@@ -308,7 +308,10 @@ impl Walk<'_, '_> {
 
     /// `value` is stored in `place`, no local.
     pub(super) fn store(&mut self, place: &Expr, value: &Expr) {
-        let node = match (&place.kind, self.dyn_place(place)) {
+        let field = self
+            .dyn_place(place)
+            .or_else(|| self.fn_store(place, value));
+        let node = match (&place.kind, field) {
             (_, Some(n)) => Some(n),
             (E::Global(d), _) if types::is_dynamic(self.cx, place.ty) => {
                 let n = self.g.node(Node::Global(*d), place.ty);
@@ -336,6 +339,9 @@ impl Walk<'_, '_> {
     /// dynamic one, or an object it holds.
     pub(super) fn converted(&mut self, e: &Expr, x: &Expr, to: To) {
         let dynamic = |t| types::is_dynamic(self.cx, t);
+        if !dynamic(e.ty) && types::carries_fn(self.cx, e.ty) {
+            self.g.fn_fields.converted.push((self.d, e.ty));
+        }
         let fields = match self.cx.ty.kind(e.ty) {
             TyKind::Adt(d, _) if !self.std => match &self.cx.info[d.0 as usize] {
                 DefInfo::Adt(a) => (0..a.fields.len() as u32)

@@ -259,6 +259,9 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.promise_all_tuple(&prop.name, args, exp, span) {
                 return Some(h);
             }
+            if let Some(h) = self.promise_all_of_tuple(&prop.name, args, exp, span) {
+                return Some(h);
+            }
             if let Some(h) = self.promise_all_values(&prop.name, args, exp, span) {
                 return Some(h);
             }
@@ -509,6 +512,7 @@ impl FnCx<'_, '_> {
         // stored into that site (`throws::promise_sites`).
         let pushed = self.stored_arg_site(&recv, name, args);
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, pushed);
+        self.f32_receiver = self.f32_places(&recv);
         let ck = self.check_call(&c, slots, args, exp, span);
         self.cx.fn_sites.push = outer;
         match recv_param.mode {

@@ -1,5 +1,6 @@
 //! Counted work of the parts of a check that once grew faster than the program: the
-//! breadth-first type searches (`type_reach`, #859), the checks of arrow functions
+//! breadth-first type searches (`type_reach`, #859), the functions that make literals the
+//! interfaces an `any` is cast to (`literal_ifaces_via_any`), the checks of arrow functions
 //! (`body::expr::closure`, #859), of expressions (`FnCx::expr`, spread operands checked again
 //! per operator), the resolution of exports (`collect::exports`, barrels walked again per
 //! imported name), the check of stores by key (`ownership::local_async::keyed`) and the walk of a
@@ -16,13 +17,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TYPE_SEARCH: AtomicU64 = AtomicU64::new(0);
 static CLOSURE_CHECKS: AtomicU64 = AtomicU64::new(0);
 static EXPR_CHECKS: AtomicU64 = AtomicU64::new(0);
+static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
+static MISSED_CATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
 static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
 static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCAL_CLOSURE_STEPS: AtomicU64 = AtomicU64::new(0);
 static MOVE_LOOP_STATE: AtomicU64 = AtomicU64::new(0);
+static MOVE_BRANCH_STATE: AtomicU64 = AtomicU64::new(0);
+static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
+static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -40,9 +46,20 @@ pub(crate) fn add_closure_check() {
     add(&CLOSURE_CHECKS, 1);
 }
 
+/// Counts one function looked at for the `catch` a warning names (`throws::any_missed`).
+pub(crate) fn add_missed_catch_step() {
+    add(&MISSED_CATCH_STEPS, 1);
+}
+
 /// Counts one check of an expression (trials included).
 pub(crate) fn add_expr_check() {
     add(&EXPR_CHECKS, 1);
+}
+
+/// Counts one function made for a literal held as `any` to be an interface
+/// (`literal_ifaces_via_any`).
+pub(crate) fn add_literal_slot() {
+    add(&LITERAL_SLOTS, 1);
 }
 
 /// Adds `n` module items or export names the resolution of exports looked at.
@@ -77,10 +94,26 @@ pub(crate) fn add_move_loop_state(n: u64) {
     add(&MOVE_LOOP_STATE, n);
 }
 
+/// Adds `n` entries of the move check's state copied for a branch (`moves`).
+pub(crate) fn add_move_branch_state(n: u64) {
+    add(&MOVE_BRANCH_STATE, n);
+}
+
+/// Adds `n` locals of a function copied to undo a trial (`FnCx::trial_frames`).
+pub(crate) fn add_trial_locals(n: u64) {
+    add(&TRIAL_LOCALS, n);
+}
+
 /// Adds `n` implementations the lookup for an intersection's member looked at, or tried to make
 /// (`part_access`).
 pub(crate) fn add_part_impl_steps(n: u64) {
     add(&PART_IMPL_STEPS, n);
+}
+
+/// Adds `n` expressions, names or scopes looked at to find the type guards that a program's errors
+/// ask for (`body::asked_guards`).
+pub(crate) fn add_guard_flow_steps(n: u64) {
+    add(&GUARD_FLOW_STEPS, n);
 }
 
 /// The work of these kinds done in this process so far (checks run at the same time may lose
@@ -92,8 +125,14 @@ pub struct CheckWork {
     pub type_search: u64,
     /// Arrow functions checked, trials included.
     pub closure_checks: u64,
+    /// Functions looked at for the `catch` that misses errors of calls through `any`
+    /// (`throws::any_missed`).
+    pub missed_catch_steps: u64,
     /// Expressions checked, trials included.
     pub expr_checks: u64,
+    /// Functions made for literals held as `any` to be the interfaces cast to
+    /// (`literal_ifaces_via_any`).
+    pub literal_slots: u64,
     /// Module items and export names the resolution of exports looked at (`export *` chains,
     /// export lists, export tables).
     pub exports: u64,
@@ -110,9 +149,16 @@ pub struct CheckWork {
     pub local_closure_steps: u64,
     /// Entries of the move check's state that its passes over loops started from (`moves`).
     pub move_loop_state: u64,
+    /// Entries of the move check's state copied for the branches of an `if` or a `match`.
+    pub move_branch_state: u64,
+    /// Locals of a function copied to undo a trial (`FnCx::trial_frames`).
+    pub trial_locals: u64,
     /// Implementations looked at, or tried to make, for the accesses of an intersection's member
     /// at each instantiation (`part_access`).
     pub part_impl_steps: u64,
+    /// Expressions, names and scopes looked at to find the type guards that the errors of a check
+    /// ask for (`body::asked_guards`).
+    pub guard_flow_steps: u64,
 }
 
 /// See [`CheckWork`].
@@ -120,13 +166,18 @@ pub fn check_work() -> CheckWork {
     CheckWork {
         type_search: TYPE_SEARCH.load(Ordering::Relaxed),
         closure_checks: CLOSURE_CHECKS.load(Ordering::Relaxed),
+        missed_catch_steps: MISSED_CATCH_STEPS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
+        literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),
         move_loop_state: MOVE_LOOP_STATE.load(Ordering::Relaxed),
+        move_branch_state: MOVE_BRANCH_STATE.load(Ordering::Relaxed),
+        trial_locals: TRIAL_LOCALS.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
+        guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
     }
 }

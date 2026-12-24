@@ -5,7 +5,7 @@ use super::*;
 
 /// Program-level lowering state.
 pub(super) struct Cx<'h> {
-    pub(super) hir: &'h hir::Program,
+    pub(super) hir: Whole<'h>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
@@ -139,6 +139,11 @@ pub(super) struct Cx<'h> {
     pub(super) fut_header: Option<crate::vir::AggId>, // a heap future's header (raw_memory.rs `fut_header`)
     pub(super) sched_tasks: bool, // the executor in Velt's hooks start promises or spawn tasks (sched.rs)
     pub(super) sched_used: bool, // a task or timer hook of the executor in Velt is called (module_state.rs)
+    /// The program installs values on the workers (velt/task `installOnWorkers`, #5224): module
+    /// state goes through the isolates' hooks (module_state.rs `note_isolates`).
+    pub(super) isolates: bool,
+    /// The definition whose build says so (std's `schedIsolateAsk`), once looked up.
+    pub(super) isolate_mark: Option<Option<hir::DefId>>,
     /// The observers of `await` steps (await_order.rs `OBSERVERS`, by the runtime function each
     /// stands for) the program calls as the executor in Velt's hooks, and whether it takes the
     /// steps as its hook (`sched_await_tick`): sched.rs.
@@ -234,10 +239,15 @@ pub(super) struct Cx<'h> {
     pub(super) own_clones: Option<FxHashMap<DefId, DefId>>,
     /// Memoized `own_clone` answers per class type (only resource owners' are honoured).
     pub(super) honoured_clones: FxHashMap<TyId, Option<DefId>>,
+    /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
+    /// (`drop_may_dispose`, tuple_view.rs), found on first use.
+    pub(super) program_disposes: Option<bool>,
     /// Memoized `reaches_fn` and `walk_reenters` answers per type (transfer.rs): each walk glue
     /// of a type asks them again.
     pub(super) reaches_fn_memo: FxHashMap<TyId, bool>,
     pub(super) reenters_memo: FxHashMap<TyId, bool>,
+    /// Memoized `fn_replaceable_in` answers per type (param_attrs.rs).
+    pub(super) fn_replaceable_memo: FxHashMap<TyId, bool>,
     /// Memoized `dyn_modes` per (interface, slot).
     pub(super) dyn_modes_memo: FxHashMap<(DefId, u32), Option<Vec<hir::PassMode>>>,
     /// `holds_mutex` by type, depth and `atomic` (param_attrs.rs): a wide type repeats parts.

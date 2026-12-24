@@ -16,7 +16,7 @@ impl Cx<'_> {
     /// proxies: on a proxiable `bty` it converts the `get` trap's answer to the field's type,
     /// which `close_proxies` closes over. A private name (`#f`) is never asked of a trap.
     pub(super) fn note_proxy_read(&mut self, bty: TyId, index: u32) {
-        if !self.boxing.proxies_anywhere {
+        if !self.boxing.proxies_anywhere.get() {
             return;
         }
         let TyKind::Adt(d, _) = self.kind(bty) else {
@@ -40,22 +40,23 @@ impl Cx<'_> {
     pub(super) fn close_proxies(&mut self, next: &mut Boxing) {
         // The pairs of `Program::object_views` make their types hold a view; any conversion does
         // where the program makes proxies of its own.
-        let anywhere = self.facts.proxy_new || self.hir.nothing_slots;
+        let anywhere = self.facts.proxy_new || self.hir.nothing_slots();
         let views = self.object_view_pairs();
         if !anywhere && views.is_empty() {
             return;
         }
         next.proxies_anywhere |= anywhere;
-        if next.proxy_class.is_none() {
-            next.proxy_class = (0..self.hir.defs.len() as u32)
+        if next.proxy_class.get().is_none() {
+            let class = (0..self.hir.all_defs().len() as u32)
                 .map(DefId)
                 .find(|d| matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == PRELUDE_PROXY));
+            next.proxy_class.set(class);
         }
-        let Some(proxy) = next.proxy_class else {
+        let Some(proxy) = next.proxy_class.get() else {
             return;
         };
         let mut targets: Vec<TyId> = views.into_iter().map(|p| p.1).collect();
-        if next.proxies_anywhere {
+        if next.proxies_anywhere.get() {
             targets.extend(self.facts.proxy_targets.iter().copied());
         }
         // A proxy held as a record is a record view of it (record_view.rs), no tagged pointer.
@@ -68,7 +69,7 @@ impl Cx<'_> {
         // `get` trap's answer to the field's type (`Glue::ProxyGet`), so the classes and object
         // types that field holds may hold a proxy too.
         let casts: Vec<(TyId, TyId)> = self.facts.proxy_casts.iter().copied().collect();
-        let mut reads: Vec<(TyId, TyId)> = match next.proxies_anywhere {
+        let mut reads: Vec<(TyId, TyId)> = match next.proxies_anywhere.get() {
             true => self.facts.proxy_reads.iter().copied().collect(),
             false => vec![],
         };

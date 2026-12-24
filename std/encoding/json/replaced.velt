@@ -6,6 +6,7 @@
 import { StringBuilder } from "velt/text/string_builder";
 import { lent, modifies } from "velt/lang/intrinsics/decorators";
 import {
+  appendJsonBool,
   appendJsonNumber,
   appendJsonString,
   appendJsonUint,
@@ -25,6 +26,7 @@ import {
   jsonReplaced,
   jsonReplacedMembers,
   jsonReplacedNull,
+  jsonReplacedUnwritten,
   jsonReplacedText,
   jsonReplacerDepth,
   jsonReplacerKept,

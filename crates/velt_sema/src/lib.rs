@@ -36,10 +36,12 @@ mod added_define_fns;
 mod analysis;
 mod ctx_lookup;
 mod lib_dom_names;
+mod literal_ifaces_via_any;
 mod not_found_notes;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
 mod alias_expand;
+mod alike_orders;
 mod anon;
 mod any;
 mod any_defaults;
@@ -52,11 +54,13 @@ mod atomic_copies;
 mod augment_scope;
 pub mod back_links;
 mod body;
+mod bound_fields;
 mod brands;
 mod c_memory;
 mod call_sigs;
 mod callables;
 mod check_work;
+mod class_views;
 pub mod closure_sites;
 mod collect;
 mod contained_closures;
@@ -74,6 +78,7 @@ mod discriminants;
 mod dispatch;
 mod display;
 pub mod effects;
+mod element_flow;
 mod enum_keys;
 mod error_message;
 mod expansive_types;
@@ -83,6 +88,7 @@ mod finalize;
 mod flow;
 mod fn_hiding;
 mod fn_types;
+pub mod for_head;
 mod freezable;
 mod fresh_returns;
 mod frozen_reach;
@@ -93,6 +99,7 @@ mod generic_fns;
 mod generic_override_sites;
 mod generic_spread;
 mod global_this;
+mod gpu;
 mod hand_back;
 #[cfg(test)]
 mod hasher_tests;
@@ -186,6 +193,7 @@ mod script_tdz;
 mod solved_matches;
 mod source_module;
 mod source_scans;
+pub mod spread_sources;
 pub mod std_known;
 mod std_load;
 mod struct_tuples;
@@ -245,6 +253,7 @@ pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
+pub use units::at::{units_auto, units_on_disk, units_say};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::rebase_detached_locals;
 
@@ -306,7 +315,9 @@ fn check_on_current_thread(
     timings::start();
     let out = timings::pass("check", || {
         script_locals::check(modules, root, |m| {
-            check_timed(m, root, opts, recovered, gen, loads, stack_budget)
+            class_views::check(m, |m| {
+                check_timed(m, root, opts, recovered, gen, loads, stack_budget)
+            })
         })
     });
     timings::finish();
@@ -664,6 +675,7 @@ fn check_renaming(
         // A round of the app's stage starts from std's unit, not fresh: it takes them too.
         cx.assume_views(&assumed.borrow());
         freezable::assume(&mut cx, &assumed.borrow().frozen);
+        object_copies::record_views::assume(&mut cx, &assumed.borrow().record_views);
         let a = assumed.borrow();
         never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
         body::kept_literals::assume(&mut cx, &a.kept_literals);
@@ -741,6 +753,7 @@ fn check_renaming(
     let kept = (kept::wanted(input) && none_generated && order.is_none())
         .then(|| kept::detach(cx.clone()));
     let checked = (modules.as_ptr(), modules.len());
+    let wanted = class_views::wanted(&cx);
     let (program, diags) = program::build_checked(cx, entry, generated);
     if let Some(kept) = kept {
         let vec = |v: Option<Vec<SourceModule>>| -> kept::Stage {
@@ -774,10 +787,7 @@ fn check_renaming(
         let sources = gen.map_or(&[][..], |g| g.sources);
         kept::offer(kept, input, sources, checked, stages, loads);
     }
-    (
-        (Some(Checked::Program(Box::new(program))), diags),
-        Default::default(),
-    )
+    ((Some(Checked::Program(Box::new(program))), diags), wanted)
 }
 
 pub(crate) use analysis::{

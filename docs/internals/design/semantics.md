@@ -231,7 +231,10 @@ In `crates/velt_vir/src/lower/rc.rs`, `boxes.rs` and `share.rs`:
 - **share**: `count += 1`, non-atomic, inline, no runtime call;
 - **release**: `if count == 1 { drop the contents; free } else { count -= 1 }`: the unique case
   reads the count and never writes it; `[Symbol.dispose]()` runs as part of dropping the
-  contents;
+  contents. A container is without an element before the element's drop runs (#5714): a dispose
+  may read and change it. An assignment stores before it drops the old value, and `length = n`,
+  `clear` and `delete` take the elements out first (`array/clear.rs`; std's `Map` drops last,
+  when its table is whole again);
 - **deep clone** (`x.clone()`): a fresh box (count 1) with a deep copy of the contents; shared
   substructures are duplicated (`structuredClone` keeps the aliasing within the copy);
 - **move**: copies the pointer.
@@ -265,6 +268,13 @@ object another way and replace or free what the borrow points to. Such borrows a
 - A variable held in a shared cell (`LocalDef::boxed`, shared with the escaping closures that
   capture it) is like a counted container: by-reference `const`s, destructured bindings and
   `for...of` loops over a place rooted in it are stabilized the same way.
+- `const p = s.p` takes no share where `s` holds the object as long as `p` lives
+  (`lent_read.rs`): `s` is a param or variable never assigned, moved or captured, `p` is only
+  read, and nothing gives a field on the way another value meanwhile. That is so when no code of
+  the program assigns the field, or when the rest of the block that declares `p` doesn't, with
+  what it calls directly (`scope_stores.rs`; code it can't see counts as assigning anything). What
+  a constructor writes to its own fields counts as no assignment in the first answer, so in a
+  constructor, and in a function that suspends, a field of a class needs the second.
 - A module state slot (a module-level `let`, or a module `const` evaluated once) is a cell every
   function reaches. A place inside it is stabilized, and so is the slot itself when a call may
   change what it holds: when some code reassigns it, or when it holds an array (any function may
@@ -279,7 +289,11 @@ object another way and replace or free what the borrow points to. Such borrows a
   reached by no other reference, but an argument may hand it to the function (`t.cb(t)`) or
   replace the function before the call (`t.cb(swap(t))`): a function read from a field or an
   element is also kept when an argument's type can lead to a function, or an argument runs code
-  that can reach the holder (`callee.rs` `callee_handed`).
+  that can reach the holder (`callee.rs` `callee_handed`). It is not when no function value of the
+  program writes the holder, an object the function is read through, or one on an argument's way
+  to a function (`kept_by_all`, by sema's `Program::code_written`, #5501): `this.ls[i](this)` of
+  listeners that only read costs no count. A kept function's share is released in the caller, by
+  a decrement of its environment's count unless it is the last (`release_held_fn`).
 
 Every stabilized borrow is a fact: a container that becomes counted makes the values borrowed
 through it counted too, so uncounted values stay reachable only through unique owners.
@@ -368,6 +382,14 @@ reaches it through one of the places above, never through a runtime hook of its 
   from its first access on (`std/lang/hooks/sched_module.velt`), so those uses never overlap;
   the debug cell check (`std/lang/hooks/sched_cells.velt`) aborts on a use of a guarded cell
   without the lock.
+- **Isolates** (#5224). `installOnWorkers(value)` (velt/task) takes a snapshot of module state,
+  the value included (it is kept in velt/task's module state), as a clone in one transfer, so
+  what the value captures and what module state holds stay one object. Each worker gets its own
+  copy of that snapshot, made on the first access of a task in its *isolate*: one started with
+  `Installed.spawnOn`, or spawned by such a task. Those tasks stay on their worker and reach its
+  copy without the module lock (`std/lang/hooks/sched_isolate.velt`); `main` and the tasks it
+  spawns keep the program's own block, behind the lock. Module code runs once, before the
+  snapshot, as in one Node process; the debug cell check counts a worker's isolate as one owner.
 - **Which closures cross.** A closure passed to an unknown callee (a function value, an interface
   method, an overridden method) crosses when a value that crosses holds its function type
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call

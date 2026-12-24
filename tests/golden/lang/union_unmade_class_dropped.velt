@@ -1,0 +1,15 @@
+// A union's member that runs code when it is dropped, a class of std's that no code makes: the
+// drop of any value of the union may have to run it.
+const maps: (WeakMap<object, number> | string)[] = ["b", "a"];
+console.log(maps.pop(), maps.length);
+
+type Slot = { s: WeakSet<object> | number };
+let slot: Slot = { s: 1 };
+slot = { s: 2 };
+console.log(slot.s);
+
+function last(xs: ({ m: WeakMap<object, string> } | number)[]): number {
+  const x = xs[xs.length - 1];
+  return typeof x === "number" ? x : -1;
+}
+console.log(last([1, 2]));

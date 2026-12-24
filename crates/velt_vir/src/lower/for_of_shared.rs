@@ -104,7 +104,8 @@ impl FnLower<'_, '_> {
         // Elements the body leaves where they are (sema `ForOf::elems_stay`) live as long as the
         // array the loop holds: the binding points at its element without a share. Not in a
         // program with proxies, whose traps a field access in the body may run.
-        let bare = elems_stay && !consume && !is_view && !self.cx.has_proxies();
+        let stay = elems_stay && !self.cx.has_proxies() || self.atomics_stay(elem);
+        let bare = stay && !consume && !is_view;
         let s = match bare {
             true => Operand::Copy(ep),
             false => self.share_value(Operand::Copy(ep), elem),
@@ -132,6 +133,7 @@ impl FnLower<'_, '_> {
             if !bare {
                 self.own_place(e.clone(), elem);
             }
+            self.lend_element(binding);
             self.bind_declared((binding, how, share_elems), stores, &e, elem, false);
         }
         // Given to the object its conversion makes, when that is its only use (loop_element.rs).

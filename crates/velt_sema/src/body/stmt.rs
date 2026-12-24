@@ -1,4 +1,4 @@
-//! Statement checking: blocks, declarations (incl. destructuring), `return`, `if` (with null
+//! Statement checking: blocks, declarations (incl. destructuring), `if` (with null
 //! narrowing), `throw`, `try`.
 
 use velt_common::{Diagnostic, Span};
@@ -6,7 +6,7 @@ use velt_syntax::ast;
 
 use super::narrow::{literal_of, Fact};
 use super::pattern::BindCtx;
-use super::stmt_shapes::{closure_def, is_empty_array, is_super_call, void_op};
+use super::stmt_shapes::{closure_def, is_empty_array, is_super_call};
 use super::{FnCx, LocalKind, Want};
 use crate::defs::FnKind;
 use crate::hir::{self, StmtKind as S};
@@ -104,6 +104,7 @@ impl FnCx<'_, '_> {
     }
 
     pub fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
+        let _here = velt_common::ice::at(s.span);
         // `super(args)` only where it runs exactly once on every path (`ctor::super_sites`): a
         // statement of the constructor's body itself, or one per branch of an `if` / `else`;
         // never in a loop, `try` or a branch the other path skips.
@@ -111,7 +112,7 @@ impl FnCx<'_, '_> {
         self.f.super_ok = site && !self.f.super_called && is_super_call(s);
         self.f.stmt_depth += 1;
         let (at, checks) = (out.len(), self.f.late.checks.len());
-        self.stmt_inner(s, out);
+        self.stmt_noting_any(s, out);
         if self.f.late.checks.len() > checks {
             // Reads of a `const` whose initializer may still run (`late_consts`).
             let late = self.f.late.checks.split_off(checks);
@@ -122,7 +123,7 @@ impl FnCx<'_, '_> {
         self.f.super_ok = false;
     }
 
-    fn stmt_inner(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
+    pub(super) fn stmt_inner(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
         use ast::StmtKind as A;
         let span = s.span;
         match &s.kind {
@@ -241,7 +242,7 @@ impl FnCx<'_, '_> {
     /// Expression in statement position (value discarded).
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
         // `a && f();`: `if (a) f();` (`expr::logical_stmt`).
-        if let Some(h) = self.logical_stmt(e) {
+        if let Some(h) = (self.logical_stmt(e)).or_else(|| self.per_branch_statement(e)) {
             return h;
         }
         let unit = Some(self.cx.ty.unit);
@@ -513,9 +514,9 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
-        if ann.is_none()
-            && v.kind == ast::VarKind::Const
-            && self.group_member_decl(v, name, span, out)
+        let constant = ann.is_none() && v.kind == ast::VarKind::Const;
+        if (constant && self.group_member_decl(v, name, span, out))
+            || self.cast_null_let(v, name, ann, span, out)
         {
             return;
         }
@@ -553,7 +554,7 @@ impl FnCx<'_, '_> {
                     // Stored into the variable's site (`throws::fn_flows`).
                     let site =
                         (v.ty.as_ref()).and_then(|w| self.cx.site_in(w.span, t).or(Some(w.span)));
-                    self.stored_into(site, |s| s.expr_coerce(e, t, Want::Move))
+                    self.stored_into(site, |s| s.initial_value(e, t))
                 }
                 None => self.untyped_init(v, e, name),
             }),
@@ -647,8 +648,8 @@ impl FnCx<'_, '_> {
             self.note_readonly_init(local, e, h);
         }
         self.note_as_const_array(local, v.init.as_ref());
-        if let (LocalKind::Const, Some(e), Some(h)) = (kind, &v.init, &init) {
-            self.note_held_iter(local, e, h);
+        if let (LocalKind::Const, Some(h)) = (kind, &init) {
+            self.note_const_init(local, v, h);
         }
         if v.kind == ast::VarKind::AwaitUsing {
             self.f.await_using.insert(local);
@@ -706,93 +707,7 @@ impl FnCx<'_, '_> {
             self.narrow_to_assigned(local, ty, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
+        let init = init.map(|h| self.held_in_cases(local, h, out));
         Self::push(out, S::Let { local, init }, span);
-    }
-
-    fn return_stmt(&mut self, e: Option<&ast::Expr>, span: Span, out: &mut Vec<hir::Stmt>) {
-        if self.f.before_super {
-            self.cx.error(
-                Diagnostic::error(
-                    "a constructor cannot `return` before it calls `super(...)`",
-                    span,
-                )
-                .with_note("a derived class's constructor calls `super(...)` on every path"),
-            );
-        }
-        if let (Some(e), Some(_)) = (e, self.f.yield_ty) {
-            self.cx.error(
-                Diagnostic::error("a generator cannot return a value", e.span).with_note(
-                    "TypeScript allows this (the value becomes the `value` of the result with `done: true`); Velt doesn't because a finished `IteratorResult` carries no value; write `yield value;` before `return;` to produce a last value",
-                ),
-            );
-            self.expr(e, None, Want::Move);
-            Self::push(out, S::Return(None), span);
-            return;
-        }
-        let Some(ret) = self.f.ret else {
-            let h = self.infer_return(e, span);
-            Self::push(out, S::Return(h), span);
-            return;
-        };
-        match e {
-            // `return;` in a function whose result may be `undefined` returns it (issue #930).
-            None if self
-                .cx
-                .ty
-                .nothing_of(ret)
-                .is_some_and(|n| n.has_undefined()) =>
-            {
-                let value = self.mk(hir::ExprKind::Lit(hir::Lit::Null), ret, span);
-                Self::push(out, S::Return(Some(value)), span);
-            }
-            // `return;` in a `never` function is an error too, as in TypeScript (TS2322): its
-            // callers take it as never returning.
-            None => {
-                if ret != self.cx.ty.unit && ret != self.cx.ty.error {
-                    let rn = self.cx.display(ret);
-                    self.cx.error(
-                        Diagnostic::error("mismatched types", span)
-                            .with_note(format!("expected {rn}, found void")),
-                    );
-                }
-                Self::push(out, S::Return(None), span);
-            }
-            // `return undefined;` in a `void` function is `return;`, as in TypeScript.
-            Some(e)
-                if ret == self.cx.ty.unit
-                    && crate::body::narrow::nothing_word(e) == Some("undefined") =>
-            {
-                Self::push(out, S::Return(None), span);
-            }
-            // `return void e;` (also an arrow body `(): void => void e`) in a `void` function
-            // is `e;` then `return;`, as in TypeScript.
-            Some(e) if ret == self.cx.ty.unit && void_op(e).is_some() => {
-                let h = self.expr_stmt(void_op(e).unwrap_or(e));
-                Self::push(out, S::Expr(h), span);
-                Self::push(out, S::Return(None), span);
-            }
-            // `return value;` in an arrow whose `void` result comes from its expected type.
-            Some(e) if self.f.discards_value => {
-                let h = self.expr_stmt(e);
-                self.note_dropped(h.ty);
-                Self::push(out, S::Expr(h), span);
-                Self::push(out, S::Return(None), span);
-            }
-            // A TypeScript-form overload signature returning its implementation's result.
-            Some(e) if self.signature_body().is_some() => {
-                let h = self.signature_result(e, ret);
-                Self::push(out, S::Return(Some(h)), span);
-            }
-            Some(e) => {
-                let h = self.returned_checked(e, ret);
-                if std::mem::take(&mut self.f.adopt_stmt) {
-                    // A promise to adopt: stored, then the scopes are left (`async_returned`).
-                    Self::push(out, S::Expr(h), span);
-                    return;
-                }
-                self.check_this_return(&h, ret, e.span);
-                Self::push(out, S::Return(Some(h)), span);
-            }
-        }
     }
 }

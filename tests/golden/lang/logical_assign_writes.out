@@ -1,0 +1,9 @@
+obj|get v|val|set v 3|obj|get v|obj|get v|val|set v 0|obj|get v|val|set v 8|get v|set v null|get t|set t a|get t|get t|set t |obj|val|obj
+1 2 null
+2
+null
+2
+[ [ 1, 7 ], [ 0, 5 ] ]
+4 s
+2
+1 4 null later 1,later 3,later 4,later 5

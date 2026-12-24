@@ -187,6 +187,9 @@ impl FnCx<'_, '_> {
             Wrap::Call
         };
         let callee = self.callback_callee(arg);
+        if let (Callee::Value(v, _), Wrap::Call) = (&callee, wrap) {
+            self.bind_async_value(v);
+        }
         // A `() => R` that may be a rest wrapper (`rest_wrappers.rs`).
         if let Callee::Value(v, _) = &callee {
             if wrap == Wrap::Call && passes_undefined == 0 && self.adapts_rest(v.ty, expected) {
@@ -466,7 +469,11 @@ impl FnCx<'_, '_> {
             let wrap = if discard { Wrap::Discard } else { Wrap::Call };
             return Some(self.immediate_wrapper(e, async_ty, (shape, &shape.same()), wrap, exp));
         }
+        // It takes what the function type it stands for takes (`Self::open_executor`).
+        let open = self.cx.infers_any_error(fn_ty).then_some(span);
+        let outer = std::mem::replace(&mut self.open_executor, open);
         let f = self.closure(e, Some(async_ty), true);
+        self.open_executor = outer;
         // Its rejections go into the `Promise<T>` member written in the function type it is
         // stored as (`throws::promise_sites`).
         if let H::Closure(c) = &f.kind {
@@ -570,7 +577,7 @@ impl FnCx<'_, '_> {
 
     /// The type `t` names, without diagnostics or IDE records (the arrow's own check reports
     /// what is wrong with it).
-    pub(super) fn resolve_quiet(&mut self, t: &ast::TypeExpr) -> Option<TyId> {
+    pub(in crate::body) fn resolve_quiet(&mut self, t: &ast::TypeExpr) -> Option<TyId> {
         let mark = crate::body::recheck::Mark::here(self.cx);
         let r = self.resolve(t);
         mark.rollback(self.cx);

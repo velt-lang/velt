@@ -143,7 +143,7 @@ impl FnLower<'_, '_> {
                     if let Some(g) = &a.guard {
                         self.push_scope(ScopeKind::Temps);
                         let c = self.expr(g);
-                        self.pop_scope();
+                        let c = self.pop_temps(c, Ty::Bool);
                         let ok = self.new_block();
                         self.branch(c, ok, next);
                         self.switch_to(ok);
@@ -272,7 +272,16 @@ impl FnLower<'_, '_> {
                 if self.info[l.0 as usize].cursor == Some(true));
             let shared =
                 !frozen && !cursor && (self.through_counted(init, ty) || self.in_shared_cell(init));
-            let shared = shared || !frozen && hazard.is_some() && !self.stays_put(init);
+            // Nor where what the place starts from holds the object as long as `x` lives
+            // (lent_read.rs).
+            let held = shared && self.held_binding(pat, init);
+            let shared = shared && !held || !frozen && hazard.is_some() && !self.stays_put(init);
+            if let (true, hir::PatKind::Binding(l, _)) = (shared || held, &pat.kind) {
+                self.info[l.0 as usize].held = true;
+                if held && !shared {
+                    self.mark_lent(*l);
+                }
+            }
             let v = self.expr(init);
             if !self.dead() {
                 let p = match shared {
@@ -308,19 +317,35 @@ impl FnLower<'_, '_> {
         } else {
             (RefBinds::Proven, false)
         };
+        // A value with nothing to release comes as it lies in the place (`consume`), so a name
+        // for an object in it (`const { a } = x`, `a: { z: number }`) refers to the place: in a
+        // copy, `a.z = 5` would not reach `x.a` (#5638). A name that loses its part takes a share
+        // (`how`).
+        let in_place = by_ref
+            && how == RefBinds::Proven
+            && (local_place(init) || self.rooted_in_slot(init))
+            && !self.needs_drop(init.ty);
         self.push_scope(ScopeKind::Temps);
         // Each binding records whether it names a tuple (pattern.rs `bind_local`).
         let v = self.consume_read(init);
-        self.pop_scope();
+        let vt = self.cx.ty(ty);
+        let v = match in_place {
+            true => {
+                self.pop_scope();
+                v
+            }
+            false => self.pop_temps(v, vt),
+        };
         if self.dead() {
             return;
         }
-        let vt = self.cx.ty(ty);
         if vt == Ty::Unit {
             return;
         }
-        let s = self.copy_to_temp(v, vt);
-        let sp = Place::local(s);
+        let sp = match in_place {
+            true => self.place_of(v, ty),
+            false => Place::local(self.copy_to_temp(v, vt)),
+        };
         // A counted value is released whole (bindings out of it are shares, `drop_rest`): owned
         // while the pattern binds too, so that an error leaving it (a typed proxy's `get` trap
         // throwing, #4396) releases it.
@@ -328,7 +353,7 @@ impl FnLower<'_, '_> {
         if whole {
             self.own_place(sp.clone(), ty);
         }
-        let outer_copy = std::mem::replace(&mut self.binds_copy, true);
+        let outer_copy = std::mem::replace(&mut self.binds_copy, !in_place);
         let stores = self.stores_while_bound(pat, None);
         self.bind_declared((pat, how, written), stores, &sp, ty, true);
         self.binds_copy = outer_copy;

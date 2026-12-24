@@ -94,31 +94,28 @@ pub(crate) struct ObjectState {
 impl Ctx<'_> {
     /// Replace `Param(i)` by `args[i]` in `t`, keeping anonymous object types canonical.
     pub fn subst(&mut self, t: TyId, args: &[TyId]) -> TyId {
+        if !self.generic_brands.is_empty() {
+            let known: Vec<Option<TyId>> = args.iter().map(|&a| Some(a)).collect();
+            return self.subst_known(t, &known);
+        }
         let s = self.ty.subst(t, args);
         if s != t && !self.type_level.op_sites.is_empty() {
             self.carry_op_sites(t, &mut |cx, o| cx.ty.subst(o, args));
         }
-        let s = match self.generic_brands.is_empty() {
-            true => s,
-            false => {
-                let known: Vec<Option<TyId>> = args.iter().map(|&a| Some(a)).collect();
-                self.subst_brands(s, &known)
-            }
-        };
         self.canon(s)
     }
 
     /// [`Types::subst_known`](crate::types::Types::subst_known), keeping anonymous object
     /// types canonical.
     pub fn subst_known(&mut self, t: TyId, slots: &[Option<TyId>]) -> TyId {
-        let s = self.ty.subst_known(t, slots);
-        if s != t && !self.type_level.op_sites.is_empty() {
-            self.carry_op_sites(t, &mut |cx, o| cx.ty.subst_known(o, slots));
-        }
-        let s = match self.generic_brands.is_empty() {
-            true => s,
-            false => self.subst_brands(s, slots),
+        let brands = match self.generic_brands.is_empty() {
+            true => Default::default(),
+            false => self.brands_at(t, slots),
         };
+        let s = self.ty.subst_branded(t, slots, &brands);
+        if s != t && !self.type_level.op_sites.is_empty() {
+            self.carry_op_sites(t, &mut |cx, o| cx.ty.subst_branded(o, slots, &brands));
+        }
         self.canon(s)
     }
 
@@ -176,7 +173,7 @@ impl Ctx<'_> {
         // Instances of object types that reach themselves are left as they are
         // (`reaches_itself`), so this only guards against an ICE elsewhere. Should it fire, the
         // callers memoize a form that is canonical only above this depth; nothing reaches it.
-        if depth > 64 {
+        if depth > 64 || self.ty.any_fallbacks.contains_key(&t) {
             return t;
         }
         let c = |cx: &mut Self, x: TyId| cx.canon_depth(x, depth + 1);
@@ -424,16 +421,6 @@ impl Ctx<'_> {
         self.canon(ea) == self.canon(eb) || self.family_layout(a, b)
     }
 
-    /// Are `a` and `b` anonymous defs with the same field names, in order?
-    pub(crate) fn same_anon_shape(&self, a: DefId, b: DefId) -> bool {
-        let names = |d: DefId| {
-            self.adt(d)
-                .filter(|x| x.kind == AdtKind::Anon)
-                .map(|x| x.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>())
-        };
-        a != b && names(a).is_some_and(|n| Some(n) == names(b))
-    }
-
     /// Field types of anonymous def `d`, over its own parameters.
     pub(crate) fn anon_field_tys(&self, d: DefId) -> Vec<TyId> {
         self.adt(d)
@@ -473,6 +460,9 @@ impl Ctx<'_> {
     /// The anonymous object def of this shape (declared types and flags) and its type
     /// arguments.
     pub fn anon_def_with(&mut self, fields: &[ShapeField], module: usize) -> (DefId, Vec<TyId>) {
+        if let Some(plain) = self.anon_def_of_any(fields, module) {
+            return plain;
+        }
         let mut params: Vec<u32> = vec![];
         for f in fields {
             crate::types::collect_params(&self.ty, f.ty, &mut params);
@@ -620,7 +610,7 @@ impl Ctx<'_> {
                 .map(|f| {
                     let readonly = if f.readonly { "readonly " } else { "" };
                     let q = if f.optional { "?" } else { "" };
-                    format!("{readonly}{}{q}: {}", f.name, self.display(f.ty))
+                    format!("{readonly}{}{q}: {}", f.name, self.display_short(f.ty))
                 })
                 .collect();
             format!("{{ {} }}", parts.join(", "))

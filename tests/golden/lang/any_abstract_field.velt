@@ -1,0 +1,37 @@
+// A field that implements a base class's abstract member, read, called and written through `any`:
+// the object's own property, as in Node.
+abstract class Shape {
+  abstract area: number;
+  abstract name: string | null;
+  abstract scale: (k: number) => number;
+  abstract get sides(): number;
+  static area(s: Shape): number {
+    return s.area * 2;
+  }
+}
+
+class Square extends Shape {
+  area = 4;
+  name: string | null = null;
+  scale: (k: number) => number = (k) => k * 4;
+  sides = 4;
+}
+
+class Named extends Square {}
+
+class Disc extends Shape {
+  area = 3;
+  name: string | null = "disc";
+  scale: (k: number) => number = (k) => k * 3;
+  get sides(): number {
+    return 0;
+  }
+}
+
+for (const s of [new Square(), new Named(), new Disc()]) {
+  const x: any = s;
+  console.log(x.area, x.name, x.scale(2), x.sides, typeof x.scale, "area" in x, Shape.area(s));
+  x.area = 10;
+  x.name = "n";
+  console.log(s.area, s.name, x.area, x.missing);
+}
