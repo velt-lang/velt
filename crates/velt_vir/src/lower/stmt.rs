@@ -52,7 +52,12 @@ impl FnLower<'_, '_> {
     fn stmt_at(&mut self, s: &hir::Stmt) {
         use hir::StmtKind as S;
         match &s.kind {
-            S::Let { local, init } => self.let_stmt(*local, init.as_ref()),
+            S::Let { local, init } => {
+                self.let_stmt(*local, init.as_ref());
+                if init.is_some() {
+                    self.test_once(*local);
+                }
+            }
             S::LetPat { pat, init } => self.let_pat(pat, init),
             S::Expr(e) => {
                 self.check_void_read(e);
