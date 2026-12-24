@@ -448,16 +448,18 @@ impl FnLower<'_, '_> {
         self.word_end(words, n)
     }
 
-    /// A word starting as the one of the first source `(bp, st, pairs)`, where that gives each of
-    /// the result's `n` fields at the same index and carries a word: its keys come first, as it
-    /// lists them, and only those another source or the literal adds are placed after them.
+    /// A word starting as the one of the first source `(bp, st, pairs)`, where that gives its
+    /// fields at the same index in the result, whose other fields (of `n`) come after them, and
+    /// carries a word: its keys come first, as it lists them, and only those another source or
+    /// the literal adds are placed after them.
     fn word_from(&mut self, (bp, st, pairs): &SourcePlace, n: u32) -> Option<Words> {
         let TyKind::Adt(sd, _) = self.cx.kind(*st) else {
             return None;
         };
-        let same = self.cx.adt_def(sd).fields.len() == n as usize
+        let given = self.cx.adt_def(sd).fields.len() as u32;
+        let same = given <= n
             && n <= 15
-            && pairs.len() == n as usize
+            && pairs.len() == given as usize
             && pairs.iter().all(|p| p[0] == p[1]);
         if !same || self.cx.is_class(*st) {
             return None;
@@ -467,6 +469,13 @@ impl FnLower<'_, '_> {
         let seen = self.keys_mask(&has);
         let out = self.temp(Ty::U64);
         self.assign(Place::local(out), Rvalue::Use(Operand::Copy(wp)));
+        if given < n {
+            // The count is the low nibble: `given` to `n`, and the result's own fields last.
+            let more = (given..n).fold(0u64, |w, i| w | u64::from(i) << (4 + 4 * i));
+            let more = cint((more | u64::from(given ^ n)).into(), Ty::U64);
+            let o = Operand::Copy(Place::local(out));
+            self.assign(Place::local(out), Rvalue::Binary(BinOp::BitXor, o, more));
+        }
         Some(Words {
             out,
             at: None,
