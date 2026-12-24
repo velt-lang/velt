@@ -221,13 +221,11 @@ fn a_record_copy_given_to_a_callee_that_only_reads_it_is_accepted() {
     }
 }
 
+/// A write of a value the record can hold reaches it (a view, `lang_record_call_writes`); of another
+/// it is refused.
 #[test]
-fn a_record_copy_given_to_a_callee_that_writes_it_is_refused() {
-    for body in [
-        "obj[\"name\"] = \"b\"; return \"\";",
-        "obj[\"name\"] = true; return \"\";",
-    ] {
-        let e = err_src(&copy_given_to(body));
-        assert!(e.contains("by copying its entries"), "{body}: {e}");
-    }
+fn a_record_given_to_a_callee_that_writes_another_kind_into_it_is_refused() {
+    ok_src(&copy_given_to("obj[\"name\"] = \"b\"; return \"\";"));
+    let e = err_src(&copy_given_to("obj[\"name\"] = true; return \"\";"));
+    assert!(e.contains("which a `Meta` cannot hold"), "{e}");
 }
