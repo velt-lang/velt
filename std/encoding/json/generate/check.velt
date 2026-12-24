@@ -163,10 +163,6 @@ function notYet(model: Model, t: Type): string {
 function unwritable(model: Model, id: i64, seen: i64[]): i64 {
   const t = model.type(id);
   const k = t.kind;
-  // The `toJSON` an object behind an interface may have as a member isn't called yet (#5873).
-  if (k == "interface" && toJsonMethod(t) >= 0) {
-    return id;
-  }
   if (
     k == "number" ||
     k == "boolean" ||
@@ -221,20 +217,12 @@ function unwritable(model: Model, id: i64, seen: i64[]): i64 {
     } else if (privateField(model, t).length > 0 || k == "opaque") {
       bad = id;
     } else {
-      bad = subclassHook(model, t);
-      if (bad >= 0) {
-        return bad;
-      }
       for (const f of t.fields) {
         // An extension's field (`via`) is written as its value allows (a function left out).
         if (f.isEsPrivate || f.via >= 0 || collectionState(model, t, f)) {
           continue;
         }
-        // JavaScript calls a function member `toJSON`, which writing one doesn't yet (#5873): refused,
-        // not left out as another function is.
-        const ft = model.type(f.type);
-        const hook = f.name == "toJSON" && maybeUnwritten(model, ft);
-        bad = hook ? firstUnwritten(model, ft) : unwritable(model, f.type, seen);
+        bad = unwritable(model, f.type, seen);
         if (bad >= 0) {
           break;
         }
@@ -244,25 +232,6 @@ function unwritable(model: Model, id: i64, seen: i64[]): i64 {
     bad = id;
   }
   return bad;
-}
-
-/**
- * The function type of a member `toJSON` that a subclass of `t` has, which isn't called yet (#5873):
- * for a class with a member that is left out, -1 for another.
- */
-function subclassHook(model: Model, t: Type): i64 {
-  if (!t.fields.some((f) => !f.isEsPrivate && maybeUnwritten(model, model.type(f.type)))) {
-    return -1;
-  }
-  for (const s of t.subclasses.concat(t.genericSubclasses)) {
-    for (const f of model.type(s).fields) {
-      const ft = model.type(f.type);
-      if (f.name == "toJSON" && maybeUnwritten(model, ft)) {
-        return firstUnwritten(model, ft);
-      }
-    }
-  }
-  return -1;
 }
 
 function first(model: Model, ids: i64[], seen: i64[]): i64 {

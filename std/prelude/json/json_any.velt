@@ -26,6 +26,8 @@ import {
 import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonString } from "velt/encoding/json/append";
 import { jsonHookResult, writeJsonAny } from "velt/encoding/json/any";
+import { hasOwnToJSON } from "velt/encoding/json/own_hook";
+import { typeOf } from "velt/reflect";
 import { JSON_BIGINT, jsonFault, jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
 
 /**
@@ -93,9 +95,12 @@ function nameIn(info: string[]): string {
   return angle >= 0 ? name.slice(0, angle) : name;
 }
 
-/** Has the class instance whose runtime type is `info` a `toJSON()`? */
-function hasToJson(info: string[]): boolean {
-  return info.length > 3 && info[3].split(",").includes("toJSON");
+/** Has `v`, whose runtime type is `info`, a `toJSON()`: its class's, or a member of its own? */
+function hasToJson(v: any, info: string[]): boolean {
+  return (
+    (info.length > 3 && info[3].split(",").includes("toJSON")) ||
+    (stdUsed("ownToJSON") && hasOwnToJSON(v, typeOf(v)))
+  );
 }
 
 /**
@@ -152,7 +157,7 @@ function scan(v: any, path: u64[]): i64 {
   if (!container(kind)) {
     return PLAIN;
   }
-  if (hasToJson(info)) {
+  if (hasToJson(v, info)) {
     return OWN;
   }
   const id = identity(v);
@@ -197,7 +202,7 @@ function write(v: any, key: string, hooked: bool, path: u64[], state: Written): 
   if (!container(kind)) {
     return stringify(v);
   }
-  if (!hooked && hasToJson(info)) {
+  if (!hooked && hasToJson(v, info)) {
     // As `JSON.stringify` calls it: what the `toJSON()` throws is kept, and the walk stops.
     const r = jsonHookResult(v, key);
     return jsonFaulted() ? "" : write(r, key, true, path, state);

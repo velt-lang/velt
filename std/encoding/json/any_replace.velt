@@ -27,6 +27,7 @@ import {
 } from "velt/encoding/json/replace_ops";
 import { pushRevived, setRevived } from "velt/encoding/json/value_ops";
 import { JsonValue } from "velt/prelude/json/json_value";
+import { hasToJSON } from "velt/encoding/json/own_hook";
 import { JsonReplacer } from "velt/prelude/json/layout";
 import { entryCount, entryName, identity, typeOf } from "velt/reflect";
 import { RuntimeType } from "velt/reflect/runtime_type";
@@ -83,7 +84,7 @@ function replaceAny(
   let reads = reads0;
   let at = at0;
   let hook = hook0;
-  if (hook && t.kind == "class" && t.hasHook("toJSON") && !holdsJsonValue(v)) {
+  if (hook && hasToJSON(v, t) && !holdsJsonValue(v)) {
     // What it returns is written as it is: its own `toJSON` isn't called (`return this` too).
     // Walked here, not by calling this again: a deep value nests a frame of this per level, and
     // the depth limit must fit the stack.
@@ -106,7 +107,7 @@ function replaceAny(
     hook = false;
   }
   const kind = t.kind;
-  const hooked = kind == "class" && t.hasHook("toJSON") && !holdsJsonValue(v);
+  const hooked = hasToJSON(v, t) && !holdsJsonValue(v);
   let view = JsonValue.of(null);
   // Whether the walk goes on through `v` itself (else through the view), and with what it read.
   let through = true;

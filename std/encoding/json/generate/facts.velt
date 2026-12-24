@@ -208,50 +208,6 @@ export function toJsonMethod(t: Type): i64 {
   return -1;
 }
 
-/** Does writing a value of type `id` call a `toJSON(key)`, so that its writer needs the key? */
-export function needsKey(model: Model, id: i64, seen: i64[]): bool {
-  if (seen.includes(id)) {
-    return false;
-  }
-  seen.push(id);
-  const t = model.type(id);
-  if (t.kind == "option" || t.kind == "shared") {
-    return needsKey(model, t.args[0], seen);
-  }
-  if (t.kind == "union") {
-    for (const a of t.arms) {
-      if (needsKey(model, a, seen)) {
-        return true;
-      }
-    }
-    return false;
-  }
-  // A record with dynamic values may be a view, written as its source, whose `toJSON(key)`
-  // gets the key it is written under (write.velt).
-  if (t.kind == "record") {
-    return isDynamic(model.type(t.args[1]));
-  }
-  // A `Map` or `Set` value may be a subclass's instance, written as that class.
-  if (t.kind != "class" && t.kind != "map" && t.kind != "set") {
-    return false;
-  }
-  if (keyedHook(t)) {
-    return true;
-  }
-  for (const s of t.subclasses.concat(t.genericSubclasses)) {
-    if (keyedHook(model.type(s))) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** Has class `t` a `toJSON` that takes the key? */
-export function keyedHook(t: Type): bool {
-  const m = toJsonMethod(t);
-  return m >= 0 && t.methods[m].params > 0;
-}
-
 /**
  * Can a value of type `id` hold, where a writer reaches it, a value of one of the types
  * `targets`: through fields (a class's subclasses' too: a field of a class type may hold one),

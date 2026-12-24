@@ -21,6 +21,7 @@ import {
   jsonFault,
   jsonFaulted,
 } from "velt/lang/hooks/json_fault";
+import { callOwnToJSON, hasOwnToJSON, hasToJSON } from "velt/encoding/json/own_hook";
 import { JsonValue } from "velt/prelude/json/json_value";
 import {
   anyIsPromise,
@@ -100,7 +101,7 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
       writeJsonAny(w, anyReflectValue(v, 0), key);
       endVisit();
     }
-  } else if (kind == "class" && t.hasHook("toJSON")) {
+  } else if (hasToJSON(v, t)) {
     writeHooked(w, v, key);
   } else if (kind == "map" || kind == "set") {
     // No enumerable own properties, as in Node.
@@ -170,7 +171,7 @@ function writeNumber(w: StringBuilder, v: any, repr: string): void {
   }
 }
 
-/** What a class instance's `toJSON(key)` returns, written ([`writeJsonResult`]). */
+/** What the `toJSON(key)` of `v` returns, written ([`writeJsonResult`]). */
 function writeHooked(w: StringBuilder, v: any, key: string): void {
   writeJsonResult(w, jsonHookResult(v, key), key);
 }
@@ -187,9 +188,16 @@ export function jsonHookResult(v: any, key: string): any {
   }
   if (stdUsed("jsonKeyList")) {
     const list = jsonKeyListPause();
-    const r = anyReflectHook(v, key);
+    const r = hookResult(v, key);
     jsonKeyListResume(list);
     return r;
+  }
+  return hookResult(v, key);
+}
+
+function hookResult(v: any, key: string): any {
+  if (stdUsed("ownToJSON") && hasOwnToJSON(v, typeOf(v))) {
+    return callOwnToJSON(v, key);
   }
   return anyReflectHook(v, key);
 }
@@ -216,14 +224,14 @@ export function jsonMemberValue(v: any, i: i64): any {
 export function writeJsonResult(w: StringBuilder, r: any, key: string): void {
   if (jsonPresent(r) && !holdsJsonValue(r)) {
     const t = typeOf(r);
-    if (t.kind == "class" && t.hasHook("toJSON")) {
+    if (hasToJSON(r, t)) {
       if (t.name == "Date") {
         // No enumerable own properties, as in Node.
         w.append("{}");
         return;
       }
       if (enter(w, r)) {
-        writeMembers(w, r, null);
+        writeMembers(w, r, t.kind == "record" ? recordOrder(r) : null);
         endVisit();
       }
       return;

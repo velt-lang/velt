@@ -1,0 +1,57 @@
+// velt/encoding/json (internal): which dynamic values `JSON.stringify` calls a `toJSON(key)` of: a
+// class's method, or a member of the object's own that holds a function (`{ toJSON() { … } }`,
+// `o.toJSON = …`), which JavaScript finds first (#5873). A member `toJSON` holding anything else is
+// a member like any other.
+
+import { jsonFaulted, jsonThrew } from "velt/lang/hooks/json_fault";
+import { stdUsed } from "velt/lang/intrinsics";
+import { typeOf } from "velt/reflect";
+import { RuntimeType } from "velt/reflect/runtime_type";
+
+/**
+ * Has `v` (of type `t`) a member `toJSON` of its own that is a function? Only a program that names
+ * one carries any of this: what reads the member is called in an `if (stdUsed(…))` block alone
+ * (velt_sema `lazy_std/live_own_json.rs`).
+ */
+export function hasOwnToJSON(v: any, t: RuntimeType): bool {
+  if (stdUsed("ownToJSON")) {
+    return (t.kind == "record" || t.hasHook("ownToJSON")) && holdsToJSON(v);
+  }
+  return false;
+}
+
+function holdsToJSON(v: any): bool {
+  return typeof v.toJSON === "function";
+}
+
+/**
+ * `v`, whose type may have a function `toJSON` of its own, as the `any` it is written as. Not
+ * velt/reflect's `dynamicOf`: this conversion counts as one of the program's, so that what the
+ * function throws reaches the `catch` around `JSON.stringify`.
+ */
+export function jsonHeld<T>(v: T): any {
+  return v;
+}
+
+/** `hasOwnToJSON` of the record `v`, for generated code. */
+export function recordHasToJSON(v: any): bool {
+  return hasOwnToJSON(v, typeOf(v));
+}
+
+/** Does writing `v` (of type `t`) call a `toJSON(key)` (`jsonHookResult`)? */
+export function hasToJSON(v: any, t: RuntimeType): bool {
+  return (t.kind == "class" && t.hasHook("toJSON")) || hasOwnToJSON(v, t);
+}
+
+/** What `v.toJSON(key)` returns, for `hasOwnToJSON`; what it throws is kept: then `undefined`. */
+export function callOwnToJSON(v: any, key: string): any {
+  if (jsonFaulted()) {
+    return undefined;
+  }
+  try {
+    return v.toJSON(key);
+  } catch (e) {
+    jsonThrew(e);
+  }
+  return undefined;
+}

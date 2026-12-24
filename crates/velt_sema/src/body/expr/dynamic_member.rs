@@ -23,8 +23,13 @@ impl FnCx<'_, '_> {
     /// (`lazy_std::called_by_name`: the `any` hooks, `Proxy` and `Reflect`, the prelude, ...)
     /// don't count, but their test files do: their dynamic operations run for an operation of
     /// the program's own code on an `any`, which counts there (`proxy.rs`, `any_text.rs`).
+    /// Nor does the module whose reads only a program with an own `toJSON` runs, which counts when
+    /// that is found (`lazy_std::OWN_JSON_MODULE`).
     pub(crate) fn note_dyn_members(&mut self) {
         let m = &self.cx.modules[self.module];
+        if m.path == crate::body::lazy_std::OWN_JSON_MODULE {
+            return;
+        }
         let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
         if !m.is_std || !by_name {
             self.cx.note_dyn_members(self.body_def);

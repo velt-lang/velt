@@ -430,10 +430,10 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
 /// spread or an array pattern of one, or for one a typed function returns, the callback or comparator of an array method run on a
-/// proxy):
+/// proxy, the function `toJSON` an object of the program has as a member):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 8] = [
+pub const ANY_CALL_MODULES: [&str; 9] = [
     "std/lang/this_fn",
     "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
@@ -442,6 +442,7 @@ pub const ANY_CALL_MODULES: [&str; 8] = [
     "std/lang/hooks/any_generator_view",
     "std/lang/proxy/array_visit",
     "std/lang/proxy/array_order",
+    "std/encoding/json/own_hook",
 ];
 
 /// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user

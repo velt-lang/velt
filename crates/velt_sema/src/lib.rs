@@ -236,9 +236,8 @@ mod weak_threads;
 mod weak_types;
 mod written_types;
 
+pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
 use velt_common::{Diagnostic, Diagnostics, Span};
-
-pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS};
 
 /// The names of Node's globals `globalThis.<name>` reads (for tests).
 #[doc(hidden)]
