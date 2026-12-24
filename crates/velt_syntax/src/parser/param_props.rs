@@ -12,7 +12,6 @@ use crate::lexer::{Kw, Tok};
 /// `protected` give a public field, since Velt has no `protected`).
 struct PropMods {
     any: bool,
-    is_override: bool,
     readonly: bool,
     is_private: bool,
 }
@@ -38,9 +37,6 @@ impl<'a> Parser<'a> {
                     p.name.span,
                 );
             } else if mods.any {
-                if mods.is_override {
-                    self.override_field = Some(p.name.span);
-                }
                 fields.push(Field {
                     name: p.name.clone(),
                     ty: p.ty.clone(),
@@ -67,11 +63,10 @@ impl<'a> Parser<'a> {
         Ok((params, fields))
     }
 
-    /// `public` / `private` / `protected` / `override` / `readonly` before a parameter name.
+    /// `public` / `private` / `protected` / `readonly` before a parameter name.
     fn parse_prop_mods(&mut self) -> PropMods {
         let mut m = PropMods {
             any: false,
-            is_override: false,
             readonly: false,
             is_private: false,
         };
@@ -85,13 +80,9 @@ impl<'a> Parser<'a> {
                 m.is_private = true;
             } else if self.at_kw(Kw::Readonly) {
                 m.readonly = true;
-            } else if !["public", "protected", "override"]
-                .iter()
-                .any(|w| self.at_word(w))
-            {
+            } else if !self.at_word("public") && !self.at_word("protected") {
                 break;
             }
-            m.is_override |= self.at_word("override");
             m.any = true;
             self.bump();
         }

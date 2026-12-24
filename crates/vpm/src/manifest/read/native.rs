@@ -1,10 +1,12 @@
 //! Decoding the `native` object of `package.velt`, with each check located at the value it
 //! rejects.
 
+mod prebuilt;
+
 use super::{Reader, Value, ValueKind};
 use std::collections::BTreeMap;
 
-use crate::manifest::{check_native_target, CLibraryConfig, C_SOURCES_DIR};
+use crate::manifest::{check_native_target, CLibraryConfig, Manifest, C_SOURCES_DIR};
 
 /// The longest C library key and system library name: well inside every linker's limits. A name
 /// of some thousands of characters makes `link.exe` lose track of its arguments.
@@ -23,21 +25,21 @@ fn check_name_length(name: &str) -> Result<(), String> {
 }
 
 impl Reader<'_> {
-    /// `native: { c: …; targets?: string[] }`: the C libraries, and the `targets` a package whose
-    /// libraries are C `sources` publishes them for.
-    pub(super) fn native(
-        &mut self,
-        value: &Value,
-    ) -> (Option<BTreeMap<String, CLibraryConfig>>, Vec<String>) {
+    /// `native: { c: …; targets?: string[]; prebuilt?: { url: string } }`: the C libraries, the
+    /// `targets` a package whose libraries are C `sources` publishes them for, and where its
+    /// release has those.
+    pub(super) fn native(&mut self, value: &Value, manifest: &mut Manifest) {
         let mut libraries = None;
         let mut targets = None;
+        let mut prebuilt = None;
         let Some(fields) = self.object(value, "`native`") else {
-            return (None, Vec::new());
+            return;
         };
         for (key, v) in fields {
             match key.name.as_str() {
                 "c" => libraries = Some(self.c_libraries(v)),
                 "targets" => targets = Some((self.native_targets(v), key.span)),
+                "prebuilt" => prebuilt = Some((self.prebuilt(v), key.span)),
                 // A Rust crate's library (the old native ABI, removed in velt-lang/velt#2563).
                 "path" | "wasm" => self.error(
                     format!(
@@ -58,9 +60,10 @@ impl Reader<'_> {
                  supported)",
                 value.span,
             );
-            return (None, Vec::new());
+            return;
         };
         let built = libraries.values().any(CLibraryConfig::is_built);
+        let no_targets = targets.as_ref().is_none_or(|(t, _)| t.is_empty());
         let targets = match targets {
             Some((targets, span)) if !built && !targets.is_empty() => {
                 self.error(
@@ -73,7 +76,17 @@ impl Reader<'_> {
             Some((targets, _)) => targets,
             None => Vec::new(),
         };
-        (Some(libraries), targets)
+        if let Some((url, span)) = prebuilt {
+            if no_targets {
+                self.error(
+                    "`prebuilt` needs `targets`, the targets the release has libraries for",
+                    span,
+                );
+            }
+            manifest.c_prebuilt = url;
+        }
+        manifest.c_libraries = Some(libraries);
+        manifest.c_targets = targets;
     }
 
     /// `c: { <library>: { system?: Record<string, string>, headers?: string[], unchecked?:
@@ -338,7 +351,7 @@ impl Reader<'_> {
         for elem in elems {
             match &elem.kind {
                 ValueKind::Str(target) => {
-                    self.check(check_native_target(target), elem.span);
+                    self.check(check_native_target(target, self.installed), elem.span);
                     targets.push(target.clone());
                 }
                 other => self.error(

@@ -142,6 +142,7 @@ mod predicate_covers;
 mod predicate_unrelated;
 mod predicates;
 mod primitive_tests;
+mod promise_state;
 mod property_pattern;
 pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
@@ -185,17 +186,15 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
-pub(crate) use defaults::param_defaults;
-pub(crate) use driver::{
-    check_bodies, ensure_body, ensure_global, finish_bodies, holds_promise_by_value, printable,
-    promise_in_state,
-};
+pub(crate) use defaults::{gives_nothing, param_defaults};
+pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
 pub(crate) use local_kind::LocalKind;
 pub(crate) use once_errors::{field_defaults, field_init_type};
 pub(crate) use pattern_defaults::{REST_SYMBOLS, UNDEFINED_OR};
+pub(crate) use promise_state::{holds_promise_by_value, promise_in_state};
 pub(crate) use scopes::{Adopted, CaptureCx, Excluded, Scope, ADOPT_LABEL};
 
 /// What the consumer of an expression's value does with it (only matters for non-Copy types).

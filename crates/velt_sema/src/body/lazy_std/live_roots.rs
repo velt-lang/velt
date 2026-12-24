@@ -19,7 +19,6 @@ use crate::hir::{self, DefId, TyId, TyKind};
 /// std module.
 pub(super) fn seed(cx: &mut Ctx) {
     let from = std::mem::replace(&mut cx.lazy.live.seeded, cx.info.len());
-    super::class_methods::note_cause(cx);
     // Generated code may add methods.
     cx.lazy.live.methods = None;
     // The root module is the program's even in std (a source generator's).
@@ -112,7 +111,6 @@ pub(super) fn seed_units(cx: &mut Ctx, base: usize, loaded: &[bool]) {
 /// ones of the loaded modules are std's, which nothing adds to).
 pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
     cx.lazy.live.seeded = cx.info.len();
-    super::class_methods::note_cause(cx);
     cx.lazy.live.methods = None;
     let any_live_type = !cx.lazy.live.adts.is_empty();
     for i in from..cx.info.len() {

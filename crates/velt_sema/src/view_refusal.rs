@@ -27,8 +27,9 @@
 //! Any other field of another type would be converted at each read, so a write into it would
 //! go to a value nothing else holds.
 //!
-//! **An array** (or a tuple) is viewed at a type whose fields it has, which is `length` alone (`xs as { length:
-//! number }`): beside it only optional fields, which no write names ([`lists`]).
+//! **An array** (or a tuple) is viewed at a type whose fields it has, which is `length` alone (`xs
+//! as { length: number }`): beside it only optional fields, which no write names ([`lists`]). So
+//! is one in a field of the object viewed.
 //!
 //! **The writes.** A write to a field of the same type works as in a program without views. A
 //! write to one of the others must store a value of the object's own field's type
@@ -62,6 +63,7 @@ use crate::object_copies::related;
 use crate::visit_ref as visit;
 
 mod lists;
+mod only_read;
 mod strings;
 mod wide;
 
@@ -145,28 +147,52 @@ impl Ctx<'_> {
         false
     }
 
+    /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
+    /// the member slots only [`Views::fills`] gave it?
+    ///
+    /// [`Views::fills`]: crate::object_view_demand::Views::fills
+    pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
+        let stopped = self.object_impls.views.stopped && !assumed.no_fills;
+        assumed.no_fills |= stopped;
+        stopped
+    }
+
     /// The pairs (object type, view type) a cast may make a view of: those of the types cast to
     /// and the object types converted to `any`, those the getters read, and those of their
     /// object fields. And whether every pair a getter reads is one.
     fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool) {
         let mut casts = self.object_impls.views.targets.clone();
-        casts.extend(self.instantiated_view_targets());
+        let sites = self.list_sites(&casts);
+        let generic = self.instantiated_view_targets();
+        // A type whose values are only read keeps copies of the arrays in them (only_read.rs),
+        // unless one is also made where that isn't looked at.
+        let views = &self.object_impls.views;
+        let copied = |t: TyId| {
+            sites.only_read(t)
+                && !(generic.contains(&t)
+                    || views.members.contains(&t)
+                    || views.elements.contains(&t))
+        };
+        let copied: FxHashSet<TyId> = casts.iter().copied().filter(|&t| copied(t)).collect();
+        casts.extend(generic);
         casts.retain(|&t| !self.declared_by_std(t));
         let getters = self.object_impls.views.pairs.clone();
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
         let views = &self.object_impls.views;
-        if !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
-            let sources = self.view_sources();
+        let given = !views.given.is_empty();
+        let mut sources = vec![];
+        if given || !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
+            sources = self.view_sources();
             for &t in &casts {
                 pairs.extend(sources.iter().map(|&s| (s, t)));
             }
             pairs.extend(self.member_pairs(&sources));
             pairs.extend(self.element_pairs(&sources));
         }
-        pairs.extend(self.list_pairs(&casts));
+        pairs.extend(self.list_pairs(&casts, &sites));
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
-        if pairs.is_empty() {
+        if pairs.is_empty() && !given {
             return (vec![], true);
         }
         let uses = self.view_uses();
@@ -175,6 +201,8 @@ impl Ctx<'_> {
             dynamic: Held::of(&uses.to_any),
             told: Holders::default(),
         };
+        sources.retain(|&s| !self.declared_by_std(s));
+        pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
@@ -201,12 +229,17 @@ impl Ctx<'_> {
                 seen.clear();
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
             }
+            // An object with an array in a field, whose copy says the same.
+            fits &= !(copied.contains(&t) && !array && seen.iter().any(|p| self.is_list(p.0)));
             if fits {
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
+                if self.object_impls.views.fills.contains(&t) && self.may_be(s, t) {
+                    self.object_impls.views.stopped |= self.cast_told(s, t, &mut known);
+                }
             }
         }
         (out, all)
@@ -280,12 +313,18 @@ impl Ctx<'_> {
                     Some(t) => (self.view_fields(t))
                         .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
                 };
-                let never = matches!(fit, Fit::Unwritten(_) | Fit::Read);
+                // The object may have the field always, which can't be deleted then.
+                let never = matches!(fit, Fit::Unwritten(_) | Fit::Read)
+                    || w.delete && matches!(fit, Fit::Wide(_));
                 if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
                     return false;
                 }
             }
-            if uses.dynamic.iter().any(|n| hit(n))
+            // A field that holds anything takes what is written through `any`.
+            let takes_all =
+                matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
+            if !takes_all
+                && uses.dynamic.iter().any(|n| hit(n))
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
                 return false;
@@ -320,7 +359,8 @@ impl Ctx<'_> {
                         self.getter_alone(from, &name) || self.readonly_field(from, &name);
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
-                        None if wide && o == optional => Fit::Wide(self.wide_fit(h, w)?),
+                        None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w)?),
+                        None if wide => Fit::Wide(self.present_fit(h, w)?),
                         None => return None,
                     };
                     let fit = match fit {
@@ -351,6 +391,12 @@ impl Ctx<'_> {
             });
         }
         let (h, w) = (self.view_core(have), self.view_core(want));
+        // An array at a type that has its `length`: a view of it in turn, also where the view's
+        // field may be `null` or `undefined` and the object's never is.
+        if self.is_list(h) && self.list_view_type(w).is_some() {
+            let fits = self.nothings_fit(have, want) && (wo || !ho);
+            return fits.then_some(Fit::Checked(Some((h, w))));
+        }
         let optional = match (h != have, w != want) {
             (false, false) => false,
             (true, true) if ho == wo && self.ty.nothing_of(have) == self.ty.nothing_of(want) => {
@@ -478,6 +524,10 @@ impl Ctx<'_> {
             return true;
         }
         let (h, v) = (self.view_core(have), self.view_core(value));
+        // An optional field takes what its type without `undefined` does.
+        if h != have && v == value && self.undefined_option(have) && self.one_type(h, value) {
+            return true;
+        }
         let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
         nothing && self.holds_literals_of(h, v)
     }

@@ -148,6 +148,10 @@ impl FnCx<'_, '_> {
                     return self.value_scrut(tag, None, what, pre);
                 }
                 let x = self.expr(expr, None, Want::Borrow);
+                if self.json_valued(x.ty) {
+                    let x = self.json_value_as_any(x);
+                    return self.scrut(x, ScrutKind::TypeOf, None, what, pre);
+                }
                 let local = self.switched(expr);
                 self.scrut(x, ScrutKind::TypeOf, local, what, pre)
             }
@@ -440,7 +444,7 @@ impl FnCx<'_, '_> {
     }
 }
 
-pub(in crate::body) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
+pub(crate) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
     match &e.kind {
         ast::ExprKind::Paren(inner) => strip_parens(inner),
         _ => e,
