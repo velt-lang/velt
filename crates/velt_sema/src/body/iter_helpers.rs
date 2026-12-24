@@ -1,5 +1,5 @@
-//! ES2025's iterator helpers on a `Map`'s or a `Set`'s iterator and on the `IteratorHelper` they
-//! make (`it.map(f)`, `it.filter(f)`, `it.take(n)`, `it.reduce(f)`, …), and a join of such an
+//! ES2025's iterator helpers on a `Map`'s or a `Set`'s iterator, a generator and the
+//! `IteratorHelper` they make (`it.map(f)`, `it.filter(f)`, `it.take(n)`, `it.reduce(f)`, …), and a join of such an
 //! iterator with an array (`b ? m.keys() : []`). The helpers are functions of
 //! std/lang/map/iterator_helpers.velt (`iterator_helpers_throwing.velt`, `iterator_slices.velt`),
 //! which no program loads up front: a call of one demands its module (`Ctx::demand_std`) and is a
@@ -41,8 +41,14 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        if !self.is_iterator_value(recv.ty) {
+        let generator = self.is_generator_value(recv.ty);
+        if !generator && !self.is_iterator_value(recv.ty) {
             return Err(recv);
+        }
+        // An `IteratorHelper`'s own method, which a generator has once it is wrapped (#6220).
+        if generator && prop.name == "toArray" && self.cx.loads.is_some() {
+            let helper = self.open_helper(recv);
+            return Ok(self.method_call_at(helper, prop, &[], args, None, span, false));
         }
         // A helper that throws reads through the `E` form, whose callback throws what it does
         // (or nothing): `E | F` of two parameters does not reduce to `E` when `F` is `never`,
@@ -68,9 +74,13 @@ impl FnCx<'_, '_> {
     }
 
     /// The std iterator `h` as a helper: a map's or a set's iterator wrapped (`joinOpen`,
-    /// `joinOpenSet`: open, as it has no `return()`), a helper as it is.
+    /// `joinOpenSet`: open, as it has no `return()`), a generator wrapped (`openGenerator`), a
+    /// helper as it is.
     fn open_helper(&mut self, h: hir::Expr) -> hir::Expr {
         let span = h.span;
+        if self.is_generator_value(h.ty) {
+            return self.std_helper_call(&HOOKS[ix::open_generator], h, &[], span);
+        }
         let set = matches!(self.cx.ty.kind(h.ty), TyKind::Adt(d, _)
             if Some(*d) == self.cx.prelude_adt("SetIterator"));
         match (self.is_std_iterator(h.ty), set) {
@@ -119,6 +129,7 @@ impl FnCx<'_, '_> {
         let mut args = vec![syn.name(&name)];
         args.extend(rest.iter().cloned());
         let call = self.fn_call(d, f, &[], &args, None, span);
+        self.note_range_fault(&call);
         self.pop_scope();
         self.with_lets(lets, call)
     }
@@ -160,6 +171,11 @@ impl FnCx<'_, '_> {
         if let Some(extra) = args.get(if base == "iterReduce" { 2 } else { 1 }..) {
             self.check_args_loose(extra);
         }
+    }
+
+    /// Is `t` a `Generator<T, E, N>`, which has the helpers too (#6220)?
+    fn is_generator_value(&self, t: TyId) -> bool {
+        matches!(self.cx.ty.kind(t), TyKind::Adt(d, _) if Some(*d) == self.cx.generator_class())
     }
 
     /// Is `t` the prelude's `MapIterator<T>`, `SetIterator<T>` or `IteratorHelper<T, E>`?

@@ -111,7 +111,11 @@ impl FnCx<'_, '_> {
         // would be (`guarded_call`), and its held arguments come first.
         let at = strip(inner).span;
         let outer = self.awaited_call.replace(at);
+        // The promise of a variable just set (`p ??= open(); await p`), not its `undefined`.
+        let payloads = self.payload_spans.len();
+        self.mark_value(inner, false);
         let h = self.top_level_operand(span, |fx| fx.expr(inner, hint, Want::Move));
+        self.payload_spans.truncate(payloads);
         self.awaited_call = outer;
         let (pre, h) = match h.kind {
             H::Block(b) if self.split_await == Some(at) && b.value.is_some() => {

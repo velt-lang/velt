@@ -1,0 +1,4 @@
+// A library whose source generator keeps names in a `Map`, a `Set` and a `Record` (gen.velt).
+
+/** What kind of type `T` is, in words. */
+export declare generated("./gen") function kindOf<T>(value: T): string;

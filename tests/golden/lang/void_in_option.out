@@ -1,0 +1,14 @@
+2
+true true true false 1 true false
+true true
+true true false
+none there none
+0 1
+false true
+undefined null value
+string number
+12112 2 1
+true 0 true true true
+{ v: undefined, n: 1 } true true [ 'v', 'n' ] {"n":1}
+{ n: 2 } false
+undefined undefined

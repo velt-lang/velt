@@ -4,13 +4,14 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 
-use velt_sema::hir::{self, DefId, TyId};
+use velt_sema::hir::{self, DefId};
 
 use super::layout::Layouts;
 pub(super) use super::numbering::Numbered;
 use super::record::{self, Said, Say};
 use super::rt::Rt;
 use super::whole::Whole;
+use super::work_defs::{canonical_generated, work_def, work_target};
 use super::{ice, Cx, Work};
 use crate::vir::Ty;
 use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
@@ -20,10 +21,12 @@ impl<'h> Cx<'h> {
     /// interned) and the counted types `boxing`.
     pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
+            rejecting: Default::default(),
             numbered: Default::default(),
             hir,
             prelude_proxy: None,
             view_fn: None,
+            nothing_carrier: None,
             fn_views: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),
@@ -85,6 +88,7 @@ impl<'h> Cx<'h> {
             sched_used: false,
             isolates: false,
             isolate_mark: None,
+            app_fn_values: Default::default(),
             sched_observers: Default::default(),
             sched_steps: false,
             module_hooks_declared: std::cell::OnceCell::new(),
@@ -699,100 +703,5 @@ impl<'h> Cx<'h> {
         });
         self.str_objects.insert(s.to_string(), id);
         id
-    }
-}
-
-/// The function `work` builds an instance (or a part) of.
-/// The function and type arguments `work` builds code for.
-pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>)> {
-    match work {
-        Work::Checked(w)
-        | Work::Read(w)
-        | Work::ReadOwn(w)
-        | Work::ByMode(w)
-        | Work::Deferred(w) => work_target(w),
-        Work::Fn(d, a)
-        | Work::Thunk(_, d, a)
-        | Work::EnvDrop(d, a)
-        | Work::EnvDropFrame(d, a)
-        | Work::EnvClone(d, a)
-        | Work::EnvTrace(d, a)
-        | Work::EnvTransfer(d, a)
-        | Work::Tracked(d, a, _)
-        | Work::Frozen(d, a, _, _, _)
-        | Work::Poll(d, a)
-        | Work::AsyncDrop(d, a)
-        | Work::AsyncCloseStart(d, a)
-        | Work::GenThrow(d, a)
-        | Work::GenReturn(d, a)
-        | Work::ValuePoll(d, a)
-        | Work::ValueDrop(d, a)
-        | Work::GenNew(d, a)
-        | Work::GenFree(d, a)
-        | Work::GenTrace(d, a) => Some((d, a)),
-        _ => None,
-    }
-}
-
-pub(super) fn work_def(work: &Work) -> Option<DefId> {
-    match work {
-        Work::Checked(w)
-        | Work::Read(w)
-        | Work::ReadOwn(w)
-        | Work::ByMode(w)
-        | Work::Deferred(w) => work_def(w),
-        Work::Fn(d, _)
-        | Work::Thunk(_, d, _)
-        | Work::EnvDrop(d, _)
-        | Work::EnvDropFrame(d, _)
-        | Work::EnvClone(d, _)
-        | Work::EnvTrace(d, _)
-        | Work::EnvTransfer(d, _)
-        | Work::Tracked(d, _, _)
-        | Work::Frozen(d, _, _, _, _)
-        | Work::Poll(d, _)
-        | Work::AsyncDrop(d, _)
-        | Work::AsyncCloseStart(d, _)
-        | Work::GenThrow(d, _)
-        | Work::GenReturn(d, _)
-        | Work::ValuePoll(d, _)
-        | Work::ValueDrop(d, _)
-        | Work::GenNew(d, _)
-        | Work::GenFree(d, _)
-        | Work::GenTrace(d, _) => Some(*d),
-        _ => None,
-    }
-}
-
-/// The generated definitions by canonical instance (`hir::Program::generated` with canonical
-/// type arguments). Two instances can have one canonical form, such as two unions that erase to
-/// one layout, and their generated bodies are then the same code; which one is used must not
-/// depend on the map's iteration order (#2243: it changed from run to run), so the smallest
-/// `DefId` wins.
-fn canonical_generated(
-    entries: impl IntoIterator<Item = ((DefId, Vec<TyId>), DefId)>,
-) -> FxHashMap<(DefId, Vec<TyId>), DefId> {
-    let mut map: FxHashMap<(DefId, Vec<TyId>), DefId> = FxHashMap::default();
-    for (key, body) in entries {
-        let kept = map.entry(key).or_insert(body);
-        *kept = (*kept).min(body);
-    }
-    map
-}
-
-#[cfg(test)]
-mod canonical_generated_tests {
-    use super::*;
-
-    /// Two instances with one canonical form: whatever order they come in, the same body.
-    #[test]
-    fn the_same_body_whatever_the_order() {
-        let key = (DefId(7), vec![TyId(3)]);
-        let a = ((key.clone(), DefId(20)), (key.clone(), DefId(12)));
-        let other = ((DefId(7), vec![TyId(4)]), DefId(30));
-        let forward = canonical_generated([a.0.clone(), a.1.clone(), other.clone()]);
-        let backward = canonical_generated([other, a.1, a.0]);
-        assert_eq!(forward, backward);
-        assert_eq!(forward[&key], DefId(12));
     }
 }

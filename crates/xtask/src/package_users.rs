@@ -213,9 +213,10 @@ mod tests {
                     runs(&plan, "bench_programs")
                 } else if dir.starts_with("examples/") {
                     runs(&plan, "example_apps")
-                } else if dir == "tests/stress/" {
-                    // The run-time stress programs (tests/stress/README.md) are the nightly's:
-                    // its `stress-rt` job builds and runs them on every OS, not a change's plan.
+                } else if dir == "tests/stress/" || dir == "tests/httpdiff/" {
+                    // The nightly's, not a change's plan: the run-time stress programs
+                    // (tests/stress/README.md), which its `stress-rt` job builds and runs on every
+                    // OS, and the HTTP server against Node's (tests/httpdiff/README.md).
                     true
                 } else {
                     false
