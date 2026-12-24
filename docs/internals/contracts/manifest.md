@@ -13,6 +13,7 @@ export const pkg: Package = {
   description: "Says hello",    // optional: one line, shown by `velt search`
   keywords: ["greeting"],       // optional: search words
   entry: "src/main.velt",       // optional: the default, inside the package
+  private: true,                // optional: `velt publish` refuses the package
   registry: "https://registry.example.com",  // optional: the root package's registry
   registries: { acme: "https://packages.acme.example" },  // optional: a root's own registry
   dependencies: {
@@ -627,6 +628,9 @@ shows that as a warning. `velt registry serve` and `velt registry user|owner` wo
 ```ts ignore
 registry: "https://registry.example.com",
 ```
+- `private: true`: `velt publish` refuses the package before it builds or reads anything of it,
+  `--native-only` too, whichever registry it would go to. A package with it can still be a `path` or
+  `git` dependency. The client checks it, not the registry.
 - A root package's `registry` URL (or `$VELT_REGISTRY` set to an `http(s)://` URL, which takes
   precedence) replaces the default registry (and a `$VELT_REGISTRY` directory) for resolution, `velt
   add`, `velt install` and `velt publish`. Protocol (`velt registry serve`,
