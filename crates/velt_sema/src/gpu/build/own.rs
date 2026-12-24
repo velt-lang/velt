@@ -49,8 +49,16 @@ struct Step {
 struct Access {
     buffer: Buffer,
     at: Option<Line>,
+    grid: Option<Grid>,
     written: bool,
     span: Span,
+}
+
+/// `row * width + column`, of variables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Grid {
+    product: [VarId; 2],
+    column: VarId,
 }
 
 /// What one function of the program touches, in the order of `ir::Program::funcs`.
@@ -137,15 +145,41 @@ impl Builder<'_, '_> {
             self.f.lines[v.0] = line;
         }
         self.f.most[v.0] = self.most(e);
+        if let Some(grid) = self.grid(e) {
+            self.f.grids.insert(v, grid);
+        }
+    }
+
+    fn grid(&self, e: &Expr) -> Option<Grid> {
+        let var = |e: &Expr| match e {
+            Expr::Var(v) => Some(*v),
+            _ => None,
+        };
+        let (a, b) = match e {
+            Expr::Var(v) => return self.f.grids.get(v).copied(),
+            Expr::Convert(_, x) => return self.grid(x),
+            Expr::Binary(BinOp::Add, a, b) => (a, b),
+            _ => return None,
+        };
+        let (x, y, c) = match (&**a, &**b) {
+            (Expr::Binary(BinOp::Mul, x, y), c) | (c, Expr::Binary(BinOp::Mul, x, y)) => (x, y, c),
+            _ => return None,
+        };
+        Some(Grid {
+            product: [var(x)?, var(y)?],
+            column: var(c)?,
+        })
     }
 
     /// Notes that the element of `array` at `index` is read, or `written`.
     pub(super) fn touch(&mut self, array: Array, index: &Expr, written: bool, span: Span) {
         if let Array::Buffer(buffer) = array {
             let at = self.line(index);
+            let grid = self.grid(index);
             self.f.touched.accesses.push(Access {
                 buffer,
                 at,
+                grid,
                 written,
                 span,
             });
@@ -215,7 +249,7 @@ impl Builder<'_, '_> {
                 // Only written at other places, which is told there.
                 (Some(_), None) => continue,
                 (Some(by), Some((first, at))) => self.two_steps(a, name, by, (*first, *at)),
-                _ => self.not_own(a, name),
+                _ => self.not_own(a, name, func),
             }
             w.bad = true;
         }
@@ -239,9 +273,11 @@ impl Builder<'_, '_> {
         (array.map_or(String::new(), |p| p.name.clone()), does)
     }
 
-    fn not_own(&mut self, a: &Access, run: &str) {
+    fn not_own(&mut self, a: &Access, run: &str, func: FuncId) {
         let (array, does) = self.touches(a);
+        let rows = self.rows(a, run, func);
         let (which, note) = match a.written {
+            true if rows.is_some() => ("", rows.unwrap_or_default()),
             true => (
                 "",
                 format!("its turns run there at once: each writes only its own element, `{array}[{run}]`, or `{array}[{run} * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put({array}, {run} * 4 + c)`; for anything else number the runs yourself, with a parameter `@index {run}: u32`"),
@@ -253,6 +289,26 @@ impl Builder<'_, '_> {
         };
         let msg = format!("this {does} `{array}`{which} at another place than `{run}`, so the loop can't be split into runs for the graphics card");
         self.tell_access(Diagnostic::error(msg, a.span).with_note(note));
+    }
+
+    /// How the loops over rows and columns around the write `a` are one.
+    fn rows(&self, a: &Access, run: &str, func: FuncId) -> Option<String> {
+        let (f, grid) = (&self.program.funcs[func.0], a.grid?);
+        let [x, y] = grid.product;
+        // The width comes from outside: a parameter, which the run is, too.
+        let given = |v: VarId| v.0 < f.params && f.vars[v.0].name != run;
+        let (row, width) = match (given(x), given(y)) {
+            (false, true) => (x, y),
+            (true, false) => (y, x),
+            _ => return None,
+        };
+        let name = |v: VarId| &f.vars[v.0].name;
+        let (row, width, column) = (name(row), name(width), name(grid.column));
+        if row != run && column != run {
+            return None;
+        }
+        let (array, _) = self.touches(a);
+        Some(format!("the runs are the turns of one loop: for rows and columns write `for (let i: u32 = 0; i < {array}.length; i++)` with `const {row} = i / {width}` and `const {column} = i % {width}`, and `{array}[i] = …`"))
     }
 
     fn two_steps(&mut self, a: &Access, run: &str, by: u32, first: (u32, Span)) {

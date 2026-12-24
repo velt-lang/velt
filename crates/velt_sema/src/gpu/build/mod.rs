@@ -99,6 +99,8 @@ struct Body {
     at: Option<Span>,
     /// What each variable is: itself, or for `const k = i * 4`, that of `i`.
     lines: Vec<own::Line>,
+    /// The variables that are `row * width + column`.
+    grids: FxHashMap<VarId, own::Grid>,
     /// The largest number each variable is where the code being checked stands, when it is a whole
     /// one from 0 and that is known.
     most: Vec<Option<u32>>,
