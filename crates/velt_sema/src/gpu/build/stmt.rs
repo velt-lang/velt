@@ -3,6 +3,7 @@
 
 use velt_common::{Applicability, Diagnostic, Fix, Span};
 
+use super::shared::{is_made_update, update_of, Does};
 use super::{Builder, Reported, Slot, Target, Val, R};
 use crate::gpu::ir::{self, Array, BinOp, Case, Expr, Lit, Loop, Place, Stmt, StmtKind, Ty, UnOp};
 use crate::hir::{self, ExprKind as H, FloatTy, PatKind, StmtKind as S, TyKind};
@@ -69,6 +70,10 @@ impl Builder<'_, '_> {
             S::Expr(e) => self.value_stmt(e),
             S::Return(_) if self.f.targets.iter().any(|t| t.split) => {
                 Err(self.leaves_split("return", s.span))
+            }
+            S::Return(Some(e)) if self.f.colors => {
+                self.f.returns += 1;
+                self.return_color(e)
             }
             S::Return(e) => {
                 let e = match e {
@@ -206,8 +211,15 @@ impl Builder<'_, '_> {
             Some(e) => Some(self.expr(e)?),
             None => None,
         };
-        let known = init.as_ref().and_then(|v| v.known);
         let mutable = local.mutable || init.is_none();
+        let init = match init {
+            Some(v) if !mutable && self.is_held(&local.name, &v) => {
+                self.f.held.insert(l, v);
+                return Ok(());
+            }
+            init => init,
+        };
+        let known = init.as_ref().and_then(|v| v.known);
         let v = self.var(&local.name, ty, mutable, known);
         if let Some(e) = init.as_ref().filter(|_| !mutable) {
             self.is_line(v, &e.e);
@@ -223,6 +235,7 @@ impl Builder<'_, '_> {
         let made_up = local.name.starts_with(['<', '#']);
         match (self.cx.ty.kind(t), init) {
             (TyKind::Error, _) => Reported,
+            _ if self.handle(t).is_some() => self.no_parameter(init.map_or(local.span, |i| i.span)),
             (TyKind::Float(FloatTy::F64), Some(i)) if self.uses_wide_run(i) => self.refuse_value(i),
             (TyKind::Float(FloatTy::F64), Some(i)) if !made_up && self.gives_number(i) => {
                 self.refuse_value(i)
@@ -303,14 +316,25 @@ impl Builder<'_, '_> {
     fn value_stmt(&mut self, e: &hir::Expr) -> R<()> {
         match &e.kind {
             H::Lit(hir::Lit::Unit) => Ok(()),
-            H::Assign { place, value } => {
-                let mut place = self.place(place)?;
+            H::Assign { place: to, value } => {
+                let mut place = self.place(to)?;
+                let access = self.f.touched.accesses.len().wrapping_sub(1);
                 let at = self.f.out.len();
                 let v = self.expr(value)?;
                 if self.f.out.len() > at {
                     self.keep_index(&mut place, at);
                 }
-                self.emit(StmtKind::Assign(place, None, v.e));
+                let made = match is_made_update(to, value) && self.f.out.len() == at {
+                    true => update_of(&place, &v.e),
+                    false => None,
+                };
+                if let Some((op, by)) = made {
+                    self.touch_made_update(access, op);
+                    self.emit(StmtKind::Assign(place, Some(op), by));
+                    return Ok(());
+                }
+                let e = self.stored(&place, v);
+                self.emit(StmtKind::Assign(place, None, e));
                 Ok(())
             }
             H::CompoundAssign { op, place, value } => self.compound(*op, place, value, e.span),
@@ -357,7 +381,7 @@ impl Builder<'_, '_> {
                     return Err(self.refuse("writes to a constant", p.span));
                 };
                 self.f.writes = true;
-                self.touch(array, &index.e, true, p.span);
+                self.touch(array, &index.e, Does::Write, p.span);
                 Ok(Place::Elem(b, index.e))
             }
             H::Global(d) => {
@@ -395,6 +419,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> R<()> {
         let mut place = self.place(place)?;
+        let access = self.f.touched.accesses.len().wrapping_sub(1);
         // The index is written twice where the operator has no form with `=`.
         if matches!(&place, Place::Elem(_, i) if i.has_call()) {
             let at = self.f.out.len();
@@ -404,9 +429,13 @@ impl Builder<'_, '_> {
         let v = self.expr(value)?;
         let read = |s: &Self, place: &Place| {
             let e = place.read();
+            let ty = s.expr_ty(&e);
             Val {
-                ty: s.expr_ty(&e),
-                e,
+                ty,
+                e: match place {
+                    Place::Elem(..) => s.element(ty, e),
+                    Place::Var(_) => e,
+                },
                 known: None,
             }
         };
@@ -415,15 +444,23 @@ impl Builder<'_, '_> {
             // JavaScript reads the old value before it evaluates the other.
             let at = self.keep_index(&mut place, after);
             old = read(self, &place);
-            self.keep(&mut old, at);
+            if !self.unwritten(&place, at) {
+                self.keep(&mut old, at);
+            }
         }
         let before = old.e.clone();
         let new = self.binary(op, old, v, span)?;
         let kind = match new.e {
             Expr::Binary(op, a, b) if *a == before && before == place.read() && !op.compares() => {
+                if matches!(place, Place::Elem(..)) {
+                    self.touch_update(access, op);
+                }
                 StmtKind::Assign(place, Some(op), *b)
             }
-            e => StmtKind::Assign(place, None, e),
+            e => {
+                let e = self.stored(&place, Val { e, ..new });
+                StmtKind::Assign(place, None, e)
+            }
         };
         self.emit(kind);
         Ok(())
@@ -516,8 +553,8 @@ impl Builder<'_, '_> {
         let ty = self.ty(local.ty, "goes over elements, each of which", binding.span)?;
         let x = self.var(&local.name, ty, local.mutable, None);
         self.f.slots.insert(l, Slot::Var(x));
-        let elem = Expr::Elem(array, Box::new(Expr::Var(k)));
-        self.touch(array, &Expr::Var(k), false, iter.span);
+        let elem = self.element(ty, Expr::Elem(array, Box::new(Expr::Var(k))));
+        self.touch(array, &Expr::Var(k), Does::Read, iter.span);
         self.f.targets.push(Target {
             label,
             is_loop: true,

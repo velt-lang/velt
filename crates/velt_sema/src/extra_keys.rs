@@ -18,6 +18,7 @@ use crate::hir::{
     AdtKind, Def, DefId, DynMember, DynMemberKind, Expr, ExprKind as E, FnDef, LocalId, ThisUse,
     TyId, TyKind, TyOp,
 };
+use crate::key_order::{plan_parts, PlanPart};
 use crate::visit_ref;
 
 /// How deep the fields of a target are followed: velt_vir's `FILL_DEPTH`.
@@ -38,6 +39,64 @@ pub(crate) fn may_exceed(
     let generic = targets.types.iter().any(|&t| cx.has_type_params(t));
     (generic && sources.any_key())
         || (targets_of(cx, targets).into_iter()).any(|d| sources.may_exceed(cx, d))
+}
+
+/// The types of [`may_exceed`]'s `targets` whose objects may have such keys: with one known per
+/// instantiation, every type of the program's that can keep them.
+pub(crate) fn keepers(
+    cx: &mut Ctx,
+    mut targets: Targets,
+    held: Vec<TyId>,
+    written: &[Option<String>],
+    keyed: bool,
+) -> FxHashSet<DefId> {
+    let sources = KeySources::live(cx, held, written, keyed);
+    targets.any |= targets.types.iter().any(|&t| cx.has_type_params(t));
+    let all = targets_of(cx, targets).into_iter();
+    let all = all.filter(|&d| sources.may_exceed(cx, d)).collect();
+    with_spreads(cx, all)
+}
+
+/// The twin `readonly::erase` gives `d`, also one holding read-only arrays.
+pub(crate) fn twin_of(cx: &Ctx, d: DefId) -> Option<DefId> {
+    let t = cx.readonly_twins.get(&d).map(|t| t.0);
+    let t = t.map(|t| cx.array_twins.get(&t).copied().unwrap_or(t));
+    t.or_else(|| cx.array_twins.get(&d).copied())
+}
+
+/// The types `keepers`, and those of the objects the program spreads one of them into (`{ ...t }`,
+/// `const { a, ...rest } = t`), which take its keys (`SpreadLit::kept`).
+fn with_spreads(cx: &Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
+    if keepers.is_empty() {
+        return keepers;
+    }
+    // Each spread's result, and its sources.
+    let mut spreads: Vec<(DefId, Vec<DefId>)> = vec![];
+    for d in 0..cx.defs.len() {
+        let Some(Def::Fn(f)) = &cx.defs[d] else {
+            continue;
+        };
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+            if let E::AdtLit { def, spread, .. } = &e.kind {
+                let kept = spread.as_deref().map_or(&[][..], |s| &s.kept);
+                let into = [Some(*def), twin_of(cx, *def)].into_iter().flatten();
+                for d in into.filter(|d| !kept.is_empty() && keeps(cx, *d)) {
+                    spreads.push((d, crate::key_order::plan_sources(kept).collect()));
+                }
+            }
+        });
+    }
+    let mut more = true;
+    while more {
+        more = false;
+        for (d, from) in &spreads {
+            let has = |s: &DefId| {
+                keepers.contains(s) || twin_of(cx, *s).is_some_and(|t| keepers.contains(&t))
+            };
+            more |= from.iter().any(has) && keepers.insert(*d);
+        }
+    }
+    keepers
 }
 
 /// May a conversion of an `any` to `t` build an object whose type keeps extra keys: an object
@@ -106,7 +165,7 @@ fn may_be_bits(cx: &Ctx, d: DefId, depth: u32) -> bool {
 
 /// Is `d` an object type of the program's (an anonymous one, a field-only interface's, a
 /// `struct` that is never copied as plain bits), not a class, whose objects can keep extra keys?
-fn keeps(cx: &Ctx, d: DefId) -> bool {
+pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
     let Some(a) = cx.adt(d) else {
         return false;
     };
@@ -177,6 +236,9 @@ pub(crate) fn program_types(
     if out.is_empty() {
         return Default::default();
     }
+    out = with_spreads(cx, out.into_iter().collect())
+        .into_iter()
+        .collect();
     out.sort_unstable();
     (out, sources.objects)
 }
@@ -276,4 +338,22 @@ fn this_use(cx: &Ctx, f: DefId, keepers: &[DefId]) -> ThisUse {
         n if n == v.fields.len() && v.fields.iter().all(kept) => ThisUse::KeptKeys,
         _ => ThisUse::Yes,
     }
+}
+
+/// The fields, of the `n` of a spread literal with the parts `kept` (`SpreadLit::kept`), that a key
+/// some source keeps may be the value of: those the source's type lacks, given no value after it.
+pub fn claimable(kept: &[u32], n: u32) -> Vec<u32> {
+    let mut claimed: Vec<u32> = vec![];
+    for p in plan_parts(kept) {
+        match p {
+            PlanPart::Source { pairs, .. } => {
+                claimed.extend((0..n).filter(|i| pairs.iter().all(|p| p[0] != *i)));
+            }
+            PlanPart::Key(i) => claimed.retain(|c| *c != i),
+            PlanPart::Proxy { .. } => {}
+        }
+    }
+    claimed.sort_unstable();
+    claimed.dedup();
+    claimed
 }

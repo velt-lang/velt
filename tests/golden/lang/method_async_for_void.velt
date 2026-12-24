@@ -1,0 +1,113 @@
+// An async method, or one giving a promise, for a method that gives nothing, a value or a promise,
+// or anything (#5885): it is started, as an async function given for a `() => void` is.
+class Fail extends Error {}
+
+const log: string[] = [];
+
+interface Job {
+  save(name: string): void;
+  count(): number | Promise<number>;
+  raw(): unknown;
+  stop?(): void;
+}
+
+class Db implements Job {
+  n = 0;
+  async save(name: string): Promise<void> {
+    log.push("save " + name);
+    await null;
+    this.n++;
+    log.push("saved " + name);
+  }
+  async count(): Promise<number> {
+    await null;
+    return this.n;
+  }
+  async raw(): Promise<string> {
+    return "raw";
+  }
+}
+
+class Mem implements Job {
+  save(name: string): Promise<number> {
+    log.push("mem " + name);
+    return Promise.resolve(3);
+  }
+  count(): number {
+    return 7;
+  }
+  raw(): Promise<string> {
+    return Promise.resolve("r");
+  }
+}
+
+abstract class Base {
+  abstract run(k: number): void;
+  done(): void {
+    log.push("base done");
+  }
+  all(): void {
+    this.run(1);
+    this.done();
+  }
+}
+
+class Sub extends Base {
+  async run(k: number): Promise<void> {
+    log.push("run");
+    await null;
+    log.push("ran " + k);
+  }
+  override async done(): Promise<void> {
+    await null;
+    log.push("sub done");
+  }
+}
+
+class Less extends Sub {
+  override async run(): Promise<void> {
+    log.push("less");
+  }
+}
+
+class Bad implements Job {
+  async save(name: string): Promise<void> {
+    await null;
+    throw new Fail(name);
+  }
+  async count(): Promise<number> {
+    throw new Fail("count");
+  }
+  raw(): unknown {
+    return null;
+  }
+}
+
+async function main(): Promise<void> {
+  for (const j of [new Db(), new Mem()] as Job[]) {
+    j.save("a");
+    log.push("after");
+    console.log(await j.count(), await (j.raw() as Promise<string>), j.raw() instanceof Promise);
+  }
+  for (const b of [new Sub(), new Less()] as Base[]) {
+    b.all();
+    log.push("sync");
+    await null;
+    await null;
+  }
+  try {
+    await new Bad().count();
+  } catch (e) {
+    console.log(e instanceof Fail);
+  }
+  const j: Job = new Bad();
+  try {
+    console.log(await j.count());
+  } catch (e) {
+    console.log(e instanceof Fail, (e as Error).message);
+  }
+  console.log(log.join("\n"));
+  await new Db().save("own");
+}
+
+main();

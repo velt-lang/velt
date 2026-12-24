@@ -1,0 +1,26 @@
+{ a: 9 } { a: 1 } false
+{ a: 1, s: 'ssssssssssss', b: 'bbbbbbbbbbbb', l: [ 1, 2, 3 ] } ssssssssssss [ 1, 2, 3 ]
+{ x: 1, y: 2, z: 3 } { x: 1, y: 2 } { x: 1, y: 5 }
+{ p: 1, q: { z: 2 } } { p: 'pppppppppppp', q: { z: 2 } }
+{ a: 1 } { a: 1, u: 5 }
+{ c: 1, a: 1, b: 2 } 3 { a: 1, b: 's' } { a: 4, s: 'ssssssssssss', b: 'bbbbbbbbbbbb', l: [ 1, 2, 3 ] }
+{ size: 1, color: 'red', on: true } { size: 1, color: 'blue', on: true } { size: 1, color: 'red', on: true }
+{ k0: 0, k1: 1, k2: 2 }
+{ v: 2, w: 2 }
+{ i: 1, t: 1 } { t: 1, u: 5, i: 5 }
+{ k: 1, a: 1, d: 2 } k,a,b
+{ a: 1, w: [ 'wwwwwwwwwwww' ] } 7 true
+1 bbbbbbbbbbbb
+{ a: 9 } { a: 1 } false
+{ a: 1, s: 'ssssssssssss', b: 'bbbbbbbbbbbb', l: [ 1, 2, 3 ] } ssssssssssss [ 1, 2, 3 ]
+{ x: 1, y: 2, z: 3 } { x: 1, y: 2 } { x: 1, y: 5 }
+{ p: 1, q: { z: 2 } } { p: 'pppppppppppp', q: { z: 2 } }
+{ a: 1 } { a: 1, u: 5 }
+{ c: 1, a: 1, b: 2 } 3 { a: 1, b: 's' } { a: 4, s: 'ssssssssssss', b: 'bbbbbbbbbbbb', l: [ 1, 2, 3 ] }
+{ size: 1, color: 'red', on: true } { size: 1, color: 'blue', on: true } { size: 1, color: 'red', on: true }
+{ k0: 0, k1: 1, k2: 2 }
+{ v: 2, w: 2 }
+{ i: 1, t: 1 } { t: 1, u: 5, i: 5 }
+{ k: 1, a: 1, d: 2 } k,a,b
+{ a: 1, w: [ 'wwwwwwwwwwww' ] } 7 true
+1 bbbbbbbbbbbb

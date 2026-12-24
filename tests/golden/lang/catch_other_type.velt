@@ -1,0 +1,188 @@
+// check: no leaks
+// A `catch` takes the `TypeError` of a check (a member of `null` through `any`, a write to a frozen
+// object) also where no other `return` has room for the value it returns: the function's result is the
+// union then, as TypeScript infers it, in a function whose result type is not written.
+
+function parse(x: any) {
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    return { ok: false as const, error: (e as Error).name };
+  }
+  return { ok: true as const, value: 1 };
+}
+
+for (const x of [null, { y: { z: 0 } }]) {
+  const r = parse(x);
+  console.log(r.ok ? r.value : r.error);
+}
+
+function pair(x: any) {
+  try {
+    return { error: null, data: x.y.z as number };
+  } catch (e) {
+    return { error: (e as Error).message, data: null };
+  }
+}
+
+console.log(pair(null), pair({ y: { z: 3 } }));
+
+function more(x: any) {
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    return { ok: false, why: String(e) };
+  }
+  return { ok: true };
+}
+
+console.log(more(null), more({ y: { z: 0 } }));
+
+function text(x: any) {
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    return (e as Error).name;
+  }
+  return [1, 2];
+}
+
+const t = text(null);
+console.log(typeof t === "string" ? t.length : t[0]);
+
+function map(x: any) {
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    return new Map([["error", (e as Error).name]]);
+  }
+  return "fine";
+}
+
+console.log(map(null), map({ y: { z: 0 } }));
+
+function tuple(x: any) {
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    return [(e as Error).name, 2] as const;
+  }
+  return new Set([1]);
+}
+
+console.log(tuple(null), tuple({ y: { z: 0 } }));
+
+/** Its only value comes from the `catch`. */
+function only(x: any) {
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    return (e as Error).name;
+  }
+}
+
+console.log(only(null), only({ y: { z: 0 } }) ?? "nothing");
+
+/** Two values of the `catch`, in a function that calls itself. */
+function nested(x: any, depth: number) {
+  if (depth > 0) {
+    nested(x, depth - 1);
+  }
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    if (depth === 1) {
+      return { list: [(e as Error).name] };
+    }
+    return { depth, last: e instanceof TypeError ? e.name : "?" };
+  }
+  return null;
+}
+
+console.log(nested(null, 1), nested(null, 2), nested({ y: { z: 0 } }, 0));
+
+const frozen = Object.freeze({ n: 1 }) as { n: number };
+const write = () => {
+  try {
+    frozen.n = 2;
+  } catch (e) {
+    return { failed: (e as Error).name };
+  } finally {
+    console.log("tried");
+  }
+  return frozen.n;
+};
+console.log(write());
+
+class Box {
+  constructor(private inner: any) {}
+  open() {
+    try {
+      return this.inner.a.b as number;
+    } catch (e) {
+      return { empty: (e as Error).name };
+    }
+  }
+  get size() {
+    try {
+      return this.inner.a.length as number;
+    } catch (e) {
+      return (e as Error).name;
+    }
+  }
+}
+
+console.log(new Box(null).open(), new Box({ a: { b: 5 } }).open(), new Box(null).size);
+
+async function later(x: any) {
+  try {
+    await x.y.z();
+  } catch (e) {
+    return { ok: false, error: (e as Error).name };
+  }
+  return "done";
+}
+
+console.log(await later(null), await later({ y: { z: async () => 1 } }));
+console.log(
+  [null, { y: { z: 0 } }].map((x: any) => {
+    try {
+      x.y.z = 1;
+    } catch (e) {
+      return { bad: (e as Error).name };
+    }
+    return x.y.z as number;
+  }),
+);
+
+/** `return e` changes no caller: the result is an object where the `catch` isn't taken. */
+function load(x: any) {
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    return e;
+  }
+  return { data: 1, error: null };
+}
+
+const loaded = load({ y: { z: 0 } });
+if (typeof loaded === "object" && loaded !== null) {
+  console.log(Object.keys(loaded).join(), "error" in loaded);
+}
+
+/** Nor does a text beside a function. */
+function act(x: any) {
+  try {
+    x.y.z = 1;
+  } catch (e) {
+    return (e as Error).name;
+  }
+  return () => 5;
+}
+
+const acted = act({ y: { z: 0 } });
+if (typeof acted === "object") {
+  console.log("an object");
+} else if (typeof acted === "function") {
+  console.log(acted());
+}

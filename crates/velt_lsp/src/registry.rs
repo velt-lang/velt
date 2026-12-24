@@ -68,11 +68,14 @@ impl RegistryData {
         if !vpm::manifest::is_valid_package_name(name) {
             return Lookup::Unavailable; // never a path or URL segment of its own
         }
+        let Some(loc) = source_of(loc, name) else {
+            return Lookup::Unavailable;
+        };
         let key = Key::Index {
             registry: loc.describe(),
             name: name.to_string(),
         };
-        let (loc, name) = (loc.clone(), name.to_string());
+        let name = name.to_string();
         match self.get(key, move || source::index(&loc, &name).map(Value::Index)) {
             Lookup::Ready(Value::Index(index)) => Lookup::Ready(index),
             Lookup::Ready(Value::Search(_)) => unreachable!("ICE: an index slot holds a search"),
@@ -84,11 +87,14 @@ impl RegistryData {
     /// The packages of `loc`'s registry that match `query` (by name, keywords or description).
     pub fn search(&self, loc: &Locations, query: &str) -> Lookup<Vec<Hit>> {
         let query = query.trim().to_lowercase();
+        // What is typed after a root with a registry of its own is a name of that registry's.
+        let Some(loc) = source_of(loc, &query) else {
+            return Lookup::Unavailable;
+        };
         let key = Key::Search {
             registry: loc.describe(),
             query: query.clone(),
         };
-        let loc = loc.clone();
         match self.get(key, move || source::search(&loc, &query).map(Value::Search)) {
             Lookup::Ready(Value::Search(hits)) => Lookup::Ready(hits),
             Lookup::Ready(Value::Index(_)) => unreachable!("ICE: a search slot holds an index"),
@@ -199,18 +205,36 @@ fn env_locations() -> Option<Locations> {
     Some(Locations::under(&home))
 }
 
-fn registry_for(loc: Locations, manifest_text: &str, dir: Option<&Path>) -> Option<Locations> {
-    if loc.remote.is_some() && !loc.remote_is_default {
-        return Some(loc); // the user's own $VELT_REGISTRY
+/// Where the package `name` is asked for; `None` when that is a registry the editor doesn't ask
+/// ([`registry_for`]): its name is then sent to no other registry.
+fn source_of(loc: &Locations, name: &str) -> Option<Locations> {
+    let own = loc.own_registry(name);
+    if own.is_some_and(|url| !vpm::url_host::is_tls_or_loopback(url)) {
+        return None;
     }
+    Some(loc.for_name(name))
+}
+
+fn registry_for(mut loc: Locations, manifest_text: &str, dir: Option<&Path>) -> Option<Locations> {
     // A workspace file that can't be read (mid-edit, say) gives no registry data at all: it may
     // name a private registry, and `velt` commands refuse it too.
     let workspace = match dir.map(vpm::workspace::listing) {
         Some(Err(_)) => return None,
-        Some(Ok(ws)) => ws.and_then(|ws| ws.registry),
+        Some(Ok(ws)) => ws,
         None => None,
     };
+    let own = vpm::manifest::ide::registry::top_level_strings(manifest_text, "registries");
+    loc.registries = match &workspace {
+        // A mistake (a member has none) that `velt` commands refuse too: no name goes anywhere.
+        Some(_) if !own.is_empty() => return None,
+        Some(ws) => ws.registries.clone(),
+        None => own,
+    };
+    if loc.remote.is_some() && !loc.remote_is_default {
+        return Some(loc); // the user's own $VELT_REGISTRY
+    }
     let named = workspace
+        .and_then(|ws| ws.registry)
         .or_else(|| vpm::manifest::ide::registry::top_level_string(manifest_text, "registry"))
         .filter(|url| vpm::locations::is_url(url));
     match named {
@@ -261,6 +285,31 @@ mod tests {
         assert_eq!(data.index(&loc, "nothing-here"), Lookup::Ready(None));
         // A name that is not a package name is never looked up.
         assert_eq!(data.index(&loc, "../x"), Lookup::Unavailable);
+    }
+
+    /// A root's packages are asked of its own registry, and of none when the editor doesn't ask
+    /// that one: their names never go to another.
+    #[test]
+    fn a_roots_packages_are_asked_of_its_registry_only() {
+        let default = Locations::from_vars("/h".into(), None);
+        let text = "export const pkg: Package = { registries: { acme: \"https://a.example\", \
+                    corp: \"http://10.0.0.5\", half: \"htt\" }, dependencies: { ";
+        let loc = registry_for(default.clone(), text, None).unwrap();
+        let asked = |name: &str| source_of(&loc, name).map(|l| l.describe());
+        assert_eq!(asked("acme/auth").as_deref(), Some("https://a.example"));
+        assert_eq!(asked("json"), Some(default.describe()));
+        assert_eq!(asked("corp/x"), None, "plain http to another machine");
+        assert_eq!(asked("half/x"), None, "not a URL yet");
+        // `$VELT_REGISTRY` doesn't replace it.
+        let env = Locations::from_vars("/h".into(), Some("https://env.example".into()));
+        let loc = registry_for(env, text, None).unwrap();
+        let asked = |name: &str| source_of(&loc, name).map(|l| l.describe());
+        assert_eq!(asked("acme").as_deref(), Some("https://a.example"));
+        assert_eq!(asked("json").as_deref(), Some("https://env.example"));
+        let data = RegistryData::default();
+        assert_eq!(data.index(&loc, "corp/x"), Lookup::Unavailable);
+        assert_eq!(data.search(&loc, "corp/x"), Lookup::Unavailable);
+        assert!(!data.busy());
     }
 
     #[test]
@@ -326,6 +375,9 @@ mod tests {
         let default = Locations::from_vars("/h".into(), None);
         let asked = registry_for(default.clone(), text, Some(&member)).unwrap();
         assert_eq!(asked.remote.as_deref(), Some("https://private.example"));
+        // A member that names a root's registry itself is a mistake: nothing is asked.
+        let own = "export const pkg: Package = { registries: { acme: \"https://a.example\" } };";
+        assert_eq!(registry_for(default.clone(), own, Some(&member)), None);
         // Outside the workspace: the public registry.
         let alone = registry_for(default.clone(), text, Some(&std::env::temp_dir())).unwrap();
         assert_eq!(

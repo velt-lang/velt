@@ -156,7 +156,7 @@ not a reason for another round.
 - A nightly workflow runs the whole gate with PostgreSQL and Redis (and the parser's robustness
   test cutting every golden at every character, `VELT_ROBUSTNESS=full`, and the WebAssembly
   goldens, which pull requests and the queue run only for WebAssembly changes, on Linux), the differential
-  tests against Node (`tests/difftest`), `declare c` checked against C headers (`c-headers`,
+  tests against Node (`tests/difftest`, `tests/httpdiff`), `declare c` checked against C headers (`c-headers`,
   through the pinned zig), std/crypto's constant time under valgrind (`ct-counts`,
   `crates/veltc/tests/ct_counts.rs`; pull requests and the queue run it for a change to
   std/crypto or the check), the Cranelift memory

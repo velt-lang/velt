@@ -85,6 +85,7 @@ impl FnCx<'_, '_> {
             m => m,
         };
         let v = self.mk(H::Local(l, use_mode), payload, span);
+        self.index_reads.open = Some(span);
         let mut r = f(self, v);
         // A binding that borrows the object (a place) does not own the payload: the rest reads
         // through it without moving out of it, so a consumer shares what it reads

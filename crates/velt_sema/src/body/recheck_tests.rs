@@ -9,7 +9,7 @@ fn lens(completed: usize) -> Lens {
         thread_local_uses: 0,
         fresh_checks: 0,
         fn_hiding: 0,
-        object_copies: [0; 9],
+        object_copies: [0; 10],
         fn_values: 0,
         part_sites: 0,
         write_sites: 0,

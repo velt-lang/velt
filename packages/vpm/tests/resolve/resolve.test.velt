@@ -1,6 +1,7 @@
 // Dependency resolution against a directory registry, local packages and a lockfile.
 
 import { Version } from "registry-core";
+import { mkdirSync, symlinkSync } from "velt/fs";
 import { join } from "velt/path";
 import { describe, expect, it } from "velt/test";
 import { LockedPackage, REGISTRY_SOURCE } from "../../src/lock/locked_package";
@@ -156,6 +157,30 @@ describe("resolution", () => {
     expect(await w.error(`gone: { path: "../gone" }`)).toContain(
       "path dependency `gone` at `../gone`: ",
     );
+  });
+
+  it("takes a linked package's paths from where the link leads", async () => {
+    const w = new World();
+    w.local("lib", "1.0.0", `util: { path: "../util" }, base: { path: "../base" }`);
+    w.local("util", "1.0.0");
+    const base = w.local("base", "1.0.0", `lib: { path: "../lib" }`);
+    const modules = join(w.root, "app/node_modules");
+    mkdirSync(modules, { recursive: true });
+    try {
+      symlinkSync(join(w.root, "lib"), join(modules, "lib"));
+      symlinkSync(join(w.root, "util"), join(modules, "util"));
+    } catch (e) {
+      // Windows without the right to make links: nothing to check.
+      return;
+    }
+    const r = await w.resolve(
+      `lib: { path: "node_modules/lib" }, util: { path: "node_modules/util" }`,
+    );
+    // `util` and `lib` are one package each, however they are reached.
+    expect(versions(r)).toEqual(["base 1.0.0", "lib 1.0.0", "util 1.0.0"]);
+    expect(from(r, "lib")).toBe(`path ${modules}/lib`);
+    expect(from(r, "util")).toBe(`path ${modules}/util`);
+    expect(from(r, "base")).toBe(`path ${base}`);
   });
 
   it("takes scoped packages", async () => {

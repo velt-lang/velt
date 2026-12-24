@@ -7,8 +7,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-/// `code`'s items, the buffers it names, and an entry point that calls it.
-fn module(code: &Value) -> String {
+/// `code`'s items, the buffers it names, and an entry point that calls it. `block` is what
+/// `gpuBlock` gives for its values, if the golden prints it.
+fn module(code: &Value, block: Option<&Value>, passed: Option<&Value>) -> String {
     let text = |v: &Value| v.as_str().expect("a string").to_string();
     let list = |v: &Value| v.as_array().expect("an array").clone();
     let mut out = String::new();
@@ -33,23 +34,109 @@ fn module(code: &Value) -> String {
             binding += 1;
             continue;
         }
+        if p["kind"] == "texture" || p["kind"] == "sampler" {
+            writeln!(
+                out,
+                "@group(0) @binding({binding}) var {symbol}: {};",
+                stored.replace("{format}", "rgba16float")
+            )
+            .expect("written to a string");
+            binding += 1;
+            continue;
+        }
         write!(fields, "{symbol}: {stored}, ").expect("written to a string");
         args.push(match p["type"]["name"] == "bool" {
             true => format!("gpu_block.{symbol} != 0u"),
             false => format!("gpu_block.{symbol}"),
         });
     }
+    let mut variable = "gpu_block".to_string();
+    if let Some(block) = block {
+        (variable, fields) = (text(&block["variable"]), text(&block["members"]));
+        // The number of the run is none of the block's values.
+        let mut values = list(&block["fields"]).into_iter();
+        let given = list(&code["params"]);
+        let given = given.iter().filter(|p| p["kind"] == "value");
+        args = given
+            .map(|p| match p["index"] == true {
+                true => "0u".into(),
+                false => text(&values.next().expect("a value for each parameter")),
+            })
+            .collect();
+    }
     if !fields.is_empty() {
         out += &format!("struct gpu_Block {{ {fields} }}\n");
-        out += &format!("@group(0) @binding({binding}) var<uniform> gpu_block: gpu_Block;\n");
+        out += &format!("@group(0) @binding({binding}) var<uniform> {variable}: gpu_Block;\n");
     }
     // The number of the run, after the parameters.
     if !code["loop"].is_null() {
         args.push("0u".into());
+        if code["loop"]["row"].is_string() {
+            args.push("0u".into());
+        }
+    }
+    if let Some(passed) = passed {
+        return out + &passing_entry(code, &args, passed);
+    }
+    if block.is_some_and(|b| b["pixelOnly"] == true) {
+        let uniform = list(&block.expect("it is one")["uniform"]);
+        return out + &pixel_entry(code, &args, &uniform);
     }
     let (name, args) = (text(&code["symbol"]), args.join(", "));
     let keep = if code["result"].is_null() { "" } else { "_ = " };
     out + &format!("@compute @workgroup_size(64) fn gpu_main() {{ {keep}{name}({args}); }}\n")
+}
+
+/// An entry point that colours pixels, for a function that asks for one. Numbers and vectors come from
+/// the vertices, and so differ between two pixels; structs from the block, and numbers and `bool`s that
+/// are `uniform` from constants of the pipeline, as the description asks.
+fn pixel_entry(code: &Value, args: &[String], uniform: &[Value]) -> String {
+    let given = code["params"].as_array().expect("an array").iter();
+    let given = given.filter(|p| p["kind"] == "value");
+    let (mut constants, mut inputs, mut passed) = (String::new(), vec![], vec![]);
+    for (p, arg) in given.zip(args) {
+        let ty = p["type"]["name"].as_str().expect("a string");
+        if uniform.contains(&p["name"]) && matches!(ty, "bool" | "f32" | "i32" | "u32") {
+            let k = passed.len();
+            constants += &format!("override gpu_constant_{k}: {ty};\n");
+            passed.push(format!("gpu_constant_{k}"));
+        } else if ty == "f32" || ty.starts_with("vec") {
+            let k = inputs.len();
+            inputs.push(format!("@location({k}) gpu_{k}: {ty}"));
+            passed.push(format!("gpu_{k}"));
+        } else {
+            passed.push(arg.clone());
+        }
+    }
+    let name = code["symbol"].as_str().expect("a string");
+    let call = format!("{name}({})", passed.join(", "));
+    let body = match code["result"]["name"] == "vec4<f32>" {
+        true => format!("return {call};"),
+        false => format!("_ = {call}; return vec4<f32>();"),
+    };
+    format!(
+        "{constants}@fragment fn gpu_main({}) -> @location(0) vec4<f32> {{ {body} }}\n",
+        inputs.join(", ")
+    )
+}
+
+/// An entry point that hands on what the function returns, by the texts `gpuPassed` gives, and a
+/// function that takes it as the one behind it would.
+fn passing_entry(code: &Value, args: &[String], passed: &Value) -> String {
+    let text = |k: &str| passed[k].as_str().expect("a string");
+    let (members, give, take) = (text("members"), text("give"), text("take"));
+    let output = give.split('(').next().expect("a name");
+    let stage = match members.contains("@builtin(position)") {
+        true => "@vertex",
+        false => "@fragment",
+    };
+    let (name, args) = (code["symbol"].as_str().expect("a string"), args.join(", "));
+    let result = code["result"]["name"].as_str().expect("a type");
+    format!(
+        "struct {output} {{\n{members}}}\n\
+         {stage} fn gpu_main() -> {output} {{ let gpu_result = {name}({args}); return {give}; }}\n\
+         fn gpu_taken(gpu_in: {output}) -> {result} {{ return {take}; }}\n"
+    )
 }
 
 fn validate(wgsl: &str) -> Result<(), String> {
@@ -70,9 +157,22 @@ fn every_printed_text_is_valid_wgsl() {
             continue;
         }
         let out = std::fs::read_to_string(entry.path()).expect("a golden's output");
+        let json = |line| -> Value { serde_json::from_str(line).expect("the line is JSON") };
+        let all = |what: &str| -> Vec<Value> {
+            let lines = out.lines().filter(|l| l.starts_with(what));
+            lines.map(json).collect()
+        };
+        let (blocks, passed) = (all("{\"block\":"), all("{\"passed\":"));
         for line in out.lines().filter(|l| l.starts_with("{\"target\":")) {
-            let code: Value = serde_json::from_str(line).expect("the line is JSON");
-            let wgsl = module(&code);
+            let code = json(line);
+            let block = blocks.iter().find(|b| b["block"] == code["name"]);
+            let passed = passed.iter().find(|p| p["passed"] == code["name"]);
+            let wgsl = module(&code, block, passed);
+            if let Some(dir) = std::env::var_os("VELT_GPU_CHECK_KEEP") {
+                // For another validator.
+                let file = format!("{name}.{}.wgsl", code["symbol"].as_str().expect("a string"));
+                std::fs::write(Path::new(&dir).join(file), &wgsl).expect("written");
+            }
             if let Err(e) = validate(&wgsl) {
                 panic!("{name}: {}:\n{e}\n{wgsl}", code["name"]);
             }
@@ -80,7 +180,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 11, "only {checked} texts were found");
+    assert!(checked >= 62, "only {checked} texts were found");
 }
 
 #[test]

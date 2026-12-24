@@ -80,6 +80,40 @@ fn the_spread_of_a_record_with_defined_properties_is_served_in_place() {
     assert!(batch.modules.iter().any(|m| m.path == path), "{path}");
 }
 
+/// The global module of `Proxy`, which a program whose casts make views demands once its bodies
+/// are checked (velt_sema `object_view_demand.rs`), is served in place: one module it brings that
+/// can't be starts the check over, and each of its rounds then checks more.
+#[test]
+fn proxy_is_served_in_place_to_a_program_with_views() {
+    let mut sm = SourceMap::default();
+    let src = "interface A { p: number; q: string }\n\
+               const a: A = { p: 1, q: \"\" };\n\
+               const b = a as unknown as { p: number };\n\
+               b.p = 2;\n\
+               console.log(a.p);\n";
+    let mut l = loaded(src, &mut sm);
+    let path = "std/prelude/global/proxy";
+    assert!(l.modules.iter().all(|m| m.path != path), "{path} is loaded");
+    let opts = LoadOptions {
+        std_root: Some(real_std()),
+        demand_std: true,
+        refuse_out_of_rule: true,
+        ..Default::default()
+    };
+    let mut diags = vec![];
+    let batch = crate::load_more(
+        &mut sm,
+        &mut l.state,
+        &l.modules,
+        &[path.to_string()],
+        &opts,
+        &mut diags,
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    assert!(batch.refused.is_empty(), "{:?}", batch.refused);
+    assert!(batch.modules.iter().any(|m| m.path == path), "{path}");
+}
+
 #[test]
 fn every_module_a_reach_time_hook_demands_may_be_served_in_place() {
     let index = load(&real_std(), None);

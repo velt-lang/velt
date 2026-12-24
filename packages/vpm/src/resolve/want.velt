@@ -3,6 +3,7 @@
 
 import { compareUtf8, Dependency, Manifest, Requirement, SemverError } from "registry-core";
 import { below } from "../files/paths";
+import { sameDirectory } from "../files/real";
 import { GitSpec } from "../git/git_spec";
 import { isWorkspace, requirementOf } from "../manifest/dependencies";
 import { isPlainHttp } from "../url/download";
@@ -107,7 +108,8 @@ export function sameSource(source: Source, want: Want): bool {
     case "registry":
       return source.kind == "registry";
     case "path":
-      return source.kind == "path" && source.dir == want.dir;
+      return source.kind == "path" &&
+        (source.dir == want.dir || sameDirectory(source.dir, want.dir));
     case "git":
       return source.kind == "git" && source.spec.equals(want.spec);
     case "url":

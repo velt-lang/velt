@@ -9,6 +9,7 @@
 // when it returns is given back at once.
 
 import {
+  CANCEL,
   COMPRESSION_ERROR,
   END_STREAM,
   FLOW_CONTROL_ERROR,
@@ -311,11 +312,20 @@ export function startHandlers(c: H2Connection) {
 }
 
 /// Marks the streams whose request body is past its deadline (`requestTimeout`) and wakes their
-/// handlers, whose reads then throw `ETIMEDOUT` (408); computes the next deadline.
+/// handlers, whose reads then throw `ETIMEDOUT` (408); resets those whose response waited for
+/// window for `writeTimeout`; computes the next deadline.
 export function expire(c: H2Connection) {
   const now = Date.now();
   let next: i64 = 9007199254740991;
+  const stuck: i64[] = [];
   for (const s of c.streams.values()) {
+    if (s.queued && !s.reset) {
+      if (s.windowBy <= now) {
+        stuck.push(s.id);
+        continue;
+      }
+      next = s.windowBy < next ? s.windowBy : next;
+    }
     if (s.remoteEnded || s.late || s.reset) {
       continue;
     }
@@ -327,6 +337,9 @@ export function expire(c: H2Connection) {
     }
   }
   c.nextDeadline = next;
+  for (const id of stuck) {
+    streamError(c, id, CANCEL);
+  }
 }
 
 /// Decodes a block nobody keeps (HPACK state only).

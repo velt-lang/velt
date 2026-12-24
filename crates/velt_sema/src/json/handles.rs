@@ -49,13 +49,12 @@ impl Ctx<'_> {
                         _ => None,
                     })
                     .reduce(|a, b| a || b);
-                match (declares, module.is_dependency) {
-                    (None, _) | (Some(false), false) => {}
-                    (Some(true), false) => libs.program = true,
-                    (Some(_), true) => {
-                        let name = package_of(&module.path).to_string();
-                        if !libs.dependencies.contains(&name) {
-                            libs.dependencies.push(name);
+                match (declares, &module.package) {
+                    (None, _) | (Some(false), None) => {}
+                    (Some(true), None) => libs.program = true,
+                    (Some(_), Some(name)) => {
+                        if !libs.dependencies.contains(name) {
+                            libs.dependencies.push(name.clone());
                         }
                     }
                 }
@@ -63,34 +62,10 @@ impl Ctx<'_> {
             libs
         });
         let module = &self.modules[m];
-        match (module.is_std, module.is_dependency) {
+        match (module.is_std, &module.package) {
             (true, _) => false,
-            (false, false) => libs.program,
-            (false, true) => libs
-                .dependencies
-                .iter()
-                .any(|n| n == package_of(&module.path)),
+            (false, None) => libs.program,
+            (false, Some(name)) => libs.dependencies.contains(name),
         }
-    }
-}
-
-/// The package a dependency's module belongs to, from its canonical path (`sqlite/database`,
-/// `@scope/name/sub`).
-fn package_of(path: &str) -> &str {
-    let parts = if path.starts_with('@') { 2 } else { 1 };
-    match path.match_indices('/').nth(parts - 1) {
-        Some((i, _)) => &path[..i],
-        None => path,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn package_of_a_dependency_module() {
-        assert_eq!(super::package_of("sqlite"), "sqlite");
-        assert_eq!(super::package_of("sqlite/engine/database"), "sqlite");
-        assert_eq!(super::package_of("@acme/db"), "@acme/db");
-        assert_eq!(super::package_of("@acme/db/pool"), "@acme/db");
     }
 }

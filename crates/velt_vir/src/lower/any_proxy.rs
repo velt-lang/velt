@@ -281,8 +281,12 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Return(st));
     }
 
-    /// The type of velt/lang/proxy's `ArrayMethod`, when the program has it.
+    /// The type of velt/lang/proxy's `ArrayMethod`, when the program makes one (its constructor
+    /// notes it): asking for its table elsewhere would compile the array methods it runs.
     pub(super) fn array_method_ty(&mut self) -> Option<TyId> {
+        if !self.cx.std_used("arrayMethod") {
+            return None;
+        }
         let d = self
             .cx
             .hir

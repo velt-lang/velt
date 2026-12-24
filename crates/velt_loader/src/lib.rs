@@ -60,6 +60,7 @@ mod locate;
 mod more;
 mod old_extension;
 mod options;
+mod packages;
 mod paths;
 mod pick;
 mod resolve;
@@ -89,7 +90,7 @@ pub use more::{
 pub use options::{lazy_std_bodies, LoadOptions};
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
 pub use resolve::resolve_module;
-pub use spec::{resolve_spec, ModuleRef};
+pub use spec::{package_module, resolve_spec, ModuleRef};
 pub use std_ast::StdAstCache;
 pub use std_root::{in_std, prelude_files, std_root};
 pub use std_snapshot::write_shipped as write_shipped_std_snapshot;
@@ -230,6 +231,10 @@ struct Loader<'a, 'o> {
     said: globals::Said,
     /// Dependencies already warned about for the old source extension.
     warned_old_extension: std::collections::HashSet<String>,
+    /// What [`Loader::check_clash`] found, by dependency name.
+    clashes: HashMap<String, Result<(), locate::LocateError>>,
+    /// The dependencies already warned about for an npm package they win over (#2619).
+    shadowed: std::collections::HashSet<String>,
     /// npm packages found so far ([`vpm::npm`]).
     npm: vpm::npm::NpmResolver,
     /// Build-time constants and ambient declarations ([`ambient`]).
@@ -368,11 +373,14 @@ impl Loader<'_, '_> {
         }
         let index = self.modules.len();
         self.by_file.insert(key, index);
-        let is_dependency = matches!(origin, Origin::Package { .. });
+        let package = match &origin {
+            Origin::Package { name, .. } => Some(name.clone()),
+            _ => None,
+        };
         self.modules.push(SourceModule {
             path: canonical,
             is_std,
-            is_dependency,
+            package,
             extra: is_std && self.std_extras,
             file,
             ast,
@@ -608,7 +616,18 @@ impl Loader<'_, '_> {
         let module = match alias {
             Some(file) => ModuleRef::Relative { file },
             None => {
-                let classified = resolve_spec(spec, dir);
+                let in_std = matches!(from, Origin::Std(_));
+                let classified = packages::classify(spec, &importer, in_std, self.opts.packages);
+                if let (true, Ok(ModuleRef::Package { name, .. })) =
+                    (classified.declared, &classified.module)
+                {
+                    if let Err((msg, notes)) = self.check_clash(&importer, name) {
+                        return self.error(msg, notes, span);
+                    }
+                    if matches!(from, Origin::Root(_)) {
+                        self.warn_shadowed_npm(&importer, name, spec, span);
+                    }
+                }
                 match locate::npm_module(
                     &mut self.npm,
                     self.opts.packages,
@@ -622,8 +641,9 @@ impl Loader<'_, '_> {
                     }
                     Some(Err((msg, notes))) => return self.error(msg, notes, span),
                     None => {
-                        npm_missed = matches!(classified, Ok(ModuleRef::Package { .. }));
-                        match classified {
+                        npm_missed = !classified.declared
+                            && matches!(classified.module, Ok(ModuleRef::Package { .. }));
+                        match classified.module {
                             Ok(m) => m,
                             Err(msg) => {
                                 let notes = self.npm.workspace_note(&importer);

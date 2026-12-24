@@ -5,6 +5,11 @@
 // `frozen_mark.rs`, owner decision q105): a `catch` of the calling function that takes a
 // `TypeError` catches it, and anywhere else it ends the program with Node's report.
 
+/** A write through `any` that a key with only a getter refused, with its message. */
+export function writeRefused(message: string): void {
+  throw new TypeError(message);
+}
+
 /** A write to field `name` of a frozen object. */
 export function frozenWriteError(name: string): void {
   throw new TypeError("Cannot assign to read only property '" + name + "' of object '#<Object>'");

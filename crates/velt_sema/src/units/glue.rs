@@ -15,11 +15,12 @@ use crate::defs::{BodyState, FnSource};
 use crate::hir::DefId;
 
 /// The declarations, by address, whose bodies std's unit keeps: those of its functions that are
-/// the program's glue or ask for `Proxy`, and of those with a `catch`, whose variable's type is the program's when
-/// it makes more of what the `try` calls throw (`Ctx::std_catches_grown`).
+/// the program's glue or ask for `Proxy`, and of those whose types name what their calls throw (a
+/// `catch` variable's, a `Promise<T, E>`'s), which are the program's when it makes them throw
+/// more (`Ctx::std_types_grown`).
 pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
     (cx.glue_bodies.iter())
-        .chain(cx.unit_sums.caught.keys())
+        .chain(cx.unit_sums.typed_throws.keys())
         .chain(&cx.unit_sums.proxy_bodies)
         .filter_map(|&d| match cx.try_fn(d)?.source.get()? {
             FnSource::Decl(decl) => Some(decl as *const _ as usize),

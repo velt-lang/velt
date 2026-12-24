@@ -25,6 +25,24 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want))
     }
 
+    /// `AnyRecordSymbols(a, like)`: field 2 (`symbols`, std/prelude/record.velt) of the record `a`
+    /// holds is set. The fields of a record are references, a flag and a word whatever its values'
+    /// type is, so the field is where the type of `like`, a record of some values, has it.
+    pub(super) fn any_record_symbols(&mut self, a: &hir::Expr, like: &hir::Expr) -> Operand {
+        const SYMBOLS_FIELD: u32 = 2;
+        let (t, rec) = (self.sub(a.ty), self.sub(like.ty));
+        let v = self.expr(a);
+        if self.dead() {
+            return Operand::Const(Const::Bool(false), Ty::Bool);
+        }
+        let (data, _) = self.any_parts(v, t);
+        let data = self.copy_to_temp(data, Ty::Ptr);
+        let r = self.any_value_place(data, rec);
+        let table = self.field_place(&r, rec, SYMBOLS_FIELD);
+        let opt = self.cx.adt_field_tys(rec)[SYMBOLS_FIELD as usize];
+        self.option_is_some(&table, opt)
+    }
+
     /// `AnyProxyTarget(a)`: the target of the `Proxy` `a` holds (`Proxy[PROXY_TARGET]()`, owned),
     /// else `a` itself, shared; `a` shared in a program without `Proxy`.
     pub(super) fn any_proxy_target(&mut self, a: &hir::Expr) -> Operand {

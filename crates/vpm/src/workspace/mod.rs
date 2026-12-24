@@ -46,6 +46,8 @@ pub struct WorkspaceFile {
     pub toolchain: Option<String>,
     /// `registry`: the registry of every member.
     pub registry: Option<String>,
+    /// `registries`: the registry of each root's packages, of every member.
+    pub registries: BTreeMap<String, String>,
     /// `dependencies`: the requirements a member's `"workspace"` refers to.
     pub dependencies: BTreeMap<String, Dependency>,
 }
@@ -201,6 +203,7 @@ impl Workspace {
         let mut manifest = member.manifest.clone();
         manifest.toolchain = self.file.toolchain.clone();
         manifest.registry = self.file.registry.clone();
+        manifest.registries = self.file.registries.clone();
         for (name, dep) in manifest.dependencies.iter_mut() {
             if !dep.is_workspace() {
                 continue;

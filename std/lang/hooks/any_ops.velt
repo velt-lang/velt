@@ -3,6 +3,7 @@
 // goes through JavaScript's `ToPrimitive` here first (`anyToPrimitive`), and the operator then
 // runs on the primitive it gives.
 
+import { cold } from "velt/lang/intrinsics/decorators";
 import {
   anyIsList,
   anyIsPromise,
@@ -92,6 +93,20 @@ export function anyPrimitive(v: any, hint: string, at: string): any {
     return (v as Date).toString();
   }
   return anyToPrimitive(v, hint, at);
+}
+
+/**
+ * JavaScript's `ToPropertyKey(k)` of an `any` that holds no string, the key of a record's read or
+ * write in a program that has symbols: a string, or the symbol `k` or its object's primitive is.
+ * Cold: next to it the caller's code for a string, the common key, stays the hot code.
+ */
+@cold
+export function anyPropertyKey(k: any, at: string): any {
+  const p: any = typeof k === "object" && k !== null ? anyPrimitive(k, "string", at) : k;
+  if (typeof p === "symbol") {
+    return p;
+  }
+  return anyText(p, at);
 }
 
 /**

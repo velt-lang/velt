@@ -280,7 +280,7 @@ is this algorithm over one small subgraph; the collector generalizes it to a roo
 its graph code.
 
 **Built:** the collector in std (`std/lang/hooks/cycles.velt`, `cycles_collect.velt`,
-`cycles_roots.velt`, `cycles_table.velt`, `cycles_due.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
+`cycles_roots.velt`, `cycles_slots.velt`, `cycles_table.velt`, `cycles_due.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
 `cycles_test_objects.velt`); the task's set word (`T_CYCLES`) and its collection at the task's end
 in the executor (`sched_cycles.velt`): the executor's object is prebuilt for every program, so it
 reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
@@ -320,17 +320,30 @@ object whose references are all moved, never released while shared, never joins.
 ```text
 c = *rc
 if c == 1      { drop the fields; empty its slot if it has one; free }   // the last reference
-else           { *rc = c - 1; if *slot_word == UNTRACKED { cycleAdopt(obj, desc) } }  // std, cold
+else           { *rc = c - 1; if it has no slot { cycleAdopt(obj, desc) } }               // std, cold
 ```
 
-A tracked object has a 16-byte header: before the count word, the address of its **slot** in its
-set, or `UNTRACKED` (all ones) in none (rt_abi.md "Cycle collector"). A set is a list of chunks of
-slots (object, descriptor, a count used by collections, the set), so slots never move except when
-a collection compacts the set and writes each moved object's new slot address. The object's free
-empties its slot with one store, inline, without finding its owner; so does a transfer that moves
-it in place to another task, which also marks it `UNTRACKED` (the receiving task adopts it at its
-own shared release). The count word carries no mark: uniqueness tests, copy-on-write and
-transfers see the plain count.
+A tracked object is as large as any counted one: its count word holds the count in its low 35 bits
+and above them the **number** of its **slot** in its set, 0 in none (rt_abi.md "Cycle collector").
+The class's word has room for it, as only weakly held, lock-set and freezable classes have marks
+there, and those are not tracked. A word of its own for the slot made the 100,000 objects of
+`bench/typical/graph.velt` 40 bytes instead of 32, and the program 10% to 16% slower (#5544).
+
+A set is a list of chunks of slots, so
+slots never move except when a collection compacts the set and writes each moved object's new
+number. A slot is two words, its object's address and its descriptor's. No address in a process
+uses their upper 16 bits, which together are the count a collection keeps for the object; the set
+is in the chunk's header, which a slot's number finds, as a chunk is 256 slots from a number that
+is a multiple of 256. Slots of four words made a program touch 3.2 MB for 100,000 objects. The object's free empties its slot with one store, inline, without finding its owner; so
+does a transfer that moves it in place to another task, which also clears its number (the receiving
+task adopts it at its own shared release). Slots are in segments that never move
+(`cycles_slots.velt`), 32,768 slots (512 KiB, whose pages the system gives as they are used) in each,
+so a slot is found from its number with one load from a table of segments, on any thread and with
+no lock. A join costs no more than a slot: it adds a word of its chunk to the slot's address for
+the number, and is counted only where the chunk ends or the threshold is reached (`TS_LIMIT`). A
+chunk a set gives back serves another set; the segments stay with the process. There are 2^29 numbers, and
+an object that finds none left stays in no set. Uniqueness tests and transfers compare the count
+without the number.
 
 **Descriptors.** Each cycle-capable type gets a static descriptor
 `{ trace, dispose, drop_fields, free, hides }`: the drop glue split where `obj_drop_body`
@@ -360,7 +373,7 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
   lock-set classes are not tracked, so a cycle of them stays allocated.
 - **Blocks moved to another task** (spawn arguments, channel messages, promise results): a
   transfer moves a block in place only when its count is 1, and then takes it out of the
-  sender's set (its slot emptied, its slot word `UNTRACKED`); otherwise it deep-copies it, the
+  sender's set (its slot emptied, its number cleared); otherwise it deep-copies it, the
   copy in no set, and the sender's reference is released on the sender.
 - **Tasks that move between workers**: the tracked set is a word of the task block, found through
   the worker's current task (`E_CURRENT`, std/lang/hooks/worker_here.velt) at each cold call and each
@@ -398,11 +411,10 @@ Node runs no finalizers at exit.
 1. Compact the set (drop the emptied slots), and take each object's count.
 2. Subtract the references among the set's objects through trace glue. A child in no set joins the
    set (its count less this reference) and is traced in its turn, so a cycle only one of whose
-   members joined at a release is counted whole. A child of another set (its slot's set word) is
+   members joined at a release is counted whole. A child of another set (its chunk's set word) is
    a reference from outside: never counted, decremented or freed.
 3. An object whose count exceeds its internal references is referenced from outside: it is
-   live, with everything it reaches. A count word with another mark (weak, gated, frozen) or an
-   immortal count is taken as referenced from outside; a collection never writes it.
+   live, with everything it reaches.
 4. The objects left are cyclic garbage. Free them in three passes, so a cycle is never seen half
    freed:
    1. **Pin** each (count + 1).
@@ -467,7 +479,7 @@ These cycles are not freed yet (#3119 step D):
 reaches the weak core (`crates/velt_common/src/std_hooks/weak_hooks.rs`): `cycleAdopt(obj, desc)`
 at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new`, `cycleHold()` and `cycleUnhold()` around code a drop runs,
 `cyclesExit()` at exit, and
-`cycleTableSet(at, n)` with the program's descriptors; the executor calls the task's end through
+`cycleTableSet(at, n, slots)` with the program's descriptors; the executor calls the task's end through
 `T_CYCLES_END`. Like the weak core, it uses the std-only intrinsics for memory at an address
 (`addressLoad`, `addressStore`, `addressAtomic*`) and calls trace glue through `addressCall3`
 ([intrinsics.md](intrinsics.md)).
@@ -645,7 +657,7 @@ its own slots but may be given copies of its keys. Mapping `weak` fields as tran
 | Object | Cost |
 |---|---|
 | Uncounted, or counted but not cycle-capable | none: the same code as without the collector |
-| Tracked, shared release of an object in a set | a compare of its slot word |
+| Tracked, shared release of an object in a set | a compare of its count word |
 | Tracked, a `new` in the program's code | a compare of a thread-local word |
 | Tracked, first shared release | a cold call and a slot |
 | Tracked, freed | a compare and a store into its slot (when it has one) |

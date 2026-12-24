@@ -1,0 +1,205 @@
+// Small structs of numbers as parameters, results and locals: spread, assigned in branches and
+// loops, swapped, compared, taken apart, thrown past, and with fields of every width. A debug build
+// keeps such a struct in registers, one per field (#6182).
+struct Vec3 {
+  x: f32;
+  y: f32;
+  z: f32;
+
+  dot(o: Vec3): f32 {
+    return this.x * o.x + this.y * o.y + this.z * o.z;
+  }
+}
+
+struct Span {
+  from: i32;
+  to: i32;
+}
+
+struct Pixel {
+  r: u8;
+  g: u8;
+  b: i8;
+  on: boolean;
+}
+
+struct Ports {
+  a: u16;
+  b: i16;
+  c: u16;
+}
+
+struct Mixed {
+  id: i32;
+  w: f32;
+  big: f64;
+}
+
+struct Flagged {
+  ok: boolean;
+  v: f64;
+}
+
+struct Ids {
+  lo: i64;
+  hi: u64;
+}
+
+struct Four {
+  a: f64;
+  b: f64;
+  c: f64;
+  d: f64;
+}
+
+struct Segment {
+  at: Span;
+  on: Span;
+}
+
+function add(a: Vec3, b: Vec3): Vec3 {
+  return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z };
+}
+
+function scale(a: Vec3, k: f32): Vec3 {
+  return { x: a.x * k, y: a.y * k, z: a.z * k };
+}
+
+function text(v: Vec3): string {
+  return `(${v.x}, ${v.y}, ${v.z})`;
+}
+
+function fall(steps: i32): Vec3 {
+  let p: Vec3 = { x: 0, y: 1, z: 2 };
+  let v: Vec3 = { x: 0.5, y: 0, z: -0.25 };
+  for (let i: i32 = 0; i < steps; i++) {
+    v = { ...v, y: v.y - 0.5 };
+    p = add(p, scale(v, 0.5));
+    if (p.y < 0) {
+      p = { ...p, y: -p.y };
+      v = { ...scale(v, 0.5), y: -v.y * 0.5 };
+    }
+  }
+  return p;
+}
+
+function other(p: Pixel): Pixel {
+  return { r: p.g, g: p.r, b: -p.b, on: !p.on };
+}
+
+function turn(p: Ports): Ports {
+  return { a: p.c, b: -p.b, c: p.a };
+}
+
+function next(m: Mixed): Mixed {
+  return { id: m.id + 1, w: m.w * 2, big: m.big / 4 };
+}
+
+function flip(f: Flagged): Flagged {
+  return f.ok ? { ok: false, v: -f.v } : { ...f, ok: true };
+}
+
+function wide(i: Ids): Ids {
+  return { lo: -i.lo, hi: i.hi / 2 };
+}
+
+function rotate(f: Four): Four {
+  return { a: f.b, b: f.c, c: f.d, d: f.a };
+}
+
+function shift(s: Segment, by: i32): Segment {
+  const { at, on } = s;
+  return { at: { from: at.from + by, to: at.to + by }, on: { ...on, to: on.to + by } };
+}
+
+// Assigned in only some of the branches, and read after them.
+function pick(n: i32): Span {
+  let s: Span;
+  if (n > 0) {
+    s = { from: n, to: n * 2 };
+  } else if (n == 0) {
+    s = { from: -1, to: 1 };
+  } else {
+    const less = pick(-n);
+    s = { from: less.to, to: less.from };
+  }
+  return s;
+}
+
+function checked(s: Span): Span {
+  if (s.from > s.to) {
+    throw new Error(`${s.from} is after ${s.to}`);
+  }
+  return { ...s, to: s.to + 1 };
+}
+
+function lengths(spans: Span[]): i32 {
+  let last: Span = { from: 0, to: 0 };
+  let sum: i32 = 0;
+  for (const s of spans) {
+    let best = last;
+    try {
+      best = checked(s);
+      last = best;
+    } catch (e) {
+      sum += 1000;
+    }
+    sum += best.to - best.from;
+  }
+  return sum;
+}
+
+function main() {
+  console.log(text(fall(0)), text(fall(1)), text(fall(9)));
+  const a: Vec3 = { x: 1, y: 2, z: 3 };
+  let b = scale(a, 2);
+  let c = add(a, b);
+  [b, c] = [c, b];
+  console.log(text(b), text(c), a.dot(b), a == scale(b, 1), b == add(c, a));
+
+  const p = other({ r: 255, g: 7, b: -128 + 1, on: true });
+  console.log(p.r, p.g, p.b, p.on, other(p).b);
+  const t = turn(turn({ a: 65535, b: -32767, c: 1 }));
+  console.log(t.a, t.b, t.c, turn(t).b);
+  const m = next(next({ id: 2147483645, w: 0.75, big: -8 }));
+  console.log(m.id, m.w, m.big);
+  const f = flip({ ok: true, v: 0 });
+  console.log(f.ok, Object.is(f.v, -0), flip(f).ok, flip({ ok: true, v: NaN }).v);
+  const i = wide({ lo: 9007199254740993, hi: 18446744073709551615 });
+  console.log(`${i.lo} ${i.hi}`);
+  let r: Four = { a: 1, b: 2, c: 3, d: 4 };
+  for (let k = 0; k < 5; k++) {
+    r = rotate(r);
+  }
+  console.log(r.a, r.b, r.c, r.d);
+  const g = shift({ at: { from: 1, to: 2 }, on: { from: 3, to: 4 } }, 10);
+  console.log(g.at.from, g.at.to, g.on.from, g.on.to);
+
+  const starts: i32[] = [3, 0, -5];
+  for (const n of starts) {
+    const s = pick(n);
+    console.log(s.from, s.to);
+  }
+  console.log(
+    lengths([
+      { from: 1, to: 4 },
+      { from: 9, to: 2 },
+      { from: 5, to: 5 },
+    ]),
+  );
+
+  // Held by a closure, in an array and as a key.
+  let held: Span = { from: 0, to: 0 };
+  const grow = (by: i32) => {
+    held = { from: held.from - by, to: held.to + by };
+  };
+  grow(1);
+  grow(4);
+  const seen = new Map<Span, string>([
+    [pick(2), "two"],
+    [held, "held"],
+  ]);
+  console.log(held.from, held.to, seen.get({ from: -5, to: 5 }), seen.get({ from: 2, to: 4 }));
+}
+
+main();

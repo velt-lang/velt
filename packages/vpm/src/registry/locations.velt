@@ -7,10 +7,21 @@
 // 3. `$VELT_REGISTRY` set to a directory: that directory;
 // 4. the public registry.
 //
+// A root in the root package's `registries` has its own registry instead, whatever the others are
+// (`forName`): what asks about a package asks the locations for its name.
+//
 // Everything in vpm takes a `Locations`, so a test uses directories of its own and never asks the
 // public registry.
 
-import { Manifest, Version } from "registry-core";
+import {
+  fileNameOf,
+  Manifest,
+  MANIFEST_FILE,
+  normalizedName,
+  rootOf,
+  Version,
+  WORKSPACE_FILE,
+} from "registry-core";
 import { join } from "velt/path";
 import { fromHost } from "../files/paths";
 import { manifestAt } from "../manifest/manifest_at";
@@ -54,12 +65,14 @@ export function veltHome(): string throws VpmError {
 export class Locations {
   /** A directory registry: `<name>/index.json` and `<name>/<version>/`. */
   registry: string;
-  /** The packages extracted: `<name>-<version>/`. */
+  /** The packages extracted: `<name>-<version>/`, with `.` for a name's `/`. */
   cache: string;
   /** A registry server's URL; when set, packages come from it and not from `registry`. */
   remote: string | null = null;
   /** Whether `remote` is the public registry only because nothing named another one. */
   remoteIsDefault: bool = false;
+  /** The registry's URL of every package under a root, by root. */
+  registries: Map<string, string> = new Map();
 
   /** Everything under one directory: `<home>/registry` and `<home>/cache`. */
   constructor(home: string) {
@@ -92,15 +105,17 @@ export class Locations {
     loc.cache = this.cache;
     loc.remote = this.remote;
     loc.remoteIsDefault = this.remoteIsDefault;
+    loc.registries = this.registries;
     return loc;
   }
 
   /**
-   * These locations with a package's or workspace's `registry`: it replaces a directory and the
-   * default, but not a URL in `$VELT_REGISTRY`.
+   * These locations with a package's or workspace's `registry`, which replaces a directory and the
+   * default, but not a URL in `$VELT_REGISTRY`, and its `registries`.
    */
-  withRegistry(registry: string | null): Locations {
+  withRegistry(registry: string | null, registries: Map<string, string> = new Map()): Locations {
     const loc = this.copy();
+    loc.registries = registries;
     if (registry != null && (loc.remote == null || loc.remoteIsDefault)) {
       loc.remote = registry;
       loc.remoteIsDefault = false;
@@ -109,11 +124,51 @@ export class Locations {
   }
 
   /**
-   * These locations with the registry of the package at `root`: its workspace's when one lists it as a
-   * member, else its own.
+   * The registry `registries` names for the package `name`'s root, or null. Roots that differ only in
+   * `-` and `_` are one, as they are to a registry.
+   */
+  ownRegistry(name: string): string | null {
+    const root = normalizedName(rootOf(name));
+    for (const [key, url] of this.registries) {
+      if (normalizedName(key) == root) {
+        return url;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Where the package `name` comes from and goes to: its root's registry when `registries` names one,
+   * and only that, so that a public package can't stand in for a private one.
+   */
+  forName(name: string): Locations {
+    const own = this.ownRegistry(name);
+    if (own == null) {
+      return this;
+    }
+    const loc = this.copy();
+    loc.remote = own;
+    loc.remoteIsDefault = false;
+    return loc;
+  }
+
+  /**
+   * These locations with the registries of the package at `root`: its workspace's when one lists it as a
+   * member, else its own. A member that names one is refused: ignoring it could send a private
+   * package, or its name, to another registry.
    */
   forPackage(root: string, manifest: Manifest): Locations throws VpmError {
-    return this.withRegistry(workspaceListing(root)?.registry ?? manifest.registry);
+    const workspace = workspaceListing(root);
+    if (workspace == null) {
+      return this.withRegistry(manifest.registry, manifest.registries);
+    }
+    if (manifest.registry != null || manifest.registries.size > 0) {
+      const field = manifest.registry != null ? "registry" : "registries";
+      throw new VpmError(
+        `${join(root, MANIFEST_FILE)}: \`${field}\` of a member is the workspace's: move it to ${WORKSPACE_FILE}`,
+      );
+    }
+    return this.withRegistry(workspace.registry, workspace.registries);
   }
 
   /**
@@ -127,7 +182,11 @@ export class Locations {
       return this.forPackage(root, manifestAt(root));
     }
     const workspace = findWorkspaceRoot(dir);
-    return this.withRegistry(workspace == null ? null : workspaceFileAt(workspace).file.registry);
+    if (workspace == null) {
+      return this.withRegistry(null);
+    }
+    const { file } = workspaceFileAt(workspace);
+    return this.withRegistry(file.registry, file.registries);
   }
 
   /** The same directories as a directory registry: what a registry server does with its own. */
@@ -135,6 +194,7 @@ export class Locations {
     const loc = this.copy();
     loc.remote = null;
     loc.remoteIsDefault = false;
+    loc.registries = new Map();
     return loc;
   }
 
@@ -162,7 +222,7 @@ export class Locations {
 
   /** Where the cache keeps a version's files. */
   cachedPackage(name: string, version: Version): string {
-    return join(this.cache, `${name}-${version.toString()}`);
+    return join(this.cache, `${fileNameOf(name)}-${version.toString()}`);
   }
 
   /** Where the directory registry keeps a version's prebuilt library for `target`. */
@@ -172,7 +232,7 @@ export class Locations {
 
   /** Where the cache keeps a version's native libraries: a verified bundle per target. */
   cachedNativeRoot(name: string, version: Version): string {
-    return join(join(this.cache, "native"), `${name}-${version.toString()}`);
+    return join(join(this.cache, "native"), `${fileNameOf(name)}-${version.toString()}`);
   }
 
   /** Where the cache keeps a version's verified prebuilt library for `target`. */

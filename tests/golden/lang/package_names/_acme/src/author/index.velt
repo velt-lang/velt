@@ -1,0 +1,2 @@
+// Not below `auth`: names go by whole segments.
+export const author: string = "acme, module author";

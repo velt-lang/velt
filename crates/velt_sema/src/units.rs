@@ -60,9 +60,10 @@ pub struct Summaries {
     pub(crate) senders: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
     /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
     pub(crate) shared_readers: Users,
-    /// What the `try`s with a `catch` in each of the unit's functions throw: the program may
-    /// make it more (`throws::std_callers`), and the function is then checked again ([`glue`]).
-    pub(crate) caught: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
+    /// What each of the unit's functions gives a type an error set from (`FnCx::throw_check`: a
+    /// `catch` variable, a call's `Promise<T, E>`): the program may make it throw more
+    /// (`throws::std_callers`), and the function is then checked again ([`glue`]).
+    pub(crate) typed_throws: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
     /// The unit's functions whose bodies asked whether the program has `Proxy`: std's stage
     /// checks most as a program that doesn't load it has them (`FnCx::uses_proxy`), and a
     /// program whose answer differs checks them again ([`glue`]).
@@ -202,7 +203,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
+        json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
         generated_fns, host_fns, closures, private_fns, shares_lock, union_uses,
@@ -509,7 +510,7 @@ impl Order {
             cx.modules.push(module);
             cx.scopes.push(crate::ctx::ModuleScope {
                 is_std: module.is_std,
-                is_library: module.is_std || module.is_dependency,
+                is_library: module.is_std || module.is_dependency(),
                 ..Default::default()
             });
             cx.lazy.add_module();

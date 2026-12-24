@@ -16,6 +16,7 @@
 
 use velt_sema::hir::{self, DefId, LocalId, TyId, TyKind};
 
+use super::flags::FlagScan;
 use super::{ice, Cx, FnLower, ScopeKind, Work};
 use crate::vir::{self, Function, Operand, Place, Ty};
 
@@ -195,7 +196,7 @@ impl FnLower<'_, '_> {
         fty: TyId,
         fresh: bool,
     ) {
-        let v = self.consume_detached(def);
+        let v = self.consume_detached(def, obj);
         let p = self.field_place(obj, ty, i as u32);
         if self.cx.weak_field(ty, i as u32).is_some() {
             // Its slot (weak_fields.rs); a fresh object's field holds 0, which gives up nothing.
@@ -216,7 +217,8 @@ impl FnLower<'_, '_> {
     /// Field initializer `e`, checked outside any body, lowered here: its own temporaries (a
     /// `Record` literal's, numbered from 0) become locals after this body's, declared at their
     /// `let` (`init_locals`), instead of naming this body's locals with the same ids.
-    fn consume_detached(&mut self, e: &hir::Expr) -> Operand {
+    /// One that uses `this` gets `obj`'s object as it (velt_sema `init_this`).
+    fn consume_detached(&mut self, e: &hir::Expr, obj: &Place) -> Operand {
         let base = self.info.len() as u32;
         let Some((e, n)) = velt_sema::rebase_detached_locals(e, base) else {
             return self.consume(e);
@@ -227,9 +229,19 @@ impl FnLower<'_, '_> {
         self.info.resize_with(end, || {
             super::LInfo::new(None, unit, false, false, super::LState::Uninit)
         });
+        let this = velt_sema::init_this_of(&e, &|d| self.cx.fn_def(d).name.clone());
+        if let Some((l, ty)) = this {
+            let at = self.copy_to_temp(Operand::Copy(obj.clone()), Ty::Ptr);
+            let ty = self.sub(ty);
+            self.info[l.0 as usize] =
+                super::LInfo::new(Some(at), ty, false, false, super::LState::Init);
+        }
+        let flagged = FlagScan::flagged_in(self.cx.hir, &e, end);
         let outer = self.init_locals.replace(base);
+        let outer_flagged = std::mem::replace(&mut self.init_flagged, flagged);
         let v = self.consume(&e);
         self.init_locals = outer;
+        self.init_flagged = outer_flagged;
         v
     }
 
