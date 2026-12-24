@@ -30,21 +30,40 @@ pub(super) struct CastFail {
     pub site: Option<(usize, Option<vir::BlockId>, Option<vir::BlockId>)>,
 }
 
+/// How many types the name of one in a `TypeError` writes out. The text of aliases that name the
+/// one before twice (`type C = (a: B, b: B) => B`) is twice as long at each step.
+const MAX_NAMED: usize = 256;
+
+/// The object types being written around a part of a type's name, and how many more types the
+/// name may write out.
+struct Open {
+    types: Vec<DefId>,
+    left: usize,
+}
+
 impl FnLower<'_, '_> {
     /// The name of `ty` in a `TypeError`, as TypeScript writes it (`Box<number>`,
     /// `(arg0: number) => string`, `{ n: number }`, a type alias's name).
     pub(super) fn any_target_name(&mut self, ty: TyId) -> String {
-        self.ts_name(ty, &mut vec![])
+        let mut open = Open {
+            types: vec![],
+            left: MAX_NAMED,
+        };
+        self.ts_name(ty, &mut open)
     }
 
-    /// [`any_target_name`](Self::any_target_name); `open` holds the object types being
-    /// written, so a type reaching itself through its fields is written `...` there, as tsc
-    /// cuts a type it cannot write out.
-    fn ts_name(&mut self, ty: TyId, open: &mut Vec<DefId>) -> String {
+    /// [`any_target_name`](Self::any_target_name), inside the types of `open`: a type reaching
+    /// itself through its fields is written `...` there, and so is what comes after
+    /// [`MAX_NAMED`] types, as tsc cuts a type it cannot write out.
+    fn ts_name(&mut self, ty: TyId, open: &mut Open) -> String {
         if let Some(n) = self.cx.hir.type_names().get(&ty) {
             return n.clone();
         }
-        let list = |lw: &mut Self, ts: &[TyId], open: &mut Vec<DefId>| {
+        let Some(left) = open.left.checked_sub(1) else {
+            return "...".to_string();
+        };
+        open.left = left;
+        let list = |lw: &mut Self, ts: &[TyId], open: &mut Open| {
             let parts: Vec<String> = ts.iter().map(|t| lw.ts_name(*t, open)).collect();
             parts.join(", ")
         };
@@ -95,21 +114,21 @@ impl FnLower<'_, '_> {
                 format!("({}) => {}", ps.join(", "), self.ts_name(ret, open))
             }
             TyKind::Adt(d, args) if self.is_anon(d) => {
-                if open.contains(&d) {
+                if open.types.contains(&d) {
                     return "...".to_string();
                 }
-                open.push(d);
+                open.types.push(d);
                 let shown = self.object_type_name(d, &args, open);
-                open.pop();
+                open.types.pop();
                 shown
             }
             TyKind::Dyn(d, args) if self.literal_iface(d) => {
-                if open.contains(&d) {
+                if open.types.contains(&d) {
                     return "...".to_string();
                 }
-                open.push(d);
+                open.types.push(d);
                 let shown = self.literal_iface_name(d, &args, open);
-                open.pop();
+                open.types.pop();
                 shown
             }
             TyKind::Adt(_, args) | TyKind::Dyn(_, args) if !args.is_empty() => {
@@ -127,7 +146,7 @@ impl FnLower<'_, '_> {
 
     /// An object type as TypeScript writes it (`{ n: number; tag?: string }`), its field types
     /// at the type arguments `args`.
-    fn object_type_name(&mut self, d: DefId, args: &[TyId], open: &mut Vec<DefId>) -> String {
+    fn object_type_name(&mut self, d: DefId, args: &[TyId], open: &mut Open) -> String {
         let fields: Vec<(String, TyId, bool)> = self
             .cx
             .adt_def(d)
@@ -165,7 +184,7 @@ impl FnLower<'_, '_> {
     /// An object literal's interface as TypeScript writes its type (`{ n: number; get():
     /// number }`): its fields at the type arguments `args`, then its methods as the literal's
     /// implementation declares them (a setter is shown by its getter's field).
-    fn literal_iface_name(&mut self, d: DefId, args: &[TyId], open: &mut Vec<DefId>) -> String {
+    fn literal_iface_name(&mut self, d: DefId, args: &[TyId], open: &mut Open) -> String {
         let Def::Interface(i) = self.cx.hir.def(d) else {
             let t = self.cx.intern(TyKind::Dyn(d, args.to_vec()));
             return self.cx.type_name(t);

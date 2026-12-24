@@ -425,7 +425,8 @@ impl FnLower<'_, '_> {
             return self.own_value(Operand::Copy(got), any);
         }
         if !matches!(self.cx.kind(st), TyKind::Option(v, _) if v == any) {
-            let v = self.any_unbox(&got, any, st);
+            // An object of another type is a view of it, as one cast by itself (#5879).
+            let v = self.any_unbox_view(&got, any, st);
             return self.own_value(v, st);
         }
         let some = Operand::Const(Const::Bool(true), Ty::Bool);
