@@ -1,0 +1,91 @@
+// `Texture2D.sample` where the graphics card has no four pixels that come to it together: each error
+// stands at the line that reads.
+import { gpu, index, Texture2D, vec2f, vec2i, vec4f, WritableTexture2D } from "velt/gpu";
+import type { Sampler, Vec2f, Vec4f } from "velt/gpu";
+
+struct Material {
+  textured: u32;
+  scale: f32;
+}
+
+function read(from: Texture2D, by: Sampler, at: Vec2f): f32 {
+  return from.sample(by, at).x;
+}
+
+function read_when(from: Texture2D, by: Sampler, at: Vec2f, on: bool): f32 {
+  return on ? read(from, by, at) : 0;
+}
+
+@gpu
+function by_place(a: Texture2D, by: Sampler, at: Vec2f): f32 {
+  if (at.x > 0.5) {
+    return a.sample(by, at).x;
+  }
+  return 0;
+}
+
+// The same through a helper, and by a number that may come from the vertices.
+@gpu
+function by_number(a: Texture2D, by: Sampler, at: Vec2f, k: u32): f32 {
+  return read_when(a, by, at, k == 1);
+}
+
+@gpu
+function behind_a_return(a: Texture2D, by: Sampler, m: Material, at: Vec2f): f32 {
+  if (m.textured == 0) {
+    return 0;
+  }
+  if (at.y < 0) {
+    return 1;
+  }
+  return a.sample(by, at).x;
+}
+
+@gpu
+function by_what_was_read(a: Texture2D, by: Sampler, at: Vec2f): f32 {
+  const first = a.sample(by, at).x;
+  let on = false;
+  if (first > 0.5) {
+    on = true;
+  }
+  return on ? read(a, by, at * 2) : first;
+}
+
+// The turn that leaves the loop differs, and with it the later ones.
+@gpu
+function in_a_loop(a: Texture2D, by: Sampler, m: Material, at: Vec2f): f32 {
+  let sum: f32 = 0;
+  for (let k: u32 = 0; k < 4; k++) {
+    sum += a.sample(by, at * m.scale).x;
+    if (sum > 1) {
+      break;
+    }
+  }
+  return sum;
+}
+
+@gpu
+function of_an_array(a: Texture2D, by: Sampler, all: readonly Material[], at: Vec2f): f32 {
+  return all[0].textured == 1 ? read(a, by, at) : 0;
+}
+
+@gpu
+function in_runs(out: f32[], a: Texture2D, by: Sampler): void {
+  for (let i = 0; i < out.length; i++) {
+    out[i] = read(a, by, vec2f(0, 0));
+  }
+}
+
+@gpu
+function numbered(out: f32[], a: Texture2D, by: Sampler, @index i: u32): void {
+  out[i] = a.sample(by, vec2f(0, 0)).x;
+}
+
+@gpu
+function over_pixels(out: WritableTexture2D, a: Texture2D, by: Sampler): void {
+  for (let y: i32 = 0; y < out.size().y; y++) {
+    for (let x: i32 = 0; x < out.size().x; x++) {
+      out.store(vec2i(x, y), a.sample(by, vec2f(0, 0)));
+    }
+  }
+}
