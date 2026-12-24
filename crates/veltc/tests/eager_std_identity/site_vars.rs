@@ -131,7 +131,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // `catch` around a call takes either).
     (
         "golden/lang/proxy_record_throws_nowhere.velt",
-        Kind::Vir("main::{closure#9} env"),
+        Kind::Vir("Result<OptionU<f64>, std/prelude/errors::Error>::Ok"),
     ),
     (
         "golden/std/bigint_errors.velt",
@@ -212,12 +212,12 @@ const KNOWN: &[(&str, Kind)] = &[
             "Result<Promise<f64, dyn std/prelude/dynamic::any>, dyn std/prelude/dynamic::any>::Ok",
         ),
     ),
-    // `down`, a module constant holding an arrow, and the function `up` call each other: a check
-    // without variables reports that `down` depends on itself. With variables it builds, and
-    // prints what Node does (#2602).
+    // Promises held as `any` that a program stores as a `Promise<number>` where no site is known
+    // (#5489): without variables a promise that rejects with `unknown` is made too, so there are
+    // more layouts (#2602; every rejection is caught, the output is the same).
     (
-        "golden/lang/pattern_names_loop.velt",
-        Kind::Builds(true),
+        "golden/lang/any_promise_typed_places.velt",
+        Kind::Vir("cx"),
     ),
 ];
 

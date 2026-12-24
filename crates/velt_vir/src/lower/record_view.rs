@@ -424,7 +424,8 @@ impl FnLower<'_, '_> {
             return self.own_value(Operand::Copy(got), any);
         }
         if !matches!(self.cx.kind(st), TyKind::Option(v, _) if v == any) {
-            let v = self.any_unbox(&got, any, st);
+            // An object of another type is a view of it, as one cast by itself (#5879).
+            let v = self.any_unbox_view(&got, any, st);
             return self.own_value(v, st);
         }
         let some = Operand::Const(Const::Bool(true), Ty::Bool);
@@ -451,7 +452,7 @@ impl FnLower<'_, '_> {
     /// #2623): the `any` at `v` dropped, Node's `TypeError` thrown here (frozen_mark.rs
     /// `frozen_key_fault`). Goes on in the block of any other status.
     fn view_frozen_field(&mut self, st: &Operand, kp: &Place, v: &Operand) {
-        if self.cx.hir.freezable.is_empty() {
+        if self.cx.hir.freezable().is_empty() {
             return;
         }
         let frozen = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_FROZEN_FIELD, Ty::U8));

@@ -78,7 +78,7 @@ impl FnLower<'_, '_> {
     pub(super) fn finish_rest_tuple(&mut self, r: RestTuple, info: &mut [Option<LInfo>]) {
         let (local, ty) = (r.local, r.ty);
         let t = self.build_rest_tuple(r);
-        let droppable = t.is_some() && self.cx.needs_drop(ty);
+        let droppable = t.is_some() && self.cx.tracked(ty);
         info[local] = Some(LInfo::new(t, ty, false, droppable, LState::Init));
     }
 

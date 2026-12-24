@@ -584,7 +584,13 @@ which rounds by MXCSR: the same bits, since Velt never changes MXCSR from round-
 that does, through a native package, changes these conversions too).
 `sqrt_f32(x: f32): f32` is not a conversion: the correctly rounded f32 square root (LLVM's
 `llvm.sqrt.f32`, Cranelift's `sqrt`), which lowering emits for `Math.sqrt(x) as f16` (or
-`as bf16`) of a value of that format, before the one narrowing (`velt_vir` `lower/half.rs`).
+`as bf16`) of a value of that format, before the one narrowing (`velt_vir` `lower/half.rs`), and
+for `Math.sqrt` of an `f32`.
+`floor_f32 ceil_f32 trunc_f32 round_f32 fabs_f32 sign_f32` (`(f32) -> f32`) and `min_f32 max_f32`
+(`(f32, f32) -> f32`) are the `Math` functions of `f32`s (#3375), as is `sqrt_f32`: each gives the
+bits of the f64 operation rounded once, computed in f32 (bench/math_f32/exhaustive.velt compares
+them on every `f32`). `min_f32` and `max_f32` are NaN if either value is, and order `-0` below `0`:
+one instruction on arm64 and WebAssembly, comparisons on x86-64.
 `fma_f64(a: f64, b: f64, c: f64): f64` is `a * b + c` rounded once (IEEE 754's
 fusedMultiplyAdd): LLVM's `llvm.fma.f64` and Cranelift's `fma`, one instruction where the target
 has FMA (arm64, x86-64 with `--cpu x86-64-v3`, a function gated on `fma-x86`) and C's `fma`
@@ -946,6 +952,22 @@ Within one call of a compiled function (until the poll ends, or until `main`'s r
 the same block, still initialized up to `s`, with the lock still held. The compiler reuses it
 instead of calling again (`velt_opt` `module_state`), so a runtime change must keep this.
 
+**Isolates** (#5224). A program whose code calls std's `schedIsolateAsk` (velt/task
+`installOnWorkers`, which lowering sees when it builds that function: velt_vir `module_state.rs`
+`note_isolates`) reaches module state through `schedModuleStateIso(desc, copy, slot)` and
+`schedModuleBlockIso(desc, copy)` (std/lang/hooks/sched_isolate.velt), where `copy` is the program's copy glue
+`_Gmodule_copy(dst, src, n)`: each slot of block `src` below `n` cloned into block `dst`, zeroed
+(a `weak` slot left empty), in a transfer the caller opens, so a value two slots reach is copied
+once. A task flagged `ISOLATED` (sched_isolate_fields.velt) is in its worker's isolate: its accesses reach
+that worker's copy of the block, made from a snapshot on the first one, without the module lock;
+every other access is the one above, and the first one after an install's ask takes the snapshot
+(the lock held). A program that never installs keeps the hooks above and builds no copy glue.
+Within one call the block stays valid as above: a task in an isolate never leaves its worker.
+Function properties held as `any` are the isolate's too (its own table, reached without the
+table's lock: "Function properties" below), so `schedModuleTouch` and `schedModuleWith` take no
+module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
+snapshot and their identities are dropped with the shared block.
+
 ## Process statics
 
 ```c
@@ -1196,7 +1218,11 @@ shared as any `any` is and transferred through its table's transfer entry (as th
 transfer, which the checks see at the function), never under the table's lock. One table for the
 process, behind its own lock, which never yields the core (a source generator may write through
 `any`); its words are static atomics, its blocks the compiled code's allocator's (counted, and
-given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
+given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target. A
+worker's isolate (#5224, "Isolates" above) keeps the entries of the functions its tasks make or
+copy, and its identities, in maps of its own, which only its thread reaches and so without the
+lock (std/lang/hooks/fn_props_open.velt); a function leaving it for another thread takes its entry
+to the process's map.
 
 ## Added properties
 

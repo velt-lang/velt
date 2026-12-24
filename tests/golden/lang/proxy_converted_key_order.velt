@@ -27,85 +27,102 @@ const f1: Few = { b: "f" };
 const p: P = new Proxy<P>(r1, { get: (t, k, r) => (k === "b" ? "trap" : Reflect.get(t, k, r)) });
 const pc: P = new Proxy<P>(r3, {});
 const ks = (o: object) => Object.keys(o).join();
-console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: IP = p;
   console.log(x.b, x.a);
   const y: IP = r1;
   console.log(y.b, ks(y));
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: Few = p;
   console.log(x.b);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: U = p;
   if ("a" in x) {
     console.log(x.a, x.b);
   }
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: Readonly<P> = p;
   console.log(x.a, x.b);
   const y: Readonly<P> = r1;
   console.log(ks(y));
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: Pick<P, "a" | "b"> = p;
   console.log(x.a, x.b);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: Omit<P, "c"> = pc;
   console.log(x.a, x.b);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: Required<Pick<P, "a">> = p;
   console.log(x.a);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: Opt = p;
   console.log(x.a, x.b, x.c);
   const y: Opt = pc;
   console.log(y.c, y.b);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: Wide = p;
   console.log(x.a, x.b);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const f = (o: Opt) => String(o.b) + o.a;
   console.log(f(p), f(pc), f(r2));
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const f = (o: Wide, q: Few, r: Readonly<P>) => [o.b, q.b, r.a].join();
   console.log(f(p, p, p), f(r2, r2, r2));
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const g = (q: P): Opt => q;
   console.log(g(p).b, g(r1).b, ks(g(r1)));
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const g = (q: P): Wide | null => q;
   console.log(g(p)?.b, g(r1)?.b);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const xs: Opt[] = [p, r1, pc];
   console.log(xs.map((x) => x.b).join());
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const xs: Wide[] = [p, r2];
   console.log(xs.map((x) => String(x.a) + x.b).join());
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const m = new Map<string, Opt>([["p", p]]);
   m.set("q", pc);
   console.log(m.get("p")?.b, m.get("q")?.c);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const h: { o: Opt; w: Wide } = { o: p, w: pc };
   console.log(h.o.b, h.w.b);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   class K {
     o: Opt;
     constructor(o: Opt) {
@@ -115,11 +132,13 @@ console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   console.log(new K(p).o.b, new K(r2).o.b);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const f = async (q: P): Promise<Opt> => q;
   f(p).then((x) => console.log(x.b));
   f(r1).then((x) => console.log(ks(x)));
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   function* g(): Generator<Opt> {
     yield p;
     yield r2;
@@ -129,14 +148,22 @@ console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   }
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const f = <T extends Opt>(q: T): string => String(q.b) + q.a;
   console.log(f(p), f(r1), f<Opt>(pc));
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
+  const x: Opt | undefined = r1.a > 0 ? p : undefined;
+  console.log(x?.b, { ...(x ?? {}), k: 1 }.k);
+}
+{
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const t: [Opt, Wide] = [p, pc];
   console.log(t[0].b, t[1].b);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: any = p;
   console.log(x.b);
   const y = x as P;
@@ -145,15 +172,25 @@ console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   console.log(z.b);
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const x: Partial<P> = p;
   const y: Partial<P> = pc;
   console.log(x.b, y.b, y.c, ks({ ...r3, k: 1 }));
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
+  const x = { ...p } as Opt;
+  console.log(x.b, ks(x));
+  const y: Wide = { ...pc };
+  console.log(y.b, ks(y));
+}
+{
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   const f = (a: Opt = p, ...r: Opt[]) => a.b + r.map((x) => x.b).join();
   console.log(f(), f(r1, p, pc));
 }
 {
+  console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
   let v: Opt = r2;
   v = p;
   console.log(v.b);

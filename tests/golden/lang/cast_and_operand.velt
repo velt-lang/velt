@@ -1,0 +1,43 @@
+// check: no leaks
+// `(c && x) as T` (#6016): the value is `false | X`, whose `false` the cast rules out, as it
+// does for a variable of that type; the same for a `string` or number on the left of `&&`.
+interface Point {
+  x: number;
+}
+
+class Base {
+  b = 1;
+}
+
+class Sub extends Base {
+  s = 2;
+}
+
+class Other extends Base {
+  o = 7;
+}
+
+const n = [1].length;
+const p: Point = { x: 1 };
+const y: Base = new Sub();
+const z: Base = new Other();
+
+function when<T>(c: boolean, v: T): T {
+  return (c && v) as T;
+}
+
+console.log((n > 0 && p) as Point === p, ((n > 0 && n < 2 && { x: 3 }) as Point).x);
+console.log((n > 0 && "a") as string, ((n > 0 && [1, 2]) as number[]).length, when(true, 4));
+console.log(((n > 0 && ((s) => s.length)) as (s: string) => number)("abc"));
+
+const name: string = n > 0 ? "k" : "";
+console.log(((name && p) as Point).x, ((n && p) as Point).x);
+const m = new Map<string, Point>([["a", p]]);
+console.log((m.has("a") && m.get("a")) as Point === p);
+// A `T` that allows the falsy value keeps it.
+console.log((n > 5 && p) as (Point | false), (n > 5 && "a") as (string | boolean));
+// With an `undefined` arm, and of a base class.
+console.log(((n > 1 ? undefined : n > 0 && p) as Point).x);
+const held = n > 0 && y;
+console.log(((n > 0 && y) as Sub).s, (held as Sub).s);
+console.log(((n > 0 && (n > 1 ? y : z)) as (Sub | Other)) === z);

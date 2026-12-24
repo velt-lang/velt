@@ -76,7 +76,6 @@ export function gpuText(codes: readonly (readonly GpuItem[])[]): string;
 /** Where each of `params` lies in one uniform block, in their order. */
 export function gpuBlock(params: readonly GpuParam[]): GpuBlock;
 
-/** `F` is the function's type. No field uses it: it is for a library's own signatures. */
 export struct GpuCode<F> {
   target: GpuTarget;
   /** The function's name in Velt, and in the text. */
@@ -88,6 +87,10 @@ export struct GpuCode<F> {
   result: GpuType | null;
   /** The constants and helpers it uses, each before what uses it, and last the function itself. */
   items: GpuItem[];
+  /** The loop whose turns are the runs, for a function that has one and no `@index`. */
+  loop: GpuLoop | null;
+  /** The function, to be called on the processor: a library runs either with the same arguments. */
+  call: F;
   /** `gpuText([this.items])`. */
   get text(): string;
 }
@@ -104,6 +107,15 @@ export struct GpuItem {
   lines: u32[];
 }
 
+/** The runs are the turns of a loop: their number is the last parameter, behind `params`. */
+export struct GpuLoop {
+  /** The loop variable's name in Velt, and the parameter's in the text, a `u32`. */
+  name: string;
+  symbol: string;
+  /** The place in `params` of what counts them: a buffer its elements, a value itself. */
+  count: u32;
+}
+
 export struct GpuParam {
   /** Its name in Velt, for messages. */
   name: string;
@@ -113,6 +125,8 @@ export struct GpuParam {
   kind: "buffer" | "value";
   /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
   written: bool;
+  /** The elements of a buffer that belong to each run: 1, or `N` for `xs[i * N + c]`; else 0. */
+  perRun: u32;
   /** Marked `@index`. */
   index: bool;
   /** A value's type; for a buffer, that of its elements. */
@@ -185,7 +199,15 @@ multiple of the largest. For the numbers of this step each field has size and al
 0, which the graphics card gives. The compiler can't tell it from another `u32`, and a library that
 took the last one would run `total(a, n)` with the wrong `n` and say nothing. The library leaves it
 out of the block and passes the builtin. On the processor it is an ordinary parameter. A function
-without one is a library's to refuse, or to run once.
+without one has a loop (below), or is a library's to refuse, or to run once.
+
+**A buffer that is too short.** On the processor an index outside an array stops the program; there
+it reads or writes something else and says nothing. So `GpuParam.perRun` tells how many elements of
+a buffer belong to each run: 1 where the function, or one it calls, uses `xs[i]`, and `N` for
+`xs[i * N + c]` with whole numbers `c < N`, written out or constants. Where there are several it is
+the largest. The library compares `perRun` times the number of runs with the buffer's length before
+it starts, in 64 bits, which also keeps `i * N` within 32 bits. A buffer that is used at other
+places only is a table (0) and may have any length.
 
 **`bool`** can't lie in a buffer in WGSL. A `bool` parameter is a `u32` in the block, 0 or 1
 (`stored`), and the entry point passes `gpu_block.on != 0u`. A `bool[]` parameter is an error that
@@ -194,6 +216,61 @@ suggests `u32[]`: in Velt's memory a `bool` is one byte, so the two would never 
 **The number of buffers.** WebGPU promises 8 storage buffers for a stage, and a device may offer
 more when the library asks. The compiler sets no limit; the library compares the buffers in
 `params` with the limit of the device it opened.
+
+### A loop
+
+A marked function may have an ordinary loop instead of an `@index`:
+
+```ts
+import { gpu } from "velt/gpu";
+
+@gpu
+function rise(y: f32[], speed: readonly f32[], dt: f32): void {
+  for (let i = 0; i < y.length; i++) {
+    y[i] = y[i] + speed[i] * dt;
+  }
+}
+```
+
+```wgsl
+fn rise_73b5aa(dt: f32, i: u32) {
+  rise_73b5aa_y[i] = rise_73b5aa_y[i] + rise_73b5aa_speed[i] * dt;
+}
+```
+
+Called by its name it is a function like any other. For the graphics card the loop is split: a run
+is one turn, the loop variable is the last parameter, `continue` is `return`, and `GpuCode.loop`
+says which parameter counts the runs. `@index` stays for what isn't a loop over an array: a function
+that is called for each pixel, or one that writes several elements.
+
+**When.** The function returns nothing, takes an array, has no `@index` and has a loop among its
+own statements. Called by another marked function it is an ordinary function with a loop.
+
+**It means what it means without the mark**, so the loop is split only where nobody can tell in
+which order its turns ran. These are errors, each at its line with what to write instead:
+
+- a write to another element than the turn's own, `y[i]`, or `y[i * N + c]` with the same `N`
+  wherever the loop uses `y`. `const k = i * 4` and `put(y, k + 1)` are followed;
+- a read of another element of an array that is written: the processor sees what an earlier turn
+  wrote there;
+- a change of a variable declared outside the loop, a sum among them, or of `i` itself;
+- `break` and `return` in it. Loops inside it have theirs;
+- a statement before the loop that isn't a declaration, a second loop beside it, and anything after
+  it. What is declared before it, each run works out for itself;
+- a loop that doesn't count from 0, by one, to an array's length or a parameter: `i < y.length`,
+  `i < n`, or a `const` made of either.
+
+**`let i = 0` is a `number`**, an `f64`, and the run's number is a `u32`. They mean the same as an
+index (`y[i]`, and `x[i * 4 + 1]` with whole numbers from 0), beside a whole number in a comparison,
+and in `i as u32`, `i as i32` and `i as f32`, so nothing has to be written there: no buffer has 2^31
+elements. Any other use (`x[i - 1]`, `i % 2`, `i * 0.1`) asks for one of these conversions or for
+`let i: u32 = 0`.
+
+**One array for two parameters.** `rise(a, a, dt)` is fine where the elements are the same one, but
+two views of an array may overlap. The compiler doesn't see what a library is called with: it has
+`written` for each buffer, and WebGPU refuses a buffer that is bound twice and written.
+
+**Later:** sums and other reductions, other starts and steps, a loop in a loop over rows.
 
 ### Names
 
@@ -219,8 +296,11 @@ The library uses `symbol`, never a name it guesses; `name` is Velt's, for messag
 
 ### Helpers
 
-A helper needs no mark and is printed because a marked function calls it. A marked helper is also
-checked by itself, whether or not something calls it.
+A helper needs no mark and is printed because a marked function calls it. It may come from another
+module or package, of the same workspace or installed: packages are compiled from their source. It
+may be written as a `const` of a module, too: `const mix = (a: f32, b: f32, t: f32) => …`. With a
+default or optional parameter it has to be a `function` for now. A marked helper is also checked by
+itself, whether or not something calls it.
 
 A helper that takes a `T[]` names a variable of the module, too, so it is printed once for each
 buffer, or combination of buffers, it is called with. Each copy has a tag of its own:
@@ -273,7 +353,7 @@ written is refused as everywhere in Velt, and WebGPU refuses such a binding, too
   innermost loop, `return`, `switch` over whole numbers (a `case` that runs on into the next is an
   error), the operators, conversions with `as` between these types, and calls of functions that keep
   to the same rules, generic ones included.
-- `x.toBits()` and `f32.fromBits(n)`.
+- `Math` on `f32` (below), `**` on `f32`, `x.toBits()` and `f32.fromBits(n)`.
 - `let [a, b]: [u32, u32] = [n, 0]` is two variables; a tuple that is kept, passed or returned is an
   error.
 - Constants of the module that are a number, a `bool`, or an array of them written out
@@ -299,12 +379,13 @@ The text means what the function means on the processor, except where WGSL can't
 | `+`, `-`, `*` of `i32` and `u32` | wrap, in debug builds as well | the same |
 | `/` and `%` of integers | towards 0; the smallest `i32` divided by -1 is itself | the same |
 | Integer `/` and `%` by zero | stops the program | gives the first operand, and 0 |
+| `%` of `i32` | takes the sign of the first operand | the same, printed as `a - b * (a / b)`: WGSL's `%` is wrong for numbers below 0 on some cards |
 | `<<`, `>>`, `>>>` | the count modulo 32 | the same |
 | `i32` ↔ `u32` | the same bits | the same |
 | `f32` to an integer | towards 0; too large or small gives the largest or smallest | the same, but the largest `f32` that fits: 2147483520 for `i32` |
 | `NaN` to an integer | 0 | any value |
 | `+`, `-`, `*`, `/` of `f32` | rounded to the nearest | rounded up or down, `/` less exact; `a * b + c` may be rounded once |
-| `%` of `f32` | exact | `a - b * trunc(a / b)`, rounded at each step |
+| `%` of `f32` | exact | `a - b * trunc(a / b)`, rounded at each step: far off where `a / b` is large (`-2147483648.0 % 3.0` gives 64) |
 | `NaN`, infinity | as in JavaScript | may be taken not to occur; the sign of a zero may be lost |
 | An index outside the array | stops the program | some other element, or nothing, is read or written |
 | The order of the runs | the caller's | none |
@@ -323,6 +404,59 @@ WGSL's order inside a statement is Velt's: the target of an assignment, then the
 arguments from the left. A call that writes to a buffer is still printed as a statement of its own,
 with what was read before it kept in a `let`, so the order doesn't depend on what a driver makes of
 the text.
+
+### `Math`
+
+A call of `Math` with `f32`s gives an `f32` ([#3375](https://github.com/velt-lang/velt/issues/3375))
+and prints as the graphics card's own function: `abs`, `sign`, `min`, `max`, `floor`, `ceil`,
+`trunc`, `sqrt`, `exp`, `log`, `log2`, `sin`, `cos`, `tan`, their inverses and hyperbolic forms, and
+`atan2`. Where there is one that means something else, or none, the text says what Velt means:
+
+| Velt | In the text |
+|---|---|
+| `Math.round(x)` | `floor(x)`, and 1 more from a half on. WGSL's `round` takes a half to the even number, and `floor(x + 0.5)` rounds its sum |
+| `Math.pow(x, 2.0)` | `x * x` |
+| `Math.pow(x, 3.0)` | `pow(abs(x), 3.0)` with the sign of `x`: WGSL's `pow` is for a base above 0 only |
+| `Math.pow(x, 0.5)`, a fraction written out | `pow(x, 0.5)`. For a base below 0, where Velt gives `NaN`, it may be any value |
+| `Math.pow(x, y)` | `pow(abs(x), y)`, with the sign where `y` is odd, and 1 where it is 0. For a base below 0 and a fraction, which is `NaN` in Velt, it gives the power of `abs(x)` |
+| `Math.hypot(x, y)` | `sqrt(x * x + y * y)`, which may overflow where Velt's doesn't |
+
+`cbrt`, `expm1`, `log1p`, `log10`, `random` and the functions on integers are errors. `min` and
+`max` may give either value where one is a `NaN`.
+
+**How exact they are.** This is what the [WGSL specification](https://www.w3.org/TR/WGSL/) promises
+at worst; a device may do better. One ULP is one step of the last digit.
+
+| | Error there |
+|---|---|
+| `floor`, `ceil`, `trunc`, `abs`, `sign`, `min`, `max` | none |
+| `+`, `-`, `*` | rounded up or down, where the processor takes the nearest |
+| `/` | 2.5 ULP |
+| `sqrt` | that of `1 / inverseSqrt(x)`: 2 ULP, then the division |
+| `exp` | `3 + 2 * abs(x)` ULP |
+| `log2` | 3 ULP; from 0.5 to 2 an absolute 2^-21 |
+| `pow` | that of `exp2(y * log2(x))`, which grows with the exponent |
+| `sin`, `cos` | an absolute 2^-11 (0.0005), **for `x` from -π to π only**; nothing is promised outside |
+
+So a test compares `sin` and `cos` with an absolute tolerance, and a program brings a large angle,
+such as a growing time, into that range first. `exp` and `pow` need a relative tolerance.
+
+**`fract`, `clamp` and `mix`** aren't in JavaScript's `Math`. As ordinary functions they print as
+arithmetic, which is how the specification defines WGSL's own, so those would be no more exact:
+
+```ts
+function fract(x: f32): f32 {
+  return x - Math.floor(x);
+}
+
+function clamp(x: f32, low: f32, high: f32): f32 {
+  return Math.min(Math.max(x, low), high);
+}
+
+function mix(a: f32, b: f32, t: f32): f32 {
+  return a * (1 - t) + b * t;
+}
+```
 
 ### Two more examples
 
@@ -429,20 +563,26 @@ All of it is in `crates/velt_sema/src/gpu/`.
 
 1. **The decorator** is found by its role in `velt_common::std_hooks` (`decorator_gpu`), as
    `@export` of velt/ffi is, and `gpuCode` by its definition in velt/gpu. The parser knows neither.
-   `mark.rs` checks where the mark stands. `site.rs` checks a call of `gpuCode`: the function is
-   named there and not used as a value, which could be called from anywhere, with one array for two
-   parameters.
+   `mark.rs` checks where the mark stands. `site.rs` checks a call of `gpuCode`, whose
+   argument has to be the function's name.
 2. **The check** (`build/`) walks the checked HIR of each marked function and of all it calls, with
    type arguments put in and each array followed to a parameter of the marked function. HIR still
    has `if`, loops and names; VIR is basic blocks, and WGSL has no jumps. The walk tells what is not
    allowed, and makes the rest into a small form of its own (`ir.rs`), in which an expression has no
    effect: a call that writes is a statement before it. It knows by itself what is allowed and
-   doesn't lean on a validator of the target.
+   doesn't lean on a validator of the target. `split.rs` takes the loop of a function
+   apart, and `own.rs` finds which elements are the run's own, through every call.
 3. **The names** (`names.rs`) are made from the printed texts without tags.
 4. **The printer** of a target (`target.rs`) writes constants and functions of that form; WGSL's is
    `wgsl.rs`. It gives a place in Velt for each line.
 5. **`gpuCode(f)`** becomes a call of velt/gpu's `gpuCodeOf`, a function that makes a `GpuCode` from
-   a constant text, which is put in when the program is finished (`encode.rs`).
+   a constant text, which is put in when the program is finished (`encode.rs`), and from `f`.
+
+`GpuCode.call` makes `f` a function value: it may be called from anywhere, with one array for two of
+its parameters. The ownership check takes the parameters of a function value for possibly one value
+and refuses `copy(a, b)` in it, unless `copy` allows for that as well. So before that check, each
+function of the program that `f` calls, at any depth, with two array parameters or more is counted
+as a function value too (`site.rs`, `share_params`).
 
 The goldens `tests/golden/std/gpu_*` hold printed texts, `crates/velt_gpu_check` runs them through
 naga, and `bench/gpu/` compares the graphics card with the processor.
@@ -450,7 +590,9 @@ naga, and `bench/gpu/` compares the graphics card with the processor.
 ## Runtime cost
 
 `gpuCode(f)` makes its value from a constant of the program: call it once and keep it. The marked
-function compiles as it does without the mark. A program that doesn't import `velt/gpu` doesn't load
+function compiles as it does without the mark. A program that calls `gpuCode(f)` holds `f` for the
+processor too, compiled as a function value is: nothing in it relies on two of its arrays being
+different ones. A program that doesn't import `velt/gpu` doesn't load
 it, and the check starts from the decorator's uses, so it does nothing there.
 
 ## Alternatives considered
@@ -471,10 +613,6 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 - **`bool[]` as `array<u32>`.** Every upload would convert the array, unseen.
 
 ## Not yet implemented
-
-- **`Math` on `f32`** ([#3375](https://github.com/velt-lang/velt/issues/3375)): it prints as the
-  graphics card's own functions, and where one means something else (`pow` of a number below 0,
-  `round`) as what Velt means.
 
 These extend the design without changing it:
 

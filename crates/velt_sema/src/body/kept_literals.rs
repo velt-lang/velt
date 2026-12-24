@@ -9,15 +9,15 @@
 //! mismatch that literal types would solve ([`Ctx::ask_literals`]: `string` where a `Dir` is
 //! expected). When a check ends with errors and some of them ask, the program is checked once
 //! more with the array literals those values come from (`flow`) keeping their literal types
-//! ([`narrow`]). If that check has errors too, the first one's are reported, or
-//! those of them it still has ([`only_fewer`]). A program without errors is checked as if this were not
-//! here.
+//! ([`retries`], which has more such checks). If that check has errors too, the first one's are
+//! reported, or those of them it still has ([`only_fewer`]). A program without errors is checked
+//! as if this were not here.
 //!
 //! A literal under an `as const` outside an array (`{ t: "b" as const }`, `{ t: "b" } as const`,
 //! `const s = "b" as const`) goes the same way: a `string`, as an object of a `"b"` doesn't convert
 //! to one of a `string`, until a mismatch asks for the `"b"`.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Diagnostics, Span};
 
 use crate::ctx::Ctx;
@@ -25,12 +25,14 @@ use crate::hir::{LitValue, TyId};
 
 #[path = "kept_literals_flow.rs"]
 mod flow;
+#[path = "retries.rs"]
+pub(crate) mod retries;
 
 use super::asked_guards::{self, GuardCalls};
 
 /// What the next check of a program with errors assumes: the array literals that keep their
-/// literal types ([`KeptLiterals::narrowed`]), and the calls of type guards that narrow
-/// (`asked_guards`).
+/// literal types ([`KeptLiterals::narrowed`]), with none those `super::number_reads` reads
+/// otherwise, and the calls of type guards that narrow (`asked_guards`).
 #[derive(Clone, Default)]
 pub(crate) struct Kept {
     literals: Vec<(Span, Vec<LitValue>)>,
@@ -205,16 +207,12 @@ impl KeptLiterals {
     }
 }
 
-/// What the next check assumes when this one ended with errors that ask for it; `None` when
-/// none does, or this check assumed something already.
-pub(crate) fn narrow(cx: &mut Ctx) -> Option<Kept> {
+/// What the errors of the check that ended in `cx` ask the next to assume.
+fn asked(cx: &mut Ctx) -> Kept {
     let k = std::mem::take(&mut cx.objects.kept_literals);
-    if !k.narrowed.is_empty() || !k.guards.narrowed.is_empty() {
-        return None;
-    }
     let guards = asked_guards::chosen(cx, &k.guards);
     let literals = literals(cx, &k).unwrap_or_default();
-    (!literals.is_empty() || !guards.is_empty()).then_some(Kept { literals, guards })
+    Kept { literals, guards }
 }
 
 /// The array literals the next check keeps the literal types of (module docs): those the values
@@ -223,35 +221,34 @@ fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<Vec<(Span, Vec<LitValue>)>> {
     if k.asked.is_empty() || k.candidates.is_empty() {
         return None;
     }
-    let flow = flow::Flow::of(cx);
+    let mut flow = flow::Flow::of(cx, k.candidates.iter().map(|(s, _)| *s));
     let mut out: Vec<(Span, Vec<LitValue>)> = vec![];
+    // Where each is in `out`.
+    let mut kept: FxHashMap<Span, usize> = FxHashMap::default();
     for ask in &k.asked {
         let fits = |ls: &[LitValue]| {
             ask.literals.is_empty() || ls.iter().all(|l| ask.literals.contains(l))
         };
         // Whether each is a copy of what is asked for (`[...dirs, "up" as const]`), whose own
         // type need not be the one expected.
-        let from = ask.at.map_or_else(Vec::new, |at| flow.sources(at));
-        let mut found: Vec<(Span, bool)> = vec![];
-        for (s, _) in k.candidates.iter().filter(|(_, ls)| fits(ls)) {
-            let holds = |f: &&(Span, bool)| flow::inside(*s, f.0);
-            if let Some((part, copied)) = from.iter().filter(holds).min_by_key(|f| f.1) {
-                found.push((*s, *copied || flow.copied(*s, *part)));
-            }
-        }
+        let from = ask.at.map_or_else(Vec::new, |at| flow.arrays(at));
+        let from = from
+            .into_iter()
+            .map(|(i, copied)| (&k.candidates[i], copied));
+        let mut found: Vec<(Span, bool)> = from
+            .filter(|((_, ls), _)| fits(ls))
+            .map(|((s, _), copied)| (*s, copied))
+            .collect();
         if found.is_empty() && !ask.literals.is_empty() {
             // It comes from one in a way the walk does not follow.
             let all = (k.candidates.iter()).filter(|(_, ls)| !ls.is_empty() && fits(ls));
             found = all.map(|(s, _)| (*s, false)).collect();
         }
         for (s, copied) in found {
-            let at = match out.iter().position(|(x, _)| *x == s) {
-                Some(i) => i,
-                None => {
-                    out.push((s, vec![]));
-                    out.len() - 1
-                }
-            };
+            let at = *kept.entry(s).or_insert_with(|| {
+                out.push((s, vec![]));
+                out.len() - 1
+            });
             for l in ask.literals.iter().filter(|_| ask.inside && !copied) {
                 if !out[at].1.contains(l) {
                     out[at].1.push(l.clone());
@@ -284,9 +281,9 @@ pub(crate) fn reported(before: Diagnostics, with: Diagnostics) -> Diagnostics {
     }
 }
 
-/// Start a round with the array literals that keep their literal types and the guards that
-/// narrow.
+/// Start a round with what [`retries`] gave for it (nothing: the first).
 pub(crate) fn assume(cx: &mut Ctx, kept: &Kept) {
+    super::number_reads::assume(cx, &kept.literals);
     cx.objects.kept_literals = KeptLiterals {
         narrowed: kept.literals.clone(),
         guards: GuardCalls::assuming(kept.guards.clone()),

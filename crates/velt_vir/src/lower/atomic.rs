@@ -189,16 +189,17 @@ impl FnLower<'_, '_> {
                 let slot = self.slot_of(*d).unwrap_or_default();
                 self.module_slot(slot)
             }
-            K::Field { base, index, .. } => {
+            // An array of atomics in an object a proxy may stand for: read through it, as any
+            // field that isn't an atomic itself (proxy_typed.rs).
+            K::Field { base, index, .. } if !self.field_through_proxy(base, a.ty) => {
                 let bty = self.sub(base.ty);
                 let bp = self.atomic_place(base);
                 self.field_place(&bp, bty, *index)
             }
-            K::Index { base, index, .. } => {
+            // An array of arrays (`Atomic<i32>[][]`) that may be a view is read as any other is:
+            // its elements are the arrays the atomics are in.
+            K::Index { base, index, .. } if !self.may_be_view(base) => {
                 let bty = self.sub(base.ty);
-                if self.cx.array_view(bty) {
-                    ice("an array of atomics converted from `any`");
-                }
                 let arr = self.atomic_place(base);
                 let arr = self.content(&arr, bty);
                 let i = self.expr(index);
@@ -212,6 +213,43 @@ impl FnLower<'_, '_> {
                 self.place_of(v, ty)
             }
         }
+    }
+
+    /// Do elements of type `elem` that a loop goes over stay where they are because they are
+    /// atomics, in a function of std that is given nothing to run (`inspectElements` of an
+    /// `Atomic<u64>[]`)? No code of the program runs in the loop then.
+    pub(super) fn atomics_stay(&mut self, elem: TyId) -> bool {
+        if !self.cx.is_atomic(elem) {
+            return false;
+        }
+        let Some(hir::Def::Fn(f)) = self.cx.cur_def.map(|d| self.cx.hir.def(d)) else {
+            return false;
+        };
+        let std = (f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX);
+        std && f.params.iter().all(|p| {
+            let t = self.sub(p.ty);
+            let of = match self.cx.raw_kind(t) {
+                TyKind::Array(e) => *e,
+                _ => t,
+            };
+            let plain = matches!(
+                self.cx.raw_kind(of),
+                TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
+            );
+            plain || self.cx.is_atomic(of)
+        })
+    }
+
+    /// Is a field of type `ty` of `base` read through the proxy `base` may be?
+    fn field_through_proxy(&mut self, base: &hir::Expr, ty: TyId) -> bool {
+        let (bty, ty) = (self.sub(base.ty), self.sub(ty));
+        self.cx.proxiable(bty) && !self.cx.is_atomic(ty)
+    }
+
+    /// Is `e` of an array type a value of which may be a view (array_view.rs)?
+    fn may_be_view(&mut self, e: &hir::Expr) -> bool {
+        let t = self.sub(e.ty);
+        self.cx.array_view(t)
     }
 
     /// The value argument `v` of a `T` atomic, as the unsigned word of `bits`.
@@ -350,6 +388,11 @@ impl FnLower<'_, '_> {
 }
 
 impl Cx<'_> {
+    /// Is `t` an `Atomic<T>`?
+    pub(super) fn is_atomic(&self, t: TyId) -> bool {
+        matches!(self.raw_kind(self.ph_rep(t)), TyKind::Adt(d, _) if is_atomic(self, *d))
+    }
+
     /// Does a deep copy of a value of `t` copy an `Atomic` (in the value, its arrays or the
     /// objects it holds, not behind a `shared`, a function or an interface value)?
     pub(super) fn holds_atomic(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
