@@ -8,8 +8,6 @@ use crate::hir::{Capture, DefId, LocalId};
 
 /// Variables per function.
 pub(super) type Kept = FxHashMap<DefId, FxHashSet<LocalId>>;
-/// Variables of the program.
-type Vars = FxHashSet<(DefId, LocalId)>;
 
 /// Per closure: the enclosing variables it captures that an escaping closure created in it,
 /// directly or through a closure created in it that doesn't escape, keeps by value (#2807).
@@ -49,13 +47,12 @@ pub(super) fn kept_captures(
 /// that keeps it (`keeps`, [`kept_locals`]) may run again, and assign it after that one was made:
 /// the variable is one for every closure that sees it, up to the function that declares it.
 ///
-/// Not one a closure that may run on another thread captures (`threaded`), nor one of a
-/// `for (let …)` head (`per_iteration`), of which each iteration has its own, nor a promise.
+/// Not one a closure that may run on another thread captures (`threaded`), nor a promise.
 pub(super) fn rerun_cells(
     cx: &mut Ctx,
     captures: &FxHashMap<DefId, Vec<Capture>>,
     keeps: &Kept,
-    (threaded, per_iteration): (&Vars, &Vars),
+    threaded: &FxHashSet<(DefId, LocalId)>,
     assigned: &mut super::Assigned,
 ) -> Kept {
     let mut out = Kept::default();
@@ -79,9 +76,7 @@ pub(super) fn rerun_cells(
                 outer = up.filter(|c| c.inner == l).map(|c| c.outer).next();
                 at = p;
             }
-            let one = path
-                .iter()
-                .all(|v| !threaded.contains(v) && !per_iteration.contains(v));
+            let one = path.iter().all(|v| !threaded.contains(v));
             if one && crate::ownership::boxable_local(cx, d, cap.inner) {
                 for (f, l) in path {
                     out.entry(f).or_default().insert(l);
