@@ -110,7 +110,7 @@ pub(crate) struct Live {
     pub(super) present: ConstructSet,
     /// The classes on no cycle, and what was held as `any` when [`counted::note_demand`] last asked.
     pub(super) acyclic: FxHashSet<DefId>,
-    pub(super) held_seen: (usize, usize),
+    pub(super) held_seen: ((usize, usize), (usize, ConstructSet)),
     /// The object types (or type parameters) the program's own code converts an `any` to, and
     /// the keys live code writes through one ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,

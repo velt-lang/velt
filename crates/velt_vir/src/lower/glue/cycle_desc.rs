@@ -11,7 +11,6 @@
 //! first, then every object's fields, then every block, so no dispose sees a field another
 //! object's drop released. `ObjDrop` does the three for one object; these are its parts.
 
-use super::super::boxing::refs::RefsWalk;
 use super::super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::super::operand::proj;
 use super::super::record::{self, Say};
@@ -19,7 +18,7 @@ use super::super::{cint, unit, FnLower, Glue, Work};
 use crate::vir::{
     self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 impl FnLower<'_, '_> {
@@ -275,43 +274,6 @@ impl super::super::Cx<'_> {
         id
     }
 
-    /// The blocks a collection looks through: the counted types of no class, whose objects have
-    /// descriptors, nor lock-set, whose objects another task may reach, that the trace glue of the
-    /// tracked classes `of` leads to and that lead to one again. Asked of the types, not noted as
-    /// the glue is lowered: a function kept from an earlier pass isn't.
-    fn cycle_blocks(&mut self, of: Vec<TyId>) -> Vec<TyId> {
-        let mut seen: FxHashSet<TyId> = of.iter().copied().collect();
-        let (mut work, mut blocks) = (of, vec![]);
-        // Who refers to each type, and the types not yet followed back from a tracked class.
-        let mut holders: FxHashMap<TyId, Vec<TyId>> = FxHashMap::default();
-        let mut back = vec![];
-        while let Some(t) = work.pop() {
-            if self.tracked_class(t) {
-                back.push(t);
-            }
-            let mut w = RefsWalk::default();
-            self.walk_object_refs(None, t, &mut w);
-            for f in w.found {
-                holders.entry(f).or_default().push(t);
-                if seen.insert(f) {
-                    work.push(f);
-                    if !self.is_class(f) && !self.lock_counted(f) {
-                        blocks.push(f);
-                    }
-                }
-            }
-        }
-        let mut leads: FxHashSet<TyId> = FxHashSet::default();
-        while let Some(t) = back.pop() {
-            if leads.insert(t) {
-                back.extend(holders.remove(&t).unwrap_or_default());
-            }
-        }
-        blocks.retain(|t| leads.contains(t));
-        blocks.sort_by_key(|t| t.0);
-        blocks
-    }
-
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
     /// made: in the order they were made, which the first collection sorts by address. Then the
     /// blocks to look through, each with the word 1 (std's `BLOCK`) for a descriptor.
@@ -328,7 +290,7 @@ impl super::super::Cx<'_> {
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
-        let blocks = self.cycle_blocks(descs.iter().map(|(t, _)| *t).collect());
+        let (blocks, _) = self.ways_to_tracked(descs.iter().map(|(t, _)| *t).collect());
         let n = descs.len() + blocks.len();
         let mut bytes = vec![0u8; 8 + n * 16];
         bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());

@@ -1,7 +1,8 @@
 // check: no leaks
 // An object converted from `any` keeps the object it was converted from (#5360), so a source that
 // leads to what holds the converted object is on a cycle with it: the collector frees it (#3119).
-// (A source that is a class instance: cycle_dispose_through_any.)
+// A cast may also make a view of the source, which holds it as an `any`. (A source that is a class
+// instance: cycle_dispose_through_any.)
 // The count of disposes shows it on targets without a leak check too. Node runs no dispose at a
 // collection: there is no Node twin.
 type Part = { a: number };
