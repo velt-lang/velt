@@ -9,6 +9,7 @@ use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, ExprKind as H, LocalId, TyId, TyKind, UseMode};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
     pub(crate) fn local_expr(&mut self, l: LocalId, want: Want, span: Span) -> hir::Expr {
@@ -191,6 +192,17 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(target) == Some(crate::any::Dynamic::Any) && self.per_instance(e.ty) {
             // `Array.isArray(x)` on a value of a type parameter: the value, as an `any`.
             return self.generic_as_any(e).unwrap_or_else(|e| e);
+        }
+        if self.cx.dynamic(target) == Some(crate::any::Dynamic::Any)
+            && self.cx.union_def(e.ty).is_some()
+        {
+            // `isFoo(x)` on a union no member of which is a `Foo` (`predicate_unrelated`): the
+            // object it was converted from, as an `any`, which has the members `Foo` asks for and
+            // is the one a write goes to in Node.
+            let span = e.span;
+            let share = self.share_if_place(e);
+            let value = self.coerce(share, target);
+            return hooks::any_original(ty::Any::of(value)).emit(self, target, span);
         }
         if !self.downcast_applies(e.ty, target) {
             // `typeof x === "string"` on a `T | string` (`typeof_facts`).
