@@ -190,6 +190,13 @@ impl Ctx<'_> {
         }
     }
 
+    /// Where a value stored into the parameter, field or variable declared at `name` with type `t`
+    /// goes: its site ([`Self::decl_site`]), else the type written there, which has the sites of
+    /// the functions and promises in it (an array, a record or a tuple of them).
+    pub(crate) fn store_site(&self, name: Span, t: TyId) -> Option<Span> {
+        self.decl_site(name, t).or_else(|| self.written_range(name))
+    }
+
     /// The site a value of type `to` being stored is stored into, if it is known.
     pub(crate) fn target_site(&self, to: TyId) -> Option<Span> {
         let s = self.fn_sites.target?;
@@ -581,6 +588,31 @@ impl crate::body::FnCx<'_, '_> {
         self.cx.site_in(rs, ret).or(Some(rs))
     }
 
+    /// Where a value assigned to `place` goes: its site, else the type its declaration writes
+    /// ([`Ctx::store_site`]).
+    pub(crate) fn place_site(&self, place: &crate::hir::Expr) -> Option<Span> {
+        use crate::hir::ExprKind as H;
+        self.site_of_value(place).or_else(|| match &place.kind {
+            H::Local(l, _) => {
+                let def = self.f.locals.get(l.0 as usize)?;
+                self.cx.store_site(def.span, def.ty)
+            }
+            H::Global(d) => {
+                let g = self.cx.global(*d)?;
+                self.cx.store_site(g.span, g.ty)
+            }
+            H::Field { base, index, .. } => {
+                let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
+                    return None;
+                };
+                let f = self.cx.adt(*d)?.fields.get(*index as usize)?;
+                self.cx.store_site(f.span, f.declared)
+            }
+            H::Index { base, .. } => self.place_site(base),
+            _ => None,
+        })
+    }
+
     /// The site of local `l` (through the captures of the enclosing closures).
     fn local_site(&self, l: crate::hir::LocalId) -> Option<Span> {
         let mut frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
@@ -644,9 +676,7 @@ impl crate::body::FnCx<'_, '_> {
         let pushed = (self.cx.fn_sites.push).filter(|(a, _)| *a == arg);
         // An argument of a call through a function value read from a site: where the
         // parameter's type is written in that site's function type.
-        let through = (self.cx.fn_sites.value_args.iter().rev())
-            .find(|(a, _)| *a == arg)
-            .map(|(_, s)| *s);
+        let through = self.written_arg_site(arg);
         let pushed = pushed.or(through.map(|s| (arg, s)));
         // The parameter's own site, else the receiver's (a parameter typed by its class's type
         // argument), else where the parameter's type is written.
@@ -658,6 +688,36 @@ impl crate::body::FnCx<'_, '_> {
             self.cx.bind_async_arg(arg, s);
         }
         site
+    }
+
+    /// The literals among the arguments `args` of `new C<…>(args)` hold values of the type
+    /// arguments written there (`new Map<string, Handler>([["a", async () => …]])`).
+    pub(crate) fn note_written_args(&mut self, class: &ast::TypeExpr, args: &[ast::Expr]) {
+        let ast::TypeExprKind::Named { args: written, .. } = &class.kind else {
+            return;
+        };
+        let (Some(first), Some(last)) = (written.first(), written.last()) else {
+            return;
+        };
+        let range = Span {
+            hi: last.span.hi,
+            ..first.span
+        };
+        let literal = |a: &&ast::Expr| {
+            matches!(
+                a.kind,
+                ast::ExprKind::Array(..) | ast::ExprKind::Object(..) | ast::ExprKind::Arrow { .. }
+            )
+        };
+        let of = args.iter().filter(literal).map(|a| (a.span, range));
+        self.cx.fn_sites.value_args.extend(of);
+    }
+
+    /// Where the type argument that types the argument at `arg` is written, at a call that says so
+    /// (`FnSites::value_args`).
+    pub(crate) fn written_arg_site(&self, arg: Span) -> Option<Span> {
+        let args = self.cx.fn_sites.value_args.iter().rev();
+        args.into_iter().find(|(a, _)| *a == arg).map(|(_, s)| *s)
     }
 
     /// A call through function value `f` with `args` is checked: where each argument's

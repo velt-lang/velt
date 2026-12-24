@@ -29,10 +29,21 @@ impl FnCx<'_, '_> {
         let names = self.method_call_names(callee);
         let mark = self.as_is_spans.len();
         self.mark_written_parts(callee, args);
+        // `[async () => …] satisfies Load[]`: stored where the type is written, as by `as`.
+        let satisfied = match (&callee.kind, type_args, args) {
+            (ast::ExprKind::Ident(f), [t], [a]) if f.name == velt_common::std_hook!(satisfies) => {
+                Some((a.span, t.span))
+            }
+            _ => None,
+        };
+        self.cx.fn_sites.value_args.extend(satisfied);
         let outer = self.note_never_args(args);
         let h = (self.never_callee(callee, span))
             .unwrap_or_else(|| self.call_unnoted(callee, type_args, args, optional, exp, span));
         self.f.never_args = outer;
+        if satisfied.is_some() {
+            self.cx.fn_sites.value_args.pop();
+        }
         self.as_is_spans.truncate(mark);
         self.note_method_call(names, &h);
         self.note_moved_elements(callee);

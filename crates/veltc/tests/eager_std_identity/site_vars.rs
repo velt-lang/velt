@@ -65,6 +65,13 @@ const KNOWN: &[(&str, Kind)] = &[
         Kind::Rounds,
     ),
     ("golden/lang/jsx_async_package_provider.velt", Kind::Rounds),
+    // With variables every function of the alias `Load` may throw what one of them does (the
+    // `TypeError` of `plain`); without them those in the array `loads` throw nothing, as only what
+    // is stored there counts. The output is the same: #6611.
+    (
+        "golden/lang/module_async_callback_throws.velt",
+        Kind::Vir("Result<Promise<string, std/prelude/errors::Error> | string, std/prelude/errors::TypeError>::Ok"),
+    ),
     (
         "golden/lang/throws_fn_type_values.velt",
         Kind::Vir("run::{closure#1} env"),

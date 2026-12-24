@@ -576,7 +576,13 @@ impl FnCx<'_, '_> {
                 Some(_) => None,
             };
             // A closure created for the parameter throws into its site (`throws::fn_flows`).
-            let site = self.param_site(p);
+            // One typed by a type argument written at the call (`x satisfies T`, `new Map<K, V>`)
+            // throws into that.
+            let written = match super::iface_adapt::has_params(self.cx, p.ty) {
+                true => self.written_arg_site(args[i].span),
+                false => None,
+            };
+            let site = written.or_else(|| self.param_site(p));
             let outer_target = self.set_target(site);
             let want = want_of(p.mode);
             // An object or array literal holding a tuple for a spread still being inferred

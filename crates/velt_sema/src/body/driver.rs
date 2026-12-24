@@ -166,7 +166,7 @@ fn field_init(
     let mut fcx = detached(cx, module, &names);
     fcx.owner = Some(d);
     fcx.fn_name = fn_name;
-    let site = fcx.cx.decl_site(at, ty);
+    let site = fcx.cx.store_site(at, ty);
     let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
     let throws = std::mem::take(&mut fcx.f.uncaught);
     super::detached_closures::make_apart(cx, &mut h, names.len());
@@ -265,7 +265,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         // its promises reject with goes there (`throws::fn_flows`, `throws::promise_sites`).
         (Some(e), Some(t)) => {
             let at = fcx.cx.global(d).map(|g| g.span);
-            let site = at.and_then(|at| fcx.cx.decl_site(at, t));
+            let site = at.and_then(|at| fcx.cx.store_site(at, t));
             let outer = fcx.set_target(site);
             let h = fcx.expr_coerce(e, t, super::weak_globals::init_want(weak));
             fcx.set_target(outer);
