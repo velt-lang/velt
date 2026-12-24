@@ -181,8 +181,8 @@ impl FnCx<'_, '_> {
         let concat = op == ast::BinaryOp::Add;
         let lc = self.value_may_read_cleared(lhs);
         let rc = self.value_may_read_cleared(rhs);
-        let lhs_as_is = concat && lc && !rc && self.string_operand(rhs);
-        let rhs_as_is = concat && rc && !lc && self.string_operand(lhs);
+        let lhs_as_is = concat && lc && !rc && self.text_operand(rhs);
+        let rhs_as_is = concat && rc && !lc && self.text_operand(lhs);
         let marks = (self.as_is_spans.len(), self.payload_spans.len());
         self.mark_value(lhs, lhs_as_is);
         self.mark_value(rhs, rhs_as_is);
