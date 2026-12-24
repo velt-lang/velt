@@ -201,7 +201,11 @@ impl<'a> Parser<'a> {
             );
         }
         self.decorated_params = true;
-        let mut sig = self.parse_sig_rest(lo, name, mods.is_async, star.is_some())?;
+        // `this` of a static method is the class itself.
+        let class = self.class_type.take_if(|_| mods.is_static);
+        let sig = self.parse_sig_rest(lo, name, mods.is_async, star.is_some());
+        self.class_type = class.or(self.class_type.take());
+        let mut sig = sig?;
         if optional && !self.at(Tok::LBrace) {
             return self.optional_method(lo, sig, &mods);
         }
@@ -417,7 +421,7 @@ impl<'a> Parser<'a> {
         self.bump(); // =
         let default = self.parse_assign()?;
         self.name_fn(&name.name, &default);
-        let ty = self.field_type_of(&name, &default).ok_or(Fail)?;
+        let ty = super::field_types::field_type_of(&default);
         let span = self.span_from(lo);
         self.expect_member_end()?;
         Ok(Field {

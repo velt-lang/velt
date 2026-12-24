@@ -85,9 +85,10 @@ pub(super) fn assume(cx: &mut Ctx, kept: &[(Span, Vec<LitValue>)]) {
 }
 
 /// The places to be in the next check what they were before there were any: the calls of `Math`
-/// that gave an `f32`, as numbers, and the array literals whose `f32`s became numbers. These matter where the program has a union with an `f32` and a number (`f32 | number
-/// | string`), wherever that is: a value reaches it through a `Map`'s values, an optional field,
-/// an interface's method, a type parameter.
+/// that gave an `f32`, as numbers, and the array literals whose `f32`s became numbers. The
+/// literals matter where the program has a union with an `f32` and a number (`f32 | number |
+/// string`), wherever that is: a value reaches it through a `Map`'s values, an optional field, an
+/// interface's method, a type parameter.
 pub(crate) fn places(cx: &Ctx) -> Vec<Span> {
     let has = |e: &crate::defs::EnumInfo, f| {
         let mut members = e.variants.iter().flat_map(|v| &v.payload);

@@ -62,6 +62,7 @@ mod any_promise_cast;
 mod any_proxy;
 mod any_ready;
 mod any_record;
+mod any_record_misfit;
 mod any_reflect;
 mod any_rest;
 mod any_set;
@@ -164,6 +165,7 @@ mod loop_element;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
+mod never_args;
 mod never_operand;
 mod never_receiver;
 mod ptr_memory;
@@ -193,6 +195,7 @@ mod hooks;
 mod host;
 mod impl_lookup;
 mod index_order;
+mod instance_unions;
 mod intrinsic_parts;
 mod intrinsics;
 mod job;
@@ -243,6 +246,7 @@ mod record_routed;
 mod record_shaped;
 mod record_view;
 mod record_view_any;
+mod record_view_caught;
 mod record_view_drop;
 mod record_view_own;
 mod reg_args;
@@ -617,6 +621,9 @@ struct FnLower<'c, 'h> {
     /// The body of a function of a standard library module whose `catch` takes a conversion's
     /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
     cast_routes: bool,
+    /// A write to a proxy is lowered: the `TypeError` of one its `set` trap refuses may leave the
+    /// function (any_not_fn.rs `leaves_with_faults`).
+    refusing: bool,
     /// Lowering the call of a slot that catches the callee's error (any_threw.rs
     /// `call_catching`): a `Proxy` method's error goes to its scope (`finish_ready_call`).
     slot_catch: bool,

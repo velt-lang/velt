@@ -21,8 +21,10 @@ impl FnCx<'_, '_> {
         if is_null_lit(a) {
             return self.str_lit("null", span);
         }
-        let shown = self.shown_cast_null(a, |s, e| s.expr(e, None, Want::Borrow));
-        let h = shown.unwrap_or_else(|| self.expr(a, None, Want::Borrow));
+        let h = self.used_as_is(a, |s| {
+            let shown = s.shown_cast_null(a, |s, e| s.expr(e, None, Want::Borrow));
+            shown.unwrap_or_else(|| s.expr(a, None, Want::Borrow))
+        });
         if self.reject_ptr_text(&h) {
             return self.error_expr(span);
         }
@@ -40,7 +42,7 @@ impl FnCx<'_, '_> {
         let Some(a) = args.first().filter(|a| !is_null_lit(a)) else {
             return self.mk(H::Lit(hir::Lit::Float(0.0)), self.cx.ty.f64, span);
         };
-        let h = self.expr(a, None, Want::Borrow);
+        let h = self.used_as_is(a, |s| s.expr(a, None, Want::Borrow));
         self.number_of(d, h, span)
     }
 
@@ -109,7 +111,7 @@ impl FnCx<'_, '_> {
         let Some(a) = args.first().filter(|a| !is_null_lit(a)) else {
             return self.mk(H::Lit(hir::Lit::Bool(false)), b, span);
         };
-        let h = self.expr(a, None, Want::Borrow);
+        let h = self.used_as_is(a, |s| s.expr(a, None, Want::Borrow));
         self.truthy(h)
     }
 

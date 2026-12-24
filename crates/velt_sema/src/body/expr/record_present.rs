@@ -25,7 +25,15 @@ impl FnCx<'_, '_> {
     /// The `V` that `h` is used as: `h` is an open record's read (or a trusted local's) of type
     /// `V | undefined`, where `V` holds no nothing of its own and is not dynamic.
     pub(super) fn trusted_value(&self, h: &hir::Expr) -> Option<TyId> {
-        let v = *self.f.record_reads.get(&h.span)?;
+        let reads = &self.f.record_reads;
+        let v = *(reads.get(&h.span)).or_else(|| self.f.lazy_reads.get(&h.span))?;
+        // A `V | null` that a test found not to be `null`.
+        let tested = self.cx.ty.nothing_of(v) == Some(Nothing::Null)
+            && self.cx.ty.nothing_of(h.ty) == Some(Nothing::Undefined);
+        let v = match self.cx.ty.core(v).filter(|_| tested) {
+            Some(core) => core,
+            None => v,
+        };
         let fits = self.cx.ty.nothing_of(v).is_none()
             && self.cx.dynamic(v).is_none()
             && self.cx.ty.nothing_of(h.ty) == Some(Nothing::Undefined)
@@ -204,7 +212,8 @@ impl FnCx<'_, '_> {
     /// `undefined is not iterable …`). A conditional of array literals is a tuple
     /// (`pattern_tuples`).
     pub(crate) fn pattern_init(&mut self, e: &ast::Expr, p: &ast::Pattern) -> hir::Expr {
-        let init = self.payload_expr(e, None, crate::body::Want::Borrow);
+        let shared = self.shared_pattern_object(e, p);
+        let init = shared.unwrap_or_else(|| self.payload_expr(e, None, crate::body::Want::Borrow));
         if self.trusted_value(&init).is_none() {
             return self.branches_as_tuple(init, p);
         }
@@ -259,7 +268,7 @@ impl FnCx<'_, '_> {
             return None;
         };
         let l = self.declared_local(&id.name)?;
-        let v = *self.f.trusted_locals.get(&l)?;
+        let (v, _) = *self.f.trusted_locals.get(&l)?;
         if !self.open_compound_reads(v) {
             return None;
         }
@@ -300,16 +309,22 @@ impl FnCx<'_, '_> {
         init: Option<&hir::Expr>,
     ) {
         let init = init.filter(|_| ann.is_none());
-        if let Some(v) = init.and_then(|h| self.trusted_value(h)) {
-            self.f.trusted_locals.insert(l, v);
+        let Some(h) = init else {
+            return;
+        };
+        let lazy = self.lazy_value(h);
+        if let Some(v) = lazy.or_else(|| self.trusted_value(h)) {
+            self.f.trusted_locals.insert(l, (v, lazy.is_some()));
         }
     }
 
     /// A read of local `l` at `span`: a trusted local's read is a record read.
     pub(super) fn note_trusted_read(&mut self, l: hir::LocalId, span: Span) {
-        if let Some(&v) = self.f.trusted_locals.get(&l) {
-            self.f.record_reads.insert(span, v);
-        }
+        match self.f.trusted_locals.get(&l) {
+            Some(&(v, false)) => self.f.record_reads.insert(span, v),
+            Some(&(v, true)) => self.f.lazy_reads.insert(span, v),
+            None => None,
+        };
     }
 }
 
