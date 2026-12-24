@@ -135,6 +135,8 @@ export struct Vec4f {
   /** Each part between `low` and `high`; `high` where `low` is above it. */
   clamp(low: Vec4f, high: Vec4f): Vec4f;
   clamp(low: f32, high: f32): Vec4f;
+  clamp(low: f32, high: Vec4f): Vec4f;
+  clamp(low: Vec4f, high: f32): Vec4f;
   clamp(low: Vec4f | f32, high: Vec4f | f32): Vec4f {
     const least = typeof low == "number" ? Vec4f.splat(low) : low;
     const most = typeof high == "number" ? Vec4f.splat(high) : high;
@@ -210,6 +212,24 @@ export struct Vec4f {
     return { x: this.x ** p.x, y: this.y ** p.y, z: this.z ** p.z, w: this.w ** p.w };
   }
 
+  /**
+   * The part with the number `i`: 0 is `x`. Outside the vector it is the nearest one, the first or
+   * the last, on the graphics card as well; `-1` is no way to the last.
+   */
+  component(i: number): f32 {
+    return i < 1 ? this.x : i < 2 ? this.y : i < 3 ? this.z : this.w;
+  }
+
+  /** This vector with `value` for the part `component(i)` gives. */
+  withComponent(i: number, value: f32): Vec4f {
+    return {
+      x: i < 1 ? value : this.x,
+      y: i >= 1 && i < 2 ? value : this.y,
+      z: i >= 2 && i < 3 ? value : this.z,
+      w: !(i < 3) ? value : this.w,
+    };
+  }
+
   /** Which parts are the same as those of `o`, or one number. */
   eq(o: Vec4f): Vec4b;
   eq(k: f32): Vec4b;
@@ -269,14 +289,15 @@ export struct Vec4f {
   }
 }
 
-/** The vector of `x`, `y`, `z` and `w`, of a smaller one and the rest, or of a `Vec4i`'s parts. */
+/** The vector of its parts, of one number, of a smaller one and the rest, or of a `Vec4i`'s parts. */
 export function vec4f(x: f32, y: f32, z: f32, w: f32): Vec4f;
+export function vec4f(all: f32): Vec4f;
 export function vec4f(xyz: Vec3f, w: f32): Vec4f;
 export function vec4f(xy: Vec2f, z: f32, w: f32): Vec4f;
 export function vec4f(v: Vec4i): Vec4f;
 export function vec4f(a: f32 | Vec2f | Vec3f | Vec4i, b?: f32, c?: f32, d?: f32): Vec4f {
   if (typeof a == "number") {
-    return { x: a, y: b ?? 0, z: c ?? 0, w: d ?? 0 };
+    return { x: a, y: b ?? a, z: c ?? a, w: d ?? a };
   }
   if (b == null) {
     const v = a as Vec4i;

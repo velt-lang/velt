@@ -42,7 +42,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   locals of the body it runs in (`velt_sema::rebase_detached_locals(e, base)`, which also
   returns how many there are) and declares each at its `let` or binding pattern, which gives
   its type; sema puts no `let` without an initializer and no `catch` local in one, which
-  would have none. A default sema inserts at a call (`FnInfo` parameter defaults, struct
+  would have none. A closure in one captures none of those locals, as there is one definition
+  of it for all the bodies the expression is placed in: a function of its own makes it from
+  what it captures (`body/detached_closures.rs`). A default sema inserts at a call (`FnInfo` parameter defaults, struct
   field defaults in object literals) already has locals of the calling body. A parameter
   default the function applies itself (a dynamic or `T | undefined` parameter's, which
   includes one using an earlier parameter, `this` or a closure, typed `T | undefined` by the
@@ -808,7 +810,17 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   its result at `+16` as `Result<T, E>` when it can reject, else `T` — also for spawned tasks'
   join handles and the value form of `Promise.all` (which settles to `Result<T[], E>`: the first
   rejection, as soon as it happens). A `spawn(...)` in statement position (its handle is dropped
-  at once) reports a rejection as uncaught.
+  at once) reports a rejection as uncaught. In a program that may hold as `any` a promise that
+  rejects, the promises of each value type in `Program::any_rejecting` (those inside the types an
+  `any` is converted to, #5937) are one type, `Promise<T, any>`, whatever they reject with: the
+  object an `any` holds is of the type it is cast to and stays that object. Sema replaces them in
+  the finished program (`throws/one_promise.rs`, with the types that differ only in `readonly`), lowering
+  in the instances of generic code (`promise_payloads.rs`), where the async functions that make
+  them leave a `Result<T, any>` too; an `any` error that reaches a `catch` or a function of a
+  narrower error type goes on as that type (`awaited_reason.rs`). A type parameter among them (a
+  cast in a generic function) stands for every type. The futures the executor makes itself
+  (`sleep`, `promiseAt`, the async externs) leave a plain `T`: awaited in place they are read as
+  such, elsewhere wrapped (`foreign_promise.rs`). Another program has none of this.
 - `Intrinsic::Attempt` (`attempt(f)`): see `hir/intrinsic.rs`; lowering calls `f` with the Result
   ABI and converts `Ok(v)` / `Err(e)` into the call's type by widening (`T | E`), or `null` / the
   error for `E | null`.
@@ -1817,6 +1829,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   thenable is not adopted (#3412). `Intrinsic::AnyIsPromise(x)` (`x instanceof Promise`, and
   the promise member test of a union) borrows `x` of any type `T`: the table test for a dynamic
   `T`, else a constant (`true` for a promise type), with no conversion to a dynamic type.
+  With a literal `true` after a boxed variable of a type parameter it is `false` in the instantiations
+  where what the promise settles with is not of that type (sema `param_promise.rs`: the `return r` of
+  an `R` in an async function, #6259). Additive.
 - The table of `any_impl` for a concrete type is its type descriptor (velt_vir `lower/any.rs`).
   Besides the hidden slots of every interface table it holds, at slot 0, the `typeof` tag (an
   integer: 0 `undefined`, 1 `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7
@@ -2050,7 +2065,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `x ?? d`, `if (x)`, `typeof x`), test for one; a pattern on a `T | null` holding one sees the
   nothing (`None`), and `String(x)` writes `null`. `x || d` of such a type is `IsNullish(x) ? d :
   x`, and `x && y` the `AnyTo` of a `null` where `x` is one. An interface or a union holding a
-  view is tested the same way, and becomes the nothing of a `T | null` it is stored in; where a
+  view is tested the same way (the table of an interface value with one is that of a class that
+  implements the interface and may be a proxy, else one of its own without methods, velt_vir
+  `VtableKey::Nothing`), and becomes the nothing of a `T | null` it is stored in; where a
   narrowing reads the payload of such an option that has none, lowering makes the view again
   (`lower/view_options.rs`). Elsewhere `AnyTo` of a nothing to a
   type that can't hold one (`string`, numbers, a `struct`) stays the `TypeError`.
@@ -2199,6 +2216,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type read a tagged value through its traps (`JSON` as the `any` it converts to). The
   prelude's `proxyKeysOf`, `proxyHas`, `proxyHasOwnOf` and `proxyAny`, which sema calls behind
   `IsTypedProxy`, take such a value (not a proxy once in an `any`) as a plain one.
+  A program with views and no `new Proxy` (nor an array method of `Array.prototype` called through
+  `any`) compiles none of the code that runs traps: `new Proxy` in the program's own code is a
+  block that notes `noteStdUse("proxy")` before it, std's code that runs a trap is behind
+  `stdUsed("proxy")`, and the `Proxy` methods go to the object viewed (std/lang/proxy/view.velt).
 - Array views (#1485, velt_vir `lower/array_view.rs`, std/lang/hooks; additive): the
   array types that `AnyTo` targets in the program's own code (also as a union's array member),
   and the arrays their elements hold, are boxed *view types*. `AnyTo` to a view type of an `any`
@@ -2499,6 +2520,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   the field index of `x`'s `k`-th key (the absent declared fields after the present keys, the
   field count past the end). It also takes a class whose objects order their declared fields
   (a class's order record ranks any number of them, so it has no fixed nibble layout).
+- `Intrinsic::WorkerInstall(value)` (additive, #5224), `(owned T) -> T`, std only (velt/task
+  `installOnWorkers`): each worker gets its own copy of `value`, made with its isolate's copy of
+  module state. A boundary of its own for the ownership passes (`local_async`, `boundary`).
+
 - `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
   `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
   it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of

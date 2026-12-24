@@ -47,8 +47,8 @@ function f6(x: f32[], n: u32[], k: f32, @index i: u32): void {
 
 @gpu
 function f7(x: f32[], n: u32[], k: f32, @index i: u32): void {
-  const xs: f32[] = [k, k];
-  x[i] = xs[0];
+  // An array that is no variable's.
+  x[i] = [k, k][0];
 }
 
 @gpu

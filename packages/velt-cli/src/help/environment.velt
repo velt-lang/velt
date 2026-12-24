@@ -12,7 +12,7 @@ export const ENVIRONMENT: HelpRow[] = [
   ],
   [
     "VELT_REGISTRY_TOKEN",
-    "a registry token for every registry server, overriding `velt login` (for CI)",
+    "the token of the registry VELT_REGISTRY names, overriding `velt login` (for CI)",
   ],
   ["VELT_CA_FILE", "PEM file of extra CA certificates to trust for https:// registries"],
   [

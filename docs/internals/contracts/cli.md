@@ -36,7 +36,7 @@ velt search <text> [--json]
 velt login [<registry-url>] [--device | --token-stdin]
 velt logout [<registry-url>]
 velt yank <pkg>@<version> [--undo]
-velt owner list <pkg|@scope> | add <pkg|@scope> <user> | remove <pkg|@scope> <user>
+velt owner list <pkg> | add <pkg> <user> | remove <pkg> <user>
 velt fmt [<file|dir>...] [--check]
 velt lsp [--stdio]                     # language server (VS Code extension: editors/vscode)
 velt playground [--port <n>] [--host <addr>]   # browser playground (default 127.0.0.1:8090)
@@ -290,9 +290,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   package's registry (local, or remote: owners only). Resolution skips yanked versions unless
   `velt.lock.json` pins them; `add` without a version picks the newest stable version not yanked
   (the newest pre-release not yanked if there is no stable one).
-- `owner list|add|remove <pkg|@scope> [<user>]`: a package's owners on a registry
-  server, or with `@scope` (no `/name`) a scope's (`/api/v1/scopes/<scope>/owners`, registry-core
-  servers); `list` prints one per line on stdout; an error for a local registry.
+- `owner list|add|remove <pkg> [<user>]`: a package's owners on a registry
+  server; a name of one segment (`acme`) stands for its root, whose owners add packages under it
+  (`acme/…`); `list` prints one per line on stdout; an error for a local registry.
 - `add @scope/name[@<req>]`: the version's `@` is the one after the scope's.
 - `add <url> [--path <dir>]`: an `https://` (or `http://`) URL of a release archive (any other
   scheme is an error pointing at `git` dependencies). It downloads the archive once, writes a
@@ -330,8 +330,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   token. `logout` first revokes the stored token on the registry (`DELETE /api/v1/token` with it:
   2xx revoked, 401 already invalid, 404/405 a server that keeps it, which is a warning, as
   is a failed request), then removes the entry either way. Writes to a registry server
-  (`publish`, `yank`, `owner add|remove`) send `$VELT_REGISTRY_TOKEN` if set, else the token
-  stored for exactly that registry, else none. A token is never sent (nor stored) for a plain
+  (`publish`, `yank`, `owner add|remove`) send `$VELT_REGISTRY_TOKEN` when
+  `$VELT_REGISTRY` is that registry's URL, else the token stored for exactly that registry, else
+  none. The URL in a manifest never says where the variable's token goes: when it was held back and the
+  write is refused (401), the error says so. A token is never sent (nor stored) for a plain
   `http://` URL whose host is not loopback (a host part with `@`, `?`, `#` or `\` is never
   loopback); that is an error.
 - `search <text> [--json]`: `name  version  description` lines on stdout (columns
@@ -923,17 +925,19 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   links that file in place (with the cache on too: it is not copied into the cache). The
   statistics then say `velt: prebuilt hooks: <module>: object found (shipped)`.
 - `cache generator-host --out <dir>` (additive; for packaging a release, not in `velt help`):
-  builds the generator host of std's JSON generators from the std this `velt` finds, in a build
-  cache of its own (the user's is neither read nor written), and writes `<dir>/<host
-  triple>/<source key>/host` (`host.exe` on Windows) and its `manifest`, `<dir>` being a
-  toolchain's `lib/generate-host`; then `velt: wrote the generator host to <path>` on stderr.
-  No host built → `error: …`, exit 1. The manifest: `velt shipped generator host 1`, `compiler
-  <version line>`, `host <content hash of the executable>`, one `file <content hash> <path below
-  the std root, /-separated>` per std file the host's build read, and `end`. An installed `velt`
-  whose build cache has no host for a source of std's generators runs the toolchain's host of
-  that source when the manifest is whole, its version line is this `velt`'s, the executable
-  hashes as recorded and every listed file hashes as recorded; it is never copied into the
-  cache.
+  builds one generator host with all of std's generators (JSON's, `velt/db`'s, deep equality's)
+  from the std this `velt` finds, in a build cache of its own (the user's is neither read nor
+  written), and writes `<dir>/<host triple>/<source key>/host` (`host.exe` on Windows) and its
+  `manifest`, `<dir>` being a toolchain's `lib/generate-host`; then `velt: wrote the generator
+  host to <path>` on stderr. No host built → `error: …`, exit 1. The manifest: `velt shipped
+  generator host 2`, `compiler <version line>`, `host <content hash of the executable>`, one
+  `serves <generator module> <function>` per generated function std declares, one `file <content
+  hash> <path below the std root, /-separated>` per std file the host's build read, and `end`. An
+  installed `velt` whose build cache has no host of its own for the std generators a program needs
+  runs the toolchain's when the manifest is whole, it serves all of them, its version line is this
+  `velt`'s, the executable hashes as recorded and every listed file hashes as recorded; it is
+  never copied into the cache. One that does not run (this machine can't start it) is left for a
+  host the build cache builds, with a line under `-v`.
 - `cache std-snapshot --out <dir>` (additive; for packaging a release, not in `velt help`):
   parses every std file this `velt` finds (`*.test.velt` left out) and writes their sources and
   parses to `<dir>/std.snapshot`, `<dir>` being a toolchain's `lib/std-snapshot`, for this
@@ -1010,8 +1014,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   - `VELT_STD` (std root), `VELT_HOME` (default `~/.velt`), `VELT_SHARE` (the `share/velt`
     directory: the warm-up programs, `velt new`'s templates, the playground's page).
   - `VELT_REGISTRY` (an `http(s)://` URL or a directory; default the package's `registry`, else
-    https://registry.veltpm.com), `VELT_REGISTRY_TOKEN` (a token for every registry server,
-    overriding `velt login`; for CI), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
+    https://registry.veltpm.com), `VELT_REGISTRY_TOKEN` (the token of the registry server
+    `VELT_REGISTRY` names, overriding `velt login`; for CI), `VELT_DENY_DEFAULT_REGISTRY` (set: no
+    request goes to the public registry, however its URL is spelled; `.cargo/config.toml` sets it for
+    this repository's tests), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
     for `https://` registries).
   - `VELT_SUPPORT_LIB` (the archive programs link),
     `VELT_LINKER` (`bundled`, `system`, or a linker program).

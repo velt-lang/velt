@@ -11,7 +11,7 @@
 // the root's that disagree, or two others the root doesn't settle, are an error naming both.
 
 import { compareUtf8, Manifest } from "registry-core";
-import { realpathSync } from "velt/fs";
+import { sameDirectory } from "../files/real";
 import { Lockfile } from "../lock/lockfile";
 import { Locations } from "../registry/locations";
 import { Unreachable } from "../registry/unreachable";
@@ -167,15 +167,6 @@ async function resolution(asked: Asked[], provider: Provider): Promise<Resolutio
   inStd.sort(compareUtf8);
   const unused = inStd.filter((name: string): bool => provider.std.unused.has(name));
   return { rootDependencies, packages, yanked, warnings, overrides, inStd, unused };
-}
-
-/** Whether `a` and `b` are one directory. */
-export function sameDirectory(a: string, b: string): bool {
-  try {
-    return realpathSync(a) == realpathSync(b);
-  } catch (e) {
-    return false;
-  }
 }
 
 /** Where `source` is, for messages. */

@@ -61,7 +61,7 @@ impl FnLower<'_, '_> {
             }
         });
         match (res, err) {
-            (Some(r), Some(e)) => self.check_result(r, ty, e),
+            (Some(r), Some(e)) => self.check_awaited(r, ty, e),
             (Some(r), None) => self.owned_result(Some(r), ty),
             (None, _) => unit(),
         }
