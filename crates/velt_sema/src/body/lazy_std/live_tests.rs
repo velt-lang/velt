@@ -632,31 +632,3 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         assert_eq!(present & Construct::Cycles.bit(), 0, "{without}: {present:#x}");
     }
 }
-
-/// `JSON.stringify` of an `any` calls an object's own `toJSON` behind `stdUsed("ownToJSON")`: noted
-/// when a type of the program's declares a member `toJSON` that may be a function, or its code
-/// writes the text, not otherwise (#5873).
-#[test]
-fn own_to_json_is_noted_with_such_a_member_only() {
-    let noted = |src: &str| {
-        let names = after_check(src, || NOTED.with_borrow(Vec::clone));
-        names.iter().any(|n| n == super::OWN_TO_JSON)
-    };
-    let json = "const a: any = { v: 1 };\nconsole.log(JSON.stringify(a));\n";
-    for without in [
-        "",
-        "class C { toJSON(): string { return \"c\"; } }\nconsole.log(new C().toJSON());\n",
-        "console.log(JSON.stringify({ toJSON: 1 }));\n",
-        "console.log(\"toJson\");\n",
-    ] {
-        assert!(!noted(&format!("{without}{json}")), "noted: {without}");
-    }
-    for with in [
-        "console.log(JSON.stringify({ toJSON: (): number => 1 }));\n",
-        "const b: any = { toJSON(): string { return \"b\"; } };\nconsole.log(typeof b);\n",
-        "const r: Record<string, any> = {};\nr[\"toJSON\"] = 1;\n",
-        "class F { toJSON: (() => string) | null = null; }\nconsole.log(new F().toJSON === null);\n",
-    ] {
-        assert!(noted(&format!("{with}{json}")), "not noted: {with}");
-    }
-}

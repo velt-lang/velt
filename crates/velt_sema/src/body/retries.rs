@@ -7,7 +7,8 @@
 //! that takes must not reach further than it has to: an `f32` that becomes a number elsewhere
 //! prints other digits. So the checks go from the least to the most, each while errors are left:
 //! 1. with the literal types the errors ask for, and with the `f32`s read as numbers that they
-//!    ask for or come from;
+//!    ask for or come from; then also with a guard that narrows to several members narrowing to the
+//!    one it names, where an error that is left asks for that (`Ctx::note_one_member`);
 //! 2. with the `f32`s kept in the places whose values reach an error that is left ([`flow`]);
 //! 3. the same along the names of members;
 //! 4. for a value that reaches an error in a way the walk does not see: with every `f32` of the
@@ -16,6 +17,7 @@
 
 use velt_common::Span;
 
+use super::super::asked_guards;
 use super::super::number_reads::{self, keeps_f32s, ALL_KEEP_F32S};
 use super::Kept;
 use crate::ctx::Ctx;
@@ -29,6 +31,7 @@ mod flow;
 enum Step {
     #[default]
     Asked,
+    OneMember,
     Flow(Reach),
     All,
     AllAlone,
@@ -54,7 +57,7 @@ impl Retries {
         loop {
             match self.step {
                 Step::Asked => {
-                    self.step = Step::Flow(Reach::Variables);
+                    self.step = Step::OneMember;
                     self.asked = super::asked(cx);
                     self.numbers = number_reads::found(cx);
                     self.joined = number_reads::joined(cx);
@@ -65,6 +68,13 @@ impl Retries {
                         || !self.asked.guards.is_empty()
                         || !self.asked.left_out.is_empty();
                     if asked || !self.numbers.is_empty() {
+                        return Some(("round: kept literals", self.kept(&[])));
+                    }
+                }
+                Step::OneMember => {
+                    self.step = Step::Flow(Reach::Variables);
+                    if let Some(guards) = asked_guards::one_member(cx, &self.asked.guards) {
+                        self.asked.guards = guards;
                         return Some(("round: kept literals", self.kept(&[])));
                     }
                 }

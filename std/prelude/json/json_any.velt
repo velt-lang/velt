@@ -25,9 +25,7 @@ import {
 } from "velt/lang/intrinsics";
 import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonString } from "velt/encoding/json/append";
-import { jsonHookResult, jsonOwnResult, writeJsonAny } from "velt/encoding/json/any";
-import { mayOwnToJSON } from "velt/encoding/json/own_hook";
-import { typeOf } from "velt/reflect";
+import { jsonHookResult, writeJsonAny } from "velt/encoding/json/any";
 import { JSON_BIGINT, jsonFault, jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
 
 /**
@@ -154,7 +152,7 @@ function scan(v: any, path: u64[]): i64 {
   if (!container(kind)) {
     return PLAIN;
   }
-  if (hasToJson(info) || (stdUsed("ownToJSON") && mayOwnToJSON(typeOf(v)))) {
+  if (hasToJson(info)) {
     return OWN;
   }
   const id = identity(v);
@@ -198,12 +196,6 @@ function write(v: any, key: string, hooked: bool, path: u64[], state: Written): 
   }
   if (!container(kind)) {
     return stringify(v);
-  }
-  if (stdUsed("ownToJSON") && !hooked) {
-    const own = jsonOwnResult(v, typeOf(v), key);
-    if (own != null) {
-      return jsonFaulted() ? "" : write(own.value, key, true, path, state);
-    }
   }
   if (!hooked && hasToJson(info)) {
     // As `JSON.stringify` calls it: what the `toJSON()` throws is kept, and the walk stops.

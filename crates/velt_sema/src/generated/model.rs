@@ -75,7 +75,7 @@ pub struct ModelType {
     /// also its JSON text. For an `option`: what it holds when empty (`null`, `undefined` or
     /// `null | undefined`).
     pub literal: String,
-    /// The methods of a class that std's operations call by name (`toJSON`, `toString`,
+    /// The methods of a class (an interface: `toJSON`) that std's operations call by name (`toJSON`, `toString`,
     /// `[INSPECT]`), with their parameter count and result type, when callable as such.
     pub methods: Vec<ModelMethod>,
     /// Whether a value of the type may be a typed `Proxy` standing for it: a class or object
@@ -147,6 +147,9 @@ pub(crate) struct Builder {
     /// The program's key orders (`crate::key_order`), with how many noted orders and anonymous
     /// types they were merged from: merged again when generated code makes more.
     pub(super) key_orders: Option<(usize, crate::key_order::KeyOrders)>,
+    /// Has an object of the program a member `toJSON` that may be a function
+    /// ([`Self::hook_member`]), once asked, with how many definitions there were.
+    to_json: Option<(usize, bool)>,
     /// The types whose objects may have keys their type lacks.
     pub(super) keepers: Option<FxHashSet<DefId>>,
 }
@@ -159,6 +162,7 @@ impl Builder {
             tys: vec![],
             queue: vec![],
             key_orders: None,
+            to_json: None,
             keepers: None,
         }
     }
@@ -171,6 +175,29 @@ impl Builder {
             self.model.types[i] = self.describe(cx, t);
         }
         id
+    }
+
+    /// Has an object literal or a class of the program a member (no method) `toJSON` that may be a
+    /// function?
+    fn hook_member(&mut self, cx: &mut Ctx) -> bool {
+        let n = cx.info.len();
+        if let Some((_, found)) = self.to_json.filter(|&(at, found)| found || at == n) {
+            return found;
+        }
+        let tys: Vec<TyId> = (cx.info.iter())
+            .filter_map(|i| match i {
+                DefInfo::Adt(a) if !cx.scopes[a.module].is_std => Some(&a.fields),
+                _ => None,
+            })
+            .flatten()
+            .filter(|f| f.name == hooks::TO_JSON)
+            .map(|f| f.ty)
+            .collect();
+        let found = tys.into_iter().any(|t| may_be_fn(cx, t))
+            || (cx.literal_ifaces.iter().chain(&cx.literal_this_ifaces))
+                .any(|&d| declares_to_json(cx, d));
+        self.to_json = Some((n, found));
+        found
     }
 
     /// The sema type of model type `i`.
@@ -282,6 +309,15 @@ impl Builder {
                     m.at = Some(self.span(s));
                 }
                 m.args = args.iter().map(|t| self.id(*t)).collect();
+                // JavaScript calls a function `toJSON` that the object has, whatever type it is
+                // held as.
+                if cx.dynamic(t).is_none() && (declares_to_json(cx, d) || self.hook_member(cx)) {
+                    m.methods.push(ModelMethod {
+                        name: hooks::TO_JSON.to_string(),
+                        params: 0,
+                        ret: self.id(t),
+                    });
+                }
             }
             TyKind::Adt(d, args) if cx.cut_growing(d, &args) => m.kind = "opaque",
             TyKind::Adt(d, args) => self.adt(cx, d, &args, &mut m),
@@ -702,9 +738,14 @@ impl Model {
     }
 }
 
+/// Has interface `d` a method `toJSON`?
+fn declares_to_json(cx: &Ctx, d: DefId) -> bool {
+    (cx.iface(d)).is_some_and(|i| i.methods.iter().any(|m| m.name == hooks::TO_JSON))
+}
+
 /// May a value of type `t` be a function: is it one, or a nullable, a union or a type parameter
 /// that may be?
-pub(crate) fn may_be_fn(cx: &mut Ctx, t: TyId) -> bool {
+fn may_be_fn(cx: &mut Ctx, t: TyId) -> bool {
     let t = cx.ty.opt_payload(t).unwrap_or(t);
     match cx.ty.kind(t) {
         TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_) => true,
