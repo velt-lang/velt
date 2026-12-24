@@ -172,8 +172,10 @@ impl FnCx<'_, '_> {
             return None;
         }
         let same = (leaves[1..].iter()).map(|l| compare(leaves[0], l)).max()?;
-        match same {
-            Same::No => {
+        let differ =
+            same == Same::No || same == Same::Unknown && self.spreads_differ([then, els], facts);
+        match differ {
+            true => {
                 let written = |(e, facts): (_, &[Fact])| Written {
                     e: Cow::Borrowed(e),
                     facts: facts.to_vec(),
@@ -181,8 +183,20 @@ impl FnCx<'_, '_> {
                 let both = [then, els].into_iter().zip(facts).map(written).collect();
                 self.join_literals(both, span)
             }
-            _ => None,
+            false => None,
         }
+    }
+
+    /// Does either of the literals `es`, where the `facts` of each hold, have a field from a spread
+    /// that the other lacks?
+    fn spreads_differ(&mut self, es: [&ast::Expr; 2], facts: [&[Fact]; 2]) -> bool {
+        [(0, 1), (1, 0)].into_iter().any(|(e, other)| {
+            if !super::spread_lost::has_spread(es[e]) {
+                return false;
+            }
+            let t = self.scoped(facts[other], |s| s.remembered_type(es[other]));
+            t.is_some_and(|t| self.scoped(facts[e], |s| s.spread_lost(es[e], t)))
+        })
     }
 
     /// Adds the values `w` may be to `rest`: the branches of a conditional, each where its condition

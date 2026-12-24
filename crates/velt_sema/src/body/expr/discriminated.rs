@@ -389,15 +389,22 @@ impl FnCx<'_, '_> {
         if cands.len() == 1 && self.only_record_member(u).is_none() && dynamic.is_none() {
             return Ok(cands.pop());
         }
-        let names: Vec<&str> = props
-            .iter()
-            .filter_map(|p| match p {
+        // Those a spread gives too, which would be left out of a member without them (#6115).
+        let spread = self.spread_names(props);
+        let mut names: Vec<&str> = vec![];
+        for p in props {
+            match p {
                 ast::ObjectProp::KeyValue(k, _) | ast::ObjectProp::Shorthand(k) => {
-                    Some(k.name.as_str())
+                    names.push(&k.name)
                 }
-                ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => None,
-            })
-            .collect();
+                ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => {}
+            }
+        }
+        for n in &spread {
+            if !names.contains(&n.as_str()) {
+                names.push(n);
+            }
+        }
         let holders = self.holders(props, &cands, &names);
         let exact: Vec<TyId> = cands
             .into_iter()
@@ -434,7 +441,13 @@ impl FnCx<'_, '_> {
     /// number }`).
     fn holders(&mut self, props: &[ast::ObjectProp], cands: &[TyId], names: &[&str]) -> Vec<TyId> {
         // What a spread adds is not known here.
-        if names.len() != props.len() {
+        let named = |p: &ast::ObjectProp| {
+            matches!(
+                p,
+                ast::ObjectProp::KeyValue(..) | ast::ObjectProp::Shorthand(_)
+            )
+        };
+        if !props.iter().all(named) {
             return vec![];
         }
         let mut out = vec![];
