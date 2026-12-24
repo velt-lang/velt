@@ -53,6 +53,8 @@ pub(crate) struct Checked {
     pub type_args: Vec<TyId>,
     /// Where defaults that may throw are placed for an async callee (`async_defaults.rs`).
     pub guard: Option<super::async_defaults::Guard>,
+    /// The arguments with each spread of a known length replaced by its elements, if there was one.
+    pub expanded: Option<Vec<ast::Expr>>,
 }
 
 pub(crate) fn want_of(mode: PassMode) -> Want {
@@ -101,18 +103,14 @@ impl FnCx<'_, '_> {
         let c_fn = std::mem::take(&mut self.c_args);
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
         let signature_result = self.signature_result_hint.take();
+        let receiver = std::mem::take(&mut self.f32_receiver);
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
             .map_or_else(Vec::new, |(_, s)| s);
-        let expanded;
-        let args = match self.expand_spreads(c, args, span) {
-            Ok(Some(a)) => {
-                expanded = a;
-                &expanded[..]
-            }
-            Ok(None) => args,
-            Err(()) => return self.failed_call(c, &slots),
+        let Ok(expanded) = self.expand_spreads(c, args, span) else {
+            return self.failed_call(c, &slots);
         };
+        let args = expanded.as_deref().unwrap_or(args);
         let tupled = self.rest_param_tuple(c, args, &mut slots);
         let packed;
         let args = match tupled
@@ -122,7 +120,9 @@ impl FnCx<'_, '_> {
             Some((p, skip)) if !skip.is_empty() => {
                 // The call checked there is still the signature's call of its implementation.
                 self.signature_result_hint = signature_result;
-                return self.check_call_skipping(c, skip, slots, &p, exp, span);
+                let mut ck = self.check_call_skipping(c, skip, slots, &p, exp, span);
+                ck.expanded = expanded;
+                return ck;
             }
             Some((p, _)) => {
                 packed = p;
@@ -184,7 +184,9 @@ impl FnCx<'_, '_> {
         let args_before = self.cx.diags.len();
         self.cx.type_level.tuple_rest_miss = None;
         let flags = (collect, system, ret_core, c_fn);
-        let checked = self.args_in_rounds(c, &mut slots, &context, args, flags);
+        let checked = self.beside_f32s(&receiver, |s| {
+            s.args_in_rounds(c, &mut slots, &context, args, flags)
+        });
         self.null_ok.truncate(nulls);
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
@@ -221,6 +223,7 @@ impl FnCx<'_, '_> {
             .chain((c.params.iter().zip(&checked)).map(|(p, h)| (p.ty, h.ty, h.span)))
             .collect();
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
+        self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
         let mut hargs = vec![];
         let mut pre = guarded.then(|| self.f.tries.push(vec![])).map(|()| vec![]);
@@ -318,6 +321,31 @@ impl FnCx<'_, '_> {
             ret,
             type_args,
             guard,
+            expanded,
+        }
+    }
+
+    /// `pair(x, n)` of a `<T>(a: T, b: T)` and `[x].concat([n])`, `x` an `f32`, `n` a number: `T` is
+    /// a number (`number_reads`). `receiver`: what gives a method's receiver its `f32`s.
+    fn join_args(
+        &mut self,
+        c: &Callable,
+        type_args: &[TyId],
+        checked: &[hir::Expr],
+        receiver: &[Span],
+    ) {
+        if !type_args.iter().any(|&t| self.may_hold_f32(t)) {
+            return;
+        }
+        let mut places = vec![];
+        for (p, h) in c.params.iter().zip(checked) {
+            if super::iface_adapt::has_params(self.cx, p.ty) {
+                places.push(self.f32_places(h));
+            }
+        }
+        for (p, h) in c.params.iter().zip(checked) {
+            let target = self.cx.subst(p.ty, type_args);
+            self.join_passed(target, h.ty, receiver, &places);
         }
     }
 
@@ -344,6 +372,7 @@ impl FnCx<'_, '_> {
             ret,
             type_args,
             guard: None,
+            expanded: None,
         }
     }
 
@@ -478,8 +507,12 @@ impl FnCx<'_, '_> {
             self.class_arg_slots((i, args), c, slots, &given);
             // `{ handler: (rq: Ctx, n: number) => … }` for `Options<S, R>` (`object_arg_infer`).
             self.infer_from_object_members(&args[i], p.ty, slots);
+            let absent = self.infer_from_elements(&args[i], p.ty, slots);
             let mut known: Vec<Option<TyId>> =
                 slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            for k in absent {
+                known[k] = known[k].or(Some(self.cx.ty.never));
+            }
             // A parameter of a type parameter that keeps literal keys (`K extends keyof T`)
             // already fixed by an earlier key: this one adds to it (`"x" | "y"`), as in TS.
             let keys = self
@@ -516,7 +549,7 @@ impl FnCx<'_, '_> {
                 .unwrap_or(expected);
             let mode = self.callback_mode(&args[i]);
             let arrow = as_arrow(&args[i]);
-            let named = matches!(args[i].kind, ast::ExprKind::Ident(_));
+            let named = super::callback::is_name(&args[i]);
             // An arrow (or a function's adapter) passed to the JS API (also where `cmp | null` is
             // expected): what its parameters and result are in user code (`closure`,
             // `returns::returned`).
@@ -593,6 +626,7 @@ impl FnCx<'_, '_> {
             self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
             self.match_arg(p.ty, candidate, slots);
             self.any_arg_error_slot(p.ty, h.ty, slots);
+            self.f32_beside.extend(self.f32_places(&h));
             self.infer_from_generic(p.ty, given_ty, slots);
             self.never_element(p.ty, h.ty, slots);
             let explicit = |k: u32| given.get(k as usize).copied().unwrap_or(true);

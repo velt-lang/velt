@@ -54,6 +54,7 @@ impl FnCx<'_, '_> {
             self.cx.error(d);
         }
         self.mark_mutated(l, id.span);
+        self.mark_replaced(l);
         let ty = self.local_ty(l);
         Some(self.mk(H::Local(l, UseMode::BorrowMut), ty, id.span))
     }

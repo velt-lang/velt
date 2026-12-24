@@ -32,7 +32,7 @@ pub(crate) struct ReturnSite {
 
 #[derive(Default, Clone)]
 pub(crate) struct Returns {
-    values: Vec<Value>,
+    pub(super) values: Vec<Value>,
     /// `return null` / `return undefined` (typed once the result is known).
     nulls: Vec<Span>,
     /// Those of them that give `undefined`.
@@ -47,10 +47,12 @@ pub(crate) struct Returns {
 }
 
 #[derive(Clone)]
-struct Value {
+pub(super) struct Value {
     /// Widened type of the returned value (`"a"` → `string`).
-    ty: TyId,
+    pub(super) ty: TyId,
     span: Span,
+    /// It is an object literal (`expr::differing_objects`).
+    literal: bool,
 }
 
 /// Has inferring result types used up its stack budget (`Ctx::stack_budget`)? Each body checked
@@ -245,12 +247,14 @@ pub(crate) fn check_deferred(cx: &mut Ctx) {
 }
 
 impl FnCx<'_, '_> {
-    /// The value `e` returned from a body whose result type is `ret`. A callback of the JS API
-    /// returning a number (a comparator) may return an integer of any type: it converts. A
-    /// predicate of the JS API may return any value: it is tested for truthiness.
+    /// The value `e` returned from a body of result type `ret`. A comparator of the JS API may
+    /// return an integer of any type, which converts, and a predicate any value: its truthiness.
     pub(crate) fn returned(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
         if self.f.truthy_returns {
             return self.cond(e);
+        }
+        if self.f.truthy_any && ret == self.cx.ty.bool_ {
+            return self.trap_answer(e, ret);
         }
         if self.f.int_returns_number {
             // Its own type first: `x.n != y.n ? y.n - x.n : -1` with `n: i64` is an `i64`.
@@ -451,7 +455,7 @@ impl FnCx<'_, '_> {
                     .find(|t| *t != never)
             })
             .flatten()
-            .or(self.f.ret_shape);
+            .or_else(|| self.result_shape(e));
         // `return log.push(s)` gives nothing here.
         self.inferred_result(e);
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);
@@ -491,6 +495,7 @@ impl FnCx<'_, '_> {
         self.f.returns.values.push(Value {
             ty: wide,
             span: h.span,
+            literal: super::expr::is_object_literal(e),
         });
         Some(h)
     }
@@ -612,6 +617,9 @@ impl FnCx<'_, '_> {
         let span = r.nulls.first().or(r.values.first().map(|v| &v.span));
         let span = span.copied().unwrap_or(block.span);
         let core = self.common_type(&tys, span);
+        if r.values.iter().all(|v| v.literal || v.ty == never) {
+            self.cx.returns_literals(core);
+        }
         if r.nulls.is_empty() || core == error {
             return core;
         }
@@ -677,37 +685,6 @@ impl FnCx<'_, '_> {
             }
         }
         false
-    }
-
-    /// A function declared to return `never` must not reach its end, as in TypeScript
-    /// (TS2534): its callers take it as never returning, so a reachable end would return where
-    /// nothing follows. Reports it; whether it did.
-    pub(super) fn never_end_reachable(
-        &mut self,
-        name: &str,
-        ret: TyId,
-        span: Span,
-        block: &hir::Block,
-    ) -> bool {
-        // An `async` one too (`Promise<never>`, `ret` its value type): awaited, it is taken as
-        // never settling, so code after the `await` is unreachable (#4357). As in TypeScript, an
-        // `await` of another never-settling promise doesn't end the body (#4382).
-        let reachable = ret == self.cx.ty.never
-            && self.f.yield_ty.is_none()
-            && !crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals);
-        if reachable {
-            let short = name.rsplit("::").next().unwrap_or(name);
-            self.cx.error(
-                Diagnostic::error(
-                    format!(
-                        "function `{short}` returns `never`, so it cannot have a reachable end point"
-                    ),
-                    span,
-                )
-                .with_note("throw, loop forever or call a `never` function on every path"),
-            );
-        }
-        reachable
     }
 }
 

@@ -108,7 +108,7 @@ impl FnCx<'_, '_> {
     /// Union value `h` → union `exp` (`targets`): every member `h` can hold is a member of
     /// `exp` or converts to one (a literal to its base, a subclass to its base class, ...).
     fn retag(&mut self, h: hir::Expr, exp: TyId, targets: &[TyId]) -> Result<hir::Expr, hir::Expr> {
-        let live = self.narrowed_variants(&h);
+        let live = self.typed_variants(&h);
         self.retag_in(h, exp, targets, live)
     }
 
@@ -214,7 +214,7 @@ impl FnCx<'_, '_> {
         exp: TyId,
         f: &mut dyn FnMut(&mut Self, hir::Expr) -> Option<hir::Expr>,
     ) -> Result<hir::Expr, hir::Expr> {
-        let live = self.narrowed_variants(&h);
+        let live = self.typed_variants(&h);
         self.map_members_in(h, exp, live, f)
     }
 
@@ -406,9 +406,11 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The variants a (narrowed) union local read `h` can hold, if narrowed.
+    /// The variants a (narrowed) union local read `h` can hold, if narrowed. A checked copy read as
+    /// it is may hold any: what it was copied from may have changed since the test.
     pub(super) fn narrowed_variants(&self, h: &hir::Expr) -> Option<Vec<u32>> {
         match &h.kind {
+            H::Local(l, _) if self.is_checked_copy(*l) => None,
             H::Local(l, _) => self.allowed_members(*l),
             H::UnwrapSome(base, _) => self.narrowed_variants(base),
             _ => None,

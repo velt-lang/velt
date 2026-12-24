@@ -34,6 +34,7 @@ results of the suites at this level and the lessons from past optimization work;
 | `async/`, `iter/`, `timers/` | async functions, generators and channels, timer precision | [RESULTS](RESULTS.md#async-benchasync) |
 | `json/` | JSON parse and stringify, and the canada / citm / twitter corpora | [RESULTS](RESULTS.md#json-benchjson) |
 | `stdport/` | standard-library components against the Rust crate for the same job | [README](stdport/README.md) |
+| `math_f32/` | `Math` functions of `f32`s: loops over an `f32[]` against C, two compilers (`loops.sh`), and every `f32` through each against the `number` function rounded (`exhaustive.velt`) | the files' headers |
 | `structs/` | the `struct` value type against classes, flat arrays and Rust | [README](structs/README.md) |
 | `strings_utf16/` | non-ASCII string workloads against Node | [README](strings_utf16/README.md) |
 | `shared/` | `shared<T>` reads, `RwLock` against `Mutex` | [README](shared/README.md) |

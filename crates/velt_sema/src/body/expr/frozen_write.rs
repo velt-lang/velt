@@ -31,6 +31,10 @@ impl FnCx<'_, '_> {
             return;
         }
         if !is_plain_path(object) {
+            // Not a type the program freezes itself: as without a mark (`Ctx::frozen_peer`).
+            if self.cx.frozen_peer(t) {
+                return;
+            }
             let shown = self.cx.display(t);
             self.cx.error(
                 Diagnostic::error(
@@ -44,6 +48,7 @@ impl FnCx<'_, '_> {
         // The module of the errors, which no program loads by default (`ON_DEMAND_MODULES`).
         self.cx
             .demand_std(velt_common::std_module!(lang_hooks_frozen));
+        self.cx.frozen_through_proxy(span);
         let bool_ = self.cx.ty.bool_;
         let x = self.expr(object, None, Want::Borrow);
         let cond = self.intrinsic(Intrinsic::IsFrozen, vec![x], bool_, span);
@@ -153,7 +158,7 @@ impl FnCx<'_, '_> {
         };
         let (vty, vspan) = (value.ty, value.span);
         // A variable moved into the temporary would keep the `try` around the write from being
-        // plain (`catch_any::plain_try`), and its `catch` from taking the write's `TypeError`:
+        // plain (`plain_try`), and its `catch` from taking the write's `TypeError`:
         // in a `try` with a `catch`, the value is shared instead, as a dynamic one is
         // (`shares_in_catch`).
         let value = match value.kind {

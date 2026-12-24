@@ -216,6 +216,11 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `&&` and `||` itself (`const_cond`): an `if` lowers only the branch taken and `&&` / `||` only
   the operand that decides, so the code of an instantiation for which the test is false is the
   code without it (std/prelude/map.velt: a `Map` whose `V` excludes null keeps its VIR).
+- `x!` of a `T | undefined` (or `| null`) of a type parameter `T` asks
+  `HoldsNull(T) || HoldsDynamic(T) && MayHoldPrimitive(T)`, a constant per instantiation: where it
+  is true (`U | undefined`, `unknown`, `any`) a missing value is `T`'s own nothing, else a stop. The
+  match is that of any other `x!`, with the constant in its last arm and in the guards of the arms
+  it adds (`param_present.rs`, #5862).
 - `Intrinsic::IsExactClass` (`isExactClass(value)`, std only, `value` of a class type `T`): is
   the object of `T` itself, not of a class that extends it? When no class of the program extends
   `T` it is a constant `true`, taken like `HoldsNull` (`const_cond`; the value is not evaluated),
@@ -359,12 +364,16 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   <yield-gen@N> = src (or GeneratorEmbed(src)); If { cond: GeneratorResume(<yield-gen@N>),
   then: [While { cond: YieldDelegate(<yield-gen@N>), body: [] }] } }`. Over a generator
   (a direct call, or a `Generator` value, which the loop holds as `GeneratorEmbed` holds a
-  call), the loop is wrapped in `Try { body, finally: [If { cond: GeneratorReturn(g) == 1,
-  then: [Return(None)] }] }`: closing the outer generator there closes `g` first and returns
-  where a `return` in `g`'s `finally` ended that close (`return(v)` through `any` then gives
-  `undefined`, as JavaScript's `yield*` passes on the delegate's result). Only in a program
-  that calls `return` through `any` (`Program::any_call_names`): elsewhere the loop is as above
-  (sema `delegate_close.rs` undoes the wrapper once every body is checked). With
+  call), the loop is wrapped in `Try { body, finally: [If { cond: GeneratorClosing(), then: [If {
+  cond: GeneratorReturn(g) == 1, then: [Return(None)] }] }] }`: closing the outer generator there
+  closes `g` first and returns where a `return` in `g`'s `finally` ended that close (`return(v)`
+  through `any` then gives `undefined`, as JavaScript's `yield*` passes on the delegate's
+  result). `g` may be held elsewhere: a drop of the outer generator closes it only with its last
+  reference. The wrapper stays in a program that calls `return` through `any`
+  (`Program::any_call_names`) or that has a `yield*` of a generator that is no direct call
+  (`Program::closes_delegates`): elsewhere the loop is as above (sema `delegate_close.rs` undoes
+  the wrapper once every body is checked). In a program with `closes_delegates`, leaving a loop
+  over an embedded generator closes it as `return()` does, not as a drop. With
   `Program::generator_throw`, a `Yield` or `yield*` inside a `try` with a `catch` may throw an
   `any` (what `throw()` passes in), and the catch types include it. No
   `finally` block of a generator contains a `Yield`, can throw, or contains a `Break` /
@@ -403,7 +412,8 @@ docs/internals/design/iteration.md §4)
 - The `AsyncGenerator` class's methods use `Intrinsic::AsyncGeneratorResume` (type
   `Promise<bool, E>`; only as the operand of `Await`, which rejects with `E`),
   `AsyncGeneratorValue` (`T`), `AsyncGeneratorReturn` (`Promise<void>`, or `Promise<bool>`:
-  true when a `return` in a `finally` ended the close; only under `Await`: the awaited close) and `AsyncGeneratorDispose` (the close without awaiting), each taking the
+  true when a `return` in a `finally` ended the close; only under `Await`: the awaited close) and `AsyncGeneratorDispose` (the close without awaiting, for its
+  drop: a body whose cleanup would `await` is cancelled, drops only), each taking the
   `AsyncGenerator<T, E>` operand `BorrowMut`.
 - `for await` has no HIR form of its own: over an async iterable sema emits the `for...of`
   protocol block with `Await(next())` and, in the `finally`, `Await(return())`. Over a direct
@@ -586,10 +596,10 @@ to another `() => R2` keeps a rest wrapper one, of `(...args) => o(...args)`. Th
 slot of a function type calls a rest wrapper's function, or a rest entry, with every argument
 too. A program that makes a rest wrapper (or a closure with a rest entry) and tests for one gives
 rest wrappers the wrapper bit and header below with kind 2 (followed as kind 0 is), hidden
-wrappers kind 4 (followed as kind 0 is) with the entry's code after the wrapped value (`{ code, 0
+wrappers kind 4 (followed as kind 0 is; 5 for one of an `any`, followed as kind 1 is) with the entry's code after the wrapped value (`{ code, 0
 }`), and hidden arrows (and method values) kind 3 with the entry's code where a wrapper holds the
 wrapped value and their captures after it (a root for `===`), whether or not it compares function
-values; `RestOf` of a closure with an entry is `{ entry code, its environment }`. In any other
+values; `RestOf` of a closure with an entry is `{ entry code, its environment }`, the bit kept. In any other
 program no value is one, and lowering keeps only the `else` branch.
 
 In JavaScript the converted function is the same object, so a program comparing function values
@@ -702,6 +712,20 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   narrowed `UnwrapVariant` read of such a union as not supported. Only the families an earlier
   round of checking made views of get `<view>` arms: a round that makes a view of another family
   is checked again with it, so a program that makes no view has no `<view>` variants or arms.
+- An `any` converted to such a union (`x as U`, #5840; also in an array, an option or an object
+  type's field) makes a view too when an object literal the program holds as an `any` has the
+  members the view interface requires, by name (`Ctx::union_view_from_any`): the discriminant may
+  change after the conversion. Such a view needs no shared interface, only methods alike in every
+  member (its interface then extends a `Pick` of them), and the object needs the fields of one
+  member: another member's field it lacks is a `TypeError` when read. The members' interface
+  fields that can be written are writable in it, so that it converts to that interface.
+- Lowering tries `<view>` before the members. Of a union with two or more members told apart by
+  literal fields, a member takes a class instance, or an object whose own fields of those names are
+  of literal types (`Glue::AnyIfaceMember`), and no other object: one that may change is the view or
+  a `TypeError`, never one member for good.
+- A program that doesn't compile with views made from an `any` (a use with no `<view>` arm, a write
+  to a field) is checked again without them (`Ctx::without_views_from_any`): such an object is
+  refused where it converts.
 
 ## switch
 - No HIR statement: sema desugars `switch` (`hir/mod.rs`, sema `body/switch`) into
@@ -1569,6 +1593,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to `U` (boxed); `[]` gives an empty array. The value is evaluated once, where it is written
   among the arguments. An instantiation whose value is neither, or whose element type holds a
   lock (a dynamic value is read without the lock), is a diagnostic at the spread.
+- `f(x, ...args)` of a function value `f: (x: X, ...args: A) => R` in a generic body, with
+  `args` of type `A` itself (#943, additive): a `Call` of `Callee::Indirect(f)` with one argument
+  per parameter of `f`'s type as written, the last one `args`, of type `A`, borrowed. `f`'s type
+  is a `FnPtr` with `rest: true` whose last parameter is the `Param`. Where `A` is an array it is
+  the function's rest array. Where `A` is a tuple the instance's function type has its elements
+  as fixed parameters (`TyKind::FnPtr::rest`), and lowering (velt_vir
+  `lower/rest_tuple_args.rs`) passes them as those: in order, Copy values by value, others by
+  pointer into `args`; `[]` passes nothing. `args` is evaluated once, where it is written. Sema
+  takes only a spread of an `A` for such a rest, as TypeScript does (TS2345).
 
 ## Interface intersections and upcasts (#350)
 
@@ -2004,7 +2037,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   traps throw Node's `TypeError`, one per nothing. `IsNull`, `IsNullish` and `Truthy` of a class
   or object type, which sema makes where it would otherwise give a constant (`x === null`,
   `x ?? d`, `if (x)`, `typeof x`), test for one; a pattern on a `T | null` holding one sees the
-  nothing (`None`), and `String(x)` writes `null`. Elsewhere `AnyTo` of a nothing to a
+  nothing (`None`), and `String(x)` writes `null`. `x || d` of such a type is `IsNullish(x) ? d :
+  x`, and `x && y` the `AnyTo` of a `null` where `x` is one. An interface or a union holding a
+  view is tested the same way, and becomes the nothing of a `T | null` it is stored in; where a
+  narrowing reads the payload of such an option that has none, lowering makes the view again
+  (`lower/view_options.rs`). Elsewhere `AnyTo` of a nothing to a
   type that can't hold one (`string`, numbers, a `struct`) stays the `TypeError`.
 - Proxy and Reflect (#823): the `Proxy` class (std/lang/proxy/index.velt; `#target: any`, `#handler:
   ProxyHandler<any>`) and `Reflect` (static methods), globals that a program loads when a module
@@ -2231,9 +2268,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   for the method. `JSON.stringify` reads a view of a proxy, or a proxy held as `any`, as
   it writes it, keeps the first error a trap throws and runs no trap after it
   (std/encoding/json/generate/entries.velt, std/lang/hooks/proxy_json.velt); the calling function
-  throws that error, as any other operation's (`json_trap_src`). Node's own `TypeError`s, for a
-  `set` or `deleteProperty` trap that answers `false` too, stay faults: only a `catch` of the
-  function that holds the operation takes one. In glue and in std's code given a record (printing one, say) a trap's error still
+  throws that error, as any other operation's (`json_trap_src`). Node's own `TypeError`s stay
+  faults: only a `catch` of the function that holds the operation takes one. That of a write or a
+  delete whose `set` or `deleteProperty` trap answers `false` is an error the function throws too,
+  in a program with such a trap that may answer something else than `true` (#5474, velt_sema
+  `body/expr/proxy_refusals.rs`). In glue and in std's code given a record (printing one, say) a trap's error still
   ends the process, as does what a getter of a source that is no proxy throws in any view operation.
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
@@ -2618,6 +2657,12 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   `GeneratorResume(g)` returned true): yield `g`'s value; then resume `g` the way this generator is
   resumed (`next(value)` passes the value on, `throw(e)` throws `e` into `g` and, if `g` did not
   catch it, at the `yield*`, closing closes `g`). True when `g` yielded again.
+- `GeneratorDispose`: std only: `GeneratorReturn` for a drop, where `GeneratorClosing` is false.
+- `GeneratorClosing`: std only: `generatorClosing(): bool` — in a `finally` of a generator: true where
+  it runs because `return()` closes the generator, false where the generator is dropped, ended or
+  threw. For a generator that passes on another's values, which may be held elsewhere: `return()`
+  closes that one too, a drop doesn't. Also the condition of an `if` that is the body's first
+  statement, which an explicit close then runs for a generator that has not started.
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if

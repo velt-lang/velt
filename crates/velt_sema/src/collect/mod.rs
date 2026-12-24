@@ -53,6 +53,7 @@ mod lookup;
 mod narrow_overrides;
 mod nested;
 mod operators;
+pub(crate) mod optional_members;
 mod program_slots;
 mod readonly_sigs;
 pub(crate) mod ret_infer;
@@ -73,7 +74,7 @@ pub(crate) use exports::export_of;
 pub(crate) use generator_sig::expr_result_args;
 pub(crate) use lookup::{lookup_method, Found};
 pub(crate) use nested::NestedItem;
-pub(crate) use shapes::self_type;
+pub(crate) use shapes::{is_string_enum, self_type};
 
 /// The def allocated for each module-level and nested item.
 pub(crate) type ItemDefs = Vec<DefId>;
@@ -165,6 +166,7 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     iterable::extension_impls(cx, from.extensions);
     covariant::finish(cx, pending);
     operators::check(cx, from);
+    crate::throws::slot_generators::share(cx, from.defs);
 }
 
 /// Collect std modules `ms`, added to the check once its bodies are being reached

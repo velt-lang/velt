@@ -597,7 +597,7 @@ impl FnCx<'_, '_> {
 
     /// `AnyTo` the type `t` of the owned `h`: where a number is kept or stops (`Frame::keep_ints`)
     /// and `t` is an integer type, with the literal `true`.
-    fn any_to_kept(&mut self, h: hir::Expr, t: TyId, span: Span) -> hir::Expr {
+    pub(super) fn any_to_kept(&mut self, h: hir::Expr, t: TyId, span: Span) -> hir::Expr {
         let mut args = vec![h];
         if self.f.keep_ints && self.integer_or_null(t) {
             let b = self.cx.ty.bool_;

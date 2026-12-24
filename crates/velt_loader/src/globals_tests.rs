@@ -183,6 +183,8 @@ fn std_modules(main: &str, prefixes: &[&str]) -> Vec<String> {
     let root = t.write("p/main.velt", main);
     let opts = LoadOptions {
         std_root: Some(std),
+        // As `velt build` loads: the modules the check demands are not among them.
+        demand_std: true,
         ..Default::default()
     };
     let (l, diags, _) = load(&root, opts);

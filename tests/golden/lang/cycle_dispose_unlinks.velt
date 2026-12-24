@@ -1,0 +1,100 @@
+// check: no leaks
+// A dispose of cyclic garbage may change that garbage: unlink its object from a ring (which raises
+// a neighbour's count, with every reference still inside), attach a new object that refers back,
+// or allocate a cycle of its own. The references are counted again after the disposes ran, so each
+// object is disposed of once and freed. Node runs no dispose for garbage: there is no Node twin.
+let disposed = 0;
+
+class Ring {
+  next: Ring;
+  prev: Ring;
+
+  constructor() {
+    this.next = this;
+    this.prev = this;
+  }
+
+  add(r: Ring): void {
+    r.next = this.next;
+    r.prev = this;
+    this.next.prev = r;
+    this.next = r;
+  }
+
+  [Symbol.dispose](): void {
+    disposed++;
+    this.next.prev = this.prev;
+    this.prev.next = this.next;
+  }
+}
+
+function ring(): void {
+  const head = new Ring();
+  for (let i = 0; i < 4; i++) {
+    head.add(new Ring());
+  }
+}
+
+class Note {
+  of: Doc | null = null;
+  text = "note";
+}
+
+class Doc {
+  other: Doc | null = null;
+  note: Note | null = null;
+
+  [Symbol.dispose](): void {
+    disposed++;
+    const n = new Note();
+    n.of = this.other;
+    this.note = n;
+  }
+}
+
+function docs(): void {
+  const a = new Doc();
+  const b = new Doc();
+  a.other = b;
+  b.other = a;
+}
+
+class Tail {
+  me: Tail | null = null;
+
+  [Symbol.dispose](): void {
+    disposed++;
+  }
+}
+
+class Late {
+  other: Late | null = null;
+  tail: Tail | null = null;
+
+  // The new cycle is garbage with its owner: its dispose runs too.
+  [Symbol.dispose](): void {
+    disposed++;
+    const t = new Tail();
+    t.me = t;
+    this.tail = t;
+  }
+}
+
+function late(): void {
+  const a = new Late();
+  const b = new Late();
+  a.other = b;
+  b.other = a;
+}
+
+function run(name: string, times: number, one: () => void): void {
+  disposed = 0;
+  for (let i = 0; i < times; i++) {
+    one();
+  }
+  console.log(name, disposed > 0);
+}
+
+run("rings", 3000, ring);
+run("docs", 6000, docs);
+run("late", 6000, late);

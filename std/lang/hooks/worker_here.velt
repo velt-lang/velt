@@ -1,0 +1,30 @@
+// velt/lang/hooks (internal): which worker of the executor in Velt this thread is, and the words of
+// a worker's and a task's block that code outside the executor reads: the cycle collector's owner
+// (cycles_owner_sched.velt). A module of its own, which imports nothing of the executor, so a
+// program with the collector that runs nothing on the executor loads none of it
+// (crates/veltc/tests/std_scheduler_demand.rs): its thread is no worker, and `here` is 0.
+// sched_task.velt has the rest of both blocks and exports these with it.
+
+import { inline } from "velt/lang/intrinsics";
+
+/** This thread's worker block (0: not a worker), which the executor sets as it starts a worker. */
+export const WORKER = new ThreadLocal<u64>(0);
+
+/** In a worker's block: the task it runs (0: none). */
+export const E_CURRENT: usize = 40;
+
+/**
+ * In a task's block: its tracked set of the cycle collector (cycles_roots.velt; 0: none, made by
+ * the first object that joins it), so it moves with the task when another worker takes it; and,
+ * read only while a set is there, the collector's function a task's end calls with the task
+ * (sched_cycles.velt). The executor reads no fact of the collector: its object is prebuilt
+ * for every program, and calls it through this word, never linking it.
+ */
+export const T_CYCLES: usize = 224;
+export const T_CYCLES_END: usize = 232;
+
+/** This thread's worker block, 0 off the workers. */
+@inline("always")
+export function here(): usize {
+  return WORKER.get() as usize;
+}

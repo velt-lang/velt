@@ -13,12 +13,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 // Counted with a plain load and store, not an atomic add: the expression count is taken once per
 // expression checked, where a locked add would cost more than the rest of the bookkeeping. Checks
-// running at the same time may lose counts; the scaling tests run one check at a time.
+// running at the same time may lose counts; the scaling tests run one check at a time. The move
+// check runs a program's functions at the same time (par.rs), so its two counts add atomically
+// (`add_shared`): they are few, once per pass over a loop or branch.
 static TYPE_SEARCH: AtomicU64 = AtomicU64::new(0);
 static CLOSURE_CHECKS: AtomicU64 = AtomicU64::new(0);
 static EXPR_CHECKS: AtomicU64 = AtomicU64::new(0);
 static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
+static MISSED_CATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
 static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
 static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -34,6 +37,11 @@ fn add(counter: &AtomicU64, n: u64) {
     counter.store(counter.load(Ordering::Relaxed) + n, Ordering::Relaxed);
 }
 
+/// As [`add`], for work that threads of one check do at the same time: none is lost.
+fn add_shared(counter: &AtomicU64, n: u64) {
+    counter.fetch_add(n, Ordering::Relaxed);
+}
+
 /// Adds `n` types looked at by a type search.
 pub(crate) fn add_type_search(n: u64) {
     add(&TYPE_SEARCH, n);
@@ -43,6 +51,11 @@ pub(crate) fn add_type_search(n: u64) {
 /// function types, or the real one).
 pub(crate) fn add_closure_check() {
     add(&CLOSURE_CHECKS, 1);
+}
+
+/// Counts one function looked at for the `catch` a warning names (`throws::any_missed`).
+pub(crate) fn add_missed_catch_step() {
+    add(&MISSED_CATCH_STEPS, 1);
 }
 
 /// Counts one check of an expression (trials included).
@@ -85,12 +98,12 @@ pub(crate) fn add_local_closure_steps(n: u64) {
 
 /// Adds `n` entries of the move check's state that a pass over a loop started from (`moves`).
 pub(crate) fn add_move_loop_state(n: u64) {
-    add(&MOVE_LOOP_STATE, n);
+    add_shared(&MOVE_LOOP_STATE, n);
 }
 
 /// Adds `n` entries of the move check's state copied for a branch (`moves`).
 pub(crate) fn add_move_branch_state(n: u64) {
-    add(&MOVE_BRANCH_STATE, n);
+    add_shared(&MOVE_BRANCH_STATE, n);
 }
 
 /// Adds `n` locals of a function copied to undo a trial (`FnCx::trial_frames`).
@@ -119,6 +132,9 @@ pub struct CheckWork {
     pub type_search: u64,
     /// Arrow functions checked, trials included.
     pub closure_checks: u64,
+    /// Functions looked at for the `catch` that misses errors of calls through `any`
+    /// (`throws::any_missed`).
+    pub missed_catch_steps: u64,
     /// Expressions checked, trials included.
     pub expr_checks: u64,
     /// Functions made for literals held as `any` to be the interfaces cast to
@@ -157,6 +173,7 @@ pub fn check_work() -> CheckWork {
     CheckWork {
         type_search: TYPE_SEARCH.load(Ordering::Relaxed),
         closure_checks: CLOSURE_CHECKS.load(Ordering::Relaxed),
+        missed_catch_steps: MISSED_CATCH_STEPS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
         literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
@@ -169,5 +186,30 @@ pub fn check_work() -> CheckWork {
         trial_locals: TRIAL_LOCALS.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
         guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The threads of one move check lose no counts: a scaling test that compares two of them
+    /// failed by chance when they did.
+    #[test]
+    fn threads_counting_at_once_lose_nothing() {
+        const EACH: u64 = 100_000;
+        let start = super::check_work();
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..EACH {
+                        super::add_move_loop_state(1);
+                        super::add_move_branch_state(1);
+                    }
+                });
+            }
+        });
+        // Other tests of this process may count too.
+        let end = super::check_work();
+        assert!(end.move_loop_state - start.move_loop_state >= 4 * EACH);
+        assert!(end.move_branch_state - start.move_branch_state >= 4 * EACH);
     }
 }

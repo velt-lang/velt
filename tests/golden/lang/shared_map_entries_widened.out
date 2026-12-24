@@ -1,0 +1,30 @@
+a a string that is long enough for the heap 1 43
+b undefined 0
+a string that is long enough for the heap 1 43 a string that is long enough for the heap 1 43
+undefined 0 undefined 0
+a string that is long enough for the heap 2 43 1
+undefined 0 2
+1 a string that is long enough for the heap 3 43
+1 undefined 0
+a string that is long enough for the heap 4
+undefined
+a a string that is long enough for the heap 5
+b a string that is long enough for the heap 6
+c undefined
+a a string that is long enough for the heap 1 43
+b undefined 0
+a string that is long enough for the heap 1 43 a string that is long enough for the heap 1 43
+undefined 0 undefined 0
+a string that is long enough for the heap 2 43 1
+undefined 0 2
+1 a string that is long enough for the heap 3 43
+1 undefined 0
+a string that is long enough for the heap 4
+undefined
+a a string that is long enough for the heap 5
+b a string that is long enough for the heap 6
+c undefined
+a string that is long enough for the heap 3 43
+undefined 0
+aa string that is long enough for the heap 1 43;bundefined 0;
+aa string that is long enough for the heap 1 43;bundefined 0;

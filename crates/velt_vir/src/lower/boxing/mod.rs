@@ -11,9 +11,12 @@
 mod cycles;
 mod cycles_keys;
 mod cycles_lint;
+mod cycles_parts;
 mod cycles_scc;
 mod cycles_sites;
+mod cycles_walked;
 mod dyn_to_any;
+mod fields;
 mod kinds;
 mod locks;
 mod module_reach;
@@ -626,7 +629,18 @@ impl Cx<'_> {
                 self.close_weak(&mut next);
                 self.close_locks(&mut next);
                 if self.cycle_facts {
-                    next.cycles = cycles::ClosedCycles(Some(self.cycle_analysis(false).0));
+                    // Over the counted types this pass closed, not those it started from: the
+                    // cycle set of a cold build's first pass is then the program's, and the code
+                    // that reads it (`Cx::tracked_class`) costs no pass of its own.
+                    let started = std::mem::replace(&mut self.boxing, next);
+                    let (cycles, _, disposed) = self.cycle_analysis(false);
+                    next = std::mem::replace(&mut self.boxing, started);
+                    work.extend(disposed.into_iter().filter(|t| !seen.contains(t)));
+                    if !work.is_empty() {
+                        continue;
+                    }
+                    next.cycles = cycles::ClosedCycles(Some(cycles));
+                    return next;
                 }
                 return next;
             }
