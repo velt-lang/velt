@@ -3,6 +3,7 @@
 //! that writes to a buffer, or a part evaluated only sometimes that holds a call, is a statement
 //! before them ([`super::build`]), so a printer never has to think of the order of evaluation.
 
+use rustc_hash::FxHashMap;
 use velt_common::Span;
 
 use crate::hir::DefId;
@@ -13,6 +14,7 @@ pub(crate) enum Ty {
     I32,
     U32,
     Bool,
+    Struct(StructId),
 }
 
 impl Ty {
@@ -40,6 +42,9 @@ impl Lit {
     }
 }
 
+/// Index into [`Program::structs`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct StructId(pub usize);
 /// Index into [`Program::consts`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ConstId(pub usize);
@@ -149,9 +154,13 @@ pub(crate) enum Expr {
     Convert(Ty, Box<Expr>),
     /// The bits of `value` as another type: an `F32`'s as a `U32`, and back.
     Bits(Ty, Box<Expr>),
-    /// `cond ? then : els`, neither holding a call: both may be evaluated.
+    /// `cond ? then : els`, no structs, neither holding a call: both may be evaluated.
     Select(Box<[Expr; 3]>),
     Builtin(Builtin, Vec<Expr>),
+    /// A struct with these values of its fields, in their order.
+    Make(StructId, Vec<Expr>),
+    /// A field of a value of the struct, by its place.
+    Field(Box<Expr>, StructId, u32),
     /// A call of a function that writes nothing.
     Call(FuncId, Vec<Expr>),
 }
@@ -162,12 +171,14 @@ impl Expr {
     pub(crate) fn has_call(&self) -> bool {
         match self {
             Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) | Expr::Len(_) => false,
-            Expr::Elem(_, x) | Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => {
-                x.has_call()
-            }
+            Expr::Elem(_, x)
+            | Expr::Unary(_, x)
+            | Expr::Convert(_, x)
+            | Expr::Bits(_, x)
+            | Expr::Field(x, ..) => x.has_call(),
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
-            Expr::Builtin(_, xs) => xs.iter().any(Expr::has_call),
+            Expr::Builtin(_, xs) | Expr::Make(_, xs) => xs.iter().any(Expr::has_call),
             Expr::Call(..) => true,
         }
     }
@@ -246,6 +257,15 @@ pub(crate) struct Var {
     pub mutable: bool,
 }
 
+/// A `struct` of the program with its type arguments put in.
+#[derive(Clone, Debug)]
+pub(crate) struct Struct {
+    pub name: String,
+    /// Their names in Velt and their types; never none.
+    pub fields: Vec<(String, Ty)>,
+    pub span: Span,
+}
+
 /// A constant of the module.
 #[derive(Clone, Debug)]
 pub(crate) struct Const {
@@ -274,13 +294,18 @@ pub(crate) struct Func {
 /// Everything the marked functions of a program reach.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Program {
+    /// The type of each buffer's elements.
+    pub buffers: FxHashMap<Buffer, Ty>,
+    /// Each after those it holds.
+    pub structs: Vec<Struct>,
     pub consts: Vec<Const>,
     pub funcs: Vec<Func>,
 }
 
-/// Something printed: a constant or a function.
+/// Something printed: a struct, a constant or a function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Item {
+    Struct(StructId),
     Const(ConstId),
     Func(FuncId),
 }
@@ -295,15 +320,19 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
     v.expr(e);
     match e {
         Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) | Expr::Len(_) => {}
-        Expr::Elem(_, x) | Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => {
-            visit_expr(x, v)
-        }
+        Expr::Elem(_, x)
+        | Expr::Unary(_, x)
+        | Expr::Convert(_, x)
+        | Expr::Bits(_, x)
+        | Expr::Field(x, ..) => visit_expr(x, v),
         Expr::Binary(_, a, b) => {
             visit_expr(a, v);
             visit_expr(b, v);
         }
         Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
-        Expr::Builtin(_, xs) | Expr::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+        Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Call(_, xs) => {
+            xs.iter().for_each(|x| visit_expr(x, v))
+        }
     }
 }
 
