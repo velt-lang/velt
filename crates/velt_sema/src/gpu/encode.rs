@@ -95,7 +95,7 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
             let index = cx.gpu.indices.contains(&(root.def, param));
             let mode = if index { "i" } else { "" };
             parts.extend([symbol, "value".into(), mode.into()]);
-            parts.push(ty_name(v.ty).into());
+            parts.push(ty_text(v.ty, program, names));
         }
     }
     let mut places = vec![];
@@ -121,7 +121,7 @@ fn ty_name(t: Ty) -> &'static str {
         Ty::I32 => "i32",
         Ty::U32 => "u32",
         Ty::Bool => "bool",
-        // `gpuCode` takes no function with one ([`super::site`]).
+        // `gpuCode` takes no function that returns one ([`super::site`]).
         Ty::Struct(_) => "",
     }
 }
