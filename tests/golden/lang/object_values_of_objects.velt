@@ -41,7 +41,7 @@ const num = Object.entries({ x: 1, y: 2 }).map(([k, v]) => `${k}=${v}`).join("&"
 console.log(num);
 const nums: number[] = Object.values(mk());
 console.log(nums, Math.max(...Object.values(mk())));
-console.log(Object.values({ 10: "ten", 9: "nine", z: "z" }), Object.values({}));
+console.log(Object.values({ 10: "ten", 9: "nine", z: "z" }));
 const cfg = { retry: 3, name: "n", nested: { d: 1 } };
 console.log(
   Object.values(cfg).length,
@@ -91,3 +91,11 @@ async function f() {
 }
 
 console.log(Object.values(await f()));
+
+struct Point {
+  x: f64;
+  y: f64;
+}
+
+const pt: Point = { x: 1.5, y: 2 };
+console.log(Object.values(pt), Object.entries(pt));

@@ -26,8 +26,8 @@ use crate::ctx::Item;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, PatKind as P, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
-/// What to use instead of `Object.values` / `Object.entries` on an object that is not a record.
-const ONE_VALUE_TYPE_NOTE: &str = "they return one value type, so they need a `Record<K, V>`; list an object's keys with `Object.keys`, or keep values of different types in a `Record<string, V>` whose `V` is a union or `JsonValue`";
+/// What `Object.values` and `Object.entries` take, for a value they don't.
+const VALUES_NOTE: &str = "they take an object, a class or struct instance or a `Record`; a `Map` has `m.values()` and `m.entries()`";
 
 /// The start of the error for an `Object.keys` argument that has no keys.
 const NOT_AN_OBJECT: &str =
@@ -247,10 +247,10 @@ impl FnCx<'_, '_> {
         let tn = self.cx.display(obj.ty);
         self.cx.error(
             Diagnostic::error(
-                format!("`Object.{helper}` needs a `Record`, found `{tn}`"),
+                format!("`Object.{helper}` needs an object, found `{tn}`"),
                 obj.span,
             )
-            .with_note(ONE_VALUE_TYPE_NOTE),
+            .with_note(VALUES_NOTE),
         );
         self.error_expr(span)
     }

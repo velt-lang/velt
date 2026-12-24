@@ -19,8 +19,8 @@ use crate::hir::{self, AdtKind, TyKind};
 const KEY: &str = "<key>";
 
 impl FnCx<'_, '_> {
-    /// Is `arg`, an object literal, of an object type without fields or with fields of several
-    /// types? Any other is read as a record.
+    /// Is `arg`, an object literal, of an object type with fields of several types? Any other
+    /// is read as a record.
     pub(super) fn mixed_values(&mut self, arg: &ast::Expr) -> bool {
         let Some(t) = self.trial_type(arg) else {
             return false;
@@ -29,7 +29,7 @@ impl FnCx<'_, '_> {
             return false;
         };
         let tys = self.cx.anon_field_tys(d);
-        tys.is_empty() || tys.windows(2).any(|w| w[0] != w[1])
+        tys.windows(2).any(|w| w[0] != w[1])
     }
 
     /// `Object.values(arg)` or `Object.entries(arg)` (`helper`) of an object that is no `Record`
