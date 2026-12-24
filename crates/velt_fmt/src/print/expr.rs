@@ -39,6 +39,7 @@ impl<'a> Printer<'a> {
             ExprKind::Unary { op, expr } => self.unary(*op, expr),
             ExprKind::Binary { .. } => self.binary(e, true),
             ExprKind::Assign { op, target, value } => {
+                self.note_rest_targets(target);
                 let op = match op {
                     Some(op) => format!(" {}=", binary_op(*op)),
                     None => " =".to_string(),
