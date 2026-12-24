@@ -78,14 +78,16 @@ serves each connection; requests on one connection are answered in order.
   header names are tokens, values have no control characters but TAB (no NUL, no bare CR or LF),
   and no line is folded. An HTTP/1.1 request needs exactly one `Host` and no request two. A `Host`
   holds a host and port only, as `:authority` does: one with `/`, `?`, `#`, `\`, `@` or a space,
-  which would change the URL a handler reads, gets 400. An empty one is accepted.
-  The target is a path, `*` for `OPTIONS`, `host:port` for `CONNECT`, or a URL (`GET
+  which would change the URL a handler reads, gets 400. An empty one is accepted; the URL then
+  has the host `localhost`, as without one (HTTP/1.0). Over HTTP/2 a `host` field must be the
+  `:authority`'s host, and there may be one.
+  The target is visible ASCII: a path, `*` for `OPTIONS`, `host:port` for `CONNECT`, or a URL (`GET
   http://host/path`), whose host then counts instead of the `Host` header's, as RFC 9112 says;
   any other, and one with a `#`, gets 400.
   Two `Content-Length` headers, `Transfer-Encoding` with `Content-Length`, `Transfer-Encoding` in
   HTTP/1.0, or codings that do not end in `chunked` get 400; another coding before `chunked`
   (`gzip, chunked`) gets 501. A chunked body takes CR LF line ends only, nothing after a
-  chunk size but whitespace and well-formed `;` extensions, and nothing but fields after the last
+  chunk size but well-formed `;` extensions, and nothing but fields after the last
   chunk; one framed otherwise, or cut short, gets 400
   (not logged) and the connection closes.
 - The handler runs once a request's head has arrived; a body it does not read is skipped before
