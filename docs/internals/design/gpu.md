@@ -1056,13 +1056,21 @@ and prints as the graphics card's own function: `abs`, `sign`, `min`, `max`, `fl
 |---|---|
 | `Math.round(x)` | `floor(x)`, and 1 more from a half on. WGSL's `round` takes a half to the even number, and `floor(x + 0.5)` rounds its sum |
 | `Math.pow(x, 2.0)` | `x * x` |
-| `Math.pow(x, 3.0)` | `pow(abs(x), 3.0)` with the sign of `x`: WGSL's `pow` is for a base above 0 only |
+| `Math.pow(x, 3.0)` | `pow(abs(x), 3.0)` with the sign of `x`: WGSL's `pow` is for a base above 0 only. `pow(x, 3.0)` where `x` is known not to be below 0 |
 | `Math.pow(x, 0.5)`, a fraction written out | `pow(x, 0.5)`. For a base below 0, where Velt gives `NaN`, it may be any value |
 | `Math.pow(x, y)` | `pow(abs(x), y)`, with the sign where `y` is odd, and 1 where it is 0. For a base below 0 and a fraction, which is `NaN` in Velt, it gives the power of `abs(x)` |
+| `Math.pow(x, y)`, `x` known not to be below 0 | `pow(x, y)`, and 1 where `y` is 0: WGSL's may be `exp2(0 * log2(0))`. Without that where `x` or `y` is known to be above 0 |
 | `Math.hypot(x, y)` | `sqrt(x * x + y * y)`, which may overflow where Velt's doesn't |
 
 `cbrt`, `expm1`, `log1p`, `log10`, `random` and the functions on integers are errors. `min` and
 `max` may give either value where one is a `NaN`.
+
+**A number known not to be below 0** (velt_sema gpu/build/sign.rs) is a constant, `Math.max(x, 0)`,
+`Math.abs`, `sqrt`, `exp`, a length, `x * x`, a `u32`, `clamp` between two such, and sums, products and
+quotients of them; a `const` holds what is known of its value, a `let` or a parameter nothing. Above 0
+are a constant, `Math.max` with one, and a sum with one. For what the compiler can't see there is
+`pow(x, y)` of velt/gpu, the card's own whatever `x` is: on the processor an `x` below 0 stops the
+program, as an index outside an array does.
 
 **How exact they are.** This is what the [WGSL specification](https://www.w3.org/TR/WGSL/) promises
 at worst; a device may do better. One ULP is one step of the last digit.
