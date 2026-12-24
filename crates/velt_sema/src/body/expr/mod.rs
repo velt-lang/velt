@@ -344,6 +344,7 @@ mod spread;
 mod spread_args;
 mod spread_array;
 mod spread_cond;
+mod spread_lost;
 mod spread_optional;
 mod spread_param;
 mod spread_posts;

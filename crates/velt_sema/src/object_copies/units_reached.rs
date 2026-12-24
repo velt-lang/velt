@@ -90,6 +90,10 @@ pub(super) fn drop_unreached(cx: &mut Ctx, c: &mut Copies) {
 /// in `CustomEvent`'s options) had every program's generic code looked at, and a getter literal
 /// cast to `Box<T>` at `T = void` reported as a `void` field the whole-program check never makes.
 pub(crate) fn copies_or_freezes(cx: &mut Ctx) -> bool {
+    // A literal that lost a field (`left_out`; none of std's is noted).
+    if !cx.object_copies.left_out.made.is_empty() {
+        return true;
+    }
     let r = reached(cx);
     let c = &cx.object_copies;
     // What std recorded where the program doesn't reach is not the program's.

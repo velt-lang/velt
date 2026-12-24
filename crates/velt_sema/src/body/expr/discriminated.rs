@@ -412,13 +412,18 @@ impl FnCx<'_, '_> {
             })
             .collect();
         let holders = self.holders(props, &cands, &names);
-        let exact: Vec<TyId> = cands
-            .into_iter()
-            .filter(|m| {
-                self.field_names(*m)
-                    .is_some_and(|fs| same_names(&fs, &names))
-            })
-            .collect();
+        // One that has a spread's fields too, which are left out of the others (#6115).
+        let spread = self.spread_names(props);
+        let mut all = names.clone();
+        for n in &spread {
+            if !all.contains(&n.as_str()) {
+                all.push(n);
+            }
+        }
+        let mut exact = self.with_just(&cands, &all);
+        if exact.is_empty() {
+            exact = self.with_just(&cands, &names);
+        }
         // A member takes only a literal its fields can hold: `{ w: null }` is the second's of
         // `{ w?: number[] } | { w: string | null; g?: number }`, and `{ default: "s" }` of a
         // `Mod<number> | unknown` is the `unknown`'s.
@@ -440,6 +445,12 @@ impl FnCx<'_, '_> {
             (&[], &[one]) => Some(one),
             _ => None,
         })
+    }
+
+    /// Those of `cands` whose fields are `names`.
+    fn with_just(&mut self, cands: &[TyId], names: &[&str]) -> Vec<TyId> {
+        let has = |m: &&TyId| (self.field_names(**m)).is_some_and(|fs| same_names(&fs, names));
+        cands.iter().filter(has).copied().collect()
     }
 
     /// Those of `cands` that can hold a literal of `props`, named `names`: they have them all, for
