@@ -26,6 +26,7 @@ static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCAL_CLOSURE_STEPS: AtomicU64 = AtomicU64::new(0);
 static MOVE_LOOP_STATE: AtomicU64 = AtomicU64::new(0);
 static ALIAS_BODIES: AtomicU64 = AtomicU64::new(0);
+static MOVE_PASSES: AtomicU64 = AtomicU64::new(0);
 static MOVE_BRANCH_STATE: AtomicU64 = AtomicU64::new(0);
 static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -95,6 +96,11 @@ pub(crate) fn add_alias_body() {
     add(&ALIAS_BODIES, 1);
 }
 
+/// Counts a pass of the move check over a loop or a `finally` block (`moves`).
+pub(crate) fn add_move_pass() {
+    add(&MOVE_PASSES, 1);
+}
+
 /// Adds `n` entries of the move check's state copied for a branch (`moves`).
 pub(crate) fn add_move_branch_state(n: u64) {
     add(&MOVE_BRANCH_STATE, n);
@@ -149,6 +155,8 @@ pub struct CheckWork {
     pub move_loop_state: u64,
     /// Bodies of type aliases resolved, once more for each other use (`alias_expand`).
     pub alias_bodies: u64,
+    /// Passes of the move check over loops and `finally` blocks (`moves`).
+    pub move_passes: u64,
     /// Entries of the move check's state copied for the branches of an `if` or a `match`.
     pub move_branch_state: u64,
     /// Locals of a function copied to undo a trial (`FnCx::trial_frames`).
@@ -175,6 +183,7 @@ pub fn check_work() -> CheckWork {
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),
         move_loop_state: MOVE_LOOP_STATE.load(Ordering::Relaxed),
         alias_bodies: ALIAS_BODIES.load(Ordering::Relaxed),
+        move_passes: MOVE_PASSES.load(Ordering::Relaxed),
         move_branch_state: MOVE_BRANCH_STATE.load(Ordering::Relaxed),
         trial_locals: TRIAL_LOCALS.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
