@@ -33,7 +33,7 @@ import {
   proxyKey,
   reflectTarget,
 } from "velt/lang/proxy/keys";
-import { accessorOf, accessorOn, mayHaveAccessor } from "velt/lang/proxy/receiver";
+import { accessorOf, accessorOn, mayHaveAccessor, receivingObject } from "velt/lang/proxy/receiver";
 import { Proxy } from "velt/lang/proxy";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
@@ -47,11 +47,14 @@ export class Reflect {
         return target[PROXY_GET](key, receiver);
       }
       // A getter runs with `this` = the receiver; any other property is the target's.
-      if (mayHaveAccessor(target, key, false) && receiver !== target) {
-        const getter = accessorOf(target, key, false);
-        if (typeof getter === "function") {
-          // (Shared here: given away, it would be shared for every read.)
-          return getter(share(receiver));
+      if (mayHaveAccessor(target, key, false)) {
+        const self = receivingObject(receiver);
+        if (self !== target) {
+          const getter = accessorOf(target, key, false);
+          if (typeof getter === "function") {
+            // (Shared here: given away, it would be shared for every read.)
+            return getter(share(self));
+          }
         }
       }
     }
@@ -100,19 +103,22 @@ export class Reflect {
       return target[PROXY_SET](key, value, receiver != null ? receiver : self);
     }
     if (receiver != null) {
-      if (mayHaveAccessor(target, key, true) && receiver !== target) {
+      if (mayHaveAccessor(target, key, true)) {
+        const self = receivingObject(receiver);
         const setter = accessorOf(target, key, true);
-        if (typeof setter === "function") {
-          setter(share(receiver), value);
+        if (typeof setter === "function" && self !== target) {
+          setter(share(self), value);
           return true;
         }
-        if (setter === null) {
+        if (setter !== undefined) {
           return Reflect.set(target, key, value);
         }
       }
       // One with only a getter.
-      if (receiver !== target && accessorOn(target, key)) {
-        return false;
+      if (mayHaveAccessor(target, key, false) && receivingObject(receiver) !== target) {
+        if (accessorOf(target, key, false) !== undefined) {
+          return false;
+        }
       }
     }
     if (receiver != null) {
