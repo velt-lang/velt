@@ -2,6 +2,8 @@
 
 use velt_syntax::ast;
 
+use super::cast_narrowed::tested;
+use super::narrow::literal_facts::{scope_known, Known};
 use super::narrow::Fact;
 
 /// Per open scope: its non-null locals, union member facts and subclass facts (see
@@ -9,15 +11,15 @@ use super::narrow::Fact;
 pub(crate) type NarrowState = Vec<(
     Vec<LocalId>,
     Vec<(LocalId, Vec<u32>)>,
-    Vec<(LocalId, TyId)>,
+    Vec<(LocalId, Known)>,
     Vec<(LocalId, crate::hir::Nothing)>,
 )>;
 
-/// What a local is narrowed to: non-null, union members, a subclass.
-pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<TyId>);
+/// What a local is narrowed to: non-null, union members, a subclass (or string literals).
+pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<Known>);
 use super::{CaptureCx, FnCx, Frame, LocalKind, Scope};
 use crate::ctx::Item;
-use crate::hir::{LocalDef, LocalId, TyId};
+use crate::hir::{LocalDef, LocalId, Nothing, TyId};
 use velt_common::Span;
 
 pub(in crate::body) fn frame_lookup(f: &Frame, name: &str) -> Option<LocalId> {
@@ -37,18 +39,12 @@ fn frame_narrowing(f: &Frame, l: LocalId) -> Narrowing {
             .find(|(x, _)| *x == l)
             .map(|(_, vs)| vs.clone())
     });
-    (non_null, members, scope_class(&f.scopes, l))
+    (non_null, members, scope_known(&f.scopes, l).cloned())
 }
 
 /// The subclass local `l` is narrowed to in `scopes` (the innermost fact).
 fn scope_class(scopes: &[Scope], l: LocalId) -> Option<TyId> {
-    scopes.iter().rev().find_map(|s| {
-        s.classes
-            .iter()
-            .rev()
-            .find(|(x, _)| *x == l)
-            .map(|(_, t)| *t)
-    })
+    scope_known(scopes, l)?.class()
 }
 
 /// Capture `outer` into closure frame `f` with `outer`'s narrowing where the closure is created
@@ -99,6 +95,7 @@ fn add_capture(f: &mut Frame, name: &str, outer: LocalId, ty: TyId, span: Span) 
         inner,
         mutated: false,
         mutated_at: None,
+        replaced: false,
         narrowed: false,
         start: (false, None, None),
     });
@@ -266,6 +263,7 @@ impl FnCx<'_, '_> {
         let marks = self.outer[j].local_marks.get(&prev).copied();
         // A trusted local (`record_present`) is one in the closures that capture it too.
         let trusted = self.outer[j].trusted_locals.get(&prev).copied();
+        let late = super::expr::catch_any::late_in(&self.outer[j], prev);
         for idx in j + 1..self.outer.len() {
             let f = &mut self.outer[idx];
             prev = add_narrowed_capture(f, name, prev, ty, span, narrowing);
@@ -288,6 +286,9 @@ impl FnCx<'_, '_> {
             if let Some(v) = trusted {
                 f.trusted_locals.insert(prev, v);
             }
+            if late {
+                f.unset_lets.insert(prev);
+            }
             ty = f.locals[prev.0 as usize].ty;
             narrowing = match assigned {
                 true => none.clone(),
@@ -296,6 +297,9 @@ impl FnCx<'_, '_> {
         }
         let inner = add_narrowed_capture(&mut self.f, name, prev, ty, span, narrowing);
         self.f.locals[inner.0 as usize].weak = weak;
+        if late {
+            self.f.unset_lets.insert(inner);
+        }
         if let Some(n) = dropped {
             self.note_dropped_capture(inner, name, n);
         }
@@ -493,8 +497,12 @@ impl FnCx<'_, '_> {
         if self.refuse_fact(fact) {
             return;
         }
+        self.f.moved_elements.remove(&fact.local());
         match fact {
-            Fact::NonNull(l) => self.innermost_scope().narrowed.push(*l),
+            Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
+            Fact::Excludes(l, crate::hir::Nothing::Both) => {
+                self.innermost_scope().narrowed.push(*l)
+            }
             Fact::Excludes(l, n) => {
                 let other = match n {
                     crate::hir::Nothing::Null => crate::hir::Nothing::Undefined,
@@ -504,7 +512,7 @@ impl FnCx<'_, '_> {
                 let scope = self.innermost_scope();
                 scope.excluded.push((*l, *n));
                 if both {
-                    scope.narrowed.push(*l);
+                    scope.narrowed.extend([*l, tested(*l)]);
                 }
             }
             Fact::Members(l, vs) => {
@@ -514,13 +522,24 @@ impl FnCx<'_, '_> {
                 };
                 self.innermost_scope().members.push((*l, vs));
             }
-            Fact::Class(l, t) => self.innermost_scope().classes.push((*l, *t)),
+            Fact::Class(l, t) => self.innermost_scope().classes.push((*l, Known::As(*t))),
+            Fact::Literals(l, vs) => {
+                let known = Known::Literals(self.still_literals(*l, vs));
+                self.innermost_scope().classes.push((*l, known));
+            }
         }
     }
 
     /// The subclass a local is narrowed to here by `instanceof` (`None`: not narrowed).
     pub fn narrowed_class(&self, l: LocalId) -> Option<TyId> {
         scope_class(&self.f.scopes, l)
+    }
+
+    /// What the visible local `name` is narrowed to where it is declared or captured
+    /// (`narrowed_class`), without recording a use.
+    pub(super) fn peek_known(&self, name: &str) -> Option<Known> {
+        let (f, l) = self.peek_local(name)?;
+        scope_known(&f.scopes, l).cloned()
     }
 
     /// Records that `l` holds only the union variants `vs` from here to the end of the scope.
@@ -585,19 +604,7 @@ impl FnCx<'_, '_> {
     /// the inner ones hold folded into the last of them: the state a jump out to code at that
     /// depth (a `break` out of a `switch`) carries there.
     pub fn narrow_state_at(&self, depth: usize) -> NarrowState {
-        let mut st = self.narrow_state();
-        if depth == 0 || st.len() <= depth {
-            return st;
-        }
-        let inner = st.split_off(depth);
-        let last = st.last_mut().expect("ICE: no scope");
-        for (n, m, c, x) in inner {
-            last.0.extend(n);
-            last.1.extend(m);
-            last.2.extend(c);
-            last.3.extend(x);
-        }
-        st
+        folded(self.narrow_state(), depth)
     }
 
     /// The facts the innermost scope holds now about locals declared outside it: what a branch
@@ -611,8 +618,11 @@ impl FnCx<'_, '_> {
         let narrowed = s
             .narrowed
             .iter()
-            .filter(|l| outer(l))
-            .map(|l| Fact::NonNull(*l));
+            .filter(|l| self.f.locals.get(l.0 as usize).is_some() && outer(l))
+            .map(|l| match s.narrowed.contains(&tested(*l)) {
+                true => Fact::NonNull(*l),
+                false => Fact::Excludes(*l, crate::hir::Nothing::Both),
+            });
         let excluded = s
             .excluded
             .iter()
@@ -627,7 +637,7 @@ impl FnCx<'_, '_> {
             .classes
             .iter()
             .filter(|(l, _)| outer(l))
-            .map(|(l, t)| Fact::Class(*l, *t));
+            .map(|(l, k)| k.fact(*l));
         narrowed
             .chain(excluded)
             .chain(members)
@@ -656,7 +666,7 @@ impl FnCx<'_, '_> {
         for c in f.captures.iter().filter(|c| c.narrowed) {
             let (non_null, members, class) = &c.start;
             if *non_null && !root.narrowed.contains(&c.inner) {
-                root.narrowed.push(c.inner);
+                root.narrowed.extend([c.inner, tested(c.inner)]);
             }
             if let Some(vs) = members {
                 if !root.members.iter().any(|(l, _)| *l == c.inner) {
@@ -665,7 +675,7 @@ impl FnCx<'_, '_> {
             }
             if let Some(t) = class {
                 if !root.classes.iter().any(|(l, _)| *l == c.inner) {
-                    root.classes.push((c.inner, *t));
+                    root.classes.push((c.inner, t.clone()));
                 }
             }
         }
@@ -674,24 +684,39 @@ impl FnCx<'_, '_> {
     /// After sibling branches that both continue: keep only the facts `other` (the state at the
     /// end of the other branch) still has.
     pub fn meet_narrowing(&mut self, other: &NarrowState) {
-        for (s, (n, m, c, x)) in self.f.scopes.iter_mut().zip(other) {
+        // Wherever `other` recorded it: a branch that assigns a variable narrowed outside it
+        // records what the new value is in a scope of its own.
+        let non_null = |l: &LocalId| other.iter().any(|s| s.0.contains(l));
+        let members = |f: &(LocalId, Vec<u32>)| {
+            let mut sets = (other.iter().flat_map(|s| &s.1)).filter(|g| g.0 == f.0);
+            // It can be the members every one of them allows.
+            sets.next().is_some_and(|first| {
+                let rest: Vec<_> = sets.collect();
+                (first
+                    .1
+                    .iter()
+                    .filter(|v| rest.iter().all(|g| g.1.contains(v))))
+                .all(|v| f.1.contains(v))
+            })
+        };
+        let class = |f: &(LocalId, Known)| other.iter().any(|s| s.2.contains(f));
+        let excluded = |f: &(LocalId, Nothing)| other.iter().any(|s| s.3.contains(f));
+        for (s, (.., x)) in self.f.scopes.iter_mut().zip(other) {
             // A nothing is ruled out after both branches when each rules it out, by a strict
             // test or by narrowing the local to its value (`NonNull` rules out both).
-            let mut excluded: Vec<_> = s
-                .excluded
-                .iter()
-                .filter(|f| x.contains(f) || n.contains(&f.0))
+            let mut kept: Vec<_> = (s.excluded.iter())
+                .filter(|f| excluded(f) || non_null(&f.0))
                 .copied()
                 .collect();
             for f in x {
-                if s.narrowed.contains(&f.0) && !excluded.contains(f) {
-                    excluded.push(*f);
+                if s.narrowed.contains(&f.0) && !kept.contains(f) {
+                    kept.push(*f);
                 }
             }
-            s.excluded = excluded;
-            s.narrowed.retain(|l| n.contains(l));
-            s.members.retain(|f| m.contains(f));
-            s.classes.retain(|f| c.contains(f));
+            s.excluded = kept;
+            s.narrowed.retain(non_null);
+            s.members.retain(members);
+            s.classes.retain(class);
         }
         self.keep_capture_narrowing();
     }
@@ -708,7 +733,11 @@ impl FnCx<'_, '_> {
         let fields = self.field_tokens_of(l);
         for s in &mut self.f.scopes {
             // A field path of `l` names a field of the old object: its facts go too.
-            s.narrowed.retain(|x| *x != l && !fields.contains(x));
+            s.narrowed.retain(|x| {
+                ![*x, tested(*x)]
+                    .iter()
+                    .any(|x| *x == l || fields.contains(x))
+            });
             s.members.retain(|(x, _)| *x != l && !fields.contains(x));
             s.classes.retain(|(x, _)| *x != l && !fields.contains(x));
             s.held.retain(|x| *x != l);
@@ -736,6 +765,14 @@ impl FnCx<'_, '_> {
         );
     }
 
+    /// Record that a captured variable is given a value inside the closure, itself and not a part
+    /// of what it holds.
+    pub fn mark_replaced(&mut self, l: LocalId) {
+        if let Some(c) = self.f.captures.iter_mut().find(|c| c.inner == l) {
+            c.replaced = true;
+        }
+    }
+
     /// Record that a captured variable is mutated inside the closure.
     pub fn mark_mutated(&mut self, l: LocalId, span: Span) {
         if let Some(c) = self.f.captures.iter_mut().find(|c| c.inner == l) {
@@ -744,4 +781,20 @@ impl FnCx<'_, '_> {
         }
         self.f.locals[l.0 as usize].mutable = true;
     }
+}
+
+/// The state `st` in the outermost `depth` scopes, with what the inner ones hold in the last.
+pub(super) fn folded(mut st: NarrowState, depth: usize) -> NarrowState {
+    if depth == 0 || st.len() <= depth {
+        return st;
+    }
+    let inner = st.split_off(depth);
+    let last = st.last_mut().expect("ICE: no scope");
+    for (n, m, c, x) in inner {
+        last.0.extend(n);
+        last.1.extend(m);
+        last.2.extend(c);
+        last.3.extend(x);
+    }
+    st
 }

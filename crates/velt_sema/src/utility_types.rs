@@ -218,17 +218,11 @@ impl Ctx<'_> {
         if let Some(e) = self.array_rest_key(t, k, key.span) {
             return e;
         }
-        // `(typeof OPS)[number]`, `Row[number]`: the element of an array, or any of a tuple's.
-        if matches!(self.ty.kind(k), TyKind::Float(_) | TyKind::Int(_)) {
-            if let Some(e) = self.ty.array_elem(t) {
-                return e;
-            }
-            if let TyKind::Tuple(elems) = self.ty.kind(t).clone() {
-                return match elems.is_empty() {
-                    true => self.ty.never,
-                    false => self.union_of(&elems, false, key.span),
-                };
-            }
+        if let Some(f) = self.class_member_type(t, k) {
+            return f;
+        }
+        if let Some(e) = self.element_type(t, k, key.span) {
+            return e;
         }
         let op = "an indexed access type";
         let written = match &object.kind {
@@ -285,6 +279,28 @@ impl Ctx<'_> {
         match tys.as_slice() {
             [one] => *one,
             _ => self.union_of(&tys, false, key.span),
+        }
+    }
+
+    /// `T[number]` of an array or a tuple `t` (`(typeof KEYS)[number]`): its element type, the
+    /// union of a tuple's; `T[0]` of an array is the element type too, and its `T["length"]` a number.
+    fn element_type(&mut self, t: TyId, k: TyId, at: Span) -> Option<TyId> {
+        let elems = match self.ty.kind(t) {
+            TyKind::Array(e) => vec![*e],
+            TyKind::Tuple(es) => es.clone(),
+            _ => return None,
+        };
+        let array = matches!(self.ty.kind(t), TyKind::Array(_));
+        match self.lit_value(k) {
+            Some(LitValue::Str(s)) if array && s == "length" => return Some(self.ty.f64),
+            Some(LitValue::Float(..) | LitValue::Int(..)) if array => {}
+            None if k == self.ty.f64 => {}
+            _ => return None,
+        }
+        match elems.as_slice() {
+            [] => Some(self.ty.never),
+            [one] => Some(*one),
+            _ => Some(self.union_of(&elems, false, at)),
         }
     }
 
@@ -523,6 +539,33 @@ impl Ctx<'_> {
             self.error(d);
         }
         ok.then_some(keys)
+    }
+}
+
+impl Ctx<'_> {
+    /// The type of the `private` field (not a `#name`) or the getter of class type `t` that key
+    /// type `k` names: an indexed access type reaches those too, as in TypeScript.
+    fn class_member_type(&mut self, t: TyId, k: TyId) -> Option<TyId> {
+        let TyKind::Literal(LitValue::Str(name)) = self.ty.kind(k).clone() else {
+            return None;
+        };
+        let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
+            return None;
+        };
+        self.class_of(t).filter(|_| !name.starts_with('#'))?;
+        let fields = self.fields_now(d).ok()?;
+        let private = (fields.into_iter()).find(|(f, public)| !public && f.name == name);
+        let Some((f, _)) = private else {
+            let found = crate::collect::lookup_method(self, d, &args, &name)?;
+            let get = self.fn_info(found.def());
+            let ret = Some(get.ret).filter(|r| get.is_getter && *r != self.ty.error)?;
+            return Some(self.subst(ret, &found.owner_args()));
+        };
+        let ty = self.subst(f.ty, &args);
+        Some(match f.optional {
+            true => self.ty.option_of(ty, crate::hir::Nothing::Undefined),
+            false => ty,
+        })
     }
 }
 

@@ -6,7 +6,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::callback::synth;
-use super::iface_adapt::{container, value_ok, Container, Mode, SlotSig};
+use super::iface_adapt::{container, is_dynamic_arg, value_ok, Container, Mode, SlotSig};
 use crate::body::{FnCx, Frame, LocalKind, Want};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, Generics, ParamSig, ThisSig, ThrowSrc};
@@ -166,7 +166,11 @@ pub(super) fn adapter_method(
     // A field getter or method giving an array of interface values as a new array
     // (`adapt_array`).
     let array = cx.ty.opt_payload(ret).unwrap_or(ret);
-    if !setter && ret != ret_from && matches!(cx.ty.kind(array), TyKind::Array(_)) {
+    let copied = match *cx.ty.kind(array) {
+        TyKind::Array(e) => matches!(cx.ty.kind(e), TyKind::Dyn(..)) && !is_dynamic_arg(cx, e),
+        _ => false,
+    };
+    if !setter && ret != ret_from && copied {
         cx.note_adapted_array(p.iface, slot, span);
     }
     let name = format!("{} adapter.{}", p.iname, s.name);

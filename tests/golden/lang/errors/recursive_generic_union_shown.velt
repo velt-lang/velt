@@ -1,0 +1,9 @@
+// A member of a generic recursive union in a message: the union it holds is shown by its name.
+type Node<T> =
+  | { t: "leaf"; v: T }
+  | { t: "list"; kids: Node<T>[]; first: Node<T> | null }
+  | { t: "wrap"; inner: Node<T> | null };
+
+const list: Node<number> = { t: "list", kids: [], first: null };
+const text: string = list;
+console.log(text);

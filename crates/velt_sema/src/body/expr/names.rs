@@ -1,7 +1,6 @@
 //! Name expressions: locals (narrowed `T | null` locals read as `UnwrapSome`, union locals
 //! narrowed to one member as `UnwrapVariant`, locals narrowed to a subclass by `instanceof` as
-//! `Downcast`), `this`, module
-//! constants (`Global`) and named functions used as values (`FnRef`).
+//! `Downcast`), `this`, module constants (`Global`) and named functions used as values (`FnRef`).
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -311,7 +310,7 @@ impl FnCx<'_, '_> {
             }
             let e = match self.checked_copy_read(l, exp, want, id.span) {
                 Some(e) => e,
-                None => self.local_expr(l, want, id.span),
+                None => self.local_read(l, exp, want, id.span),
             };
             self.view_receiver = false;
             return self.late_checked_read(e, checks);
@@ -479,11 +478,6 @@ impl FnCx<'_, '_> {
                     .adt(d)
                     .is_some_and(|a| a.kind == hir::AdtKind::Class) =>
             {
-                if self.cx.prelude_adt("String") == Some(d) {
-                    if let Some(f) = self.conversion_value(id, exp) {
-                        return f;
-                    }
-                }
                 self.class_value(d, id, exp, want)
                     .unwrap_or_else(|| self.error_expr(span))
             }

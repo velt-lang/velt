@@ -1,0 +1,29 @@
+// What `Math` a `@gpu` function can't use.
+import { gpu, index } from "velt/gpu";
+
+@gpu
+function cubed(x: f32[], k: f32, @index i: u32): void {
+  x[i] = Math.cbrt(k);
+}
+
+@gpu
+function drawn(x: f32[], k: f32, @index i: u32): void {
+  x[i] = Math.random() as f32;
+}
+
+@gpu
+function rooted(x: f32[], k: f32, @index i: u32): void {
+  x[i] = Math.sqrt(k as number) as f32;
+}
+
+@gpu
+function nearly(x: f32[], k: f32, @index i: u32): void {
+  x[i] = Math.expm1(k);
+}
+
+@gpu
+function digits(x: f32[], k: f32, @index i: u32): void {
+  x[i] = Math.log10(k);
+}
+
+function main(): void {}

@@ -62,9 +62,6 @@ impl FnCx<'_, '_> {
                     // A tuple always has its elements: the defaults never apply.
                     return self.tuple_decl(kind, pattern, tmp, out);
                 }
-                if self.temp_ty(&tmp).is_some_and(|t| self.is_regexp_match(t)) {
-                    return self.match_decls(kind, elems, rest.as_ref(), &tmp, out);
-                }
                 let tmp = self.collected_temp(tmp, rest.is_none().then_some(elems.len()), out);
                 let undefined_elems = self.temp_ty(&tmp).is_some_and(|t| {
                     let elem = match self.cx.ty.kind(t) {
@@ -143,38 +140,6 @@ impl FnCx<'_, '_> {
                 };
                 self.var_decl(&v, span, out);
             }
-        }
-    }
-
-    /// `kind [, a, b = d] = tmp;` of a regular expression's match: each group read as `tmp[k]`, a
-    /// default where it did not take part (`regexp_match_reads.rs`).
-    fn match_decls(
-        &mut self,
-        kind: VarKind,
-        elems: &[Pattern],
-        rest: Option<&ast::Ident>,
-        tmp: &Expr,
-        out: &mut Vec<hir::Stmt>,
-    ) {
-        for (k, sub) in elems.iter().enumerate() {
-            match &sub.kind {
-                P::Wildcard => {}
-                // `m.at(k) ?? d`: `m[k]` is "" for a group that did not take part.
-                P::Default { pattern, value } => {
-                    let at = member(tmp, ident("at", sub.span));
-                    let group = call(at, vec![int(k, sub.span)]);
-                    let v = nullish(group, (**value).clone());
-                    self.decl_with_defaults(kind, pattern, v, out);
-                }
-                _ => self.decl_with_defaults(kind, sub, index(tmp, k), out),
-            }
-        }
-        if let Some(r) = rest {
-            self.cx.err(
-                "`...rest` of a regular expression's match is not supported yet",
-                r.span,
-            );
-            self.declare_tail(kind, r, None, out);
         }
     }
 

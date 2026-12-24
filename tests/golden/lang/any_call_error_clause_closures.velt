@@ -1,0 +1,63 @@
+// Functions whose `throws` takes `Error` let every error of a function called through `any` reach
+// the `catch`, as in Node: no `catch` is warned of (#5629).
+const table: any = {
+  check(x: number): number {
+    if (x < 0) {
+      throw new RangeError("neg");
+    }
+    if (x > 5) {
+      throw new TypeError("big");
+    }
+    return x;
+  },
+};
+const via = (x: number): number throws Error => table.check(x) as number;
+const both = (x: number): number throws Error | TypeError => table.check(x) as number;
+const o = {
+  go(x: number): number throws Error {
+    return table.check(x) as number;
+  },
+};
+
+class Held {
+  f: (x: number) => number throws Error = (x: number): number throws Error =>
+    table.check(x) as number;
+}
+
+function failure(f: () => void throws Error): string {
+  try {
+    f();
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+  return "none";
+}
+
+const held = new Held();
+for (const x of [1, -1, 7]) {
+  try {
+    console.log(via(x));
+  } catch (e) {
+    console.log("arrow", (e as Error).message);
+  }
+  try {
+    console.log(both(x));
+  } catch (e) {
+    console.log("union", (e as Error).message);
+  }
+  try {
+    console.log(o.go(x));
+  } catch (e) {
+    console.log("method", (e as Error).message);
+  }
+  try {
+    console.log(held.f(x));
+  } catch (e) {
+    console.log("field", (e as Error).message);
+  }
+  console.log(
+    failure(() => {
+      table.check(x);
+    }),
+  );
+}

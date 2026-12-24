@@ -446,7 +446,31 @@ impl FnCx<'_, '_> {
                 self.std_callback = None;
                 h
             }
-            None => self.expr(f, Some(expected), Want::Borrow),
+            None => {
+                // A named function gets the index as a number too, and may take the value alone.
+                self.std_callback = Some(vec![false, true]);
+                let adapted = self.adapted_fn_value(f, expected);
+                self.std_callback = None;
+                let h = adapted.unwrap_or_else(|| self.expr(f, Some(expected), Want::Borrow));
+                // One taking the value alone, with the result that is known now.
+                match self.cx.ty.kind(h.ty).clone() {
+                    TyKind::FnPtr {
+                        params,
+                        ret,
+                        throws,
+                        rest: false,
+                    } if params.len() < 2 => {
+                        let whole = self.cx.ty.intern(TyKind::FnPtr {
+                            params: vec![c.elem, i64_],
+                            ret,
+                            throws,
+                            rest: false,
+                        });
+                        self.coerce(h, whole)
+                    }
+                    _ => h,
+                }
+            }
         };
         let ret = match self.cx.ty.kind(fh.ty) {
             TyKind::FnPtr { ret, .. } => *ret,

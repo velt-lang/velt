@@ -78,15 +78,16 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
     ) -> Option<(Vec<Fact>, Vec<Fact>)> {
         let arg = self.dynamic_is_array_arg(callee, args)?;
-        Some((self.dynamic_to_any_fact(arg), vec![]))
+        let facts = match self.own_dynamic_local(arg) {
+            Some(l) => self.dynamic_to_any_fact(l),
+            None => vec![],
+        };
+        Some((facts, vec![]))
     }
 
     /// `x` (an `unknown` variable) reads as an `any` where a test that leaves its type open
     /// holds; nothing for an `any` variable, which already does.
-    pub(crate) fn dynamic_to_any_fact(&mut self, e: &ast::Expr) -> Vec<Fact> {
-        let Some(l) = self.own_dynamic_local(e) else {
-            return vec![];
-        };
+    fn dynamic_to_any_fact(&mut self, l: hir::LocalId) -> Vec<Fact> {
         let t = self.local_ty(l);
         match (self.cx.dynamic(t), self.any_ty()) {
             (Some(Dynamic::Unknown | Dynamic::Object), Some(any)) => vec![Fact::Class(l, any)],
@@ -94,12 +95,29 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The facts of `typeof l === tag` for an `any` / `unknown` variable `l` (also a `case` of
+    /// `switch (typeof l)`): it reads as the type the tag names.
+    pub(crate) fn dynamic_tag_facts(&mut self, l: hir::LocalId, tag: &str) -> Vec<Fact> {
+        let unknown = self.cx.dynamic(self.local_ty(l)) == Some(Dynamic::Unknown);
+        let t = match tag {
+            "number" => self.cx.ty.f64,
+            "string" => self.cx.ty.str_,
+            "boolean" => self.cx.ty.bool_,
+            "symbol" => self.cx.ty.intern(hir::TyKind::Symbol),
+            "bigint" => self.cx.bigint_type(),
+            "undefined" if unknown => self.cx.ty.undefined(),
+            // TypeScript's `Function` (issue #926): called through the descriptor.
+            "function" => return self.dynamic_to_function_fact(l),
+            // TypeScript's `object | null` (issue #926), which is `object` here.
+            "object" => return self.dynamic_to_object_fact(l),
+            _ => return vec![],
+        };
+        vec![Fact::Class(l, t)]
+    }
+
     /// `x` (an `unknown` variable) reads as an `object` where `typeof x === "object"` holds
     /// (TypeScript's `object | null`; issue #926).
-    pub(crate) fn dynamic_to_object_fact(&mut self, e: &ast::Expr) -> Vec<Fact> {
-        let Some(l) = self.own_dynamic_local(e) else {
-            return vec![];
-        };
+    fn dynamic_to_object_fact(&mut self, l: hir::LocalId) -> Vec<Fact> {
         let t = self.local_ty(l);
         let Some(defs) = self.cx.any else {
             return vec![];
@@ -113,17 +131,14 @@ impl FnCx<'_, '_> {
 
     /// `x` reads as a `Function` where `typeof x === "function"` holds, as in TypeScript, when
     /// it is an `unknown` (issue #926); an `object` reads as an `any` there, and an `any` stays.
-    pub(crate) fn dynamic_to_function_fact(&mut self, e: &ast::Expr) -> Vec<Fact> {
-        let Some(l) = self.own_dynamic_local(e) else {
-            return vec![];
-        };
+    fn dynamic_to_function_fact(&mut self, l: hir::LocalId) -> Vec<Fact> {
         let t = self.local_ty(l);
         match (self.cx.dynamic(t), self.cx.any) {
             (Some(Dynamic::Unknown), Some(defs)) => {
                 let function = self.cx.ty.intern(hir::TyKind::Dyn(defs.function, vec![]));
                 vec![Fact::Class(l, function)]
             }
-            _ => self.dynamic_to_any_fact(e),
+            _ => self.dynamic_to_any_fact(l),
         }
     }
 
@@ -143,6 +158,8 @@ impl FnCx<'_, '_> {
             ("number", _) => self.cx.ty.f64,
             ("string", _) => self.cx.ty.str_,
             ("boolean", _) => self.cx.ty.bool_,
+            ("symbol", _) => self.cx.ty.intern(hir::TyKind::Symbol),
+            ("bigint", _) => self.cx.bigint_type(),
             ("function", Dynamic::Unknown) => {
                 self.cx.ty.intern(hir::TyKind::Dyn(defs.function, vec![]))
             }

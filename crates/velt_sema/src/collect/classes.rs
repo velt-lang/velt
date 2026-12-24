@@ -635,6 +635,7 @@ fn check_override_sig(
         }
         false => mr,
     };
+    let mr = crate::throws::slot_generators::compared_result(cx, (m.def, mr), (base.def(), br));
     // `Promise<T>` results written without error types reject with what either is given
     // (`throws::promise_sites`).
     let site = |cx: &Ctx, d: DefId| {
