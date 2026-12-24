@@ -541,7 +541,8 @@ impl FnCx<'_, '_> {
     }
 
     /// `pattern = value` with each part of the value read when its turn comes (module docs). An
-    /// array pattern takes only an array or a tuple apart so: what else can be iterated is read
+    /// array pattern takes only an array, a typed one, a tuple or an `any` apart so:
+    /// what else can be iterated is read
     /// by one iterator.
     fn assign_in_turn(
         &mut self,
@@ -562,8 +563,13 @@ impl FnCx<'_, '_> {
         let of = of.map(|l| self.f.locals[l.0 as usize].ty);
         let indexed = of.is_some_and(|t| {
             self.cx.ty.array_elem(t).is_some()
+                || self.typed_array_receiver(t)
                 || matches!(self.cx.ty.kind(t), hir::TyKind::Tuple(_))
         });
+        // An `any` is read by index too, unless it may hold a generator (`any_take.rs`).
+        let array = matches!(pattern.kind, ast::PatternKind::Array { .. });
+        let any = array && of.is_some_and(|t| self.cx.dynamic(t).is_some());
+        let indexed = indexed || any && self.any_read_by_index();
         let object = of.is_some_and(|t| self.object_members(t).is_some());
         for (one, index) in in_turn(pattern, indexed) {
             let part = match index {

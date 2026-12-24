@@ -68,3 +68,33 @@ const part5 = (): void => {
   console.log(id, mixed[0].toUpperCase(), x.ok === "y" ? x.v : x.e);
 };
 part5();
+// Tags in a program with a proxy and calls through an `any`, whose check starts over.
+const part6 = (): void => {
+  const seen: string[] = [];
+  const watched = new Proxy(
+    { n: 1 },
+    {
+      get(t, k, r) {
+        seen.push(String(k));
+        return Reflect.get(t, k, r);
+      },
+    },
+  );
+  const loose: any = watched;
+  const twice = (f: any, n: number): number => f(f(n));
+  function r(k: boolean) {
+    if (k) {
+      return { ok: "y" as const, v: 1 };
+    }
+    return { ok: "n" as const, e: "no" };
+  }
+  const x = r(true);
+  console.log(
+    x.ok === "y" ? x.v : x.e,
+    loose.n,
+    watched.n,
+    seen.length,
+    twice((n: number) => n + 1, 2),
+  );
+};
+part6();

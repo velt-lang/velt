@@ -102,3 +102,31 @@ const part5 = ()=>{
     console.log(id, mixed[0].toUpperCase(), x.ok === "y" ? x.v : x.e);
 };
 part5();
+const part6 = ()=>{
+    const seen = [];
+    const watched = new Proxy({
+        n: 1
+    }, {
+        get (t, k, r) {
+            seen.push(String(k));
+            return Reflect.get(t, k, r);
+        }
+    });
+    const loose = watched;
+    const twice = (f, n)=>f(f(n));
+    function r(k) {
+        if (k) {
+            return {
+                ok: "y",
+                v: 1
+            };
+        }
+        return {
+            ok: "n",
+            e: "no"
+        };
+    }
+    const x = r(true);
+    console.log(x.ok === "y" ? x.v : x.e, loose.n, watched.n, seen.length, twice((n)=>n + 1, 2));
+};
+part6();

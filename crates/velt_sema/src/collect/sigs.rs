@@ -197,7 +197,7 @@ pub(crate) fn rest_param_type(cx: &mut Ctx, at: Span, ty: TyId) -> bool {
 pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generics, module: usize) {
     let mut generics = owner.clone();
     for g in &sig.generics {
-        generics.push(&g.name.name);
+        generics.push_param(g);
     }
     let mut env = TyEnv::new(module, &generics.names);
     env.this_ty = cx.fn_info(d).this_type();
@@ -695,7 +695,7 @@ fn method_generics(
     let mut own = Generics::default();
     for g in gs {
         names.push(g.name.name.clone());
-        own.push(&g.name.name);
+        own.push_param(g);
     }
     let env = TyEnv::new(module, &names);
     let b = super::shapes::resolve_bounds(cx, gs, &env);

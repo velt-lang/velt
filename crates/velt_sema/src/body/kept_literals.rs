@@ -21,7 +21,8 @@
 //!
 //! So does an array literal of different types `as const` (`["a", { id: 7 }] as const`, #6287): an
 //! array of their union, which may be written through a cast, until errors are left after every
-//! other check but those for tags; then it is TypeScript's tuple ([`Ctx::const_tuples`]).
+//! other check but those for tags; then those whose values the errors are about are TypeScript's tuples
+//! ([`Ctx::const_tuple_at`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Diagnostics, Span};
@@ -45,8 +46,8 @@ use super::asked_guards::{self, GuardCalls};
 pub(crate) struct Kept {
     literals: Vec<(Span, Vec<LitValue>)>,
     guards: Vec<Span>,
-    /// Mixed array literals `as const` are tuples.
-    tuples: bool,
+    /// The mixed array literals `as const` that are tuples, and what is in them.
+    tuples: Vec<Span>,
     left_out: Vec<Span>,
 }
 
@@ -68,10 +69,10 @@ pub(crate) struct KeptLiterals {
     asked: Vec<Ask>,
     /// The calls of type guards (`asked_guards`).
     pub(crate) guards: GuardCalls,
-    /// Mixed array literals `as const` are tuples in this round.
-    tuples: bool,
-    /// The program has one.
-    mixed: bool,
+    /// The mixed array literals `as const` that are tuples in this round, and what is in them.
+    tuples: Vec<Span>,
+    /// Those the program has.
+    mixed: Vec<Span>,
     /// The functions whose callers may leave out a parameter (`asked_defaults`).
     pub(crate) left_out: LeftOut,
 }
@@ -98,8 +99,8 @@ struct Wanted {
 }
 
 crate::units::codec::structs! {
-    Kept { literals, guards, tuples, left_out, }
-    KeptLiterals { narrowed, candidates, asked, guards, tuples, mixed, left_out, }
+    Kept { literals, guards, left_out, tuples, }
+    KeptLiterals { narrowed, candidates, asked, guards, left_out, tuples, mixed, }
     Ask { at, literals, inside, }
 }
 
@@ -114,10 +115,13 @@ impl Ctx<'_> {
         !self.objects.kept_literals.narrowed.is_empty()
     }
 
-    /// Is a mixed array literal `as const` a tuple in this round? Notes that the program has one.
-    pub(crate) fn const_tuples(&mut self) -> bool {
-        self.objects.kept_literals.mixed = true;
-        self.objects.kept_literals.tuples
+    /// Is the mixed array literal `as const` at `span` a tuple in this round? Notes that the
+    /// program has it.
+    pub(crate) fn const_tuple_at(&mut self, span: Span) -> bool {
+        let k = &mut self.objects.kept_literals;
+        k.mixed.push(span);
+        let around = |t: &Span| t.file == span.file && t.lo <= span.lo && span.hi <= t.hi;
+        k.tuples.iter().any(around)
     }
 
     /// The literal types the array literal at `span` has besides its elements'.
@@ -246,9 +250,9 @@ impl Ctx<'_> {
 }
 
 impl KeptLiterals {
-    /// May errors ask for literal types, or for the narrowing of a guard's call?
+    /// May errors ask for literal types, for the narrowing of a guard's call, or for tuples?
     fn may_ask(&self) -> bool {
-        !self.asked.is_empty() || self.guards.any()
+        !self.asked.is_empty() || self.guards.any() || !self.mixed.is_empty()
     }
 
     fn at(&self, span: Span) -> Option<&Vec<LitValue>> {
@@ -270,7 +274,7 @@ fn asked(cx: &mut Ctx) -> (Kept, [Kept; 2]) {
         literals,
         guards: guards.clone(),
         left_out: left_out.clone(),
-        tuples: false,
+        tuples: vec![],
     });
     (asked, [tags, named])
 }
@@ -375,7 +379,7 @@ pub(crate) fn assume(cx: &mut Ctx, kept: &Kept) {
     cx.objects.kept_literals = KeptLiterals {
         narrowed: kept.literals.clone(),
         guards: GuardCalls::assuming(kept.guards.clone()),
-        tuples: kept.tuples,
+        tuples: kept.tuples.clone(),
         left_out: LeftOut::assuming(kept.left_out.clone()),
         ..KeptLiterals::default()
     };
