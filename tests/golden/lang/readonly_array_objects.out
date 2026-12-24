@@ -1,0 +1,9 @@
+r4 bad 1 r1 2 0
+[ 1, 5 ] true a longer name
+bad 3
+r4,bad 2
+2 0
+[ 'a cell with text', 'b' ] [ [ 1 ], [ 2, 3 ] ]
+ONE LONGER TEXT|TWO| [ 'picked of 2' ]
+one longer text|two| 2
+[ 4 ] null

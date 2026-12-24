@@ -1,6 +1,5 @@
 // A spread of a typed proxy whose type holds a lock (an `AbortSignal` field, #924, #823): the
-// spread tests the proxy tag before converting, and a proxy stops with the same error as a
-// proxy of any other object type. Node copies what the traps give (`{ name: "trapped" }`).
+// spread tests the proxy tag before converting, and copies what the traps give, as Node does.
 interface Opts {
   name: string;
   signal?: AbortSignal;

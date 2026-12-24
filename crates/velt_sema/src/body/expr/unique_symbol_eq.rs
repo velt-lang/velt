@@ -397,7 +397,7 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Array(..) | ast::ExprKind::NumArray(..) | ast::ExprKind::Object(..) => {
                 self.cx.erase_unique(target)
             }
-            _ => target,
+            _ => self.with_arm_nothings(e, target),
         }
     }
 
