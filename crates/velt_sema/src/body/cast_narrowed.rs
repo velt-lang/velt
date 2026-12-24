@@ -16,7 +16,8 @@ impl FnCx<'_, '_> {
     /// that will do (`this.v.length`), and the value as it is anywhere else (`String(this.v)`,
     /// `{ v: this.v }`), which prints `null` after such a call, as in JavaScript.
     pub(crate) fn cast_narrowed(&self, l: LocalId) -> bool {
-        self.is_narrowed(l) && !self.is_narrowed(tested(l)) && self.may_be_cleared(l)
+        let cast = self.is_narrowed(l) && !self.is_narrowed(tested(l)) && self.may_be_cleared(l);
+        cast || self.element_moved(l)
     }
 
     /// May a call set `l` to `null` after a test of it: is it the token of a field path or of a
