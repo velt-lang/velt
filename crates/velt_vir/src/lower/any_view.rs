@@ -439,7 +439,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The `Proxy` class and its type.
-    fn proxy_def(&mut self) -> (DefId, TyId) {
+    pub(super) fn proxy_def(&mut self) -> (DefId, TyId) {
         let pty = self.cx.proxy_class_ty();
         match self.cx.kind(pty) {
             TyKind::Adt(d, _) => (d, pty),
@@ -537,7 +537,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `Proxy[PROXY_TARGET]()` of the (untagged, borrowed) `Proxy` object at `obj`: an owned `any`.
-    fn proxy_view_target(&mut self, pd: DefId, obj: &Place) -> Place {
+    pub(super) fn proxy_view_target(&mut self, pd: DefId, obj: &Place) -> Place {
         let m = self.class_method(pd, velt_common::std_key!(proxy_target));
         let f = self.cx.func_for_direct(m, vec![], self.mode);
         let any = self.cx.any_ty();

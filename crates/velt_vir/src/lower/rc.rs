@@ -215,7 +215,7 @@ impl FnLower<'_, '_> {
         weak: bool,
         last: impl FnOnce(&mut Self),
     ) {
-        if self.cx.freezable(ty) {
+        if self.cx.may_be_marked(ty) {
             // Never lock-set (boxing/locks.rs): the count compared without the frozen bit.
             return match weak {
                 true => self.release_weak(p, false, true, last),

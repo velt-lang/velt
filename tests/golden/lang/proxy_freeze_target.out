@@ -1,0 +1,16 @@
+true true
+Cannot assign to read only property 'n' of object '#<Object>'
+Cannot assign to read only property 'n' of object '#<Object>'
+Cannot delete property 'a' of #<Object>
+Cannot delete property 'a' of #<Object>
+false false { a: 1, n: 2 }
+true true
+Cannot delete property 'a' of #<Object>
+Cannot delete property 'a' of #<Object>
+Cannot assign to read only property 'n' of object '#<Object>'
+{ a: 1, n: 2 }
+TypeError
+[ 'delete a', 'delete a' ] true { n: 2, a: 4 }
+Cannot delete property 'a' of #<Object>
+true { a: 1, n: 2 }
+22

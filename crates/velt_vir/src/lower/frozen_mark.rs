@@ -48,6 +48,18 @@ impl super::Cx<'_> {
             && self.boxed(t)
     }
 
+    /// May the count word of a `t` carry [`FROZEN`]: a freezable type's, or that of a `Proxy`
+    /// object, which a frozen typed proxy marks? A type `RwLock`s share never is one.
+    pub(in crate::lower) fn may_be_marked(&mut self, t: TyId) -> bool {
+        if self.freezable(t) {
+            return true;
+        }
+        !self.hir.freezable().is_empty()
+            && self.has_proxies()
+            && matches!(self.kind(t), TyKind::Adt(d, _) if self.boxing.proxy_class.get() == Some(d))
+            && !self.lock_counted(t)
+    }
+
     /// Is `t` an array type `Object.freeze` was given a value of (`Boxing::frozen_arrays`, #3513),
     /// counted, whose count word may carry [`FROZEN`]?
     pub(in crate::lower) fn frozen_array(&mut self, t: TyId) -> bool {
@@ -90,7 +102,59 @@ impl FnLower<'_, '_> {
             ),
         );
         self.assign(c, Rvalue::Use(n));
+        self.freeze_proxied(&v, t);
         self.own_value(v, t)
+    }
+
+    /// Where `v`, a value of type `t` that `Object.freeze` freezes, is a typed proxy: the mark of
+    /// its target too, through proxies of proxies, as JavaScript freezes the target. A target of
+    /// another type keeps no mark this could set.
+    fn freeze_proxied(&mut self, v: &Operand, t: TyId) {
+        if !self.cx.proxiable(t) {
+            return;
+        }
+        let any = self.cx.any_ty();
+        let (pd, _) = self.proxy_def();
+        self.proxy_split(
+            v,
+            |lw, u| {
+                let obj = Place::local(lw.temp(Ty::Ptr));
+                lw.assign(obj.clone(), Rvalue::Use(u));
+                let (head, inner, last) = (lw.new_block(), lw.new_block(), lw.new_block());
+                let (own, done) = (lw.new_block(), lw.new_block());
+                lw.goto(head);
+                lw.switch_to(head);
+                let held = lw.proxy_view_target(pd, &obj);
+                let table = lw.proxy_table();
+                let desc = Operand::Copy(proj(&held, Proj::Field(1)));
+                let is = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
+                lw.branch(is, inner, last);
+                lw.switch_to(inner);
+                // The proxy around it keeps this one.
+                let data = Operand::Copy(proj(&held, Proj::Field(0)));
+                lw.assign(obj.clone(), Rvalue::Use(data));
+                lw.drop_glue(held.clone(), any);
+                lw.goto(head);
+                lw.switch_to(last);
+                let is = lw.any_holds_own(&held, any, t);
+                lw.branch(is, own, done);
+                lw.switch_to(own);
+                let data = Operand::Copy(proj(&held, Proj::Field(0)));
+                let p = lw.count_ptr(data, t);
+                let c = lw.count_place(p);
+                let marked = Rvalue::Binary(
+                    BinOp::BitOr,
+                    Operand::Copy(c.clone()),
+                    cint(FROZEN, Ty::U64),
+                );
+                let n = lw.rvalue_temp(Ty::U64, marked);
+                lw.assign(c, Rvalue::Use(n));
+                lw.goto(done);
+                lw.switch_to(done);
+                lw.drop_glue(held, any);
+            },
+            |_| {},
+        );
     }
 
     /// `Object.freeze(v)` of a value of interface `i` (type `t`) every implementation of which

@@ -213,7 +213,7 @@ impl FnLower<'_, '_> {
         if !self.cx.counted(ty) {
             return;
         }
-        if self.cx.weak_capable(ty) || self.cx.lock_counted(ty) || self.cx.freezable(ty) {
+        if self.cx.weak_capable(ty) || self.cx.lock_counted(ty) || self.cx.may_be_marked(ty) {
             // A weakly held node is never unique by its count word (weak-refs.md), nor one an
             // `RwLock`'s readers share (locks.rs), nor a frozen one (frozen_mark.rs): the release
             // decides, and its last reference continues the loop.
