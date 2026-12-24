@@ -88,13 +88,27 @@ pub(crate) enum Handle {
     Texture2d,
     /// An image of `F32` colours that is only written.
     Writable2d,
+    /// Several of either, of one size.
+    Texture2dArray,
+    Writable2dArray,
+    /// Six images of `F32` colours, read by a direction.
+    Cube,
+    /// An image of depths, an `F32` for each pixel, that is only read.
+    Depth2d,
+    /// The same with several for each pixel.
+    DepthSamples2d,
+    /// Several of one size.
+    Depth2dArray,
     Sampler,
+    /// One that compares.
+    CompareSampler,
 }
 
 /// What is read of a texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TextureOp {
-    /// Of a place (`Vec(2)`) and a level (`F32`), through a sampler: the colour, a `Vec(4)`.
+    /// Of a place (`Vec(2)`; a direction, a `Vec(3)`, of a cube) and a level (`F32`), through a
+    /// sampler: the colour, a `Vec(4)`.
     SampleLevel,
     /// Of a place, through a sampler, at the level that fits how it moves between neighbouring pixels
     /// ([`super::level`]): the colour.
@@ -104,6 +118,16 @@ pub(crate) enum TextureOp {
     /// Of a level (`I32`), or of a texture that is written, which has one: the width and height, an
     /// `Ints(2)`.
     Size,
+    /// Of depths, at a place (`Vec(2)`), a layer (`I32`) of an array, and a depth (`F32`), through a
+    /// sampler: how much passes, an `F32`.
+    Compare,
+    /// Of a pixel (`Ints(2)`) and a level or a sample, both `I32`, with the layer of an array before
+    /// it: the depth, an `F32`.
+    LoadDepth,
+    /// The number of layers of an array, an `I32`.
+    Layers,
+    /// The number of samples of a pixel, an `I32`.
+    Samples,
 }
 
 /// What an array expression stands for: known where it is used, as arrays are only passed on.
@@ -112,6 +136,8 @@ pub(crate) enum Array {
     Buffer(Buffer),
     /// A table of the module.
     Const(ConstId),
+    /// A small one the function makes, a variable of it ([`Var::len`]).
+    Local(VarId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,6 +248,10 @@ pub(crate) enum Expr {
     Vec(u8, Vec<Expr>),
     /// So many parts of a vector from this one on, or one number of a vector in memory.
     Part(Box<Expr>, u8, u8),
+    /// The part of a vector with this number, which it has.
+    Nth(Box<[Expr; 2]>),
+    /// An array with these elements, of this type: what a variable with a [`Var::len`] begins as.
+    List(Ty, Vec<Expr>),
     /// [`Expr::Vec`] of `I32`s.
     Ints(u8, Vec<Expr>),
     /// The same of `Bool`s.
@@ -261,9 +291,11 @@ impl Expr {
             | Expr::Field(x, ..) => x.has_call(),
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
+            Expr::Nth(xs) => xs.iter().any(Expr::has_call),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
+            | Expr::List(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
@@ -302,9 +334,11 @@ impl Expr {
             | Expr::Field(x, ..) => x.is_constant(),
             Expr::Binary(_, a, b) => a.is_constant() && b.is_constant(),
             Expr::Select(xs) => xs.iter().all(Expr::is_constant),
+            Expr::Nth(xs) => xs.iter().all(Expr::is_constant),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
+            | Expr::List(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => xs.iter().all(Expr::is_constant),
@@ -316,6 +350,8 @@ impl Expr {
 pub(crate) enum Place {
     Var(VarId),
     Elem(Buffer, Expr),
+    /// An element of an array the function made.
+    Item(VarId, Expr),
 }
 
 impl Place {
@@ -324,6 +360,7 @@ impl Place {
         match self {
             Place::Var(v) => Expr::Var(*v),
             Place::Elem(b, i) => Expr::Elem(Array::Buffer(*b), Box::new(i.clone())),
+            Place::Item(v, i) => Expr::Elem(Array::Local(*v), Box::new(i.clone())),
         }
     }
 }
@@ -341,8 +378,9 @@ pub(crate) enum StmtKind {
     Let(VarId, Option<Expr>),
     /// `place = value`, or `place op= value`.
     Assign(Place, Option<BinOp>, Expr),
-    /// The pixel at a place (`Ints(2)`) of a texture gets a colour (`Vec(4)`).
-    StoreTexel(Buffer, Expr, Expr),
+    /// The pixel at a place (`Ints(2)`) of a texture, and in a layer (`I32`) of an array of them, gets a
+    /// colour (`Vec(4)`).
+    StoreTexel(Buffer, Expr, Option<Expr>, Expr),
     /// A call for what it does.
     Call(FuncId, Vec<Expr>),
     If(Expr, Vec<Stmt>, Vec<Stmt>),
@@ -354,6 +392,10 @@ pub(crate) enum StmtKind {
     /// Goes on with the innermost loop.
     Continue,
     Return(Option<Expr>),
+    /// The pixel gets no colour. It `leaves` the function, or goes on for those beside it.
+    Discard {
+        leaves: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -385,6 +427,8 @@ pub(crate) struct Var {
     pub ty: Ty,
     /// Assigned after it is declared (for a parameter: at all).
     pub mutable: bool,
+    /// So many elements of `ty`: a small array, known only by its variable ([`Array::Local`]).
+    pub len: Option<u32>,
 }
 
 /// A `struct` of the program with its type arguments put in.
@@ -455,39 +499,52 @@ impl Program {
         }
     }
 
-    /// Does the graphics card's own form of `t` lie in memory as Velt's, at a multiple of 16: a
-    /// vector of four, a matrix of four columns, and a struct that holds one so?
-    pub(crate) fn aligned(&self, t: Ty) -> bool {
+    /// What the place of `t` in memory has to be a multiple of for the graphics card's own form of it,
+    /// whose bytes are Velt's then: 8 or 16 for a vector, 16 for a matrix of four columns, and for a
+    /// struct what one it holds so needs. `None` where that form has other bytes everywhere.
+    fn align(&self, t: Ty) -> Option<u32> {
         match t {
-            Ty::Vec(n) | Ty::Ints(n) | Ty::Mat(n) => n == 4,
+            Ty::Vec(2) | Ty::Ints(2) => Some(8),
+            Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(4) => Some(16),
+            // Its columns of three would lie at multiples of 16.
+            Ty::Mat(_) => None,
             Ty::Struct(s) => {
                 let s = &self.structs[s.0];
-                let mut held = s.fields.iter().zip(&s.numbers);
-                held.any(|((_, t), numbers)| !numbers && self.aligned(*t))
+                let own = s.fields.iter().zip(&s.numbers).filter(|(_, n)| !**n);
+                own.map(|((_, t), _)| self.align(*t).unwrap_or(4)).max()
             }
-            _ => false,
+            _ => Some(4),
         }
     }
 
     /// Has `t` a form of its own for its numbers?
     pub(crate) fn has_numbers(&self, t: Ty) -> bool {
-        matches!(t, Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_)) || self.aligned(t)
+        match t {
+            Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_) => true,
+            Ty::Struct(_) => self.align(t).is_some_and(|a| a > 4),
+            _ => false,
+        }
+    }
+
+    /// Is `t` its numbers at `at` in what has `size` bytes, of which an array holds one behind the
+    /// other?
+    fn is_numbers(&self, t: Ty, at: u32, size: u32) -> bool {
+        let fits = |a: u32| at.is_multiple_of(a) && size.is_multiple_of(a);
+        self.has_numbers(t) && !self.align(t).is_some_and(fits)
     }
 
     /// Is an element of type `t` in a buffer its numbers? They lie one behind the other from 0.
     pub(crate) fn in_buffer(&self, t: Ty) -> bool {
-        self.has_numbers(t) && !self.aligned(t)
+        self.is_numbers(t, 0, self.size(t))
     }
 
-    /// For each of `fields` of a struct: is it its numbers there? One that needs a multiple of 16
-    /// is, where it hasn't one, or an array of the struct wouldn't give it one.
+    /// For each of `fields` of a struct: is it its numbers there?
     pub(crate) fn in_struct(&self, fields: &[(String, Ty)]) -> Vec<bool> {
         let size: u32 = fields.iter().map(|(_, t)| self.size(*t)).sum();
         let mut at = 0;
         let mut out = vec![];
         for (_, t) in fields {
-            let fits = self.aligned(*t) && u32::is_multiple_of(at, 16) && size.is_multiple_of(16);
-            out.push(self.has_numbers(*t) && !fits);
+            out.push(self.is_numbers(*t, at, size));
             at += self.size(*t);
         }
         out
@@ -531,9 +588,11 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
             visit_expr(b, v);
         }
         Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+        Expr::Nth(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
         Expr::Builtin(_, xs)
         | Expr::Make(_, xs)
         | Expr::Vec(_, xs)
+        | Expr::List(_, xs)
         | Expr::Ints(_, xs)
         | Expr::Bools(_, xs)
         | Expr::Texture(.., xs)
@@ -550,13 +609,14 @@ pub(crate) fn visit_stmts(stmts: &[Stmt], v: &mut dyn Visit) {
                 e.iter().for_each(|e| visit_expr(e, v));
             }
             StmtKind::Assign(p, _, e) => {
-                if let Place::Elem(_, i) = p {
+                if let Place::Elem(_, i) | Place::Item(_, i) = p {
                     visit_expr(i, v);
                 }
                 visit_expr(e, v);
             }
-            StmtKind::StoreTexel(_, at, color) => {
+            StmtKind::StoreTexel(_, at, layer, color) => {
                 visit_expr(at, v);
+                layer.iter().for_each(|e| visit_expr(e, v));
                 visit_expr(color, v);
             }
             StmtKind::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
@@ -578,7 +638,7 @@ pub(crate) fn visit_stmts(stmts: &[Stmt], v: &mut dyn Visit) {
                 cases.iter().for_each(|c| visit_stmts(&c.body, v));
                 visit_stmts(other, v);
             }
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break | StmtKind::Continue | StmtKind::Discard { .. } => {}
         }
     }
 }
