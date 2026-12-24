@@ -537,9 +537,13 @@ impl Ctx<'_> {
             }
             "Promise" => {
                 let e = args.get(1).copied().unwrap_or(self.ty.never);
-                if let Some(w) = written.get(1) {
-                    self.no_void_error(e, w.span);
-                }
+                let e = match written.get(1) {
+                    Some(w) => {
+                        self.no_void_error(e, w.span);
+                        self.with_enum_members(e, w, env)
+                    }
+                    None => e,
+                };
                 let e = self.canon_error(Some(e)).unwrap_or(self.ty.never);
                 TyKind::Promise(args[0], e)
             }

@@ -75,7 +75,9 @@ impl FnCx<'_, '_> {
         // a read by a key through `any` (`x[k]` of a `null`).
         let called_any = self.f.any_calls != any_calls;
         let read_any = self.f.any_reads != reads;
-        let calls_any = called_any || read_any || super::catch_any::reads_member(body);
+        let calls_any = called_any
+            || read_any
+            || super::catch_any::reads_member(body, !self.cx.scopes[self.module].is_std);
         // A write of a frozen value raises its `TypeError` the same way (`emit_fault`); the
         // writes it guards (a member's or an element's) don't make the `try` any less plain.
         let frozen = self.f.frozen_faults != faults;
