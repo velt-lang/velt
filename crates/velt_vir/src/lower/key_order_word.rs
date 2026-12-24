@@ -63,6 +63,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
         Some(cint(order_word(&fields) as i128, Ty::U64))
     }
 
+    /// Is `e` the temporary a spread literal or a copy is finished in: an object just made, which
+    /// nothing else holds?
+    pub(super) fn spread_result(&self, e: &hir::Expr) -> bool {
+        let hir::ExprKind::Local(l, _) = e.kind else {
+            return false;
+        };
+        let name = (self.info.get(l.0 as usize))
+            .and_then(|i| i.vir)
+            .and_then(|v| self.locals.get(v.0 as usize))
+            .and_then(|d| d.name.as_deref());
+        name == Some(velt_sema::key_order::SPREAD_RESULT)
+    }
+
     /// [`Self::order_before_write`] of the assignment of the HIR `place` (at VIR place `p`): an
     /// optional field that becomes present goes last in an object's own key order.
     pub(super) fn order_before_assign(
@@ -74,14 +87,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return None;
         };
         // A spread literal's own writes: its word already places the keys (spread_word.rs).
-        if let hir::ExprKind::Local(l, _) = base.kind {
-            let name = (self.info.get(l.0 as usize))
-                .and_then(|i| i.vir)
-                .and_then(|v| self.locals.get(v.0 as usize))
-                .and_then(|d| d.name.as_deref());
-            if name == Some(velt_sema::key_order::SPREAD_RESULT) {
-                return None;
-            }
+        if self.spread_result(base) {
+            return None;
         }
         let bt = self.sub(base.ty);
         self.order_before_write(p, bt, *index)

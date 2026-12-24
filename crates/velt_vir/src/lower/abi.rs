@@ -155,6 +155,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             any_memo: None,
             items_up: None,
             pads: Default::default(),
+            exit_tails: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
         };
