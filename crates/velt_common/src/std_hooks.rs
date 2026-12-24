@@ -125,7 +125,7 @@ with_outside_hooks! {
     /// https://veltlang.com/docs/reference/types/ "Numbers".
     float_index => lang_hooks_number, "floatIndex", sig((f64) -> usize), lowered;
     /// A float position argument (`xs.at(i)`, `s.slice(i)`).
-    float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize);
+    float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize), lowered;
     // number_digits.velt: numbers rounded to a number of digits, which std calls by role.
     /// `x.toExponential(digits)` (`digits` below 0: omitted; the prelude's method).
     number_to_exponential => lang_hooks_number_digits, "toExponentialText", sig((f64, i64) -> string),

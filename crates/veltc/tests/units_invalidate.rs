@@ -129,7 +129,7 @@ fn a_re_export_added_in_an_unreached_std_file_is_checked_again() {
         &|std| {
             append_to_compress(
                 std,
-                "export { inflate as inflateAgain } from \"velt/compress/inflate/inflate_decoder\";\n",
+                "export { inflate as inflateAgain } from \"velt/compress/inflate/one_shot\";\n",
             )
         },
         "import { inflateAgain } from \"velt/compress\";\nconsole.log(typeof inflateAgain);\n",
