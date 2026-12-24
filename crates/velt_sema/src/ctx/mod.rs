@@ -396,6 +396,11 @@ pub(crate) struct Ctx<'m> {
     pub cpu_targets: FxHashMap<DefId, crate::hir::CpuTargets>,
     /// Dispatch groups for error types (`crate::throws`), built on first use.
     pub groups: Option<crate::throws::Groups>,
+    /// Getters of interface fields that read a method, until their bodies are checked.
+    pub method_getters: Vec<crate::collect::optional_members::MethodGetter>,
+    /// The interface fields (by declaration) some class fills with a method: a read of one may
+    /// give a new function each time.
+    pub method_filled: rustc_hash::FxHashSet<Span>,
     /// Bodies that may hold object literals implementing interfaces (`body::literal_hosts`).
     pub literal_hosts: crate::body::literal_hosts::LiteralHosts,
     /// What the methods of the object literals being checked throw, by interface slot, before
@@ -410,6 +415,21 @@ pub(crate) struct Ctx<'m> {
     /// The closures calling a value held as `any` as a function type (`dynamic_as_fn`): what
     /// that call throws is theirs, never a dropped report (`throws::checks`).
     pub dynamic_fn_closures: FxHashSet<DefId>,
+    /// The first function (by span) whose `throws` can't take the `any` of a call through `any`,
+    /// and what it names (`throws::any_missed`).
+    pub any_calls_off_at: Option<(Span, TyId)>,
+    /// The `catch` clauses of the program's own code, in a check that follows the errors of calls
+    /// through `any` (`throws::any_missed`).
+    pub own_catches: Vec<crate::throws::any_missed::OwnCatch>,
+    /// The `try` statements in which a call through `any` throws nothing, as such calls are off
+    /// there (`throws::any_call_fns`), and the functions one leaves uncaught.
+    pub any_off_catches: FxHashSet<Span>,
+    pub any_off_fns: FxHashSet<DefId>,
+    /// The closures with a call through `any` whose error their function type can't take
+    /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
+    pub any_kept_fns: FxHashSet<DefId>,
+    /// Where the `catch` clauses checked are, but for std's.
+    pub catch_spans: FxHashSet<Span>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
     pub written_throws_fns: FxHashSet<TyId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
@@ -640,6 +660,9 @@ pub(crate) struct Ctx<'m> {
     /// constructor lets no `this` escape (`ctor_reads`, #4298). A closure not here counts as one
     /// that may.
     pub this_free_closures: FxHashSet<DefId>,
+    /// What the generators that share a vtable slot with each generator throw, beside what its
+    /// own body does (`throws::slot_generators`).
+    pub slot_errors: FxHashMap<DefId, Vec<crate::defs::ThrowSrc>>,
     /// Arrows and calls whose value is of widening literal types (1: `id(a)` of `const a = c ?
     /// "x" : "y"`), or a function whose calls give one (2: `() => a`; 3: `() => () => a`), by
     /// their spans (`body::expr::widening_consts`). A trial check that is dropped (an overload
@@ -658,6 +681,8 @@ pub(crate) struct Ctx<'m> {
     /// Integer types decided for locals declared from literals, by function and declaration
     /// span (`body::literal_locals`).
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
+    /// The `f32`s joined with numbers (`body::number_reads`).
+    pub number_joins: crate::body::number_reads::NumberJoins,
     /// What the last check of a body found about those locals.
     pub literal_found: FxHashMap<DefId, crate::body::literal_locals::LiteralLocals>,
     /// The type each field of an anonymous object type falls back to that holds the `any` of an

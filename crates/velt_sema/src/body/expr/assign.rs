@@ -455,6 +455,7 @@ impl FnCx<'_, '_> {
                     let v = s.expr(value, Some(s.store_hint(&place, None, value)), want);
                     let v = s.void_store(&place, v);
                     let v = s.stored_overload(v, lty);
+                    s.join_stored(&place, &v);
                     // A local declared from a literal takes the type of what it is assigned
                     // (`literal_locals`); other places are a typed position.
                     if s.literal_assign(&place, &v) {
@@ -487,7 +488,7 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(lty) == Some(crate::any::Dynamic::Any) {
             return self.dynamic_place_rmw(place, DynRmw::Assign(op, value), false, span);
         }
-        if let Some(h) = self.union_local_compound(&place, op, target, value, span) {
+        if let Some(h) = self.narrowed_compound(&place, op, target, value, span) {
             return h;
         }
         // A class, struct, vector or type parameter: its operator methods (`operator_assign`).
@@ -578,6 +579,7 @@ impl FnCx<'_, '_> {
         }
         // `depth += xs.length` on an integer that holds it: the integer (`numbers::std_int_fits`).
         let v = self.std_int_coerce(v, lty).unwrap_or_else(|v| v);
+        self.join_stored(&place, &v);
         self.literal_operands(op, &place, &v);
         let v = self.compound_literal_operand(lty, v);
         // `x |= v` and the other bitwise assignments on numbers: `x = x | v` (`int32.rs`).
@@ -684,8 +686,8 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(place.ty) == Some(crate::any::Dynamic::Any) {
             return self.dynamic_place_rmw(place, DynRmw::Update(op, prefix), as_value, span);
         }
-        if self.untyped_update(&place, span) {
-            return self.error_expr(span);
+        if let Some(h) = self.narrowed_update(&place, (op, prefix), target, as_value, span) {
+            return h;
         }
         let place = match self.place_update_operator(place, op, prefix, as_value, span) {
             Ok(h) => return h,
@@ -758,7 +760,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `++x` as a value: `{ x += 1; x }`; `x++`: `{ let tmp = x; x += 1; tmp }`.
-    fn update_value(
+    pub(super) fn update_value(
         &mut self,
         ca: hir::Expr,
         read: hir::Expr,

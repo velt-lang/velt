@@ -325,9 +325,18 @@ impl FnLower<'_, '_> {
     /// `catch` of this function takes a `TypeError`: on a view of a nothing, Node's `TypeError`
     /// thrown to it (the trap would end the program: an error never leaves a trap).
     pub(super) fn view_member_error(&mut self, u: &Operand, key: &str, setting: bool) {
-        if self.dead() || self.cx.view_fn().is_none() || !self.routes_type_error() {
+        if self.routes_type_error() {
+            self.view_call_error(u, key, setting);
+        }
+    }
+
+    /// [`Self::view_member_error`] before a method call, which runs no trap that would say so:
+    /// where no `catch` of this function takes the `TypeError`, the program stops with it.
+    pub(super) fn view_call_error(&mut self, u: &Operand, key: &str, setting: bool) {
+        if self.dead() || self.cx.view_fn().is_none() {
             return;
         }
+        let routed = self.routes_type_error();
         let (pd, pty) = self.proxy_def();
         let i = self.proxy_field_index(pd, "#target");
         let target = self.proxy_hot_place(u, pty, i);
@@ -342,7 +351,10 @@ impl FnLower<'_, '_> {
                 true => format!("Cannot set properties of {word} (setting '{key}')"),
                 false => format!("Cannot read properties of {word} (reading '{key}')"),
             };
-            self.throw_type_error(&msg);
+            if !routed || !self.throw_type_error(&msg) {
+                self.panic_msg(&format!("TypeError: {msg}"));
+                self.terminate(vir::Terminator::Unreachable);
+            }
             self.switch_to(no);
         }
     }
@@ -611,6 +623,10 @@ impl FnLower<'_, '_> {
 impl super::Cx<'_> {
     /// The prelude's `Proxy[PROXY_VIEW]`, in a program that has loaded `Proxy`.
     pub(super) fn view_fn(&mut self) -> Option<DefId> {
+        crate::lower::record::answer("view_fn", (), || self.find_view_fn())
+    }
+
+    fn find_view_fn(&mut self) -> Option<DefId> {
         if let Some(f) = self.view_fn {
             return f;
         }

@@ -104,14 +104,17 @@ impl FnCx<'_, '_> {
         let name = s.local.map(|l| self.f.locals[l.0 as usize].name.clone());
         // The state where the previous body fell through into this one.
         let mut fell: Option<super::locals::NarrowState> = None;
+        let mut literals = super::narrow::literal_facts::CaseLiterals::default();
         // The state at each `break` is exact unless a `finally` runs between it and the exit.
         let exact = !cases.iter().any(|c| c.body.iter().any(has_finally));
         for (i, (c, (sel, _))) in cases.iter().zip(sels).enumerate() {
             self.restore_narrowing(&before);
             // Reached from the `switch` or by falling through: what holds on both ways in
             // (`case 1: x = null;` falling into `case 2:` undoes the narrowing of `x` there).
-            if let Some(st) = fell.take() {
-                self.meet_narrowing(&st);
+            let through = fell.take();
+            let known = literals.enter(c.test.as_ref(), through.is_some());
+            if let Some(st) = &through {
+                self.meet_narrowing(st);
             }
             let mut reach: Vec<usize> = match &sel {
                 Some(sel) => sel.touched.clone(),
@@ -120,12 +123,14 @@ impl FnCx<'_, '_> {
                     .collect(),
             };
             let fell_in = incoming.take().filter(|v| !v.is_empty());
-            let entered = fell_in.is_none();
+            let entered = fell_in.is_none() && through.is_none();
             reach.extend(fell_in.unwrap_or_default());
             self.push_scope_until(c.span.hi);
-            for f in self.slot_facts(s, &reach) {
+            let known = self.case_literal_fact(&s.expr, known);
+            for f in self.slot_facts(s, &reach).into_iter().chain(known) {
                 self.narrow(&f);
             }
+            literals.leave(&c.body);
             if entered {
                 self.typeof_case_view(s, c.test.as_ref());
             }
@@ -192,7 +197,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `case "string":` on `typeof x` with `x` a `T | string`, entered only from the `switch`:
-    /// `x` reads as a `string` (`typeof_view`).
+    /// `x` reads as a `string` (`typeof_view`), as an `unknown` does after the test.
     fn typeof_case_view(&mut self, s: &Scrut, test: Option<&ast::Expr>) {
         let (ScrutKind::TypeOf, Some(l)) = (&s.kind, s.local) else {
             return;
@@ -200,10 +205,15 @@ impl FnCx<'_, '_> {
         let Some(ast::ExprKind::Lit(ast::Lit::Str(tag))) = test.map(|t| &t.kind) else {
             return;
         };
+        let ty = self.local_ty(l);
+        if self.cx.dynamic(ty).is_some() {
+            let facts = self.dynamic_tag_facts(l, tag);
+            facts.iter().for_each(|f| self.narrow(f));
+            return;
+        }
         let Some(vs) = self.allowed_members(l) else {
             return;
         };
-        let ty = self.local_ty(l);
         let u = self.cx.ty.core(ty).unwrap_or(ty);
         if let Some(f) = self.typeof_view(l, u, &vs, tag) {
             self.narrow(&f);
@@ -529,7 +539,7 @@ fn has_break(s: &ast::Stmt) -> bool {
 }
 
 /// Does `s` contain a `try` with a `finally` block at any depth (within this function)?
-fn has_finally(s: &ast::Stmt) -> bool {
+pub(super) fn has_finally(s: &ast::Stmt) -> bool {
     use ast::StmtKind as A;
     let any = |b: &ast::Block| b.stmts.iter().any(has_finally);
     match &s.kind {

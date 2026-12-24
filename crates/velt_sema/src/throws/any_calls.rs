@@ -156,6 +156,8 @@ impl FnCx<'_, '_> {
                 if !list.iter().any(seen) {
                     self.throw_src(ThrowSrc::AnyCall(span));
                 }
+            } else if !off {
+                self.note_any_off();
             }
         }
         self.any_op(i, args, ty, span)
@@ -240,6 +242,13 @@ impl Ctx<'_> {
         self.fn_sites.any_now.held.push(t);
     }
 
+    /// Is the closure at `span` the comparator of a typed sort whose errors a check still finds?
+    /// It throws them rather than keep them: that check has the sort take comparators that may
+    /// throw ([`Self::any_sort_found`], #4505).
+    pub(crate) fn sort_takes_errors(&self, span: Span) -> bool {
+        !self.fn_sites.is_last() && self.fn_sites.sort_cmps.contains(&span)
+    }
+
     /// The comparator at `span` of a typed array's `sort` or `toSorted` call that sorts as
     /// before (`FnSites::sort_cmps`) throws `m`, which the comparator type of that sort does not
     /// allow: when `m` is `any` (it calls what calls through `any`), the program is checked
@@ -311,8 +320,9 @@ impl Ctx<'_> {
         if reported || Some(m) != self.any_type() {
             return false;
         }
-        if !allowed.is_none_or(|t| self.any_error_sorted(t)) {
+        if let Some(t) = allowed.filter(|&t| !self.any_error_sorted(t)) {
             self.fn_sites.found.any_calls_off = true;
+            self.any_calls_off_at.get_or_insert((key, t));
         }
         true
     }

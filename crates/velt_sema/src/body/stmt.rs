@@ -146,7 +146,7 @@ impl FnCx<'_, '_> {
             A::Break(label) => {
                 if let Some(i) = self.loop_target(label.as_ref(), "break", span) {
                     self.f.loops[i].has_break = true;
-                    if self.f.loops[i].is_switch {
+                    if self.f.loops[i].is_switch || self.f.loops[i].continue_states.is_some() {
                         let st = self.narrow_state_at(self.f.loops[i].depth);
                         self.f.loops[i].break_states.push(st);
                     }
@@ -644,13 +644,12 @@ impl FnCx<'_, '_> {
         self.note_trusted_local(local, ann, init.as_ref());
         self.note_this_alias((local, name.span), kind, v.ty.as_ref(), init.as_ref());
         self.note_marks(local, v.ty.as_ref(), v.init.as_ref());
-        self.note_guard_const(local, kind, v);
         if let (None, Some(e), Some(h)) = (&v.ty, &v.init, &init) {
             self.note_readonly_init(local, e, h);
         }
         self.note_as_const_array(local, v.init.as_ref());
-        if let (LocalKind::Const, Some(e), Some(h)) = (kind, &v.init, &init) {
-            self.note_held_iter(local, e, h);
+        if let (LocalKind::Const, Some(h)) = (kind, &init) {
+            self.note_const_init(local, v, h);
         }
         if v.kind == ast::VarKind::AwaitUsing {
             self.f.await_using.insert(local);
@@ -701,11 +700,8 @@ impl FnCx<'_, '_> {
         if v.kind == ast::VarKind::Using {
             self.check_disposable(ty, false, v.span);
         }
-        // `let u: string | number = "x"` holds a `string` until it is assigned (TS).
-        let cast = v.init.as_ref().is_some_and(super::assign_narrow::is_cast)
-            && !init.as_ref().is_some_and(|h| self.never_comes(h));
-        if let (Some(_), Some(h), false) = (ann, &init, cast) {
-            self.narrow_to_assigned(local, ty, h);
+        if let (Some(_), Some(from), Some(h)) = (ann, &v.init, &init) {
+            self.narrow_declared(local, ty, from, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
         let init = init.map(|h| self.held_in_cases(local, h, out));
