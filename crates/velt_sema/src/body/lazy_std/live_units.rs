@@ -437,9 +437,11 @@ pub(super) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
             return f(cx);
         }
         units_live_set(cx);
-        let Some(walked) = cx.units_walked.as_ref().map(|w| w.lazy.clone()) else {
+        let Some(mut walked) = cx.units_walked.as_ref().map(|w| w.lazy.clone()) else {
             return f(cx);
         };
+        // What the walk reached, for `f` to ask ([`walks`]).
+        walked.units_live_memo = cx.lazy.units_live_memo.clone();
         let saved = std::mem::replace(&mut cx.lazy, *walked);
         let out = f(cx);
         cx.lazy = saved;
