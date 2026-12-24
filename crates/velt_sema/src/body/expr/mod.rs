@@ -264,6 +264,7 @@ mod member_fields;
 mod member_keys;
 mod method;
 mod method_call;
+mod method_default;
 mod method_optional_call;
 mod method_value;
 mod mixed_array;
