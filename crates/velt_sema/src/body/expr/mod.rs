@@ -56,6 +56,7 @@ mod surrounded_defaults;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
 mod attempt;
+pub(crate) mod await_cleared;
 mod await_union;
 mod brand_members;
 mod builtins;
@@ -564,6 +565,9 @@ impl FnCx<'_, '_> {
             push_rule::push_calls(e, &mut pushes);
         }
         self.void_pushes.extend(pushes);
+        if matches!(e.kind, A::Call { .. } | A::New { .. } | A::Assign { .. }) {
+            self.note_effect();
+        }
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }

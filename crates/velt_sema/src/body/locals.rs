@@ -484,6 +484,7 @@ impl FnCx<'_, '_> {
         if let Some(&at) = self.f.token_tests.get(&fact.local()) {
             self.innermost_scope().tested_at.push((fact.local(), at));
         }
+        self.note_tested(fact.local());
         match fact {
             Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
             Fact::Excludes(l, crate::hir::Nothing::Both) => {
@@ -598,7 +599,7 @@ impl FnCx<'_, '_> {
     /// The facts the innermost scope holds now about locals declared outside it: what a branch
     /// that ends here passes on to the code after it (assumed at its start and not undone by an
     /// assignment since, or established by its own statements).
-    pub fn scope_end_facts(&self) -> Vec<Fact> {
+    pub fn scope_end_facts(&mut self) -> Vec<Fact> {
         let Some(s) = self.f.scopes.last() else {
             return vec![];
         };
@@ -626,11 +627,15 @@ impl FnCx<'_, '_> {
             .iter()
             .filter(|(l, _)| outer(l))
             .map(|(l, k)| k.fact(*l));
-        narrowed
+        let facts: Vec<Fact> = narrowed
             .chain(excluded)
             .chain(members)
             .chain(classes)
-            .collect()
+            .collect();
+        for f in &facts {
+            self.note_passed_on(f.local());
+        }
+        facts
     }
 
     pub fn restore_narrowing(&mut self, st: &NarrowState) {
