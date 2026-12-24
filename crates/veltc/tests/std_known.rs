@@ -258,9 +258,13 @@ fn json_of_plain_data_is_checked_without_its_code() {
         )
     };
     let main = t.dir.path().join("main.velt");
-    let run = |args: &[&str], known: &str| {
+    let run = |file: &str, args: &[&str], known: &str| {
         let mut c = t.velt(args);
-        let o = c.env("VELT_STD_KNOWN", known).arg(&main).output().unwrap();
+        let o = c
+            .env("VELT_STD_KNOWN", known)
+            .arg(t.dir.path().join(file))
+            .output()
+            .unwrap();
         let said = text(&o.stderr);
         let lines = |start: &str| said.lines().filter(|l| l.starts_with(start)).count();
         (lines("velt: generate") > 0, lines("velt: sema"), said)
@@ -268,9 +272,9 @@ fn json_of_plain_data_is_checked_without_its_code() {
     let plain = "enum Kind { A, B }\ninterface Part { n: number; next: Part[]; }\n\
                  type Item = { id: i64; kind: Kind; tags: string[]; part?: Part; at: Record<string, [bool, f64 | null]> };";
     t.write("main.velt", &program(plain));
-    let (generated, _, said) = run(&["check", "-v"], "on");
+    let (generated, _, said) = run("main.velt", &["check", "-v"], "on");
     assert!(!generated, "{said}");
-    let (generated, _, said) = run(&["check", "-v"], "off");
+    let (generated, _, said) = run("main.velt", &["check", "-v"], "off");
     assert!(generated, "{said}");
     for (why, decl) in [
         (
@@ -285,25 +289,35 @@ fn json_of_plain_data_is_checked_without_its_code() {
             "a value that may be undefined",
             "type Item = { a: number | undefined };",
         ),
+        ("a number that can't be read", "type Item = { a: f16 };"),
+        (
+            "an enum without members",
+            "enum None {}\ntype Item = { a: None };",
+        ),
         (
             "a class in a field",
             "class Part { n = 0; }\ntype Item = { parts: Part[] };",
         ),
     ] {
         t.write("main.velt", &program(decl));
-        let (generated, _, said) = run(&["check", "-v"], "on");
+        let (generated, _, said) = run("main.velt", &["check", "-v"], "on");
         assert!(generated, "{why}: {said}");
         t.same(&main);
     }
     let out = t.dir.path().join("out");
     let build = ["build", "-v", "-o", out.to_str().unwrap()];
+    // A type of each sort: the check keeps the class's code, which is not all a build needs.
+    let both = format!(
+        "class Own {{ id = 0; }}\n{}const own = JSON.parse<Own>('{{\"id\":1}}');\n",
+        program(plain)
+    );
     for (edit, args) in [&["check", "-v"][..], &build, &["check", "-v"], &build]
         .iter()
         .enumerate()
     {
         // An edit, so that a build doesn't find its own output.
-        t.write("main.velt", &format!("{}// {edit}\n", program(plain)));
-        let (_, checks, said) = run(args, "on");
+        t.write("both.velt", &format!("{both}// {edit}\n"));
+        let (_, checks, said) = run("both.velt", args, "on");
         assert_eq!(checks, 1, "{args:?}: {said}");
     }
 }

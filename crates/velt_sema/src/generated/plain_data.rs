@@ -12,7 +12,7 @@ use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
 use crate::defs::{AdtInfo, FieldInfo};
-use crate::hir::{AdtKind, DefId, Nothing, TyId, TyKind};
+use crate::hir::{AdtKind, DefId, FloatTy, Nothing, TyId, TyKind};
 
 /// The generators whose code this is about.
 const GENERATORS: [&str; 2] = [
@@ -60,7 +60,9 @@ fn is_plain(cx: &mut Ctx, ts: &[TyId], plain: &mut FxHashSet<TyId>) -> bool {
 /// Adds the types that `t` is made of to `out`; false when `t` is no plain data itself.
 fn parts(cx: &mut Ctx, t: TyId, out: &mut Vec<TyId>) -> bool {
     match cx.ty.kind(t).clone() {
-        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str => {}
+        // An `f16` can be written, not read.
+        TyKind::Int(_) | TyKind::Float(FloatTy::F32 | FloatTy::F64) => {}
+        TyKind::Bool | TyKind::Str => {}
         TyKind::Array(e) if cx.ty.array_rest_of(t).is_none() => out.push(e),
         TyKind::Tuple(es) => out.extend(es),
         TyKind::Option(e, Nothing::Null) => out.push(e),
@@ -70,7 +72,10 @@ fn parts(cx: &mut Ctx, t: TyId, out: &mut Vec<TyId>) -> bool {
                 return key == cx.ty.str_;
             }
             if let Some(e) = cx.enum_info(d) {
-                return !e.is_union && e.variants.iter().all(|v| v.payload.is_empty());
+                // The generated code of an enum without members doesn't parse.
+                return !e.is_union
+                    && !e.variants.is_empty()
+                    && e.variants.iter().all(|v| v.payload.is_empty());
             }
             // An interface with only fields is an object type too (`crate::collect::field_only`).
             let object =
