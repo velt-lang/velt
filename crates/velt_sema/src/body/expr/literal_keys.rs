@@ -21,7 +21,7 @@ fn synth(kind: ast::ExprKind, span: Span) -> ast::Expr {
 }
 
 /// `object["key"]`.
-fn keyed(object: &ast::Expr, key: &str, span: Span) -> ast::Expr {
+pub(super) fn keyed(object: &ast::Expr, key: &str, span: Span) -> ast::Expr {
     let index = synth(ast::ExprKind::Lit(ast::Lit::Str(key.to_string())), span);
     synth(
         ast::ExprKind::Index {
@@ -66,7 +66,7 @@ pub(super) fn is_key(index: &ast::Expr, key: &str) -> ast::Expr {
 
 /// Can `e` be evaluated once per member without changing what the program does (a name, `this`,
 /// a field of one, a literal cast)?
-fn repeatable(e: &ast::Expr) -> bool {
+pub(super) fn repeatable(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Ident(_) | ast::ExprKind::This | ast::ExprKind::Lit(_) => true,
         ast::ExprKind::Paren(x) | ast::ExprKind::Cast { expr: x, .. } => repeatable(x),
@@ -185,8 +185,7 @@ impl FnCx<'_, '_> {
         if want == Want::BorrowMut {
             return None;
         }
-        let t = self.cast_key_object(object)?;
-        self.with_cast_key(t, index, span, |s, keys, key, of| {
+        self.with_cast_key(object, index, span, |s, keys, key, of| {
             let reads: Vec<hir::Expr> = (keys.iter())
                 .map(|k| s.expr(&keyed(object, k, span), None, want))
                 .collect();
@@ -196,14 +195,6 @@ impl FnCx<'_, '_> {
             let tested = s.keeps_undefined(exp, v, span);
             s.cast_key_chain((keys, key, of), (reads, v), tested, span)
         })
-    }
-
-    /// The type of the `object` of an access by an asserted key, which is read once per key.
-    fn cast_key_object(&mut self, object: &ast::Expr) -> Option<TyId> {
-        match repeatable(object) {
-            true => self.peek_ty(object),
-            false => None,
-        }
     }
 
     /// `object[index] = value` (or `op=`) by a key asserted from a string that may be none: such
@@ -216,8 +207,7 @@ impl FnCx<'_, '_> {
         value: &ast::Expr,
         span: Span,
     ) -> Option<hir::Expr> {
-        let t = self.cast_key_object(object)?;
-        self.with_cast_key(t, index, span, |s, keys, key, of| {
+        self.with_cast_key(object, index, span, |s, keys, key, of| {
             let Some(fty) = s.one_field_ty(object, index, keys) else {
                 s.expr(value, None, Want::Move);
                 return s.error_expr(span);
@@ -332,23 +322,21 @@ impl FnCx<'_, '_> {
             let target = indexed(object, &key, target.span);
             return Some(self.update(op, prefix, &target, as_value, span));
         }
-        if let Some(t) = self.cast_key_object(object) {
-            let h = self.with_cast_key(t, index, span, |s, keys, key, of| {
-                if s.one_field_ty(object, index, keys).is_none() {
-                    return s.error_expr(span);
-                }
-                let mut branches: Vec<hir::Expr> = (keys.iter())
-                    .map(|k| {
-                        let place = keyed(object, k, target.span);
-                        s.update(op, prefix, &place, as_value, span)
-                    })
-                    .collect();
-                branches.push(s.no_such_key(key, &of, span));
-                s.key_chain(keys, key, branches, None, span)
-            });
-            if h.is_some() {
-                return h;
+        let cast = self.with_cast_key(object, index, span, |s, keys, key, of| {
+            if s.one_field_ty(object, index, keys).is_none() {
+                return s.error_expr(span);
             }
+            let mut branches: Vec<hir::Expr> = (keys.iter())
+                .map(|k| {
+                    let place = keyed(object, k, target.span);
+                    s.update(op, prefix, &place, as_value, span)
+                })
+                .collect();
+            branches.push(s.no_such_key(key, &of, span));
+            s.key_chain(keys, key, branches, None, span)
+        });
+        if cast.is_some() {
+            return cast;
         }
         let redo = |s: &mut Self, key: &ast::Expr| {
             s.update(
@@ -383,7 +371,8 @@ impl FnCx<'_, '_> {
             .iter()
             .map(|k| match self.record_args(t) {
                 Some((_, v)) => Some(v),
-                None => self.field_ty(t, k),
+                None => (self.field_ty(t, k))
+                    .or_else(|| self.trial_type(&keyed(object, k, object.span))),
             })
             .collect::<Option<_>>()?;
         if field_tys.iter().all(|t| *t == field_tys[0]) {

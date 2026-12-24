@@ -35,16 +35,12 @@ pub(super) enum Source {
 }
 
 impl FnCx<'_, '_> {
-    /// Runs `body` with the keys that `index`, an assertion to string literals written as the
-    /// key of `object` (of type `t`), may be, and the string it is; `None` when it is no such
-    /// assertion, one that holds, or one of another key type.
-    pub(super) fn with_cast_key(
+    /// The value asserted by `index`, an assertion to string literals written as a key that may
+    /// not hold, with the literals and the type as it is shown.
+    fn cast_key<'e>(
         &mut self,
-        t: TyId,
-        index: &ast::Expr,
-        span: Span,
-        body: impl FnOnce(&mut Self, &[String], &ast::Expr, String) -> hir::Expr,
-    ) -> Option<hir::Expr> {
+        index: &'e ast::Expr,
+    ) -> Option<(&'e ast::Expr, Vec<String>, String)> {
         let ast::ExprKind::Cast { expr: inner, ty } = &strip_parens(index).kind else {
             return None;
         };
@@ -56,27 +52,50 @@ impl FnCx<'_, '_> {
         let target = self.resolve(ty);
         self.cx.diags.truncate(diags);
         let keys = self.string_literals(target).filter(|ks| !ks.is_empty())?;
-        if !keys.iter().all(|k| self.has_key(t, k)) {
+        Some((inner, keys, self.cx.display(target)))
+    }
+
+    /// Runs `body` with the keys that `index`, an assertion to string literals written as the
+    /// key of `object`, may be, and the string it is; `None` when it is no such assertion, one
+    /// that holds, or one of another key type, or `object` can't be read once per key.
+    pub(super) fn with_cast_key(
+        &mut self,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        span: Span,
+        body: impl FnOnce(&mut Self, &[String], &ast::Expr, String) -> hir::Expr,
+    ) -> Option<hir::Expr> {
+        let (inner, keys, of) = self.cast_key(index)?;
+        if !super::literal_keys::repeatable(object) {
             return None;
         }
-        let of = self.cx.display(target);
+        let t = self.peek_ty(object)?;
+        if !keys.iter().all(|k| self.reads_key(object, t, k)) {
+            return None;
+        }
         // A path's type is known without checking it for good; another value is checked once,
         // and again where the rules for other keys take it.
-        if is_path(inner) {
-            let from = self.peek_ty(inner)?;
-            self.key_source(from, &keys)?;
-        }
-        let mark = Mark::here(self.cx);
-        let frames = self.trial_frames();
-        let h = self.expr(inner, None, Want::Move);
-        let source = match mark.own_failed(self.cx) {
-            true => None,
-            false => self.key_source(h.ty, &keys),
-        };
-        let Some(source) = source else {
-            mark.rollback(self.cx);
-            self.restore_trial_frames(frames);
-            return None;
+        let (h, source) = match is_path(inner) {
+            true => {
+                let from = self.peek_ty(inner)?;
+                let source = self.key_source(from, &keys)?;
+                (self.expr(inner, None, Want::Move), source)
+            }
+            false => {
+                let mark = Mark::here(self.cx);
+                let frames = self.trial_frames();
+                let h = self.expr(inner, None, Want::Move);
+                let source = match mark.own_failed(self.cx) {
+                    true => None,
+                    false => self.key_source(h.ty, &keys),
+                };
+                let Some(source) = source else {
+                    mark.rollback(self.cx);
+                    self.restore_trial_frames(frames);
+                    return None;
+                };
+                (h, source)
+            }
         };
         let at = inner.span;
         Some(match source {
@@ -86,6 +105,39 @@ impl FnCx<'_, '_> {
                 s.with_temp("<key>", text, at, span, |s, k| body(s, &keys, k, of))
             }),
         })
+    }
+
+    /// `obj[index]` read, `obj` checked (the object of `p?.[s as K]`, a call, an element), by an
+    /// asserted key that may be none: `obj` is evaluated once. `Err` for any other read.
+    pub(super) fn cast_key_of_value(
+        &mut self,
+        obj: hir::Expr,
+        index: &ast::Expr,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let Some((_, keys, _)) = self.cast_key(index) else {
+            return Err(obj);
+        };
+        let nothing = self.cx.ty.nothing_of(obj.ty).is_some();
+        if nothing || !keys.iter().all(|k| self.has_key(obj.ty, k)) {
+            return Err(obj);
+        }
+        let at = obj.span;
+        let kind = ast::ExprKind::Index {
+            object: Box::new(synth(ast::ExprKind::This, at)),
+            index: Box::new(index.clone()),
+            optional: false,
+            more: vec![],
+        };
+        let mut read = synth(kind, span);
+        let obj = self.share_if_place(obj);
+        Ok(self.with_temp("<object>", obj, at, span, |s, o| {
+            if let ast::ExprKind::Index { object, .. } = &mut read.kind {
+                **object = o.clone();
+            }
+            s.expr(&read, exp, Want::Borrow)
+        }))
     }
 
     /// How a value of type `from` asserted to one of `keys` is read as a string; `None` where
@@ -124,6 +176,15 @@ impl FnCx<'_, '_> {
                 .is_some_and(|ks| ks.iter().any(|k| k == key)),
             None => self.field_of(t, key).is_some(),
         }
+    }
+
+    /// Is `key` one of those of `object` (of type `t`), or a member read as a value: a getter,
+    /// a member of an interface or of a type parameter's bound?
+    fn reads_key(&mut self, object: &ast::Expr, t: TyId, key: &str) -> bool {
+        self.has_key(t, key)
+            || self.record_args(t).is_none()
+                && self.cx.dynamic(t).is_none()
+                && self.trial_type(&super::literal_keys::keyed(object, key, object.span)).is_some()
     }
 
     /// The field of `keys` that the string `key` names, each one `reads` (of type `v`): for no

@@ -429,6 +429,12 @@ impl FnCx<'_, '_> {
                     s.array_used_in_place(&v);
                 }
                 let v = s.widen_str_literals(v);
+                // The chain's own nothing is an `undefined` too.
+                let undefined = Some(s.cx.ty.undefined());
+                let v = match s.cast_key_of_value(v, index, undefined, span) {
+                    Ok(h) => return h,
+                    Err(v) => v,
+                };
                 s.index_of(v, index, want, span)
             });
         }
@@ -455,6 +461,10 @@ impl FnCx<'_, '_> {
         if want != Want::BorrowMut {
             self.array_used_in_place(&obj);
         }
+        let obj = match self.cast_key_of_value(obj, index, exp, span) {
+            Ok(h) => return h,
+            Err(obj) => obj,
+        };
         let r = self.in_place_receiver(object, obj);
         let h = match self.checked_array_read(r.recv, index, exp, want, span) {
             Ok(h) => h,

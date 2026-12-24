@@ -192,3 +192,36 @@ console.log(found, list, sorted, [
     "a",
     "zz"
 ].map((s)=>o[s] ?? s));
+let made = 0;
+function make() {
+    made++;
+    return o;
+}
+console.log(make()["b"], make()["z"] ?? "none", made);
+const chained = {
+    a: {
+        b: {
+            c: 1
+        }
+    }
+};
+const walk = (x, y, z)=>chained[x]?.[y]?.[z];
+console.log(walk("a", "b", "c"), walk("x", "b", "c"), walk("a", "y", "c"), walk("a", "b", "z"));
+class Counter {
+    count = 4;
+    get twice() {
+        return this.count * 2;
+    }
+}
+const counter = new Counter();
+const read = (s)=>counter[s];
+console.log(read("count"), read("twice"), read("thrice"));
+function field(x, s) {
+    return x[s];
+}
+console.log(field({
+    a: 1,
+    b: 3
+}, "a"), field({
+    a: 1
+}, "zz"));

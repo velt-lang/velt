@@ -192,3 +192,34 @@ const found = ["a", "b"].map((s) => o[s as Key]).map((n) => n + 1);
 const list = [o["a" as string as Key], 5];
 const sorted = ["b", "a"].sort((x, y) => o[x as Key] - o[y as Key]);
 console.log(found, list, sorted, ["a", "zz"].map((s) => o[s as Key] ?? s));
+
+// An object that is a call's value or an optional one, a getter, and a type parameter's value.
+let made = 0;
+
+function make(): typeof o {
+  made++;
+  return o;
+}
+
+console.log(make()["b" as string as Key], make()["z" as string as Key] ?? "none", made);
+const chained = { a: { b: { c: 1 } } };
+const walk = (x: string, y: string, z: string): number | undefined =>
+  chained[x as "a"]?.[y as "b"]?.[z as "c"];
+console.log(walk("a", "b", "c"), walk("x", "b", "c"), walk("a", "y", "c"), walk("a", "b", "z"));
+
+class Counter {
+  count = 4;
+  get twice(): number {
+    return this.count * 2;
+  }
+}
+
+const counter = new Counter();
+const read = (s: string): number | undefined => counter[s as ("count" | "twice")];
+console.log(read("count"), read("twice"), read("thrice"));
+
+function field<T extends { a: number }>(x: T, s: string): number | undefined {
+  return x[s as "a"];
+}
+
+console.log(field({ a: 1, b: 3 }, "a"), field({ a: 1 }, "zz"));
