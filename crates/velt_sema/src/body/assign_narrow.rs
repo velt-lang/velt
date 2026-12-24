@@ -1,15 +1,30 @@
 //! Narrowing by assignment, as TypeScript does: after `x = v` (and `let x: T = v`) the variable
 //! holds what `v` is until the next assignment or join. A value that is not nullish rules out
 //! `null` (`WrapSome`); a value of one member of a union local's type narrows the local to that
-//! member (`let u: string | number = "x"; u.length`, `else { p = new B(); } p.b`). A value
-//! cast to the variable's type (`v = "7" as number | string`) has that whole type, as in
-//! TypeScript, and narrows nothing.
+//! member (`let u: string | number = "x"; u.length`, `else { p = new B(); } p.b`). A cast value
+//! is what the cast says, as in TypeScript, not what is cast: `p = api.v as T` holds a `T`
+//! (#6116), and one cast to the variable's whole type (`v = "7" as number | string`) narrows
+//! nothing ([`CastSays`]).
 
 use velt_syntax::ast;
 
 use super::narrow::Fact;
 use super::FnCx;
 use crate::hir::{self, ExprKind as H, LocalId, Nothing};
+
+/// What the variable holds that a value is assigned to, going by the type the value is cast to.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum CastSays {
+    /// The value itself tells: it isn't cast, or to one type.
+    Value,
+    /// It is not null: cast to a union, whose members it may all be, or to one of the variable's
+    /// number types.
+    Present,
+    /// It is not `undefined`: cast to a `T | null`.
+    NotUndefined,
+    /// Nothing more than the variable's type: cast to that, to a `T | undefined`, or to `any`.
+    Nothing,
+}
 
 impl FnCx<'_, '_> {
     /// `target = value` (`place = v` checked) narrows the target like a check would (TS): to
@@ -45,13 +60,75 @@ impl FnCx<'_, '_> {
             _ if copy || never || matches!(v.kind, H::WrapSome(_)) => self.field_token(target),
             _ => None,
         };
-        let Some(t) = token.filter(|_| never || !is_cast(value)) else {
+        let Some(t) = token else {
             return;
         };
         match copy {
             true => self.narrow(&Fact::NonNull(t)),
-            false => self.narrow_to_assigned(t, place.ty, v),
+            false => self.narrow_to_value(t, place.ty, value, v),
         }
+    }
+
+    /// `token`, of type `ty`, was just assigned `value`, checked as `v`.
+    pub(crate) fn narrow_to_value(
+        &mut self,
+        token: LocalId,
+        ty: hir::TyId,
+        value: &ast::Expr,
+        v: &hir::Expr,
+    ) {
+        let says = match self.never_comes(v) {
+            true => CastSays::Value,
+            false => self.cast_says(value, ty),
+        };
+        match says {
+            CastSays::Value => self.narrow_to_assigned(token, ty, v),
+            CastSays::Present if matches!(v.kind, H::WrapSome(_)) => {
+                self.narrow(&Fact::NonNull(token));
+            }
+            CastSays::NotUndefined
+                if self.is_three_state(v.ty) && matches!(v.kind, H::WrapSome(_)) =>
+            {
+                self.narrow(&Fact::Excludes(token, Nothing::Undefined));
+            }
+            _ => {}
+        }
+    }
+
+    /// What `value`, assigned to a variable of type `ty`, is by the type it is cast to.
+    pub(crate) fn cast_says(&mut self, value: &ast::Expr, ty: hir::TyId) -> CastSays {
+        let to = match cast_type(value) {
+            Some(to) if !super::expr::member::is_as_const(to) => to,
+            _ => return CastSays::Value,
+        };
+        let Some(to) = self.resolve_quiet(to) else {
+            return CastSays::Nothing;
+        };
+        if to == ty || self.cx.dynamic(to).is_some() {
+            return CastSays::Nothing;
+        }
+        match (self.cx.ty.nothing_of(to), self.cx.union_members(to)) {
+            (Some(Nothing::Null), _) => CastSays::NotUndefined,
+            (Some(_), _) => CastSays::Nothing,
+            (None, Some(_)) => CastSays::Present,
+            (None, None) if self.number_kind(to, ty) => CastSays::Present,
+            (None, None) => CastSays::Value,
+        }
+    }
+
+    /// Is `to` a number type that says how a number of the union `ty` is kept
+    /// (`const z: u8 | string = 0 as u8`)? The variable stays any member then. A `number` does so
+    /// only beside others (`u8 | number`).
+    fn number_kind(&mut self, to: hir::TyId, ty: hir::TyId) -> bool {
+        let union = self.cx.ty.core(ty).unwrap_or(ty);
+        let members = self.cx.union_members(union).unwrap_or_default();
+        let is_number = |&&m: &&hir::TyId| self.is_kept_number(m);
+        self.is_kept_number(to)
+            && (to != self.cx.ty.f64 || members.iter().filter(is_number).count() > 1)
+    }
+
+    fn is_kept_number(&self, t: hir::TyId) -> bool {
+        self.cx.ty.is_numeric(t) || self.cx.ty.is_storage_float(t)
     }
 
     /// `token` (a local or the token of a field path, of type `ty`) was just assigned the
@@ -195,9 +272,14 @@ impl FnCx<'_, '_> {
 
 /// Is `e` (in parentheses or not) a cast, `x as T`?
 pub(crate) fn is_cast(e: &ast::Expr) -> bool {
+    cast_type(e).is_some()
+}
+
+/// The `T` of `e`, a cast `x as T` (in parentheses or not).
+fn cast_type(e: &ast::Expr) -> Option<&ast::TypeExpr> {
     match &e.kind {
-        ast::ExprKind::Paren(x) => is_cast(x),
-        ast::ExprKind::Cast { .. } => true,
-        _ => false,
+        ast::ExprKind::Paren(x) => cast_type(x),
+        ast::ExprKind::Cast { ty, .. } => Some(ty),
+        _ => None,
     }
 }

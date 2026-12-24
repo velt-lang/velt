@@ -9,6 +9,7 @@ use velt_syntax::ast;
 
 use super::accessor_rmw::Rmw;
 use super::method::Resolved;
+use crate::body::assign_narrow::CastSays;
 use crate::body::FnCx;
 use crate::defs::member_key;
 use crate::hir::{self, TyId, TyKind};
@@ -192,7 +193,11 @@ impl FnCx<'_, '_> {
                 false => self.setter_call(obj, prop, value, span),
             };
             if part {
-                let cast = crate::body::assign_narrow::is_cast(value);
+                let ty = match &e.kind {
+                    hir::ExprKind::Call { args, .. } if !as_value => args.get(1).map(|v| v.ty),
+                    _ => None,
+                };
+                let cast = self.cast_says(value, ty.unwrap_or(e.ty)) != CastSays::Value;
                 let present = !cast
                     && match as_value {
                         true => self.cx.ty.opt_payload(e.ty).is_none(),

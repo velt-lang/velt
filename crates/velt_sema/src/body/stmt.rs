@@ -701,10 +701,8 @@ impl FnCx<'_, '_> {
             self.check_disposable(ty, false, v.span);
         }
         // `let u: string | number = "x"` holds a `string` until it is assigned (TS).
-        let cast = v.init.as_ref().is_some_and(super::assign_narrow::is_cast)
-            && !init.as_ref().is_some_and(|h| self.never_comes(h));
-        if let (Some(_), Some(h), false) = (ann, &init, cast) {
-            self.narrow_to_assigned(local, ty, h);
+        if let (Some(_), Some(e), Some(h)) = (ann, &v.init, &init) {
+            self.narrow_to_value(local, ty, e, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
         let init = init.map(|h| self.held_in_cases(local, h, out));
