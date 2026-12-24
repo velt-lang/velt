@@ -624,7 +624,8 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
 /// `ErrorMessage`, std's `errorMessage` for the `any` glue where an error class has a `message`
 /// getter, `AddedProps`, std's table of added properties, for a program that adds one,
 /// `FormatHidden`, the glue's `%o` branches for a program with `%o`, and `Cycles`, std's cycle
-/// collector, for a class that may hold a cycle. `TextFloat` is its own too, which `Dynamic`
+/// collector, for a class that may hold a cycle, and `Refusals`, the error of a refused write
+/// through `any`, for a program with frozen objects or keys with only a getter. `TextFloat` is its own too, which `Dynamic`
 /// implies: a numeric key read through `any` is a float's text. A program that converts, formats or
 /// prints nothing that may hold a float checks no float hook. `WriteFloat`, `console.log`'s float
 /// writers, is its own too: a program that prints only floats checks no text hook; `TextFloat`
@@ -652,7 +653,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::FormatHidden.bit()
         | Construct::AddedProps.bit()
         | Construct::Cycles.bit()
-        | Construct::ExtraKeys.bit();
+        | Construct::ExtraKeys.bit()
+        | Construct::Refusals.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {

@@ -1,6 +1,8 @@
 // Global, conditional (crates/velt_loader/src/globals): the operations on a record that may be a
 // view of a proxy the program makes, which throw what its traps throw
-// (velt/lang/hooks/proxy_record), and what `JSON.stringify` writes for a proxy.
+// (velt/lang/hooks/proxy_record), what `JSON.stringify` writes for a proxy, and how `deepEqual`
+// compares one.
 // load when std/prelude/record uses: Proxy
+import "velt/lang/hooks/proxy_equal";
 import "velt/lang/hooks/proxy_record";
 import "velt/lang/hooks/proxy_json";

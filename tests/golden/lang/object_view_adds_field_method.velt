@@ -80,3 +80,40 @@ function own(c: Ctx): boolean {
 }
 provide(one, 1);
 console.log(own(one), own(two));
+
+// A literal a generic function makes, and fields of an enum, a literal union and a union type.
+enum Mode {
+  A,
+  B,
+}
+interface Box<T> {
+  value: T;
+  get(): T;
+}
+type Cache<T> = { cached?: T };
+type Marks = { mode?: Mode; kind?: "x" | "y"; id?: string | number };
+function box<T>(value: T): Box<T> {
+  return {
+    value,
+    get() {
+      return this.value;
+    },
+  };
+}
+function cache<T>(b: Box<T>, v: T): void {
+  (b as unknown as Cache<T>).cached = v;
+}
+function cached<T>(b: Box<T>): T | undefined {
+  return (b as unknown as Cache<T>).cached;
+}
+const num = box(1);
+const str = box("s");
+cache(num, 5);
+cache(str, "five");
+console.log(cached(num), cached(str), cached(box(2)), num.get(), str.get());
+const marks = one as unknown as Marks;
+marks.kind = "y";
+marks.id = 4;
+marks.mode = Mode.B;
+const again = one as unknown as Marks;
+console.log(again.kind, again.id, again.mode, again.mode === Mode.B);

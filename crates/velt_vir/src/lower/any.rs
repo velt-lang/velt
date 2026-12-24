@@ -402,7 +402,7 @@ impl FnLower<'_, '_> {
         )
     }
 
-    /// The `typeof` tag of descriptor `desc` (its tag word without [`TAG_ARRAY_BIT`]).
+    /// The `typeof` tag of descriptor `desc` (its tag word without the bits above it).
     pub(super) fn any_tag_of(&mut self, desc: Operand) -> Operand {
         let word = self.any_tag_word(desc);
         let mask = cint(TAG_MASK as i128, Ty::U64);
@@ -521,6 +521,7 @@ impl FnLower<'_, '_> {
             self.cx.note_tuple_view_source(src);
         }
         self.note_array_view_of_tuple(a, ty);
+        self.note_nothing_iface(a, ty);
         if let Some(v) = self.any_length_read(a, ty) {
             return v;
         }

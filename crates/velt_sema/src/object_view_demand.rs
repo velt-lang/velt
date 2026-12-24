@@ -29,6 +29,13 @@ pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
 pub(crate) struct Views {
     /// The object types dynamic values are cast to (`FnCx::note_view_cast`).
     pub targets: Vec<TyId>,
+    /// The object types among the members of the unions dynamic values are cast to. A cast to a
+    /// union tests its value first and copies the member: a pair is a view only where the program
+    /// could tell the copy (`Ctx::member_pairs`).
+    pub members: Vec<TyId>,
+    /// Those of `members` the program looks at as a whole (`Ctx::looked_at`), once its bodies are
+    /// checked.
+    pub looked: Vec<TyId>,
     /// The object types the elements of an array, a tuple or a record are converted to. Reading
     /// one through a view costs more than its copy, so a pair is a view only where a write may
     /// reach such an element (`Ctx::element_pairs`).
@@ -103,6 +110,7 @@ impl Views {
     /// Does the program have a conversion that may make a view?
     pub(crate) fn asked(&self) -> bool {
         !self.targets.is_empty()
+            || !self.members.is_empty()
             || !self.elements.is_empty()
             || !self.pairs.is_empty()
             || self.generic
@@ -110,7 +118,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, extended, extends, classes, ifaces, frozen, spreads }
+    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, extended, extends, classes, ifaces, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -176,6 +184,14 @@ impl Ctx<'_> {
         }
     }
 
+    /// A dynamic value is converted to `t`, a member of the union it is cast to
+    /// (`Views::members`).
+    fn note_member_target(&mut self, t: TyId) {
+        if self.view_object(t) && !self.object_impls.views.members.contains(&t) {
+            self.object_impls.views.members.push(t);
+        }
+    }
+
     /// The elements of a dynamic value are converted to `t` (`Views::elements`).
     fn note_element_target(&mut self, t: TyId) {
         let core = self.ty.opt_payload(t).unwrap_or(t);
@@ -207,7 +223,7 @@ impl Ctx<'_> {
 
     /// Does an object of type `t`, or one within it, have a field one of `writes` names, of an
     /// object of its type, through an interface or through `any`?
-    fn holds_written(&mut self, t: TyId, writes: &[(Option<TyId>, String)]) -> bool {
+    pub(crate) fn holds_written(&mut self, t: TyId, writes: &[(Option<TyId>, String)]) -> bool {
         let mut is = |cx: &mut Ctx, x: TyId| {
             writes.iter().any(|(at, name)| match at {
                 Some(a) => related(cx, *a, x),
@@ -261,6 +277,29 @@ impl FnCx<'_, '_> {
     /// converted to an object type (or a type parameter, which may be one), a place a view may
     /// be made ([`Views::casts`]).
     pub(crate) fn note_view_cast(&mut self, h: &hir::Expr) {
+        self.note_view_cast_in(h, false);
+    }
+
+    /// [`Self::note_view_cast`], `member`: of a member of the union the cast is to, each converted
+    /// where its test holds (`dynamic_to_members`).
+    fn note_view_cast_in(&mut self, h: &hir::Expr, member: bool) {
+        match &h.kind {
+            H::Block(b) => {
+                (b.value.iter()).for_each(|v| self.note_view_cast_in(v, true));
+                return;
+            }
+            H::If { then, els, .. } => {
+                self.note_view_cast_in(then, true);
+                self.note_view_cast_in(els, true);
+                return;
+            }
+            H::Variant { args, .. } => {
+                (args.iter()).for_each(|a| self.note_view_cast_in(a, true));
+                return;
+            }
+            H::WrapSome(v) => return self.note_view_cast_in(v, member),
+            _ => {}
+        }
         let H::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
             args,
@@ -281,7 +320,12 @@ impl FnCx<'_, '_> {
         self.element_types(h.ty, &mut rows);
         if !rows.is_empty() {
             for row in rows {
-                self.cx.note_element_target(row);
+                // A union's object members, which the glue tells apart by their literal fields
+                // (velt_vir `any_unbox_slow/union_literal_fields.rs`).
+                let members = self.cx.union_members(row).unwrap_or_else(|| vec![row]);
+                for m in members {
+                    self.cx.note_element_target(m);
+                }
             }
             return;
         }
@@ -290,7 +334,10 @@ impl FnCx<'_, '_> {
         if !param && !self.cx.is_object_type(core) {
             return;
         }
-        self.cx.note_view_target(h.ty);
+        match member {
+            true => self.cx.note_member_target(core),
+            false => self.cx.note_view_target(h.ty),
+        }
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
         // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).
         if let H::ToDyn { expr, .. } = &value.kind {

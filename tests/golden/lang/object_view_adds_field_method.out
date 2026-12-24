@@ -15,3 +15,5 @@ sub -1 n,inc,toString
 x provides,note,n,inc,toString {"n":7,"tag":"s","provides":{},"note":"x"}
 undefined false n,tag,inc,provides
 true false
+5 five undefined 1 s
+y 4 1 true
