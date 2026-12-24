@@ -197,6 +197,19 @@ impl FnCx<'_, '_> {
         Ok(self.intrinsic(hir::Intrinsic::AnyTo, ops, target, span))
     }
 
+    /// [`Self::related_iface_cast`] to an interface that extends `h`'s and adds a required member.
+    pub(super) fn extending_iface_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: velt_common::Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.related_ifaces(h.ty, target) || !self.adds_required(h.ty, target) {
+            return Err(h);
+        }
+        self.related_iface_cast(h, target, span)
+    }
+
     /// The first member of `target` when `target` is a union of std `lib.dom` interfaces each
     /// related to `from`'s (`related_ifaces`), and `from` is one too. Only there: converting to
     /// the first member would stop a program whose value is another member, and no `lib.dom`

@@ -23,13 +23,15 @@ impl<'a> Printer<'a> {
 
     /// `[a, b]`; an array of several non-trivial objects/arrays is always one per line.
     pub(super) fn array(&mut self, elems: &[Expr], end: u32) -> Doc {
-        let list = self.list(elems, end, |e| (e.span.lo, e.span.hi), |p, e| p.expr(e));
+        let mut list = self.list(elems, end, |e| (e.span.lo, e.span.hi), |p, e| p.expr(e));
+        list.ends_in_rest = self.rest_targets.contains(&end);
         let force = elems.len() > 1 && elems.iter().all(is_multi_entry_literal);
         delimited_with("[", list, "]", false, force)
     }
 
     pub(super) fn object(&mut self, props: &[ObjectProp], end: u32) -> Doc {
-        let list = self.list(props, end, prop_range, |p, prop| p.object_prop(prop));
+        let mut list = self.list(props, end, prop_range, |p, prop| p.object_prop(prop));
+        list.ends_in_rest = self.rest_targets.contains(&end);
         delimited("{", list, "}", true)
     }
 
@@ -153,7 +155,7 @@ impl<'a> Printer<'a> {
 
     /// The key and value of `[key]: value` (a computed key known only at run time), if `e` is
     /// the call the parser writes it as (not a written `computedKey(...)`).
-    fn computed_entry<'e>(&self, e: &'e Expr) -> Option<(&'e Expr, &'e Expr)> {
+    pub(super) fn computed_entry<'e>(&self, e: &'e Expr) -> Option<(&'e Expr, &'e Expr)> {
         let ExprKind::Call { callee, args, .. } = &e.kind else {
             return None;
         };
