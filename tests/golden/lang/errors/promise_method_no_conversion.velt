@@ -1,0 +1,42 @@
+// Promises of a wider value, of an array of a narrower one, or of another one: refused.
+class An {
+  name = "an";
+}
+
+class Dog extends An {
+  bark = 1;
+}
+
+interface I {
+  a(): Promise<Dog>;
+  b(): Promise<An[]>;
+  c(): Promise<string>;
+}
+
+class C implements I {
+  async a(): Promise<An> {
+    return new An();
+  }
+  async b(): Promise<Dog[]> {
+    return [];
+  }
+  async c(): Promise<number> {
+    return 1;
+  }
+}
+
+abstract class B {
+  abstract a(): Promise<Dog>;
+  async n(): Promise<number> {
+    return 1;
+  }
+}
+
+class D extends B {
+  async a(): Promise<An> {
+    return new An();
+  }
+  override async n(): Promise<number | null> {
+    return null;
+  }
+}

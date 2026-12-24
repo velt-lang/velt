@@ -64,15 +64,9 @@ pub(super) struct Scan {
 }
 
 impl<'h, 'p> FlagScan<'h, 'p> {
-    /// Scans `body`, only the branch lowering takes of an `if` on a condition fixed per
-    /// instantiation (`pick`): the code of that branch is straight-line code of its block.
-    pub(super) fn run_picking(
-        hir: Whole<'h>,
-        body: &hir::Body,
-        pick: Option<&'p mut Pick<'p>>,
-    ) -> Scan {
-        let n = body.locals.len();
-        let mut s = FlagScan {
+    /// Of a body with `n` locals.
+    fn new(hir: Whole<'h>, pick: Option<&'p mut Pick<'p>>, n: usize) -> Self {
+        FlagScan {
             hir,
             pick,
             depth: 0,
@@ -87,11 +81,37 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             assigned: vec![false; n],
             awaits: false,
             yields: false,
-        };
+        }
+    }
+
+    /// Per local, [`Scan::flagged`].
+    fn flagged(&self) -> Vec<bool> {
+        (0..self.decl.len())
+            .map(|i| {
+                self.cond_move[i] || (self.cond_assign[i] && (self.moved[i] || self.uninit[i]))
+            })
+            .collect()
+    }
+
+    /// Which locals of `e`, an expression checked outside any body whose locals are numbered
+    /// below `n`, need a drop flag ([`Scan::flagged`]).
+    pub(super) fn flagged_in(hir: Whole<'h>, e: &hir::Expr, n: usize) -> Vec<bool> {
+        let mut s = FlagScan::new(hir, None, n);
+        s.expr(e);
+        s.flagged()
+    }
+
+    /// Scans `body`, only the branch lowering takes of an `if` on a condition fixed per
+    /// instantiation (`pick`): the code of that branch is straight-line code of its block.
+    pub(super) fn run_picking(
+        hir: Whole<'h>,
+        body: &hir::Body,
+        pick: Option<&'p mut Pick<'p>>,
+    ) -> Scan {
+        let n = body.locals.len();
+        let mut s = FlagScan::new(hir, pick, n);
         s.block(&body.block);
-        let flagged: Vec<bool> = (0..n)
-            .map(|i| s.cond_move[i] || (s.cond_assign[i] && (s.moved[i] || s.uninit[i])))
-            .collect();
+        let flagged = s.flagged();
         let zero_parts = (0..n).map(|i| flagged[i] || s.cond_part[i]).collect();
         Scan {
             flagged,
@@ -237,22 +257,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     /// `locals` locals: does it hold an `await`, and does it hold a `yield` (not in a closure, a
     /// function of its own)?
     pub(super) fn suspends(hir: Whole<'h>, e: &hir::Expr, locals: usize) -> (bool, bool) {
-        let mut s = FlagScan {
-            hir,
-            pick: None,
-            depth: 0,
-            decl: vec![0; locals],
-            moved: vec![false; locals],
-            uninit: vec![false; locals],
-            cond_move: vec![false; locals],
-            cond_assign: vec![false; locals],
-            fate: vec![0; locals],
-            cond_part: vec![false; locals],
-            ref_bindings: vec![],
-            assigned: vec![false; locals],
-            awaits: false,
-            yields: false,
-        };
+        let mut s = FlagScan::new(hir, None, locals);
         s.expr(e);
         (s.awaits, s.yields)
     }
