@@ -176,6 +176,7 @@ mod gen_value;
 mod generator_widen;
 pub(crate) use dynamic_fn_throws::DynFnState;
 mod generic_conversions;
+pub(crate) mod generic_instance;
 mod generic_member;
 mod generic_spread;
 mod generic_values;
