@@ -19,16 +19,16 @@ use super::Moves;
 use crate::hir::{Callee, DefId, Expr, ExprKind, Intrinsic, LocalId, PassMode, UseMode};
 
 /// A borrow that lasts for the whole call.
-struct Kept {
-    local: LocalId,
-    path: Path,
-    span: Span,
+pub(super) struct Kept {
+    pub(super) local: LocalId,
+    pub(super) path: Path,
+    pub(super) span: Span,
 }
 
 /// The place `e` borrows, up to its first index or read of a `shared` value: which element an
 /// index means is not known here, so a borrowed element holds the array, and what a `shared`
 /// value holds lives as long as its handle.
-fn borrowed_root(e: &Expr) -> Option<Kept> {
+pub(super) fn borrowed_root(e: &Expr) -> Option<Kept> {
     if let Some((local, path)) = place_path(e) {
         let span = e.span;
         return Some(Kept { local, path, span });

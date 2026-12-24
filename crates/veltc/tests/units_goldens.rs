@@ -469,3 +469,53 @@ fn a_programs_void_members_are_the_same_beside_stds_unit() {
         "lang/in_on_function",
     ]);
 }
+
+/// A field std's TLS code writes through `any`, which the program never reaches, is no write of the
+/// program's: it kept the copy a view sees a copy, which showed too few fields and missed a write.
+#[test]
+fn a_write_in_std_out_of_the_program_s_reach_keeps_no_copy() {
+    let golden = ["lang/object_view_of_copy"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
+}
+
+/// The program's own `ProxyHandler<T>` is the type std's `Proxy` takes in a round without error-set
+/// variables too: the seeded errors of the traps in one and their variable in the other were two
+/// types, and the round after the report lost what the traps throw.
+#[test]
+fn a_handler_of_the_program_is_the_type_std_s_proxy_takes() {
+    run_by_units(&[
+        "lang/proxy_typed_field_handler_destructured",
+        "lang/proxy_rest_throws",
+        "lang/proxy_trap_throws_async",
+    ]);
+}
+
+/// The closures std puts around the traps of a handler held as `any` throw what the program's traps
+/// do: std's unit had them throwing nothing, and a call through the trap read a result they never
+/// wrote.
+#[test]
+fn std_s_closures_around_traps_throw_the_program_s_errors() {
+    run_by_units(&["lang/proxy_method_throws", "lang/proxy_json_key_list_reads"]);
+}
+
+/// Which object types may keep keys they lack (#5360) is asked by std's generators, of what the
+/// program's live code converts an `any` to: by units the walk that knows had put its state away, so
+/// `JSON.stringify` and a deep comparison left such keys out.
+#[test]
+fn the_generators_know_the_types_that_keep_keys() {
+    run_by_units(&[
+        "lang/any_object_extra_keys_equal",
+        "lang/any_object_extra_keys_spread",
+        "lang/any_object_extra_keys_written",
+    ]);
+}
+
+/// The symbol constants that name the program's members (`Ctx::symbol_members`) are found with the
+/// program's code: std's check asked first, found none, and `{ ...o }` of an `any` lost them.
+#[test]
+fn a_spread_of_an_any_keeps_the_members_symbols_name() {
+    let golden = ["lang/any_spread_symbol_keys"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
+}

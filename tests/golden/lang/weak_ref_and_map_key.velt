@@ -1,0 +1,43 @@
+// A class of objects that are weak map keys stays out of the cycle collector's reach, also where a
+// `WeakRef` refers to them, and so does what a weak map's value leads to; the collector frees the
+// cycles of the other classes. A cache whose value refers back to its key is freed with the key.
+let gone = 0;
+
+class Key {
+  entry: Entry | null = null;
+  constructor(public id: number) {}
+}
+
+class Entry {
+  constructor(public key: Key) {}
+}
+
+class Other {
+  self: Other | null = null;
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+const cache = new WeakMap<Key, Entry>();
+
+function use(id: number): WeakRef<Key> {
+  const k = new Key(id);
+  cache.set(k, new Entry(k));
+  const ref = new WeakRef(k);
+  console.log(cache.get(k)?.key.id, ref.deref() === k, cache.has(ref.deref()!));
+  return ref;
+}
+
+function main(): void {
+  const refs = [use(1), use(2)];
+  console.log(refs.map((r) => r.deref() === undefined).join());
+  const o = new WeakRef(new Other());
+  for (let i = 0; i < 20_000; i++) {
+    const x = new Other();
+    x.self = x;
+  }
+  console.log(gone > 10_000, o.deref() === undefined);
+}
+
+main();
