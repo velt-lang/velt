@@ -28,6 +28,8 @@ export class BodyDesk {
   /// `serve` of the request before may still have to leave when the next one began.
   private serving: i64 = 0;
   private reading: i64 = 0;
+  /// The references that the `serve`s still running hold to the request: one each.
+  held: u64 = 0;
 
   /// A new request with a body that is still to come.
   begin() {
@@ -69,6 +71,7 @@ export class BodyDesk {
   listen(req: HttpRequest) {
     if (this.open && this.serving != this.request) {
       this.serving = this.request;
+      this.held++;
       void this.serve(req, this.request);
     }
   }
@@ -135,5 +138,6 @@ export class BodyDesk {
     if (this.serving == n) {
       this.serving = 0;
     }
+    this.held--;
   }
 }
