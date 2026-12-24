@@ -305,8 +305,7 @@ fn give_up(
     if now.any_calls_off_everywhere() {
         *settled = Some(now.clone());
     }
-    let again = (settled.as_ref()).filter(|_| !now.any_calls_off_everywhere());
-    Some(again.and_then(|sets| s.settled_as(sets)).unwrap_or(s))
+    Some((settled.as_ref()).map_or(s.clone(), |sets| s.from_settled(sets)))
 }
 
 /// The round that takes views of objects found too late (`Ctx::views_changed`): one per check,

@@ -44,5 +44,5 @@ try { h("long one"); } catch (e) { console.log("caught", (e as Error).message); 
 fn the_last_check_starts_from_the_sets_it_had() {
     let before = velt_sema::check_rounds();
     ok_src(PROGRAM);
-    assert_eq!(velt_sema::check_rounds() - before, 0);
+    assert_eq!(velt_sema::check_rounds() - before, 1);
 }

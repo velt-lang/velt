@@ -53,18 +53,25 @@ impl FnTypeSeeds {
         self.any_calls_off
     }
 
-    /// For the seeds of a check from the start in which calls through `any` throw nothing
-    /// anywhere, those of the last round of an earlier one, `sets`, when the two turn the same off.
-    pub(crate) fn settled_as(&self, sets: &Self) -> Option<Self> {
-        let same = self.any_calls_off
-            && sets.any_calls_off
-            && self.any_loose_off == sets.any_loose_off
+    /// These seeds of a check from the start, with the sets of `sets`: those of the last round of
+    /// a check in which calls through `any` threw nothing anywhere. They are part of what this
+    /// one finds, where some throw, and all of it where none does: sets only grow with what
+    /// throws. Only when the two turn the same errors of proxies off.
+    pub(crate) fn from_settled(&self, sets: &Self) -> Self {
+        let same = self.any_loose_off == sets.any_loose_off
             && self.proxy_fields_off == sets.proxy_fields_off
             && self.proxy_fields_off_in == sets.proxy_fields_off_in;
-        same.then(|| FnTypeSeeds {
+        if !same {
+            return self.clone();
+        }
+        FnTypeSeeds {
+            any_calls_off: self.any_calls_off,
             any_calls_from: self.any_calls_from.clone(),
+            any_calls_off_in: self.any_calls_off_in.clone(),
+            any_calls_only: self.any_calls_only.clone(),
+            any_calls_tried: self.any_calls_tried,
             ..sets.clone()
-        })
+        }
     }
 
     /// The seeds of a check that starts over without what sites took by their type alone.
