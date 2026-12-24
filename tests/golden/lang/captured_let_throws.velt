@@ -1,0 +1,89 @@
+// check: no leaks
+// A variable that a closure captures is a block of its own, made before its initializer runs. One
+// that throws gives the block back: in an `async` function, a generator, a loop, a plain function
+// whose closure is kept, and for a destructuring default (#6519).
+function num(x: number): number {
+  if (x < 0) {
+    throw new Error("neg " + x);
+  }
+  return x;
+}
+
+function text(x: number): string {
+  if (x < 0) {
+    throw new Error("no text " + x);
+  }
+  return "text ".repeat(4) + x;
+}
+
+async function late(x: number): Promise<string> {
+  await null;
+  return text(x);
+}
+
+const kept: (() => number)[] = [];
+
+function plain(x: number): void {
+  let n = num(x);
+  kept.push(() => n);
+  n++;
+  console.log("plain", n);
+}
+
+async function waits(x: number): Promise<void> {
+  try {
+    let n = num(x);
+    let s = (await late(x - 1)) + text(x - 2);
+    const g = () => s + n;
+    await null;
+    n++;
+    s += "!";
+    console.log(g());
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+function* gives(x: number): Generator<number> {
+  for (let i = 0; i < 3; i++) {
+    let n = num(x - i);
+    const g = () => n;
+    yield g();
+    n += 10;
+    yield g();
+  }
+}
+
+function opened(o: { n?: number }, x: number): void {
+  let { n = num(x) } = o;
+  kept.push(() => n);
+  n++;
+  console.log("opened", n);
+}
+
+for (const x of [1, -1]) {
+  try {
+    plain(x);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    opened({}, x);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+for (const x of [2, 1, 0, -1]) {
+  await waits(x);
+}
+for (const x of [2, 1, -1]) {
+  try {
+    for (const v of gives(x)) {
+      console.log(v);
+    }
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+console.log(kept.map((f) => f()));
+kept.length = 0;

@@ -163,8 +163,10 @@ impl FnLower<'_, '_> {
             return;
         }
         if self.info[local.0 as usize].weak.is_some() {
-            self.weak_let(local, init);
-            return self.own_let(local, init);
+            if !self.weak_let(local, init) {
+                self.own_let(local, init);
+            }
+            return;
         }
         // A member only ever called: never made (frame_envs.rs).
         if self.self_env.is_some() && self.direct_siblings.contains_key(&local) {
@@ -186,9 +188,7 @@ impl FnLower<'_, '_> {
             }
         }
         let cell = self.info[local.0 as usize].cell;
-        if cell && !self.dead() {
-            self.new_cell(local);
-        }
+        let owned = cell && self.let_cell(local, init);
         if let (false, Some(e)) = (cell, init) {
             let pat = hir::Pat {
                 kind: hir::PatKind::Binding(local, hir::UseMode::Move),
@@ -229,7 +229,23 @@ impl FnLower<'_, '_> {
             }
             self.pop_scope();
         }
-        self.own_let(local, init);
+        if !owned {
+            self.own_let(local, init);
+        }
+    }
+
+    /// The new cell of `let local = init`, a captured variable, made before `init` runs (a closure
+    /// in it may capture the variable). The scope owns it from here on where `init` may leave by an
+    /// error: the cell holds a zero value until then, which drops as nothing. Whether it does.
+    pub(super) fn let_cell(&mut self, local: LocalId, init: Option<&hir::Expr>) -> bool {
+        if self.dead() {
+            return false;
+        }
+        self.new_cell(local);
+        if init.is_some() {
+            self.own_let(local, init);
+        }
+        init.is_some()
     }
 
     /// After `let local = init`: the scope owns the value (when it needs dropping).
