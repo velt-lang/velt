@@ -1,0 +1,61 @@
+// A method that returns a promise, of an object held as an `any` that converts to an interface
+// (#5840): what the promise rejects with reaches the caller's `catch`, and a function that calls
+// through `any` before it returns its promise gives the right value.
+interface Source {
+  name: "net" | "disk";
+  refresh(): Promise<void>;
+  size(): Promise<number>;
+  text(n: number): Promise<string>;
+}
+
+function provide(load: () => Promise<unknown>, check: () => unknown) {
+  const loaded = load().then((v) => {
+    console.log("loaded", v);
+  });
+  return {
+    name: "net" as ("net" | "disk"),
+    refresh: () => loaded,
+    size: (): Promise<number> => {
+      check();
+      return Promise.resolve(4);
+    },
+    text: async (n: number) => {
+      const v: any = await load();
+      return `${n}:${v}`;
+    },
+  };
+}
+
+const held: any = { provide };
+
+async function use(what: string, load: () => Promise<unknown>) {
+  const s = held.provide(load, () => 1) as Source;
+  try {
+    await s.refresh();
+    console.log(what, "refreshed", s.name);
+  } catch (e) {
+    console.log(what, "refresh:", (e as Error).message);
+  }
+  console.log(what, await s.size());
+  try {
+    console.log(what, await s.text(2));
+  } catch (e) {
+    console.log(what, "text:", (e as Error).message);
+  }
+  await s
+    .refresh()
+    .then(
+      () => console.log(what, "then"),
+      (e) => console.log(what, "rejected:", (e as Error).message),
+    );
+}
+
+async function main() {
+  await use("good", async () => "page");
+  await use("bad", async () => {
+    await null;
+    throw new Error("no net");
+  });
+}
+
+main();

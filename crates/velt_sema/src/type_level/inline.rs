@@ -289,6 +289,7 @@ impl Ctx<'_> {
         }
         if outermost {
             self.type_level.alias_site = None;
+            self.type_level.mentioned.types.clear();
         }
         let t = self.subst(body, &args);
         self.reduce_known_intersection(t)

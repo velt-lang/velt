@@ -1,0 +1,121 @@
+// A variable of `Kind | string` that is assigned a `Kind`, or found to be one, is one (#5739).
+// check: no leaks
+enum Kind {
+  Text = "text",
+  Num = "num",
+}
+
+enum Lv {
+  Lo = 1,
+  Hi = 2,
+}
+
+type A = Kind | string;
+type B = Lv | number;
+const f = (k: Kind): string => "K" + k;
+const fl = (l: Lv): string => "L" + l;
+const fs = (ks: Kind[]): string => ks.join();
+const id = <T>(x: T): T => x;
+const fo = (o: { k: Kind }): Kind => o.k;
+const other = (): A => "zz";
+{
+  const whole: A = Kind.Text;
+  const z = whole;
+  const o = { k: whole };
+  const g = (): Kind => whole;
+  console.log(f(whole), f(z), f(id(whole)), fs([whole]), fo(o), fo({ k: whole }), g());
+  console.log(
+    whole.length,
+    whole + "!",
+    whole.toUpperCase(),
+    whole[0],
+    [...whole].length,
+    whole === "text",
+    typeof whole,
+  );
+}
+{
+  let x: A = Kind.Text;
+  console.log(f(x));
+  x = Kind.Num;
+  console.log(f(x));
+  if (other() === "zz") {
+    x = Kind.Text;
+  }
+  console.log(f(x));
+  x = "other";
+  console.log(x.length, x === Kind.Text);
+  x += "!";
+  console.log(x);
+}
+{
+  const c = other() === "zz";
+  const x: A = c ? Kind.Text : Kind.Num;
+  const n: A | null = x;
+  const u: Kind | string | number = Kind.Num;
+  console.log(f(x), f(n), f(u));
+}
+{
+  const y: B = Lv.Hi;
+  console.log(fl(y), y + 1, -y, [1, 2, 3][y], y.toFixed(1));
+  let w: B = 1;
+  w = Lv.Hi;
+  console.log(fl(w));
+  w += Lv.Lo;
+  console.log(w);
+  w = Lv.Lo;
+  w++;
+  console.log(w);
+}
+{
+  let late: A = Kind.Text;
+  for (let i = 0; i < 2; i++) {
+    console.log(late);
+    late = "loop" + i;
+  }
+  const set = (): void => {
+    late = "set";
+  };
+  set();
+  console.log(late, late.length);
+}
+const tested = (x: A, o: { a: A; n: B }): string => {
+  if (x !== Kind.Text || o.a !== Kind.Num || o.n !== Lv.Hi) {
+    return "none";
+  }
+  const y: Kind[] = [x, o.a];
+  let c: Kind = Kind.Num;
+  c = x;
+  return fo({ k: x }) + fo({ k: o.a }) + y.join() + c + fl(o.n) + f(x);
+};
+console.log(tested("text", { a: "num", n: 2 }), tested("q", { a: "num", n: 2 }));
+
+class Doc {
+  k: A = "text";
+  change(): void {
+    this.k = "other";
+  }
+  go(): string {
+    if (this.k === Kind.Text) {
+      this.change();
+      return "now " + this.k;
+    }
+    return "-";
+  }
+}
+
+console.log(new Doc().go());
+let total: number = 1;
+total += Lv.Hi;
+total |= Lv.Lo;
+total *= Lv.Hi;
+console.log(
+  total,
+  total & Lv.Hi,
+  ~Lv.Lo,
+  +Lv.Hi,
+  1 << Lv.Hi,
+  Lv.Hi ** 2,
+  Kind.Text + 1,
+  Kind.Num + true,
+);

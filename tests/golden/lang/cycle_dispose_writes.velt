@@ -1,0 +1,53 @@
+// check: no leaks
+// A collection at a `new` runs a dispose that writes an object the function holds as a parameter,
+// through a reference of its own: a value read before it is read again, not taken as unchanged.
+// Node runs no dispose for garbage: there is no Node twin.
+class Box {
+  v = 1;
+  w = 1.5;
+}
+
+const box = new Box();
+let runs = 0;
+
+class Q {
+  o: Q | null = null;
+
+  [Symbol.dispose](): void {
+    runs++;
+    box.v = 7;
+    box.w = 2.5;
+  }
+}
+
+class Node2 {
+  next: Node2 | null = null;
+}
+
+const stay: Node2[] = [];
+
+function grow(): void {
+  const p = new Node2();
+  stay.push(p);
+  stay.push(p);
+  stay.pop();
+}
+
+function watch(b: Box): string {
+  const v = b.v;
+  const w = b.w;
+  for (let i = 0; i < 1000000 && runs === 0; i++) {
+    grow();
+  }
+  return `${v} ${w} ${b.v} ${b.w}`;
+}
+
+function junk(): void {
+  const a = new Q();
+  const b = new Q();
+  a.o = b;
+  b.o = a;
+}
+
+junk();
+console.log(watch(box), runs);

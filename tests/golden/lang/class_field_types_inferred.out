@@ -1,0 +1,4 @@
+2 [ 'p', 'q' ]
+{ done: 1, failed: 0, names: [ 'a', 'b' ] } 200 2 8 { id: 1, tags: [ 'x', 'y' ] } 1 down 11 other nm mid
+[ 'a', 'b', 'c' ] [ 1, 4, 9 ] { a: 1, b: 's' } Map(2) { 'a' => 1, 'b' => 2 } Set(3) { 1, 2, 3 } true false 11 n10 true [ 1, 'a', true ] { b: { c: 1 } } 4 5 [ 0, 2, 4 ] null
+{ done: 0, failed: 0, names: [ 'a' ] } 3

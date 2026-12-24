@@ -1,6 +1,6 @@
 // The Velt side of the benchmark: a measurement harness, not product code. One process accepts on
 // PORT (default 3000) with velt/net and answers HTTP/1.1 GETs (keep-alive, no pipelining, no
-// bodies) with src/render.tsx's page (build.sh: rendered by sigx 1.0.2, or by the provider
+// bodies) with src/render.tsx's page (build.sh: rendered by sigx, or by the provider
 // stand-in). Every connection's task is pinned to the process's first thread, so every render
 // runs where `main` runs: no worker threads, no module lock. run.sh starts N of these on one
 // port (SO_REUSEPORT: see README.md).

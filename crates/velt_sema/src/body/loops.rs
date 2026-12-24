@@ -8,6 +8,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::for_iter::ForOfParts;
+use super::loop_facts::{Checked, Entry, Kept};
 use super::pattern::BindCtx;
 use super::places::{frozen_source, source_root};
 use super::{FnCx, LoopCx};
@@ -43,13 +44,20 @@ impl FnCx<'_, '_> {
             synth_label: format!("<{kind}#{}>", self.f.loop_count),
             depth: self.f.scopes.len(),
             break_states: vec![],
-            continue_states: None,
+            continue_states: (!is_switch && std::mem::take(&mut self.asks_exits)).then(Vec::new),
         });
     }
 
     /// Pop the innermost loop entry; returns it (its HIR label: `LoopCx::hir_label`).
     pub(super) fn exit_loop(&mut self) -> LoopCx {
-        self.f.loops.pop().expect("ICE: loop stack")
+        let entry = self.f.loops.pop().expect("ICE: loop stack");
+        if let (Some(rounds), false) = (&entry.continue_states, entry.is_switch) {
+            self.loop_exits = Some(super::loop_facts::LoopExits {
+                rounds: rounds.clone(),
+                breaks: entry.break_states.clone(),
+            });
+        }
+        entry
     }
 
     /// `if (!c) break;`
@@ -94,28 +102,34 @@ impl FnCx<'_, '_> {
             return;
         }
         let span = s.span;
-        self.unnarrow_loop(s);
         match &s.kind {
             ast::StmtKind::While { cond, body } => {
-                let (when_true, when_false) = self.narrowing(cond);
-                let c = self.cond(cond);
-                self.enter_loop(label, false);
-                let b = self.block_narrowed(body, &when_true);
-                let lp = self.exit_loop();
+                let p = self.for_parts(super::for_start::ForLoop {
+                    cond: Some(cond),
+                    update: None,
+                    body,
+                    label,
+                    span,
+                    stmt: s,
+                });
                 let w = S::While {
-                    label: lp.hir_label(),
-                    cond: c,
-                    body: b,
+                    label: p.label,
+                    cond: p.cond,
+                    body: p.body,
                     step: None,
                 };
                 Self::push(out, w, span);
                 // Without a `break`, the loop ends only where its condition is false
                 // (`while (y === null) { y = next(); }` narrows `y` after it, #1227).
-                if !lp.has_break {
-                    when_false.iter().for_each(|f| self.narrow(f));
-                }
+                p.when_false.iter().for_each(|f| self.narrow(f));
             }
-            ast::StmtKind::DoWhile { body, cond } => self.do_while(body, cond, label, span, out),
+            ast::StmtKind::DoWhile { body, cond } => {
+                let entry = self.loop_entry(s, body.stmts.iter(), std::iter::once(cond));
+                let stmts = self.keeping_known(entry, span, &mut |s, entry, _| {
+                    s.do_while(body, cond, label, span, entry)
+                });
+                out.extend(stmts);
+            }
             ast::StmtKind::For {
                 init,
                 cond,
@@ -127,7 +141,7 @@ impl FnCx<'_, '_> {
                 update.as_ref(),
                 body,
                 label,
-                span,
+                s,
                 out,
             ),
             ast::StmtKind::ForOf {
@@ -153,6 +167,12 @@ impl FnCx<'_, '_> {
                 body,
                 is_await,
             } => {
+                let entry = self.loop_entry(s, body.stmts.iter(), std::iter::empty());
+                let known = self.narrow_state();
+                entry
+                    .assigned
+                    .iter()
+                    .for_each(|&l| self.unnarrow_assigned(l));
                 // `for (const v of m.values().map(f))`: fused into a loop over the iterator.
                 if !*is_await
                     && self.fused_helper_loop(*kind, pattern, iter, body, label, span, out)
@@ -180,25 +200,86 @@ impl FnCx<'_, '_> {
                     span,
                     await_each: *is_await,
                 };
-                match is_await {
-                    true => self.for_await(iter, parts, out),
-                    false => {
-                        let it = self.for_of_source(iter);
-                        let (frozen, first) = (frozen_source(self.cx, &it), self.f.locals.len());
-                        let root = source_root(self.cx, &it);
-                        if !self.for_of_map(iter, &it, parts, out) {
-                            self.for_of(it, parts, out)
-                        }
-                        if frozen {
-                            self.frozen_elements(pattern.span, first);
-                        }
-                        if let Some(root) = root {
-                            self.loop_elements(pattern.span, first, root);
-                        }
-                    }
+                if entry.known.is_empty() {
+                    return self.for_of_loop(iter, parts, out);
                 }
+                self.restore_narrowing(&known);
+                let stmts = self.keeping_known(entry, span, &mut |s, entry, keep| {
+                    s.for_of_known(iter, parts, entry, keep)
+                });
+                out.extend(stmts);
             }
             _ => unreachable!("ICE: loop_stmt on non-loop"),
+        }
+    }
+
+    /// `for (kind pattern of iter) body`, or `for await`, over a source with a loop of its own.
+    fn for_of_loop(&mut self, iter: &ast::Expr, p: ForOfParts<'_>, out: &mut Vec<hir::Stmt>) {
+        if p.await_each {
+            return self.for_await(iter, p, out);
+        }
+        let it = self.for_of_source(iter);
+        let (frozen, first) = (frozen_source(self.cx, &it), self.f.locals.len());
+        let root = source_root(self.cx, &it);
+        if !self.for_of_map(iter, &it, p, out) {
+            self.for_of(it, p, out)
+        }
+        if frozen {
+            self.frozen_elements(p.pattern.span, first);
+        }
+        if let Some(root) = root {
+            self.loop_elements(p.pattern.span, first, root);
+        }
+    }
+
+    /// [`Self::for_of_loop`] of a loop that assigns variables something is known of. The end of
+    /// the body is a `continue`, so what is known there is recorded with the others; without
+    /// `keep`, nothing is asked.
+    fn for_of_known(
+        &mut self,
+        iter: &ast::Expr,
+        p: ForOfParts<'_>,
+        entry: &Entry,
+        keep: bool,
+    ) -> Checked<Vec<hir::Stmt>> {
+        let mut out = vec![];
+        if !keep {
+            self.for_of_loop(iter, p, &mut out);
+            return Checked {
+                value: out,
+                kept: Kept::default(),
+                exits: vec![],
+            };
+        }
+        let mut body = p.body.clone();
+        let end = Span::new(p.span.file, p.span.hi, p.span.hi);
+        body.stmts.push(ast::Stmt {
+            kind: ast::StmtKind::Continue(None),
+            span: end,
+        });
+        self.asks_exits = true;
+        self.loop_exits = None;
+        self.for_of_loop(iter, ForOfParts { body: &body, ..p }, &mut out);
+        self.asks_exits = false;
+        let depth = self.f.scopes.len();
+        let exits = self.loop_exits.take().map(|x| x.folded(depth));
+        let after = self.narrow_state();
+        let mut kept = Kept::default();
+        if exits.is_none() {
+            kept.lost.clone_from(&entry.known);
+        }
+        for st in exits.iter().flat_map(|x| &x.rounds) {
+            self.restore_narrowing(st);
+            kept = kept.and(self.still_known(entry));
+        }
+        self.restore_narrowing(&after);
+        // The loop ends where the next element is asked for, as known as its start.
+        let mut ways = exits.map(|x| x.breaks).unwrap_or_default();
+        ways.push(entry.state.clone());
+        Checked {
+            value: out,
+            kept,
+            exits: ways,
         }
     }
 
@@ -208,13 +289,43 @@ impl FnCx<'_, '_> {
         cond: &ast::Expr,
         label: Option<&ast::Ident>,
         span: Span,
-        out: &mut Vec<hir::Stmt>,
-    ) {
+        entry: &Entry,
+    ) -> Checked<Vec<hir::Stmt>> {
+        let mut stmts = vec![];
+        self.asks_exits = true;
         self.enter_loop(label, false);
-        let b = self.block(body);
-        let lp = self.exit_loop();
+        let (b, ended) = self.block_narrowed_ending(body, &[]);
+        let mut lp = self.exit_loop();
         let label = lp.hir_label();
+        let after = self.narrow_state();
+        let falls = !crate::flow::block_diverges(&b, &self.cx.ty);
+        let rounds = lp.continue_states.take().unwrap_or_default();
+        let round = self.round_state(rounds, falls.then_some(&ended));
+        // The condition is checked with what is known at the end of the body and at each
+        // `continue`; it is not run when there is no way there.
+        let depth = self.f.scopes.len();
+        self.push_scope();
+        if let Some(st) = &round {
+            self.restore_narrowing(st);
+        }
+        let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
+        let tested = self.narrow_state();
+        let mut exits = lp.break_states;
+        let always = matches!(cond.kind, ast::ExprKind::Lit(ast::Lit::Bool(true)));
+        if round.is_some() && !always {
+            when_false.iter().for_each(|f| self.narrow(f));
+            exits.push(self.narrow_state_at(depth));
+            self.restore_narrowing(&tested);
+        }
+        when_true.iter().for_each(|f| self.narrow(f));
+        let kept = match &round {
+            Some(_) => self.still_known(entry),
+            None => Kept::default(),
+        };
+        self.pop_scope();
+        self.restore_narrowing(&after);
+        let checked = |value| Checked { value, kept, exits };
         let cspan = c.span;
         let t = self.true_lit(span);
         if matches!(cond.kind, ast::ExprKind::Lit(ast::Lit::Bool(true))) {
@@ -227,8 +338,8 @@ impl FnCx<'_, '_> {
                 body: b,
                 step: None,
             };
-            Self::push(out, w, span);
-            return;
+            Self::push(&mut stmts, w, span);
+            return checked(stmts);
         }
         let brk = self.break_unless(c);
         if lp.has_continue {
@@ -245,7 +356,7 @@ impl FnCx<'_, '_> {
                 body: b,
                 step: Some(step),
             };
-            Self::push(out, w, span);
+            Self::push(&mut stmts, w, span);
         } else {
             let bspan = b.span;
             let body = hir::Block {
@@ -265,21 +376,23 @@ impl FnCx<'_, '_> {
                 body,
                 step: None,
             };
-            Self::push(out, w, span);
+            Self::push(&mut stmts, w, span);
         }
+        checked(stmts)
     }
 
     #[allow(clippy::too_many_arguments)] // one parameter per part of the `for (...)` header
-    fn for_loop(
+    pub(super) fn for_loop(
         &mut self,
         init: Option<&ast::Stmt>,
         cond: Option<&ast::Expr>,
         update: Option<&ast::Expr>,
         body: &ast::Block,
         label: Option<&ast::Ident>,
-        span: Span,
+        stmt: &ast::Stmt,
         out: &mut Vec<hir::Stmt>,
     ) {
+        let span = stmt.span;
         self.push_scope_until(span.hi);
         let mut stmts = vec![];
         if let Some(i) = init {
@@ -291,8 +404,12 @@ impl FnCx<'_, '_> {
             body,
             label,
             span,
+            stmt,
         });
+        // What holds of outer variables where the loop ends holds after it.
+        let ended = self.scope_end_facts();
         self.pop_scope();
+        ended.iter().for_each(|f| self.narrow(f));
         let w = hir::Stmt {
             kind: S::While {
                 label: p.label,
@@ -363,6 +480,9 @@ impl FnCx<'_, '_> {
         if !p.await_each && self.cx.dynamic(it.ty) == Some(crate::any::Dynamic::Any) {
             return self.for_of_any(it, p, out);
         }
+        if self.tuple_elem(it.ty, p.iter_span).is_some() {
+            return self.for_of_tuple(it, p, out);
+        }
         let mut it = self.array_bound_value(it, false).unwrap_or_else(|it| it);
         if self.is_iterable(it.ty) {
             return self.for_of_iterable(it, p, out);
@@ -387,7 +507,15 @@ impl FnCx<'_, '_> {
             }
         };
         let array_pat = matches!(p.pattern.kind, ast::PatternKind::Array { .. });
-        let by_position = self.is_consumable(elem) || self.cx.ty.array_rest_of(elem).is_some();
+        // `const [n, ...ps]` of a tuple too: the rest is a tuple of the others.
+        let rest = matches!(
+            p.pattern.kind,
+            ast::PatternKind::Array { rest: Some(_), .. }
+        ) && self.tuple_elem(elem, p.span).is_some();
+        let by_position = rest
+            || self.is_consumable(elem)
+            || self.cx.ty.array_rest_of(elem).is_some()
+            || self.is_regexp_match(elem);
         if array_pat && by_position || self.split_nested(p.pattern, elem).is_some() {
             return self.for_of_destructuring(it, p, out);
         }

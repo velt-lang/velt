@@ -1,0 +1,11 @@
+// A combination of flags is mostly no member of the enum, which a value of the enum's type can't hold yet.
+enum Flag {
+  A = 1,
+  B = 2,
+}
+
+const x: number = Flag.A | Flag.B;
+const both = (Flag.A | Flag.B) as Flag;
+const less = (x & ~Flag.A) as Flag;
+const kept = (x | Flag.A) as number;
+console.log(both, less, kept);

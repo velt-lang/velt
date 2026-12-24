@@ -1,0 +1,101 @@
+// A value found equal to an enum member is one (#5739).
+// check: no leaks
+enum Kind {
+  Text = "text",
+  Num = "num",
+}
+
+enum Lv {
+  Lo = 1,
+  Hi = 2,
+}
+
+type A = Kind | string;
+type B = Lv | number;
+const useK = (k: Kind): string => "K" + k;
+const useL = (l: Lv): string => "L" + l;
+const strings = (x: A): string => {
+  if (x === Kind.Text || Kind.Num === x) {
+    return useK(x) + x.length;
+  }
+  return x + "?";
+};
+console.log(strings("text"), strings(Kind.Num), strings("z"));
+const maybe = (x?: A): string => (x === Kind.Text ? useK(x) : (x ?? "none"));
+console.log(maybe(), maybe("text"), maybe("z"));
+const cases = (x: A): string => {
+  switch (x) {
+    case Kind.Text:
+    case Kind.Num:
+      return useK(x);
+    default:
+      return "d" + x;
+  }
+};
+console.log(cases("num"), cases("q"));
+const levels = (l: B): string => {
+  switch (l) {
+    case Lv.Lo: {
+      const k: Lv = l;
+      return useL(k);
+    }
+    case Lv.Hi:
+      return useL(l);
+    default:
+      return "n" + (l + 1);
+  }
+};
+console.log(levels(1), levels(Lv.Hi), levels(9));
+
+function isKind(x: A): x is Kind {
+  return x === Kind.Text || x === Kind.Num;
+}
+
+const guarded = (x: A): string => (isKind(x) ? useK(x) : "no " + x);
+console.log(guarded("num"), guarded("z"));
+const o: { k?: A } = { k: "num" };
+if (o.k === Kind.Num) {
+  console.log(useK(o.k));
+}
+let y: A = "text";
+if (y === Kind.Text) {
+  y = "other";
+  console.log(y);
+}
+let v: A = "num";
+v = Kind.Text;
+if (v === Kind.Text) {
+  console.log(useK(v));
+}
+const w = <T extends A>(t: T): T => t;
+
+class Box<T extends A> {
+  constructor(public v: T) {}
+}
+
+console.log(w(Kind.Text), w("q"), useK(new Box<Kind>(Kind.Num).v));
+
+// A predicate may take more than its type says: the string stays one until a `Kind` is wanted.
+function loose(s: string): s is Kind {
+  return s === "text" || s === "extra";
+}
+
+const upper = (x: string): string => (loose(x) ? x.toUpperCase() + x.length : "no");
+console.log(upper("text"), upper("extra"), upper("q"));
+const early = (x: string): string => {
+  if (!loose(x)) {
+    return "-";
+  }
+  const again = (): string => x + "1";
+  return x + "!" + again();
+};
+console.log(early("extra"), early("q"));
+const strict = (x: string): string => {
+  if (!loose(x)) {
+    return "-";
+  }
+  const y: Kind = x;
+  const o: { k: Kind } = { k: x };
+  return useK(x) + y + o.k + x.match(/e/)![0];
+};
+console.log(strict("text"));

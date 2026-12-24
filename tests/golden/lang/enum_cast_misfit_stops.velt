@@ -1,0 +1,9 @@
+// A string asserted to an enum stops where it is none of the members (Node goes on with the string).
+enum Kind {
+  Text = "text",
+  Num = "num",
+}
+
+const kind = (s: string): Kind => s as Kind;
+console.log(kind("num") === Kind.Num);
+console.log(kind("none"));

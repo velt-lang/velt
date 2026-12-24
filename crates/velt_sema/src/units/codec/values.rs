@@ -5,6 +5,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{FileId, Span};
 
+use super::content::Aside;
 use super::{Codec, Reader, Writer};
 use crate::hir::{DefId, LocalId, TyId};
 
@@ -213,12 +214,14 @@ impl Codec for FileId {
     }
 }
 
-/// Ids of a unit's own tables, stored as they are.
+/// Ids of a unit's own tables, stored as they are, or put aside (`content`).
 macro_rules! ids {
-    ($($t:ident),*) => {$(
+    ($($t:ident $aside:ident),*) => {$(
         impl Codec for $t {
             fn enc(&self, w: &mut Writer) {
-                w.uint(u64::from(self.0));
+                if !w.puts_aside(Aside::$aside(*self)) {
+                    w.uint(u64::from(self.0));
+                }
             }
             fn dec(r: &mut Reader) -> Self {
                 $t(r.u32())
@@ -226,7 +229,17 @@ macro_rules! ids {
         }
     )*};
 }
-ids!(DefId, TyId, LocalId);
+ids!(DefId Def, TyId Ty);
+
+/// A variable's number in its own function.
+impl Codec for LocalId {
+    fn enc(&self, w: &mut Writer) {
+        w.uint(u64::from(self.0));
+    }
+    fn dec(r: &mut Reader) -> Self {
+        LocalId(r.u32())
+    }
+}
 
 /// A memo a unit keeps (`Ctx::js_api_modules`): as an `Option` of what it holds.
 impl<T: Codec + Clone> Codec for std::cell::OnceCell<T> {

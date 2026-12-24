@@ -1,0 +1,29 @@
+// A program that writes `R | Promise<R> | null` keeps `null` apart from the `void` of its unions
+// (#5374, #930).
+function n1<R>(f: () => R, z: boolean): R | Promise<R> | null {
+  return z ? null : f();
+}
+
+const a = n1<void>(() => {}, true);
+const b = n1<void>(
+  () => {
+    console.log("ran");
+  },
+  false,
+);
+console.log(a === null, b === null);
+
+class Cache<R> {
+  v: R | Promise<R> | null = null;
+  set(x: R | Promise<R>): void {
+    this.v = x;
+  }
+  has(): boolean {
+    return this.v !== null;
+  }
+}
+
+const c = new Cache<void>();
+console.log(c.has());
+c.set(Promise.resolve());
+console.log(c.has());

@@ -34,17 +34,14 @@ use crate::vir::{
 
 impl Cx<'_> {
     /// The function type of the method `def<targs>` read as a value (its parameters after
-    /// `this`), or `None` when no such value is made (generic, throwing, a generator).
+    /// `this`), or `None` when no such value is made (generic, a generator). Of one that throws
+    /// too: the value only tells which method it is, and its code never calls it (module docs).
     pub(super) fn method_value_ty(&mut self, def: DefId, targs: &[TyId]) -> Option<TyId> {
         let f = self.fn_def(def);
         if f.generics as usize > targs.len() || f.is_generator || f.params.is_empty() {
             return None;
         }
-        let (ret, throws) = self.call_sig(f);
-        let throws = throws.map(|e| self.subst(e, targs));
-        if self.error_ty(throws).is_some() {
-            return None;
-        }
+        let (ret, _) = self.call_sig(f);
         let params: Vec<TyId> = f.params[1..]
             .iter()
             .map(|p| p.ty)
@@ -205,6 +202,22 @@ impl FnLower<'_, '_> {
         let name = self.method_name(m);
         let cands = self.cx.proxy_slot_cands(cls, slot);
         self.proxy_method_get(recv, &name, &cands, Some(entry));
+    }
+
+    /// Before the text of the object `obj` of class `ty` from its `toString()` or `valueOf()`, `def`:
+    /// the `get` trap's read of the method when `obj` is a proxy (of a proxy typed as a base class,
+    /// whose own type has no such method, #6073).
+    pub(super) fn proxy_text_get(&mut self, obj: crate::vir::Local, def: DefId, ty: TyId) {
+        if !self.cx.proxiable(ty) || self.cx.fn_def(def).self_ty.is_none() {
+            return;
+        }
+        let recv = Operand::Copy(Place::local(obj));
+        let targs = self.cx.method_targs(def, ty);
+        if !self.method_readable(def, &targs) {
+            return self.proxy_method_check(&recv, (&self.method_name(def), false));
+        }
+        let name = self.method_name(def);
+        self.proxy_method_get(&recv, &name, &[(def, targs)], None);
     }
 
     /// Can the method `def<targs>` be read as a value (so a `get` trap's answer can be checked

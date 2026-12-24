@@ -30,15 +30,7 @@
 // same join: only its awaiter polls it, on a worker (sched_foreign.velt).
 
 import { export as cExport } from "velt/ffi/export";
-import {
-  addressLoad,
-  fnAddress,
-  futDrop,
-  futPoll,
-  inline,
-  noInline,
-  stateDrop,
-} from "velt/lang/intrinsics";
+import { addressLoad, fnAddress, futDrop, futPoll, inline } from "velt/lang/intrinsics";
 import * as dr from "./sched_all_drop";
 import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
@@ -59,7 +51,8 @@ import * as workers from "./sched_workers";
  * it settled, `settleStep`'s), the executor's last ticket where Node queued that reaction (when
  * the join was made, or a child woke it with no awaiter to queue; its top bit `PEND` while a join
  * that settled when made has not decided its step), the child sched_join_dead.velt `check` found
- * able to wake it last and whether a child may be dead (its `MAYBE`), then the children's records.
+ * able to wake it last and whether a child may be dead (its `MAYBE`), the woken children waiting for
+ * their turns (first and last: sched_all_step.velt `takeReady`), then the children's records.
  */
 export const J_N: usize = 16;
 export const J_SIZE: usize = 24;
@@ -79,13 +72,16 @@ export const J_TICKET: usize = 136;
 export const J_MADE: usize = 144;
 export const J_LOOK: usize = 152;
 export const J_MAYBE: usize = 160;
-export const J_KIDS: usize = 168;
+export const J_FIRST: usize = 168;
+export const J_LAST: usize = 176;
+export const J_KIDS: usize = 184;
 
 /**
  * A child's record (its waker): the table, the join, the child's future (0 once it finished or was
  * given up), the ready stack's link, whether it is on that stack, whether its result is in its
- * slot (not handed to the awaiter yet), and the started promise it holds (sched_join_dead.velt
- * `C_HOLD`).
+ * slot (not handed to the awaiter yet), the started promise it holds (sched_join_dead.velt
+ * `C_HOLD`), and the ticket of the entry its wake queued for the awaiter (0: none), with
+ * sched_all_step.velt `REACTED`.
  */
 export const C_VT: usize = 0;
 export const C_JOIN: usize = 8;
@@ -93,7 +89,8 @@ export const C_FUT: usize = 16;
 export const C_NEXT: usize = 24;
 export const C_QUEUED: usize = 32;
 export const C_DONE: usize = 40;
-export const C_SIZE: usize = 56;
+export const C_TICKET: usize = 56;
+export const C_SIZE: usize = 64;
 
 /**
  * The join's states: running; complete (the results, or the rejection in slot 0, wait in the
@@ -168,6 +165,8 @@ export function core(futs: usize, n: usize, bytes: usize, e: usize): usize {
   m.st(j + J_MADE, e === 0 ? 0 : m.ld(e + t.E_TICKET));
   m.st(j + J_LOOK, 0);
   m.st(j + J_MAYBE, 0);
+  m.st(j + J_FIRST, 0);
+  m.st(j + J_LAST, 0);
   // Worker 0's waker table (before the start, on a C library's thread: the pending block's).
   let g = t.main();
   if (g === 0) {
@@ -183,6 +182,7 @@ export function core(futs: usize, n: usize, bytes: usize, e: usize): usize {
     m.st(c + C_QUEUED, 0);
     m.st(c + C_DONE, 0);
     m.st(c + jd.C_HOLD, 0);
+    m.st(c + C_TICKET, 0);
   }
   return j;
 }
@@ -211,7 +211,8 @@ function pollJoin(j: usize, cx: usize): u32 {
   m.st(j + J_CX, m.ld(cx));
   // A poll before the turn of the entry a child's wake queued (an owner adopting the awaiter)
   // waits for it: that entry is Node's reaction.
-  const via = m.ld(j + J_TICKET) !== 0;
+  const turn = m.ld(j + J_TICKET);
+  const via = turn !== 0;
   if (via && !st.stepReached(j, cx)) {
     return 0;
   }
@@ -223,6 +224,13 @@ function pollJoin(j: usize, cx: usize): u32 {
         return st.settled(j, cx, via);
       }
     }
+  }
+  if (m.ld(j + J_REJECT) !== 0) {
+    if (st.takeReady(j)) {
+      return pollReacted(j, cx, turn);
+    }
+    jd.quiet(j);
+    return 0;
   }
   // One batch a poll: a child woken during it (one that yields wakes itself) woke the awaiter
   // too, so it runs at the join's next poll, after the other tasks ready now.
@@ -242,6 +250,27 @@ function pollJoin(j: usize, cx: usize): u32 {
   }
   jd.quiet(j);
   return 0;
+}
+
+/**
+ * The woken children of join `j`, which a rejection settles, each at the turn of its own reaction: a
+ * rejection settles the join there, before the inputs whose reactions come later.
+ */
+function pollReacted(j: usize, cx: usize, turn: usize): u32 {
+  while (true) {
+    const c = m.ld(j + J_FIRST);
+    if (c === 0) {
+      jd.quiet(j);
+      return 0;
+    }
+    const own = st.childTurn(j, c, cx, turn);
+    if (own === st.LATER) {
+      return 0;
+    }
+    if (m.ld(c + C_FUT) !== 0 && pollKid(j, c)) {
+      return own === 0 ? st.settled(j, cx, turn !== 0) : st.settledAt(j, cx, own);
+    }
+  }
 }
 
 /** The ready stack from `c` (newest first), in wake order. */
@@ -280,7 +309,7 @@ function pollKid(j: usize, c: usize): bool {
   // SAFETY: slot `i` holds the child's `Result`, its tag byte first.
   const rejected = size !== 0 && unsafe { addressLoad<u8>(slot) } !== 0;
   if (m.ld(j + J_REJECT) !== 0 && rejected) {
-    rejectWith(j, i);
+    dr.rejectWith(j, i);
     return true;
   }
   m.st(c + C_DONE, 1);
@@ -289,53 +318,6 @@ function pollKid(j: usize, c: usize): bool {
     return true;
   }
   return false;
-}
-
-/**
- * Child `i` of join `j` rejected (its result in slot `i`): the result moves to slot 0, the other
- * unfinished children are given up in array order, the other finished results are dropped.
- */
-@noInline
-function rejectWith(j: usize, i: usize): void {
-  const size = m.ld(j + J_SIZE);
-  const results = m.ld(j + J_RESULTS);
-  const rdrop = m.ld(j + J_RDROP);
-  const n = m.ld(j + J_N);
-  // As the runtime's join: the unfinished children are given up first, then the other finished
-  // results are dropped.
-  giveUpAll(j);
-  for (let k: usize = 0; k < n; k++) {
-    const c = kid(j, k);
-    if (m.ld(c + C_DONE) !== 0) {
-      m.st(c + C_DONE, 0);
-      if (rdrop !== 0) {
-        // SAFETY: slot `k` holds child `k`'s result, which nobody else owns.
-        unsafe {
-          stateDrop(rdrop, results + k * size);
-        }
-      }
-    }
-  }
-  if (i !== 0) {
-    m.copy(results, results + i * size, size);
-  }
-  m.st(j + J_STATE, COMPLETE);
-}
-
-/** The unfinished children of join `j`, given up (dropped) in array order. */
-export function giveUpAll(j: usize): void {
-  const n = m.ld(j + J_N);
-  for (let k: usize = 0; k < n; k++) {
-    const c = kid(j, k);
-    const f = m.ld(c + C_FUT);
-    if (f !== 0) {
-      jd.leave(c);
-      // SAFETY: the join owns `f`; a started promise runs on without its handle.
-      unsafe {
-        futDrop(f);
-      }
-    }
-  }
 }
 
 /** Join `j`'s awaiter is the one with waker `w` (borrowed): a clone kept, the old one dropped. */
@@ -416,18 +398,23 @@ export function allWakeByRef(c: usize): void {
     // That entry is Node's reaction (sched_all_step.velt `settled`). A child that a credited
     // entry ran (a promise settled by `resolve`, which Node queued then) took the reaction's step
     // already: the credit passes on to the awaiter's entry.
-    const ticket = micro.enqueue(cur, m.wakerClone(w), micro.takeCredit(cur));
-    // The entry the awaiter waits for: a join's newest (the reaction of the input settled
-    // last); a race's first since its last poll, and each child's own (sched_race.velt
-    // `childReached`: a rejection `Promise.any` drops does not settle it).
-    if (m.ld(j) === fnAddress(joinPoll)) {
-      m.st(j + J_TICKET, ticket as usize);
-    } else {
-      if (m.ld(j + J_TICKET) === 0) {
-        m.st(j + J_TICKET, ticket as usize);
+    const reacted = micro.takeCredit(cur);
+    const waits = m.ld(j + J_TICKET);
+    if (m.ld(j) !== fnAddress(joinPoll) || m.ld(j + J_REJECT) !== 0) {
+      // The entry the awaiter waits for is the first since its last poll, and each child's is its
+      // own (sched_all_step.velt `childTurn`): a rejection settles a join there, and one that
+      // `Promise.any` drops does not settle it.
+      const ticket = micro.enqueue(cur, m.wakerClone(w), reacted) as usize;
+      if (waits === 0) {
+        m.st(j + J_TICKET, ticket);
       }
-      m.st(c + C_DONE, ticket as usize);
+      m.st(c + C_TICKET, reacted ? ticket | st.REACTED : ticket);
+    } else if (!reacted || waits === 0 || (waits & st.REACTED) !== 0) {
+      // A join no rejection settles waits for the reaction of the input settled last.
+      const ticket = micro.enqueue(cur, m.wakerClone(w), reacted) as usize;
+      m.st(j + J_TICKET, reacted ? ticket | st.REACTED : ticket);
     }
+    // (Else this child's reaction ran now, before the one the join waits for.)
   } else {
     // (Woken directly with nothing queued, the awaiter's poll comes first: no mark.)
     if (cur !== 0 && w === 0) {

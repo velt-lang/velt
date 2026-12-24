@@ -187,7 +187,7 @@ impl FnCx<'_, '_> {
             None => self.cx.ty.unit,
         };
         let (t, e, written) = crate::collect::expr_result_args(self.cx, ret, sig)?;
-        let mut declared = sig.throws.as_ref().map(|t| self.resolve(t));
+        let mut declared = sig.throws.as_ref().map(|t| self.resolve_error(t));
         if written {
             declared = self.cx.join_errors(declared, Some(e));
         }

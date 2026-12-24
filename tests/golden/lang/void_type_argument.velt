@@ -1,0 +1,174 @@
+// `void` as a type argument of a union (#5374): `R | Promise<R>` at `R = void` is the written
+// `void | Promise<void>`, whose `void` is `undefined`.
+interface Ref<A extends readonly unknown[], R> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+
+const pair = ((s: string, n: number) => {}) as Ref<[string, number], void>;
+pair.__key = "pair";
+console.log(pair.__key, pair("a", 1));
+type O<R> = R | number;
+type M<R> = R | Promise<R>;
+
+let n = 0;
+
+function up(): void {
+  n++;
+}
+
+function mk(c: boolean): M<void> {
+  return c ? up() : Promise.resolve();
+}
+
+function t1() {
+  const f: () => M<void> = () => up();
+  f();
+  console.log(n);
+}
+
+t1();
+
+function t2() {
+  const w: void | Promise<void> = mk(true);
+  console.log(w);
+}
+
+t2();
+
+function t3() {
+  function t(): void | Promise<void> {
+    return mk(true);
+  }
+  console.log(t());
+}
+
+t3();
+
+function t4() {
+  const s: void | Promise<void> = undefined;
+  const m: M<void> = s;
+  console.log(n);
+}
+
+t4();
+
+function t5() {
+  const r = mk(true);
+  console.log(r === undefined, r !== undefined, mk(false) === undefined);
+}
+
+t5();
+
+function t6() {
+  const r = mk(false);
+  if (r) {
+    console.log("p");
+  }
+  if (!mk(true)) {
+    console.log("q");
+  }
+}
+
+t6();
+
+function t9() {
+  console.log(typeof mk(true), typeof mk(false));
+}
+
+t9();
+
+function t11() {
+  function g(c: boolean): M<void> {
+    if (c) {
+      return;
+    }
+    return Promise.resolve();
+  }
+  g(true);
+  console.log("ok");
+}
+
+t11();
+
+function t12() {
+  function g(c: boolean): M<void> {
+    if (!c) {
+      return Promise.resolve();
+    }
+  }
+  g(true);
+  g(false);
+  console.log("ok");
+}
+
+t12();
+
+function t13() {
+  const m: M<void> = undefined;
+  console.log("ok");
+}
+
+t13();
+
+function t14() {
+  const a: any = mk(true);
+  console.log(a);
+}
+
+t14();
+
+function t15() {
+  console.log(mk(true));
+}
+
+t15();
+
+function t16() {
+  const xs: M<void>[] = [mk(true), undefined];
+  console.log(xs.length);
+}
+
+t16();
+
+function t19() {
+  const o: { cb: () => M<void> } = { cb() {} };
+  o.cb();
+  const o2: { cb: () => M<void> } = { cb: async () => {} };
+  o2.cb();
+  console.log("ok");
+}
+
+t19();
+
+function t20() {
+  const v = () => {};
+  const f: () => M<void> = v;
+  f();
+  const f2: () => void | Promise<void> = f;
+  f2();
+  const f3: () => M<void> = f2;
+  f3();
+  console.log("ok");
+}
+
+t20();
+
+function t21() {
+  const m = mk(true) ?? "dflt";
+  console.log(m);
+}
+
+t21();
+
+function t22() {
+  const f: (c: boolean) => O<void> = (c) => {
+    if (c) {
+      return 1;
+    }
+  };
+  const q = f(true);
+  console.log(q === 1, typeof q, f(false) === undefined);
+}
+
+t22();

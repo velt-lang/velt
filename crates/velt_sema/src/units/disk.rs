@@ -15,7 +15,7 @@ use crate::{CheckOptions, SourceModule};
 
 /// Where std's unit for this check is kept: `None` when the driver gave no key or
 /// units are not kept (`super::at`). `found` is what the source scans found that std's stage reads.
-pub(crate) fn path(opts: CheckOptions, found: [bool; 4]) -> Option<PathBuf> {
+pub(crate) fn path(opts: CheckOptions, found: [bool; 5]) -> Option<PathBuf> {
     let std_key = opts.std_key?;
     let mut h = rustc_hash::FxHasher::default();
     std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, found), &mut h);

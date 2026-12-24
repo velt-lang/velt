@@ -178,8 +178,13 @@ impl FnLower<'_, '_> {
         self.branch(is, view, exit);
         self.switch_to(view);
         let (_, v) = self.array_view_of_hdr(&hdr);
-        let (vw, slot) = (ty::ArrayView::arg(v.clone()), ty::USize::arg(k.clone()));
-        _ = hooks::array_view_sync_at(self, [e], vw, slot).emit(self);
+        match self.user_body && self.cast_error_caught() {
+            true => self.view_check_at(v.clone(), e, k.clone()),
+            false => {
+                let (vw, slot) = (ty::ArrayView::arg(v.clone()), ty::USize::arg(k.clone()));
+                _ = hooks::array_view_sync_at(self, [e], vw, slot).emit(self);
+            }
+        }
         let seen = self.view_field(&v, e, "seen");
         let mp = Place::local(self.copy_to_temp(Operand::Copy(seen), Ty::Ptr));
         let m = proj(&mp, Proj::Deref(payload));

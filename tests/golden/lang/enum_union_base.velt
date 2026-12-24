@@ -1,0 +1,130 @@
+// A string or a number in a union with an enum equals the enum member of its value (#5739).
+// check: no leaks
+enum Kind {
+  Text = "text",
+  Num = "num",
+}
+
+enum Lv {
+  Lo = 1,
+  Hi = 2,
+}
+
+type A = Kind | string;
+type B = Lv | number;
+type C = Kind | Lv | string | number;
+type D = Kind | "text" | null;
+type M = Kind | number;
+
+const a1: A = "text";
+const a2: A = Kind.Text;
+const a3: A = "zz";
+const b1: B = 1;
+const b2: B = Lv.Lo;
+const b3: B = 7;
+const as: A[] = [a1, a2, a3];
+const bs: B[] = [b1, b2, b3];
+const row = (n: string, xs: unknown[]): void => {
+  console.log(n, xs.join(" "));
+};
+row("a==E", as.map((x) => x === Kind.Text));
+row("E==a", as.map((x) => Kind.Text === x));
+row("a!=E", as.map((x) => x !== Kind.Text));
+row("a==lit", as.map((x) => x === "text"));
+row("a== loose", as.map((x) => x == Kind.Text));
+row("b==E", bs.map((x) => x === Lv.Lo));
+row("E==b", bs.map((x) => Lv.Lo === x));
+row("b!=E", bs.map((x) => x !== Lv.Lo));
+row("b==lit", bs.map((x) => x === 1));
+row("b loose", bs.map((x) => x == Lv.Lo));
+row("aa", as.map((x) => as.map((y) => x === y).join(",")));
+row("bb", bs.map((x) => bs.map((y) => x === y).join(",")));
+const sw = (x: A): string => {
+  switch (x) {
+    case Kind.Text:
+      return "T";
+    case "num":
+      return "N";
+    default:
+      return "?";
+  }
+};
+row("sw", [...as, "num" as A, Kind.Num as A].map(sw));
+const swn = (x: B): string => {
+  switch (x) {
+    case Lv.Lo:
+      return "L";
+    case 2:
+      return "H";
+    default:
+      return "?";
+  }
+};
+row("swn", [...bs, 2 as B, Lv.Hi as B].map(swn));
+row("inc", [
+  as.includes(Kind.Text),
+  as.includes("text"),
+  as.indexOf("text"),
+  as.indexOf(Kind.Text),
+  as.lastIndexOf("text"),
+  as.lastIndexOf(Kind.Text),
+  [a1].includes(Kind.Text),
+  [a2].includes("text"),
+  [a2].indexOf("text"),
+  [a1].indexOf(Kind.Text),
+]);
+row("incn", [
+  [b1].includes(Lv.Lo),
+  [b2].includes(1),
+  [b1].indexOf(Lv.Lo),
+  [b2].indexOf(1),
+  [b1].indexOf(b2),
+]);
+const m = new Map<A, number>();
+m.set("text", 1);
+m.set(Kind.Text, 2);
+m.set("q", 3);
+row("map", [m.size, m.get("text"), m.get(Kind.Text), m.has(Kind.Num)]);
+const st = new Set<A>(as);
+row("set", [st.size, st.has(Kind.Text), st.has("text")]);
+const sn = new Set<B>(bs);
+row("setn", [sn.size, sn.has(1), sn.has(Lv.Lo)]);
+const mn = new Map<B, string>([[1, "x"]]);
+row("mapn", [mn.get(Lv.Lo), mn.size]);
+mn.set(Lv.Lo, "y");
+row("mapn", [mn.get(1), mn.size]);
+const c: C[] = ["text", Kind.Text, 1, Lv.Lo, 2];
+row("c", c.map((x) => [x === Kind.Text, x === Lv.Lo, x === 1, x === "text"].join(",")));
+const eq = <T>(x: T, y: T): boolean => x === y;
+row("gen", [eq<A>("text", Kind.Text), eq<B>(1, Lv.Lo), eq<A>(a1, a2)]);
+const an: any[] = [a1, a2, Kind.Text, "text"];
+row("any", an.map((x) => an.map((y) => x === y).join(",")));
+row("anyE", an.map((x) => x === Kind.Text));
+row("any1", an.map((x) => a1 === x));
+
+interface F {
+  k: A;
+  n: B;
+  o?: A;
+}
+
+const f: F = { k: "text", n: 1 };
+row("field", [f.k === Kind.Text, f.n === Lv.Lo, f.o === Kind.Text]);
+f.o = "text";
+row("field", [f.o === Kind.Text, f.o === f.k]);
+row("typeof", as.map((x) => typeof x));
+row("str", as.map((x) => `${x}`));
+const ms: M[] = [Kind.Text, 1];
+row("m", ms.map((x) => x === Kind.Text));
+const es: Kind = Kind.Text;
+const e2: A = "text";
+row("e-u", [es === e2, e2 === es, e2 !== es]);
+let nl: A | null = "text";
+row("null", [nl === Kind.Text]);
+if (a1 === Kind.Text) {
+  console.log("narrow", a1);
+}
+const s: string = "text";
+row("s", [a2 === s, s === a2]);
+const bn: number = 1;
+row("n", [b2 === bn, bn === b2]);

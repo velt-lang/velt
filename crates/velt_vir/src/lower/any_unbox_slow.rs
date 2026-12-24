@@ -120,7 +120,7 @@ impl FnLower<'_, '_> {
         match shared {
             Some((slot, at)) => self.cast_failed_boxed(slot, at),
             None => {
-                self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
+                self.throw_type_error_text(msg);
             }
         }
     }

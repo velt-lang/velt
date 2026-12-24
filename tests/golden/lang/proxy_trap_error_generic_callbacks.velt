@@ -1,0 +1,110 @@
+// What a proxy's trap throws in a callback whose type names a type parameter (`f: () => T`) reaches
+// the `catch` around the call that takes it (#5474), as does a write its trap refuses.
+type R = Record<string, number>;
+
+let boom = true;
+const r =
+  new Proxy({ a: 1, b: 2 } as R, {
+    get(t: any, k: string | symbol): any {
+      if (boom) {
+        throw new RangeError("get " + String(k));
+      }
+      return t[k];
+    },
+    set(t: any, k: string | symbol, v: any): boolean {
+      t[k] = v;
+      return k !== "no";
+    },
+  }) as R;
+
+function t(n: string, f: () => void): void {
+  try {
+    f();
+    console.log(n, "no");
+  } catch (e) {
+    console.log(n, (e as Error).name, (e as Error).message);
+  }
+}
+
+function list<T>(f: () => T[]): T[] {
+  return f();
+}
+
+function pair<A, B>(a: A, f: (a: A) => [A, B]): B {
+  return f(a)[1];
+}
+
+function opt<T>(f: (() => T) | null): T | null {
+  return f ? f() : null;
+}
+
+class Memo<T> {
+  private v: T | null = null;
+  private f: () => T;
+  constructor(f: () => T) {
+    this.f = f;
+  }
+  get(): T {
+    this.v ??= this.f();
+    return this.v;
+  }
+}
+
+function memo<T>(f: () => T): () => T {
+  return () => f();
+}
+
+async function later<T>(f: () => T): Promise<T> {
+  return f();
+}
+
+t("list", () => {
+  console.log(list(() => [r.a + 0]));
+});
+t("pair", () => {
+  console.log(pair(1, (a: number): [number, number] => [a, r.b + 0]));
+});
+t("opt", () => {
+  console.log(opt(() => r.a + 0));
+});
+t("memo class", () => {
+  console.log(new Memo(() => r.a + 0).get());
+});
+t("memo", () => {
+  console.log(memo(() => r.a + 0)());
+});
+t("nested", () => {
+  console.log(list(() => list(() => [r.a + 0])));
+});
+t("map", () => {
+  console.log([1, 2].map((x) => x + r.a));
+});
+t("write", () => {
+  boom = false;
+  console.log(
+    list(() => {
+      r.no = 1;
+      return [1];
+    }),
+  );
+});
+boom = true;
+t("own", () => {
+  console.log(
+    list(() => {
+      if (boom) {
+        throw new SyntaxError("mine");
+      }
+      return [r.a + 0];
+    }),
+  );
+});
+try {
+  console.log(await later(() => r.b + 0));
+} catch (e) {
+  console.log("later", (e as Error).message);
+}
+boom = false;
+t("fine", () => {
+  console.log(list(() => [r.a + 0]), opt(() => r.b + 0), [3, 1, 2].sort((x, y) => (x - y) * r.a));
+});

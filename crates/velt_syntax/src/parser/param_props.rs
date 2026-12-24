@@ -26,7 +26,7 @@ impl<'a> Parser<'a> {
             // TC39 placement: decorators come before the property modifiers.
             let decorators = self.parse_decorators()?;
             let mods = self.parse_prop_mods();
-            let mut p = self.parse_param(params.len())?;
+            let mut p = self.parse_param(&params)?;
             p.decorators.splice(0..0, decorators);
             // The span covers the modifiers, so `velt fmt` keeps them.
             p.span.lo = lo;

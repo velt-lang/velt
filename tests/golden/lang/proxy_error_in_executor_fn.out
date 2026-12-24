@@ -1,0 +1,7 @@
+rejected TypeError: 'set' on proxy: trap returned falsish for property 'a'
+rejected TypeError: 'set' on proxy: trap returned falsish for property 'a'
+rejected RangeError: no
+inside RangeError: no
+done
+later
+rejected TypeError: 'set' on proxy: trap returned falsish for property 'b'

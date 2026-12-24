@@ -171,11 +171,7 @@ impl Ctx<'_> {
                 *last = array;
             }
         }
-        let written = throws.as_ref().map(|t| {
-            let e = self.resolve_type(t, &inner_env);
-            self.no_void_error(e, t.span);
-            e
-        });
+        let written = throws.as_ref().map(|t| self.resolve_error(t, &inner_env));
         let throws = written;
         // Where it is written in a user module: the site of its interface's errors, if it is
         // the first spelling (`Ctx::generic_fn_type`).

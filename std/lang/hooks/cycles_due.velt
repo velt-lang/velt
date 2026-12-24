@@ -1,0 +1,34 @@
+// velt/lang/hooks (internal): whether a collection of the cycle collector is due, asked before each
+// `new` of a tracked class in the program's own code, and held off while a drop runs code of the
+// program (cycles.velt). A module of its own, compiled with the program, so that the test is
+// inlined there: the collector is a prebuilt object, which shares this module's thread-local word.
+
+import { hookCall, inline } from "velt/lang/intrinsics";
+
+/**
+ * This thread's collector state: `DUE` when a set reached its threshold, and `HELD` for each piece
+ * of the program's code a drop is running. A collection starts only at exactly `DUE`, one compare
+ * at each safe point. The bit is a hint, checked against the running owner's set: set for a task
+ * that moved to another thread, that thread's next join sets it again.
+ */
+export const STATE = new ThreadLocal<u64>(0);
+export const DUE: u64 = 1;
+const HELD: u64 = 2;
+
+/** Before a `new` of a tracked class in the program's own code: collects if a collection is due. */
+@inline("always")
+export function cycleSafepoint(): void {
+  if (STATE.get() === DUE) {
+    hookCall("cycle_collect_due");
+  }
+}
+
+/** A drop is about to run code of the program: no collection starts until `cycleUnhold`. */
+export function cycleHold(): void {
+  STATE.set(STATE.get() + HELD);
+}
+
+/** That code returned, or a panic is leaving it. */
+export function cycleUnhold(): void {
+  STATE.set(STATE.get() - HELD);
+}

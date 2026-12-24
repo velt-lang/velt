@@ -26,6 +26,7 @@
 #![allow(dead_code)] // Until the unit is saved (#2943 M2).
 
 pub(crate) mod ast_refs;
+pub(crate) mod content;
 mod def_table;
 mod defs;
 #[cfg(test)]
@@ -131,6 +132,8 @@ pub(crate) struct Writer {
     module_files: Rc<FxHashMap<FileId, u32>>,
     /// How many of the bytes written are AST fragments ([`ast_refs`]).
     pub(crate) ast_bytes: usize,
+    /// The program's own numbers, kept out of the bytes ([`content`]).
+    aside: Option<Vec<content::Aside>>,
 }
 
 impl Writer {
@@ -145,6 +148,7 @@ impl Writer {
             key_files: None,
             module_files: Rc::default(),
             ast_bytes: 0,
+            aside: None,
         }
     }
 
@@ -165,6 +169,7 @@ impl Writer {
             key_files: Some(w.module_files.clone()),
             module_files: Rc::default(),
             ast_bytes: 0,
+            aside: None,
         }
     }
 
@@ -202,6 +207,9 @@ impl Writer {
     }
 
     fn file(&mut self, f: FileId) {
+        if self.puts_aside(content::Aside::File(f)) {
+            return;
+        }
         if let Some(t) = &self.key_files {
             let i = t
                 .get(&f)

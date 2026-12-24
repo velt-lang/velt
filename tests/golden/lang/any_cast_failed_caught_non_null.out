@@ -1,0 +1,12 @@
+literal TypeError: the value is not a Pair (it is an object)
+around TypeError: the value is not a number (it is a string)
+2
+around TypeError: the value is not a number (it is a string)
+2
+lists TypeError: the value is not a number (it is a string)
+x
+asserted TypeError: the value is not a boolean (it is a string)
+called TypeError: missing.nope is not a function
+frozen TypeError
+1
+sum 5

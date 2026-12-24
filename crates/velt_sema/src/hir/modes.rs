@@ -1,5 +1,6 @@
 //! How values are passed, used and converted: the `PassMode` of a parameter, `Conversion` of an
-//! object literal and the `UseMode` sema's ownership analysis gives a place read.
+//! object literal, the `UseMode` sema's ownership analysis gives a place read and the `ThisUse` of
+//! a method.
 
 /// Whether an `AdtLit` converts an object to another object type (hir_encodings.md "Object
 /// conversions"): its fields are then each absent or a read of one source place, and a
@@ -14,6 +15,15 @@ pub enum Conversion {
     /// ...), allowed only because the program creates proxies: a plain source throws a
     /// `TypeError` instead of being copied.
     ProxyOnly,
+}
+
+/// How a method or accessor uses `this` ([`super::Program::source_members`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ThisUse {
+    No,
+    /// Only for fields that no type of `Program::extra_keys` has.
+    KeptKeys,
+    Yes,
 }
 
 /// How a place is used by the expression that reads it (sema's ownership analysis).

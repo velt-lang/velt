@@ -101,6 +101,31 @@ fn a_typed_proxys_field_reads_count_its_traps_errors_only_with_a_handler() {
 }
 
 #[test]
+fn a_write_throws_a_refusal_only_where_a_trap_may_answer_false() {
+    // Traps whose every `return` is `true` refuse nothing (#5474): their program's writes compile
+    // as before. A function in the trap has returns of its own.
+    let make = |set: &str| {
+        format!(
+            "const state: {{ n: number }} = new Proxy({{ n: 1 }}, {{ {set} }});
+             function write(x: {{ n: number }}): void {{ x.n = 2; }}
+             function main() {{ try {{ write(state); }} catch (e) {{ console.log(\"caught\"); }} }}"
+        )
+    };
+    for (set, throws) in [
+        ("set(t: any, k: any, v: any): boolean { t[k] = v; return true; }", false),
+        ("set: (t: any, k: any, v: any): boolean => true", false),
+        ("set(t: any, k: any, v: any): boolean { const f = () => { return false; }; f(); return true; }", false),
+        ("set(t: any, k: any, v: any): boolean { return false; }", true),
+        ("set(t: any, k: any, v: any): boolean { if (k === \"n\") return true; return Reflect.set(t, k, v); }", true),
+        ("set: (t: any, k: any, v: any): boolean => k !== \"n\"", true),
+        ("deleteProperty(t: any, k: any): boolean { return false; }", false),
+    ] {
+        let p = ok_src(&make(set));
+        assert_eq!(func(&p, "write").throws.is_some(), throws, "{set}");
+    }
+}
+
+#[test]
 fn a_refused_comparator_held_in_a_const_keeps_the_other_reads_errors() {
     // A comparator reading fields, held as a `const` arrow, a `const` function expression and an
     // alias of a named function, refused as a `sort` comparator (a function type that allows no

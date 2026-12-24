@@ -1,0 +1,48 @@
+// Handlers of `() => void | Promise<void>` in a program that also writes `T | X | null` for type parameters.
+type Slot<T> = { value: T | Error | null };
+const s: Slot<number> = { value: 1 };
+console.log(s.value);
+
+function un<T>(v: T | number | null): string {
+  return v === null ? "null" : typeof v;
+}
+
+console.log(un("x"), un(null), un(3));
+
+class Cache<T> {
+  v: T | number | null = null;
+}
+
+const c = new Cache<string>();
+c.v = "q";
+console.log(c.v);
+
+function n1<R>(f: () => R, z: boolean): R | Promise<R> | null {
+  return z ? null : f();
+}
+
+console.log(n1(() => 1, true), n1(() => 2, false));
+type Handler = () => void | Promise<void>;
+
+async function run<R>(f: () => R | Promise<R>): Promise<R> {
+  return await f();
+}
+
+const h = (slow: boolean): Handler => () => {
+  if (slow) {
+    return Promise.resolve();
+  }
+};
+
+async function main() {
+  await run(h(false));
+  console.log("a");
+  await run(h(true));
+  console.log("b");
+  console.log(await run(() => 4), await run(async () => "s"));
+  await run((): void => {
+    console.log("in");
+  });
+}
+
+main();

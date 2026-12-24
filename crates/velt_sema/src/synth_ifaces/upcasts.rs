@@ -129,6 +129,22 @@ impl Ctx<'_> {
         fits
     }
 
+    /// The interfaces whose values the program converts to `iface`, directly or through others.
+    pub(crate) fn converting_to(&self, iface: DefId) -> Vec<DefId> {
+        let mut out = vec![iface];
+        let mut i = 0;
+        while let Some(&to) = out.get(i) {
+            i += 1;
+            for (have, want) in &self.synth_ifaces.upcasts {
+                if *want == to && !out.contains(have) {
+                    out.push(*have);
+                }
+            }
+        }
+        out.remove(0);
+        out
+    }
+
     /// An implementation of synthesized interface `iface` for `ty`, a class or struct (generic
     /// or not) that implements each of its interface parts, itself or through a base class, and
     /// has its object part's fields (or, for a `Pick`, implements the picked interface): its

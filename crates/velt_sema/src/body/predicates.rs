@@ -72,6 +72,9 @@ impl FnCx<'_, '_> {
         if let Some(facts) = self.dynamic_predicate_facts(arg, target) {
             return facts;
         }
+        if let Some(facts) = self.enum_predicate_facts((Some(target), index), args) {
+            return facts;
+        }
         let Some(found) = self.predicate_facts_of(callee, arg, target) else {
             return self.field_predicate_facts(arg, target).unwrap_or_default();
         };
@@ -409,7 +412,11 @@ impl FnCx<'_, '_> {
     /// The type predicate's type (`None` for `asserts v`) and parameter index of the function
     /// `callee` names: of a predicate `v is T`, or with `asserts` of an assertion. `None` for a
     /// generic function's.
-    fn predicate_of(&mut self, callee: &ast::Expr, asserts: bool) -> Option<(Option<TyId>, usize)> {
+    pub(super) fn predicate_of(
+        &mut self,
+        callee: &ast::Expr,
+        asserts: bool,
+    ) -> Option<(Option<TyId>, usize)> {
         let (_, ty, index, generic) = self.declared_predicate(callee, asserts)?;
         (!generic).then_some((ty, index))
     }

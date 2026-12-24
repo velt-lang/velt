@@ -1,0 +1,262 @@
+// A thrown string or number that equals a thrown enum's member: `===`, `switch` and `typeof` go by the
+// value, whichever was thrown (#5739).
+// check: no leaks
+enum S {
+  On = "on",
+  Off = "off",
+}
+
+enum N {
+  A = 1,
+  B,
+}
+
+function f(k: number): void {
+  if (k === 0) {
+    throw S.Off;
+  }
+  if (k === 1) {
+    throw "on";
+  }
+  if (k === 2) {
+    throw "zz";
+  }
+  if (k === 3) {
+    throw S.On;
+  }
+}
+
+function g(k: number): void {
+  if (k === 0) {
+    throw N.A;
+  }
+  if (k === 1) {
+    throw 2;
+  }
+  if (k === 2) {
+    throw 9;
+  }
+  if (k === 3) {
+    throw N.B;
+  }
+}
+
+{
+  for (let k = 0; k < 4; k++) {
+    try {
+      f(k);
+    } catch (e) {
+      console.log(
+        e === "on",
+        e !== "on",
+        e === "zz",
+        e === S.On,
+        e !== S.On,
+        e === S.Off,
+        "on" === e,
+        S.On === e,
+      );
+    }
+  }
+}
+{
+  for (let k = 0; k < 4; k++) {
+    try {
+      g(k);
+    } catch (e) {
+      console.log(e === 2, e !== 2, e === 9, e === N.B, e !== N.B, e === N.A, 1 === e, e === 1.5);
+    }
+  }
+}
+{
+  for (let k = 0; k < 4; k++) {
+    try {
+      f(k);
+    } catch (e) {
+      switch (e) {
+        case "on":
+          console.log("on");
+          break;
+        case S.Off:
+          console.log("Off");
+          break;
+        default:
+          console.log("d", e);
+      }
+      switch (e) {
+        case S.On:
+          console.log("On");
+          break;
+        case "off":
+          console.log("off");
+          break;
+        case "zz":
+          console.log("zz");
+      }
+    }
+  }
+}
+{
+  for (let k = 0; k < 4; k++) {
+    try {
+      g(k);
+    } catch (e) {
+      switch (e) {
+        case 2:
+          console.log("two");
+          break;
+        case N.A:
+          console.log("A");
+          break;
+        default:
+          console.log("d", e);
+      }
+      switch (e) {
+        case N.B:
+          console.log("B");
+          break;
+        case 1:
+          console.log("one");
+          break;
+        case 9:
+          console.log("nine");
+      }
+    }
+  }
+}
+{
+  const h = async (k: number) => {
+    await null;
+    f(k);
+    g(k);
+    return 0;
+  };
+  for (let k = 0; k < 4; k++) {
+    try {
+      await h(k);
+    } catch (e) {
+      console.log(e === "on", e === S.On, e === 2, e === N.B, e == "on", e == 2);
+    }
+  }
+  await h(1).catch((e) => console.log(e === "on"));
+}
+{
+  for (let k = 0; k < 4; k++) {
+    try {
+      f(k);
+    } catch (e) {
+      const t: string = "on";
+      const s: S = S.On;
+      let u: S | string = k ? "on" : S.On;
+      console.log(
+        e === t,
+        e === s,
+        e === u,
+        [S.On, "x"].includes(e as string),
+        ["on"].includes(e as string),
+        new Set<unknown>(["on"]).has(e),
+        Object.is(e, "on"),
+      );
+    }
+  }
+}
+{
+  for (let k = 0; k < 4; k++) {
+    try {
+      f(k);
+    } catch (e) {
+      if (e === "on") {
+        console.log("same", e.length, typeof e);
+      } else if (e === S.Off) {
+        console.log("off", e);
+      } else {
+        console.log("else", e);
+      }
+      if (e === "on" || e === "zz") {
+        console.log("either", e);
+      }
+      if (e !== "on" && e !== "off") {
+        console.log("neither", e);
+      }
+    }
+  }
+}
+{
+  for (let k = 0; k < 4; k++) {
+    try {
+      g(k);
+    } catch (e) {
+      if (typeof e === "number") {
+        console.log(e === 2, e === N.B, e + 1, e < 2, e > N.A);
+      }
+      const m = e === 2 ? "t" : e === N.A ? "a" : "o";
+      console.log(m);
+    }
+  }
+  type Q = { v: S | number };
+  const q: Q[] = [{ v: S.On }, { v: 2 }];
+  for (const x of q) {
+    console.log(x.v === S.On, x.v === 2);
+  }
+}
+{
+  class E1 {
+    constructor(public c: S | "on" | "w") {}
+  }
+  const es = [new E1(S.On), new E1("on"), new E1("w")];
+  for (const x of es) {
+    console.log(x.c === "on", x.c === S.On, x.c === "w");
+    switch (x.c) {
+      case "on":
+        console.log("1");
+        break;
+      default:
+        console.log("2");
+    }
+  }
+  try {
+    throw es[1].c;
+  } catch (e) {
+    console.log(e === "on", e === S.On);
+  }
+}
+{
+  for (let k = 0; k < 4; k++) {
+    try {
+      f(k);
+    } catch (e) {
+      switch (e) {
+        case "on":
+          console.log(e.length, e.toUpperCase());
+          break;
+        case "off":
+        case "zz":
+          console.log(e.charAt(0));
+          break;
+        default:
+          console.log("d", e);
+      }
+    }
+  }
+  for (let k = 0; k < 4; k++) {
+    try {
+      g(k);
+    } catch (e) {
+      switch (e) {
+        case 2:
+          console.log(e + 1);
+          break;
+        case 1:
+        case 9:
+          console.log(e.toFixed(1));
+          break;
+        default:
+          console.log("d", e);
+      }
+      if (e === 2) {
+        const z: number = e;
+        console.log(z * 2);
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+promise_value_no_conversion.velt:10:27: error: mismatched types
+  = note: expected Promise<Dog>, found Promise<An>
+promise_value_no_conversion.velt:11:28: error: mismatched types
+  = note: expected Promise<An[]>, found Promise<Dog[]>
+promise_value_no_conversion.velt:12:30: error: mismatched types
+  = note: expected Promise<string>, found Promise<An>

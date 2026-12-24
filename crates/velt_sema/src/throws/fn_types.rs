@@ -284,6 +284,9 @@ pub(crate) struct FnSites {
     /// Where the values of each site are stored (an argument read from a parameter), so what
     /// is stored into a site is stored into those too.
     pub(super) flows: FxHashMap<Span, Vec<Span>>,
+    /// The promises of async calls stored into sites: the function, its type arguments and the
+    /// site (`promise_flows`).
+    pub(super) async_stores: Vec<(DefId, Vec<TyId>, Span)>,
     /// How many errors were added to `found`.
     pub added: usize,
     pub(super) last: bool,
@@ -372,11 +375,7 @@ impl Ctx<'_> {
         let never = self.ty.never;
         let ret_span = ret.span;
         let throws_clause = throws;
-        let err = throws.map(|t| {
-            let e = self.resolve_type(t, env);
-            self.no_void_error(e, t.span);
-            e
-        });
+        let err = throws.map(|t| self.resolve_error(t, env));
         // `Promise<T>` with a written `throws E`: the promise rejects with `E` and nothing else
         // (https://veltlang.com/docs/reference/async/ "Errors"), so `E` is what an argument's promise rejects with,
         // not one member of a union with the inferred rejections of a `Promise<T>` site.
@@ -703,6 +702,18 @@ impl Ctx<'_> {
         let e = self.error_union(&members);
         self.fn_sites.indirect.insert(t, e);
         e
+    }
+
+    /// Did this check start with error `m` in the sets of `sites` (some)?
+    pub(super) fn sites_had(&self, sites: &[Span], m: TyId) -> bool {
+        let Some(m) = self.port_thrown(m) else {
+            return false;
+        };
+        let had = |s| {
+            let set = self.fn_sites.seeds.sites.get(s);
+            set.is_some_and(|v| v.contains(&m))
+        };
+        !sites.is_empty() && sites.iter().all(had)
     }
 
     /// Add `members` to the seeds of site `s`.

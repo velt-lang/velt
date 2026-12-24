@@ -8,20 +8,16 @@
 //!    bidirectionally (with type-argument inference) and desugar into HIR. Closures become
 //!    their own function defs. [`instantiation_cycles`] then rejects generic recursion whose
 //!    type arguments grow (it would have infinitely many instantiations).
-//! 3. [`ownership`]: infer which params / receivers / bindings take ownership (fixpoint) and
-//!    patch call sites; string moves become soft (strings are values); reject moves out of
-//!    borrowed places.
+//! 3. [`ownership`]: infer which params / receivers / bindings take ownership (fixpoint), patch
+//!    call sites, make string moves soft (strings are values); reject moves out of borrowed places.
 //! 4. [`throws`]: infer each function's thrown type (fixpoint over the call graph); then
-//!    [`record_keys`] (every `Record` key type, per instantiation), [`json`] (what JSON glue is
-//!    generated for) and [`void_fields`] (no `void` fields).
-//! 5. [`moves`]: flow-sensitive use-after-move / use-before-init analysis over the HIR; soft moves
-//!    (async-call arguments, strings) used again become clones (`ownership::clone_reused`); then exclusive
-//!    access per call (`ownership::check_exclusive`), thread boundaries, and what `Mutex.with`
-//!    callbacks let past the lock (`ownership::check_locked`).
+//!    [`record_keys`], [`json`] (what JSON glue is generated for) and [`void_fields`].
+//! 5. [`moves`]: flow-sensitive use-after-move / use-before-init analysis; soft moves (async-call
+//!    arguments, strings) used again become clones (`ownership::clone_reused`); then exclusive
+//!    access (`check_exclusive`), thread boundaries, and what gets past a lock (`check_locked`).
 //! 6. `main` validation, [`finalize`] into a `hir::Program`.
 //!
 //! [`ide::check_for_ide`] runs steps 1–5 with side tables recorded for editors instead.
-//! Semantic decisions other stages rely on are documented on [`body`] and the modules above.
 
 #[cfg(test)] // by its name, for the integration tests' loader (`script_locals_tests.rs`)
 extern crate self as velt_sema;
@@ -42,6 +38,7 @@ pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes}
 mod alias_expand;
 mod alike_orders;
 mod anon;
+mod anon_unions;
 mod any;
 mod any_defaults;
 mod any_iface_sites;
@@ -49,6 +46,7 @@ mod array_rest;
 mod asserted_targets;
 mod assigned_fields;
 mod ast_walk;
+mod ast_walk_mut;
 mod atomic_copies;
 mod augment_scope;
 pub mod back_links;
@@ -83,6 +81,7 @@ mod error_message;
 mod expansive_types;
 mod extra_keys;
 mod ffi_ptr;
+mod field_inference;
 mod finalize;
 mod flow;
 mod fn_hiding;
@@ -108,6 +107,7 @@ mod hooks;
 pub mod key_order;
 mod key_order_seen;
 mod key_order_shapes;
+mod key_order_writes;
 mod lock_copies;
 mod never_made;
 mod shown_accessors;
@@ -129,6 +129,7 @@ mod impl_fns;
 mod index_signatures;
 mod infer;
 mod infer_rest;
+mod init_this;
 mod inst_sites;
 mod instantiation_cycles;
 pub mod interface;
@@ -178,6 +179,7 @@ mod program;
 mod promise_copies;
 pub mod property_order;
 mod readonly;
+mod record_interfaces;
 mod record_keys;
 pub mod record_traps;
 mod recursive_aliases;
@@ -209,6 +211,7 @@ mod type_level;
 mod type_meanings;
 mod type_queries;
 mod type_reach;
+mod type_walk;
 mod typeof_generic;
 mod types;
 mod undefined_args;
@@ -252,9 +255,11 @@ pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
+pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say};
+pub use units::codec::content::{Aside, Contents};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
-pub use visit::rebase_detached_locals;
+pub use visit::{init_this_of, rebase_detached_locals};
 
 pub(crate) use rounds::FN_SITE_ROUNDS;
 
@@ -437,6 +442,8 @@ fn check_renaming(
     let (brands, branded) =
         timings::pass("rewrite: defined_props", || defined_props::rewrite(modules));
     let modules = branded.as_deref().unwrap_or(modules);
+    let inits = timings::pass("rewrite: init_this", || init_this::rewrite(modules));
+    let modules = inits.as_deref().unwrap_or(modules);
     let copied = timings::pass("rewrite: param_copies", || param_copies::rewrite(modules));
     if let Some(c) = &copied {
         renamed.extend(c.renamed.iter().cloned());
@@ -456,9 +463,10 @@ fn check_renaming(
         ctor_reads,
         record_accessors,
         gen_throw,
+        void_members_kept: voids,
+        in_keys,
     } = timings::pass("source scans", || source_scans::program(modules));
-    // What a kept check's reload compares with the edited program's (`kept::probe`), which
-    // stops here.
+    // What a kept check's reload compares with the edited program's: `kept::probe` stops here.
     let facts = kept::wants_facts(input).then(|| {
         let lifted = lifted
             .as_ref()
@@ -468,7 +476,7 @@ fn check_renaming(
             &null_proto,
             &ctor_reads,
             &record_accessors,
-            &gen_throw,
+            &(gen_throw, voids, &in_keys),
             &merge_diags,
             &global_ns,
             &ns_private,
@@ -494,9 +502,8 @@ fn check_renaming(
     let stage = std::cell::Cell::new(units::Stage::Both);
     // std's modules first, which std's unit is checked over alone, then the app's.
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
-    let found = [null_proto, record_accessors, ctor_reads, gen_throw];
-    // Where std's unit is kept on disk, when it is (`units::disk`): not for a program that
-    // changes what std's stage makes of std.
+    let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
+    // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
         .and_then(|_| units::disk::path(opts, found))
         .filter(|_| {
@@ -530,6 +537,7 @@ fn check_renaming(
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
         cx.gen_throw = gen_throw;
+        (cx.void_members_kept, cx.in_keys) = (voids, in_keys.clone());
         cx.alias_blocked = alias_blocked.clone();
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();
@@ -552,8 +560,7 @@ fn check_renaming(
             cx.set_closure_groups(&c.groups);
         }
     });
-    // The rewrites' diagnostics: the program's, so not std's unit's (a unit on disk serves other
-    // programs); the app's copy of it takes them.
+    // The rewrites' diagnostics: the program's, taken by the app's copy, not by std's unit.
     let rewrite_diags = on_cx(|cx| {
         cx.diags.extend(merge_diags.iter().cloned());
         if let Some(c) = &closures {
@@ -671,14 +678,7 @@ fn check_renaming(
                 rewrite_diags(&mut cx);
             }
         }
-        // A round of the app's stage starts from std's unit, not fresh: it takes them too.
-        cx.assume_views(&assumed.borrow());
-        freezable::assume(&mut cx, &assumed.borrow().frozen);
-        object_copies::record_views::assume(&mut cx, &assumed.borrow().record_views);
-        let a = assumed.borrow();
-        never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
-        body::kept_literals::assume(&mut cx, &a.kept_literals);
-        drop(a);
+        rounds::assume(&mut cx, &assumed.borrow());
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }
@@ -777,6 +777,7 @@ fn check_renaming(
             vec(globals),
             vec(accessors),
             vec(branded),
+            vec(inits),
             (
                 closures.as_ref().map(|c| c.modules.as_ptr()),
                 Box::new(closures),
@@ -793,8 +794,7 @@ pub(crate) use analysis::{
     analyze, analyze_after_phase, analyze_bodies, demanded, error_count, retry_sharing,
 };
 
-/// `f`, a function of one check's contexts (their modules' lifetime fixed: a closure's own
-/// parameter would get a lifetime of its own).
+/// `f`, a function of one check's contexts, with the lifetime of their modules fixed.
 fn on_cx<'m, F: Fn(&mut ctx::Ctx<'m>)>(f: F) -> F {
     f
 }

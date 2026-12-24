@@ -27,9 +27,15 @@ impl FnCx<'_, '_> {
         // A property called as a method gets the object as `this` in Node
         // (`crate::iface_method_values`); a class's own method is no literal's property.
         let names = self.method_call_names(callee);
-        let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
+        let mark = self.as_is_spans.len();
+        self.mark_written_parts(callee, args);
+        let outer = self.note_never_args(args);
+        let h = (self.never_callee(callee, span))
+            .unwrap_or_else(|| self.call_unnoted(callee, type_args, args, optional, exp, span));
+        self.f.never_args = outer;
+        self.as_is_spans.truncate(mark);
         self.note_method_call(names, &h);
-        self.unnarrow_moved_elements(callee);
+        self.note_moved_elements(callee);
         h
     }
 
@@ -252,18 +258,6 @@ impl FnCx<'_, '_> {
             .iter()
             .any(|n| matches!(self.cx.prelude.get(*n), Some(Item::Def(p)) if *p == d))
             .then_some(undefined)
-    }
-
-    fn immediate_closure(&mut self, e: &ast::Expr) -> hir::Expr {
-        // The arrow an adapter calls in place (`callback::immediate_wrapper`), typed by it.
-        let exp = match self.immediate_hint {
-            Some((span, t)) if span == e.span => {
-                self.immediate_hint = None;
-                Some(t)
-            }
-            _ => None,
-        };
-        self.closure(e, exp, false)
     }
 
     /// `name(args)` where `name` is not a local.
@@ -500,11 +494,11 @@ impl FnCx<'_, '_> {
     /// Call through a function value (`TyKind::FnPtr`).
     pub(crate) fn call_value(&mut self, f: hir::Expr, args: &[ast::Expr], span: Span) -> hir::Expr {
         self.cx.reject_called(f.ty);
+        let f = self.bound_callee(f);
         let f = match self.dynamic_apply(f, args, span) {
             Ok(h) => return h,
             Err(f) => f,
         };
-        let f = self.fn_bound_value(f).unwrap_or_else(|f| f);
         // An overloaded function's value (`overload_sets`).
         let f = match self.overload_set_call("", f, &[], args, None, span) {
             Ok(h) => return h,
@@ -763,7 +757,8 @@ impl FnCx<'_, '_> {
             _ => {
                 // A narrowed union that may hold a view stays the union (`union_view`).
                 self.view_receiver = super::member::is_name(object);
-                let recv = self.receiver_expr(object);
+                let shared = self.shared_method_object(object, &prop.name);
+                let recv = shared.unwrap_or_else(|| self.member_receiver(object, prop, true));
                 self.view_receiver = false;
                 recv
             }

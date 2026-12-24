@@ -1,0 +1,17 @@
+2 3
+v 1
+caught true the value is not a Leaf (it is a number)
+v 3
+caught true the value is not a Leaf (it is a string)
+-1
+no k
+no pop 4
+destr
+str
+fin
+async caught
+inner
+outer
+RangeError
+v 9 13 1,9,3 3
+1 -1

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # usage: bench/http/workers/sigx/run.sh <runtime> <procs> <path> [runs] [seconds]
-#   runtime: velt | velt-sigx | velt-serve | node | bun (velt-sigx: VELT_SIGX_BIN, sigx 1.0.2)
+#   runtime: velt | velt-sigx | velt-serve | node | bun (velt-sigx: VELT_SIGX_BIN, sigx itself)
 #   procs: server processes (Node: cluster workers; velt-serve: one process, VELT_THREADS=procs)
 #   path: /table or /small       runs: measured runs after one warm-up (default 3), each <seconds>
 # The servers run on cores 0..procs-1 (taskset) and wrk on the cores left over (all cores when

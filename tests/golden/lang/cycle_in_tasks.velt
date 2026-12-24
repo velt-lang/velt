@@ -1,0 +1,47 @@
+// check: no leaks
+// Reference cycles made and dropped in tasks of their own, and one each task hands back to the
+// task awaiting it: the cycle collector frees each task's cyclic garbage when the task ends, and
+// what the program still holds stays (#3119). Expected output: Node's.
+class Peer {
+  other: Peer | null = null;
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+function pair(a: string, b: string): Peer {
+  const x = new Peer(a);
+  const y = new Peer(b);
+  x.other = y;
+  y.other = x;
+  return x;
+}
+
+async function churn(id: number): Promise<number> {
+  let n = 0;
+  for (let i = 0; i < 200; i++) {
+    const p = pair("a" + id, "b" + i);
+    n += p.name.length + (p.other === null ? 0 : p.other.name.length);
+  }
+  return n;
+}
+
+async function handBack(id: number): Promise<Peer> {
+  return pair("kept" + id, "with" + id);
+}
+
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let id = 0; id < 8; id++) {
+    tasks.push(spawn(churn(id)));
+  }
+  let total = 0;
+  for (const t of tasks) {
+    total += await t;
+  }
+  console.log(total);
+  const kept = await spawn(handBack(3));
+  console.log(kept.name, kept.other === null ? "" : kept.other.name);
+  console.log(kept.other !== null && kept.other.other === kept);
+}

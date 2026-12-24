@@ -200,8 +200,10 @@ function* range(n: i64): Generator<i64> {
   the inner iterator; over a generator (a call or a `Generator` value) the loop closes it in a
   `finally` that returns when a `return` in the inner generator's `finally` ended that close,
   so `return(v)` through `any` gives `undefined` there, as JavaScript does (sync and async).
-  Only `return(v)` through `any` can see it, so a program that calls no `return` through `any`
-  keeps the plain loop (sema `delegate_close.rs`).
+  That close also reaches a generator that others hold (`yield* held`), through every generator
+  in between; one that is only dropped leaves `held` as it is, so it goes on where it was. A
+  program that calls no `return` through `any` and has no `yield*` of a generator value keeps
+  the plain loop (sema `delegate_close.rs`).
 - **Widening.** A generator that throws `E` is accepted where a generator that throws a wider
   `F` is expected, as TypeScript allows: the compiler passes its values through a generator of
   the wider type (`generatorWiden` in `std/prelude/iter.velt`), as it widens a promise. An

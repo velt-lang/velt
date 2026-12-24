@@ -231,8 +231,18 @@ fn note_ty(ty: &crate::types::Types, t: TyId, w: &mut Walk) {
 }
 
 pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
-    note_ty(ty, e.ty, w);
+    // The function named in `fnAddress(f)` (the call's first argument, visited right after it) is
+    // live, but no function value is made: its type would make std's `Function` methods live,
+    // and with them arrays.
+    let address = std::mem::take(&mut w.fn_address);
+    if !(address && matches!(e.kind, E::FnRef(..))) {
+        note_ty(ty, e.ty, w);
+    }
     match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(I::FnAddress),
+            ..
+        } => w.fn_address = true,
         E::Call {
             callee: Callee::Def(d, targs),
             ..
