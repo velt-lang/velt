@@ -91,6 +91,7 @@ mod atomic_held;
 mod atomic_ref;
 mod atomic_str;
 mod attempt;
+mod awaited_reason;
 mod bigint_eq;
 mod bits;
 mod boxes;
@@ -234,6 +235,7 @@ mod param_attrs;
 mod pattern;
 mod place;
 mod program;
+mod promise_payloads;
 mod proxy_apply;
 mod proxy_array;
 mod proxy_call;
@@ -508,6 +510,11 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The next call of the executor's own promises leaves its plain result (`awaited_leaf`).
+    raw_leaf: bool,
+    /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
+    /// `mistyped_reason`).
+    awaited_error: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
