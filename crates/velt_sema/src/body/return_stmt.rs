@@ -5,6 +5,7 @@ use velt_syntax::ast;
 
 use super::stmt_shapes::void_op;
 use super::{FnCx, Want};
+use crate::any::Dynamic;
 use crate::hir::{self, StmtKind as S};
 
 impl FnCx<'_, '_> {
@@ -14,6 +15,7 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        self.f.has_return = true;
         if self.f.before_super {
             self.cx.error(
                 Diagnostic::error(
@@ -47,6 +49,12 @@ impl FnCx<'_, '_> {
                 .is_some_and(|n| n.has_undefined()) =>
             {
                 let value = self.mk(hir::ExprKind::Lit(hir::Lit::Null), ret, span);
+                Self::push(out, S::Return(Some(value)), span);
+            }
+            // So it does where the result is `any` or `unknown` (also one its context gives, of a
+            // `(e) => unknown`).
+            None if matches!(self.cx.dynamic(ret), Some(Dynamic::Any | Dynamic::Unknown)) => {
+                let value = self.undefined_as(ret, span);
                 Self::push(out, S::Return(Some(value)), span);
             }
             // `return;` in a `never` function is an error too, as in TypeScript (TS2322): its
