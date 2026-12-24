@@ -36,9 +36,11 @@ function main() {
     say(`inflateHttp ${n}`, () => inflateHttp(raw, { maxOutputLength: n }));
     say(`brotliDecompress ${n}`, () => brotliDecompress(br, { maxOutputLength: n }));
   }
-  for (const n of [0, -1, NaN, Infinity]) {
+  // A limit is printed as it was given, and a large one with separators.
+  for (const n of [1.5, 0, -1, -5e9, 1e16, NaN, Infinity]) {
     say(`limit ${n}`, () => gunzip(g, { maxOutputLength: n }));
   }
+  say("brotli, limit 9.5", () => brotliDecompress(br, { maxOutputLength: 9.5 }));
   say("no limit", () => gunzip(g, {}));
 
   const two = g.concat(g);

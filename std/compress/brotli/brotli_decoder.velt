@@ -28,7 +28,7 @@ export function brotliDecompress(
   // With all of the input there, `run` ends the stream, throws, or reaches the limit.
   const end = d.run(max as usize + 1);
   if (s.cur.outPos as i64 > max) {
-    throw tooLarge(max);
+    throw tooLarge(options);
   }
   if (end != DONE) {
     panic("ICE: brotli: the decoder stopped before the end of the stream");

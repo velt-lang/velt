@@ -10,7 +10,7 @@ import { CompressError } from "velt/compress/errors";
 import { Blocks, FULL, NEED_INPUT, STREAM_END } from "velt/compress/inflate/blocks";
 import { MAX_MATCH, SLACK } from "velt/compress/inflate/codes";
 import { adler32, crc32 } from "velt/compress/inflate/checksum";
-import { NO_LIMIT, tooLarge } from "velt/compress/max_output";
+import { DecompressOptions, maxOutput, NO_LIMIT, tooLarge } from "velt/compress/max_output";
 import { setBytes } from "velt/lang/bytes/copy";
 
 export { CompressError } from "velt/compress/errors";
@@ -123,13 +123,17 @@ export class InflateDecoder {
   }
 
   /**
-   * The whole stream, all input fed and finished (the one-shot functions), of at most `max` bytes.
+   * The whole stream, all input fed and finished (the one-shot functions), of as many bytes as
+   * `options` allow.
    * `hint` is the size it is expected to have.
    */
-  private all(hint: i64, max: i64): u8[] throws CompressError {
+  private all(hint: i64, options: DecompressOptions): u8[] throws CompressError {
+    const max = maxOutput(options);
     const b = this.#b;
     if (max < NO_LIMIT) {
-      this.within(hint, max);
+      if (!this.within(hint, max)) {
+        throw tooLarge(options);
+      }
     } else {
       b.out = Buffer.allocUnsafe((hint + MAX_MATCH + SLACK) as usize);
       this.advance(0, true);
@@ -146,8 +150,9 @@ export class InflateDecoder {
   /**
    * Decodes the stream up to a size that doubles, and a byte past `max` at the most, so that input
    * can't have it reserve much more than `max`, nor than twice what it decodes to or claims to.
+   * False when it is longer than `max`.
    */
-  private within(hint: i64, max: i64) throws CompressError {
+  private within(hint: i64, max: i64): bool throws CompressError {
     const b = this.#b;
     let limit = hint < 1024 ? 1024 : hint;
     while (true) {
@@ -159,10 +164,10 @@ export class InflateDecoder {
       b.out = bigger;
       this.advance(limit, false);
       if (b.op > max) {
-        throw tooLarge(max);
+        return false;
       }
       if (b.op < limit || this.#state == DONE) {
-        return;
+        return true;
       }
       limit *= 2;
     }

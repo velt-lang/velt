@@ -1,6 +1,7 @@
 // velt/compress (internal): the most bytes a one-shot decoder may make, as Node's zlib takes it.
 
 import { CompressError } from "velt/compress/errors";
+import { received } from "velt/lang/bytes/text";
 
 /** Options of `gunzip`, `inflate`, `inflateRaw`, `inflateHttp` and `brotliDecompress`. */
 export interface DecompressOptions {
@@ -25,13 +26,15 @@ export function maxOutput(options: DecompressOptions): i64 throws CompressError 
   if (n < 1 || n > 9007199254740991) {
     const must = Number.isFinite(n) ? ">= 1 and <= 9007199254740991" : "a finite number";
     throw new CompressError(
-      `The value of "options.maxOutputLength" is out of range. It must be ${must}. Received ${n}`,
+      `The value of "options.maxOutputLength" is out of range. It must be ${must}. Received ${received(n)}`,
     );
   }
   return Math.floor(n) as i64;
 }
 
-/** The error of input that decodes to more than `max` bytes. */
-export function tooLarge(max: i64): CompressError {
-  return new CompressError(`Cannot create a Buffer larger than ${max} bytes`);
+/** The error of input that decodes to more than `options` allow: the limit as it was given. */
+export function tooLarge(options: DecompressOptions): CompressError {
+  return new CompressError(
+    `Cannot create a Buffer larger than ${options.maxOutputLength ?? NO_LIMIT as number} bytes`,
+  );
 }

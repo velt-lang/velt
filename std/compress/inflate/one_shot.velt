@@ -3,7 +3,7 @@
 
 import { CompressError } from "velt/compress/errors";
 import { InflateDecoder, InflateFormat, le32 } from "velt/compress/inflate/inflate_decoder";
-import { DecompressOptions, maxOutput } from "velt/compress/max_output";
+import { DecompressOptions } from "velt/compress/max_output";
 
 /** The whole of a stream in `format`; `hint` is the size it is expected to decode to. */
 function whole(
@@ -12,11 +12,10 @@ function whole(
   hint: i64,
   options: DecompressOptions,
 ): u8[] throws CompressError {
-  const max = maxOutput(options);
   const d = new InflateDecoder(format);
   d.feed(input);
   d.finish();
-  return d.all(hint, max);
+  return d.all(hint, options);
 }
 
 /**

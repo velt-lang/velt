@@ -18,10 +18,14 @@ inflate 8589934592 100000
 inflateRaw 8589934592 100000
 inflateHttp 8589934592 100000
 brotliDecompress 8589934592 100000
+limit 1.5 Cannot create a Buffer larger than 1.5 bytes
 limit 0 The value of "options.maxOutputLength" is out of range. It must be >= 1 and <= 9007199254740991. Received 0
 limit -1 The value of "options.maxOutputLength" is out of range. It must be >= 1 and <= 9007199254740991. Received -1
+limit -5000000000 The value of "options.maxOutputLength" is out of range. It must be >= 1 and <= 9007199254740991. Received -5_000_000_000
+limit 10000000000000000 The value of "options.maxOutputLength" is out of range. It must be >= 1 and <= 9007199254740991. Received 10_000_000_000_000_000
 limit NaN 100000
 limit Infinity The value of "options.maxOutputLength" is out of range. It must be a finite number. Received Infinity
+brotli, limit 9.5 Cannot create a Buffer larger than 9.5 bytes
 no limit 100000
 two members, 150000 Cannot create a Buffer larger than 150000 bytes
 two members, 200000 200000
