@@ -13,3 +13,7 @@ function text<T extends (a: string) => any>(t: T): T {
 use((n: number) => n);
 use(Object.assign((n: number) => n, { tag: 5 }));
 text(Object.assign((n: number) => n, { tag: "t" }));
+
+// A generic function can't have members yet (#6128).
+const generic = Object.assign(<X,>(x: X): X[] => [x, x], { tag: "g" });
+console.log(use(generic)(1));
