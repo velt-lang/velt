@@ -143,6 +143,7 @@ export class H2Response extends HttpResponse implements BodySink {
   }
 
   async stream(type?: string): Promise<HttpStream> {
+    checkValue("content-type", type ?? "");
     await this.startStream(type ?? "text/plain; charset=utf-8");
     return new HttpStream(this);
   }
@@ -216,6 +217,7 @@ export class H2Response extends HttpResponse implements BodySink {
       throw new Error("the response was already sent");
     }
     const t = type ?? "text/html; charset=utf-8";
+    checkValue("content-type", t);
     const source = body[Symbol.asyncIterator]();
     const hold = new SourceHold(source);
     this.s.source = hold;

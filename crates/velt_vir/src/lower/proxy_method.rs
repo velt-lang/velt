@@ -204,6 +204,22 @@ impl FnLower<'_, '_> {
         self.proxy_method_get(recv, &name, &cands, Some(entry));
     }
 
+    /// Before the text of the object `obj` of class `ty` from its `toString()` or `valueOf()`, `def`:
+    /// the `get` trap's read of the method when `obj` is a proxy (of a proxy typed as a base class,
+    /// whose own type has no such method, #6073).
+    pub(super) fn proxy_text_get(&mut self, obj: crate::vir::Local, def: DefId, ty: TyId) {
+        if !self.cx.proxiable(ty) || self.cx.fn_def(def).self_ty.is_none() {
+            return;
+        }
+        let recv = Operand::Copy(Place::local(obj));
+        let targs = self.cx.method_targs(def, ty);
+        if !self.method_readable(def, &targs) {
+            return self.proxy_method_check(&recv, (&self.method_name(def), false));
+        }
+        let name = self.method_name(def);
+        self.proxy_method_get(&recv, &name, &[(def, targs)], None);
+    }
+
     /// Can the method `def<targs>` be read as a value (so a `get` trap's answer can be checked
     /// against it)? Not an async method or one that owns its receiver: a call of one through
     /// a proxy with a `get` trap is a `TypeError` naming #823 (`proxy_method_check`).

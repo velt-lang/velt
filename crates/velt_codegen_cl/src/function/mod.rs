@@ -365,6 +365,10 @@ fn single_assignments(function: &vir::Function, in_memory: &[bool]) -> Vec<bool>
         .collect()
 }
 
+/// The most bytes the memory locals of a function take: what Cranelift's signed 32-bit frame
+/// offsets reach, with room for its spills and the frame around them.
+const MAX_FRAME_BYTES: u64 = (1 << 31) - (1 << 24);
+
 fn allocate_locals(
     builder: &mut FunctionBuilder,
     program: &vir::Program,
@@ -388,6 +392,13 @@ fn allocate_locals(
     // slots where their live ranges allow (`slots`).
     let keyed = |i: usize| describe && function.locals[i].debug.is_some();
     let plan = slots::plan(program, function, in_memory, &keyed)?;
+    // Cranelift's frame offsets are 32-bit, and past them it panics.
+    let frame: u64 = (plan.slots.iter())
+        .map(|s| u64::from(s.size) + u64::from(s.align))
+        .sum();
+    if frame > MAX_FRAME_BYTES {
+        bail!("its values take {frame} bytes on the stack, and the most is {MAX_FRAME_BYTES}: hold large parts in arrays or in class instances");
+    }
     let memory_slots: Vec<(ir::StackSlot, u32)> = plan
         .slots
         .iter()

@@ -113,6 +113,9 @@ pub(super) fn member_suffix(src: &str, prop: &Ident, optional: bool) -> Doc {
 /// (`[globalThis.Symbol.iterator]`, which the parser names `[Symbol.iterator]`) keeps it.
 pub(super) fn symbol_key_text(src: &str, key: &Ident) -> String {
     let raw = crate::source::slice(src, key.span);
+    if key.name == "constructor" && raw == "target" {
+        return raw.to_string(); // `new.target`
+    }
     // What is written after `[`, past whitespace and comments (`[ /* c */ globalThis.Symbol.x]`).
     let mut written = raw.strip_prefix('[').unwrap_or("");
     loop {

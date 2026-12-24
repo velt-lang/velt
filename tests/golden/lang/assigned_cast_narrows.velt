@@ -1,0 +1,147 @@
+// A variable assigned a cast value holds what the cast says, as in TypeScript (#6116): `x = v as T`
+// rules out the `null` and the other members, also where the value comes from an `any`. A cast to
+// the whole type rules out nothing.
+interface Item {
+  n: number;
+}
+
+class Shape {
+  name = "shape";
+}
+
+class Square extends Shape {
+  side = 2;
+}
+
+type Row = { kind: "a"; x: number } | { kind: "b"; y: string };
+
+const api: any = {
+  find: (k: string) => ({ n: k.length }),
+  load: async (x: number) => x * 10,
+  name: "abc",
+};
+
+function cached(cache: Map<string, Item>, k: string): number {
+  let it = cache.get(k);
+  if (!it) {
+    it = api.find(k) as Item;
+    cache.set(k, it);
+  }
+  it.n++;
+  return cache.get(k)!.n;
+}
+
+const loads = new Map<number, Promise<number>>();
+
+async function loaded(x: number): Promise<number> {
+  let p = loads.get(x);
+  if (p === undefined) {
+    p = api.load(x) as Promise<number>;
+    loads.set(x, p);
+  }
+  return (await p) + 1;
+}
+
+function size(given?: string): number {
+  if (!given) {
+    given = api.name as string;
+  }
+  return given.length;
+}
+
+function declared(): number {
+  const it: Item | null = api.find("de") as Item;
+  return it.n;
+}
+
+function upper(v: string | number): string {
+  let t: string | number = 0;
+  t = v as string;
+  return t.toUpperCase();
+}
+
+function side(s: Shape): number {
+  let q: Square | null = null;
+  q = s as Square;
+  return q.side;
+}
+
+// Still tested for the other member's class.
+function other(v: unknown): string {
+  const s: Shape | Part = v as Shape;
+  if (s instanceof Part) {
+    return "item " + s.id;
+  }
+  return s.name;
+}
+
+class Part {
+  id = 1;
+}
+
+class Holder {
+  item: Item | null = null;
+
+  fill(): number {
+    this.item = (api.find("field") as unknown) as Item;
+    return this.item.n;
+  }
+}
+
+// A member of an intersection's part.
+function both(o: { item: Item | null } & { b: number }): number {
+  o.item = api.find("both") as Item;
+  return o.item.n + o.b;
+}
+
+function pick<T>(v: any, given: T | undefined): T {
+  let r = given;
+  if (r === undefined) {
+    r = v as T;
+  }
+  return r;
+}
+
+// To a union: not null, and still any member.
+function text(v: unknown): string {
+  let t: string | number | null = null;
+  t = v as (string | number);
+  return typeof t === "string" ? t.toUpperCase() : t.toFixed(1);
+}
+
+function row(v: unknown): number {
+  let r: Row = { kind: "a", x: 1 };
+  r = v as Row;
+  return r.kind === "b" ? r.y.length : r.x;
+}
+
+// To a type with a `null`: only the `undefined` is ruled out.
+function orNull(v: string | null): string {
+  let t: string | null | undefined;
+  t = v as string | null;
+  return t === null ? "null" : t.toUpperCase();
+}
+
+function fixed(): string {
+  let t: string | number = 0;
+  t = "const" as const;
+  return t.toUpperCase();
+}
+
+async function main(): Promise<void> {
+  const cache = new Map<string, Item>();
+  console.log(cached(cache, "four"), cached(cache, "four"), cache.size);
+  console.log(await loaded(2), await loaded(2), loads.size);
+  console.log(size(), size("given"), declared(), upper("up"), side(new Square()));
+  console.log(other(new Square()));
+  console.log(
+    new Holder().fill(),
+    both({ item: null, b: 1 }),
+    pick<number>(3, undefined),
+    pick<string>("e", "z"),
+  );
+  console.log(text("t"), text(2), row({ kind: "b", y: "row" }), row({ kind: "a", x: 9 }));
+  console.log(orNull(null), orNull("n"), fixed());
+}
+
+main();

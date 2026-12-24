@@ -19,6 +19,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         counted_objects,        // "counted types"
         assigned_objects,       // "declarations" (a flag sema infers from every body)
         unset_fields,           // "declarations" (with `assigned_objects`)
+        kept_closures: _,       // Per function.
         freezable,              // "declarations" (with `assigned_objects`)
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).

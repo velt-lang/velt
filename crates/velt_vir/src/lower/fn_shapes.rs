@@ -43,6 +43,16 @@ fn value_def(work: &Work) -> Option<(DefId, bool)> {
 impl Cx<'_> {
     /// The glue `g` (`FnLength` or `FnName`), built last.
     fn fn_table(&mut self, g: Glue) -> FuncId {
+        let id = self.find_fn_table(g);
+        super::record::asked(
+            "callee",
+            || super::record::Said::Func(id),
+            || super::record::Said::List(vec![]),
+        );
+        id
+    }
+
+    fn find_fn_table(&mut self, g: Glue) -> FuncId {
         let unit = self.intern(TyKind::Unit);
         self.fn_table_of(g, unit)
     }
@@ -139,7 +149,9 @@ impl Cx<'_> {
             let kind = u8::from(f.is_async) + 2 * u8::from(f.is_generator);
             out.push((fid, name.to_string(), shape.map_or(0, |s| s.length), kind));
         }
-        out.sort_by_key(|e| e.0 .0);
+        // By symbol: which was requested first is no order of the program's.
+        let symbol = |f: FuncId| self.funcs[f.0 as usize].as_ref().map(|f| f.symbol.as_str());
+        out.sort_by(|a, b| (symbol(a.0), a.0).cmp(&(symbol(b.0), b.0)));
         out
     }
 }

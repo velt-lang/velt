@@ -533,6 +533,7 @@ impl PB {
             counted_objects: Vec::new(),
             assigned_objects: Default::default(),
             unset_fields: Default::default(),
+            kept_closures: Default::default(),
             freezable: Default::default(),
             disposed_explicitly: Default::default(),
             changes_held: Default::default(),
