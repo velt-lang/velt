@@ -133,6 +133,7 @@ table! {
     lang_hooks_json => "lang/hooks/json",
     lang_hooks_json_fault => "lang/hooks/json_fault",
     lang_hooks_json_replace => "lang/hooks/json_replace",
+    lang_hooks_json_revive => "lang/hooks/json_revive",
     lang_hooks_locale_case => "lang/hooks/locale_case",
     lang_hooks_locale_compare => "lang/hooks/locale_compare",
     lang_hooks_console_format_plan => "lang/hooks/console_format_plan",

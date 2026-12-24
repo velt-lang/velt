@@ -15,6 +15,7 @@
 
 import {
   fileNameOf,
+  isRegistryUrl,
   Manifest,
   MANIFEST_FILE,
   normalizedName,
@@ -36,11 +37,6 @@ import { packageNames } from "./registry_dir";
 
 /** The public registry: where packages come from and go to when nothing names another one. */
 export const DEFAULT_REGISTRY: string = "https://registry.veltpm.com";
-
-/** Whether a registry's location is a URL rather than a directory. */
-export function isUrl(s: string): bool {
-  return s.startsWith("http://") || s.startsWith("https://");
-}
 
 /** The environment variable `name`, or null when it is unset or empty. */
 function variable(name: string): string | null {
@@ -91,7 +87,7 @@ export class Locations {
     if (registry == null) {
       loc.remote = DEFAULT_REGISTRY;
       loc.remoteIsDefault = true;
-    } else if (isUrl(registry)) {
+    } else if (isRegistryUrl(registry)) {
       loc.remote = registry;
     } else {
       loc.registry = fromHost(registry);

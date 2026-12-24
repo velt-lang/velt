@@ -68,6 +68,7 @@ mod callback;
 mod callback_sig;
 mod callback_wrap;
 mod cast_errors;
+mod cast_literal;
 mod cast_member;
 mod cast_member_held;
 mod cast_null;
@@ -288,6 +289,7 @@ mod object_own;
 mod object_prototypes;
 mod object_test;
 mod object_text;
+mod object_values;
 mod object_view_cast;
 mod operator_assign;
 mod operator_bigint;
@@ -367,6 +369,7 @@ mod spread_reads;
 mod spread_symbols;
 pub(crate) mod static_copy;
 pub(super) mod str_index;
+pub(super) mod str_index_uses;
 mod struct_lit_removed;
 mod structured_clone;
 mod supers;
@@ -412,6 +415,7 @@ pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
+mod written_literals;
 mod written_order;
 
 use velt_common::Span;
@@ -481,6 +485,8 @@ impl FnCx<'_, '_> {
         let node =
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
         let h = self.with_json_value(e, |s| s.expr_kind(e, exp, want));
+        let h = self.missing_in_call(e, h);
+        let h = self.missing_json(e, h);
         let made = node.map(|node| self.any_node_end(e.span, node));
         // A value typed by error-set variables (a rejection reason): its set must be known
         // (`throws::var_known`).
@@ -508,6 +514,7 @@ impl FnCx<'_, '_> {
             false => h,
         };
         let h = self.shown_value(h, e.span);
+        let h = self.void_read(h, exp, want);
         self.note_key_alternative(e, &h);
         if self.logical_lhs.last() == Some(&e.span) {
             self.logical_lhs_tys.insert(e.span, h.ty);
