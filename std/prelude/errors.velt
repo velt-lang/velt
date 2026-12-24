@@ -9,6 +9,12 @@ import { ERROR_NAME, errorText, noMessage } from "velt/lang/hooks/error";
 import { ERROR_MESSAGE } from "velt/lang/hooks/keys";
 import { own } from "velt/lang/intrinsics/decorators";
 
+/** What an error's constructor takes after the message: `new Error("…", { cause: e })`. */
+export interface ErrorOptions {
+  /** What led to the error: usually the error caught before this one was thrown. */
+  cause?: unknown;
+}
+
 /**
  * The base class of errors: what std throws (`IoError`, `JsonError`, …) and what error classes
  * of your own extend. Catch them with `try { … } catch (e) { e.message }`.
@@ -27,16 +33,20 @@ export class Error {
   // `Object.keys` and `JSON.stringify` list it (velt_vir `error_keys.rs`).
   #named: boolean = false;
 
-  // `stack` once assigned (`undefined` included), in an object made then; `null` until then. An
-  // error that never has its stack assigned, nearly every one, pays one word and no allocation.
-  #stack: AssignedStack | null = null;
+  // `stack` once assigned (`undefined` included) and `cause` once given, in an object made then;
+  // `null` until then. An error with neither, nearly every one, pays one word and no allocation.
+  #extras: ErrorExtras | null = null;
 
   /**
    * An error with the given `message`. Without one, its `message` is `""`, or what the class's
    * `get message()` returns (JavaScript's `Error.prototype.message`, [`ERROR_MESSAGE`]).
+   * `options.cause` becomes its `cause`.
    */
-  constructor(message: string = noMessage()) {
+  constructor(message: string = noMessage(), options?: ErrorOptions) {
     this.message = message;
+    if (options !== undefined) {
+      this.#extras = new ErrorExtras(options.cause);
+    }
   }
 
   /**
@@ -77,11 +87,11 @@ export class Error {
    */
   @own()
   get stack(): string | undefined {
-    const assigned = this.#stack;
-    if (assigned === null) {
+    const extras = this.#extras;
+    if (extras === null || !extras.stackAssigned) {
       return errorText(this.name, this.message);
     }
-    return assigned.value;
+    return extras.stack;
   }
 
   /**
@@ -89,7 +99,33 @@ export class Error {
    * is never called, as the getter's note says).
    */
   set stack(value: string | undefined) {
-    this.#stack = new AssignedStack(value);
+    const extras = this.#withExtras();
+    extras.stack = value;
+    extras.stackAssigned = true;
+  }
+
+  /**
+   * What led to this error: the `cause` its constructor was given, or `undefined`. A class of
+   * your own may declare a `cause` of a narrower type.
+   */
+  get cause(): unknown {
+    const extras = this.#extras;
+    return extras === null ? undefined : extras.cause;
+  }
+
+  /** Replaces the cause. */
+  set cause(value: unknown) {
+    this.#withExtras().cause = value;
+  }
+
+  // `#extras`, made when the first of its values is assigned.
+  #withExtras(): ErrorExtras {
+    let extras = this.#extras;
+    if (extras === null) {
+      extras = new ErrorExtras(undefined);
+      this.#extras = extras;
+    }
+    return extras;
   }
 
   /** `"<name>: <message>"`, just the name without a message, or just the message without a name. */
@@ -98,20 +134,22 @@ export class Error {
   }
 }
 
-/** An error's assigned `stack` (`Error`'s `#stack`), made when a program assigns one. */
-class AssignedStack {
-  value: string | undefined;
+/** What few errors have (`Error`'s `#extras`): an assigned `stack` and a `cause`. */
+class ErrorExtras {
+  stack: string | undefined = undefined;
+  stackAssigned: boolean = false;
+  cause: unknown;
 
-  constructor(value: string | undefined) {
-    this.value = value;
+  constructor(cause: unknown) {
+    this.cause = cause;
   }
 }
 
 /** A value is not of the expected type (thrown by the runtime in JavaScript). */
 export class TypeError extends Error {
-  /** An error with the given `message`. */
-  constructor(message: string = noMessage()) {
-    super(message);
+  /** An error with the given `message` and `options.cause`. */
+  constructor(message: string = noMessage(), options?: ErrorOptions) {
+    super(message, options);
     // Its `name`, as on its prototype in JavaScript: written to `Error`'s `#name`, never through
     // the accessor a subclass may override.
     this[ERROR_NAME]("TypeError");
@@ -120,9 +158,9 @@ export class TypeError extends Error {
 
 /** A number is outside the range of allowed values. */
 export class RangeError extends Error {
-  /** An error with the given `message`. */
-  constructor(message: string = noMessage()) {
-    super(message);
+  /** An error with the given `message` and `options.cause`. */
+  constructor(message: string = noMessage(), options?: ErrorOptions) {
+    super(message, options);
     // Its `name`, as on its prototype in JavaScript: written to `Error`'s `#name`, never through
     // the accessor a subclass may override.
     this[ERROR_NAME]("RangeError");
@@ -131,9 +169,9 @@ export class RangeError extends Error {
 
 /** Text could not be parsed. */
 export class SyntaxError extends Error {
-  /** An error with the given `message`. */
-  constructor(message: string = noMessage()) {
-    super(message);
+  /** An error with the given `message` and `options.cause`. */
+  constructor(message: string = noMessage(), options?: ErrorOptions) {
+    super(message, options);
     // Its `name`, as on its prototype in JavaScript: written to `Error`'s `#name`, never through
     // the accessor a subclass may override.
     this[ERROR_NAME]("SyntaxError");
@@ -142,9 +180,9 @@ export class SyntaxError extends Error {
 
 /** A name that does not exist was referenced. */
 export class ReferenceError extends Error {
-  /** An error with the given `message`. */
-  constructor(message: string = noMessage()) {
-    super(message);
+  /** An error with the given `message` and `options.cause`. */
+  constructor(message: string = noMessage(), options?: ErrorOptions) {
+    super(message, options);
     // Its `name`, as on its prototype in JavaScript: written to `Error`'s `#name`, never through
     // the accessor a subclass may override.
     this[ERROR_NAME]("ReferenceError");
@@ -153,9 +191,9 @@ export class ReferenceError extends Error {
 
 /** Kept for compatibility with JavaScript, which no longer throws it. */
 export class EvalError extends Error {
-  /** An error with the given `message`. */
-  constructor(message: string = noMessage()) {
-    super(message);
+  /** An error with the given `message` and `options.cause`. */
+  constructor(message: string = noMessage(), options?: ErrorOptions) {
+    super(message, options);
     // Its `name`, as on its prototype in JavaScript: written to `Error`'s `#name`, never through
     // the accessor a subclass may override.
     this[ERROR_NAME]("EvalError");
@@ -164,9 +202,9 @@ export class EvalError extends Error {
 
 /** A URI-handling function was given a malformed URI. */
 export class URIError extends Error {
-  /** An error with the given `message`. */
-  constructor(message: string = noMessage()) {
-    super(message);
+  /** An error with the given `message` and `options.cause`. */
+  constructor(message: string = noMessage(), options?: ErrorOptions) {
+    super(message, options);
     // Its `name`, as on its prototype in JavaScript: written to `Error`'s `#name`, never through
     // the accessor a subclass may override.
     this[ERROR_NAME]("URIError");

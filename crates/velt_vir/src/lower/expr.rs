@@ -454,6 +454,13 @@ impl FnLower<'_, '_> {
                 Some(self.cx.holds_dynamic(t))
             }
             hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsString),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                Some(self.may_be_string(t))
+            }
+            hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),
                 args,
             } => self.promise_folded(args),
@@ -465,8 +472,7 @@ impl FnLower<'_, '_> {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic_or_class(t))
             }
-            // Nothing changes a frozen array: its methods are the plain loop, which reads no count
-            // (frozen.rs).
+            // Nothing changes a frozen array: its methods are the plain loop, no count (frozen.rs).
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::MayAlias),
                 args,
