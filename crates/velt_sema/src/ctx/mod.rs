@@ -206,6 +206,8 @@ pub(crate) struct Ctx<'m> {
     /// The `(from, to, out)` pairs `readonly_widens` is comparing: one met again inside itself
     /// (a recursive type, `L<T> { next: L<T> | null }`) holds, as structural relations take it.
     pub readonly_widening: Vec<(TyId, TyId, bool)>,
+    /// Types that name themselves, equal but for their names (`throws::recursive_types`).
+    pub(crate) recursive: crate::throws::recursive_types::Recursive,
     /// A container of `any` was used as one of `unknown` or back (`same_but_any_unknown`):
     /// `unknown` is erased to `any` before lowering (`crate::readonly`), so both are one type.
     pub any_unknown_views: bool,

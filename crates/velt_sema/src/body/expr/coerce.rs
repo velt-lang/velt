@@ -323,6 +323,11 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        // Types that name themselves, one but for their names: the same value.
+        if self.cx.one_recursive(h.ty, exp) {
+            let span = h.span;
+            return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
+        }
         // Two forms of one anonymous object type (a generic shape at concrete arguments and the
         // written shape, crate::anon): the same values, so only the type changes.
         if self.cx.canon(h.ty) == self.cx.canon(exp) {

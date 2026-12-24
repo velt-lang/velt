@@ -172,6 +172,7 @@ unit_fields! {
         any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_returns, late_consts, group_defs, readonly_widening,
+        recursive,
         // The app's alone: empty in std's unit.
         jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
         shared_shapes,
@@ -221,6 +222,11 @@ mod fresh {
         }
     }
 
+    impl Fresh for crate::throws::recursive_types::Recursive {
+        fn shape(&self) -> String {
+            format!("{} {}", self.same.len(), self.wrapping.len())
+        }
+    }
     impl Fresh for crate::infer::MatchWalk {
         fn shape(&self) -> String {
             self.known.shape()

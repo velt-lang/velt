@@ -92,6 +92,7 @@ impl<'m> Ctx<'m> {
             key_order_seen: None,
             erase_twins: Default::default(),
             readonly_widening: vec![],
+            recursive: Default::default(),
             any_unknown_views: false,
             never_call_memo: FxHashMap::default(),
             prelude_classes: Default::default(),
