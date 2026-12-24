@@ -39,8 +39,8 @@ gpu_refused_more.velt:36:13: error: `f5` makes a function value: this can't run 
 gpu_refused_more.velt:42:3: error: `f6` makes a function value: this can't run on the graphics card
   = note: `f6` is marked `@gpu`
 
-gpu_refused_more.velt:50:21: error: `f7` makes an array: this can't run on the graphics card
-  = note: there is no memory to make one in: write its elements as variables
+gpu_refused_more.velt:51:10: error: `f7` makes an array: this can't run on the graphics card
+  = note: give it a variable of its own, `const xs = [a, b]`, and use its elements: it is neither passed on nor returned there
   = note: `f7` is marked `@gpu`
 
 gpu_refused_more.velt:56:3: error: `f8` changes an array's length: this can't run on the graphics card

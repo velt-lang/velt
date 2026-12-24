@@ -1,0 +1,46 @@
+// An element of an `any[]` or `unknown[]` read past the end is `undefined`, as its type allows
+// (#2152, #5217).
+const none: any[] = [];
+const some: unknown[] = [1, "two"];
+let far = 5;
+console.log(none[0], some[2], some[far], none[3 - far]);
+console.log(typeof none[0], some[2] === undefined, none[0] == null, none[0] ?? "d", !some[7]);
+
+function first(...args: any[]): any {
+  return args[0];
+}
+function second(...args: unknown[]): string {
+  return String(args[1]);
+}
+console.log(first(), first(4), second(), second(1, "b"));
+
+const [a, b, c] = some;
+const [d] = none;
+console.log(a, b, c, d);
+const [e = 7, f = "f"] = none;
+console.log(e, f);
+
+const nested: any[][] = [[1], []];
+console.log(nested[1][0], nested[0][0], nested.map((n) => n[0]));
+
+let seen = 0;
+for (let i = 0; i < 4; i++) {
+  if (some[i] === undefined) {
+    seen++;
+  }
+}
+console.log(seen);
+
+try {
+  console.log(none[3].name);
+} catch (err) {
+  console.log(err instanceof TypeError);
+}
+
+async function later(xs: any[]): Promise<any> {
+  const x = xs[2];
+  await null;
+  xs.push(1, 2, 3);
+  return [x, xs[2]];
+}
+later([]).then((r) => console.log(r));

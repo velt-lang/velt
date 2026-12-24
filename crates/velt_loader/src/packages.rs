@@ -78,7 +78,7 @@ impl Loader<'_, '_> {
                 format!("the package `{name}` has the path of a standard library module"),
                 vec![
                     format!("the standard library has `{}`", file.display()),
-                    format!("remove `{name}` from `dependencies`, or rename the package"),
+                    format!("remove `{name}` from `dependencies` and run `velt install`, or rename the package"),
                 ],
             ));
         }

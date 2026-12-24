@@ -57,6 +57,7 @@ pub(super) enum Test {
 impl FnCx<'_, '_> {
     /// Check `e` as a condition, as a `bool`.
     pub(crate) fn cond(&mut self, e: &ast::Expr) -> hir::Expr {
+        self.note_key_use(e, super::KeyUse::Tested);
         // `if (r.issues)` that only the member decides: a test of the member's tag.
         if let Some(h) = self.presence_cond(e) {
             return h;
