@@ -6,8 +6,6 @@ import { AbortController, AbortSignal } from "velt/task";
 import { NO_ERROR } from "velt/net/http/h2";
 import { NO_DEADLINE } from "../read_deadline";
 import { H2Connection } from "./connection";
-import { wakeBy } from "./door";
-import { answerBell } from "./far_writer";
 import { expire } from "./streams";
 
 /// Waits for input: false when the connection should end (idle with no streams, or the server
@@ -24,7 +22,7 @@ export async function waitForInput(c: H2Connection): Promise<bool> {
     let signal = c.stopped;
     if (c.goingAway || c.stopped.aborted) {
       const w = new AbortController();
-      wakeBy(c, w);
+      c.wakeLoop = w;
       signal = w.signal;
     } else if (c.inUse > 0) {
       // With streams: woken when the last one ends (`recycle` aborts `wakeLoop`), so the idle
@@ -32,16 +30,11 @@ export async function waitForInput(c: H2Connection): Promise<bool> {
       let busy = c.busy;
       if (busy == null || busy.aborted) {
         const w = new AbortController();
-        wakeBy(c, w);
+        c.wakeLoop = w;
         busy = AbortSignal.any([c.stopped, w.signal]);
         c.busy = busy;
       }
       signal = busy;
-    }
-    if (c.door != null) {
-      // What rang before `signal` could hear it.
-      answerBell(c);
-      c.flush();
     }
     // Without streams the idle timeout; with them the next request body's deadline, if any.
     const idle = c.inUse == 0;

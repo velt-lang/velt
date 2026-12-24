@@ -166,11 +166,11 @@ export class H2BodySink implements BodySink {
   }
 }
 
-/// Takes the queues that rang, and sends what is in them.
-export function answerBell(c: H2Connection) {
+/// Takes the queues that rang, and sends what is in them. Whether any did.
+export function answerBell(c: H2Connection): bool {
   const door = c.door;
   if (door == null || !door.rung.load("acquire")) {
-    return;
+    return false;
   }
   door.rung.store(false, "relaxed");
   let ids: i64[] = [];
@@ -198,6 +198,7 @@ export function answerBell(c: H2Connection) {
     }
     takeFar(c, s, false);
   }
+  return true;
 }
 
 /// Moves what far writers queued for `s` to its frames: at once with `all` (the handler goes on
@@ -271,13 +272,16 @@ export function closeDoor(c: H2Connection) {
   if (door == null) {
     return;
   }
+  let wake: AbortController | null = null;
   const queues = door.bell.with((b) => {
     b.over = true;
+    wake = b.wake;
     b.wake = null;
     const rung = b.queues;
     b.queues = [];
     return rung;
   });
+  wake?.abort();
   for (const q of queues) {
     close(q, true, false);
   }

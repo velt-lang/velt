@@ -30,7 +30,6 @@ import {
   STREAM_CLOSED,
   WINDOW_UPDATE,
 } from "velt/net/http/h2";
-import { answerBell } from "./far_writer";
 import { H2Connection } from "./connection";
 import { onData, onHeaderBlock, onWindowUpdate, streamError } from "./streams";
 import { applyPeerSettings } from "./settings";
@@ -41,7 +40,6 @@ const MAX_CONTINUATIONS: i64 = 128;
 
 /// Processes the complete frames in `c.rbuf[c.rpos..c.rlen)`.
 export function frames(c: H2Connection) {
-  answerBell(c);
   while (!c.done) {
     const avail = c.rlen - c.rpos;
     if (avail < HEADER_LENGTH) {

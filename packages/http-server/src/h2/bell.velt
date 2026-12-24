@@ -11,6 +11,6 @@ export class Bell {
   queues: FarQueue[] = [];
   /// The connection ended: nobody hears it any more.
   over: bool = false;
-  /// Ends the connection's wait for input.
+  /// Ends the wait for the bell (`attend`).
   wake: AbortController | null = null;
 }

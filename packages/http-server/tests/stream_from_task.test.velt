@@ -217,6 +217,21 @@ describe("a response stream written from a spawned task", () => {
     c.frame(3, 0, 1, [0, 0, 0, 8]);
     await c.flush();
     expect(await timeout(said.receive(), LIMIT)).toBe("gone");
+    // A window for gigabytes, and a socket nobody reads: what the system buffers, and as much again.
+    const big = 1073741824;
+    const e = await Client.open(s.port, [4, big]);
+    e.w.windowUpdate(0, big);
+    e.get(1, "/");
+    await e.flush();
+    taken.store(0, "relaxed");
+    last = -1;
+    while (last < 32 * 1048576 && (taken.load("relaxed") != last || last < 65535)) {
+      last = taken.load("relaxed");
+      await sleep(100); // timing: the task has stopped writing when nothing more is taken
+    }
+    expect(last < 32 * 1048576).toBe(true);
+    e.close();
+    expect(await timeout(said.receive(), LIMIT)).toBe("gone");
     // The same with the connection gone.
     const d = await Client.open(s.port);
     d.get(1, "/");
