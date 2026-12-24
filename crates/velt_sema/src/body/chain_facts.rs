@@ -71,7 +71,7 @@ impl FnCx<'_, '_> {
 
     /// Facts of a truthy optional chain that goes on after its `?.` (`if (c?.m.has(k))`,
     /// `if (o?.f())`): it did not stop there, so the object of each `?.` is not null.
-    pub(super) fn chain_facts(&mut self, e: &ast::Expr) -> Vec<Fact> {
+    pub(crate) fn chain_facts(&mut self, e: &ast::Expr) -> Vec<Fact> {
         let mut facts = vec![];
         let mut cur = e;
         loop {

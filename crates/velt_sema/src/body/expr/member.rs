@@ -422,7 +422,7 @@ impl FnCx<'_, '_> {
                     s.array_used_in_place(&v);
                 }
                 let v = s.widen_str_literals(v);
-                s.index_of(v, index, want, span)
+                s.past_link(object, true, |s| s.index_of(v, index, want, span))
             });
         }
         let h = self.process_env_index(object, index, span);

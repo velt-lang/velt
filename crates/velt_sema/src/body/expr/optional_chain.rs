@@ -4,6 +4,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use crate::body::chain_eq_facts::without_optional;
 use crate::body::narrow::Fact;
 use crate::body::places::{place_root, set_place_mode};
 use crate::body::{FnCx, Want};
@@ -102,6 +103,26 @@ impl FnCx<'_, '_> {
             set_place_mode(&mut r, UseMode::Borrow);
         }
         self.chain_match(s, l, mode, payload, r, span)
+    }
+
+    /// `rest`, what comes after `object?.`: `object` has a value there, for the arguments and
+    /// indexes that read it again (`s?.slice(0, s.length - 1)`), if there are any (`reads`).
+    pub(super) fn past_link(
+        &mut self,
+        object: &ast::Expr,
+        reads: bool,
+        rest: impl FnOnce(&mut Self) -> hir::Expr,
+    ) -> hir::Expr {
+        if !reads {
+            return rest(self);
+        }
+        self.push_scope();
+        let mut facts = self.chain_facts(object);
+        facts.extend(self.truthy_facts(&without_optional(object)));
+        facts.iter().for_each(|f| self.narrow(f));
+        let r = rest(self);
+        self.pop_scope();
+        r
     }
 
     /// The members of the union `payload` that `object`, a variable or a field path of the type

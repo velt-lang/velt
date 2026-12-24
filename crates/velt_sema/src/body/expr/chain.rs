@@ -140,7 +140,8 @@ impl FnCx<'_, '_> {
             self.narrow(&crate::body::narrow::Fact::Members(l, live));
         }
         let known = payload.is_some() || dynamic;
-        let r = self.expr(&rest, if known { None } else { exp }, want);
+        let exp = if known { None } else { exp };
+        let r = self.past_link(object, reads_more(&rest), |s| s.expr(&rest, exp, want));
         self.pop_scope();
         if dynamic {
             // `a?.b.c` on an `any` `a`: `undefined` when `a` is `null` or `undefined`.
@@ -288,6 +289,16 @@ fn nearest_link(e: &ast::Expr) -> Option<&ast::Expr> {
         return Some(e);
     }
     nearest_link(chain_object(e)?)
+}
+
+/// Has the chain `e` arguments or indexes, which may read its object again?
+fn reads_more(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Call { callee, args, .. } => !args.is_empty() || reads_more(callee),
+        ast::ExprKind::Index { .. } => true,
+        ast::ExprKind::Member { object, .. } => reads_more(object),
+        _ => false,
+    }
 }
 
 /// `e` with the link at `link` made non-optional and its object replaced by the local `name`.

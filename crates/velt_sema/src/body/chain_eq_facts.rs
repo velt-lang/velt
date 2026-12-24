@@ -145,7 +145,7 @@ fn strip_parens(e: &ast::Expr) -> &ast::Expr {
 }
 
 /// The chain `e` with each `?.` a plain link.
-pub(super) fn without_optional(e: &ast::Expr) -> ast::Expr {
+pub(crate) fn without_optional(e: &ast::Expr) -> ast::Expr {
     let mut e = e.clone();
     let mut cur = &mut e;
     loop {
