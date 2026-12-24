@@ -586,6 +586,10 @@ impl FnLower<'_, '_> {
         ty: TyId,
         member: bool,
     ) {
+        // (Not known in the first pass; the next one makes the glue again.)
+        if self.cx.boxing.proxy_class.get().is_none() {
+            return;
+        }
         let d = Operand::Copy(Place::local(desc));
         let pt = self.proxy_table();
         let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, d.clone(), pt));
