@@ -94,6 +94,7 @@ impl FnCx<'_, '_> {
             Some(live) => self.as_live(v, l, live),
             None => v,
         };
+        self.index_reads.open = Some(span);
         let mut r = f(self, v);
         self.pop_scope();
         // A binding that borrows the object (a place) does not own the payload: the rest reads

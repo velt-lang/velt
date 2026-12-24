@@ -140,6 +140,9 @@ impl FnCx<'_, '_> {
             self.narrow(&crate::body::narrow::Fact::Members(l, live));
         }
         let known = payload.is_some() || dynamic;
+        if payload.is_some() {
+            self.index_reads.open = Some(rest.span);
+        }
         let exp = if known { None } else { exp };
         let r = self.past_link(object, reads_more(&rest), |s| s.expr(&rest, exp, want));
         self.pop_scope();
