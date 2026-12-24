@@ -34,6 +34,7 @@ static MOVE_BRANCH_STATE: AtomicU64 = AtomicU64::new(0);
 static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
 static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
+static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -136,6 +137,11 @@ pub(crate) fn add_guard_flow_steps(n: u64) {
     add(&GUARD_FLOW_STEPS, n);
 }
 
+/// Adds `n` places and edges looked at to find where a value may get to (`element_flow`).
+pub(crate) fn add_element_flow_steps(n: usize) {
+    add(&ELEMENT_FLOW_STEPS, n as u64);
+}
+
 /// The work of these kinds done in this process so far (checks run at the same time may lose
 /// counts). A deterministic cost measure, like [`crate::InstantiationWork`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -183,6 +189,9 @@ pub struct CheckWork {
     /// Expressions, names and scopes looked at to find the type guards that the errors of a check
     /// ask for (`body::asked_guards`).
     pub guard_flow_steps: u64,
+    /// Places and edges looked at to find which writes reach an element or an object held as a
+    /// dynamic value (`element_flow`).
+    pub element_flow_steps: u64,
 }
 
 /// See [`CheckWork`].
@@ -205,6 +214,7 @@ pub fn check_work() -> CheckWork {
         trial_locals: TRIAL_LOCALS.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
         guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
+        element_flow_steps: ELEMENT_FLOW_STEPS.load(Ordering::Relaxed),
     }
 }
 
