@@ -15,6 +15,7 @@ import {
   isBuilt,
   Manifest,
   readArchive,
+  shownPath,
 } from "registry-core";
 import { utf8DecodeLossy } from "velt/encoding";
 import { readDirSync } from "velt/fs";
@@ -34,6 +35,8 @@ import {
 } from "./native_meta";
 
 const DIRECTORIES: string[] = ["shared", "static"];
+/** The most files of a bundle: an archive of millions of empty ones would take gigabytes to read. */
+const MAX_ENTRIES: i64 = 1000;
 
 /** What a bundle is for: the package, its version and the target. */
 export type BundleId = { name: string; version: string; target: string };
@@ -110,6 +113,7 @@ export function openBundleArchive(
     entries = readArchive(
       archive,
       (path: string): bool => isAllowed(path) || path == LEGACY_META_FILE,
+      MAX_ENTRIES,
     );
   } catch (e) {
     throw new VpmError(e.message);
@@ -141,7 +145,7 @@ function isLibraryName(name: string): bool {
 }
 
 function shown(files: LibraryFiles): string {
-  return pathsOf(files).map((path: string): string => `\`${path}\``).join(", ");
+  return pathsOf(files).map((path: string): string => `\`${shownPath(path)}\``).join(", ");
 }
 
 /**
@@ -157,7 +161,7 @@ export function checkBundle(
 ): void throws VpmError {
   if (meta.name != id.name || meta.version != id.version || meta.target != id.target) {
     throw new VpmError(
-      `${what} is the native library of \`${meta.name} ${meta.version}\` for ${meta.target}, not of \`${id.name} ${id.version}\` for ${id.target}`,
+      `${what} is the native library of \`${shownPath(meta.name)} ${shownPath(meta.version)}\` for ${shownPath(meta.target)}, not of \`${id.name} ${id.version}\` for ${id.target}`,
     );
   }
   if (meta.libraries.size == 0 || meta.abi > NATIVE_ABI || meta.exports.size > 0) {
@@ -167,7 +171,7 @@ export function checkBundle(
   }
   for (const [lib, actual] of meta.libraries) {
     if (!isLibraryName(lib)) {
-      throw new VpmError(`${what}: \`${lib}\` in ${META_FILE} is not a C library name`);
+      throw new VpmError(`${what}: \`${shownPath(lib)}\` in ${META_FILE} is not a C library name`);
     }
     const expected = libraryFiles(meta.name, lib, meta.target);
     if (!sameFiles(actual, expected)) {

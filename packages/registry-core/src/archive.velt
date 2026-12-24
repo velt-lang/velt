@@ -11,6 +11,7 @@
 import { sha256 } from "velt/crypto";
 import { hexEncode, utf8Decode, utf8Encode } from "velt/encoding";
 import { ArchiveError } from "./archive_error";
+import { shownPath } from "./shown_path";
 
 /** The first bytes of every archive. */
 const MAGIC = "VELTPKG1\n";
@@ -141,7 +142,7 @@ export function readArchive(
       throw new ArchiveError("corrupt archive: truncated file");
     }
     if (!isSafePath(path) || !allowed(path)) {
-      throw new ArchiveError(`archive contains a disallowed path \`${path}\``);
+      throw new ArchiveError(`archive contains a disallowed path \`${shownPath(path)}\``);
     }
     entries.push({ path, bytes: archive.slice(start, start + length) });
     at = start + length;
@@ -183,7 +184,7 @@ export function checkPackagePaths(entries: ArchiveEntry[], nativeDir: string | n
         nativeDir != null && (e.path == NATIVE_LIBRARIES_FILE || e.path.startsWith(`${nativeDir}/`))
       );
     if (!allowed) {
-      throw new ArchiveError(`archive contains a disallowed path \`${e.path}\``);
+      throw new ArchiveError(`archive contains a disallowed path \`${shownPath(e.path)}\``);
     }
   }
 }
@@ -199,7 +200,7 @@ export function packArchive(entries: ArchiveEntry[]): u8[] {
   let total = magic.length;
   for (const e of entries) {
     if (!isSafePath(e.path) || e.path.includes("\n")) {
-      throw new ArchiveError(`archive contains a disallowed path \`${e.path}\``);
+      throw new ArchiveError(`archive contains a disallowed path \`${shownPath(e.path)}\``);
     }
     const head = utf8Encode(`${e.path}\n${e.bytes.length}\n`);
     heads.push(head);

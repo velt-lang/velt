@@ -157,8 +157,9 @@ export async function fetchPrebuilt(
   try {
     entries = openBundleArchive(archive, checksum, id, url);
   } catch (e) {
+    // Whoever has the release may have written the file: nothing in it is shown.
     throw new VpmError(
-      `${e.message}\nit isn't the file \`${id.name}\` ${id.version} was published with, so it isn't used: tell the package's author`,
+      `checksum mismatch for the ${id.target} native library of \`${id.name}\` ${id.version} from ${url}: expected ${checksum}\nit isn't the file \`${id.name}\` ${id.version} was published with, so it isn't used: tell the package's author`,
     );
   }
   placeFiles(entries, dir);
