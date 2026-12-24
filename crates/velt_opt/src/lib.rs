@@ -126,6 +126,7 @@ mod addr_forward;
 mod append_versions;
 mod borrowed_copies;
 mod bounds;
+mod box_parts;
 mod callgraph;
 mod char_cursor;
 mod check_spans;
@@ -437,6 +438,25 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                         if !changed {
                             break;
                         }
+                    }
+                    false
+                });
+            }
+            // Functions left that return an object they make: callers that only read its parts.
+            let optimizes = |f: &vir::Function| served.optimizes(f);
+            let parts = t.time("box_parts", || box_parts::copies(program, optimizes));
+            if let Some(allocator) =
+                heap_sroa::Allocator::find(program).filter(|_| parts.iter().any(Option::is_some))
+            {
+                let aggs = &program.aggs;
+                each_function(served.bodies(&mut program.funcs), t, |t, func| {
+                    if t.time("box_parts", || {
+                        box_parts::run(aggs, allocator, &parts, func)
+                    }) {
+                        t.time("sroa", || sroa::run(aggs, func));
+                        t.time("copyprop", || copyprop::run(func));
+                        t.time("dce", || dce::run(aggs, func));
+                        t.time("simplify_cfg", || simplify_cfg::run(func));
                     }
                     false
                 });

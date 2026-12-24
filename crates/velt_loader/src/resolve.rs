@@ -11,7 +11,7 @@ use super::is_std_path;
 use super::locate::{self, Origin, PackageResolver};
 use super::paths::FileKeys;
 use super::pick::{first_existing, on_disk_exactly};
-use super::spec::{resolve_spec, ModuleRef};
+use super::spec::ModuleRef;
 
 /// The file that `spec`, imported by the file `importer`, names in a build for `target` (`None`:
 /// the host; it selects a `#name`'s variant); `None` when the import would fail (invalid, not
@@ -54,11 +54,11 @@ pub(crate) fn resolve_in(
             file: vpm::relpath::normalize(&file),
         },
         None => {
-            let classified = resolve_spec(spec, dir);
+            let classified = super::packages::classify(spec, importer, in_std, packages);
             let mut npm = vpm::npm::NpmResolver::default();
             match super::locate::npm_module(&mut npm, packages, importer, spec, &classified) {
                 Some(found) => ModuleRef::Relative { file: found.ok()? },
-                None => classified.ok()?,
+                None => classified.module.ok()?,
             }
         }
     };
@@ -97,6 +97,38 @@ mod tests {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "").unwrap();
+    }
+
+    /// A dependency under `velt/` beside std's modules, for the editor as for a build.
+    #[test]
+    fn a_dependency_s_modules_are_found_by_its_longest_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let std = root.join("std");
+        for f in [
+            "std/net/index.velt",
+            "web/src/lib.velt",
+            "web/src/Page.velt",
+            "acme/src/lib.velt",
+            "auth/src/session.velt",
+        ] {
+            write(&root, f);
+        }
+        let packages = [("velt/web", "web"), ("acme", "acme"), ("acme/auth", "auth")];
+        let packages = packages.map(|(name, dir)| (name.to_string(), root.join(dir)));
+        let packages = crate::tests::MapResolver(packages.into_iter().collect());
+        let main = root.join("app/main.velt");
+        let resolve = |spec: &str| resolve_module(spec, &main, Some(&std), Some(&packages), None);
+        assert_eq!(resolve("velt/net"), Some(std.join("net/index.velt")));
+        assert_eq!(resolve("velt/web"), Some(root.join("web/src/lib.velt")));
+        assert_eq!(
+            resolve("velt/web/Page"),
+            Some(root.join("web/src/Page.velt"))
+        );
+        assert_eq!(resolve("acme"), Some(root.join("acme/src/lib.velt")));
+        let session = root.join("auth/src/session.velt");
+        assert_eq!(resolve("acme/auth/session"), Some(session));
+        assert_eq!(resolve("velt/webs"), None);
     }
 
     #[test]

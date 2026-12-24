@@ -1,0 +1,22 @@
+// A value of a type parameter is asked whether it is a promise without reading it, but kept as an
+// `any` it is read: at a type argument that holds a lock that is refused as before, also beside
+// the question.
+async function keep<R>(r: R, seen: unknown[]): Promise<R> {
+  if (!(r instanceof Promise)) {
+    seen.push(r);
+  }
+  return r;
+}
+
+function same<R>(r: R): boolean {
+  const held: any = r;
+  return held instanceof Promise;
+}
+
+class Page {
+  private at = new Mutex(0);
+}
+
+const seen: unknown[] = [];
+keep(new Page(), seen).then(() => console.log(seen.length));
+console.log(same(new Page()));

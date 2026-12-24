@@ -368,11 +368,12 @@ function container(l: Layout, open: u64, indent: u64): i64 {
 /** Node's `braces[0].length + base.length`: the opening text without the space of a base. */
 function openLen(l: Layout, open: u64, openEnd: u64): u64 {
   // A custom inspect's `Name ` before the brace (`Headers {`): Node formats the object after it
-  // by itself, where only the brace counts.
+  // by itself, where only the brace counts. A typed array's `Name(n) ` before the bracket is
+  // the text Node starts the array with.
   const braceAt = openEnd - 1;
-  const a = l.atoms;
-  for (let j: u64 = 0; j + 1 < (a.length as u64); j += 2) {
-    if (a[j + 1] == braceAt && a[j] >= open) {
+  const words = byte(l, braceAt) == 0x5b ? 0 : (l.atoms.length as u64);
+  for (let j: u64 = 0; j + 1 < words; j += 2) {
+    if (l.atoms[j + 1] == braceAt && l.atoms[j] >= open) {
       return 1;
     }
   }

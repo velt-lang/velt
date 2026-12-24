@@ -1,0 +1,83 @@
+// `typeof` of an enum's value is that of its number or string (#5989): in a `catch`, of a
+// variable, a member, a field and a type parameter's value, and in the tests that narrow by it.
+enum Num {
+  A = 1,
+  B,
+}
+enum Str {
+  On = "on",
+  Off = "off",
+}
+
+try {
+  throw Str.On;
+} catch (e) {
+  console.log(typeof e, e === Str.On, `${e}`);
+}
+try {
+  throw Num.B;
+} catch (e) {
+  console.log(typeof e, e === Num.B, `${e}`, typeof e === "number", typeof e === "object");
+}
+function fail(k: number): void {
+  if (k === 0) throw Num.A;
+  if (k === 1) throw Str.Off;
+  if (k === 2) throw "text";
+  throw new Error("error");
+}
+for (const k of [0, 1, 2, 3]) {
+  try {
+    fail(k);
+  } catch (e) {
+    let what = "other";
+    if (typeof e === "string") what = `string ${e}`;
+    else if (typeof e === "number") what = `number ${e}`;
+    else if (e instanceof Error) what = `error ${e.message}`;
+    console.log(typeof e, what);
+    switch (typeof e) {
+      case "number":
+        console.log("case number");
+        break;
+      case "string":
+        console.log("case string");
+        break;
+      default:
+        console.log("case other");
+    }
+  }
+}
+
+const s = Str.Off;
+console.log(typeof s, typeof Num.A, typeof Str.On);
+
+interface Box {
+  n: Num;
+  s?: Str;
+  u: Str | number | null;
+}
+const boxes: Box[] = [
+  { n: Num.A, u: Str.On },
+  { n: Num.B, s: Str.Off, u: 4 },
+  { n: Num.B, u: null },
+];
+for (const b of boxes) console.log(typeof b.n, typeof b.s, typeof b.u);
+
+function of(x: Num | boolean | string[] | undefined): string {
+  if (typeof x === "number") return x === Num.A ? "A" : "B";
+  if (typeof x === "boolean") return x ? "yes" : "no";
+  return typeof x;
+}
+console.log(of(Num.A), of(Num.B), of(true), of(["x"]), of(undefined));
+function kind<T>(x: T): string {
+  return typeof x;
+}
+console.log(kind(Num.A), kind(Str.On), kind<Str | null>(null));
+
+Promise.reject(Num.A).catch((e) => console.log("rejected", typeof e));
+(async () => {
+  try {
+    await Promise.reject(Str.On);
+  } catch (e) {
+    console.log("awaited", typeof e, e === Str.On);
+  }
+})();
