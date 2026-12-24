@@ -1,0 +1,4 @@
+aborted: any, by the source that is left
+aborted: by a closure
+aborted: by another task
+done

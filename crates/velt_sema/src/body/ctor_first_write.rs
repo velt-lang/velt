@@ -14,7 +14,7 @@
 //!
 //! Every other `??=` / `||=` on a field reads it as it is (`ctor::logical_reads`): a class
 //! instance, `Map` or function tests its slot (`FieldUnset`) and is assigned when it holds
-//! nothing; any other type reads its zero, as the classes docs describe.
+//! nothing; any other type has a flag beside it that tells (`collect/set_flags.rs`).
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
@@ -27,7 +27,7 @@ use velt_syntax::visit::{walk_block, walk_expr, Visit};
 /// Also returns every `this.f ??= v` / `this.f ||= v` (not `&&=`, which never assigns an
 /// unassigned field): its target and the field (`ctor::logical_reads`); and every `&&=`, marked
 /// `true`.
-pub(super) fn first_writes(
+pub(crate) fn first_writes(
     body: &ast::Block,
     own: &[String],
     fields: &[String],

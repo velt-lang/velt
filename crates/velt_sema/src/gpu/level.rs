@@ -203,6 +203,7 @@ impl Look<'_> {
                 let at = self.expr(x, cond);
                 match array {
                     super::ir::Array::Const(_) => at,
+                    super::ir::Array::Local(v) => at.with(&self.vars[v.0]),
                     super::ir::Array::Buffer(_) => Depends::differs(),
                 }
             }
@@ -225,9 +226,12 @@ impl Look<'_> {
                 a.with(&b)
             }
             Expr::Select(xs) => self.list(&xs[..], cond),
+            Expr::Nth(xs) => self.list(&xs[..], cond),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
+            | Expr::List(_, xs)
+            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => self.list(xs, cond),
@@ -241,7 +245,7 @@ impl Look<'_> {
                     });
                 }
                 match op {
-                    TextureOp::Size => of,
+                    TextureOp::Size | TextureOp::Layers | TextureOp::Samples => of,
                     _ => Depends::differs(),
                 }
             }
@@ -295,13 +299,21 @@ impl Look<'_> {
                 let value = self.expr(e, cond);
                 match place {
                     Place::Var(v) => self.assign(*v, &value, cond),
+                    // One of its elements, and which may differ.
+                    Place::Item(v, i) => {
+                        let which = self.expr(i, cond);
+                        self.assign(*v, &value.with(&which), cond);
+                    }
                     Place::Elem(_, i) => {
                         self.expr(i, cond);
                     }
                 }
             }
-            StmtKind::StoreTexel(_, at, color) => {
+            StmtKind::StoreTexel(_, at, layer, color) => {
                 self.expr(at, cond);
+                if let Some(layer) = layer {
+                    self.expr(layer, cond);
+                }
                 self.expr(color, cond);
             }
             StmtKind::Call(f, xs) => {

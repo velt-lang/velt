@@ -13,19 +13,38 @@ use crate::visit;
 
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
 
-/// Is function `d` a typed array's method that writes its elements through the array's buffer, so
-/// that neither its receiver's mode nor its parameter says so?
-pub(super) fn writer(cx: &Ctx, d: DefId) -> bool {
+/// Does function `d` write its argument `i` where neither the argument's mode nor its parameter
+/// says so? The hooks that delete or define a member of an `any`, a typed array's method writing its elements through the array's buffer, and
+/// `Reflect`'s writers, which write their target (`i` 0) through an `any`.
+pub(super) fn writer(cx: &Ctx, d: DefId, i: usize) -> bool {
     let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
         return false;
     };
     let name = f.name.rsplit("::").next().unwrap_or(&f.name);
+    if f.name.starts_with("std/lang/hooks/") && any_writer(name).is_some() {
+        return i == 0;
+    }
     let Some((class, method)) = name.rsplit_once('.') else {
         return false;
     };
+    if f.name.starts_with("std/lang/proxy/reflect::") && class == "Reflect" {
+        return i == 0 && matches!(method, "set" | "deleteProperty" | "defineProperty");
+    }
     f.name.contains("typed_array")
         && class.ends_with("Array")
         && matches!(method, "fill" | "copyWithin" | "reverse" | "sort" | "set")
+}
+
+/// What the program wrote where the compiler calls hook `name` (std/lang/hooks), which changes the
+/// `any` it is given first: a delete, a definition, or a write of a symbol's member.
+pub(super) fn any_writer(name: &str) -> Option<&'static str> {
+    match name {
+        "anyDeleteRefused" => None,
+        "addedDefine" => Some("Object.defineProperty"),
+        _ if name.starts_with("anyDelete") => Some("delete"),
+        _ if name.starts_with("anySetSym") => Some("="),
+        _ => None,
+    }
 }
 
 /// Put every closure and class `clone()` that changes what it holds in `Ctx::changes_held` (module

@@ -1,0 +1,78 @@
+// E2 (#5224): all of the app's work that changes the state is done by the install, in the forms
+// shown to be: awaited arrays that are only pushed to, a `finally` that doesn't leave, field
+// initializers and methods run before it, arrow functions held by a `const` that are only called, a
+// closure that only reads what was awaited, and functions kept in an array.
+import { installOnWorkers } from "velt/task";
+
+const log: string[] = [];
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+async function put(word: string): Promise<string> {
+  await tick();
+  log.push(word);
+  return word;
+}
+async function add(to: string[], word: string): Promise<void> {
+  await tick();
+  to.push(word);
+}
+function note(word: string): number {
+  log.push(word);
+  return log.length;
+}
+class Counter {
+  at: number = note("field");
+  run(): void { log.push("run"); }
+  async go(): Promise<void> {
+    await tick();
+    log.push("go");
+  }
+}
+// A function kept in an array changes only what it is called with.
+const hooks: ((to: string[]) => void)[] = [];
+hooks.push((to) => { to.push("hook"); });
+const early = note("early");
+function at(): number { return early; }
+const arrow = async () => { await put("arrow"); };
+async function closes(): Promise<void> {
+  try {
+    const p = put("try");
+    await tick();
+    await p;
+  } finally {
+    log.push("finally");
+  }
+}
+function start(words: string[]): Promise<string>[] {
+  const ps = [put("first")];
+  for (const w of words) ps.push(put(w));
+  return ps;
+}
+
+async function main() {
+  const ps: Promise<string>[] = [];
+  for (const w of ["a", "b"]) ps.push(put(w));
+  await Promise.all(ps);
+  console.log(ps.length);
+  await Promise.all(start(["c"]));
+  await closes();
+  const c = new Counter();
+  c.run();
+  await c.go();
+  await arrow();
+  const inner = (word: string) => { log.push(word); };
+  inner("inner");
+  await add(log, "given");
+  const got = await put("last");
+  const inst = installOnWorkers((k: string): string => {
+    const own: string[] = [];
+    hooks[0](own);
+    return `${log.join(" ")} ${own.join()} ${k}`;
+  });
+  const other: string[] = [];
+  await add(other, "z");
+  const show = () => got + other.length;
+  console.log(show(), c.at, at());
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+  console.log(log.join(" "));
+}
+await main();
