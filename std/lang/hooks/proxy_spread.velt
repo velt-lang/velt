@@ -92,7 +92,8 @@ export function proxySpreadGet(entries: any[], key: string): any {
 /**
  * The entries `proxySpread` reads, by the names of the `keyList` `names`: for each its place among
  * those of the first 15 there are (a key order word has no more), and its value, or `undefined` for both
- * where it isn't one. Lowering makes an object of them (velt_vir's `spread_source.rs`).
+ * where it isn't one. Where there are other keys, all the entries follow. Lowering makes an object
+ * of them (velt_vir's `spread_source.rs`).
  */
 @cold
 export function proxySpreadFields(o: any, names: string, left: string): any[] {
@@ -104,12 +105,20 @@ export function proxySpreadFields(o: any, names: string, left: string): any[] {
     out.push(undefined);
   }
   let place = 0;
+  let more = false;
   for (let k = 0; k < entries.length; k += 2) {
     const i = fields.indexOf(entries[k] as string);
     if (i >= 0) {
       out[2 * i] = place;
       out[2 * i + 1] = entries[k + 1];
       place += i < 15 ? 1 : 0;
+    } else {
+      more = true;
+    }
+  }
+  if (more) {
+    for (const x of entries) {
+      out.push(x);
     }
   }
   return out;

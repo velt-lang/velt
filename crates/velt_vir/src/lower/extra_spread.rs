@@ -383,7 +383,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The array at `p`, of type `sa`, as a hook's argument.
-    fn array_arg(&mut self, p: &Place, sa: TyId) -> Operand {
+    pub(super) fn array_arg(&mut self, p: &Place, sa: TyId) -> Operand {
         match self.cx.ty(sa) {
             Ty::Ptr => Operand::Copy(p.clone()),
             _ => self.addr(p.clone()),

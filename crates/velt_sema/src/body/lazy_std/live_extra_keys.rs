@@ -30,8 +30,10 @@ pub(super) fn note_demand(cx: &mut Ctx) {
         return;
     }
     // Where conversions make views of the object, which have every key, only a record's fill
-    // builds one (velt_vir `any_view.rs`, `any_record.rs`).
-    if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills {
+    // builds one (velt_vir `any_view.rs`, `any_record.rs`), and a spread of a view.
+    let views = &cx.object_impls.views;
+    let spread = views.expected && !views.spreads.is_empty();
+    if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills && !spread {
         return;
     }
     if let Some((targets, held, written)) = live_targets(cx) {

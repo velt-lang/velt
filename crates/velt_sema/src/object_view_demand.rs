@@ -76,9 +76,11 @@ pub(crate) struct Views {
     pub classes: Vec<TyId>,
     /// The types the program calls `Object.freeze` at.
     pub frozen: Vec<TyId>,
-    /// The types of the values whose keys the program copies: spreads (`{ ...x }`, a rest
-    /// pattern, `FnCx::spread_fields`) and `Object.assign`'s sources (`Ctx::note_copied_keys`).
+    /// The types of the values the program spreads (`{ ...x }`, a rest pattern,
+    /// `FnCx::spread_fields`).
     pub spreads: Vec<TyId>,
+    /// The types of `Object.assign`'s sources.
+    pub assigned: Vec<TyId>,
 }
 
 impl Views {
@@ -108,7 +110,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads, assigned }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -145,10 +147,17 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
 }
 
 impl Ctx<'_> {
-    /// The program copies the keys of a value of type `t` (`Views::spreads`).
-    pub(crate) fn note_copied_keys(&mut self, t: TyId) {
+    /// The program spreads a value of type `t` (`Views::spreads`).
+    pub(crate) fn note_spread(&mut self, t: TyId) {
         if !self.object_impls.views.spreads.contains(&t) {
             self.object_impls.views.spreads.push(t);
+        }
+    }
+
+    /// The program gives `Object.assign` a source of type `t` (`Views::assigned`).
+    pub(crate) fn note_assigned(&mut self, t: TyId) {
+        if !self.object_impls.views.assigned.contains(&t) {
+            self.object_impls.views.assigned.push(t);
         }
     }
 
