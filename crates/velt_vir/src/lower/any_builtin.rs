@@ -58,10 +58,13 @@ impl FnLower<'_, '_> {
         (data, key, argv, argc, out): (vir::Local, vir::Local, vir::Local, vir::Local, vir::Local),
         ty: TyId,
     ) {
+        // They share the elements they read, which an `Atomic` can't be (#5986).
+        let atomics = matches!(self.cx.kind(ty), TyKind::Array(e) if self.cx.is_atomic(e));
         let keys = &self.cx.boxing.any_call_keys;
         let methods: Vec<(&str, DefId)> = self
             .builtin_methods(r)
             .into_iter()
+            .filter(|_| !atomics)
             .filter(|(name, _)| keys.contains("") || keys.contains(*name))
             .collect();
         if keys.is_empty() {
@@ -234,7 +237,7 @@ impl FnLower<'_, '_> {
         // the standard class it extends, at the type arguments it gives it.
         let (mut base, mut bd) = (ty, d);
         let class = loop {
-            let (name, b) = match &self.cx.hir.defs[bd.0 as usize] {
+            let (name, b) = match &self.cx.hir.all_defs()[bd.0 as usize] {
                 hir::Def::Adt(a) => (a.name.clone(), a.base),
                 _ => return,
             };

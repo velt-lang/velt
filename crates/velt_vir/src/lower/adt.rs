@@ -212,12 +212,12 @@ impl FnLower<'_, '_> {
     /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. Nothing is emitted for
     /// any other field, or where no constructor lets `this` escape.
     fn unset_dynamic_fields(&mut self, obj: &Place, ty: TyId, d: hir::DefId) {
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return;
         }
         let n = self.cx.adt_def(d).fields.len() as u32;
         for i in 0..n {
-            if !self.cx.hir.unset_fields.contains(&(d, i)) {
+            if !self.cx.hir.unset_fields().contains(&(d, i)) {
                 continue;
             }
             let fty = self.cx.member_ty(ty, i);
@@ -269,7 +269,7 @@ impl FnLower<'_, '_> {
             // in place, it is dropped after the statement.
             super::types::VariantAt::Whole => {
                 let v = self.consume(&args[0]);
-                if self.dead() || !self.cx.needs_drop(ty) {
+                if self.dead() || !self.cx.tracked(ty) {
                     return v;
                 }
                 let vt = self.cx.ty(ty);
@@ -347,7 +347,10 @@ impl FnLower<'_, '_> {
                 None => self.own_value(v, ty),
             },
             Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
-            _ => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            _ => match self.wrap_some_nothing(v.clone(), it, ty) {
+                Some(o) => o,
+                None => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            },
         }
     }
 

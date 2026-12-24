@@ -35,7 +35,7 @@ pub(super) const TABLE_THROW: i128 = 24;
 impl Cx<'_> {
     /// Does the generator being lowered handle errors thrown in (`throw()`)?
     pub(super) fn throws_in(&self) -> bool {
-        self.hir.generator_throw
+        self.hir.generator_throw()
     }
 }
 
@@ -109,7 +109,7 @@ impl FnLower<'_, '_> {
     fn thrown_here(&mut self) {
         let caught =
             (self.scopes.iter()).any(|s| matches!(s.kind, crate::lower::ScopeKind::Try { .. }));
-        let any = (caught && self.cx.hir.any_impl.is_some()).then(|| self.cx.any_ty());
+        let any = (caught && self.cx.hir.any_impl().is_some()).then(|| self.cx.any_ty());
         match any {
             Some(any) => {
                 let vt = self.cx.ty(any);

@@ -1052,8 +1052,9 @@ Every library is a logical name in `native.c`, with one source per target:
   The name is checked to be at most 64 bytes and never a linker flag or a file. Every build links
   the libraries the program's declarations name (`-lname`, `-framework Name`, `name.lib`), and
   `velt dev` opens them (`dlopen` with `RTLD_GLOBAL`, `LoadLibraryA`). The bundled linker's kits
-  have only the platform's own libraries, so another system library links with the system
-  linker.
+  have only the platform's own libraries; another one is searched on the host, after the kit
+  (`velt_link` `host_libs.rs`): in `$LIBRARY_PATH` and the distribution's directories on Linux,
+  in the SDK of the Xcode command line tools on macOS. A build for another target has none.
 - **`sources`**: `.c` files under `native/` with optional `defines` and `includes` (directories
   under `native/` searched for `#include <...>` after the package root, for vendored sources
   written for an include path: `-Inative/glfw/include`), and `platforms`: by build condition
@@ -1139,6 +1140,9 @@ Every library is a logical name in `native.c`, with one source per target:
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.
+  A shared library built on Linux doesn't record the system libraries it calls (`links`): the
+  program that links it records them, though it calls none of them itself (`records_all` in
+  velt_link).
   `velt dev` loads the shared library with `RTLD_GLOBAL`; a change under `native/` restarts the
   host.
 - **`c`, the C library**, is predefined: libc, libSystem, or the UCRT on Windows; WASI's libc on

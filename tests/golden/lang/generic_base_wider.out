@@ -1,0 +1,33 @@
+a 5 5 false str d 3 [ '6', 'd' ]
+true 5
+a Str 1 true
+b 5 5 true num 7 3 [ 6, 7 ]
+true 5
+{
+  a: Str { name: 'str', def: 'd', count: 5, last: '1' },
+  b: Num { name: 'num', def: 7, count: 5, last: 6 }
+} { one: Num { name: 'num', def: 7, count: 5, last: 6 } }
+10 Str { name: 'str', def: 'd', count: 10, last: '1' }
+[ '1', 1 ] [
+  Str { name: 'str', def: 'd', count: 0, last: '1' },
+  Num { name: 'num', def: 7, count: 0, last: 1 }
+] 2
+1 4 false
+5 4 false
+1
+9 Map(2) {
+  's' => Str { name: 'str', def: 'd', count: 0, last: null },
+  'n' => Num { name: 'num', def: 7, count: 0, last: 8 }
+}
+true 9
+w w true true
+5 5 false true
+true true false true
+own own false true
+3 true [
+  Word { v: 'w' },
+  Pair { v: 5, second: 2 },
+  Box { v: true },
+  Box { v: 'own' }
+]
+{ a: '1', b: 2, c: 'true' }

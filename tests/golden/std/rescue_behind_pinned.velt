@@ -1,0 +1,53 @@
+// check: only with VELT_THREADS=2
+// check: also with VELT_THREADS=1 VELT_RESCUE=1
+// The stall monitor moves a task that waits behind a pinned one (issue #5785). Worker 0's queue
+// holds a pinned task and one that may move, both past their first poll, when a third runs a long
+// poll. The monitor took the front half of the queue, counting the pinned task, which stays: half of
+// two is that one, at every look, so the other waited for the whole poll with a worker free.
+
+const MOVED = new Atomic<i64>(0);
+const READY = new Atomic<i64>(0);
+
+async function pinned(): Promise<void> {
+  READY.add(1);
+  await yieldNow();
+}
+
+async function quick(): Promise<void> {
+  READY.add(1);
+  await yieldNow();
+  MOVED.store(1);
+}
+
+/** Runs on until `quick` has gone on elsewhere: whether it did. */
+async function slow(): Promise<bool> {
+  while (READY.load() < 2) {
+    await yieldNow();
+  }
+  // timing: a bound for a task that never moves.
+  const end = performance.now() + 5000;
+  while (MOVED.load() === 0 && performance.now() < end) {}
+  return MOVED.load() === 1;
+}
+
+async function round(): Promise<bool> {
+  MOVED.store(0);
+  READY.store(0);
+  const p = spawn(pinned(), { worker: 0 });
+  const q = spawn(quick());
+  const s = spawn(slow(), { worker: 0 });
+  const moved = await s;
+  await p;
+  await q;
+  return moved;
+}
+
+async function main(): Promise<void> {
+  let moved = 0;
+  for (let i = 0; i < 5; i++) {
+    if (await spawn(round(), { worker: 0 })) {
+      moved++;
+    }
+  }
+  console.log(`${moved} of 5 moved`);
+}

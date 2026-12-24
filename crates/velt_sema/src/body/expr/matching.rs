@@ -79,8 +79,8 @@ impl FnCx<'_, '_> {
             return self.constant_test(s, holds == is_eq, span);
         }
         if self.never_nullish(s.ty) {
-            if self.may_hold_nothing(s.ty) {
-                return self.null_compare_test(s, word, strict, is_eq, span);
+            if self.parts_may_hold_nothing(s.ty) {
+                return self.nothing_compare(other, s, (word, strict, is_eq), span);
             }
             // TS accepts a test of a value that is never nullish (a defensive check). An array
             // may be the `undefined` box of an unset field (maybe_undefined.rs).
@@ -390,7 +390,7 @@ impl FnCx<'_, '_> {
         }
         let msg = "non-null assertion failed: the value is null";
         let read = h.span;
-        let h = self.checked_present(h, msg, exp, keep, span);
+        let h = self.non_null_present(h, msg, exp, keep, span);
         self.same_array_read(h.span, read);
         h
     }
@@ -523,8 +523,8 @@ impl FnCx<'_, '_> {
             return self.param_nullish(s, rhs, span);
         }
         if self.never_nullish(s.ty) {
-            if self.may_hold_nothing(s.ty) {
-                return self.unset_param_nullish(s, rhs, span);
+            if self.parts_may_hold_nothing(s.ty) {
+                return self.nothing_nullish(lhs, s, rhs, exp, span);
             }
             // TS accepts `??` on a value that is never nullish: the value itself.
             return self.never_null_nullish(lhs, s, rhs, exp, span);

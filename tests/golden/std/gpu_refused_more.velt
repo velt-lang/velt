@@ -264,6 +264,14 @@ function plain(@index i: u32): void {}
 @gpu
 function signed(@index i: i32): void {}
 
+@gpu
+function twice(@index i: u32, @index j: u32): void {}
+
+@gpu
+function given(xs: f32[], by: f32 = 2.0): void {
+  xs[0] = by;
+}
+
 function outer(): void {
   @gpu
   function inner(): void {}

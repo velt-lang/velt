@@ -4,7 +4,8 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any::{TAG_NUMBER, TAG_STRING};
-use super::any_member::{NullKey, ST_OK};
+use super::any_member::ST_OK;
+use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::any_set::{
     SLOT_SET, SLOT_SET_INDEX, ST_FN_GETTER_ONLY, ST_FN_READ_ONLY, ST_FN_REDEFINE, ST_FROZEN,
@@ -144,24 +145,24 @@ impl FnLower<'_, '_> {
                 lw.proxy_set_direct((obj, pty, r), pk, v.clone());
             },
         );
+        // The `any` at `v`, which holds a setter's error after `ST_THREW`.
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let vp = proj(&self.operand_place(v_addr, Ty::Ptr), Proj::Deref(avt));
         let (st, k) = match &key {
             SetKey::Str(k) => {
-                self.any_nullish_check_as(desc, NullKey::Str(k), true);
+                self.any_nullish_check_as(desc, NullKey::Str(k), Some(&vp));
                 let args = vec![data.clone(), k.clone(), v];
                 let st = self.any_slot(desc.clone(), SLOT_SET, args, vec![Ty::Ptr; 3]);
                 (st, Some(k))
             }
             SetKey::Num(i) => {
-                self.any_nullish_check_as(desc, NullKey::Num(i), true);
+                self.any_nullish_check_as(desc, NullKey::Num(i), Some(&vp));
                 let args = vec![data.clone(), i.clone(), v];
                 let p = vec![Ty::Ptr, Ty::F64, Ty::Ptr];
                 (self.any_slot(desc.clone(), SLOT_SET_INDEX, args, p), None)
             }
         };
-        // The `any` at `v`, which holds a setter's error after `ST_THREW`.
-        let any = self.cx.any_ty();
-        let avt = self.cx.ty(any);
-        let vp = proj(&self.operand_place(v_addr, Ty::Ptr), Proj::Deref(avt));
         let ok = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8)),
@@ -172,7 +173,7 @@ impl FnLower<'_, '_> {
         self.any_threw_check(&st, &vp, true);
         // A field of a frozen object (#2623): Node's `TypeError`, a runtime fault a `catch` of
         // this function takes (frozen_mark.rs `frozen_key_fault`).
-        if let (Some(k), false) = (k, self.cx.hir.freezable.is_empty()) {
+        if let (Some(k), false) = (k, self.cx.hir.freezable().is_empty()) {
             let frozen = self.rvalue_temp(
                 Ty::Bool,
                 Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_FROZEN, Ty::U8)),
@@ -249,7 +250,7 @@ impl FnLower<'_, '_> {
 
     /// Is `t` TypeScript's `object` (issue #926)?
     pub(super) fn is_object_ty(&self, t: TyId) -> bool {
-        matches!(self.cx.kind(t), TyKind::Dyn(d, args) if args.is_empty() && Some(d) == self.cx.hir.object)
+        matches!(self.cx.kind(t), TyKind::Dyn(d, args) if args.is_empty() && Some(d) == self.cx.hir.object())
     }
 
     /// `Array.isArray(a)` on an `any`: its table's class id word is `ARRAY_ID`.

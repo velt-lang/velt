@@ -47,6 +47,10 @@ pub(crate) struct FnTypeSeeds {
     /// declaration span: a call through the slot counts them from the start
     /// ([`Ctx::slot_hint`]).
     pub(super) slots: FxHashMap<(DefId, u32), (Span, Vec<Portable>)>,
+    /// The same for the interfaces made of intersections' object parts while bodies are checked
+    /// (`P & { extra: string }`, `crate::intersection_members`), which each check makes anew: by
+    /// the part as written.
+    pub(super) part_slots: FxHashMap<(String, u32), Vec<Portable>>,
     /// The sites closures were created for, by the closures' spans, found through the
     /// variable of the function type each was checked against: a check without variables
     /// knows them only from here. Closures made at one span (a signature's adapters) each pick
@@ -79,6 +83,18 @@ pub(crate) struct FnTypeSeeds {
     /// The program is checked as one that converts no throwing function to `any`, whatever it
     /// converts (`Ctx::without_any_calls`).
     pub(super) any_calls_off: bool,
+    /// The functions (by declaration span) and `try` bodies whose calls through `any` throw
+    /// nothing (`throws::any_call_fns`).
+    pub(crate) any_calls_off_in: FxHashSet<Span>,
+    /// The functions (by declaration span) that throw nothing in a check with `any_calls_off`
+    /// and are only called by name: a call of one in `any_calls_off_in` throws nothing.
+    pub(crate) any_calls_only: FxHashSet<Span>,
+    /// In a check with `any_calls_off`: where the check before it reported errors, and the
+    /// functions it refused (`FnSites::proxy_refused`), from which the next one's
+    /// `any_calls_off_in` is found when this one reports no error.
+    pub(super) any_calls_from: Option<(Vec<Span>, FxHashSet<Span>)>,
+    /// How many checks had an `any_calls_off_in`.
+    pub(super) any_calls_tried: u32,
     /// A typed proxy's field reads throw nothing, their trap's error ending the process as
     /// uncaught (`Ctx::without_proxy_fields`).
     pub(crate) proxy_fields_off: bool,
@@ -241,6 +257,11 @@ pub(crate) struct FnSites {
     /// Pages` with `type Pages = Record<string, Promise<string>>`): that use's sites are in the
     /// body (`Ctx::site_in`).
     pub alias_written: crate::units::codec::lazy_map::LazyMap<Span, Span>,
+    /// Where the fields of an object type are written, by the type's span: each field's name and
+    /// type (`Ctx::note_object_written`).
+    pub(super) object_written: FxHashMap<Span, Vec<(String, Span)>>,
+    /// Where the object type of a type holding one is written (`{ … }[]`, `Opts<T> | null`).
+    pub(super) object_inside: FxHashMap<Span, Span>,
     /// Async closures checked for a function type with a promise member in its result: the
     /// argument's span and the closure's (`promise_sites`).
     pub async_args: Vec<(Span, Span)>,

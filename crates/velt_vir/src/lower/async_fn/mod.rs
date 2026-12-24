@@ -239,7 +239,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.ret_ty = Some(self.sub(result));
         self.throws = self.cx.fn_throws(f, &targs);
-        self.entry_no_steps = self.cx.entry_no_steps && self.cx.hir.entry == Some(def);
+        self.entry_no_steps = self.cx.entry_no_steps && self.cx.hir.entry() == Some(def);
         self.out_ptr = Some(state);
         let start = self.new_block();
         self.live[start.0 as usize] = true;
@@ -318,7 +318,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Ty::Agg(_) if by_ref => (Some(self.new_local(Ty::Ptr, Some(name))), true),
                 t => (Some(self.new_local(t, Some(name))), false),
             };
-            let droppable = mode == PassMode::Owned && vir.is_some() && self.cx.needs_drop(ty);
+            // A copy with a counted tuple in it holds a share (ctor.rs `capture_copy`).
+            let droppable = !by_ref && vir.is_some() && self.cx.tracked(ty);
             let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Init);
             li.weak = weak;
             info[p.local.0 as usize] = Some(li);

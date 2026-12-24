@@ -16,6 +16,10 @@ use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, DefId, ExprKind as H, StmtKind as S, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
+/// The temporary a record literal is built in: no other value holds the record while its keys are
+/// written, so no view of it does (`record_call.rs` `note_view_write`).
+pub(super) const FRESH_RECORD: &str = "<record literal>";
+
 impl FnCx<'_, '_> {
     /// Reports why an object literal cannot build a `Record<k, ...>`, if it cannot: a bad key, an
     /// enum key, or a type-parameter key without a spread (which would bring every key).
@@ -67,7 +71,7 @@ impl FnCx<'_, '_> {
         });
         let (k, v) = match (dynamic, self.any_ty()) {
             (true, Some(any)) if v == error => (if k == error { self.cx.ty.str_ } else { k }, any),
-            _ => (k, v),
+            _ => (k, self.open_value(v, props)),
         };
         let spread = props.iter().any(is_spread);
         if (k != error && v != error) || (spread && v != error) || props.is_empty() {
@@ -99,6 +103,54 @@ impl FnCx<'_, '_> {
         // The value type is the first value's; the spreads must have it too (`[RECORD_EXTEND]`).
         let (v, pre) = self.record_literal_values(props, span);
         self.record_literal_with(d, k, v, props, pre, span)
+    }
+
+    /// The value type `v` where the expected record's holds a type argument still to be found
+    /// (`T | undefined` in `g({ a: 1 })` for `g<T>(r: Partial<Record<string, T>>)`, or a
+    /// `Record<string, T | undefined>`): the type of the first value that is there, widened, with
+    /// `v`'s nothing. Any other `v`, or an unknown one, is itself.
+    fn open_value(&mut self, v: TyId, props: &[ast::ObjectProp]) -> TyId {
+        let (error, never) = (self.cx.ty.error, self.cx.ty.never);
+        if v == error || !self.cx.ty.has_error(v) {
+            return v;
+        }
+        let (p, n) = match *self.cx.ty.kind(v) {
+            TyKind::Option(p, n) => (p, Some(n)),
+            _ => (v, None),
+        };
+        let exp = Some(p).filter(|p| *p != error);
+        let typed = |s: &mut Self, e: &ast::Expr| {
+            s.trial_with(|lw| lw.expr(e, exp, crate::body::Want::Borrow).ty)
+        };
+        let found = props.iter().find_map(|p| {
+            let t = match p {
+                ast::ObjectProp::KeyValue(_, e) => typed(self, e)?,
+                ast::ObjectProp::Shorthand(name) => {
+                    let e = synth(ast::ExprKind::Ident(name.clone()), name.span);
+                    typed(self, &e)?
+                }
+                ast::ObjectProp::Spread(e) => match computed_entry(e) {
+                    Some((_, value)) => typed(self, value)?,
+                    None => {
+                        let t = self.trial_type(e)?;
+                        self.record_args(self.cx.ty.core(t).unwrap_or(t))?.1
+                    }
+                },
+                ast::ObjectProp::Method(_) => return None,
+            };
+            let t = self.cx.ty.core(t).unwrap_or(t);
+            // `undefined` and `[]` say nothing of it.
+            let empty = matches!(self.cx.ty.kind(t), TyKind::Array(e) if *e == never);
+            (!empty && t != never && t != self.cx.ty.unit && !self.cx.ty.has_error(t))
+                .then(|| self.cx.widened(t))
+        });
+        match (found, n) {
+            (Some(t), Some(n)) => self.cx.ty.option_of(t, n),
+            (Some(t), None) => t,
+            // Only nothings (`g({})`): `undefined`.
+            (None, Some(n)) if exp.is_none() => self.cx.ty.option_of(never, n),
+            _ => v,
+        }
     }
 
     /// The values of a record literal (with at least one key; spreads are skipped) whose value type
@@ -185,7 +237,7 @@ impl FnCx<'_, '_> {
             ty,
             span,
         );
-        let t = self.new_local("<record>", ty, false, span, LocalKind::Temp);
+        let t = self.new_local(FRESH_RECORD, ty, false, span, LocalKind::Temp);
         let mut stmts = vec![hir::Stmt {
             kind: S::Let {
                 local: t,
@@ -286,6 +338,13 @@ impl FnCx<'_, '_> {
                 {
                     complete = true;
                     own = false;
+                    // Into `Record<string, number>`: each value converted, a `TypeError` for one
+                    // that is no number.
+                    let values = self.record_args(ty).filter(|a| a.0 == self.cx.ty.str_);
+                    if values.is_some_and(|(_, v)| self.cx.dynamic(v).is_none()) {
+                        self.spread_any_converted((t, ty), e, stmts);
+                        continue;
+                    }
                     match self.spread_any(recv, ty, e) {
                         Some(call) => call,
                         None => continue,

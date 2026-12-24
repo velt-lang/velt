@@ -102,6 +102,8 @@ pub(crate) struct Live {
     texts: Vec<TyId>,
     /// [`dynamic::dynamic_classes`] ran.
     dynamic_classes: bool,
+    /// What is printed or held as `any`, as far as [`dynamic::held_members`] followed it.
+    held: dynamic::Held,
     /// [`finish`] began: no std module can be added any more (`Ctx::demand_std`).
     pub(crate) finishing: bool,
     /// The constructs met in live code.
@@ -119,7 +121,7 @@ pub(crate) struct Live {
     /// The constructs whose hooks are demanded so far ([`demand_hooks`]).
     demanded: ConstructSet,
     /// Per type: may its text or format print an integer ([`may_print_int`])?
-    int_text: FxHashMap<TyId, bool>,
+    pub(super) int_text: FxHashMap<TyId, bool>,
     /// Live code prints a float: `console.log`'s float writer is needed (`number_text.rs`).
     pub(super) prints_float: bool,
     /// Live code prints a value that may hold containers at the top level: `console.log`'s line
@@ -435,6 +437,7 @@ fn walk_set(cx: &mut Ctx) {
                 program,
             );
             if program {
+                dynamic::note_generic(cx, &w.formats[formats..]);
                 w.promises = w.promises
                     || cx.lazy.live.promises
                     || super::share_off::holds_promise(cx, &w.types[start.0..], &mut no_promise);
@@ -506,9 +509,11 @@ fn program_code(cx: &Ctx, d: DefId) -> bool {
 /// What `w` found is live.
 fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.dyn_held.extend(w.into_any.iter().map(|&(t, _)| t));
+    cx.lazy.live.held.roots.extend(&w.formats);
+    cx.lazy.live.held.targs.extend(&w.targs);
     for &t in &w.conversions {
         if !cx.lazy.record_conversion {
-            let holds = super::holds_string_record(cx, t, &mut FxHashSet::default());
+            let holds = super::holds_string_record_once(cx, t);
             cx.lazy.record_conversion = holds;
         }
     }
@@ -595,6 +600,7 @@ fn open(cx: &mut Ctx) {
     if cx.lazy.live.kinds & DYNAMIC != 0 {
         dynamic::dynamic_classes(cx);
     }
+    dynamic::held_members(cx);
     class_methods::open_methods(cx);
     let live = &cx.lazy.live;
     let now = (
@@ -685,6 +691,9 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
             };
             cx.lazy.live.present |= bit;
             todo.extend(crate::types::contents(&kind));
+            if cx.lazy.live.makes_proxies {
+                todo.extend(cx.union_members(t).into_iter().flatten());
+            }
             if let TyKind::Adt(d, args) = kind {
                 if !cx.lazy.live.ref_atomic && roots::ref_atomic(cx, d, &args) {
                     cx.lazy.live.ref_atomic = true;
@@ -767,7 +776,7 @@ mod class_methods;
 mod roots;
 pub(super) use constructs::def_name;
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
-pub(crate) use constructs::{too_late, Assumed};
+pub(crate) use constructs::{mark_hook, too_late, Assumed};
 pub(crate) use extra_keys::has_keyed_types;
 use impls::live_impls;
 use roots::seed;

@@ -25,7 +25,7 @@ impl Cx<'_> {
     pub(super) fn json_error_def(&self) -> Option<hir::DefId> {
         let named = |f: &dyn Fn(&str) -> bool| {
             self.hir
-                .defs
+                .all_defs()
                 .iter()
                 .position(|d| matches!(d, hir::Def::Adt(a) if f(&a.name)))
         };
@@ -33,7 +33,7 @@ impl Cx<'_> {
             .or_else(|| {
                 if self
                     .hir
-                    .defs
+                    .all_defs()
                     .iter()
                     .any(|d| matches!(d, hir::Def::Adt(a) if a.name.starts_with(velt_common::std_dir!(prelude))))
                 {
@@ -64,7 +64,7 @@ impl Cx<'_> {
         let hir = self.hir;
         let fns = self.std_fns.get_or_init(|| {
             let mut fns = FxHashMap::default();
-            for (i, d) in hir.defs.iter().enumerate() {
+            for (i, d) in hir.all_defs().iter().enumerate() {
                 if let hir::Def::Fn(f) = d {
                     if f.name
                         .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
@@ -116,7 +116,7 @@ impl FnLower<'_, '_> {
             .collect();
         self.push_scope(ScopeKind::Temps);
         let mut v = self.call_def(def, vec![], pre, &[]);
-        if self.cx.needs_drop(ret) {
+        if self.cx.tracked(ret) {
             v = self.take_owned(v);
         }
         self.pop_scope();
@@ -127,7 +127,7 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn class_method(&mut self, class: DefId, name: &str) -> DefId {
         let owner = self.cx.adt_def(class).name.clone();
         let full = format!("{owner}.{name}");
-        let found = self.cx.hir.defs.iter().position(|d| match d {
+        let found = self.cx.hir.all_defs().iter().position(|d| match d {
             hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
             _ => false,
         });

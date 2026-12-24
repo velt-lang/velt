@@ -31,13 +31,26 @@ http_hello="$work/src/examples/http_hello.velt"
 
 step() { printf '\n== %s\n' "$*"; }
 
+# A write to a connection the server closed is an error here, not the end of the script (exit 141,
+# with nothing printed).
+trap '' PIPE
+
+# One GET / to the server on port 8080: what it answers; nothing where it refuses the connection or
+# drops it.
+get_once() {
+    { exec 3<>/dev/tcp/127.0.0.1/8080; } 2>/dev/null || return 0
+    printf 'GET / HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3 2>/dev/null || true
+    cat <&3 2>/dev/null || true
+    exec 3>&-
+}
+
 # GET / from the server on port 8080, retrying while it starts.
 get() {
+    local answer
     for _ in $(seq 50); do
-        if { exec 3<>/dev/tcp/127.0.0.1/8080; } 2>/dev/null; then
-            printf 'GET / HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
-            cat <&3
-            exec 3>&-
+        answer=$(get_once)
+        if [ -n "$answer" ]; then
+            printf '%s\n' "$answer"
             return 0
         fi
         sleep 0.1

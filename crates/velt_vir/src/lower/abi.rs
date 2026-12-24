@@ -53,6 +53,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             unset_deref: None,
             unset_exempt: None,
             changed: None,
+            scope_stores: None,
             known_fns: FxHashMap::default(),
             frozen_binds: false,
             read_target: false,
@@ -108,6 +109,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
+            closure_written: FxHashSet::default(),
+            replacing: vec![],
+            const_closures: FxHashMap::default(),
             direct_siblings: FxHashMap::default(),
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
@@ -120,17 +124,24 @@ impl<'c, 'h> FnLower<'c, 'h> {
             joins: vec![],
             cancelling: false,
             proxy_routes: false,
+            held_orders: vec![],
+            spread_reads: None,
+            spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
             slot_catch: false,
             finally_left: vec![],
             carrying_exits: 0,
             held_targets: vec![],
+            for_heads: vec![],
+            pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
+            copied_members: false,
             element: None,
             any_memo: None,
+            items_up: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
@@ -211,6 +222,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::ModuleDrop => Self::build_module_drop(cx),
             Work::StaticsDrop => Self::build_statics_drop(cx),
             Work::ModuleAccess(a) => Self::build_module_access(cx, *a),
+            Work::ModuleCopy => Self::build_module_copy(cx),
             Work::CExport(i) => Self::build_c_export(cx, *i),
             Work::CThunk(d, f) => Self::build_c_thunk(cx, *d, *f),
             Work::CTrampoline(c, k) => Self::build_c_trampoline(cx, *c, *k),
@@ -317,6 +329,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if !lw.cx.by_ref_params.contains(&(def, lw.targs.clone())) {
             for p in &f.params {
                 lw.copy_modified_param(f, p);
+                let i = p.local.0 as usize;
+                // One in a cell gets its share as the cell is made (cells.rs `box_param`).
+                if scan.assigned[i] && !f.body.locals[i].boxed {
+                    lw.own_assigned_param(p);
+                }
             }
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
@@ -359,7 +376,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         func.inline = inline;
         func.rare = rare;
         // `@targetFeature`'s set (sema and velt_vir share the features' table).
-        func.target = hir_prog.cpu_targets.get(&def).copied().unwrap_or_default();
+        func.target = hir_prog
+            .cpu_targets()
+            .get(&def)
+            .copied()
+            .unwrap_or_default();
         func
     }
 
@@ -432,7 +453,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 // A function that may run a hook of the program (sema's `runs_code`: `${q}` of
                 // a `q: T`, loose `==`, `JSON.stringify`, `console.log`, ...) may write an object
                 // whose class has one, while sema infers the param unchanged (#4475).
-                let hooked = self.cx.hir.runs_code.contains(&def) && self.cx.code_may_write(ty, 0);
+                let hooked =
+                    self.cx.hir.runs_code().contains(&def) && self.cx.code_may_write(ty, 0);
                 let written = decl.mutable || by_ref || hooked;
                 let a = self.cx.param_attrs(mode, ty, shape, written);
                 if a.noalias || a.frozen {
@@ -441,7 +463,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 attrs.push(a);
                 self.new_local(pt, Some(decl.name.clone()))
             });
-            let droppable = p.mode == PassMode::Owned && self.cx.needs_drop(ty);
+            let droppable = p.mode == PassMode::Owned && self.cx.tracked(ty);
             let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Init);
             li.fixed = p.mode == PassMode::Copy && !by_ref && !decl.mutable;
             info[p.local.0 as usize] = Some(li);
@@ -493,6 +515,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(env) = env {
             let env = self.wrapper_own_env(def, env);
             self.self_env = Some(env);
+            // Of a variable in a cell, another closure or the creator may assign it.
+            let cells = f.captures.iter().map(|c| c.inner);
+            self.closure_written = cells
+                .filter(|l| f.body.locals[l.0 as usize].boxed)
+                .collect();
             self.bind_captures(def, f, env, &mut info);
         }
         if let Some(r) = rest_tuple {
@@ -519,7 +546,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let vir = (vt != Ty::Unit).then(|| self.new_local(vt, Some(ld.name.clone())));
                 let cursor = ld.cursor.then(|| self.bare_cursor(t, cell));
                 let bare = cursor == Some(true);
-                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.needs_drop(ty);
+                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.tracked(ty);
                 let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Uninit);
                 li.cursor = cursor;
                 li.cell = cell;
@@ -540,9 +567,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn declare_drop_flags(&mut self, f: &FnDef, scan: &super::flags::Scan) {
         for (i, &zero) in scan.zero_parts.iter().enumerate() {
             self.info[i].zero_parts = zero;
+            self.info[i].fate = scan.fate[i];
+            self.info[i].assigned = scan.assigned[i];
         }
         for (i, &needs_flag) in scan.flagged.iter().enumerate() {
-            if self.info[i].droppable && needs_flag {
+            let ty = self.info[i].ty;
+            let frees = self.info[i].cell || self.cx.needs_drop(ty);
+            if self.info[i].droppable && needs_flag && frees {
                 let name = format!("{}.dropflag", f.body.locals[i].name);
                 let fl = self.new_local(Ty::Bool, Some(name));
                 self.info[i].flag = Some(fl);
@@ -603,6 +634,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lazy_return {
                 self.lazy_call = true;
             }
+            self.note_spread_reads(s, (&block.stmts[i + 1..], block.value.as_deref()));
             self.stmt(s);
             if unit_super == Some(i) {
                 self.unit_super_inits();
@@ -671,6 +703,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.info[l].indirect = false;
     }
 
+    /// A `Copy` param with a counted tuple in it that the body gives another value: the function
+    /// owns what the variable holds (a share of the caller's, then what it is given), which each
+    /// assignment releases. One it only reads or changes in place is lent.
+    fn own_assigned_param(&mut self, p: &hir::Param) {
+        let i = p.local.0 as usize;
+        let (ty, held) = (self.info[i].ty, self.info[i].vir);
+        if p.mode != PassMode::Copy || self.info[i].in_cell || !self.cx.needs_drop(ty) {
+            return;
+        }
+        let Some(l) = held else { return };
+        let v = self.share_value(Operand::Copy(Place::local(l)), ty);
+        self.assign(Place::local(l), Rvalue::Use(v));
+        self.info[i].droppable = true;
+    }
+
     /// The function's declared result is `void`/`never` (possibly wrapped in a `Result`).
     fn returns_unit(&mut self) -> bool {
         let r = self.ret_ty.unwrap_or_else(|| ice("ret"));
@@ -719,12 +766,15 @@ impl LInfo {
             state,
             moved_fields: vec![],
             zero_parts: false,
+            assigned: false,
             cell: false,
             in_cell: false,
             gen: None,
             fixed: false,
             weak: None,
             cursor: None,
+            fate: super::flags::GOES,
+            held: false,
         }
     }
 }

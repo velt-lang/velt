@@ -62,12 +62,16 @@ function devHandover(): bool {
   return socket !== undefined && socket.length > 0;
 }
 
-export async function tcpListen(addr: string, reusePort: bool = false): Promise<IoResult<u64>> {
+export async function tcpListen(
+  addr: string,
+  reusePort: bool = false,
+  exclusive: bool = false,
+): Promise<IoResult<u64>> {
   if (!io.supported()) {
     return { code: 12, message: `listen: no sockets on this OS`, value: 0 };
   }
   if (!devHandover()) {
-    return await fs.listenOn(addr, reusePort);
+    return await fs.listenOn(addr, reusePort, exclusive);
   }
   const handed = await handedOver(addr);
   if (handed.code !== 0) {

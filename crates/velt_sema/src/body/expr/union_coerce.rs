@@ -108,7 +108,7 @@ impl FnCx<'_, '_> {
     /// Union value `h` → union `exp` (`targets`): every member `h` can hold is a member of
     /// `exp` or converts to one (a literal to its base, a subclass to its base class, ...).
     fn retag(&mut self, h: hir::Expr, exp: TyId, targets: &[TyId]) -> Result<hir::Expr, hir::Expr> {
-        let live = self.narrowed_variants(&h);
+        let live = self.typed_variants(&h);
         self.retag_in(h, exp, targets, live)
     }
 
@@ -214,7 +214,7 @@ impl FnCx<'_, '_> {
         exp: TyId,
         f: &mut dyn FnMut(&mut Self, hir::Expr) -> Option<hir::Expr>,
     ) -> Result<hir::Expr, hir::Expr> {
-        let live = self.narrowed_variants(&h);
+        let live = self.typed_variants(&h);
         self.map_members_in(h, exp, live, f)
     }
 
@@ -387,6 +387,22 @@ impl FnCx<'_, '_> {
             },
             guard: None,
             body: self.intrinsic(Intrinsic::Panic, vec![msg], never, span),
+        }
+    }
+
+    /// The type an argument `h` gives a type parameter: of a union variable a test narrowed to
+    /// some of its members, the union of those (`g(y)` with `y: S<T> | boolean` that is no
+    /// `boolean` here); else its own.
+    pub(super) fn narrowed_union_ty(&mut self, h: &hir::Expr) -> TyId {
+        let Some(live) = self.narrowed_variants(h).filter(|vs| vs.len() > 1) else {
+            return h.ty;
+        };
+        match self.cx.union_members(h.ty) {
+            Some(ms) if live.len() < ms.len() => {
+                let left: Vec<TyId> = live.iter().map(|v| ms[*v as usize]).collect();
+                self.cx.union_of(&left, false, h.span)
+            }
+            _ => h.ty,
         }
     }
 

@@ -1,10 +1,12 @@
 //! A dynamic value converted to a union (`FnCx::dynamic_to_members`), and which members it is
 //! told apart by: the one interface or object type member with no test of its own (several are
 //! told apart by their literal fields, dynamic_discriminants.rs), and the one function type
-//! member, told by `typeof`. Of several function type members (`((e: Event) => void) | (() =>
-//! void)`, std's listeners), a function converts to the one with the most parameters (two with
-//! as many are ambiguous, an error): it is called through the `any` it came from, which passes
-//! the arguments a function without them leaves alone, as in JavaScript.
+//! member, told by `typeof`. A struct is told by its exact type beside another such member; alone,
+//! it is the one with no test, and its conversion takes that struct only, not an object with its
+//! fields. Of several function type members (`((e: Event) => void) | (() => void)`, std's
+//! listeners), a function converts to the one with the most parameters (two with as many are
+//! ambiguous, an error): it is called through the `any` it came from, which passes the arguments
+//! a function without them leaves alone, as in JavaScript.
 
 use velt_common::{Diagnostic, Span};
 
@@ -27,6 +29,11 @@ impl FnCx<'_, '_> {
         let span = h.span;
         let dty = h.ty;
         let init = self.share_if_place(h);
+        // `typeof` doesn't tell number members apart (`i32 | number`, where `2.5` became the `i32`
+        // 2): lowering does, by the type the number is held as and by what each member holds.
+        if self.mixes_numbers(&members) {
+            return self.any_to_kept(init, exp, span);
+        }
         let tmp = self.new_local("<any>", dty, false, span, LocalKind::Temp);
         let name = self.cx.display(exp);
         let msg = self.str_lit(&format!("TypeError: the value is not a {name}"), span);
@@ -119,6 +126,14 @@ impl FnCx<'_, '_> {
         self.mk(H::Block(block), exp, span)
     }
 
+    /// Are `members` primitives, with several number types among them?
+    fn mixes_numbers(&self, members: &[TyId]) -> bool {
+        let number = |k: &TyKind| matches!(k, TyKind::Int(_) | TyKind::Float(_));
+        let kinds = || members.iter().map(|m| self.cx.ty.kind(*m));
+        kinds().filter(|k| number(k)).count() > 1
+            && kinds().all(|k| number(k) || matches!(k, TyKind::Str | TyKind::Bool))
+    }
+
     /// The function type member of `members` with the most parameters, when no other has as
     /// many (two would be ambiguous: no test tells them apart) and none takes a rest parameter.
     fn widest_fn_member(&self, members: &[TyId]) -> Option<TyId> {
@@ -173,12 +188,13 @@ impl FnCx<'_, '_> {
     }
 
     /// The one member of `members` that [`Self::member_test`] has no test for, when every other
-    /// member has one and it is an interface or object type (which `AnyTo` checks). A promise
-    /// is never held as `any`, so it needs none.
+    /// member has one and it is an interface or object type, or a struct (which `AnyTo`
+    /// checks); beside an interface or object type a struct has one. A promise is never held as
+    /// `any`, so it needs none.
     pub(super) fn untested_member(&self, members: &[TyId]) -> Option<TyId> {
         let arrays = self.array_members(members);
         let fns = self.fn_members(members);
-        let mut untested = members.iter().copied().filter(|&m| {
+        let untested = members.iter().copied().filter(|&m| {
             let tested = match self.cx.ty.kind(m) {
                 TyKind::Int(_) | TyKind::Float(_) | TyKind::Str | TyKind::Bool | TyKind::Symbol => {
                     true
@@ -194,12 +210,58 @@ impl FnCx<'_, '_> {
             };
             !tested
         });
-        let m = untested.next()?;
-        if untested.next().is_some() {
+        let (structs, others): (Vec<TyId>, Vec<TyId>) = untested.partition(|&m| self.is_struct(m));
+        match (&others[..], &structs[..]) {
+            (&[m], _) => {
+                let checked =
+                    matches!(self.cx.ty.kind(m), TyKind::Dyn(..)) || self.cx.is_object_type(m);
+                (checked && self.cx.dynamic(m).is_none()).then_some(m)
+            }
+            (&[], &[m]) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// Is `t` a type declared with `struct` (an interface of fields alone is stored as one)?
+    fn is_struct(&self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.cx.ty.kind(t) else {
+            return false;
+        };
+        (self.cx.adt(*d)).is_some_and(|a| a.kind == hir::AdtKind::Struct)
+            && !self.cx.is_object_type(t)
+    }
+
+    /// The test that the dynamic value `x` holds a struct of exactly the type `m`.
+    pub(super) fn struct_test(&mut self, x: hir::Expr, m: TyId, span: Span) -> Option<hir::Expr> {
+        if !self.is_struct(m) {
             return None;
         }
-        let checked = matches!(self.cx.ty.kind(m), TyKind::Dyn(..)) || self.cx.is_object_type(m);
-        (checked && self.cx.dynamic(m).is_none()).then_some(m)
+        let b = self.cx.ty.bool_;
+        let opt = self.cx.ty.option_of(m, hir::Nothing::Undefined);
+        let exact = self.intrinsic(Intrinsic::AnyToExact, vec![x], opt, span);
+        let arm = |s: &Self, kind, holds| hir::Arm {
+            pat: hir::Pat {
+                kind,
+                ty: opt,
+                span,
+            },
+            guard: None,
+            body: s.mk(H::Lit(hir::Lit::Bool(holds)), b, span),
+        };
+        let any = hir::Pat {
+            kind: hir::PatKind::Wildcard,
+            ty: m,
+            span,
+        };
+        let arms = vec![
+            arm(self, hir::PatKind::Some(Box::new(any)), true),
+            arm(self, hir::PatKind::None, false),
+        ];
+        let kind = H::Match {
+            scrutinee: Box::new(exact),
+            arms,
+        };
+        Some(self.mk(kind, b, span))
     }
 
     /// How many of `members` are arrays.
