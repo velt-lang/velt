@@ -473,7 +473,7 @@ impl FnCx<'_, '_> {
             {
                 // A `U | null` local narrowed to some members of `U` (`typeof x !== "number"`)
                 // converts as the narrowed union: the other variants are unreachable.
-                let members = self.narrowed_variants(&h);
+                let members = self.typed_variants(&h);
                 return self.option_to_option_narrowed(h, exp, members);
             }
             if self.cx.ty.opt_payload(h.ty).is_none() {
@@ -502,8 +502,8 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(h.ty).is_some() {
             return self.union_to_common(h, exp);
         }
-        if exp == self.cx.ty.str_ && self.is_string_enum(h.ty) {
-            return Ok(self.string_enum_to_str(h));
+        if self.cx.enum_base(h.ty) == Some(exp) {
+            return Ok(self.enum_as_base(h));
         }
         if self.cx.same_layout(h.ty, exp) {
             // Object types that differ only in `readonly`, or containers of a base and its

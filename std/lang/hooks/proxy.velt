@@ -214,6 +214,24 @@ export function anySetKey(o: any, k: any, v: any): void {
   o[k] = v;
 }
 
+/** `anySetKey` where a `catch` takes a `TypeError` (see `anySetSymOrThrow`). */
+export function anySetKeyOrThrow(o: any, k: any, v: any): void {
+  if (typeof k === "symbol") {
+    const s = k as symbol;
+    anySetSymOrThrow(o, symbolKeyName(s), s, v);
+    return;
+  }
+  if (typeof k === "string" && o instanceof Proxy) {
+    const key = k as string;
+    const recv: any = o;
+    if (!o[PROXY_SET](key, v, recv)) {
+      throw new TypeError(`'set' on proxy: trap returned falsish for property '${key}'`);
+    }
+    return;
+  }
+  o[k] = v;
+}
+
 /** `k in o` of an `any` `o` with a key as `anyGetKey` takes it. */
 export function anyHasKey(o: any, k: any): boolean {
   if (typeof k === "symbol") {

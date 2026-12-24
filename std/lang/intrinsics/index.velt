@@ -95,6 +95,8 @@ export {
   asyncGeneratorResume,
   asyncGeneratorReturn,
   asyncGeneratorValue,
+  generatorClosing,
+  generatorDispose,
   generatorResume,
   generatorResumeWith,
   generatorReturn,

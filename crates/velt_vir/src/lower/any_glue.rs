@@ -60,6 +60,10 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` by name (`Program::dyn_members`).
     pub(super) fn dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
+        crate::lower::record::answer("dyn_members_of", d, || self.find_dyn_members_of(d))
+    }
+
+    fn find_dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
         self.cx
             .hir
             .dyn_members()
@@ -333,7 +337,8 @@ impl FnLower<'_, '_> {
                     self.switch_to(next);
                     continue;
                 }
-                let throwing = m.kind == DynMemberKind::Getter;
+                // (A method is not called here, only read.)
+                let throwing = matches!(m.kind, DynMemberKind::Getter | DynMemberKind::Method);
                 match (m.kind, self.ready_with(ty, &m, throwing)) {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);

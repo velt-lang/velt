@@ -121,6 +121,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         any_calls_throw,
         proxy_field_errors,
         any_generators,
+        closes_delegates,
         upcasts,
         upcast_impls,
         cpu_targets,
@@ -185,6 +186,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
             one((any_calls_throw, proxy_field_errors)),
         ),
         ("any_generators", one(any_generators)),
+        ("closes_delegates", one(closes_delegates)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
         ("cpu_targets", set(cpu_targets)),
@@ -241,7 +243,7 @@ fn build(
     let union_shapes = anon::concrete_unions(&cx);
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
-    crate::delegate_close::finish(&mut cx, &any_call_names);
+    let closes_delegates = crate::delegate_close::finish(&mut cx, &any_call_names);
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
@@ -334,6 +336,7 @@ fn build(
         any_calls_throw,
         proxy_field_errors,
         any_generators,
+        closes_delegates,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,
