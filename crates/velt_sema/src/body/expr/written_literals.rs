@@ -3,11 +3,12 @@
 //! type of its elements a write of another type would stop the program where Node goes on.
 //!
 //! Only those, as an array with elements of one type is far cheaper to read once it is cast back
-//! (`d as number[]`). They are told by name, module by module: the literal is what a variable, a
-//! field or a member is given, and an element of something of that name is written, by an index or
-//! by a method that puts values in. Another variable of the same name only makes a literal hold
-//! any value that needn't. A write through another name (a parameter given the array) isn't
-//! followed: it stops with a `TypeError` where the value doesn't fit.
+//! (`d as number[]`). They are told by name, module by module: the literal is what a variable or a
+//! member is given (or pushed onto), and an element of a variable, or of a member, of that name is
+//! written, by an index or by a method that puts values in. Another variable of the same name only
+//! makes a literal hold any value that needn't. A write through another name (a parameter given the
+//! array), or of an array in an object literal, isn't followed: it stops with a `TypeError` where
+//! the value doesn't fit.
 
 use rustc_hash::FxHashSet;
 
@@ -39,13 +40,20 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// What holds an array: the variable or the member of that name.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Holder<'a> {
+    Variable(&'a str),
+    Member(&'a str),
+}
+
 /// What the walk of a module finds.
 #[derive(Default)]
 struct Found<'a> {
-    /// The names whose elements are written.
-    written: FxHashSet<&'a str>,
+    /// What has its elements written.
+    written: FxHashSet<Holder<'a>>,
     /// The array literals, by what they are given to.
-    given: Vec<(&'a str, &'a ast::Expr)>,
+    given: Vec<(Holder<'a>, &'a ast::Expr)>,
 }
 
 impl<'a> Found<'a> {
@@ -65,7 +73,7 @@ impl<'a> Found<'a> {
         out
     }
 
-    fn give(&mut self, to: Option<&'a str>, value: &'a ast::Expr) {
+    fn give(&mut self, to: Option<Holder<'a>>, value: &'a ast::Expr) {
         if let (Some(to), E::Array(_)) = (to, &strip_parens(value).kind) {
             self.given.push((to, value));
         }
@@ -74,18 +82,18 @@ impl<'a> Found<'a> {
     /// `d[0] = …`: `d` is written.
     fn write(&mut self, target: &'a ast::Expr) {
         if let E::Index { object, .. } = &strip_parens(target).kind {
-            self.written.extend(name_of(object));
+            self.written.extend(holder(object));
         }
     }
 }
 
-/// The name an array is held by in `e`: a variable's, or the last member's (`this.items`), also of
-/// an element of it (`rows[0]`).
-fn name_of(e: &ast::Expr) -> Option<&str> {
+/// What holds the array `e`: a variable, or a member (`this.items`), also of an element of it
+/// (`rows[0]`).
+fn holder(e: &ast::Expr) -> Option<Holder<'_>> {
     match &strip_parens(e).kind {
-        E::Ident(n) => Some(&n.name),
-        E::Member { prop, .. } => Some(&prop.name),
-        E::Index { object, .. } => name_of(object),
+        E::Ident(n) => Some(Holder::Variable(&n.name)),
+        E::Member { prop, .. } => Some(Holder::Member(&prop.name)),
+        E::Index { object, .. } => holder(object),
         _ => None,
     }
 }
@@ -95,7 +103,7 @@ impl<'a> Visit<'a> for Found<'a> {
         if let ast::ItemKind::Class(c) = &item.kind {
             for f in &c.fields {
                 if let Some(init) = &f.default {
-                    self.give(Some(&f.name.name), init);
+                    self.give(Some(Holder::Member(&f.name.name)), init);
                 }
             }
         }
@@ -103,7 +111,7 @@ impl<'a> Visit<'a> for Found<'a> {
 
     fn var_decl(&mut self, v: &'a ast::VarDecl) {
         if let (ast::PatternKind::Ident(n), Some(init)) = (&v.pattern.kind, &v.init) {
-            self.give(Some(&n.name), init);
+            self.give(Some(Holder::Variable(&n.name)), init);
         }
     }
 
@@ -111,13 +119,16 @@ impl<'a> Visit<'a> for Found<'a> {
         match &e.kind {
             E::Assign { target, value, .. } => {
                 self.write(target);
-                self.give(name_of(target), value);
+                self.give(holder(target), value);
             }
             E::Update { target, .. } => self.write(target),
-            E::Call { callee, .. } => {
+            E::Call { callee, args, .. } => {
                 if let E::Member { object, prop, .. } = &strip_parens(callee).kind {
                     if WRITERS.contains(&prop.name.as_str()) {
-                        self.written.extend(name_of(object));
+                        self.written.extend(holder(object));
+                        for a in args {
+                            self.give(holder(object), a);
+                        }
                     }
                 }
             }

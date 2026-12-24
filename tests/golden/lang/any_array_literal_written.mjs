@@ -85,3 +85,28 @@ n[0] += 5;
 n[1]++;
 n.splice(2, 1, "end");
 console.log(n, JSON.stringify(n));
+const g = [
+    [
+        1
+    ],
+    2
+];
+g.push([
+    5
+]);
+g[2][0] = "five";
+g[0].push("one");
+console.log(g);
+class Sums {
+    nums = [];
+    add(x) {
+        this.nums.push(x);
+        return this.nums.length;
+    }
+}
+const nums = [
+    1,
+    2,
+    3
+];
+console.log(new Sums().add(4), nums.reduce((a, b)=>a + b, 0));
