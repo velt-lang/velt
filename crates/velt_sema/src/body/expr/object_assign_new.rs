@@ -90,7 +90,9 @@ impl FnCx<'_, '_> {
                     }
                     let name = format!("<assign@{}:{i}>", span.lo);
                     self.named_temp(&name, h, &mut lets);
-                    let read = synth(ast::ExprKind::Ident(ast::Ident { name, span }), span);
+                    // A spread's parts are told by its span (`written_order::PartKind::Spread`).
+                    let at = a.span;
+                    let read = synth(ast::ExprKind::Ident(ast::Ident { name, span: at }), at);
                     props.push(ast::ObjectProp::Spread(read));
                 }
             }

@@ -273,8 +273,9 @@ impl FnCx<'_, '_> {
         };
         // A value of a class that only declares an optional field (`declare x?: T`, a bodyless
         // `m?(): T`), or that may hold an instance of such a subclass: the dynamic class lists
-        // that key while present, as the keys of an `any` do.
-        if self.declared_only_classes(obj.ty) {
+        // that key while present, as the keys of an `any` do. So does an object of an interface a
+        // view may have added a field to (#5791).
+        if self.declared_only_classes(obj.ty) || self.may_gain_keys(obj.ty) {
             if let Some(any) = self.any_ty() {
                 let h = self.share_if_place(obj);
                 match self.box_dynamic(h, any) {

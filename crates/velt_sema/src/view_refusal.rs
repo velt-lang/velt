@@ -48,7 +48,7 @@
 //! own writes' test doesn't see, so no pair holding a type the program freezes is one
 //! ([`Ctx::may_hold_frozen`]).
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
@@ -148,15 +148,31 @@ impl Ctx<'_> {
     /// field through one ([`Ctx::extended_by`]).
     fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool, Vec<TyId>) {
         let mut casts = self.object_impls.views.targets.clone();
-        casts.extend(self.instantiated_view_targets());
+        let deferred = self.instantiated_view_targets();
+        casts.extend(deferred.iter().copied());
         casts.retain(|&t| !self.declared_by_std(t));
         let getters = self.object_impls.views.pairs.clone();
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
         let views = &self.object_impls.views;
         if !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
             let sources = self.view_sources();
+            // What the program's casts to each type are of.
+            let mut from: FxHashMap<TyId, Vec<Option<TyId>>> = FxHashMap::default();
+            for (f, t) in self.object_impls.views.casts_from.clone() {
+                from.entry(t).or_default().push(f);
+            }
+            for t in deferred {
+                from.entry(t).or_default().push(None);
+            }
+            let mut made = FxHashMap::default();
             for &t in &casts {
-                pairs.extend(sources.iter().map(|&s| (s, t)));
+                let from = from.get(&t).map_or(&[][..], Vec::as_slice);
+                for &s in &sources {
+                    // A view that adds a field is one of an object such a cast is of.
+                    if self.cast_makes(s, from, &mut made) || !self.lacks_optional_of(s, t) {
+                        pairs.push((s, t));
+                    }
+                }
             }
             pairs.extend(self.member_pairs(&sources));
             pairs.extend(self.element_pairs(&sources));
@@ -332,7 +348,7 @@ impl Ctx<'_> {
                     };
                     (h, fit)
                 }
-                None if optional && self.undefined_option(w) => (w, self.missing_fit(from, w)),
+                None if optional => (w, self.missing_fit(from, w)),
                 None => return None,
             };
             shared |= matches!(fit, Fit::Missing);
@@ -341,8 +357,20 @@ impl Ctx<'_> {
         shared.then_some(out)
     }
 
+    /// Has object type `to` an optional field the object of type `from` lacks?
+    fn lacks_optional_of(&mut self, from: TyId, to: TyId) -> bool {
+        let (Some(have), Some(want)) = (self.view_fields(from), self.view_fields(to)) else {
+            return false;
+        };
+        (want.iter()).any(|w| w.2 && !have.iter().any(|h| h.0 == w.0))
+    }
+
     /// How a view's optional field of type `want` fits an object of type `from` that lacks it.
-    fn missing_fit(&mut self, from: TyId, want: TyId) -> Fit {
+    fn missing_fit(&mut self, from: TyId, mut want: TyId) -> Fit {
+        // `x?: T | null` is an option in an option.
+        while let Some(t) = self.ty.opt_payload(want) {
+            want = t;
+        }
         let keeps = match *self.ty.kind(from) {
             TyKind::Adt(d, _) => crate::extra_keys::keeps(self, d),
             _ => false,

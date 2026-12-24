@@ -29,6 +29,10 @@ pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
 pub(crate) struct Views {
     /// The object types dynamic values are cast to (`FnCx::note_view_cast`).
     pub targets: Vec<TyId>,
+    /// The type of the value of each such cast (`c as unknown as Marked` of a `c: Ctx`) with the
+    /// type it is cast to; `None`: known only at run time. Only these make a view that adds a
+    /// field (`Ctx::cast_makes`).
+    pub casts_from: Vec<(Option<TyId>, TyId)>,
     /// The object types among the members of the unions dynamic values are cast to. A cast to a
     /// union tests its value first and copies the member: a pair is a view only where the program
     /// could tell the copy (`Ctx::member_pairs`).
@@ -118,7 +122,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, extended, extends, classes, ifaces, frozen, spreads }
+    Views { targets, casts_from, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, extended, extends, classes, ifaces, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -337,6 +341,14 @@ impl FnCx<'_, '_> {
         match member {
             true => self.cx.note_member_target(core),
             false => self.cx.note_view_target(h.ty),
+        }
+        let from = match &value.kind {
+            H::ToDyn { expr, .. } => self.cx.cast_source(expr.ty),
+            _ => None,
+        };
+        let casts = &mut self.cx.object_impls.views.casts_from;
+        if !casts.contains(&(from, core)) {
+            casts.push((from, core));
         }
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
         // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).

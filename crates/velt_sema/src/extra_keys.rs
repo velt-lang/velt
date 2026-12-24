@@ -249,24 +249,37 @@ pub(crate) fn program_types(
     (out, sources.objects)
 }
 
+fn field_names(cx: &Ctx, d: DefId) -> Vec<String> {
+    (cx.adt(d).into_iter())
+        .flat_map(|a| a.fields.iter().map(|f| f.name.clone()))
+        .collect()
+}
+
 /// The definitions of the object types that a view adds a field to (`Views::extended`), with
 /// every one that is the same type once lowered, sorted.
 pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
     let types = std::mem::take(&mut cx.object_impls.views.extended);
     let mut out: Vec<DefId> = vec![];
+    if types.is_empty() {
+        return out;
+    }
+    // The types that can keep keys, by the names of their fields.
+    let mut alike: FxHashMap<Vec<String>, Vec<DefId>> = FxHashMap::default();
+    for d in (0..cx.info.len() as u32).map(DefId) {
+        if keeps(cx, d) {
+            alike.entry(field_names(cx, d)).or_default().push(d);
+        }
+    }
     for t in types {
         let TyKind::Adt(own, args) = cx.ty.kind(t).clone() else {
             continue;
         };
         out.push(own);
-        for d in (0..cx.info.len() as u32).map(DefId) {
-            let same = |cx: &Ctx| {
-                let names = |d: DefId| {
-                    (cx.adt(d)).map(|a| a.fields.iter().map(|f| &f.name).collect::<Vec<_>>())
-                };
-                keeps(cx, d) && names(d) == names(own)
-            };
-            if d == own || !args.is_empty() || !same(cx) {
+        if !args.is_empty() {
+            continue;
+        }
+        for &d in alike.get(&field_names(cx, own)).into_iter().flatten() {
+            if d == own {
                 continue;
             }
             let other = cx.ty.intern(TyKind::Adt(d, vec![]));

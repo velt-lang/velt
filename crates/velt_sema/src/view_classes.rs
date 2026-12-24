@@ -2,7 +2,7 @@
 //! instance, through its fields and accessors, and an object literal with accessors, through the
 //! hidden struct that makes it.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
@@ -63,6 +63,54 @@ impl Ctx<'_> {
             }
         }
         out
+    }
+
+    /// The type a cast's value of static type `t` tells its object by: an object type, an interface
+    /// of the program's or the type of a literal; `None` where the object may be of any type.
+    pub(crate) fn cast_source(&mut self, t: TyId) -> Option<TyId> {
+        let t = self.ty.opt_payload(t).unwrap_or(t);
+        if self.dynamic(t).is_some() || self.has_type_params(t) || self.union_members(t).is_some() {
+            return None;
+        }
+        match self.ty.kind(t) {
+            TyKind::Dyn(..) => Some(t),
+            TyKind::Adt(..) if self.is_object_type(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// May a cast the program makes to object type `t` be of an object of type `s`
+    /// (`Views::casts_from`)? `made`: the types of the objects of each interface, once asked.
+    pub(crate) fn cast_makes(
+        &mut self,
+        s: TyId,
+        from: &[Option<TyId>],
+        made: &mut FxHashMap<TyId, FxHashSet<TyId>>,
+    ) -> bool {
+        if from.is_empty() {
+            return true;
+        }
+        for &f in from {
+            let Some(f) = f else { return true };
+            if f == s || self.one_type(f, s) {
+                return true;
+            }
+            let TyKind::Dyn(i, _) = *self.ty.kind(f) else {
+                continue;
+            };
+            let types = made.entry(f).or_insert_with(|| {
+                let mut types: FxHashSet<TyId> = (self.impls.iter())
+                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0))
+                    .map(|m| m.ty)
+                    .collect();
+                types.extend(self.literal_object(f));
+                types
+            });
+            if types.contains(&s) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The program's classes that inherit from one converted to `any`: a generic one as each
