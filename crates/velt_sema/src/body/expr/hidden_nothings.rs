@@ -9,7 +9,7 @@
 //! generic class) is converted to the written-out form where it is read
 //! (`flatten_hidden_nothings`), so `== null`, `??` and narrowing see every nothing it holds.
 
-use crate::body::places::{is_place, set_place_mode};
+use crate::body::places::{is_place, seen_place, set_place_mode};
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, UseMode};
 
@@ -80,7 +80,7 @@ impl FnCx<'_, '_> {
     ) -> Result<hir::Expr, hir::Expr> {
         let sty = h.ty;
         let span = h.span;
-        let consume = !is_place(&h) || super::union_coerce::outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || super::union_coerce::outer_mode(&h) == Some(UseMode::Move);
         let mut arms = vec![];
         for n in self.nothing_arms(sty) {
             let pat = self.one_nothing_pat(n, sty, span);
