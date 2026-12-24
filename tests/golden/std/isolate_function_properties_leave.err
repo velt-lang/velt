@@ -1,0 +1,4 @@
+isolate_function_properties_leave.velt:37:7: error: request handlers change `listBooks`, but each worker would have its own copy of it
+isolate_function_properties_leave.velt:10:1: `listBooks` is declared here
+isolate_function_properties_leave.velt:37:7: `….… = …` changes `listBooks`, or a value it holds, here, in code that runs on every worker
+isolate_function_properties_leave.velt:28:16: the handler is installed on the workers here

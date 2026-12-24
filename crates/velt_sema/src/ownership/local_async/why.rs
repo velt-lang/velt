@@ -20,6 +20,10 @@ pub(super) enum Boundary {
     Channel,
     /// A value that settles a promise, which another task may await.
     Settle,
+    /// Installed on the workers (`Intrinsic::WorkerInstall`, #5224): each worker runs its own copy,
+    /// made once. Not a crossing for the heap-by-type part (`Propagation::root`): what the value
+    /// reaches is copied with it, not shared with another thread.
+    Install,
 }
 
 /// Why a value crosses: the boundary, where (in the program when the boundary is in a library, std
@@ -68,12 +72,13 @@ impl Why {
     }
 
     /// Is the value handed to another task, which runs a sync closure held in it on a copy of what
-    /// it captured, so that a change the closure makes is refused: sent on a channel, or run by a
-    /// library's spawn? What a `Mutex` holds, a value the program spawns and one that settles a
+    /// it captured, so that a change the closure makes is refused: sent on a channel, run by a
+    /// library's spawn, or installed on the workers? What a `Mutex` holds, a value the program spawns and one that settles a
     /// promise say nothing against such a closure, so none of them may stand for a channel the
     /// value reaches too (#6125); `shared` has a walk of its own (`Propagation::shared`).
     pub(super) fn hands_over(&self) -> bool {
-        self.boundary == Boundary::Channel || self.in_library && self.boundary == Boundary::Spawn
+        matches!(self.boundary, Boundary::Channel | Boundary::Install)
+            || self.in_library && self.boundary == Boundary::Spawn
     }
 
     /// Does `self` tell more of a node that crosses for `old`: it hands the value over, `old`
@@ -199,5 +204,6 @@ crate::units::codec::enums! {
         2 => Mutex,
         3 => Channel,
         4 => Settle,
+        5 => Install,
     }
 }

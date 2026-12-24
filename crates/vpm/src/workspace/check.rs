@@ -102,6 +102,7 @@ pub(super) fn members(ws: &Workspace, report: &mut Report) {
         for (set, field) in [
             (m.manifest.toolchain.is_some(), "velt"),
             (m.manifest.registry.is_some(), "registry"),
+            (!m.manifest.registries.is_empty(), "registries"),
         ] {
             if !set {
                 continue;
