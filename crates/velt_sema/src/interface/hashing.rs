@@ -228,6 +228,10 @@ impl<'p> Hashing<'p> {
         let shape = p.fn_shapes.get(span);
         let shape = shape.map(|sh| (&sh.name, sh.length, self.opt_name(sh.wraps)));
         shape.hash(&mut s);
+        let defaults = (p.arrow_defaults.iter()).filter(|(at, ..)| at == span);
+        for (_, i, e) in defaults {
+            (i, self.name(*e)).hash(&mut s);
+        }
         s.finish()
     }
 

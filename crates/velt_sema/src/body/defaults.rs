@@ -397,12 +397,29 @@ pub(crate) fn undefined_test(x: ast::Expr, span: velt_common::Span) -> ast::Expr
     })
 }
 
-/// The type of an arrow parameter written with only a default (`(digits = 2) => …`), as TS
-/// infers it.
-pub(crate) fn default_type(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId {
+/// The type of an arrow parameter written with only a default (`(digits = 2) => …`), for its
+/// callers: the `T` TypeScript infers, and they place the default (`arrow_defaults`; a call through
+/// `any`, `any_defaults::arrows`). A default that throws is applied by the arrow itself, whose
+/// errors its type names: its type is `T | undefined`, as the parser makes the type of one written
+/// `digits: T = 2` (`check_param_defaults`). A `T` that holds a `null` or an `undefined`, or is
+/// dynamic, stays.
+pub(crate) fn untyped_param(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId {
     let mut fcx = detached(cx, module, &[]);
     let h = fcx.expr(e, None, Want::Move);
-    fcx.widen_value(h).ty
+    let t = fcx.widen_value(h).ty;
+    let srcs = std::mem::take(&mut fcx.f.uncaught);
+    let plain = cx.dynamic(t).is_none()
+        && cx.ty.nothing_of(t).is_none()
+        && !cx.ty.is_bottom(t)
+        && !cx.ty.has_error(t);
+    let throws = plain && !srcs.is_empty() && {
+        let t = crate::throws::srcs_now(cx, &srcs);
+        t.is_some_and(|t| !cx.ty.is_bottom(t))
+    };
+    match throws && !is_undefined(e) {
+        true => cx.ty.option_of(t, crate::hir::Nothing::Undefined),
+        false => t,
+    }
 }
 
 pub(super) fn iface_defaults(cx: &mut Ctx, from: u32) {
