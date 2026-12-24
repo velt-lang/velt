@@ -208,6 +208,8 @@ impl<'m> Ctx<'m> {
             fn_sites: Default::default(),
             collected_defs: 0,
             iface_generators: vec![],
+            unless_converts: None,
+            converted_results: vec![],
             promise_forwarders: vec![],
             nested: vec![],
             nested_locals: FxHashMap::default(),
