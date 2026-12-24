@@ -1,10 +1,19 @@
-//! The key order (`crate::key_order`, #1593) the generators' model gives a type.
+//! The key order (`crate::key_order`, #1593) the generators' model gives a type, and whether its
+//! objects may have keys it lacks (`crate::extra_keys`, #5360).
 
 use super::model::Builder;
 use crate::ctx::Ctx;
+use crate::extra_keys::twin_of;
 use crate::hir::{AdtKind, DefId};
 
 impl Builder {
+    /// May an object of type `d` have keys the type lacks, of `d` or what `readonly::erase` makes
+    /// it?
+    pub(super) fn keeps_keys(&mut self, cx: &mut Ctx, d: DefId) -> bool {
+        let keepers = (self.keepers).get_or_insert_with(|| crate::body::lazy_std::live_keepers(cx));
+        keepers.contains(&d) || twin_of(cx, d).is_some_and(|t| keepers.contains(&t))
+    }
+
     /// The order the keys of struct or object type `d` are listed in, as lowering lists them
     /// (`ModelType::key_order`): the program's literals' orders, merged for the type `d` is
     /// erased to (velt_sema `readonly`), whose fields are `d`'s by name.
@@ -13,12 +22,7 @@ impl Builder {
         if cx.key_orders.is_empty() && cx.adt(d).is_none_or(|a| a.kind != AdtKind::Class) {
             return (vec![], false);
         }
-        // The twin `readonly::erase` gives `d`, also one holding read-only arrays.
-        let twin_of = |x: DefId| {
-            let t = cx.readonly_twins.get(&x).map(|t| t.0);
-            let t = t.map(|t| cx.array_twins.get(&t).copied().unwrap_or(t));
-            t.or_else(|| cx.array_twins.get(&x).copied())
-        };
+        let twin_of = |x: DefId| twin_of(cx, x);
         let n = cx.key_orders.len() + cx.anon.len();
         if self.key_orders.as_ref().is_none_or(|(m, _)| *m != n) {
             let mut entries = crate::alike_orders::model_orders(cx, twin_of);
