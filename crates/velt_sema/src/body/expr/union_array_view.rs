@@ -98,7 +98,7 @@ impl FnCx<'_, '_> {
         // Each member's length is a number in user code, as a single array's is (`numbers`).
         let (usize, f64_) = (self.cx.ty.usize, self.cx.ty.f64);
         if self.unnamed_with_text(&obj) {
-            return Ok(self.held_union(obj, span, |s, o| s.array_union_length(o, span)));
+            return Ok(self.read_held_union(obj, span, |s, o| s.array_union_length(o, span)));
         }
         self.per_member_array(obj, f64_, span, &mut |s, arr| {
             if arr.ty == s.cx.ty.str_ {
@@ -165,7 +165,9 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
         if want != Want::BorrowMut && self.unnamed_with_text(&obj) {
-            return Ok(self.held_union(obj, span, |s, o| s.held_union_index(o, index, true, span)));
+            return Ok(
+                self.read_held_union(obj, span, |s, o| s.held_union_index(o, index, true, span))
+            );
         }
         if want == Want::BorrowMut {
             return Err(obj);
@@ -214,7 +216,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `read` of `obj` held in a hidden local.
-    fn held_union(
+    fn read_held_union(
         &mut self,
         obj: hir::Expr,
         span: Span,
