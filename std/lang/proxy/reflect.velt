@@ -3,7 +3,7 @@
 
 import { ArrayMethod, proxyArrayMethod } from "velt/lang/proxy/array";
 import { inheritedMethod } from "velt/lang/proxy/inherited";
-import { anyTrySet, stdUsed } from "velt/lang/intrinsics";
+import { anyTrySet, share } from "velt/lang/intrinsics";
 import { cutHoles, forgetHole, recordHole } from "velt/lang/proxy/holes";
 import { anyDeletePlain, keySpellsSymbol } from "velt/lang/hooks/any_object";
 import {
@@ -50,7 +50,8 @@ export class Reflect {
       if (mayHaveAccessor(target, key, false) && receiver !== target) {
         const getter = accessorOf(target, key, false);
         if (typeof getter === "function") {
-          return getter(receiver);
+          // (Shared here: given away, it would be shared for every read.)
+          return getter(share(receiver));
         }
       }
     }
@@ -102,7 +103,7 @@ export class Reflect {
       if (mayHaveAccessor(target, key, true) && receiver !== target) {
         const setter = accessorOf(target, key, true);
         if (typeof setter === "function") {
-          setter(receiver, value);
+          setter(share(receiver), value);
           return true;
         }
       }
