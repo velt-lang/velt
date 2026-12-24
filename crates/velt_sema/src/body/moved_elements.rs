@@ -9,8 +9,9 @@
 //!   another name of the array (`const row = m[0]; row.shift()`) or in a closure. In a function
 //!   that moves any array's elements, `const v = xs[0]` holds the element as it is, a checked copy
 //!   (`checked_copies`) that anything but a log or a template reads as what the test left.
-//! - So does one in a function that hands the array, or an object that holds it, to code of the
-//!   program (`drop(xs)`, `this.advance()`, #6099): what that code does isn't asked.
+//! - So does one where the array, or an object that holds it, is handed to code of the program
+//!   (`drop(xs)`, `this.advance()`, #6099) between the test and the copy: what that code does isn't
+//!   asked.
 
 use velt_common::Span;
 use velt_syntax::{ast, visit};
@@ -83,8 +84,10 @@ pub(crate) struct Given {
 #[derive(Default)]
 pub(crate) struct Handed {
     given: Vec<Given>,
-    /// The code that may run again, or before what is written above it: loops and declared functions.
-    again: Vec<Span>,
+    /// The loops, whose calls run again before what is written above them.
+    loops: Vec<Span>,
+    /// The functions in it, whose calls run when they are called.
+    fns: Vec<Span>,
 }
 
 /// Finds the variables and field paths given to calls: as an argument, in a literal there, or as
@@ -99,7 +102,7 @@ struct HandedOver<'c, 'a> {
 
 impl<'a> visit::Visit<'a> for HandedOver<'_, 'a> {
     fn function(&mut self, _: &'a ast::FnSig, body: &'a ast::Block) {
-        self.found.again.push(body.span);
+        self.found.fns.push(body.span);
     }
 
     fn stmt(&mut self, s: &'a ast::Stmt) {
@@ -108,7 +111,7 @@ impl<'a> visit::Visit<'a> for HandedOver<'_, 'a> {
             s.kind,
             S::While { .. } | S::DoWhile { .. } | S::For { .. } | S::ForOf { .. }
         ) {
-            self.found.again.push(s.span);
+            self.found.loops.push(s.span);
         }
     }
 
@@ -122,6 +125,7 @@ impl<'a> visit::Visit<'a> for HandedOver<'_, 'a> {
                 args.iter().for_each(|a| self.given(a));
             }
             ast::ExprKind::New { args, .. } => args.iter().for_each(|a| self.given(a)),
+            ast::ExprKind::Arrow { .. } => self.found.fns.push(e.span),
             _ => {}
         }
     }
@@ -141,6 +145,14 @@ impl HandedOver<'_, '_> {
             E::Cond { then, els, .. } => {
                 self.given(then);
                 self.given(els);
+            }
+            E::Binary {
+                op: ast::BinaryOp::Nullish | ast::BinaryOp::Or,
+                lhs,
+                rhs,
+            } => {
+                self.given(lhs);
+                self.given(rhs);
             }
             E::Array(xs) => xs.iter().for_each(|x| self.given(x)),
             E::Object(props) => {
@@ -165,8 +177,8 @@ fn path_of(e: &ast::Expr) -> Option<Vec<String>> {
     use ast::ExprKind as E;
     match &e.kind {
         E::Ident(id) => Some(vec![id.name.clone()]),
-        E::This => Some(vec!["this".to_string()]),
-        E::Paren(x) | E::NonNull(x) => path_of(x),
+        E::This | E::Super => Some(vec!["this".to_string()]),
+        E::Paren(x) | E::NonNull(x) | E::Cast { expr: x, .. } => path_of(x),
         _ => {
             let (object, prop) = super::expr::member::member_view(e)?;
             let mut path = path_of(object)?;
@@ -222,12 +234,21 @@ impl FnCx<'_, '_> {
         let Some((root, path)) = self.token_path(l).filter(|(_, p)| has_element(p)) else {
             return false;
         };
-        self.moves_elements() || self.is_handed_over(root, path, read)
+        self.moves_elements() || self.is_handed_over(root, path, (self.tested_at(l), read.lo))
+    }
+
+    /// Where the test was that narrowed element token `l` here (0: not known).
+    fn tested_at(&self, l: LocalId) -> u32 {
+        let mut scopes = self.f.scopes.iter().rev();
+        let at = scopes.find_map(|s| s.tested_at.iter().rev().find(|(x, _)| *x == l));
+        at.map_or(0, |(_, at)| *at)
     }
 
     /// Does the function being checked hand an array that `path` of variable `root` goes through to
-    /// code of the program, by itself or in an object that holds it, before the read at `read`?
-    fn is_handed_over(&self, root: LocalId, path: &[String], read: Span) -> bool {
+    /// code of the program, by itself or in an object that holds it, between the test at offset
+    /// `test` and the read at `read`? Also in a loop around the read that the test is not in, and in
+    /// a function made there, which may be called between them.
+    fn is_handed_over(&self, root: LocalId, path: &[String], (test, read): (u32, u32)) -> bool {
         let Some(root) = self.f.locals.get(root.0 as usize) else {
             // The token of a module variable, whose elements are read as they are already.
             return false;
@@ -252,7 +273,9 @@ impl FnCx<'_, '_> {
             *name == root.name
                 && held.starts_with(fields)
                 && !(g.inside && held.len() == fields.len())
-                && (g.at < read.lo || handed.again.iter().any(|s| has(s, g.at)))
+                && (test < g.at && g.at < read
+                    || (handed.loops.iter()).any(|s| has(s, g.at) && has(s, read) && !has(s, test))
+                    || handed.fns.iter().any(|s| has(s, g.at) && !has(s, test)))
         })
     }
 

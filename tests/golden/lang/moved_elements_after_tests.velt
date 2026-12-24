@@ -1,0 +1,100 @@
+// check: no leaks
+// Which calls may have moved a tested element: those between the test and the read, by whatever name
+// the array is given (#6099). A test right before the read needs no other. Same output as Node.
+function look(q: (string | null)[]): number {
+  return q.length;
+}
+
+function drop(q: (string | null)[]): void {
+  q.shift();
+}
+
+class Base {
+  items: (string | null)[] = ["a", null];
+  adv(): void {
+    this.items.shift();
+  }
+}
+
+class Sub extends Base {
+  go(): void {
+    if (this.items[0] !== null) {
+      super.adv();
+      const v = this.items[0];
+      console.log(v);
+    }
+  }
+}
+
+new Sub().go();
+const g = (xs: (string | null)[]): void => {
+  if (xs[0] !== null) {
+    drop(xs);
+    const v = xs[0];
+    const o = { v };
+    const p: typeof o = { v: "zz" };
+    console.log(p.v.length);
+  }
+};
+try {
+  g(["a", "b"]);
+} catch (e) {
+  console.log("stop");
+}
+const h = (xs: (string | null)[]): void => {
+  if (xs[0] !== null) {
+    drop(xs as (string | null)[]);
+    const v = xs[0];
+    console.log(v);
+  }
+};
+h(["a", null]);
+const k = (xs: (string | null)[], ys?: (string | null)[]): void => {
+  if (xs[0] !== null) {
+    drop(ys ?? xs);
+    const v = xs[0];
+    console.log(v);
+  }
+};
+k(["a", null]);
+const mv = (xs: (string | null)[]): void => {
+  const m = () => drop(xs);
+  if (xs[0] !== null) {
+    m();
+    const v = xs[0];
+    console.log(v);
+  }
+};
+mv(["a", null]);
+const early = (xs: (string | null)[]): void => {
+  if (xs[0] === null) {
+    return;
+  }
+  drop(xs);
+  const v = xs[0];
+  console.log(v);
+};
+early(["a", null]);
+const again = (xs: (string | null)[]): void => {
+  if (xs[0] !== null) {
+    drop(xs);
+    if (xs[0] !== null) {
+      console.log("in");
+    }
+    const v = xs[0];
+    console.log(v);
+  }
+};
+again(["a", null, "c"]);
+const sum = (xs: (string | null)[]): number => {
+  let t = 0;
+  for (let i = 0; i < 3; i++) {
+    if (xs[0] !== null) {
+      const p = xs[0];
+      t += p.length;
+    }
+    t += look(xs);
+  }
+  return t;
+};
+console.log(sum(["ab", null]));

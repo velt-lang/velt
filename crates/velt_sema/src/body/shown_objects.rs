@@ -27,6 +27,13 @@ impl Uses<'_> {
 }
 
 impl<'a> visit::Visit<'a> for Uses<'_> {
+    /// `typeof o` in a type, which then has the type of what `o` holds.
+    fn ty(&mut self, t: &'a ast::TypeExpr) {
+        if let ast::TypeExprKind::Query(path) = &t.kind {
+            self.all += usize::from(path.first().is_some_and(|p| p.name == self.name));
+        }
+    }
+
     fn expr(&mut self, e: &'a ast::Expr) {
         use ast::ExprKind as E;
         // A literal around the declaration is no use.
