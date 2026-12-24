@@ -253,6 +253,7 @@ mod mixed_array;
 mod names;
 mod namespaces;
 mod narrowing_casts;
+mod nested_member;
 mod never_fns;
 mod never_null;
 mod never_operand;
