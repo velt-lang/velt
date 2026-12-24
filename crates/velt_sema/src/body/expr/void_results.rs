@@ -31,6 +31,9 @@ impl FnCx<'_, '_> {
         if self.missing_fits(&h, exp) {
             return self.missing_as(h, exp);
         }
+        if exp == self.cx.ty.unit && h.ty == self.cx.ty.undefined() {
+            return Ok(self.undefined_as_void(h));
+        }
         if h.ty != self.cx.ty.unit || !self.undefined_result(exp) {
             return Err(h);
         }

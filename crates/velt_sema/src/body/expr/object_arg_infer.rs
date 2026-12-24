@@ -19,12 +19,13 @@ use crate::hir::{TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Candidates for `slots` from object literal `arg` where `pat` (an interface over the call's
-    /// type parameters, or one or nothing) is expected.
+    /// type parameters, or one or nothing) is expected. `context`: the slots the call's expected
+    /// result gives.
     pub(super) fn infer_from_object_members(
         &mut self,
         arg: &ast::Expr,
         pat: TyId,
-        slots: &mut [Option<TyId>],
+        (slots, context): (&mut [Option<TyId>], &[Option<TyId>]),
     ) {
         let ast::ExprKind::Object(props) = &arg.kind else {
             return;
@@ -56,40 +57,34 @@ impl FnCx<'_, '_> {
         sargs.push(self.cx.ty.error);
         self.infer_from_field_values(props, &fields, &sargs, slots);
         for prop in props {
-            let named;
+            let shorthand;
             let (key, value) = match prop {
                 ast::ObjectProp::KeyValue(key, value) => (key, value),
                 // `{ handler }`: the function of that name.
                 ast::ObjectProp::Shorthand(name) => {
-                    named = ast::Expr {
-                        id: ast::NodeId(u32::MAX),
-                        kind: ast::ExprKind::Ident(name.clone()),
-                        span: name.span,
-                    };
-                    (name, &named)
+                    shorthand = named(name);
+                    (name, &shorthand)
                 }
                 _ => continue,
             };
-            let takes = match &value.kind {
+            // An arrow without parameters or a written result says nothing by what it takes, and
+            // its result is better typed by the call's context where that gives the slot
+            // (`const n: i32 = pick({ get: () => 1 })`).
+            let (takes, bare) = match &value.kind {
                 ast::ExprKind::Arrow {
                     type_params,
                     params,
                     ret: written_ret,
                     ..
                 } => {
-                    // An arrow without parameters or a written result says nothing by what it
-                    // takes, and its result is better typed by the call's context (`const n: i32 =
-                    // pick({ get: () => 1 })`).
-                    if !type_params.is_empty()
-                        || (params.is_empty() && written_ret.is_none())
-                        || params.iter().any(|p| p.ty.is_none() || p.rest)
-                    {
+                    if !type_params.is_empty() || params.iter().any(|p| p.ty.is_none() || p.rest) {
                         continue;
                     }
-                    Some(params.len())
+                    let bare = params.is_empty() && written_ret.is_none();
+                    (Some(params.len()), bare)
                 }
                 // A named function's type is its own.
-                ast::ExprKind::Ident(_) => None,
+                ast::ExprKind::Ident(_) => (None, false),
                 _ => continue,
             };
             let Some((_, ps, ret)) = methods.iter().find(|(n, ..)| *n == key.name) else {
@@ -124,6 +119,16 @@ impl FnCx<'_, '_> {
             let Some(have) = self.remembered_type(value) else {
                 continue;
             };
+            if bare {
+                let mut found = slots.to_vec();
+                self.cx.match_ty(want, have, &mut found);
+                for ((s, c), f) in slots.iter_mut().zip(context).zip(found) {
+                    if c.is_none() {
+                        *s = f;
+                    }
+                }
+                continue;
+            }
             self.cx.match_ty(want, have, slots);
             // A parameter of an interface or object type written as another object type: its
             // fields, by name.
@@ -229,7 +234,7 @@ impl FnCx<'_, '_> {
 
     /// How many parameters the function named `e` has; `None` when `e` is no function of one
     /// signature, or a generic one.
-    fn takes_of_named(&mut self, e: &ast::Expr) -> Option<usize> {
+    pub(super) fn takes_of_named(&mut self, e: &ast::Expr) -> Option<usize> {
         let t = self.remembered_type(e)?;
         match self.cx.ty.kind(t) {
             TyKind::FnPtr {
@@ -273,5 +278,14 @@ impl FnCx<'_, '_> {
                 self.cx.match_ty(wt, ht, slots);
             }
         }
+    }
+}
+
+/// The value of the shorthand property `{ name }`.
+pub(super) fn named(name: &ast::Ident) -> ast::Expr {
+    ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind: ast::ExprKind::Ident(name.clone()),
+        span: name.span,
     }
 }

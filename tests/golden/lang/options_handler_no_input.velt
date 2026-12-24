@@ -1,0 +1,38 @@
+// A handler that takes no input, given by name or without a result type, where the input's type
+// parameter is `void` by default (sigx's `serverFn({ handler: listBooks })`).
+interface HandlerArgs<S> {
+  input: S;
+}
+
+interface Options<S, R> {
+  handler(a: HandlerArgs<S>): R | Promise<R>;
+}
+
+function serverFn<S = void, R = unknown>(o: Options<S, R>): (i: S) => Promise<R> {
+  return async (i: S) => await o.handler({ input: i });
+}
+
+async function books(): Promise<string[]> {
+  return ["a"];
+}
+
+async function handler() {
+  return "short";
+}
+
+const list = serverFn({ handler: books });
+const short = serverFn({ handler });
+const five = serverFn({
+  handler: async () => {
+    if (list.length > 5) {
+      throw new Error("no");
+    }
+    return 5;
+  },
+});
+
+async function main() {
+  console.log(await list(), (await short()).length, (await five()) + 1);
+}
+
+void main();

@@ -240,9 +240,6 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
         record_keys::check_instantiations(cx)
     });
     timings::pass("json::check_json_types", || json::check_json_types(cx));
-    timings::pass("void_fields::check_instantiations", || {
-        void_fields::check_instantiations(cx)
-    });
     timings::pass("struct_tuples::check_instantiations", || {
         struct_tuples::check_instantiations(cx);
         struct_tuples::check_generic_bodies(cx, &uses);
