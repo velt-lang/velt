@@ -155,6 +155,18 @@ impl FnCx<'_, '_> {
             };
             let step = step && self.cx.ty.promise_payload(*m).is_none();
             let body = self.after_step(step, body, span);
+            // An `R` may hold a promise too (param_promise.rs).
+            let body = match self.promise_in_param(b, *m, span) {
+                Some(held) => {
+                    let m = *m;
+                    let mut awaited = |s: &mut Self, p| {
+                        let v = on_promise(s, p, m);
+                        s.beside_nothing(v, ret)
+                    };
+                    self.if_promise(held, &mut awaited, body, ret)
+                }
+                None => body,
+            };
             arms.push(hir::Arm {
                 pat,
                 guard: None,
@@ -169,7 +181,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `{ await Promise.resolve(); body }` where `step`.
-    fn after_step(&mut self, step: bool, body: hir::Expr, span: Span) -> hir::Expr {
+    pub(super) fn after_step(&mut self, step: bool, body: hir::Expr, span: Span) -> hir::Expr {
         if !step {
             return body;
         }

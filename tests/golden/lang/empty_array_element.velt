@@ -1,0 +1,44 @@
+// An element of an empty array literal is `undefined` where that is expected or tested, its index
+// evaluated (#6294).
+const a: any = [][0];
+const u: unknown = [][0];
+const n: number | undefined = [][0];
+const b: number | null | undefined = [][0];
+console.log(a, u, n, b);
+
+function result(): any {
+  return [][0];
+}
+const arrow = (): unknown => [][0];
+async function later(): Promise<any> {
+  return [][0];
+}
+function same(x: any): any {
+  return x;
+}
+function or7(x?: number): number {
+  return x ?? 7;
+}
+console.log(result(), arrow(), same([][0]), or7([][0]));
+
+const field: { x: any } = { x: [][0] };
+const list: any[] = [[][0], 1, [][2]];
+let v: any = 1;
+v = [][0];
+console.log(field, list, v, [][0] as any);
+
+const text: string = [][0] ?? "d";
+console.log(text.length, [][0] || "e", ![][0], [][0] ? 1 : 2);
+console.log([][0] === undefined, [][0] !== undefined, [][0] == null, typeof [][0]);
+
+let count = 0;
+const next = (): number => {
+  count += 1;
+  return count;
+};
+const last: any = [][next()];
+console.log(last, [][next()] ?? "none", [][next()] === undefined, count);
+
+later().then((x) => {
+  console.log(x);
+});

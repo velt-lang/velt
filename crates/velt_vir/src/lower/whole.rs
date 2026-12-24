@@ -131,6 +131,7 @@ questions! {
         added_keys: String,
         extra_keys: DefId,
         extra_sources: TyId,
+        any_rejecting: TyId,
         source_members: (DefId, ThisUse),
         symbol_members: (String, DefId),
         any_fn_views: DefId,
