@@ -4,6 +4,14 @@
 //! later one is known when the body has been checked: a `catch` that needed no more than that
 //! ([`FnCx::wants_returned`]) is noted there ([`FnCx::late_returned`]), and the body is checked
 //! again with it taking the error ([`decide`]).
+//!
+//! Where no other `return` has room for the value (`return { ok: false, error: e.name };` beside
+//! `return { ok: true, value };`), the `catch` takes the error as well when its `try` has something
+//! that raises it ([`Wanted::raises`]), and the result becomes the union TypeScript infers. Without
+//! the error the `catch`'s value was left out of it, or was in it with a `never`; a caller that
+//! counted on that is refused, as by TypeScript. `return e` gives the error object itself, which
+//! TypeScript has as `unknown`: the result stays what it is without it. A `try` that only reads members of typed values
+//! changes no result: its check fails only for a `null` a cast let in.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -19,11 +27,20 @@ pub(crate) struct LateReturns {
     /// Those that take the error, as the check before found.
     granted: FxHashSet<Span>,
     /// Those that return values of these types, which no `return` before them gives.
-    wanted: Vec<(Span, Vec<TyId>)>,
-    /// Those of `wanted` that another `return` gives the types of.
+    wanted: Vec<Wanted>,
+    /// Those of `wanted` that another `return` gives the types of, or that may give the result a
+    /// type of their own.
     found: Vec<Span>,
     /// One that takes the error returns a type no other `return` gives any more.
     broken: bool,
+}
+
+/// A `catch` at `at` that returns values of the types `tys`; `raises`: its `try` has something that
+/// raises a `TypeError` itself (an operation on an `any`, a write to a frozen object).
+struct Wanted {
+    at: Span,
+    tys: Vec<TyId>,
+    raises: bool,
 }
 
 /// What is known of the bodies that are checked again.
@@ -63,11 +80,11 @@ impl FnCx<'_, '_> {
     /// Do the `return`s of the `catch` at `at`, which give values of the types `tys` that no
     /// `return` before it gives, leave the function's result as it is? Noted for the end of the
     /// body when that isn't known (not in std, whose check leaves nothing to check again).
-    pub(super) fn wants_returned(&mut self, at: Span, tys: Vec<TyId>) -> bool {
+    pub(super) fn wants_returned(&mut self, at: Span, tys: Vec<TyId>, raises: bool) -> bool {
         if self.cx.scopes[self.module].is_std {
             return false;
         }
-        self.late_returns.wanted.push((at, tys));
+        self.late_returns.wanted.push(Wanted { at, tys, raises });
         self.late_returns.granted.contains(&at)
     }
 
@@ -78,14 +95,18 @@ impl FnCx<'_, '_> {
             |s: Span, outer: Span| s.file == outer.file && outer.lo <= s.lo && s.hi <= outer.hi;
         let (mine, rest) = std::mem::take(&mut self.late_returns.wanted)
             .into_iter()
-            .partition(|(at, _)| within(*at, body));
+            .partition(|w: &Wanted| within(w.at, body));
         self.late_returns.wanted = rest;
-        let mine: Vec<(Span, Vec<TyId>)> = mine;
-        for (at, tys) in mine {
+        let mine: Vec<Wanted> = mine;
+        for Wanted { at, tys, raises } in mine {
             let others = values.iter().filter(|v| !within(v.span, at)).map(|v| v.ty);
             let others: Vec<TyId> = others.filter(|t| *t != self.cx.ty.never).collect();
             let any = |t: &TyId| self.cx.dynamic(*t) == Some(Dynamic::Any);
-            let given = others.iter().any(any)
+            // Without room for its value the result is the union with it, as TypeScript infers it.
+            // Not beside a function: `typeof` of that takes any name, of a union its members' only.
+            let function = |t: &TyId| matches!(self.cx.ty.kind(*t), TyKind::FnPtr { .. });
+            let given = raises && !others.iter().any(function)
+                || others.iter().any(any)
                 || (tys.iter()).all(|t| others.iter().any(|o| self.converts(*t, *o)));
             match (given, self.late_returns.granted.contains(&at)) {
                 (true, false) => self.late_returns.found.push(at),
@@ -110,6 +131,7 @@ impl Ctx<'_> {
                 TyKind::Array(e) | TyKind::Option(e, _) => stack.push(e),
                 TyKind::Tuple(es) => stack.extend(es),
                 TyKind::Adt(d, args) => {
+                    stack.extend(&args);
                     let fields = self.shape_fields(d, &args).unwrap_or_default();
                     stack.extend(fields.into_iter().map(|(_, t, _)| t));
                 }
