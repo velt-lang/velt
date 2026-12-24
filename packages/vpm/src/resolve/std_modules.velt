@@ -1,0 +1,58 @@
+// vpm (internal): the packages that the toolchain's standard library has taken over: std has a module
+// at the package's name, an `index.velt`, as its other files can't be imported by programs. A dependency on one from a registry is dropped, and std's module is what its
+// import gets; one with a source of its own can't be used (docs/internals/contracts/manifest.md "A
+// package std has taken over").
+
+import { join } from "velt/path";
+import { isFile } from "../files/kind";
+import { VpmError } from "../vpm_error";
+import { Named } from "./want";
+
+const PREFIX: string = "velt/";
+
+/** What std has, and the dependencies dropped for it. */
+export class StdModules {
+  /** The names dropped, each once. */
+  readonly dropped: Set<string> = new Set();
+  /** Those of them that a package of `own` depends on, which can be removed from it. */
+  readonly unused: Set<string> = new Set();
+  readonly #dir: string | null;
+  readonly #own: string[];
+
+  /**
+   * For the standard library in `dir`; null when it isn't known, and then nothing is dropped. `own` are
+   * the names of the package installed for, or the workspace's members.
+   */
+  constructor(dir: string | null, own: string[]) {
+    this.#dir = dir;
+    this.#own = own;
+  }
+
+  /** Whether std has a module at the package name `name`. */
+  has(name: string): bool {
+    const dir = this.#dir;
+    if (dir == null || !name.startsWith(PREFIX)) {
+      return false;
+    }
+    return isFile(join(join(dir, name.slice(PREFIX.length as i64)), "index.velt"));
+  }
+
+  /** `dependencies`, which `by` wrote, without the ones std has. */
+  without(dependencies: Named[], by: string): Named[] throws VpmError {
+    return dependencies.filter((d: Named): bool throws VpmError => {
+      if (!this.has(d.name)) {
+        return true;
+      }
+      if (d.want.kind != "registry") {
+        throw new VpmError(
+          `dependency \`${d.name}\` of \`${by}\` is part of the standard library in this version of velt, so its own source can't be used: remove the dependency, or give the package another name`,
+        );
+      }
+      this.dropped.add(d.name);
+      if (this.#own.includes(by)) {
+        this.unused.add(d.name);
+      }
+      return false;
+    });
+  }
+}

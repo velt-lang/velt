@@ -26,6 +26,7 @@ import { inline, noInline } from "velt/lang/intrinsics";
 import * as jd from "./sched_join_dead";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
+import * as micro from "./sched_micro";
 import * as nd from "./sched_node";
 import * as nc from "./sched_node_catch";
 import * as t from "./sched_task";
@@ -35,6 +36,30 @@ import * as wp from "./sched_wake_pause";
 
 /** The waker of whoever awaits a node (sched_node.velt's head). */
 export const N_AWAITER: usize = 32;
+
+/**
+ * In a finished node's `N_CX`, which its state needs no more: the rest is the ticket of the entry
+ * its finish queued for its awaiter (`reactsAt`). No address has this bit.
+ */
+export const REACTS: usize = 1 << 63;
+
+/** Finished node `n`'s awaiter, on its task, has its reaction queued as the entry `ticket`. */
+@inline("always")
+export function reactsAt(n: usize, ticket: u64): void {
+  m.st(n + nd.N_CX, (ticket as usize) | REACTS);
+}
+
+/**
+ * Did the reaction of finished node `n` (`reactsAt`) run, for its awaiter polling it with `cx`? An
+ * awaiter of several promises (`await Promise.all([a, b])`, compiled in place) is polled at the
+ * first one's too: this one is pending until its own, as in Node, and that entry wakes `cx`.
+ */
+@noInline
+export function reactionRan(n: usize, cx: usize): bool {
+  const w = m.ld(cx + 8);
+  const k = t.exec() === 0 ? 0 : wk.taskOf(w);
+  return k === 0 || micro.reached(k, (m.ld(n + nd.N_CX) & ~REACTS) as u64, w);
+}
 
 /**
  * The owner waits for node `n`: its waker is woken when `n` finishes. The finish may run on

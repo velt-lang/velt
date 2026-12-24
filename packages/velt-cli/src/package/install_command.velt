@@ -3,7 +3,7 @@
 import { ArgReader } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
 import { line, status } from "../terminal/style";
-import { compilerPath, toolchainInfo } from "../toolchain/compiler";
+import { compilerPath, stdDirectory, toolchainInfo } from "../toolchain/compiler";
 import { execSync } from "velt/process/child";
 import {
   addDependency,
@@ -112,7 +112,7 @@ function schemeOf(spec: string): string | null {
 /** The options of an install on this machine. */
 function options(locked: bool, update: bool): InstallOptions throws VpmError {
   const info = toolchainInfo();
-  return { locked, update, target: info.host, toolchain: info.version };
+  return { locked, update, target: info.host, toolchain: info.version, std: stdDirectory() };
 }
 
 /**

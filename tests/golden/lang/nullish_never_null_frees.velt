@@ -1,0 +1,67 @@
+// check: no leaks
+// `u ?? d` on a `u` that is never null gives `u` itself: a user that keeps it takes it over, one
+// that only reads it leaves it to the variable. Either way it is given back once.
+interface P {
+  a: string;
+}
+
+type V = P | undefined;
+
+const long = "a text that is long enough for the heap ";
+
+function second(m: Map<string, V>): boolean {
+  const v = m.get("k");
+  if (v === undefined) {
+    return true;
+  }
+  const first: V = v;
+  const u = first;
+  const w: V = u ?? { a: "other" };
+  return w === undefined;
+}
+
+function kept(n: number): string {
+  const u: P = { a: long + n };
+  const w = u ?? { a: "other" };
+  const x: P = { a: long + (n + 1) };
+  const list = [x ?? { a: "other" }];
+  const y: P = { a: long + (n + 2) };
+  const o = { p: y ?? { a: "other" } };
+  return [w.a, list[0].a, o.p.a].join("|");
+}
+
+function given(u: P): P {
+  return u ?? { a: "other" };
+}
+
+function read(xs: string[], n: number): number {
+  const s = long + n;
+  const fs = { f: () => s };
+  const u: P = { a: s + n };
+  const pair: [string, number] = [s + n, n];
+  let t = (xs ?? ["other"]).length + (s ?? "other").length + (u ?? { a: "other" }).a.length;
+  t += (pair ?? ["other", 1])[0].length;
+  if (xs ?? ["other"]) {
+    t += 1000;
+  }
+  if (fs.f ?? (() => "other")) {
+    t += 10000;
+  }
+  return t + xs.length;
+}
+
+function twice(n: number): string {
+  const u: P = { a: long + n };
+  const v: P = { a: long + (n + 1) };
+  const w = u ?? v ?? { a: "other" };
+  const again = u ?? v;
+  again.a += "!";
+  return w.a + (w === again) + v.a.length;
+}
+
+const m = new Map<string, V>([["k", { a: long + 1 }]]);
+console.log(second(m), second(m), m.size);
+console.log(kept(1));
+console.log(given({ a: long + 4 }).a);
+console.log(read([long + 5], 6));
+console.log(twice(7));

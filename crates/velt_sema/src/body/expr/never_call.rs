@@ -164,18 +164,22 @@ impl FnCx<'_, '_> {
     /// `type_level::instances` reduces at every instantiation (`Ctx::reduce_convert`), so a
     /// view whose call can't be made reaching it is refused there.
     fn never_call_requirement(&mut self, from: TyId, to: TyId, span: Span) {
+        self.requirement(vec![from, to], (from, to, span));
+    }
+
+    /// Records the requirement `TyOp::Convert` over `args` of the expression that `key` names
+    /// (`inst_sites::convert_site`), reported at its span.
+    pub(super) fn requirement(&mut self, args: Vec<TyId>, key: (TyId, TyId, Span)) {
+        let span = key.2;
         let site = self.cx.type_level.converts.len() as u32;
-        let op = self
-            .cx
-            .ty
-            .intern(TyKind::Op(TyOp::Convert(site), vec![from, to]));
+        let op = self.cx.ty.intern(TyKind::Op(TyOp::Convert(site), args));
         self.cx.type_level.op_sites.entry(op).or_insert(span);
         self.cx
             .type_level
             .op_modules
             .entry(op)
             .or_insert(self.module);
-        self.cx.type_level.converts.insert((from, to, span), op);
+        self.cx.type_level.converts.insert(key, op);
     }
 
     /// `h` converted to a dynamic type when its type holds a callable object type whose call
