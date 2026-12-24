@@ -81,7 +81,11 @@ A change to a parser keeps to three rules:
 | Streams opened and reset | CVE-2023-44487 | GOAWAY | `h2/limits` |
 | CONTINUATION frames without end | CVE-2023-45288 (Go), CVE-2024-27316 (Apache) | GOAWAY | `h2/protocol` |
 | Empty DATA frames | CVE-2019-9518 | GOAWAY | `h2/limits` |
-| Floods of PING, SETTINGS, PRIORITY; resets a client provokes; empty header names | CVE-2019-9512, CVE-2019-9513, CVE-2019-9514, CVE-2019-9515, CVE-2019-9516, CVE-2020-11080, CVE-2025-8671 | **Open**: not tested | |
+| Floods of PING and SETTINGS whose answers are not read | CVE-2019-9512, CVE-2019-9515 | nothing more is read while 1 MB waits, then `writeTimeout` | `h2/floods` |
+| Floods of PRIORITY | CVE-2019-9513 | ignored | `h2/floods` |
+| Resets a client provokes; empty header names | CVE-2019-9514, CVE-2025-8671, CVE-2019-9516 | GOAWAY | `h2/floods` |
+| SETTINGS with many entries | CVE-2020-11080 | a new window is applied once a frame | `h2/floods` |
+| Header blocks that decode to far more | CVE-2016-6581 (hpack) | 431 past 16 KiB decoded; the table has 4 KiB | `h2/floods` |
 
 ## WebSocket
 
