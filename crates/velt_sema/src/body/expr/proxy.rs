@@ -413,6 +413,8 @@ impl FnCx<'_, '_> {
 
     /// Does the program's own code construct a `Proxy` anywhere (`new Proxy(...)`)? Then a
     /// value of a class or object type may be a typed proxy, whose keys its traps list.
+    /// An object literal with accessors that stands where data is expected counts as one: it is a
+    /// view of its own object (`crate::object_view_demand::Views::literals`).
     pub(crate) fn constructs_proxies(&mut self) -> bool {
         if let Some(b) = self.cx.object_copies.makes_proxies {
             return b;
@@ -441,6 +443,10 @@ impl crate::ctx::Ctx<'_> {
             self.object_copies.makes_proxies = Some(false);
             return false;
         }
+        if self.object_impls.views.literals_taken {
+            self.object_copies.makes_proxies = Some(true);
+            return true;
+        }
         struct Find(bool);
         impl<'a> velt_syntax::visit::Visit<'a> for Find {
             fn expr(&mut self, e: &'a ast::Expr) {
@@ -464,7 +470,12 @@ impl FnCx<'_, '_> {
     /// Can a value of type `t` be a typed proxy (a class instance or an object, not a record)
     /// in a program that makes proxies?
     pub(crate) fn may_be_typed_proxy(&mut self, t: hir::TyId) -> bool {
-        let object = match self.cx.ty.kind(t) {
+        self.data_object(t) && self.program_makes_proxies()
+    }
+
+    /// Is `t` a class instance's type or an object type of fields (not a record)?
+    pub(super) fn data_object(&mut self, t: hir::TyId) -> bool {
+        match self.cx.ty.kind(t) {
             hir::TyKind::Adt(d, _) => {
                 let d = *d;
                 self.record_args(t).is_none()
@@ -475,8 +486,7 @@ impl FnCx<'_, '_> {
                     })
             }
             _ => false,
-        };
-        object && self.program_makes_proxies()
+        }
     }
 
     /// `Object.keys(x)` / `for (k in x)` of a class instance or an object `x` that may be a

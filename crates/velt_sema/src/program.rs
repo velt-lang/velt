@@ -241,6 +241,7 @@ fn build(
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
         cx.defs.absent_unread();
     }
+    cx.pair_literal_views();
     let type_names = readonly::erase(&mut cx, &mut generated);
     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
     cx.key_orders.extend(instances);
