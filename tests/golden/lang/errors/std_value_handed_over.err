@@ -1,0 +1,32 @@
+std_value_handed_over.velt:107:5: error: this function can be called on another thread, and it changes `n0`
+std_value_handed_over.velt:109:9: but it is stored in a `Record<string, (C0) => void>`, which is sent on a channel here
+std_value_handed_over.velt:113:5: error: this function can be called on another thread, and it changes `n1`
+std_value_handed_over.velt:115:9: but it is stored in a `Record<string, (C1) => void>`, which is sent on a channel here
+std_value_handed_over.velt:120:5: error: this function can be called on another thread, and it changes `n2`
+std_value_handed_over.velt:122:9: but it is stored in a `Record<string, Record<string, (C2) => void>>`, which is sent on a channel here
+std_value_handed_over.velt:127:5: error: this function can be called on another thread, and it changes `n3`
+std_value_handed_over.velt:129:9: but it is stored in a `Record<string, ((C3) => void)[]>`, which is sent on a channel here
+std_value_handed_over.velt:133:5: error: this function can be called on another thread, and it changes `n4`
+std_value_handed_over.velt:136:9: but it is stored in a `Record<string, (C4) => void>`, which is sent on a channel here
+std_value_handed_over.velt:141:5: error: this function can be called on another thread, and it changes `n5`
+std_value_handed_over.velt:143:9: but it is stored in a `((C5) => void)[]`, which is sent on a channel here
+std_value_handed_over.velt:147:5: error: this function can be called on another thread, and it changes `n6`
+std_value_handed_over.velt:149:9: but it is stored in a `((C6) => void)[]`, which is sent on a channel here
+std_value_handed_over.velt:153:5: error: this function can be called on another thread, and it changes `n7`
+std_value_handed_over.velt:155:9: but it is stored in a `((C7) => void)[]`, which is sent on a channel here
+std_value_handed_over.velt:159:5: error: this function can be called on another thread, and it changes `n8`
+std_value_handed_over.velt:162:9: but it is stored in a `((C8) => void)[]`, which is sent on a channel here
+std_value_handed_over.velt:167:5: error: this function can be called on another thread, and it changes `n9`
+std_value_handed_over.velt:170:9: but it is stored in a `((C9) => void)[]`, which is sent on a channel here
+std_value_handed_over.velt:174:5: error: this function can be called on another thread, and it changes `n10`
+std_value_handed_over.velt:177:9: but it is stored in a `[string, (C10) => void][]`, which is sent on a channel here
+std_value_handed_over.velt:181:5: error: this function can be called on another thread, and it changes `n11`
+std_value_handed_over.velt:183:9: but it is stored in a `Record<string, (C11) => void>`, which is sent on a channel here
+std_value_handed_over.velt:188:5: error: this function can be called on another thread, and it changes `n12`
+std_value_handed_over.velt:190:9: but it is stored in a `((C12) => void)[]`, which is sent on a channel here
+std_value_handed_over.velt:194:5: error: this function can be called on another thread, and it changes `n13`
+std_value_handed_over.velt:196:9: but it is stored in a `[(C13) => void, f64]`, which is sent on a channel here
+std_value_handed_over.velt:200:5: error: this function can be called on another thread, and it changes `n14`
+std_value_handed_over.velt:202:9: but it is stored in a `Map<string, (C14) => void>`, which is sent on a channel here
+std_value_handed_over.velt:206:5: error: this function can be called on another thread, and it changes `n15`
+std_value_handed_over.velt:208:9: but it is stored in a `{ f: (C15) => void }`, which is sent on a channel here
