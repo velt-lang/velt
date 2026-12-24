@@ -569,6 +569,10 @@ impl FnCx<'_, '_> {
                 Ok(g) => return g,
                 Err(back) => h = back,
             }
+            // One that differs in what it throws alone is taken (dynamic_same_fn.rs).
+            if !self.cx.has_type_params(exp) {
+                self.cx.note_fn_view(exp, self.module, span);
+            }
         }
         // A generator a function held as `any` returned (dynamic_generator.rs).
         let h = match self.dynamic_generator(h, exp) {

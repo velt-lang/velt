@@ -485,7 +485,7 @@ impl FnCx<'_, '_> {
     /// `{ const g = h; (a0, …) => g(a0, …) }` as a value of `exp`, the arrow made by `make`:
     /// `n` parameters (the last a rest one if `rest`), as many of them passed as `h` takes (a
     /// function value may take fewer parameters than its type gives).
-    fn forwarding(
+    pub(super) fn forwarding(
         &mut self,
         h: hir::Expr,
         exp: TyId,
