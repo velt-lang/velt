@@ -115,16 +115,19 @@ impl<'h> Cx<'h> {
     /// (velt_sema `anon.rs`), but instantiating a generic body happens here. The type of a shape
     /// is sema's concrete def of it when there is one, else the first one seen. A concrete def
     /// is one of the forms too: its fields may name a generic instance that has a concrete def
-    /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). The forms have the same
-    /// layout; this keeps them one type, so values flow between them unconverted.
+    /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). One layout: one type.
     pub(super) fn canon(&mut self, t: TyId) -> TyId {
+        super::record::answer("canon", t, || self.find_canon(t))
+    }
+
+    fn find_canon(&mut self, t: TyId) -> TyId {
         if let Some(c) = self.anon.memo.get(t) {
             return c;
         }
         if self.is_ph(t) {
             return t;
         }
-        let c = |cx: &mut Self, x: TyId| cx.canon(x);
+        let c = |cx: &mut Self, x: TyId| cx.find_canon(x);
         let k = match self.kind(t) {
             TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|&a| c(self, a)).collect()),
             TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|&a| c(self, a)).collect()),
@@ -135,7 +138,7 @@ impl<'h> Cx<'h> {
                     op
                 } else {
                     let r = self.reduce_op(op);
-                    self.canon(r)
+                    self.find_canon(r)
                 };
                 self.anon.memo.insert(t, out);
                 return out;
@@ -145,7 +148,10 @@ impl<'h> Cx<'h> {
             TyKind::Tuple(es) => TyKind::Tuple(es.iter().map(|&a| c(self, a)).collect()),
             TyKind::Option(e, n) => TyKind::Option(c(self, e), n),
             TyKind::Result(a, b) => TyKind::Result(c(self, a), c(self, b)),
-            TyKind::Promise(v, e) => TyKind::Promise(c(self, v), c(self, e)),
+            TyKind::Promise(v, e) => {
+                let (v, e) = (c(self, v), c(self, e));
+                self.promise_type(v, e)
+            }
             TyKind::Shared(e) => TyKind::Shared(c(self, e)),
             TyKind::Ptr(e) => TyKind::Ptr(c(self, e)),
             TyKind::FnPtr {
@@ -185,7 +191,7 @@ impl<'h> Cx<'h> {
                     .into_iter()
                     .map(|(n, ft, opt, presence)| {
                         let ft = self.subst_raw(ft, &args);
-                        (n, self.canon(ft), opt, presence)
+                        (n, self.find_canon(ft), opt, presence)
                     })
                     .collect();
                 out = match self.concrete_anon(&key) {
@@ -520,12 +526,6 @@ impl<'h> Cx<'h> {
             return (!empty).then_some(t);
         }
         Some(t)
-    }
-
-    /// What calling `f<targs>` (a sync function) throws, if anything.
-    pub(super) fn fn_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = f.throws.map(|e| self.subst(e, targs));
-        self.error_ty(t)
     }
 
     pub(super) fn is_unit(&mut self, t: TyId) -> bool {

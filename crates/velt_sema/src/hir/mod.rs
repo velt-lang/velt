@@ -255,9 +255,8 @@ pub struct Program {
     /// The prelude's `unknown` interface when `any_impl` is set: `Dyn(unknown, [])` is the
     /// other dynamic type (`Dyn(impls[any_impl].iface, [])` is `any`).
     pub unknown: Option<DefId>,
-    /// The prelude's `object` and `Function` interfaces when `any_impl` is set (issue #926):
-    /// `Dyn(object, [])` and `Dyn(Function, [])` are dynamic types too, with the same
-    /// representation and tables as `any`.
+    /// The prelude's `object` and `Function` when `any_impl` is set (issue #926): dynamic types
+    /// too (`Dyn(object, [])`), with the same representation and tables as `any`.
     pub object: Option<DefId>,
     pub function: Option<DefId>,
     /// The spans of the `super.m(args)` calls (hir_encodings.md "Classes"): each is a
@@ -338,13 +337,15 @@ pub struct Program {
     /// word, a nullable reference to std's `ExtraKeys` (std/lang/hooks/extra_keys.velt), which
     /// a conversion fills with the source's other keys and the `any` slots read. Additive.
     pub extra_keys: Vec<DefId>,
-    /// The object and record types the program holds as `any`, which objects of those types may be
-    /// converted from; empty when `extra_keys` is.
+    /// The object and record types held as `any`, which objects of those types may come from.
     pub extra_sources: Vec<TyId>,
-    /// The members of the program's own types that matter where an object keeps its source's
-    /// keys (velt_vir `extra_members.rs`): each accessor, with how it uses `this`, and each
-    /// method that does. Sorted; empty when `extra_keys` is.
+    /// Value types whose promises, whatever they reject with, are one type (a type parameter: all).
+    pub any_rejecting: Vec<TyId>,
+    /// The members of the program's own types that matter where an object keeps its source's keys
+    /// (velt_vir `extra_members.rs`): the accessors, and the methods using `this`. Sorted.
     pub source_members: Vec<(DefId, ThisUse)>,
+    /// The key names of members, each with the symbol constant naming it (with `record_fills`).
+    pub symbol_members: Vec<(String, DefId)>,
     /// The impls of `extend … implements I` blocks (by index into `impls`) with the bounds on
     /// their type parameters: such an impl fits a type only where they hold, and a type without
     /// an impl of its own (or a base class's) gets the most specific that fits (A over B when
