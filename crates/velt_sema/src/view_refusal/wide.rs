@@ -90,21 +90,37 @@ impl Ctx<'_> {
         Some(parts)
     }
 
+    /// [`Self::wide_fit`] of an object's optional field of type `have` where the view's isn't: the
+    /// objects of a literal's array have one type (`[{ t: "a", x: 1 }, { t: "b", y: 2 }]`), at which
+    /// each lacks what the others have. A read of one that is absent stops, as its conversion does.
+    pub(super) fn present_fit(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
+        if !self.undefined_option(have) || !self.view_writes(have) {
+            return None;
+        }
+        let core = self.view_core(have);
+        match self.one_type(core, want) {
+            true => Some(vec![]),
+            false => self.wide_fit(core, want),
+        }
+    }
+
     /// Where an array of type `have` is a view at `want`, an array of objects: the types of its
     /// elements, each a view as it is read (std/lang/hooks/array_view.velt). None for one without a
-    /// type of its own (`[]`, an `any[]`), whose elements are seen as what they are.
+    /// type of its own (`[]`, an `any[]`), whose elements are seen as what they are, also at an array
+    /// of anything else. Those of a union of object types are each a view at a member.
     fn element_parts(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
         let (&TyKind::Array(h), &TyKind::Array(w)) = (self.ty.kind(have), self.ty.kind(want))
         else {
             return None;
         };
         if matches!(self.ty.kind(h), TyKind::Never) || self.dynamic(h).is_some() {
-            // An array of anything holds each value a view of it at `number[]` is given.
-            let plain = self.dynamic(h).is_some() && self.only_primitives(w);
-            return (plain || self.array_of_objects(want)).then(Vec::new);
+            return Some(vec![]);
         }
         if let Some(parts) = self.element_parts(h, w) {
             return Some(parts);
+        }
+        if self.objects_only(w) && self.union_members(self.view_core(w)).is_some() {
+            return self.wide_fit(h, w);
         }
         match self.view_fit((h, false), (w, false))? {
             Fit::Checked(part) => part.map(|p| vec![p]),
@@ -131,7 +147,7 @@ impl Ctx<'_> {
 
     /// May an object of type `from` be one of object type `to`: has it each field that isn't
     /// optional?
-    fn may_be(&self, from: TyId, to: TyId) -> bool {
+    pub(super) fn may_be(&self, from: TyId, to: TyId) -> bool {
         match self.ty.kind(to) {
             TyKind::Adt(d, _) => (self.adt(*d)).is_some_and(|a| {
                 (a.fields.iter()).all(|f| f.optional || self.has_field(from, &f.name))
@@ -168,9 +184,8 @@ impl Ctx<'_> {
 
     /// Notes which of [`Self::told_targets`] the program looks at as a whole.
     pub(crate) fn note_looked(&mut self, seen: &[(TyId, Span, Seen)]) {
-        let mut looked = self.told_targets();
-        looked.retain(|&t| self.looked_at(t, seen));
-        self.object_impls.views.looked = looked;
+        let targets = self.told_targets();
+        self.object_impls.views.looked = self.looked_at(targets, seen);
     }
 
     /// Has object type `t`, or one within it, a field of a type that holds others: a union, a
@@ -217,8 +232,10 @@ impl Ctx<'_> {
         let mut is = |cx: &mut Ctx, mut x: TyId| {
             while let TyKind::Array(e) = *cx.ty.kind(x) {
                 x = cx.view_core(e);
-                if cx.view_object(x) && !out.contains(&x) {
-                    out.push(x);
+                for m in cx.union_members(x).unwrap_or_else(|| vec![x]) {
+                    if cx.view_object(m) && !out.contains(&m) {
+                        out.push(m);
+                    }
                 }
             }
             false
@@ -234,13 +251,19 @@ impl Ctx<'_> {
     }
 
     /// Is `t` an array of object types, or of such arrays?
-    fn array_of_objects(&self, t: TyId) -> bool {
+    fn array_of_objects(&mut self, t: TyId) -> bool {
         match *self.ty.kind(t) {
-            TyKind::Array(e) => {
-                let e = self.view_core(e);
-                self.view_object(e) || self.array_of_objects(e)
-            }
+            TyKind::Array(e) => self.objects_only(e) || self.array_of_objects(self.view_core(e)),
             _ => false,
+        }
+    }
+
+    /// Is `t` (or its payload) an object type, or a union of object types alone?
+    fn objects_only(&mut self, t: TyId) -> bool {
+        let core = self.view_core(t);
+        match self.union_members(core) {
+            Some(members) => members.into_iter().all(|m| self.view_object(m)),
+            None => self.view_object(core),
         }
     }
 

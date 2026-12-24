@@ -166,3 +166,38 @@ console.log(JSON.stringify(box.rows));
 const other: any = { list: [1, 2], pair: ["k", 1], rows: [{ m: 5, n: 5 }] };
 const o = other as { list: unknown[]; pair: [string, number]; rows: Row[] };
 console.log(o.list.length, o.pair[0], o.rows.map((r) => r.m));
+
+// Rows of a union of object types: each is seen as the member it is. The objects of one literal's
+// array have one type, at which each lacks what the others have.
+type A = { t: "a"; x: number };
+type B = { t: "b"; y: string };
+interface Mixed {
+  items: (A | B)[];
+  deep?: (A | B)[][];
+}
+
+function edit(k: Mixed): void {
+  for (const i of k.items) {
+    if (i.t === "a") {
+      i.x = 5;
+    } else {
+      i.y = "w";
+    }
+  }
+  k.items.reverse();
+  for (const row of k.deep ?? []) {
+    row.forEach((i) => {
+      if (i.t === "b") i.y += "!";
+    });
+  }
+}
+
+const mixed: any = {
+  items: [
+    { t: "a", x: 1, e: 0 },
+    { t: "b", y: "q", e: 0 },
+  ],
+  deep: [[{ t: "a", x: 1, e: 0 }], [{ t: "b", y: "z", e: 1 }]],
+};
+edit(mixed as Mixed);
+console.log(JSON.stringify(mixed), (mixed as Mixed).items[0] === mixed.items[0]);

@@ -145,6 +145,11 @@ pub(crate) fn run<'m>(
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
+            } else if cx.fills_stopped(&mut assumed.borrow_mut()) {
+                // A conversion of an object with more fields, which can't be a view and would lose
+                // a write as a copy: it stops, without the member slots only it needed.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: stopped fills", held, &seeds, last, &views);
             } else if never_made_grown(&mut cx, &mut assumed.borrow_mut()) {
                 // An interface an `in` took as never made was made (`crate::never_made`).
                 let last = rounds == FN_SITE_ROUNDS;

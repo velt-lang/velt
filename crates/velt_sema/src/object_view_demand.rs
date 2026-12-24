@@ -19,7 +19,7 @@ use velt_common::Span;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
-use crate::object_copies::{holds_by, related};
+use crate::object_copies::{holders::Holders, related};
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -37,6 +37,12 @@ pub(crate) struct Views {
     /// argument), each with the value's span: a view only where the program could tell the copy, and
     /// does nothing with the object that a view can't (`Ctx::given_pairs`, #5908).
     pub given: Vec<(TyId, Span)>,
+    /// The types that are the only reason for member slots (`FnCx::note_wider_fill`): one whose copy
+    /// the program could tell, and that can't be a view, is `stopped`, and the next round, with
+    /// `no_fills`, gives none for them, so that its conversion stops ([`Ctx::fills_stopped`]).
+    pub fills: Vec<TyId>,
+    pub stopped: bool,
+    pub no_fills: bool,
     /// The program's own code deletes a key through an `any` (`delete a.k`).
     pub deletes: bool,
     /// The program writes, through an `any`, a key known only at run time that isn't a number: one
@@ -130,7 +136,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, given, deletes, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, given, fills, stopped, no_fills, deletes, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -185,6 +191,7 @@ impl Ctx<'_> {
     /// (`Ctx::views_changed`).
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
+        self.object_impls.views.no_fills = assumed.no_fills;
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;
@@ -236,14 +243,17 @@ impl Ctx<'_> {
         for t in crate::element_flow::rows_targets(self) {
             self.rows_in(t, &mut seen, &mut elements);
         }
-        let mut out = vec![];
+        let (mut out, mut told) = (vec![], Holders::default());
         for t in elements {
             if self.declared_by_std(t) {
                 continue;
             }
+            let known = &mut told;
             for &s in sources {
-                let written = [t, s].into_iter().any(|x| self.holds_written(x, &writes));
-                if written {
+                if [t, s]
+                    .iter()
+                    .any(|&x| self.holds_written(x, &writes, known))
+                {
                     out.push((s, t));
                 }
             }
@@ -252,11 +262,16 @@ impl Ctx<'_> {
     }
 
     /// Does an object of type `t`, or one within it, have a field one of `writes` names, of an
-    /// object of its type, through an interface or through `any`?
-    pub(crate) fn holds_written(&mut self, t: TyId, writes: &[(Option<TyId>, String)]) -> bool {
+    /// object of its type, through an interface or through `any`? `told`: what is known of others.
+    pub(crate) fn holds_written(
+        &mut self,
+        t: TyId,
+        writes: &[(Option<TyId>, String)],
+        told: &mut Holders,
+    ) -> bool {
         let mut is =
             |cx: &mut Ctx, x: TyId| writes.iter().any(|(at, name)| cx.written_at(x, *at, name));
-        !writes.is_empty() && holds_by(self, t, &mut is, &mut FxHashSet::default())
+        !writes.is_empty() && told.holds(self, t, &mut is)
     }
 
     /// Does an object of type `x` itself have the field a write names: `name` (any when empty) of

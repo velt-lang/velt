@@ -185,3 +185,50 @@ const other = {
 };
 const o = other;
 console.log(o.list.length, o.pair[0], o.rows.map((r)=>r.m));
+function edit(k) {
+    for (const i of k.items){
+        if (i.t === "a") {
+            i.x = 5;
+        } else {
+            i.y = "w";
+        }
+    }
+    k.items.reverse();
+    for (const row of k.deep ?? []){
+        row.forEach((i)=>{
+            if (i.t === "b") i.y += "!";
+        });
+    }
+}
+const mixed = {
+    items: [
+        {
+            t: "a",
+            x: 1,
+            e: 0
+        },
+        {
+            t: "b",
+            y: "q",
+            e: 0
+        }
+    ],
+    deep: [
+        [
+            {
+                t: "a",
+                x: 1,
+                e: 0
+            }
+        ],
+        [
+            {
+                t: "b",
+                y: "z",
+                e: 1
+            }
+        ]
+    ]
+};
+edit(mixed);
+console.log(JSON.stringify(mixed), mixed.items[0] === mixed.items[0]);

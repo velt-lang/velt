@@ -133,3 +133,10 @@ function change(i: Item): void {
 
 change(item);
 console.log(item, list);
+
+const open: any = { list: [1, 2] as any[], mixed: [1, "x"] as any[], n: 1 };
+const typed: { list: number[]; mixed: (number | string)[]; n: number } = open;
+typed.n = 9;
+typed.list.push(3);
+typed.mixed[0] = "y";
+console.log(JSON.stringify(open));
