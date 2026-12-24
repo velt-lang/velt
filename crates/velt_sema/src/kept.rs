@@ -450,20 +450,20 @@ impl KeptCheck {
         edited: &[(String, String)],
         opts: crate::CheckOptions,
     ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
-        struct Shared<'a>(&'a Ctx<'static>, &'a [SourceModule]);
+        struct Shared<'a>(&'a Ctx<'static>, &'a [SourceModule], &'a Ctx<'static>);
         // SAFETY: as in `reload_unchanged`; the edited modules are only read.
         unsafe impl Sync for Shared<'_> {}
         impl<'a> Shared<'a> {
-            fn get(&self) -> (&Ctx<'static>, &'a [SourceModule]) {
-                (self.0, self.1)
+            fn get(&self) -> (&Ctx<'static>, &'a [SourceModule], &Ctx<'static>) {
+                (self.0, self.1, self.2)
             }
         }
         let Some(before) = self.owned.before.as_deref() else {
             return Err("no context kept from before the passes".into());
         };
-        let shared = Shared(before, modules);
+        let shared = Shared(before, modules, self.cx());
         crate::generating::on_sema_thread(|_| {
-            let (kept, modules) = shared.get();
+            let (kept, modules, final_cx) = shared.get();
             let mut cx: Ctx<'static> = kept.clone();
             // Every edited function is found in the old modules before any is swapped.
             let mut defs = vec![];
@@ -523,6 +523,13 @@ impl KeptCheck {
                 // SAFETY: as for the module above.
                 .map(|&(d, _, _, decl)| (d, unsafe { &*(decl as *const _) }))
                 .collect();
+            if std::env::var_os("VELT_WARM_UNIT").is_some() {
+                crate::timings::start();
+                let whole = crate::timings::pass("unit: clone", || final_cx.clone());
+                let r = crate::kept_unit::try_unit(whole, kept, &decls);
+                eprintln!("unit: {r:?}");
+                crate::timings::finish();
+            }
             let from = check_again(&mut cx, &ids, |cx, def| {
                 if let Some(&(_, decl)) = decls.iter().find(|(d, _)| *d == def) {
                     cx.fn_info_mut(def)
