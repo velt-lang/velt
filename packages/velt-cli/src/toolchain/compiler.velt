@@ -17,6 +17,8 @@ export type ToolchainInfo = {
   releaseTag: string;
   /** The machine's target triple. */
   host: string;
+  /** The directory of its standard library, or "" when it has none. */
+  std: string;
 };
 
 /** The compiler's path. */
@@ -54,6 +56,12 @@ export function toolchainInfo(): ToolchainInfo throws VpmError {
   }
   known.push(info);
   return info;
+}
+
+/** The directory of this toolchain's standard library, or undefined when it has none. */
+export function stdDirectory(): string | undefined throws VpmError {
+  const { std } = toolchainInfo();
+  return std == "" ? undefined : fromHost(std);
 }
 
 /** What `veltc <args>` prints on stdout. */

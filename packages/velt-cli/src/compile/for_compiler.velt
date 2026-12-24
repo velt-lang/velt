@@ -6,7 +6,7 @@ import { ArgReader } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
 import { currentPackage } from "../package/current";
 import { locatedMistake } from "../package/refused_manifest";
-import { toolchainInfo } from "../toolchain/compiler";
+import { stdDirectory, toolchainInfo } from "../toolchain/compiler";
 import { searchJson } from "registry-core";
 import {
   HttpLimits,
@@ -93,7 +93,8 @@ async function recordInstall(args: string[]): Promise<void> throws UsageError | 
   const root = currentPackage();
   const loc = Locations.fromEnv();
   const toolchain = toolchainInfo().version;
-  const how: InstallOptions = { locked, update: false, target, toolchain };
+  const std = stdDirectory();
+  const how: InstallOptions = { locked, update: false, target, toolchain, std };
   // Its warnings are in the record: the compiler gives them on every build.
   writeRecord(root, await install(root, loc, how), loc, how);
 }

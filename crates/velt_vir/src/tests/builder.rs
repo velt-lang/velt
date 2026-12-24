@@ -588,7 +588,9 @@ impl PB {
             added_keys: Default::default(),
             extra_keys: Default::default(),
             extra_sources: Default::default(),
+            any_rejecting: Default::default(),
             source_members: Default::default(),
+            symbol_members: Default::default(),
         }
     }
 }
