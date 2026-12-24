@@ -1,7 +1,8 @@
 // velt/lang/hooks (tests): the turn's work first (sched_turn_order.velt `oldFirst`, #4244), run by
 // `velt test std/`. While a decision waits with an unclaimed rejection listed, a worker's pop takes
 // a task marked as the turn's work (`TURN`) ahead of the tasks no turn queued: from the slot, then
-// the input queue, then the second, each looked at `SCAN` (64) deep. Hand-made blocks pin the
+// the input queue, then the second, each looked at `SCAN` (64) deep; a pass over the second queue
+// under way comes before them all. Hand-made blocks pin the
 // order down exactly, which a program can't: there it depends on when the OS runs each thread.
 import { describe, expect, it } from "velt/test";
 import * as m from "velt/lang/hooks/sched_mem";
@@ -110,6 +111,39 @@ describe("the turn's work first", () => {
     expect(m.ld(e + t.E_NEXT)).toBe(0);
     expect(oldFirst(e, 1) === ks[1]).toBe(true);
     m.release(s, TASK);
+    free(e, ks);
+  });
+
+  it("takes the turn's work of a pass under way first, and counts it (#5733)", () => {
+    // As after a long poll that spawned a task while another worker woke three, all the turn's.
+    const [e, ks] = worker(3, 3, [0, 1, 2, 4, 5]);
+    const s = task(true);
+    m.st(e + t.E_NEXT, s);
+    m.st(e + t.E_FAIR_LEFT, 2);
+    expect(oldFirst(e, 1) === ks[4]).toBe(true);
+    expect(m.ld(e + t.E_FAIR_LEFT)).toBe(1);
+    expect(m.ld(e + t.E_RLEN)).toBe(2);
+    // The pass reaches only the task ahead, no turn's work: the slot and the input are next, and
+    // the task queued behind the pass comes last.
+    expect(oldFirst(e, 1) === s).toBe(true);
+    for (const i of [0, 1, 2, 5]) {
+      expect(oldFirst(e, 1) === ks[i]).toBe(true);
+    }
+    expect(oldFirst(e, 1)).toBe(0);
+    expect(m.ld(e + t.E_FAIR_LEFT)).toBe(1);
+    expect(order(e, t.E_HEAD, ks)).toEqual([3]);
+    m.release(s, TASK);
+    free(e, ks);
+  });
+
+  it("starts the next pass's wait when it takes the last task of one", () => {
+    const [e, ks] = worker(1, 2, [0, 1, 2]);
+    m.st(e + t.E_NOW, 5);
+    m.st(e + t.E_FAIR_LEFT, 1);
+    expect(oldFirst(e, 1) === ks[1]).toBe(true);
+    expect(m.ld(e + t.E_FAIR_LEFT)).toBe(0);
+    expect(m.ld(e + t.E_FAIR_DUE)).toBe(10000005);
+    expect(oldFirst(e, 1) === ks[0]).toBe(true);
     free(e, ks);
   });
 

@@ -20,7 +20,7 @@ impl FnLower<'_, '_> {
             TyKind::Adt(..) if self.cx.is_class(ty) => {
                 let obj = self.cx.obj_agg(ty);
                 if self.cx.proxiable(ty) {
-                    self.proxy_guard(base);
+                    self.proxy_field_guard(base, ty, index);
                 }
                 let base = self.retained_hop(base, ty);
                 let p = proj(&base, Proj::Deref(Ty::Agg(obj)));
@@ -28,7 +28,7 @@ impl FnLower<'_, '_> {
             }
             TyKind::Adt(..) | TyKind::Tuple(_) => {
                 if self.cx.proxiable(ty) {
-                    self.proxy_guard(base);
+                    self.proxy_field_guard(base, ty, index);
                 }
                 let value = self.field_content(base, ty, index);
                 proj(&value, Proj::Field(self.cx.vir_field(ty, index)))
@@ -56,7 +56,7 @@ impl FnLower<'_, '_> {
             return self.set_fn_read(base, bty);
         }
         self.cx.note_proxy_read(bty, index);
-        if self.cx.proxiable(bty) {
+        if self.cx.trapped_field(bty, index) && !self.is_spread_source(base) {
             return match self.is_unit_field(bty, index) {
                 true => self.proxy_unit_field_read(base, bty, index),
                 false => self.proxy_field_read(base, bty, index, mode),
@@ -263,7 +263,9 @@ impl FnLower<'_, '_> {
         };
         let v =
             (self.move_payload(inner, &p, &payload, pty, mode)).unwrap_or(Operand::Copy(payload));
-        self.unwrapped_view(v, pty, oty)
+        let taken = mode == UseMode::Move
+            && part_root(inner).is_some_and(|id| self.info[id.0 as usize].droppable);
+        self.unwrapped_view(v, pty, oty, taken)
     }
 
     /// Sema unwraps a narrowed local directly (nothing can change it unseen) and a narrowed
@@ -423,6 +425,10 @@ impl FnLower<'_, '_> {
 
     /// `place_expr` with the root and index operands `pre` evaluated by `place_indices`.
     pub(super) fn place_expr_with(&mut self, e: &hir::Expr, pre: &mut VecDeque<Operand>) -> Place {
+        let at = std::ptr::from_ref(e).addr();
+        if let Some((_, held)) = self.pinned_base.take_if(|(base, _)| *base == at) {
+            return held;
+        }
         use hir::ExprKind as K;
         match &e.kind {
             K::Local(id, _) => self

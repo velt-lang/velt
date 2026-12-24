@@ -37,7 +37,7 @@ impl FnCx<'_, '_> {
         }
         // A string key never names a symbol-keyed member (`[TAG]?: T` in an interface extending
         // the type's).
-        names.retain(|n| !n.starts_with(crate::property_order::SYMBOL_KEY_PREFIX));
+        names.retain(|n| crate::property_order::symbol_key(n).is_none());
         names.sort_unstable();
         names.dedup();
         // A key known only at run time may be any name the value has: a value converted to `t`
@@ -109,7 +109,7 @@ impl FnCx<'_, '_> {
                     return None;
                 }
                 iface_names(self.cx, i, &mut names);
-                for d in (0..self.cx.info.len() as u32).map(DefId) {
+                for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
                     if let Some(x) = self.cx.iface(d) {
                         // Not one the program makes no value of (`crate::never_made`).
                         if !self.cx.scopes[x.module].is_std

@@ -23,6 +23,8 @@ impl FnCx<'_, '_> {
         let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
+        let exp =
+            exp.or_else(|| self.differing_branches(then, els, [&when_true, &when_false], span));
         let outer = exp;
         // The branch a condition constant while compiling never takes (`dead_code.rs`).
         let known = crate::body::dead_code::const_bool(cond);
@@ -63,8 +65,13 @@ impl FnCx<'_, '_> {
             s.pop_scope();
             h
         };
+        let open = exp.is_none_or(|t| self.cx.ty.has_error(t));
         let late = |e: &ast::Expr| {
-            untyped(e) || only_nothings(e) || super::nothing_slot::is_asserted_nothing(e)
+            untyped(e)
+                || only_nothings(e)
+                || super::nothing_slot::is_asserted_nothing(e)
+                // `[]` says nothing of its elements either: `c ? [] : [1]` is `c ? [1] : []`.
+                || open && only_empty_arrays(e)
         };
         // `c ? ("a" as const) : ("b" as const)`, or `c ? "a" : "b"` initializing a `const`:
         // each arm its own literal (below).
@@ -154,6 +161,13 @@ impl FnCx<'_, '_> {
             (true, _) => t.ty,
             (_, true) => f.ty,
             _ => return (t, f, None),
+        };
+        // An overloaded function's result, which remembers its type, beside a value of another.
+        let any = match self.cx.ty.overload_first(any) {
+            Some(first) if ![t.ty, f.ty].iter().all(|&a| a == any || a == first) => {
+                self.cx.ty.without_fallbacks(any, false)
+            }
+            _ => any,
         };
         if t.ty == f.ty {
             return (t, f, Some(any));
@@ -382,6 +396,16 @@ impl FnCx<'_, '_> {
         }
         let span = t.span.to(f.span);
         self.union_join(t, f, span)
+    }
+}
+
+/// Is `e` the literal `[]`, an array literal of such ones (`[[], []]`), or a conditional of such
+/// arms (`c ? [] : []`)?
+fn only_empty_arrays(e: &ast::Expr) -> bool {
+    match &super::object_builtins::strip_parens(e).kind {
+        ast::ExprKind::Cond { then, els, .. } => only_empty_arrays(then) && only_empty_arrays(els),
+        ast::ExprKind::Array(xs) => xs.iter().all(only_empty_arrays),
+        _ => false,
     }
 }
 

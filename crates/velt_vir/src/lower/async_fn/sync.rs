@@ -415,7 +415,7 @@ impl FnLower<'_, '_> {
         // never reach them (`Program::lock_free_callbacks`).
         let lock_free = match &f.kind {
             hir::ExprKind::Closure(d) | hir::ExprKind::FnRef(d, _) => {
-                self.cx.hir.lock_free_callbacks.contains(d)
+                self.cx.hir.lock_free_callbacks().contains(d)
             }
             _ => false,
         };
