@@ -60,6 +60,11 @@ macro_rules! with_any_hooks {
             proxy_innermost => lang_proxy_traps, "proxyInnermost", sig((&any) -> any), lowered;
             /// The message of a refused write through a proxy, in a program that freezes objects.
             proxy_set_refused => lang_hooks_proxy_delete, "proxySetRefused", sig((&any, &any) -> string), lowered;
+            /// `proxy_innermost` for the test of a frozen mark before a typed write, `undefined` where the
+            /// write runs a `set` trap (velt_sema `frozen_write.rs`).
+            proxy_write_innermost => lang_hooks_proxy_delete, "proxyWriteInnermost", sig((&any) -> any), lowered;
+            /// Throws the `TypeError` with this message for a write through `any` that was refused.
+            write_refused => lang_hooks_frozen, "writeRefused", sig((move string) -> void throws TypeError), lowered, constructs(Refusals);
             /// The same in a program with `Proxy`, where reading the list can run traps.
             proxy_apply_list => lang_proxy_traps, "proxyApplyList", sig((&any, move any) -> any throws union(TypeError, RangeError));
             /// `any_join` with the arrays being joined around it, so a cycle prints as empty text.
@@ -217,6 +222,7 @@ macro_rules! with_any_hooks {
             /// `KEY in o` (`velt_sema` `dynamic_in.rs`).
             any_has_sym_plain => lang_hooks_any_sym, "anyHasSymPlain", sig((&any, &string, symbol) -> bool);
             /// `delete o[KEY]`, strict code, in a program that defines no properties (`dynamic_delete.rs`).
+            any_set_sym_fault => lang_hooks_any_sym, "anySetSymFault", sig((&any, &string, symbol, move any) -> void throws TypeError);
             any_delete_sym_fault => lang_hooks_any_sym, "anyDeleteSymFault", sig((&any, move string, symbol) -> bool throws TypeError);
             /// `delete o[KEY]`, strict code, in a program that defines properties (`dynamic_delete.rs`).
             any_delete_sym_checked => lang_hooks_any_sym, "anyDeleteSymChecked", sig((&any, move string, symbol) -> string);
