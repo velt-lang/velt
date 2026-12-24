@@ -66,11 +66,11 @@ const takes: (r: Row) => number = (r) => r.length;
 const takesAny: (r: readonly (string | number)[]) => number = takes;
 const spread: Row = [...r, 3];
 type Nested = number | readonly [string, ...Nested[]];
-type Boxed = { n: number } | { items: readonly [string, ...(Boxed | null)[]] };
+// Held by an object type (`{ items: readonly [string, ...Un[]] }`) it works (recursive_union_fields).
 type Written = number | readonly [string, ...(string | Written)[]];
 type Within = number | { [key: string]: readonly [string, ...(Within | null)[]] };
-type Kids<T> = T | { kids: readonly [T, ...Kids<T>[]] };
-const kids: Kids<string> = "a";
+type Plain = readonly [string, ...number[]];
+const plain: Plain = ["a"];
 // Elements a view could read as another member of the union, or not at all.
 interface Loud {
   cry(): string;

@@ -79,7 +79,7 @@ impl FnCx<'_, '_> {
             return self.constant_test(s, holds == is_eq, span);
         }
         if self.never_nullish(s.ty) {
-            if self.may_hold_nothing(s.ty) {
+            if self.parts_may_hold_nothing(s.ty) {
                 return self.nothing_compare(other, s, (word, strict, is_eq), span);
             }
             // TS accepts a test of a value that is never nullish (a defensive check). An array
@@ -523,7 +523,7 @@ impl FnCx<'_, '_> {
             return self.param_nullish(s, rhs, span);
         }
         if self.never_nullish(s.ty) {
-            if self.may_hold_nothing(s.ty) {
+            if self.parts_may_hold_nothing(s.ty) {
                 return self.nothing_nullish(lhs, s, rhs, exp, span);
             }
             // TS accepts `??` on a value that is never nullish: the value itself.

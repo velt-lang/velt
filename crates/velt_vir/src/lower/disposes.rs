@@ -21,6 +21,10 @@ impl Cx<'_> {
     /// a generator of the program's? Such code may read or change the container the value is
     /// dropped from.
     pub(super) fn drop_may_dispose(&mut self, t: TyId) -> bool {
+        super::record::answer("drop_may_dispose", t, || self.find_drop_may_dispose(t))
+    }
+
+    fn find_drop_may_dispose(&mut self, t: TyId) -> bool {
         if !self.needs_drop(t) {
             return false;
         }
