@@ -547,7 +547,11 @@ impl FnLower<'_, '_> {
             _ => value,
         };
         let ty = self.sub(init.ty);
-        self.frozen.extend(binds.iter().copied());
+        // Also a name the pattern binds by move owns nothing here: the map keeps the entry.
+        for b in binds {
+            self.info[b.0 as usize].droppable = false;
+            self.frozen.insert(b);
+        }
         let place = match read {
             velt_common::std_key!(map_key_at) => {
                 let v = self.frozen_read(&key);
