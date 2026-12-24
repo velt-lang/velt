@@ -1,0 +1,50 @@
+// velt/gpu (internal): a place in an image, two `i32`.
+
+import type { Vec2f } from "velt/gpu/vec2f";
+
+/**
+ * A vector of two `i32`, the place of a pixel: a struct like any other on the processor, 8 bytes in
+ * an array or another struct. Its operators work part by part, by the rules of `i32`. Make one with
+ * `vec2i`, or as `{ x: 0, y: 0 }`.
+ */
+export struct Vec2i {
+  x: i32;
+  y: i32;
+
+  /** The vector whose parts are all `v`. */
+  static splat(v: i32): Vec2i {
+    return { x: v, y: v };
+  }
+
+  /** The sum of each part and the other vector's, or one `i32`, on either side. */
+  [Symbol.add](o: Vec2i): Vec2i {
+    return { x: this.x + o.x, y: this.y + o.y };
+  }
+
+  /** The difference of each part and the other vector's, or one `i32`, on either side. */
+  [Symbol.sub](o: Vec2i): Vec2i {
+    return { x: this.x - o.x, y: this.y - o.y };
+  }
+
+  /** The product of each part and the other vector's, or one `i32`, on either side. */
+  [Symbol.mul](o: Vec2i): Vec2i {
+    return { x: this.x * o.x, y: this.y * o.y };
+  }
+
+  /** The quotient of each part and the other vector's, or one `i32`, cut off towards 0. */
+  [Symbol.div](o: Vec2i): Vec2i {
+    return { x: this.x / o.x, y: this.y / o.y };
+  }
+
+  /** Each part with the other sign. */
+  [Symbol.neg](): Vec2i {
+    return { x: -this.x, y: -this.y };
+  }
+}
+
+/** The vector of `x` and `y`, or of the parts of a `Vec2f`, cut off towards 0. */
+export function vec2i(x: i32, y: i32): Vec2i;
+export function vec2i(v: Vec2f): Vec2i;
+export function vec2i(a: i32 | Vec2f, b?: i32): Vec2i {
+  return typeof a == "number" ? { x: a, y: b ?? 0 } : { x: a.x as i32, y: a.y as i32 };
+}

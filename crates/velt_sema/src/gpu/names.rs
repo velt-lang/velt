@@ -34,6 +34,7 @@ fn field(fields: &[Vec<String>], s: StructId, k: u32) -> String {
 fn vector_item(i: Item) -> Option<String> {
     let of = |ty| match ty {
         Ty::Vec(n) => Some((format!("vec{n}f"), format!("{n}"))),
+        Ty::Ints(n) => Some((format!("vec{n}i"), format!("{n}i"))),
         Ty::Mat(n) => Some((format!("mat{n}f"), format!("{n}x{n}"))),
         _ => None,
     };
@@ -340,7 +341,9 @@ impl ir::Visit for Uses<'_> {
             Expr::Store(n, _) => self.items.push(Item::Store(*n)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
             Expr::Call(f, _) => self.items.push(Item::Func(*f)),
-            Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) => self.buffer(*b),
+            Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) | Expr::Texture(_, b, ..) => {
+                self.buffer(*b);
+            }
             _ => {}
         }
     }

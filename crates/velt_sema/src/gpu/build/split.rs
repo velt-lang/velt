@@ -337,7 +337,7 @@ impl Builder<'_, '_> {
                     let run = self.f.split.as_ref().map_or(0, |s| s.run.0);
                     if v.0 < run {
                         let values = (0u32..).zip(&def.params);
-                        let mut values = values.filter(|(_, p)| !self.is_array(p.ty));
+                        let mut values = values.filter(|(_, p)| !self.is_bound(p.ty));
                         if let Some((k, _)) = values.nth(v.0) {
                             return Ok(k);
                         }
