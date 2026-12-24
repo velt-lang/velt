@@ -37,12 +37,13 @@ use Intrinsic as I;
 pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // any.velt
     ("anyDelete", Op(I::AnyDelete)),
-    // An `AnySet` of type `bool`: whether it was written.
+    // An `AnySet` of type `bool`, whether it was written, or `string`, why it was refused.
     ("anyTrySet", Op(I::AnySet)),
     ("anyPromise", Op(I::AnyPromise)),
     ("anyIsPromise", Op(I::AnyIsPromise)),
     ("holdsDynamic", Op(I::HoldsDynamic)),
     ("anyIsList", Op(I::AnyIsList)),
+    ("anyRecordSymbols", Op(I::AnyRecordSymbols)),
     ("anyProxyTarget", Op(I::AnyProxyTarget)),
     ("anyZeroSign", Op(I::AnyZeroSign)),
     ("anyMethodCalled", Op(I::AnyMethodCalled)),

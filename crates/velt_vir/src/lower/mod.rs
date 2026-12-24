@@ -69,6 +69,7 @@ mod any_rest;
 mod any_set;
 mod any_set_site;
 mod any_subclass;
+mod any_symbol_fields;
 mod any_threw;
 mod any_to_record;
 mod any_try_set;
@@ -159,6 +160,7 @@ mod for_of_shared;
 mod foreign;
 mod frame_envs;
 mod keep_pretest;
+mod known_branch;
 mod known_calls;
 mod lent_read;
 mod lent_variant;
@@ -574,6 +576,8 @@ struct FnLower<'c, 'h> {
     /// from this index on (`consume_detached`). Those locals (the temporaries of a `Record`
     /// literal, ...) belong to no function body: declared at their `let` (`declare_init_local`).
     init_locals: Option<u32>,
+    /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
+    init_flagged: Vec<bool>,
     /// While lowering a class's constructor: the (concrete) class type, whose field
     /// initializers the constructor runs (ctor_init.rs).
     ctor_self: Option<TyId>,

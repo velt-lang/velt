@@ -279,9 +279,14 @@ impl FnLower<'_, '_> {
         self.switch_to(hit);
         let data = Operand::Copy(proj(&p, Proj::Field(0)));
         let dp = self.operand_place(data, Ty::Ptr);
-        let held = Operand::Copy(proj(&dp, Proj::Deref(vt)));
-        let s = self.share_value(held, ty);
-        self.assign(out.clone(), Rvalue::Use(s));
+        let held = proj(&dp, Proj::Deref(vt));
+        if matches!(self.cx.kind(ty), TyKind::Str) {
+            self.cx.note_share(ty);
+            self.str_share_local(held, out.clone());
+        } else {
+            let s = self.share_value(Operand::Copy(held), ty);
+            self.assign(out.clone(), Rvalue::Use(s));
+        }
         self.goto(done);
         self.switch_to(other);
         let fvt = self.cx.ty(from);
