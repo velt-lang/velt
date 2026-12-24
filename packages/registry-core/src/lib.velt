@@ -9,7 +9,6 @@ export {
   checkName,
   checkUserName,
   fileNameOf,
-  guardedScope,
   isRoot,
   isValidDependencyName,
   isValidPackageName,
@@ -21,7 +20,6 @@ export {
   MAX_NAME,
   normalizedName,
   rootOf,
-  scopeOf,
   splitScoped,
 } from "./names";
 export { joinName } from "./server/api_path";
@@ -76,8 +74,9 @@ export { NameReservations } from "./stores/name_reservations";
 export { Reservation } from "./stores/reservation";
 export { PackageChange } from "./stores/package_change";
 export { PackageRecord } from "./stores/package_record";
-export { ScopeChange } from "./stores/scope_change";
-export { ScopeRecord } from "./stores/scope_record";
+export { RootChange } from "./stores/root_change";
+export { RootClaim } from "./stores/root_claim";
+export { RootRecord } from "./stores/root_record";
 export { SearchEntry } from "./stores/search_entry";
 export { StoredFile } from "./stores/stored_file";
 export { archiveKey, indexKey } from "./stores/static_files";
@@ -98,7 +97,7 @@ export { Registry } from "./server/registry";
 export { RegistryLimits } from "./server/registry_limits";
 export { RegistryStores } from "./server/registry_stores";
 export { rankPackages, searchJson } from "./server/search";
-export { reservationKeys } from "./server/reserved";
+export { reservationKey } from "./server/reserved";
 export { MemoryBlobStore } from "./memory/memory_blob_store";
 export { MemoryMetadataDb } from "./memory/memory_metadata_db";
 export { MemoryNameReservations } from "./memory/memory_name_reservations";

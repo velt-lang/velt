@@ -1,0 +1,21 @@
+// registry-core: who may add packages under a root.
+
+/**
+ * The root `root` (a name's first segment, as it was first spelled), claimed by the first user to
+ * publish a package under it (`acme`, `acme/auth`). Its `owners`, in the order they were added,
+ * publish new packages under it, change every package under it, and change its owners; they are the
+ * owners of the package `acme` too. A root whose packages were published while the registry was open
+ * has none, until an administrator assigns one. Its revision rises with each committed change of it
+ * or of a package under it (`MetadataDb.commit`, `commitRoot`).
+ */
+export class RootRecord {
+  root: string;
+  owners: string[];
+  revision: i64;
+
+  constructor(root: string, owners: string[], revision: i64) {
+    this.root = root;
+    this.owners = owners;
+    this.revision = revision;
+  }
+}
