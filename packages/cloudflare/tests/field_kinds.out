@@ -1,435 +1,435 @@
-i64 <- NULL: ! expected i64 at $[0].v
+i64 <- NULL: ! column "v": expected i64 (row 0)
 i64 <- 1: {"v":1}
 i64 <- 300: {"v":300}
-i64 <- 2.5: ! expected i64 at $[0].v
-i64 <- 1e300: ! expected i64 at $[0].v
+i64 <- 2.5: ! column "v": expected i64 (row 0)
+i64 <- 1e300: ! column "v": expected i64 (row 0)
 i64 <- int 1: {"v":1}
 i64 <- int 9007199254740993: {"v":9007199254740993}
-i64 <- 'a': ! expected i64 at $[0].v
-i64 <- '1': ! expected i64 at $[0].v
-i64 <- x'0102': ! expected i64 at $[0].v
-i64 <- true: ! expected i64 at $[0].v
-i64 <- json {city}: ! expected i64 at $[0].v
-i64 <- json [1,2]: ! expected i64 at $[0].v
-i64 <- broken json: ! expected i64 at $[0].v
-i64 <- '{city}': ! expected i64 at $[0].v
-i64 <- no column: ! expected field "v" at $[0]
-u8 <- NULL: ! expected u8 at $[0].v
+i64 <- 'a': ! column "v": expected i64 (row 0)
+i64 <- '1': ! column "v": expected i64 (row 0)
+i64 <- x'0102': ! column "v": expected i64 (row 0)
+i64 <- true: ! column "v": expected i64 (row 0)
+i64 <- json {city}: ! column "v": expected i64 (row 0)
+i64 <- json [1,2]: ! column "v": expected i64 (row 0)
+i64 <- broken json: ! column "v": expected i64 (row 0)
+i64 <- '{city}': ! column "v": expected i64 (row 0)
+i64 <- no column: ! no column for field "v" (row 0)
+u8 <- NULL: ! column "v": expected u8 (row 0)
 u8 <- 1: {"v":1}
-u8 <- 300: ! expected u8 at $[0].v
-u8 <- 2.5: ! expected u8 at $[0].v
-u8 <- 1e300: ! expected u8 at $[0].v
+u8 <- 300: ! column "v": expected u8 (row 0)
+u8 <- 2.5: ! column "v": expected u8 (row 0)
+u8 <- 1e300: ! column "v": expected u8 (row 0)
 u8 <- int 1: {"v":1}
-u8 <- int 9007199254740993: ! expected u8 at $[0].v
-u8 <- 'a': ! expected u8 at $[0].v
-u8 <- '1': ! expected u8 at $[0].v
-u8 <- x'0102': ! expected u8 at $[0].v
-u8 <- true: ! expected u8 at $[0].v
-u8 <- json {city}: ! expected u8 at $[0].v
-u8 <- json [1,2]: ! expected u8 at $[0].v
-u8 <- broken json: ! expected u8 at $[0].v
-u8 <- '{city}': ! expected u8 at $[0].v
-u8 <- no column: ! expected field "v" at $[0]
-f64 <- NULL: ! expected number at $[0].v
+u8 <- int 9007199254740993: ! column "v": expected u8 (row 0)
+u8 <- 'a': ! column "v": expected u8 (row 0)
+u8 <- '1': ! column "v": expected u8 (row 0)
+u8 <- x'0102': ! column "v": expected u8 (row 0)
+u8 <- true: ! column "v": expected u8 (row 0)
+u8 <- json {city}: ! column "v": expected u8 (row 0)
+u8 <- json [1,2]: ! column "v": expected u8 (row 0)
+u8 <- broken json: ! column "v": expected u8 (row 0)
+u8 <- '{city}': ! column "v": expected u8 (row 0)
+u8 <- no column: ! no column for field "v" (row 0)
+f64 <- NULL: ! column "v": expected number (row 0)
 f64 <- 1: {"v":1}
 f64 <- 300: {"v":300}
 f64 <- 2.5: {"v":2.5}
 f64 <- 1e300: {"v":1e+300}
 f64 <- int 1: {"v":1}
 f64 <- int 9007199254740993: {"v":9007199254740992}
-f64 <- 'a': ! expected number at $[0].v
-f64 <- '1': ! expected number at $[0].v
-f64 <- x'0102': ! expected number at $[0].v
-f64 <- true: ! expected number at $[0].v
-f64 <- json {city}: ! expected number at $[0].v
-f64 <- json [1,2]: ! expected number at $[0].v
-f64 <- broken json: ! expected number at $[0].v
-f64 <- '{city}': ! expected number at $[0].v
-f64 <- no column: ! expected field "v" at $[0]
-bool <- NULL: ! expected boolean at $[0].v
-bool <- 1: ! expected boolean at $[0].v
-bool <- 300: ! expected boolean at $[0].v
-bool <- 2.5: ! expected boolean at $[0].v
-bool <- 1e300: ! expected boolean at $[0].v
-bool <- int 1: ! expected boolean at $[0].v
-bool <- int 9007199254740993: ! expected boolean at $[0].v
-bool <- 'a': ! expected boolean at $[0].v
-bool <- '1': ! expected boolean at $[0].v
-bool <- x'0102': ! expected boolean at $[0].v
+f64 <- 'a': ! column "v": expected number (row 0)
+f64 <- '1': ! column "v": expected number (row 0)
+f64 <- x'0102': ! column "v": expected number (row 0)
+f64 <- true: ! column "v": expected number (row 0)
+f64 <- json {city}: ! column "v": expected number (row 0)
+f64 <- json [1,2]: ! column "v": expected number (row 0)
+f64 <- broken json: ! column "v": expected number (row 0)
+f64 <- '{city}': ! column "v": expected number (row 0)
+f64 <- no column: ! no column for field "v" (row 0)
+bool <- NULL: ! column "v": expected boolean (row 0)
+bool <- 1: ! column "v": expected boolean (row 0)
+bool <- 300: ! column "v": expected boolean (row 0)
+bool <- 2.5: ! column "v": expected boolean (row 0)
+bool <- 1e300: ! column "v": expected boolean (row 0)
+bool <- int 1: ! column "v": expected boolean (row 0)
+bool <- int 9007199254740993: ! column "v": expected boolean (row 0)
+bool <- 'a': ! column "v": expected boolean (row 0)
+bool <- '1': ! column "v": expected boolean (row 0)
+bool <- x'0102': ! column "v": expected boolean (row 0)
 bool <- true: {"v":true}
-bool <- json {city}: ! expected boolean at $[0].v
-bool <- json [1,2]: ! expected boolean at $[0].v
-bool <- broken json: ! expected boolean at $[0].v
-bool <- '{city}': ! expected boolean at $[0].v
-bool <- no column: ! expected field "v" at $[0]
-string <- NULL: ! expected string at $[0].v
-string <- 1: ! expected string at $[0].v
-string <- 300: ! expected string at $[0].v
-string <- 2.5: ! expected string at $[0].v
-string <- 1e300: ! expected string at $[0].v
-string <- int 1: ! expected string at $[0].v
-string <- int 9007199254740993: ! expected string at $[0].v
+bool <- json {city}: ! column "v": expected boolean (row 0)
+bool <- json [1,2]: ! column "v": expected boolean (row 0)
+bool <- broken json: ! column "v": expected boolean (row 0)
+bool <- '{city}': ! column "v": expected boolean (row 0)
+bool <- no column: ! no column for field "v" (row 0)
+string <- NULL: ! column "v": expected string (row 0)
+string <- 1: ! column "v": expected string (row 0)
+string <- 300: ! column "v": expected string (row 0)
+string <- 2.5: ! column "v": expected string (row 0)
+string <- 1e300: ! column "v": expected string (row 0)
+string <- int 1: ! column "v": expected string (row 0)
+string <- int 9007199254740993: ! column "v": expected string (row 0)
 string <- 'a': {"v":"a"}
 string <- '1': {"v":"1"}
-string <- x'0102': ! expected string at $[0].v
-string <- true: ! expected string at $[0].v
-string <- json {city}: ! expected string at $[0].v
-string <- json [1,2]: ! expected string at $[0].v
-string <- broken json: ! expected string at $[0].v
+string <- x'0102': ! column "v": expected string (row 0)
+string <- true: ! column "v": expected string (row 0)
+string <- json {city}: ! column "v": expected string (row 0)
+string <- json [1,2]: ! column "v": expected string (row 0)
+string <- broken json: ! column "v": expected string (row 0)
 string <- '{city}': {"v":"{\"city\":\"Oslo\"}"}
-string <- no column: ! expected field "v" at $[0]
-u8[] <- NULL: ! expected array at $[0].v
-u8[] <- 1: ! expected array at $[0].v
-u8[] <- 300: ! expected array at $[0].v
-u8[] <- 2.5: ! expected array at $[0].v
-u8[] <- 1e300: ! expected array at $[0].v
-u8[] <- int 1: ! expected array at $[0].v
-u8[] <- int 9007199254740993: ! expected array at $[0].v
-u8[] <- 'a': ! expected array at $[0].v
-u8[] <- '1': ! expected array at $[0].v
+string <- no column: ! no column for field "v" (row 0)
+u8[] <- NULL: ! column "v": expected bytes (row 0)
+u8[] <- 1: ! column "v": expected bytes (row 0)
+u8[] <- 300: ! column "v": expected bytes (row 0)
+u8[] <- 2.5: ! column "v": expected bytes (row 0)
+u8[] <- 1e300: ! column "v": expected bytes (row 0)
+u8[] <- int 1: ! column "v": expected bytes (row 0)
+u8[] <- int 9007199254740993: ! column "v": expected bytes (row 0)
+u8[] <- 'a': ! column "v": expected bytes (row 0)
+u8[] <- '1': ! column "v": expected bytes (row 0)
 u8[] <- x'0102': {"v":[1,2]}
-u8[] <- true: ! expected array at $[0].v
-u8[] <- json {city}: ! expected array at $[0].v
-u8[] <- json [1,2]: ! expected array at $[0].v
-u8[] <- broken json: ! expected array at $[0].v
-u8[] <- '{city}': ! expected array at $[0].v
-u8[] <- no column: ! expected field "v" at $[0]
+u8[] <- true: ! column "v": expected bytes (row 0)
+u8[] <- json {city}: ! column "v": expected bytes (row 0)
+u8[] <- json [1,2]: ! column "v": expected bytes (row 0)
+u8[] <- broken json: ! column "v": expected bytes (row 0)
+u8[] <- '{city}': ! column "v": expected bytes (row 0)
+u8[] <- no column: ! no column for field "v" (row 0)
 i64 | null <- NULL: {"v":null}
 i64 | null <- 1: {"v":1}
 i64 | null <- 300: {"v":300}
-i64 | null <- 2.5: ! expected i64 at $[0].v
-i64 | null <- 1e300: ! expected i64 at $[0].v
+i64 | null <- 2.5: ! column "v": expected i64 (row 0)
+i64 | null <- 1e300: ! column "v": expected i64 (row 0)
 i64 | null <- int 1: {"v":1}
 i64 | null <- int 9007199254740993: {"v":9007199254740993}
-i64 | null <- 'a': ! expected i64 at $[0].v
-i64 | null <- '1': ! expected i64 at $[0].v
-i64 | null <- x'0102': ! expected i64 at $[0].v
-i64 | null <- true: ! expected i64 at $[0].v
-i64 | null <- json {city}: ! expected i64 at $[0].v
-i64 | null <- json [1,2]: ! expected i64 at $[0].v
-i64 | null <- broken json: ! expected i64 at $[0].v
-i64 | null <- '{city}': ! expected i64 at $[0].v
+i64 | null <- 'a': ! column "v": expected i64 (row 0)
+i64 | null <- '1': ! column "v": expected i64 (row 0)
+i64 | null <- x'0102': ! column "v": expected i64 (row 0)
+i64 | null <- true: ! column "v": expected i64 (row 0)
+i64 | null <- json {city}: ! column "v": expected i64 (row 0)
+i64 | null <- json [1,2]: ! column "v": expected i64 (row 0)
+i64 | null <- broken json: ! column "v": expected i64 (row 0)
+i64 | null <- '{city}': ! column "v": expected i64 (row 0)
 i64 | null <- no column: {"v":null}
 string | null <- NULL: {"v":null}
-string | null <- 1: ! expected string at $[0].v
-string | null <- 300: ! expected string at $[0].v
-string | null <- 2.5: ! expected string at $[0].v
-string | null <- 1e300: ! expected string at $[0].v
-string | null <- int 1: ! expected string at $[0].v
-string | null <- int 9007199254740993: ! expected string at $[0].v
+string | null <- 1: ! column "v": expected string (row 0)
+string | null <- 300: ! column "v": expected string (row 0)
+string | null <- 2.5: ! column "v": expected string (row 0)
+string | null <- 1e300: ! column "v": expected string (row 0)
+string | null <- int 1: ! column "v": expected string (row 0)
+string | null <- int 9007199254740993: ! column "v": expected string (row 0)
 string | null <- 'a': {"v":"a"}
 string | null <- '1': {"v":"1"}
-string | null <- x'0102': ! expected string at $[0].v
-string | null <- true: ! expected string at $[0].v
-string | null <- json {city}: ! expected string at $[0].v
-string | null <- json [1,2]: ! expected string at $[0].v
-string | null <- broken json: ! expected string at $[0].v
+string | null <- x'0102': ! column "v": expected string (row 0)
+string | null <- true: ! column "v": expected string (row 0)
+string | null <- json {city}: ! column "v": expected string (row 0)
+string | null <- json [1,2]: ! column "v": expected string (row 0)
+string | null <- broken json: ! column "v": expected string (row 0)
 string | null <- '{city}': {"v":"{\"city\":\"Oslo\"}"}
 string | null <- no column: {"v":null}
 u8[] | null <- NULL: {"v":null}
-u8[] | null <- 1: ! expected array at $[0].v
-u8[] | null <- 300: ! expected array at $[0].v
-u8[] | null <- 2.5: ! expected array at $[0].v
-u8[] | null <- 1e300: ! expected array at $[0].v
-u8[] | null <- int 1: ! expected array at $[0].v
-u8[] | null <- int 9007199254740993: ! expected array at $[0].v
-u8[] | null <- 'a': ! expected array at $[0].v
-u8[] | null <- '1': ! expected array at $[0].v
+u8[] | null <- 1: ! column "v": expected bytes (row 0)
+u8[] | null <- 300: ! column "v": expected bytes (row 0)
+u8[] | null <- 2.5: ! column "v": expected bytes (row 0)
+u8[] | null <- 1e300: ! column "v": expected bytes (row 0)
+u8[] | null <- int 1: ! column "v": expected bytes (row 0)
+u8[] | null <- int 9007199254740993: ! column "v": expected bytes (row 0)
+u8[] | null <- 'a': ! column "v": expected bytes (row 0)
+u8[] | null <- '1': ! column "v": expected bytes (row 0)
 u8[] | null <- x'0102': {"v":[1,2]}
-u8[] | null <- true: ! expected array at $[0].v
-u8[] | null <- json {city}: ! expected array at $[0].v
-u8[] | null <- json [1,2]: {"v":[1,2]}
-u8[] | null <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-u8[] | null <- '{city}': ! expected array at $[0].v
+u8[] | null <- true: ! column "v": expected bytes (row 0)
+u8[] | null <- json {city}: ! column "v": expected bytes (row 0)
+u8[] | null <- json [1,2]: ! column "v": expected bytes (row 0)
+u8[] | null <- broken json: ! column "v": expected bytes (row 0)
+u8[] | null <- '{city}': ! column "v": expected bytes (row 0)
 u8[] | null <- no column: {"v":null}
 v?: i64 <- NULL: false {}
 v?: i64 <- 1: true {"v":1}
 v?: i64 <- 300: true {"v":300}
-v?: i64 <- 2.5: ! expected i64 at $[0].v
-v?: i64 <- 1e300: ! expected i64 at $[0].v
+v?: i64 <- 2.5: ! column "v": expected i64 (row 0)
+v?: i64 <- 1e300: ! column "v": expected i64 (row 0)
 v?: i64 <- int 1: true {"v":1}
 v?: i64 <- int 9007199254740993: true {"v":9007199254740993}
-v?: i64 <- 'a': ! expected i64 at $[0].v
-v?: i64 <- '1': ! expected i64 at $[0].v
-v?: i64 <- x'0102': ! expected i64 at $[0].v
-v?: i64 <- true: ! expected i64 at $[0].v
-v?: i64 <- json {city}: ! expected i64 at $[0].v
-v?: i64 <- json [1,2]: ! expected i64 at $[0].v
-v?: i64 <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-v?: i64 <- '{city}': ! expected i64 at $[0].v
+v?: i64 <- 'a': ! column "v": expected i64 (row 0)
+v?: i64 <- '1': ! column "v": expected i64 (row 0)
+v?: i64 <- x'0102': ! column "v": expected i64 (row 0)
+v?: i64 <- true: ! column "v": expected i64 (row 0)
+v?: i64 <- json {city}: ! column "v": expected i64 (row 0)
+v?: i64 <- json [1,2]: ! column "v": expected i64 (row 0)
+v?: i64 <- broken json: ! column "v": expected i64 (row 0)
+v?: i64 <- '{city}': ! column "v": expected i64 (row 0)
 v?: i64 <- no column: false {}
 v?: string <- NULL: false {}
-v?: string <- 1: ! expected string at $[0].v
-v?: string <- 300: ! expected string at $[0].v
-v?: string <- 2.5: ! expected string at $[0].v
-v?: string <- 1e300: ! expected string at $[0].v
-v?: string <- int 1: ! expected string at $[0].v
-v?: string <- int 9007199254740993: ! expected string at $[0].v
+v?: string <- 1: ! column "v": expected string (row 0)
+v?: string <- 300: ! column "v": expected string (row 0)
+v?: string <- 2.5: ! column "v": expected string (row 0)
+v?: string <- 1e300: ! column "v": expected string (row 0)
+v?: string <- int 1: ! column "v": expected string (row 0)
+v?: string <- int 9007199254740993: ! column "v": expected string (row 0)
 v?: string <- 'a': true {"v":"a"}
 v?: string <- '1': true {"v":"1"}
-v?: string <- x'0102': ! expected string at $[0].v
-v?: string <- true: ! expected string at $[0].v
-v?: string <- json {city}: ! expected string at $[0].v
-v?: string <- json [1,2]: ! expected string at $[0].v
-v?: string <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
+v?: string <- x'0102': ! column "v": expected string (row 0)
+v?: string <- true: ! column "v": expected string (row 0)
+v?: string <- json {city}: ! column "v": expected string (row 0)
+v?: string <- json [1,2]: ! column "v": expected string (row 0)
+v?: string <- broken json: ! column "v": expected string (row 0)
 v?: string <- '{city}': true {"v":"{\"city\":\"Oslo\"}"}
 v?: string <- no column: false {}
 v?: i64 | null <- NULL: true {"v":null}
 v?: i64 | null <- 1: true {"v":1}
 v?: i64 | null <- 300: true {"v":300}
-v?: i64 | null <- 2.5: ! expected i64 at $[0].v
-v?: i64 | null <- 1e300: ! expected i64 at $[0].v
+v?: i64 | null <- 2.5: ! column "v": expected i64 (row 0)
+v?: i64 | null <- 1e300: ! column "v": expected i64 (row 0)
 v?: i64 | null <- int 1: true {"v":1}
 v?: i64 | null <- int 9007199254740993: true {"v":9007199254740993}
-v?: i64 | null <- 'a': ! expected i64 at $[0].v
-v?: i64 | null <- '1': ! expected i64 at $[0].v
-v?: i64 | null <- x'0102': ! expected i64 at $[0].v
-v?: i64 | null <- true: ! expected i64 at $[0].v
-v?: i64 | null <- json {city}: ! expected i64 at $[0].v
-v?: i64 | null <- json [1,2]: ! expected i64 at $[0].v
-v?: i64 | null <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-v?: i64 | null <- '{city}': ! expected i64 at $[0].v
+v?: i64 | null <- 'a': ! column "v": expected i64 (row 0)
+v?: i64 | null <- '1': ! column "v": expected i64 (row 0)
+v?: i64 | null <- x'0102': ! column "v": expected i64 (row 0)
+v?: i64 | null <- true: ! column "v": expected i64 (row 0)
+v?: i64 | null <- json {city}: ! column "v": expected i64 (row 0)
+v?: i64 | null <- json [1,2]: ! column "v": expected i64 (row 0)
+v?: i64 | null <- broken json: ! column "v": expected i64 (row 0)
+v?: i64 | null <- '{city}': ! column "v": expected i64 (row 0)
 v?: i64 | null <- no column: false {}
 v?: u8[] <- NULL: false {}
-v?: u8[] <- 1: ! expected array at $[0].v
-v?: u8[] <- 300: ! expected array at $[0].v
-v?: u8[] <- 2.5: ! expected array at $[0].v
-v?: u8[] <- 1e300: ! expected array at $[0].v
-v?: u8[] <- int 1: ! expected array at $[0].v
-v?: u8[] <- int 9007199254740993: ! expected array at $[0].v
-v?: u8[] <- 'a': ! expected array at $[0].v
-v?: u8[] <- '1': ! expected array at $[0].v
+v?: u8[] <- 1: ! column "v": expected bytes (row 0)
+v?: u8[] <- 300: ! column "v": expected bytes (row 0)
+v?: u8[] <- 2.5: ! column "v": expected bytes (row 0)
+v?: u8[] <- 1e300: ! column "v": expected bytes (row 0)
+v?: u8[] <- int 1: ! column "v": expected bytes (row 0)
+v?: u8[] <- int 9007199254740993: ! column "v": expected bytes (row 0)
+v?: u8[] <- 'a': ! column "v": expected bytes (row 0)
+v?: u8[] <- '1': ! column "v": expected bytes (row 0)
 v?: u8[] <- x'0102': true {"v":[1,2]}
-v?: u8[] <- true: ! expected array at $[0].v
-v?: u8[] <- json {city}: ! expected array at $[0].v
-v?: u8[] <- json [1,2]: true {"v":[1,2]}
-v?: u8[] <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-v?: u8[] <- '{city}': ! expected array at $[0].v
+v?: u8[] <- true: ! column "v": expected bytes (row 0)
+v?: u8[] <- json {city}: ! column "v": expected bytes (row 0)
+v?: u8[] <- json [1,2]: ! column "v": expected bytes (row 0)
+v?: u8[] <- broken json: ! column "v": expected bytes (row 0)
+v?: u8[] <- '{city}': ! column "v": expected bytes (row 0)
 v?: u8[] <- no column: false {}
-string enum <- NULL: ! expected one of "a", "b" at $[0].v
-string enum <- 1: ! expected one of "a", "b" at $[0].v
-string enum <- 300: ! expected one of "a", "b" at $[0].v
-string enum <- 2.5: ! expected one of "a", "b" at $[0].v
-string enum <- 1e300: ! expected one of "a", "b" at $[0].v
-string enum <- int 1: ! expected one of "a", "b" at $[0].v
-string enum <- int 9007199254740993: ! expected one of "a", "b" at $[0].v
+string enum <- NULL: ! column "v": expected one of "a", "b" (row 0)
+string enum <- 1: ! column "v": expected one of "a", "b" (row 0)
+string enum <- 300: ! column "v": expected one of "a", "b" (row 0)
+string enum <- 2.5: ! column "v": expected one of "a", "b" (row 0)
+string enum <- 1e300: ! column "v": expected one of "a", "b" (row 0)
+string enum <- int 1: ! column "v": expected one of "a", "b" (row 0)
+string enum <- int 9007199254740993: ! column "v": expected one of "a", "b" (row 0)
 string enum <- 'a': {"v":"a"}
-string enum <- '1': ! expected one of "a", "b" at $[0].v
-string enum <- x'0102': ! expected one of "a", "b" at $[0].v
-string enum <- true: ! expected one of "a", "b" at $[0].v
-string enum <- json {city}: ! expected one of "a", "b" at $[0].v
-string enum <- json [1,2]: ! expected one of "a", "b" at $[0].v
-string enum <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-string enum <- '{city}': ! expected one of "a", "b" at $[0].v
-string enum <- no column: ! expected field "v" at $[0]
-number enum <- NULL: ! expected one of 1, 2 at $[0].v
+string enum <- '1': ! column "v": expected one of "a", "b" (row 0)
+string enum <- x'0102': ! column "v": expected one of "a", "b" (row 0)
+string enum <- true: ! column "v": expected one of "a", "b" (row 0)
+string enum <- json {city}: ! column "v": expected one of "a", "b" (row 0)
+string enum <- json [1,2]: ! column "v": expected one of "a", "b" (row 0)
+string enum <- broken json: ! column "v": expected one of "a", "b" (row 0)
+string enum <- '{city}': ! column "v": expected one of "a", "b" (row 0)
+string enum <- no column: ! no column for field "v" (row 0)
+number enum <- NULL: ! column "v": expected one of 1, 2 (row 0)
 number enum <- 1: {"v":1}
-number enum <- 300: ! expected one of 1, 2 at $[0].v
-number enum <- 2.5: ! expected one of 1, 2 at $[0].v
-number enum <- 1e300: ! expected one of 1, 2 at $[0].v
+number enum <- 300: ! column "v": expected one of 1, 2 (row 0)
+number enum <- 2.5: ! column "v": expected one of 1, 2 (row 0)
+number enum <- 1e300: ! column "v": expected one of 1, 2 (row 0)
 number enum <- int 1: {"v":1}
-number enum <- int 9007199254740993: ! expected one of 1, 2 at $[0].v
-number enum <- 'a': ! expected one of 1, 2 at $[0].v
-number enum <- '1': ! expected one of 1, 2 at $[0].v
-number enum <- x'0102': ! expected one of 1, 2 at $[0].v
-number enum <- true: ! expected one of 1, 2 at $[0].v
-number enum <- json {city}: ! expected one of 1, 2 at $[0].v
-number enum <- json [1,2]: ! expected one of 1, 2 at $[0].v
-number enum <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-number enum <- '{city}': ! expected one of 1, 2 at $[0].v
-number enum <- no column: ! expected field "v" at $[0]
-"a" | "b" <- NULL: ! expected one of "a", "b" at $[0].v
-"a" | "b" <- 1: ! expected one of "a", "b" at $[0].v
-"a" | "b" <- 300: ! expected one of "a", "b" at $[0].v
-"a" | "b" <- 2.5: ! expected one of "a", "b" at $[0].v
-"a" | "b" <- 1e300: ! expected one of "a", "b" at $[0].v
-"a" | "b" <- int 1: ! expected one of "a", "b" at $[0].v
-"a" | "b" <- int 9007199254740993: ! expected one of "a", "b" at $[0].v
+number enum <- int 9007199254740993: ! column "v": expected one of 1, 2 (row 0)
+number enum <- 'a': ! column "v": expected one of 1, 2 (row 0)
+number enum <- '1': ! column "v": expected one of 1, 2 (row 0)
+number enum <- x'0102': ! column "v": expected one of 1, 2 (row 0)
+number enum <- true: ! column "v": expected one of 1, 2 (row 0)
+number enum <- json {city}: ! column "v": expected one of 1, 2 (row 0)
+number enum <- json [1,2]: ! column "v": expected one of 1, 2 (row 0)
+number enum <- broken json: ! column "v": Unexpected end of JSON input (row 0)
+number enum <- '{city}': ! column "v": expected one of 1, 2 (row 0)
+number enum <- no column: ! no column for field "v" (row 0)
+"a" | "b" <- NULL: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- 1: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- 300: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- 2.5: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- 1e300: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- int 1: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- int 9007199254740993: ! column "v": expected one of "a", "b" (row 0)
 "a" | "b" <- 'a': {"v":"a"}
-"a" | "b" <- '1': ! expected one of "a", "b" at $[0].v
-"a" | "b" <- x'0102': ! expected one of "a", "b" at $[0].v
-"a" | "b" <- true: ! expected one of "a", "b" at $[0].v
-"a" | "b" <- json {city}: ! expected one of "a", "b" at $[0].v
-"a" | "b" <- json [1,2]: ! expected one of "a", "b" at $[0].v
-"a" | "b" <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-"a" | "b" <- '{city}': ! expected one of "a", "b" at $[0].v
-"a" | "b" <- no column: ! expected field "v" at $[0]
+"a" | "b" <- '1': ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- x'0102': ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- true: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- json {city}: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- json [1,2]: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- broken json: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- '{city}': ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" <- no column: ! no column for field "v" (row 0)
 "a" | "b" | null <- NULL: {"v":null}
-"a" | "b" | null <- 1: ! expected one of "a", "b" at $[0].v
-"a" | "b" | null <- 300: ! expected one of "a", "b" at $[0].v
-"a" | "b" | null <- 2.5: ! expected one of "a", "b" at $[0].v
-"a" | "b" | null <- 1e300: ! expected one of "a", "b" at $[0].v
-"a" | "b" | null <- int 1: ! expected one of "a", "b" at $[0].v
-"a" | "b" | null <- int 9007199254740993: ! expected one of "a", "b" at $[0].v
+"a" | "b" | null <- 1: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- 300: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- 2.5: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- 1e300: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- int 1: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- int 9007199254740993: ! column "v": expected one of "a", "b" (row 0)
 "a" | "b" | null <- 'a': {"v":"a"}
-"a" | "b" | null <- '1': ! expected one of "a", "b" at $[0].v
-"a" | "b" | null <- x'0102': ! expected one of "a", "b" at $[0].v
-"a" | "b" | null <- true: ! expected one of "a", "b" at $[0].v
-"a" | "b" | null <- json {city}: ! expected one of "a", "b" at $[0].v
-"a" | "b" | null <- json [1,2]: ! expected one of "a", "b" at $[0].v
-"a" | "b" | null <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-"a" | "b" | null <- '{city}': ! expected one of "a", "b" at $[0].v
+"a" | "b" | null <- '1': ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- x'0102': ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- true: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- json {city}: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- json [1,2]: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- broken json: ! column "v": expected one of "a", "b" (row 0)
+"a" | "b" | null <- '{city}': ! column "v": expected one of "a", "b" (row 0)
 "a" | "b" | null <- no column: {"v":null}
 v?: "a" | "b" <- NULL: false {}
-v?: "a" | "b" <- 1: ! expected one of "a", "b" at $[0].v
-v?: "a" | "b" <- 300: ! expected one of "a", "b" at $[0].v
-v?: "a" | "b" <- 2.5: ! expected one of "a", "b" at $[0].v
-v?: "a" | "b" <- 1e300: ! expected one of "a", "b" at $[0].v
-v?: "a" | "b" <- int 1: ! expected one of "a", "b" at $[0].v
-v?: "a" | "b" <- int 9007199254740993: ! expected one of "a", "b" at $[0].v
+v?: "a" | "b" <- 1: ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- 300: ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- 2.5: ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- 1e300: ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- int 1: ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- int 9007199254740993: ! column "v": expected one of "a", "b" (row 0)
 v?: "a" | "b" <- 'a': true {"v":"a"}
-v?: "a" | "b" <- '1': ! expected one of "a", "b" at $[0].v
-v?: "a" | "b" <- x'0102': ! expected one of "a", "b" at $[0].v
-v?: "a" | "b" <- true: ! expected one of "a", "b" at $[0].v
-v?: "a" | "b" <- json {city}: ! expected one of "a", "b" at $[0].v
-v?: "a" | "b" <- json [1,2]: ! expected one of "a", "b" at $[0].v
-v?: "a" | "b" <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-v?: "a" | "b" <- '{city}': ! expected one of "a", "b" at $[0].v
+v?: "a" | "b" <- '1': ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- x'0102': ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- true: ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- json {city}: ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- json [1,2]: ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- broken json: ! column "v": expected one of "a", "b" (row 0)
+v?: "a" | "b" <- '{city}': ! column "v": expected one of "a", "b" (row 0)
 v?: "a" | "b" <- no column: false {}
-1 | 2 <- NULL: ! expected one of 1, 2 at $[0].v
+1 | 2 <- NULL: ! column "v": expected one of 1, 2 (row 0)
 1 | 2 <- 1: {"v":1}
-1 | 2 <- 300: ! expected one of 1, 2 at $[0].v
-1 | 2 <- 2.5: ! expected one of 1, 2 at $[0].v
-1 | 2 <- 1e300: ! expected one of 1, 2 at $[0].v
+1 | 2 <- 300: ! column "v": expected one of 1, 2 (row 0)
+1 | 2 <- 2.5: ! column "v": expected one of 1, 2 (row 0)
+1 | 2 <- 1e300: ! column "v": expected one of 1, 2 (row 0)
 1 | 2 <- int 1: {"v":1}
-1 | 2 <- int 9007199254740993: ! expected one of 1, 2 at $[0].v
-1 | 2 <- 'a': ! expected one of 1, 2 at $[0].v
-1 | 2 <- '1': ! expected one of 1, 2 at $[0].v
-1 | 2 <- x'0102': ! expected one of 1, 2 at $[0].v
-1 | 2 <- true: ! expected one of 1, 2 at $[0].v
-1 | 2 <- json {city}: ! expected one of 1, 2 at $[0].v
-1 | 2 <- json [1,2]: ! expected one of 1, 2 at $[0].v
-1 | 2 <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-1 | 2 <- '{city}': ! expected one of 1, 2 at $[0].v
-1 | 2 <- no column: ! expected field "v" at $[0]
-"a" <- NULL: ! expected "a" at $[0].v
-"a" <- 1: ! expected "a" at $[0].v
-"a" <- 300: ! expected "a" at $[0].v
-"a" <- 2.5: ! expected "a" at $[0].v
-"a" <- 1e300: ! expected "a" at $[0].v
-"a" <- int 1: ! expected "a" at $[0].v
-"a" <- int 9007199254740993: ! expected "a" at $[0].v
+1 | 2 <- int 9007199254740993: ! column "v": expected one of 1, 2 (row 0)
+1 | 2 <- 'a': ! column "v": expected one of 1, 2 (row 0)
+1 | 2 <- '1': ! column "v": expected one of 1, 2 (row 0)
+1 | 2 <- x'0102': ! column "v": expected one of 1, 2 (row 0)
+1 | 2 <- true: ! column "v": expected one of 1, 2 (row 0)
+1 | 2 <- json {city}: ! column "v": expected one of 1, 2 (row 0)
+1 | 2 <- json [1,2]: ! column "v": expected one of 1, 2 (row 0)
+1 | 2 <- broken json: ! column "v": Unexpected end of JSON input (row 0)
+1 | 2 <- '{city}': ! column "v": expected one of 1, 2 (row 0)
+1 | 2 <- no column: ! no column for field "v" (row 0)
+"a" <- NULL: ! column "v": expected "a" (row 0)
+"a" <- 1: ! column "v": expected "a" (row 0)
+"a" <- 300: ! column "v": expected "a" (row 0)
+"a" <- 2.5: ! column "v": expected "a" (row 0)
+"a" <- 1e300: ! column "v": expected "a" (row 0)
+"a" <- int 1: ! column "v": expected "a" (row 0)
+"a" <- int 9007199254740993: ! column "v": expected "a" (row 0)
 "a" <- 'a': {"v":"a"}
-"a" <- '1': ! expected "a" at $[0].v
-"a" <- x'0102': ! expected "a" at $[0].v
-"a" <- true: ! expected "a" at $[0].v
-"a" <- json {city}: ! expected "a" at $[0].v
-"a" <- json [1,2]: ! expected "a" at $[0].v
-"a" <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-"a" <- '{city}': ! expected "a" at $[0].v
-"a" <- no column: ! expected field "v" at $[0]
-i64[] <- NULL: ! expected array at $[0].v
-i64[] <- 1: ! expected array at $[0].v
-i64[] <- 300: ! expected array at $[0].v
-i64[] <- 2.5: ! expected array at $[0].v
-i64[] <- 1e300: ! expected array at $[0].v
-i64[] <- int 1: ! expected array at $[0].v
-i64[] <- int 9007199254740993: ! expected array at $[0].v
-i64[] <- 'a': ! expected array at $[0].v
-i64[] <- '1': ! expected array at $[0].v
+"a" <- '1': ! column "v": expected "a" (row 0)
+"a" <- x'0102': ! column "v": expected "a" (row 0)
+"a" <- true: ! column "v": expected "a" (row 0)
+"a" <- json {city}: ! column "v": expected "a" (row 0)
+"a" <- json [1,2]: ! column "v": expected "a" (row 0)
+"a" <- broken json: ! column "v": expected "a" (row 0)
+"a" <- '{city}': ! column "v": expected "a" (row 0)
+"a" <- no column: ! no column for field "v" (row 0)
+i64[] <- NULL: ! column "v": expected array (row 0)
+i64[] <- 1: ! column "v": expected array (row 0)
+i64[] <- 300: ! column "v": expected array (row 0)
+i64[] <- 2.5: ! column "v": expected array (row 0)
+i64[] <- 1e300: ! column "v": expected array (row 0)
+i64[] <- int 1: ! column "v": expected array (row 0)
+i64[] <- int 9007199254740993: ! column "v": expected array (row 0)
+i64[] <- 'a': ! column "v": expected array (row 0)
+i64[] <- '1': ! column "v": expected array (row 0)
 i64[] <- x'0102': {"v":[1,2]}
-i64[] <- true: ! expected array at $[0].v
-i64[] <- json {city}: ! expected array at $[0].v
+i64[] <- true: ! column "v": expected array (row 0)
+i64[] <- json {city}: ! column "v": expected array (row 0)
 i64[] <- json [1,2]: {"v":[1,2]}
-i64[] <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-i64[] <- '{city}': ! expected array at $[0].v
-i64[] <- no column: ! expected field "v" at $[0]
+i64[] <- broken json: ! column "v": Unexpected end of JSON input (row 0)
+i64[] <- '{city}': ! column "v": expected array (row 0)
+i64[] <- no column: ! no column for field "v" (row 0)
 i64[] | null <- NULL: {"v":null}
-i64[] | null <- 1: ! expected array at $[0].v
-i64[] | null <- 300: ! expected array at $[0].v
-i64[] | null <- 2.5: ! expected array at $[0].v
-i64[] | null <- 1e300: ! expected array at $[0].v
-i64[] | null <- int 1: ! expected array at $[0].v
-i64[] | null <- int 9007199254740993: ! expected array at $[0].v
-i64[] | null <- 'a': ! expected array at $[0].v
-i64[] | null <- '1': ! expected array at $[0].v
+i64[] | null <- 1: ! column "v": expected array (row 0)
+i64[] | null <- 300: ! column "v": expected array (row 0)
+i64[] | null <- 2.5: ! column "v": expected array (row 0)
+i64[] | null <- 1e300: ! column "v": expected array (row 0)
+i64[] | null <- int 1: ! column "v": expected array (row 0)
+i64[] | null <- int 9007199254740993: ! column "v": expected array (row 0)
+i64[] | null <- 'a': ! column "v": expected array (row 0)
+i64[] | null <- '1': ! column "v": expected array (row 0)
 i64[] | null <- x'0102': {"v":[1,2]}
-i64[] | null <- true: ! expected array at $[0].v
-i64[] | null <- json {city}: ! expected array at $[0].v
+i64[] | null <- true: ! column "v": expected array (row 0)
+i64[] | null <- json {city}: ! column "v": expected array (row 0)
 i64[] | null <- json [1,2]: {"v":[1,2]}
-i64[] | null <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-i64[] | null <- '{city}': ! expected array at $[0].v
+i64[] | null <- broken json: ! column "v": Unexpected end of JSON input (row 0)
+i64[] | null <- '{city}': ! column "v": expected array (row 0)
 i64[] | null <- no column: {"v":null}
-[i64, i64] <- NULL: ! expected array of length 2 at $[0].v
-[i64, i64] <- 1: ! expected array of length 2 at $[0].v
-[i64, i64] <- 300: ! expected array of length 2 at $[0].v
-[i64, i64] <- 2.5: ! expected array of length 2 at $[0].v
-[i64, i64] <- 1e300: ! expected array of length 2 at $[0].v
-[i64, i64] <- int 1: ! expected array of length 2 at $[0].v
-[i64, i64] <- int 9007199254740993: ! expected array of length 2 at $[0].v
-[i64, i64] <- 'a': ! expected array of length 2 at $[0].v
-[i64, i64] <- '1': ! expected array of length 2 at $[0].v
+[i64, i64] <- NULL: ! column "v": expected array of length 2 (row 0)
+[i64, i64] <- 1: ! column "v": expected array of length 2 (row 0)
+[i64, i64] <- 300: ! column "v": expected array of length 2 (row 0)
+[i64, i64] <- 2.5: ! column "v": expected array of length 2 (row 0)
+[i64, i64] <- 1e300: ! column "v": expected array of length 2 (row 0)
+[i64, i64] <- int 1: ! column "v": expected array of length 2 (row 0)
+[i64, i64] <- int 9007199254740993: ! column "v": expected array of length 2 (row 0)
+[i64, i64] <- 'a': ! column "v": expected array of length 2 (row 0)
+[i64, i64] <- '1': ! column "v": expected array of length 2 (row 0)
 [i64, i64] <- x'0102': {"v":[1,2]}
-[i64, i64] <- true: ! expected array of length 2 at $[0].v
-[i64, i64] <- json {city}: ! expected array of length 2 at $[0].v
+[i64, i64] <- true: ! column "v": expected array of length 2 (row 0)
+[i64, i64] <- json {city}: ! column "v": expected array of length 2 (row 0)
 [i64, i64] <- json [1,2]: {"v":[1,2]}
-[i64, i64] <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-[i64, i64] <- '{city}': ! expected array of length 2 at $[0].v
-[i64, i64] <- no column: ! expected field "v" at $[0]
-{ city } <- NULL: ! expected object at $[0].v
-{ city } <- 1: ! expected object at $[0].v
-{ city } <- 300: ! expected object at $[0].v
-{ city } <- 2.5: ! expected object at $[0].v
-{ city } <- 1e300: ! expected object at $[0].v
-{ city } <- int 1: ! expected object at $[0].v
-{ city } <- int 9007199254740993: ! expected object at $[0].v
-{ city } <- 'a': ! expected object at $[0].v
-{ city } <- '1': ! expected object at $[0].v
-{ city } <- x'0102': ! expected object at $[0].v
-{ city } <- true: ! expected object at $[0].v
+[i64, i64] <- broken json: ! column "v": Unexpected end of JSON input (row 0)
+[i64, i64] <- '{city}': ! column "v": expected array of length 2 (row 0)
+[i64, i64] <- no column: ! no column for field "v" (row 0)
+{ city } <- NULL: ! column "v": expected object (row 0)
+{ city } <- 1: ! column "v": expected object (row 0)
+{ city } <- 300: ! column "v": expected object (row 0)
+{ city } <- 2.5: ! column "v": expected object (row 0)
+{ city } <- 1e300: ! column "v": expected object (row 0)
+{ city } <- int 1: ! column "v": expected object (row 0)
+{ city } <- int 9007199254740993: ! column "v": expected object (row 0)
+{ city } <- 'a': ! column "v": expected object (row 0)
+{ city } <- '1': ! column "v": expected object (row 0)
+{ city } <- x'0102': ! column "v": expected object (row 0)
+{ city } <- true: ! column "v": expected object (row 0)
 { city } <- json {city}: {"v":{"city":"Oslo"}}
-{ city } <- json [1,2]: ! expected object at $[0].v
-{ city } <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-{ city } <- '{city}': ! expected object at $[0].v
-{ city } <- no column: ! expected field "v" at $[0]
+{ city } <- json [1,2]: ! column "v": expected object (row 0)
+{ city } <- broken json: ! column "v": Unexpected end of JSON input (row 0)
+{ city } <- '{city}': ! column "v": expected object (row 0)
+{ city } <- no column: ! no column for field "v" (row 0)
 v?: { city } <- NULL: false {}
-v?: { city } <- 1: ! expected object at $[0].v
-v?: { city } <- 300: ! expected object at $[0].v
-v?: { city } <- 2.5: ! expected object at $[0].v
-v?: { city } <- 1e300: ! expected object at $[0].v
-v?: { city } <- int 1: ! expected object at $[0].v
-v?: { city } <- int 9007199254740993: ! expected object at $[0].v
-v?: { city } <- 'a': ! expected object at $[0].v
-v?: { city } <- '1': ! expected object at $[0].v
-v?: { city } <- x'0102': ! expected object at $[0].v
-v?: { city } <- true: ! expected object at $[0].v
+v?: { city } <- 1: ! column "v": expected object (row 0)
+v?: { city } <- 300: ! column "v": expected object (row 0)
+v?: { city } <- 2.5: ! column "v": expected object (row 0)
+v?: { city } <- 1e300: ! column "v": expected object (row 0)
+v?: { city } <- int 1: ! column "v": expected object (row 0)
+v?: { city } <- int 9007199254740993: ! column "v": expected object (row 0)
+v?: { city } <- 'a': ! column "v": expected object (row 0)
+v?: { city } <- '1': ! column "v": expected object (row 0)
+v?: { city } <- x'0102': ! column "v": expected object (row 0)
+v?: { city } <- true: ! column "v": expected object (row 0)
 v?: { city } <- json {city}: true {"v":{"city":"Oslo"}}
-v?: { city } <- json [1,2]: ! expected object at $[0].v
-v?: { city } <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-v?: { city } <- '{city}': ! expected object at $[0].v
+v?: { city } <- json [1,2]: ! column "v": expected object (row 0)
+v?: { city } <- broken json: ! column "v": Unexpected end of JSON input (row 0)
+v?: { city } <- '{city}': ! column "v": expected object (row 0)
 v?: { city } <- no column: false {}
-class City <- NULL: ! expected object at $[0].v
-class City <- 1: ! expected object at $[0].v
-class City <- 300: ! expected object at $[0].v
-class City <- 2.5: ! expected object at $[0].v
-class City <- 1e300: ! expected object at $[0].v
-class City <- int 1: ! expected object at $[0].v
-class City <- int 9007199254740993: ! expected object at $[0].v
-class City <- 'a': ! expected object at $[0].v
-class City <- '1': ! expected object at $[0].v
-class City <- x'0102': ! expected object at $[0].v
-class City <- true: ! expected object at $[0].v
+class City <- NULL: ! column "v": expected object (row 0)
+class City <- 1: ! column "v": expected object (row 0)
+class City <- 300: ! column "v": expected object (row 0)
+class City <- 2.5: ! column "v": expected object (row 0)
+class City <- 1e300: ! column "v": expected object (row 0)
+class City <- int 1: ! column "v": expected object (row 0)
+class City <- int 9007199254740993: ! column "v": expected object (row 0)
+class City <- 'a': ! column "v": expected object (row 0)
+class City <- '1': ! column "v": expected object (row 0)
+class City <- x'0102': ! column "v": expected object (row 0)
+class City <- true: ! column "v": expected object (row 0)
 class City <- json {city}: {"v":{"city":"Oslo"}}
-class City <- json [1,2]: ! expected object at $[0].v
-class City <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-class City <- '{city}': ! expected object at $[0].v
-class City <- no column: ! expected field "v" at $[0]
-string | i64 <- NULL: ! expected one of string, number at $[0].v
+class City <- json [1,2]: ! column "v": expected object (row 0)
+class City <- broken json: ! column "v": Unexpected end of JSON input (row 0)
+class City <- '{city}': ! column "v": expected object (row 0)
+class City <- no column: ! no column for field "v" (row 0)
+string | i64 <- NULL: ! column "v": expected one of string, number (row 0)
 string | i64 <- 1: {"v":1}
 string | i64 <- 300: {"v":300}
-string | i64 <- 2.5: ! expected i64 at $[0].v
-string | i64 <- 1e300: ! expected i64 at $[0].v
+string | i64 <- 2.5: ! column "v": expected i64 (row 0)
+string | i64 <- 1e300: ! column "v": expected i64 (row 0)
 string | i64 <- int 1: {"v":1}
 string | i64 <- int 9007199254740993: {"v":9007199254740993}
 string | i64 <- 'a': {"v":"a"}
 string | i64 <- '1': {"v":"1"}
-string | i64 <- x'0102': ! expected one of string, number at $[0].v
-string | i64 <- true: ! expected one of string, number at $[0].v
-string | i64 <- json {city}: ! expected one of string, number at $[0].v
-string | i64 <- json [1,2]: ! expected one of string, number at $[0].v
-string | i64 <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
+string | i64 <- x'0102': ! column "v": expected one of string, number (row 0)
+string | i64 <- true: ! column "v": expected one of string, number (row 0)
+string | i64 <- json {city}: ! column "v": expected one of string, number (row 0)
+string | i64 <- json [1,2]: ! column "v": expected one of string, number (row 0)
+string | i64 <- broken json: ! column "v": Unexpected end of JSON input (row 0)
 string | i64 <- '{city}': {"v":"{\"city\":\"Oslo\"}"}
-string | i64 <- no column: ! expected field "v" at $[0]
+string | i64 <- no column: ! no column for field "v" (row 0)
 JsonValue <- NULL: {"v":null}
 JsonValue <- 1: {"v":1}
 JsonValue <- 300: {"v":300}
@@ -443,41 +443,41 @@ JsonValue <- x'0102': {"v":[1,2]}
 JsonValue <- true: {"v":true}
 JsonValue <- json {city}: {"v":{"city":"Oslo"}}
 JsonValue <- json [1,2]: {"v":[1,2]}
-JsonValue <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
+JsonValue <- broken json: ! column "v": Unexpected end of JSON input (row 0)
 JsonValue <- '{city}': {"v":"{\"city\":\"Oslo\"}"}
-JsonValue <- no column: ! expected field "v" at $[0]
-Record<string, string> <- NULL: ! expected object at $[0].v
-Record<string, string> <- 1: ! expected object at $[0].v
-Record<string, string> <- 300: ! expected object at $[0].v
-Record<string, string> <- 2.5: ! expected object at $[0].v
-Record<string, string> <- 1e300: ! expected object at $[0].v
-Record<string, string> <- int 1: ! expected object at $[0].v
-Record<string, string> <- int 9007199254740993: ! expected object at $[0].v
-Record<string, string> <- 'a': ! expected object at $[0].v
-Record<string, string> <- '1': ! expected object at $[0].v
-Record<string, string> <- x'0102': ! expected object at $[0].v
-Record<string, string> <- true: ! expected object at $[0].v
+JsonValue <- no column: ! no column for field "v" (row 0)
+Record<string, string> <- NULL: ! column "v": expected object (row 0)
+Record<string, string> <- 1: ! column "v": expected object (row 0)
+Record<string, string> <- 300: ! column "v": expected object (row 0)
+Record<string, string> <- 2.5: ! column "v": expected object (row 0)
+Record<string, string> <- 1e300: ! column "v": expected object (row 0)
+Record<string, string> <- int 1: ! column "v": expected object (row 0)
+Record<string, string> <- int 9007199254740993: ! column "v": expected object (row 0)
+Record<string, string> <- 'a': ! column "v": expected object (row 0)
+Record<string, string> <- '1': ! column "v": expected object (row 0)
+Record<string, string> <- x'0102': ! column "v": expected object (row 0)
+Record<string, string> <- true: ! column "v": expected object (row 0)
 Record<string, string> <- json {city}: {"v":{"city":"Oslo"}}
-Record<string, string> <- json [1,2]: ! expected object at $[0].v
-Record<string, string> <- broken json: ! Unexpected token '}', "[{"v":{"city":}]" is not valid JSON
-Record<string, string> <- '{city}': ! expected object at $[0].v
-Record<string, string> <- no column: ! expected field "v" at $[0]
-class with defaults <- NULL: ! expected i64 at $[0].v
+Record<string, string> <- json [1,2]: ! column "v": expected object (row 0)
+Record<string, string> <- broken json: ! column "v": Unexpected end of JSON input (row 0)
+Record<string, string> <- '{city}': ! column "v": expected object (row 0)
+Record<string, string> <- no column: ! no column for field "v" (row 0)
+class with defaults <- NULL: ! column "v": expected i64 (row 0)
 class with defaults <- 1: {"v":1,"extra":null}
 class with defaults <- 300: {"v":300,"extra":null}
-class with defaults <- 2.5: ! expected i64 at $[0].v
-class with defaults <- 1e300: ! expected i64 at $[0].v
+class with defaults <- 2.5: ! column "v": expected i64 (row 0)
+class with defaults <- 1e300: ! column "v": expected i64 (row 0)
 class with defaults <- int 1: {"v":1,"extra":null}
 class with defaults <- int 9007199254740993: {"v":9007199254740993,"extra":null}
-class with defaults <- 'a': ! expected i64 at $[0].v
-class with defaults <- '1': ! expected i64 at $[0].v
-class with defaults <- x'0102': ! expected i64 at $[0].v
-class with defaults <- true: ! expected i64 at $[0].v
-class with defaults <- json {city}: ! expected i64 at $[0].v
-class with defaults <- json [1,2]: ! expected i64 at $[0].v
-class with defaults <- broken json: ! expected i64 at $[0].v
-class with defaults <- '{city}': ! expected i64 at $[0].v
-class with defaults <- no column: ! expected field "v" at $[0]
+class with defaults <- 'a': ! column "v": expected i64 (row 0)
+class with defaults <- '1': ! column "v": expected i64 (row 0)
+class with defaults <- x'0102': ! column "v": expected i64 (row 0)
+class with defaults <- true: ! column "v": expected i64 (row 0)
+class with defaults <- json {city}: ! column "v": expected i64 (row 0)
+class with defaults <- json [1,2]: ! column "v": expected i64 (row 0)
+class with defaults <- broken json: ! column "v": expected i64 (row 0)
+class with defaults <- '{city}': ! column "v": expected i64 (row 0)
+class with defaults <- no column: ! no column for field "v" (row 0)
 a row as a JsonValue <- NULL: {"v":null}
 a row as a JsonValue <- 1: {"v":1}
 a row as a JsonValue <- 300: {"v":300}
