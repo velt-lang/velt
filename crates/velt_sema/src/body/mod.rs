@@ -64,6 +64,7 @@ mod driver;
 mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
+mod field_tokens;
 mod fn_cx_helpers;
 pub(crate) mod for_any;
 mod for_await;
@@ -80,6 +81,7 @@ mod for_start;
 mod for_tuple;
 mod forward_consts;
 mod forward_trials;
+mod fractions;
 mod frame;
 mod gated;
 mod generated_bodies;
@@ -88,6 +90,7 @@ mod global_narrow;
 mod guard_consts;
 mod index_keys;
 mod inline_markers;
+mod inside;
 pub(crate) mod iter_helpers;
 mod joined_literal;
 pub(crate) mod kept_literals;
@@ -230,6 +233,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub body_def: Option<DefId>,
     /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
     pub moves: std::cell::OnceCell<bool>,
+    /// Its variables that may hold a fraction (`fractions`). Found when it is asked.
+    fractions: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
+    /// Its `s[i]` known to be inside the string (`inside`). Found when it is asked.
+    inside: std::cell::OnceCell<rustc_hash::FxHashSet<velt_common::Span>>,
     /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
     pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
@@ -616,6 +623,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             owner: None,
             body_def: None,
             moves: Default::default(),
+            fractions: Default::default(),
+            inside: Default::default(),
             asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,

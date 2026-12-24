@@ -11,6 +11,7 @@ import {
   Manifest,
   normalizedName,
   PackageIndex,
+  publishPathProblem,
   sortedKeys,
   Version,
 } from "registry-core";
@@ -24,6 +25,7 @@ import { checkBundle, checkHasLibraries, metaOf, readBundle } from "../native/bu
 import { VpmError } from "../vpm_error";
 import { Locations } from "./locations";
 import { readIndex, writeIndex } from "./client";
+import { checkRegistryName } from "./registry_name";
 import { INDEX_FILE, packageNames, readIndexFile } from "./registry_dir";
 import { lockRegistry } from "./registry_lock";
 import { RemoteRegistry } from "./remote_registry";
@@ -129,6 +131,7 @@ export function publishedRequirements(manifest: Manifest): Map<string, string> t
         `cannot publish \`${manifest.name}\`: dependency \`${dep}\` has only ${sourceOf(spec)}; add a \`version\` requirement (a registry package is built from the registry alone)`,
       );
     }
+    checkRegistryName(dep);
     requirements.set(dep, version);
   }
   return requirements;
@@ -191,6 +194,10 @@ async function publishUnlocked(
   }
   // Read once, so what is hashed is what is published.
   const files = readFiles(root, listFiles(root));
+  const refused = publishPathProblem(files);
+  if (refused != null) {
+    throw new VpmError(`cannot publish \`${name}\`: ${refused}`);
+  }
   const entry = new IndexEntry(version.toString(), checksumOf(files));
   entry.description = manifest.description;
   entry.keywords = [...manifest.keywords];
@@ -296,6 +303,7 @@ export async function publish(
 ): Promise<IndexEntry> throws VpmError {
   const manifest = manifestAt(root);
   checkPublic(manifest);
+  checkRegistryName(manifest.name);
   const to = loc.forPackage(root, manifest).forName(manifest.name);
   const checked = checkBundles(manifest, bundles);
   checkComplete(manifest, bundles);

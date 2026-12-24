@@ -2,7 +2,7 @@
 // `toString(radix)` and the conversions a float index or an int32 product compiles to. Nothing
 // imports these; the compiler calls them (velt_common `std_hooks.rs`).
 
-import { strAsciiWords, trunc } from "velt/lang/intrinsics";
+import { inline, strAsciiWords, trunc } from "velt/lang/intrinsics";
 import { f64Radix, intRadix } from "velt/lang/number/radix";
 
 // JS's ToInt32 (`x | 0`), as the prelude's `Math` has it.
@@ -152,4 +152,15 @@ export function floatPosition(x: f64): usize {
     }
   }
   return ~(0 as usize);
+}
+
+/**
+ * `s[i]` of a string with `i` a `number` (an `i64` calls `charAt` itself): the character at a whole
+ * number, "" for any other, which stands for `undefined` as past the end (velt_sema
+ * `str_index.rs`), where `charAt` rounds.
+ */
+@inline("always")
+export function stringIndex(s: string, i: f64): string {
+  const k = i as i64;
+  return (k as f64) == i ? s.charAt(k) : "";
 }
