@@ -104,6 +104,7 @@ mod dynamic;
 mod dynamic_arith;
 mod dynamic_compare;
 mod dynamic_concat;
+mod dynamic_delete;
 mod dynamic_discriminants;
 mod dynamic_enum;
 mod dynamic_fill;
