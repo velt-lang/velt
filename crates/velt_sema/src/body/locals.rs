@@ -497,6 +497,7 @@ impl FnCx<'_, '_> {
         if self.refuse_fact(fact) {
             return;
         }
+        self.f.moved_elements.remove(&fact.local());
         match fact {
             Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
             Fact::Excludes(l, crate::hir::Nothing::Both) => {
