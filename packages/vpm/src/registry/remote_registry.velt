@@ -33,7 +33,7 @@ import { ask } from "./ask";
 import {
   checkTransport,
   credentialsPath,
-  TOKEN_VAR,
+  signInHint,
   tokenFor,
   withoutSlashes,
 } from "./credentials";
@@ -87,7 +87,7 @@ function failed(url: string, response: HttpResponse, doing: string = ""): VpmErr
 function accepted(url: string, response: HttpResponse): void throws VpmError {
   if (response.status == 401) {
     throw new VpmError(
-      `registry ${url} refused the request (${response.text().trim()}): sign in with \`velt login ${url}\` (or set $${TOKEN_VAR})`,
+      `registry ${url} refused the request (${response.text().trim()}): ${signInHint(url)}`,
     );
   }
   if (response.status < 200 || response.status >= 300) {

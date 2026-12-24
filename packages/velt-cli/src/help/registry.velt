@@ -33,8 +33,9 @@ export function loginHelp(): CommandHelp {
       "sign-in (`velt registry serve`), or stdin that is not a terminal, reads the token " +
       "(from `velt registry user add` on the server) from stdin instead. The token is sent " +
       "only to that registry, and never over plain http:// to another machine. " +
-      "$VELT_REGISTRY_TOKEN overrides it (for CI). Without a URL: the registry `velt " +
-      "publish` uses here, by default https://registry.veltpm.com.",
+      "$VELT_REGISTRY_TOKEN overrides it for the registry $VELT_REGISTRY names (for CI). " +
+      "Without a URL: the registry `velt publish` uses here, by default " +
+      "https://registry.veltpm.com.",
     options: [
       ["--device", "sign in with a code entered in a browser on any machine (no browser here)"],
       ["--token-stdin", "read the token from stdin instead of signing in"],
@@ -115,8 +116,8 @@ export function registryHelp(): CommandHelp {
       "A registry with users needs a user's token for every write (publishing, yanking, " +
       "owners), and only a package's owners may change it; without users anyone who can " +
       "reach the server may publish. `registry user add` and `token` print the user's new " +
-      "token once; the user stores it with `velt login <url>` (or sets $VELT_REGISTRY_TOKEN " +
-      "in CI). Removing the last user needs --open. `registry owner` assigns owners directly " +
+      "token once; the user stores it with `velt login <url>` (or in CI sets " +
+      "$VELT_REGISTRY to the URL and $VELT_REGISTRY_TOKEN). Removing the last user needs --open. `registry owner` assigns owners directly " +
       "(for packages that have none). The server speaks plain HTTP: beyond localhost, put it " +
       "behind a TLS reverse proxy.",
     options: [
