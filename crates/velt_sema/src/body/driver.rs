@@ -32,6 +32,7 @@ pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
     super::returns::check_deferred(cx);
     static_copy_uses(cx);
     super::once_errors::report_dropped(cx);
+    crate::field_inference::report_errors(cx);
     super::expr::iface_from_object::check_unwraps(cx);
     super::inline_markers::check(cx, from);
 }
@@ -232,6 +233,9 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     // A `const` kept in module state from the start (`module_chunks`), like a `let`.
     let kept = g.stored;
     let (ann, init_expr, decl_span) = (g.src.ann, g.src.init, g.src.span);
+    // `static table = new Map([["a", 1]])`: its type arguments come from the initializer.
+    let lacks = |t: &ast::TypeExpr, e| crate::field_inference::lacks_args(cx, module, t, e);
+    let ann = ann.filter(|t| owner.is_none() || !init_expr.is_some_and(|e| lacks(t, e)));
     set_global_state(cx, d, BodyState::InProgress);
     cx.literal_hosts.in_constants += 1;
     let depth = std::mem::take(&mut cx.fn_value_depth);
