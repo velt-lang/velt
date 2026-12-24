@@ -14,6 +14,7 @@ fn the_members_of_a_later_object_assign_are_the_object_s() {
     ok_src(&format!(
         "{HEAD}
          function make(): C {{
+           const read = () => w.key;
            const w = mk() as C;
            const k = \"k\";
            return Object.assign(w, {{ key: k }});

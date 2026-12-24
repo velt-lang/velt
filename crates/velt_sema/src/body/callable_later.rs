@@ -20,8 +20,10 @@
 //!
 //! The function is still evaluated where it was; only the object is made where the members are,
 //! which nothing can tell apart when no statement in between names the variable, none awaits or
-//! yields (nor makes a function that does), and the members don't name it either. A closure
-//! written before the declaration may use the variable (`forward_consts`), whose type is now
+//! yields (nor makes a function that does), and the members don't name it either. It is done only
+//! where a statement before the declaration names the variable (a closure written before it): the
+//! cast as written refuses such a block, which is checked before its locals have types. The
+//! closure then uses the variable as one declared later (`forward_consts`), whose type is now
 //! written. The value must be a call: a function the program names is refused as a cast
 //! (`expr::callables`), and a literal's parameters may take their types from the cast. Anything
 //! else is checked as written.
@@ -92,10 +94,18 @@ impl FnCx<'_, '_> {
         if !self.cx.is_callable_object(target) {
             return None;
         }
-        // Only where the call gives a plain function, which the cast can't take without its
-        // members. A trial that fails is one that reads the variable (a closure written before
-        // it, as sigx's `callWith`); another type (`map.get(k) as C`, of a `C | undefined`, or an
-        // `any`) is a cast that narrows or converts, and is left as written.
+        // Only where a statement before the declaration names the variable (a closure written
+        // before it, as sigx's `callWith`): a program the cast as written refuses ("a closure
+        // written before it uses it"), so splitting it loses nothing. The trial below knows no
+        // variable this block declares, so on its own it can't tell a plain function from a
+        // callable object a local gives (`m.get(k) as C` of a local map), and a block that names
+        // the variable nowhere before is left as written.
+        if !stmts[..i].iter().any(|s| stmt_mentions(s, name)) {
+            return None;
+        }
+        // And not where the call gives another type (`map.get(k) as C`, of a `C | undefined`, or
+        // an `any`): a cast that narrows or converts. A trial that fails is one that reads the
+        // variable.
         let plain = self
             .trial_type(value)
             .is_none_or(|t| matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. }));
