@@ -1,4 +1,4 @@
-// The record is a copy, which identity tells from the object (Node prints true).
+// The record an object is cast to is the object, also to `===` (#6427).
 const made = new Proxy({}, {});
 const o: { a?: string } = { a: "x" };
 const r = o as Record<string, string | undefined>;
