@@ -417,6 +417,7 @@ pub fn tls_module(path: &str) -> bool {
 /// need a generator, a cycle.
 const JSON_REPLACE_MODULES: &[&str] = &[
     velt_common::std_module!(lang_hooks_json_replace),
+    velt_common::std_module!(lang_hooks_json_revive),
     velt_common::std_module!(prelude_json_this_walk),
     velt_common::std_module!(prelude_json_any),
     velt_common::std_module!(lang_hooks_console_format_plan),

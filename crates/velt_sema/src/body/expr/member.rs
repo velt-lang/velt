@@ -453,7 +453,7 @@ impl FnCx<'_, '_> {
         }
         let obj = self.receiver_expr(object);
         let obj = self.widen_str_literals(obj);
-        let obj = self.record_present_index(obj, index);
+        let obj = self.record_present_index(obj, index, false);
         if want != Want::BorrowMut {
             self.array_used_in_place(&obj);
         }

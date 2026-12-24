@@ -117,6 +117,7 @@ impl FnCx<'_, '_> {
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
+                let obj = self.record_present_index(obj, index, !self.f.update_target);
                 if self.indexes_through(obj.ty, index) {
                     return Some(AssignTarget::Indexer(obj));
                 }
@@ -229,7 +230,7 @@ impl FnCx<'_, '_> {
             Some(lit) => self.expr(lit, exp, Want::Move),
             None => {
                 let v = self.payload_expr(target, None, Want::Borrow);
-                self.nullish_assigned_read(op, &a, v, span)
+                self.nullish_assigned_read(op, &a, v, value, span)
             }
         };
         let ty = v.ty;

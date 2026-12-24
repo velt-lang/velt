@@ -6,7 +6,7 @@
 //! the read is used as a `V`:
 //! - a member read or a method call (`r[k].value`, `r[k].f()`, `r[k][0]`): Node's `TypeError`,
 //!   `Cannot read properties of undefined (reading 'value')`;
-//! - a member write (`r[k].value = 1`): `Cannot set properties of undefined (setting 'value')`;
+//! - a member write (`r[k].value = 1`, `r[k][0] = 1`): `Cannot set properties of undefined (setting 'value')`;
 //! - a call of the value (`r[k]()`, `r.f()`): Node's `r[k] is not a function`;
 //! - taking it apart (`const { a } = r[k]`): Node's `Cannot destructure property 'a' …`;
 //! - a conversion to a `V` (an argument, a return value, a typed variable; `record_value_as`),
@@ -51,12 +51,21 @@ impl FnCx<'_, '_> {
     }
 
     /// `h` (the object of `h[index]`) as its `V`. Node's message names the key's value: a
-    /// literal key's is known here, a variable's is read when the check fails.
-    pub(super) fn record_present_index(&mut self, h: hir::Expr, index: &ast::Expr) -> hir::Expr {
+    /// literal key's is known here, a variable's is read when the check fails. `set`: the object
+    /// of `h[index] = v`, which Node tests as it writes.
+    pub(super) fn record_present_index(
+        &mut self,
+        h: hir::Expr,
+        index: &ast::Expr,
+        set: bool,
+    ) -> hir::Expr {
         let Some(v) = self.trusted_value(&h) else {
             return h;
         };
-        let head = "TypeError: Cannot read properties of undefined (reading '";
+        let head = match set {
+            true => "TypeError: Cannot set properties of undefined (setting '",
+            false => "TypeError: Cannot read properties of undefined (reading '",
+        };
         let mut inner = index;
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
