@@ -250,7 +250,7 @@ impl FnCx<'_, '_> {
         self.coerce(h, exp)
     }
 
-    fn share_place(&mut self, mut h: hir::Expr) -> hir::Expr {
+    pub(super) fn share_place(&mut self, mut h: hir::Expr) -> hir::Expr {
         if is_place(&h) {
             set_place_mode(&mut h, UseMode::Borrow);
             let (ty, span) = (h.ty, h.span);
