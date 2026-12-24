@@ -1,0 +1,52 @@
+// Spreads of typed proxies in default arguments, field initializers, constructor parameters, `finally`
+// and `switch` (#4711).
+type P = { a: number; b: string; c?: number };
+
+const p: P = new Proxy<P>({ b: "x", a: 1 }, { ownKeys: () => ["b", "a"] });
+const plain: P = { c: 2, a: 5, b: "z" };
+
+function d(o: P = { ...p }, q: P = plain, { a, ...r }: P = { ...p, c: 3 }): string {
+  return Object.keys(o).join() + "|" + Object.keys(q).join() + "|" + Object.keys(r).join() + a;
+}
+
+console.log(d(), d(plain), d({ ...p, c: 1 }, p, plain));
+
+class K {
+  f: P = { ...p };
+  constructor(public h: P = { ...p, b: "k" }) {}
+}
+
+const k = new K();
+console.log(k.f, k.h, new K(plain).h);
+const m = new Map<string, P>([["p", p]]);
+const upd = (key: string, patch: Partial<P>) => {
+  const cur = m.get(key);
+  if (cur) {
+    m.set(key, { ...cur, a: cur.a + 1, c: patch.c });
+  }
+};
+upd("p", { c: 8 });
+upd("p", {});
+console.log(m.get("p"));
+const fin = (() => {
+  try {
+    return { ...p, t: 1 };
+  } finally {
+    const { b, ...u } = p;
+    console.log(b, u);
+  }
+})();
+console.log(fin);
+const sw = (n: number) => {
+  switch (n) {
+    case 0:
+      return { ...p };
+    case 1: {
+      const { a, ...z } = p;
+      return { ...z, a: a + n };
+    }
+    default:
+      return { ...plain, b: "" + n };
+  }
+};
+console.log(sw(0), sw(1), sw(2));

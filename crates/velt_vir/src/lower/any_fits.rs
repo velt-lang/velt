@@ -298,7 +298,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Goes to `yes` when the `any` at `vp` holds the value of the literal `l`.
-    fn when_literal(&mut self, vp: &Place, l: &LitValue, yes: BlockId) {
+    pub(super) fn when_literal(&mut self, vp: &Place, l: &LitValue, yes: BlockId) {
         let desc = Operand::Copy(proj(vp, Proj::Field(1)));
         let data = Operand::Copy(proj(vp, Proj::Field(0)));
         let (test, no) = (self.new_block(), self.new_block());

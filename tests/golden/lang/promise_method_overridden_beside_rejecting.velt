@@ -1,0 +1,81 @@
+// A promise method that isn't async, overridden through super, beside an implementation that rejects.
+class Net extends Error {}
+
+interface Src<T> {
+  get(n: number): Promise<T>;
+}
+
+class S1 implements Src<string> {
+  get(n: number): Promise<string> {
+    return Promise.resolve("s" + n);
+  }
+}
+
+class S2 extends S1 {
+  override get(n: number): Promise<string> {
+    return super.get(n).then((v) => v + "!");
+  }
+}
+
+class V implements Src<string> {
+  async get(n: number): Promise<string> {
+    if (n > 1) {
+      throw new Net("v");
+    }
+    return "v" + n;
+  }
+}
+
+class O1 implements Src<{ a: number[] }> {
+  get(n: number): Promise<{ a: number[] }> {
+    return Promise.resolve({ a: [n] });
+  }
+}
+
+class O2 extends O1 {
+  override get(n: number): Promise<{ a: number[] }> {
+    return super.get(n + 1).then((v) => ({ a: [...v.a, 9] }));
+  }
+}
+
+class O3 implements Src<{ a: number[] }> {
+  async get(n: number): Promise<{ a: number[] }> {
+    if (n > 1) {
+      throw new Net("o");
+    }
+    return { a: [] };
+  }
+}
+
+abstract class Ab implements Src<string> {
+  abstract get(n: number): Promise<string>;
+}
+
+class A1 extends Ab {
+  get(n: number): Promise<string> {
+    return Promise.resolve("a" + n);
+  }
+}
+
+async function main() {
+  for (const s of [new S1(), new S2(), new V(), new A1()] as Src<string>[]) {
+    for (const n of [1, 2]) {
+      try {
+        console.log(await s.get(n));
+      } catch (e) {
+        console.log("c", (e as Error).message);
+      }
+    }
+  }
+  for (const s of [new O1(), new O2(), new O3()] as Src<{ a: number[] }>[]) {
+    try {
+      console.log(await s.get(2));
+    } catch (e) {
+      console.log("c", (e as Error).message);
+    }
+  }
+  const d: S1 = new S2();
+  console.log(await d.get(4));
+}
+
+main();
