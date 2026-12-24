@@ -177,7 +177,7 @@ impl Builder<'_, '_> {
             Expr::Const(c) => self.program.consts[c.0].ty,
             Expr::Var(v) => self.f.vars[v.0].ty,
             Expr::Elem(Array::Const(c), _) => self.program.consts[c.0].ty,
-            Expr::Elem(Array::Buffer(b), _) => super::buffer_ty(self.cx, *b),
+            Expr::Elem(Array::Buffer(b), _) => self.program.buffers[b],
             Expr::Len(_) => Ty::U32,
             Expr::Unary(_, x) => self.expr_ty(x),
             Expr::Binary(op, a, _) => match op.compares() {

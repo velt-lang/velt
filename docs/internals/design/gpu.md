@@ -135,7 +135,7 @@ export struct GpuParam {
 }
 
 export struct GpuType {
-  /** The type in the text: `"f32"`, `"i32"`, `"u32"` or `"bool"`. */
+  /** The type in the text: `"f32"`, `"i32"`, `"u32"`, `"bool"` or a struct's name. */
   name: string;
   /** The type it has in a buffer or a block: `"u32"` for a `bool`, else `name`. */
   stored: string;
@@ -376,13 +376,13 @@ struct Vec2_kx7qdf {
   y: f32,
 }
 
-fn add__vt0zjs(this_: Vec2_kx7qdf, o: Vec2_kx7qdf) -> Vec2_kx7qdf {
+fn add_nw8y8j(this_: Vec2_kx7qdf, o: Vec2_kx7qdf) -> Vec2_kx7qdf {
   return Vec2_kx7qdf(this_.x + o.x, this_.y + o.y);
 }
 
-fn along_yw4sff(at: Vec2_kx7qdf, speed: Vec2_kx7qdf, t: f32) -> Vec2_kx7qdf {
+fn along_b5aavk(at: Vec2_kx7qdf, speed: Vec2_kx7qdf, t: f32) -> Vec2_kx7qdf {
   let t_1: Vec2_kx7qdf = Vec2_kx7qdf(speed.x * t, speed.y * t);
-  return add__vt0zjs(at, t_1);
+  return add_nw8y8j(at, t_1);
 }
 ```
 
@@ -395,12 +395,22 @@ literals is written where it is read. With type arguments each copy is a struct 
 or on the processor. The object of an interface, an object type or a class can be written to through
 one name and read through another, which no copy does, so these are errors that suggest a `struct`.
 
-Not yet: a struct as a parameter or result of the function `gpuCode` is called with, as the elements
-of an array, and compared as a whole.
+**In an array.** A parameter may be an array of such structs, `bodies: Body[]`, which is read and
+written by element: `const b = bodies[i]`, `bodies[i].at.x`, `bodies[i] = { ...b, speed }`. Every
+number has 4 bytes and Velt keeps the fields in their order, so an array has the same bytes on both
+sides (`sameInMemory`), and a library copies it as it is. WGSL's own layout agrees: a struct of
+32-bit numbers is aligned to 4, and `array<Body>` has no gaps. A `bool`, which is a byte in Velt and
+has no place in a buffer there, is an error that names the field. `GpuType.name` and `stored` are the
+struct's name in the text, `items` holds it whether or not the function uses the array, and `fields`
+says where each field lies, by its name in Velt.
+
+Not yet: a struct as a plain parameter or result of the function `gpuCode` is called with (a uniform
+block aligns one to 16), a table of the module, and compared as a whole.
 
 ### What may be written
 
-- `f32`, `i32`, `u32` and `bool`; `T[]` of the first three, as a parameter only; structs (above).
+- `f32`, `i32`, `u32` and `bool`, and structs of them (above); `T[]` of these but `bool`, as a
+  parameter only.
 - `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break` and `continue` of the
   innermost loop, `return`, `switch` over whole numbers (a `case` that runs on into the next is an
   error), the operators, conversions with `as` between these types, and calls of functions that keep
@@ -670,8 +680,7 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 These extend the design without changing it:
 
-- **Structs in arrays and as parameters of the marked function.** `fields` is filled, a struct in the
-  block is aligned to 16, and `sameInMemory` says whether an array can be copied as it is.
+- **Structs as plain parameters of the marked function**, which a block aligns to 16.
 - **Vectors and matrices** of velt/gpu that print as the graphics card's own (`vec3<f32>`).
 - **Constants of an object** (`Kind.Spark`) and members of an enum, printed as their value.
 - **Leaving an outer loop** from an inner one or a `switch`.
