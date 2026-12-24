@@ -30,8 +30,10 @@ use crate::visit_ref as visit;
 
 mod added_defines;
 pub(crate) use added_defines::added_define_values;
+pub(crate) use made_classes::made_instances;
 mod casts;
 pub(crate) mod key_sources;
+mod made_classes;
 pub(crate) mod taken;
 pub(crate) use casts::{held_outside_casts, instantiated_casts};
 pub(crate) use key_sources::{conversions_and_keys, KeySources};

@@ -228,7 +228,7 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
-    fn any_compare(
+    pub(super) fn any_compare(
         &mut self,
         da: &Operand,
         xa: &Operand,
@@ -428,7 +428,7 @@ impl FnLower<'_, '_> {
     }
 
     /// A place holding the `any` with data pointer `data` and descriptor `desc` (borrowed).
-    fn any_from_parts(&mut self, data: &Operand, desc: &Operand) -> Place {
+    pub(super) fn any_from_parts(&mut self, data: &Operand, desc: &Operand) -> Place {
         let any = self.cx.any_ty();
         let vt = self.cx.ty(any);
         let p = Place::local(self.temp(vt));

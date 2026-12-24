@@ -13,6 +13,7 @@ use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp, Expr, ExprKind as E, StmtKind as S};
 
 use super::consume::Synth;
+use super::narrow::nothing_word;
 use super::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind, UseMode};
 
@@ -25,7 +26,8 @@ enum Part {
     Held(String, TyId),
 }
 
-/// An array literal, its elements and the function its `filter` is given.
+/// An array literal, its elements (none: many plain numbers, `ast::NumArray`) and the function its
+/// `filter` is given.
 type Literal<'e> = (&'e Expr, &'e [Expr], Option<&'e Expr>);
 
 /// The names and nodes of one such join.
@@ -130,7 +132,7 @@ impl FnCx<'_, '_> {
         }
         let n = self.f.locals.len();
         let syn = Synth::new(span, n);
-        if elems.len() > MANY {
+        if elems.is_empty() || elems.len() > MANY {
             let typed = one_type && args.iter().all(|a| self.is_text(a));
             if typed && filter.is_none_or(|f| !matches!(f.kind, E::Ident(_))) {
                 return None;
@@ -145,7 +147,7 @@ impl FnCx<'_, '_> {
         self.push_scope();
         let mut parts = Vec::with_capacity(elems.len());
         for (i, e) in elems.iter().enumerate() {
-            parts.push(match constant(e) {
+            parts.push(match element_text(e) {
                 Some(t) => Part::Text(t),
                 None => {
                     let h = self.expr(e, None, Want::Move);
@@ -342,6 +344,9 @@ impl FnCx<'_, '_> {
         let mut first = None;
         let mut one_type = true;
         for e in elems {
+            if nothing_word(e).is_some() {
+                continue;
+            }
             let t = match constant(e) {
                 Some(_) => str_,
                 None => {
@@ -384,6 +389,7 @@ impl FnCx<'_, '_> {
                 let plain = !xs.is_empty() && !xs.iter().any(|x| matches!(x.kind, E::Spread(_)));
                 plain.then_some((e, xs.as_slice(), None))
             }
+            E::NumArray(_) => Some((e, &[], None)),
             E::Call {
                 callee,
                 args,
@@ -467,6 +473,15 @@ fn itself(syn: &Synth) -> Expr {
         body: ast::ArrowBody::Expr(Box::new(syn.name("x"))),
         is_async: false,
     })
+}
+
+/// The text an element has as it is written: that of a string literal, none for `null` and
+/// `undefined`.
+fn element_text(e: &Expr) -> Option<String> {
+    match nothing_word(e) {
+        Some(_) => Some(String::new()),
+        None => constant(e),
+    }
 }
 
 /// The text of a string literal.

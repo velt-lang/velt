@@ -107,9 +107,25 @@ impl FnCx<'_, '_> {
             ));
             return self.error_expr(span);
         }
-        let Some(args) = self.raw_memory_args(i, &ck.type_args, ck.args, span) else {
+        let Some(mut args) = self.raw_memory_args(i, &ck.type_args, ck.args, span) else {
             return self.error_expr(span);
         };
+        if i == Intrinsic::AnyTo {
+            // `anyToKept(value, true)`: the conversion takes its `any` owned, as `value as T`
+            // does, and lowering reads the literal `true` (hir `Intrinsic::AnyTo`).
+            if !matches!(
+                args.get(1).map(|a| &a.kind),
+                Some(hir::ExprKind::Lit(hir::Lit::Bool(true)))
+            ) {
+                self.cx.error(Diagnostic::error(
+                    "`anyToKept` takes the literal `true` as its second argument",
+                    args.get(1).map_or(span, |a| a.span),
+                ));
+                return self.error_expr(span);
+            }
+            let value = args.remove(0);
+            args.insert(0, self.share_if_place(value));
+        }
         let e = self.intrinsic(i, args, ck.ret, span);
         if i == Intrinsic::SpawnHandled {
             self.spawned_promises(&e);
@@ -295,11 +311,11 @@ impl FnCx<'_, '_> {
             I::Sleep => (vec![(i64_, C)], ty.promise(unit), false),
             I::YieldNow => (vec![], ty.promise(unit), false),
             I::PromiseAll => {
-                let ps = ty.array(pt);
+                let ps = ty.readonly_array(pt);
                 let arr = ty.array(t);
                 (vec![(ps, O)], ty.promise_rejecting(arr, e), true)
             }
-            I::PromiseRace => (vec![(ty.array(pt), O)], pt, true),
+            I::PromiseRace => (vec![(ty.readonly_array(pt), O)], pt, true),
             I::PerfNow => (vec![], ty.f64, false),
             I::DateNow => (vec![], i64_, false),
             I::SharedAdd => (vec![(shared, B), (t, C)], t, true),

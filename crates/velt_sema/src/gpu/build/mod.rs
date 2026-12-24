@@ -6,7 +6,10 @@
 mod call;
 mod constant;
 mod expr;
+mod math;
 mod ops;
+mod own;
+mod split;
 mod stmt;
 
 use rustc_hash::FxHashMap;
@@ -23,11 +26,15 @@ pub(crate) struct Reported;
 type R<T> = Result<T, Reported>;
 
 /// A marked function's checked form.
-#[derive(Clone, Copy, Debug)]
-#[allow(dead_code)] // For the printers, as `ir`.
+#[derive(Clone, Debug)]
 pub(crate) struct Root {
     pub def: DefId,
     pub func: FuncId,
+    /// Split at its loop: the parameter for the number of the run, the name of the loop's variable
+    /// in Velt being the parameter's, and which parameter of `def` gives how many there are.
+    pub split: Option<(VarId, u32)>,
+    /// The elements for each run in the arrays that have some, by their place in `def`.
+    pub per_run: FxHashMap<u32, u32>,
 }
 
 /// A function on the way from the marked one to the code being checked.
@@ -64,6 +71,8 @@ struct Target {
     is_loop: bool,
     /// A `break` leaves it.
     broken: bool,
+    /// The loop whose turns are the runs ([`split`]).
+    split: bool,
 }
 
 /// The function being checked.
@@ -81,6 +90,10 @@ struct Body {
     writes: bool,
     /// Where the statement being checked stands.
     at: Option<Span>,
+    /// What each variable is: itself, or for `const k = i * 4`, that of `i`.
+    lines: Vec<own::Line>,
+    touched: own::Touched,
+    split: Option<split::Split>,
 }
 
 /// The most copies of one function: three arrays passed in any order down a chain of helpers make 6,
@@ -96,6 +109,11 @@ pub(crate) struct Builder<'c, 'm> {
     consts: FxHashMap<DefId, R<ConstId>>,
     frames: Vec<Frame>,
     f: Body,
+    touched: Vec<own::Touched>,
+    /// The names of the arrow functions that constants hold.
+    arrows: FxHashMap<DefId, String>,
+    /// What `root` splits, once it is checked.
+    split: Option<split::Split>,
     /// What an error in std's code says, for the call that led there.
     in_std: Option<String>,
 }
@@ -109,6 +127,9 @@ impl<'c, 'm> Builder<'c, 'm> {
             consts: FxHashMap::default(),
             frames: vec![],
             f: Body::default(),
+            touched: vec![],
+            arrows: FxHashMap::default(),
+            split: None,
             in_std: None,
         }
     }
@@ -124,8 +145,34 @@ impl<'c, 'm> Builder<'c, 'm> {
             .map(|(param, _)| Array::Buffer(Buffer { root: d, param }))
             .collect();
         let span = self.cx.fn_info(d).name_span;
+        self.split = None;
         let func = self.instance((d, vec![], arrays), span).ok()?;
-        Some(Root { def: d, func })
+        let split = self.split.take();
+        // The number of the run is among the plain values, before or after them.
+        let index = (self.cx.gpu.indices.iter()).find_map(|(f, k)| (*f == d).then_some(*k));
+        let index = index.map(|k| {
+            let before = params.iter().take(k as usize);
+            VarId(before.filter(|t| !self.is_array(**t)).count())
+        });
+        let per_run = match split.as_ref().map(|s| s.run).or(index) {
+            Some(run) => {
+                let root = Frame {
+                    def: d,
+                    name: self.program.funcs[func.0].name.clone(),
+                    call: span,
+                    is_std: false,
+                };
+                let name = split.as_ref().map(|s| s.name.clone());
+                self.own(root, func, run, name).ok()?
+            }
+            None => FxHashMap::default(),
+        };
+        Some(Root {
+            def: d,
+            func,
+            split: split.map(|s| (s.run, s.count)),
+            per_run,
+        })
     }
 
     fn is_array(&self, t: TyId) -> bool {
@@ -149,7 +196,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         if self.instances.keys().filter(|k| k.0 == d).count() >= MOST_COPIES {
             let does = format!(
                 "calls `{}` with more than {MOST_COPIES} combinations of arrays or types",
-                hir::declared_fn_name(&def.name)
+                self.fn_name(d, &def.name)
             );
             return Err(self.refuse_with(&does, call, |d| {
                 d.with_note("each is printed as a function of its own")
@@ -157,7 +204,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         }
         self.frames.push(Frame {
             def: d,
-            name: hir::declared_fn_name(&def.name).to_string(),
+            name: self.fn_name(d, &def.name),
             call,
             is_std,
         });
@@ -190,16 +237,24 @@ impl<'c, 'm> Builder<'c, 'm> {
             };
             bad = bad.or(made.err());
         }
+        let run = self.is_split(def).then(|| self.run_param(def));
         let params = self.f.vars.len();
         let ret = match self.sub(def.ret) {
             t if matches!(self.cx.ty.kind(t), TyKind::Unit | TyKind::Never) => Ok(None),
             t => self.ty(t, "returns something that", def.span).map(Some),
         };
-        let body = self.block(&def.body.block);
+        let body = match run {
+            Some(run) => self.split_body(def, run),
+            None => self.block(&def.body.block),
+        };
         let (ret, body) = (ret?, body?);
         if let Some(bad) = bad {
             return Err(bad);
         }
+        if run.is_some() {
+            self.split = self.f.split.take();
+        }
+        self.touched.push(std::mem::take(&mut self.f.touched));
         self.program.funcs.push(ir::Func {
             name: self.frames.last().map_or(String::new(), |f| f.name.clone()),
             params,
@@ -252,7 +307,9 @@ impl<'c, 'm> Builder<'c, 'm> {
             mutable,
         });
         self.f.known.push(known.filter(|_| !mutable));
-        VarId(self.f.vars.len() - 1)
+        let var = VarId(self.f.vars.len() - 1);
+        self.f.lines.push(own::Line::of(var));
+        var
     }
 
     /// `t` with the function's type arguments put in.
@@ -368,6 +425,7 @@ impl<'c, 'm> Builder<'c, 'm> {
     /// `v` in a variable of its own, declared before statement `at`; gives the place after it.
     fn keep(&mut self, v: &mut Val, at: usize) -> usize {
         let var = self.var("", v.ty, false, v.known);
+        self.is_line(var, &v.e);
         let e = std::mem::replace(&mut v.e, Expr::Var(var));
         let span = self.f.at.unwrap_or(Span::DUMMY);
         let kind = StmtKind::Let(var, Some(e));
@@ -393,6 +451,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => self.stays(x),
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
+            Expr::Builtin(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),
             Expr::Elem(Array::Buffer(_), _) | Expr::Call(..) => false,
         }

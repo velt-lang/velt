@@ -1,0 +1,7 @@
+1 2 false
+e 3 null
+9 null
+{"val":10,"kids":[{"val":20,"kids":[]}]}
+a 7 1
+{ b: 1, a: 2 } { a: 4, b: 3 } 4
+5 { a: 6 } 6

@@ -1,0 +1,10 @@
+read 1
+rejected read 2
+fixed 1
+fixed 2
+read 1
+caught read 2
+{ name: 'a' }
+rejected load
+{ name: 'b' }
+{ name: 'b' }

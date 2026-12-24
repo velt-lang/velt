@@ -25,7 +25,13 @@
 //   copy it edited in array_edit.velt, `join` of typed arrays in array_join.velt. `clone()` (a deep
 //   copy) is compiler-provided.
 
-import { arrayWithCapacity, includesEq, mayAlias, share } from "velt/lang/intrinsics";
+import {
+  arrayWithCapacity,
+  dropMayDispose,
+  includesEq,
+  mayAlias,
+  share,
+} from "velt/lang/intrinsics";
 import { floatPosition } from "velt/lang/hooks/number";
 import { ARRAY_GET } from "velt/lang/hooks/keys";
 import { clampPosition, lastSearchEnd, searchStart } from "velt/lang/array/range";
@@ -145,7 +151,10 @@ extend<T> Array<T> {
     return acc;
   }
 
-  /** First element matching `pred` (see header), or `undefined`. */
+  /**
+   * First element matching `pred` (see header), or `undefined`. If `pred` shortens the array
+   * (through another reference to it), the walk ends there, where JS would give it `undefined`.
+   */
   find<E>(pred: (x: T, i: i64) => bool throws E): T | undefined throws E {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
@@ -157,8 +166,10 @@ extend<T> Array<T> {
     }
     let n = this.length;
     for (let i: usize = 0; i < n; i++) {
-      if (pred(this[i], i as i64) && i < this.length) {
-        return share(this[i]);
+      // The element `pred` was given, whatever it did to the array.
+      const x = share(this[i]);
+      if (pred(x, i as i64)) {
+        return x;
       }
       if (this.length < n) {
         n = this.length;
@@ -167,7 +178,7 @@ extend<T> Array<T> {
     return undefined;
   }
 
-  /** Index of the first element matching `pred`, or -1. */
+  /** Index of the first element matching `pred`, or -1. Walks as `find` does. */
   findIndex<E>(pred: (x: T, i: i64) => bool throws E): i64 throws E {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
@@ -236,7 +247,13 @@ extend<T> Array<T> {
    */
   fill(value: T, start: i64 = 0, end: i64 = 9223372036854775807): this {
     const hi = clampPosition(end, this.length);
+    // An element replaced may be dropped, and its `[Symbol.dispose]` shorten the array: it stops
+    // at the length then.
+    const shrinks = dropMayDispose(value) && mayAlias(this);
     for (let i = clampPosition(start, this.length); i < hi; i++) {
+      if (shrinks && i >= this.length) {
+        break;
+      }
       this[i] = share(value);
     }
     return this;
@@ -374,7 +391,7 @@ extend<T> Array<T> {
   }
 
   /** New array with this array's elements followed by `other`'s. */
-  concat(other: T[]): T[] {
+  concat(other: readonly T[]): T[] {
     const out: T[] = arrayWithCapacity(this.length + other.length);
     for (let i: usize = 0; i < this.length; i++) {
       out.push(share(this[i]));

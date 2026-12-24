@@ -19,6 +19,7 @@ static CLOSURE_CHECKS: AtomicU64 = AtomicU64::new(0);
 static EXPR_CHECKS: AtomicU64 = AtomicU64::new(0);
 static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
+static MISSED_CATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
 static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
 static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -27,6 +28,7 @@ static MOVE_LOOP_STATE: AtomicU64 = AtomicU64::new(0);
 static MOVE_BRANCH_STATE: AtomicU64 = AtomicU64::new(0);
 static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
+static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -42,6 +44,11 @@ pub(crate) fn add_type_search(n: u64) {
 /// function types, or the real one).
 pub(crate) fn add_closure_check() {
     add(&CLOSURE_CHECKS, 1);
+}
+
+/// Counts one function looked at for the `catch` a warning names (`throws::any_missed`).
+pub(crate) fn add_missed_catch_step() {
+    add(&MISSED_CATCH_STEPS, 1);
 }
 
 /// Counts one check of an expression (trials included).
@@ -103,6 +110,12 @@ pub(crate) fn add_part_impl_steps(n: u64) {
     add(&PART_IMPL_STEPS, n);
 }
 
+/// Adds `n` expressions, names or scopes looked at to find the type guards that a program's errors
+/// ask for (`body::asked_guards`).
+pub(crate) fn add_guard_flow_steps(n: u64) {
+    add(&GUARD_FLOW_STEPS, n);
+}
+
 /// The work of these kinds done in this process so far (checks run at the same time may lose
 /// counts). A deterministic cost measure, like [`crate::InstantiationWork`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,6 +125,9 @@ pub struct CheckWork {
     pub type_search: u64,
     /// Arrow functions checked, trials included.
     pub closure_checks: u64,
+    /// Functions looked at for the `catch` that misses errors of calls through `any`
+    /// (`throws::any_missed`).
+    pub missed_catch_steps: u64,
     /// Expressions checked, trials included.
     pub expr_checks: u64,
     /// Functions made for literals held as `any` to be the interfaces cast to
@@ -140,6 +156,9 @@ pub struct CheckWork {
     /// Implementations looked at, or tried to make, for the accesses of an intersection's member
     /// at each instantiation (`part_access`).
     pub part_impl_steps: u64,
+    /// Expressions, names and scopes looked at to find the type guards that the errors of a check
+    /// ask for (`body::asked_guards`).
+    pub guard_flow_steps: u64,
 }
 
 /// See [`CheckWork`].
@@ -147,6 +166,7 @@ pub fn check_work() -> CheckWork {
     CheckWork {
         type_search: TYPE_SEARCH.load(Ordering::Relaxed),
         closure_checks: CLOSURE_CHECKS.load(Ordering::Relaxed),
+        missed_catch_steps: MISSED_CATCH_STEPS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
         literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
@@ -158,5 +178,6 @@ pub fn check_work() -> CheckWork {
         move_branch_state: MOVE_BRANCH_STATE.load(Ordering::Relaxed),
         trial_locals: TRIAL_LOCALS.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
+        guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
     }
 }

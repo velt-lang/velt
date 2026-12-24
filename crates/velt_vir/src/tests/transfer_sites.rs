@@ -123,6 +123,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "Glue::TransferRoot,",
         Through(".reader_keep("),
     ),
+    ("closure.rs", "capture_copy", ".maybe_transfer(", SPAWN),
     ("closure.rs", "fill_env_from", ".maybe_transfer(", SPAWN),
     ("dispatch.rs", "receiver", ".transfer_copy(", SPAWN),
     (

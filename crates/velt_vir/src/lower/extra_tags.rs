@@ -24,7 +24,7 @@ impl Cx<'_> {
     /// The class `ExtraKeys`, when `t` is it.
     pub(super) fn is_extra_keys(&mut self, t: TyId) -> bool {
         // Most programs have no such type: nothing to look up.
-        if self.hir.extra_keys.is_empty() || self.is_ph(t) {
+        if self.hir.extra_keys().is_empty() || self.is_ph(t) {
             return false;
         }
         let Some(d) = self.std_hook_if_loaded(super::extra_keys::EXTRA_KEYS) else {
@@ -42,7 +42,7 @@ impl Cx<'_> {
         }
         let hir = self.hir;
         let mut out: Vec<(i128, TyId)> = vec![];
-        for &s in &hir.extra_sources {
+        for &s in hir.extra_sources().all() {
             let s = self.canon(s);
             if out.len() as i128 == TAG {
                 break;
@@ -71,7 +71,7 @@ impl Cx<'_> {
         };
         self.is_class(s)
             || self.keeps_extras(d)
-            || (hir.extra_keys.iter())
+            || (hir.extra_keys().all().iter())
                 .any(|&to| (fields(d).iter()).any(|f| !fields(to).iter().any(|g| g.name == f.name)))
     }
 
@@ -94,7 +94,7 @@ impl Cx<'_> {
 impl FnLower<'_, '_> {
     /// The `any` table of the objects of type `s`.
     pub(super) fn extra_table(&mut self, s: TyId) -> Operand {
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         self.vtable_addr(VtableKey::Impl(imp, s))
     }
 
