@@ -149,58 +149,104 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
 }
 
 /// Module indices in evaluation order: those reachable from the root by a post-order walk over
-/// value imports, then any others (which have no code that runs first); per module, whether
-/// the walk reached it (whether Node evaluates it); and whether any import reaches it.
+/// value imports, the root last, after any others; per module, whether the walk reached it
+/// (whether Node evaluates it); and whether any import reaches it.
+///
+/// The others are std's modules that no import reaches, then the program's that the root doesn't
+/// (`velt check` of a package holds all its modules): each after the modules it imports, as when
+/// something imports it (#6346).
 fn module_order(cx: &Ctx) -> (Vec<usize>, Vec<bool>, Vec<bool>) {
-    let by_path: FxHashMap<&str, usize> = cx
-        .modules
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (m.path.as_str(), i))
-        .collect();
-    let mut seen = vec![false; cx.modules.len()];
-    let mut out = Vec::new();
-    // Iterative post-order: (module, next import to visit).
-    let mut stack = vec![(cx.root, 0usize)];
-    seen[cx.root] = true;
-    // Each visited module's imports, found once ([`module_imports`]).
-    let mut imports: Vec<Option<Imports>> = vec![None; cx.modules.len()];
-    while let Some((m, next)) = stack.pop() {
-        let of_m = imports[m].get_or_insert_with(|| module_imports(cx, m));
-        if let Some(&(_, path, evaluates)) = of_m.get(next) {
-            stack.push((m, next + 1));
-            if let Some(&dep) = by_path.get(path) {
-                if !seen[dep] && evaluates {
-                    seen[dep] = true;
-                    stack.push((dep, 0));
-                }
-            }
-        } else {
-            out.push(m);
+    let mut walk = Walk {
+        cx,
+        by_path: (cx.modules.iter().enumerate())
+            .map(|(i, m)| (m.path.as_str(), i))
+            .collect(),
+        imports: vec![None; cx.modules.len()],
+        seen: vec![false; cx.modules.len()],
+        out: Vec::new(),
+    };
+    walk.from(cx.root);
+    let evaluated = walk.seen.clone();
+    let root = walk.out.pop();
+    for (m, module) in cx.modules.iter().enumerate() {
+        if module.is_std && !walk.seen[m] {
+            walk.seen[m] = true;
+            walk.out.push(m);
         }
     }
-    let root = out.pop();
-    for (m, s) in seen.iter().enumerate() {
-        if !s {
-            out.push(m);
+    let left: Vec<usize> = (0..cx.modules.len()).filter(|&m| !walk.seen[m]).collect();
+    // Where a circle is entered decides which of its modules runs first: from those outside it, so
+    // the modules that none of the others imports go first.
+    let mut imported = vec![false; cx.modules.len()];
+    for &m in &left {
+        for (dep, evaluates) in walk.imports_of(m) {
+            imported[dep] |= evaluates && dep != m;
         }
     }
-    out.extend(root);
+    let (inner, entries): (Vec<usize>, Vec<usize>) = left.into_iter().partition(|&m| imported[m]);
+    for m in entries.into_iter().chain(inner) {
+        walk.from(m);
+    }
+    walk.out.extend(root);
     let mut reached = vec![false; cx.modules.len()];
     reached[cx.root] = true;
     let mut todo = vec![cx.root];
     while let Some(m) = todo.pop() {
-        let of_m = imports[m].get_or_insert_with(|| module_imports(cx, m));
-        for &(_, path, _) in of_m.iter() {
-            if let Some(&dep) = by_path.get(path) {
-                if !reached[dep] {
-                    reached[dep] = true;
-                    todo.push(dep);
-                }
+        for (dep, _) in walk.imports_of(m) {
+            if !reached[dep] {
+                reached[dep] = true;
+                todo.push(dep);
             }
         }
     }
-    (out, seen, reached)
+    (walk.out, evaluated, reached)
+}
+
+/// The walk of [`module_order`].
+struct Walk<'a> {
+    cx: &'a Ctx<'a>,
+    by_path: FxHashMap<&'a str, usize>,
+    /// Each module's imports, found once: the module and whether the import evaluates it.
+    imports: Vec<Option<Vec<(usize, bool)>>>,
+    /// The modules walked, and those in `out` or about to be.
+    seen: Vec<bool>,
+    out: Vec<usize>,
+}
+
+impl Walk<'_> {
+    fn imports_of(&mut self, m: usize) -> Vec<(usize, bool)> {
+        self.found(m).clone()
+    }
+
+    fn found(&mut self, m: usize) -> &Vec<(usize, bool)> {
+        let (cx, by_path) = (self.cx, &self.by_path);
+        self.imports[m].get_or_insert_with(|| {
+            (module_imports(cx, m).into_iter())
+                .filter_map(|(_, path, evaluates)| Some((*by_path.get(path)?, evaluates)))
+                .collect()
+        })
+    }
+
+    /// Adds `start` and what it imports for its values to `out`, each after its imports, but for
+    /// what is there already.
+    fn from(&mut self, start: usize) {
+        if std::mem::replace(&mut self.seen[start], true) {
+            return;
+        }
+        // Iterative post-order: (module, next import to visit).
+        let mut stack = vec![(start, 0usize)];
+        while let Some((m, next)) = stack.pop() {
+            let Some(&(dep, evaluates)) = self.found(m).get(next) else {
+                self.out.push(m);
+                continue;
+            };
+            stack.push((m, next + 1));
+            if evaluates && !self.seen[dep] {
+                self.seen[dep] = true;
+                stack.push((dep, 0));
+            }
+        }
+    }
 }
 
 /// The slots of `skipped` that no code that may run reads: none of another module's code,
