@@ -204,7 +204,12 @@ impl FnLower<'_, '_> {
         // Owned arguments moving a part of a local a later one reads (#4779, arg_moves.rs).
         let parts = self.part_moves_read_later(args);
         let mut deferred = vec![];
+        let mut never = vec![];
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
+            if self.never_arg(a, &mut never) {
+                out.push(None);
+                continue;
+            }
             let later = later.or(after);
             let how = match (mode, parts[i]) {
                 (PassMode::Owned, Some(l)) => self.part_arg(args, i, l, later, false),
@@ -222,6 +227,7 @@ impl FnLower<'_, '_> {
         for i in deferred {
             out[i] = self.async_arg(&args[i], modes[i], &[], after, false, pending);
         }
+        self.keep_never(never);
         out
     }
 
@@ -258,12 +264,13 @@ impl FnLower<'_, '_> {
                 };
                 let v = self.maybe_transfer(v, a.ty);
                 let tmp = Place::local(self.copy_to_temp(v, t));
-                if mode == PassMode::Owned {
+                // Also a copy with a counted tuple in it, whose share the state holds.
+                if mode == PassMode::Owned || self.needs_drop(a.ty) {
                     self.pending_owned(tmp.clone(), a.ty, later, pending);
                 }
                 Some(Operand::Copy(tmp))
             }
-            (_, PassMode::Owned) => {
+            (_, m) if m == PassMode::Owned || m == PassMode::Copy && self.needs_drop(a.ty) => {
                 let v = match shared {
                     true => self.consume_shared(a),
                     false => {
@@ -550,9 +557,13 @@ const TLA_MARK: &str = velt_common::std_hook!(top_level_await_at);
 impl super::super::Cx<'_> {
     /// The prelude's `topLevelAwaitAt`, once looked up (none when the program lacks it).
     pub(in crate::lower) fn tla_mark(&mut self) -> Option<DefId> {
+        crate::lower::record::answer("tla_mark", (), || self.find_tla_mark())
+    }
+
+    fn find_tla_mark(&mut self) -> Option<DefId> {
         let hir = self.hir;
         *self.tla_mark.get_or_insert_with(|| {
-            (0..hir.defs.len() as u32)
+            (0..hir.all_defs().len() as u32)
                 .map(DefId)
                 .find(|&d| matches!(hir.def(d), hir::Def::Fn(f) if f.name == TLA_MARK))
         })

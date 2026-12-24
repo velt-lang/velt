@@ -1,17 +1,26 @@
 // Prelude: `Map<K, V>`, an insertion-ordered hash map with JS `Map` semantics.
 // The layout, ownership and live iteration are described in std/lang/map/layout.velt.
 
-import { hash, holdsNull, keyEq, nullAs, share, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import {
+  arrayClearPair,
+  hash,
+  holdsNull,
+  keyEq,
+  nullAs,
+  share,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
   MAP_AT,
   MAP_CURSOR,
   MAP_ENTRY_AT,
-  MAP_IS_NULL_PROTO,
+  MAP_IS_MARKED,
   MAP_KEY_AT,
   MAP_LIVE_AT,
   MAP_LIVE_POSITIONS,
-  MAP_MARK_NULL_PROTO,
+  MAP_MARK,
   MAP_NEWEST_KEY_DIGIT,
   MAP_VALUE_AT,
 } from "velt/lang/hooks/keys";
@@ -28,7 +37,7 @@ import {
 import {
   mapAppend,
   mapCompact,
-  mapDropEntries,
+  mapForgetEntries,
   mapRehash,
   mapRemoveSlot,
   mapResize,
@@ -45,7 +54,7 @@ import { MapCursor } from "velt/lang/map/cursor";
 import { mapStep } from "velt/lang/map/place";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
-import { COMPACT_MIN_DEAD, FIB, INITIAL_SLOTS, NULL_PROTO, POS_MASK } from "velt/lang/map/layout";
+import { COMPACT_MIN_DEAD, FIB, INITIAL_SLOTS, POS_MASK } from "velt/lang/map/layout";
 
 /**
  * A collection of key/value pairs that remembers insertion order, with JS `Map` semantics:
@@ -86,7 +95,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * the map shares their keys and values, like JS. `new Map(iterable)` also takes any iterable
    * of pairs (a generator, another map), which the compiler collects into an array first.
    */
-  constructor(entries: [K, V][] = []) {
+  constructor(entries: readonly (readonly [K, V])[] = []) {
     for (const [k, v] of entries) {
       this.set(k, v);
     }
@@ -227,21 +236,23 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     this._size--;
     if (this._size == 0) {
       // Every slot is empty again; drop all entries but keep the index capacity.
-      mapDropEntries(this);
+      mapForgetEntries(this);
+      arrayClearPair(this.entryKeys, this.entryValues);
       return true;
     }
     if (e + 1 == this.entryKeys.length) {
       // Newest entry: pop it instead of leaving a tombstone. The next entry takes its position
       // with a new sequence number.
       const next = mapNextSeq(this);
-      this.entryKeys.pop();
-      this.entryValues.pop();
+      // Dropped at the end, when the map is whole again: a `[Symbol.dispose]` may look at it.
+      const oldKey = this.entryKeys.pop();
+      const oldValue = this.entryValues.pop();
       mapSeqTail(this, e, next);
       this.renumbers++;
       return true;
     }
-    this.entryValues[e] = null;
     this.dead++;
+    this.entryValues[e] = null;
     if (this.dead > COMPACT_MIN_DEAD && this.dead > this._size) {
       // Compacting renumbers every slot, so shrink an index that has become mostly empty
       // first: that keeps repeated compactions of a draining map proportional to its size.
@@ -261,9 +272,10 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   /** Removes all entries. */
   clear() {
     this.edits++;
-    mapDropEntries(this);
+    mapForgetEntries(this);
     this.slots = [];
     this.shift = 64;
+    arrayClearPair(this.entryKeys, this.entryValues);
   }
 
   /**
@@ -274,14 +286,14 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     return new MapIterator<K>(keyWalk(share(this)), this[MAP_CURSOR]());
   }
 
-  /** Marks this map as a prototype-less record's entries (`Object.create(null)`). */
-  [MAP_MARK_NULL_PROTO]() {
-    this.edits = this.edits | NULL_PROTO;
+  /** Marks this map as the entries of a record that `mark` describes (`NULL_PROTO`, `DEFINES`). */
+  [MAP_MARK](mark: u64) {
+    this.edits = this.edits | mark;
   }
 
-  /** Was this map marked by `[MAP_MARK_NULL_PROTO]`? */
-  [MAP_IS_NULL_PROTO](): bool {
-    return (this.edits & NULL_PROTO) != 0;
+  /** Was this map marked with one of `marks`? */
+  [MAP_IS_MARKED](marks: u64): bool {
+    return (this.edits & marks) != 0;
   }
 
   /**

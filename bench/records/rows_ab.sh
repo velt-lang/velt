@@ -11,6 +11,7 @@ set -u
 : "${VB:?}" "${VH:?}" "${WORK:?}"
 R=$WORK; mkdir -p $R; L=$R/rows.log; : > $L
 progs="bench/records/literal_ops.velt bench/record_rest/main.velt bench/hashmap.velt bench/counted_records.velt
+bench/records/str_literals.velt
 bench/counted_field_any.velt bench/json/parse_object.velt bench/json/parse_stringify.velt bench/json/stringify.velt
 bench/json/parse_value.velt bench/json/any_write.velt bench/json/build_write.velt bench/json/navigate.velt
 bench/json/edit.velt bench/key_order/record_reads.velt bench/map_keys/map_keys.velt bench/jsx/main.velt
@@ -19,6 +20,7 @@ bench/any_ops/literal_walk.velt bench/records/shape_miss8.velt bench/records/sha
 bench/records/shape_mix8.velt bench/records/shape_miss6.velt bench/records/shape_late6.velt
 bench/records/shape_late4.velt bench/records/shape_miss4.velt bench/records/grow2.velt
 bench/records/grow4.velt bench/records/grow8.velt bench/records/grow_call2.velt bench/records/shape_for_in.velt
+bench/records/spread_rest.velt
 bench/records/shape_in_rotate.velt bench/records/shape_by_name.velt"
 cg() { # <out prefix> <cmd...>: instructions of the command, output kept
   local o=$1; shift

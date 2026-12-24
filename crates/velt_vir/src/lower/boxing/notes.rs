@@ -3,7 +3,7 @@
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
-use crate::lower::Cx;
+use crate::lower::{record, Cx};
 
 impl Cx<'_> {
     /// Record that the program makes or calls a function in `shared(...)`.
@@ -159,6 +159,23 @@ impl Cx<'_> {
         self.facts.any_applies = true;
     }
 
+    /// Record that code looks for the instantiations of generic class `d` by their tables
+    /// (any_subclass.rs).
+    pub(in crate::lower) fn note_instances_asked(&mut self, d: DefId) {
+        self.facts.instances_asked.insert(d);
+    }
+
+    /// Fill `Boxing::class_instances` from the tables this pass built.
+    pub(super) fn close_class_instances(&mut self, next: &mut super::Boxing) {
+        if self.facts.instances_asked.is_empty() {
+            return;
+        }
+        let asked = &self.facts.instances_asked;
+        let built = (self.facts.vtable_types.iter().copied())
+            .filter(|&t| matches!(self.raw_kind(t), TyKind::Adt(d, _) if asked.contains(d)));
+        next.class_instances.extend(built);
+    }
+
     /// Record that the function of overload set type `t` is held as `any`.
     pub(in crate::lower) fn note_set_fn(&mut self, t: TyId) {
         self.facts.set_fns.insert(t);
@@ -183,11 +200,9 @@ impl Cx<'_> {
         let identity = self.boxing.identity_dyns.contains(&dyn_ty)
             || (self.is_dynamic(dyn_ty)
                 && (self.boxing.any_identity.get()
-                    || self
-                        .boxing
-                        .identity_dyns
-                        .all()
-                        .any(|d| self.is_narrow_dynamic(*d))));
+                    || record::answer("narrow_identity", (), || {
+                        (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+                    })));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
             self.facts.shares.insert(t);

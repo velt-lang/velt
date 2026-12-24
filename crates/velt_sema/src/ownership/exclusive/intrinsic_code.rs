@@ -32,6 +32,7 @@ pub(crate) fn moves_elements(i: I) -> bool {
         I::ArrayPop
             | I::ArrayRemove
             | I::ArrayTruncate
+            | I::ArrayClearPair
             | I::ArraySetLen
             | I::ArraySwap
             | I::ArraySwapNested
@@ -84,6 +85,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::AsyncGeneratorResume
         | I::AsyncGeneratorReturn
         | I::AsyncGeneratorDispose
+        | I::GeneratorDispose
         // Operations on an `any` that run what the value held does: its getters, setters,
         // methods, proxy traps, conversions and hooks.
         | I::AnyLooseEq
@@ -133,6 +135,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::ArraySwap
         | I::ArrayRemove
         | I::ArrayTruncate
+        | I::ArrayClearPair
         | I::ArrayMove
         | I::ArrayCopyBytes
         | I::ArrayDataAddress
@@ -168,6 +171,8 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::Transfer
         | I::NeedsTransfer
         | I::NeedsDrop
+        | I::DropMayDispose
+        | I::GeneratorClosing
         | I::ModuleStateUsed
         | I::MayAlias
         | I::IsUnique

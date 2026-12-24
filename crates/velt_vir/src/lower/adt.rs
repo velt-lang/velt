@@ -212,12 +212,12 @@ impl FnLower<'_, '_> {
     /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. Nothing is emitted for
     /// any other field, or where no constructor lets `this` escape.
     fn unset_dynamic_fields(&mut self, obj: &Place, ty: TyId, d: hir::DefId) {
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return;
         }
         let n = self.cx.adt_def(d).fields.len() as u32;
         for i in 0..n {
-            if !self.cx.hir.unset_fields.contains(&(d, i)) {
+            if !self.cx.hir.unset_fields().contains(&(d, i)) {
                 continue;
             }
             let fty = self.cx.member_ty(ty, i);
@@ -246,6 +246,7 @@ impl FnLower<'_, '_> {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             ice("new of a non-class type")
         };
+        self.cycle_safepoint(ty);
         let obj = self.alloc_object_raw(ty);
         self.own_half_built(obj.clone(), ty);
         let ctor = self.cx.adt_def(d).ctor;
@@ -263,13 +264,13 @@ impl FnLower<'_, '_> {
     pub(super) fn variant(&mut self, hir_ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
         let ty = self.sub(hir_ty);
         let variant = match self.variant_at(hir_ty, variant, ty) {
-            super::types::VariantAt::Index(v) => v,
+            super::instance_unions::VariantAt::Index(v) => v,
             // The union collapsed to this member (`A | B` at `A = B`): the value itself.
             // Owned by a temporary, as a built union is: consumed, the consumer takes it; read
             // in place, it is dropped after the statement.
-            super::types::VariantAt::Whole => {
+            super::instance_unions::VariantAt::Whole => {
                 let v = self.consume(&args[0]);
-                if self.dead() || !self.cx.needs_drop(ty) {
+                if self.dead() || !self.cx.tracked(ty) {
                     return v;
                 }
                 let vt = self.cx.ty(ty);
@@ -277,7 +278,37 @@ impl FnLower<'_, '_> {
                 self.own_temp(t, ty);
                 return Operand::Copy(Place::local(t));
             }
+            // A union with a `void` member is an option: the `void`, run for what it does.
+            super::instance_unions::VariantAt::Nothing => {
+                self.consume(&args[0]);
+                return match self.dead() {
+                    true => unit(),
+                    false => self.none_value(ty),
+                };
+            }
+            super::instance_unions::VariantAt::Present(i) => {
+                let TyKind::Option(inner, _) = self.cx.kind(ty) else {
+                    ice("a present variant of a non-option type")
+                };
+                let v = match i {
+                    Some(v) => self.build_variant(inner, v, args),
+                    None => self.consume(&args[0]),
+                };
+                if self.dead() {
+                    return unit();
+                }
+                // The option takes over what the union's temporary owns.
+                if let Operand::Copy(p) = &v {
+                    self.take_temp(p);
+                }
+                return self.wrap_some_value(v, inner, ty);
+            }
         };
+        self.build_variant(ty, variant, args)
+    }
+
+    /// Variant `variant` of the enum or union `ty` holding `args`, in an owned temporary.
+    fn build_variant(&mut self, ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
         let tag_ty = match self.cx.kind(ty) {
             TyKind::Adt(d, _) if self.cx.is_c_like_enum(d) => {
                 let disc = self.cx.enum_def(d).variants[variant as usize].discriminant;
@@ -347,7 +378,10 @@ impl FnLower<'_, '_> {
                 None => self.own_value(v, ty),
             },
             Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
-            _ => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            _ => match self.wrap_some_nothing(v.clone(), it, ty) {
+                Some(o) => o,
+                None => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            },
         }
     }
 
@@ -396,6 +430,9 @@ impl FnLower<'_, '_> {
             )
             && self.any_unpacks(cty);
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
+            return r;
+        }
+        if let Some(r) = self.str_lit_to_dyn(e, impl_index, ty) {
             return r;
         }
         let v = self.consume(e);

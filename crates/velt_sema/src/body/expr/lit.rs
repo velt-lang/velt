@@ -428,6 +428,11 @@ impl FnCx<'_, '_> {
             Ok(text) => return self.implicit_text(text),
             Err(h) => h,
         };
+        let union = self.primitive_union_text(h, Hint::Default);
+        let h = match union.or_else(|h| self.iface_concat(h)) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         // `[Symbol.toPrimitive]("default")`, else a `valueOf()` (also inside `null` /
         // `undefined`, #5385).
         let h = match self.primitive_text(h, Hint::Default) {
@@ -461,7 +466,7 @@ impl FnCx<'_, '_> {
         }
         let ty = &self.cx.ty;
         if h.ty == ty.str_ {
-            return h;
+            return self.missing_text(h);
         }
         // Anything else (`string | null`, `string | string[]`, an object) as `String(x)`
         // writes it, as in a template literal (#1485).
@@ -472,25 +477,6 @@ impl FnCx<'_, '_> {
         self.intrinsic(Intrinsic::ToString, vec![h], s, span)
     }
 
-    /// `h` of `+` as `String(h)` writes it, a `ConcatToString` where it may be a view of an
-    /// object of another type (`crate::object_view_demand`): velt_vir writes the object it views
-    /// with the hint `"default"` (`valueOf()` first, #4795), any other object as `ToString` does.
-    fn concat_object_text(&mut self, h: hir::Expr) -> hir::Expr {
-        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
-        let view = self.cx.object_impls.views.expected && self.cx.view_object(core);
-        let mut text = self.js_text(h, "a string concatenation");
-        if let H::Call {
-            callee: callee @ Callee::Intrinsic(Intrinsic::ToString),
-            args,
-        } = &mut text.kind
-        {
-            if view && args.len() == 1 {
-                *callee = Callee::Intrinsic(Intrinsic::ConcatToString);
-            }
-        }
-        text
-    }
-
     /// A union local read narrowed to printable members (`typeof v === "number"` on
     /// `string | i64 | f64 | () => void`, also with `| null`) as the union of just those members,
     /// so it can be printed; `h` unchanged otherwise.
@@ -498,7 +484,7 @@ impl FnCx<'_, '_> {
         if self.printable(h.ty) {
             return h;
         }
-        let Some(vs) = self.narrowed_variants(&h) else {
+        let Some(vs) = self.typed_variants(&h) else {
             return h;
         };
         // `T | null` with a narrowed union `T` keeps its `null` (`typeof v !== "function"`).
@@ -538,7 +524,7 @@ impl FnCx<'_, '_> {
                 parts.push(self.str_lit(q, span));
             }
             if let Some(e) = exprs.get(i) {
-                let h = match self.printed_expr(e) {
+                let h = match self.text_expr(e) {
                     h if self.any_uses.off => h,
                     h => match self.per_branch_template(h) {
                         Ok(text) => {
@@ -591,6 +577,7 @@ impl FnCx<'_, '_> {
             Ok(text) => return text,
             Err(h) => h,
         };
+        let h = self.missing_text(h);
         let h = self.unbrand(h);
         match self.param_text(h, what, Hint::String, false) {
             Ok(text) => text,
@@ -628,7 +615,13 @@ impl FnCx<'_, '_> {
                 return self.dynamic_text(h, span);
             }
         }
-        // A class instance with a `[Symbol.toPrimitive]`, before its `toString()` (#5385).
+        // A list with instances of a class with a `[Symbol.toPrimitive]`, or a union with one, then
+        // such an instance, before its `toString()` (#5402, #5385).
+        let lists = self.primitive_list_text(h, None);
+        let h = match lists.or_else(|h| self.primitive_union_text(h, Hint::String)) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         let h = match self.primitive_text(h, Hint::String) {
             Ok(text) => return text,
             Err(h) => h,
@@ -647,6 +640,7 @@ impl FnCx<'_, '_> {
             self.error_expr(h.span)
         } else if self.printable(t) {
             let hs = h.span;
+            self.note_primitive_elements(t);
             self.intrinsic(Intrinsic::ToString, vec![h], self.cx.ty.str_, hs)
         } else {
             self.unprintable_text(h, what)

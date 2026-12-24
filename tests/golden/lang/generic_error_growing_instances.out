@@ -1,0 +1,3 @@
+{"value":true} Fail false Deep -1 range 7
+{"value":"s"} Error fail range 8 {"a":1}
+[1] Error fail Error deep

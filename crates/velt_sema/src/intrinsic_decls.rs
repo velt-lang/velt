@@ -37,6 +37,8 @@ use Intrinsic as I;
 pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // any.velt
     ("anyDelete", Op(I::AnyDelete)),
+    // An `AnySet` of type `bool`: whether it was written.
+    ("anyTrySet", Op(I::AnySet)),
     ("anyPromise", Op(I::AnyPromise)),
     ("anyIsPromise", Op(I::AnyIsPromise)),
     ("holdsDynamic", Op(I::HoldsDynamic)),
@@ -45,10 +47,12 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyZeroSign", Op(I::AnyZeroSign)),
     ("anyMethodCalled", Op(I::AnyMethodCalled)),
     ("anyToPrimitive", AnyToPrimitive),
+    ("anyToKept", Op(I::AnyTo)),
     ("noteStdUse", Op(I::NoteStdUse)),
     ("stdUsed", Op(I::StdUsed)),
     // array.velt
     ("arrayByteLength", Op(I::ArrayByteLength)),
+    ("arrayClearPair", Op(I::ArrayClearPair)),
     ("arrayCopyBytes", Op(I::ArrayCopyBytes)),
     ("arrayDataAddress", Op(I::ArrayDataAddress)),
     ("arrayReadAddress", Op(I::ArrayReadAddress)),
@@ -86,6 +90,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("asyncGeneratorValue", Op(I::AsyncGeneratorValue)),
     ("generatorResume", Op(I::GeneratorResume)),
     ("generatorResumeWith", Op(I::GeneratorResumeWith)),
+    ("generatorClosing", Op(I::GeneratorClosing)),
+    ("generatorDispose", Op(I::GeneratorDispose)),
     ("generatorReturn", Op(I::GeneratorReturn)),
     ("generatorThrow", Op(I::GeneratorThrow)),
     ("generatorValue", Op(I::GeneratorValue)),
@@ -206,6 +212,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("mayAlias", Op(I::MayAlias)),
     ("isUnique", Op(I::IsUnique)),
     ("needsDrop", Op(I::NeedsDrop)),
+    ("dropMayDispose", Op(I::DropMayDispose)),
     ("needsTransfer", Op(I::NeedsTransfer)),
     ("nullAs", Op(I::NullAs)),
     // record_view.velt

@@ -16,7 +16,7 @@
 
 use velt_common::Span;
 
-use crate::body::places::{is_path, is_place, set_place_mode};
+use crate::body::places::{is_path, is_place, seen_place, set_place_mode};
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, Intrinsic, Nothing, PatKind as P, TyId, TyKind, UseMode};
 use crate::types::collect_params;
@@ -216,7 +216,7 @@ impl FnCx<'_, '_> {
         let Some(v) = members.iter().position(|m| *m == target) else {
             return Err(h);
         };
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let (sub, value) = if self.cx.lit_value(target).is_some() {
             let wild = hir::Pat {
                 kind: P::Wildcard,
@@ -441,7 +441,7 @@ impl FnCx<'_, '_> {
             });
         }
         // `match (u) { null => null, v => <v as V> }`.
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mode = match consume {
             true => UseMode::Move,
             false => UseMode::Borrow,
@@ -529,9 +529,10 @@ impl FnCx<'_, '_> {
     /// `x as T` with `x: T | undefined` (or `| null`) in generic code: the value, checked to be
     /// present where `T` has no such value (`type assertion failed`). Where `T` has one
     /// (`T = U | undefined`), the two types are the same and every value passes, as in
-    /// TypeScript: `HoldsNull(T) ? (x ?? <the nothing as T>) : (x ?? panic)`, a condition known
-    /// per instantiation, so lowering keeps one branch (hir_encodings.md). A `T` with only the
-    /// other nothing (`T = U | null` of an `undefined`) cannot hold it: a `TypeError`.
+    /// TypeScript: `HoldsNull(T) || HoldsDynamic(T) ? (x ?? <the nothing as T>) : (x ?? panic)`,
+    /// a condition known per instantiation, so lowering keeps one branch (hir_encodings.md). A `T`
+    /// with only the other nothing (`T = U | null` of an `undefined`) cannot hold it: a
+    /// `TypeError`.
     fn param_present_assertion(
         &mut self,
         h: hir::Expr,
@@ -539,7 +540,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
         let t = &self.cx.ty;
-        let (Some(n), Some(core)) = (t.nothing_of(h.ty), t.core(h.ty)) else {
+        let Some(core) = t.core(h.ty) else {
             return Err(h);
         };
         if core != target || !matches!(t.kind(core), hir::TyKind::Param(_)) {
@@ -561,27 +562,27 @@ impl FnCx<'_, '_> {
                 self.mk(H::Local(tmp, UseMode::Move), ty, span)
             }
         };
-        let (b, never) = (self.cx.ty.bool_, self.cx.ty.never);
+        let b = self.cx.ty.bool_;
         let probe = self.intrinsic(Intrinsic::NullAs, vec![], core, span);
-        let cond = self.intrinsic(Intrinsic::HoldsNull, vec![probe], b, span);
+        let option = self.intrinsic(Intrinsic::HoldsNull, vec![probe.clone()], b, span);
+        // `T = unknown` holds both nothings.
+        let dynamic = self.intrinsic(Intrinsic::HoldsDynamic, vec![probe], b, span);
+        let cond = self.logic_op(false, option, dynamic, span);
         // `T`'s own nothing where it has that one (`T = U | undefined`); where it has the other
         // (`T = U | null` of an `undefined`), a `TypeError`, as `undefined as U | null` from
         // an `any` is: the value never changes.
-        let null = match self.any_ty() {
+        let mut own = |s: &mut Self, n: Nothing| match s.any_ty() {
             Some(any) => {
-                let nothing = self.dynamic_nothing(n, any, span);
-                self.cast_dynamic(nothing, core)
+                let nothing = s.dynamic_nothing(n, any, span);
+                s.cast_dynamic(nothing, core)
             }
-            None => self.intrinsic(Intrinsic::NullAs, vec![], core, span),
+            None => s.intrinsic(Intrinsic::NullAs, vec![], core, span),
         };
-        let then = self.present_or(h.clone(), core, null, span);
-        let msg = format!(
-            "TypeError: type assertion failed: the value is {}",
-            n.word()
-        );
-        let m = self.str_lit(&msg, span);
-        let panic = self.intrinsic(Intrinsic::Panic, vec![m], never, span);
-        let els = self.present_or(h, core, panic, span);
+        let then = self.present_or(h.clone(), core, &mut own, span);
+        let mut stop = |s: &mut Self, n: Nothing| {
+            s.assertion_stop(&format!("the value is {}", n.word()), span)
+        };
+        let els = self.present_or(h, core, &mut stop, span);
         let kind = H::If {
             cond: Box::new(cond),
             then: Box::new(then),
@@ -599,8 +600,15 @@ impl FnCx<'_, '_> {
         Ok(self.mk(H::Block(block), core, span))
     }
 
-    /// `match (h) { v => v, null => none }` for an `h` of type `core | null`.
-    fn present_or(&mut self, h: hir::Expr, core: TyId, none: hir::Expr, span: Span) -> hir::Expr {
+    /// `match (h) { v => v, null => none(null) }` for an `h` of type `core | null`, and an arm
+    /// for each nothing of a `core | null | undefined`.
+    fn present_or(
+        &mut self,
+        h: hir::Expr,
+        core: TyId,
+        none: &mut dyn FnMut(&mut Self, Nothing) -> hir::Expr,
+        span: Span,
+    ) -> hir::Expr {
         let consume = outer_mode(&h) == Some(UseMode::Move);
         let mode = match (self.cx.is_copy(core), consume) {
             (true, _) => UseMode::Copy,
@@ -609,20 +617,19 @@ impl FnCx<'_, '_> {
         };
         let b = self.new_local("<asserted>", core, false, span, LocalKind::Bind);
         let value = self.mk(H::Local(b, mode), core, span);
-        let pat = |kind, ty| hir::Pat { kind, ty, span };
-        let bind = pat(P::Binding(b, mode), core);
-        let arms = vec![
-            hir::Arm {
-                pat: pat(P::Some(Box::new(bind)), h.ty),
+        let bind = self.pat(P::Binding(b, mode), core, span);
+        let mut arms = vec![hir::Arm {
+            pat: self.present_pat(bind, h.ty, span),
+            guard: None,
+            body: value,
+        }];
+        for n in (self.cx.ty.nothing_of(h.ty).into_iter()).flat_map(Nothing::each) {
+            arms.push(hir::Arm {
+                pat: self.one_nothing_pat(n, h.ty, span),
                 guard: None,
-                body: value,
-            },
-            hir::Arm {
-                pat: pat(P::None, h.ty),
-                guard: None,
-                body: none,
-            },
-        ];
+                body: none(self, n),
+            });
+        }
         let kind = H::Match {
             scrutinee: Box::new(h),
             arms,
@@ -687,7 +694,7 @@ impl FnCx<'_, '_> {
         if view.is_some() {
             set_place_mode(&mut h, UseMode::Borrow);
         }
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let (mut pats, mut elems) = (vec![], vec![]);
         for (&f, &t) in from.iter().zip(&to) {
             let mode = match (self.cx.is_copy(f), consume) {

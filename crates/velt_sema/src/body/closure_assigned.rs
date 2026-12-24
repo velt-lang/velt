@@ -17,6 +17,7 @@ use velt_syntax::ast;
 
 use super::narrow::Fact;
 use super::FnCx;
+use crate::any::Dynamic;
 use crate::hir::LocalId;
 
 /// A fact not assumed because a closure assigns its variable: the note for errors at the reads
@@ -54,8 +55,11 @@ impl FnCx<'_, '_> {
     /// field path of one): then it is not assumed, and the reads in its scope are noted.
     pub(crate) fn refuse_fact(&mut self, fact: &Fact) -> bool {
         let (l, class) = match fact {
-            Fact::NonNull(l) | Fact::Members(l, _) | Fact::Excludes(l, _) => (*l, None),
+            Fact::NonNull(l) | Fact::Members(l, _) | Fact::Excludes(l, _) | Fact::NotBool(l, _) => {
+                (*l, None)
+            }
             Fact::Class(l, t) => (*l, Some(*t)),
+            Fact::Literals(l, _) => (*l, None),
         };
         // A `weak` local: no fact about it holds (`body::weak_locals`).
         if self.token_path(l).is_none() && self.is_weak_local(l) {
@@ -218,10 +222,10 @@ impl FnCx<'_, '_> {
         &mut self,
         inner: LocalId,
         name: &str,
-        n: (bool, Option<Vec<u32>>, Option<crate::hir::TyId>),
+        n: super::locals::Narrowing,
     ) {
         let fact = match n {
-            (_, _, Some(t)) => Fact::Class(inner, t),
+            (_, _, Some(k)) => k.fact(inner),
             (_, Some(vs), _) => Fact::Members(inner, vs),
             (true, _, _) => Fact::NonNull(inner),
             _ => return,
@@ -240,6 +244,7 @@ impl FnCx<'_, '_> {
     fn refusal_note(&mut self, fact: &Fact, name: &str, what: &str) -> String {
         let target = match fact {
             Fact::Class(_, t) => Some(*t),
+            Fact::Literals(..) | Fact::NotBool(..) => None,
             Fact::NonNull(l) | Fact::Excludes(l, _) => self.cx.ty.opt_payload(self.local_ty(*l)),
             Fact::Members(l, vs) => match vs.as_slice() {
                 [v] => {
@@ -354,7 +359,7 @@ fn copy_name(hint: &str, name: &str) -> String {
 
 impl FnCx<'_, '_> {
     /// Is `let name: T;` (`ann`, without an initializer) a variable a closure assigns, whose
-    /// type does not hold `undefined`? JavaScript reads `undefined` from it until it is
+    /// type does not hold `undefined` (as `any` and `unknown` do)? JavaScript reads `undefined` from it until it is
     /// assigned, and TypeScript does not check reads in closures (nor `x!`) for that; Velt holds
     /// it as a `T | undefined` that starts `undefined` and checks each read
     /// ([`Self::late_let_read`]).
@@ -371,6 +376,7 @@ impl FnCx<'_, '_> {
             && !self.cx.ty.is_bottom(t)
             && t != self.cx.ty.unit
             && !self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
+            && !matches!(self.cx.dynamic(t), Some(Dynamic::Any | Dynamic::Unknown))
             && self.f.closure_assigned.contains_key(&name.name)
     }
 

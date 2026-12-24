@@ -8,7 +8,7 @@ use velt_common::{Diagnostic, Span};
 
 use super::union_coerce::outer_mode;
 use crate::any::Dynamic;
-use crate::body::places::{is_place, set_place_mode};
+use crate::body::places::{is_place, seen_place, set_place_mode};
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{
     self, ExprKind as H, Intrinsic, LocalId, Nothing, PatKind as P, TyId, TyKind, UseMode,
@@ -131,6 +131,11 @@ impl FnCx<'_, '_> {
     /// An `any` / `unknown` where a `never` is expected (also a `bigint` where velt/math's
     /// `BigInt` isn't loaded, #1088): no value converts.
     fn dynamic_to_never(&mut self, h: hir::Expr) -> hir::Expr {
+        // A parameter declared `never`, held as an `any` (never_params.rs).
+        let h = match self.pass_never_param(h) {
+            Ok(kept) => return kept,
+            Err(h) => h,
+        };
         let f = self.cx.display(h.ty);
         let mut d = Diagnostic::error(format!("an `{f}` value cannot be a `never`"), h.span)
             .with_note("no value has type `never`");
@@ -463,7 +468,7 @@ impl FnCx<'_, '_> {
             return Ok(self.mk(H::Block(block), exp, span));
         }
         let h = self.share_module_const(h);
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mode = if self.cx.is_copy(payload) {
             UseMode::Copy
         } else if consume {
@@ -517,6 +522,7 @@ impl FnCx<'_, '_> {
     /// A dynamic value as `exp`: checked at run time (`Intrinsic::AnyTo`).
     pub(super) fn unbox_dynamic(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         let span = h.span;
+        self.overload_any.unboxed.push(span);
         // `Partial<I>` of an interface with methods: the value would be copied into a new
         // object, where JavaScript keeps the one value (`utility_partial.rs`).
         if let Some(iface) = self.cx.partial_target(exp) {
@@ -540,7 +546,12 @@ impl FnCx<'_, '_> {
             None => None,
         };
         if let Some(members) = members {
-            return self.dynamic_to_members(h, exp, members);
+            // Not in a union with a float member, which holds the number.
+            let keep = self.f.keep_ints && self.integer_or_null(exp);
+            let outer = std::mem::replace(&mut self.f.keep_ints, keep);
+            let v = self.dynamic_to_members(h, exp, members);
+            self.f.keep_ints = outer;
+            return v;
         }
         if let Some(def) = self.plain_enum(exp) {
             return self.dynamic_to_enum(h, def, exp);
@@ -559,9 +570,14 @@ impl FnCx<'_, '_> {
         // A function: called through `any`, whatever types it was made with (dynamic_as_fn).
         let mut h = h;
         if let TyKind::FnPtr { params, .. } = self.cx.ty.kind(exp).clone() {
+            self.cx.any_to_fn |= !self.cx.scopes[self.module].is_std;
             match self.dynamic_as_fn(h, exp, params.len()) {
                 Ok(g) => return g,
                 Err(back) => h = back,
+            }
+            // One that differs in what it throws alone is taken (dynamic_same_fn.rs).
+            if !self.cx.has_type_params(exp) {
+                self.cx.note_fn_view(exp, self.module, span);
             }
         }
         // A generator a function held as `any` returned (dynamic_generator.rs).
@@ -577,7 +593,28 @@ impl FnCx<'_, '_> {
         self.note_fn_views(exp, span);
         self.cx.note_dyn_object_target(exp);
         let h = self.share_if_place(h);
-        self.intrinsic(Intrinsic::AnyTo, vec![h], exp, span)
+        self.any_to_kept(h, exp, span)
+    }
+
+    /// `AnyTo` the type `t` of the owned `h`: where a number is kept or stops (`Frame::keep_ints`)
+    /// and `t` is an integer type, with the literal `true`.
+    pub(super) fn any_to_kept(&mut self, h: hir::Expr, t: TyId, span: Span) -> hir::Expr {
+        let mut args = vec![h];
+        if self.f.keep_ints && self.integer_or_null(t) {
+            let b = self.cx.ty.bool_;
+            args.push(self.mk(H::Lit(hir::Lit::Bool(true)), b, span));
+        }
+        self.intrinsic(Intrinsic::AnyTo, args, t, span)
+    }
+
+    /// Is `t` an integer type, a union a number becomes an integer in (`i32 | string`), or
+    /// one of these or-null?
+    fn integer_or_null(&mut self, t: TyId) -> bool {
+        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        let int = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Int(_));
+        let float = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Float(_));
+        let members = self.cx.union_members(t).unwrap_or_else(|| vec![t]);
+        members.iter().any(|m| int(self, *m)) && !members.iter().any(|m| float(self, *m))
     }
 
     /// A variable keeps its value: a conversion out of it takes a share of it, reading the
@@ -667,6 +704,10 @@ impl FnCx<'_, '_> {
                 let x = read(self);
                 self.intrinsic(Intrinsic::AnyIsPromise, vec![x], b, span)
             }
+            _ if self.cx.class_of(m).is_none() => {
+                let x = read(self);
+                self.struct_test(x, m, span)?
+            }
             _ => {
                 let (class, _) = self.cx.class_of(m)?;
                 let arms = vec![
@@ -688,7 +729,7 @@ impl FnCx<'_, '_> {
                 self.mk(kind, b, span)
             }
         };
-        let value = self.intrinsic(Intrinsic::AnyTo, vec![owned], m, span);
+        let value = self.any_to_kept(owned, m, span);
         Some((test, value))
     }
 

@@ -16,6 +16,9 @@
 //! - a field of a frozen object (a freezable type's mark, frozen_mark.rs) answers
 //!   `ST_FROZEN_FIELD`: the view's write site throws Node's `TypeError` (record_view.rs).
 //!
+//! For a record it is the record's own write of a value of its value type; a value that type
+//! can't hold answers `ST_MISFIT` (any_record_misfit.rs), any other `ST_UNSUPPORTED`.
+//!
 //! A record takes a value of its own type under any key the same way; another source (an array,
 //! a proxy) answers `ST_UNSUPPORTED`, and std decides. `*v` is the caller's unless the answer is
 //! `ST_OK`. So a write the source takes costs one call and the key's comparisons, with no test
@@ -41,6 +44,9 @@ pub(super) const ST_ABSENT: i128 = 6;
 /// A field of a frozen object (`Object.freeze`, #2623): not written; the view's write site throws
 /// Node's `TypeError` (record_view.rs).
 pub(super) const ST_FROZEN_FIELD: i128 = 7;
+/// A value the source, a record of typed values, can't hold (`any_record_misfit.rs`, #5343): not
+/// written; the `TypeError`'s message is in its place, and the view's write site stops with it.
+pub(super) const ST_MISFIT: i128 = 8;
 
 impl FnLower<'_, '_> {
     /// The body of `Glue::AnyTrySet` for `ty` (module docs).
@@ -58,6 +64,7 @@ impl FnLower<'_, '_> {
             // A record takes any key: its `[RECORD_SET]`, of a value of its own type.
             if !self.cx.is_dynamic(val) {
                 if !self.holds_as_is(val) {
+                    self.record_misfit((key, v), ty, val);
                     return self.ret_status(ST_UNSUPPORTED);
                 }
                 let any = self.cx.any_ty();
@@ -66,6 +73,7 @@ impl FnLower<'_, '_> {
                 let (take, other) = (self.new_block(), self.new_block());
                 self.branch(ok, take, other);
                 self.switch_to(other);
+                self.record_misfit((key, v), ty, val);
                 self.ret_status(ST_UNSUPPORTED);
                 self.switch_to(take);
             }
@@ -277,13 +285,17 @@ impl FnLower<'_, '_> {
     }
 
     /// Does a value of type `t` held by an `any` have one test that it is a `t` as it is
-    /// (`any_holds_own`), with no conversion (not a union, an option, a string literal type,
-    /// `void`, a dynamic type or a number type but `number`)?
+    /// (`any_holds_own`), with no conversion (not a union, an option, an enum, a string literal
+    /// type, `void`, a dynamic type or a number type but `number`)?
     fn holds_as_is(&mut self, t: TyId) -> bool {
         if self.converts_number(t) {
             return false;
         }
         if self.cx.is_dynamic(t) || self.cx.is_union(t) || self.cx.ty(t) == crate::vir::Ty::Unit {
+            return false;
+        }
+        // An enum's member is held as its number or string.
+        if self.any_unboxes_enum(t).is_some() {
             return false;
         }
         !matches!(

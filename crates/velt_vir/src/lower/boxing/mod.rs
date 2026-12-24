@@ -11,9 +11,12 @@
 mod cycles;
 mod cycles_keys;
 mod cycles_lint;
+mod cycles_parts;
 mod cycles_scc;
 mod cycles_sites;
+mod cycles_walked;
 mod dyn_to_any;
+mod fields;
 mod kinds;
 mod locks;
 mod module_reach;
@@ -34,6 +37,7 @@ use std::collections::BTreeSet;
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
 use super::ask::{Known, Set, Sorted};
+use super::whole::Whole;
 use super::Cx;
 
 pub(super) use cycles_keys::CycleKey;
@@ -180,6 +184,9 @@ pub(super) struct Boxing {
     /// Interfaces whose values are converted to `any` / `unknown`: their tables hold the
     /// `any` table of their concrete type (`Cx::vtable`, `make_dyn`).
     pub(super) dyn_to_any: Set<DefId>,
+    /// The instantiations, among the objects the program makes, of the generic classes code looks
+    /// for by their tables (any_subclass.rs): a class id doesn't tell the type arguments.
+    pub(super) class_instances: Sorted<TyId>,
     /// Typed proxies (#823, proxy_typed.rs): class hierarchies (by root class) and object types
     /// whose values may hold a tagged pointer to the prelude's `Proxy` object. Empty in a
     /// program that creates no proxy.
@@ -253,26 +260,34 @@ impl Boxing {
         a == *next
     }
 
-    pub(super) fn initial(hir: &hir::Program) -> Boxing {
+    pub(super) fn initial(hir: Whole<'_>) -> Boxing {
         let mut recursive = recursive_objects(hir);
-        // A generic counted type (a generic interface adapter): every instance of it.
-        for &t in &hir.counted_objects {
-            if let TyKind::Adt(d, args) = hir.types.kind(t) {
-                if args
-                    .iter()
-                    .any(|a| matches!(hir.types.kind(*a), TyKind::Param(_)))
+        // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
+        // reference of its own (glue/dispose_keeps.rs).
+        let mut roots = super::type_kinds::keeping_roots(hir);
+        let mut boxes = FxHashSet::default();
+        for &t in hir.counted_objects().all() {
+            match hir.types().kind(t) {
+                // One an assignment holds while its array moves it (sema's `replaced_holders`).
+                TyKind::Adt(d, _) if matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Class) =>
+                {
+                    roots.insert(hir_class_root(hir, *d));
+                    continue;
+                }
+                // A generic counted type (a generic interface adapter): every instance of it.
+                TyKind::Adt(d, args)
+                    if (args.iter()).any(|a| matches!(hir.types().kind(*a), TyKind::Param(_))) =>
                 {
                     recursive.insert(*d);
                 }
+                _ => {}
             }
+            boxes.insert(t);
         }
-        // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
-        // reference of its own (glue/dispose_keeps.rs).
-        let roots = super::type_kinds::keeping_roots(hir);
         Boxing {
-            any_call_keys: hir.any_call_names.iter().cloned().collect(),
+            any_call_keys: hir.any_call_names().all().iter().cloned().collect(),
             recursive: recursive.into(),
-            boxes: hir.counted_objects.iter().copied().collect(),
+            boxes: boxes.into_iter().collect(),
             roots: roots.into(),
             ..Boxing::default()
         }
@@ -280,9 +295,9 @@ impl Boxing {
 }
 
 /// The root of class `d`'s hierarchy (`Cx::class_root` without a `Cx`).
-pub(super) fn hir_class_root(hir: &hir::Program, mut d: DefId) -> DefId {
+pub(super) fn hir_class_root(hir: Whole<'_>, mut d: DefId) -> DefId {
     while let hir::Def::Adt(a) = hir.def(d) {
-        match a.base.map(|b| hir.types.kind(b)) {
+        match a.base.map(|b| hir.types().kind(b)) {
             Some(TyKind::Adt(b, _)) => d = *b,
             _ => break,
         }
@@ -293,8 +308,8 @@ pub(super) fn hir_class_root(hir: &hir::Program, mut d: DefId) -> DefId {
 /// Object types (anonymous ones, which field-only interfaces are by now) that reach themselves
 /// through fields stored inline: nested object types, nullable values, tuples and union
 /// payloads, not arrays, classes or other pointers.
-fn recursive_objects(hir: &hir::Program) -> FxHashSet<DefId> {
-    let objects: Vec<DefId> = (0..hir.defs.len() as u32)
+fn recursive_objects(hir: Whole<'_>) -> FxHashSet<DefId> {
+    let objects: Vec<DefId> = (0..hir.all_defs().len() as u32)
         .map(DefId)
         .filter(|d| matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon))
         .collect();
@@ -309,7 +324,7 @@ fn recursive_objects(hir: &hir::Program) -> FxHashSet<DefId> {
         .collect()
 }
 
-fn fields_of(hir: &hir::Program, d: DefId) -> Vec<TyId> {
+fn fields_of(hir: Whole<'_>, d: DefId) -> Vec<TyId> {
     match hir.def(d) {
         hir::Def::Adt(a) if a.kind != AdtKind::Class => a.fields.iter().map(|f| f.ty).collect(),
         hir::Def::Enum(e) => e.variants.iter().flat_map(|v| v.payload.clone()).collect(),
@@ -318,11 +333,11 @@ fn fields_of(hir: &hir::Program, d: DefId) -> Vec<TyId> {
 }
 
 /// Does a value of type `t` hold a `target` inline?
-fn reaches(hir: &hir::Program, t: TyId, target: DefId, seen: &mut FxHashSet<TyId>) -> bool {
+fn reaches(hir: Whole<'_>, t: TyId, target: DefId, seen: &mut FxHashSet<TyId>) -> bool {
     if !seen.insert(t) {
         return false;
     }
-    match hir.types.kind(t) {
+    match hir.types().kind(t) {
         TyKind::Adt(d, args) => {
             // A class's type arguments are behind its pointer (`Map<string, G>`): not walked,
             // so `seen` holds only types reached inline.
@@ -427,6 +442,8 @@ pub(super) struct Facts {
     any_call_keys: BTreeSet<String>,
     /// Capture types of the closure environments built (transfers.rs).
     captures: FxHashSet<TyId>,
+    /// The generic classes whose instantiations are looked for (`Boxing::class_instances`).
+    instances_asked: FxHashSet<DefId>,
     /// Concrete types a vtable was built for: interface implementors and classes in a
     /// hierarchy (transfers.rs).
     vtable_types: FxHashSet<TyId>,
@@ -529,6 +546,7 @@ impl Cx<'_> {
         next.dyn_to_any
             .extend(self.facts.dyn_to_any.iter().copied());
         self.close_dyn_to_any(&mut next);
+        self.close_class_instances(&mut next);
         let dyns = self.facts.identity.iter().copied();
         let dyns: Vec<TyId> = dyns
             .filter(|t| matches!(self.kind(*t), TyKind::Dyn(..)))
@@ -611,7 +629,18 @@ impl Cx<'_> {
                 self.close_weak(&mut next);
                 self.close_locks(&mut next);
                 if self.cycle_facts {
-                    next.cycles = cycles::ClosedCycles(Some(self.cycle_analysis(false).0));
+                    // Over the counted types this pass closed, not those it started from: the
+                    // cycle set of a cold build's first pass is then the program's, and the code
+                    // that reads it (`Cx::tracked_class`) costs no pass of its own.
+                    let started = std::mem::replace(&mut self.boxing, next);
+                    let (cycles, _, disposed) = self.cycle_analysis(false);
+                    next = std::mem::replace(&mut self.boxing, started);
+                    work.extend(disposed.into_iter().filter(|t| !seen.contains(t)));
+                    if !work.is_empty() {
+                        continue;
+                    }
+                    next.cycles = cycles::ClosedCycles(Some(cycles));
+                    return next;
                 }
                 return next;
             }
@@ -741,6 +770,7 @@ impl Boxing {
             weak_object,
             dyn_types,
             dyn_to_any,
+            class_instances,
             proxy_roots,
             proxy_types,
             proxies_anywhere,

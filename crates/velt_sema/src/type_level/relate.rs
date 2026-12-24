@@ -216,6 +216,11 @@ impl Ctx<'_> {
                 };
                 ok && self.relate(sr, pr, slots)
             }
+            // A function with members is its function (`crate::callables`).
+            (TyKind::Adt(..), TyKind::FnPtr { .. }) => match self.call_type(s) {
+                Some(f) => self.relate(f, p, slots),
+                None => false,
+            },
             (_, TyKind::Adt(..)) if self.record_type_args(p).is_some() => {
                 self.relate_to_record(s, p, slots)
             }
@@ -233,6 +238,13 @@ impl Ctx<'_> {
                     None => false,
                 }
             }
+            // A subclass's object as a class's view (`crate::class_views`).
+            (TyKind::Adt(..), TyKind::Dyn(pd, pa)) if self.is_view(pd) => {
+                match self.find_impl(s, pd) {
+                    Some((_, sa, _)) => sa.iter().zip(&pa).all(|(x, y)| self.relate(*x, *y, slots)),
+                    None => false,
+                }
+            }
             _ => false,
         }
     }
@@ -243,7 +255,31 @@ impl Ctx<'_> {
         if self.dynamic(s) == Some(Dynamic::Any) || self.has_type_params(c) {
             return true;
         }
+        let s = self.without_optional_params(s, c).unwrap_or(s);
         self.relate(s, c, &mut Slots::default())
+    }
+
+    /// Function type `s` (or a function with members') with the parameters function type `c` lists,
+    /// when it has more and a call may leave those out (`(x: number, y?: string) => …` for a `(x:
+    /// number) => …`).
+    fn without_optional_params(&mut self, s: TyId, c: TyId) -> Option<TyId> {
+        let s = self.call_type(s).unwrap_or(s);
+        let (TyKind::FnPtr { params: want, .. }, TyKind::FnPtr { params, .. }) =
+            (self.ty.kind(c), self.ty.kind(s))
+        else {
+            return None;
+        };
+        let more = params.get(want.len()..).filter(|m| !m.is_empty())?;
+        let may_miss = |t: &TyId| self.ty.nothing_of(*t).is_some_and(|n| n.has_undefined());
+        if !more.iter().all(may_miss) {
+            return None;
+        }
+        let n = want.len();
+        let mut kind = self.ty.kind(s).clone();
+        if let TyKind::FnPtr { params, .. } = &mut kind {
+            params.truncate(n);
+        }
+        Some(self.ty.intern(kind))
     }
 
     /// Is `p` an `infer` placeholder or a wildcard (which take `null` and `undefined` too)?

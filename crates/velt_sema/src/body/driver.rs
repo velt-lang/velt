@@ -8,8 +8,11 @@ use velt_syntax::ast;
 use super::{literal_locals, recheck, recursion, FnCx, Frame, LocalKind, Want};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, FnSource, RetSource};
-use crate::hir::{self, Def, DefId, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, Def, DefId, ExprKind as H, TyId};
 use crate::resolve::TyEnv;
+
+#[path = "self_typed.rs"]
+mod self_typed;
 
 /// How many times a body is checked again for the types of its locals declared from literals
 /// (`literal_locals`): one decision may let another local be decided.
@@ -28,6 +31,8 @@ pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
     super::lazy_std::reach(cx);
     super::returns::check_deferred(cx);
     static_copy_uses(cx);
+    super::once_errors::report_dropped(cx);
+    crate::field_inference::report_errors(cx);
     super::expr::iface_from_object::check_unwraps(cx);
     super::inline_markers::check(cx, from);
 }
@@ -80,8 +85,8 @@ pub(crate) fn printable(cx: &mut Ctx, t: TyId) -> bool {
     detached(cx, 0, &[]).printable(t)
 }
 
-/// Check the own field defaults of type `d` (once), recording what each may throw.
-pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
+/// [`super::field_defaults`], which keeps what this reports.
+pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
     if cx.adt(d).is_none_or(|a| a.decl.get().is_none()) || !cx.field_defaults_checked.insert(d) {
         return;
     }
@@ -107,11 +112,9 @@ pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
         let mut throws = vec![];
         let default = match &ast_field.default {
             Some(e) => {
-                let mut fcx = detached(cx, module, &names);
-                fcx.owner = Some(d);
-                fcx.fn_name = format!("{qual}.{}", f.name);
-                let h = fcx.expr_coerce(e, f.ty, Want::Move);
-                throws = std::mem::take(&mut fcx.f.uncaught);
+                let init = (e, f.ty, f.span);
+                let h;
+                (h, throws) = field_init(cx, d, module, format!("{qual}.{}", f.name), init);
                 Some(h)
             }
             None if f.optional && cx.dynamic(f.ty).is_some() => {
@@ -141,17 +144,33 @@ pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
         else {
             continue;
         };
-        let fty = cx.adt(d).expect("ICE: adt").fields[r.field].ty;
-        let mut fcx = detached(cx, module, &names);
-        fcx.owner = Some(d);
-        fcx.fn_name = format!("{qual}.{}", r.name);
-        let h = fcx.expr_coerce(e, fty, Want::Move);
-        let throws = std::mem::take(&mut fcx.f.uncaught);
+        let inherited = &cx.adt(d).expect("ICE: adt").fields[r.field];
+        let init = (e, inherited.ty, inherited.span);
+        let (h, throws) = field_init(cx, d, module, format!("{qual}.{}", r.name), init);
         let r = &mut cx.adt_mut(d).redefined[k];
         r.init = Some(h);
         r.throws = throws;
     }
     cx.display_params = saved;
+}
+
+/// The initializer `e` of a field of class `d`, of type `ty` written at `at`, and what it throws.
+/// Stored into the field as an assignment is: a promise's or a function's error type there takes
+/// what the initializer brings.
+fn field_init(
+    cx: &mut Ctx,
+    d: DefId,
+    module: usize,
+    fn_name: String,
+    (e, ty, at): (&ast::Expr, TyId, velt_common::Span),
+) -> (hir::Expr, Vec<crate::defs::ThrowSrc>) {
+    let names = cx.display_params.clone();
+    let mut fcx = detached(cx, module, &names);
+    fcx.owner = Some(d);
+    fcx.fn_name = fn_name;
+    let site = fcx.cx.decl_site(at, ty);
+    let h = fcx.stored_into(site, |fx| fx.expr_coerce(e, ty, Want::Move));
+    (h, std::mem::take(&mut fcx.f.uncaught))
 }
 
 /// Check a module-level constant (on first use or in declaration order).
@@ -214,6 +233,9 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     // A `const` kept in module state from the start (`module_chunks`), like a `let`.
     let kept = g.stored;
     let (ann, init_expr, decl_span) = (g.src.ann, g.src.init, g.src.span);
+    // `static table = new Map([["a", 1]])`: its type arguments come from the initializer.
+    let lacks = |t: &ast::TypeExpr, e| crate::field_inference::lacks_args(cx, module, t, e);
+    let ann = ann.filter(|t| owner.is_none() || !init_expr.is_some_and(|e| lacks(t, e)));
     set_global_state(cx, d, BodyState::InProgress);
     cx.literal_hosts.in_constants += 1;
     let depth = std::mem::take(&mut cx.fn_value_depth);
@@ -252,7 +274,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             Some(h)
         }
         (Some(e), None) => {
-            self_typed(&mut fcx, d, e);
+            self_typed::self_typed(&mut fcx, d, e);
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
@@ -370,7 +392,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         g.stored = stored;
         g.state = BodyState::Done;
     }
-    cx.rec.globals_done.push(d);
+    super::once_errors::global_done(cx, d, mark.lens().diags());
 }
 
 /// Module state cannot hold a promise itself: it is initialized before `main` runs, outside
@@ -428,44 +450,6 @@ pub(crate) fn holds_promise_by_value(cx: &Ctx, t: crate::hir::TyId, depth: u32) 
     }
 }
 
-/// Module constant `d` without a written type, whose initializer `e` reads it inside a function
-/// value (`const Level = component<P>(() => jsx(Level, …))`): typed by a trial check of `e` in
-/// which those reads are of unknown type, when that gives `e` a type without them (TypeScript
-/// infers it the same way). The reads then have that type.
-fn self_typed(fcx: &mut FnCx, d: DefId, e: &velt_syntax::ast::Expr) {
-    let Some(name) = fcx.cx.global(d).map(|g| g.name.clone()) else {
-        return;
-    };
-    if !crate::ast_walk::reads_in_fn_value(e, &name) {
-        return;
-    }
-    if let Some(t) = fcx.written_call_type(e) {
-        if let DefInfo::Global(g) = &mut fcx.cx.info[d.0 as usize] {
-            g.ty = t;
-        }
-        return;
-    }
-    let kept = fcx.cx.global(d).is_some_and(|g| g.stored);
-    let defs = fcx.cx.info.len() as u32;
-    fcx.cx.typing_globals.push(d);
-    let t = fcx.trial_type(e);
-    fcx.cx.typing_globals.pop();
-    // Not a type the trial made (an object literal's struct or interface): it was rolled back.
-    let t = t.filter(|&t| {
-        let mut made = false;
-        fcx.cx.ty.visit(t, &mut |k| {
-            made |= matches!(k, TyKind::Adt(x, _) | TyKind::Dyn(x, _) | TyKind::Closure(x) if x.0 >= defs);
-        });
-        !made && !fcx.cx.ty.has_error(t)
-    });
-    if let DefInfo::Global(g) = &mut fcx.cx.info[d.0 as usize] {
-        g.stored = kept;
-        if let Some(t) = t {
-            g.ty = t;
-        }
-    }
-}
-
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
     if let DefInfo::Global(g) = &mut cx.info[d.0 as usize] {
         g.state = s;
@@ -518,6 +502,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     if copy_of.is_some() {
         drop_repeated_diags(cx, def, diags_before);
     }
+    super::once_errors::body_done(cx, def, &mark);
     recheck::record(cx, def, &mark, inferred);
     recheck::leave(cx, mark.lens());
     cx.defs[def.0 as usize] = Some(Def::Fn(fndef));
@@ -528,7 +513,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
 
 /// The body of `d`, a function of module `m`: decoded the first time when the loader kept it
 /// encoded (`crate::lazy_bodies`).
-fn decl_body<'a>(m: &'a crate::SourceModule, d: &'a ast::FnDecl) -> &'a ast::Block {
+pub(super) fn decl_body<'a>(m: &'a crate::SourceModule, d: &'a ast::FnDecl) -> &'a ast::Block {
     match m.lazy_bodies.at(d.body.span.lo) {
         Some(lazy) if d.body.stmts.is_empty() => lazy.block(m.file),
         _ => &d.body,
@@ -658,7 +643,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.enclosing_locals = enclosing_locals;
     fcx.generic_arrow = fcx.cx.generic_arrow_fns.contains(&f.name_span);
     let params = fcx.declare_params(&f);
-    let mut stmts = vec![];
+    let mut stmts = fcx.fn_never_prologue(src, &f);
     if let (FnKind::Ctor, FnSource::Decl(d)) = (f.kind, src) {
         fcx.ctor_begin(&f, d);
     }

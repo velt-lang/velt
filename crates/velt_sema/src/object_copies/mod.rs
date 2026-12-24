@@ -66,7 +66,9 @@ use sees::sees;
 use verdict::Verdict;
 pub(crate) use view_spreads::ViewCast;
 mod added_hidden;
+mod alike;
 mod derived;
+pub(crate) mod record_views;
 mod record_widen;
 mod report;
 pub(crate) mod units_reached;
@@ -215,6 +217,8 @@ pub(crate) struct Copies {
     /// Per spread in an object literal (by its span): the fields the literal writes after it
     /// (`FnCx::spread_object`). Keyed by span, so a recheck writes the same entry again.
     pub spread_after: FxHashMap<Span, Vec<String>>,
+    /// The record copies that are views of the record instead (`record_views`).
+    pub record_views: record_views::RecordViews,
 }
 
 /// A symbol brand defined on a local (`Copies::defines`): the key's span, where the local is
@@ -323,6 +327,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         type_spreads,
         spread_after,
         dynamic_records,
+        mut record_views,
         ..
     } = {
         let mut c = taken(cx);
@@ -338,6 +343,9 @@ pub(crate) fn check(cx: &mut Ctx) {
             .filter(|w| !std.contains(&w.span.file))
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
+        if !cx.object_impls.views.elements.is_empty() {
+            cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
+        }
     }
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
@@ -428,6 +436,13 @@ pub(crate) fn check(cx: &mut Ctx) {
                 found = verdict::verdict(cx, (c, ci), &facts, Some(&b));
             }
         }
+        if found.is_some() && record_views.takes(cx, c) {
+            match record_views::misfit(cx, c, &record_writes) {
+                Some(w) => record_views::report_misfit(cx, c, w),
+                None => record_views.found.push(c.span),
+            }
+            continue;
+        }
         let proxy_only = proxies && !c.record && !built.all.iter().any(|&t| related(cx, t, c.from));
         match found {
             None => {}
@@ -458,6 +473,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
     }
+    cx.object_copies.record_views = record_views;
     let uses = view_spreads::Uses {
         casts: &view_casts,
         generic: &generic,
@@ -702,7 +718,7 @@ fn dynamic_reaches(cx: &mut Ctx, (c, ci): (&Copy, usize), looks: &Dynamic) -> bo
 
 /// Are `a` and `b` one object type, as conversions see it?
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
-    a == b || cx.canon(a) == cx.canon(b) || cx.same_layout(a, b)
+    a == b || cx.canon(a) == cx.canon(b) || cx.same_layout(a, b) || alike::one_but_throws(cx, a, b)
 }
 
 /// The object types a `===` operand of type `t` may be: `t` itself, the payload of `T | null`

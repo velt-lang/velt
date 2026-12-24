@@ -9,6 +9,7 @@
 //! The order can differ between objects of one type when its literals disagree (one writes
 //! `a, b`, another `b, a`) or when code assigns one of its optional fields (`b.p = 2`, a
 //! `delete`: an absent key that becomes present goes last, so the order depends on what ran;
+//! a write through `any` counts for the types it may reach (`crate::key_order_writes`);
 //! sema notes each such assignment as an [`OPTIONAL_WRITE`] entry). Such a type is
 //! **per-object** ([`KeyOrders::per_object`]): each object carries its own order in a hidden word
 //! lowering adds to its layout. A type that cannot carry one ([`key_orders`]' `eligible`, or more
@@ -142,7 +143,8 @@ pub fn class_order_slot_counts(hir: &crate::hir::Program) -> FxHashMap<DefId, us
         }
         _ => None,
     };
-    classes_of_ordered_roots(hir.defs.len(), class)
+    let ids: Vec<DefId> = (0..hir.defs.len() as u32).map(DefId).collect();
+    classes_of_ordered_roots(&ids, class)
 }
 
 /// [`ordered_classes`] while bodies are checked (`Ctx::ordered_classes`, found once): the same
@@ -168,7 +170,7 @@ pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
         let declared = a.fields.iter().filter(|f| f.declared_only).count();
         Some((base, a.fields.len(), declared, cx.scopes[a.module].is_std))
     };
-    classes_of_ordered_roots(cx.info.len(), class)
+    classes_of_ordered_roots(&cx.adt_defs(), class)
         .into_keys()
         .collect()
 }
@@ -178,12 +180,12 @@ pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
 /// class.
 type ClassOf = (Option<DefId>, usize, usize, bool);
 
-/// The classes of [`ordered_class_roots`]' hierarchies among the `n` definitions, `class`
+/// The classes of [`ordered_class_roots`]' hierarchies among the definitions `ids`, `class`
 /// giving what it reads of each, with their hierarchy's most rank slots. A hierarchy starts
 /// below the standard library's classes: their fields come first, as their constructors define
 /// them, and their layout stays.
 fn classes_of_ordered_roots(
-    n: usize,
+    ids: &[DefId],
     class: impl Fn(DefId) -> Option<ClassOf>,
 ) -> FxHashMap<DefId, usize> {
     let user_base = |d: DefId| {
@@ -212,7 +214,7 @@ fn classes_of_ordered_roots(
         out.reverse();
         out
     };
-    let ids = || (0..n as u32).map(DefId);
+    let ids = || ids.iter().copied();
     let roots = ordered_class_roots(ids().filter_map(|d| {
         class(d).map(|(_, _, declared, std)| ClassFacts {
             root: root(d),
@@ -439,6 +441,10 @@ pub const PLAN_PROXY: u32 = u32::MAX - 4;
 /// (`{ ...a, ...b }` with an optional field): lowering leaves the key order word of its writes
 /// alone, as the word the literal got from its plan already places those keys.
 pub const SPREAD_RESULT: &str = "<spread result>";
+
+/// The name of the variable that holds a spread's source for the plan alone, where a later part of
+/// the literal may replace it (`body/expr/held_order.rs`).
+pub const HELD_SOURCE: &str = "<held source>";
 
 /// A step of a [`PLAN_SOURCE`]'s path: an element of an array, at the index in a variable
 /// (`(STEP_INDEX, index in SpreadLit::sources)`).

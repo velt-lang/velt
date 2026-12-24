@@ -216,12 +216,14 @@ impl FnCx<'_, '_> {
                     let f64 = Some(self.cx.ty.f64);
                     et == elem
                         || (self.cx.ty.is_int(et) && self.float_elem(elem).is_some())
+                        || self.float_spread(et, elem)
                         // A number literal is a `number` (`literal_as_number`, #3867).
                         || (self.number_literal_type(et) && self.float_elem(elem) == f64)
                         || self.cx.unify_err_vars(et, elem)
                         || self.widens_at_run_time(et, elem)
                 }
             };
+            self.note_f32_spread(et, elem, e.span);
             if !fits {
                 // With the sets written in: the source's errors are added to the sites of the
                 // element type, and the program is checked again with them.
@@ -341,6 +343,7 @@ impl FnCx<'_, '_> {
     /// A spread source that is not an array: an iterable (`[...gen()]`), else an error.
     fn spread_iterable(&mut self, h: hir::Expr, inner: &ast::Expr) -> Option<Consumable> {
         let h = self.unbrand(h);
+        let h = self.widen_str_literals(h);
         let h = match self.drained(h) {
             Ok(values) => {
                 let elem = self.cx.ty.array_elem(values.ty)?;
@@ -479,6 +482,7 @@ impl FnCx<'_, '_> {
     pub(super) fn spread_fits(&mut self, et: TyId, elem: TyId) -> bool {
         et == elem
             || (self.cx.ty.is_int(et) && self.float_elem(elem).is_some())
+            || self.float_spread(et, elem)
             || self.cx.unify_err_vars(et, elem)
             || self.converts_to(et, elem)
             || self.widens(et, elem)
@@ -494,6 +498,13 @@ impl FnCx<'_, '_> {
     /// (`Intrinsic::PromiseWiden`, `generator_widen`), as each element pushed would.
     fn widens_at_run_time(&mut self, et: TyId, elem: TyId) -> bool {
         self.widens_promise(et, elem) || self.generator_widens(et, elem)
+    }
+
+    /// Is a spread of `et` elements into an array of `elem` one of `f32`s (or `f16`s) into
+    /// numbers, which hold each exactly?
+    pub(super) fn float_spread(&self, et: TyId, elem: TyId) -> bool {
+        let f64_ = self.cx.ty.f64;
+        self.cx.ty.is_float(et) && et != f64_ && self.float_elem(elem) == Some(f64_)
     }
 
     /// The float type of an array element type `number` or `number | null` (integers spread
@@ -573,7 +584,7 @@ impl FnCx<'_, '_> {
         let span = read.span;
         let float = self
             .float_elem(elem)
-            .filter(|_| self.cx.ty.is_int(src_elem));
+            .filter(|_| self.cx.ty.is_int(src_elem) || self.float_spread(src_elem, elem));
         let value = if let Some(f) = float {
             // Into `number[]` or `(number | null)[]`: the number, then wrapped.
             self.mk(H::Cast(Box::new(read)), f, span)

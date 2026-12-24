@@ -40,7 +40,7 @@ impl FnLower<'_, '_> {
 
     /// `f` in a scope of its own, which a hook call needs (glue bodies may have none); the
     /// call's result is the caller's (`call_std_hook`).
-    fn fn_props_scoped<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+    pub(super) fn fn_props_scoped<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         self.push_scope(ScopeKind::Block);
         let r = f(self);
         self.pop_scope();
@@ -59,7 +59,7 @@ impl FnLower<'_, '_> {
     /// leak counters (nor the C library that asks for them).
     pub(super) fn fn_props_exit(&mut self) {
         let name = velt_common::std_hook!(fn_props_exit);
-        let demanded = (self.cx.hir.hooks_demanded)
+        let demanded = (self.cx.hir.hooks_demanded())
             .contains(velt_common::std_hooks::hook_index::fn_props_exit);
         let live = demanded && self.cx.std_hook_live(name).is_some();
         let js = super::host::js_host(&self.cx.target);
@@ -282,10 +282,10 @@ impl FnLower<'_, '_> {
         let (_, absent) = self.fn_prop_find(data, key, ty);
         self.ret_status(yes);
         self.switch_to(absent);
-        self.has_names(key, FN_PROTO_NAMES, yes);
+        self.has_known(key, FN_PROTO_NAMES);
         // A declared function's own `prototype` or an arrow's none: not known here.
         self.has_names(key, FN_OWN_UNKNOWN, super::any_has::HAS_UNSUPPORTED);
-        self.has_names(key, &OBJECT_PROTO, yes);
+        self.has_known(key, &OBJECT_PROTO);
         self.ret_status(no);
     }
 

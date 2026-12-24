@@ -124,6 +124,8 @@ impl FnLower<'_, '_> {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params[pre.len()..].iter().map(|p| p.mode).collect();
         let (ret, throws) = self.cx.call_sig(f);
+        let lent = self.frozen_shares_lent(args, &modes);
+        let args = lent.as_deref().unwrap_or(args);
         // Frozen counted arguments and counted tables go to an instance that never counts them.
         let tables = self.table_mask(f, &modes, args, pre.len());
         let frozen = self.frozen_mask(&modes, args, pre.len()) | tables;
@@ -213,12 +215,19 @@ impl FnLower<'_, '_> {
         let throws = throws.map(|e| self.cx.subst(e, &targs));
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
-        let routed = self.record_routed(def, &modes, args, &argv, ret);
+        let refusable = self.refusable_set(def, &modes, args, &argv);
+        let routed = match refusable {
+            Some(_) => None,
+            None => self.record_routed(def, &modes, args, &argv, ret),
+        };
+        let routed = self.record_view_caught(routed, def, &modes, args, &argv, ret);
+        let fault = refusable.is_none() && self.fault_call(&f.name);
+        let (fid, argv, throws) = refusable.unwrap_or((fid, argv, throws));
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
         let json = velt_common::std_hooks::is_json_fault(&f.name);
-        let r = match self.fault_call(&f.name) {
+        let r = match fault {
             true if json => self.json_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             false => self.finish_call(callee, argv, ret, throws),
@@ -337,8 +346,12 @@ impl FnLower<'_, '_> {
         // Arguments moving a part a later one reads; the deferred ones (#4779, arg_moves.rs).
         let parts = self.part_moves_read_later(args);
         let mut deferred: Vec<(usize, usize)> = vec![];
+        let mut never = vec![];
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
             starts.push(argv.len());
+            if self.never_arg(a, &mut never) {
+                continue;
+            }
             let part = parts[i].filter(|_| *mode == PassMode::Owned);
             match self.part_operand(args, i, part, later, recv.is_some(), &mut pending) {
                 PartOp::Here => {}
@@ -427,7 +440,7 @@ impl FnLower<'_, '_> {
                     let reg = self
                         .arg_reg(callee, a.ty, *mode)
                         .unwrap_or_else(|| ice("reg"));
-                    let v = self.consume_read(a);
+                    let v = self.copy_arg(a);
                     let ops = self.reg_arg(v, &reg);
                     argv.extend(ops);
                     in_reg.push(i);
@@ -441,7 +454,7 @@ impl FnLower<'_, '_> {
                     // A fresh copy the callee now owns (Owned) or only reads (Copy structs).
                     let v = match mode {
                         PassMode::Owned => self.owned_arg(a),
-                        _ => self.consume_read(a),
+                        _ => self.copy_arg(a),
                     };
                     let tmp = self.copy_to_temp(v, t);
                     if *mode == PassMode::Owned {
@@ -456,8 +469,11 @@ impl FnLower<'_, '_> {
                     argv.push(self.pending_scalar(v, a.ty, later, &mut pending));
                 }
                 (_, m) => {
-                    let v = match m {
-                        PassMode::Borrow | PassMode::BorrowMut if how != Stabilize::No => {
+                    // A `Copy` parameter's tuple that is a counted object (boxing/tuples.rs) is
+                    // lent, as an object is.
+                    let lent = *m != PassMode::Copy || self.needs_drop(a.ty);
+                    let v = match how {
+                        _ if lent && how != Stabilize::No => {
                             let share = how != Stabilize::Facts;
                             let reach = self.arg_reach(how, args, modes, i, changed);
                             let v = self.stable_borrow_in(a, &args[i + 1..], share, reach);
@@ -513,6 +529,7 @@ impl FnLower<'_, '_> {
             self.proxy_recv_lowered(r, &v.clone());
         }
         self.finish_borrows(outer);
+        self.keep_never(never);
         argv
     }
 
@@ -522,6 +539,19 @@ impl FnLower<'_, '_> {
     /// argument (or the receiver: `receiver_mut`) is borrowed mutably, so no pointer argument
     /// aliases a `noalias` one. `transfer` (the call starts a spawned task): each argument is a
     /// copy for the task (transfer.rs).
+    /// The aggregate `a` for a `Copy` parameter, which only reads it: a share of a counted tuple
+    /// in it is this scope's.
+    fn copy_arg(&mut self, a: &hir::Expr) -> Operand {
+        let v = self.consume_read(a);
+        match self.dead() || !self.needs_drop(a.ty) {
+            true => v,
+            false => {
+                let ty = self.sub(a.ty);
+                self.own_value(v, ty)
+            }
+        }
+    }
+
     pub(super) fn borrow_args(
         &mut self,
         args: &[hir::Expr],
@@ -530,10 +560,15 @@ impl FnLower<'_, '_> {
         transfer: bool,
     ) -> (Vec<Operand>, Vec<Ty>) {
         let (mut argv, mut params) = (vec![], vec![]);
+        let spread = std::mem::take(&mut self.spread_last);
         let any_mut = receiver_mut || modes.is_some_and(|m| m.contains(&PassMode::BorrowMut));
         let later = self.later_each(args);
         let outer = self.start_borrows();
+        let mut never = vec![];
         for (i, (a, later)) in args.iter().zip(later).enumerate() {
+            if self.never_arg(a, &mut never) {
+                continue;
+            }
             let t = self.vty(a.ty);
             let mode = modes.and_then(|m| m.get(i).copied());
             // A table (a module constant of number literals, #1334) to a param that only reads it:
@@ -582,6 +617,10 @@ impl FnLower<'_, '_> {
                 true => self.transfer_copy(v, a.ty),
                 false => v,
             };
+            if spread && i + 1 == args.len() {
+                self.push_rest_tuple(v, a.ty, &mut argv, &mut params);
+                continue;
+            }
             match t {
                 Ty::Unit => {}
                 Ty::Agg(_) => {
@@ -608,6 +647,7 @@ impl FnLower<'_, '_> {
             }
         }
         self.finish_borrows(outer);
+        self.keep_never(never);
         (argv, params)
     }
 

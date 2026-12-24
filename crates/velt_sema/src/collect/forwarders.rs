@@ -374,11 +374,14 @@ fn forward_body(
         } else {
             UseMode::Borrow
         };
-        args.push(hir::Expr {
-            kind: H::Local(LocalId(i as u32 + 1), mode),
-            ty: p.ty,
-            span,
-        });
+        args.push(crate::body::never_params::forwarded(
+            cx,
+            hir::Expr {
+                kind: H::Local(LocalId(i as u32 + 1), mode),
+                ty: p.ty,
+                span,
+            },
+        ));
     }
     let mut call = hir::Expr {
         kind: H::Call { callee, args },
@@ -460,5 +463,61 @@ pub(crate) fn await_forwarded(cx: &mut Ctx, def: DefId, ret: TyId, err: TyId, sp
                 span,
             };
         }
+    }
+}
+
+/// Synthesized method `def`, in a dispatch group whose promises reject with `group`: what it calls
+/// is in a group of its own (the overrides of a class's method, where `def` is the class's entry
+/// for an interface), whose promises may reject with less. `def` returns the promise as one of its
+/// own group's (`Intrinsic::PromiseWiden`), the type its callers read (throws/groups.rs
+/// `Group::promise`).
+pub(crate) fn widen_forwarded(cx: &mut Ctx, def: DefId, group: Option<TyId>) {
+    let info = cx.fn_info(def);
+    let (ret, target) = match info.throw_srcs[..] {
+        [ThrowSrc::Call(m, ..)] if !info.source.is_some() => (info.ret, m),
+        _ => return,
+    };
+    let Some(v) = cx.ty.promise_payload(ret) else {
+        return;
+    };
+    // A synchronous method's promise also rejects with what its own result type holds.
+    let never = cx.ty.never;
+    let written = cx.ty.promise_error(ret).filter(|e| *e != never);
+    let own = cx.fn_throws(target);
+    let own = cx.join_errors(own, written);
+    let mut promise = |e: Option<TyId>| {
+        let e = cx.canon_error(e.filter(|e| *e != never));
+        cx.ty.promise_rejecting(v, e.unwrap_or(never))
+    };
+    let (from, to) = (promise(own), promise(group));
+    if from == to {
+        return;
+    }
+    let Some(Def::Fn(f)) = &mut cx.defs[def.0 as usize] else {
+        return;
+    };
+    for s in &mut f.body.block.stmts {
+        let hir::StmtKind::Return(Some(e)) = &mut s.kind else {
+            continue;
+        };
+        // Finished before, with the errors known then (`units::raised`).
+        let call = match std::mem::replace(&mut e.kind, H::Lit(hir::Lit::Null)) {
+            H::Call {
+                callee: Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+                mut args,
+            } => args.remove(0).kind,
+            kind => kind,
+        };
+        let call = hir::Expr {
+            kind: call,
+            ty: from,
+            span: e.span,
+        };
+        e.kind = H::Call {
+            callee: Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+            args: vec![call],
+        };
+        e.ty = to;
+        f.ret = to;
     }
 }

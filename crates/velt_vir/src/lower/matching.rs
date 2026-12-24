@@ -71,11 +71,22 @@ impl FnLower<'_, '_> {
                 let s = self.share_value(v, sty);
                 self.own_value(s, sty)
             }
+            false if frozen => self.frozen_read(scrutinee),
             false => self.expr(scrutinee),
         };
         let svt = self.cx.ty(sty);
         let sp = self.place_of(v, sty);
-        let moved_local = matches!(&scrutinee.kind,
+        // What the scrutinee reads: a variable seen as another type (`T[] | undefined` as
+        // `readonly T[] | undefined`) is the same value (#6150).
+        let mut read = scrutinee;
+        while let hir::ExprKind::Upcast(x) = &read.kind {
+            let (from, to) = (self.sub(x.ty), self.sub(read.ty));
+            if self.part_copy_upcast(read) || self.upcast_slot(from, to).is_some() {
+                break;
+            }
+            read = x;
+        }
+        let moved_local = matches!(&read.kind,
             hir::ExprKind::Local(id, UseMode::Move) if self.info[id.0 as usize].droppable);
         // A part moved out of a variable that owns it (`v!` of a narrowed `T[] | U[] |
         // undefined` parameter on its last use) is the match's, as `consume` takes it: its
@@ -84,7 +95,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Local(id, _) => self.info[id.0 as usize].droppable,
             _ => false,
         };
-        let moved_part = match &scrutinee.kind {
+        let moved_part = match &read.kind {
             hir::ExprKind::UnwrapSome(x, UseMode::Move) => payload_of(x),
             hir::ExprKind::UnwrapVariant {
                 expr,
@@ -97,8 +108,12 @@ impl FnLower<'_, '_> {
         // A reference `Atomic`'s `load` is borrowed (atomic_ref.rs): what an arm binds by move
         // (`a.load()!`, `a.load() ?? d`) refers to it without owning it, and a consumer that
         // keeps it counts it (`consume`).
-        if !owned && self.is_ref_load(scrutinee) {
-            arms.iter().for_each(|a| self.borrow_bindings(&a.pat));
+        // Nor does it own what lies in a frozen value, which stays where it is: what an arm binds
+        // by move (a `string | undefined` converted to `string | null | undefined` at its last
+        // use) is frozen as well, so a consumer copies it (frozen.rs).
+        if !owned && (frozen || self.is_ref_load(scrutinee)) {
+            arms.iter()
+                .for_each(|a| self.borrow_bindings(&a.pat, frozen));
         }
         // A moved-from local may be reassigned inside an arm: match on a private copy.
         let sp = if moved_local && svt != Ty::Unit {
@@ -143,7 +158,7 @@ impl FnLower<'_, '_> {
                     if let Some(g) = &a.guard {
                         self.push_scope(ScopeKind::Temps);
                         let c = self.expr(g);
-                        self.pop_scope();
+                        let c = self.pop_temps(c, Ty::Bool);
                         let ok = self.new_block();
                         self.branch(c, ok, next);
                         self.switch_to(ok);
@@ -182,17 +197,25 @@ impl FnLower<'_, '_> {
         self.goto(cx.join);
     }
 
-    /// The bindings by move of `pat`, which matches a value nothing owns: they borrow it.
-    fn borrow_bindings(&mut self, pat: &Pat) {
+    /// The bindings by move of `pat`, which matches a value nothing owns: they borrow it, and are
+    /// frozen when it is.
+    fn borrow_bindings(&mut self, pat: &Pat, frozen: bool) {
         use hir::PatKind as P;
         match &pat.kind {
-            P::Binding(id, UseMode::Move) => self.info[id.0 as usize].droppable = false,
-            P::Variant { args: ps, .. } | P::Tuple(ps) | P::Or(ps) => {
-                ps.iter().for_each(|p| self.borrow_bindings(p))
+            P::Binding(id, UseMode::Move) => {
+                self.info[id.0 as usize].droppable = false;
+                if frozen {
+                    self.frozen.insert(*id);
+                }
             }
-            P::Adt { fields } => fields.iter().for_each(|(_, p)| self.borrow_bindings(p)),
-            P::Array { elems, .. } => elems.iter().for_each(|p| self.borrow_bindings(p)),
-            P::Some(p) => self.borrow_bindings(p),
+            P::Variant { args: ps, .. } | P::Tuple(ps) | P::Or(ps) => {
+                ps.iter().for_each(|p| self.borrow_bindings(p, frozen))
+            }
+            P::Adt { fields } => fields
+                .iter()
+                .for_each(|(_, p)| self.borrow_bindings(p, frozen)),
+            P::Array { elems, .. } => elems.iter().for_each(|p| self.borrow_bindings(p, frozen)),
+            P::Some(p) => self.borrow_bindings(p, frozen),
             _ => {}
         }
     }
@@ -272,7 +295,16 @@ impl FnLower<'_, '_> {
                 if self.info[l.0 as usize].cursor == Some(true));
             let shared =
                 !frozen && !cursor && (self.through_counted(init, ty) || self.in_shared_cell(init));
-            let shared = shared || !frozen && hazard.is_some() && !self.stays_put(init);
+            // Nor where what the place starts from holds the object as long as `x` lives
+            // (lent_read.rs).
+            let held = shared && self.held_binding(pat, init);
+            let shared = shared && !held || !frozen && hazard.is_some() && !self.stays_put(init);
+            if let (true, hir::PatKind::Binding(l, _)) = (shared || held, &pat.kind) {
+                self.info[l.0 as usize].held = true;
+                if held && !shared {
+                    self.mark_lent(*l);
+                }
+            }
             let v = self.expr(init);
             if !self.dead() {
                 let p = match shared {
@@ -319,11 +351,17 @@ impl FnLower<'_, '_> {
         self.push_scope(ScopeKind::Temps);
         // Each binding records whether it names a tuple (pattern.rs `bind_local`).
         let v = self.consume_read(init);
-        self.pop_scope();
+        let vt = self.cx.ty(ty);
+        let v = match in_place {
+            true => {
+                self.pop_scope();
+                v
+            }
+            false => self.pop_temps(v, vt),
+        };
         if self.dead() {
             return;
         }
-        let vt = self.cx.ty(ty);
         if vt == Ty::Unit {
             return;
         }

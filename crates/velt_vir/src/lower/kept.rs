@@ -16,6 +16,7 @@ use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 
 use super::program::work_def;
+use super::whole::Whole;
 use super::{Cx, Work};
 use crate::vir;
 use crate::LowerOptions;
@@ -162,7 +163,7 @@ impl KeptLowering {
         // SAFETY: as in `lower`; the old program is dropped only once the context no longer
         // borrows it (`std_fns`, `prelude_defs` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
-        cx.hir = unsafe { &*(program.as_ref() as *const hir::Program) };
+        cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
@@ -229,7 +230,11 @@ impl Cx<'_> {
         let last = |w: &Work| {
             matches!(
                 w,
-                Work::StaticsDrop | Work::Glue(super::Glue::FnLength | super::Glue::FnName, _)
+                Work::StaticsDrop
+                    | Work::Glue(
+                        super::Glue::FnLength | super::Glue::FnName | super::Glue::ArrowCode(_),
+                        _
+                    )
             )
         };
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
@@ -297,6 +302,7 @@ impl Cx<'_> {
         self.version_deferred();
         let diags = [
             self.nothing_clash_diagnostics(),
+            self.too_large_diagnostics(),
             self.fresh_fn_diagnostics(),
             self.counted_atomic_diagnostics(),
             self.counted_lock_diagnostics(),

@@ -6,7 +6,7 @@
 use velt_common::std_hook;
 use velt_sema::hir::{self, DefId, TyId};
 
-use super::{ice, Cx, FnLower};
+use super::{ice, record, Cx, FnLower};
 use crate::vir::{Inline, Operand, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
@@ -16,7 +16,11 @@ impl Cx<'_> {
     /// every body is while a program is one unit, so it is `Default` until units (#2943) carry
     /// bodies across (docs/internals/design/package-machine-code.md §1).
     pub(super) fn inline_of(&self, def: DefId) -> Inline {
-        let uses = self.hir.decorators.get(&hir::DecoratorTarget::Def(def));
+        record::answer("inline", def, || self.find_inline(def))
+    }
+
+    fn find_inline(&self, def: DefId) -> Inline {
+        let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(def));
         for u in uses.map_or(&[][..], Vec::as_slice) {
             if let hir::Def::ExternFn(x) = self.hir.def(u.def) {
                 match x.name.as_str() {
@@ -37,10 +41,33 @@ impl Cx<'_> {
     /// `@cold` on function `def` (`Function::rare`): sema has checked it is on a function with a
     /// body that is neither async nor a generator, and not `@inline`.
     pub(super) fn is_rare(&self, def: DefId) -> bool {
-        let uses = self.hir.decorators.get(&hir::DecoratorTarget::Def(def));
-        (uses.map_or(&[][..], Vec::as_slice).iter()).any(|u| {
-            matches!(self.hir.def(u.def), hir::Def::ExternFn(x) if x.name == std_hook!(decorator_cold))
+        record::answer("cold", def, || {
+            let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(def));
+            (uses.map_or(&[][..], Vec::as_slice).iter()).any(|u| {
+                matches!(self.hir.def(u.def), hir::Def::ExternFn(x) if x.name == std_hook!(decorator_cold))
+            })
         })
+    }
+}
+
+impl Cx<'_> {
+    /// Is `t` a class std marks `@acyclic()` (sema checked: a class declared in std) that nothing
+    /// in the program extends? Its objects are never in a reference cycle (a copy-on-write tree),
+    /// so the cycle analysis gives its node no edges of its fields (boxing/cycles.rs `owned`). A
+    /// subclass could hold what the marked class does not, behind a reference of its type, so an
+    /// extended one is analysed as any other.
+    pub(in crate::lower) fn acyclic_class(&mut self, t: TyId) -> bool {
+        let hir::TyKind::Adt(d, _) = self.kind(t) else {
+            return false;
+        };
+        if !self.is_class(t) {
+            return false;
+        }
+        let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(d));
+        let marked = (uses.map_or(&[][..], Vec::as_slice).iter()).any(|u| {
+            matches!(self.hir.def(u.def), hir::Def::ExternFn(x) if x.name == std_hook!(decorator_acyclic))
+        });
+        marked && !self.has_subclasses(d)
     }
 }
 
@@ -48,9 +75,11 @@ impl Cx<'_> {
     /// Whether struct `def` is `@repr("transparent")` (sema checked it is a struct of one field,
     /// neither optional nor `void`).
     fn transparent(&self, def: DefId) -> bool {
-        let uses = self.hir.decorators.get(&hir::DecoratorTarget::Def(def));
-        (uses.map_or(&[][..], Vec::as_slice).iter()).any(|u| {
-            matches!(self.hir.def(u.def), hir::Def::ExternFn(x) if x.name == std_hook!(decorator_repr))
+        record::answer("transparent", def, || {
+            let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(def));
+            (uses.map_or(&[][..], Vec::as_slice).iter()).any(|u| {
+                matches!(self.hir.def(u.def), hir::Def::ExternFn(x) if x.name == std_hook!(decorator_repr))
+            })
         })
     }
 
@@ -71,7 +100,11 @@ impl Cx<'_> {
     /// `@align(n)` on struct `def`: the alignment its values get (sema checked `n` is a power of
     /// two from 1 to 4096). Layouts raise theirs to it, never lower it (`layout.rs`).
     pub(super) fn align_of(&self, def: DefId) -> Option<u32> {
-        let uses = self.hir.decorators.get(&hir::DecoratorTarget::Def(def))?;
+        record::answer("align", def, || self.find_align(def))
+    }
+
+    fn find_align(&self, def: DefId) -> Option<u32> {
+        let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(def))?;
         uses.iter()
             .find_map(|u| match (self.hir.def(u.def), u.args.first()) {
                 (hir::Def::ExternFn(x), Some(hir::ConstTree::Int(n)))

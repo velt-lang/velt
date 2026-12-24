@@ -88,16 +88,27 @@ impl Ctx<'_> {
             ours.iter().any(|(o, x)| {
                 o == n
                     && match (x, m) {
-                        (Member::Field(a, ra), Member::Field(b, rb)) => a == b && (*rb || !ra),
+                        // A mutable array gives a read-only one (`collect::readonly_sigs`), out
+                        // of a field nothing writes.
+                        (Member::Field(a, ra), Member::Field(b, rb)) => {
+                            a == b && (*rb || !ra) || *rb && self.same_result(*a, *b)
+                        }
                         // A getter fills a field's slot, as TypeScript allows; writing the
                         // field takes a setter `set k` (`upcast_setter`), which must take the
                         // field's type.
                         (Member::Method(ps, a, true, 0), Member::Field(b, rb)) => {
-                            ps.is_empty() && a == b && (*rb || setter_param(&ours, n, *b).is_none())
+                            ps.is_empty()
+                                && match *rb {
+                                    true => self.same_result(*a, *b),
+                                    false => a == b && setter_param(&ours, n, *b).is_none(),
+                                }
                         }
                         // A field holding a function fills a method's slot (`fn_field_method`).
                         (Member::Field(f, _), Member::Method(ps, r, false, 0)) => {
                             self.fn_fills(*f, ps, *r)
+                        }
+                        (Member::Method(ps, r, g, k), Member::Method(qs, s, h, l)) if x != m => {
+                            g == h && k == l && self.same_params(ps, qs) && self.same_result(*r, *s)
                         }
                         (a, b) => a == b,
                     }
@@ -116,6 +127,22 @@ impl Ctx<'_> {
             self.groups = None;
         }
         fits
+    }
+
+    /// The interfaces whose values the program converts to `iface`, directly or through others.
+    pub(crate) fn converting_to(&self, iface: DefId) -> Vec<DefId> {
+        let mut out = vec![iface];
+        let mut i = 0;
+        while let Some(&to) = out.get(i) {
+            i += 1;
+            for (have, want) in &self.synth_ifaces.upcasts {
+                if *want == to && !out.contains(have) {
+                    out.push(*have);
+                }
+            }
+        }
+        out.remove(0);
+        out
     }
 
     /// An implementation of synthesized interface `iface` for `ty`, a class or struct (generic
@@ -345,7 +372,7 @@ impl Ctx<'_> {
     }
 
     /// Is `base` a base class of class type `t`?
-    fn is_base_class(&mut self, base: TyId, t: TyId) -> bool {
+    pub(crate) fn is_base_class(&mut self, base: TyId, t: TyId) -> bool {
         let mut cur = self.base_of(t);
         for _ in 0..64 {
             match cur {

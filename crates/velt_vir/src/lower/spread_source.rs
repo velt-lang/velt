@@ -142,7 +142,10 @@ impl FnLower<'_, '_> {
             self.assign(out.clone(), Rvalue::Use(v));
         }
         if s.held {
-            self.own_place(out, whole);
+            // Not as a temporary, which a read of the variable would take over (`take_temp`).
+            let flag = self.temp(Ty::Bool);
+            self.set_made(flag, true);
+            self.own_flagged(out, whole, flag);
         }
         self.spread_vars.push(SourceVar {
             local,
@@ -426,7 +429,7 @@ impl FnLower<'_, '_> {
 
     /// An absent optional field of type `fty`, into `val`.
     fn absent_into(&mut self, fty: TyId, val: &Place) {
-        let none = match self.cx.hir.any_impl.filter(|_| self.cx.is_dynamic(fty)) {
+        let none = match self.cx.hir.any_impl().filter(|_| self.cx.is_dynamic(fty)) {
             Some(imp) => self.dynamic_undefined_moved(imp, fty),
             None => self.none_value(fty),
         };

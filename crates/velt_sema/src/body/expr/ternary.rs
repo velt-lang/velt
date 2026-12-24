@@ -23,6 +23,8 @@ impl FnCx<'_, '_> {
         let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
+        let exp =
+            exp.or_else(|| self.differing_branches(then, els, [&when_true, &when_false], span));
         let outer = exp;
         // The branch a condition constant while compiling never takes (`dead_code.rs`).
         let known = crate::body::dead_code::const_bool(cond);
@@ -63,8 +65,13 @@ impl FnCx<'_, '_> {
             s.pop_scope();
             h
         };
+        let open = exp.is_none_or(|t| self.cx.ty.has_error(t));
         let late = |e: &ast::Expr| {
-            untyped(e) || only_nothings(e) || super::nothing_slot::is_asserted_nothing(e)
+            untyped(e)
+                || only_nothings(e)
+                || super::nothing_slot::is_asserted_nothing(e)
+                // `[]` says nothing of its elements either: `c ? [] : [1]` is `c ? [1] : []`.
+                || open && only_empty_arrays(e)
         };
         // `c ? ("a" as const) : ("b" as const)`, or `c ? "a" : "b"` initializing a `const`:
         // each arm its own literal (below).
@@ -91,7 +98,8 @@ impl FnCx<'_, '_> {
             let after = self.narrow_state();
             self.restore_narrowing(&before);
             let h = self.second_hint(exp, &f, then);
-            let t = branch(self, then, &when_true, h);
+            let before = self.f32_places(&f);
+            let t = self.beside_f32s(&before, |s| branch(s, then, &when_true, h));
             self.meet_narrowing(&after);
             (t, f)
         } else {
@@ -99,7 +107,8 @@ impl FnCx<'_, '_> {
             let after = self.narrow_state();
             self.restore_narrowing(&before);
             let h = self.second_hint(exp, &t, els);
-            let f = branch(self, els, &when_false, h);
+            let before = self.f32_places(&t);
+            let f = self.beside_f32s(&before, |s| branch(s, els, &when_false, h));
             self.meet_narrowing(&after);
             (t, f)
         };
@@ -115,6 +124,7 @@ impl FnCx<'_, '_> {
             None => self.number_branches(t, f, then, els),
             Some(_) => (t, f),
         };
+        let lazy = self.lazy_arms([(&t, then), (&f, els)]);
         let (t, f, ty) = match (kept, self.any_arms(t, f, (then, els))) {
             (_, (t, f, Some(any))) => (t, f, any),
             (true, (t, f, None)) if t.ty != f.ty => {
@@ -123,6 +133,10 @@ impl FnCx<'_, '_> {
             }
             (_, (t, f, None)) => self.unify_branches(t, f, exp),
         };
+        // `const name = short ? shorts[key] : key`: a `string` where one is needed.
+        if lazy {
+            self.note_lazy_read(span, ty);
+        }
         let kind = H::If {
             cond: Box::new(c),
             then: Box::new(t),
@@ -154,6 +168,13 @@ impl FnCx<'_, '_> {
             (true, _) => t.ty,
             (_, true) => f.ty,
             _ => return (t, f, None),
+        };
+        // An overloaded function's result, which remembers its type, beside a value of another.
+        let any = match self.cx.ty.overload_first(any) {
+            Some(first) if ![t.ty, f.ty].iter().all(|&a| a == any || a == first) => {
+                self.cx.ty.without_fallbacks(any, false)
+            }
+            _ => any,
         };
         if t.ty == f.ty {
             return (t, f, Some(any));
@@ -354,6 +375,9 @@ impl FnCx<'_, '_> {
             Ok(t) => return (t, f, ft),
             Err(_) => t,
         };
+        // `c ? { a: x } : { a: n }` with an `f32` `x` and a number `n` (`number_reads`).
+        self.join_as_number(&t, ft);
+        self.join_as_number(&f, tt);
         // Containers of promises join before a context type still being inferred is met (`c ?
         // [Promise.reject(e)] : [p]` passed for a `Promise<T>[]`), as array elements do.
         let inferring = exp.is_none_or(|e| self.cx.ty.has_error(e));
@@ -363,6 +387,11 @@ impl FnCx<'_, '_> {
                 let f = self.coerce(f, j);
                 return (t, f, j);
             }
+        }
+        // `c ? r[k] : null`: the caller converts it to the expected type (`lazy_value_as`).
+        if let Some(both) = self.lazy_or_null(&t, &f) {
+            let (t, f) = (self.coerce(t, both), self.coerce(f, both));
+            return (t, f, both);
         }
         if let Some(e) = exp.filter(|e| *e != error) {
             let t = self.coerce(t, e);
@@ -382,6 +411,16 @@ impl FnCx<'_, '_> {
         }
         let span = t.span.to(f.span);
         self.union_join(t, f, span)
+    }
+}
+
+/// Is `e` the literal `[]`, an array literal of such ones (`[[], []]`), or a conditional of such
+/// arms (`c ? [] : []`)?
+fn only_empty_arrays(e: &ast::Expr) -> bool {
+    match &super::object_builtins::strip_parens(e).kind {
+        ast::ExprKind::Cond { then, els, .. } => only_empty_arrays(then) && only_empty_arrays(els),
+        ast::ExprKind::Array(xs) => xs.iter().all(only_empty_arrays),
+        _ => false,
     }
 }
 

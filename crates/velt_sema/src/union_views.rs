@@ -29,6 +29,7 @@ use velt_common::{Diagnostic, Span};
 use crate::anon::ShapeField;
 use crate::ctx::Ctx;
 use crate::hir::{self, Def, DefId, PatKind, TyId, TyKind};
+use crate::synth_ifaces::Member;
 use crate::visit::{self, VisitMut};
 
 /// The view of one union definition.
@@ -41,14 +42,26 @@ pub(crate) struct ViewInfo {
     pub iface: TyId,
     /// The `<view>` variant: after the members'.
     pub variant: u32,
+    /// The members have no interface in common that declares methods, only methods alike: a view
+    /// of an object held as an `any` alone ([`Ctx::union_view_from_any`]).
+    any_only: bool,
+    /// Every member has the same methods, which the view has.
+    alike: bool,
 }
 
 /// A family of unions, by its members' interfaces (module and qualified name, sorted): the
 /// same in every round of checking, unlike `DefId`s of interfaces sema makes.
 pub(crate) type FamilyKey = String;
 
-/// Families of unions.
+/// Families of unions. One named with [`FROM_ANY`] before it is made a view of from an `any`, one
+/// with [`NOT_FROM_ANY`] is not to be.
 pub(crate) type Families = FxHashSet<FamilyKey>;
+
+/// Marks a family views are made of from an `any` ([`Ctx::union_view_from_any`]).
+const FROM_ANY: &str = "any:";
+/// Marks a family no view is made of from an `any`: the program didn't compile with one
+/// ([`Ctx::without_views_from_any`]).
+const NOT_FROM_ANY: &str = "no any:";
 
 /// The union views of a program.
 #[derive(Clone, Default)]
@@ -61,6 +74,12 @@ pub(crate) struct UnionViews {
     pub(crate) assumed: Families,
     /// The families a view value is made of.
     made: Families,
+    /// The fields each member of the union of a view interface requires.
+    needs: FxHashMap<DefId, Vec<Vec<String>>>,
+    /// The unions (and their views) an `any` is converted to ([`Ctx::union_view_from_any`]).
+    from_any: Vec<(DefId, TyId)>,
+    /// The types [`Ctx::union_views_from_any`] looked at.
+    walked: FxHashSet<TyId>,
     /// Uses of a union value that have no `<view>` arm: union, where, why.
     unsupported: Vec<(DefId, Span, String)>,
     /// Narrowed reads of one member (`UnwrapVariant`) of a local that holds that member because
@@ -91,7 +110,7 @@ impl Ctx<'_> {
     /// variant, view type).
     pub(crate) fn union_view_new(&mut self, u: TyId) -> Option<(DefId, u32, TyId)> {
         let (d, args) = self.union_def(u)?;
-        let v = self.union_view_of(d)?;
+        let v = self.union_view_of(d).filter(|v| !v.any_only)?;
         Some((d, v.variant, self.subst(v.iface, &args)))
     }
 
@@ -103,7 +122,14 @@ impl Ctx<'_> {
         if !self.union_views.assumed.contains(&key) {
             return None;
         }
-        self.union_view_new(u)
+        self.view_at(u)
+    }
+
+    /// The view of union type `u` at its arguments, whatever it may be made from.
+    pub(crate) fn view_at(&mut self, u: TyId) -> Option<(DefId, u32, TyId)> {
+        let (d, args) = self.union_def(u)?;
+        let v = self.union_view_of(d)?;
+        Some((d, v.variant, self.subst(v.iface, &args)))
     }
 
     /// Are `a` and `b` unions of one family?
@@ -112,6 +138,91 @@ impl Ctx<'_> {
             return false;
         };
         da == db || self.family_key(da).is_some() && self.family_key(da) == self.family_key(db)
+    }
+
+    /// Records that an `any` is converted to union type `u`: where the object it holds may be the
+    /// union's view (an object literal the program holds as `any` has the view interface's
+    /// members), its discriminant may change after, as Node's one object, so the union has one.
+    /// Not where a member has a method of its own: a call of it has no `<view>` arm. Such an
+    /// object is refused, as no member stays what it is.
+    pub(crate) fn union_view_from_any(&mut self, u: TyId) {
+        if let Some((d, _, view)) = self.view_at(u) {
+            let alike = self.union_view_of(d).is_some_and(|v| v.alike);
+            if alike
+                && !self.family_marked(d, NOT_FROM_ANY)
+                && !self.union_views.from_any.contains(&(d, view))
+            {
+                self.union_views.from_any.push((d, view));
+            }
+        }
+    }
+
+    /// Makes the views [`Self::union_view_from_any`] recorded that an object may be.
+    pub(crate) fn make_views_from_any(&mut self) {
+        for (d, view) in self.union_views.from_any.clone() {
+            let TyKind::Dyn(iface, _) = *self.ty.kind(view) else {
+                continue;
+            };
+            if self.any_source_may_fill(iface) {
+                self.union_view_made(d);
+                if let Some(k) = self.family_key(d) {
+                    self.union_views.made.insert(format!("{FROM_ANY}{k}"));
+                }
+            }
+        }
+    }
+
+    /// Did an earlier round mark the family of union `d` with `mark`?
+    fn family_marked(&mut self, d: DefId, mark: &str) -> bool {
+        (self.family_key(d))
+            .is_some_and(|k| self.union_views.assumed.contains(&format!("{mark}{k}")))
+    }
+
+    /// In a check with errors: the families for one without the views this one made from an
+    /// `any`. A union that holds a view has uses with no `<view>` arm, and a program must compile as
+    /// it does where the conversion finds no view (the object is refused then). `None` when it
+    /// made none.
+    pub(crate) fn without_views_from_any(&self) -> Option<Families> {
+        let assumed = &self.union_views.assumed;
+        let from_any: Vec<&str> = (assumed.iter())
+            .filter_map(|k| k.strip_prefix(FROM_ANY))
+            .collect();
+        if from_any.is_empty() {
+            return None;
+        }
+        let kept = assumed.iter().filter(|k| k.starts_with(NOT_FROM_ANY));
+        let off = from_any.iter().map(|k| format!("{NOT_FROM_ANY}{k}"));
+        Some(kept.cloned().chain(off).collect())
+    }
+
+    /// Records the unions in `t`, a type an `any` is converted to: a union itself, an array's or a
+    /// map's elements, the fields of an object type ([`Self::union_view_from_any`]).
+    pub(crate) fn union_views_from_any(&mut self, t: TyId) {
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            if !self.union_views.walked.insert(t) {
+                continue;
+            }
+            if self.union_def(t).is_some() {
+                self.union_view_from_any(t);
+                // The object in a field or an element needs an implementation of the view too.
+                self.note_dyn_object_target(t);
+            }
+            match self.ty.kind(t).clone() {
+                TyKind::Array(_) | TyKind::Option(..) | TyKind::Map(..) | TyKind::Tuple(_) => {
+                    todo.extend(crate::types::contents(self.ty.kind(t)));
+                }
+                TyKind::Adt(d, args) if self.is_object_type(t) => {
+                    let fields: Vec<TyId> = (self.adt(d).into_iter())
+                        .flat_map(|a| a.fields.iter().map(|f| f.ty))
+                        .collect();
+                    if !self.ty.args_too_deep(&args) {
+                        todo.extend(fields.into_iter().map(|f| self.subst(f, &args)));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Records that a view of union `d` is made: its family's unions get the `<view>` variant.
@@ -125,7 +236,8 @@ impl Ctx<'_> {
 
     /// The families made views of that this round did not assume: with them, the families
     /// the next round assumes. `None` when there are none.
-    pub(crate) fn union_views_grown(&self) -> Option<Families> {
+    pub(crate) fn union_views_grown(&mut self) -> Option<Families> {
+        self.make_views_from_any();
         let v = &self.union_views;
         if v.made.is_subset(&v.assumed) {
             return None;
@@ -235,8 +347,15 @@ impl Ctx<'_> {
             args.extend(a.iter().copied());
             generic.push(self.ty.intern(TyKind::Dyn(*i, own)));
         }
-        let common = self.common_iface(&generic)?;
         let module = self.iface(heads[0].0).map_or(0, |i| i.module);
+        let (shared, alike) = self.shared_methods(&heads);
+        let base = self.common_iface(&generic);
+        let any_only = base.is_none();
+        let common = match base {
+            Some(t) => t,
+            None if shared.is_empty() => return None,
+            None => self.pick_iface(generic[0], shared, false, module, Span::DUMMY),
+        };
         // Every member's fields, in order of first appearance, each typed as the union of the
         // members' types that have it (a member-only field is read after a test selected it).
         let mut names: Vec<String> = vec![];
@@ -247,6 +366,19 @@ impl Ctx<'_> {
                 }
             }
         }
+        // A field of the shared interface that can be written: the view converts to that interface
+        // for a call of its methods. Only of an object an `any` holds, whose fields all have setters;
+        // a wide interface may have a getter alone.
+        let from_any = self.family_marked(d, FROM_ANY);
+        let written: Vec<(String, TyId)> = match self.iface_member(common) {
+            Some((i, a)) if from_any => (self.iface_members(i, &a).into_iter())
+                .filter_map(|(n, m)| match m {
+                    Member::Field(t, false) => Some((n, t)),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec![],
+        };
         let mut fields = vec![];
         for name in names {
             let tys: Vec<TyId> = (generic.iter())
@@ -256,10 +388,11 @@ impl Ctx<'_> {
             if ty == self.ty.error {
                 continue;
             }
+            let readonly = !written.contains(&(name.clone(), ty));
             fields.push(ShapeField {
                 name,
                 ty,
-                readonly: true,
+                readonly,
                 optional: false,
             });
         }
@@ -268,13 +401,50 @@ impl Ctx<'_> {
             Ok(t) => t,
             Err(_) => return None,
         };
-        if !matches!(self.ty.kind(iface), TyKind::Dyn(..)) {
+        let TyKind::Dyn(view, _) = *self.ty.kind(iface) else {
             return None;
-        }
+        };
+        let needs: Vec<Vec<String>> = (heads.iter())
+            .filter_map(|(i, _)| self.iface(*i))
+            .map(|i| {
+                let fields = i.fields.iter().filter(|f| !f.optional);
+                fields.map(|f| f.name.clone()).collect()
+            })
+            .collect();
+        self.union_views.needs.insert(view, needs);
         Some(ViewInfo {
             iface: self.subst(iface, &args),
             variant: members.len() as u32,
+            any_only,
+            alike,
         })
+    }
+
+    /// The methods every interface of `heads` (with its arguments) has alike, and whether none
+    /// has another.
+    fn shared_methods(&mut self, heads: &[(DefId, Vec<TyId>)]) -> (Vec<String>, bool) {
+        let all: Vec<Vec<(String, Member)>> = (heads.iter())
+            .map(|(i, a)| {
+                let members = self.iface_members(*i, a).into_iter();
+                members
+                    .filter(|(_, m)| matches!(m, Member::Method(..)))
+                    .collect()
+            })
+            .collect();
+        let shared: Vec<String> = (all[0].iter())
+            .filter(|m| all[1..].iter().all(|o| o.contains(m)))
+            .map(|(n, _)| n.clone())
+            .collect();
+        let alike = all.iter().all(|ms| ms.len() == shared.len());
+        (shared, alike)
+    }
+
+    /// May an object with the fields `has` says yes to be the view `iface`, by their names? It has
+    /// those of one member at least; one of another member it lacks is a `TypeError` to read.
+    /// `None`: `iface` is no view.
+    pub(crate) fn holds_as_view(&self, iface: DefId, has: impl Fn(&str) -> bool) -> Option<bool> {
+        let needs = self.union_views.needs.get(&iface)?;
+        Some(needs.iter().any(|m| m.iter().all(|n| has(n))))
     }
 
     /// The union of the members' types of one field: `true | false` is `boolean`.
@@ -370,24 +540,70 @@ pub(crate) fn finish(cx: &mut Ctx) {
             views.insert(d, (v.variant, cx.view_made(d).is_some()));
         }
     }
+    let some = read_or_viewed(cx, &views);
     let mut pass = Arms {
         views: &views,
         safe: &cx.union_views.safe,
         ty: &cx.ty,
         bad: vec![],
     };
-    for def in cx.defs.iter_mut().flatten() {
-        match def {
-            Def::Fn(f) => visit::block(&mut f.body.block, &mut pass),
-            Def::Global(g) => visit::expr(&mut g.init, &mut pass),
-            _ => {}
+    match some {
+        Some(ds) => {
+            for i in ds {
+                pass.def(cx.defs.get_mut(i).and_then(Option::as_mut));
+            }
         }
+        None => (cx.defs.iter_mut()).for_each(|d| pass.def(d.as_mut())),
     }
     let bad = std::mem::take(&mut pass.bad);
     for (d, span, what) in bad {
         cx.union_view_unsupported(d, span, what);
     }
     cx.union_view_errors();
+}
+
+/// The definitions [`finish`] visits when nothing lowers the program
+/// (`CheckOptions::check_only`), in order; `None`: every one. The arms it removes are lowering's
+/// to see, so of std's unit's definitions not read yet only those that use a union a view is
+/// made of are visited, for the errors (`units::Summaries::union_uses`).
+fn read_or_viewed(cx: &Ctx, views: &FxHashMap<DefId, (u32, bool)>) -> Option<Vec<usize>> {
+    if !cx.lazy.check_only || cx.units_stage != crate::units::Stage::App {
+        return None;
+    }
+    let made = views.iter().filter(|(_, (_, made))| *made);
+    let uses = made.filter_map(|(d, _)| cx.unit_sums.union_uses.get(d));
+    let mut out: Vec<usize> = uses.flatten().map(|d| d.0 as usize).collect();
+    out.extend(cx.defs.iter_read().map(|(i, _)| i));
+    out.sort_unstable();
+    out.dedup();
+    Some(out)
+}
+
+/// The definitions whose code matches on a value of a union or reads it as one member
+/// ([`Arms`]' two cases), by union (`units::Summaries::union_uses`).
+pub(crate) fn uses(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
+    let mut out: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    for (i, def) in cx.defs.iter().enumerate() {
+        let mut look = |e: &hir::Expr| {
+            let t = match &e.kind {
+                hir::ExprKind::Match { scrutinee, .. } => scrutinee.ty,
+                hir::ExprKind::UnwrapVariant { expr, .. } => expr.ty,
+                _ => return,
+            };
+            if let TyKind::Adt(d, _) = cx.ty.kind(cx.ty.core(t).unwrap_or(t)) {
+                let by = out.entry(*d).or_default();
+                if by.last() != Some(&DefId(i as u32)) {
+                    by.push(DefId(i as u32));
+                }
+            }
+        };
+        match def {
+            Some(Def::Fn(f)) => crate::visit_ref::exprs(&f.body.block, &mut look),
+            Some(Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut look),
+            _ => {}
+        }
+    }
+    out
 }
 
 struct Arms<'a> {
@@ -398,6 +614,14 @@ struct Arms<'a> {
 }
 
 impl Arms<'_> {
+    fn def(&mut self, def: Option<&mut Def>) {
+        match def {
+            Some(Def::Fn(f)) => visit::block(&mut f.body.block, self),
+            Some(Def::Global(g)) => visit::expr(&mut g.init, self),
+            _ => {}
+        }
+    }
+
     /// The union with views that `t` (or its payload, for `U | null`) is: def, variant, made.
     fn view_of(&self, t: TyId) -> Option<(DefId, u32, bool)> {
         let t = self.ty.core(t).unwrap_or(t);
@@ -457,9 +681,9 @@ fn is_view_pat(p: &hir::Pat, d: DefId, variant: u32) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     UnionViews {
-        by_def, keys, assumed, made, unsupported, safe,
+        by_def, keys, assumed, made, needs, from_any, walked, unsupported, safe,
     }
     ViewInfo {
-        iface, variant,
+        iface, variant, any_only, alike,
     }
 }

@@ -34,7 +34,7 @@ pub(super) struct Found {
 impl Cx<'_> {
     /// Does each object of `d` keep the keys its type lacks (module docs)?
     pub(super) fn keeps_extras(&self, d: DefId) -> bool {
-        self.hir.extra_keys.binary_search(&d).is_ok()
+        self.hir.extra_keys().sorted_has(&d)
     }
 
     /// The type of the field holding an object's extra keys: `ExtraKeys | null`.
@@ -62,7 +62,7 @@ impl Cx<'_> {
         }
         // In a program with proxies an object converted to a proxiable type is a view of it
         // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one.
-        if self.boxing.proxies_anywhere.get() && self.proxiable(t) && !self.hir.record_fills {
+        if self.boxing.proxies_anywhere.get() && self.proxiable(t) && !self.hir.record_fills() {
             return None;
         }
         self.extras_ty()
@@ -76,7 +76,7 @@ impl Cx<'_> {
         let to = self.canon(ty);
         let hir = self.hir;
         let mut out: Vec<(TyId, bool)> = vec![];
-        for &s in &hir.extra_sources {
+        for &s in hir.extra_sources().all() {
             let s = self.canon(s);
             if s == to || out.iter().any(|(o, _)| *o == s) {
                 continue;
@@ -471,7 +471,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         ty: TyId,
     ) {
-        if self.cx.extras_slot(ty).is_some() && !self.cx.hir.source_members.is_empty() {
+        if self.cx.extras_slot(ty).is_some() && !self.cx.hir.source_members().is_empty() {
             let bits = self.extras_member((data, key), ty);
             self.refuse_member((&bits, READ_USES_THIS), |lw| lw.ret_status(ST_USES_THIS));
         }
@@ -695,10 +695,10 @@ impl FnLower<'_, '_> {
                 self.any_set_refuse(v, super::any_set::ST_FROZEN);
                 self.switch_to(absent);
             }
-            self.any_set_refuse(v, super::any_set::ST_MISSING);
+            self.any_set_refuse(v, super::any_set::ST_FROZEN_ADD);
             self.switch_to(no);
         }
-        if !self.cx.hir.source_members.is_empty() {
+        if !self.cx.hir.source_members().is_empty() {
             let bits = self.extras_member((data, key), ty);
             self.refuse_member((&bits, ACCESSOR), |lw| {
                 let any = lw.cx.any_ty();

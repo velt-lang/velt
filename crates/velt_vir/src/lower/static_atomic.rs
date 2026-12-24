@@ -207,8 +207,12 @@ impl super::Cx<'_> {
 
     /// The module constant whose qualified name is `name` (a process static, `std_hooks.rs`).
     fn global_def(&self, name: &str) -> Option<hir::DefId> {
-        let found =
-            (self.hir.defs.iter()).position(|d| matches!(d, hir::Def::Global(g) if g.name == name));
+        crate::lower::record::answer("global", name, || self.find_global_def(name))
+    }
+
+    fn find_global_def(&self, name: &str) -> Option<hir::DefId> {
+        let found = (self.hir.all_defs().iter())
+            .position(|d| matches!(d, hir::Def::Global(g) if g.name == name));
         found.map(|i| hir::DefId(i as u32))
     }
 
@@ -219,7 +223,7 @@ impl super::Cx<'_> {
     fn reference_statics(&mut self) -> Vec<(hir::DefId, hir::TyId)> {
         let mut out = vec![];
         let hir = self.hir;
-        for (i, def) in hir.defs.iter().enumerate() {
+        for (i, def) in hir.all_defs().iter().enumerate() {
             let hir::Def::Global(g) = def else {
                 continue;
             };

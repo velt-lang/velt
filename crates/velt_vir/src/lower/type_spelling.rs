@@ -124,7 +124,7 @@ impl Cx<'_> {
                 continue;
             }
             // The definitions' own types: none is a placeholder.
-            match self.hir.types.kind(t) {
+            match self.hir.types().kind(t) {
                 TyKind::Adt(x, _) if *x == d => {
                     found = true;
                     break;

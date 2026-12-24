@@ -1,0 +1,161 @@
+gpu_refused_more.velt:253:1: error: `@gpu` applies to a function without type parameters: what it calls may be generic
+
+gpu_refused_more.velt:256:1: error: `@gpu` applies to a function that isn't `async`: nothing waits on the graphics card
+
+gpu_refused_more.velt:259:1: error: `@gpu` applies to a function, not a generator
+
+gpu_refused_more.velt:262:16: error: `@index` applies to a parameter of a function marked `@gpu`
+
+gpu_refused_more.velt:265:17: error: `@index` applies to a `u32`, the number of the run
+
+gpu_refused_more.velt:268:31: error: a function has one `@index`: a run has one number
+  gpu_refused_more.velt:268:16: the first is here
+
+gpu_refused_more.velt:271:37: error: `by` of a `@gpu` function has a default value
+  = note: whoever runs the function on the graphics card gives each value: leave the default out, or give it in a function that calls this one
+
+gpu_refused_more.velt:276:3: error: `@gpu` applies to a top-level function, not to one declared in a body
+
+gpu_refused_more.velt:7:13: error: `f0` makes a string: this can't run on the graphics card
+  = note: `f0` is marked `@gpu`
+
+gpu_refused_more.velt:12:13: error: `f1` uses a string: this can't run on the graphics card
+  = note: `f1` is marked `@gpu`
+
+gpu_refused_more.velt:17:3: error: `f2` prints: this can't run on the graphics card
+  = note: `f2` is marked `@gpu`
+
+gpu_refused_more.velt:22:3: error: `f3` throws: this can't run on the graphics card
+  = note: nothing there can catch it: return a value that says so
+  = note: `f3` is marked `@gpu`
+
+gpu_refused_more.velt:27:3: error: `f4` uses `try`: this can't run on the graphics card
+  = note: nothing there throws
+  = note: `f4` is marked `@gpu`
+
+gpu_refused_more.velt:36:13: error: `f5` makes a function value: this can't run on the graphics card
+  = note: `f5` is marked `@gpu`
+
+gpu_refused_more.velt:42:3: error: `f6` makes a function value: this can't run on the graphics card
+  = note: `f6` is marked `@gpu`
+
+gpu_refused_more.velt:50:21: error: `f7` makes an array: this can't run on the graphics card
+  = note: there is no memory to make one in: write its elements as variables
+  = note: `f7` is marked `@gpu`
+
+gpu_refused_more.velt:56:3: error: `f8` changes an array's length: this can't run on the graphics card
+  = note: an array has the length there that it came with
+  = note: `f8` is marked `@gpu`
+
+gpu_refused_more.velt:61:9: error: `f9` keeps an array in a variable: this can't run on the graphics card
+  = note: `f9` is marked `@gpu`
+
+gpu_refused_more.velt:67:13: error: `f10` chooses between arrays: this can't run on the graphics card
+  = note: which array a line reads must be known while compiling: choose between the elements
+  = note: `f10` is marked `@gpu`
+
+gpu_refused_more.velt:73:13: error: `f11` makes an object: this can't run on the graphics card
+  = note: a `struct` of numbers can be used there: its fields never change
+  = note: `f11` is marked `@gpu`
+
+gpu_refused_more.velt:83:13: error: `f12` makes a `C12`: this can't run on the graphics card
+  = note: a `struct` of numbers can be used there: its fields never change
+  = note: `f12` is marked `@gpu`
+
+gpu_refused_more.velt:89:25: error: `f13` makes a tuple: this can't run on the graphics card
+  = note: `f13` is marked `@gpu`
+
+gpu_refused_more.velt:95:9: error: `f14` has a `number` in `half`, which is an `f64`: this can't run on the graphics card
+  = note: write `const half: f32 = …`
+  = note: `f14` is marked `@gpu`
+
+gpu_refused_more.velt:101:11: error: `f15` uses an `f64`: this can't run on the graphics card
+  = note: a graphics card has `f32`: a `number` is an `f64`, `x as f32` converts it
+  = note: `f15` is marked `@gpu`
+
+gpu_refused_more.velt:106:18: error: `f16` uses a value of type `u64`: this can't run on the graphics card
+  = note: `f16` is marked `@gpu`
+
+gpu_refused_more.velt:112:17: error: `f17` uses a value of type `u8`: this can't run on the graphics card
+  = note: `f17` is marked `@gpu`
+
+gpu_refused_more.velt:118:11: error: `f18` calculates with an array's `length`, a `number`: this can't run on the graphics card
+  = note: write `xs.length as u32`
+  = note: `f18` is marked `@gpu`
+
+gpu_refused_more.velt:125:10: error: `f19` reads `count19`, a `let` of its module: this can't run on the graphics card
+  = note: `f19` is marked `@gpu`
+
+gpu_refused_more.velt:133:9: error: `f20` has a `number` in `y`, which is an `f64`: this can't run on the graphics card
+  = note: write `const y: f32 = …`
+  = note: `f20` is marked `@gpu`
+
+gpu_refused_more.velt:145:10: error: `f21` reads `L21`, whose value isn't written out: this can't run on the graphics card
+  = note: a constant it reads is a number, a `bool`, a struct or an array of numbers or `bool`s, of literals and other constants
+  = note: `f21` is marked `@gpu`
+
+gpu_refused_more.velt:150:3: error: `f22` has a loop without an end: this can't run on the graphics card
+  = note: `f22` is marked `@gpu`
+
+gpu_refused_more.velt:157:3: error: `f23` has a `case` that runs on into the next: this can't run on the graphics card
+  = note: end each `case` that has statements with `break` or `return`
+  = note: `f23` is marked `@gpu`
+
+gpu_refused_more.velt:167:11: error: `f24` has a `switch` over something other than an `i32` or `u32`: this can't run on the graphics card
+  = note: `f24` is marked `@gpu`
+
+gpu_refused_more.velt:179:9: error: `f25` leaves an outer loop from an inner one or a `switch`: this can't run on the graphics card
+  = note: set a variable the outer loop looks at, or put the inner loop in a function
+  = note: `f25` is marked `@gpu`
+
+gpu_refused_more.velt:191:9: error: `f26` goes on with an outer loop from an inner one or a `switch`: this can't run on the graphics card
+  = note: set a variable the outer loop looks at, or put the inner loop in a function
+  = note: `f26` is marked `@gpu`
+
+gpu_refused_more.velt:200:10: error: this divides a whole number by zero
+  = note: it stops the program on the processor, and has no meaning on the graphics card
+  = note: `f27` is marked `@gpu`
+
+gpu_refused_more.velt:207:3: error: this divides a whole number by zero
+  = note: it stops the program on the processor, and has no meaning on the graphics card
+  = note: `f28` is marked `@gpu`
+
+gpu_refused_more.velt:212:10: error: this is infinite, which can't be written for the graphics card
+  = note: a graphics card may take it that neither occurs
+  = note: `f29` is marked `@gpu`
+
+gpu_refused_more.velt:219:14: error: index 2 is outside `T33`, which has 2 elements
+  = note: `f33` is marked `@gpu`
+
+gpu_refused_more.velt:226:10: error: `f34` reads `T34`, an empty array: this can't run on the graphics card
+  = note: `f34` is marked `@gpu`
+
+gpu_refused_more.velt:231:13: error: `on` is a `bool[]`, which can't lie in the graphics card's memory
+  = note: a `bool` is a byte in Velt's memory and has no place in a buffer there: write `u32[]`, with 0 and 1
+  = note: `p0` is marked `@gpu`
+
+gpu_refused_more.velt:234:13: error: `p1` has a parameter that is a string: this can't run on the graphics card
+  = note: `p1` is marked `@gpu`
+
+gpu_refused_more.velt:237:13: error: `p2` has a parameter that is an `f64`: this can't run on the graphics card
+  = note: `p2` is marked `@gpu`
+
+gpu_refused_more.velt:240:13: error: `p3` takes an array whose element is an `f64`: this can't run on the graphics card
+  = note: `p3` is marked `@gpu`
+
+gpu_refused_more.velt:243:13: error: `p4` takes an array whose element is of type `u8`: this can't run on the graphics card
+  = note: `p4` is marked `@gpu`
+
+gpu_refused_more.velt:246:13: error: `p5` has a parameter that is a tuple: this can't run on the graphics card
+  = note: write a `struct` for the numbers: a function can return one
+  = note: `p5` is marked `@gpu`
+
+gpu_refused_more.velt:248:1: error: `text` returns something that is a string: this can't run on the graphics card
+  = note: `text` is marked `@gpu`
+
+gpu_refused_more.velt:250:10: error: `text` uses a string: this can't run on the graphics card
+  = note: `text` is marked `@gpu`
+
+gpu_refused_more.velt:282:22: error: `down` calls itself (down → down): this can't run on the graphics card
+  = note: there is no stack there: write it as a loop
+  = note: `down` is marked `@gpu`

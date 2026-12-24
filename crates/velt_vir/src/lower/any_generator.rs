@@ -6,8 +6,8 @@ use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, TyId, TyKind};
 
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_ready::Ready;
+use super::instance_unions::VariantAt;
 use super::operand::proj;
-use super::types::VariantAt;
 use super::{cint, ice, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -35,7 +35,14 @@ impl FnLower<'_, '_> {
         if name != "return" || !self.is_generator_class(d) {
             return;
         }
-        if !self.cx.hir.any_call_names.iter().any(|n| n == "return") {
+        if !self
+            .cx
+            .hir
+            .any_call_names()
+            .all()
+            .iter()
+            .any(|n| n == "return")
+        {
             return;
         }
         let sync = self.cx.adt_def(d).name == velt_common::std_item!(prelude_iter, "Generator");
@@ -66,11 +73,11 @@ impl FnLower<'_, '_> {
                 // `(value, none)`: the first argument (or `undefined`), then an `undefined` of the
                 // slot's own, so std converts nothing to `any`; more arguments are dropped.
                 let (first, rest) = params.split_at(1);
-                let mut args = self.any_fixed_params(argv, argc, first);
+                let mut args = self.any_fixed_params(argv, argc, first, &[]);
                 self.any_drop_args(argv, 1, argc);
                 let zero = self.temp(Ty::U64);
                 self.assign(Place::local(zero), Rvalue::Use(cint(0, Ty::U64)));
-                args.extend(self.any_fixed_params(argv, zero, rest));
+                args.extend(self.any_fixed_params(argv, zero, rest, &[]));
                 let this = self.any_this(data, ty);
                 match self.slot_catches(r.throws) {
                     Some(e) => {
@@ -162,7 +169,7 @@ impl FnLower<'_, '_> {
             .into_iter()
             .map(|t| self.cx.subst(t, &r.targs))
             .collect();
-        let args = self.any_fixed_params(argv, argc, &params);
+        let args = self.any_fixed_params(argv, argc, &params, &[]);
         self.any_drop_args(argv, params.len() as u64, argc);
         let this = self.any_this(data, ty);
         match self.slot_catches(r.throws) {
@@ -188,7 +195,7 @@ impl FnLower<'_, '_> {
             (a.name.clone(), a.generics)
         };
         let full = format!("{class}.{member}");
-        let i = self.cx.hir.defs.iter().position(|f| match f {
+        let i = self.cx.hir.all_defs().iter().position(|f| match f {
             hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
             _ => false,
         })?;
@@ -225,21 +232,27 @@ impl Cx<'_> {
     /// would only add glue, as in a program whose proxies open every method but call none by
     /// name, or one that calls a `sort` through `any` and iterates arrays.
     pub(super) fn generic_union_boxed(&self, d: DefId) -> bool {
-        if self.hir.any_generators {
+        crate::lower::record::answer("generic_union_boxed", d, || {
+            self.find_generic_union_boxed(d)
+        })
+    }
+
+    fn find_generic_union_boxed(&self, d: DefId) -> bool {
+        if self.hir.any_generators() {
             return true;
         }
         let unions = self.any_call_unions.get_or_init(|| {
             let mut out = FxHashSet::default();
-            if self.hir.any_call_names.is_empty() {
+            if self.hir.any_call_names().is_empty() {
                 return out;
             }
-            for def in &self.hir.defs {
+            for def in self.hir.all_defs() {
                 let hir::Def::Fn(f) = def else { continue };
                 if f.self_ty.is_none() {
                     continue;
                 }
                 let short = f.name.rsplit('.').next().unwrap_or(&f.name);
-                if !self.hir.any_call_names.iter().any(|n| n == short) {
+                if !self.hir.any_call_names().all().iter().any(|n| n == short) {
                     continue;
                 }
                 // An async method's result is boxed as the promise it is.

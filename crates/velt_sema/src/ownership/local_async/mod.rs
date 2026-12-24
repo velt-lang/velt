@@ -16,7 +16,8 @@
 //! - through the heap, by type ([`types`]): a closure stored in a field, element or map value,
 //!   or passed to an unknown callee (a function value, an interface method or an overridden
 //!   method, which may keep it), is non-local when a value crossing a boundary has a type
-//!   reaching a function type of the same shape;
+//!   reaching a function type of the same shape; for a field of a function type, only when it is
+//!   stored in that field (`Node::FnField`, #6013);
 //! - an argument of a call through a function value that may be a closure whose parameter
 //!   crosses (`resolve(x)`), matched by type in each instantiation of the closure's function,
 //!   except a closure held only in locals, which is the callee only of the calls its value
@@ -69,6 +70,7 @@ mod values;
 mod views;
 mod why;
 
+pub(crate) use keyed::components;
 pub(super) use types::subclass_map;
 pub(crate) use types::subclasses_from;
 
@@ -81,7 +83,7 @@ use crate::hir::{Def, DefId, TyId, TyKind};
 
 use graph::{Boundary, Graph, Node, Why, CROSSES, STORED};
 use instances::{class_insts, instances, method_class};
-pub(in crate::ownership::local_async) use labels::{capture_ty, reaches, with_why};
+pub(in crate::ownership::local_async) use labels::{reaches, report_mutated, with_why};
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
@@ -109,7 +111,11 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     cx.crossing_callbacks.clear();
     cx.in_shared.clear();
-    let g = graph::build(cx);
+    let mut g = graph::build(cx);
+    // The classes below each class, for the heap rule's walk of crossing types.
+    let below = types::subclass_map(cx);
+    graph::finish_fn_fields(cx, &mut g, &below);
+    let g = g;
     let mut p = Propagation::new(cx, &g);
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
@@ -123,23 +129,26 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let mut fns: FxHashMap<TyId, Why> = FxHashMap::default();
     let mut rooted = 0;
     let mut resolved = 0;
-    let mut dyn_done = 0;
-    // The classes below each class, for the heap rule's walk of crossing types.
-    let below = types::subclass_map(cx);
+    let mut dyn_done = (0, 0);
     // The types a stored closure literal's type has in its function's instantiations, by the
     // function and the type.
     let mut lit_insts: FxHashMap<(DefId, TyId), Vec<TyId>> = FxHashMap::default();
     loop {
         p.run(cx, &g);
         resolve_hits(cx, &g, &mut p, &mut resolved);
-        let mut dynamic = types::Dynamic::default();
+        let mut dynamic = types::Dynamic::with_fn_fields();
         let roots = &p.roots[rooted..];
         types::crossing_fns(cx, roots, &below, &mut seen, &mut fns, &mut dynamic);
         rooted = p.roots.len();
-        let mut changed = p.cross_fields(cx, &g, &below, dynamic);
+        let mut changed = p.cross_fn_fields(cx, &g, &mut fns, &mut dynamic);
+        changed |= p.cross_fields(cx, &g, &below, dynamic);
         for (n, node) in g.nodes.iter().enumerate() {
             let Node::Lit(c) = *node else { continue };
-            if p.flags[n] & CROSSES != 0 || p.flags[n] & STORED == 0 {
+            let known = p.why[n].filter(|_| p.flags[n] & CROSSES != 0);
+            // A sync closure is matched the same strict way as a wrapper (below): `resolve`'s
+            // `(T) => void` stands for no sync callback the user stores.
+            let sync = matches!(&cx.defs[c.0 as usize], Some(Def::Fn(f)) if !f.is_async);
+            if !Why::sought(known, p.flags[n] & STORED != 0, sync) {
                 continue;
             }
             // A callback wrapper of an async closure (`body/expr/callback.rs`) is matched by the
@@ -147,9 +156,6 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             // `input.onChange = async (v) => …` in a `(v: string) => void` field is not the
             // prelude's `resolve`, a `(T) => void`, but is any `(v: string) => void` that crosses.
             let wrapped = cx.callback_wrappers.get(&c).copied();
-            // A sync closure is matched the same strict way: `resolve`'s `(T) => void` stands for
-            // no sync callback the user stores.
-            let sync = matches!(&cx.defs[c.0 as usize], Some(Def::Fn(f)) if !f.is_async);
             // A closure of a generic function's type (std's `uncaughtGet`, a `() => V`) is what
             // that type is in the function's instantiations (`() => number` from a getter), which
             // a `() => void` can't hold; one still generic matches anything, as before.
@@ -183,7 +189,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             let why = (found.into_iter().map(|(_, w)| w))
                 .chain(wild)
                 .min_by_key(|w| w.rank(cx));
-            if let Some(w) = why {
+            let better = |w: &Why| known.is_none_or(|old| w.replaces(&old));
+            if let Some(w) = why.filter(better) {
                 p.set(n, CROSSES, Some(w));
                 changed = true;
             }
@@ -205,32 +212,13 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         // Once nothing else changes: a crossing value of a dynamic type takes what was made
         // dynamic with it (#2865). Last, so that a value that crosses by a more direct path keeps
         // that reason (a node keeps the first one it gets).
+        // Of a type that only throws or rejects with one, what was thrown.
         loop {
-            if p.dynamic.len() == dyn_done {
+            let more = p.cross_made(cx, &g, &mut dyn_done);
+            if !more {
                 break;
             }
             changed = true;
-            // The first reason of the batch, or one that ranks before it: a node keeps the first
-            // reason it gets, so one is enough.
-            let mut best = p.dynamic[dyn_done];
-            for w in &p.dynamic[dyn_done + 1..] {
-                if w.before(&best, cx) {
-                    best = *w;
-                }
-            }
-            dyn_done = p.dynamic.len();
-            for d in &g.dynamic {
-                let n = d.node;
-                if p.flags[n] & CROSSES != 0 {
-                    continue;
-                }
-                let w = Why {
-                    via: None,
-                    made_dyn: Some((d.span, d.ty)),
-                    ..best
-                };
-                p.set(n, CROSSES, Some(w));
-            }
             p.run(cx, &g);
             resolve_hits(cx, &g, &mut p, &mut resolved);
         }
@@ -254,10 +242,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         // its own task, where the change is kept, so settling isn't reported either.
         let sync =
             matches!(&cx.defs[c.0 as usize], Some(Def::Fn(f)) if !f.is_async && !f.is_generator);
-        let handed = |w: &Why| {
-            (w.in_library && w.boundary == Boundary::Spawn)
-                || (sync && w.boundary == Boundary::Channel)
-        };
+        let handed = |w: &Why| w.hands_over() && (sync || w.boundary == Boundary::Spawn);
         let to_std = (p.why[n]).filter(|w| p.flags[n] & CROSSES != 0 && handed(w));
         if let (Some(w), false) = (to_std, reported.contains(&c)) {
             crossing_sync(cx, c, Some(w));
@@ -366,11 +351,18 @@ fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &mut usize) 
 /// for the heap rule, any closure when `t` is still generic, and what the program made dynamic
 /// when `t` mentions a dynamic type.
 fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
+    if types::throws_dynamic(cx, t) {
+        p.thrown.push(w);
+    }
     // A type parameter may hold any closure; a dynamic type (`unknown`, `any`, `object`,
     // `Function`) what the program made dynamic (#2865: `keepAndSpawn<unknown>(job)`).
     if types::mentions_param(cx, t) {
         // Its type, a type parameter, says nothing to the reader: the label names the boundary.
         p.wild.push(w);
+    } else if types::is_dynamic(cx, t) && matches!(w.made_dyn, Some((_, None))) {
+        // Thrown again, what a `catch` took (std's report of an uncaught error): a value the
+        // program threw.
+        p.thrown.push(w);
     } else if types::mentions_dynamic(cx, t) {
         // A dynamic type holds what the program made dynamic (`Graph::dynamic`), not every type
         // and closure there is; the rest of the type (`Box<unknown>`) is as any other. A bare
@@ -553,6 +545,9 @@ struct Propagation {
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
     /// it (`Graph::dynamic`).
     dynamic: Vec<Why>,
+    /// Why a value crosses whose type throws or rejects with a dynamic type: what the program
+    /// throws crosses with it, of what it made dynamic.
+    thrown: Vec<Why>,
     /// The untraced inputs of conversions that cross (`DynConv::untraced`), as `hits`, queued
     /// until the program's flow is done.
     untraced: Vec<(DefId, TyId, Why)>,
@@ -585,6 +580,10 @@ impl Propagation {
             .filter(|(t, _)| types::dynamic_root(cx, *t))
             .map(|&(_, w)| w)
             .collect();
+        let thrown = (g.roots.iter())
+            .filter(|(t, _)| types::throws_dynamic(cx, *t))
+            .map(|&(_, w)| w)
+            .collect();
         Propagation {
             flags: vec![0; g.nodes.len()],
             why: vec![None; g.nodes.len()],
@@ -594,6 +593,7 @@ impl Propagation {
             wild: vec![],
             hits: g.generic_roots.clone(),
             dynamic,
+            thrown,
             untraced: vec![],
             crossing: 0,
             params_seen: None,
@@ -625,7 +625,9 @@ impl Propagation {
                 return;
             }
             if let (Some(old), Some(new)) = (self.why[n], why) {
-                if old.library && new.library && new.depth < old.depth {
+                // So does one that hands the value over a reason that doesn't (`Why::hands_over`).
+                let handed = new.replaces(&old);
+                if handed || old.library && new.library && new.depth < old.depth {
                     self.why[n] = Some(new);
                     self.work.push((n, f));
                     // A shallower reason may step out of the library where the deeper one
@@ -683,7 +685,13 @@ impl Propagation {
     /// type-based part. A function value of known origin is followed by the graph instead.
     fn root(&mut self, cx: &Ctx, g: &Graph, n: usize, f: u8, w: Why) {
         let ty = g.tys[n];
-        let rooted = f == CROSSES && (g.unknown[n] || !types::fn_like(cx, ty));
+        // One read from fields that hold only what the graph traces crosses with those (#6013).
+        let by_field = f == CROSSES && !w.library && !g.fn_fields.open_node(n);
+        if by_field {
+            self.cross_read_fields(g, n, w);
+        }
+        let known = |t| types::fn_like(cx, t) && (by_field || !g.unknown[n]);
+        let rooted = f == CROSSES && !known(ty);
         // A value of a generic type the program passed straight into std (`Promise.resolve(gs[0])`)
         // is resolved through the program function's instantiations (#2768).
         if f == CROSSES {
@@ -738,61 +746,16 @@ impl Propagation {
         // a generic parameter's node gets its callers' concrete types.
         for &(t, site) in &g.inflows[n] {
             if let (true, Some(w)) = (f == CROSSES && t != ty, w.step(false, site)) {
-                self.roots.push((t, w));
+                if !(by_field && types::fn_like(cx, t)) {
+                    self.roots.push((t, w));
+                }
                 if types::dynamic_root(cx, t) {
                     self.dynamic.push(w);
                 }
+                if types::throws_dynamic(cx, t) {
+                    self.thrown.push(w);
+                }
             }
         }
-    }
-}
-
-/// "this `what` modifies captured `x`" for each capture closure `c` modifies, naming the
-/// boundary `why` it reaches.
-fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &str) {
-    let mutated = std::mem::take(&mut cx.fn_info_mut(c).mutated_captures);
-    let closure = cx.def_spans.get(c.0 as usize).copied();
-    for (name, at) in mutated {
-        // Also through the closures that call `c` (`mutated_captures`): one change, one error.
-        if cx.reported_mutations.contains(&(name.clone(), at)) {
-            continue;
-        }
-        cx.reported_mutations.push((name.clone(), at));
-        // The capture is then moved into the closure: no second error for a later use of it.
-        if let Some(span) = closure {
-            cx.reported_captures.push((name.clone(), span));
-        }
-        let mut d = Diagnostic::error(
-            format!("this {what} modifies captured `{name}`, so it must stay on the task that created it"),
-            at,
-        );
-        if let Some(w) = why {
-            d = with_why(cx, d, &w);
-        }
-        let runs = match why.map(|w| w.boundary) {
-            Some(Boundary::Spawn) => "the spawned task runs it on another thread",
-            Some(Boundary::Shared | Boundary::Mutex) => {
-                "every thread holding the `shared` value may call it"
-            }
-            Some(Boundary::Channel) => "the task receiving it runs it on another thread",
-            Some(Boundary::Settle) => "the task awaiting the promise may run it on another thread",
-            None => "another thread may run it",
-        };
-        // `shared` holds a number (`add`) or any value (`get`/`set`); a collection or an object
-        // is changed in place, which needs a `Mutex`.
-        let share = match capture_ty(cx, c, &name).map(|t| cx.ty.kind(t).clone()) {
-            Some(TyKind::Int(_) | TyKind::Float(_)) => format!(
-                "share it with `shared`: `const {name} = shared(...)` and `{name}.add(1)` / `{name}.set(v)`"
-            ),
-            Some(TyKind::Str | TyKind::Bool | TyKind::Literal(_)) => format!(
-                "share it with `shared`: `const {name} = shared(...)` and `{name}.get()` / `{name}.set(v)`"
-            ),
-            _ => format!(
-                "share it in a `Mutex`: `const {name} = shared(new Mutex(...))`, changed with `{name}.with(...)`"
-            ),
-        };
-        cx.error(d.with_note(format!(
-            "{runs}, with its own copy of what it captured: pass `{name}` as a parameter instead, or {share}"
-        )));
     }
 }

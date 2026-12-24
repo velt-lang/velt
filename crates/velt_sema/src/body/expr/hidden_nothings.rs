@@ -9,7 +9,7 @@
 //! generic class) is converted to the written-out form where it is read
 //! (`flatten_hidden_nothings`), so `== null`, `??` and narrowing see every nothing it holds.
 
-use crate::body::places::{is_place, set_place_mode};
+use crate::body::places::{is_place, seen_place, set_place_mode};
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, UseMode};
 
@@ -57,13 +57,30 @@ impl FnCx<'_, '_> {
                 return Err(h);
             }
         }
-        self.by_state(h, exp)
+        self.by_state(h, exp, None)
     }
 
-    fn by_state(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+    /// `h` as `exp`, each nothing and member of its own (`live`: the members it can be).
+    pub(crate) fn by_state(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+        live: Option<&[u32]>,
+    ) -> Result<hir::Expr, hir::Expr> {
+        self.by_state_with(h, exp, live, &mut |s, v| s.try_coerce(v, exp))
+    }
+
+    /// [`Self::by_state`], each member's value made one of `exp` by `convert`.
+    pub(crate) fn by_state_with(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+        live: Option<&[u32]>,
+        convert: &mut dyn FnMut(&mut Self, hir::Expr) -> Result<hir::Expr, hir::Expr>,
+    ) -> Result<hir::Expr, hir::Expr> {
         let sty = h.ty;
         let span = h.span;
-        let consume = !is_place(&h) || super::union_coerce::outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || super::union_coerce::outer_mode(&h) == Some(UseMode::Move);
         let mut arms = vec![];
         for n in self.nothing_arms(sty) {
             let pat = self.one_nothing_pat(n, sty, span);
@@ -89,9 +106,11 @@ impl FnCx<'_, '_> {
             None => vec![(None, core)],
         };
         let def = self.cx.union_def(core).map(|(d, _)| d);
-        for (v, m) in parts {
+        let ruled_out = |v: &Option<u32>| v.is_some_and(|v| live.is_some_and(|l| !l.contains(&v)));
+        let partial = parts.iter().any(|(v, _)| ruled_out(v));
+        for (v, m) in parts.into_iter().filter(|(v, _)| !ruled_out(v)) {
             let (sub, value) = self.member_binding(m, consume, span);
-            let Ok(body) = self.try_coerce(value, exp) else {
+            let Ok(body) = convert(self, value) else {
                 return Err(h);
             };
             let mut pat = match (def, v) {
@@ -114,6 +133,9 @@ impl FnCx<'_, '_> {
                 guard: None,
                 body,
             });
+        }
+        if partial {
+            arms.push(self.unreachable_arm(sty, span));
         }
         let kind = H::Match {
             scrutinee: Box::new(h),
