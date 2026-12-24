@@ -1,11 +1,11 @@
 //! The symbol keys of `{ ...o }` with an `any` `o`, in a program that loads `Proxy` (without it, no
 //! `any` is written or tested with a symbol). The hook `spreadAnyProxy` copies those of a record
-//! and of a proxy, which hold them as keys, and gives any other object back. That one keeps such a
-//! property as a member named by the symbol constant (`crate::symbols`), and its member's name
-//! doesn't give the symbol back at run time: each constant the program's own object types, classes
-//! and literals have as a key is asked for (`Intrinsic::AnySymbolField`), and copied by a call of
-//! `spreadAnySym` where the object's type has such a field. An object converted from a record has
-//! the record's (`spreadAnySource`).
+//! and of a proxy, which hold them as keys. Any other object keeps such a property as a member
+//! named by the symbol constant (`crate::symbols`), and its member's name doesn't give the symbol
+//! back at run time: each constant the program's own object types, classes and literals have as a
+//! key is asked for (`Intrinsic::AnySymbolField`), and copied by a call of `spreadAnySym` where the
+//! object's type has such a field. An object converted from a record has the record's
+//! (`spreadAnySource`).
 
 use std::rc::Rc;
 
@@ -100,8 +100,8 @@ impl Ctx<'_> {
 
 impl FnCx<'_, '_> {
     /// `{ ...e }` of an `any` `e` into the record in temporary `t` (of type `rty`), in a program that
-    /// loads `Proxy` (module docs): the hook's result in a temporary, then the symbol keys of it.
-    /// False in another program, with nothing done.
+    /// loads `Proxy` (module docs): `e` in a temporary, the hook, then the symbols that name
+    /// members of it. False in another program, with nothing done.
     pub(super) fn spread_any_with_symbols(
         &mut self,
         (t, rty): (hir::LocalId, hir::TyId),
@@ -122,18 +122,23 @@ impl FnCx<'_, '_> {
         let span = e.span;
         let v = self.expr(e, Some(any), crate::body::Want::Move);
         let v = self.coerce(v, any);
-        let r = self.mk(H::Local(t, UseMode::Borrow), rty, span);
-        let call = hooks::spread_any_proxy(ty::Record::of(r), ty::Any::of(v));
-        let rest = call.emit(self, any, span);
         let o = self.new_local("<spread>", any, false, span, LocalKind::Temp);
         stmts.push(hir::Stmt {
             kind: S::Let {
                 local: o,
-                init: Some(rest),
+                init: Some(v),
             },
             span,
         });
-        let (unit, symbol) = (self.cx.ty.unit, self.cx.ty.intern(TyKind::Symbol));
+        let unit = self.cx.ty.unit;
+        let r = self.mk(H::Local(t, UseMode::Borrow), rty, span);
+        let from = self.mk(H::Local(o, UseMode::Borrow), any, span);
+        let call = hooks::spread_any_proxy(ty::Record::of(r), ty::Any::of(from));
+        stmts.push(hir::Stmt {
+            kind: S::Expr(call.emit(self, unit, span)),
+            span,
+        });
+        let symbol = self.cx.ty.intern(TyKind::Symbol);
         let r = self.mk(H::Local(t, UseMode::Borrow), rty, span);
         let from = self.mk(H::Local(o, UseMode::Borrow), any, span);
         let call = hooks::spread_any_source(ty::Record::of(r), ty::Any::of(from));

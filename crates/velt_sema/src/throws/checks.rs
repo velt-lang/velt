@@ -285,6 +285,12 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
                 cx.storing_at(stored_at, |cx| seed_sites(cx, d, used_as, own, &sites))
             });
         }
+        // The sites had the `any` in this check already, and the closure's type doesn't: its
+        // promise rejects with it, and the errors of that promise are written (an `async` closure
+        // stored as a `() => Promise<void, E> | void`). The next check is no different.
+        if matched && cx.fn_sites.added == before && Some(m) == cx.any_type() {
+            matched = !cx.any_calls_flagged() || !cx.sites_had(&sites, m);
+        }
         // A std trap's type in the app's stage of a check by units keeps the error type std's
         // unit resolved it to; this round's seeds for its site already hold what the closure
         // throws, which is the round a whole-program check drops this report in.
@@ -489,7 +495,7 @@ fn seed_sites(cx: &mut Ctx, d: DefId, used_as: TyId, own: TyId, sites: &[Span]) 
 }
 
 /// The function type closure `d` has (with the errors it may throw).
-pub(super) fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
+pub(crate) fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
     let f = cx.fn_info(d);
     let (params, ret, is_async) = (
         f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
