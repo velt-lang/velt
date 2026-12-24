@@ -11,14 +11,20 @@ mod ops;
 mod own;
 mod split;
 mod stmt;
+mod structs;
+mod written;
 
 use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
 
-use super::ir::{self, Array, Buffer, ConstId, Expr, FuncId, Lit, Stmt, StmtKind, Ty, VarId};
+use super::ir::{
+    self, Array, Buffer, ConstId, Expr, FuncId, Lit, Stmt, StmtKind, StructId, Ty, VarId,
+};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, Def, DefId, FloatTy, IntTy, LitValue, LocalId, TyId, TyKind};
+
+pub(super) use structs::no_struct_yet;
 
 /// An error was reported: what depends on it is skipped.
 #[derive(Clone, Copy, Debug)]
@@ -107,6 +113,8 @@ pub(crate) struct Builder<'c, 'm> {
     pub program: ir::Program,
     instances: FxHashMap<Key, R<FuncId>>,
     consts: FxHashMap<DefId, R<ConstId>>,
+    /// `None`: one that holds what no graphics card has.
+    structs: FxHashMap<TyId, Option<StructId>>,
     frames: Vec<Frame>,
     f: Body,
     touched: Vec<own::Touched>,
@@ -125,6 +133,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             program: ir::Program::default(),
             instances: FxHashMap::default(),
             consts: FxHashMap::default(),
+            structs: FxHashMap::default(),
             frames: vec![],
             f: Body::default(),
             touched: vec![],
@@ -284,7 +293,12 @@ impl<'c, 'm> Builder<'c, 'm> {
                 .with_note("a `bool` is a byte in Velt's memory and has no place in a buffer there: write `u32[]`, with 0 and 1");
             return Err(self.tell(d));
         }
-        self.ty(elem, "takes an array whose element", local.span)?;
+        if let Ty::Struct(_) = self.ty(elem, "takes an array whose element", local.span)? {
+            let does = format!("takes an array of `{}`, a struct", self.cx.display(elem));
+            return Err(self.refuse_with(&does, local.span, |d| {
+                d.with_note("that has no description for a library yet: take an array of numbers and make the struct of its elements, or an array for each field")
+            }));
+        }
         self.f.slots.insert(p.local, Slot::Array(a));
         Ok(())
     }
@@ -333,7 +347,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             TyKind::Float(FloatTy::F32) | TyKind::Literal(LitValue::Float(FloatTy::F32, _)) => {
                 Ty::F32
             }
-            _ => return None,
+            _ => return self.struct_id(t).map(Ty::Struct),
         })
     }
 
@@ -348,7 +362,10 @@ impl<'c, 'm> Builder<'c, 'm> {
                     return Err(Reported);
                 }
                 let what = self.type_text(t);
-                Err(self.refuse(&format!("{does} {what}"), span))
+                let note = self.type_note(t);
+                Err(self.refuse_with(&format!("{does} {what}"), span, |d| {
+                    written::with_note(d, note)
+                }))
             }
         }
     }
@@ -450,8 +467,9 @@ impl<'c, 'm> Builder<'c, 'm> {
             Expr::Var(v) => !self.f.vars[v.0].mutable,
             Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => self.stays(x),
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
+            Expr::Field(x, ..) => self.stays(x),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
-            Expr::Builtin(_, xs) => xs.iter().all(|x| self.stays(x)),
+            Expr::Builtin(_, xs) | Expr::Make(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),
             Expr::Elem(Array::Buffer(_), _) | Expr::Call(..) => false,
         }
