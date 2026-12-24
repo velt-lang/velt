@@ -7,7 +7,7 @@ compiling or running anything (design: [package-manifest.md](../design/package-m
 import type { Package } from "velt/package";
 
 export const pkg: Package = {
-  name: "hello",                // [a-z][a-z0-9]* words joined by single - or _
+  name: "hello",                // or "acme/hello": segments, each [a-z][a-z0-9]* words joined by - or _
   version: "0.1.0",             // semver, required
   velt: "0.1",                  // optional: the toolchain versions that build it
   description: "Says hello",    // optional: one line, shown by `velt search`
@@ -235,7 +235,7 @@ names have the paths they always had.
 ## Scoped names
 - `name` and the keys of `dependencies` may be scoped, `@scope/name`, each part lowercase
   letters and digits (starting with either) joined by single `-` or `_`, not a Windows device
-  name (`vpm::manifest::is_valid_dependency_name`); `is_valid_package_name` stays unscoped. A
+  name (`vpm::manifest::is_valid_dependency_name`); `is_valid_package_name` refuses them. A
   registry holds scoped packages too (the first publisher of one claims its scope), so a scoped
   dependency may be a `version`. A scoped package can't have native code ("a package with a
   scoped name (`@scope/name`) cannot have `native` code yet").
@@ -372,7 +372,7 @@ symbolic links by target): the whole tree's, or with `sparse=1` the sparse check
 package is checked out as its `source` says, so a lock without `sparse=1` on a `path` keeps the
 whole tree its checksum covers until `velt update` writes it anew. The checksum is checked on
 every use as "Fetched trees" below says. Native code of a git package builds only with
-`VELT_NATIVE_FROM_SOURCE=1`, from a copy of the package in `<cache>/git-native/<name>/<commit>/`.
+`VELT_NATIVE_FROM_SOURCE=1`, from a copy of the package in `<cache>/git-native/<file name>/<commit>/`.
 `registry::publish` refuses a dependency with only `git` (a `version` beside it is published as the
 requirement). A target without `package.velt` is an npm source (`npmPackagesAt`): the
 `package.json` there, plus a workspace root's packages (its globs, each a `package.json`; one
@@ -428,7 +428,7 @@ lock's `source` is `url+<url>[?strip=n][&path=…]#sha256:<hex>` (`UrlSpec::sour
 `&=#?%` escaped), its `checksum` the chosen directory's `git::tree_checksum`, checked as "Fetched
 trees" below says. A url package's `path` dependencies are other directories of the same archive
 (`Want::Url` with the same hash), never outside it. Native code builds only with
-`VELT_NATIVE_FROM_SOURCE=1`, from a copy in `<cache>/url-native/<name>/<sha256>-<strip>[-<path>]/`.
+`VELT_NATIVE_FROM_SOURCE=1`, from a copy in `<cache>/url-native/<file name>/<sha256>-<strip>[-<path>]/`.
 `registry::publish` refuses a dependency with only `url`. A tree without `package.velt` is an error
 (archives provide no npm sources). `velt add <url> [--path <dir>]` (`url_source::entry_for`)
 downloads once and writes `{ url, sha256, strip?, path? }` under the package's own name, refusing to
@@ -493,12 +493,9 @@ package directory inside it, which the record would still vouch for.
   changed (`install::native_changes`).
 
 ## Fields
-- `name` (`vpm::manifest::is_valid_package_name`; names with `/`: "Package names"): a lowercase letter, then lowercase letters,
-  digits, `-` and `_`, with words joined by single `-` or `_` (never two in a row, nor at the
-  end). `std` and `velt` and Windows device names (`con`, `nul`, `com1`, …) are reserved. A
-  package's native exports are `velt_<package>__…`, two underscores, so they never meet the
-  compiler's own `velt_<word>_…` names: `rt`, `sig` and `native`, once reserved for the deleted
-  runtime's, signature records' and init functions' symbols, are ordinary names.
+- `name` (`vpm::manifest::is_valid_package_name`): see "Package names". No segment has `__` or `.`,
+  so a C library's file name `velt_c_<package>__<library>` says where the package's name ends, and
+  `rt`, `sig` and `native` are ordinary names.
 - `import ... from "json"` / `"json/sub"` resolve through `dependencies`; `"velt/x"` and `"./x"`
   never do.
 - `paths`: a bare specifier matching a pattern resolves to the target, relative to the package
@@ -638,7 +635,7 @@ registry: "https://registry.example.com",
   to a package by a user who doesn't own it are 403, also when an existing package has no owners (on
   a server with users): an administrator assigns them with `velt registry owner add`. `GET
   <url>/api/v1/<name>/owners` → one owner per line; `PUT`/`DELETE <url>/api/v1/<name>/owners/<user>`
-  add/remove one (400 for an invalid package name, or a user name that isn't `[a-z][a-z0-9_-]*`, 404
+  add/remove one (400 for an invalid package name, or a user name that isn't `[a-z0-9][a-z0-9_-]*`, 404
   for an unknown user or a user who isn't an owner, 409 for the last owner, 400 on a server without
   users).
 - Scopes ([packages/registry-core](../../../packages/registry-core/README.md) servers):
@@ -802,7 +799,7 @@ Contract: [native_abi.md](native_abi.md).
   bundle checksum, for **every** published target (the lock is the same on every OS). Under
   `--locked`, a locked version keeps exactly its locked targets; a changed checksum of a locked
   target is an error.
-- Cache: `<cache>/native/<name>-<version>/<triple>/` (verified prebuilt bundles) and
+- Cache: `<cache>/native/<file name>-<version>/<triple>/` (verified prebuilt bundles) and
   `<triple>-source/` (built from source); `<cache>` is vpm's package cache (`$VELT_HOME/cache`).
 
 ## Build settings

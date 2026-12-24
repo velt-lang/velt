@@ -8,16 +8,23 @@ export {
   checkDependencyName,
   checkName,
   checkUserName,
+  fileNameOf,
   guardedScope,
+  isRoot,
   isValidDependencyName,
   isValidPackageName,
   isValidScopePart,
+  isValidSegment,
   isValidUserName,
   isWindowsDeviceName,
+  lastSegment,
+  MAX_NAME,
   normalizedName,
+  rootOf,
   scopeOf,
   splitScoped,
 } from "./names";
+export { joinName } from "./server/api_path";
 export { SemverError } from "./semver/semver_error";
 export { Version } from "./semver/version";
 export { ArchiveError } from "./archive_error";

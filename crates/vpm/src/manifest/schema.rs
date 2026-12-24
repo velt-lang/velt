@@ -59,7 +59,9 @@ pub const PACKAGE: &[Field] = &[
         kind: Kind::Str,
         ty: "string",
         required: true,
-        doc: "The package name: lowercase letters, digits, `_` and `-`, starting with a letter.",
+        doc: "The package name, which is also its import path: one or more segments joined by `/` \
+              (`text-kit`, `acme/auth`), each lowercase letters, digits, `_` and `-`, starting \
+              with a letter.",
     },
     Field {
         key: "version",
