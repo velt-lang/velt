@@ -149,3 +149,31 @@ function rem(x: Partial<Remote<number>>, k: keyof Remote<number>): string {
 }
 
 console.log(rem({ host: "h", items: [1, 2] }, "items"), rem({ port: 80 }, "close"));
+
+// The same type as a local's where the interface has accessors of its own: the one object is passed.
+interface Fielded {
+  f: number;
+  m(): void;
+  set top(v: number);
+}
+
+interface Own extends Fielded {
+  get g(): number;
+  get top(): number;
+  set top(v: number);
+  h: string;
+}
+
+type Alias = Partial<Own>;
+
+const kept: Partial<Own>[] = [];
+
+function bump(x: Partial<Own>): Alias {
+  x.f = 9;
+  x.top = 3;
+  kept.push(x);
+  return x;
+}
+
+const own: Partial<Own> = { g: 1, f: 2, h: "h" };
+console.log(bump(own) === own, own.f, own.top, kept[0] === own, Object.keys(own).join());

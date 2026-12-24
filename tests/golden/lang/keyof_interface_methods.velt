@@ -111,3 +111,19 @@ function names<T extends D1>(x: T, k: keyof T): string {
 }
 
 console.log(names(new Impl(), "a"));
+
+// A name that begins as a setter's slot does.
+interface Quoted {
+  "set a": number;
+  m(): void;
+}
+
+interface More extends Quoted {
+  set b(v: number);
+}
+
+function quoted(k: keyof More): string {
+  return k;
+}
+
+console.log(quoted("set a"), quoted("m"), quoted("b"));

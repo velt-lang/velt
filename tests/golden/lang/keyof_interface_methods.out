@@ -8,3 +8,4 @@ v,put,more v more
 true false true
 a b m n
 a
+set a m b

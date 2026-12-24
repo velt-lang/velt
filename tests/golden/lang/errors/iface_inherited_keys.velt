@@ -7,3 +7,18 @@ function f(k: keyof Ctx): void {}
 f("x");
 function g(x: Partial<Ctx>): number { return x.url; }
 g({ uri: "a" });
+
+// Interfaces that extend each other with growing type arguments: the cycle is reported, once each.
+interface A<T> extends A<T[]>, B<T> {
+  m(): void;
+  a: T;
+}
+interface B<T> extends A<Set<T>>, B<T[]> {
+  n(): void;
+}
+function cyclic(k: keyof B<string>, x: Partial<A<number>>): void {}
+interface Quoted {
+  "set a": number;
+  m(): void;
+}
+const q: keyof Quoted = "a";

@@ -9,51 +9,96 @@ use crate::anon::ShapeField;
 use crate::ctx::Ctx;
 use crate::defs::Bound;
 use crate::generic_fns::CALL;
-use crate::hir::{DefId, LitValue, TyId, TyKind};
-
-/// How many interfaces deep `extends` is followed (a cycle is reported by collection).
-const MAX_DEPTH: u32 = 32;
+use crate::hir::{DefId, LitValue, TyId};
 
 impl Ctx<'_> {
     /// The interfaces `d` (at type arguments `args`) extends, each with its own type arguments:
     /// a parent, then what it extends, in the order flattening appends their members.
     pub(crate) fn extended_ifaces(&mut self, d: DefId, args: &[TyId]) -> Vec<Bound> {
         let mut out = vec![];
-        self.extended_into(d, args, 0, &mut out);
+        self.extended_into(d, args, &mut vec![], &mut out);
         out
     }
 
-    fn extended_into(&mut self, d: DefId, args: &[TyId], depth: u32, out: &mut Vec<Bound>) {
-        if depth > MAX_DEPTH {
-            return;
-        }
+    /// `way`: the interfaces from the first one down to `d`. One of them again is a cycle, which
+    /// collection reports; its type arguments may grow at each step, so it would never end.
+    fn extended_into(
+        &mut self,
+        d: DefId,
+        args: &[TyId],
+        way: &mut Vec<DefId>,
+        out: &mut Vec<Bound>,
+    ) {
         // A parent's arguments are written in `d`'s parameters (and its `Self`, which no member's
         // type mentions).
         let mut own = args.to_vec();
         own.push(self.ty.error);
+        way.push(d);
         for p in self.iface_ancestors(&Bound {
             iface: d,
             args: own,
         }) {
-            if !(out.iter()).any(|o| o.iface == p.iface && o.args == p.args) {
+            let seen = (out.iter()).any(|o| o.iface == p.iface && o.args == p.args);
+            if !seen && !way.contains(&p.iface) {
                 out.push(p.clone());
-                self.extended_into(p.iface, &p.args, depth + 1, out);
+                self.extended_into(p.iface, &p.args, way, out);
             }
         }
+        way.pop();
     }
 
-    /// The fields and accessors interface `d` (at `args`) inherits, once each, the nearest's.
-    pub(crate) fn inherited_iface_members(&mut self, d: DefId, args: &[TyId]) -> Vec<ShapeField> {
-        let mut out: Vec<ShapeField> = vec![];
-        for p in self.extended_ifaces(d, args) {
-            let t = self.ty.intern(TyKind::Dyn(p.iface, p.args));
-            for f in self.indexed_iface_members(t).unwrap_or_default() {
-                if !out.iter().any(|g| g.name == f.name) {
-                    out.push(f);
+    /// The fields and getters of interface `d` (at `args`), inherited ones too: the fields, its own
+    /// first, then the getters, the order they have in it once they are flattened into it. Of one
+    /// name, the nearest's; a getter is read-only where none of them has its setter, as in a
+    /// flattened one (TypeScript looks at the nearest declaration alone).
+    pub(crate) fn all_iface_members(&mut self, d: DefId, args: &[TyId]) -> Vec<ShapeField> {
+        let mut all = vec![Bound {
+            iface: d,
+            args: args.to_vec(),
+        }];
+        all.extend(self.extended_ifaces(d, args));
+        let (mut fields, mut getters): (Vec<ShapeField>, Vec<ShapeField>) = (vec![], vec![]);
+        let mut setters: Vec<String> = vec![];
+        for b in all {
+            let Some(info) = self.iface(b.iface) else {
+                continue;
+            };
+            let own_fields = info.fields.iter().map(|f| ShapeField {
+                name: f.name.clone(),
+                ty: f.declared,
+                readonly: f.readonly,
+                optional: f.optional,
+            });
+            let own_getters = (info.methods.iter().filter(|m| m.is_getter)).map(|m| ShapeField {
+                name: m.name.clone(),
+                ty: m.ret,
+                readonly: false,
+                optional: false,
+            });
+            let set = info
+                .methods
+                .iter()
+                .filter_map(|m| m.name.strip_prefix("set "));
+            setters.extend(set.map(str::to_string));
+            let mut own_args = b.args;
+            own_args.push(self.ty.error);
+            for (own, out) in [
+                (own_fields.collect::<Vec<_>>(), &mut fields),
+                (own_getters.collect(), &mut getters),
+            ] {
+                for mut f in own {
+                    if !out.iter().any(|g| g.name == f.name) {
+                        f.ty = self.subst(f.ty, &own_args);
+                        out.push(f);
+                    }
                 }
             }
         }
-        out
+        for g in &mut getters {
+            g.readonly = !setters.contains(&g.name);
+        }
+        fields.extend(getters);
+        fields
     }
 
     /// `keyof` an interface with methods, `d`: the names of its fields, methods and accessors,
@@ -61,23 +106,32 @@ impl Ctx<'_> {
     pub(crate) fn iface_keys(&mut self, d: DefId, args: &[TyId], span: Span) -> TyId {
         let mut all = vec![d];
         all.extend(self.extended_ifaces(d, args).into_iter().map(|p| p.iface));
-        let mut names: Vec<String> = vec![];
+        let (mut names, mut slots): (Vec<String>, Vec<String>) = (vec![], vec![]);
         for i in all {
             let Some(info) = self.iface(i) else {
                 continue;
             };
             names.extend(info.fields.iter().map(|f| f.name.clone()));
-            names.extend(info.methods.iter().map(|m| m.name.clone()));
-            // The declared ones too: another module's may not be collected yet.
-            let decl = info.decl.get().into_iter();
-            names.extend(decl.flat_map(|x| x.methods.iter().map(|m| m.sig.name.name.clone())));
+            // The declared methods too: another module's may not be collected yet.
+            for m in info.decl.get().into_iter().flat_map(|x| x.methods.iter()) {
+                let name = &m.sig.name.name;
+                match m.is_setter {
+                    true => slots.push(name.clone()),
+                    false => names.push(name.clone()),
+                }
+            }
+            slots.extend(info.methods.iter().map(|m| m.name.clone()));
+        }
+        // A slot has the name of its method, but for a setter's (`set x`), which a method may be
+        // called too (`"set x"(): void`).
+        for n in slots {
+            if !names.contains(&n) {
+                names.push(n.strip_prefix("set ").unwrap_or(&n).to_string());
+            }
         }
         names.retain(|n| n != CALL);
         for n in &mut names {
-            // A setter, and one signature of an overloaded method.
-            if let Some(member) = n.strip_prefix("set ") {
-                *n = member.to_string();
-            }
+            // One signature of an overloaded method.
             if let Some(method) = crate::overloads::sig_of(n) {
                 *n = method.to_string();
             }
