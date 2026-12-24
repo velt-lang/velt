@@ -1,0 +1,95 @@
+// A package that the standard library has taken over: std has a module at its name.
+
+import { Dependency } from "registry-core";
+import { mkdirSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { addDependency } from "../../src/install/add";
+import { InstallOptions } from "../../src/install/installed";
+import { NO_FIELDS } from "../../src/manifest/dependencies";
+import { fails, put } from "../registry/_packages";
+import { packageOf, PLAIN, World } from "./_world";
+
+/** An app that needs `velt/db/kv`, itself and through `lib`, locked before std had it. */
+async function world(): Promise<World, Error> {
+  const w = new World();
+  await w.publish("velt/db/kv", "1.0.0");
+  await w.publish("velt/db/sql", "1.0.0");
+  await w.publish("lib", "1.0.0", `dependencies: { "velt/db/kv": "1", "velt/db/sql": "1" }`);
+  w.depends(`lib: "1", "velt/db/kv": "1"`);
+  return w;
+}
+
+/** The options of a toolchain whose std, beside `w`'s app, has the module `file`. */
+function withStd(w: World, file: string, more: InstallOptions = PLAIN): InstallOptions {
+  const std = join(w.root, "std");
+  put(std, file, "export const x: i64 = 1;\n");
+  return { ...more, toolchain: "0.7.0", std };
+}
+
+describe("a package that std has taken over", () => {
+  it("is dropped, also where another package needs it, and said", async () => {
+    for (const file of ["db/kv.velt", "db/kv/index.velt"]) {
+      const w = await world();
+      await w.install();
+      expect(w.locked("velt/db/kv")).toBe("1.0.0");
+      const installed = await w.install(withStd(w, file));
+      expect(installed.notes).toEqual([
+        "`velt/db/kv` is part of std in velt 0.7.0: the dependency isn't used and can be removed",
+      ]);
+      expect(installed.packages.map((p) => p.name)).toEqual(["app", "lib", "velt/db/sql"]);
+      expect([...packageOf(installed, "lib").dependencies.keys()]).toEqual(["velt/db/sql"]);
+      expect(w.lock.get("velt/db/kv") == null).toBe(true);
+      expect(w.lock.get("lib")?.dependencies ?? []).toEqual(["velt/db/sql"]);
+      // Written so, the lock stays as it is.
+      expect((await w.install(withStd(w, file, { ...PLAIN, locked: true }))).lockChanged).toBe(
+        false,
+      );
+    }
+  });
+
+  it("makes a lock that has it out of date", async () => {
+    const w = await world();
+    await w.install();
+    const locked = withStd(w, "db/kv.velt", { ...PLAIN, locked: true });
+    expect(await w.error(locked)).toBe(
+      "velt.lock.json needs to be updated (std has `velt/db/kv` in velt 0.7.0), but --locked was passed (run `velt install` without --locked)",
+    );
+    expect(w.locked("velt/db/kv")).toBe("1.0.0");
+  });
+
+  it("is an error with a source of its own", async () => {
+    const w = await world();
+    w.local("velt/db/kv");
+    w.depends(`"velt/db/kv": { path: "../velt/db/kv" }`);
+    expect((await w.install()).notes).toEqual([]);
+    expect(await w.error(withStd(w, "db/kv.velt"))).toContain(
+      "dependency `velt/db/kv` of `app` is part of the standard library in this version of velt",
+    );
+  });
+
+  it("can't be added", async () => {
+    const w = await world();
+    const dep: Dependency = { ...NO_FIELDS, simple: "1" };
+    const options = withStd(w, "db/kv.velt");
+    const refused = await fails(
+      () => addDependency(w.app, "velt/db/kv", dep, w.loc, options, () => {}),
+    );
+    expect(refused).toBe(
+      "`velt/db/kv` is part of the standard library: import it without adding a dependency",
+    );
+    await addDependency(w.app, "velt/db/kv", dep, w.loc, PLAIN, () => {});
+    expect(w.locked("velt/db/kv")).toBe("1.0.0");
+  });
+
+  it("is one at whose name std has a module, not one above or below", async () => {
+    const w = await world();
+    const options = withStd(w, "db/index.velt");
+    put(join(w.root, "std"), "db/kv/inner.velt", "");
+    put(join(w.root, "std"), "db/kvs.velt", "");
+    mkdirSync(join(w.root, "std/db/sql"), { recursive: true });
+    const installed = await w.install(options);
+    expect(installed.notes).toEqual([]);
+    expect(w.locked("velt/db/kv")).toBe("1.0.0");
+  });
+});

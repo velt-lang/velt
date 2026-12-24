@@ -84,4 +84,6 @@ export type Resolution = {
   yanked: Yanked[];
   warnings: string[];
   overrides: Map<string, Override[]>;
+  /** The dependencies dropped because the toolchain's std has their modules, sorted. */
+  inStd: string[];
 };
