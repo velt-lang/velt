@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use velt_syntax::ast::TypeExprKind;
 
 fn func(m: &Module, i: usize) -> &FnDecl {
     match &m.items[i].kind {
@@ -32,6 +33,10 @@ fn a_default_gives_the_parameter_its_type() {
     assert_eq!(ty(&ps[1].ty), "number");
     assert_eq!(ty(&ps[2].ty), "boolean");
     assert_eq!(ty(&ps[3].ty), "string");
+    let m = parse_ok("function f(path: string, base = BASE, p = path) {}");
+    let ps = &func(&m, 0).sig.params;
+    assert!(matches!(&ps[1].ty.kind, TypeExprKind::Query(p) if p[0].name == "BASE"));
+    assert!(ty(&ps[2].ty).contains("string"));
     let errs = errors("function f(x = g()) {}");
     assert!(
         errs.iter()

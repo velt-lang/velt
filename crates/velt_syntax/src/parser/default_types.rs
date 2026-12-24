@@ -2,7 +2,8 @@
 //! the default's own words (`field_types` `stated_type`): from the parameters before it (`n =
 //! k.length`, `b = a * 2`), a field of the class (`b = this.base`), and for a destructured
 //! parameter from the defaults in its pattern (`{ digits = 2, unit = "" } = {}`, which is a
-//! `{ digits?: number; unit?: string }`). Only what the written types tell for certain: anything
+//! `{ digits?: number; unit?: string }`), or a constant (`base = BASE`), whose type is a type query
+//! without `typeof` before it: sema widens that one (`type_queries`). Only what the written types tell for certain: anything
 //! else needs `name: T = …`.
 
 use super::field_types::{same_type, stated_type};
@@ -13,6 +14,8 @@ use crate::ast::*;
 pub(super) struct Known<'p> {
     /// The parameters before this one with their types.
     pub params: Vec<(&'p Ident, &'p TypeExpr)>,
+    /// The names the other parameters before it bind (without a type, in a pattern, a rest one).
+    pub untyped: Vec<&'p str>,
     /// The class whose method or constructor this is (`this` is an instance of it).
     pub class: Option<&'p TypeExpr>,
 }
@@ -25,10 +28,11 @@ impl Known<'_> {
         }
         let kind = match &e.kind {
             ExprKind::Paren(x) => return self.type_of(x),
-            ExprKind::Ident(id) => {
-                let (_, t) = self.params.iter().find(|(n, _)| n.name == id.name)?;
-                (*t).clone().kind
-            }
+            ExprKind::Ident(id) => match self.params.iter().find(|(n, _)| n.name == id.name) {
+                Some((_, t)) => (*t).clone().kind,
+                None if self.untyped.contains(&id.name.as_str()) => return None,
+                None => TypeExprKind::Query(vec![id.clone()]),
+            },
             ExprKind::Member {
                 object,
                 prop,
@@ -152,6 +156,7 @@ impl Known<'_> {
 pub fn destructured_default_type(pattern: &Pattern, e: &Expr) -> Option<TypeExpr> {
     let known = Known {
         params: vec![],
+        untyped: vec![],
         class: None,
     };
     known.type_of_pattern(pattern, e)

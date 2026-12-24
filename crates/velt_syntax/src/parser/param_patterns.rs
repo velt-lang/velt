@@ -65,6 +65,9 @@ impl Parser<'_> {
                 .filter(|p| p.pattern.is_none() && !p.rest)
                 .map(|p| (&p.name, &p.ty))
                 .collect(),
+            untyped: (before.iter())
+                .flat_map(|p| bound_names(&p.name, p.pattern.as_ref(), p.rest))
+                .collect(),
             class: self.class_type.as_ref(),
         };
         let found = match pattern {
@@ -282,12 +285,30 @@ pub(super) fn type_defaults_of_earlier(params: &mut [ArrowParam]) {
                 params: typed
                     .filter_map(|b| Some((&b.name, b.ty.as_ref()?)))
                     .collect(),
+                untyped: (before.iter())
+                    .flat_map(|b| {
+                        let hidden = b.rest || b.ty.is_none();
+                        bound_names(&b.name, b.pattern.as_ref(), hidden)
+                    })
+                    .collect(),
                 class: None,
             };
             let span = d.span;
             p.ty = known.type_of(d).map(|t| TypeExpr { span, ..t });
         }
     }
+}
+
+/// The names a parameter binds whose types aren't known: those of its pattern, or its own when
+/// `hidden`.
+fn bound_names<'p>(name: &'p Ident, pattern: Option<&'p Pattern>, hidden: bool) -> Vec<&'p str> {
+    let mut out = vec![];
+    match pattern {
+        Some(p) => pattern_names(p, &mut out),
+        None if hidden => out.push(name.name.as_str()),
+        None => {}
+    }
+    out
 }
 
 /// The names pattern `p` binds, appended to `out`.
