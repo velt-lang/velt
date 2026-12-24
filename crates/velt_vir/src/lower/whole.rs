@@ -23,6 +23,9 @@ pub(super) struct SetOf<'h, T>(&'static str, &'h HashSet<T>);
 /// A table of the program.
 pub(super) struct TableOf<'h, K, V>(&'static str, &'h HashMap<K, V>);
 
+/// A table of the program by implementation (`Program::impls`), whose numbers are the program's.
+pub(super) struct ImplTable<'h, V>(&'static str, &'h HashMap<u32, V>);
+
 /// A list of the program.
 pub(super) struct ListOf<'h, T>(&'static str, &'h [T]);
 
@@ -38,7 +41,7 @@ macro_rules! copies {
         impl<$($p),*> Copy for $view<'_, $($p),*> {}
     )*};
 }
-copies! { SetOf<T> TableOf<K, V> ListOf<T> }
+copies! { SetOf<T> TableOf<K, V> ImplTable<V> ListOf<T> }
 
 /// The std hooks the program needs.
 #[derive(Clone, Copy)]
@@ -79,7 +82,6 @@ questions! {
         code_writes_values: bool,
         null_proto_records: bool,
         record_fills: bool,
-        any_impl: Option<u32>,
         unknown: Option<DefId>,
         object: Option<DefId>,
         function: Option<DefId>,
@@ -96,6 +98,7 @@ questions! {
     sets {
         assigned_objects: DefId,
         unset_fields: (DefId, u32),
+        kept_closures: DefId,
         freezable: DefId,
         disposed_explicitly: DefId,
         changes_held: DefId,
@@ -114,12 +117,10 @@ questions! {
         fn_shapes: Span => FnShape,
         type_ops: TyId => TyId,
         upcasts: DefId => Vec<DefId>,
-        upcast_impls: u32 => Vec<u32>,
         cpu_targets: DefId => CpuTargets,
         type_names: TyId => String,
         fresh_closures: DefId => FreshClosure,
         fn_wrappers: DefId => FnWrapped,
-        extension_impls: u32 => Vec<ImplBound>,
         dyn_bounds: DefId => Vec<(DefId, Vec<TyId>)>,
         generated: (DefId, Vec<TyId>) => DefId,
         decorators: DecoratorTarget => Vec<Decorator>,
@@ -135,6 +136,7 @@ questions! {
         c_exports: CExport,
         key_orders: (DefId, Vec<u32>),
         literal_orders: (Span, Vec<u32>),
+        arrow_defaults: (Span, u32, DefId),
     }
 }
 
@@ -154,6 +156,28 @@ impl<'h> Whole<'h> {
     pub(super) fn def(self, d: DefId) -> &'h Def {
         record::asked("def", || d.say(), || Said::Content(d, false));
         self.0.def(d)
+    }
+
+    /// `Program::any_impl`.
+    #[inline]
+    pub(super) fn any_impl(self) -> Option<u32> {
+        let of = |i: &u32| Said::Imp(*i);
+        record::asked(
+            "any_impl",
+            || ().say(),
+            || Said::List(self.0.any_impl.iter().map(of).collect()),
+        );
+        self.0.any_impl
+    }
+
+    #[inline]
+    pub(super) fn upcast_impls(self) -> ImplTable<'h, Vec<u32>> {
+        ImplTable("upcast_impls", &self.0.upcast_impls)
+    }
+
+    #[inline]
+    pub(super) fn extension_impls(self) -> ImplTable<'h, Vec<ImplBound>> {
+        ImplTable("extension_impls", &self.0.extension_impls)
     }
 
     /// The implementation `index`.
@@ -272,15 +296,6 @@ impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
         v
     }
 
-    pub(super) fn contains_key<Q: Eq + Hash + Say + ?Sized>(self, k: &Q) -> bool
-    where
-        K: std::borrow::Borrow<Q>,
-    {
-        let yes = self.1.contains_key(k);
-        record::asked(self.0, || k.say(), || yes.say());
-        yes
-    }
-
     pub(super) fn is_empty(self) -> bool {
         let yes = self.1.is_empty();
         record::asked(self.0, || ().say(), || yes.say());
@@ -291,6 +306,30 @@ impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
     pub(super) fn all(self) -> std::collections::hash_map::Iter<'h, K, V> {
         record::own(self.0);
         self.1.iter()
+    }
+}
+
+impl<'h, V> ImplTable<'h, V> {
+    #[track_caller]
+    pub(super) fn get(self, imp: &u32) -> Option<&'h V> {
+        let v = self.1.get(imp);
+        match v {
+            Some(_) => record::own(self.0),
+            None => record::asked(self.0, || Said::Imp(*imp), || false.say()),
+        }
+        v
+    }
+
+    pub(super) fn contains_key(self, imp: &u32) -> bool {
+        let yes = self.1.contains_key(imp);
+        record::asked(self.0, || Said::Imp(*imp), || yes.say());
+        yes
+    }
+
+    pub(super) fn is_empty(self) -> bool {
+        let yes = self.1.is_empty();
+        record::asked(self.0, || ().say(), || yes.say());
+        yes
     }
 }
 

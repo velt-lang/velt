@@ -20,7 +20,7 @@ const COLLECTING: &str = "gc.lock";
 pub(crate) struct Size {
     /// Bytes the cache takes.
     bytes: u64,
-    /// Bytes the last collection left.
+    /// Bytes the last collection left of what it found.
     left: u64,
 }
 
@@ -70,15 +70,22 @@ pub(crate) fn read(dir: &Path) -> Option<Size> {
     update(dir, |size| size)
 }
 
-/// After a collection that left `left` bytes: the count was `before` when it started, so what other
-/// processes have added since still counts.
-pub(crate) fn settle(dir: &Path, before: Option<Size>, left: u64) {
+/// After a collection that found the cache taking `found` bytes, and `now` at its end: the count
+/// was `before` when it started, so what other processes have added since still counts.
+///
+/// What they stored meanwhile is in `now` too. It is not what the collection had to leave, so
+/// `left` is never more than `found`: a collection that found the cache just under its limit (the
+/// count is a guess on the high side) removes nothing, and a small entry stored beside it would
+/// otherwise put `left` over the limit, and the cache could grow by a quarter of it unlooked at
+/// ([`Size::is_over`]). One that found it over the limit takes it down to three quarters, so more
+/// than the last quarter must be stored beside it for that; its count then brings the next look.
+pub(crate) fn settle(dir: &Path, before: Option<Size>, found: u64, now: u64) {
     update(dir, |size| {
         let bytes = |size: Option<Size>| size.unwrap_or_default().bytes;
         let since = bytes(size).saturating_sub(bytes(before));
         Some(Size {
-            bytes: left.saturating_add(since),
-            left,
+            bytes: now.saturating_add(since),
+            left: now.min(found),
         })
     });
 }

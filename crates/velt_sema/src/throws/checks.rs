@@ -285,6 +285,16 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
                 cx.storing_at(stored_at, |cx| seed_sites(cx, d, used_as, own, &sites))
             });
         }
+        // The sites had the `any` in this check already, and the closure's type doesn't: its
+        // promise rejects with it, and the errors of that promise are written (an `async` closure
+        // stored as a `() => Promise<void, E> | void`). The next check is no different. The report
+        // stays unless calls through `any` alone give the `any` (own_errors.rs): one `any`
+        // stands for an error of the closure's own that `E` leaves out too.
+        if matched && cx.fn_sites.added == before && Some(m) == cx.any_type() {
+            matched = !cx.any_calls_flagged()
+                || !cx.sites_had(&sites, m)
+                || !cx.only_any_calls_beside(d, allowed);
+        }
         // A std trap's type in the app's stage of a check by units keeps the error type std's
         // unit resolved it to; this round's seeds for its site already hold what the closure
         // throws, which is the round a whole-program check drops this report in.
@@ -325,7 +335,8 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         .with_note(format!("it is used as `{used_as}`"));
         if matched && cx.fn_sites.is_last() {
             diag = diag.with_note(format!(
-                "the error types of function types written without `throws` are inferred from what is stored into them; that inference hit its limit ({} checks of the program) here",
+                "the error types of function types written without `throws` are inferred from what is stored into them; {} ({} checks of the program) here",
+                super::proxy_fields::HIT_LIMIT,
                 crate::FN_SITE_ROUNDS + 1
             ));
             // Methods written as properties are sites of that inference

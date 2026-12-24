@@ -49,6 +49,7 @@ mod readonly_array_cast;
 pub(crate) mod readonly_nested;
 mod record_widen;
 mod rethrow;
+mod surrounded_defaults;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
 mod attempt;
@@ -85,6 +86,7 @@ mod console_format_value;
 mod constraints;
 mod construct;
 mod conversions;
+pub(crate) mod converted_params;
 mod converted_results;
 mod ctor_any;
 mod ctor_any_fits;
@@ -252,6 +254,7 @@ mod mixed_array;
 mod names;
 mod namespaces;
 mod narrowing_casts;
+mod nested_member;
 mod never_fns;
 mod never_null;
 mod never_operand;
@@ -329,6 +332,7 @@ mod rest_param_tuple;
 mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
+mod sentinel;
 mod setters;
 mod signature_part;
 mod signature_slots;
@@ -340,12 +344,14 @@ mod spread;
 mod spread_args;
 mod spread_array;
 mod spread_cond;
+mod spread_lost;
 mod spread_optional;
 mod spread_param;
 mod spread_posts;
 mod spread_proxy;
 mod spread_reads;
 pub(crate) mod static_copy;
+pub(super) mod str_index;
 mod struct_lit_removed;
 mod structured_clone;
 mod supers;
@@ -368,6 +374,7 @@ pub(crate) mod trial_frames;
 pub(super) mod trial_memo;
 mod truthiness;
 mod truthiness_errors;
+mod tuple_reads;
 mod tuple_rest_lit;
 mod tuple_rest_reads;
 mod tuple_text;
@@ -380,6 +387,7 @@ mod union_coerce;
 mod union_compound;
 mod union_context;
 mod union_iface;
+mod union_ordering;
 mod union_text;
 mod union_view;
 mod union_write;
@@ -455,7 +463,7 @@ impl FnCx<'_, '_> {
         // The standard library's own code has no such `any` (`any_fallback`).
         let node =
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
-        let h = self.expr_kind(e, exp, want);
+        let h = self.with_json_value(e, |s| s.expr_kind(e, exp, want));
         let made = node.map(|node| self.any_node_end(e.span, node));
         // A value typed by error-set variables (a rejection reason): its set must be known
         // (`throws::var_known`).
@@ -482,6 +490,7 @@ impl FnCx<'_, '_> {
             true => self.unbrand_instance(h),
             false => h,
         };
+        let h = self.shown_value(h, e.span);
         if self.logical_lhs.last() == Some(&e.span) {
             self.logical_lhs_tys.insert(e.span, h.ty);
         }

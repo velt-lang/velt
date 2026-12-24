@@ -1,0 +1,11 @@
+// check: no leaks
+// A program that compiles either way and could see the fields of a spread: the literals beside a
+// value without them have a type of their own (#6115). Same output as Node.
+type A = { a: number };
+const known: A = { a: 1 };
+const n = { b: 3 };
+const c: boolean = [1].length > 0;
+console.log(JSON.stringify([known, c ? { a: 2, ...n } : known]));
+console.log(JSON.stringify([{ x: known }, { x: { a: 2, ...n } }]));
+const held: any = [[known], [{ a: 4, ...n }]];
+console.log(held[1][0].b);

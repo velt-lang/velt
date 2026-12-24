@@ -1,0 +1,47 @@
+4 x 2: 0.5493060946464539 0.7204915285110474 0.7204915285110474 0.5493060946464539 0.5493060946464539 0.7204915285110474 0.7204915285110474 0.5493060946464539 0
+[ 0, 3, 0, 0, 3 ] 2 x 2: 0 1 0 1 2 x 2: 0 1 0 1 Vec4f { x: 1, y: 3, z: 20, w: 1 }
+RangeError: a texture of 0 x 2 pixels has none
+fn vignette_m1r9t9(strength: f32, x: u32, y: u32) {
+  let y_1: i32 = i32(y);
+  let x_1: i32 = i32(x);
+  let at: vec2<i32> = vec2<i32>(x_1, y_1);
+  let place: vec2<f32> = (vec2<f32>(at) + 0.5f) / vec2<f32>(vec2<i32>(textureDimensions(vignette_m1r9t9_out)));
+  let color: vec4<f32> = textureSampleLevel(vignette_m1r9t9_from, vignette_m1r9t9_smooth, place, 0.0f);
+  let far: f32 = distance(place, vec2<f32>(0.5f, 0.5f));
+  if (far > 0.5f) {
+    return;
+  }
+  textureStore(vignette_m1r9t9_out, at, vec4<f32>(color.xyz * (1.0f - far * strength), color.w));
+}
+
+{"target":"wgsl","name":"vignette","symbol":"vignette_m1r9t9","params":[{"name":"out","symbol":"vignette_m1r9t9_out","kind":"texture","written":true,"perRun":0,"index":false,"type":{"name":"texture_storage_2d<{format}, write>","stored":"texture_storage_2d<{format}, write>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"from","symbol":"vignette_m1r9t9_from","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"smooth","symbol":"vignette_m1r9t9_smooth","kind":"sampler","written":false,"perRun":0,"index":false,"type":{"name":"sampler","stored":"sampler","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"strength","symbol":"strength","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"x","symbol":"x","count":0,"row":"y"},"result":null,"items":[{"name":"vignette","symbol":"vignette_m1r9t9","text":"fn vignette_m1r9t9(strength: f32, x: u32, y: u32) {\n  let y_1: i32 = i32(y);\n  let x_1: i32 = i32(x);\n  let at: vec2<i32> = vec2<i32>(x_1, y_1);\n  let place: vec2<f32> = (vec2<f32>(at) + 0.5f) / vec2<f32>(vec2<i32>(textureDimensions(vignette_m1r9t9_out)));\n  let color: vec4<f32> = textureSampleLevel(vignette_m1r9t9_from, vignette_m1r9t9_smooth, place, 0.0f);\n  let far: f32 = distance(place, vec2<f32>(0.5f, 0.5f));\n  if (far > 0.5f) {\n    return;\n  }\n  textureStore(vignette_m1r9t9_out, at, vec4<f32>(color.xyz * (1.0f - far * strength), color.w));\n}\n","file":"gpu_texture_write.velt","lines":[16,1,1,20,21,22,23,24,25,24,27,16]}]}
+out texture texture_storage_2d<{format}, write> true, from texture texture_2d<f32> false, smooth sampler sampler false, strength value f32 false
+{"block":"vignette","variable":"gpu_block","fields":["gpu_block.strength"],"size":4,"members":"  strength: f32,\n"}
+fn plus_r435c5(at: vec2<i32>, color: vec4<f32>, by: f32) -> f32 {
+  textureStore(both_nherx9_a, at, color * by);
+  return by;
+}
+
+fn put_82rxt1(x: u32, y: u32, color: vec4<f32>) {
+  textureStore(both_nherx9_b, vec2<i32>(i32(x), i32(y)), color);
+}
+
+fn both_nherx9(scale: f32, column: u32, row: u32) {
+  let size: vec2<i32> = vec2<i32>(textureDimensions(both_nherx9_a));
+  let wide: i32 = size.x;
+  let line: f32 = f32(row) * scale;
+  let color: vec4<f32> = vec4<f32>(f32(column), line, both_nherx9_table[column], 1.0f);
+  var n: f32 = 0.0f;
+  for (var k: u32 = 0u; k < 2u; k += 1u) {
+    let t_1: f32 = n;
+    let t: f32 = plus_r435c5(vec2<i32>(i32(column), i32(row)), color, f32(k));
+    n = t_1 + t;
+  }
+  let t_2: f32 = n;
+  put_82rxt1(column, row, color * t_2);
+  atomicAdd(&both_nherx9_counts[u32(line) + 1u], column + 1u);
+}
+
+{"target":"wgsl","name":"both","symbol":"both_nherx9","params":[{"name":"a","symbol":"both_nherx9_a","kind":"texture","written":true,"perRun":0,"index":false,"type":{"name":"texture_storage_2d<{format}, write>","stored":"texture_storage_2d<{format}, write>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"table","symbol":"both_nherx9_table","kind":"buffer","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"b","symbol":"both_nherx9_b","kind":"texture","written":true,"perRun":0,"index":false,"type":{"name":"texture_storage_2d<{format}, write>","stored":"texture_storage_2d<{format}, write>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"scale","symbol":"scale","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"counts","symbol":"both_nherx9_counts","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"column","symbol":"column","count":0,"row":"row"},"result":null,"items":[{"name":"plus","symbol":"plus_r435c5","text":"fn plus_r435c5(at: vec2<i32>, color: vec4<f32>, by: f32) -> f32 {\n  textureStore(both_nherx9_a, at, color * by);\n  return by;\n}\n","file":"gpu_texture_write.velt","lines":[33,34,35,33]},{"name":"put","symbol":"put_82rxt1","text":"fn put_82rxt1(x: u32, y: u32, color: vec4<f32>) {\n  textureStore(both_nherx9_b, vec2<i32>(i32(x), i32(y)), color);\n}\n","file":"gpu_texture_write.velt","lines":[38,39,38]},{"name":"both","symbol":"both_nherx9","text":"fn both_nherx9(scale: f32, column: u32, row: u32) {\n  let size: vec2<i32> = vec2<i32>(textureDimensions(both_nherx9_a));\n  let wide: i32 = size.x;\n  let line: f32 = f32(row) * scale;\n  let color: vec4<f32> = vec4<f32>(f32(column), line, both_nherx9_table[column], 1.0f);\n  var n: f32 = 0.0f;\n  for (var k: u32 = 0u; k < 2u; k += 1u) {\n    let t_1: f32 = n;\n    let t: f32 = plus_r435c5(vec2<i32>(i32(column), i32(row)), color, f32(k));\n    n = t_1 + t;\n  }\n  let t_2: f32 = n;\n  put_82rxt1(column, row, color * t_2);\n  atomicAdd(&both_nherx9_counts[u32(line) + 1u], column + 1u);\n}\n","file":"gpu_texture_write.velt","lines":[44,52,53,55,57,58,59,60,60,60,59,62,62,63,44]}]}
+a texture texture_storage_2d<{format}, write> true, table buffer f32 false, b texture texture_storage_2d<{format}, write> true, scale value f32 false, counts buffer u32 true
+{"block":"both","variable":"gpu_block","fields":["gpu_block.scale"],"size":4,"members":"  scale: f32,\n"}
