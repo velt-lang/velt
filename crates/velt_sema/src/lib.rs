@@ -224,6 +224,7 @@ mod variadic_tuples;
 mod view_classes;
 mod view_generic_casts;
 mod view_refusal;
+mod view_wide;
 mod visit;
 mod visit_ref;
 mod void_fields;

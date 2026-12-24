@@ -12,7 +12,9 @@
 //!   `x: T`);
 //! - of literals of the type of the object's (`"a" | "b"` for a `string`), or an array of them
 //!   for its array, which no write names;
-//! - an optional field the object lacks, which no write names (at least one isn't).
+//! - an optional field the object lacks, which no write names (at least one isn't);
+//! - of a type that holds the object's among others, where a copy could be told from the object
+//!   (view_wide.rs).
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of an interface,
 //! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
@@ -78,7 +80,7 @@ struct Uses {
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
-enum Fit {
+pub(crate) enum Fit {
     /// One type: every write works as without views.
     Same,
     /// A type whose writes are checked (the two types, where both are object types).
@@ -88,6 +90,10 @@ enum Fit {
     Unwritten(Option<(TyId, TyId)>),
     /// One type, which a view can't write yet ([`Ctx::view_writes`]): no write may name it.
     Read,
+    /// A type that holds the object's among others (`string | number` or `unknown` for a
+    /// `string`), whose writes are checked, with the object types within that must fit
+    /// (view_wide.rs).
+    Wide(Vec<(TyId, TyId)>),
 }
 
 impl Ctx<'_> {
@@ -158,12 +164,17 @@ impl Ctx<'_> {
                 continue;
             }
             let mut seen = FxHashSet::default();
-            if (self.view_object(s) || self.literal_struct(s) || self.view_class(s))
+            let may = (self.view_object(s) || self.literal_struct(s) || self.view_class(s))
                 && self.view_object(t)
                 && !self.may_hold_frozen(s)
-                && !self.may_hold_frozen(t)
-                && self.views_as(s, t, &uses, &mut seen)
-            {
+                && !self.may_hold_frozen(t);
+            let mut fits = may && self.views_as(s, t, (&uses, false), &mut seen);
+            // With fields of wider types where a copy could be told from the object.
+            if may && !fits && !getter && self.cast_told(s, t) {
+                seen.clear();
+                fits = self.views_as(s, t, (&uses, true), &mut seen);
+            }
+            if fits {
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
                 out.extend(
@@ -189,20 +200,21 @@ impl Ctx<'_> {
         }
     }
 
-    /// May an object of type `from` be a view at `to` (module docs)? `seen`: the pairs found
-    /// to fit on the way (recursive types: one met again is taken to).
+    /// May an object of type `from` be a view at `to` (module docs), with fields of wider types
+    /// (`wide`)? `seen`: the pairs found to fit on the way (recursive types: one met again is taken
+    /// to).
     fn views_as(
         &mut self,
         from: TyId,
         to: TyId,
-        uses: &Uses,
+        (uses, wide): (&Uses, bool),
         seen: &mut FxHashSet<(TyId, TyId)>,
     ) -> bool {
         let (from, to) = (self.view_core(from), self.view_core(to));
         if !seen.insert((from, to)) {
             return true;
         }
-        let Some(fits) = self.view_fits(from, to) else {
+        let Some(fits) = self.view_fits(from, to, wide) else {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
@@ -231,8 +243,9 @@ impl Ctx<'_> {
                     continue;
                 }
                 Fit::Same => continue,
-                Fit::Read => &None,
-                Fit::Checked(part) | Fit::Unwritten(part) => part,
+                Fit::Read => &[][..],
+                Fit::Checked(part) | Fit::Unwritten(part) => part.as_slice(),
+                Fit::Wide(parts) => parts,
             };
             let hit = |n: &str| n.is_empty() || n == name;
             for w in uses.writes.iter().filter(|w| hit(&w.name)) {
@@ -252,9 +265,9 @@ impl Ctx<'_> {
             {
                 return false;
             }
-            parts.extend(*part);
+            parts.extend(part);
         }
-        (parts.into_iter()).all(|(h, w)| self.views_as(h, w, uses, seen))
+        (parts.into_iter()).all(|(h, w)| self.views_as(h, w, (uses, wide), seen))
     }
 
     /// Does the program spread a value of type `t` (`{ ...x }`)?
@@ -268,7 +281,7 @@ impl Ctx<'_> {
 
     /// The fields of `to` with the object's types of them and how each fits; `None` where one
     /// doesn't.
-    fn view_fits(&mut self, from: TyId, to: TyId) -> Option<Vec<(String, TyId, Fit)>> {
+    fn view_fits(&mut self, from: TyId, to: TyId, wide: bool) -> Option<Vec<(String, TyId, Fit)>> {
         let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
         let (mut out, mut shared) = (vec![], false);
         for (name, w, optional) in want {
@@ -280,9 +293,15 @@ impl Ctx<'_> {
                     }
                     let unwritten =
                         self.getter_alone(from, &name) || self.readonly_field(from, &name);
-                    let fit = match self.view_fit((h, o), (w, optional))? {
+                    let fit = match self.view_fit((h, o), (w, optional)) {
+                        Some(fit) => fit,
+                        None if wide && o == optional => Fit::Wide(self.wide_fit(h, w)?),
+                        None => return None,
+                    };
+                    let fit = match fit {
                         Fit::Same if unwritten => Fit::Unwritten(None),
                         Fit::Checked(p) if unwritten => Fit::Unwritten(p),
+                        Fit::Wide(_) if unwritten => return None,
                         fit => fit,
                     };
                     (h, fit)
@@ -298,7 +317,11 @@ impl Ctx<'_> {
 
     /// How a view's field of type `want` fits the object's, of type `have`, if it does.
     /// Each with whether it is optional: a field that always is there can't be deleted.
-    fn view_fit(&mut self, (have, ho): (TyId, bool), (want, wo): (TyId, bool)) -> Option<Fit> {
+    pub(crate) fn view_fit(
+        &mut self,
+        (have, ho): (TyId, bool),
+        (want, wo): (TyId, bool),
+    ) -> Option<Fit> {
         if self.one_type(have, want) {
             return (ho == wo).then_some(match self.view_writes(have) {
                 true => Fit::Same,
@@ -355,7 +378,7 @@ impl Ctx<'_> {
 
     /// Can a view write a field of type `t` (velt_vir's `any_unboxable`)? Not one of an
     /// interface, or a union with one.
-    fn view_writes(&mut self, t: TyId) -> bool {
+    pub(crate) fn view_writes(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         if let Some(members) = self.union_members(core) {
             return members.into_iter().all(|m| self.view_writes(m));
@@ -388,7 +411,7 @@ impl Ctx<'_> {
     }
 
     /// `t` without its option.
-    fn view_core(&self, t: TyId) -> TyId {
+    pub(crate) fn view_core(&self, t: TyId) -> TyId {
         self.ty.opt_payload(t).unwrap_or(t)
     }
 

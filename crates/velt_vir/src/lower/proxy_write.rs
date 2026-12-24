@@ -14,9 +14,14 @@ impl FnLower<'_, '_> {
     /// reference to an object no proxy stands for (an array, a function with properties, a
     /// class instance that is not proxiable)? A write into it (`c.xs[0] = 7`, `c.f.tag = "w"`)
     /// reads the field once, through the trap on a proxy, and writes into what it read: the
-    /// one object, as in JavaScript (`place_indices` evaluates it as a root).
+    /// one object, as in JavaScript (`place_indices` evaluates it as a root). Also the member of a
+    /// union it holds (`c.v[0] = 7` of a `v: string | string[]`).
     pub(super) fn proxy_field_root(&mut self, e: &hir::Expr) -> bool {
-        let hir::ExprKind::Field { base, index, .. } = &e.kind else {
+        let field = match &e.kind {
+            hir::ExprKind::UnwrapVariant { expr, .. } => expr,
+            _ => e,
+        };
+        let hir::ExprKind::Field { base, index, .. } = &field.kind else {
             return false;
         };
         let bty = self.sub(base.ty);
