@@ -268,7 +268,6 @@ table! {
     // Modules and their files that lowering and the checks know.
     collections => "collections",
     collections_set => "collections/set",
-    db_row_source => "db/row_source",
     encoding_json_reader => "encoding/json/reader",
     encoding_json_writer => "encoding/json/writer",
     encoding_json_generated => "encoding/json/generated",

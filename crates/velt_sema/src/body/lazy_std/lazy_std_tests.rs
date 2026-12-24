@@ -153,7 +153,6 @@ fn every_std_definition_lowering_names_is_a_root() {
         names.iter().any(|(m, _)| m == "std/sync/epoch/reclaim"),
         "{names:?}"
     );
-    const INTERFACES: &[(&str, &str)] = &[("std/db/row_source", "RowSource")];
     // Names lowering compares the callee of a call with (it compiles such a call its own way),
     // or a value's type with (`RegExpMatch`: its `AnyIndex` reads `at`, a member live with the
     // type's `any` table; `BigInt`: `===` and `typeof` of one, bigint_eq.rs; `RegExpInspect`: what
@@ -173,7 +172,6 @@ fn every_std_definition_lowering_names_is_a_root() {
         ("std/lang/hooks/sched_foreign_loop", "letGo"),
     ];
     let missing: Vec<_> = (names.iter())
-        .filter(|(m, name)| !INTERFACES.contains(&(m.as_str(), name.as_str())))
         .filter(|(m, name)| !RECOGNIZED.contains(&(m.as_str(), name.as_str())))
         .filter(|(m, name)| {
             let eager = BY_NAME.iter().any(|p| m.starts_with(p));
