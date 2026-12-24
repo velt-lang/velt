@@ -144,17 +144,20 @@ impl Ctx<'_> {
     /// accessors, a literal's accessors, an interface's, a function in a field? What it writes through `this`, and
     /// what an accessor answers, a copy doesn't show.
     pub(crate) fn runs_own_code(&mut self, t: TyId) -> bool {
-        let mut is = |cx: &mut Ctx, x: TyId| {
-            cx.literal_struct(x)
-                || cx.class_of(x).is_some()
-                || match cx.ty.kind(x) {
-                    TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
-                    // An interface's value: a literal with accessors within another is one.
-                    TyKind::Dyn(..) => cx.dynamic(x).is_none(),
-                    _ => false,
-                }
-        };
+        let mut is = |cx: &mut Ctx, x: TyId| cx.has_own_code(x);
         holds_by(self, t, &mut is, &mut FxHashSet::default())
+    }
+
+    /// [`Self::runs_own_code`] of an object of type `x` itself.
+    pub(crate) fn has_own_code(&self, x: TyId) -> bool {
+        self.literal_struct(x)
+            || self.class_of(x).is_some()
+            || match self.ty.kind(x) {
+                TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+                // An interface's value: a literal with accessors within another is one.
+                TyKind::Dyn(..) => self.dynamic(x).is_none(),
+                _ => false,
+            }
     }
 
     /// Does the program look at a value that may hold an object of type `t` other than by reading
