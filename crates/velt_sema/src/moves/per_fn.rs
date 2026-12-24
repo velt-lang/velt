@@ -26,6 +26,8 @@ pub(super) struct Tables<'a> {
     pub(super) writers: &'a Writers,
     pub(super) own_writers: &'a Writers,
     pub(super) kept: &'a FxHashMap<DefId, FxHashSet<LocalId>>,
+    /// The variables that are cells anyway (`rerun_cells`).
+    pub(super) cells: &'a FxHashMap<DefId, FxHashSet<LocalId>>,
     pub(super) generators: &'a FxHashMap<DefId, bool>,
     pub(super) nested_only: &'a FxHashSet<LocalId>,
     /// The variables of a `for (let …)` head, pattern names too, for `Moves::per_iteration`.
@@ -80,7 +82,7 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         writers: t.writers,
         kept: t.kept,
         generators: t.generators,
-        boxed: FxHashSet::default(),
+        boxed: t.cells.get(&def).cloned().unwrap_or_default(),
         own_captures: match f.is_async && !f.is_generator && !f.shares_captures {
             true => FxHashSet::default(),
             false => f.captures.iter().map(|c| c.inner).collect(),
