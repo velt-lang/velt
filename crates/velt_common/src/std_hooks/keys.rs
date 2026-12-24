@@ -89,6 +89,7 @@ keys! {
     record_extend => "RECORD_EXTEND", "recordExtend";
     record_extend_from => "RECORD_EXTEND_FROM", "recordExtendFrom";
     record_extend_maybe => "RECORD_EXTEND_MAYBE", "recordExtendMaybe";
+    record_extend_symbols => "RECORD_EXTEND_SYMBOLS", "recordExtendSymbols";
     record_get => "RECORD_GET", "recordGet";
     record_has => "RECORD_HAS", "recordHas";
     record_in_any => "RECORD_IN_ANY", "recordInAny";
