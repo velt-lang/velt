@@ -90,7 +90,9 @@ impl Cx<'_> {
             hir::Def::Fn(f) => f.name.starts_with(velt_common::std_module!(lang_proxy)),
             _ => false,
         });
-        self.facts.proxy_new |= !own;
+        if !own {
+            self.facts.proxy_new.set();
+        }
     }
 
     /// Record an `AnyTo` to the concrete type `t` (rule 1 of #823's design: in a program that
