@@ -115,7 +115,7 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
                 let mut fcx = detached(cx, module, &names);
                 fcx.owner = Some(d);
                 fcx.fn_name = format!("{qual}.{}", f.name);
-                let h = fcx.expr_coerce(e, f.ty, Want::Move);
+                let h = fcx.field_init(d, ast_field, e, Some(f.ty));
                 throws = std::mem::take(&mut fcx.f.uncaught);
                 Some(h)
             }
@@ -138,19 +138,16 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
     // An inherited field given an initializer here (an error class's `name = "AppError"`).
     let redefined = cx.adt(d).expect("ICE: adt").redefined.clone();
     for (k, r) in redefined.iter().enumerate() {
-        let Some(e) = decl
-            .fields
-            .iter()
-            .find(|af| !af.is_static && af.name.name == r.name)
-            .and_then(|af| af.default.as_ref())
-        else {
+        let mut own = decl.fields.iter();
+        let own = own.find(|af| !af.is_static && af.name.name == r.name);
+        let Some((ast_field, e)) = own.and_then(|af| Some((af, af.default.as_ref()?))) else {
             continue;
         };
         let fty = cx.adt(d).expect("ICE: adt").fields[r.field].ty;
         let mut fcx = detached(cx, module, &names);
         fcx.owner = Some(d);
         fcx.fn_name = format!("{qual}.{}", r.name);
-        let h = fcx.expr_coerce(e, fty, Want::Move);
+        let h = fcx.field_init(d, ast_field, e, Some(fty));
         let throws = std::mem::take(&mut fcx.f.uncaught);
         let r = &mut cx.adt_mut(d).redefined[k];
         r.init = Some(h);
@@ -172,7 +169,7 @@ pub(crate) fn field_init_type(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::E
     let mut fcx = detached(cx, module, &names);
     fcx.owner = Some(d);
     fcx.fn_name = qual;
-    let ty = fcx.untyped_global_init(e, !f.readonly).ty;
+    let ty = fcx.field_init(d, f, e, None).ty;
     cx.display_params = saved;
     ty
 }
