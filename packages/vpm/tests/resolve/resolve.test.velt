@@ -183,12 +183,15 @@ describe("resolution", () => {
     expect(from(r, "base")).toBe(`path ${base}`);
   });
 
-  it("takes scoped packages", async () => {
+  it("takes a scoped name of a directory, not of a registry", async () => {
     const w = new World();
-    await w.publish("@sigx/reactivity", "1.2.0");
-    await w.publish("@sigx/core", "1.0.0", `"@sigx/reactivity": "^1"`);
-    const r = await w.resolve(`"@sigx/core": "1"`);
-    expect(versions(r)).toEqual(["@sigx/core 1.0.0", "@sigx/reactivity 1.2.0"]);
+    makePackage("@sigx/core", "1.0.0", "", join(w.root, "core"));
+    const r = await w.resolve(`"@sigx/core": { path: "../core", version: "1" }`);
+    expect(versions(r)).toEqual(["@sigx/core 1.0.0"]);
+    const why = "`@sigx/core` can't come from a registry: names there are `sigx/core`";
+    for (const dep of [`"1"`, `{ version: "1" }`]) {
+      expect(await fails(() => w.resolve(`"@sigx/core": ${dep}`))).toBe(why);
+    }
   });
 
   it("refuses a dependency with the root's name, but not the root itself", async () => {

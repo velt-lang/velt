@@ -1,0 +1,75 @@
+// A text asserted to `keyof typeof o` that is no key of `o`, where its value has to be a field's
+// type: a `TypeError` that names the text, which a `catch` takes, and no other field is read or
+// written. (Node goes on with `undefined`, and a write adds a field.)
+const o = { a: 1, b: 2 };
+
+type Key = keyof typeof o;
+
+function attempt(what: string, s: string): void {
+  try {
+    if (what === "read") {
+      const n: number = o[s as Key];
+      console.log(n);
+    } else if (what === "list") {
+      console.log([o[s as Key]]);
+    } else if (what === "write") {
+      o[s as Key] = 9;
+    } else if (what === "add") {
+      o[s as Key] += 5;
+    } else if (what === "update") {
+      o[s as Key]++;
+    } else {
+      const k = s as Key;
+      const keys: Key[] = [k];
+      console.log(keys);
+    }
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message);
+  }
+}
+
+for (const what of ["read", "list", "write", "add", "update", "keep"]) {
+  attempt(what, "b");
+  attempt(what, "zz");
+  attempt(what, "toString");
+}
+console.log(o);
+
+// The value is evaluated before the write fails.
+let calls = 0;
+const value = (): number => {
+  calls++;
+  return 1;
+};
+try {
+  o["zz" as string as Key] = value();
+} catch (e) {
+  console.log((e as Error).message, calls);
+}
+
+class Point {
+  x = 1;
+  y = 2;
+}
+
+const p = new Point();
+try {
+  p["z" as string as ("x" | "y")] = 5;
+} catch (e) {
+  console.log((e as Error).message, p.x, p.y);
+}
+const sizes: Record<"s" | "m", number> = { s: 1, m: 2 };
+try {
+  sizes["l" as string as ("s" | "m")] = 5;
+} catch (e) {
+  console.log((e as Error).message, sizes);
+}
+const one = { only: 1 };
+try {
+  one["x" as string as "only"] = 5;
+} catch (e) {
+  console.log((e as Error).message, one);
+}
+
+// Uncaught, in a callback that may not throw.
+console.log(["b", "zz"].sort((x, y) => Math.max(o[x as Key], 0) - Math.max(o[y as Key], 0)));

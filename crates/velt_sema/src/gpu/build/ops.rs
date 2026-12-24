@@ -178,6 +178,7 @@ impl Builder<'_, '_> {
             Expr::Var(v) => self.f.vars[v.0].ty,
             Expr::Elem(Array::Const(c), _) => self.program.consts[c.0].ty,
             Expr::Elem(Array::Buffer(b), _) => self.program.buffers[b],
+            Expr::Elem(Array::Local(v), _) => self.f.vars[v.0].ty,
             Expr::Len(_) => Ty::U32,
             Expr::Unary(_, x) => self.expr_ty(x),
             Expr::Binary(op, a, b) => match (op.compares(), self.expr_ty(a)) {
@@ -195,6 +196,7 @@ impl Builder<'_, '_> {
             Expr::Make(s, _) => Ty::Struct(*s),
             Expr::Field(_, s, k) => self.program.structs[s.0].fields[*k as usize].1,
             Expr::Select(xs) => self.expr_ty(&xs[1]),
+            Expr::Nth(xs) => number_of(self.expr_ty(&xs[0])),
             Expr::Builtin(f, xs) => match f {
                 Builtin::Equal | Builtin::Any | Builtin::All => Ty::Bool,
                 Builtin::Dot | Builtin::Length | Builtin::Distance => Ty::F32,
@@ -202,6 +204,7 @@ impl Builder<'_, '_> {
                 _ => self.expr_ty(&xs[0]),
             },
             Expr::Vec(n, _) => Ty::Vec(*n),
+            Expr::List(t, _) | Expr::Held(t, _) => *t,
             Expr::Mat(n, _) => Ty::Mat(*n),
             Expr::Column(x, _) => match self.expr_ty(x) {
                 Ty::Mat(n) => Ty::Vec(n),
@@ -213,6 +216,8 @@ impl Builder<'_, '_> {
             Expr::Texture(op, ..) => match op {
                 TextureOp::Sample | TextureOp::SampleLevel | TextureOp::Load => Ty::Vec(4),
                 TextureOp::Size => Ty::Ints(2),
+                TextureOp::Compare | TextureOp::LoadDepth => Ty::F32,
+                TextureOp::Layers | TextureOp::Samples => Ty::I32,
             },
             Expr::Part(x, _, n) => match (self.expr_ty(x), n) {
                 (Ty::Ints(_), 1) => Ty::I32,
@@ -252,5 +257,14 @@ impl Builder<'_, '_> {
             }
             _ => self.plain_binary(op, a, b, span),
         }
+    }
+}
+
+/// What the parts of a vector are.
+pub(super) fn number_of(ty: Ty) -> Ty {
+    match ty {
+        Ty::Ints(_) => Ty::I32,
+        Ty::Bools(_) => Ty::Bool,
+        _ => Ty::F32,
     }
 }
