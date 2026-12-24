@@ -8,8 +8,8 @@ use crate::hir::{Block, Expr, ExprKind, Lit, Pat, Stmt, StmtKind};
 
 pub(super) struct LoopFlow {
     label: Option<String>,
-    breaks: Flow,
-    conts: Flow,
+    pub(super) breaks: Flow,
+    pub(super) conts: Flow,
     /// `Moves::open` blocks when the loop body started: a jump leaves the ones after.
     depth: usize,
 }
@@ -102,6 +102,7 @@ impl Moves<'_> {
     fn loop_iter(&mut self, p: &LoopParts, head: Flow) -> (Flow, Flow) {
         let entries = head.as_ref().map_or(0, State::entries);
         crate::check_work::add_move_loop_state(entries as u64);
+        crate::check_work::add_move_pass();
         let mut s = head;
         if let Some(c) = p.cond {
             self.expr(c, &mut s);

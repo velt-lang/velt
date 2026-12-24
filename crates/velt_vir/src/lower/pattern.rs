@@ -8,8 +8,8 @@ use std::rc::Rc;
 use velt_sema::hir::{self, Lit, Pat, PatKind, TyId, TyKind, UseMode};
 
 use super::callee_stores::Stores;
+use super::instance_unions::VariantAt;
 use super::operand::proj;
-use super::types::VariantAt;
 use super::{cint, ice, FnLower};
 use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
 
@@ -109,10 +109,10 @@ impl FnLower<'_, '_> {
                 let ok = self.lit_eq(l, place, ty);
                 self.cond_jump(ok, fail);
             }
-            PatKind::Variant { variant, args, .. } => match self.variant_at(pat.ty, *variant, ty) {
-                VariantAt::Index(v) => self.test_variant(v, args, place, ty, fail),
-                VariantAt::Whole => self.test_pat(&args[0], place, ty, fail),
-            },
+            PatKind::Variant { variant, args, .. } => {
+                let at = self.variant_at(pat.ty, *variant, ty);
+                self.test_variant_at(at, args, place, ty, fail)
+            }
             PatKind::Adt { fields } => {
                 for (i, p) in fields {
                     let fty = self.cx.adt_field_tys(ty)[*i as usize];
@@ -158,6 +158,45 @@ impl FnLower<'_, '_> {
                 self.test_pat(p, &payload, inner, fail);
             }
         }
+    }
+
+    /// Tests that the union at `place` holds the variant at `at`, and its payload against `args`.
+    pub(super) fn test_variant_at(
+        &mut self,
+        at: VariantAt,
+        args: &[Pat],
+        place: &Place,
+        ty: TyId,
+        fail: BlockId,
+    ) {
+        match at {
+            VariantAt::Index(v) => self.test_variant(v, args, place, ty, fail),
+            VariantAt::Whole => {
+                if let [p] = args {
+                    self.test_pat(p, place, ty, fail)
+                }
+            }
+            VariantAt::Nothing => {
+                let some = self.option_present(place, ty);
+                let next = self.new_block();
+                self.branch(some, fail, next);
+                self.switch_to(next);
+            }
+            VariantAt::Present(i) => {
+                let some = self.option_present(place, ty);
+                self.cond_jump(some, fail);
+                let (payload, inner) = self.present_part(place, ty);
+                self.test_variant_at(VariantAt::in_payload(i), args, &payload, inner, fail);
+            }
+        }
+    }
+
+    /// The payload of the option `ty` at `place`, and its type.
+    pub(super) fn present_part(&mut self, place: &Place, ty: TyId) -> (Place, TyId) {
+        let TyKind::Option(inner, _) = self.cx.kind(ty) else {
+            ice("the payload of a non-option type")
+        };
+        (self.some_payload(place, ty), inner)
     }
 
     fn test_or(&mut self, alts: &[Pat], place: &Place, ty: TyId, fail: BlockId) {
@@ -278,15 +317,10 @@ impl FnLower<'_, '_> {
                 }
                 self.bind_local(*id, moving && register, moving, place)
             }
-            PatKind::Variant { variant, args, .. } => match self.variant_at(pat.ty, *variant, ty) {
-                VariantAt::Index(v) => {
-                    for (k, p) in args.iter().enumerate() {
-                        let (sp, st) = self.variant_part(place, ty, v, k);
-                        self.bind_pat(p, &sp, st, register);
-                    }
-                }
-                VariantAt::Whole => self.bind_pat(&args[0], place, ty, register),
-            },
+            PatKind::Variant { variant, args, .. } => {
+                let at = self.variant_at(pat.ty, *variant, ty);
+                self.bind_variant(at, args, place, ty, register)
+            }
             PatKind::Adt { fields } => {
                 for (i, p) in fields {
                     let fty = self.cx.adt_field_tys(ty)[*i as usize];
@@ -564,6 +598,35 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Bind the payload of the union at `place`, which holds the variant at `at`.
+    fn bind_variant(
+        &mut self,
+        at: VariantAt,
+        args: &[Pat],
+        place: &Place,
+        ty: TyId,
+        register: bool,
+    ) {
+        match at {
+            VariantAt::Index(v) => {
+                for (k, p) in args.iter().enumerate() {
+                    let (sp, st) = self.variant_part(place, ty, v, k);
+                    self.bind_pat(p, &sp, st, register);
+                }
+            }
+            VariantAt::Whole => self.bind_pat(&args[0], place, ty, register),
+            VariantAt::Nothing => {
+                // A `void` has no place to read.
+                let nothing = self.sub(args[0].ty);
+                self.bind_pat(&args[0], place, nothing, register)
+            }
+            VariantAt::Present(i) => {
+                let (payload, inner) = self.present_part(place, ty);
+                self.bind_variant(VariantAt::in_payload(i), args, &payload, inner, register)
+            }
+        }
+    }
+
     /// Drop the parts of the owned value at `place` that `pat` did not move out.
     pub(super) fn drop_rest(&mut self, place: Place, ty: TyId, pat: &Pat) {
         // Bindings out of a counted value are shares (`bind_pat`): it is released whole.
@@ -582,6 +645,17 @@ impl FnLower<'_, '_> {
                     }
                 }
                 VariantAt::Whole => self.drop_rest(place, ty, &args[0]),
+                VariantAt::Nothing => {}
+                VariantAt::Present(i) => {
+                    let (payload, inner) = self.present_part(&place, ty);
+                    match i {
+                        Some(v) => {
+                            let (sp, st) = self.variant_part(&payload, inner, v, 0);
+                            self.drop_rest(sp, st, &args[0]);
+                        }
+                        None => self.drop_rest(payload, inner, &args[0]),
+                    }
+                }
             },
             PatKind::Adt { fields } => self.drop_rest_fields(place, ty, fields),
             PatKind::Tuple(ps) => {
