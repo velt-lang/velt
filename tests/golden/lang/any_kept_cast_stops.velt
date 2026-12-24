@@ -1,0 +1,10 @@
+// So does one a cast's view has cut before, once the same array is written through `any`: the two
+// are one value (#5849).
+const o: { g: i32[][] } = { g: [] };
+const a: any = o;
+const list: any = [[2.5, 7]];
+const cut = list as i32[][];
+console.log(cut[0][0]);
+a.g = list;
+console.log(o.g === cut, o.g[0][1]);
+console.log(o.g[0][0]);

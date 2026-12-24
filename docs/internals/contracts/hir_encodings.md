@@ -84,6 +84,10 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   function in its `wraps`, or as itself when that is only known at run time). A declared function's
   `name` comes from its qualified name, a literal's from `ast::Module::fn_names`. `console.log` of
   one through `any` writes that name.
+- `Program::arrow_defaults` (additive): `(arrow's span, parameter, function)` for each default an
+  arrow's typed callers place (`(x: number, k = 2) => …`), the function giving it. A call through
+  `any` that lacks the argument, or passes `undefined`, finds it by the code of the function value
+  (velt_vir `fn_shapes.rs`, `Glue::ArrowDefault`).
 - Errors: see "Errors" below.
 - `x ?? d`, `a?.b`, `if (x != null)` narrowing are desugared by sema into `Match` with
   `PatKind::Some/None`; narrowed uses read the payload via `ExprKind::UnwrapSome`.
@@ -1007,7 +1011,14 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   a record view of an object an `any` holds (`RecordViewSet`), reaches a freezable type's object
   through its write glue, which tests the mark too: the field is left as it was and the write's
   call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
-  freezable too).
+  freezable too). An `AnySet` of type `bool` (std's `anyTrySet`, the write `Reflect.set` makes) is
+  `false` there instead. A key with only a getter refuses a write the same way (#6177). Of type `string`
+  it is the message. The test before a typed write is
+  `IsFrozen(o, true)`: `false` for a proxy with a `set` trap, which the write then runs. A trap may not
+  answer `true` for another value of a key a frozen target has: Node's `TypeError` too. The code for
+  refusals is in a program whose own code freezes objects or has a key with only a getter
+  (`Construct::Refusals`). A write through a proxy that such a target refuses, or a `set` trap, throws
+  the message std's `proxySetRefused` gives.
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
   `Intrinsic::IsFrozen(value)` (additive, tag 231; `(borrow T) -> bool`, `T` an object type):
@@ -2203,7 +2214,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   bytes, and has elements; an empty one has bit 0 of its address cleared where it is made, and an
   owned one, `addressArrayOwned`, has a capacity). A view first
   syncs the mirror as far as the access needs (`arrayViewSyncAt` for an `Index` or a `for...of`
-  step, `arrayViewSyncLen` before a `push` / `pop` / `truncate`, `arrayViewSync` for the rest: an
+  step, `arrayViewSyncSet` before a store over an element, which reads none, `arrayViewSyncLen`
+  before a `push` / `pop` / `truncate`, `arrayViewSync` for the rest: an
   element still `===` the original's is kept, others are converted again; elements are converted in
   order as first reached) and the access runs on the mirror; `ArrayLen` is the original's length
   (`arrayViewLen`). A loop with such tests runs as a copy without the view side

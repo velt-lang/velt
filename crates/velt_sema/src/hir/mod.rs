@@ -338,13 +338,13 @@ pub struct Program {
     /// word, a nullable reference to std's `ExtraKeys` (std/lang/hooks/extra_keys.velt), which
     /// a conversion fills with the source's other keys and the `any` slots read. Additive.
     pub extra_keys: Vec<DefId>,
-    /// The object and record types the program holds as `any`, which objects of those types may be
-    /// converted from; empty when `extra_keys` is.
+    /// The object and record types held as `any`, which objects of those types may come from.
     pub extra_sources: Vec<TyId>,
-    /// The members of the program's own types that matter where an object keeps its source's
-    /// keys (velt_vir `extra_members.rs`): each accessor, with how it uses `this`, and each
-    /// method that does. Sorted; empty when `extra_keys` is.
+    /// The members of the program's own types that matter where an object keeps its source's keys
+    /// (velt_vir `extra_members.rs`): the accessors, and the methods using `this`. Sorted.
     pub source_members: Vec<(DefId, ThisUse)>,
+    /// The key names of members, each with the symbol constant naming it (with `record_fills`).
+    pub symbol_members: Vec<(String, DefId)>,
     /// The impls of `extend … implements I` blocks (by index into `impls`) with the bounds on
     /// their type parameters: such an impl fits a type only where they hold, and a type without
     /// an impl of its own (or a base class's) gets the most specific that fits (A over B when
@@ -397,12 +397,12 @@ pub struct Program {
     /// (`Intrinsic::KeysInOrder`, `console.log`), as JavaScript lists an object's keys in the
     /// order they were added (#1593). Additive.
     pub key_orders: Vec<(DefId, Vec<u32>)>,
-    /// The object literals of struct and object types that write their keys in an order other
-    /// than their declaration's or leave one out: `(the literal's span, field indices in written
-    /// order)`, sorted.
-    /// A literal of a type whose objects each carry their own key order (velt_sema `key_order`)
-    /// stores the order it writes (#1593). Additive.
+    /// The object literals that write their keys out of declaration order or leave one out:
+    /// `(span, field indices in written order)`, sorted. One of a type whose objects carry their
+    /// own key order (velt_sema `key_order`) stores the order it writes (#1593). Additive.
     pub literal_orders: Vec<(Span, Vec<u32>)>,
+    /// `(arrow's span, parameter, function giving its default)`, sorted (`any_defaults::arrows`).
+    pub arrow_defaults: Vec<(Span, u32, DefId)>,
 }
 
 impl Program {

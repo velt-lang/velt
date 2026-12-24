@@ -110,9 +110,9 @@ impl FnCx<'_, '_> {
         // A union is named for the callback alone (`TyEnv::locals`).
         let b_name = match self.cx.dynamic(b) {
             Some(crate::any::Dynamic::Any) => "any",
-            Some(_) => "unknown",
+            Some(crate::any::Dynamic::Unknown) => "unknown",
             None if to_void => "void",
-            None => VALUE_NAME,
+            _ => VALUE_NAME,
         };
         let b_ty = ast::TypeExpr {
             kind: ast::TypeExprKind::Named {

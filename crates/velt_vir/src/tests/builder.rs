@@ -543,6 +543,7 @@ impl PB {
             weak_crossed: Default::default(),
             key_orders: Default::default(),
             literal_orders: Default::default(),
+            arrow_defaults: Default::default(),
             glue_bodies: Default::default(),
             null_proto_records: false,
             void_members_kept: false,
@@ -588,6 +589,7 @@ impl PB {
             extra_keys: Default::default(),
             extra_sources: Default::default(),
             source_members: Default::default(),
+            symbol_members: Default::default(),
         }
     }
 }
