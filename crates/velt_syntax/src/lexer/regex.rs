@@ -19,7 +19,7 @@ impl Lexer<'_> {
         // `x! / 2`: a `!` after an operand is the non-null assertion, which ends one too.
         match (before.last(), self.toks.get(before.len())) {
             (Some(prev), Some(bang)) if self.asserts_non_null(before, prev, bang) => false,
-            _ => expects_operand(self.toks.last()),
+            _ => expects_operand(&self.toks),
         }
     }
 
@@ -27,7 +27,7 @@ impl Lexer<'_> {
     /// line of the operand it is about, where the operator `!` starts one of its own:
     /// `if (x) !/re/.test(s) || f();`, `} !/re/.test(s);`.
     fn asserts_non_null(&self, before: &[Token], prev: &Token, bang: &Token) -> bool {
-        if expects_operand(Some(prev)) || prev.kind == Tok::RBrace {
+        if expects_operand(before) || prev.kind == Tok::RBrace {
             return false;
         }
         let between = &self.text[prev.hi as usize..bang.lo as usize];
@@ -96,7 +96,7 @@ fn closes_statement_head(toks: &[Token]) -> bool {
         if depth == 0 {
             let kind = |back: usize| Some(toks.get(i.checked_sub(back)?)?.kind);
             return match kind(1) {
-                Some(Tok::Kw(Kw::If | Kw::While | Kw::For)) => kind(2) != Some(Tok::Dot),
+                Some(Tok::Kw(Kw::If | Kw::While | Kw::For)) => !is_member(&toks[..i]),
                 Some(Tok::Kw(Kw::Await)) => kind(2) == Some(Tok::Kw(Kw::For)),
                 _ => false,
             };
@@ -105,13 +105,21 @@ fn closes_statement_head(toks: &[Token]) -> bool {
     false
 }
 
-/// Does an operand follow the token `prev`: is it an operator, an opening bracket, a keyword?
-fn expects_operand(prev: Option<&Token>) -> bool {
-    let Some(prev) = prev else {
+/// Is the last token of `toks` a member's name (`o.for`, `o?.of`)?
+fn is_member(toks: &[Token]) -> bool {
+    let before = toks.len().checked_sub(2).and_then(|i| toks.get(i));
+    before.is_some_and(|t| matches!(t.kind, Tok::Dot | Tok::QuestionDot))
+}
+
+/// Does an operand follow the last token of `toks`: is it an operator, an opening bracket, a
+/// keyword?
+fn expects_operand(toks: &[Token]) -> bool {
+    let [before @ .., prev] = toks else {
         return true;
     };
     match prev.kind {
         Tok::Ident
+        | Tok::PrivateName
         | Tok::Int(_)
         | Tok::Float(_)
         | Tok::Str(_)
@@ -124,8 +132,21 @@ fn expects_operand(prev: Option<&Token>) -> bool {
         | Tok::JsxGt
         | Tok::JsxSlashGt
         | Tok::Template(_, TplPart::NoSub | TplPart::Tail) => false,
+        Tok::Kw(_) if is_member(toks) => false,
+        Tok::Kw(Kw::This | Kw::True | Kw::False | Kw::Null) => false,
+        // Reserved words of JavaScript: no variable has these names.
+        Tok::Kw(Kw::Case | Kw::In | Kw::Default) => true,
+        // `for (const x of /a/.exec(s) ?? [])`: after the binding; a variable `of` has no operand
+        // before it.
+        Tok::Kw(Kw::Of) => {
+            // `for (const of of /a/…)`: of a run, every other one is the keyword.
+            let names = |t: &&Token| t.kind == Tok::Kw(Kw::Of);
+            let run = before.iter().rev().take_while(names).count();
+            let (bound, _) = before.split_at(before.len() - run);
+            (run % 2 == 0) != expects_operand(bound)
+        }
         // A contextual keyword may be a variable (`from / 2`).
-        Tok::Kw(k) => !k.is_soft() && !matches!(k, Kw::This | Kw::True | Kw::False | Kw::Null),
+        Tok::Kw(k) => !k.is_soft(),
         _ => true,
     }
 }

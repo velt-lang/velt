@@ -33,6 +33,19 @@ fn slash_after_an_operand_is_division() {
         "f(g(1), (2)) ! / 2 / 2",
         "o.if(a)! / 2 / 2",
         "this! / 2 / 2",
+        "g?.if(8)! / 2 / 2",
+        "g.while(8)! / 2 / 2",
+        "this.#p / 2 / 2",
+        "this.#p! / 2 / 2",
+        "o.for / 2 / 2",
+        "o.for! / 2 / 2",
+        "o?.in / 2 / 2",
+        "o.case! / 2 / 2",
+        "of / 2 / 2",
+        "of! / 2 / 2",
+        "a + of / 2 / 2",
+        "from! / 2 / 2",
+        "type / 2 / 2",
     ] {
         let e = expr(src);
         assert!(!sx(&e).contains("new"), "{src}: {}", sx(&e));
@@ -62,6 +75,14 @@ fn slash_after_not_that_starts_a_statement_is_a_regex() {
         "for (const a of b) !/b/.test(s) || f();",
         "if (a) { f(); } !/b/.test(s) || f();",
         "a\n!/b/.test(s) || f();",
+        "switch (true) { case !/b/.test(s): f(); }",
+        "switch (s) { case /b/.source: f(); }",
+        "for (const c of !/b/.test(s) ? x : y) f();",
+        "for (const c of /b/.exec(s) ?? []) f();",
+        "for (const of of /b/.exec(s) ?? []) f();",
+        "for (const [a, b] of /b/.exec(s) ?? []) f();",
+        "for (const { a } of !/b/.test(s) ? x : y) f();",
+        "a in /b/;",
     ] {
         let shown = format!("{:?}", parse_ok(&format!("function main() {{ {src} }}")));
         assert!(shown.contains("RegExp"), "{src}");

@@ -4,6 +4,17 @@ class Size {
   width?: number = 8;
 }
 
+class Scale {
+  #by = 8;
+  for: number | null = 12;
+  parts(): number[] {
+    return [this.#by / 2 / 2, this.#by! / 2 / 2, this.for! / 2 / 3];
+  }
+  if(n: number): number | null {
+    return n;
+  }
+}
+
 function main(): void {
   const m = new Map([["k", 8]]);
   console.log(m.get("k")! / 4, 6 / 2);
@@ -13,6 +24,26 @@ function main(): void {
   const half = s.width! / 2; // a / b
   console.log(half, "a/b".split("/")[0]! + "/");
   const text = "abc";
-  if (text) !/b/.test(text) || console.log("has b");
+  const scale: Scale | undefined = new Scale();
+  console.log(scale.parts(), scale?.if(8)! / 2 / 2);
+  switch (true) {
+    case !/b/.test(text):
+      console.log("no b");
+      break;
+    case /c/.test(text):
+      console.log("has c");
+      break;
+  }
+  for (const c of !/q/.test(text) ? ["x"] : ["y"]) {
+    console.log(c);
+  }
+  for (const c of /b(c)/.source.split("(")) {
+    console.log(c);
+  }
+  const of: number | null = 12;
+  console.log(of! / 2 / 2, of / 2 / 3);
+  if (text) {
+    !/b/.test(text) || console.log("has b");
+  }
   console.log(!/x/.test(text), !!/b/.test(text), text! && !/c/.test(text));
 }
