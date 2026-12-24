@@ -375,7 +375,6 @@ impl FnCx<'_, '_> {
                 // Refused only for what typed proxies' traps throw: inside an adapter whose
                 // trap errors end the process as uncaught (`proxy_trap_adapt`).
                 if let Some(err) = self.trap_errors_only(h.ty, exp) {
-                    self.sort_cmp_throws(h.span, err);
                     return self.adapt_trap_uncaught(h, exp, err);
                 }
                 self.proxy_fn_refused(&h);
