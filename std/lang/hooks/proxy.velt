@@ -24,7 +24,7 @@ import { askSymbol, sourceOf } from "velt/lang/hooks/extra_source";
 import { deleteOrThrow } from "velt/lang/hooks/proxy_delete";
 import { spreadProxy, spreadRecordSymbols, spreadSource } from "velt/lang/hooks/proxy_spread_any";
 import { arrayIndex } from "velt/lang/hooks/record";
-import { noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import { noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
 import {
   PROXY_DELETE,
   PROXY_GET,
@@ -49,24 +49,18 @@ import {
 
 /**
  * `{ ...o }` of an `any` `o` into `r`: a proxy's enumerable own entries, else `spreadAny`, and the
- * symbol keys of a record. Those of another object are members: that object is the result, for
- * `spreadAnySym` (`undefined` for any other value).
+ * symbol keys of a record. Those of another object are members, which the compiler asks for
+ * (`spreadAnySym`).
  */
-export function spreadAnyProxy(r: Record<string, any>, o: any): any {
-  const recv: any = o;
+export function spreadAnyProxy(r: Record<string, any>, o: any): void {
   if (o instanceof Proxy) {
-    spreadProxy(r, o, recv);
-    return undefined;
+    spreadProxy(r, o, share(o as any));
+    return;
   }
   spreadAny(r, o);
   if (o instanceof Record) {
-    spreadRecordSymbols(r, recv);
-    return undefined;
+    spreadRecordSymbols(r, o as any);
   }
-  if (o === null || typeof o !== "object") {
-    return undefined;
-  }
-  return o;
 }
 
 /** The part of `{ ...o }` into `r` that is the symbol keys of the record `o` was converted from. */
@@ -78,7 +72,7 @@ export function spreadAnySource(r: Record<string, any>, o: any): void {
 
 /**
  * The part of `{ ...o }` of an `any` `o` into `r` that is the symbol constant `key`, which names the
- * member `name` of some object type of the program; `o` is what `spreadAnyProxy` gave.
+ * member `name` of some object type of the program: a field of `o`, or a key it keeps.
  */
 export function spreadAnySym(r: Record<string, any>, o: any, name: string, key: symbol): void {
   askSymbol(key);
