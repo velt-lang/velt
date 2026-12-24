@@ -45,8 +45,24 @@ describe("publishing and adding", () => {
 
     // What can't be added leaves the manifest as it was.
     expect(await s.fails("app", ["add", "nope"])).toContain("not in the registry");
+    expect(await s.fails("app", ["add", "velt/fs"])).toContain("is part of the standard library");
     expect(await s.fails("app", ["add", "mylib@^2"])).toContain("no version of `mylib` matches");
     expect(s.read("app/package.velt")).toBe(manifest);
+  });
+
+  it("is undone by velt remove", async () => {
+    const s = await Sandbox.make();
+    await library(s, "util", "0.1.0");
+    await s.ok("", ["new", "app"]);
+    const manifest = s.read("app/package.velt");
+    await s.ok("app", ["add", "util", "--path", "../util"]);
+    expect(await s.ok("app", ["remove", "util"])).toContain("Removed `util`");
+    expect(s.read("app/velt.lock.json")).not.toContain("util");
+    expect(s.read("app/package.velt").replace(", dependencies: {}", "")).toBe(manifest);
+    expect(await s.fails("app", ["remove", "util"])).toContain(
+      "`util` is not in the `dependencies` of package.velt, which has none",
+    );
+    expect(await s.fails("app", ["remove"])).toContain("`velt remove` takes one package");
   });
 
   it("takes the latest version, and a directory", async () => {
