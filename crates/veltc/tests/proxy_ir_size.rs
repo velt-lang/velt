@@ -353,13 +353,6 @@ fn hole_records_whenever_an_algorithm_can_run() {
 }
 
 #[test]
-fn getter_reads_only_with_a_brand_getter() {
-    assert!(!release_ir(READ).contains("classGetterValue"));
-    let brand = include_str!("../../../tests/golden/lang/proxy_getter_receiver.velt");
-    assert!(release_ir(brand).contains("classGetterValue"));
-}
-
-#[test]
 fn a_member_only_when_its_name_is_called() {
     // Debug IR: nothing is inlined, so a function that is compiled has its own definition.
     let class = "class C {\n  usedOne(): number {\n    return 1;\n  }\n  otherOne(): number {\n    return 2;\n  }\n}\nconst c: any = new C();\nconsole.log(c.usedOne());\n";

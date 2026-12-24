@@ -235,6 +235,7 @@ mod lit;
 mod literal_iface;
 mod literal_keys;
 mod literal_reserved_keys;
+mod literal_receiver;
 mod literal_this;
 mod literal_this_result;
 mod species;

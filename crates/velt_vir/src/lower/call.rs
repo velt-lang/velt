@@ -169,6 +169,10 @@ impl FnLower<'_, '_> {
         if f.self_ty.is_some() && !args.is_empty() && pre.is_empty() && !sup {
             let rty = self.sub(args[0].ty);
             if self.cx.is_class(rty) && self.cx.proxiable(rty) {
+                if let Some(name) = self.accessor_name(def, args.len()) {
+                    let ret = self.cx.subst(ret, &targs);
+                    return self.proxy_accessor_call((def, targs), args, (&name, ret));
+                }
                 self.proxy_recv = Some((def, targs.clone()));
             }
         }

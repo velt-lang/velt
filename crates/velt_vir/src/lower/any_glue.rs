@@ -354,6 +354,7 @@ impl FnLower<'_, '_> {
                 }
                 self.switch_to(next);
             }
+            self.accessor_keys((data, key), &outp, (ty, d));
             // `Array.prototype`'s methods (any_array_proto.rs).
             self.array_prototype_member(data, key, &outp, ty);
             // A key its type lacks, a property `defineProperty` added (extra_keys.rs).

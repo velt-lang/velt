@@ -12,11 +12,9 @@ import {
   PROXY_DEFINES,
   PROXY_DELETE_PROPERTY,
   PROXY_GET,
-  PROXY_GET_GETTER,
   PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
   PROXY_HAS,
   PROXY_OWN_KEYS,
-  PROXY_READS_GETTER,
   PROXY_RECEIVE,
   PROXY_SET,
   RECORD_DESCRIPTOR,
@@ -30,39 +28,30 @@ import { PropertyDescriptor, proxyCompatible } from "velt/lang/proxy/descriptor"
 import {
   arrayElement,
   arrayHole,
-  classGetterValue,
   plainKey,
-  proxyGetterReceiverUnsupported,
   proxyIndex,
   proxyKey,
-  proxyReceiverUnsupported,
   reflectTarget,
 } from "velt/lang/proxy/keys";
+import { getterOf, hasAccessors, setterOf } from "velt/lang/proxy/receiver";
 import { Proxy } from "velt/lang/proxy";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
 /** JavaScript's `Reflect`: the operations on objects as functions. */
 export class Reflect {
-  /** `target[key]`, with `receiver` (default: `target`) as the receiver a proxy target sees. */
+  /** `target[key]`, with `receiver` (default: `target`) as a getter's `this` and the receiver a proxy sees. */
   static get(target: any, key: any, receiver?: any): any {
     if (receiver != null) {
       if (target instanceof Proxy) {
         return target[PROXY_GET](key, receiver);
       }
-      if (receiver instanceof Proxy) {
-        // Only `brandGetterRead` (`[PROXY_GET_GETTER]`) marks such a read.
-        if (stdUsed("brandGetter") && receiver[PROXY_READS_GETTER](key)) {
-          // A brand's getter read (`Proxy[PROXY_GET_GETTER]`) forwarded with its receiver.
-          const value = Reflect.get(target, key);
-          if (classGetterValue(target, key, value)) {
-            // Node runs the getter with `this` = the receiver (the proxy): not supported yet.
-            proxyGetterReceiverUnsupported(key);
-          }
-          return value;
+      if (receiver !== target && !Array.isArray(target) && hasAccessors(target)) {
+        // A getter runs with `this` = the receiver; any other property is the target's.
+        const getter = getterOf(target, key);
+        if (getter !== undefined) {
+          return getter(receiver);
         }
-      } else if (receiver !== target) {
-        proxyReceiverUnsupported("get");
       }
     }
     // An array element named by its string (`"1"`), as a trap passes it on.
@@ -109,6 +98,16 @@ export class Reflect {
       const self: any = target;
       return target[PROXY_SET](key, value, receiver != null ? receiver : self);
     }
+    if (receiver != null && receiver !== target && !Array.isArray(target) && hasAccessors(target)) {
+      const setter = setterOf(target, key);
+      if (setter !== undefined) {
+        setter(receiver, value);
+        return true;
+      }
+      if (getterOf(target, key) !== undefined) {
+        return false;
+      }
+    }
     if (receiver != null) {
       if (receiver instanceof Proxy) {
         // JavaScript's OrdinarySet: the property is defined on a proxy receiver, whose traps
@@ -117,7 +116,13 @@ export class Reflect {
           return receiver[PROXY_RECEIVE](key, value);
         }
       } else if (receiver !== target) {
-        proxyReceiverUnsupported("set");
+        // The property is written on the receiver, unless that has it as an accessor of its own.
+        if (hasAccessors(receiver)) {
+          if (setterOf(receiver, key) !== undefined || getterOf(receiver, key) !== undefined) {
+            return false;
+          }
+        }
+        return Reflect.set(receiver, key, value);
       }
     }
     if (Array.isArray(target) && (typeof key === "string" || typeof key === "number")) {

@@ -1,0 +1,24 @@
+// velt/lang/proxy (internal): the accessors of an object run on another one, the receiver of
+// `Reflect.get(target, key, receiver)` and `Reflect.set` (velt_vir `lower/any_receiver.rs`).
+
+import { noteStdUse } from "velt/lang/intrinsics";
+import { plainKey } from "velt/lang/proxy/keys";
+
+/** Has `target` accessors? Asked first: it makes no string, as the others do. */
+export function hasAccessors(target: any): boolean {
+  noteStdUse("receiver");
+  return target["￿accessors"] !== undefined;
+}
+
+/**
+ * The getter of `target`'s property `key` as a function of its `this`; `undefined` where the
+ * property has none.
+ */
+export function getterOf(target: any, key: any): any {
+  return target[`￿get ${String(plainKey(key))}`];
+}
+
+/** The setter of `target`'s property `key`, as `getterOf`: a function of its `this` and the value. */
+export function setterOf(target: any, key: any): any {
+  return target[`￿set ${String(plainKey(key))}`];
+}
