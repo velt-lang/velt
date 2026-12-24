@@ -224,6 +224,7 @@ mod literal_union_compare;
 mod logical_stmt;
 mod logical_write;
 mod matching;
+mod math_f32;
 mod math_minmax;
 mod maybe_undefined;
 pub(crate) mod member;
@@ -451,6 +452,8 @@ impl FnCx<'_, '_> {
         let h = self.with_lets(temps, h);
         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
         let h = self.hand_back_want(h, want);
+        // An `f32` that the body joins with a number (`number_reads`).
+        let h = self.read_as_number(h, e.span);
         // An integer from the standard library is a number in user code (`numbers`).
         let h = self.std_number(h);
         // An `any | null` (a generic `T | undefined` with `T = any`: `Map.get`, `find`, an
