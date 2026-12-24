@@ -706,7 +706,11 @@ impl FnCx<'_, '_> {
                 more,
                 optional,
             } => match more.is_empty() {
-                true => self.index_expr(object, index, *optional, exp, want, span),
+                true => {
+                    let h = self.index_expr(object, index, *optional, exp, want, span);
+                    self.note_keyed_read(object, index, &h);
+                    h
+                }
                 false => self.multi_index_expr(object, index, more, *optional, span),
             },
             A::Arrow { .. } => self.closure(e, exp, true),
