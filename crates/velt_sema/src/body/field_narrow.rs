@@ -25,6 +25,12 @@ pub(crate) struct FieldToken {
     pub(super) root: LocalId,
     pub(super) path: Vec<String>,
     pub(super) token: LocalId,
+    /// The union whose members its `Members` facts count, once a test made one. A property that
+    /// members of a union have with other types (`r.v`) is of another union in each branch that
+    /// narrows `r`: such a test gets a token of its own (`members_token`).
+    pub(super) of: Option<TyId>,
+    /// The path's type as the last such test found it, with its nothings.
+    pub(super) ty: Option<TyId>,
 }
 
 /// Is there an assertion on path `e` (`x!`, `x[0]!.a`)?
@@ -54,7 +60,13 @@ impl FnCx<'_, '_> {
                 let unit = self.cx.ty.unit;
                 let token =
                     self.new_local("<narrowed field>", unit, false, e.span, LocalKind::Temp);
-                self.f.field_tokens.push(FieldToken { root, path, token });
+                self.f.field_tokens.push(FieldToken {
+                    root,
+                    path,
+                    token,
+                    of: None,
+                    ty: None,
+                });
                 token
             }
         };
@@ -93,7 +105,13 @@ impl FnCx<'_, '_> {
                 let unit = self.cx.ty.unit;
                 let token =
                     self.new_local("<narrowed field>", unit, false, prop.span, LocalKind::Temp);
-                self.f.field_tokens.push(FieldToken { root, path, token });
+                self.f.field_tokens.push(FieldToken {
+                    root,
+                    path,
+                    token,
+                    of: None,
+                    ty: None,
+                });
                 token
             }
         };
@@ -130,7 +148,8 @@ impl FnCx<'_, '_> {
         let Some((root, path)) = self.member_path(object, prop, false) else {
             return h;
         };
-        let Some(t) = self.find_token(root, &path) else {
+        let core = payload.unwrap_or(h.ty);
+        let Some(t) = self.token_of(root, &path, core) else {
             return h;
         };
         // A test the path's `weak` field kept from narrowing it: an error at this read gets the
@@ -144,7 +163,7 @@ impl FnCx<'_, '_> {
         let local_path = self.token_global_ty(root).is_none()
             && !path.iter().any(|p| p.starts_with('\0'))
             && !self.cast_narrowed(t);
-        let allowed = self.allowed_members(t);
+        let allowed = self.allowed_of(t, core);
         let member = match (&union, allowed.as_deref()) {
             (Some(ms), Some(&[v])) => Some((v, ms[v as usize])),
             _ => None,
@@ -165,14 +184,39 @@ impl FnCx<'_, '_> {
         let span = h.span;
         // A read that does not need the payload (`console.log(o.f)`, a test operand) reads the
         // field as it is: a call may have cleared it (`checked_copies`).
+        // Where no type is expected, a path that a `switch` narrowed is the member only if the
+        // program needs that (`asked_guards`): `const s = o.shape; s.r`, `{ ...o.shape }`. Nor is
+        // one while a type parameter is open (`id(o.shape)`): the argument tells it.
+        let soft = !local_path && self.f.asserted_paths.contains(&t);
+        let open = |e: TyId| self.cx.ty.core(e).unwrap_or(e) == self.cx.ty.error;
+        let exp = exp.filter(|&e| !soft || !open(e));
+        let asked = exp.is_none()
+            && soft
+            && self.raw_read != Some(span)
+            && !self.as_is_spans.contains(&span)
+            && !test
+            && self.cx.note_guard_call(span, None);
         let raw = self.raw_read == Some(span)
-            || (self.is_narrowed(t) && !self.needs_payload(span, exp, want, local_path, h.ty));
+            || (self.is_narrowed(t)
+                && !asked
+                && !self.needs_payload(span, exp, want, local_path, h.ty));
         if payload.is_some() && raw {
+            return h;
+        }
+        // The same for a path narrowed to several members by a `switch` (or tested through `x!`):
+        // what is there may be another by now, which is the value where any will do.
+        if some.is_some()
+            && member.is_none()
+            && soft
+            && !asked
+            && !self.needs_payload(span, exp, want, local_path, h.ty)
+        {
             return h;
         }
         // A `typeof` narrowing to one member is not needed where the field fits as it is.
         if payload.is_none()
             && member.is_some()
+            && !asked
             && !self.needs_payload(span, exp, want, local_path, h.ty)
         {
             return h;
@@ -259,53 +303,6 @@ impl FnCx<'_, '_> {
             return self.mk(crate::hir::ExprKind::Block(block), ty, span);
         }
         self.empty_element(h)
-    }
-
-    /// The `U | null` (or `| undefined`) field read `h` that a test narrowed to the members
-    /// `vs` of `U` (`ms`), but not past its nothing: as the union of those members, with it.
-    fn narrowed_option_read(
-        &mut self,
-        h: hir::Expr,
-        ms: &[TyId],
-        vs: Vec<u32>,
-        span: Span,
-    ) -> hir::Expr {
-        let sub: Vec<TyId> = vs.iter().map(|v| ms[*v as usize]).collect();
-        let (Some(n), false) = (self.cx.ty.nothing_of(h.ty), sub.is_empty()) else {
-            return h;
-        };
-        let core = match sub.as_slice() {
-            [one] => *one,
-            _ => self.cx.union_of(&sub, false, span),
-        };
-        let target = self.cx.ty.option_of(core, n);
-        let outer = std::mem::replace(&mut self.field_retag, true);
-        let r = self.option_to_option_narrowed(h, target, Some(vs));
-        self.field_retag = outer;
-        r.unwrap_or_else(|h| h)
-    }
-
-    /// The union field read `h` that a test narrowed to its members `vs` (of `ms`, two or
-    /// more): as the union of those members.
-    fn narrowed_union_read(
-        &mut self,
-        h: hir::Expr,
-        ms: &[TyId],
-        vs: Vec<u32>,
-        span: Span,
-    ) -> hir::Expr {
-        let sub: Vec<TyId> = vs.iter().map(|v| ms[*v as usize]).collect();
-        if sub.len() < 2 {
-            return h;
-        }
-        let target = self.cx.union_of(&sub, false, span);
-        if self.cx.union_def(target).is_none() {
-            return h;
-        }
-        let outer = std::mem::replace(&mut self.field_retag, true);
-        let r = self.retag_live(h, target, Some(vs));
-        self.field_retag = outer;
-        r.unwrap_or_else(|h| h)
     }
 
     /// `h`, the value of `object.prop`, as the subclass an `instanceof` test narrowed it to.
@@ -488,7 +485,7 @@ impl FnCx<'_, '_> {
             return view;
         }
         if let Some(members) = self.cx.union_members(t) {
-            match self.allowed_members(l).as_deref() {
+            match self.allowed_of(l, t).as_deref() {
                 Some([v]) => t = members[*v as usize],
                 _ => return t,
             }
@@ -568,7 +565,8 @@ impl FnCx<'_, '_> {
         let mut t = self.narrowed_local_ty(root);
         for k in 0..path.len() {
             if k > 0 {
-                if let Some(token) = self.find_token(root, &path[..k]) {
+                let core = self.cx.ty.core(t).unwrap_or(t);
+                if let Some(token) = self.token_of(root, &path[..k], core) {
                     t = self.narrowed_as(token, t);
                 }
             }
@@ -576,9 +574,19 @@ impl FnCx<'_, '_> {
             // Through a nullable step (`typeof c?.headers`, tested as `c.headers` where `c` is
             // known to hold a value: `typeof_split`).
             let step = self.cx.ty.core(t).unwrap_or(t);
-            t = self.path_step_ty(step, &path[k], owner)?;
+            t = match self.path_step_ty(step, &path[k], owner) {
+                Some(t) => t,
+                // A property each member of the union has (`r.value` of `{ value: number } | {
+                // value: N }`): of what the read gives.
+                None if k + 1 == path.len() && self.cx.union_def(step).is_some() => {
+                    self.trial_with(|s| s.unnarrowed(e).ty)?
+                }
+                None => return None,
+            };
         }
+        let core = self.cx.ty.core(t).unwrap_or(t);
         let token = self.field_token(e)?;
+        let token = self.members_token(token, core, t);
         let nothing = self.cx.ty.nothing_of(t);
         Some(match self.cx.ty.core(t) {
             Some(p) => (token, true, p, nothing),
@@ -595,8 +603,9 @@ impl FnCx<'_, '_> {
         );
         let (root, path) = path.then(|| self.field_path(e, false))??;
         let token = self.find_token(root, &path)?;
-        let left = self.allowed_members(token)?;
-        let (_, nullable, u, _) = self.field_with_members(e)?;
+        self.allowed_members(token)?;
+        let (token, nullable, u, _) = self.field_with_members(e)?;
+        let left = self.allowed_of(token, u)?;
         let all = self.cx.union_members(u)?.len();
         (left.len() < all).then_some((u, nullable))
     }
