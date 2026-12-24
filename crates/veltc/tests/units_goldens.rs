@@ -498,3 +498,15 @@ fn a_handler_of_the_program_is_the_type_std_s_proxy_takes() {
 fn std_s_closures_around_traps_throw_the_program_s_errors() {
     run_by_units(&["lang/proxy_method_throws", "lang/proxy_json_key_list_reads"]);
 }
+
+/// Which object types may keep keys they lack (#5360) is asked by std's generators, of what the
+/// program's live code converts an `any` to: by units the walk that knows had put its state away, so
+/// `JSON.stringify` and a deep comparison left such keys out.
+#[test]
+fn the_generators_know_the_types_that_keep_keys() {
+    run_by_units(&[
+        "lang/any_object_extra_keys_equal",
+        "lang/any_object_extra_keys_spread",
+        "lang/any_object_extra_keys_written",
+    ]);
+}
