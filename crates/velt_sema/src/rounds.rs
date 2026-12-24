@@ -133,6 +133,11 @@ pub(crate) fn run<'m>(
                 // An interface an `in` took as never made was made (`crate::never_made`).
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: made interfaces", held, &seeds, last, &views);
+            } else if body::literal_unions::grown(&mut cx, &mut assumed.borrow_mut().literal_unions)
+            {
+                // A union a field was refused in is one a function was found to return later.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: returned objects", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
                 && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
             {
@@ -260,6 +265,13 @@ fn late_views_round(taken: bool) -> bool {
          (`Ctx::assume_views`)"
     );
     true
+}
+
+/// Starts a round with what the rounds before found of interfaces and literals.
+pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
+    crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
+    body::kept_literals::assume(cx, &a.kept_literals);
+    body::literal_unions::assume(cx, &a.literal_unions);
 }
 
 /// [`crate::never_made::grown`] with the rounds' record of it.
