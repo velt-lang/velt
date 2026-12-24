@@ -5,7 +5,7 @@
 
 use velt_common::Span;
 
-use crate::body::places::is_place;
+use crate::body::places::seen_place;
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, Intrinsic, TyId, UseMode};
 
@@ -40,7 +40,7 @@ impl FnCx<'_, '_> {
         {
             return Err(h);
         }
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let (bind, value) = self.member_binding(core, consume, span);
         let present = if alone {
             let name = self.cx.display(target);

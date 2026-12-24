@@ -8,20 +8,16 @@
 //!    bidirectionally (with type-argument inference) and desugar into HIR. Closures become
 //!    their own function defs. [`instantiation_cycles`] then rejects generic recursion whose
 //!    type arguments grow (it would have infinitely many instantiations).
-//! 3. [`ownership`]: infer which params / receivers / bindings take ownership (fixpoint) and
-//!    patch call sites; string moves become soft (strings are values); reject moves out of
-//!    borrowed places.
+//! 3. [`ownership`]: infer which params / receivers / bindings take ownership (fixpoint), patch
+//!    call sites, make string moves soft (strings are values); reject moves out of borrowed places.
 //! 4. [`throws`]: infer each function's thrown type (fixpoint over the call graph); then
-//!    [`record_keys`] (every `Record` key type, per instantiation), [`json`] (what JSON glue is
-//!    generated for) and [`void_fields`] (no `void` fields).
-//! 5. [`moves`]: flow-sensitive use-after-move / use-before-init analysis over the HIR; soft moves
-//!    (async-call arguments, strings) used again become clones (`ownership::clone_reused`); then exclusive
-//!    access per call (`ownership::check_exclusive`), thread boundaries, and what `Mutex.with`
-//!    callbacks let past the lock (`ownership::check_locked`).
+//!    [`record_keys`], [`json`] (what JSON glue is generated for) and [`void_fields`].
+//! 5. [`moves`]: flow-sensitive use-after-move / use-before-init analysis; soft moves (async-call
+//!    arguments, strings) used again become clones (`ownership::clone_reused`); then exclusive
+//!    access (`check_exclusive`), thread boundaries, and what gets past a lock (`check_locked`).
 //! 6. `main` validation, [`finalize`] into a `hir::Program`.
 //!
 //! [`ide::check_for_ide`] runs steps 1–5 with side tables recorded for editors instead.
-//! Semantic decisions other stages rely on are documented on [`body`] and the modules above.
 
 #[cfg(test)] // by its name, for the integration tests' loader (`script_locals_tests.rs`)
 extern crate self as velt_sema;
@@ -42,6 +38,7 @@ pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes}
 mod alias_expand;
 mod alike_orders;
 mod anon;
+mod anon_unions;
 mod any;
 mod any_defaults;
 mod any_iface_sites;
@@ -257,6 +254,7 @@ pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoa
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use units::at::{units_auto, units_on_disk, units_say};
+pub use units::codec::content::{Aside, Contents};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::{init_this_of, rebase_detached_locals};
 
@@ -462,6 +460,8 @@ fn check_renaming(
         ctor_reads,
         record_accessors,
         gen_throw,
+        void_members_kept: voids,
+        in_keys,
     } = timings::pass("source scans", || source_scans::program(modules));
     // What a kept check's reload compares with the edited program's (`kept::probe`), which
     // stops here.
@@ -474,7 +474,7 @@ fn check_renaming(
             &null_proto,
             &ctor_reads,
             &record_accessors,
-            &gen_throw,
+            &(gen_throw, voids, &in_keys),
             &merge_diags,
             &global_ns,
             &ns_private,
@@ -500,9 +500,8 @@ fn check_renaming(
     let stage = std::cell::Cell::new(units::Stage::Both);
     // std's modules first, which std's unit is checked over alone, then the app's.
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
-    let found = [null_proto, record_accessors, ctor_reads, gen_throw];
-    // Where std's unit is kept on disk, when it is (`units::disk`): not for a program that
-    // changes what std's stage makes of std.
+    let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
+    // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
         .and_then(|_| units::disk::path(opts, found))
         .filter(|_| {
@@ -536,6 +535,7 @@ fn check_renaming(
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
         cx.gen_throw = gen_throw;
+        (cx.void_members_kept, cx.in_keys) = (voids, in_keys.clone());
         cx.alias_blocked = alias_blocked.clone();
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();

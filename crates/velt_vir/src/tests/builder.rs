@@ -544,6 +544,7 @@ impl PB {
             literal_orders: Default::default(),
             glue_bodies: Default::default(),
             null_proto_records: false,
+            void_members_kept: false,
             fn_shapes: Default::default(),
             record_fills: false,
             module_state: None,
