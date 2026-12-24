@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x5a";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x6b";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -150,14 +150,14 @@ unit_fields! {
         runs_code, reaches_writes, hooked_classes,
     ],
     memo: [
-        marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
+        throwing_to_json, marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, value_of_classes, to_primitive_classes,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins, without_readonly,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
         // The program's constants are not known while std is checked.
-        symbol_members,
+        symbol_members, list_view_holders,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
@@ -171,8 +171,9 @@ unit_fields! {
         unless_converts, converted_results, converted_params,
         in_shared, texts_written, crossing_callbacks, value_installs, matching_context, match_walk,
         checking, ret_checks, overridden,
-        moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
+        moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding, param_field_writes,
         any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
+        any_endings, held_errors,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
@@ -263,7 +264,7 @@ mod special {
     }
 
     /// The deferred signatures are filled and the flags reset once collection is done: only
-    /// the read-only parameters stay.
+    /// the read-only parameters and those with a default stay.
     impl Part for SigQueries<'_> {
         fn enc_part(&self, w: &mut Writer) {
             let SigQueries {
@@ -272,15 +273,18 @@ mod special {
                 deferred_sigs: _,
                 filling_sigs: _,
                 readonly_params,
+                defaulted_params,
                 erase_generics: _,
                 in_field: _,
                 field_erased: _,
                 param_props: _,
             } = self;
             readonly_params.enc(w);
+            defaulted_params.enc(w);
         }
         fn dec_part(&mut self, r: &mut Reader) {
             self.readonly_params = Codec::dec(r);
+            self.defaulted_params = Codec::dec(r);
         }
     }
 

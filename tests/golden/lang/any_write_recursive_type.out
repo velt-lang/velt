@@ -12,7 +12,6 @@ maybe [["m"]]
 maybe {"v":{"x":{"y":"deep"},"z":"w"},"list":["c",["d",["e",[]]]],"both":[1,"two",[true,null,{"k":[3,{"m":"n"}]}]],"a":[{"name":"a1","bs":[{"n":1,"by":"none"}]},{"name":"a2"}],"b":[{"n":6,"by":[{"name":"a6"}]}],"tree":[1,[2,[3]]],"pair":["a",["b",["c"]]]}
 view {"v":["c"],"w":{"k":{"l":"m"}},"x":{"k":[1,{"l":[false]}]},"n":2}
 view {"v":[["d",["e"]],"f"],"w":{"k":{"l":"m"}},"x":[[[[["deep"]]]]],"n":2}
-other ["c",["d",[5]]]
 class {"name":"root","kids":[{"name":"kid","kids":[],"by":{}},{"name":"other","kids":[],"by":{}}],"by":{"kid":{"name":"kid","kids":[],"by":{}}}}
 true true
 2 l l

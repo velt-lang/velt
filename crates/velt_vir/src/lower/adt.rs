@@ -438,14 +438,15 @@ impl FnLower<'_, '_> {
         // would have unpacked (an option, a union, a literal type).
         let unpack = self.cx.is_any_impl(impl_index)
             && !self.is_object_ty(ty)
-            && matches!(
-                self.cx.kind(e.ty),
-                hir::TyKind::Param(_)
-                    | hir::TyKind::Op(
-                        hir::TyOp::Inline(_) | hir::TyOp::Alias(_) | hir::TyOp::TupleRest(_),
-                        _
-                    )
-            )
+            && (self.cx.is_json_value(cty)
+                || matches!(
+                    self.cx.kind(e.ty),
+                    hir::TyKind::Param(_)
+                        | hir::TyKind::Op(
+                            hir::TyOp::Inline(_) | hir::TyOp::Alias(_) | hir::TyOp::TupleRest(_),
+                            _
+                        )
+                ))
             && self.any_unpacks(cty);
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
             return r;

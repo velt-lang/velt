@@ -44,15 +44,7 @@ impl Ctx<'_> {
             return Some(vec![]);
         }
         let (h, w) = (self.view_core(have), self.view_core(want));
-        // Each nothing the object may hold is one of the view's type.
-        let holds = match (self.ty.nothing_of(have), self.ty.nothing_of(want)) {
-            (None, _) => true,
-            (Some(a), Some(b)) => {
-                (!a.has_null() || b.has_null()) && (!a.has_undefined() || b.has_undefined())
-            }
-            (Some(_), None) => false,
-        };
-        if !holds {
+        if !self.nothings_fit(have, want) {
             return None;
         }
         if let Some(parts) = self.element_parts(h, w) {
@@ -125,6 +117,17 @@ impl Ctx<'_> {
         match self.view_fit((h, false), (w, false))? {
             Fit::Checked(part) => part.map(|p| vec![p]),
             _ => None,
+        }
+    }
+
+    /// Is each nothing (`null`, `undefined`) a value of type `have` may be one of type `want`?
+    pub(super) fn nothings_fit(&self, have: TyId, want: TyId) -> bool {
+        match (self.ty.nothing_of(have), self.ty.nothing_of(want)) {
+            (None, _) => true,
+            (Some(a), Some(b)) => {
+                (!a.has_null() || b.has_null()) && (!a.has_undefined() || b.has_undefined())
+            }
+            (Some(_), None) => false,
         }
     }
 
