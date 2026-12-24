@@ -4,6 +4,10 @@
 //! spells it for a numeric enum (`[Kind.A]` is `"0"`), as in TypeScript. The value is read from
 //! the enum's declaration, so a key resolves before the enum's members are collected.
 
+#[path = "enum_objects.rs"]
+pub(crate) mod objects;
+pub(crate) use objects::after_initializers as rewrite;
+
 use crate::collect::shapes::{const_int, const_str};
 use crate::ctx::{Ctx, Item};
 

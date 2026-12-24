@@ -397,7 +397,12 @@ impl FnCx<'_, '_> {
     /// `Object.values(x)` / `Object.entries(x)` (`helper`) of an `any`, `object` or `Function`
     /// `x`: the hook `anyValues(x)` / `anyEntries(x)` (an `any[]` / `[string, any][]`,
     /// as TypeScript types them). `None`: `x` is not dynamic.
-    pub(super) fn any_values(&mut self, helper: &str, arg: &ast::Expr, span: Span) -> Option<hir::Expr> {
+    pub(super) fn any_values(
+        &mut self,
+        helper: &str,
+        arg: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Expr> {
         let t = self.trial_type(arg)?;
         let t = self.cx.ty.core(t).unwrap_or(t);
         let d = self.cx.dynamic(t)?;

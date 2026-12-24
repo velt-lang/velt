@@ -170,7 +170,7 @@ impl<'a> Parser<'a> {
             None if self.at_abstract_class() => ItemKind::Class(self.parse_abstract_class()?),
             None if self.at_unsafe_fn() => ItemKind::Function(self.parse_unsafe_fn(lo)?),
             Some(Kw::Interface) => self.parse_interface()?,
-            Some(Kw::Enum) => ItemKind::Enum(self.parse_enum()?),
+            Some(Kw::Enum | Kw::Const) if self.at_enum() => ItemKind::Enum(self.parse_enum()?),
             Some(Kw::Type) if Self::is_ident_like(self.nth(1)) => self.parse_type_alias_item()?,
             Some(Kw::Const | Kw::Let) if self.at_class_binding() => {
                 ItemKind::Class(self.parse_class_binding()?)
