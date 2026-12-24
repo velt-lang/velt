@@ -3,32 +3,58 @@
 // task: `#cycles-owner`) and is made by the first object that joins it, so a task whose objects
 // never join one costs nothing but a null test at its end.
 //
-// A set is a list of chunks of slots; a slot holds an object, its descriptor, its count of
-// references during a collection, and the set. Slots never move except when a collection
-// compacts the set, so the word before an object's count holds its slot's address
-// (`TRACKED_AT`): the object's free empties its slot with one store (lowering inlines it, rc.rs
-// `untrack`), without finding its owner, and a collection finds a child's slot, and whether it is
-// this set's, from the child itself. An emptied slot stays until the next collection compacts the
-// set, which also writes each moved object's new slot address.
+// A set is a list of chunks of slots (cycles_slots.velt); a slot holds an object, its descriptor
+// and its count of references during a collection. Slots never move except when a
+// collection compacts the set, so an object's count word holds its slot's number: the object's
+// free empties its slot with one store (lowering inlines it, rc.rs `untrack`), without finding its
+// owner, and a collection finds a child's slot, and whether it is this set's, from the child
+// itself. An emptied slot stays until the next collection compacts the set, which also writes each
+// moved object's new number.
 //
 // A set also counts the objects that joined it since its last collection, and the count that
 // starts the next one. Its blocks are the C library's (weak_mem.velt `alloc`), outside the leak
 // counters.
 
+import { alloc, free, ld, ld64, st, st64 } from "./weak_mem";
 import {
-  RC_COUNT,
-  RC_FROZEN,
-  RC_GATED,
-  RC_IMMORTAL,
-  RC_WEAK,
-  alloc,
-  free,
-  ld,
-  ld64,
-  st,
-} from "./weak_mem";
-import { noInline } from "velt/lang/intrinsics";
+  CH_BIAS,
+  CH_END,
+  CH_NEXT,
+  CH_SLOTS,
+  COUNT,
+  SLOT,
+  S_OBJ,
+  clearNumber,
+  fillCounted,
+  fillSlot,
+  giveChunk,
+  putNumber,
+  slotDesc,
+  slotObject,
+  slotOfObject,
+  takeChunk,
+} from "./cycles_slots";
+import { DUE, STATE } from "./cycles_due";
+import { inline, noInline } from "velt/lang/intrinsics";
 import { ownerSet, setOwnerSet } from "#cycles-owner";
+
+export {
+  CH_NEXT,
+  CH_SLOTS,
+  REFS_DEAD,
+  REFS_LIVE,
+  SLOT,
+  fillCounted,
+  lessRef,
+  numberOf,
+  setOfSlot,
+  setSlotRefs,
+  slotAt,
+  slotDesc,
+  slotObject,
+  slotOfObject,
+  slotRefs,
+} from "./cycles_slots";
 
 /** The first chunk (0: none yet). */
 export const TS_FIRST: usize = 0;
@@ -36,48 +62,22 @@ export const TS_FIRST: usize = 0;
 const TS_LAST: usize = 8;
 /** The next free slot (the end of the used slots). */
 export const TS_END: usize = 16;
-/**
- * Objects that joined since the set was last compacted (`cycleAdopt` compacts it when this
- * reaches `TS_THRESHOLD`, and collects when the set grew by that much since its last collection).
- */
-export const TS_NEW: usize = 24;
+/** The joins there are once `TS_END` is at `TS_LIMIT` (`joins`), so that one counts nothing. */
+const TS_NEW: usize = 24;
 /** The growth that starts a collection. */
 export const TS_THRESHOLD: usize = 32;
 /** A collection of this set is running (no other starts). */
 export const TS_BUSY: usize = 40;
 /** The objects the last collection left. */
 export const TS_LEFT: usize = 48;
-/** The end of the last chunk's slots (0: no chunk yet): `TS_END` there needs a new chunk. */
-const TS_LIMIT: usize = 56;
-const TS: usize = 64;
-
-/** A slot's words: its object (0: emptied), descriptor, count during a collection, and set. */
-export const S_OBJ: usize = 0;
-export const S_DESC: usize = 8;
-export const S_REFS: usize = 16;
-export const S_SET: usize = 24;
-export const SLOT: usize = 32;
-
-/** A chunk: the next chunk (0: none), then 511 slots. */
-export const CH_NEXT: usize = 0;
-/** The end of the chunk's slots (chunks come in two sizes). */
-const CH_END: usize = 8;
-export const CH_SLOTS: usize = 16;
 /**
- * A set's first chunk's bytes: `CH_SLOTS` + 127 slots, a chunk and its allocator header in 4 KiB,
- * so a program that tracks a few objects allocates no more.
+ * Where `TS_END` needs more than a slot (`addSlow`): the end of the last chunk's slots (0: no
+ * chunk yet), or before it, the slot of the join that reaches the threshold.
  */
-const FIRST_CHUNK: usize = 4080;
-/** Every later chunk's: `CH_SLOTS` + 511 slots, in 16 KiB: a large set allocates less often. */
-const CHUNK: usize = 16368;
-
-/** The word before an object's count: its slot's address. */
-export const TRACKED_AT: usize = 16;
-/** The slot word of an object in no set (made and never released while shared, or sent away). */
-export const UNTRACKED: usize = 0xffff_ffff_ffff_ffff;
-
-/** A reference count that no internal reference brings to 0 (referenced from outside). */
-export const OUTSIDE: usize = 0x7fff_ffff_ffff_ffff;
+const TS_LIMIT: usize = 56;
+/** The last chunk's `CH_BIAS`. */
+const TS_BIAS: usize = 64;
+const TS: usize = 72;
 
 /** The first threshold; after a collection, twice the objects it left (at least this). */
 export const FIRST_THRESHOLD: usize = 4096;
@@ -93,6 +93,7 @@ export function newSet(): usize {
   st(ts + TS_BUSY, 0);
   st(ts + TS_LEFT, 0);
   st(ts + TS_LIMIT, 0);
+  st(ts + TS_BIAS, 0);
   return ts;
 }
 
@@ -107,116 +108,132 @@ export function ownSet(): usize {
 }
 
 /**
- * This thread's chunks given back by sets that were dropped (a task's, at its end), linked by
- * `CH_NEXT`, and how many: the next sets take them before allocating, so tasks that each fill a
- * set don't allocate and free its chunks each time. At most `POOL_MAX`, the rest given back.
+ * Objects that joined `ts` since it was last compacted: at `TS_THRESHOLD` it is compacted, and
+ * collected when it grew by that much since its last collection (cycles.velt `due`).
  */
-const POOL = new ThreadLocal<u64>(0);
-const POOLED = new ThreadLocal<u64>(0);
-const POOL_MAX: u64 = 64;
+export function joins(ts: usize): usize {
+  return ld(ts + TS_NEW) - (ld(ts + TS_LIMIT) - ld(ts + TS_END)) / SLOT;
+}
 
-/** A chunk from this thread's pool (with its size in `CH_END`), or 0. */
-function takeChunk(): usize {
-  const ch = POOL.get() as usize;
+/** Makes `n` the joins to `ts`, and its `TS_LIMIT` what follows from them. */
+export function setJoins(ts: usize, n: usize): void {
+  const end = ld(ts + TS_END);
+  const last = ld(ts + TS_LAST);
+  const room = last === 0 ? 0 : (last + CH_END - end) / SLOT;
+  const th = ld(ts + TS_THRESHOLD);
+  // The join that reaches the threshold is `addSlow`'s; past it, a join notes that at each chunk.
+  const before = n < th ? th - 1 - n : room;
+  const k = before < room ? before : room;
+  st(ts + TS_LIMIT, end + k * SLOT);
+  st(ts + TS_NEW, n + k);
+}
+
+/** A new chunk after `last` (0: the set's first), empty: its first slot, or 0 when none is left. */
+function newChunk(ts: usize, last: usize): usize {
+  const ch = takeChunk(ts);
   if (ch === 0) {
     return 0;
   }
-  POOL.set(ld(ch + CH_NEXT) as u64);
-  POOLED.set(POOLED.get() - 1);
-  return ch;
-}
-
-/** Gives chunk `ch` back to this thread's pool, or to the C library when the pool is full. */
-function giveChunk(ch: usize): void {
-  const n = POOLED.get();
-  if (n >= POOL_MAX) {
-    free(ch);
-    return;
-  }
-  st(ch + CH_NEXT, POOL.get() as usize);
-  POOL.set(ch as u64);
-  POOLED.set(n + 1);
-}
-
-/**
- * A new chunk after `last` (0: the set's first, `FIRST_CHUNK` bytes; else `CHUNK`), empty: one
- * from the pool, whatever its size, before a new one.
- */
-function newChunk(ts: usize, last: usize): usize {
-  let ch = takeChunk();
-  if (ch === 0) {
-    const bytes = last === 0 ? FIRST_CHUNK : CHUNK;
-    ch = alloc(bytes);
-    st(ch + CH_END, ch + bytes);
-  }
-  st(ch + CH_NEXT, 0);
   if (last === 0) {
     st(ts + TS_FIRST, ch);
   } else {
     st(last + CH_NEXT, ch);
   }
-  st(ts + TS_LAST, ch);
-  st(ts + TS_LIMIT, ld(ch + CH_END));
+  setLast(ts, ch);
   return ch + CH_SLOTS;
+}
+
+/** Makes `ch` the last chunk of `ts`. */
+function setLast(ts: usize, ch: usize): void {
+  st(ts + TS_LAST, ch);
+  st64(ts + TS_BIAS, ld64(ch + CH_BIAS));
 }
 
 /**
  * The first slot of the chunk after the last one of `ts`, which is full: a chunk a compaction
- * emptied, or a new one. Out of line, so `add` stays small enough to inline into `cycleAdopt`.
+ * emptied, or a new one (0: none is left).
  */
-@noInline
 function nextChunk(ts: usize): usize {
   const last = ld(ts + TS_LAST);
   const next = last === 0 ? 0 : ld(last + CH_NEXT);
   if (next === 0) {
     return newChunk(ts, last);
   }
-  st(ts + TS_LAST, next);
-  st(ts + TS_LIMIT, ld(next + CH_END));
+  setLast(ts, next);
   return next + CH_SLOTS;
 }
 
 /** Whether `s` is past the last slot of chunk `ch`. */
 function atChunkEnd(ch: usize, s: usize): bool {
-  return s === ld(ch + CH_END);
+  return s === ch + CH_END;
 }
 
 /** Where the used slots of chunk `ch` end, `end` the set's `TS_END`. */
 export function limitOf(ch: usize, end: usize): usize {
-  const last = ld(ch + CH_END);
+  const last = ch + CH_END;
   return end >= ch + CH_SLOTS && end <= last ? end : last;
 }
 
-/** Adds object `o` (descriptor `d`) to `ts`: a new slot at its end. */
-export function add(ts: usize, o: usize, d: usize): void {
-  let s = ld(ts + TS_END);
+/**
+ * Adds object `o` (descriptor `d`), in no set, to `ts`: a new slot at its end, returned. 0: the
+ * process has no numbers left, and `o` stays in no set, so a cycle it is the only member of to
+ * join one stays allocated.
+ */
+@inline("always")
+export function add(ts: usize, o: usize, d: usize): usize {
+  const s = ld(ts + TS_END);
   if (s === ld(ts + TS_LIMIT)) {
-    s = nextChunk(ts);
+    return addSlow(ts, o, d);
   }
-  st(s + S_OBJ, o);
-  st(s + S_DESC, d);
-  st(s + S_SET, ts);
+  put(ts, s, o, d);
+  return s;
+}
+
+/** Writes `o` into slot `s`, the next free one of `ts`. */
+@inline("always")
+function put(ts: usize, s: usize, o: usize, d: usize): void {
+  fillSlot(s, o, d);
   st(ts + TS_END, s + SLOT);
-  st(o - TRACKED_AT, s);
+  putNumber(o, s, ld64(ts + TS_BIAS));
+}
+
+/** `add` where the last chunk is full, or the join reaches the threshold: a collection is due. */
+@noInline
+function addSlow(ts: usize, o: usize, d: usize): usize {
+  const n = joins(ts) + 1;
+  const last = ld(ts + TS_LAST);
+  let s = ld(ts + TS_END);
+  if (last === 0 || atChunkEnd(last, s)) {
+    s = nextChunk(ts);
+    if (s === 0) {
+      return 0;
+    }
+  }
+  put(ts, s, o, d);
+  setJoins(ts, n);
+  if (n >= ld(ts + TS_THRESHOLD)) {
+    STATE.set(STATE.get() | DUE);
+  }
+  return s;
 }
 
 /** Object `o`, in a set, leaves it: its slot emptied (the collector's `cycleUntrack`). */
 export function leave(o: usize): void {
-  st(ld(o - TRACKED_AT) + S_OBJ, 0);
-  st(o - TRACKED_AT, UNTRACKED);
-}
-
-/** Object `o`'s count, or `OUTSIDE` for a word with other marks or an immortal one. */
-export function countOf(o: usize): usize {
-  const w = ld64(o - 8);
-  const marks = (w & (RC_WEAK | RC_GATED | RC_FROZEN)) !== 0;
-  const k = (w & RC_COUNT) as usize;
-  return marks || k >= (RC_IMMORTAL as usize) ? OUTSIDE : k;
+  st64(slotOfObject(o) + S_OBJ, 0);
+  clearNumber(o);
 }
 
 /**
- * Moves the objects of `ts` to the front of its slots, each one's slot address written and its
- * count (`countOf`) in its slot for a collection: the objects it holds.
+ * Object `o`'s count, without its slot's number: a tracked class's count word has no marks
+ * (rt_abi.md "Cycle collector").
+ */
+export function countOf(o: usize): usize {
+  return (ld64(o - 8) & COUNT) as usize;
+}
+
+/**
+ * Moves the objects of `ts` to the front of its slots, each one's slot number written and its
+ * count (`countOf`) in its slot for a collection (`slotRefs`): the objects it holds.
  */
 export function compact(ts: usize): usize {
   const first = ld(ts + TS_FIRST);
@@ -231,11 +248,11 @@ export function compact(ts: usize): usize {
   while (true) {
     const lim = limitOf(ch, end);
     while (s !== lim) {
-      const o = ld(s + S_OBJ);
+      const o = slotObject(s);
       if (o === 0) {
         break;
       }
-      st(s + S_REFS, countOf(o));
+      fillCounted(s, o, slotDesc(s), countOf(o));
       n++;
       s += SLOT;
     }
@@ -248,43 +265,42 @@ export function compact(ts: usize): usize {
     ch = ld(ch + CH_NEXT);
     s = ch + CH_SLOTS;
   }
+  const joined = joins(ts);
   // From the first emptied slot, `s`, the objects move down.
   let rch = ch;
   let r = s;
-  let rEnd = ld(ch + CH_END);
+  let rEnd = ch + CH_END;
   let wch = ch;
   let w = s;
   let wEnd = rEnd;
   while (r !== end) {
-    const o = ld(r + S_OBJ);
+    const o = slotObject(r);
     if (o !== 0) {
+      fillCounted(w, o, slotDesc(r), countOf(o));
       if (w !== r) {
-        st(w + S_OBJ, o);
-        st(w + S_DESC, ld(r + S_DESC));
-        st(w + S_SET, ts);
-        st(o - TRACKED_AT, w);
+        clearNumber(o);
+        putNumber(o, w, ld64(wch + CH_BIAS));
       }
-      st(w + S_REFS, countOf(o));
       n++;
       w += SLOT;
       if (w === wEnd && ld(wch + CH_NEXT) !== 0) {
         wch = ld(wch + CH_NEXT);
         w = wch + CH_SLOTS;
-        wEnd = ld(wch + CH_END);
+        wEnd = wch + CH_END;
       }
     }
     r += SLOT;
     if (r === rEnd && r !== end) {
       rch = ld(rch + CH_NEXT);
       r = rch + CH_SLOTS;
-      rEnd = ld(rch + CH_END);
+      rEnd = rch + CH_END;
     }
   }
   // The chunks after the last used one stay for the next joins (`add`), as a vector keeps its
   // capacity: a set that fills and empties between collections allocates nothing.
-  st(ts + TS_LAST, wch);
-  st(ts + TS_LIMIT, ld(wch + CH_END));
+  setLast(ts, wch);
   st(ts + TS_END, w);
+  setJoins(ts, joined);
   return n;
 }
 
@@ -296,7 +312,7 @@ export function trackedCount(ts: usize): usize {
   while (ch !== 0) {
     let s = ch + CH_SLOTS;
     while (s !== end && !atChunkEnd(ch, s)) {
-      if (ld(s + S_OBJ) !== 0) {
+      if (slotObject(s) !== 0) {
         n++;
       }
       s += SLOT;
@@ -327,7 +343,7 @@ export function isEmpty(ts: usize): bool {
   while (ch !== 0) {
     let s = ch + CH_SLOTS;
     while (s !== end && !atChunkEnd(ch, s)) {
-      if (ld(s + S_OBJ) !== 0) {
+      if (slotObject(s) !== 0) {
         return false;
       }
       s += SLOT;
@@ -347,9 +363,9 @@ export function untrackAll(ts: usize): void {
   while (ch !== 0) {
     let s = ch + CH_SLOTS;
     while (s !== end && !atChunkEnd(ch, s)) {
-      const o = ld(s + S_OBJ);
+      const o = slotObject(s);
       if (o !== 0) {
-        st(o - TRACKED_AT, UNTRACKED);
+        clearNumber(o);
       }
       s += SLOT;
     }
