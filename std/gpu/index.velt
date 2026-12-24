@@ -48,3 +48,8 @@ export { Vec4f, vec4f } from "velt/gpu/vec4f";
 /** Matrices of three and four columns: of `Vec3f` and of `Vec4f`. */
 export { Mat3f, mat3f } from "velt/gpu/mat3f";
 export { Mat4f, mat4f } from "velt/gpu/mat4f";
+/** Two `i32`, the place of a pixel. */
+export { Vec2i, vec2i } from "velt/gpu/vec2i";
+/** An image a `@gpu` function reads, and how it is read between its pixels. */
+export { Texture2D } from "velt/gpu/texture_2d";
+export type { Sampler } from "velt/gpu/sampler";

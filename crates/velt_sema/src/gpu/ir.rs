@@ -19,6 +19,8 @@ pub(crate) enum Ty {
     /// just so ([`Program::aligned`]): that is aligned to 8 or 16. [`Expr::Load`] and
     /// [`Expr::Store`] make one of the other.
     Vec(u8),
+    /// Two `I32`, the place of a pixel; in memory as [`Ty::Vec`].
+    Ints(u8),
     /// Three or four columns, each a vector of as many parts.
     Mat(u8),
     Struct(StructId),
@@ -31,7 +33,7 @@ impl Ty {
 
     /// A struct of the program, or one of velt/gpu that is the graphics card's own type there.
     pub(crate) fn has_fields(self) -> bool {
-        matches!(self, Ty::Struct(_) | Ty::Vec(_) | Ty::Mat(_))
+        matches!(self, Ty::Struct(_) | Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_))
     }
 }
 
@@ -72,6 +74,25 @@ pub(crate) struct VarId(pub usize);
 pub(crate) struct Buffer {
     pub root: DefId,
     pub param: u32,
+}
+
+/// What else a marked function takes that every helper names directly, as a [`Buffer`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Handle {
+    /// An image of `F32` colours that is only read.
+    Texture2d,
+    Sampler,
+}
+
+/// What is read of a texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextureOp {
+    /// Of a place (`Vec(2)`) and a level (`F32`), through a sampler: the colour, a `Vec(4)`.
+    SampleLevel,
+    /// Of a pixel (`Ints(2)`) and a level (`I32`): its colour.
+    Load,
+    /// Of a level: the width and height, an `Ints(2)`.
+    Size,
 }
 
 /// What an array expression stands for: known where it is used, as arrays are only passed on.
@@ -187,6 +208,10 @@ pub(crate) enum Expr {
     Vec(u8, Vec<Expr>),
     /// So many parts of a vector from this one on, or one number of a vector in memory.
     Part(Box<Expr>, u8, u8),
+    /// [`Expr::Vec`] of `I32`s.
+    Ints(u8, Vec<Expr>),
+    /// What a texture gives, read through the sampler, if by one.
+    Texture(TextureOp, Buffer, Option<Buffer>, Vec<Expr>),
     /// The matrix with these columns.
     Mat(u8, Vec<Expr>),
     /// A column of a matrix, by its place.
@@ -220,9 +245,12 @@ impl Expr {
             | Expr::Field(x, ..) => x.has_call(),
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
-            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) | Expr::Mat(_, xs) => {
-                xs.iter().any(Expr::has_call)
-            }
+            Expr::Builtin(_, xs)
+            | Expr::Make(_, xs)
+            | Expr::Vec(_, xs)
+            | Expr::Ints(_, xs)
+            | Expr::Texture(.., xs)
+            | Expr::Mat(_, xs) => xs.iter().any(Expr::has_call),
             Expr::Call(..) => true,
         }
     }
@@ -233,7 +261,7 @@ impl Expr {
         match self {
             Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) => true,
             Expr::Part(x, ..) => matches!(**x, Expr::Var(_)),
-            Expr::Vec(_, xs) => xs.iter().all(Expr::is_short),
+            Expr::Vec(_, xs) | Expr::Ints(_, xs) => xs.iter().all(Expr::is_short),
             _ => false,
         }
     }
@@ -243,7 +271,7 @@ impl Expr {
     pub(crate) fn is_constant(&self) -> bool {
         match self {
             Expr::Lit(_) | Expr::Const(_) => true,
-            Expr::Var(_) | Expr::Len(_) | Expr::Call(..) => false,
+            Expr::Var(_) | Expr::Len(_) | Expr::Call(..) | Expr::Texture(..) => false,
             Expr::Elem(a, x) => matches!(a, Array::Const(_)) && x.is_constant(),
             Expr::Unary(_, x)
             | Expr::Convert(_, x)
@@ -255,9 +283,11 @@ impl Expr {
             | Expr::Field(x, ..) => x.is_constant(),
             Expr::Binary(_, a, b) => a.is_constant() && b.is_constant(),
             Expr::Select(xs) => xs.iter().all(Expr::is_constant),
-            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) | Expr::Mat(_, xs) => {
-                xs.iter().all(Expr::is_constant)
-            }
+            Expr::Builtin(_, xs)
+            | Expr::Make(_, xs)
+            | Expr::Vec(_, xs)
+            | Expr::Ints(_, xs)
+            | Expr::Mat(_, xs) => xs.iter().all(Expr::is_constant),
         }
     }
 }
@@ -379,6 +409,8 @@ pub(crate) struct Program {
     /// Those that several runs may update at once: every use of one is a [`StmtKind::Assign`] with
     /// one of `+ - & | ^`, and its elements are whole numbers.
     pub atomic: FxHashSet<Buffer>,
+    /// The parameters that are no buffers and named as one.
+    pub handles: FxHashMap<Buffer, Handle>,
     /// Each after those it holds.
     pub structs: Vec<Struct>,
     pub consts: Vec<Const>,
@@ -392,7 +424,7 @@ impl Program {
     fn size(&self, t: Ty) -> u32 {
         match t {
             Ty::F32 | Ty::I32 | Ty::U32 | Ty::Bool => 4,
-            Ty::Vec(n) => 4 * u32::from(n),
+            Ty::Vec(n) | Ty::Ints(n) => 4 * u32::from(n),
             Ty::Mat(n) => 4 * u32::from(n) * u32::from(n),
             Ty::Struct(s) => {
                 let fields = &self.structs[s.0].fields;
@@ -417,7 +449,7 @@ impl Program {
 
     /// Has `t` a form of its own for its numbers?
     pub(crate) fn has_numbers(&self, t: Ty) -> bool {
-        matches!(t, Ty::Vec(_) | Ty::Mat(_)) || self.aligned(t)
+        matches!(t, Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_)) || self.aligned(t)
     }
 
     /// Is an element of type `t` in a buffer its numbers? They lie one behind the other from 0.
@@ -480,6 +512,8 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
         Expr::Builtin(_, xs)
         | Expr::Make(_, xs)
         | Expr::Vec(_, xs)
+        | Expr::Ints(_, xs)
+        | Expr::Texture(.., xs)
         | Expr::Mat(_, xs)
         | Expr::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
     }

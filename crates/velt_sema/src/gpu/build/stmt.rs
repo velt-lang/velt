@@ -231,6 +231,7 @@ impl Builder<'_, '_> {
         let made_up = local.name.starts_with(['<', '#']);
         match (self.cx.ty.kind(t), init) {
             (TyKind::Error, _) => Reported,
+            _ if self.handle(t).is_some() => self.no_parameter(init.map_or(local.span, |i| i.span)),
             (TyKind::Float(FloatTy::F64), Some(i)) if self.uses_wide_run(i) => self.refuse_value(i),
             (TyKind::Float(FloatTy::F64), Some(i)) if !made_up && self.gives_number(i) => {
                 self.refuse_value(i)

@@ -5,7 +5,12 @@ import type { GpuCode } from "velt/gpu";
 export function show<F>(code: GpuCode<F>): void {
   console.log(code.text);
   const items = code.items.map(
-    (i) => ({ ...i, file: i.file.replaceAll("\\", "/").split("/").at(-1) }),
+    // Where std declares its vectors is no matter of a program's.
+    (i) => ({
+      ...i,
+      file: i.file.replaceAll("\\", "/").split("/").at(-1),
+      lines: i.symbol.startsWith("velt_") ? [] : i.lines,
+    }),
   );
   const { target, name, symbol, params, loop, result } = code;
   console.log(JSON.stringify({ target, name, symbol, params, loop, result, items }));

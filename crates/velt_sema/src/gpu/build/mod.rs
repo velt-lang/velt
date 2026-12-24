@@ -14,6 +14,7 @@ mod shared;
 mod split;
 mod stmt;
 mod structs;
+mod textures;
 mod vectors;
 mod written;
 
@@ -21,10 +22,9 @@ use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
 
 use super::ir::{
-    self, Array, Buffer, ConstId, Expr, FuncId, Lit, Stmt, StmtKind, StructId, Ty, VarId,
+    self, Array, Buffer, ConstId, Expr, FuncId, Handle, Lit, Stmt, StmtKind, StructId, Ty, VarId,
 };
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
 use crate::hir::{self, Def, DefId, FloatTy, IntTy, LitValue, LocalId, TyId, TyKind};
 
 pub(super) use structs::no_struct_result;
@@ -52,8 +52,9 @@ struct Frame {
     name: String,
     /// The call in the frame before it.
     call: Span,
-    /// std's: its code is not the program's to read, so an error in it is told at the call.
-    is_std: bool,
+    /// std's, or made of a signature of a function with overloads: its code is not the program's to
+    /// read, so an error in it is told at the call.
+    told_at_call: bool,
 }
 
 /// A checked expression.
@@ -165,7 +166,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             return None;
         };
         let params: Vec<TyId> = f.params.iter().map(|p| p.ty).collect();
-        let arrays = (0u32..).zip(&params).filter(|(_, t)| self.is_array(**t));
+        let arrays = (0u32..).zip(&params).filter(|(_, t)| self.is_bound(**t));
         let arrays = arrays
             .map(|(param, _)| Array::Buffer(Buffer { root: d, param }))
             .collect();
@@ -178,7 +179,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         let index = (self.cx.gpu.indices.iter()).find_map(|(f, k)| (*f == d).then_some(*k));
         let index = index.map(|k| {
             let before = params.iter().take(k as usize);
-            VarId(before.filter(|t| !self.is_array(**t)).count())
+            VarId(before.filter(|t| !self.is_bound(**t)).count())
         });
         let per_run = match split.as_ref().map(|s| s.run).or(index) {
             Some(run) => {
@@ -186,7 +187,7 @@ impl<'c, 'm> Builder<'c, 'm> {
                     def: d,
                     name: self.program.funcs[func.0].name.clone(),
                     call: span,
-                    is_std: false,
+                    told_at_call: false,
                 };
                 let name = split.as_ref().map(|s| s.name.clone());
                 self.own(root, func, run, name).ok()?
@@ -205,6 +206,20 @@ impl<'c, 'm> Builder<'c, 'm> {
         matches!(self.cx.ty.kind(t), TyKind::Array(_))
     }
 
+    /// The texture or sampler of velt/gpu that `t` is.
+    fn handle(&self, t: TyId) -> Option<Handle> {
+        let TyKind::Adt(d, _) = self.cx.ty.kind(t) else {
+            return None;
+        };
+        (self.cx.gpu.handles.iter()).find_map(|(h, handle)| (h == d).then_some(*handle))
+    }
+
+    /// Is a parameter of type `t` a variable of the module there, which each function names: an
+    /// array, a texture or a sampler?
+    fn is_bound(&self, t: TyId) -> bool {
+        self.is_array(t) || self.handle(t).is_some()
+    }
+
     /// The checked form of a function called at `call` with its type arguments and arrays.
     fn instance(&mut self, key: Key, call: Span) -> R<FuncId> {
         if let Some(done) = self.instances.get(&key) {
@@ -215,10 +230,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             Some(Def::Fn(f)) => f.clone(),
             _ => return Err(self.refuse("calls native code", call)),
         };
-        let is_std = match self.cx.info.get(d.0 as usize) {
-            Some(DefInfo::Fn(f)) => self.cx.modules.get(f.module).is_some_and(|m| m.is_std),
-            _ => false,
-        };
+        let told_at_call = self.called_std(d) || self.is_signature(d);
         if self.instances.keys().filter(|k| k.0 == d).count() >= MOST_COPIES {
             let does = format!(
                 "calls `{}` with more than {MOST_COPIES} combinations of arrays or types",
@@ -232,7 +244,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             def: d,
             name: self.fn_name(d, &def.name),
             call,
-            is_std,
+            told_at_call,
         });
         let outer = std::mem::take(&mut self.f);
         self.f.type_args = type_args;
@@ -256,7 +268,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         let mut arrays = arrays.iter().peekable();
         let mut bad = None;
         for p in &def.params {
-            let made = match (self.is_array(p.ty), arrays.next_if(|_| self.is_array(p.ty))) {
+            let made = match (self.is_bound(p.ty), arrays.next_if(|_| self.is_bound(p.ty))) {
                 (true, Some(a)) => self.array_param(p, *a),
                 (true, None) => Err(Reported),
                 (false, _) => self.value_param(p),
@@ -294,6 +306,13 @@ impl<'c, 'm> Builder<'c, 'm> {
     }
 
     fn array_param(&mut self, p: &hir::Param, a: Array) -> R<()> {
+        if let Some(handle) = self.handle(p.ty) {
+            if let Array::Buffer(b) = a {
+                self.program.handles.insert(b, handle);
+            }
+            self.f.slots.insert(p.local, Slot::Array(a));
+            return Ok(());
+        }
         let elem = match self.cx.ty.kind(p.ty) {
             TyKind::Array(e) => *e,
             _ => p.ty,
@@ -435,7 +454,7 @@ impl<'c, 'm> Builder<'c, 'm> {
     /// Reports `d`, once, with the way from the marked function; in std's code it is kept for
     /// the call that led there.
     fn tell(&mut self, d: Diagnostic) -> Reported {
-        if self.frames.last().is_some_and(|f| f.is_std) {
+        if self.frames.last().is_some_and(|f| f.told_at_call) {
             self.in_std.get_or_insert(d.message);
             return Reported;
         }
@@ -504,9 +523,13 @@ impl<'c, 'm> Builder<'c, 'm> {
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
             Expr::Field(x, ..) => self.stays(x),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
-            Expr::Builtin(_, xs) | Expr::Make(_, xs) | Expr::Vec(_, xs) | Expr::Mat(_, xs) => {
-                xs.iter().all(|x| self.stays(x))
-            }
+            // Nothing writes to a texture that is read.
+            Expr::Builtin(_, xs)
+            | Expr::Make(_, xs)
+            | Expr::Vec(_, xs)
+            | Expr::Ints(_, xs)
+            | Expr::Texture(.., xs)
+            | Expr::Mat(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),
             Expr::Elem(Array::Buffer(_), _) | Expr::Call(..) => false,
         }

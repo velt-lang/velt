@@ -68,6 +68,7 @@ impl Builder<'_, '_> {
                 Expr::Make(s, held.map(|(v, numbers)| lying(v, *numbers)).collect())
             }
             Ty::Vec(n) => Expr::Vec(n, fields.into_iter().map(|v| v.e).collect()),
+            Ty::Ints(n) => Expr::Ints(n, fields.into_iter().map(|v| v.e).collect()),
             Ty::Mat(n) => Expr::Mat(n, fields.into_iter().map(|v| v.e).collect()),
             _ => unreachable!("ICE: a number has no fields"),
         };
@@ -79,12 +80,11 @@ impl Builder<'_, '_> {
         let TyKind::Adt(d, _) = self.cx.ty.kind(t) else {
             return None;
         };
-        let matrix = self.cx.gpu.matrices.iter().find(|m| m.0 == *d);
-        let ty = match (self.cx.gpu.vector(*d), matrix) {
-            (Some(n), _) => Ty::Vec(n),
-            (None, Some((_, n))) => Ty::Mat(*n),
-            (None, None) => return None,
-        };
+        let gpu = &self.cx.gpu;
+        let of = |types: &[(DefId, u8)]| types.iter().find(|t| t.0 == *d).map(|t| t.1);
+        let ty = (of(&gpu.vectors).map(Ty::Vec))
+            .or_else(|| of(&gpu.ints).map(Ty::Ints))
+            .or_else(|| of(&gpu.matrices).map(Ty::Mat))?;
         if let Some(a) = self.cx.adt(*d) {
             self.program.vectors.insert(ty, a.span);
         }
@@ -103,6 +103,7 @@ impl Builder<'_, '_> {
             std_module!(gpu_vec2f) => Ty::Vec(2),
             std_module!(gpu_vec3f) => Ty::Vec(3),
             std_module!(gpu_vec4f) => Ty::Vec(4),
+            std_module!(gpu_vec2i) => Ty::Ints(2),
             std_module!(gpu_mat3f) => Ty::Mat(3),
             std_module!(gpu_mat4f) => Ty::Mat(4),
             _ => return None,
@@ -117,7 +118,7 @@ impl Builder<'_, '_> {
         self.vector_fn(d).is_some_and(|(name, _)| {
             matches!(
                 name.as_str(),
-                "vec2f" | "vec3f" | "vec4f" | "splat" | "mat3f" | "mat4f" | "identity"
+                "vec2i" | "vec2f" | "vec3f" | "vec4f" | "splat" | "mat3f" | "mat4f" | "identity"
             )
         })
     }
@@ -130,10 +131,16 @@ impl Builder<'_, '_> {
             name,
             "<scalar>" | "<splat>" | "<vector>" | "<lhs>" | "<rhs>"
         );
-        operand && matches!(v.ty, Ty::Vec(_) | Ty::Mat(_) | Ty::F32) && self.stays(&v.e) && {
-            // An operand of the program's own types keeps the variable it has always had.
-            !matches!((name, v.ty), ("<lhs>" | "<rhs>", Ty::F32))
-        }
+        operand
+            && matches!(
+                v.ty,
+                Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_) | Ty::F32 | Ty::I32
+            )
+            && self.stays(&v.e)
+            && {
+                // An operand of the program's own types keeps the variable it has always had.
+                !matches!((name, v.ty), ("<lhs>" | "<rhs>", Ty::F32 | Ty::I32))
+            }
     }
 
     /// A call of `d`, one of the vectors' functions.
@@ -153,7 +160,7 @@ impl Builder<'_, '_> {
     /// What `d` gives for the arguments `vals`.
     pub(super) fn vector_of(&mut self, d: DefId, vals: Vec<Val>, span: Span) -> Option<R<Val>> {
         let (name, vector) = self.vector_fn(d)?;
-        let (Ty::Vec(n) | Ty::Mat(n)) = vector else {
+        let (Ty::Vec(n) | Ty::Ints(n) | Ty::Mat(n)) = vector else {
             return None;
         };
         if name == "identity" {
@@ -178,9 +185,12 @@ impl Builder<'_, '_> {
         let mut vals = self.at_run_time(vals);
         if let Some(op) = op {
             let [a, b] = <[Val; 2]>::try_from(vals).ok()?;
+            if op == BinOp::Div && self.has_zero(&b.e) {
+                return Some(Err(self.division_by_zero(span)));
+            }
             // Beside a vector a number is all parts; beside a matrix it would be another product.
             let is_vector = |v: &Val| !matches!(v.ty, Ty::Mat(_));
-            let (a, b) = match (one_number(&a.e), one_number(&b.e)) {
+            let (a, b) = match (self.one_number(&a.e), self.one_number(&b.e)) {
                 (Some(x), None) if is_vector(&b) => (x, b.e),
                 (None, Some(x)) if is_vector(&a) => (a.e, x),
                 _ => (a.e, b.e),
@@ -246,7 +256,7 @@ impl Builder<'_, '_> {
         if vals.iter().all(|v| v.e.is_constant()) {
             if let Some(v) = vals
                 .iter_mut()
-                .find(|v| matches!(v.ty, Ty::Vec(_) | Ty::Mat(_)))
+                .find(|v| matches!(v.ty, Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_)))
             {
                 let at = self.f.out.len();
                 self.keep(v, at);
@@ -286,11 +296,8 @@ impl Builder<'_, '_> {
             Expr::Var(v) => self.f.known[v.0],
             _ => None,
         };
-        Val {
-            e,
-            ty: Ty::F32,
-            known,
-        }
+        let ty = self.expr_ty(&e);
+        Val { e, ty, known }
     }
 
     /// `count` parts of the vector `base` from part `first` on.
@@ -299,11 +306,11 @@ impl Builder<'_, '_> {
         match base {
             // One number needs no vector.
             Expr::Load(_, numbers) if count == 1 => part(numbers),
-            Expr::Vec(n, xs) if !base.has_call() && count == 1 => {
-                if let Some(x) = one_number(base) {
+            Expr::Vec(n, xs) | Expr::Ints(n, xs) if !base.has_call() && count == 1 => {
+                if let Some(x) = self.one_number(base) {
                     return x;
                 }
-                let numbers = xs.iter().all(|x| self.expr_ty(x) == Ty::F32);
+                let numbers = !xs.iter().any(|x| self.expr_ty(x).has_fields());
                 match numbers && xs.len() == usize::from(*n) {
                     true => xs[usize::from(first)].clone(),
                     false => part(base),
@@ -311,6 +318,31 @@ impl Builder<'_, '_> {
             }
             _ => part(base),
         }
+    }
+
+    /// The number that `e`, a vector, has in all its parts; none for one made of another vector,
+    /// `vec2f(at)`.
+    fn one_number(&self, e: &Expr) -> Option<Expr> {
+        match e {
+            Expr::Vec(_, xs) | Expr::Ints(_, xs) if xs.len() == 1 => {
+                Some(xs[0].clone()).filter(|x| !self.expr_ty(x).has_fields())
+            }
+            _ => None,
+        }
+    }
+
+    /// Is a part of `e`, a vector of whole numbers, 0 by what is known while compiling?
+    fn has_zero(&self, e: &Expr) -> bool {
+        let zero = |x: &Expr| {
+            let known = match x {
+                Expr::Lit(l) => Some(*l),
+                Expr::Const(c) => self.program.consts[c.0].values.first().copied(),
+                Expr::Var(v) => self.f.known[v.0],
+                _ => None,
+            };
+            known == Some(Lit::I32(0))
+        };
+        matches!(e, Expr::Ints(_, xs) if xs.iter().any(zero))
     }
 }
 
@@ -320,14 +352,6 @@ fn first_of(vals: &[Val]) -> &Expr {
 
 fn value(e: Expr, ty: Ty) -> Val {
     Val { e, ty, known: None }
-}
-
-/// The number that `e`, a vector, has in all its parts.
-fn one_number(e: &Expr) -> Option<Expr> {
-    match e {
-        Expr::Vec(_, xs) if xs.len() == 1 => Some(xs[0].clone()),
-        _ => None,
-    }
 }
 
 /// `v` as a vector of `n` parts, a number being all of them.

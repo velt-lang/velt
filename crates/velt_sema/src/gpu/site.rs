@@ -52,7 +52,8 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         let f_info = self.cx.fn_info(def);
-        let is_vector = matches!(self.cx.ty.kind(f_info.ret), TyKind::Adt(d, _) if self.cx.gpu.vector(*d).is_some());
+        let is_vector =
+            matches!(self.cx.ty.kind(f_info.ret), TyKind::Adt(d, _) if self.cx.gpu.is_vector(*d));
         if self.cx.declared_struct(f_info.ret) && !is_vector {
             let name = hir::declared_fn_name(&f_info.name).to_string();
             let d = super::build::no_struct_result(&name, f_info.name_span, f.span);

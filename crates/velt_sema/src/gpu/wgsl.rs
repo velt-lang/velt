@@ -3,6 +3,7 @@
 use rustc_hash::FxHashSet;
 use velt_common::Span;
 
+use super::ir::TextureOp;
 use super::ir::{
     Array, BinOp, Buffer, Builtin, Const, Expr, Func, Item, Lit, Loop, Place, Program, Stmt,
     StmtKind, Struct, Ty, UnOp, VarId,
@@ -88,9 +89,13 @@ impl Target for Wgsl {
                 let fields = columns.map(|f| part(f, Ty::Vec(n)));
                 (program.vectors.get(&t).copied(), fields.collect())
             }
-            Ty::Vec(n) => {
+            Ty::Vec(n) | Ty::Ints(n) => {
                 let parts = ["x", "y", "z", "w"].iter().take(n.into());
-                let fields = parts.map(|f| part(f, Ty::F32));
+                let number = match t {
+                    Ty::Vec(_) => Ty::F32,
+                    _ => Ty::I32,
+                };
+                let fields = parts.map(|f| part(f, number));
                 (program.vectors.get(&t).copied(), fields.collect())
             }
             _ => unreachable!("ICE: a number has one form"),
@@ -226,7 +231,7 @@ fn number(t: Ty) -> &'static str {
         Ty::I32 => "i32",
         Ty::U32 => "u32",
         Ty::Bool => "bool",
-        Ty::Vec(_) | Ty::Mat(_) | Ty::Struct(_) => "",
+        Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_) | Ty::Struct(_) => "",
     }
 }
 
@@ -234,6 +239,7 @@ fn ty(t: Ty, names: &dyn Names) -> String {
     match t {
         Ty::Struct(s) => names.item(Item::Struct(s)),
         Ty::Vec(n) => format!("vec{n}<f32>"),
+        Ty::Ints(n) => format!("vec{n}<i32>"),
         Ty::Mat(n) => format!("mat{n}x{n}<f32>"),
         t => number(t).into(),
     }
@@ -245,7 +251,7 @@ fn zero(t: Ty, names: &dyn Names) -> String {
         Ty::I32 => "0i".into(),
         Ty::U32 => "0u".into(),
         Ty::Bool => "false".into(),
-        Ty::Vec(_) | Ty::Mat(_) | Ty::Struct(_) => format!("{}()", ty(t, names)),
+        Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_) | Ty::Struct(_) => format!("{}()", ty(t, names)),
     }
 }
 
@@ -409,6 +415,19 @@ impl Printer<'_> {
                 format!("{}({})", self.names.item(Item::Struct(*s)), self.list(xs))
             }
             Expr::Vec(n, xs) => format!("vec{n}<f32>({})", self.list(xs)),
+            Expr::Ints(n, xs) => format!("vec{n}<i32>({})", self.list(xs)),
+            Expr::Texture(op, texture, sampler, xs) => {
+                let named = std::iter::once(texture).chain(sampler);
+                let mut args: Vec<String> = named.map(|b| self.names.buffer(*b)).collect();
+                args.push(self.list(xs));
+                let args = args.join(", ");
+                match op {
+                    TextureOp::SampleLevel => format!("textureSampleLevel({args})"),
+                    TextureOp::Load => format!("textureLoad({args})"),
+                    // It gives `u32`s.
+                    TextureOp::Size => format!("vec2<i32>(textureDimensions({args}))"),
+                }
+            }
             Expr::Mat(n, xs) => format!("mat{n}x{n}<f32>({})", self.list(xs)),
             Expr::Column(x, k) => format!("{}[{k}]", self.bracketed(x)),
             Expr::Part(x, first, count) => {
