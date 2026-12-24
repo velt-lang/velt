@@ -5,7 +5,7 @@
 //! A `NaN` isn't followed: a graphics card may take it not to occur.
 
 use super::Builder;
-use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, Ty, UnOp, VarId};
+use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, Packed, Ty, UnOp, VarId};
 
 /// What is known of a number, or of each part of a vector.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -91,7 +91,7 @@ impl Builder<'_, '_> {
             Builtin::Min => of(0).min(of(1)),
             // `high` where `low` is above it.
             Builtin::Clamp => of(1).min(of(2)),
-            Builtin::Floor | Builtin::Trunc => of(0).min(NotBelow),
+            Builtin::Floor | Builtin::Trunc | Builtin::RoundEven => of(0).min(NotBelow),
             Builtin::Ceil | Builtin::Sign => of(0),
             Builtin::Exp
             | Builtin::Sqrt
@@ -100,7 +100,10 @@ impl Builder<'_, '_> {
             | Builtin::Length
             | Builtin::Distance
             | Builtin::Smoothstep
-            | Builtin::Step => NotBelow,
+            | Builtin::Step
+            | Builtin::Exp2
+            | Builtin::InverseSqrt
+            | Builtin::Unpack(Packed::Unorm8 | Packed::Unorm16) => NotBelow,
             Builtin::Dot if xs.len() == 2 && xs[0] == xs[1] => NotBelow,
             Builtin::Dot => of(0).min(of(1)).min(NotBelow),
             Builtin::Pow => of(0).min(NotBelow),

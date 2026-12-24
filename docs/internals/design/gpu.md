@@ -1019,7 +1019,7 @@ The text means what the function means on the processor, except where WGSL can't
 | `+`, `-`, `*` of `i32` and `u32` | wrap, in debug builds as well | the same |
 | `/` and `%` of integers | towards 0; the smallest `i32` divided by -1 is itself | the same |
 | Integer `/` and `%` by zero | stops the program | gives the first operand, and 0 |
-| `%` of `i32` | takes the sign of the first operand | the same, printed as `a - b * (a / b)`: WGSL's `%` is wrong for numbers below 0 on some cards |
+| `%` of `i32` | takes the sign of the first operand | the same, printed as `a - b * (a / b)`: WGSL's `%` is wrong for numbers below 0 on some cards. It is `a % b` where `b` is a constant above 0 and `a` is known not to be below it, as the number of the run is |
 | `<<`, `>>`, `>>>` | the count modulo 32 | the same |
 | `i32` ↔ `u32` | the same bits | the same |
 | `f32` to an integer | towards 0; too large or small gives the largest or smallest | the same, but the largest `f32` that fits: 2147483520 for `i32` |
@@ -1100,6 +1100,20 @@ what the processor computes, with the same errors. Two things are different:
   text has `min(max(x, low), high)`.
 - **`smoothstep` with `low` equal to `high`** divides 0 by 0 at `x = low`. Two such constants are an
   error; `low` above `high` is fine and falls from 1 to 0.
+
+More of the card's words that `Math` lacks, or has with more to do (std/gpu/numbers.velt, pack.velt):
+
+| In velt/gpu | On the processor | On the card |
+|---|---|---|
+| `step(edge, x)` | `edge <= x ? 1 : 0` | the same |
+| `exp2(x)` | `Math.pow(2, x)` | the last bits |
+| `inverseSqrt(x)` | `1 / Math.sqrt(x)` | the last bits; any number for an `x` that isn't above 0, and such a constant is an error |
+| `roundEven(x)` | a half to the even number | the same: WGSL's `round`. `Math.round` rounds a half up, which takes a `floor` and a `select` |
+| `reverseBits(x)` of a `u32` | the bits in the opposite order | the same |
+| `pack4x8unorm(v)`, `pack2x16unorm(v)` | `floor(0.5 + 255 * x)` of each part, kept between 0 and 1 | the same |
+| `pack4x8snorm(v)`, `pack2x16snorm(v)` | `floor(0.5 + 127 * x)`, between -1 and 1 | a half may go the other way |
+| `pack2x16float(v)` | the nearest float of 16 bits | may be the one on the other side; any for one above 65504 |
+| `unpack4x8unorm(p)` and so on | the way back, a `Vec4f` or a `Vec2f` | the last bits |
 
 ### Two more examples
 

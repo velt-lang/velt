@@ -212,6 +212,18 @@ pub(crate) enum Builtin {
     /// `[low, high, x]`.
     Smoothstep,
     Fract,
+    /// `[edge, x]`.
+    Step,
+    Exp2,
+    /// Of an `x` above 0.
+    InverseSqrt,
+    /// A half to the even number.
+    RoundEven,
+    /// Of a `U32`.
+    ReverseBits,
+    /// Of a vector, a `U32`, and the other way.
+    Pack(Packed),
+    Unpack(Packed),
     // On vectors only.
     Cross,
     Distance,
@@ -224,9 +236,20 @@ pub(crate) enum Builtin {
     Length,
     Normalize,
     Reflect,
-    Step,
     /// Of a matrix.
     Transpose,
+}
+
+/// Numbers of a vector in one `U32`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Packed {
+    /// Four from 0 to 1, or from -1 to 1.
+    Unorm8,
+    Snorm8,
+    /// Two of these, or of 16 bits as they are.
+    Unorm16,
+    Snorm16,
+    Float16,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -21,6 +21,7 @@ mod stmt;
 mod structs;
 mod textures;
 mod vectors;
+mod words;
 mod written;
 
 use rustc_hash::FxHashMap;
