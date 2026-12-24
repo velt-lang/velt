@@ -189,7 +189,8 @@ impl Cx<'_> {
             // it holds.
             TyKind::Dyn(..) => !self.is_dynamic(t) && !self.is_generic_fn_value(t),
             TyKind::Adt(d, args) => match self.hir.def(*d) {
-                hir::Def::Adt(_) => true,
+                // An `Atomic` is its word, used where it is: an `any` would hold a copy (#5986).
+                hir::Def::Adt(_) => !self.is_atomic(t),
                 // A C-like or string enum: boxed as its member's number or string.
                 hir::Def::Enum(e) if !e.is_union => {
                     !e.variants.is_empty() && e.variants.iter().all(|v| v.payload.is_empty())

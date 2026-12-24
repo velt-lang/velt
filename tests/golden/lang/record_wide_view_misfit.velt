@@ -1,0 +1,22 @@
+// A value the record passed has no room for, written to it as a record of a wider value type, is
+// a `TypeError` at the write, as any write through `any` of a value the target can't hold
+// (#5518, #2481). JavaScript stores it: the record then holds a value its own type does not
+// have. Where the function the record is given to writes one straight to its parameter, it is a
+// compile error (errors/record_widen_copy_write.velt).
+type Wide = Record<string, string | boolean | undefined>;
+
+const held: Wide[] = [];
+function keep(r: Wide): void {
+  held.push(r);
+}
+
+function main(): void {
+  const attrs: Record<string, string | undefined> = { a: "x" };
+  keep(attrs);
+  held[0]["a"] = "y";
+  held[0]["b"] = undefined;
+  console.log(attrs["a"], Object.keys(attrs).join());
+  held[0]["a"] = true;
+  console.log("not reached");
+}
+main();
