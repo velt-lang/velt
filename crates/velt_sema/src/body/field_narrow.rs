@@ -258,7 +258,7 @@ impl FnCx<'_, '_> {
             };
             return self.mk(crate::hir::ExprKind::Block(block), ty, span);
         }
-        h
+        self.empty_element(h)
     }
 
     /// The `U | null` (or `| undefined`) field read `h` that a test narrowed to the members
@@ -549,6 +549,17 @@ impl FnCx<'_, '_> {
     /// union type or `string` (`global_narrow`): its token, whether its type is
     /// nullable, the type without the nothings, and the nothings.
     pub(super) fn field_with_members(
+        &mut self,
+        e: &ast::Expr,
+    ) -> Option<(LocalId, bool, TyId, Option<hir::Nothing>)> {
+        let found = self.any_path_with_members(e)?;
+        if found.1 {
+            self.f.nullable_paths.insert(found.0);
+        }
+        Some(found)
+    }
+
+    fn any_path_with_members(
         &mut self,
         e: &ast::Expr,
     ) -> Option<(LocalId, bool, TyId, Option<hir::Nothing>)> {

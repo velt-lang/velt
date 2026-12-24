@@ -1,0 +1,86 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// E2 (#5224) leaves alone async work that is done by the install: a promise returned to a call
+// that is awaited, one kept in a local or an array and awaited there, and the promises made of
+// it by `then`, `catch`, `finally`, `Promise.all` and `Promise.allSettled`, with their callbacks
+// (also where the installed code calls a function value of the same type as such a callback).
+import { installOnWorkers } from "velt/task";
+
+const log: string[] = [];
+
+async function put(word: string): Promise<string> {
+  await Promise.resolve();
+  log.push(word);
+  return word;
+}
+
+async function returned(): Promise<string> {
+  return put("returned");
+}
+
+async function count(): Promise<number> {
+  await put("count");
+  return log.length;
+}
+
+function passed(): Promise<string> {
+  const p = put("passed");
+  return p;
+}
+
+async function main() {
+  await returned();
+  await passed();
+  const one = put("one");
+  await one;
+  const a = put("a");
+  const b = put("b");
+  await Promise.all([a, b]);
+  const [n, w] = await Promise.all([count(), put("tuple")]);
+  const c = count();
+  const t = put("named");
+  const [m, x] = await Promise.all([c, t]);
+  await Promise.all([Promise.resolve(), put("beside void")]);
+  await new Promise<void>((resolve) => {
+    log.push("executor");
+    resolve();
+  });
+  await (async () => {
+    await put("closure");
+  })();
+  const all: Promise<string>[] = [];
+  for (const w of ["c", "", "d"]) {
+    if (w == "") {
+      continue;
+    }
+    all.push(put(w));
+  }
+  await Promise.all(all);
+  await put("then").then((w) => {
+    log.push(`${w}!`);
+  });
+  await put("catch").catch(() => "none");
+  await put("finally").finally(() => {
+    log.push("finally!");
+  });
+  await Promise.allSettled([put("settled")]);
+  await Promise.all(["m1", "m2"].map((w) => put(w)));
+  await Promise.all(
+    ["n1", "n2"].map(async (w) => {
+      await Promise.resolve();
+      log.push(w);
+    }),
+  );
+  try {
+    await put("try");
+    await Promise.all([put("t1"), put("t2")]);
+    throw new Error("no");
+  } catch (e) {
+    await put("caught");
+  }
+  await (log.length > 0 ? put("yes") : put("no"));
+  const inst = installOnWorkers((k: string): string => `${log.join(" ")} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+
+await main();
