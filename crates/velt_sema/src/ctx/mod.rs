@@ -737,6 +737,8 @@ pub(crate) struct Ctx<'m> {
     /// remembers, and those its last check found.
     pub any_uses: FxHashMap<DefId, FxHashSet<Span>>,
     pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
+    /// The `catch`es of the bodies checked again for a later `return` (`body::late_returns`).
+    pub late_returns: crate::body::late_returns::Decided,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).
