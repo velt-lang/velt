@@ -243,6 +243,8 @@ impl Interp<'_> {
                 self.write_bytes(a[0], &b);
                 return Ok(a[0]);
             }
+            // C memory too, such as std's own table of what a thread's drops have to do.
+            "free" => {}
             "clock_gettime" => {
                 let ns = 1u64;
                 let ns = if a[0] == 0 {

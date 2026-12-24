@@ -325,9 +325,8 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `pair(x, n)` of a `<T>(a: T, b: T)` and `[x].concat([n])`, with an `f32` `x` and a number
-    /// `n`: `T` is a number (`number_reads`). `receiver`: what gives a method's receiver its
-    /// `f32`s.
+    /// `pair(x, n)` of a `<T>(a: T, b: T)` and `[x].concat([n])`, `x` an `f32`, `n` a number: `T` is
+    /// a number (`number_reads`). `receiver`: what gives a method's receiver its `f32`s.
     fn join_args(
         &mut self,
         c: &Callable,
