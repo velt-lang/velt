@@ -34,7 +34,7 @@ impl<'m> Ctx<'m> {
             import_targets,
             unit_imports: Vec::new(),
             loads: None,
-            loads_added: 0,
+            loads_added: vec![],
             recursive_union_instances: 0,
             added_defs: vec![],
             ty: Types::new(),

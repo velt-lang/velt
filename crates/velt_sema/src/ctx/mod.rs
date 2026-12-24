@@ -777,8 +777,8 @@ pub(crate) struct Ctx<'m> {
     pub unit_imports: Vec<Vec<(&'m str, &'m str, bool)>>,
     /// The driver's load callback and what it served in this check (`std_load`).
     pub loads: Option<crate::std_load::Loads<'m>>,
-    /// How many of those batches this `Ctx` holds.
-    pub loads_added: usize,
+    /// The batches of those this `Ctx` holds, in the order it added them.
+    pub loads_added: Vec<usize>,
     /// How many instances of generic recursive unions have a definition (`recursive_unions`).
     pub recursive_union_instances: usize,
     /// The ranges of definitions added with them, which count as collected (`Ctx::collected`).

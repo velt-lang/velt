@@ -7,7 +7,9 @@
 //!
 //! The modules outlive every `Ctx` ([`StdLoads`]), and every check of the program: the driver's
 //! rounds keep it too. A later round starts as the first did and demands again: it takes
-//! the kept batches, in the order they were served, without asking the driver. A collected
+//! the kept batches it asks for, each after those it needs ([`Batch::needs`]), without asking the
+//! driver. One that only a dropped round asked for stays out: the executor, whose C functions are
+//! live wherever it is loaded, was in programs that run nothing on it (#5909). A collected
 //! definition keeps its `DefId` while the modules come in at the same points; a round that assumes
 //! definitions demands some earlier, before closures that took numbers the last time, so there a
 //! definition is found again by name (`Assumed::defs`), and a hint by `DefId` holds only where its
@@ -64,6 +66,10 @@ pub(crate) struct Batch {
     kept: FxHashSet<Span>,
     groups: Vec<crate::nested_closures::ClosureGroup>,
     calls_throw: bool,
+    /// The batches served before that this one can't be without: those of the modules its own
+    /// import, and those that resolved an import in a module loaded earlier, which a name it
+    /// asks for may come through.
+    needs: Vec<usize>,
 }
 
 /// Is `path` (a canonical std module path) a module of the iterator helpers, of loops and
@@ -207,7 +213,8 @@ impl<'a> Loads<'a> {
             return None;
         };
         let i = served.1;
-        let batch = Box::new(rewrite(batch));
+        let mut batch = Box::new(rewrite(batch));
+        batch.needs = self.needs(&batch, &served.0, i);
         for m in &batch.modules {
             served.0.insert(m.path.clone(), Some(i));
         }
@@ -229,9 +236,23 @@ impl<'a> Loads<'a> {
         (self.kept.slots[i].get()).expect("ICE: a std batch used before it was served")
     }
 
-    /// The batches a `Ctx` that added `added` of them holds.
-    fn batches(&self, added: usize) -> impl Iterator<Item = &'a Batch> {
-        (self.kept.slots[..added].iter()).filter_map(|s| s.get().map(|b| &**b))
+    /// [`Batch::needs`] of `batch`, about to be served as the `i`th, `served` the batch of each
+    /// module.
+    fn needs(
+        &self,
+        batch: &Batch,
+        served: &FxHashMap<String, Option<usize>>,
+        i: usize,
+    ) -> Vec<usize> {
+        let of = |path: &String| served.get(path).copied().flatten();
+        let imports = (batch.modules.iter()).flat_map(|m| m.imports.iter().map(|(_, p)| p));
+        let resolved = (batch.imports.iter()).flat_map(|(m, _, p)| [m, p]);
+        let mut needs: Vec<usize> = imports.chain(resolved).filter_map(of).collect();
+        needs.extend((0..i).filter(|&b| !self.batch(b).imports.is_empty()));
+        needs.sort_unstable();
+        needs.dedup();
+        needs.retain(|&b| b != i);
+        needs
     }
 }
 
@@ -290,6 +311,7 @@ fn rewrite(b: StdBatch) -> Batch {
         kept,
         groups,
         calls_throw,
+        needs: vec![],
     }
 }
 
@@ -333,11 +355,12 @@ impl<'m> Ctx<'m> {
         let Some(batch) = loads.serve(path) else {
             return;
         };
-        add_up_to(
+        add_needed(
             self,
             |cx| &mut cx.loads_added,
+            &|i| loads.batch(i).needs.clone(),
             batch,
-            |cx, i| cx.add_batch(loads.batch(i)),
+            &|cx, i| cx.add_batch(loads.batch(i)),
         );
     }
 
@@ -394,21 +417,26 @@ impl<'m> Ctx<'m> {
     }
 }
 
-/// Adds the batches from the one `added` counts up to `batch`, in order and each once. A batch is
-/// counted before `add` adds it: adding a batch checks its bodies, which can demand a module of a
-/// later batch, and that demand, re-entering here, must start after it. Counted after, the
-/// nested demand added the batch being added again and the outer count then passed a batch
-/// that was never added, so a later demand of a module in it found nothing (#2856).
-fn add_up_to<C>(
+/// Adds batch `batch` after those it `needs`, in order and each once. A batch is noted in `added`
+/// before `add` adds it: adding a batch checks its bodies, which can demand another, and that
+/// demand, re-entering here, must not add it again (#2856).
+fn add_needed<C>(
     cx: &mut C,
-    added: impl Fn(&mut C) -> &mut usize,
+    added: impl Fn(&mut C) -> &mut Vec<usize> + Copy,
+    needs: &impl Fn(usize) -> Vec<usize>,
     batch: usize,
-    add: impl Fn(&mut C, usize),
+    add: &impl Fn(&mut C, usize),
 ) {
-    while *added(cx) <= batch {
-        let next = *added(cx);
-        *added(cx) += 1;
-        add(cx, next);
+    if added(cx).contains(&batch) {
+        return;
+    }
+    for n in needs(batch) {
+        add_needed(cx, added, needs, n, add);
+    }
+    // One of those may have demanded it.
+    if !added(cx).contains(&batch) {
+        added(cx).push(batch);
+        add(cx, batch);
     }
 }
 
@@ -419,7 +447,8 @@ pub(crate) fn report_added(cx: &mut Ctx) {
     let Some(loads) = cx.loads else {
         return;
     };
-    for b in loads.batches(cx.loads_added) {
+    for i in cx.loads_added.clone() {
+        let b = loads.batch(i);
         if b.has_overloads {
             crate::overloads::report_misfits(&mut cx.diags, &b.sig_spans, &Default::default());
             crate::overload_adapter::check_identity(cx, &b.adapted);
@@ -429,41 +458,38 @@ pub(crate) fn report_added(cx: &mut Ctx) {
 
 #[cfg(test)]
 mod tests {
-    use super::add_up_to;
+    use super::add_needed;
 
-    /// A check adding batches: the ones added, in order, and per batch the batches its bodies
-    /// demand while it is added.
+    /// A check adding batches: the ones added, in order, and per batch the batches it needs and
+    /// those its bodies demand while it is added.
+    #[derive(Default)]
     struct Adding {
-        added: usize,
+        added: Vec<usize>,
         log: Vec<usize>,
+        needs: Vec<Vec<usize>>,
         demands: Vec<Vec<usize>>,
     }
 
     fn demand(cx: &mut Adding, batch: usize) {
-        add_up_to(
-            cx,
-            |cx| &mut cx.added,
-            batch,
-            |cx, i| {
-                cx.log.push(i);
-                for d in cx.demands[i].clone() {
-                    demand(cx, d);
-                }
-            },
-        );
+        let needs = cx.needs.clone();
+        let needs = |i: usize| needs.get(i).cloned().unwrap_or_default();
+        add_needed(cx, |cx| &mut cx.added, &needs, batch, &|cx, i| {
+            cx.log.push(i);
+            for d in cx.demands.get(i).cloned().unwrap_or_default() {
+                demand(cx, d);
+            }
+        });
     }
 
     #[test]
     fn a_batch_whose_bodies_demand_a_later_one_is_added_once() {
         // Batch 0's bodies demand batch 1 (#2856: search's demanded slice); then batch 2.
         let mut cx = Adding {
-            added: 0,
-            log: vec![],
-            demands: vec![vec![1], vec![], vec![]],
+            demands: vec![vec![1]],
+            ..Default::default()
         };
         demand(&mut cx, 0);
         assert_eq!(cx.log, [0, 1]);
-        assert_eq!(cx.added, 2);
         demand(&mut cx, 2);
         assert_eq!(cx.log, [0, 1, 2]);
         demand(&mut cx, 1);
@@ -471,14 +497,26 @@ mod tests {
     }
 
     #[test]
-    fn a_demand_of_a_later_batch_adds_the_ones_before_it_in_order() {
+    fn a_batch_is_added_after_those_it_needs_and_without_the_others() {
+        // Batch 1 was an earlier check's alone.
         let mut cx = Adding {
-            added: 0,
-            log: vec![],
-            demands: vec![vec![], vec![3], vec![], vec![]],
+            needs: vec![vec![], vec![], vec![0], vec![2]],
+            ..Default::default()
+        };
+        demand(&mut cx, 3);
+        assert_eq!(cx.log, [0, 2, 3]);
+        demand(&mut cx, 1);
+        assert_eq!(cx.log, [0, 2, 3, 1]);
+    }
+
+    #[test]
+    fn a_batch_one_it_needs_demands_is_added_once() {
+        let mut cx = Adding {
+            needs: vec![vec![], vec![0]],
+            demands: vec![vec![1]],
+            ..Default::default()
         };
         demand(&mut cx, 1);
-        assert_eq!(cx.log, [0, 1, 2, 3]);
-        assert_eq!(cx.added, 4);
+        assert_eq!(cx.log, [0, 1]);
     }
 }
