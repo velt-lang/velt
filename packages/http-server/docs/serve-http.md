@@ -133,7 +133,8 @@ the middle of a request answers it first).
 
 ## `HttpRequest`
 
-Valid while the handler runs: the server reads the next request into the same buffer. The body
+Valid while the handler runs. One that a program keeps longer stays its own request's: its head can
+still be read, its body is over. The body
 is framed by `Content-Length` or `Transfer-Encoding: chunked` (decoded; extensions and trailers
 are skipped); an HTTP/1.1 client that sent `Expect: 100-continue` and waits with its body gets
 `100 Continue` when the handler first reads it, ahead of a response it wrote before reading. A

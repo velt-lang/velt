@@ -8,7 +8,7 @@ import { TcpStream } from "velt/net";
 import { WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
 import { closeFailedSocket } from "../websocket/failed";
-import { statusText } from "velt/net/http";
+import { LentValue, statusText } from "velt/net/http";
 import { BadRequest } from "./bad_request";
 import { H2Options } from "../h2/options";
 import { serveH2 } from "../h2/serve";
@@ -73,10 +73,6 @@ export async function connection<E>(
     }
   }
   const parser = new Parser(maxHead, maxBody, limits.maxHeaders, limits.classes);
-  const req = new Http1Request(parser, conn, idle, limits.requestMs);
-  const res = new Http1Response(conn, stopped, req.head, req.watch, limits.parts);
-  res.webSockets = limits.webSockets;
-  res.writeMs = limits.writeMs;
   let open = true;
   let rejected = false;
   // When the head being read began to arrive (`Date.now()`), or -1 between requests.
@@ -85,198 +81,228 @@ export async function connection<E>(
   let first = true;
   // One timer for the waits for the next request and for the rest of a head.
   const waits = new ReadDeadline();
-  // What `catchPanic` runs for each request, made once: every request of the connection is read
-  // into `req` and answered through `res`.
-  const run = async () => await handler(req, res);
-  const ran = () => {
-    req.watch.handlerWaits(res);
-    if (!req.bodyRead() && !req.watch.handlerReads()) {
-      req.desk.listen(req);
-    }
-  };
-  try {
-    while (open) {
-      const n = parser.readFrom(conn);
-      if (n == null) {
-        break;
+  // The next request is here already, at least in part.
+  let ready = false;
+  again: while (true) {
+    // Every request of the connection is read into `req` and answered through `res`, unless a function
+    // of the program keeps one of them past its handler: they are left to it then, and the requests
+    // after it get new ones.
+    const req = new Http1Request(parser, conn, idle, limits.requestMs);
+    const res = new Http1Response(conn, stopped, req.head, req.watch, limits.parts);
+    res.webSockets = limits.webSockets;
+    res.writeMs = limits.writeMs;
+    const lentReq = new LentValue<Http1Request>(req);
+    const lentRes = new LentValue<Http1Response>(res);
+    // What `catchPanic` runs for each request, made once.
+    const run = async () => await handler(req, res);
+    const ran = () => {
+      req.watch.handlerWaits(res);
+      if (!req.bodyRead() && !req.watch.handlerReads()) {
+        req.desk.listen(req);
       }
-      if (n == 0) {
-        // The idle timeout, but no later than the head's deadline.
-        const waitStart = Date.now() as i64;
-        let deadline = waitStart + idle;
-        if (headStart >= 0 && headStart + limits.headMs < deadline) {
-          deadline = headStart + limits.headMs;
-        }
-        // A buffer with nothing left in it goes back to the allocator once the connection was
-        // quiet for `RELEASE_MS`, and its next request takes one again. Not at once: a busy
-        // connection would give its buffers back and take them again for every request. Nor on
-        // a timer of its own: the one timer of the connection's waits is armed no further than
-        // `CHECK_MS` ahead, and whenever it fires during a wait that was quiet for long enough,
-        // the buffers go. A busy connection re-arms it every `CHECK_MS`, as it re-arms it for
-        // the idle timeout anyway; a quiet one gives its buffers back within `CHECK_MS`.
-        let wake = deadline;
-        if ((parser.canIdle() || res.out.canIdle()) && waitStart + CHECK_MS < deadline) {
-          wake = waitStart + CHECK_MS;
-        }
-        // `waits.readable`, written out: a wake polls the socket's wait directly.
-        const armed = waits.armedFor(wake, stopped);
-        let input = armed != null && (await conn.readableWithin(-1, armed));
-        if (
-          input ||
-          wake == deadline ||
-          stopped.aborted ||
-          (Date.now() as i64) - waitStart < RELEASE_MS
-        ) {
-          // Input, or a timer that fired too early for the buffers to go: wait on, until
-          // `wake` at the latest.
-          input = input || (await waits.slow(conn, wake, stopped));
-        }
-        if (!input && wake < deadline && !stopped.aborted) {
-          parser.idle(req.head);
-          res.out.idle();
-          input = await waits.readable(conn, deadline, stopped);
-        }
-        if (!input) {
-          if (headStart >= 0 && Date.now() >= headStart + limits.headMs && !stopped.aborted) {
-            res.begin(false, true);
-            res.status(408);
-            res.send(statusText(408));
-            await res.flush();
-            rejected = true;
-          }
+    };
+    try {
+      while (open) {
+        const n = ready ? 1 : parser.readFrom(conn);
+        ready = false;
+        if (n == null) {
           break;
         }
-        continue;
-      }
-      // A connection that starts with the HTTP/2 preface (h2c with prior knowledge, RFC 9113
-      // §3.3): no HTTP/1.1 method is `PRI`.
-      if (h2 != null && first && parser.available() >= 3) {
-        if (parser.buf.utf8Equals("PRI", parser.pos, parser.pos + 3)) {
-          await serveH2(conn, parser.take(parser.available()), h2, stopped, handler);
-          return;
-        }
-        first = false;
-      }
-      // One clock read per batch: the Date header and the time limits.
-      const now = res.date.tick();
-      if (headStart < 0) {
-        headStart = now;
-      }
-      try {
-        while (open && parser.next(req.head)) {
-          // The next head, if any, starts arriving now.
-          headStart = -1;
-          res.begin(req.head.keepAlive, req.head.http11, req.isMethod("HEAD"));
-          req.begin(now, res);
-          // A body still to come: the responses before it go out first, so a client waiting
-          // for them (or for `100 Continue` after them) sends it.
+        if (n == 0) {
+          // The idle timeout, but no later than the head's deadline.
+          const waitStart = Date.now() as i64;
+          let deadline = waitStart + idle;
+          if (headStart >= 0 && headStart + limits.headMs < deadline) {
+            deadline = headStart + limits.headMs;
+          }
+          // A buffer with nothing left in it goes back to the allocator once the connection was
+          // quiet for `RELEASE_MS`, and its next request takes one again. Not at once: a busy
+          // connection would give its buffers back and take them again for every request. Nor on
+          // a timer of its own: the one timer of the connection's waits is armed no further than
+          // `CHECK_MS` ahead, and whenever it fires during a wait that was quiet for long enough,
+          // the buffers go. A busy connection re-arms it every `CHECK_MS`, as it re-arms it for
+          // the idle timeout anyway; a quiet one gives its buffers back within `CHECK_MS`.
+          let wake = deadline;
+          if ((parser.canIdle() || res.out.canIdle()) && waitStart + CHECK_MS < deadline) {
+            wake = waitStart + CHECK_MS;
+          }
+          // `waits.readable`, written out: a wake polls the socket's wait directly.
+          const armed = waits.armedFor(wake, stopped);
+          let input = armed != null && (await conn.readableWithin(-1, armed));
           if (
-            res.out.length > 0 &&
-            (req.head.bodyMode == BODY_LENGTH || req.head.bodyMode == BODY_CHUNKED)
+            input ||
+            wake == deadline ||
+            stopped.aborted ||
+            (Date.now() as i64) - waitStart < RELEASE_MS
           ) {
-            await res.flush();
+            // Input, or a timer that fired too early for the buffers to go: wait on, until
+            // `wake` at the latest.
+            input = input || (await waits.slow(conn, wake, stopped));
           }
-          let failed = false;
-          try {
-            // A panic in the handler is this request's failure, not the server's (#2008). The
-            // handler runs in `catchPanic`'s own poll, and the watch learns when it ran up to its
-            // first wait or to its end.
-            await catchPanic(run, ran);
-          } catch (e) {
-            failed = true;
-            if (req.bodyTooLarge() || req.timedOut() || req.bodyMalformed()) {
-              // The client's fault, not the handler's: answered, not logged. The rest of the
-              // body cannot be found, so the connection closes after it.
-              if (!res.sent()) {
-                const code = req.bodyTooLarge() ? 413 : req.timedOut() ? 408 : 400;
-                res.closeAfter();
-                res.status(code);
-                res.send(statusText(code));
-              }
-            } else if (!res.clientGone()) {
-              if (!res.sent()) {
-                res.status(500);
-                res.send("Internal Server Error");
-              }
-              // A panic's message was printed when it happened.
-              if (!(e instanceof PanicError)) {
-                console.error("request handler failed:", e);
-              }
+          if (!input && wake < deadline && !stopped.aborted) {
+            parser.idle(req.head);
+            res.out.idle();
+            input = await waits.readable(conn, deadline, stopped);
+          }
+          if (!input) {
+            if (headStart >= 0 && Date.now() >= headStart + limits.headMs && !stopped.aborted) {
+              res.begin(false, true);
+              res.status(408);
+              res.send(statusText(408));
+              await res.flush();
+              rejected = true;
             }
-            // Otherwise the client went away while the response was being written (a streamed
-            // one): nothing can be sent, and it is not the handler's failure.
+            break;
           }
-          // Another task may be reading the body: it hears that the request is over. While a read for
-          // it still waits, the connection takes no other request.
-          const cut = req.leave();
-          // The connection reads the socket again from here.
-          if (req.watch.active()) {
-            await req.watch.stop();
-          }
-          req.watch.close();
-          if (res.cutOff()) {
-            // Its response failed after the head (`fail`): it can't be finished.
-            failed = true;
-          }
-          if (res.upgraded()) {
-            // The connection is the handler's now (also if it failed after switching), but a
-            // WebSocket it accepted and then failed in is closed (1011).
-            if (failed) {
-              await closeFailedSocket(res);
-            }
+          continue;
+        }
+        // A connection that starts with the HTTP/2 preface (h2c with prior knowledge, RFC 9113
+        // §3.3): no HTTP/1.1 method is `PRI`.
+        if (h2 != null && first && parser.available() >= 3) {
+          if (parser.buf.utf8Equals("PRI", parser.pos, parser.pos + 3)) {
+            await serveH2(conn, parser.take(parser.available()), h2, stopped, handler);
             return;
           }
-          if (!res.sent()) {
-            res.send("");
-          }
-          // A streamed body the handler left open is ended; one it failed in cannot be.
-          let finished = !(failed && !res.reusable());
-          // The usual request has neither: no async step for them.
-          if (finished && (res.streamOpen() || !req.bodyRead())) {
-            try {
-              // The response goes out before the rest of the body is waited for.
-              await res.endStream(!req.bodyRead());
-              // A body held back for a `100 Continue` the handler did not ask for is not waited
-              // for: its response said `Connection: close`.
-              const h = req.head;
-              finished = cut || (h.expectsContinue && !h.continueSent) ? false : await req.finish();
-            } catch (e) {
-              finished = false;
-            }
-          }
-          finished = finished && !cut;
-          // A body too large to skip, or held back for `100 Continue`: the client may still send it.
-          rejected = rejected || !finished;
-          // A client gone leaves the requests it sent behind this one: they run, as Node has
-          // started them, and their answers go nowhere. Not behind a `Connection: close`, where
-          // Node's parser stops.
-          const next =
-            res.clientGone() ? !cut && req.bodyRead() && req.keepAlive : finished && res.reusable();
-          open = next && !stopped.aborted;
-          res.endRequest();
-          parser.release();
+          first = false;
         }
-        // Part of the next head is here already: its time runs from now.
-        if (headStart < 0 && parser.available() > 0) {
+        // One clock read per batch: the Date header and the time limits.
+        const now = res.date.tick();
+        if (headStart < 0) {
           headStart = now;
         }
-      } catch (e) {
-        if (e instanceof BadRequest) {
-          res.begin(false, true);
-          res.status(e.status);
-          res.send(statusText(e.status));
-          rejected = true;
+        try {
+          while (open && parser.next(req.head)) {
+            // The next head, if any, starts arriving now.
+            headStart = -1;
+            res.begin(req.head.keepAlive, req.head.http11, req.isMethod("HEAD"));
+            req.begin(now, res);
+            // A body still to come: the responses before it go out first, so a client waiting
+            // for them (or for `100 Continue` after them) sends it.
+            if (
+              res.out.length > 0 &&
+              (req.head.bodyMode == BODY_LENGTH || req.head.bodyMode == BODY_CHUNKED)
+            ) {
+              await res.flush();
+            }
+            // Who has them now, without the desk's own reader, which comes and goes.
+            const holdReq = lentReq.references() - req.desk.held;
+            const holdRes = lentRes.references();
+            let failed = false;
+            try {
+              // A panic in the handler is this request's failure, not the server's (#2008). The
+              // handler runs in `catchPanic`'s own poll, and the watch learns when it ran up to its
+              // first wait or to its end.
+              await catchPanic(run, ran);
+            } catch (e) {
+              failed = true;
+              if (req.bodyTooLarge() || req.timedOut() || req.bodyMalformed()) {
+                // The client's fault, not the handler's: answered, not logged. The rest of the
+                // body cannot be found, so the connection closes after it.
+                if (!res.sent()) {
+                  const code = req.bodyTooLarge() ? 413 : req.timedOut() ? 408 : 400;
+                  res.closeAfter();
+                  res.status(code);
+                  res.send(statusText(code));
+                }
+              } else if (!res.clientGone()) {
+                if (!res.sent()) {
+                  res.status(500);
+                  res.send("Internal Server Error");
+                }
+                // A panic's message was printed when it happened.
+                if (!(e instanceof PanicError)) {
+                  console.error("request handler failed:", e);
+                }
+              }
+              // Otherwise the client went away while the response was being written (a streamed
+              // one): nothing can be sent, and it is not the handler's failure.
+            }
+            // Another task may be reading the body: it hears that the request is over. While a read for
+            // it still waits, the connection takes no other request.
+            const cut = req.leave();
+            // The connection reads the socket again from here.
+            if (req.watch.active()) {
+              await req.watch.stop();
+            }
+            req.watch.close();
+            if (res.cutOff()) {
+              // Its response failed after the head (`fail`): it can't be finished.
+              failed = true;
+            }
+            if (res.upgraded()) {
+              // The connection is the handler's now (also if it failed after switching), but a
+              // WebSocket it accepted and then failed in is closed (1011).
+              if (failed) {
+                await closeFailedSocket(res);
+              }
+              return;
+            }
+            if (!res.sent()) {
+              res.send("");
+            }
+            // A streamed body the handler left open is ended; one it failed in cannot be.
+            let finished = !(failed && !res.reusable());
+            // The usual request has neither: no async step for them.
+            if (finished && (res.streamOpen() || !req.bodyRead())) {
+              try {
+                // The response goes out before the rest of the body is waited for.
+                await res.endStream(!req.bodyRead());
+                // A body held back for a `100 Continue` the handler did not ask for is not waited
+                // for: its response said `Connection: close`.
+                const h = req.head;
+                finished =
+                  cut || (h.expectsContinue && !h.continueSent) ? false : await req.finish();
+              } catch (e) {
+                finished = false;
+              }
+            }
+            finished = finished && !cut;
+            // A body too large to skip, or held back for `100 Continue`: the client may still send it.
+            rejected = rejected || !finished;
+            // A client gone leaves the requests it sent behind this one: they run, as Node has
+            // started them, and their answers go nowhere. Not behind a `Connection: close`, where
+            // Node's parser stops.
+            const next =
+              res.clientGone()
+                ? !cut && req.bodyRead() && req.keepAlive
+                : finished && res.reusable();
+            open = next && !stopped.aborted;
+            res.endRequest();
+            parser.release();
+            if (
+              open &&
+              (lentReq.references() - req.desk.held != holdReq || lentRes.references() != holdRes)
+            ) {
+              await res.flush();
+              parser.leaveBuffer();
+              req.end();
+              ready = parser.available() > 0;
+              continue again;
+            }
+          }
+          // Part of the next head is here already: its time runs from now.
+          if (headStart < 0 && parser.available() > 0) {
+            headStart = now;
+          }
+        } catch (e) {
+          if (e instanceof BadRequest) {
+            res.begin(false, true);
+            res.status(e.status);
+            res.send(statusText(e.status));
+            rejected = true;
+          }
+          open = false;
         }
-        open = false;
+        await res.flush();
       }
-      await res.flush();
+      if (rejected) {
+        conn.shutdown();
+        await linger(conn, Buffer.alloc(16384));
+      }
+    } catch (e) {
+      // The client went away.
     }
-    if (rejected) {
-      conn.shutdown();
-      await linger(conn, Buffer.alloc(16384));
-    }
-  } catch (e) {
-    // The client went away.
+    break again;
   }
   // The end of the responses: a TLS connection says so (close_notify), so a client reading to
   // the end does not see it cut short.
