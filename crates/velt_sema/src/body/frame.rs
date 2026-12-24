@@ -339,6 +339,9 @@ pub(crate) struct Frame {
     /// asked for where that is needed, as a value that `!` gives has the declared type
     /// (`cast_narrowed`).
     pub asserted_paths: rustc_hash::FxHashSet<LocalId>,
+    /// The tokens of tested paths of a nullable type: where tests ruled out every member, the
+    /// `null` or `undefined` is left (`exhausted_union_local`).
+    pub nullable_paths: rustc_hash::FxHashSet<LocalId>,
     /// The checked copies of elements, which are read as what the test left unless they are used
     /// as they are (`moved_elements`).
     pub element_copies: rustc_hash::FxHashSet<LocalId>,
@@ -543,6 +546,7 @@ impl Frame {
             checked_copies: Default::default(),
             moved_elements: Default::default(),
             asserted_paths: Default::default(),
+            nullable_paths: Default::default(),
             element_copies: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),

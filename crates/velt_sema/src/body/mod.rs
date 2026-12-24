@@ -40,6 +40,7 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
+mod asked_defaults;
 mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
@@ -109,6 +110,7 @@ pub(crate) use lock_copy::{
     captured_fn_lock_copy_error, copies_for_task, fn_lock_copy_error, lock_copy_error,
 };
 pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_as, Held};
+mod chain_eq_facts;
 mod chain_facts;
 mod literal_patterns;
 pub(crate) mod literal_unions;
@@ -143,6 +145,7 @@ pub(crate) mod recheck;
 mod recheck_parts;
 mod record_writes;
 pub(crate) mod recursion;
+mod redefined_inits;
 mod return_stmt;
 pub(crate) mod returns;
 mod scopes;

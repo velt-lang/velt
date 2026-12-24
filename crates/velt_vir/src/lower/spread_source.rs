@@ -111,7 +111,8 @@ impl FnLower<'_, '_> {
             self.branch(cond, cold, hot);
             self.switch_to(cold);
             self.push_scope(ScopeKind::Temps);
-            self.spread_copy((s.fields, &reads), t, made, (word, &lacks));
+            let kept = self.source_kept(&plain, whole, t);
+            self.spread_copy((s.fields, &reads), t, made, (word, &lacks), kept);
             if !self.dead() {
                 self.set_made(flag, true);
                 let v = Operand::Copy(Place::local(made));
@@ -196,13 +197,29 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(flag), Rvalue::Use(v));
     }
 
-    /// The object of type `t` with the `fields` of a proxy, into `made`.
+    /// Whether the proxy at `plain` (of type `whole`: a `t`, or one or-nothing) is a view that
+    /// keeps its numbers (any_kept.rs).
+    fn source_kept(&mut self, plain: &Place, whole: TyId, t: TyId) -> Operand {
+        if !self.builds_integers(t) {
+            return Operand::Const(vir::Const::Bool(false), Ty::Bool);
+        }
+        let p = match self.cx.ty(whole) {
+            Ty::Agg(_) => proj(plain, Proj::Field(1)),
+            _ => plain.clone(),
+        };
+        let u = self.proxy_untag(Operand::Copy(p));
+        self.object_view_kept(&u)
+    }
+
+    /// The object of type `t` with the `fields` of a proxy, into `made`; `kept`: its numbers are
+    /// kept, or stop.
     fn spread_copy(
         &mut self,
         (fields, reads): (&hir::Expr, &Reads),
         t: TyId,
         made: vir::Local,
         (order, lacks): (vir::Local, &[(u32, vir::Local)]),
+        kept: Operand,
     ) {
         let list_ty = self.sub(fields.ty);
         let list = self.expr(fields);
@@ -229,7 +246,7 @@ impl FnLower<'_, '_> {
         let (word, bits) = (self.temp(Ty::U64), self.temp(bits_ty));
         let to = [word, bits].map(|l| self.addr(Place::local(l)));
         let f = self.cx.func(Work::Glue(Glue::SpreadCopy, t));
-        let args = [list, uses].into_iter().chain(to).collect();
+        let args = [list, uses].into_iter().chain(to).chain([kept]).collect();
         self.call(Callee::Func(f), args, Some(Place::local(made)), false);
         let word = Operand::Copy(Place::local(word));
         self.assign(Place::local(order), Rvalue::Use(word));
@@ -282,15 +299,17 @@ impl FnLower<'_, '_> {
     }
 
     /// `Glue::SpreadCopy` of the object type `ty`: `(fields: *any[], uses: *u8, order: *u64,
-    /// lacks: *u64) -> object` (`lacks`: a word per 64 fields), the object of a proxy's `fields`,
+    /// lacks: *u64, kept: bool) -> object` (`lacks`: a word per 64 fields; `kept`: any_kept.rs),
+    /// the object of a proxy's `fields`,
     /// two elements each: its place
     /// among the proxy's keys, `undefined` where the proxy lacks it, and the value.
     pub(super) fn spread_copy_glue(
         &mut self,
-        [fields, uses, order, lacks]: [vir::Local; 4],
+        [fields, uses, order, lacks, kept]: [vir::Local; 5],
         ty: TyId,
     ) {
         self.push_scope(ScopeKind::Block);
+        let kept = Operand::Copy(Place::local(kept));
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let anys = self.cx.intern(TyKind::Array(any));
@@ -355,7 +374,7 @@ impl FnLower<'_, '_> {
             match self.cx.cell_field(ty, i) {
                 // Held out of line: a new cell holding the value.
                 Some((cell, inner)) => {
-                    let v = self.any_unbox_view(&tmp, any, inner);
+                    let v = self.any_unbox_kept_if(&tmp, inner, |_| kept.clone());
                     if !self.dead() {
                         let obj = self.alloc_object_raw(cell);
                         let fp = self.field_place(&obj, cell, 0);
@@ -364,7 +383,7 @@ impl FnLower<'_, '_> {
                     }
                 }
                 None => {
-                    let v = self.any_unbox_view(&tmp, any, fty);
+                    let v = self.any_unbox_kept_if(&tmp, fty, |_| kept.clone());
                     if !self.dead() {
                         self.assign(val.clone(), Rvalue::Use(v));
                     }
