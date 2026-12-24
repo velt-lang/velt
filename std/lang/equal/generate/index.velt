@@ -38,20 +38,7 @@ import {
   unreadable,
   unsetOr,
 } from "velt/lang/equal/generate/facts";
-
-/** Lines of code, written apart from the `Output` that names the instances they call. */
-class Lines {
-  parts: string[] = [];
-
-  line(code: string): void {
-    this.parts.push(code);
-    this.parts.push("\n");
-  }
-
-  text(): string {
-    return this.parts.join("");
-  }
-}
+import { Lines } from "velt/lang/equal/generate/lines";
 
 /** The generated function a comparison calls (`deep`: `toEqual`'s). */
 function fnOf(deep: bool): string {
