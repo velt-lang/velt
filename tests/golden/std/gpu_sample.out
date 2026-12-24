@@ -1,0 +1,104 @@
+Vec4f { x: 1.5, y: 0.75, z: 3, w: 3 }
+Vec4f { x: 0.75, y: 0.25, z: 2.5, w: 2.5 }
+Vec4f { x: 3.5, y: 2.75, z: 5, w: 5 }
+Vec4f { x: 0.375, y: 0.25, z: 0.625, w: 0.625 }
+struct Light_ns9xfz {
+  power: f32,
+}
+
+fn plain_kd7a9b(light: Light_ns9xfz, at: vec2<f32>) -> vec4<f32> {
+  let color: vec4<f32> = textureSample(plain_kd7a9b_albedo, plain_kd7a9b_smooth, at * 2.0f);
+  return select(color, color * light.power, at.x > 0.5f);
+}
+
+{"target":"wgsl","name":"plain","symbol":"plain_kd7a9b","params":[{"name":"albedo","symbol":"plain_kd7a9b_albedo","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"smooth","symbol":"plain_kd7a9b_smooth","kind":"sampler","written":false,"perRun":0,"index":false,"type":{"name":"sampler","stored":"sampler","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"light","symbol":"light","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Light_ns9xfz","stored":"Light_ns9xfz","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[{"name":"power","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0}]}},{"name":"at","symbol":"at","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec2<f32>","stored":"velt_vec2f","size":8,"align":4,"stride":8,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]}}],"loop":null,"result":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"items":[{"name":"Light","symbol":"Light_ns9xfz","text":"struct Light_ns9xfz {\n  power: f32,\n}\n","file":"gpu_sample.velt","lines":[14,14,14]},{"name":"plain","symbol":"plain_kd7a9b","text":"fn plain_kd7a9b(light: Light_ns9xfz, at: vec2<f32>) -> vec4<f32> {\n  let color: vec4<f32> = textureSample(plain_kd7a9b_albedo, plain_kd7a9b_smooth, at * 2.0f);\n  return select(color, color * light.power, at.x > 0.5f);\n}\n","file":"gpu_sample.velt","lines":[19,21,22,19]}]}
+{"block":"plain","variable":"gpu_block","pixelOnly":true,"uniform":[],"size":12,"members":"  gpu_light_0: f32,\n  gpu_at_0: f32,\n  gpu_at_1: f32,\n","fields":["Light_ns9xfz(gpu_block.gpu_light_0)","vec2<f32>(gpu_block.gpu_at_0, gpu_block.gpu_at_1)"]}
+struct velt_vec4f {
+  x: f32,
+  y: f32,
+  z: f32,
+  w: f32,
+}
+
+struct Material_2pgbyy {
+  tint: velt_vec4f,
+  textured: u32,
+  layers: u32,
+  cut: f32,
+}
+
+struct Light_ns9xfz {
+  power: f32,
+}
+
+fn velt_load4(v: velt_vec4f) -> vec4<f32> {
+  return vec4<f32>(v.x, v.y, v.z, v.w);
+}
+
+fn has_dw4gy0(m: Material_2pgbyy, bit: u32) -> bool {
+  return (m.textured & bit) != 0u;
+}
+
+fn layer_sg8by9(at: vec2<f32>, on: bool) -> vec4<f32> {
+  if (on) {
+    return textureSample(shade_jmz386_rough, shade_jmz386_smooth, at);
+  }
+  return vec4<f32>(1.0f);
+}
+
+fn shade_jmz386(material: Material_2pgbyy, light: Light_ns9xfz, at: vec2<f32>) -> vec4<f32> {
+  var color: vec4<f32> = velt_load4(material.tint);
+  let textured: bool = has_dw4gy0(material, 1u);
+  if (textured) {
+    let t: vec4<f32> = color;
+    color = t * textureSample(shade_jmz386_albedo, shade_jmz386_smooth, at);
+  }
+  let t_1: vec4<f32> = color;
+  let t_2: vec4<f32> = layer_sg8by9(at, material.layers > 1u);
+  color = t_1 * t_2;
+  for (var k: u32 = 0u; k < material.layers; k += 1u) {
+    if (k == 3u) {
+      break;
+    }
+    let t_3: vec4<f32> = color;
+    let t_4: f32 = f32(k);
+    color = t_3 + textureSample(shade_jmz386_rough, shade_jmz386_smooth, at * t_4) * 0.125f;
+  }
+  if (has_dw4gy0(material, 2u) && (textureSample(shade_jmz386_albedo, shade_jmz386_smooth, at).w < material.cut)) {
+    return vec4<f32>(0.0f);
+  }
+  if (at.y > 0.5f) {
+    let t_5: vec4<f32> = color;
+    return t_5 * light.power;
+  }
+  return color;
+}
+
+{"target":"wgsl","name":"shade","symbol":"shade_jmz386","params":[{"name":"albedo","symbol":"shade_jmz386_albedo","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"rough","symbol":"shade_jmz386_rough","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"smooth","symbol":"shade_jmz386_smooth","kind":"sampler","written":false,"perRun":0,"index":false,"type":{"name":"sampler","stored":"sampler","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"material","symbol":"material","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Material_2pgbyy","stored":"Material_2pgbyy","size":28,"align":4,"stride":28,"sameInMemory":true,"fields":[{"name":"tint","type":{"name":"vec4<f32>","stored":"velt_vec4f","size":16,"align":4,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"offset":0,"memoryOffset":0},{"name":"textured","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":16,"memoryOffset":16},{"name":"layers","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":20,"memoryOffset":20},{"name":"cut","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":24,"memoryOffset":24}]}},{"name":"light","symbol":"light","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"Light_ns9xfz","stored":"Light_ns9xfz","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[{"name":"power","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0}]}},{"name":"at","symbol":"at","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec2<f32>","stored":"velt_vec2f","size":8,"align":4,"stride":8,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]}}],"loop":null,"result":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"items":[{"name":"velt_vec4f","symbol":"velt_vec4f","text":"struct velt_vec4f {\n  x: f32,\n  y: f32,\n  z: f32,\n  w: f32,\n}\n","file":"vec4f.velt","lines":[]},{"name":"Material","symbol":"Material_2pgbyy","text":"struct Material_2pgbyy {\n  tint: velt_vec4f,\n  textured: u32,\n  layers: u32,\n  cut: f32,\n}\n","file":"gpu_sample.velt","lines":[7,7,7,7,7,7]},{"name":"Light","symbol":"Light_ns9xfz","text":"struct Light_ns9xfz {\n  power: f32,\n}\n","file":"gpu_sample.velt","lines":[14,14,14]},{"name":"velt_load4","symbol":"velt_load4","text":"fn velt_load4(v: velt_vec4f) -> vec4<f32> {\n  return vec4<f32>(v.x, v.y, v.z, v.w);\n}\n","file":"vec4f.velt","lines":[]},{"name":"has","symbol":"has_dw4gy0","text":"fn has_dw4gy0(m: Material_2pgbyy, bit: u32) -> bool {\n  return (m.textured & bit) != 0u;\n}\n","file":"gpu_sample.velt","lines":[32,33,32]},{"name":"layer","symbol":"layer_sg8by9","text":"fn layer_sg8by9(at: vec2<f32>, on: bool) -> vec4<f32> {\n  if (on) {\n    return textureSample(shade_jmz386_rough, shade_jmz386_smooth, at);\n  }\n  return vec4<f32>(1.0f);\n}\n","file":"gpu_sample.velt","lines":[25,26,27,26,29,25]},{"name":"shade","symbol":"shade_jmz386","text":"fn shade_jmz386(material: Material_2pgbyy, light: Light_ns9xfz, at: vec2<f32>) -> vec4<f32> {\n  var color: vec4<f32> = velt_load4(material.tint);\n  let textured: bool = has_dw4gy0(material, 1u);\n  if (textured) {\n    let t: vec4<f32> = color;\n    color = t * textureSample(shade_jmz386_albedo, shade_jmz386_smooth, at);\n  }\n  let t_1: vec4<f32> = color;\n  let t_2: vec4<f32> = layer_sg8by9(at, material.layers > 1u);\n  color = t_1 * t_2;\n  for (var k: u32 = 0u; k < material.layers; k += 1u) {\n    if (k == 3u) {\n      break;\n    }\n    let t_3: vec4<f32> = color;\n    let t_4: f32 = f32(k);\n    color = t_3 + textureSample(shade_jmz386_rough, shade_jmz386_smooth, at * t_4) * 0.125f;\n  }\n  if (has_dw4gy0(material, 2u) && (textureSample(shade_jmz386_albedo, shade_jmz386_smooth, at).w < material.cut)) {\n    return vec4<f32>(0.0f);\n  }\n  if (at.y > 0.5f) {\n    let t_5: vec4<f32> = color;\n    return t_5 * light.power;\n  }\n  return color;\n}\n","file":"gpu_sample.velt","lines":[37,46,47,48,49,49,48,51,51,51,52,53,54,53,56,56,56,52,58,59,58,62,63,63,62,65,37]}]}
+{"block":"shade","variable":"gpu_block","pixelOnly":true,"uniform":["material"],"size":40,"members":"  gpu_material_0: f32,\n  gpu_material_1: f32,\n  gpu_material_2: f32,\n  gpu_material_3: f32,\n  gpu_material_4: u32,\n  gpu_material_5: u32,\n  gpu_material_6: f32,\n  gpu_light_0: f32,\n  gpu_at_0: f32,\n  gpu_at_1: f32,\n","fields":["Material_2pgbyy(velt_vec4f(gpu_block.gpu_material_0, gpu_block.gpu_material_1, gpu_block.gpu_material_2, gpu_block.gpu_material_3), gpu_block.gpu_material_4, gpu_block.gpu_material_5, gpu_block.gpu_material_6)","Light_ns9xfz(gpu_block.gpu_light_0)","vec2<f32>(gpu_block.gpu_at_0, gpu_block.gpu_at_1)"]}
+fn layer_fz52ny(at: vec2<f32>, on: bool) -> vec4<f32> {
+  if (on) {
+    return textureSample(variants_wgf3f6_albedo, variants_wgf3f6_smooth, at);
+  }
+  return vec4<f32>(1.0f);
+}
+
+fn variants_wgf3f6(at: vec2<f32>, shadows: bool, layers: u32, least: f32, fade: f32) -> vec4<f32> {
+  var color: vec4<f32> = vec4<f32>(fade);
+  if (shadows) {
+    let t: vec4<f32> = color;
+    color = t + textureSample(variants_wgf3f6_albedo, variants_wgf3f6_smooth, at);
+  }
+  for (var k: u32 = 0u; k < layers; k += 1u) {
+    let t_1: vec4<f32> = color;
+    let t_2: f32 = f32(k);
+    color = t_1 + textureSample(variants_wgf3f6_albedo, variants_wgf3f6_smooth, at * t_2);
+  }
+  let t_3: vec4<f32> = color;
+  let t_4: vec4<f32> = layer_fz52ny(at, (least > 0.5f) && !shadows);
+  color = t_3 + t_4;
+  return select(color * 0.5f, color, fade > 0.5f);
+}
+
+{"target":"wgsl","name":"variants","symbol":"variants_wgf3f6","params":[{"name":"albedo","symbol":"variants_wgf3f6_albedo","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"smooth","symbol":"variants_wgf3f6_smooth","kind":"sampler","written":false,"perRun":0,"index":false,"type":{"name":"sampler","stored":"sampler","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"at","symbol":"at","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec2<f32>","stored":"velt_vec2f","size":8,"align":4,"stride":8,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]}},{"name":"shadows","symbol":"shadows","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"bool","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":false,"fields":[]}},{"name":"layers","symbol":"layers","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"least","symbol":"least","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"fade","symbol":"fade","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"items":[{"name":"layer","symbol":"layer_fz52ny","text":"fn layer_fz52ny(at: vec2<f32>, on: bool) -> vec4<f32> {\n  if (on) {\n    return textureSample(variants_wgf3f6_albedo, variants_wgf3f6_smooth, at);\n  }\n  return vec4<f32>(1.0f);\n}\n","file":"gpu_sample.velt","lines":[25,26,27,26,29,25]},{"name":"variants","symbol":"variants_wgf3f6","text":"fn variants_wgf3f6(at: vec2<f32>, shadows: bool, layers: u32, least: f32, fade: f32) -> vec4<f32> {\n  var color: vec4<f32> = vec4<f32>(fade);\n  if (shadows) {\n    let t: vec4<f32> = color;\n    color = t + textureSample(variants_wgf3f6_albedo, variants_wgf3f6_smooth, at);\n  }\n  for (var k: u32 = 0u; k < layers; k += 1u) {\n    let t_1: vec4<f32> = color;\n    let t_2: f32 = f32(k);\n    color = t_1 + textureSample(variants_wgf3f6_albedo, variants_wgf3f6_smooth, at * t_2);\n  }\n  let t_3: vec4<f32> = color;\n  let t_4: vec4<f32> = layer_fz52ny(at, (least > 0.5f) && !shadows);\n  color = t_3 + t_4;\n  return select(color * 0.5f, color, fade > 0.5f);\n}\n","file":"gpu_sample.velt","lines":[72,82,83,84,84,83,86,87,87,87,86,89,89,89,90,72]}]}
+{"block":"variants","variable":"gpu_block","pixelOnly":true,"uniform":["shadows","layers","least"],"size":24,"members":"  gpu_at_0: f32,\n  gpu_at_1: f32,\n  shadows: u32,\n  layers: u32,\n  least: f32,\n  fade: f32,\n","fields":["vec2<f32>(gpu_block.gpu_at_0, gpu_block.gpu_at_1)","gpu_block.shadows != 0u","gpu_block.layers","gpu_block.least","gpu_block.fade"]}

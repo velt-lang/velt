@@ -42,7 +42,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   locals of the body it runs in (`velt_sema::rebase_detached_locals(e, base)`, which also
   returns how many there are) and declares each at its `let` or binding pattern, which gives
   its type; sema puts no `let` without an initializer and no `catch` local in one, which
-  would have none. A default sema inserts at a call (`FnInfo` parameter defaults, struct
+  would have none. A closure in one captures none of those locals, as there is one definition
+  of it for all the bodies the expression is placed in: a function of its own makes it from
+  what it captures (`body/detached_closures.rs`). A default sema inserts at a call (`FnInfo` parameter defaults, struct
   field defaults in object literals) already has locals of the calling body. A parameter
   default the function applies itself (a dynamic or `T | undefined` parameter's, which
   includes one using an earlier parameter, `this` or a closure, typed `T | undefined` by the
@@ -1012,7 +1014,12 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   through its write glue, which tests the mark too: the field is left as it was and the write's
   call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
   freezable too). An `AnySet` of type `bool` (std's `anyTrySet`, the write `Reflect.set` makes) is
-  `false` there instead. A write through a proxy that such a target refuses, or a `set` trap, throws
+  `false` there instead. A key with only a getter refuses a write the same way (#6177). Of type `string`
+  it is the message. The test before a typed write is
+  `IsFrozen(o, true)`: `false` for a proxy with a `set` trap, which the write then runs. A trap may not
+  answer `true` for another value of a key a frozen target has: Node's `TypeError` too. The code for
+  refusals is in a program whose own code freezes objects or has a key with only a getter
+  (`Construct::Refusals`). A write through a proxy that such a target refuses, or a `set` trap, throws
   the message std's `proxySetRefused` gives.
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
@@ -2045,7 +2052,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `x ?? d`, `if (x)`, `typeof x`), test for one; a pattern on a `T | null` holding one sees the
   nothing (`None`), and `String(x)` writes `null`. `x || d` of such a type is `IsNullish(x) ? d :
   x`, and `x && y` the `AnyTo` of a `null` where `x` is one. An interface or a union holding a
-  view is tested the same way, and becomes the nothing of a `T | null` it is stored in; where a
+  view is tested the same way (the table of an interface value with one is that of a class that
+  implements the interface and may be a proxy, else one of its own without methods, velt_vir
+  `VtableKey::Nothing`), and becomes the nothing of a `T | null` it is stored in; where a
   narrowing reads the payload of such an option that has none, lowering makes the view again
   (`lower/view_options.rs`). Elsewhere `AnyTo` of a nothing to a
   type that can't hold one (`string`, numbers, a `struct`) stays the `TypeError`.
@@ -2209,7 +2218,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   bytes, and has elements; an empty one has bit 0 of its address cleared where it is made, and an
   owned one, `addressArrayOwned`, has a capacity). A view first
   syncs the mirror as far as the access needs (`arrayViewSyncAt` for an `Index` or a `for...of`
-  step, `arrayViewSyncLen` before a `push` / `pop` / `truncate`, `arrayViewSync` for the rest: an
+  step, `arrayViewSyncSet` before a store over an element, which reads none, `arrayViewSyncLen`
+  before a `push` / `pop` / `truncate`, `arrayViewSync` for the rest: an
   element still `===` the original's is kept, others are converted again; elements are converted in
   order as first reached) and the access runs on the mirror; `ArrayLen` is the original's length
   (`arrayViewLen`). A loop with such tests runs as a copy without the view side

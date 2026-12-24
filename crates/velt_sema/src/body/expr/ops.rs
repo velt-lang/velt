@@ -242,7 +242,7 @@ impl FnCx<'_, '_> {
                     _ => self.key_in(lhs, rhs, span),
                 };
             }
-            B::Nullish => return self.nullish(lhs, rhs, exp, span),
+            B::Nullish => return self.nullish(lhs, rhs, exp, want, span),
             B::Eq | B::NotEq if is_null(rhs) || is_null(lhs) => {
                 let (other, word) = match nothing_word(rhs) {
                     Some(w) => (lhs, w),

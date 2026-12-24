@@ -1,19 +1,14 @@
 // registry-core: a `MetadataDb` in memory, for tests and for trying a registry out.
 
-import { guardedScope, normalizedName } from "../names";
+import { isRoot, normalizedName, rootOf } from "../names";
 import { IndexEntry } from "../server/index_entry";
 import { PackageIndex } from "../server/package_index";
 import { MetadataDb } from "../stores/metadata_db";
 import { PackageChange } from "../stores/package_change";
 import { PackageRecord } from "../stores/package_record";
-import { ScopeChange } from "../stores/scope_change";
-import { ScopeRecord } from "../stores/scope_record";
+import { RootChange } from "../stores/root_change";
+import { RootRecord } from "../stores/root_record";
 import { SearchEntry } from "../stores/search_entry";
-
-// `record`'s copy, sharing nothing with it.
-function copyOf(record: PackageRecord): PackageRecord {
-  return new PackageRecord(record.index.copy(), [...record.owners], record.revision);
-}
 
 /**
  * Records in a map; it hands out and keeps copies, as a database would. A commit applies only the
@@ -22,12 +17,19 @@ function copyOf(record: PackageRecord): PackageRecord {
  */
 export class MemoryMetadataDb implements MetadataDb {
   private records: Map<string, PackageRecord> = new Map();
-  // By the scope's `normalizedName`.
-  private scopes: Map<string, ScopeRecord> = new Map();
+  // By the root's `normalizedName`.
+  private roots: Map<string, RootRecord> = new Map();
+  // Who claimed each root, by its `normalizedName`.
+  private claimers: Map<string, string> = new Map();
 
   async record(name: string): Promise<PackageRecord | null> {
     const found = this.records.get(name);
-    return found == null ? null : copyOf(found);
+    if (found == null) {
+      return null;
+    }
+    const owners =
+      isRoot(name) ? (this.roots.get(normalizedName(name))?.owners ?? []) : found.owners;
+    return new PackageRecord(found.index.copy(), [...owners], found.revision);
   }
 
   async revision(name: string): Promise<i64> {
@@ -35,23 +37,26 @@ export class MemoryMetadataDb implements MetadataDb {
   }
 
   async commit(change: PackageChange): Promise<bool> {
-    const current = this.records.get(change.name);
+    const { name, rootRevision, claim } = change;
+    const current = this.records.get(name);
     if ((current?.revision ?? 0) != change.base) {
       return false;
     }
     // Checked and set with no `await` between: a commit is one step, as a database's
     // transaction is, so two first publishes of one name can't both get here.
-    if (current == null && this.spellingNow(normalizedName(change.name)) != null) {
+    if (current == null && this.spellingNow(normalizedName(name)) != null) {
       return false;
     }
-    const scopeRevision = change.scopeRevision;
-    if (
-      scopeRevision != null &&
-      (this.scopes.get(guardedScope(change.name))?.revision ?? 0) != scopeRevision
-    ) {
+    const rootKey = normalizedName(rootOf(name));
+    const root = this.roots.get(rootKey);
+    if (rootRevision != null && (root?.revision ?? 0) != rootRevision) {
       return false;
     }
-    const index = current?.index.copy() ?? new PackageIndex(change.name);
+    const limit = claim?.limit;
+    if (claim != null && limit != null && this.claimedNow(claim.user) >= limit) {
+      return false;
+    }
+    const index = current?.index.copy() ?? new PackageIndex(name);
     for (const e of change.changed) {
       const at = index.versions.findIndex((v: IndexEntry): bool => v.version == e.version);
       if (at < 0) {
@@ -61,7 +66,15 @@ export class MemoryMetadataDb implements MetadataDb {
       }
     }
     const owners = change.owners != null ? [...change.owners] : [...(current?.owners ?? [])];
-    this.records.set(change.name, new PackageRecord(index, owners, change.base + 1));
+    this.records.set(name, new PackageRecord(index, owners, change.base + 1));
+    if (root == null) {
+      this.roots.set(rootKey, new RootRecord(rootOf(name), claim == null ? [] : [claim.user], 1));
+      if (claim != null) {
+        this.claimers.set(rootKey, claim.user);
+      }
+    } else {
+      this.roots.set(rootKey, new RootRecord(root.root, [...root.owners], root.revision + 1));
+    }
     return true;
   }
 
@@ -87,6 +100,10 @@ export class MemoryMetadataDb implements MetadataDb {
     return names;
   }
 
+  async namesUnder(name: string): Promise<string[]> {
+    return (await this.packageNames()).filter((n: string): bool => n.startsWith(`${name}/`));
+  }
+
   async searchCandidates(terms: string[]): Promise<SearchEntry[]> {
     const out: SearchEntry[] = [];
     for (const [name, record] of this.records) {
@@ -98,29 +115,34 @@ export class MemoryMetadataDb implements MetadataDb {
     return out;
   }
 
-  async scope(normalized: string): Promise<ScopeRecord | null> {
-    const found = this.scopes.get(normalized);
-    return found == null ? null : new ScopeRecord(found.scope, [...found.owners], found.revision);
+  async root(normalized: string): Promise<RootRecord | null> {
+    const found = this.roots.get(normalized);
+    return found == null ? null : new RootRecord(found.root, [...found.owners], found.revision);
   }
 
-  async commitScope(change: ScopeChange): Promise<bool> {
-    const key = normalizedName(change.scope);
-    const current = this.scopes.get(key);
-    if ((current?.revision ?? 0) != change.base) {
+  async commitRoot(change: RootChange): Promise<bool> {
+    const key = normalizedName(change.root);
+    const current = this.roots.get(key);
+    // Checked and set with no `await` between, as `commit` is.
+    if (current == null || current.root != change.root || current.revision != change.base) {
       return false;
     }
-    // Checked and set with no `await` between, as `commit` is.
-    const packageRevision = change.packageRevision;
-    if (packageRevision != null) {
-      const spelled = this.spellingNow(key);
-      const revision = spelled == null ? 0 : (this.records.get(spelled)?.revision ?? 0);
-      if (revision != packageRevision) {
-        return false;
+    this.roots.set(key, new RootRecord(current.root, [...change.owners], change.base + 1));
+    return true;
+  }
+
+  // How many roots `user` claimed.
+  private claimedNow(user: string): i64 {
+    let n: i64 = 0;
+    for (const [_, claimer] of this.claimers) {
+      if (claimer == user) {
+        n++;
       }
     }
-    // A claimed scope keeps its first spelling.
-    const scope = current?.scope ?? change.scope;
-    this.scopes.set(key, new ScopeRecord(scope, [...change.owners], change.base + 1));
-    return true;
+    return n;
+  }
+
+  async rootsClaimedBy(user: string): Promise<i64> {
+    return this.claimedNow(user);
   }
 }
