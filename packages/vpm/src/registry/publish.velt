@@ -40,6 +40,15 @@ export function promisedTargets(manifest: Manifest): string[] | null {
   return native != null && hasSources(native) ? native.targets : null;
 }
 
+/** Throws when `manifest` says that its package is never published. */
+export function checkPublic(manifest: Manifest): void throws VpmError {
+  if (manifest.isPrivate) {
+    throw new VpmError(
+      `cannot publish \`${manifest.name}\`: it is \`private: true\` in package.velt`,
+    );
+  }
+}
+
 /** `bundles`, each one `manifest`'s own for its target with all of its libraries. */
 function checkBundles(manifest: Manifest, bundles: Bundles): CheckedBundle[] throws VpmError {
   const name = manifest.name;
@@ -286,7 +295,8 @@ export async function publish(
   bundles: Bundles = new Map(),
 ): Promise<IndexEntry> throws VpmError {
   const manifest = manifestAt(root);
-  const to = loc.forPackage(root, manifest);
+  checkPublic(manifest);
+  const to = loc.forPackage(root, manifest).forName(manifest.name);
   const checked = checkBundles(manifest, bundles);
   checkComplete(manifest, bundles);
   const entry = await publishFiles(root, to, manifest);
@@ -307,7 +317,8 @@ export async function addNative(
   bundles: Bundles,
 ): Promise<IndexEntry> throws VpmError {
   const manifest = manifestAt(root);
-  const to = loc.forPackage(root, manifest);
+  checkPublic(manifest);
+  const to = loc.forPackage(root, manifest).forName(manifest.name);
   const name = manifest.name;
   if (promisedTargets(manifest) == null) {
     throw new VpmError(`package \`${name}\` has no \`native\` in package.velt`);

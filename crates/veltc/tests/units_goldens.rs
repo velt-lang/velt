@@ -165,6 +165,20 @@ fn std_s_promises_reject_with_the_program_s_errors() {
     run_by_units(&["std/net_tls_transport_error"]);
 }
 
+/// The functions a program may hold as `any` are its own and those of the std code it has: one of
+/// another std module that takes more parameters refuses no conversion of the program's
+/// (`fn_hiding::boxed_fns`).
+#[test]
+fn std_s_functions_held_as_any_refuse_no_conversion() {
+    run_by_units(&[
+        "lang/fewer_param_hiding_any",
+        "lang/fewer_param_hiding_dynamic",
+        "lang/generic_fn_values_casts",
+        "lang/hidden_args_paths",
+        "std/or_any_typed_uses",
+    ]);
+}
+
 /// Calls through `any` that std makes for the program throw what the program's do.
 #[test]
 fn std_s_calls_through_any_throw_the_program_s_errors() {
@@ -263,6 +277,15 @@ fn a_check_in_one_context_reports_the_program_s_crossing_closures() {
         }
     }
     assert!(failed.is_empty(), "{failed}");
+}
+
+/// An object type std's code has too (`{ name?: string }`), in a module the program doesn't load,
+/// is the program's own where it writes one: what is asked of every type is asked of it
+/// (`lazy_std::defs_of`), and it has no name of std's (`units::own_names`).
+#[test]
+fn a_shape_std_has_too_is_the_program_s() {
+    run_by_units(&["lang/frozen_view_other_fields"]);
+    errors_by_units(&["lang/errors/bound_narrower_fields.velt"]);
 }
 
 /// What std's own code reads of an `any` gives a program no member slots unless it has that

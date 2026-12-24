@@ -10,6 +10,7 @@
 use velt_syntax::ast;
 
 use crate::body::{FnCx, LocalKind};
+use crate::ctx::Item;
 use crate::hir::{self, BinOp, ExprKind as H, TyId};
 
 /// The effects of evaluating an expression, least first.
@@ -44,10 +45,16 @@ impl FnCx<'_, '_> {
         self.ast_effects(e).0
     }
 
-    /// The [`Effects`] of reading the variable `name` (a shorthand property).
-    pub(super) fn name_effects(&mut self, name: &ast::Ident) -> Effects {
-        let e = super::setters::synth(ast::ExprKind::Ident(name.clone()), name.span);
-        self.effects(&e)
+    /// The [`Effects`] of evaluating `e`, and whether it may change something, not only throw or
+    /// ask for a length ([`changes_something`](Self::changes_something)): told apart for a name or
+    /// a member, which are checked for their effects anyway.
+    pub(super) fn prop_effects(&mut self, e: &ast::Expr) -> (Effects, bool) {
+        if super::setters::side_effect_free(e) {
+            let h = self.trial_expr(e);
+            return (self.hir_effects(&h), self.changes_something(&h));
+        }
+        let effects = self.effects(e);
+        (effects, effects == Effects::Writes)
     }
 
     /// [`effects`](Self::effects), and what the value is.
@@ -198,6 +205,67 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// May evaluating the checked `h` change something? `false` for one that at most throws: an
+    /// element read out of bounds, an integer division by zero.
+    pub(super) fn changes_something(&mut self, h: &hir::Expr) -> bool {
+        match &h.kind {
+            H::Index { base, index, .. } => {
+                self.changes_something(base) || self.changes_something(index)
+            }
+            H::Field { base, .. } | H::UnwrapSome(base, _) | H::Cast(base) => {
+                self.changes_something(base)
+            }
+            H::Binary { lhs, rhs, .. }
+                if self.prim(lhs.ty) != Prim::No && self.prim(rhs.ty) != Prim::No =>
+            {
+                self.changes_something(lhs) || self.changes_something(rhs)
+            }
+            H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } => args.iter().any(|a| self.changes_something(a)),
+            // The length of an array, which a view of a `Proxy` asks its trap for.
+            H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::ArrayLen | hir::Intrinsic::StrLen),
+                args,
+            } if !self.program_makes_proxies() => args.iter().any(|a| self.changes_something(a)),
+            // A number used as an index, which throws for one that is none.
+            H::Call {
+                callee: hir::Callee::Def(d, _),
+                args,
+            } if matches!(self.cx.std_def(velt_common::std_hook!(float_index)), Some(Item::Def(f)) if f == *d) => {
+                args.iter().any(|a| self.changes_something(a))
+            }
+            _ => self.hir_effects(h) == Effects::Writes,
+        }
+    }
+
+    /// May evaluating a part of an object literal change something ([`Self::changes_something`])? A
+    /// literal in it that only reads doesn't.
+    pub(super) fn prop_changes(&mut self, p: &ast::ObjectProp) -> bool {
+        match p {
+            ast::ObjectProp::KeyValue(_, v) | ast::ObjectProp::Spread(v) => self.ast_changes(v),
+            ast::ObjectProp::Shorthand(k) => {
+                self.prop_effects(&super::ctor_objects::ident_expr(&k.name, k.span))
+                    .1
+            }
+            ast::ObjectProp::Method(_) => false,
+        }
+    }
+
+    fn ast_changes(&mut self, e: &ast::Expr) -> bool {
+        use ast::ExprKind as K;
+        match &e.kind {
+            K::Object(props) => props.iter().any(|p| self.prop_changes(p)),
+            K::Paren(x) | K::NonNull(x) => self.ast_changes(x),
+            K::Member { .. } | K::Index { .. } if is_path(e) => {
+                let h = self.trial_expr(e);
+                self.changes_something(&h)
+            }
+            _ => self.effects(e) == Effects::Writes,
+        }
+    }
+
     /// What a value of type `t` is (see [`Prim`]).
     fn prim(&mut self, t: TyId) -> Prim {
         let ty = &self.cx.ty;
@@ -208,5 +276,22 @@ impl FnCx<'_, '_> {
         } else {
             Prim::No
         }
+    }
+}
+
+/// Is `e` a variable, or fields and elements read from one (`xs[i].f`), each index one too, or a
+/// literal?
+fn is_path(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Ident(_) | ast::ExprKind::This | ast::ExprKind::Lit(_) => true,
+        ast::ExprKind::Paren(x) | ast::ExprKind::NonNull(x) => is_path(x),
+        ast::ExprKind::Member { object, .. } => is_path(object),
+        ast::ExprKind::Index {
+            object,
+            index,
+            more,
+            ..
+        } => more.is_empty() && is_path(object) && is_path(index),
+        _ => false,
     }
 }

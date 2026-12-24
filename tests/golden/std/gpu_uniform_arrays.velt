@@ -1,0 +1,133 @@
+// An array of a `@gpu` function in uniform memory: the type `gpuUniformArray` gives a library to
+// declare, and what it refuses.
+import { gpu, gpuCode, gpuUniformArray, index, Mat4f, vec4f } from "velt/gpu";
+import type { GpuParam, Mat3f, Vec2f, Vec3f, Vec4f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Lamp {
+  at: Vec4f;
+  color: Vec4f;
+  power: f32;
+  kind: u32;
+  reach: Vec2f;
+}
+
+/** Where the lamps are in a box, and the light they give there: a few planes, matrices and structs. */
+@gpu
+function lit(
+  out: f32[],
+  places: readonly Vec4f[],
+  planes: readonly Vec4f[],
+  turns: readonly Mat4f[],
+  lamps: readonly Lamp[],
+  many: u32,
+): void {
+  for (let i = 0; i < out.length; i++) {
+    const at = turns[(i as u32) % 2] * places[i];
+    let inside = true;
+    for (let k: u32 = 0; k < 6; k++) {
+      inside = inside && at.dot(planes[k]) >= 0;
+    }
+    let sum: f32 = 0;
+    for (let k: u32 = 0; k < many; k++) {
+      sum += lamps[k].power / (1 + (lamps[k].at - at).length());
+    }
+    out[i] = inside ? sum : -sum;
+  }
+}
+
+struct Padded {
+  place: Vec3f;
+  power: f32;
+}
+
+struct Inner {
+  a: f32;
+  b: f32;
+  c: f32;
+  d: f32;
+}
+
+struct Outer {
+  own: Vec4f;
+  inner: Inner;
+}
+
+struct Late {
+  first: f32;
+  inner: Inner;
+  rest: Vec3f;
+}
+
+/** Its vector would do in the first place. */
+struct Shifted {
+  power: f32;
+  place: Vec3f;
+}
+
+struct Turned {
+  turn: Mat3f;
+  rest: Vec3f;
+}
+
+@gpu
+function refused(
+  written: f32[],
+  measured: readonly Vec4f[],
+  narrow: readonly f32[],
+  padded: readonly Padded[],
+  late: readonly Late[],
+  outer: readonly Outer[],
+  shifted: readonly Shifted[],
+  turned: readonly Turned[],
+  number: u32,
+  @index i: u32,
+): void {
+  written[i] = narrow[i] + padded[i].power + late[i].first + outer[i].inner.b;
+  written[i] += shifted[i].place.x + turned[i].turn.c1.y;
+  written[i] += measured[i % (measured.length as u32)].x + (number as f32);
+}
+
+const out: f32[] = [0, 0, 0];
+const places = [vec4f(0, 0, 0, 1), vec4f(1, 2, 0, 1), vec4f(9, 0, 0, 1)];
+const planes = [
+  vec4f(1, 0, 0, 4),
+  vec4f(-1, 0, 0, 4),
+  vec4f(0, 1, 0, 4),
+  vec4f(0, -1, 0, 4),
+  vec4f(0, 0, 1, 4),
+  vec4f(0, 0, -1, 4),
+];
+const lamps: Lamp[] = [
+  { at: vec4f(0, 0, 3, 1), color: vec4f(1), power: 8, kind: 0, reach: { x: 1, y: 2 } },
+  { at: vec4f(1, 2, 0, 1), color: vec4f(1), power: 1, kind: 1, reach: { x: 1, y: 2 } },
+];
+lit(out, places, planes, [Mat4f.identity(), Mat4f.identity()], lamps, 2);
+console.log(out);
+const code = gpuCode(lit);
+show(code);
+
+function declared(param: GpuParam, length: u32): string {
+  return `var<uniform> ${param.symbol}: ${gpuUniformArray(param, length)};`;
+}
+
+console.log(code.params.map((p) => `${p.name} ${p.measured}`).join(", "));
+for (const [k, length] of [
+  [2, 6],
+  [3, 2],
+  [4, 1365],
+] as [i64, u32][]) {
+  console.log(declared(code.params[k], length));
+}
+const others = gpuCode(refused).params.map((p) => (): string => declared(p, 4));
+for (const make of [
+  ...others,
+  () => declared(code.params[2], 0),
+  () => declared(code.params[4], 1366),
+]) {
+  try {
+    console.log(make());
+  } catch (e) {
+    console.log(`${e}`);
+  }
+}
