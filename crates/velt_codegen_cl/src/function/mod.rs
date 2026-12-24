@@ -2,8 +2,9 @@
 //!
 //! Scalar locals whose address is never taken live in registers: a local assigned exactly once
 //! is the SSA value of its assignment (`Storage::Value`), any other becomes a
-//! `cranelift_frontend::Variable` (SSA construction is left to `FunctionBuilder`). Aggregates and
-//! address-taken scalars live in explicit stack slots. A scalar local that holds a source
+//! `cranelift_frontend::Variable` (SSA construction is left to `FunctionBuilder`). So does a struct
+//! of up to four numbers whose address goes nowhere, one register per field (`fields`). Other
+//! aggregates and address-taken scalars live in explicit stack slots. A scalar local that holds a source
 //! variable for debuggers (`LocalDecl::debug`, debug builds, where the object gets DWARF
 //! variables: `debug_info::describes_variables`) stays in a register for its reads, and each
 //! write also goes to a shadow stack slot, which debug info names: one store per assignment,
@@ -25,6 +26,7 @@ mod atomic;
 mod binary;
 mod cast;
 mod eh_pads;
+mod fields;
 mod half;
 mod operand;
 mod place;
@@ -70,6 +72,10 @@ enum Storage {
     /// `@align(32)` struct) that alignment: the slot has room to round its address up to it
     /// (`Translator::place`), as C code given the address may rely on it (#3539). 0 otherwise.
     Slot(ir::StackSlot, u32),
+    /// A small struct kept in registers: its entry in `Translator::fields`.
+    Fields(u32),
+    /// A pointer that only names the place at this offset of such a struct (`fields`).
+    Pointer(vir::Local, u32),
     Unit,
 }
 
@@ -84,13 +90,16 @@ enum Loc {
     Value(u32, Ty),
     /// Memory at `base + offset` holding a value of type `Ty`.
     Mem(ir::Value, i32, Ty),
+    /// The struct at this offset of a local kept in registers (`Storage::Fields`), or the `V128`
+    /// of all its bytes.
+    Fields(vir::Local, u32, Ty),
     Unit,
 }
 
 impl Loc {
     fn ty(&self) -> Ty {
         match *self {
-            Loc::Var(_, t) | Loc::Value(_, t) | Loc::Mem(_, _, t) => t,
+            Loc::Var(_, t) | Loc::Value(_, t) | Loc::Mem(_, _, t) | Loc::Fields(_, _, t) => t,
             Loc::Unit => Ty::Unit,
         }
     }
@@ -102,6 +111,8 @@ enum Val {
     Scalar(ir::Value),
     /// Address of an aggregate in memory (copying it means memcpy).
     Agg(ir::Value),
+    /// An aggregate read from registers.
+    Fields(fields::Values),
     Unit,
 }
 
@@ -118,7 +129,10 @@ struct Translator<'a, 'b> {
     frontend_config: TargetFrontendConfig,
     blocks: Vec<ir::Block>,
     storage: Vec<Storage>,
-    /// Per local: the value of a `Storage::Value` local once its assignment is translated.
+    /// The structs kept in registers (`Storage::Fields`).
+    fields: Vec<fields::FieldStorage>,
+    /// Per local, then per field of the structs kept in registers: the value of a
+    /// `Storage::Value` one once its assignment is translated.
     values: Vec<Option<ir::Value>>,
     /// `Storage::Value` locals read before their assignment, or assigned twice, in translation
     /// order: translated again as variables.
@@ -149,11 +163,15 @@ struct Translator<'a, 'b> {
     try_refs: FxHashMap<FuncId, ir::FuncRef>,
 }
 
-/// The shadow stack slots that debug info reads described scalar locals from.
+/// The shadow stack slots that debug info reads described scalar locals from, and the fields of
+/// structs kept in registers: a slot, and the offset in it.
 #[derive(Default)]
 struct Shadows {
-    by_local: FxHashMap<u32, ir::StackSlot>,
-    by_var: FxHashMap<usize, ir::StackSlot>,
+    by_local: FxHashMap<u32, (ir::StackSlot, i32)>,
+    by_var: FxHashMap<usize, (ir::StackSlot, i32)>,
+    /// Per described pointer that only names a place (`Storage::Pointer`): its own slot, and
+    /// where it points, the slot of the struct and the offset.
+    pointers: FxHashMap<u32, (ir::StackSlot, ir::StackSlot, i32)>,
 }
 
 /// The outcome of [`translate_function`].
@@ -175,8 +193,13 @@ pub(crate) fn translate_function(
     builder_ctx: &mut FunctionBuilderContext,
 ) -> CodegenResult<Translation> {
     check_shape(function)?;
-    let in_memory = memory_locals(function)?;
+    let mut in_memory = memory_locals(function)?;
+    let split = fields::split(program, function);
+    for (memory, fields) in in_memory.iter_mut().zip(&split.fields) {
+        *memory &= fields.is_none();
+    }
     let mut single = single_assignments(function, &in_memory);
+    single.extend(&split.once);
     let (signature, name) = (func.signature.clone(), func.name.clone());
     loop {
         let attempt = velt_vir::noting(
@@ -190,6 +213,7 @@ pub(crate) fn translate_function(
                     func,
                     builder_ctx,
                     &in_memory,
+                    &split,
                     &single,
                 )
             },
@@ -235,6 +259,7 @@ fn translate_once(
     func: &mut ir::Function,
     builder_ctx: &mut FunctionBuilderContext,
     in_memory: &[bool],
+    split: &fields::Split,
     single: &[bool],
 ) -> CodegenResult<Result<Attempt, LibFunction>> {
     let frontend_config = module.target_config();
@@ -245,8 +270,15 @@ fn translate_once(
     let byte_shuffles = simd::has_byte_shuffles(module.isa());
     let mut builder = FunctionBuilder::new(func, builder_ctx);
     let describe = crate::debug_info::describes_variables(triple);
-    let (storage, shadows) =
-        allocate_locals(&mut builder, program, function, in_memory, single, describe)?;
+    let (storage, fields, shadows) = allocate_locals(
+        &mut builder,
+        program,
+        function,
+        in_memory,
+        split,
+        single,
+        describe,
+    )?;
     let mut translator = Translator {
         module,
         program,
@@ -256,8 +288,9 @@ fn translate_once(
         builder,
         frontend_config,
         blocks: Vec::new(),
-        values: vec![None; storage.len()],
+        values: vec![None; single.len()],
         storage,
+        fields,
         demote: Vec::new(),
         func_refs: FxHashMap::default(),
         addr_refs: FxHashMap::default(),
@@ -374,10 +407,12 @@ fn allocate_locals(
     program: &vir::Program,
     function: &vir::Function,
     in_memory: &[bool],
+    split: &fields::Split,
     single: &[bool],
     describe: bool,
-) -> CodegenResult<(Vec<Storage>, Shadows)> {
+) -> CodegenResult<(Vec<Storage>, Vec<fields::FieldStorage>, Shadows)> {
     let mut storage = Vec::with_capacity(function.locals.len());
+    let mut fields = vec![];
     let mut shadows = Shadows::default();
     let keyed_slot = |builder: &mut FunctionBuilder, i: usize, ty: Ty| {
         let (size, align) = size_align(program, ty)?;
@@ -426,8 +461,48 @@ fn allocate_locals(
             (builder.create_sized_stack_slot(data), over)
         })
         .collect();
+    let pointer = |i: usize| split.pointers.get(i).copied().flatten();
+    // The structs in registers that debug info finds in memory: described ones, and those a
+    // described pointer points to.
+    let mut shown = vec![false; split.fields.len()];
+    if describe {
+        for (i, local) in function.locals.iter().enumerate() {
+            if local.debug.is_some() && !shown.is_empty() {
+                shown[pointer(i).map_or(i, |(to, _)| to.0 as usize)] = true;
+            }
+        }
+    }
+    let mut struct_slots = FxHashMap::default();
+    let mut next = function.locals.len();
     for (i, local) in function.locals.iter().enumerate() {
         let shadow = describe && local.debug.is_some();
+        if let Some(Some(split)) = split.fields.get(i) {
+            let slot = match shown[i] {
+                true => Some(keyed_slot(builder, i, local.ty)?),
+                false => None,
+            };
+            struct_slots.extend(slot.map(|s| (i as u32, s)));
+            let mut at = [Storage::Unit; fields::MAX_FIELDS];
+            for (storage, &(offset, ty)) in at.iter_mut().zip(split.as_slice()) {
+                let shadow = slot.map(|s| (s, offset as i32));
+                *storage = if single[next] {
+                    (shadows.by_local).extend(shadow.map(|s| (next as u32, s)));
+                    Storage::Value(next as u32)
+                } else {
+                    let var = builder.declare_var(scalar_type(ty));
+                    shadows.by_var.extend(shadow.map(|s| (var.index(), s)));
+                    Storage::Var(var)
+                };
+                next += 1;
+            }
+            storage.push(Storage::Fields(fields.len() as u32));
+            fields.push(fields::FieldStorage { fields: *split, at });
+            continue;
+        }
+        if let Some((to, offset)) = pointer(i) {
+            storage.push(Storage::Pointer(to, offset));
+            continue;
+        }
         storage.push(match local.ty {
             Ty::Unit => Storage::Unit,
             _ if in_memory[i] => match plan.local_slot[i] {
@@ -441,7 +516,7 @@ fn allocate_locals(
                 if shadow {
                     shadows
                         .by_local
-                        .insert(i as u32, keyed_slot(builder, i, ty)?);
+                        .insert(i as u32, (keyed_slot(builder, i, ty)?, 0));
                 }
                 Storage::Value(i as u32)
             }
@@ -450,13 +525,22 @@ fn allocate_locals(
                 if shadow {
                     shadows
                         .by_var
-                        .insert(var.index(), keyed_slot(builder, i, ty)?);
+                        .insert(var.index(), (keyed_slot(builder, i, ty)?, 0));
                 }
                 Storage::Var(var)
             }
         });
     }
-    Ok((storage, shadows))
+    for (i, local) in function.locals.iter().enumerate() {
+        let Some((to, offset)) = pointer(i).filter(|_| describe && local.debug.is_some()) else {
+            continue;
+        };
+        if let Some(&slot) = struct_slots.get(&to.0) {
+            let own = keyed_slot(builder, i, local.ty)?;
+            (shadows.pointers).insert(i as u32, (own, slot, offset as i32));
+        }
+    }
+    Ok((storage, fields, shadows))
 }
 
 impl Translator<'_, '_> {

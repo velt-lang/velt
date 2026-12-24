@@ -143,6 +143,24 @@ impl FnLower<'_, '_> {
         dest: Option<Place>,
         noreturn: bool,
     ) {
+        // A function value called in read mode may write what sema cannot see (boxing/locks.rs).
+        if !self.dead()
+            && self.mode == super::LkMode::Read
+            && matches!(callee, vir::Callee::Ptr { .. })
+        {
+            self.cx.facts.read_indirect.set();
+        }
+        self.call_known(callee, args, dest, noreturn);
+    }
+
+    /// [`Self::call`] of a function known not to write what sema cannot see.
+    pub(super) fn call_known(
+        &mut self,
+        callee: vir::Callee,
+        args: Vec<Operand>,
+        dest: Option<Place>,
+        noreturn: bool,
+    ) {
         if self.dead() {
             return;
         }
@@ -172,10 +190,6 @@ impl FnLower<'_, '_> {
                 let op = vir::Intrinsic::Math(op);
                 return self.assign(d.clone(), Rvalue::Intrinsic(op, args));
             }
-        }
-        // A function value called in read mode may write what sema cannot see (boxing/locks.rs).
-        if self.mode == super::LkMode::Read && matches!(callee, vir::Callee::Ptr { .. }) {
-            self.cx.facts.read_indirect = true;
         }
         let unwind = self.cleanup_pad(&callee);
         let next = self.new_block();

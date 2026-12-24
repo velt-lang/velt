@@ -8,7 +8,7 @@ use rustc_hash::FxHashSet;
 use super::groups::Groups;
 use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;
-use crate::hir::DefId;
+use crate::hir::{DefId, TyId};
 
 impl Ctx<'_> {
     /// std's functions, of those the program has, that call what the program made throw, with
@@ -34,11 +34,12 @@ impl Ctx<'_> {
             .collect()
     }
 
-    /// After inference: std's functions the program has with a `catch` whose `try` calls what
-    /// the program made throw. std's unit gave the `catch` its variable's type, and what an
-    /// error is stored as there: the next check checks their bodies for the program
-    /// (`units::glue`).
-    pub(super) fn std_catches_grown(&mut self, groups: &Groups) {
+    /// After inference: std's functions the program has that give a type what a call throws, of a
+    /// call the program made throw more: a `catch` its variable's, an async call or one through
+    /// an interface the `E` of its `Promise<T, E>` (a program's own `ByteStream` under std's
+    /// TLS). std's unit gave them the types, and what an error is stored as there: the next check
+    /// checks their bodies for the program (`units::glue`).
+    pub(super) fn std_types_grown(&mut self, groups: &Groups) {
         let app = self.units_stage == crate::units::Stage::App;
         if !app || self.fn_sites.is_last() {
             return;
@@ -47,13 +48,13 @@ impl Ctx<'_> {
         if grown.nothing() {
             return;
         }
-        let caught = std::mem::take(&mut self.unit_sums.caught);
-        let again: Vec<DefId> = (caught.iter())
+        let typed = std::mem::take(&mut self.unit_sums.typed_throws);
+        let again: Vec<DefId> = (typed.iter())
             .filter(|(d, _)| !self.unit_glue.contains(d) && crate::body::lazy_std::walks(self, **d))
             .filter(|(_, srcs)| srcs.iter().any(|s| grown.src(self, groups, s)))
             .map(|(d, _)| *d)
             .collect();
-        self.unit_sums.caught = caught;
+        self.unit_sums.typed_throws = typed;
         for d in again {
             self.fn_sites.grew |= self.fn_sites.found.std_catches.insert(d);
         }
@@ -106,10 +107,20 @@ impl Grown {
 }
 
 /// Is `d` a function of std's that throws what the program made it throw: raised by the
-/// inference, or checked for the program?
+/// inference, or checked for the program and found to throw something else than in std's unit
+/// (whose stubs keep that)?
 fn function(cx: &Ctx, d: DefId) -> bool {
     let raised = &cx.unit_sums.raised.throws;
     cx.fn_throws(d).is_some()
-        && (cx.unit_glue.contains(&d)
+        && ((cx.unit_glue.contains(&d) && unit_throws(cx, d) != Some(cx.fn_throws(d)))
             || (raised.contains_key(&d) && raised[&d] != cx.fn_info(d).throws))
+}
+
+/// What std's unit has its function `d` throw; `None` where its stub isn't kept.
+fn unit_throws(cx: &Ctx, d: DefId) -> Option<Option<TyId>> {
+    let i = d.0 as usize;
+    match cx.std_stubs.holds(i).then(|| &cx.std_stubs[i]) {
+        Some(Some(crate::hir::Def::Fn(f))) => Some(f.throws),
+        _ => None,
+    }
 }

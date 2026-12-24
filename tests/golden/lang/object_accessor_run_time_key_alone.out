@@ -1,0 +1,3 @@
+1 a,aa true
+5 { a: 1, aa: 5 }
+inner given undefined { top: 1 }
