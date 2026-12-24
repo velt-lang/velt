@@ -554,7 +554,7 @@ impl FnLower<'_, '_> {
             }
             K::Downcast(inner) => {
                 let p = self.place_expr_with(inner, pre);
-                self.downcast_place(p, inner.ty)
+                self.downcast_place(p, (inner.ty, e.ty))
             }
             _ => {
                 let v = match pre.pop_front() {
