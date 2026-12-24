@@ -13,6 +13,7 @@ use rustc_hash::FxHashMap;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{TyId, TyKind};
+use crate::names_cause::holds_no_cause;
 
 use super::graph::{fn_field_key, FieldKey, Why};
 
@@ -59,6 +60,8 @@ pub(super) fn crossing_fns(
             match cx.ty.kind(t).clone() {
                 TyKind::FnPtr { .. } | TyKind::Closure(_) => {}
                 TyKind::Param(_) => {}
+                // No error of the program has a `cause`, which may be any value.
+                TyKind::Adt(d, _) if holds_no_cause(cx, d) => {}
                 TyKind::Adt(d, args) => {
                     let subs = below.get(&d).map(Vec::as_slice).unwrap_or(&[]);
                     // A field of a dynamic type holds what the program stores there (#4688); a

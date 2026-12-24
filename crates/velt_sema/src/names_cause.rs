@@ -6,23 +6,68 @@ use velt_syntax::ast::{self, Expr, ExprKind as E, ItemKind as I, Lit, ObjectProp
 use velt_syntax::ast::{Pattern, PatternKind, StmtKind as S, TypeExpr, TypeExprKind as T};
 use velt_syntax::visit::{walk_module, Visit};
 
+use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
-use crate::hir::{DefId, TyId};
+use crate::hir::{self, Callee, Def, DefId, Intrinsic, TyId, TyKind};
 
 /// The class of what few errors have, their `cause` among it (std/prelude/errors.velt).
 const EXTRAS: &str = "ErrorExtras";
 const CAUSE: &str = "cause";
+const SETTER: &str = "set cause";
+/// Its field with the options a cause is in.
+const GIVEN: &str = "given";
+/// Methods of `Object` that write the keys they are given.
+const WRITERS: &[&str] = &["assign", "defineProperty", "defineProperties"];
 
 /// Is class `d` what holds an error's `cause`?
 pub(crate) fn holds_cause(cx: &Ctx, d: DefId) -> bool {
     cx.adt(d).is_some_and(|a| a.name == EXTRAS) && cx.declared_in_std(d)
 }
 
+/// Is class `d` what holds an error's `cause`, in a program that gives none ([`gives_cause`])? A
+/// value of it then holds the text of a `stack` and nothing else: a walk over what a value may hold
+/// (a closure or a weak collection that must stay on its task, a part of what a lock protects)
+/// takes nothing from it, where the `unknown` of a cause would stand for every dynamic value of the
+/// program, and every value with an error in it (an `AbortSignal`'s reason) would hold them.
+pub(crate) fn holds_no_cause(cx: &Ctx, d: DefId) -> bool {
+    holds_cause(cx, d) && !gives_cause(cx)
+}
+
 /// Is `m` the prelude `Error`'s getter or setter of `cause`?
 pub(crate) fn is_accessor(cx: &Ctx, owner: DefId, m: DefId) -> bool {
-    let key =
-        |k: &str| (cx.adt(owner)).is_some_and(|a| a.methods.get(k).is_some_and(|r| r.def == m));
-    Some(owner) == cx.prelude_adt("Error") && (key(CAUSE) || key("set cause"))
+    Some(owner) == cx.prelude_adt("Error")
+        && [CAUSE, SETTER].iter().any(|k| of_error(cx, k) == Some(m))
+}
+
+/// Is `m` the prelude `Error`'s setter of `cause`?
+pub(crate) fn is_setter(cx: &Ctx, m: DefId) -> bool {
+    of_error(cx, SETTER) == Some(m)
+}
+
+/// The prelude `Error`'s method `key`.
+fn of_error(cx: &Ctx, key: &str) -> Option<DefId> {
+    let error = cx.prelude_adt("Error").and_then(|d| cx.adt(d))?;
+    error.methods.get(key).map(|m| m.def)
+}
+
+/// The type of the options an error's constructor takes after its message, `ErrorOptions`, as the
+/// error keeps them: an interface of fields alone is laid out as an object type of its own.
+fn options(cx: &Ctx) -> Option<DefId> {
+    let class = |t: TyId| match cx.ty.kind(cx.ty.opt_payload(t).unwrap_or(t)) {
+        TyKind::Adt(d, _) => Some(*d),
+        _ => None,
+    };
+    let error = cx.adt(cx.prelude_adt("Error")?)?;
+    let extras = (error.fields.iter().filter_map(|f| class(f.ty))).find(|&d| holds_cause(cx, d))?;
+    let given = cx.adt(extras)?.fields.iter().find(|f| f.name == GIVEN)?;
+    class(given.ty)
+}
+
+/// The field of the options that holds a `cause`.
+pub(crate) fn options_field(cx: &Ctx) -> Option<(DefId, u32)> {
+    let d = options(cx)?;
+    let i = cx.adt(d)?.fields.iter().position(|f| f.name == CAUSE)?;
+    Some((d, i as u32))
 }
 
 /// The types of the fields of `d` that values of it make live: but a `cause`'s `unknown`
@@ -36,25 +81,109 @@ pub(crate) fn field_types(cx: &Ctx, d: DefId) -> Vec<TyId> {
 
 /// Does code or a type of the program name a `cause`: a property or a member, or the text?
 pub(crate) fn names_cause(cx: &Ctx) -> bool {
+    named(cx, true)
+}
+
+/// [`names_cause`], `reads`: also where it is only read.
+fn named(cx: &Ctx, reads: bool) -> bool {
     let mut own = cx.modules.iter().filter(|m| !m.is_std);
     own.any(|m| {
-        let mut v = Named(false);
+        let mut v = Named {
+            found: false,
+            reads,
+        };
         walk_module(&m.ast, &mut v);
-        v.0
+        v.found
     })
 }
 
-struct Named(bool);
+/// May the program give an error a `cause`? Reading one (`e.cause`, `const { cause } = e`) gives
+/// none, and std gives none of its own, so without this every error's is `undefined`, and an error
+/// holds nothing of a dynamic type. One is given by
+/// - options for a constructor: any value of type `ErrorOptions`, whatever it was made of;
+/// - an assignment: the setter, or a write through an `any` by that name or by a key that is not
+///   written out;
+/// - what writes keys it is given (`Object.assign`, `Object.defineProperty`, `Reflect`);
+/// - anything else that names a `cause` other than to read it: a literal's member may get to a
+///   constructor through an `any`.
+///
+/// Asked only once the program's bodies are checked.
+pub(crate) fn gives_cause(cx: &Ctx) -> bool {
+    *cx.cause_given.get_or_init(|| find_given(cx))
+}
+
+fn find_given(cx: &Ctx) -> bool {
+    if named(cx, false) {
+        return true;
+    }
+    // Not found: std's error is another than this knows, whose cause may be anything.
+    let (Some(options), Some(set)) = (options(cx), of_error(cx, SETTER)) else {
+        return true;
+    };
+    let mut found = false;
+    for (i, d) in cx.defs.iter().enumerate() {
+        let Some(Def::Fn(f)) = d else { continue };
+        if found || std_def(cx, DefId(i as u32)) {
+            continue;
+        }
+        crate::visit::exprs(&f.body.block, &mut |e| {
+            found |= match &e.kind {
+                hir::ExprKind::Lit(_) => false,
+                hir::ExprKind::Call { callee, args } => match callee {
+                    Callee::Def(m, _) if *m == set => true,
+                    // Through the table where a class has a `cause` of its own (`AbortError`).
+                    Callee::Virtual { slot } => {
+                        let class = args.first().and_then(|a| cx.class_of(a.ty));
+                        let table = class.and_then(|(c, _)| cx.vtable_of(c));
+                        table.is_some_and(|t| t.get(*slot as usize) == Some(&set))
+                    }
+                    Callee::Intrinsic(Intrinsic::AnySet) => !args.get(1).is_some_and(other_key),
+                    _ => false,
+                },
+                _ => false,
+            } || !matches!(e.kind, hir::ExprKind::Lit(_)) && is_options(cx, e.ty, options);
+        });
+    }
+    found
+}
+
+/// Is `key` text written out that is not `cause`?
+fn other_key(key: &hir::Expr) -> bool {
+    matches!(&key.kind, hir::ExprKind::Lit(hir::Lit::Str(s)) if s != CAUSE)
+}
+
+/// Is `t` the type `ErrorOptions`, or that or nothing?
+fn is_options(cx: &Ctx, t: TyId, options: DefId) -> bool {
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    matches!(cx.ty.kind(t), TyKind::Adt(d, _) if *d == options)
+}
+
+struct Named {
+    found: bool,
+    /// Does reading a `cause` count?
+    reads: bool,
+}
 
 impl Named {
     fn name(&mut self, n: &ast::Ident) {
-        self.0 |= n.name == CAUSE;
+        self.found |= n.name == CAUSE;
+    }
+
+    /// The property a member expression names: a `cause`, or, where only what gives one counts,
+    /// what writes the keys it is given.
+    fn member(&mut self, prop: &ast::Ident) {
+        match self.reads {
+            true => self.name(prop),
+            false => self.found |= WRITERS.contains(&prop.name.as_str()),
+        }
     }
 
     fn pattern(&mut self, p: Option<&Pattern>) {
         match p.map(|p| &p.kind) {
             Some(PatternKind::Object { fields, .. }) => fields.iter().for_each(|(k, p)| {
-                self.name(k);
+                if self.reads {
+                    self.name(k);
+                }
                 self.pattern(Some(p));
             }),
             Some(PatternKind::Array { elems, .. }) => {
@@ -110,8 +239,9 @@ impl<'a> Visit<'a> for Named {
 
     fn expr(&mut self, e: &'a Expr) {
         match &e.kind {
-            E::Member { prop, .. } => self.name(prop),
-            E::Lit(Lit::Str(s)) => self.0 |= s == CAUSE,
+            E::Member { prop, .. } => self.member(prop),
+            E::Ident(n) if !self.reads => self.found |= n.name == "Reflect",
+            E::Lit(Lit::Str(s)) => self.found |= s == CAUSE,
             E::Object(props) => props.iter().for_each(|p| match p {
                 P::KeyValue(k, _) | P::Shorthand(k) => self.name(k),
                 P::Method(f) => self.sig(&f.sig),
@@ -129,7 +259,7 @@ impl<'a> Visit<'a> for Named {
             T::Object(fields) | T::IndexSig { fields, .. } => {
                 fields.iter().for_each(|f| self.name(&f.name));
             }
-            T::Literal(l) => self.0 |= matches!(&l.lit, Lit::Str(s) if s == CAUSE),
+            T::Literal(l) => self.found |= matches!(&l.lit, Lit::Str(s) if s == CAUSE),
             _ => {}
         }
     }

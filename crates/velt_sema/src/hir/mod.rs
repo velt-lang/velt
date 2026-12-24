@@ -43,6 +43,7 @@ mod numeric;
 mod object_views;
 mod ops;
 mod pattern;
+pub mod set_flags;
 pub mod spread_lit;
 mod stmt;
 mod table;
@@ -298,6 +299,9 @@ pub struct Program {
     /// others may hold it, so it is closed where the outer generator is closed, not where that
     /// one is dropped. Leaving a loop over an embedded generator then closes it. Additive.
     pub closes_delegates: bool,
+    /// The program may give an error a `cause` (sema's `names_cause.rs` `gives_cause`). Without it
+    /// what an error keeps of one is always `null`, and no edge of the cycle graph. Additive.
+    pub gives_cause: bool,
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.
@@ -620,6 +624,10 @@ pub struct Capture {
     /// enclosing variable is used after the closure is created, or cannot be moved from (a
     /// borrowed param, a `for...of` element). The enclosing local stays initialized.
     pub share: bool,
+    /// The closure changes the captured class instance and may be called again while it runs
+    /// (`ownership/exclusive/reentrant.rs`): the class is counted, also where only the closure
+    /// holds the object, so that what its outer run borrows of it is held.
+    pub counted: bool,
 }
 
 // ───────────────────────────── Expressions ─────────────────────────────

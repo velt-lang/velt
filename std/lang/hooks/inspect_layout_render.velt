@@ -77,7 +77,7 @@ function entry(l: Layout, p: u64, indent: u64, out: u8[]): void {
 
 /** Text as printed, at indentation `indent`: a custom inspect's line breaks get indented. */
 function gap(l: Layout, a: u64, b: u64, indent: u64, out: u8[]): void {
-  if (l.exact && indent > 0) {
+  if (l.atoms.length != 0 && indent > 0) {
     pushTextAt(out, l.data, a, b, indent);
   } else {
     pushRange(out, l.data, a, b);

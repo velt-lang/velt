@@ -92,6 +92,7 @@ questions! {
         proxy_field_errors: bool,
         any_generators: bool,
         closes_delegates: bool,
+        gives_cause: bool,
         c_callbacks: bool,
         void_members_kept: bool,
     }
