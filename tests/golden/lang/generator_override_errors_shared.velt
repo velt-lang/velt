@@ -1,0 +1,188 @@
+// Generators that share a vtable slot may throw different errors, as in TypeScript (#5935):
+// they get one error type, what any of them throws, so a call through the base class reads the
+// result of each. An abstract method's `Generator<T>` takes what its implementations throw.
+class Gone extends Error {
+  constructor(public what: string) {
+    super("gone: " + what);
+  }
+}
+function said(e: unknown): string {
+  if (e instanceof Gone) return `Gone ${e.what}`;
+  if (e instanceof RangeError) return `RangeError ${e.message}`;
+  if (e instanceof Error) return `Error ${e.message}`;
+  return `${e}`;
+}
+
+class Quiet {
+  *all(n: number): Generator<string> {
+    for (let k = 0; k < n; k++) yield `quiet ${k}`;
+  }
+  count(): number {
+    let c = 0;
+    for (const _ of this.all(3)) c++;
+    return c;
+  }
+}
+class Throws extends Quiet {
+  override *all(n: number): Generator<string> {
+    yield "throws";
+    if (n > 1) throw new Gone("n" + n);
+  }
+}
+class Below extends Throws {
+  override *all(n: number): Generator<string> {
+    try {
+      yield* super.all(n);
+    } catch (e) {
+      yield "caught " + said(e);
+    }
+    if (n > 2) throw new RangeError("below");
+  }
+}
+class Beside extends Quiet {
+  override *all(n: number): Generator<string> {
+    yield "beside" + n;
+  }
+}
+class Plain extends Beside {}
+for (const q of [new Quiet(), new Throws(), new Below(), new Beside(), new Plain()] as Quiet[]) {
+  for (const n of [1, 2, 3]) {
+    try {
+      for (const x of q.all(n)) console.log(x);
+    } catch (e) {
+      console.log(said(e));
+    }
+  }
+  try {
+    console.log(q.count());
+  } catch (e) {
+    console.log("count:", said(e));
+  }
+}
+// The class's own type, and an iterator read by hand.
+const it = new Beside().all(4);
+console.log(it.next(), it.next());
+
+// The base method throws and the overrides don't.
+class Loud<T> {
+  constructor(public xs: T[]) {}
+  *each(): Generator<T> {
+    yield* this.xs;
+    throw new Error("loud " + this.xs.length);
+  }
+}
+class Soft extends Loud<string> {
+  override *each(): Generator<string> {
+    for (const x of this.xs) yield x + "!";
+  }
+}
+class Same<U> extends Loud<U> {
+  override *each(): Generator<U> {
+    yield this.xs[0]!;
+  }
+}
+for (const l of [new Loud(["a"]), new Soft(["b", "c"]), new Same(["d"])] as Loud<string>[]) {
+  try {
+    console.log([...l.each()].join(" "));
+  } catch (e) {
+    console.log(said(e));
+  }
+}
+
+abstract class Shape {
+  abstract parts(): Generator<string>;
+  abstract later(k: number): AsyncGenerator<number>;
+  names(): string {
+    const out: string[] = [];
+    try {
+      for (const p of this.parts()) out.push(p);
+    } catch (e) {
+      out.push(said(e));
+    }
+    return out.join(",");
+  }
+}
+class Square extends Shape {
+  *parts(): Generator<string> {
+    yield "side";
+    throw new Gone("square");
+  }
+  async *later(k: number): AsyncGenerator<number> {
+    yield k;
+    throw new RangeError("later " + k);
+  }
+}
+class Circle extends Shape {
+  *parts(): Generator<string> {
+    yield "arc";
+  }
+  async *later(k: number): AsyncGenerator<number> {
+    yield k * 2;
+    if (k > 1) throw new Gone("circle");
+  }
+}
+
+// Below an implementation of an abstract method, too: its errors reach the abstract type.
+class Ring extends Circle {
+  override *parts(): Generator<string> {
+    yield* super.parts();
+    throw new RangeError("ring");
+  }
+}
+
+// Errors written differently: fine where the override's is a subclass, or where nothing calls
+// the method through the base class (an `Iterable<T>` says that its values throw nothing).
+class Apart {
+  *sub(): Generator<string, Error> {
+    yield "base";
+    throw new Error("sub");
+  }
+  *own(): Generator<string, RangeError> {
+    yield "base";
+  }
+  words(): Iterable<string> {
+    return ["base"];
+  }
+}
+class Ways extends Apart {
+  override *sub(): Generator<string, Gone> {
+    yield "ways";
+    throw new Gone("sub");
+  }
+  override *own(): Generator<string, TypeError> {
+    yield "ways";
+    throw new TypeError("own");
+  }
+  override *words(): Iterable<string> {
+    yield "ways";
+    throw new Error("words");
+  }
+}
+for (const a of [new Apart(), new Ways()] as Apart[]) {
+  try {
+    for (const x of a.sub()) console.log(x);
+  } catch (e) {
+    console.log(said(e));
+  }
+}
+const apart = new Apart();
+console.log([...apart.own(), ...new Apart().words()].join(" "));
+try {
+  for (const x of new Ways().own()) console.log(x);
+} catch (e) {
+  console.log(said(e));
+}
+
+const shapes: Shape[] = [new Square(), new Circle(), new Ring()];
+for (const s of shapes) console.log(s.names());
+(async () => {
+  for (const s of shapes) {
+    for (const k of [1, 2]) {
+      try {
+        for await (const x of s.later(k)) console.log(x);
+      } catch (e) {
+        console.log(said(e));
+      }
+    }
+  }
+})();

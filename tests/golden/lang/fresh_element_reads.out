@@ -1,0 +1,9 @@
+module 1 11 9 19
+declared 1 11 3 13 5 7 7 17 7 2 12 4 14
+rests 16 26 28 38 29 39 41 51 5 15
+assigned 19 29
+20 30 22 0,32
+loops 12:22 13:22 0/10 2/12 4/14 33-23 1,11,2,12 3,13,4,14
+conditions if array 3 3 4 yes both zero
+conditions else 3 3 4 no truthy other
+awaited 13 23 10 11 11 12 14

@@ -208,7 +208,7 @@ impl FnCx<'_, '_> {
 
     /// The classes `new` of an `any` constructs (module docs), in declaration order.
     fn constructed_classes(&self) -> Vec<DefId> {
-        (0..self.cx.info.len() as u32)
+        (self.cx.unit_base..self.cx.info.len() as u32)
             .map(DefId)
             .filter(|&d| {
                 self.cx

@@ -11,15 +11,21 @@ use super::recheck::Mark;
 use super::{FnCx, LocalKind};
 use crate::ctx::Item;
 use crate::defs::DefInfo;
-use crate::hir::{LocalId, TyId};
+use crate::hir::{self, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 impl FnCx<'_, '_> {
-    /// Records that `local`, declared as `v`, holds a type guard.
-    pub(super) fn note_guard_const(&mut self, local: LocalId, kind: LocalKind, v: &ast::VarDecl) {
-        if kind != LocalKind::Const {
-            return;
+    /// Notes what the constant `local`, declared as `v` with the value `h`, holds, for its reads.
+    pub(super) fn note_const_init(&mut self, local: LocalId, v: &ast::VarDecl, h: &hir::Expr) {
+        if let Some(e) = &v.init {
+            self.note_held_iter(local, e, h);
+            self.note_const_strings(local, e);
         }
+        self.note_guard_const(local, v);
+    }
+
+    /// Records that the constant `local`, declared as `v`, holds a type guard.
+    fn note_guard_const(&mut self, local: LocalId, v: &ast::VarDecl) {
         let Some((ty, index)) = written_guard(v.ty.as_ref(), v.init.as_ref()) else {
             return;
         };

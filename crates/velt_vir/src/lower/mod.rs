@@ -50,6 +50,7 @@ mod any_index_match;
 mod any_keys;
 mod any_known_source;
 mod any_length;
+mod any_literal;
 mod any_member;
 mod any_not_fn;
 mod any_nullish;
@@ -152,7 +153,9 @@ mod foreign;
 mod frame_envs;
 mod keep_pretest;
 mod known_calls;
+mod lent_read;
 mod lent_variant;
+mod loop_cells;
 mod loop_element;
 mod lower_profile;
 mod moved_args;
@@ -162,6 +165,7 @@ mod never_receiver;
 mod ptr_memory;
 mod raw_memory;
 mod sched;
+mod scope_stores;
 mod slot;
 mod state;
 use state::{DropEntry, LInfo, LState, Scope, ScopeKind};
@@ -179,6 +183,7 @@ mod generic_lock_store;
 mod glue;
 mod half;
 mod hand_result;
+mod held_order;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
@@ -215,6 +220,7 @@ mod pattern;
 mod place;
 mod program;
 mod proxy_apply;
+mod proxy_array;
 mod proxy_call;
 mod proxy_close;
 mod proxy_member_call;
@@ -240,6 +246,7 @@ mod ret_abi;
 mod rt;
 mod rw_calls;
 mod same;
+mod saturated_int;
 mod scalar_ty;
 mod sequence;
 mod set_identity;
@@ -247,6 +254,7 @@ mod shape;
 mod share;
 mod simd;
 mod spread_object;
+mod spread_source;
 mod spread_update;
 mod spread_word;
 mod srcloc;
@@ -391,6 +399,8 @@ struct FnLower<'c, 'h> {
     unset_exempt: Option<velt_common::Span>,
     /// The locals this function's code may change (frozen.rs `changed_locals`), once asked.
     changed: Option<FxHashSet<LocalId>>,
+    /// What the scopes of the variables that read a field write (scope_stores.rs), once asked.
+    scope_stores: Option<scope_stores::ScopeStores>,
     /// Function params of a `Work::Frozen` instance given closure literals: their code
     /// (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
@@ -540,6 +550,13 @@ struct FnLower<'c, 'h> {
     init_stack: Vec<TyId>,
     /// Closures of this body only ever called here: their envs live in the frame (frame_envs.rs).
     frame_closures: FxHashSet<DefId>,
+    /// The variables the closures made so far may assign outside a cell (assign_target.rs).
+    closure_written: FxHashSet<LocalId>,
+    /// The variables whose replacement an assignment that runs now asks for, each with what is set
+    /// then (assign_target.rs `Pinned::Replaced`).
+    replacing: Vec<(LocalId, Local)>,
+    /// The `const`s that hold a closure made in this function (write_effects.rs).
+    const_closures: FxHashMap<LocalId, DefId>,
     /// `Intrinsic::ClosureSibling` locals only ever called: calls go straight to the member
     /// (frame_envs.rs).
     direct_siblings: FxHashMap<LocalId, DefId>,
@@ -570,6 +587,12 @@ struct FnLower<'c, 'h> {
     /// The body of a function of a user module or of std/proxy: its operations on `any` throw
     /// what a proxy's trap throws, as velt_sema counts them (proxy_throws.rs).
     proxy_routes: bool,
+    /// The spread sources whose key order was read early (held_order.rs).
+    held_orders: Vec<held_order::HeldOrder>,
+    /// How the spread source the next statement declares is read (spread_source.rs).
+    spread_reads: Option<velt_sema::spread_sources::Reads>,
+    /// The spreads' source variables declared so far.
+    spread_vars: Vec<spread_source::SourceVar>,
     /// The body of a function of a user module or of a standard library module that calls
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
@@ -588,6 +611,8 @@ struct FnLower<'c, 'h> {
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
+    /// The `for (let …)` loops around the code (loop_cells.rs).
+    for_heads: Vec<velt_sema::for_head::ForHead>,
     /// The object the target being formed again lies in, read before the right-hand side, by the
     /// address of its HIR expression (assign_target.rs `place_after`).
     pinned_base: Option<(usize, Place)>,
@@ -598,6 +623,9 @@ struct FnLower<'c, 'h> {
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
     /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    /// Converting the members of an object copied into another layout (`any_object_fill`): no
+    /// value is a union of number literals' (`any_holds_literal_member`).
+    copied_members: bool,
     /// The element of the innermost loop over a shared array its conversion may take
     /// (loop_element.rs).
     element: Option<loop_element::Element>,
