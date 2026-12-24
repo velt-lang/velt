@@ -687,6 +687,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::NeedsTransfer
         | I::NeedsDrop
         | I::DropMayDispose
+        | I::GeneratorClosing
         | I::ModuleStateUsed
         | I::MayAlias
         | I::HoldsNull

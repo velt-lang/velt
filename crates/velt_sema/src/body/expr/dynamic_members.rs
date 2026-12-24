@@ -79,9 +79,13 @@ impl FnCx<'_, '_> {
                 // (dynamic_discriminants.rs).
                 _ => match self.member_test(tmp, dty, m, span) {
                     Some(t) => Some(t),
-                    None => {
-                        self.discriminated_member_test((tmp, dty), m, &members, &mut reads, span)
-                    }
+                    None => self.discriminated_member_test(
+                        (tmp, dty, exp),
+                        m,
+                        &members,
+                        &mut reads,
+                        span,
+                    ),
                 },
             };
             let Some((test, value)) = tested else {
