@@ -63,3 +63,33 @@ const one = new Impl();
 both(one, one);
 one.run();
 console.log(seen.join());
+const kept = [];
+class Reader {
+    label = "a";
+    n = 0;
+    run(f) {
+        const before = `${this.label}${this.n}`;
+        f();
+        return `${before} ${this.label}${this.n}`;
+    }
+    later(f) {
+        kept.push(f);
+    }
+    add(n) {
+        this.n += n;
+    }
+}
+function reads(r) {
+    console.log(r.run(()=>r.add(2)));
+    console.log(r.run(()=>{
+        r.label = "b";
+    }));
+    console.log(r.run(()=>r.later(()=>r.add(10))));
+    r.later(()=>{
+        r.label += "!";
+    });
+    for (const f of kept)f();
+    console.log(r.run(()=>{}));
+}
+reads(new Reader());
+kept.length = 0;
