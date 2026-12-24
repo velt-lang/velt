@@ -1,8 +1,8 @@
-// registry-core: a package name kept back for whoever is approved to publish it.
+// registry-core: a root kept back for whoever is approved to claim it.
 
 /**
- * The reserved name or scope `key` (a package's `normalizedName`, or `@scope` for every name in
- * it), why it is reserved, and the user approved to publish it (null until someone is).
+ * The reserved root whose `normalizedName` is `key`, why it is reserved, and the user approved to
+ * claim it (null until someone is).
  */
 export class Reservation {
   key: string;

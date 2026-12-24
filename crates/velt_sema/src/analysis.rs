@@ -154,7 +154,6 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     timings::pass("any_nested_unions::check", || {
         crate::body::expr::any_nested_unions::check(cx)
     });
-    timings::pass("fn_keys::check", || crate::body::expr::fn_keys::check(cx));
     timings::pass("check_adapter_writes", || cx.check_adapter_writes());
     timings::pass("check_adapted_array_reads", || {
         cx.check_adapted_array_reads()

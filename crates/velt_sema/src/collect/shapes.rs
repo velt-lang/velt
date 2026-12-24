@@ -221,6 +221,20 @@ pub(crate) fn iface_bound(cx: &mut Ctx, t: &ast::TypeExpr, env: &TyEnv) -> Optio
     let ty = cx.resolve_type(t, env);
     match as_bound(cx, ty)? {
         Ok(b) => Some(b),
+        // TypeScript takes a class as the interface of its instances (`interface S extends
+        // Error`, `implements A`); Velt doesn't yet (#6342).
+        Err(ty) if cx.class_of(ty).is_some() => {
+            let tn = cx.display(ty);
+            let d = Diagnostic::error(
+                format!("`{tn}` is not an interface but a class: a class used as an interface is not supported yet (#6342)"),
+                t.span,
+            )
+            .with_note(format!(
+                "write the members you need out in an interface without `{tn}`, with a method, which the classes then `implements` (an interface of fields only is a data type, and no class instance is one)"
+            ));
+            cx.error(d);
+            None
+        }
         Err(ty) => {
             let tn = cx.display(ty);
             cx.err(format!("`{tn}` is not an interface"), t.span);
@@ -360,6 +374,10 @@ fn adt_shape(cx: &mut Ctx, d: DefId) {
         // A C struct is a value too: changing one makes a new one (c_struct.rs).
         fi.readonly |= value || decl.c_struct;
         push_field(cx, &mut fields, fi);
+    }
+    if kind == AdtKind::Class {
+        let flags = super::set_flags::flags(cx, d, decl, &fields);
+        fields.extend(flags);
     }
     let base = decl
         .extends
@@ -555,11 +573,12 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
     let error_class = all.iter().any(|g| cx.plain_private(g.private_to, &g.name));
     let mut redefined = vec![];
     for f in own {
-        // `name` of an error class is `Error`'s accessor: a declaration `name: string;` is that
-        // (assignments go through it), one with an initializer (`name = "AppError"`) sets it
-        // with the class's other initializers.
+        // `name` of an error class is `Error`'s accessor (assignments go through it). A declaration
+        // with an initializer (`name = "AppError"`) sets it with the class's other initializers, and
+        // one without (`name: string;`) adds the property there, for the constructor to assign.
         if error_class && f.name == "name" {
-            if f.has_default && !f.optional {
+            let text = matches!(cx.ty.kind(f.declared), TyKind::Str | TyKind::Literal(_));
+            if !f.optional && (f.has_default || text) {
                 let i = all
                     .iter()
                     .position(|g| g.name == "#name" && cx.plain_private(g.private_to, &g.name))
@@ -571,9 +590,7 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                     init: None,
                     throws: vec![],
                 });
-            } else if !f.has_default
-                && !matches!(cx.ty.kind(f.declared), TyKind::Str | TyKind::Literal(_))
-            {
+            } else if !f.has_default && !text {
                 cx.err("`name` is inherited from `Error` as a `string`", f.span);
             }
             continue;

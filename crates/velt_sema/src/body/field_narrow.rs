@@ -205,6 +205,10 @@ impl FnCx<'_, '_> {
             }
             None => h,
         };
+        let h = match self.open_held_view(t, h) {
+            Ok(v) => return v,
+            Err(h) => h,
+        };
         if let (None, Some((ms, vs))) = (member, some) {
             if exp != Some(h.ty) {
                 return self.narrowed_union_read(h, &ms, vs, span);
@@ -254,7 +258,7 @@ impl FnCx<'_, '_> {
             };
             return self.mk(crate::hir::ExprKind::Block(block), ty, span);
         }
-        h
+        self.empty_element(h)
     }
 
     /// The `U | null` (or `| undefined`) field read `h` that a test narrowed to the members
@@ -472,6 +476,9 @@ impl FnCx<'_, '_> {
             }
             t = p;
         }
+        if let Some(view) = self.open_instance_ty(l, t) {
+            return view;
+        }
         if let Some(members) = self.cx.union_members(t) {
             match self.allowed_members(l).as_deref() {
                 Some([v]) => t = members[*v as usize],
@@ -521,6 +528,17 @@ impl FnCx<'_, '_> {
     /// union type or `string` (`global_narrow`): its token, whether its type is
     /// nullable, the type without the nothings, and the nothings.
     pub(super) fn field_with_members(
+        &mut self,
+        e: &ast::Expr,
+    ) -> Option<(LocalId, bool, TyId, Option<hir::Nothing>)> {
+        let found = self.any_path_with_members(e)?;
+        if found.1 {
+            self.f.nullable_paths.insert(found.0);
+        }
+        Some(found)
+    }
+
+    fn any_path_with_members(
         &mut self,
         e: &ast::Expr,
     ) -> Option<(LocalId, bool, TyId, Option<hir::Nothing>)> {

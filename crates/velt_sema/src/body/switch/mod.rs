@@ -146,6 +146,7 @@ impl FnCx<'_, '_> {
             }
             if let Some(start) = run {
                 self.enum_case_facts(disc, &cases[start..=i]);
+                self.chain_case_facts(disc, &cases[start..=i]);
             }
             let mut stmts = vec![];
             self.stmts_into(&c.body, &mut stmts);
