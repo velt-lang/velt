@@ -59,8 +59,6 @@ pub(super) struct Flow {
     /// The values given to each as a whole, or to fields of it; `true` where it is declared.
     writes: FxHashMap<Whose, Vec<(Access, bool)>>,
     loops: Vec<Loop>,
-    /// The places read and the calls made, by themselves.
-    pub places: Vec<(Node, Expr)>,
 }
 
 /// A step of a search: from where, and what it doesn't go through.
@@ -73,7 +71,24 @@ struct Walk<'a> {
 
 impl Flow {
     pub fn new(cx: &Ctx, body: &Block) -> Flow {
+        Flow::build(cx, body, None).flow
+    }
+
+    /// The places `body` reads and the calls it makes, by themselves, at the nodes
+    /// [`new`](Self::new) gives them.
+    pub fn places(cx: &Ctx, body: &Block) -> Vec<(Node, Expr)> {
+        Flow::build(cx, body, Some(vec![]))
+            .places
+            .unwrap_or_default()
+    }
+
+    fn build<'a, 'c>(
+        cx: &'a Ctx<'c>,
+        body: &Block,
+        places: Option<Vec<(Node, Expr)>>,
+    ) -> Build<'a, 'c> {
         let mut b = Build {
+            places,
             cx,
             flow: Flow::default(),
             cur: None,
@@ -85,7 +100,7 @@ impl Flow {
         b.cur = Some(start);
         b.block(body);
         b.to(END);
-        b.flow
+        b
     }
 
     /// Whether, and how, `v` is certain to be read after the call at `at`, at `fields` or at what
@@ -110,7 +125,7 @@ impl Flow {
         })
     }
 
-    /// Is one of `reads`, nodes of [`Flow::places`] with the locals each is read through, certain
+    /// Is one of `reads`, nodes of [`places`](Self::places) with the locals each is read through, certain
     /// to follow the call at `at`?
     pub fn after_through(&self, at: Span, reads: &[(Node, Vec<LocalId>)]) -> bool {
         let Some(&(_, call)) = self.calls.get(&at) else {
@@ -260,6 +275,8 @@ enum Jump {
 
 struct Build<'a, 'c> {
     cx: &'a Ctx<'c>,
+    /// For [`Flow::places`].
+    places: Option<Vec<(Node, Expr)>>,
     flow: Flow,
     /// The last node made, `None` where nothing leads here.
     cur: Option<Node>,
@@ -595,10 +612,12 @@ impl Build<'_, '_> {
 
     /// Notes `e`, read here, and what it is a part of (`h` and `h.c` of `h.c.n`).
     fn noted(&mut self, e: &Expr) {
-        let Some(n) = self.cur else { return };
+        let (Some(n), Some(places)) = (self.cur, &mut self.places) else {
+            return;
+        };
         let mut part = Some(e);
         while let Some(x) = part {
-            self.flow.places.push((n, x.clone()));
+            places.push((n, x.clone()));
             part = match &x.kind {
                 E::Field { base, .. } | E::Index { base, .. } => Some(base),
                 E::UnwrapSome(base, _) | E::Downcast(base) => Some(base),

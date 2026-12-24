@@ -32,6 +32,8 @@ type Reads = Vec<(usize, Vec<LocalId>)>;
 pub(super) struct Uses {
     /// The order it runs in.
     flow: Flow,
+    /// The places read and the calls made, once one is asked about ([`Uses::through`]).
+    places: Option<Vec<(usize, Expr)>>,
     /// The locals whose object the body freezes.
     frozen: FxHashSet<LocalId>,
     /// What each local is by itself, and what the values it was made of are ([`own_roots`]).
@@ -45,6 +47,7 @@ impl Uses {
     pub fn new(cx: &mut Ctx, f: &FnDef, memo: &mut Memo) -> Uses {
         let mut u = Uses {
             flow: Flow::new(cx, &f.body.block),
+            places: None,
             frozen: FxHashSet::default(),
             own: Rc::default(),
             holders: Rc::default(),
@@ -103,6 +106,9 @@ impl Uses {
             if self.through.len() >= MAX_THROUGH {
                 return false;
             }
+            if self.places.is_none() {
+                self.places = Some(Flow::places(cx, &f.body.block));
+            }
             let found = self.find_through(cx, f, l, memo);
             self.through.insert(l, found);
         }
@@ -117,7 +123,7 @@ impl Uses {
             return vec![];
         }
         let mut out = vec![];
-        for (n, e) in &self.flow.places {
+        for (n, e) in self.places.iter().flatten() {
             let itself = matches!(e.kind, E::Local(x, _) if x == l);
             let part = !itself
                 && !plain(cx, e.ty)
