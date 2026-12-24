@@ -431,7 +431,7 @@ fn store_origin(cx: &mut Ctx, at: Span, m: TyId) -> Option<(Span, Span, bool)> {
 /// now: add their errors to the sites the type may come from (`fn_types`), so calls through
 /// those sites throw them in this inference too. True when a site's set grew.
 pub(super) fn seed_stored(cx: &mut Ctx, fns: &[DefId]) -> bool {
-    if cx.fn_sites.program_has_vars() {
+    if cx.fn_sites.user_vars {
         return false;
     }
     let before = cx.fn_sites.added;

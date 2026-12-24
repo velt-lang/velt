@@ -133,8 +133,8 @@ impl FnSites {
         }
     }
 
-    /// Did a site of the program get a variable? A check that could make them and met none finds
-    /// the sets as one without variables does, so the next check starts from all of them.
+    /// Did a site of the program get a variable? In a check that could make them and met none, what
+    /// the promises of async calls bring is found as in one without variables.
     pub(in crate::throws) fn program_has_vars(&self) -> bool {
         self.user_vars && !self.vars.is_empty()
     }

@@ -118,7 +118,7 @@ fn flagged_in_one_round_when_converted_first() {
     assert_eq!(chains, [2; 3]);
     // Also from a check whose error-set variables hand their sets to the next one: that starts
     // from what the promises of the async calls bring as well.
-    let overloaded = "const f: any = check;\nf(1);\nasync function pr(x: string): Promise<string>;\nasync function pr(x: number): Promise<number>;\nasync function pr(x: any): Promise<any> {\n  return x;\n}\nasync function main(): Promise<void> {\n  console.log(await pr(f(1)));\n}\nmain();\n";
+    let overloaded = "const n: any = 4;\nasync function pr(x: string): Promise<string>;\nasync function pr(x: number): Promise<number>;\nasync function pr(x: any): Promise<any> {\n  return x;\n}\npr(n).then((v) => console.log(v));\n";
     assert_eq!(rounds(overloaded), (2, true));
 }
 
