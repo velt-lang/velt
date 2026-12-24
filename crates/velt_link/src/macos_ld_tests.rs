@@ -232,7 +232,8 @@ fn the_driver_is_the_first_cc_and_never_the_working_directory_s() {
 #[cfg(unix)]
 mod kept {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
+    use std::process::Stdio;
 
     /// A directory with a stand-in `ld` and a stand-in driver that counts its runs and prints
     /// what `print` says for a link (`$5` is the input it was asked with).
@@ -241,6 +242,22 @@ mod kept {
         driver: PathBuf,
         ld: PathBuf,
         cache: PathBuf,
+    }
+
+    /// Write the program `path` from another process: a file open for writing can't be started
+    /// (`ETXTBSY`), and a process another test thread is starting holds a copy of every descriptor
+    /// until its `exec`, so a script written here can fail to start for that moment.
+    fn write_program(path: &Path, text: &str) {
+        let mut writer = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = writer.stdin.take().unwrap();
+        stdin.write_all(text.as_bytes()).unwrap();
+        drop(stdin);
+        assert!(writer.wait().unwrap().success());
     }
 
     impl Standin {
@@ -257,8 +274,7 @@ mod kept {
                 dir.join("runs").display(),
                 print.replace("LD", &ld.display().to_string())
             );
-            std::fs::write(&driver, script).unwrap();
-            std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&driver, &script);
             let cache = dir.join("cache");
             Standin {
                 dir,

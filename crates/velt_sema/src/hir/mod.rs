@@ -43,6 +43,7 @@ mod numeric;
 mod object_views;
 mod ops;
 mod pattern;
+pub mod set_flags;
 pub mod spread_lit;
 mod stmt;
 mod table;
@@ -70,7 +71,7 @@ pub use object_views::ObjectViews;
 pub use ops::{BinOp, Lit, LitValue, LogicOp, UnOp};
 pub use pattern::{Arm, Pat, PatKind};
 pub use stmt::{Block, Stmt, StmtKind};
-pub use table::TyTable;
+pub use table::{Mentions, TyTable};
 pub use ty_op::TyOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -255,9 +256,8 @@ pub struct Program {
     /// The prelude's `unknown` interface when `any_impl` is set: `Dyn(unknown, [])` is the
     /// other dynamic type (`Dyn(impls[any_impl].iface, [])` is `any`).
     pub unknown: Option<DefId>,
-    /// The prelude's `object` and `Function` interfaces when `any_impl` is set (issue #926):
-    /// `Dyn(object, [])` and `Dyn(Function, [])` are dynamic types too, with the same
-    /// representation and tables as `any`.
+    /// The prelude's `object` and `Function` when `any_impl` is set (issue #926): dynamic types
+    /// too (`Dyn(object, [])`), with the same representation and tables as `any`.
     pub object: Option<DefId>,
     pub function: Option<DefId>,
     /// The spans of the `super.m(args)` calls (hir_encodings.md "Classes"): each is a
@@ -340,6 +340,8 @@ pub struct Program {
     pub extra_keys: Vec<DefId>,
     /// The object and record types held as `any`, which objects of those types may come from.
     pub extra_sources: Vec<TyId>,
+    /// Value types whose promises, whatever they reject with, are one type (a type parameter: all).
+    pub any_rejecting: Vec<TyId>,
     /// The members of the program's own types that matter where an object keeps its source's keys
     /// (velt_vir `extra_members.rs`): the accessors, and the methods using `this`. Sorted.
     pub source_members: Vec<(DefId, ThisUse)>,
@@ -619,6 +621,10 @@ pub struct Capture {
     /// enclosing variable is used after the closure is created, or cannot be moved from (a
     /// borrowed param, a `for...of` element). The enclosing local stays initialized.
     pub share: bool,
+    /// The closure changes the captured class instance and may be called again while it runs
+    /// (`ownership/exclusive/reentrant.rs`): the class is counted, also where only the closure
+    /// holds the object, so that what its outer run borrows of it is held.
+    pub counted: bool,
 }
 
 // ───────────────────────────── Expressions ─────────────────────────────

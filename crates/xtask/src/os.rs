@@ -224,7 +224,7 @@ pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
 /// on each OS, in the merge queue when a change touches WebAssembly code (on Windows and macOS
 /// only for its host side, [`WASM_HOST_PATHS`]) and in the nightly, from
 /// the build of the goldens' job (.github/workflows/queue-goldens.yml). They take about as long
-/// as all the other tests together. The test splits them into 16 functions, which the shards
+/// as all the other tests together. The test splits them into 24 functions, which the shards
 /// share. macOS had two shards until their test runs reached 25 minutes and the slower job its
 /// 40-minute limit (2026-11-22). Windows has eight: with four, its jobs' test runs took 42 to 53
 /// minutes of the 60 (the nightly of 2026-12-19). So has Linux, which runs them in every train:
