@@ -1,7 +1,9 @@
 //! `Math` functions of `f32`s (#3375): a call whose arguments are `f32`s, or number literals
 //! next to at least one, gives an `f32`, as `x * 0.8` does with `x: f32`. Its bits are those of
 //! `Math.fround(Math.f(x))` in JavaScript: `sqrt`, `abs`, `sign`, the roundings, `min` and `max` are
-//! `f32` operations that give them, every other function computes in `f64` and is rounded once.
+//! `f32` operations that give them; the exponentials, logarithms, `sin`, `cos`, `tan` and the
+//! hyperbolic functions have algorithms of their own that do (std/lang/hooks/math_f32_exp.velt);
+//! every other function computes in `f64` and is rounded once.
 //!
 //! A call with a `number` among its arguments (a variable, or `x as number`) or an integer is the
 //! `number` function, which takes an `f32` as the number it is. No signatures say so (std's `Math`
@@ -218,8 +220,8 @@ impl FnCx<'_, '_> {
                 // Every `f32` is its own nearest one.
                 return given.into_iter().next().expect("ICE: one argument");
             }
-            if name == "sign" {
-                if let Some(d) = self.cx.hook_fn(&HOOKS[hook_index::math_sign_f32], span) {
+            if let Some(hook) = f32_hook(name) {
+                if let Some(d) = self.cx.hook_fn(&HOOKS[hook], span) {
                     let kind = H::Call {
                         callee: Callee::Def(d, vec![]),
                         args: given,
@@ -329,6 +331,27 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// The row of the hook that computes `Math`'s function `name` of one `f32`: without one it is the
+/// number's, rounded.
+fn f32_hook(name: &str) -> Option<usize> {
+    use velt_common::std_hooks::hook_index as ix;
+    Some(match name {
+        "sign" => ix::math_sign_f32,
+        "exp" => ix::math_exp_f32,
+        "expm1" => ix::math_expm1_f32,
+        "sinh" => ix::math_sinh_f32,
+        "cosh" => ix::math_cosh_f32,
+        "tanh" => ix::math_tanh_f32,
+        "log" => ix::math_log_f32,
+        "log2" => ix::math_log2_f32,
+        "log10" => ix::math_log10_f32,
+        "sin" => ix::math_sin_f32,
+        "cos" => ix::math_cos_f32,
+        "tan" => ix::math_tan_f32,
+        _ => return None,
+    })
+}
+
 /// The first `n` arguments of a call, taken out of `vals`: those of the named parameters, then the
 /// elements of the array of the rest. `None` when they are not there as such.
 fn given_args(vals: &mut Vec<hir::Expr>, n: usize) -> Option<Vec<hir::Expr>> {
@@ -387,7 +410,7 @@ impl FnCx<'_, '_> {
                     I::Sqrt | I::FAbs | I::Floor | I::Ceil | I::Trunc | I::Round
                 )
             }
-            Callee::Def(d, _) => self.cx.fn_info(*d).name.contains("hooks/math_f32::"),
+            Callee::Def(d, _) => self.cx.fn_info(*d).name.contains("hooks/math_f32"),
             _ => false,
         }
     }

@@ -217,6 +217,10 @@ impl FnLower<'_, '_> {
     /// built-in declares? Node's `hasBuiltInToString` is false for it, so `%s` writes it with
     /// `String(x)`.
     pub(super) fn own_to_primitive(&self, ty: TyId) -> bool {
+        crate::lower::record::answer("own_to_primitive", ty, || self.find_own_to_primitive(ty))
+    }
+
+    fn find_own_to_primitive(&self, ty: TyId) -> bool {
         let classes = self.cx.primitive_classes();
         let mut t = ty;
         for _ in 0..64 {

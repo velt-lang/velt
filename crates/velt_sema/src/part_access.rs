@@ -420,6 +420,8 @@ impl Ctx<'_> {
         body.body.locals = frame.locals;
         if let DefInfo::Fn(i) = &mut self.info[def.0 as usize] {
             i.local_kinds = frame.kinds;
+            // The member may be a getter of the object that throws (#5583).
+            i.throw_srcs = frame.uncaught;
         }
         self.defs[def.0 as usize] = Some(Def::Fn(body));
         Some(def)

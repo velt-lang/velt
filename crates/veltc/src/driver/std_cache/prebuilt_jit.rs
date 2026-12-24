@@ -211,7 +211,7 @@ impl Finder {
             };
             // The running program holds a function's address or a word of it (module docs).
             let held = |f: &Found| !f.held.is_empty();
-            let Some(f) = self.find(m).filter(|f| hosted(f) && !held(f)) else {
+            let Some(f) = self.find(m).ok().filter(|f| hosted(f) && !held(f)) else {
                 continue;
             };
             key.part(m.as_bytes())
