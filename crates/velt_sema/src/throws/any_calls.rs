@@ -156,6 +156,8 @@ impl FnCx<'_, '_> {
                 if !list.iter().any(seen) {
                     self.throw_src(ThrowSrc::AnyCall(span));
                 }
+            } else if self.any_calls_off_here() {
+                self.note_any_off();
             }
         }
         self.any_op(i, args, ty, span)
@@ -311,8 +313,9 @@ impl Ctx<'_> {
         if reported || Some(m) != self.any_type() {
             return false;
         }
-        if !allowed.is_none_or(|t| self.any_error_sorted(t)) {
+        if let Some(t) = allowed.filter(|&t| !self.any_error_sorted(t)) {
             self.fn_sites.found.any_calls_off = true;
+            self.any_calls_off_at.get_or_insert((key, t));
         }
         true
     }

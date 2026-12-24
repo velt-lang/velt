@@ -20,6 +20,7 @@ static CLOSURE_CHECKS: AtomicU64 = AtomicU64::new(0);
 static EXPR_CHECKS: AtomicU64 = AtomicU64::new(0);
 static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
+static MISSED_CATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
 static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
 static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -46,6 +47,11 @@ pub(crate) fn add_type_search(n: u64) {
 /// function types, or the real one).
 pub(crate) fn add_closure_check() {
     add(&CLOSURE_CHECKS, 1);
+}
+
+/// Counts one function looked at for the `catch` a warning names (`throws::any_missed`).
+pub(crate) fn add_missed_catch_step() {
+    add(&MISSED_CATCH_STEPS, 1);
 }
 
 /// Counts one check of an expression (trials included).
@@ -132,6 +138,9 @@ pub struct CheckWork {
     pub type_search: u64,
     /// Arrow functions checked, trials included.
     pub closure_checks: u64,
+    /// Functions looked at for the `catch` that misses errors of calls through `any`
+    /// (`throws::any_missed`).
+    pub missed_catch_steps: u64,
     /// Expressions checked, trials included.
     pub expr_checks: u64,
     /// Functions made for literals held as `any` to be the interfaces cast to
@@ -174,6 +183,7 @@ pub fn check_work() -> CheckWork {
     CheckWork {
         type_search: TYPE_SEARCH.load(Ordering::Relaxed),
         closure_checks: CLOSURE_CHECKS.load(Ordering::Relaxed),
+        missed_catch_steps: MISSED_CATCH_STEPS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
         literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
