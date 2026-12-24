@@ -1,0 +1,11 @@
+a,7 7 true 1
+2 1 number
+1,s true
+8.5 true number,number,string
+null 2
+true 0 true,s
+true,false 1
+a ["a",[1,5],{"id":4}] 3
+a [[1,5],{"id":4}]
+8 x true
+2 {"id":2} z
