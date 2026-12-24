@@ -34,6 +34,16 @@ fn module(code: &Value, block: Option<&Value>) -> String {
             binding += 1;
             continue;
         }
+        if p["kind"] == "texture" || p["kind"] == "sampler" {
+            writeln!(
+                out,
+                "@group(0) @binding({binding}) var {symbol}: {};",
+                stored.replace("{format}", "rgba16float")
+            )
+            .expect("written to a string");
+            binding += 1;
+            continue;
+        }
         write!(fields, "{symbol}: {stored}, ").expect("written to a string");
         args.push(match p["type"]["name"] == "bool" {
             true => format!("gpu_block.{symbol} != 0u"),
@@ -61,10 +71,40 @@ fn module(code: &Value, block: Option<&Value>) -> String {
     // The number of the run, after the parameters.
     if !code["loop"].is_null() {
         args.push("0u".into());
+        if code["loop"]["row"].is_string() {
+            args.push("0u".into());
+        }
+    }
+    if block.is_some_and(|b| b["pixelOnly"] == true) {
+        return out + &pixel_entry(code, &args);
     }
     let (name, args) = (text(&code["symbol"]), args.join(", "));
     let keep = if code["result"].is_null() { "" } else { "_ = " };
     out + &format!("@compute @workgroup_size(64) fn gpu_main() {{ {keep}{name}({args}); }}\n")
+}
+
+/// An entry point that colours pixels, for a function that asks for one. Numbers and vectors come from
+/// the vertices, and so differ between two pixels; structs from the block, as the description asks.
+fn pixel_entry(code: &Value, args: &[String]) -> String {
+    let given = code["params"].as_array().expect("an array").iter();
+    let given = given.filter(|p| p["kind"] == "value");
+    let (mut inputs, mut passed) = (vec![], vec![]);
+    for (p, arg) in given.zip(args) {
+        let ty = p["type"]["name"].as_str().expect("a string");
+        if ty == "f32" || ty.starts_with("vec") {
+            let k = inputs.len();
+            inputs.push(format!("@location({k}) gpu_{k}: {ty}"));
+            passed.push(format!("gpu_{k}"));
+        } else {
+            passed.push(arg.clone());
+        }
+    }
+    let name = code["symbol"].as_str().expect("a string");
+    format!(
+        "@fragment fn gpu_main({}) -> @location(0) vec4<f32> {{ return {name}({}); }}\n",
+        inputs.join(", "),
+        passed.join(", ")
+    )
 }
 
 fn validate(wgsl: &str) -> Result<(), String> {
@@ -106,7 +146,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 30, "only {checked} texts were found");
+    assert!(checked >= 45, "only {checked} texts were found");
 }
 
 #[test]

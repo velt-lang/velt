@@ -11,6 +11,11 @@
 // has from `Object.prototype`. Loaded when the program's own code converts an `any` to an object
 // type (velt_common `Construct::ExtraKeys`), so that other programs don't load these hooks.
 
+import { hookCall, inspectNested, share } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
+import { noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
+
 /**
  * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
  * program that keeps such keys, and `includes`, `sort` or a string's `indexOf` would bring in
@@ -36,6 +41,8 @@ export class ExtraKeys {
   values: any[] = [];
   /** The source's own keys that were deleted. */
   gone: string[] = [];
+  /** The keys of an object a spread made, its type's too, in the order the spread added them. */
+  order: string[] = [];
 
   constructor(src: any) {
     this.src = src;
@@ -44,6 +51,7 @@ export class ExtraKeys {
 
 /** The keys of the object or record `src` holds, kept by the object converted from it. */
 export function extraFrom(src: any): ExtraKeys {
+  noteSource();
   return new ExtraKeys(src);
 }
 
@@ -53,7 +61,7 @@ export function extraFrom(src: any): ExtraKeys {
  */
 export function extraIndex(e: ExtraKeys, key: string): i64 {
   const i = written(e, key);
-  return i === -2 && !(key in e.src) ? -1 : i;
+  return i === -2 && !sourceHas(e.src, key) && key !== EXTRA_SOURCE ? -1 : i;
 }
 
 /**
@@ -79,12 +87,14 @@ function written(e: ExtraKeys, key: string): i64 {
 
 /** A share of the value of key `key` of `e`, at `i` (`extraIndex`). */
 export function extraAt(e: ExtraKeys, key: string, i: i64): any {
-  return i >= 0 ? e.values[i as usize] : e.src[key];
+  return i >= 0 ? e.values[i as usize] : extraRead(e.src, key);
 }
 
 /** A share of the value of key `key` of the source object `src`; `undefined` where it has none. */
 export function extraRead(src: any, key: string): any {
-  return src[key];
+  noteSource();
+  const v = sourceGet(src, key);
+  return v === undefined && key === EXTRA_SOURCE ? share(src) : v;
 }
 
 /** `x.k = value` through `any` of key `key` of an object that has `e`: written, or added last. */
@@ -119,8 +129,11 @@ export function extraDelete(e: ExtraKeys, key: string) {
     e.names = names;
     e.values = values;
   }
-  if (e.src !== undefined && indexIn(e.gone, key) < 0 && indexIn(Object.keys(e.src), key) >= 0) {
-    e.gone.push(key);
+  if (e.src !== undefined && indexIn(e.gone, key) < 0) {
+    // `Object.keys` lists no symbol key, whose name starts with U+FFFF.
+    if (key.charCodeAt(0) === 0xffff || indexIn(Object.keys(e.src), key) >= 0) {
+      e.gone.push(key);
+    }
   }
 }
 
@@ -137,6 +150,11 @@ export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): stri
       if (kept) {
         out.push(k);
       }
+    }
+  }
+  for (const k of e.order) {
+    if (indexIn(have, k) >= 0 || (indexIn(own, k) < 0 && indexIn(e.names, k) >= 0)) {
+      out.push(k);
     }
   }
   for (const k of have) {
@@ -188,6 +206,86 @@ function indexesFirst(keys: string[]): string[] {
 function arrayIndex(key: string): f64 {
   const n = Number(key);
   return n >= 0 && n < 4294967295 && `${n}` === key && n % 1 === 0 ? n : -1;
+}
+
+/** The keys an object a spread makes has that its type lacks: none yet. */
+@cold
+export function extraSpread(): ExtraKeys {
+  return new ExtraKeys(undefined);
+}
+
+/**
+ * The keys `keys`, fields of the type of the object that has `e`, given a value by the next part
+ * of its spread: one an object spread earlier had, and that object's type lacked, is a field now.
+ */
+@cold
+export function extraPlaced(e: ExtraKeys, keys: string[]) {
+  for (const k of keys) {
+    extraDelete(e, k);
+    const i = indexIn(e.gone, k);
+    if (i >= 0) {
+      e.gone[i as usize] = e.gone[e.gone.length - 1];
+      e.gone.pop();
+    }
+    if (indexIn(e.order, k) < 0) {
+      e.order.push(k);
+    }
+  }
+}
+
+/**
+ * The object with the keys `keys` spread into the one that has `e`, whose type's fields are named
+ * `fields`: `from` are those of `keys` that its type, with the fields `own`, lacks. One of them
+ * that is of `fields` is in `e.gone` too until a later part gives that field its value.
+ */
+@cold
+export function extraTaken(
+  e: ExtraKeys,
+  keys: string[],
+  own: string[],
+  fields: string[],
+  from: ExtraKeys,
+) {
+  for (const k of keys) {
+    if (indexIn(own, k) >= 0) {
+      extraPlaced(e, [k]);
+      continue;
+    }
+    if (indexIn(fields, k) >= 0 && indexIn(e.gone, k) < 0) {
+      e.gone.push(k);
+    }
+    extraPut(e, k, extraGet(from, k));
+    if (indexIn(e.order, k) < 0) {
+      e.order.push(k);
+    }
+  }
+}
+
+/** Does a key the spread took give the field `key` its value? */
+@cold
+export function extraClaims(e: ExtraKeys, key: string): bool {
+  return indexIn(e.gone, key) >= 0;
+}
+
+/** The value of key `key`, which is a field's now (`extraClaims`). */
+@cold
+export function extraClaim(e: ExtraKeys, key: string): any {
+  const value = extraGet(e, key);
+  extraPlaced(e, [key]);
+  return value;
+}
+
+/** `console.log` of the object `x`, which keeps such keys: its members, each at depth `depth`. */
+export function extraInspect(buf: string, x: any, depth: u32): void {
+  let open = "{ ";
+  for (const k of Object.keys(x)) {
+    hookCall("str_append", buf, open);
+    open = ", ";
+    hookCall("inspect_key", buf, k);
+    hookCall("str_append", buf, ": ");
+    inspectNested(buf, x[k], depth);
+  }
+  hookCall("str_append", buf, open === ", " ? " }" : "{}");
 }
 
 /** The text of the number `n` used as a key: `x[5]` is `x["5"]`. */

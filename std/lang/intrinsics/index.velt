@@ -26,6 +26,7 @@ export {
   anyDelete,
   anyIsList,
   anyProxyTarget,
+  anyRecordSymbols,
   anyZeroSign,
   anyIsPromise,
   anyMethodCalled,
@@ -122,6 +123,7 @@ export {
   anyReflectValue,
   identity,
   isTypedProxy,
+  keepsKeys,
   toAny,
 } from "velt/lang/intrinsics/reflect";
 export { hookCall } from "velt/lang/intrinsics/hook_call";

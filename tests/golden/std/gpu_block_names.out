@@ -1,0 +1,40 @@
+[ 13 ]
+m at 0: material_sjctpd(velt_vec3f(m_0, m_1, m_2), m_3)
+v at 16: vec4_0wp7fj(v_0, velt_vec3f(v_1, v_2, v_3), v_4)
+n at 48: mat3x3_kwecsd(velt_vec3f(n_0, n_1, n_2), vec4_numbers_twa07y(velt_vec4f(n_3, n_4, n_5, n_6), velt_vec3f(n_7, n_8, n_9), n_10))
+turn at 92: mat3x3<f32>(vec3<f32>(turn_0, turn_1, turn_2), vec3<f32>(turn_3, turn_4, turn_5), vec3<f32>(turn_6, turn_7, turn_8))
+view at 128: mat4x4<f32>(view_0, view_1, view_2, view_3)
+  gpu_m_0: f32,
+  gpu_m_1: f32,
+  gpu_m_2: f32,
+  gpu_m_3: f32,
+  @align(16) gpu_v_0: vec4<f32>,
+  gpu_v_1: f32,
+  gpu_v_2: f32,
+  gpu_v_3: f32,
+  gpu_v_4: f32,
+  gpu_n_0: f32,
+  gpu_n_1: f32,
+  gpu_n_2: f32,
+  gpu_n_3: f32,
+  gpu_n_4: f32,
+  gpu_n_5: f32,
+  gpu_n_6: f32,
+  gpu_n_7: f32,
+  gpu_n_8: f32,
+  gpu_n_9: f32,
+  gpu_n_10: f32,
+  gpu_turn_0: f32,
+  gpu_turn_1: f32,
+  gpu_turn_2: f32,
+  gpu_turn_3: f32,
+  gpu_turn_4: f32,
+  gpu_turn_5: f32,
+  gpu_turn_6: f32,
+  gpu_turn_7: f32,
+  gpu_turn_8: f32,
+  @align(16) gpu_view_0: vec4<f32>,
+  gpu_view_1: vec4<f32>,
+  gpu_view_2: vec4<f32>,
+  gpu_view_3: vec4<f32>,
+ 192
