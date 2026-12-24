@@ -142,7 +142,8 @@ impl FnSites {
             let keep = |p: &Portable| !matches!(p, Portable::Def(d, ..) if *d == re);
             let sets = (seeds.sites.values_mut())
                 .chain(seeds.hints.values_mut().map(|h| &mut h.1))
-                .chain(seeds.slots.values_mut().map(|h| &mut h.1));
+                .chain(seeds.slots.values_mut().map(|h| &mut h.1))
+                .chain(seeds.part_slots.values_mut());
             for set in sets {
                 set.retain(keep);
             }
