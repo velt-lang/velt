@@ -33,6 +33,7 @@ import {
   statePoll,
   stdUsed,
 } from "velt/lang/intrinsics";
+import * as od from "./sched_all_order";
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
 import * as io from "./sched_io";
@@ -300,6 +301,11 @@ export function schedAllTick(cx: usize, place: u64, settled: bool): u64 {
     return micro.reactionPlace(cx, place);
   }
   return micro.reactionAt(cx, place) ? place : schedAwaitTick(cx);
+}
+
+/** Two inputs of such an `all`, `i` rejecting in this poll: sched_all_order.velt. */
+export function schedAllBehind(i: usize, j: usize, wraps: bool): u32 {
+  return od.behind(i, j, wraps) ? 1 : 0;
 }
 
 /** Has the step's turn come (1)? If not, it resumes `cx`'s waker. */
