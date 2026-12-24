@@ -429,13 +429,19 @@ impl FnCx<'_, '_> {
                     s.array_used_in_place(&v);
                 }
                 let v = s.widen_str_literals(v);
+                let exp = s.open_read_type(v.ty, index, exp, span);
                 // The chain's own nothing is an `undefined` too.
                 let undefined = Some(s.cx.ty.undefined());
-                let v = match s.cast_key_of_value(v, index, undefined, span) {
-                    Ok(h) => return h,
-                    Err(v) => v,
-                };
-                s.index_of(v, index, want, span)
+                s.past_link(object, true, |s| {
+                    let v = match s.cast_key_of_value(v, index, undefined, span) {
+                        Ok(h) => return h,
+                        Err(v) => v,
+                    };
+                    match s.checked_array_read(v, index, exp, want, span) {
+                        Ok(h) => h,
+                        Err(v) => s.index_of(v, index, want, span),
+                    }
+                })
             });
         }
         let key = self.key_const_index(object, index);
@@ -466,7 +472,8 @@ impl FnCx<'_, '_> {
             Err(obj) => obj,
         };
         let r = self.in_place_receiver(object, obj);
-        let h = match self.checked_array_read(r.recv, index, exp, want, span) {
+        let read_as = self.open_read_type(r.recv.ty, index, exp, span);
+        let h = match self.checked_array_read(r.recv, index, read_as, want, span) {
             Ok(h) => h,
             Err(recv) => self.index_of(recv, index, want, span),
         };

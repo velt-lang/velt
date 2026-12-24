@@ -133,21 +133,7 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
         field.default = default;
         field.default_throws = throws;
     }
-    // An inherited field given an initializer here (an error class's `name = "AppError"`).
-    let redefined = cx.adt(d).expect("ICE: adt").redefined.clone();
-    for (k, r) in redefined.iter().enumerate() {
-        let mut own = decl.fields.iter();
-        let own = own.find(|af| !af.is_static && af.name.name == r.name);
-        let Some((ast_field, e)) = own.and_then(|af| Some((af, af.default.as_ref()?))) else {
-            continue;
-        };
-        let inherited = &cx.adt(d).expect("ICE: adt").fields[r.field];
-        let init = (e, inherited.ty, inherited.span, ast_field.name.span);
-        let (h, throws) = field_init(cx, d, module, format!("{qual}.{}", r.name), init);
-        let r = &mut cx.adt_mut(d).redefined[k];
-        r.init = Some(h);
-        r.throws = throws;
-    }
+    super::redefined_inits::check(cx, d, decl, module, &qual);
     cx.display_params = saved;
 }
 
@@ -155,7 +141,7 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
 /// what it throws.
 /// Stored into the field as an assignment is: a promise's or a function's error type there takes
 /// what the initializer brings.
-fn field_init(
+pub(super) fn field_init(
     cx: &mut Ctx,
     d: DefId,
     module: usize,
@@ -167,8 +153,10 @@ fn field_init(
     fcx.owner = Some(d);
     fcx.fn_name = fn_name;
     let site = fcx.cx.decl_site(at, ty);
-    let h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
-    (h, std::mem::take(&mut fcx.f.uncaught))
+    let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
+    let throws = std::mem::take(&mut fcx.f.uncaught);
+    super::detached_closures::make_apart(cx, &mut h);
+    (h, throws)
 }
 
 /// Check a module-level constant (on first use or in declaration order).
@@ -501,10 +489,16 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
             break;
         }
         mark.rollback_own(cx);
-        if inferred && !recursive {
+        // A `catch` that takes an error may give the result another type (`late_returns`), which
+        // a call of the function in its own body has too.
+        let result = inferred && (late || !recursive);
+        if result {
             cx.fn_info_mut(def).ret_source = RetSource::Body;
         }
         fndef = check_body(cx, def, src);
+        if result && recursive && recursion::needs_second_pass(cx, def, &mark) {
+            fndef = check_body(cx, def, src);
+        }
     }
     literal_locals::finish(cx, def, mark.lens().diags());
     if copy_of.is_some() {
@@ -698,6 +692,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     fcx.wrap_adopted(&mut block);
     fcx.drop_unread_wholes(&fcx.f.typed_cases, &mut block);
+    fcx.cx.drop_same_widenings(&mut block);
     super::stored_all::inline_stored_joins(fcx.cx, f.is_async, &mut block);
     // The body lives through lowering: no room beyond its statements (#5249).
     block.stmts.shrink_to_fit();

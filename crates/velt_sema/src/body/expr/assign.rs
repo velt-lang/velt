@@ -410,8 +410,7 @@ impl FnCx<'_, '_> {
                 return (e, as_value);
             }
             Some(AssignTarget::Record(obj)) => {
-                let (object, key) = super::record::record_parts(target);
-                self.record_assign(obj, object, key, op, target, value, span)
+                return self.record_assign_as(obj, op, target, value, as_value, span);
             }
             Some(AssignTarget::Dynamic(obj, vty)) => {
                 return self.dynamic_assign(obj, op, target, value, as_value, vty, span);

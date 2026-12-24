@@ -120,6 +120,9 @@ pub(crate) struct Frame {
     pub tdz_kept: bool,
     /// Body of a named generator function expression: its name (not in scope there).
     pub fn_expr_name: Option<String>,
+    /// Nesting depth of the `try` statements being checked, their `catch` and `finally` too, and of
+    /// the loops that close what they iterate: a `return` in one leaves through more code.
+    pub try_depth: u32,
     /// Nesting depth of the `finally` blocks being checked (`yield` is not allowed in them).
     pub finally_depth: u32,
     /// The promises this async function returns (`expr::tasks`, `async_returned`), awaited
@@ -347,6 +350,9 @@ pub(crate) struct Frame {
     /// asked for where that is needed, as a value that `!` gives has the declared type
     /// (`cast_narrowed`).
     pub asserted_paths: rustc_hash::FxHashSet<LocalId>,
+    /// The tokens of tested paths of a nullable type: where tests ruled out every member, the
+    /// `null` or `undefined` is left (`exhausted_union_local`).
+    pub nullable_paths: rustc_hash::FxHashSet<LocalId>,
     /// The checked copies of elements, which are read as what the test left unless they are used
     /// as they are (`moved_elements`).
     pub element_copies: rustc_hash::FxHashSet<LocalId>,
@@ -464,6 +470,7 @@ impl Frame {
             infer_yields: None,
             next_ty: None,
             catch_depth: 0,
+            try_depth: 0,
             try_kept: vec![],
             any_calls_kept: false,
             any_try_off: false,
@@ -554,6 +561,7 @@ impl Frame {
             checked_copies: Default::default(),
             moved_elements: Default::default(),
             asserted_paths: Default::default(),
+            nullable_paths: Default::default(),
             element_copies: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),

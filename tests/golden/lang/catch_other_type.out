@@ -1,0 +1,19 @@
+TypeError
+1
+{ error: "Cannot read properties of null (reading 'y')", data: null } { error: null, data: 3 }
+{
+  ok: false,
+  why: "TypeError: Cannot read properties of null (reading 'y')"
+} { ok: true }
+9
+Map(1) { 'error' => 'TypeError' } fine
+[ 'TypeError', 2 ] Set(1) { 1 }
+TypeError nothing
+{ list: [ 'TypeError' ] } { depth: 2, last: 'TypeError' } null
+tried
+{ failed: 'TypeError' }
+{ empty: 'TypeError' } 5 TypeError
+{ ok: false, error: 'TypeError' } done
+[ { bad: 'TypeError' }, 1 ]
+data,error true
+5
