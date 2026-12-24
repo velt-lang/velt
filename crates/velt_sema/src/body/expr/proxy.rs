@@ -432,6 +432,13 @@ impl FnCx<'_, '_> {
 }
 
 impl crate::ctx::Ctx<'_> {
+    /// [`FnCx::program_makes_proxies`] after the bodies are checked: may a frozen object be written,
+    /// or frozen, through a typed proxy or a view of it (`crate::freezable`)?
+    pub(crate) fn sees_through_objects(&mut self) -> bool {
+        self.object_impls.views.expected && self.loads_adt("Proxy")
+            || self.program_constructs_proxies()
+    }
+
     /// [`FnCx::constructs_proxies`] after the bodies are checked.
     pub(crate) fn program_constructs_proxies(&mut self) -> bool {
         if let Some(b) = self.object_copies.makes_proxies {
