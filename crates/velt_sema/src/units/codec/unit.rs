@@ -156,7 +156,7 @@ unit_fields! {
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, poisoned, added_defs, union_written, decl_spelling,
+        jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
     ],
 }
 
@@ -483,6 +483,8 @@ impl Codec for Types {
             void_plains,
             // The inverse of `any_fallbacks`: built again when decoding.
             any_twins: _,
+            // Only the program's code makes one, never std's.
+            overload_anys: _,
             any_fallbacks,
         } = self;
         // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), and a
@@ -562,6 +564,7 @@ impl Codec for Types {
             void_plains,
             any_twins,
             any_fallbacks,
+            overload_anys: Default::default(),
         }
     }
 }

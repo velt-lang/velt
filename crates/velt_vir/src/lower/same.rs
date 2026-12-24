@@ -495,7 +495,7 @@ impl super::Cx<'_> {
             return false;
         };
         self.hir
-            .impls
+            .all_impls()
             .iter()
             .any(|imp| imp.iface == *iface && self.value_struct(imp.ty))
     }

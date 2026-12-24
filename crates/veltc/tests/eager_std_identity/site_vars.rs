@@ -212,13 +212,6 @@ const KNOWN: &[(&str, Kind)] = &[
             "Result<Promise<f64, dyn std/prelude/dynamic::any>, dyn std/prelude/dynamic::any>::Ok",
         ),
     ),
-    // `down`, a module constant holding an arrow, and the function `up` call each other: a check
-    // without variables reports that `down` depends on itself. With variables it builds, and
-    // prints what Node does (#2602).
-    (
-        "golden/lang/pattern_names_loop.velt",
-        Kind::Builds(true),
-    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
