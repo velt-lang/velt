@@ -1,0 +1,136 @@
+// `T | undefined` at `T = void`: a `void` that is there (an element, a `Map` value, a field) is
+// `undefined` as in Node, for `=== undefined`, `??` and a narrowing; `has`, `in` and the length say
+// that it is there.
+class Queue<T> {
+  items: T[] = [];
+  push(x: T): void {
+    this.items.push(x);
+  }
+  shift(): T | undefined {
+    return this.items.shift();
+  }
+}
+
+const q = new Queue<void>();
+q.push();
+q.push(undefined);
+let n = 0;
+while (q.items.length > 0) {
+  if (q.shift() === undefined) {
+    n++;
+  }
+}
+console.log(n);
+const m = new Map<string, void>([["a", undefined]]);
+console.log(
+  m.get("a") === undefined,
+  m.get("b") === undefined,
+  m.has("a"),
+  m.has("b"),
+  m.size,
+  m.get("a") == null,
+  m.get("a") !== undefined,
+);
+
+function first<T>(xs: T[]): T | undefined {
+  return xs[0];
+}
+
+console.log(first<void>([undefined]) === undefined, first<void>([]) === undefined);
+
+function f<T>(m: Map<string, T>, k: string) {
+  return m.get(k) === undefined;
+}
+
+console.log(f(m, "a"), f(m, "b"), f(new Map([["a", 1]]), "a"));
+
+function or<T>(x: T | undefined, d: string): string {
+  if (x === undefined) {
+    return d;
+  }
+  return "there";
+}
+
+console.log(
+  or<void>(undefined, "none"),
+  or<number>(1, "none"),
+  or<void>(first<void>([undefined]), "none"),
+);
+
+function pick<T>(xs: (T | undefined)[]): number {
+  let k = 0;
+  for (const x of xs) {
+    if (x !== undefined) {
+      k++;
+    }
+  }
+  return k;
+}
+
+console.log(pick<void>([undefined, undefined]), pick<number>([1, undefined]));
+
+function nn<T>(x: T | null): boolean {
+  return x === null;
+}
+
+console.log(nn<void>(undefined), nn<void>(null));
+
+function both<T>(x: T | null | undefined): string {
+  return x === null ? "null" : x === undefined ? "undefined" : "value";
+}
+
+console.log(both<void>(undefined), both<void>(null), both<number>(1));
+
+function coalesce<T>(x: T | undefined, y: string): string {
+  const r = x ?? y;
+  return typeof r;
+}
+
+console.log(coalesce<void>(first<void>([undefined]), "s"), coalesce<number>(1, "s"));
+let c = 0;
+for (const x of [undefined, undefined] as void[]) {
+  c++;
+}
+for (const [k, v] of m) {
+  c += 10;
+}
+for (const v of m.values()) {
+  c += 100;
+}
+
+function* g(): Generator<void> {
+  yield undefined;
+  yield;
+}
+
+for (const v of g()) {
+  c += 1000;
+}
+new Set<void>([undefined]).forEach(() => {
+  c += 10000;
+});
+console.log(c, [...g()].length, Array.from(m.values()).length);
+const xs: void[] = [undefined];
+console.log(
+  xs.pop() === undefined,
+  xs.length,
+  xs.pop() === undefined,
+  xs.at(0) === undefined,
+  xs.find((x) => true) === undefined,
+);
+
+interface Slot<T> {
+  v?: T;
+  n: number;
+}
+
+function slot<T>(v: T): Slot<T> {
+  return { v, n: 1 };
+}
+
+const s = slot<void>(undefined);
+console.log(s, s.v === undefined, "v" in s, Object.keys(s), JSON.stringify(s));
+const e: Slot<void> = { n: 2 };
+console.log(e, "v" in e);
+const g1 = m.get("a");
+console.log(`${g1}`, g1);

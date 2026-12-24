@@ -158,13 +158,14 @@ function checkContents(old: Lockfile, now: Lockfile): void throws VpmError {
 /**
  * Checks the resolution's lockfile `now` against the `existing` one, and completes it with the toolchain
  * (`pin` is the package's `velt`). Returns whether it must be written: never with `--locked`, where that
- * is an error.
+ * is an error, which names the packages of `inStd` it still has.
  */
 export function settleLock(
   existing: Lockfile | null,
   now: Lockfile,
   pin: string | null,
   options: InstallOptions,
+  inStd: string[],
 ): bool throws VpmError {
   if (options.locked && existing != null) {
     // A version that is still locked keeps exactly its locked libraries: targets its author added
@@ -186,8 +187,13 @@ export function settleLock(
   }
   const changed = existing == null || existing.toJson() != now.toJson();
   if (changed && options.locked) {
+    const taken = inStd.filter((name: string): bool => existing?.get(name) != null);
+    const why =
+      taken.length == 0
+        ? ""
+        : ` (std has ${taken.map((n: string): string => `\`${n}\``).join(", ")} in velt ${options.toolchain})`;
     throw new VpmError(
-      `${LOCK_FILE} ${existing == null ? "does not exist" : "needs to be updated"}, but --locked was passed (run \`velt install\` without --locked)`,
+      `${LOCK_FILE} ${existing == null ? "does not exist" : "needs to be updated"}${why}, but --locked was passed (run \`velt install\` without --locked)`,
     );
   }
   return changed;

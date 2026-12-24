@@ -333,6 +333,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let v = cap.and_then(|c| {
                 let outer = self.local_target(c.outer)?;
                 let ty = self.info[c.outer.0 as usize].ty;
+                if c.counted {
+                    self.cx.note_share(ty);
+                }
                 Some(match c.mode {
                     PassMode::Borrow | PassMode::BorrowMut => match self.cx.ty(ty) {
                         Ty::Agg(_) => self.addr(outer),

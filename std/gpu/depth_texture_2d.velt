@@ -1,0 +1,100 @@
+// velt/gpu (internal): an image of depths a `@gpu` function reads.
+
+import type { CompareSampler } from "velt/gpu/compare_sampler";
+import type { Vec2f } from "velt/gpu/vec2f";
+import { vec2i } from "velt/gpu/vec2i";
+import type { Vec2i } from "velt/gpu/vec2i";
+import { wrapped } from "velt/gpu/wrapped";
+
+/**
+ * An image of depths, 0 to 1 for each pixel, which a `@gpu` function takes as a parameter and only
+ * reads: what is drawn already, or a shadow map. On the graphics card it is a texture of the
+ * library's; this value is what the same function reads on the processor.
+ */
+export class DepthTexture2D {
+  private constructor(
+    private readonly width: i32,
+    private readonly height: i32,
+    private readonly depths: readonly f32[],
+  ) {}
+
+  /**
+   * The image of `depths`, row by row from the top. Throws a `RangeError` where the number of pixels
+   * is another.
+   */
+  static of(width: i32, height: i32, depths: readonly f32[]): DepthTexture2D {
+    if (width < 1 || height < 1 || depths.length != (width as usize) * (height as usize)) {
+      throw new RangeError(
+        `a texture of ${width} x ${height} pixels can't have ${depths.length} depths`,
+      );
+    }
+    return new DepthTexture2D(width, height, depths);
+  }
+
+  /** The width and height in pixels. */
+  size(): Vec2i {
+    return vec2i(this.width, this.height);
+  }
+
+  /**
+   * The depth of the pixel at `at`, column and row from 0. One outside stops the program on the
+   * processor; on the graphics card it is some depth of the texture, or 0.
+   */
+  load(at: Vec2i): f32 {
+    const { x, y } = at;
+    if (x < 0 || x >= this.width || y < 0 || y >= this.height) {
+      panic(`RangeError: the texture has no pixel ${x}, ${y}`);
+    }
+    return this.depths[y * this.width + x];
+  }
+
+  /**
+   * How much of the texture at `at`, from 0, 0 at the top left to 1, 1 at the bottom right, passes the
+   * comparison `depth <sampler.compare> pixel`: 0 to 1, mixed from the four pixels around the place,
+   * or the nearest one's 0 or 1. The graphics card rounds the place between two pixels, often to
+   * 1/256 of their distance, and may bring `depth` between 0 and 1 first.
+   */
+  compare(sampler: CompareSampler, at: Vec2f, depth: f32): f32 {
+    const [wide, high] = [this.width, this.height];
+    const passes = (x: i64, y: i64): f32 => {
+      const row = wrapped(y, high, sampler.wrap) * (wide as i64);
+      const pixel = this.depths[row + wrapped(x, wide, sampler.wrap)];
+      return passed(sampler, depth, pixel) ? 1 : 0;
+    };
+    const x = at.x * (wide as f32);
+    const y = at.y * (high as f32);
+    if (sampler.filter == "nearest") {
+      return passes(Math.floor(x) as i64, Math.floor(y) as i64);
+    }
+    const left = Math.floor(x - 0.5);
+    const top = Math.floor(y - 0.5);
+    const [i, j] = [left as i64, top as i64];
+    const across = x - 0.5 - left;
+    const down = y - 0.5 - top;
+    const upper = passes(i, j) * (1 - across) + passes(i + 1, j) * across;
+    const lower = passes(i, j + 1) * (1 - across) + passes(i + 1, j + 1) * across;
+    return upper * (1 - down) + lower * down;
+  }
+}
+
+/** Does `depth` pass beside `pixel`? */
+function passed(sampler: CompareSampler, depth: f32, pixel: f32): bool {
+  switch (sampler.compare) {
+    case "less":
+      return depth < pixel;
+    case "less-equal":
+      return depth <= pixel;
+    case "greater":
+      return depth > pixel;
+    case "greater-equal":
+      return depth >= pixel;
+    case "equal":
+      return depth == pixel;
+    case "not-equal":
+      return depth != pixel;
+    case "always":
+      return true;
+    default:
+      return false;
+  }
+}

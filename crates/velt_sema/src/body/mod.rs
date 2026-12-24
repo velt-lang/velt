@@ -40,6 +40,7 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
+mod asked_defaults;
 mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
@@ -54,6 +55,7 @@ mod const_borrow;
 mod consume;
 mod ctor;
 mod ctor_first_write;
+pub(crate) use ctor_first_write::first_writes as ctor_first_writes;
 pub(crate) mod dead_code;
 pub(crate) mod defaults;
 mod detached_closures;
@@ -109,6 +111,7 @@ pub(crate) use lock_copy::{
     captured_fn_lock_copy_error, copies_for_task, fn_lock_copy_error, lock_copy_error,
 };
 pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_as, Held};
+mod chain_eq_facts;
 mod chain_facts;
 mod literal_patterns;
 pub(crate) mod literal_unions;
@@ -143,6 +146,7 @@ pub(crate) mod recheck;
 mod recheck_parts;
 mod record_writes;
 pub(crate) mod recursion;
+mod redefined_inits;
 mod return_stmt;
 pub(crate) mod returns;
 mod scopes;
@@ -150,6 +154,7 @@ mod stmt;
 mod stmt_shapes;
 mod stored_all;
 mod this_patterns;
+mod tuple_cast_reads;
 mod tuple_length;
 pub(crate) use readonly_arrays::is_readonly_array;
 pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
@@ -346,6 +351,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// the spans of those found.
     pub rethrow_types: FxHashMap<Span, TyId>,
     pub rethrow_spans: rustc_hash::FxHashSet<Span>,
+    /// How the program uses the reads by an asserted key, and the names declared from them
+    /// (`expr/key_tests.rs`).
+    pub key_uses: rustc_hash::FxHashMap<Span, expr::KeyUse>,
+    pub key_body: expr::KeyBody,
     /// The spans of the typed proxy field reads and writes counted as throwing their trap's
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
@@ -671,6 +680,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             catch_choices: FxHashMap::default(),
             rethrow_types: FxHashMap::default(),
             rethrow_spans: Default::default(),
+            key_uses: Default::default(),
+            key_body: Default::default(),
             proxy_field_spans: Default::default(),
             object_elems: Default::default(),
             arrow_scans: Default::default(),

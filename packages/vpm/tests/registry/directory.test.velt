@@ -6,7 +6,7 @@ import { join } from "velt/path";
 import { describe, expect, it } from "velt/test";
 import { readIndex, search, searchDirectory, yank } from "../../src/registry/client";
 import { Locations } from "../../src/registry/locations";
-import { publish } from "../../src/registry/publish";
+import { addNative, publish } from "../../src/registry/publish";
 import { lockRegistry } from "../../src/registry/registry_lock";
 import { tempDir } from "../extract/_archives";
 import { fails, makePackage, manifest, put, thrown } from "./_packages";
@@ -34,6 +34,17 @@ describe("publishing to a directory", () => {
     await publish(dir, loc);
     expect((await readIndex(loc, "lib"))?.versions.length).toBe(2);
     expect(await readIndex(loc, "nope")).toBe(null);
+  });
+
+  it("refuses a private package, its libraries too", async () => {
+    const loc = new Locations(tempDir());
+    const secret = makePackage("secret", "1.0.0", "private: true");
+    const why = "cannot publish `secret`: it is `private: true` in package.velt";
+    expect(await fails(async () => await publish(secret, loc))).toBe(why);
+    expect(await fails(async () => await addNative(secret, loc, new Map()))).toBe(why);
+    expect(existsSync(join(loc.registry, "secret"))).toBe(false);
+    await publish(makePackage("open", "1.0.0", "private: false"), loc);
+    expect((await readIndex(loc, "open"))?.versions.length).toBe(1);
   });
 
   it("needs a requirement for every dependency", async () => {
