@@ -27,9 +27,8 @@ describe("an answer in chunks", () => {
   it("is read whole", async () => {
     expect(await read("4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n")).toBe("Wikipedia");
     expect(await read("0\r\n\r\n")).toBe("");
-    // Upper-case sizes, extensions, a trailer, and lines that end in LF alone.
+    // Upper-case sizes, extensions and a trailer.
     expect(await read("A;x=y\r\n0123456789\r\n0\r\nX-T: 1\r\n\r\n")).toBe("0123456789");
-    expect(await read("4\nWiki\n0\n\n")).toBe("Wiki");
   });
 
   it("with a wrong size is an error", async () => {
@@ -37,6 +36,8 @@ describe("an answer in chunks", () => {
     for (const size of sizes) {
       expect(`${size}: ${await read(`${size}\r\nWiki\r\n0\r\n\r\n`)}`).toBe(`${size}: error`);
     }
+    // Lines that end in LF alone, as Node's `fetch` refuses them.
+    expect(await read("4\nWiki\n0\n\n")).toBe("error");
     // More data than the size says, and a size line without an end.
     expect(await read("3\r\nWiki\r\n0\r\n\r\n")).toBe("error");
     expect(await read(`4;${"x".repeat(8192)}\r\nWiki\r\n0\r\n\r\n`)).toBe("error");

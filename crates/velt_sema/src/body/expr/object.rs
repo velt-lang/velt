@@ -22,6 +22,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let exp = self.array_expected(exp);
+        let exp = exp.map(|t| self.nested_member(elems, t).unwrap_or(t));
         self.beside_f32s(&[], |s| s.array_lit_in(elems, exp, span))
     }
 
@@ -58,7 +59,9 @@ impl FnCx<'_, '_> {
             Some(Err(h)) => return h,
             None => {}
         }
-        let raw_elem = exp.and_then(|t| self.literal_elem(t, elems));
+        // `const d: any = [null, "s"]`, written through later.
+        let written = exp.filter(|&t| !elems.is_empty() && self.written_literal(t, span));
+        let raw_elem = written.or_else(|| exp.and_then(|t| self.literal_elem(t, elems)));
         let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         // A tuple element type that is only partly known (`[K, V][]` while inferring `K` and
         // `V`) still says the elements are tuples: the first one is checked against it. So does a
@@ -193,6 +196,7 @@ impl FnCx<'_, '_> {
                         let h = self.lit(l, Some(elem), e.span, false);
                         self.coerce(h, elem)
                     }
+                    _ if self.may_return_promise(elem) => self.fn_element(e, elem),
                     _ => self.element_lit_coerce(e, elem),
                 },
             };

@@ -4,6 +4,7 @@
 import { IoError } from "velt/io/error";
 import { TcpStream } from "velt/net/tcp_stream";
 import { timeout } from "velt/task";
+import { lose } from "velt/net/websocket/topics";
 import { OP_CLOSE } from "velt/net/websocket/frame";
 import {
   SendQueue,
@@ -69,6 +70,10 @@ async function drain(stream: TcpStream, tx: Tx, first: u8[] | null): Promise<voi
       } catch (e) {
         quietShutdown(stream);
         tx.with((q) => q.stop(e.code));
+        if (tx.with((q) => q.failed() && q.rx.done)) {
+          // The messages ended already, as the reset looked like the peer's close to the read.
+          lose(stream, tx);
+        }
         return;
       }
     }
@@ -119,6 +124,11 @@ function refused(tx: Tx, status: i64): IoError {
   return new IoError(tx.with((q) => q.stopped), "the WebSocket connection failed");
 }
 
+/** Why nothing can be done with a connection whose handle was given back. */
+export function gone(tx: Tx): IoError {
+  return refused(tx, tx.with((q) => q.rx.lost) ? CLOSED : RELEASED);
+}
+
 // Waits until at most `HIGH_WATER` bytes are queued; throws if the connection stopped first.
 async function room(tx: Tx): Promise<void> {
   const status = await untilRoom(tx, false);
@@ -142,7 +152,7 @@ async function untilRoom(tx: Tx, pongs: bool): Promise<i64> {
   while (true) {
     const status = tx.with((q) => {
       if (q.released) {
-        return RELEASED;
+        return q.rx.lost ? CLOSED : RELEASED;
       }
       if (q.stopped != "") {
         return q.stopped == "EPIPE" ? CLOSED : FAILED;

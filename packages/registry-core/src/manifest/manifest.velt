@@ -120,7 +120,11 @@ export class Manifest {
   description: string | null = null;
   keywords: string[] = [];
   entry: string = "src/main.velt";
+  /** `private`: `velt publish` refuses the package. */
+  isPrivate: bool = false;
   registry: string | null = null;
+  /** The registry of every package under a root, by root. */
+  registries: Map<string, string> = new Map();
   dependencies: Map<string, Dependency> = new Map();
   paths: Map<string, string> = new Map();
   imports: Map<string, Variant[]> = new Map();
@@ -151,8 +155,14 @@ export class Manifest {
       out.push(`"keywords":${strings(this.keywords)}`);
     }
     out.push(`"entry":${quote(this.entry)}`);
+    if (this.isPrivate) {
+      out.push(`"private":true`);
+    }
     if (this.registry != null) {
       out.push(`"registry":${quote(this.registry)}`);
+    }
+    if (this.registries.size > 0) {
+      out.push(`"registries":${stringMap(this.registries)}`);
     }
     const deps: string[] = [];
     for (const [name, d] of this.dependencies) {

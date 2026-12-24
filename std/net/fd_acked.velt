@@ -1,0 +1,43 @@
+// velt/net (internal): how much of what was written to a socket its peer has acknowledged
+// (std/net/fd_write.velt `drainedWithin`). The bytes a socket took are not that: the kernel's own
+// buffer goes on taking some for a while from a peer that reads nothing.
+
+import { noInline } from "velt/lang/intrinsics";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as wr from "velt/lang/hooks/sched_io_write";
+import { getsockopt } from "#net-calls";
+import * as sys from "#net-sys";
+
+/** Room for the option's value, and for its length behind it. */
+const SIZE: usize = 256;
+
+/**
+ * A count that grows whenever the peer of source `s` (locked) acknowledged bytes: how many it did,
+ * or, where the OS doesn't tell (Windows, a socket that isn't TCP), how many the socket took.
+ */
+@noInline
+export function acked(s: usize): u64 {
+  if (sys.ACKED_NAME === 0) {
+    // The peer may have made room without the socket being writable yet.
+    wr.flushNow(s);
+    return m.ld(s + io.S_WRITTEN) as u64;
+  }
+  const written = m.ld(s + io.S_WRITTEN) as u64;
+  const at = m.alloc(SIZE + 8);
+  m.st(at + sys.ACKED_AT, 0);
+  m.st32(at + SIZE, SIZE as u32);
+  const fd = m.ld(s + io.S_FD) as i32;
+  const value = m.ptr(at);
+  const length = m.ptrTo<u32>(at + SIZE);
+  // SAFETY: `at` has `SIZE` bytes for the value and the length after them.
+  const rc = unsafe { getsockopt(fd, sys.ACKED_LEVEL, sys.ACKED_NAME, value, length) };
+  const told = rc === 0 && (m.ld32(at + SIZE) as usize) >= sys.ACKED_AT + (sys.ACKED_LEFT ? 4 : 8);
+  let n = written;
+  if (told) {
+    const v = sys.ACKED_LEFT ? (m.ld32(at) as u64) : (m.ld(at + sys.ACKED_AT) as u64);
+    n = sys.ACKED_LEFT ? written - (v < written ? v : written) : v;
+  }
+  m.release(at, SIZE + 8);
+  return n;
+}

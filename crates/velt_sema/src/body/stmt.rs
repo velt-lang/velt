@@ -82,6 +82,9 @@ impl FnCx<'_, '_> {
                 }
                 self.kept_option_casts
                     .extend(super::expr::tested_init_cast(v, &stmts[i + 1..]));
+                if self.key_const_decl(v, s.span, &stmts[i + 1..], out) {
+                    continue;
+                }
                 if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
                     // The rest of the block runs in a `try` whose `finally` disposes (using.rs).
                     return self.using_decl(v, s.span, &stmts[i + 1..], out);
@@ -105,6 +108,7 @@ impl FnCx<'_, '_> {
 
     pub fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
         let _here = velt_common::ice::at(s.span);
+        self.note_stmt_key_uses(s);
         // `super(args)` only where it runs exactly once on every path (`ctor::super_sites`): a
         // statement of the constructor's body itself, or one per branch of an `if` / `else`;
         // never in a loop, `try` or a branch the other path skips.
@@ -150,6 +154,7 @@ impl FnCx<'_, '_> {
                         let st = self.narrow_state_at(self.f.loops[i].depth);
                         self.f.loops[i].break_states.push(st);
                     }
+                    self.note_turns(i, true, span, out);
                     Self::push(out, S::Break(label.as_ref().map(|l| l.name.clone())), span);
                 }
             }
@@ -174,6 +179,7 @@ impl FnCx<'_, '_> {
                         None if crosses_switch => lp.hir_label(),
                         None => None,
                     };
+                    self.note_turns(i, false, span, out);
                     Self::push(out, S::Continue(target), span);
                 }
             }

@@ -11,6 +11,7 @@ import { withDependency } from "../manifest/edit";
 import { manifestAt } from "../manifest/manifest_at";
 import { readIndex } from "../registry/client";
 import { Locations } from "../registry/locations";
+import { StdModules } from "../resolve/std_modules";
 import { entryFor } from "../url/url_checkout";
 import { UrlSpec } from "../url/url_spec";
 import { VpmError } from "../vpm_error";
@@ -27,7 +28,9 @@ export type Format = (path: string) => void throws VpmError;
 export async function latestVersion(loc: Locations, name: string): Promise<string> throws VpmError {
   const index: PackageIndex | null = await readIndex(loc, name);
   if (index == null) {
-    throw new VpmError(`package \`${name}\` is not in the registry \`${loc.describe()}\``);
+    throw new VpmError(
+      `package \`${name}\` is not in the registry \`${loc.forName(name).describe()}\``,
+    );
   }
   let newest: IndexEntry | null = null;
   try {
@@ -41,7 +44,10 @@ export async function latestVersion(loc: Locations, name: string): Promise<strin
   return newest.version;
 }
 
-/** Writes `dep` as the dependency `name` of the package in `root`, and installs. */
+/**
+ * Writes `dep` as the dependency `name` of the package in `root`, and installs. A name that std has a
+ * module at is refused.
+ */
 export async function addDependency(
   root: string,
   name: string,
@@ -50,6 +56,11 @@ export async function addDependency(
   options: InstallOptions,
   format: Format,
 ): Promise<Installed> throws VpmError {
+  if (new StdModules(options.std ?? null, []).has(name)) {
+    throw new VpmError(
+      `\`${name}\` is part of the standard library: import it without adding a dependency`,
+    );
+  }
   const path = join(root, MANIFEST_FILE);
   let original = "";
   try {
