@@ -429,9 +429,7 @@ impl Glue {
             | Glue::SameValue
             | Glue::KeySame
             | Glue::BitsEq
-            | Glue::DataBitsEq => {
-                (vec![Ptr, Ptr], Bool)
-            }
+            | Glue::DataBitsEq => (vec![Ptr, Ptr], Bool),
             Glue::Hash | Glue::BitsHash | Glue::DataBitsHash => (vec![Ptr], U64),
             Glue::Trace | Glue::TraceIn | Glue::ObjTrace | Glue::WeakBoxTrace => {
                 (vec![Ptr, Ptr, Ptr], Unit)
