@@ -3,7 +3,7 @@
 
 use velt_common::{Applicability, Diagnostic, Fix, Span};
 
-use super::shared::Does;
+use super::shared::{is_made_update, update_of, Does};
 use super::{Builder, Reported, Slot, Target, Val, R};
 use crate::gpu::ir::{self, Array, BinOp, Case, Expr, Lit, Loop, Place, Stmt, StmtKind, Ty, UnOp};
 use crate::hir::{self, ExprKind as H, FloatTy, PatKind, StmtKind as S, TyKind};
@@ -304,12 +304,22 @@ impl Builder<'_, '_> {
     fn value_stmt(&mut self, e: &hir::Expr) -> R<()> {
         match &e.kind {
             H::Lit(hir::Lit::Unit) => Ok(()),
-            H::Assign { place, value } => {
-                let mut place = self.place(place)?;
+            H::Assign { place: to, value } => {
+                let mut place = self.place(to)?;
+                let access = self.f.touched.accesses.len().wrapping_sub(1);
                 let at = self.f.out.len();
                 let v = self.expr(value)?;
                 if self.f.out.len() > at {
                     self.keep_index(&mut place, at);
+                }
+                let made = match is_made_update(to, value) && self.f.out.len() == at {
+                    true => update_of(&place, &v.e),
+                    false => None,
+                };
+                if let Some((op, by)) = made {
+                    self.touch_made_update(access, op);
+                    self.emit(StmtKind::Assign(place, Some(op), by));
+                    return Ok(());
                 }
                 self.emit(StmtKind::Assign(place, None, v.e));
                 Ok(())
