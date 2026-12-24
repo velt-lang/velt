@@ -216,6 +216,7 @@ pub(super) const USED: &[&str] = &[
     "vec3",
     "vec4",
     "all",
+    "any",
     "cross",
     "distance",
     "dot",
