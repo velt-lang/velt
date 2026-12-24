@@ -282,6 +282,29 @@ impl Ctx<'_> {
             }
         }
     }
+
+    /// [`Self::unify_parts`] of two unions of values: their type arguments, or each member with
+    /// the one it is but for its variables (`(() => number) | { run: () => number }` written
+    /// twice), wherever that is in the other's order.
+    pub(super) fn unify_members(&mut self, a: TyId, b: TyId, depth: u32) {
+        let (xs, ys) = match (self.union_def(a), self.union_def(b)) {
+            (Some((d, xs)), Some((e, ys))) if d == e => {
+                for (x, y) in xs.into_iter().zip(ys) {
+                    self.unify_parts(x, y, depth + 1);
+                }
+                return;
+            }
+            _ => (self.union_members(a), self.union_members(b)),
+        };
+        let ys = ys.unwrap_or_default();
+        for x in xs.unwrap_or_default() {
+            for &y in &ys {
+                if x != y && self.plain_type(x) == self.plain_type(y) {
+                    self.unify_parts(x, y, depth + 1);
+                }
+            }
+        }
+    }
 }
 
 /// The types `same` (`Recursive::same`), erased with `cache`, that another stands for: each with

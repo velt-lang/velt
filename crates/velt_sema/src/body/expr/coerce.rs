@@ -331,13 +331,8 @@ impl FnCx<'_, '_> {
         }
         // Two forms of one anonymous object type (a generic shape at concrete arguments and the
         // written shape, crate::anon): the same values, so only the type changes.
-        if self.cx.canon(h.ty) == self.cx.canon(exp) {
-            let mut h = h;
-            h.ty = exp;
-            return Ok(h);
-        }
-        // `T & object` and `T` at a `T extends object` (crate::intersections).
-        if self.same_under_bounds(h.ty, exp) {
+        // So are `T & object` and `T` at a `T extends object` (crate::intersections).
+        if self.cx.canon(h.ty) == self.cx.canon(exp) || self.same_under_bounds(h.ty, exp) {
             let mut h = h;
             h.ty = exp;
             return Ok(h);

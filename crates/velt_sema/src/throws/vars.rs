@@ -400,7 +400,7 @@ impl Ctx<'_> {
                 .fold(true, |ok, (x, y)| self.same_ty(*x, *y) && ok)
     }
 
-    fn unify_parts(&mut self, a: TyId, b: TyId, depth: u32) {
+    pub(super) fn unify_parts(&mut self, a: TyId, b: TyId, depth: u32) {
         if a == b || depth > 32 {
             return;
         }
@@ -460,29 +460,6 @@ impl Ctx<'_> {
         }
         for (x, y) in ka.into_iter().zip(kb) {
             self.unify_parts(x, y, depth + 1);
-        }
-    }
-
-    /// [`Self::unify_parts`] of two unions of values: their type arguments, or each member with
-    /// the one it is but for its variables (`(() => number) | { run: () => number }` written
-    /// twice), wherever that is in the other's order.
-    fn unify_members(&mut self, a: TyId, b: TyId, depth: u32) {
-        let (xs, ys) = match (self.union_def(a), self.union_def(b)) {
-            (Some((d, xs)), Some((e, ys))) if d == e => {
-                for (x, y) in xs.into_iter().zip(ys) {
-                    self.unify_parts(x, y, depth + 1);
-                }
-                return;
-            }
-            _ => (self.union_members(a), self.union_members(b)),
-        };
-        let ys = ys.unwrap_or_default();
-        for x in xs.unwrap_or_default() {
-            for &y in &ys {
-                if x != y && self.plain_type(x) == self.plain_type(y) {
-                    self.unify_parts(x, y, depth + 1);
-                }
-            }
         }
     }
 
