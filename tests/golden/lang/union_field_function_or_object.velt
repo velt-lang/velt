@@ -1,0 +1,68 @@
+// A generic object type's field that is a function or an object holding one, `((x: T) => R) |
+// { on: (x: T) => R }`, given a value written apart from it: the function types are one type each
+// time, so the unions of them are.
+type Handler<T> = ((x: T) => string) | { on: (x: T) => string };
+interface Opts<T> {
+  handler: Handler<T>;
+  name?: string;
+}
+function run<T>(o: Opts<T>, x: T): string {
+  const h = o.handler;
+  return typeof h === "function" ? h(x) : h.on(x);
+}
+
+// Written at a concrete type.
+const written: Opts<string> = { handler: (x) => `fn ${x}` };
+console.log(run(written, "a"));
+const h: Opts<string>["handler"] = { on: (x) => `on ${x}` };
+const held: Opts<string> = { handler: h, name: "held" };
+console.log(run(held, "b"), held.name);
+if (typeof held.handler !== "function") {
+  console.log(held.handler.on("c"));
+}
+
+// Inferred, given, and changed later.
+console.log(run({ handler: (x: number) => `${x + 1}` }, 1));
+console.log(run<boolean>({ handler: { on: (x) => (x ? "yes" : "no") } }, true));
+written.handler = held.handler;
+console.log(run(written, "d"), written.handler === held.handler);
+
+// Also where the function throws, in a class, an array, a map and through `any`.
+class Emitter<T> {
+  handlers: Handler<T>[] = [];
+  add(h: Handler<T>): this {
+    this.handlers.push(h);
+    return this;
+  }
+  emit(x: T): string {
+    return this.handlers.map((h) => run({ handler: h }, x)).join();
+  }
+}
+const e = new Emitter<number>().add((x) => `${x}`).add({ on: (x) => `${x * 2}` });
+console.log(e.emit(4));
+const throwing: Opts<string> = {
+  handler: {
+    on: (x) => {
+      throw new Error(`no ${x}`);
+    },
+  },
+};
+try {
+  console.log(run(throwing, "e"));
+} catch (err) {
+  console.log((err as Error).message);
+}
+const byName = new Map<string, Opts<string>>([["h", held]]);
+console.log(run(byName.get("h")!, "f"));
+const dynamic: any = { handler: { on: (x: string) => `any ${x}` } };
+console.log(run<string>(dynamic, "g"));
+
+// A result of one, and one of a function with other arguments.
+interface Pair<A, B> {
+  make: ((a: A, b: B) => B[]) | { build: (a: A, b: B) => B[]; times: number };
+}
+function pairs<A, B>(p: Pair<A, B>, a: A, b: B): B[] {
+  return typeof p.make === "function" ? p.make(a, b) : p.make.build(a, b).slice(0, p.make.times);
+}
+console.log(pairs({ make: (a: number, b: string) => [b, `${a}`] }, 1, "x"));
+console.log(pairs<number, string>({ make: { build: (a, b) => [b, b, `${a}`], times: 2 } }, 1, "y"));
