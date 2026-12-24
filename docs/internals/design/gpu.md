@@ -503,6 +503,12 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
 - **In memory** they are their numbers, 8, 12 and 16 bytes aligned to 4, in an array and in another
   struct. WGSL aligns its own vectors to 8 and 16. Nothing is padded for that where a program would
   see it.
+- **Comparisons are methods**, as in velt/simd: `a.lt(b)`, `le`, `gt`, `ge`, `eq` and `ne`, with a
+  vector or a number, give a `Vec3b`, a `bool` for each part. It has `any()`, `all()`, `not()`, `&` and
+  `|`, and `Vec3f.select(mask, a, b)` takes the parts of `a` where it is true. It lies in no buffer, as a
+  `bool` doesn't. `a == b` is one `bool`, as for every struct.
+- **`Vec2i`, `Vec3i` and `Vec4i`** are of `i32`, with `+ - * /` by its rules, `min`, `max`, `clamp`, the
+  comparisons and `select`. `vec4f(v)` and `vec4i(v)` turn one into the other.
 - **`Mat3f` and `Mat4f`** are `struct`s of their columns, `c0`, `c1` and so on, each a `Vec3f` or a
   `Vec4f`: 36 and 64 bytes. `m * v` and `m * n`, `transpose()`, `Mat4f.identity()`, and
   `mat4f(c0, c1, c2, c3)` to make one.
@@ -554,7 +560,7 @@ fn step_zk092m(wind: vec3<f32>, dt: f32, i: u32) {
 }
 ```
 
-**A `Vec4f` or `Mat4f` at a multiple of 16** in a struct whose size is one too, and one that is an
+**A `Vec4f`, `Vec4i` or `Mat4f` at a multiple of 16** in a struct whose size is one too, and one that is an
 element of an array by itself, lies there just as WGSL's own does. So it is a `vec4<f32>` or
 `mat4x4<f32>` there, read at once; with the numbers of a matrix, each vertex of an object would read
 16. A struct that holds one so begins at a multiple of 16 itself: where a larger one has it at another
@@ -794,14 +800,11 @@ at worst; a device may do better. One ULP is one step of the last digit.
 So a test compares `sin` and `cos` with an absolute tolerance, and a program brings a large angle,
 such as a growing time, into that range first. `exp` and `pow` need a relative tolerance.
 
-**`fract`, `clamp` and `mix`** aren't in JavaScript's `Math`. As ordinary functions they print as
-arithmetic, which is how the specification defines WGSL's own, so those would be no more exact:
+**`fract`, `clamp` and `mix`** aren't in JavaScript's `Math`. velt/gpu has `fract(x)`. The others are
+short as ordinary functions, which print as arithmetic; that is how the specification defines WGSL's
+own, so those would be no more exact:
 
 ```ts
-function fract(x: f32): f32 {
-  return x - Math.floor(x);
-}
-
 function clamp(x: f32, low: f32, high: f32): f32 {
   return Math.min(Math.max(x, low), high);
 }
@@ -970,8 +973,6 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 These extend the design without changing it:
 
-- **Vectors of whole numbers**, comparisons of vectors that give a mask, and `any`, `all` and a
-  choice by one.
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
 - **An array written pixel by pixel** in a loop over a texture, cube maps, layers and depth, and what

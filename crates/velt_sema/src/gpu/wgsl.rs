@@ -42,7 +42,8 @@ fn builtin(f: Builtin) -> &'static str {
         Builtin::Cross => "cross",
         Builtin::Distance => "distance",
         Builtin::Dot => "dot",
-        Builtin::Equal => "all",
+        Builtin::Equal | Builtin::All => "all",
+        Builtin::Any => "any",
         Builtin::Fract => "fract",
         Builtin::Length => "length",
         Builtin::Mix => "mix",
@@ -231,7 +232,7 @@ fn number(t: Ty) -> &'static str {
         Ty::I32 => "i32",
         Ty::U32 => "u32",
         Ty::Bool => "bool",
-        Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_) | Ty::Struct(_) => "",
+        Ty::Vec(_) | Ty::Ints(_) | Ty::Bools(_) | Ty::Mat(_) | Ty::Struct(_) => "",
     }
 }
 
@@ -240,6 +241,7 @@ fn ty(t: Ty, names: &dyn Names) -> String {
         Ty::Struct(s) => names.item(Item::Struct(s)),
         Ty::Vec(n) => format!("vec{n}<f32>"),
         Ty::Ints(n) => format!("vec{n}<i32>"),
+        Ty::Bools(n) => format!("vec{n}<bool>"),
         Ty::Mat(n) => format!("mat{n}x{n}<f32>"),
         t => number(t).into(),
     }
@@ -251,7 +253,9 @@ fn zero(t: Ty, names: &dyn Names) -> String {
         Ty::I32 => "0i".into(),
         Ty::U32 => "0u".into(),
         Ty::Bool => "false".into(),
-        Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_) | Ty::Struct(_) => format!("{}()", ty(t, names)),
+        Ty::Vec(_) | Ty::Ints(_) | Ty::Bools(_) | Ty::Mat(_) | Ty::Struct(_) => {
+            format!("{}()", ty(t, names))
+        }
     }
 }
 
@@ -415,6 +419,7 @@ impl Printer<'_> {
                 format!("{}({})", self.names.item(Item::Struct(*s)), self.list(xs))
             }
             Expr::Vec(n, xs) => format!("vec{n}<f32>({})", self.list(xs)),
+            Expr::Bools(n, xs) => format!("vec{n}<bool>({})", self.list(xs)),
             Expr::Ints(n, xs) => format!("vec{n}<i32>({})", self.list(xs)),
             Expr::Texture(op, texture, sampler, xs) => {
                 let named = std::iter::once(texture).chain(sampler);
