@@ -1,0 +1,2 @@
+number_f32_refused.velt:9:7: error: mismatched types
+number_f32_refused.velt:12:11: error: mismatched types

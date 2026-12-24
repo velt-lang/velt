@@ -118,7 +118,7 @@ impl Imp<'_> {
 /// How the method's result, which differs from `want`, converts to it, if it does as a call
 /// would. `None` for an equal result, and while the result is still being inferred.
 pub(super) fn conversion(cx: &mut Ctx, imp: Imp, want: TyId) -> Option<Conv> {
-    if is_pending(cx, imp.def) || !own_generics_fit(cx, imp) {
+    if is_pending(cx, imp.def) || !own_generics_fit(cx, imp) || throwing_generator(cx, imp.def) {
         return None;
     }
     // A declared result equal to the interface's needs no entry (an inherited `this` too).
@@ -128,6 +128,14 @@ pub(super) fn conversion(cx: &mut Ctx, imp: Imp, want: TyId) -> Option<Conv> {
         return None;
     }
     converts(cx, have, want)
+}
+
+/// Is `def` a generator whose values are written to throw? Its signature keeps the result with
+/// `E = never` (`generator_sig`), so an entry would convert to an iterator of another `E`.
+fn throwing_generator(cx: &Ctx, def: DefId) -> bool {
+    let f = cx.fn_info(def);
+    let written = f.declared_throws.and_then(|t| t.ty);
+    f.is_generator && written.is_some_and(|e| e != cx.ty.never)
 }
 
 /// How `have` converts to `want` (`conversion`).
@@ -145,7 +153,9 @@ fn converts(cx: &mut Ctx, have: TyId, want: TyId) -> Option<Conv> {
             cx.generic_called.upcasts.insert((from, to));
             Some(Conv::Upcast(want))
         }
-        (_, TyKind::Dyn(iface, args)) if implements(cx, have, iface, &args) => {
+        (_, TyKind::Dyn(iface, args))
+            if implements(cx, have, iface, &args) || iterates(cx, have, iface, &args) =>
+        {
             Some(Conv::ToDyn { iface, want })
         }
         (_, TyKind::Adt(..)) if cx.class_of(want).is_some() && is_base(cx, have, want) => {
@@ -233,13 +243,27 @@ fn implements(cx: &mut Ctx, t: TyId, iface: DefId, args: &[TyId]) -> bool {
         let bounds = cx.adt(d).map(|a| a.implements.clone()).unwrap_or_default();
         for b in bounds.iter().filter(|b| b.iface == iface) {
             let bargs: Vec<TyId> = b.args.iter().map(|a| cx.subst(*a, &targs)).collect();
-            if cx.same_tys(&bargs, args) {
+            // An iterator of mutable arrays for one of read-only ones (`super::readonly_sigs`).
+            let protocol = cx.protocol_type(iface).is_some();
+            if cx.same_tys(&bargs, args)
+                || protocol
+                    && bargs.len() == args.len()
+                    && (bargs.iter().zip(args)).all(|(&a, &b)| cx.same_result(a, b))
+            {
                 return true;
             }
         }
         cur = cur.and_then(|t| cx.base_of(t));
     }
     false
+}
+
+/// Is `t` an array and `iface<args>` the `Iterable` of its elements (std's `extend` block)?
+fn iterates(cx: &mut Ctx, t: TyId, iface: DefId, args: &[TyId]) -> bool {
+    let &TyKind::Array(elem) = cx.ty.kind(t) else {
+        return false;
+    };
+    cx.prelude_iface("Iterable") == Some(iface) && args == [elem, cx.ty.never]
 }
 
 /// Is class type `base` a base class of class type `t`?
@@ -303,6 +327,10 @@ pub(super) fn entry(
     let target = Target::Default(entry, targs);
     let self_ty = imp.self_ty;
     let e = synth_method(cx, &host, self_ty, label, params, want, mut_this, target);
+    if cx.fn_info(imp.def).is_generator {
+        // Creating a generator throws nothing (its errors come out of `next()`).
+        cx.fn_info_mut(e).throw_srcs = vec![];
+    }
     let downcast = !cx.same_ty(declared, have);
     let Some(Def::Fn(f)) = &mut cx.defs[e.0 as usize] else {
         panic!("ICE: a synthesized method has a body");

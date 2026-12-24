@@ -1,0 +1,5 @@
+1 s 1 x,y,z
+1 { b: [ 1, 2 ], c: undefined }
+3 { a: 1, b: [ 1, 2, 3 ], c: undefined } { c: undefined, a: 1, b: [ 1, 2, 3 ] }
+42 true { v: 42, extra: 1 }
+k { v: 42 }
