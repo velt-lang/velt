@@ -1,0 +1,78 @@
+// The code `gpuCode` (velt/gpu) prints for a loop whose turns add to one element: whole numbers give
+// the same sum in any order, so where a function does nothing else with an array, its elements are
+// atomic there. An array of the turn's own elements stays as it is.
+import { gpu, gpuCode, index } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+/** How many of `xs` fall into each bucket, and their sum. */
+@gpu
+function histogram(counts: u32[], total: i32[], xs: readonly i32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    const part = ((xs[i] & 0xff) as u32) * (counts.length as u32);
+    counts[part / 256]++;
+    total[0] += xs[i];
+  }
+}
+
+function put(forces: i32[], at: u32, x: f32): void {
+  forces[at] += (x * 1024.0) as i32;
+}
+
+/** Each link pulls at both its ends, through a helper and in an inner loop. */
+@gpu
+function pull(forces: i32[], links: u32[], ends: readonly u32[], strength: readonly f32[]): void {
+  for (let i = 0; i < strength.length; i++) {
+    put(forces, ends[i * 2], strength[i]);
+    put(forces, ends[i * 2 + 1], -strength[i]);
+    for (let k = 0; k < 2; k++) {
+      links[ends[i * 2 + k]] -= 1;
+    }
+  }
+}
+
+function weight(xs: readonly u32[], i: u32): u32 {
+  return xs[i] * 3;
+}
+
+/** Bits, one group of operators for each array; what is added calls a function. */
+@gpu
+function marks(
+  seen: u32[],
+  all: u32[],
+  odd: u32[],
+  sums: u32[],
+  own: u32[],
+  xs: readonly u32[],
+): void {
+  for (let i: u32 = 0; i < xs.length; i++) {
+    const x = xs[i];
+    seen[x >> 5] |= 1 << (x & 31);
+    all[0] &= x;
+    odd[x % 2] ^= x;
+    sums[weight(xs, i) % 2] += x > 2 ? weight(xs, i) : 1;
+    own[i] += x;
+  }
+}
+
+/** With an index of its own, too. */
+@gpu
+function votes(counts: u32[], own: u32[], xs: readonly u32[], @index i: u32): void {
+  counts[xs[i]] += 1;
+  own[i] += 1;
+}
+
+const counts: u32[] = [0, 0, 0, 0];
+const total: i32[] = [0];
+histogram(counts, total, [1, 70, 130, 200, 255, -1, 64]);
+console.log(counts, total);
+const forces: i32[] = [0, 0, 0];
+const links: u32[] = [5, 5, 5];
+pull(forces, links, [0, 1, 1, 2], [0.5, 0.25]);
+console.log(forces, links);
+const [seen, all, odd, sums, own]: u32[][] = [[0, 0], [15], [0, 0], [0, 0], [0, 0, 0]];
+marks(seen, all, odd, sums, own, [1, 7, 35]);
+console.log(seen, all, odd, sums, own);
+show(gpuCode(histogram));
+show(gpuCode(pull));
+show(gpuCode(marks));
+show(gpuCode(votes));
