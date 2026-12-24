@@ -237,7 +237,32 @@ fn type_of(cx: &mut Ctx, p: &Pending) -> Option<Kept> {
     if let Some(f) = (cx.adt_mut(p.class).fields.iter_mut()).find(|f| f.span == at) {
         (f.ty, f.declared) = (ty, ty);
     }
+    let holds = |i: &DefInfo| matches!(i, DefInfo::Adt(a) if a.base.is_some() && a.fields.iter().any(|f| f.span == at));
+    let subclasses: Vec<DefId> = (cx.info.iter().enumerate())
+        .filter(|(_, i)| holds(i))
+        .map(|(i, _)| DefId(i as u32))
+        .collect();
+    for d in subclasses {
+        let Some(ty) = inherited_type(cx, d, p.class, ty) else {
+            continue;
+        };
+        if let Some(f) = (cx.adt_mut(d).fields.iter_mut()).find(|f| f.span == at) {
+            (f.ty, f.declared) = (ty, ty);
+        }
+    }
     Some(kept)
+}
+
+/// The type a field of `class` of type `ty` has in `d`, a class below it: a subclass's fields
+/// were copied from its base class while the type was unknown.
+fn inherited_type(cx: &mut Ctx, d: DefId, class: DefId, ty: TyId) -> Option<TyId> {
+    let base = cx.adt(d)?.base?;
+    let (above, args) = cx.class_of(base)?;
+    let ty = match above == class {
+        true => ty,
+        false => inherited_type(cx, above, class, ty)?,
+    };
+    Some(cx.subst(ty, &args))
 }
 
 impl Ctx<'_> {

@@ -19,6 +19,7 @@ import {
 } from "velt/lang/intrinsics";
 import { GENERATOR_RETURN_VALUE, MAP_CURSOR } from "velt/lang/hooks/keys";
 import { entryWalk } from "velt/lang/map/walk";
+import { ArrayKeys } from "velt/lang/array/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
@@ -134,6 +135,16 @@ extend<T> Array<T> {
    */
   [Symbol.iterator](): Iterator<T> {
     return new ArrayIterator<T>(this);
+  }
+
+  /** An iterator of the elements (the same as `xs[Symbol.iterator]()`). */
+  values(): IterableIterator<T> {
+    return new ArrayIterator<T>(this);
+  }
+
+  /** An iterator of the indices: `for (const i of xs.keys())`. */
+  keys(): IterableIterator<number> {
+    return new ArrayKeys<T>(this);
   }
 }
 

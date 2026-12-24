@@ -67,7 +67,14 @@ export const MAX_ENTRIES: usize = 0x80000000;
 
 /**
  * The top bit of `edits` marks the entries of a record made by `Object.create(null)`, which has
- * no prototype (`[MAP_MARK_NULL_PROTO]`). `edits` is only ever compared for equality and incremented,
- * which keeps the bit; no map reaches 2^63 edits.
+ * no prototype (`[MAP_MARK]`). `edits` is only ever compared for equality and incremented,
+ * which keeps the bit; no map reaches 2^62 edits.
  */
 export const NULL_PROTO: u64 = 0x8000000000000000;
+
+/**
+ * The next bit of `edits` marks the entries of a record that `Object.defineProperty` defined a
+ * property on (`[MAP_MARK]`), kept as `NULL_PROTO` is: one look at the word tells `k in r`
+ * of a missing key that the record is a plain one.
+ */
+export const DEFINES: u64 = 0x4000000000000000;
