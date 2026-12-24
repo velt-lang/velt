@@ -21,6 +21,10 @@ export { index } from "velt/gpu/gpu";
 export { gpuCode } from "velt/gpu/code";
 /** What `gpuCode` gives. */
 export type { GpuCode } from "velt/gpu/code";
+/** What `gpuCode` is told beside the function. */
+export type { GpuCodeOptions } from "velt/gpu/code_options";
+/** An index outside its array, found on the graphics card. */
+export type { GpuFault } from "velt/gpu/fault";
 /** The languages `gpuCode` prints. */
 export type { GpuTarget } from "velt/gpu/code";
 /** One function or constant of the printed text. */
