@@ -148,6 +148,11 @@ impl FnLower<'_, '_> {
         {
             return;
         }
+        self.let_value(local, init);
+    }
+
+    /// The storage of `let local = init` and its value.
+    pub(super) fn let_value(&mut self, local: LocalId, init: Option<&hir::Expr>) {
         if let Some(place) = init.and_then(|e| self.lent_read(local, e)) {
             return self.lend(local, place);
         }
