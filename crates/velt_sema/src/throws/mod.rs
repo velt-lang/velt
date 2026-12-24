@@ -53,6 +53,7 @@ mod vars;
 mod walk;
 #[cfg(test)]
 mod walk_tests;
+mod wrappers;
 mod written_params;
 
 use rustc_hash::FxHashSet;
