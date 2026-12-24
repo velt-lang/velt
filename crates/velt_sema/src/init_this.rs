@@ -71,7 +71,9 @@ impl MutWalk for Rw {
         walk_class(self, t);
         let mut methods = vec![];
         for f in t.fields.iter_mut().filter(|f| moves(f)) {
-            let Some(init) = f.default.take() else { continue };
+            let Some(init) = f.default.take() else {
+                continue;
+            };
             let at = init.span;
             let written = f.ty.span.lo < at.lo;
             if !written {
@@ -208,10 +210,7 @@ pub(crate) fn call_of(e: &ast::Expr) -> Option<&str> {
 
 /// In initializer `e` checked with a `this` ([`FnCx::field_init`]), as lowered: that local and
 /// its type. `name_of` gives a function's name.
-pub fn this_of(
-    e: &hir::Expr,
-    name_of: &dyn Fn(DefId) -> String,
-) -> Option<(hir::LocalId, TyId)> {
+pub fn this_of(e: &hir::Expr, name_of: &dyn Fn(DefId) -> String) -> Option<(hir::LocalId, TyId)> {
     let mut found = None;
     crate::visit::exprs_in(&mut e.clone(), &mut |x| {
         let hir::ExprKind::Call { callee, args } = &x.kind else {
@@ -283,8 +282,9 @@ pub(crate) fn early_reads(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::Expr)
         return;
     };
     let method = call_of(e).and_then(|n| decl.methods.iter().find(|m| m.decl.sig.name.name == n));
-    let Some(ast::StmtKind::Return(Some(init))) =
-        method.and_then(|m| m.decl.body.stmts.first()).map(|s| &s.kind)
+    let Some(ast::StmtKind::Return(Some(init))) = method
+        .and_then(|m| m.decl.body.stmts.first())
+        .map(|s| &s.kind)
     else {
         return;
     };
@@ -310,7 +310,10 @@ pub(crate) fn early_reads(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::Expr)
         };
         cx.error(
             Diagnostic::error(
-                format!("field `this.{}` is read before it is initialized", name.name),
+                format!(
+                    "field `this.{}` is read before it is initialized",
+                    name.name
+                ),
                 name.span,
             )
             .with_label(g.name.span, "declared here")

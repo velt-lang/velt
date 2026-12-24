@@ -129,8 +129,8 @@ mod iface_writes;
 mod impl_fns;
 mod index_signatures;
 mod infer;
-mod init_this;
 mod infer_rest;
+mod init_this;
 mod inst_sites;
 mod instantiation_cycles;
 pub mod interface;
@@ -245,6 +245,7 @@ pub fn node_global_names() -> impl Iterator<Item = &'static str> {
 pub use check_work::{check_work, CheckWork};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};
+pub use init_this::this_of as init_this_of;
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
@@ -256,7 +257,6 @@ pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use units::at::{units_auto, units_on_disk, units_say};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
-pub use init_this::this_of as init_this_of;
 pub use visit::rebase_detached_locals;
 
 pub(crate) use rounds::FN_SITE_ROUNDS;
