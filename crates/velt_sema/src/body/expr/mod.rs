@@ -62,11 +62,13 @@ mod callback_sig;
 mod callback_wrap;
 mod cast_errors;
 mod cast_member;
+mod cast_member_held;
 mod cast_null;
 mod chain;
 mod class_bound;
 pub(super) mod closure;
 mod closure_captures;
+mod closure_finish;
 mod closure_members;
 mod closure_sig;
 mod coerce;
@@ -87,6 +89,7 @@ mod ctor_name;
 mod ctor_objects;
 mod ctor_values;
 pub(super) mod default_args;
+mod differing_objects;
 mod discriminated;
 mod discriminated_cast;
 mod dispose_call;
@@ -102,15 +105,18 @@ mod dynamic_discriminants;
 mod dynamic_enum;
 mod dynamic_fill;
 pub(crate) mod dynamic_fn_views;
+mod dynamic_in;
 mod dynamic_member;
 mod dynamic_members;
 mod dynamic_narrow;
 mod dynamic_optional;
 mod dynamic_relational;
 mod dynamic_rmw;
+mod dynamic_same_fn;
 mod dynamic_whole;
 mod dynamic_write;
 mod dynamic_write_views;
+mod elem_from_any;
 mod element_store;
 mod element_value;
 mod env_globals;
@@ -127,6 +133,7 @@ mod storage_floats;
 mod to_primitive_text;
 pub(crate) use dynamic_arith::TAG_NUMBER;
 pub(crate) use env_globals::NODE_GLOBALS;
+pub(crate) use overload_any::OverloadAny;
 pub(crate) use primitive_statics::primitive_this;
 pub(crate) use printable::note_printable;
 mod array_view_cast;
@@ -143,6 +150,7 @@ mod eval_effects;
 mod fn_array;
 mod fn_bind;
 mod fn_casts;
+mod fn_refs;
 mod fn_shape;
 mod fn_union_call;
 mod fn_widen;
@@ -214,6 +222,7 @@ mod literal_types;
 mod literal_union_cast;
 mod literal_union_compare;
 mod logical_stmt;
+mod logical_write;
 mod matching;
 mod math_minmax;
 mod maybe_undefined;
@@ -250,6 +259,7 @@ pub(crate) mod object_keys;
 mod object_method;
 mod object_own;
 mod object_prototypes;
+mod object_test;
 mod object_text;
 mod object_view_cast;
 mod operator_assign;
@@ -260,8 +270,10 @@ mod ops;
 mod optional_chain;
 mod optional_fn_call;
 mod ordering;
+mod overload_any;
 mod overload_arg;
 mod overload_call;
+mod overload_parts;
 mod param_member;
 mod per_use;
 mod primitive_statics;
@@ -316,6 +328,7 @@ mod spread_cond;
 mod spread_optional;
 mod spread_param;
 mod spread_posts;
+mod spread_proxy;
 mod spread_reads;
 pub(crate) mod static_copy;
 mod struct_lit_removed;
@@ -336,6 +349,7 @@ mod this_type;
 mod three_state;
 mod throws_mismatch;
 mod top_level_await;
+pub(crate) mod trial_frames;
 pub(super) mod trial_memo;
 mod truthiness;
 mod truthiness_errors;
@@ -349,6 +363,7 @@ mod uninferred;
 mod union_array_view;
 mod union_coerce;
 mod union_compound;
+mod union_context;
 mod union_iface;
 mod union_text;
 mod union_view;
@@ -394,6 +409,18 @@ impl FnCx<'_, '_> {
             Some(h) => h,
             None => self.expr(e, Some(exp), want),
         };
+        self.coerce(h, exp)
+    }
+
+    /// [`Self::expr_coerce`] of the first value of a variable of type `exp`, which narrows it.
+    pub(crate) fn initial_value(&mut self, e: &ast::Expr, exp: TyId) -> hir::Expr {
+        // (`adapted_fn_value` and `or_cast_null` have no call of an overloaded function.)
+        let call = matches!(e.kind, ast::ExprKind::Call { .. } | ast::ExprKind::Await(_));
+        if !call || !self.narrows_when_stored(exp) {
+            return self.expr_coerce(e, exp, Want::Move);
+        }
+        let h = self.expr(e, Some(exp), Want::Move);
+        let h = self.stored_overload(h, exp);
         self.coerce(h, exp)
     }
 
@@ -537,7 +564,7 @@ impl FnCx<'_, '_> {
                 type_args,
                 args,
                 optional,
-            } if self.this_fn_call_site(callee, type_args, *optional) => {
+            } if self.this_fn_call_site(callee, type_args, args, *optional) => {
                 // `o?.a.m?.(x)`: a `?.` link below the callee's object short-circuits the whole
                 // call (chain.rs); the callee's own (`o?.m?.(x)`) is this_fn_call.rs's.
                 if *optional {

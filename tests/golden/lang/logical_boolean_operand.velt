@@ -1,0 +1,24 @@
+// The left side of `a && b` is `false` where it is the value, and that of `a || b` is `true`: a
+// `boolean` there fits a type with that literal alone (#5619).
+const on: boolean = Date.now() > 0;
+const a: string | false = on && "y";
+console.log(a);
+
+function f(x: string | false | null): void {
+  console.log(x);
+}
+
+f(on && "z");
+f(!on && "z");
+const xs: (string | false)[] = ["a", on && "b"];
+console.log(xs);
+const n: number | false = on && 5;
+const o: { k: number } | false = !on && { k: 1 };
+const u: string | false | undefined = on && (Date.now() < 0 ? "never" : undefined);
+console.log(n, o, u);
+const t: string | true = on || "no";
+const t2: string | true = !on || "no";
+console.log(t, t2);
+const both: string | boolean = on && "b";
+const chain: string | false = on && !!both && "c";
+console.log(both, chain);

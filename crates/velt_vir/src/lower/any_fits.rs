@@ -9,7 +9,8 @@
 //!   (`any_set_value`), which stops with the `TypeError`;
 //! - a literal type: that value; an enum: the string or number of one of its members;
 //! - `T | null`, `T | undefined`: that nothing, or what `T` takes;
-//! - a union: what one of its members takes;
+//! - a union: what one of its members takes; a number its integer member doesn't hold stops the
+//!   write, as for a field of the integer type;
 //! - an array, a `Record<string, V>`: an array, an object, each element or entry of which its type
 //!   takes. Their conversion looks at an element only when it is read (array_view.rs), so they are
 //!   looked at here (std's `recordViewItems`), unless the value is of the field's own type. A type
@@ -83,6 +84,11 @@ impl FnLower<'_, '_> {
             for (_, pt) in self.fit_order(t) {
                 self.when_fits(vp, pt, member, yes);
             }
+            // A number none of them holds goes to the write too, which stops with the `TypeError`.
+            if ask == Fits::Field && self.union_integer(t).is_some() {
+                let desc = Operand::Copy(proj(vp, Proj::Field(1)));
+                self.when_tag(&desc, TAG_NUMBER, yes);
+            }
             return;
         }
         let desc = Operand::Copy(proj(vp, Proj::Field(1)));
@@ -97,26 +103,7 @@ impl FnLower<'_, '_> {
                 }
                 self.when_fits(vp, inner, ask, yes);
             }
-            TyKind::Int(_) if ask == Fits::Inner => {
-                let (number, no) = (self.new_block(), self.new_block());
-                self.when_tag(&desc, TAG_NUMBER, number);
-                self.goto(no);
-                self.switch_to(number);
-                let f = self.held_number(vp);
-                let vt = self.cx.ty(t);
-                let wide = match vt {
-                    Ty::U64 => Ty::U64,
-                    _ => Ty::I64,
-                };
-                let i = self.rvalue_temp(wide, Rvalue::Cast(f.clone(), wide));
-                let kept = match vt == wide {
-                    true => i,
-                    false => self.rvalue_temp(vt, Rvalue::Cast(i, vt)),
-                };
-                let ok = self.float_kept(&f, &kept, t);
-                self.branch(ok, yes, no);
-                self.switch_to(no);
-            }
+            TyKind::Int(_) if ask == Fits::Inner => self.when_integer_holds(vp, t, yes),
             TyKind::Int(_) | TyKind::Float(_) => self.when_tag(&desc, TAG_NUMBER, yes),
             TyKind::Unit => self.when_tag(&desc, TAG_UNDEFINED, yes),
             _ => {
@@ -311,7 +298,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Goes to `yes` when the `any` at `vp` holds the value of the literal `l`.
-    fn when_literal(&mut self, vp: &Place, l: &LitValue, yes: BlockId) {
+    pub(super) fn when_literal(&mut self, vp: &Place, l: &LitValue, yes: BlockId) {
         let desc = Operand::Copy(proj(vp, Proj::Field(1)));
         let data = Operand::Copy(proj(vp, Proj::Field(0)));
         let (test, no) = (self.new_block(), self.new_block());
@@ -417,7 +404,11 @@ impl FnLower<'_, '_> {
     pub(super) fn fit_value(&mut self, p: &Place, t: TyId) -> Operand {
         let any = self.cx.any_ty();
         if !self.fit_only(t) {
-            return self.any_unbox(p, any, t);
+            let outer = self.any_write;
+            self.any_write = self.integer_number(t);
+            let v = self.any_unbox(p, any, t);
+            self.any_write = outer;
+            return v;
         }
         let vt = self.cx.ty(t);
         let done = self.new_block();
@@ -439,6 +430,7 @@ impl FnLower<'_, '_> {
                 self.goto(done);
                 self.switch_to(next);
             }
+            self.union_number_exact(p, any, t, &out, done);
             self.terminate(Terminator::Unreachable);
             self.switch_to(done);
             return Operand::Copy(out);

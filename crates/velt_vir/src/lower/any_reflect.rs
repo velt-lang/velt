@@ -602,7 +602,8 @@ impl FnLower<'_, '_> {
                 self.branch(inside, yes, no);
                 self.switch_to(yes);
                 let slot = self.elem_place(&values, i.clone(), slot_t);
-                let (live, vplace) = self.map_entry_live(&mp, map, (i.clone(), &slot, slot_t, *v));
+                let (live, vplace, v) =
+                    self.map_entry_live(&mp, map, (i.clone(), &slot, slot_t, *v));
                 let (live_bb, dead_bb) = (self.new_block(), self.new_block());
                 self.branch(live, live_bb, dead_bb);
                 self.switch_to(live_bb);
@@ -613,7 +614,7 @@ impl FnLower<'_, '_> {
                     self.assign(tp.clone(), Rvalue::Use(k));
                 }
                 if let Some(vp) = value {
-                    self.reflect_box(Operand::Copy(vplace), *v, vp, false);
+                    self.reflect_box(Operand::Copy(vplace), v, vp, false);
                 }
                 self.ret_u64(0);
                 self.switch_to(dead_bb);
@@ -678,7 +679,7 @@ impl FnLower<'_, '_> {
         if matches!(self.cx.kind(t), TyKind::Shared(_)) {
             return self.any_box_into(v, t, out);
         }
-        if self.cx.any_boxable(t) && !self.is_enum(t) {
+        if self.cx.any_boxable(t) {
             return self.any_box_with(v, t, out, absent);
         }
         self.any_into(v, t, any, out);

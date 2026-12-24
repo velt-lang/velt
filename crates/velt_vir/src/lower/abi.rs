@@ -120,15 +120,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
             joins: vec![],
             cancelling: false,
             proxy_routes: false,
+            spread_reads: None,
+            spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
             slot_catch: false,
             finally_left: vec![],
             carrying_exits: 0,
             held_targets: vec![],
+            pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
+            copied_members: false,
             element: None,
             any_memo: None,
             items_up: None,
@@ -365,7 +369,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         func.inline = inline;
         func.rare = rare;
         // `@targetFeature`'s set (sema and velt_vir share the features' table).
-        func.target = hir_prog.cpu_targets.get(&def).copied().unwrap_or_default();
+        func.target = hir_prog
+            .cpu_targets()
+            .get(&def)
+            .copied()
+            .unwrap_or_default();
         func
     }
 
@@ -438,7 +446,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 // A function that may run a hook of the program (sema's `runs_code`: `${q}` of
                 // a `q: T`, loose `==`, `JSON.stringify`, `console.log`, ...) may write an object
                 // whose class has one, while sema infers the param unchanged (#4475).
-                let hooked = self.cx.hir.runs_code.contains(&def) && self.cx.code_may_write(ty, 0);
+                let hooked =
+                    self.cx.hir.runs_code().contains(&def) && self.cx.code_may_write(ty, 0);
                 let written = decl.mutable || by_ref || hooked;
                 let a = self.cx.param_attrs(mode, ty, shape, written);
                 if a.noalias || a.frozen {
@@ -610,6 +619,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lazy_return {
                 self.lazy_call = true;
             }
+            self.note_spread_reads(s, (&block.stmts[i + 1..], block.value.as_deref()));
             self.stmt(s);
             if unit_super == Some(i) {
                 self.unit_super_inits();

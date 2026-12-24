@@ -121,8 +121,8 @@ impl FnLower<'_, '_> {
             self.assign(out.clone(), Rvalue::Use(v));
             return;
         }
-        if self.holds_view(t) {
-            let v = self.view_nothing(Operand::Copy(p.clone()), loose);
+        if let Some(v) = self.view_ptr(p, t) {
+            let v = self.view_nothing(v, loose);
             self.assign(out.clone(), Rvalue::Use(v));
             return;
         }
@@ -187,8 +187,28 @@ impl FnLower<'_, '_> {
                     tys.into_iter().any(|m| self.may_be_null(m, loose))
                 })
             }
-            _ => self.holds_view(t),
+            _ => self.holds_view(t) || self.iface_holds_view(t),
         }
+    }
+
+    /// The pointer to test for a view of a nothing in the value at `p` (of the concrete type
+    /// `t`), where `t` may be one: the value itself, or the object an interface value holds (its
+    /// data is an aligned pointer, tagged for a view only, as `make_dyn_any` reads it).
+    fn view_ptr(&mut self, p: &Place, t: TyId) -> Option<Operand> {
+        if self.holds_view(t) {
+            return Some(Operand::Copy(p.clone()));
+        }
+        let data = || Operand::Copy(proj(p, Proj::Field(0)));
+        self.iface_holds_view(t).then(data)
+    }
+
+    /// Is `t` an interface whose value may hold a view of a nothing (a class's `null!` given as
+    /// an interface the class implements)?
+    pub(super) fn iface_holds_view(&mut self, t: TyId) -> bool {
+        matches!(self.cx.kind(t), TyKind::Dyn(..))
+            && !self.cx.is_dynamic(t)
+            && self.cx.has_proxies()
+            && self.cx.view_fn().is_some()
     }
 
     /// Is `t` a pointer that may be a view of a nothing (any_view.rs)?
@@ -208,8 +228,8 @@ impl FnLower<'_, '_> {
             self.assign(out.clone(), Rvalue::Use(v));
             return;
         }
-        if self.holds_view(t) {
-            let nil = self.view_nothing(Operand::Copy(p.clone()), true);
+        if let Some(v) = self.view_ptr(p, t) {
+            let nil = self.view_nothing(v, true);
             self.assign(out.clone(), Rvalue::Unary(crate::vir::UnOp::Not, nil));
             return;
         }

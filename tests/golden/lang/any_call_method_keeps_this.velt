@@ -1,0 +1,38 @@
+// check: no leaks
+// Methods and getters whose closure keeps `this`, called through `any` (#5478).
+class Counter {
+  n = 0;
+  adder(by: number): () => number {
+    return () => (this.n += by);
+  }
+  get next(): () => number {
+    return () => ++this.n;
+  }
+  chain(): Counter {
+    this.n += 100;
+    return this;
+  }
+  keep(): (x: string) => string {
+    const s = "k" + this.n;
+    return (x) => s + x + this.n;
+  }
+}
+
+class Sub<T> extends Counter {
+  constructor(public tag: T) {
+    super();
+  }
+  tagged(): () => T {
+    return () => this.tag;
+  }
+}
+
+const c: any = new Counter();
+const add = c.adder(5);
+console.log(add(), add(), c.n, c.next(), c.next(), c.n);
+console.log(c.chain().chain().n, c.keep()("x"));
+const held: Counter[] = [new Sub<string>("t"), new Sub<number>(7), new Counter()];
+for (const h of held) {
+  const a: any = h;
+  console.log(a.adder(1)(), a.next(), a instanceof Sub ? a.tagged()() : "none", h.n);
+}

@@ -46,7 +46,7 @@ impl FnCx<'_, '_> {
         if symbol_cast == Some(super::symbol_record::SymbolCast::Checked) {
             // The record a dynamic value holds, checked to be that value itself.
             return self.operand_once(expr, span, |cx, v| {
-                let h = cx.type_assertion(v, target, want, span);
+                let h = cx.type_assertion(v, (target, ty), want, span);
                 let source = v.clone();
                 cx.record_call(h, velt_common::std_key!(record_symbol_bag), &[source], span)
             });
@@ -71,8 +71,9 @@ impl FnCx<'_, '_> {
                 return h;
             }
             // Read (and cleared) by `type_assertion` before it checks `expr`.
+            let target = self.open_element_errors(expr, ty, target);
             self.open_promise_cast = super::any_promise_cast::rejects_anything(ty);
-            return self.type_assertion(expr, target, want, span);
+            return self.type_assertion(expr, (target, ty), want, span);
         }
         // An integer literal cast to an integer type is an exact integer first, so the cast
         // wraps it: `300 as u8` is `44`, `-1 as u8` is `255`.
@@ -191,7 +192,7 @@ impl FnCx<'_, '_> {
     fn type_assertion(
         &mut self,
         expr: &ast::Expr,
-        target: TyId,
+        (target, written): (TyId, &ast::TypeExpr),
         want: Want,
         span: Span,
     ) -> hir::Expr {
@@ -271,7 +272,19 @@ impl FnCx<'_, '_> {
         };
         // A cast the program tests for a nothing keeps the option (`kept_casts`).
         let kept = self.kept_option_cast(&inner, target, span);
-        let h = match kept.map_or_else(|| self.assert_value(inner, target, span), Ok) {
+        // A function value stored as the type written: what it throws that type doesn't say goes
+        // where it is written, as for a variable of that type (`throws::fn_flows`).
+        let site = match self.cx.ty.kind(target) {
+            TyKind::FnPtr { .. } => (self.cx.site_in(written.span, target)).or(Some(written.span)),
+            _ => None,
+        };
+        if site.is_some() {
+            self.flow_into(&inner, site);
+        }
+        let outer = self.set_target(site);
+        let asserted = kept.map_or_else(|| self.assert_value(inner, target, span), Ok);
+        self.set_target(outer);
+        let h = match asserted {
             Ok(h) => h,
             Err(h) => (self.present_cast(h, target, span))
                 .or_else(|h| self.related_iface_cast(h, target, span))
@@ -295,6 +308,15 @@ impl FnCx<'_, '_> {
         target: TyId,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
+        // An `undefined` value as a `void`: evaluated, and nothing to rule out.
+        if target == self.cx.ty.unit && inner.ty == self.cx.ty.undefined() {
+            let stmt = hir::Stmt {
+                span: inner.span,
+                kind: hir::StmtKind::Expr(inner),
+            };
+            let unit = self.unit_expr(span);
+            return Ok(self.with_temps_value(vec![stmt], unit));
+        }
         if self.cx.dynamic(inner.ty).is_some() {
             if let Ok(h) = self.coerce_dynamic(inner.clone(), target, true) {
                 return Ok(h);

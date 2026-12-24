@@ -152,7 +152,7 @@ impl FnLower<'_, '_> {
         self.branch(inside, yes, none);
         self.switch_to(yes);
         let slot = self.elem_place(&values, i.clone(), slot_t);
-        let (live, vp) = self.map_entry_live(&mp, map, (i.clone(), &slot, slot_t, v));
+        let (live, vp, v) = self.map_entry_live(&mp, map, (i.clone(), &slot, slot_t, v));
         let read = self.new_block();
         self.branch(live, read, none);
         self.switch_to(read);
