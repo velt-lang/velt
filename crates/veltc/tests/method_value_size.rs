@@ -43,7 +43,10 @@ fn a_method_read_as_a_value_brings_none_of_its_types() {
         let calls = each(&|i| format!("console.log(k.m{i}({{ a{i}: 1 }}, 2).b{i}[0]);\n"));
         format!(
             "{types}class K {{\n  id = 1;\n{methods}}}\nconst k = new K();\n{calls}
-const p = new Proxy(k, {{ get(t, x, r) {{ return Reflect.get(t, x, r); }} }});
+function fwd(t: any): any {{
+  return new Proxy(t, {{ get(o, x, r) {{ return Reflect.get(o, x, r); }} }});
+}}
+const p = fwd(k) as K;
 console.log(p.id, p.m0({{ a0: 1 }}, 2).b0[0]);\n"
         )
     };

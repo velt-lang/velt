@@ -88,6 +88,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         def: DefId,
         targs: &[TyId],
     ) -> Function {
+        if kind == ThunkKind::Unbound {
+            return cx.unbound_thunk(def, targs);
+        }
         let f = cx.fn_def(def);
         let mut lw = FnLower::bare(cx, targs.to_vec());
         let first = lw.new_local(Ty::Ptr, Some("first".into()));
@@ -194,9 +197,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let throws = lw.cx.error_ty(throws);
         let own = match kind {
             ThunkKind::Env(Some(e)) => lw.cx.error_ty(Some(e)),
-            // Called as the `() => void` a method value is (`method_value_ty`), it stops: none of the
-            // method's own parameters is read.
-            ThunkKind::Unbound => None,
             _ => throws,
         };
         let abi = lw.cx.ret_abi(ret, own);
@@ -222,12 +222,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 }
             }
         }
-        if kind == ThunkKind::Unbound {
-            let sym = format!("_Gthunk_unbound_{}", lw.cx.instance_symbol(&f.name, targs));
-            lw.panic_msg("TypeError: calling a method read as a value is not supported yet (#823)");
-            lw.terminate(Terminator::Unreachable);
-            return lw.finish(sym, params, abi.ret);
-        }
         let target = lw.cx.func_for_direct(def, targs.to_vec(), lw.mode);
         let tag = match kind {
             ThunkKind::Env(Some(e)) => {
@@ -239,7 +233,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ThunkKind::Env(None) => "env".into(),
             ThunkKind::SelfData => "self".into(),
             ThunkKind::BoxedClosure => "boxfn".into(),
-            ThunkKind::Unbound => "unbound".into(),
+            ThunkKind::Unbound => crate::lower::ice("a method read as a value has code of its own"),
         };
         let sym = format!("_Gthunk_{tag}_{}", lw.cx.instance_symbol(&f.name, targs));
         if own != throws {

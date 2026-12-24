@@ -153,6 +153,7 @@ impl FnLower<'_, '_> {
         if self.class_call_body(fp, fty, (argv, argc), out) {
             return;
         }
+        self.method_value_call(fp, fty, (argv, argc), out);
         // What the function throws leaves the slot with `ST_THREW` in a program whose calls
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
