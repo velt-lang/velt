@@ -136,6 +136,29 @@ impl FnCx<'_, '_> {
             return self.string_call(std::slice::from_ref(k), k.span);
         }
         let at = k.span;
+        self.any_key_primitive(k, |cx, p| {
+            let test = cx.expr(&type_is(p, "symbol"), None, Want::Move);
+            let str_ = cx.cx.ty.str_;
+            let text = cx.any_key_text(p);
+            if !symbols {
+                let stop = cx.any_variable_as(p, str_);
+                return cx.pick(test, stop, text);
+            }
+            let symbol = cx.cx.ty.intern(TyKind::Symbol);
+            let key = cx.cx.union_of(&[str_, symbol], false, at);
+            let held = cx.any_variable_as(p, symbol);
+            let (held, text) = (cx.coerce(held, key), cx.coerce(text, key));
+            cx.pick(test, held, text)
+        })
+    }
+
+    /// `body` with a variable for the primitive the `any` variable `k` holds, or its object's.
+    fn any_key_primitive(
+        &mut self,
+        k: &ast::Expr,
+        body: impl FnOnce(&mut Self, &ast::Expr) -> hir::Expr,
+    ) -> hir::Expr {
+        let at = k.span;
         let object = binary(
             B::And,
             type_is(k, "object"),
@@ -152,20 +175,7 @@ impl FnCx<'_, '_> {
         let els = self.expr(k, None, Want::Borrow);
         let els = self.share_if_place(els);
         let prim = self.pick(test, then, els);
-        self.with_temp("<primitive>", prim, at, at, |cx, p| {
-            let test = cx.expr(&type_is(p, "symbol"), None, Want::Move);
-            let str_ = cx.cx.ty.str_;
-            let text = cx.any_key_text(p);
-            if !symbols {
-                let stop = cx.any_variable_as(p, str_);
-                return cx.pick(test, stop, text);
-            }
-            let symbol = cx.cx.ty.intern(TyKind::Symbol);
-            let key = cx.cx.union_of(&[str_, symbol], false, at);
-            let held = cx.any_variable_as(p, symbol);
-            let (held, text) = (cx.coerce(held, key), cx.coerce(text, key));
-            cx.pick(test, held, text)
-        })
+        self.with_temp("<primitive>", prim, at, at, body)
     }
 
     /// `r[RECORD_IN_KEYED](key)` of the variables `r` and `key`.

@@ -9,6 +9,7 @@ use velt_syntax::ast;
 
 use super::accessor_rmw::{block, stmt};
 use super::assign_paths::is_pure_value;
+use super::method_value::{path_text, strip_parens};
 use super::record::{record_parts, RecordKey};
 use super::setters::synth;
 use crate::body::places::{is_place, quiet_place, set_place_mode};
@@ -231,6 +232,56 @@ impl FnCx<'_, '_> {
         Some(StringKeySet { test, set, bound })
     }
 
+    /// [`Self::string_key_set`] for `r[k] = (r[k] ?? 0) + 1`: a value that only computes with the
+    /// entry written (`r` being `object`) and numbers.
+    pub(super) fn string_key_count(
+        &mut self,
+        obj: &hir::Expr,
+        object: &ast::Expr,
+        key: &RecordKey<'_>,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<StringKeySet> {
+        let RecordKey::Index(k) = key else {
+            return None;
+        };
+        let entry = (path_text(object)?, key_text(k)?);
+        // (Checked with the key itself first: nothing is made for another value.)
+        if !reads_element(value) || !self.computes_with(value, &entry) {
+            return None;
+        }
+        self.string_key_set(obj, key, None, span, |cx, name| {
+            let index = ast::ExprKind::Index {
+                object: Box::new(object.clone()),
+                index: Box::new(name.clone()),
+                more: vec![],
+                optional: false,
+            };
+            let (at, value) = (synth(index, span), under_name(value, name));
+            let name = RecordKey::Index(name);
+            cx.record_assign(obj.clone(), object, name, None, &at, &value, span)
+        })
+    }
+
+    /// Does `e` only compute with the `entry` (the record's and the key's text), number literals
+    /// and variables that hold numbers?
+    fn computes_with(&mut self, e: &ast::Expr, entry: &(String, String)) -> bool {
+        use ast::ExprKind as E;
+        match &e.kind {
+            E::Paren(x) => self.computes_with(x, entry),
+            E::Lit(ast::Lit::Int { .. } | ast::Lit::Float { .. }) => true,
+            E::Ident(_) => self.trial_type(e) == Some(self.cx.ty.f64),
+            E::Index { .. } => is_entry(e, entry),
+            E::Binary { op, lhs, rhs } => {
+                use ast::BinaryOp::{Add, Div, Mul, Nullish, Sub};
+                matches!(op, Add | Sub | Mul | Div | Nullish)
+                    && self.computes_with(lhs, entry)
+                    && self.computes_with(rhs, entry)
+            }
+            _ => false,
+        }
+    }
+
     /// `set`, or the assignment `string` where the key holds a string.
     pub(super) fn pick_string_key(&mut self, string: StringKeySet, set: hir::Expr) -> hir::Expr {
         let picked = self.pick(string.test, string.set, set);
@@ -448,4 +499,50 @@ fn holds(e: &ast::Expr, is: fn(&ast::ExprKind) -> bool) -> bool {
     let mut found = Holds(is, false);
     velt_syntax::visit::walk_expr(e, &mut found);
     found.1
+}
+
+/// The text of a key that is a variable, a path of fields, or an element of one (`ks[i]`).
+fn key_text(k: &ast::Expr) -> Option<String> {
+    match &strip_parens(k).kind {
+        ast::ExprKind::Index {
+            object,
+            index,
+            more,
+            optional: false,
+        } if more.is_empty() => Some(format!("{}[{}]", path_text(object)?, path_text(index)?)),
+        _ => path_text(k),
+    }
+}
+
+/// Is `e` the read `r[k]` of the record and the key with these texts?
+fn is_entry(e: &ast::Expr, (record, key): &(String, String)) -> bool {
+    match &e.kind {
+        ast::ExprKind::Index {
+            object,
+            index,
+            more,
+            optional: false,
+        } => {
+            more.is_empty()
+                && path_text(object).as_ref() == Some(record)
+                && key_text(index).as_ref() == Some(key)
+        }
+        _ => false,
+    }
+}
+
+/// `e`, which [`FnCx::computes_with`] took, reading the entry under the key `name`.
+fn under_name(e: &ast::Expr, name: &ast::Expr) -> ast::Expr {
+    use ast::ExprKind as E;
+    let mut e = e.clone();
+    match &mut e.kind {
+        E::Index { index, .. } => **index = name.clone(),
+        E::Paren(x) => **x = under_name(x, name),
+        E::Binary { lhs, rhs, .. } => {
+            **lhs = under_name(lhs, name);
+            **rhs = under_name(rhs, name);
+        }
+        _ => {}
+    }
+    e
 }

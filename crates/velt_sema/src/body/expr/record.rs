@@ -174,9 +174,12 @@ impl FnCx<'_, '_> {
             self.check_args_loose(std::slice::from_ref(value));
             return self.error_expr(span);
         }
-        let mut string = None;
+        let string;
         let value = match op {
-            None => value.clone(),
+            None => {
+                string = self.string_key_count(&obj, object, &key, value, span);
+                value.clone()
+            }
             Some(op) => {
                 if let Some(h) = self.record_compound_once(op, target, value, span) {
                     return h;
@@ -235,15 +238,15 @@ impl FnCx<'_, '_> {
         self.cx.fn_sites.push = outer;
         // The key holds a value now: `r[k]` reads it until the next change (`key_narrow`).
         self.unnarrow_fields(target);
-        if let Some(string) = string {
-            return self.pick_string_key(string, set);
-        }
         if op.is_none() && self.cx.ty.nothing_of(v).is_none() {
             if let Some(t) = self.field_token(target) {
                 self.narrow(&crate::body::narrow::Fact::NonNull(t));
             }
         }
-        set
+        match string {
+            Some(string) => self.pick_string_key(string, set),
+            None => set,
+        }
     }
 
     /// `r[k]++` / `--r.name` (not used as a value): `r[RECORD_SET](k, r[k] + 1)`.
