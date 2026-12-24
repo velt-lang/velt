@@ -116,7 +116,7 @@ impl FnLower<'_, '_> {
             .collect();
         self.push_scope(ScopeKind::Temps);
         let mut v = self.call_def(def, vec![], pre, &[]);
-        if self.cx.needs_drop(ret) {
+        if self.cx.tracked(ret) {
             v = self.take_owned(v);
         }
         self.pop_scope();
