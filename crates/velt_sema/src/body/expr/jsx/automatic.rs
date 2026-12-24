@@ -515,6 +515,7 @@ impl FnCx<'_, '_> {
         TypeParams,
         String,
     )> {
+        let none = TypeParams::default();
         let Some(name) = &el.name else {
             if a.fragment.is_none() {
                 self.cx.error(
@@ -527,18 +528,13 @@ impl FnCx<'_, '_> {
                 return None;
             }
             let decl = self.open_props();
-            return Some((
-                ElementType::Fragment,
-                decl,
-                TypeParams::default(),
-                "<>".to_string(),
-            ));
+            return Some((ElementType::Fragment, decl, none, "<>".to_string()));
         };
         if let Some(tag) = super::intrinsic_tag(name) {
             self.void_children(p, el, &tag);
             let decl = self.tag_props(a, &tag, name.span())?;
             let ty = ElementType::Tag(tag.clone(), name.span());
-            return Some((ty, decl, TypeParams::default(), tag));
+            return Some((ty, decl, none, tag));
         }
         let tag = name.to_source();
         let c = self.component(name, &tag, true)?;
@@ -548,7 +544,7 @@ impl FnCx<'_, '_> {
             if let Some(LitValue::Str(s)) = self.cx.lit_value(v.ty) {
                 let decl = self.tag_props(a, &s, name.span())?;
                 let ty = ElementType::Component(Box::new(c.func), name.span());
-                return Some((ty, decl, TypeParams::default(), tag));
+                return Some((ty, decl, none, tag));
             }
         }
         if !self.component_result_fits(a, c.ret, &tag, name.span()) {
