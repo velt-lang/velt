@@ -217,6 +217,10 @@ impl FnLower<'_, '_> {
     /// built-in declares? Node's `hasBuiltInToString` is false for it, so `%s` writes it with
     /// `String(x)`.
     pub(super) fn own_to_primitive(&self, ty: TyId) -> bool {
+        crate::lower::record::answer("own_to_primitive", ty, || self.find_own_to_primitive(ty))
+    }
+
+    fn find_own_to_primitive(&self, ty: TyId) -> bool {
         let classes = self.cx.primitive_classes();
         let mut t = ty;
         for _ in 0..64 {
@@ -307,12 +311,16 @@ impl super::Cx<'_> {
 
     /// Does a class of the program declare a `[Symbol.toPrimitive]`?
     pub(super) fn has_primitives(&self) -> bool {
-        !self.primitive_classes().is_empty()
+        super::record::answer("has_primitives", (), || {
+            !self.primitive_classes().is_empty()
+        })
     }
 
     /// Does a class extending `d` declare a `[Symbol.toPrimitive]`?
     pub(super) fn primitive_below(&mut self, d: DefId) -> bool {
-        !self.primitive_classes().is_empty()
-            && (self.subclasses(d).iter()).any(|s| self.primitive_classes().contains(s))
+        super::record::answer("primitive_below", d, || {
+            !self.primitive_classes().is_empty()
+                && (self.subclasses(d).iter()).any(|s| self.primitive_classes().contains(s))
+        })
     }
 }

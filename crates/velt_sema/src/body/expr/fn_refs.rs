@@ -97,6 +97,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        let given: Vec<bool> = slots.iter().map(Option::is_some).collect();
         self.reject_unsafe_value(d, name, span);
         let (entry, ret, is_async) = self.fn_value_def(d, span);
         let params = (self.cx.fn_info(entry).params.iter())
@@ -105,24 +106,15 @@ impl FnCx<'_, '_> {
         // What the value throws: the function's errors and its defaults' (the entry's).
         let fn_ty = self.fn_value_type(entry, params, ret, is_async);
         if let Some(e) = self.hint(exp) {
-            self.cx.match_ty(fn_ty, e, &mut slots);
+            self.cx.match_taken(fn_ty, e, &mut slots);
             // Called through an `any`, each call passes `any`s: the type parameters are `any`.
             if self.cx.dynamic(e) == Some(crate::any::Dynamic::Any) {
                 slots.iter_mut().for_each(|s| *s = s.or(Some(e)));
             }
         }
-        let args: Vec<TyId> = slots
-            .iter()
-            .map(|s| s.unwrap_or(self.cx.ty.error))
-            .collect();
-        if slots.iter().any(Option::is_none) {
-            self.cx.error(
-                Diagnostic::error(
-                    format!("cannot infer the type arguments of generic function `{name}`"),
-                    span,
-                )
-                .with_note("use it where a function type is expected, e.g. `const f: (x: i64) => i64 = ...`"),
-            );
+        let args = self.fn_value_args(d, name, (&slots, &given), span);
+        if !slots.contains(&None) && args.contains(&self.cx.ty.error) {
+            return self.error_expr(span); // a broken bound, reported
         }
         let ty = self.cx.subst(fn_ty, &args);
         let ty = self.fn_value_errors(d, &args, ty, exp, span);
@@ -204,7 +196,7 @@ impl FnCx<'_, '_> {
         } else {
             Some(throws)
         };
-        self.cx.throw_checks.push(crate::throws::ThrowCheck {
+        self.throw_check(crate::throws::ThrowCheck {
             srcs: vec![crate::defs::ThrowSrc::Call(d, args.to_vec(), span)],
             observed: observed.filter(|t| *t != never),
             exact: is_async,

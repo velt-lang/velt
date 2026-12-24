@@ -75,6 +75,10 @@ impl Cx<'_> {
     /// while its count stays above 0 (rc.rs `release_weak`); any other weak-capable type's goes
     /// to `weakRelease` at once, which is right for every object.
     pub(super) fn slot_target(&self, t: TyId) -> bool {
+        crate::lower::record::answer("slot_target", t, || self.find_slot_target(t))
+    }
+
+    fn find_slot_target(&self, t: TyId) -> bool {
         let TyKind::Adt(d, _) = self.raw_kind(t) else {
             return false;
         };
@@ -114,7 +118,7 @@ impl Cx<'_> {
         if self.counted(t) && self.ty(t) == Ty::Ptr {
             return Some(t);
         }
-        self.facts.unmet = true;
+        self.facts.unmet.set();
         None
     }
 }

@@ -459,7 +459,7 @@ impl Ctx<'_> {
     }
 
     /// The promise (or generator) type `t` is or holds as its one such member (`T | Promise<T>`).
-    fn promise_part(&mut self, t: TyId) -> Option<TyId> {
+    pub(crate) fn promise_part(&mut self, t: TyId) -> Option<TyId> {
         let t = self.ty.core(t).unwrap_or(t);
         if self.takes_rejections(t) {
             return Some(t);
@@ -474,6 +474,17 @@ impl Ctx<'_> {
 }
 
 impl crate::body::FnCx<'_, '_> {
+    /// Function value `h` is about to be wrapped for the function type it is stored as: what an
+    /// `async` arrow rejects with goes into the promise type written there (`() => Promise<T |
+    /// null>`), since the wrapper, made at the arrow's span, takes its place.
+    pub(crate) fn bind_async_value(&mut self, h: &crate::hir::Expr) {
+        if let (crate::hir::ExprKind::Closure(c), Some(site)) = (&h.kind, self.cx.fn_sites.target) {
+            if self.cx.fn_info(*c).is_async {
+                self.cx.bind_async_fn(h.span, site);
+            }
+        }
+    }
+
     /// [`Self::note_value_args`] of a call of `f`, a local `const` holding an arrow (`const w =
     /// async (p: Promise<T>) => …; w(x)`): the arrow's parameters that take a promise, as a
     /// call of a declared function has them (#5489).
@@ -571,24 +582,41 @@ impl Ctx<'_> {
         self.fn_sites.closure_sites.insert(span, site);
     }
 
-    /// The argument at `arg` is stored into site `site`: when it is an async closure checked for
+    /// The value at `arg` is stored into site `site`: when it is an async closure checked for
     /// a function type with a promise member in its result (`() => T | Promise<T>`), what it
     /// rejects with goes into the site of that `Promise<T>` written in the site's type.
     pub(crate) fn bind_async_arg(&mut self, arg: Span, site: Span) {
         let Some(i) = self.fn_sites.async_args.iter().position(|(a, _)| *a == arg) else {
             return;
         };
-        let (_, at) = self.fn_sites.async_args.swap_remove(i);
-        let found = (self.fn_sites.by_file.get(&site.file).into_iter().flatten())
-            .map(|&i| self.fn_sites.sites[i])
-            .find(|(s, g)| {
-                s.lo >= site.lo
-                    && s.hi <= site.hi
-                    && matches!(self.ty.kind(*g), TyKind::Promise(..))
-            });
-        if let Some((s, _)) = found {
+        let (_, at) = self.fn_sites.async_args[i];
+        if self.bind_async_fn(at, site) {
+            self.fn_sites.async_args.swap_remove(i);
+        }
+    }
+
+    /// The async closure at `at` is stored into site `site` through a wrapper: what it rejects with
+    /// goes into the site of the promise type written in the site's type.
+    /// Returns whether there is one.
+    pub(crate) fn bind_async_fn(&mut self, at: Span, site: Span) -> bool {
+        // Also in the body of an alias named there (`() => MaybePromise<T>`).
+        let within = self.sites_within(site, 0);
+        let promise = within.into_iter().find(|s| self.is_promise_site(*s));
+        if let Some(s) = promise {
             self.fn_sites.closure_sites.insert(at, s);
         }
+        promise.is_some()
+    }
+
+    /// Is the type written at site `s` a promise type?
+    pub(super) fn is_promise_site(&self, s: Span) -> bool {
+        self.is_site_of(s, |t| matches!(self.ty.kind(t), TyKind::Promise(..)))
+    }
+
+    /// Is a type that `is` says yes to written at site `s`?
+    fn is_site_of(&self, s: Span, is: impl Fn(TyId) -> bool) -> bool {
+        let ids = self.fn_sites.by_file.get(&s.file).into_iter().flatten();
+        (ids.map(|&i| self.fn_sites.sites[i])).any(|(at, t)| at == s && is(t))
     }
 
     /// The site of a `Promise<T>` written within `range` that a value of `promise` may have:
@@ -648,14 +676,7 @@ impl Ctx<'_> {
             }
             return;
         }
-        // A type alias written there (`const make: Make = …`): the sites are in its body.
-        let site = self.last_promise_site_in(to).or_else(|| {
-            let body = *self.fn_sites.alias_written.get(&to)?;
-            (body != to)
-                .then(|| self.last_promise_site_in(body))
-                .flatten()
-        });
-        if let Some(site) = site {
+        if let Some(site) = self.last_promise_site_in(to) {
             self.fn_sites.any_bound.extend(closure);
             for e in errs {
                 if !self.reject_into_site_var(site, e) {
@@ -665,13 +686,11 @@ impl Ctx<'_> {
         }
     }
 
-    /// The last site of a promise (or generator) type written within `range`.
+    /// The last site of a promise (or generator) type written within `range`, or in the body of an
+    /// alias named there (`const make: Make = …`, `() => MaybePromise<T>`).
     fn last_promise_site_in(&self, range: Span) -> Option<Span> {
-        let ids = self.fn_sites.by_file.get(&range.file)?;
-        (ids.iter().map(|&i| self.fn_sites.sites[i]))
-            .filter(|(s, g)| s.lo >= range.lo && s.hi <= range.hi && self.takes_rejections(*g))
-            .max_by_key(|(s, _)| s.lo)
-            .map(|(s, _)| s)
+        let within = self.sites_within(range, 0);
+        (within.into_iter().rev()).find(|s| self.is_site_of(*s, |t| self.takes_rejections(t)))
     }
 
     /// Where the type of the declaration named at `name` is written.

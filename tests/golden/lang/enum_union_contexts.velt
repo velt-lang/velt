@@ -1,0 +1,90 @@
+// A union of an enum and its own type in fields, functions, generators, records and casts (#5739).
+// check: no leaks
+enum Kind {
+  Text = "text",
+  Num = "num",
+}
+
+enum Lv {
+  Lo = 1,
+  Hi = 2,
+}
+
+const sw = (s: string): string => {
+  switch (s as Kind) {
+    case Kind.Text:
+      return "T";
+    case Kind.Num:
+      return "N";
+    default:
+      return "?" + s;
+  }
+};
+const nw = (n: number): string => {
+  switch (n as Lv) {
+    case Lv.Lo:
+      return "L";
+    case Lv.Hi:
+      return "H";
+    default:
+      return "?" + n;
+  }
+};
+console.log(sw("text"), sw("num"), sw("zzz"), nw(1), nw(2), nw(7), nw(1.5), nw(NaN));
+const get = (): string => "zzz";
+const gn = (): number => 9;
+console.log(
+  (get() as Kind) === Kind.Text,
+  Kind.Num !== (get() as Kind),
+  (gn() as Lv) === Lv.Hi,
+  Lv.Lo != (gn() as Lv),
+);
+const ks: Kind[] = [Kind.Text, Kind.Num];
+console.log(ks.includes(get() as Kind), ks.includes("num" as Kind), ks.indexOf(get() as Kind));
+const m = new Map<Kind, number>([[Kind.Text, 1]]);
+const s: string = "text";
+console.log(m.get(s as Kind), m.has("q" as string as Kind), new Set(ks).has(s as Kind));
+const k: Kind = s as Kind;
+const l: Lv = (1 + 1) as Lv;
+console.log(k, l, k === Kind.Text, l === Lv.Hi);
+const lv = Lv.Hi;
+console.log(lv > Lv.Lo, lv + 1, lv * 2 - 1, Lv.Lo | Lv.Hi, (lv as number) / 4, lv < 5, 3 > lv);
+const f = async (x: Kind | string): Promise<boolean> => {
+  await null;
+  return x === Kind.Text;
+};
+console.log(await f("text"), await f(Kind.Num));
+
+class Tok {
+  kind: Kind | string = "num";
+  n?: Lv | number;
+  is(k: Kind): boolean {
+    return this.kind === k;
+  }
+  set(k: Kind | string): this {
+    this.kind = k;
+    return this;
+  }
+}
+
+const t = new Tok();
+console.log(t.is(Kind.Num), t.set(Kind.Text).is(Kind.Text), t.kind.length, t.n === Lv.Lo);
+t.n = 1;
+console.log(t.n === Lv.Lo, t.n + Lv.Hi);
+const g = function* (): Generator<Kind | string> {
+  yield "text";
+  yield Kind.Num;
+};
+for (const x of g()) {
+  console.log(x === Kind.Text, x.toUpperCase(), typeof x);
+}
+const o: Record<Kind | string, number> = { text: 1 };
+o[Kind.Num] = 2;
+console.log(o[Kind.Text], o["num"], Object.keys(o).join());
+const p: (Kind | string)[] = [Kind.Text, "a"];
+const [h, ...rest] = p;
+console.log(h === "text", rest[0] === Kind.Text, p.sort().join(), [...p, Kind.Num].join("|"));
+const pick = (b: boolean) => (b ? Kind.Text : "other");
+console.log(pick(true) === Kind.Text, pick(false).length);
+const nl = (b: boolean): Kind | string | undefined => (b ? "num" : undefined);
+console.log(nl(true) === Kind.Num, nl(false) === Kind.Num, nl(true) ?? "x");

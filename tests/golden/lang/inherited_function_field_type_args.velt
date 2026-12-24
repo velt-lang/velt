@@ -1,0 +1,99 @@
+// check: no leaks
+// A function in a field initializer of a generic class, called through a subclass: it runs with
+// the type arguments of the class declaring the field, whatever parameters the subclass has.
+class Base<T> {
+  same = (x: T): T => x;
+  show = (x: T): string => typeof x + " " + String(x);
+  ops: { eq: (a: T, b: T) => boolean } = { eq: (a: T, b: T): boolean => a === b };
+  steps: ((x: T) => T)[] = [
+    (x: T): T => x,
+    (x: T): T => {
+      const inner = (y: T): T => y;
+      return inner(x);
+    },
+  ];
+  later = async (x: T): Promise<T> => x;
+  twice = function* (x: T): Generator<T> {
+    yield x;
+    yield x;
+  };
+}
+
+class Fixed extends Base<string> {}
+
+class Swapped<A, B> extends Base<B> {
+  own = (a: A, b: B): string => typeof a + " " + typeof b;
+}
+
+class Lower extends Swapped<number, string> {
+  constructor() {
+    super();
+  }
+}
+
+class Lowest<Q> extends Lower {
+  queue: Q[] = [];
+  add = (q: Q): number => count(double(q));
+}
+
+function double<X>(x: X): X[] {
+  return [x, x];
+}
+
+function count<X>(xs: X[]): number {
+  return xs.length;
+}
+
+class NamedError<T> extends Error {
+  name = ((s: string): string => s + "Error")("Named");
+  format = (x: T): string => "<" + String(x) + ">";
+}
+
+class TextError extends NamedError<string> {}
+
+class PairError<K, V> extends NamedError<V> {}
+
+const text = "a text that is long enough for the heap ";
+
+async function main(): Promise<void> {
+  const f = new Fixed();
+  console.log(f.same(text + 1), f.show(text + 2));
+  console.log(f.ops.eq(text + 3, text + 3), f.ops.eq("a", "b"));
+  console.log(f.steps.map((s) => s(text + 4)).join("|"));
+  console.log(await f.later(text + 5));
+  for (const x of f.twice(text + 6)) {
+    console.log(x);
+  }
+
+  const s = new Swapped<number, string>();
+  console.log(s.show(text + 7), s.own(1, "b"), s.steps[1](text + 8));
+  const n = new Swapped<string, number>();
+  console.log(n.show(9), n.own("a", 1), n.same(10), n.ops.eq(1, 1));
+
+  const l = new Lower();
+  console.log(l.show(text + 11), l.own(1, "b"));
+  const q = new Lowest<boolean>();
+  console.log(q.show(text + 12), q.own(1, "b"), q.add(true), q.queue.length);
+  const kept = q.same;
+  q.same = l.same;
+  console.log(q.same(text + 13), kept(text + 14));
+
+  const as: Base<string> = q;
+  console.log(as.show(text + 15));
+  try {
+    throw new TextError("one");
+  } catch (e) {
+    if (e instanceof TextError) {
+      console.log(e.name, e.message, e.format(text + 16));
+    }
+  }
+  try {
+    throw new PairError<number, string>("two");
+  } catch (e) {
+    if (e instanceof PairError) {
+      console.log(e.name, e.message);
+    }
+  }
+}
+
+main();

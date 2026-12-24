@@ -36,23 +36,25 @@ import {
   RECORD_VALUES,
 } from "velt/lang/hooks/keys";
 import { anyEntriesProxy } from "velt/lang/hooks/proxy";
-import { proxyToJSON } from "velt/lang/hooks/proxy_json";
+import { proxyJsonKeys, proxyToJSON } from "velt/lang/hooks/proxy_json";
 import { deleteOrThrow } from "velt/lang/hooks/proxy_delete";
-import { recordViewIs, recordViewProxy } from "velt/lang/intrinsics";
+import { recordViewIs, recordViewProxy, share } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
 import type { Owned } from "velt/lang/intrinsics/modes";
 import { RecordDescriptor } from "velt/lang/record/reflect";
 
 extend<V> Record<string, V> {
   /**
    * The keys `JSON.stringify` writes for this view, in the order its source lists them: of a
-   * proxy, after Node's read of a `toJSON`, what its traps give. A trap's error leaves these
-   * methods: the writers keep it (velt/encoding/json/generate/entries).
+   * proxy, after Node's read of a `toJSON`, those of the key list of `JSON.stringify(value, keys)`,
+   * else what its traps give. A trap's error leaves these methods: the writers keep it
+   * (velt/encoding/json/generate/entries).
    */
   [RECORD_JSON_KEYS](): string[] {
     const o: any = this;
     if (o instanceof Proxy) {
       proxyToJSON(o, this);
-      return o[PROXY_KEYS]();
+      return proxyJsonKeys(o);
     }
     return Object.keys(o);
   }
@@ -247,6 +249,31 @@ export function recordSetKeyProxyOrThrow<V>(
     }
   }
   r[RECORD_SET_KEYED](k, v);
+}
+
+/**
+ * `r[k] = v` in a program whose `set` trap may refuse it (velt_vir `record_routed.rs`). The test for
+ * a view is here, and what a view does out of line, so that the write adds little to the function
+ * it is in, which stays small enough to be inlined.
+ */
+export function recordSetRefusable<V>(r: Record<string, V>, k: string, v: Owned<V>): void {
+  if (recordViewIs(r)) {
+    viewSetRefusable(share(r), k, v);
+  } else {
+    r[RECORD_SET](k, v);
+  }
+}
+
+@cold
+function viewSetRefusable<V>(r: Record<string, V>, k: string, v: Owned<V>): void {
+  if (recordViewProxy(r)) {
+    const o: any = r;
+    if (o instanceof Proxy && !o[PROXY_SET](k, v, o)) {
+      throw new TypeError(setRefused(k));
+    }
+    return;
+  }
+  r[RECORD_SET](k, v);
 }
 
 /** `delete r[k]` with a `string | symbol` key. */

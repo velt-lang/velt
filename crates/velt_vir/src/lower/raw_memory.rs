@@ -40,7 +40,7 @@ impl FnLower<'_, '_> {
     /// `atomicAddress(a)`: the address of the word of `a` (sema checked that it cannot move), as
     /// a value of type `ty` (`usize`).
     pub(super) fn atomic_address(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
-        let (p, _, _) = self.atomic_word(a);
+        let (p, _, _) = self.atomic_word(a, &[]);
         let t = self.vty(ty);
         self.rvalue_temp(t, Rvalue::Cast(p, t))
     }
@@ -241,9 +241,7 @@ impl FnLower<'_, '_> {
     /// it calls the future's own poll or drop function, as the runtime function it replaces
     /// did.
     fn header_call(&mut self, callee: Callee, args: Vec<Operand>, dest: Option<Place>) {
-        let before = self.cx.facts.read_indirect;
-        self.call(callee, args, dest, false);
-        self.cx.facts.read_indirect = before;
+        self.call_known(callee, args, dest, false);
     }
 }
 

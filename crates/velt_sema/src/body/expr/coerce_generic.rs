@@ -25,8 +25,9 @@ impl FnCx<'_, '_> {
                 .is_some_and(|b| elem(self.cx, b) == want)
     }
 
-    /// `Promise<A, E>` where `Promise<B, E>` is expected and `B` is `unknown` / `any`, a union
-    /// holding every value of `A` (`Promise<number>` as `Promise<number | string>`, #4011), or
+    /// `Promise<A, E>` where `Promise<B, E>` is expected and `B` is `unknown` / `any`, a type every
+    /// value of `A` converts to (`Promise<number>` as `Promise<number | string>`, #4011;
+    /// `Promise<Dog>` as `Promise<Animal>` or of an interface `Dog` implements, #5885), or
     /// `void` for an `A` that is `undefined` (TypeScript relates them; issue #1185):
     /// `p.then((v): B => v)` (or `p.then(() => {})` for `void`), a promise settling with the
     /// same value as `B` once `p` does, and rejecting as `p` does.
@@ -45,10 +46,11 @@ impl FnCx<'_, '_> {
             Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
         );
         let to_void = b == self.cx.ty.unit && a == self.cx.ty.undefined();
-        let union = !dynamic && !to_void && a != b && self.value_widens(a, b, 0);
+        let converts = !dynamic && !to_void && a != b && !self.cx.ty.is_bottom(a);
+        let converts = converts && (self.value_widens(a, b, 0) || self.converts_to(a, b));
         // The `then` call keeps the rejections; its result widens to `f` when `f` allows them.
         let widens = e == f || self.cx.error_outside(Some(f), Some(e)).is_none();
-        if a == b || !widens || !(dynamic || to_void || union) || self.cx.ty.is_bottom(a) {
+        if a == b || !widens || !(dynamic || to_void || converts) || self.cx.ty.is_bottom(a) {
             return Err(h);
         }
         // The `then` call converts nothing of its own; guard against meeting this again.

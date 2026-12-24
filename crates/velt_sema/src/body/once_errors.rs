@@ -10,7 +10,8 @@ use velt_common::{Diagnostic, Span};
 use super::recheck::Mark;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo};
-use crate::hir::DefId;
+use crate::hir::{DefId, TyId};
+use velt_syntax::ast;
 
 /// Module constant or static field `d`, whose check reported the diagnostics from `from` on, is
 /// checked.
@@ -51,6 +52,24 @@ pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
         .map(|e| e.span)
         .collect();
     keep(cx, d, from, &spans);
+}
+
+/// The type initializer `e` of field `f` of class `d` is checked to have, as a `let`'s (a
+/// `readonly` one's as a `const`'s): for a field without a written type
+/// (`crate::field_inference`).
+pub(crate) fn field_init_type(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::Expr) -> TyId {
+    let Some(a) = cx.adt(d) else {
+        return cx.ty.error;
+    };
+    let (module, names) = (a.module, a.generics.names.clone());
+    let qual = format!("{}.{}", a.qual_name, f.name.name);
+    let saved = std::mem::replace(&mut cx.display_params, names.clone());
+    let mut fcx = super::driver::detached(cx, module, &names);
+    fcx.owner = Some(d);
+    fcx.fn_name = qual;
+    let ty = fcx.field_init(d, f.name.span, e, None).ty;
+    cx.display_params = saved;
+    ty
 }
 
 /// Keeps the diagnostics from `from` on that are about a place in `spans`: the others belong to

@@ -200,8 +200,10 @@ function* range(n: i64): Generator<i64> {
   the inner iterator; over a generator (a call or a `Generator` value) the loop closes it in a
   `finally` that returns when a `return` in the inner generator's `finally` ended that close,
   so `return(v)` through `any` gives `undefined` there, as JavaScript does (sync and async).
-  Only `return(v)` through `any` can see it, so a program that calls no `return` through `any`
-  keeps the plain loop (sema `delegate_close.rs`).
+  That close also reaches a generator that others hold (`yield* held`), through every generator
+  in between; one that is only dropped leaves `held` as it is, so it goes on where it was. A
+  program that calls no `return` through `any` and has no `yield*` of a generator value keeps
+  the plain loop (sema `delegate_close.rs`).
 - **Widening.** A generator that throws `E` is accepted where a generator that throws a wider
   `F` is expected, as TypeScript allows: the compiler passes its values through a generator of
   the wider type (`generatorWiden` in `std/prelude/iter.velt`), as it widens a promise. An
@@ -292,8 +294,10 @@ async function main() {
   `[Symbol.asyncIterator]()` it is section 2's protocol loop with `await <it>.next()` and, on
   early exit, `await <it>.return()`. Over a direct async generator call it is the embedded loop
   below. Over a sync source (an array, an iterable, a generator) it is `for...of` with each
-  value awaited when the element type is a promise; an array of promises is consumed (its
-  promises move out). A sync `for...of` over an async iterable says to use `for await`.
+  value awaited, a promise or not; an array of promises is consumed (its promises move out).
+  JavaScript waits for an async iterator over the sync one, so other code gets two turns before
+  each round and at the end (the second after a promise settled), and where the loop is left early
+  one, or two for a generator (`FnCx::turns`). A turn costs a test where nothing else is queued. A sync `for...of` over an async iterable says to use `for await`.
 - `yield* src` in an async generator is `for await (const v of src) yield v;`: async
   iterables, and sync ones as in JavaScript.
 - `yield p` with `p: Promise<T, E2>` is `yield (await p)`, as in JavaScript (`expr/tasks.rs`
@@ -626,8 +630,8 @@ and what to write.
   itself. `finally` blocks of an async generator may `await` when it is closed with `return()`;
   an async generator dropped without `return()` cancels such cleanup instead of running it
   (JavaScript never runs it at all).
-- `for await` over a sync source awaits only promise elements; it adds no suspension per
-  element, so a loop over plain values does not yield to other work as JavaScript's would.
+- `for await` over an `Iterable<T>` that is left early gives other code one turn, also where the
+  iterable is a generator (JavaScript: two): which it is isn't known there.
 - Leaving a loop over a std source does not close the source (Node's stream iterators destroy
   the stream).
 - Destructuring an iterable that has fewer values than the pattern panics like a short array

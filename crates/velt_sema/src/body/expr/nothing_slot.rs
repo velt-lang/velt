@@ -53,6 +53,15 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// [`Self::may_hold_nothing`], or a union with a member that may, in a program that may have such
+    /// values.
+    pub(super) fn parts_may_hold_nothing(&mut self, t: TyId) -> bool {
+        self.may_hold_nothing(t)
+            || self.uses_proxy()
+                && (self.cx.union_members(t))
+                    .is_some_and(|ms| ms.into_iter().any(|m| self.may_hold_nothing(m)))
+    }
+
     /// `null as T`, `undefined as T`: a `T` that may not hold the nothing is `null!` at `T`.
     /// `null as any` stays the plain cast, and what converts it later may put it in a slot.
     pub(super) fn nothing_cast(
@@ -85,7 +94,7 @@ impl FnCx<'_, '_> {
             return target;
         }
         // An arm whose own type has a nothing (`(c && m.get(k)) as T`) keeps it too.
-        let own = self.nothings_of_arms(e);
+        let own = self.nothings_of_arms(e, e);
         let Some(n) = lit.map_or(own, |n| Some(own.map_or(n, |o| n.join(o)))) else {
             return target;
         };
@@ -107,16 +116,68 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The type of `part`, an operand or arm of `e` (a ternary, `??`, `||` or `&&`, nested or
+    /// not), with what holds where it is evaluated: `n.v` of `n && n.v` (#6054).
+    pub(super) fn type_within(&mut self, e: &ast::Expr, part: &ast::Expr) -> Option<TyId> {
+        self.operand_type(e, part, false)
+    }
+
+    /// [`Self::type_within`] of `e`, which is itself an operand that is `tested` or not: one that
+    /// is reads as it is declared (`FnCx::test_operand`).
+    fn operand_type(&mut self, e: &ast::Expr, part: &ast::Expr, tested: bool) -> Option<TyId> {
+        use ast::{BinaryOp as B, ExprKind as E};
+        let holds = |x: &ast::Expr| {
+            x.span.file == part.span.file && x.span.lo <= part.span.lo && part.span.hi <= x.span.hi
+        };
+        match &e.kind {
+            _ if e.span == part.span => self.leaf_type(part, tested),
+            E::Paren(x) => self.operand_type(x, part, tested),
+            E::Binary {
+                op: op @ (B::And | B::Or | B::Nullish),
+                lhs,
+                rhs,
+            } => {
+                if holds(lhs) {
+                    return self.operand_type(lhs, part, true);
+                }
+                let (when_true, when_false) = self.narrowing(lhs);
+                let facts = match op {
+                    B::And => when_true,
+                    B::Or => when_false,
+                    _ => vec![],
+                };
+                self.scoped(&facts, |s| s.operand_type(rhs, part, tested))
+            }
+            E::Cond { cond, then, els } => {
+                let (when_true, when_false) = self.narrowing(cond);
+                match holds(then) {
+                    true => self.scoped(&when_true, |s| s.operand_type(then, part, tested)),
+                    false => self.scoped(&when_false, |s| s.operand_type(els, part, tested)),
+                }
+            }
+            _ => self.leaf_type(part, tested),
+        }
+    }
+
+    fn leaf_type(&mut self, part: &ast::Expr, tested: bool) -> Option<TyId> {
+        if !tested {
+            return self.remembered_type(part);
+        }
+        // Remembered apart from a read of the same place that is not tested.
+        let never = self.cx.ty.never;
+        self.remembered_trial(part, never, |s| s.test_operand(part, None, Want::Borrow).ty)
+    }
+
     /// The nothings the types of `e`'s arms have, for a ternary, `??`, `||` or `&&` (whose left
     /// side is its value only when falsy).
-    fn nothings_of_arms(&mut self, e: &ast::Expr) -> Option<Nothing> {
+    fn nothings_of_arms(&mut self, whole: &ast::Expr, e: &ast::Expr) -> Option<Nothing> {
         let (a, b) = match &e.kind {
-            ast::ExprKind::Paren(x) => return self.nothings_of_arms(x),
+            ast::ExprKind::Paren(x) => return self.nothings_of_arms(whole, x),
             ast::ExprKind::Binary {
                 op: ast::BinaryOp::Nullish | ast::BinaryOp::Or,
                 rhs,
                 ..
-            } => return self.nothings_of_arm(rhs),
+            } => return self.nothings_of_arm(whole, rhs),
             ast::ExprKind::Binary {
                 op: ast::BinaryOp::And,
                 lhs,
@@ -125,22 +186,25 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Cond { then, els, .. } => (then, els),
             _ => return None,
         };
-        match (self.nothings_of_arm(a), self.nothings_of_arm(b)) {
+        match (
+            self.nothings_of_arm(whole, a),
+            self.nothings_of_arm(whole, b),
+        ) {
             (Some(a), Some(b)) => Some(a.join(b)),
             (a, b) => a.or(b),
         }
     }
 
-    fn nothings_of_arm(&mut self, e: &ast::Expr) -> Option<Nothing> {
+    fn nothings_of_arm(&mut self, whole: &ast::Expr, e: &ast::Expr) -> Option<Nothing> {
         use ast::{BinaryOp as B, ExprKind as E};
         match &super::object_builtins::strip_parens(e).kind {
             E::Cond { .. }
             | E::Binary {
                 op: B::Nullish | B::Or | B::And,
                 ..
-            } => self.nothings_of_arms(e),
+            } => self.nothings_of_arms(whole, e),
             _ => {
-                let t = self.remembered_type(e)?;
+                let t = self.type_within(whole, e)?;
                 self.cx.ty.nothing_of(t)
             }
         }
@@ -157,7 +221,7 @@ impl FnCx<'_, '_> {
             if self.cx.dynamic(hint).is_some() || self.cx.ty.has_error(hint) {
                 return target;
             }
-            let Some(t) = self.remembered_type(x) else {
+            let Some(t) = self.type_within(e, x) else {
                 continue;
             };
             // `"a" | ""` as the `string` it is.
@@ -186,7 +250,7 @@ impl FnCx<'_, '_> {
         value_arms(e, &mut arms);
         let mut found: Option<(DefId, TyId)> = None;
         for arm in arms {
-            let Some(t) = self.remembered_type(arm) else {
+            let Some(t) = self.type_within(e, arm) else {
                 continue;
             };
             let t = self.cx.ty.core(t).unwrap_or(t);
@@ -217,6 +281,7 @@ impl FnCx<'_, '_> {
         f: impl FnOnce(&mut Self, hir::Expr) -> hir::Expr,
     ) -> hir::Expr {
         self.chain_nothing = self.undefined_fits(exp, span);
+        self.index_reads.chain = self.takes_undefined(exp, span);
         self.optional_chain(object, span, f)
     }
 
@@ -251,9 +316,6 @@ impl FnCx<'_, '_> {
         e: &ast::Expr,
         check: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        if !self.uses_proxy() {
-            return check(self);
-        }
         // The chains the value may come from (`x ?? a?.v`, `c ? a?.v : 1`) take it too.
         let mark = self.flow_spans.len();
         flow_leaves(e, &mut self.flow_spans);
@@ -288,16 +350,15 @@ impl FnCx<'_, '_> {
     /// Only a program that has loaded `Proxy` can hold a view; any other keeps the chain's own
     /// type, and its code, everywhere.
     pub(super) fn undefined_fits(&self, exp: Option<TyId>, span: Span) -> bool {
-        if !self.uses_proxy() {
-            return false;
-        }
+        self.uses_proxy() && self.takes_undefined(exp, span)
+    }
+
+    /// [`undefined_fits`](Self::undefined_fits) in any program.
+    pub(super) fn takes_undefined(&self, exp: Option<TyId>, span: Span) -> bool {
         self.test_span == Some(span)
             || self.chain_span == Some(span)
             || self.flow_spans.contains(&span)
-            || exp.is_some_and(|t| {
-                self.cx.dynamic(t).is_some()
-                    || self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
-            })
+            || exp.is_some_and(|t| self.takes_nothing(t))
     }
 
     /// `s?.rest` (`f` makes `rest`) of an `s` whose type has no nothing but may hold a view of

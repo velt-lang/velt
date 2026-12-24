@@ -48,6 +48,7 @@ mod tests {
             generic: true,
             record: false,
             assign,
+            callees: vec![],
         }
     }
 

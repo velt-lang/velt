@@ -695,7 +695,7 @@ impl FnLower<'_, '_> {
                 self.any_set_refuse(v, super::any_set::ST_FROZEN);
                 self.switch_to(absent);
             }
-            self.any_set_refuse(v, super::any_set::ST_MISSING);
+            self.any_set_refuse(v, super::any_set::ST_FROZEN_ADD);
             self.switch_to(no);
         }
         if !self.cx.hir.source_members().is_empty() {
