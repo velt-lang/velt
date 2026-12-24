@@ -9,6 +9,7 @@
 
 use velt_common::{Diagnostic, Span};
 
+use crate::body::expr::converted_results::ConvertedResult;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, ThisSig};
 use crate::hir::{
@@ -36,7 +37,13 @@ pub(super) fn field_getter_converted(
     if let Some(Def::Fn(f)) = &mut cx.defs[def.0 as usize] {
         f.ret = want;
     }
-    cx.converted_results.push((def, unless));
+    // The entry gives the field itself, so it stands for the method too.
+    cx.converted_results.push(ConvertedResult {
+        entry: def,
+        method: def,
+        site: None,
+        unless,
+    });
     def
 }
 

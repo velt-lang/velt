@@ -639,6 +639,21 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                 && f.private_to.is_none()
                 && is_param_property(cx, d, f.span)
             {
+                // JavaScript defines the field first, without a value: an error's `message` is
+                // then one of its keys, as with an initializer (velt_vir `error_keys.rs`).
+                if error_class && f.name == "message" {
+                    redefined.push(crate::defs::Redefined {
+                        field: i,
+                        at: start,
+                        name: f.name.clone(),
+                        init: Some(crate::hir::Expr {
+                            kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Str(String::new())),
+                            ty: f.ty,
+                            span: f.span,
+                        }),
+                        throws: vec![],
+                    });
+                }
                 continue;
             }
             let base_ty = cx.display(g.declared);

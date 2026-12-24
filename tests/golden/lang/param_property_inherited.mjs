@@ -56,3 +56,30 @@ const m = new M([
     "q"
 ]);
 console.log(m.size(), m.items);
+class Own extends Error {
+    message;
+    code;
+    constructor(message, code = 1){
+        super("base"), this.message = message, this.code = code;
+    }
+}
+const own = new Own("own");
+console.log(own.message, own.code, String(own), own instanceof Error);
+class YY extends Own {
+    constructor(){
+        super("y");
+    }
+    get shown() {
+        return this.message + this.code;
+    }
+}
+console.log(new YY().shown, new YY().message);
+let caught = "";
+try {
+    throw new Own("thrown");
+} catch (e) {
+    if (e instanceof Own) {
+        caught = e.message;
+    }
+}
+console.log(caught);
