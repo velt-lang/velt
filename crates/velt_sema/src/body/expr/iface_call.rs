@@ -149,6 +149,11 @@ impl FnCx<'_, '_> {
             constraints.resize(n + 1, None);
             constraints.extend(s.method.generics.constraints.iter().copied());
         }
+        let mut consts = vec![];
+        if !s.method.generics.consts.is_empty() {
+            consts.resize(n + 1, false);
+            consts.extend(&s.method.generics.consts);
+        }
         let c = Callable {
             what: match s.method.name == crate::generic_fns::CALL {
                 // A generic function value's call (`crate::generic_fns`).
@@ -165,6 +170,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: s.rest,
             defaults: vec![],
+            consts,
         };
         if rest_form.is_some() && self.spreads_deferred_form(args) {
             return self.error_expr(span);

@@ -319,6 +319,7 @@ impl FnCx<'_, '_> {
             js_api,
             rest,
             defaults: f.generics.defaults.clone(),
+            consts: f.generics.consts.clone(),
         };
         if async_call {
             c.ret = self.async_call_ret(d, c.ret);
@@ -655,6 +656,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest,
             defaults: vec![],
+            consts: vec![],
         };
         let noted = self.note_value_args(&f, args);
         self.guard_async_defaults = closure.is_some_and(|d| self.async_fn(d));

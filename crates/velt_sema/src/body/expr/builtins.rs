@@ -466,6 +466,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: false,
             defaults: vec![],
+            consts: vec![],
         };
         let ck = self.check_call(&c, vec![None; n], args, self.hint(exp), span);
         let kind = H::Variant {

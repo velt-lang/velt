@@ -438,7 +438,7 @@ impl FnCx<'_, '_> {
         let outer = std::mem::replace(&mut self.in_as_const, true);
         let exp = match exp {
             // Being inferred by a call.
-            Some(t) if t == self.cx.ty.error => self.as_const_tuple_ty(e).or(exp),
+            Some(t) if self.being_inferred(t) => self.as_const_tuple_ty(e).or(exp),
             Some(t) => Some(t),
             None => (self.as_const_array_ty(e))
                 .or_else(|| self.as_const_tuple_ty(e))
@@ -447,6 +447,13 @@ impl FnCx<'_, '_> {
         let h = self.expr(e, exp, want);
         self.in_as_const = outer;
         h
+    }
+
+    /// Is the expected type `t` one a call infers, alone or among others (`K | false`)?
+    fn being_inferred(&mut self, t: TyId) -> bool {
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        let error = self.cx.ty.error;
+        t == error || (self.cx.union_members(t)).is_some_and(|ms| ms.contains(&error))
     }
 
     /// `[number, { id: number }]` for `[1, { id: 7 }] as const` (TypeScript's `readonly [1, {

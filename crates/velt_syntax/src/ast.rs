@@ -140,6 +140,8 @@ pub struct ImportName {
 #[derive(Clone, Debug)]
 pub struct GenericParam {
     pub name: Ident,
+    /// `const T`: the literals a call passes for `T` are typed as written with `as const`.
+    pub constant: bool,
     /// `T extends A & B`
     pub bounds: Vec<TypeExpr>,
     /// `T = Default` (used where a call, `new` or type annotation leaves `T` out).

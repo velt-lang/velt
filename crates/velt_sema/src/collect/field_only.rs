@@ -48,6 +48,7 @@ pub(super) fn declare(cx: &mut Ctx, from: u32) {
                 bounds: vec![],
                 defaults: vec![],
                 constraints: vec![],
+                consts: vec![],
             },
             fields: vec![],
             own_fields_start: 0,

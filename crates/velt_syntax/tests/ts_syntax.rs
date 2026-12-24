@@ -754,3 +754,15 @@ fn object_literal_methods_take_this() {
         "a written parameter named `this` is no method's `this`"
     );
 }
+
+#[test]
+fn const_type_parameters_are_marked() {
+    let m = parse_ok("function f<const K extends string[], T, const U = T>(k: K): void {}");
+    let ItemKind::Function(f) = &m.items[0].kind else {
+        panic!()
+    };
+    let marked: Vec<(&str, bool)> = (f.sig.generics.iter())
+        .map(|g| (g.name.name.as_str(), g.constant))
+        .collect();
+    assert_eq!(marked, [("K", true), ("T", false), ("U", true)]);
+}

@@ -204,10 +204,9 @@ impl<'a> Printer<'a> {
         let docs = generics
             .iter()
             .map(|g| {
-                // `<const T>` (the AST does not keep the `const`).
-                let name = match crate::source::word_before(self.src, g.name.span.lo) {
-                    Some("const") => format!("const {}", g.name.name),
-                    _ => g.name.name.clone(),
+                let name = match g.constant {
+                    true => format!("const {}", g.name.name),
+                    false => g.name.name.clone(),
                 };
                 let head = if g.bounds.is_empty() {
                     text(name)
