@@ -194,7 +194,7 @@ pub(crate) fn print(program: &Program, target: &dyn Target, i: Item, names: &dyn
         Item::Func(f) => {
             let f = &program.funcs[f.0];
             let vars = var_names(f, target);
-            target.function(f, &names.item(i), &vars, names)
+            target.function(f, &names.item(i), &vars, names, &program.atomic)
         }
     }
 }
