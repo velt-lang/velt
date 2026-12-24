@@ -8,6 +8,7 @@ mod call;
 mod constant;
 mod discard;
 mod expr;
+mod leave;
 mod loops;
 mod math;
 mod ops;
@@ -92,6 +93,7 @@ enum Slot {
 }
 
 /// What a `break` or `continue` may leave.
+#[derive(Default)]
 struct Target {
     label: Option<String>,
     is_loop: bool,
@@ -99,6 +101,11 @@ struct Target {
     broken: bool,
     /// The loop whose turns are the runs ([`split`]).
     split: bool,
+    /// What says from inside another loop or `switch` that it is left, or goes on ([`leave`]).
+    leaves: Option<VarId>,
+    goes_on: Option<VarId>,
+    /// What stands behind it then, of those for a target around it.
+    behind: Vec<leave::Behind>,
 }
 
 /// The function being checked.
