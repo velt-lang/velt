@@ -11,6 +11,7 @@ import { FolderStore } from "./folder_store";
 import { registryRoot } from "./layout";
 import { answerNative, NativeId } from "./native";
 import { NoCachePurge } from "./no_cache_purge";
+import { ProjectRoots } from "./project_roots";
 import { RegistryServer } from "./registry_server";
 
 /** How long a client may take for the next part of its request, in milliseconds. */
@@ -56,7 +57,13 @@ export function registryHandler(
     }
     const store = new FolderStore(root, req.headers.get("authorization"));
     const registry = new Registry(
-      { blobs: store, db: store, purge: new NoCachePurge(), auth: new FolderAuth(root) },
+      {
+        blobs: store,
+        db: store,
+        purge: new NoCachePurge(),
+        auth: new FolderAuth(root),
+        reserved: new ProjectRoots(root),
+      },
       limits,
     );
     return await registry.handle(req);

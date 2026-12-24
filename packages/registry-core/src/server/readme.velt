@@ -7,7 +7,6 @@
 
 import { sha256 } from "velt/crypto";
 import { EncodingError, hexEncode, utf8Decode } from "velt/encoding";
-import { isValidPackageName } from "../names";
 import { Version } from "../semver/version";
 import { PackageChange } from "../stores/package_change";
 import { PackageRecord } from "../stores/package_record";
@@ -19,6 +18,7 @@ import { Caller } from "./caller";
 import { commitChange, indexPaths } from "./commit";
 import { Refusal } from "./refusal";
 import { RegistryLimits } from "./registry_limits";
+import { isRegistryName } from "./registry_name";
 import { RegistryStores } from "./registry_stores";
 import { holdRoot, rootRecord } from "./roots";
 import { uploadBody } from "./upload_body";
@@ -63,7 +63,7 @@ export async function putReadme(
   name: string,
   version: string,
 ): Promise<Response> {
-  if (!isValidPackageName(name) || !Version.isValid(version)) {
+  if (!isRegistryName(name) || !Version.isValid(version)) {
     return text(400, "invalid package name or version");
   }
   // Only an owner gets a body read.
@@ -110,7 +110,7 @@ export async function getReadme(
   name: string,
   version: string,
 ): Promise<Response> {
-  if (!isValidPackageName(name) || !Version.isValid(version)) {
+  if (!isRegistryName(name) || !Version.isValid(version)) {
     return text(400, "invalid package name or version");
   }
   const normal = Version.parse(version).toString();
