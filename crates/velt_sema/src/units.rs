@@ -262,6 +262,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // of `VELT_UNITS=2` does after `finish_std` (#3887).
         codec::unit::clear_memos(cx);
     }
+    own_names(cx);
     // The app's bodies see std's modes as declared, as in a whole-program check (`modes`).
     cx.unit_sums.declared_now = cx.units_stage == Stage::App;
     crate::timings::pass("units: app", || {
@@ -288,6 +289,19 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
     if cx.units_stage == Stage::Both {
         cx.thaw_defs();
     }
+}
+
+/// Before the app is checked: a type std names by an alias (`BlobPropertyBag` for `{ type?: string
+/// }`) keeps that name for messages only where the program loads the alias's module. Elsewhere the
+/// program's type is its own, shown as it is written, or by the program's alias of it.
+fn own_names(cx: &mut Ctx) {
+    let loaded = crate::body::lazy_std::first_loaded(cx);
+    let homes = &cx.gen.binding.alias_homes;
+    cx.alias_names.retain(|t, _| {
+        homes
+            .get(t)
+            .is_none_or(|&(m, ..)| loaded.get(m).copied().unwrap_or(true))
+    });
 }
 
 /// [`Summaries::slots`] of std's finished stage.
