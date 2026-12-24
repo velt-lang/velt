@@ -177,6 +177,9 @@ impl FnCx<'_, '_> {
             Some(Item::Def(d)) if d == prelude => {}
             _ => return None,
         }
+        if let Some(h) = self.union_listed(callee, arg, span) {
+            return Some(h);
+        }
         if !keys {
             let h = (self.any_values(&prop.name, arg, span))
                 .or_else(|| self.object_values(callee, &prop.name, arg, span));

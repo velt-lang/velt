@@ -132,7 +132,7 @@ impl FnCx<'_, '_> {
             let f = self.beside_f32s(&before, |s| branch(s, els, &when_false, h));
             self.meet_narrowing(&after);
             // Each is a member of the union expected.
-            apart |= exp.is_some_and(|e| self.members_apart((e, span), (then, t.ty), (els, f.ty)));
+            apart |= exp.is_some_and(|e| self.members_apart(e, t.ty, f.ty));
             (t, f)
         };
         // A declaration's `c ? ("a" as const) : ("b" as const)`, and a `const`'s `c ? "a" :

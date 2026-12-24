@@ -220,11 +220,9 @@ impl FnCx<'_, '_> {
         if let Some(r) = self.hoisted_write(target, w, as_value, span) {
             return Some(r);
         }
-        // `u.f = v` on a union of interfaces (union_write.rs).
-        if let (NestedWrite::Assign(op, value), false) = (&w, as_value) {
-            if let Some(h) = self.union_member_write(*op, target, value, span) {
-                return Some((h, false));
-            }
+        // `u.f = v` on a union (union_write.rs).
+        if let Some(r) = self.union_member_write(w, target, as_value, span) {
+            return Some(r);
         }
         let (depth, object, prop) = self.iface_part_of(target)?;
         let obj = self.expr(object, None, Want::Borrow);
@@ -769,7 +767,7 @@ impl FnCx<'_, '_> {
 
     /// [`Self::assign`] that also gives the assignment's value where it is wanted and the
     /// target allows one (`true`: the expression is that value).
-    fn assign_or_value(
+    pub(super) fn assign_or_value(
         &mut self,
         op: Option<ast::BinaryOp>,
         target: &ast::Expr,
