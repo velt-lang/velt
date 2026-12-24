@@ -167,11 +167,12 @@ runs:
         save-if: "false"
     # The workspace's own crates: rust-cache keeps only the dependencies, so without this every job
     # compiles all of them again, however little changed. Keyed by each crate's sources and flags
-    # in the Actions cache; a failure there is only a miss (SCCACHE_IGNORE_SERVER_IO_ERROR). A merge
-    # queue entry reads and doesn't write: its branch is deleted when it ends and no other can read
-    # what it saved, at 600-900 MiB an entry, which would push out what others can use. So does a
-    # dispatched run, a merge train's. Pushes to
-    # `main` save what every other run reads, and a pull request's later pushes read its own.
+    # in the Actions cache; a failure there is only a miss (SCCACHE_IGNORE_SERVER_IO_ERROR). Only
+    # runs on `main` write, what every other run reads. A merge queue entry, a dispatched run (a
+    # merge train's) and a pull request read: no other branch can read what they save, up to 800 MB
+    # each, and the repository has 10 GB for all its caches. On 2026-12-24 the entries of 25 pull
+    # requests took 9.2 GB, none older than about an hour: they had pushed out `main`'s, the
+    # dependencies of macOS and zig on Windows, and hardly served the pull requests either.
     # sccache only makes the build faster: when it can't be fetched (GitHub's release download
     # answering 504, #2594), the job builds without it instead of failing.
     - uses: mozilla-actions/sccache-action@v0.0.11
@@ -187,7 +188,7 @@ runs:
           echo "SCCACHE_GHA_ENABLED=true"
           echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
           case "$GITHUB_EVENT_NAME" in
-            merge_group | workflow_dispatch) echo "SCCACHE_GHA_RW_MODE=READ_ONLY" ;;
+            merge_group | workflow_dispatch | pull_request) echo "SCCACHE_GHA_RW_MODE=READ_ONLY" ;;
           esac
         } >> "$GITHUB_ENV"
     - uses: actions/cache/restore@v4

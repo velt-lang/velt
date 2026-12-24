@@ -252,7 +252,7 @@ fn a_moved_key_falls_back_to_mains() {
 /// Every run whose jobs pack what clang compiled (clang-objects.sh) must have noted before what
 /// it restored, or it packs nothing and `main`'s entry goes stale: trains, which are dispatched
 /// runs, packed nothing until 2026-12-23. Those runs write nothing to sccache's store, where only
-/// their own branch could read it.
+/// their own branch could read it, and neither do pull requests.
 #[test]
 fn a_queue_entry_and_a_train_note_clangs_objects_and_leave_sccaches_alone() {
     let read = |p: &str| {
@@ -270,8 +270,9 @@ fn a_queue_entry_and_a_train_note_clangs_objects_and_leave_sccaches_alone() {
     let goldens = read(".github/workflows/queue-goldens.yml");
     let pack = goldens.split("clang-objects.sh pack").next().unwrap();
     assert!(pack[pack.len() - 400..].contains(both));
-    assert!(setup
-        .contains("merge_group | workflow_dispatch) echo \"SCCACHE_GHA_RW_MODE=READ_ONLY\" ;;"));
+    assert!(setup.contains(
+        "merge_group | workflow_dispatch | pull_request) echo \"SCCACHE_GHA_RW_MODE=READ_ONLY\" ;;"
+    ));
 }
 
 /// `clang-objects.sh trim`: the objects compiled last stay, up to the limit, and nothing else in
