@@ -64,7 +64,7 @@ impl FnLower<'_, '_> {
         let never = self.cx.intern(TyKind::Never);
         let plain = self.cx.intern(TyKind::Promise(t, never));
         if plain != ty {
-            let imp = self.cx.hir.any_impl.unwrap_or(0);
+            let imp = self.cx.hir.any_impl().unwrap_or(0);
             let table = self.vtable_addr(super::VtableKey::Impl(imp, plain));
             let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), table));
             let (yes, no) = (self.new_block(), self.new_block());
@@ -129,7 +129,7 @@ impl FnLower<'_, '_> {
         {
             return None;
         }
-        let imp = self.cx.hir.any_impl?;
+        let imp = self.cx.hir.any_impl()?;
         // An `any` read where it stays (`for (const p of held)`): its promise is shared out of
         // the box it stays in, with no copy of the box (any_borrowed.rs).
         let borrowed = match &a.kind {
@@ -389,7 +389,7 @@ impl FnLower<'_, '_> {
     fn type_error_reason(&mut self, to: TyId) -> Option<(TyId, TyId)> {
         let e2 = self.cx.promise_error(to)?;
         let (d, te) = self.type_error_def()?;
-        if self.cx.hir.unchecked.contains(&d) {
+        if self.cx.hir.unchecked().contains(&d) {
             return None;
         }
         self.takes_error(e2, te).then_some((te, e2))
