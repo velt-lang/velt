@@ -251,7 +251,8 @@ pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
 pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
-pub use source_module::SourceModule;
+pub(crate) use rounds::FN_SITE_ROUNDS;
+pub use source_module::{SourceModule, WorkerClass};
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
@@ -261,7 +262,6 @@ pub use units::codec::content::{Aside, Contents};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::{init_this_of, rebase_detached_locals};
 
-pub(crate) use rounds::FN_SITE_ROUNDS;
 pub(crate) use whole_check::{check_on_current_thread, check_timed};
 
 mod sema_stack;
