@@ -190,11 +190,6 @@ impl FnCx<'_, '_> {
                 false => ety,
             };
         }
-        let name = match pat.map(|p| &p.kind) {
-            None => None,
-            Some(ast::PatternKind::Ident(n)) => Some(n.name.as_str()),
-            Some(_) => return ety,
-        };
         let classes = match self.cx.any_type().filter(|_| json) {
             Some(any) => vec![any],
             None => self.fault_classes(faults),
@@ -205,7 +200,7 @@ impl FnCx<'_, '_> {
         if typed && self.cx.dynamic(ety).is_some() {
             return ety;
         }
-        if name.is_none_or(|n| !used(blk, n)) {
+        if !reads_caught(pat, blk) {
             return te;
         }
         let taken = (classes.into_iter())
@@ -267,18 +262,13 @@ impl FnCx<'_, '_> {
         srcs: &[ThrowSrc],
         span: Span,
     ) -> TyId {
-        let name = match pat.map(|p| &p.kind) {
-            None => None,
-            Some(ast::PatternKind::Ident(n)) => Some(n.name.as_str()),
-            Some(_) => return ety,
-        };
         if self.cx.error_outside(Some(ety), Some(te)).is_none() {
             return ety;
         }
         let Some(wide) = self.cx.join_errors(Some(ety), Some(te)) else {
             return ety;
         };
-        if name.is_none_or(|n| !used(blk, n)) {
+        if !reads_caught(pat, blk) {
             return wide;
         }
         let key = (blk.span, self.named_local_types(&wrap(blk)), wide);
@@ -718,6 +708,16 @@ pub(super) fn root(e: &hir::Expr) -> Root {
         | H::UnwrapVariant { expr: base, .. }
         | H::Downcast(base) => root(base),
         _ => Root::Other,
+    }
+}
+
+/// Does `catch (<pat>) <blk>` read the error it catches? A destructured one does
+/// (`catch ({ message })`).
+fn reads_caught(pat: Option<&ast::Pattern>, blk: &ast::Block) -> bool {
+    match pat.map(|p| &p.kind) {
+        None => false,
+        Some(ast::PatternKind::Ident(n)) => used(blk, &n.name),
+        Some(_) => true,
     }
 }
 

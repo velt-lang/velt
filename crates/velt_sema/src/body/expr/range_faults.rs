@@ -48,6 +48,7 @@ impl FnCx<'_, '_> {
         let variant = find(fault.variant).expect("ICE: a range fault's variant is a hook");
         if self.cx.hook_fn(variant, h.span).is_some() {
             self.f.range_faults += 1;
+            self.cx.range_faults = true;
         }
     }
 
