@@ -46,15 +46,23 @@ impl FnLower<'_, '_> {
         };
         let v = self.hold_receiver(v, args, false);
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
+        // One that keeps or gives back its object (`return this`) takes it owned.
+        let this = self.sub(recv.ty);
+        let owned = self.cx.fn_def(def).params[0].mode == PassMode::Owned;
+        let own = |lw: &mut Self| match owned {
+            true => lw.share_value(obj.clone(), this),
+            false => obj.clone(),
+        };
         if let Some(value) = args.get(1) {
             let mode = self.cx.fn_def(def).params[1].mode;
             return self.proxy_setter_write(&obj, (name, value, mode), |lw, value| {
-                let pre = std::iter::once(obj.clone()).chain(value.into_iter().map(|v| v.0));
+                let pre = std::iter::once(own(lw)).chain(value.into_iter().map(|v| v.0));
                 lw.call_def(def, targs, pre.collect(), &[])
             });
         }
         self.proxy_getter_read(&obj, (name, ret), |lw| {
-            lw.call_def(def, targs, vec![obj.clone()], &[])
+            let pre = vec![own(lw)];
+            lw.call_def(def, targs, pre, &[])
         })
     }
 
@@ -157,14 +165,18 @@ impl FnLower<'_, '_> {
                 lw.call(Callee::Func(f), vec![u, key, to], None, false);
             },
             |lw| {
+                lw.push_scope(ScopeKind::Block);
                 let v = run(lw);
-                if lw.dead() {
-                    return;
+                if !lw.dead() {
+                    // A result the call only lends (`return this`) is another owner's.
+                    let own = matches!(&v, Operand::Copy(p) if lw.take_temp(&p.clone()));
+                    let v = match own {
+                        true => v,
+                        false => lw.share_value(v, ret),
+                    };
+                    lw.assign(Place::local(out), Rvalue::Use(v));
                 }
-                if let Operand::Copy(p) = &v {
-                    lw.take_temp(&p.clone());
-                }
-                lw.assign(Place::local(out), Rvalue::Use(v));
+                lw.pop_scope();
             },
         );
         Operand::Copy(Place::local(out))

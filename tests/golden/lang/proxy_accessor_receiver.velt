@@ -93,6 +93,24 @@ for (const o of [new Base(), new Derived()]) {
   show("typed set");
 }
 
+// Getters that give back the object itself and a part of it, on an object and on a proxy.
+class Node2 {
+  v = 1;
+  inner: Node2 | null = null;
+  get me(): Node2 {
+    return this;
+  }
+  get next(): Node2 {
+    return this.inner ?? this;
+  }
+}
+const chain = new Node2();
+chain.inner = new Node2();
+chain.inner.v = 2;
+const held = new Proxy(chain as any, traced("n")) as Node2;
+console.log(chain.me.v, chain.me.next.v, chain.next.me.next.me.v, held.me.next.v, held.me === held);
+show("chain");
+
 const target = new Base();
 const onTarget: any = new Proxy(target as any, {
   get(t: any, k: string | symbol): any {
