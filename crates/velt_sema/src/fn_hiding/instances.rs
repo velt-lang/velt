@@ -22,11 +22,18 @@ const WORK_LIMIT: u64 = 1_000_000;
 const OPEN_LIMIT: usize = 64;
 
 /// Where the program's bodies instantiate definitions, the methods they dispatch to among them:
-/// found when first asked for, once for all the questions of one check.
+/// those `record_keys::check_instantiations` found, else found when first asked for, once for all
+/// the questions of one check.
 #[derive(Default)]
-pub(super) struct Sites(Option<Vec<(DefId, Uses)>>);
+pub(crate) struct Sites(Option<Vec<(DefId, Uses)>>);
 
 impl Sites {
+    /// Those `uses` that were found when the program had `defs` definitions: none that were made
+    /// since may be missing.
+    pub(crate) fn found(cx: &Ctx, uses: Vec<(DefId, Uses)>, defs: usize) -> Self {
+        Sites((cx.defs.len() == defs).then_some(uses))
+    }
+
     fn get(&mut self, cx: &mut Ctx) -> &[(DefId, Uses)] {
         self.0.get_or_insert_with(|| {
             let mut uses = crate::inst_sites::collect(cx, false);
@@ -126,6 +133,74 @@ pub(super) fn of(
         }
     }
     out
+}
+
+/// The concrete types the instantiations make of all of `items` together, and those as they are
+/// whose instantiations can't all be followed (their parameters stand for any type then). A type
+/// carried to a function for several items is carried on once, where [`of`] tells them apart.
+/// `true` when one of the latter holds a type parameter's value ([`holds_param`]).
+pub(super) fn of_all(
+    cx: &mut Ctx,
+    sites: &mut Sites,
+    items: &[(TyId, Option<DefId>)],
+) -> (FxHashSet<TyId>, bool) {
+    let uses = sites.get(cx);
+    let units: FxHashSet<DefId> = uses.iter().map(|(d, _)| *d).collect();
+    let param_calls = uses.iter().any(|(_, u)| !u.param_calls.is_empty());
+    // A method such a call may run at types not followed, as in `of`.
+    let lost = |cx: &Ctx, d: DefId| {
+        param_calls
+            && matches!(cx.defs.get(d.0 as usize), Some(Some(Def::Fn(f))) if f.self_ty.is_some())
+    };
+    let mut out: FxHashSet<TyId> = FxHashSet::default();
+    let mut open: FxHashSet<TyId> = FxHashSet::default();
+    let mut needs: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
+    for &(t, within) in items {
+        match within {
+            _ if !has_param(cx, t) => drop(out.insert(t)),
+            Some(g) if units.contains(&g) && !lost(cx, g) => needs.entry(g).or_default().push(t),
+            _ => drop(open.insert(t)),
+        }
+    }
+    let reads = (uses.iter().enumerate()).flat_map(|(i, (_, u))| u.reads().map(move |d| (i, d)));
+    let mut rounds = Rounds::new(uses.len(), reads);
+    let mut work = 0u64;
+    while let Some(i) = rounds.pop() {
+        let (f, u) = &uses[i];
+        let calls = (u.calls.iter().chain(&u.dyn_calls)).map(|(d, a, _)| (*d, &a[..]));
+        let mut grew = false;
+        for (d, args) in calls.chain(u.closures.iter().map(|c| (*c, &[][..]))) {
+            for t in needs.get(&d).cloned().unwrap_or_default() {
+                work += 1;
+                let s = match args {
+                    [] => t,
+                    _ => cx.subst(t, args),
+                };
+                if !has_param(cx, s) {
+                    out.insert(s);
+                } else if !needs.get(f).is_some_and(|n| n.contains(&s)) {
+                    let n = needs.entry(*f).or_default();
+                    // Types the carrying makes ever larger, or a method reached as above.
+                    if n.len() >= 4 * OPEN_LIMIT || lost(cx, *f) {
+                        open.insert(s);
+                    } else {
+                        n.push(s);
+                        grew = true;
+                    }
+                }
+            }
+        }
+        if work > WORK_LIMIT {
+            open.extend(items.iter().map(|(t, _)| *t).filter(|&t| has_param(cx, t)));
+            break;
+        }
+        if grew {
+            rounds.changed(*f);
+        }
+    }
+    let unknown = open.iter().any(|&t| holds_param(cx, t));
+    out.extend(open);
+    (out, unknown)
 }
 
 /// The types that the program's calls and closures give type parameters, those that mention none.

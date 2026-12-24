@@ -70,6 +70,7 @@ mod instances;
 
 use boxed::{boxed_fns, may_hide};
 use follow::{closure_vals, resolve, stays, values, Arg, Calls, Follow, Val};
+pub(crate) use instances::Sites;
 
 /// What checking the bodies found (module docs), in order (`Ctx::fn_hiding`).
 #[derive(Clone, Copy)]
@@ -288,7 +289,7 @@ impl Ctx<'_> {
 }
 
 /// Report the widenings of a type a function was hidden into.
-pub(crate) fn check(cx: &mut Ctx) {
+pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
     let events = std::mem::take(&mut cx.fn_hiding);
     let hides: Vec<Hidden> = (events.iter())
         .filter_map(|e| match *e {
@@ -317,7 +318,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     // a function taking more parameters.
     let derived = |h: &Hidden| matches!(h.unwrap, Unwrap::Derived | Unwrap::Widened);
     let derives = hides.iter().any(derived);
-    let (mut boxed, mut sites) = (None, instances::Sites::default());
+    let mut boxed = None;
     let casts = derives
         && (hides.iter().filter(|h| h.unwrap == Unwrap::Cast)).any(|h| {
             !h.dynamic || {
@@ -463,7 +464,7 @@ struct Matcher {
     insts: Option<Vec<Option<Vec<TyId>>>>,
     widen_insts: Option<Vec<Option<Vec<TyId>>>>,
     boxed: Option<Vec<TyId>>,
-    sites: instances::Sites,
+    sites: Sites,
 }
 
 impl Matcher {
