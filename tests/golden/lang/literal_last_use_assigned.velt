@@ -1,0 +1,160 @@
+// check: no leaks
+// A variable's last use as an element of a literal whose later element calls a closure that
+// assigns the variable (#5271). The literal took the value over without a reference of its own,
+// and the assignment dropped it: the literal then held a value that was given back. Every kind of
+// value that is counted: strings, class instances, arrays, `any`, unions, functions; in array,
+// object and tuple literals, and beside a spread.
+class P {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+type R = { x: any; y: string };
+
+function strings(i: number): string[] {
+  let v = "a long old string kept on the heap " + i;
+  const set = (): string => {
+    v = "another long string on the heap " + i;
+    return "a";
+  };
+  return [v, set()];
+}
+
+function arrays(i: number): number[][] {
+  let v: number[] = [i, i];
+  const set = (): number[] => {
+    v = [9, 9, 9];
+    return [3];
+  };
+  return [v, set()];
+}
+
+function classes(i: number): (P | string)[] {
+  let v: P = new P(i);
+  const set = (): string => {
+    v = new P(9);
+    return "a";
+  };
+  return [v, set()];
+}
+
+function anys(i: number): any[] {
+  let v: any = { k: "a long string in an object " + i };
+  const set = (): any[] => {
+    v = "new";
+    return ["a"];
+  };
+  return [v, ...set()];
+}
+
+function unions(i: number): (P | string)[] {
+  let v: P | string = i > 0 ? new P(i) : "none";
+  const set = (): string => {
+    v = "x";
+    return "a";
+  };
+  return [v, set()];
+}
+
+function functions(i: number): number {
+  const text = "captured by the first function " + i;
+  let v: () => number = () => text.length;
+  const set = (): () => number => {
+    v = () => 0;
+    return () => 1;
+  };
+  const fs = [v, set()];
+  return fs[0]() + fs[1]();
+}
+
+function objects(i: number): R {
+  let v: any = { k: i };
+  const set = (): string => {
+    v = "new";
+    return "a";
+  };
+  return { x: v, y: set() };
+}
+
+function tuples(i: number): [any, string] {
+  let v: any = [i, i];
+  const set = (): string => {
+    v = null;
+    return "a";
+  };
+  return [v, set()];
+}
+
+// Assigned only sometimes, and the variable read again after the literal.
+function again(i: number): string {
+  let v = "a long string that may stay in place " + i;
+  const set = (): string => {
+    if (i % 2 === 0) {
+      v = "a long string that takes its place " + i;
+    }
+    return "a";
+  };
+  const r = [v, set()];
+  return r.join() + "|" + v;
+}
+
+// Converted on its way into the literal, in a literal within the literal, and next to others.
+function converted(i: number): unknown[] {
+  let v: P | null = new P(i);
+  let t: string | null = "a long string on the heap here " + i;
+  let a: number[] | undefined = [i, i];
+  const set = (): string => {
+    v = null;
+    t = null;
+    a = undefined;
+    return "a";
+  };
+  const os: { p: P | null; t: string | null }[] = [
+    { p: v, t },
+    { p: null, t: set() },
+  ];
+  const ds: [unknown, string][] = [[a, set()]];
+  return [os, ds];
+}
+
+function optional(i: number): (P | null)[] {
+  let v: P = new P(i);
+  const set = (): P | null => {
+    v = new P(9);
+    return null;
+  };
+  return [v, set()];
+}
+
+// The closure is async, or the function is a generator.
+async function awaited(i: number): Promise<unknown[]> {
+  let v: number[] | null = [i, i];
+  const set = async (): Promise<string> => {
+    v = null;
+    return "a";
+  };
+  return [v, await set()];
+}
+
+function* yielded(i: number): Generator<string[]> {
+  let v = "a long string a generator holds " + i;
+  const set = (): string => {
+    v = "another long string a generator holds " + i;
+    return "a";
+  };
+  yield [v, set()];
+}
+
+async function main(): Promise<void> {
+  for (let i = 1; i < 4; i++) {
+    console.log(strings(i).join(), JSON.stringify(arrays(i)), JSON.stringify(classes(i)));
+    console.log(JSON.stringify(anys(i)), JSON.stringify(unions(i)), functions(i));
+    console.log(JSON.stringify(objects(i)), JSON.stringify(tuples(i)), again(i));
+    console.log(JSON.stringify(converted(i)), JSON.stringify(optional(i)));
+    console.log(JSON.stringify(await awaited(i)), JSON.stringify([...yielded(i)]));
+  }
+}
+
+await main();
