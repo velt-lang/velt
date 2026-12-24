@@ -7,7 +7,7 @@
 //!
 //! The view such a write makes notes that it keeps its numbers (`kept` of std's `ArrayView`,
 //! `TupleView` and `RecordViewSource`), and each element it converts from then on is kept or stops
-//! ([`Numeric::ExactArg`](super::any_number::Numeric)). The note costs the write the same whatever
+//! ([`Numeric::Exact`](super::any_number::Numeric)). The note costs the write the same whatever
 //! the length: no element is read by the write (a getter among them runs when its value is read,
 //! as in Node), and one no read reaches stops nothing. A nested array or record gets its own note
 //! when the view converts it.
@@ -54,22 +54,11 @@ impl FnLower<'_, '_> {
         self.numbers_kept(v, t)
     }
 
-    /// [`Self::any_unbox_written`] of an argument's value, whose `-0` is `0` (any_number.rs).
-    pub(super) fn any_unbox_kept(&mut self, p: &Place, t: TyId) -> Operand {
-        let outer = std::mem::replace(&mut self.any_exact_args, true);
-        let v = self.any_unbox_written(p, t);
-        self.any_exact_args = outer;
-        v
-    }
-
-    /// [`Self::any_unbox_kept`] where the conversion may make a view of an object (any_view.rs
+    /// [`Self::any_unbox_written`] where the conversion may make a view of an object (any_view.rs
     /// `any_unbox_view`).
     pub(super) fn any_unbox_view_kept(&mut self, p: &Place, t: TyId) -> Operand {
         let any = self.cx.any_ty();
-        let outer = std::mem::replace(&mut self.any_exact_args, true);
-        let v = self.any_unbox_noted(t, |lw| lw.any_unbox_view(p, any, t));
-        self.any_exact_args = outer;
-        v
+        self.any_unbox_noted(t, |lw| lw.any_unbox_view(p, any, t))
     }
 
     /// The member at `p` of an object being built from another's, as its type `t`: kept where the
@@ -77,7 +66,7 @@ impl FnLower<'_, '_> {
     pub(super) fn any_unbox_member(&mut self, p: &Place, t: TyId) -> Operand {
         let any = self.cx.any_ty();
         match self.keeps_members {
-            true => self.any_unbox_kept(p, t),
+            true => self.any_unbox_written(p, t),
             false => self.any_unbox(p, any, t),
         }
     }
