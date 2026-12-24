@@ -28,24 +28,31 @@ type Accepted = {
   secure: bool;
 };
 
-/** A connection's task, with its worker's `handler`: what it throws ends only that connection. */
+/**
+ * A connection's task, with its worker's `handler`: what it throws ends only that connection.
+ * Nothing leaves it, the reads of the `finally` included (where the program has typed proxies, any
+ * field read may throw): a throw here would become one of `Installed.spawnWith`'s callback type,
+ * and of every task above.
+ */
 async function serveAccepted<E>(handler: Handler<E>, a: Accepted): Promise<void> {
   try {
-    await connection(
-      a.conn,
-      handler,
-      a.maxHead,
-      a.maxBody,
-      a.idle,
-      a.limits,
-      a.stopped,
-      a.h2,
-      a.secure,
-    );
-  } catch (e) {} finally {
-    // It was admitted (`acceptOn`): it counts for `maxConnections` to here.
-    a.limits.connections?.with((l) => l.leave());
-  }
+    try {
+      await connection(
+        a.conn,
+        handler,
+        a.maxHead,
+        a.maxBody,
+        a.idle,
+        a.limits,
+        a.stopped,
+        a.h2,
+        a.secure,
+      );
+    } finally {
+      // It was admitted (`acceptOn`): it counts for `maxConnections` to here.
+      a.limits.connections?.with((l) => l.leave());
+    }
+  } catch (e) {}
 }
 
 /**
