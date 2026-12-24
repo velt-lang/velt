@@ -62,6 +62,7 @@ impl FnCx<'_, '_> {
         if let Some(own) = self.asserted_discriminant(disc) {
             return self.scrutinee(&own, pre);
         }
+        let tells = std::mem::take(&mut self.index_reads.switch);
         if let Some(h) = self.asserted_value(disc) {
             return self.value_scrut(h, None, what, pre);
         }
@@ -99,6 +100,11 @@ impl FnCx<'_, '_> {
             }
             _ => {
                 let h = self.expr(disc, None, Want::Borrow);
+                // An `s[i]` that may be `undefined`, in a `switch` that can tell (#5927).
+                if tells && self.maybe_missing(&h) {
+                    let h = self.missing_option(h);
+                    return self.value_scrut(h, None, what, pre);
+                }
                 // A value of a type parameter bounded by a primitive is compared as that
                 // primitive (`case 1:` with `T extends number`, #4025), or by a union of its
                 // literals as that union, whose cases can cover it; its variable keeps its type.
