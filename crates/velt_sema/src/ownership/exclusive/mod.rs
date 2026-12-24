@@ -162,7 +162,10 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
                 .flatten()
                 .map(|(l, p)| (*l, p.clone())),
         );
-        let held = crate::ownership::held_closures(cx, &f.body.block);
+        let held = match crate::ownership::creates_no_closure(cx, d) {
+            true => Default::default(),
+            false => crate::ownership::held_closures(cx, &f.body.block),
+        };
         let col = Collector {
             cx,
             locals: &f.body.locals,

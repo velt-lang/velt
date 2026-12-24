@@ -30,7 +30,10 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
         let fixed = cx.fn_info(d).fixed_modes;
         let keeps_fn_params = cx.fn_info(d).keeps_fn_params;
         let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
-        let shared = shared_captures_in(cx, &mut f.body.block);
+        let shared = match super::creates_no_closure(cx, d) {
+            true => FxHashMap::default(),
+            false => shared_captures_in(cx, &mut f.body.block),
+        };
         keep_moved_constants(cx, &mut f.body.block, &soft);
         let borrowed = borrowed_names(&f.body.block);
         let copy: Vec<bool> = f.body.locals.iter().map(|l| cx.is_copy(l.ty)).collect();

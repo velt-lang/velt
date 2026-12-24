@@ -109,8 +109,12 @@ fn fixpoint(
         let mut flipped = false;
         let body_changed = with_body(cx, d, |cx, f| {
             let borrowed = super::fn_values::borrowed_fn_locals(cx, d, f);
-            let patched =
-                super::patch::patch_calls(cx, &mut f.body.block, &borrowed, &mut reported);
+            let patched = super::patch::patch_calls(
+                cx,
+                (&mut f.body.block, f.is_async),
+                &borrowed,
+                &mut reported,
+            );
             let inferred = infer_body(cx, d, f, &disposes, &mut flipped) | patched;
             forced = super::kept_fns::force_roots(cx, d, f);
             inferred

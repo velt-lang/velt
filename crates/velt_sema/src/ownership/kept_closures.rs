@@ -32,7 +32,10 @@ pub(crate) fn kept_closures(cx: &Ctx) -> std::collections::HashSet<DefId> {
         return out;
     }
     let keepers = keepers(cx);
-    for f in bodies(cx).map(|(_, f)| f) {
+    for (d, f) in bodies(cx) {
+        if super::kept_fns::creates_no_closure(cx, d) {
+            continue;
+        }
         visit::exprs(&f.body.block, &mut |e: &Expr| {
             let E::Call { callee, args } = &e.kind else {
                 return;
