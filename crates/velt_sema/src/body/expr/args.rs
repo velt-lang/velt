@@ -33,7 +33,7 @@ pub(crate) struct Callable {
     pub js_numbers: bool,
     /// A method of a SIMD type (`u8x16.load`): with `js_numbers`, a float for a parameter it
     /// declares `usize` (a position or lane index) that is not a whole number from 0 up is out
-    /// of range there, not truncated (`numbers::simd_position`).
+    /// of range there, not truncated (`numbers::float_position`).
     pub positions: bool,
     /// A function of the JS API (`numbers::is_js_api`): integers it passes to callbacks (an
     /// index) are numbers there.
@@ -244,7 +244,7 @@ impl FnCx<'_, '_> {
             // A neutral use for the literal-local pre-scan: the JS API takes numbers.
             let h = if c.js_numbers && declared_int && self.cx.ty.is_float(h.ty) {
                 if c.positions && p.ty == self.cx.ty.usize {
-                    self.simd_position(h)
+                    self.float_position(h)
                 } else {
                     // A saturating cast: truncates, NaN gives 0, ±Infinity the type's bounds.
                     let span = h.span;

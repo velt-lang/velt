@@ -218,6 +218,9 @@ impl FnLower<'_, '_> {
         };
         let i = pre_i.unwrap_or_else(|| self.expr(index));
         let ity = self.vty(index.ty);
+        if self.undefined_past_end(bty) {
+            return Operand::Copy(self.elem_or_undefined(&arr, bty, i, ity));
+        }
         Operand::Copy(self.elem_place_checked(&arr, bty, i, ity))
     }
 
