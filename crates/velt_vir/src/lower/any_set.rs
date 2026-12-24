@@ -63,25 +63,6 @@ pub(super) const ST_FN_REDEFINE: i128 = 8;
 /// A write in a worker of a property of one of the app's functions (#5423): each worker has its own.
 pub(super) const ST_FN_IN_WORKER: i128 = 11;
 
-/// One status per answer of a write: two of one number would swallow each other.
-const _: () = {
-    let all = [
-        ST_MISSING,
-        ST_FROZEN,
-        ST_FN_READ_ONLY,
-        ST_FN_GETTER_ONLY,
-        ST_FN_REDEFINE,
-        ST_FROZEN_ADD,
-        ST_REFUSED,
-        ST_FN_IN_WORKER,
-    ];
-    let mut i = 1;
-    while i < all.len() {
-        assert!(all[i - 1] < all[i], "two write statuses share a number");
-        i += 1;
-    }
-};
-
 impl FnLower<'_, '_> {
     /// The body of write glue `g` (module docs) for `ty`.
     pub(super) fn any_set_glue(&mut self, g: Glue, args: &[vir::Local], ty: TyId) {

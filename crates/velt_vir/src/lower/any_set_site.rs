@@ -38,6 +38,25 @@ impl super::Cx<'_> {
     }
 }
 
+/// One status per answer of a write: two of one number would swallow each other.
+const _: () = {
+    let all = [
+        ST_MISSING,
+        ST_FROZEN,
+        ST_FN_READ_ONLY,
+        ST_FN_GETTER_ONLY,
+        ST_FN_REDEFINE,
+        ST_FROZEN_ADD,
+        ST_REFUSED,
+        ST_FN_IN_WORKER,
+    ];
+    let mut i = 1;
+    while i < all.len() {
+        assert!(all[i - 1] < all[i], "two write statuses share a number");
+        i += 1;
+    }
+};
+
 impl FnLower<'_, '_> {
     /// `AnySet` (`index`: `AnySetIndex`): `o[k] = v`. The receiver, the key and the value are
     /// evaluated in that order; a `null` / `undefined` receiver throws after them, as in
