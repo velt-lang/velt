@@ -10,7 +10,7 @@
 
 use velt_common::Span;
 
-use crate::body::places::is_place;
+use crate::body::places::seen_place;
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, DefId, ExprKind as H, Intrinsic, PatKind as P, TyId, UseMode};
 
@@ -235,7 +235,7 @@ impl FnCx<'_, '_> {
         let src = self.cx.union_members(h.ty).unwrap_or_default();
         let live = live.unwrap_or_else(|| (0..src.len() as u32).collect());
         let span = h.span;
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mut arms = vec![];
         for v in &live {
             let m = src[*v as usize];
@@ -319,7 +319,7 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let span = h.span;
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mode = if self.cx.is_copy(hp) {
             UseMode::Copy
         } else if consume {

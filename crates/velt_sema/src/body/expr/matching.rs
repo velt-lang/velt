@@ -7,7 +7,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use crate::body::places::is_place;
+use crate::body::places::{is_place, seen_place};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, UseMode};
 
@@ -23,7 +23,7 @@ impl FnCx<'_, '_> {
         let copy = self.cx.is_copy(payload);
         let mode = if copy {
             UseMode::Copy
-        } else if is_place(s) && !consume {
+        } else if seen_place(s) && !consume {
             UseMode::Borrow
         } else {
             UseMode::Move
