@@ -54,6 +54,7 @@ impl FnCx<'_, '_> {
         escaping: bool,
     ) -> hir::Expr {
         self.note_closure_shape(e);
+        self.note_key_uses(e, None);
         if self.memo_trials > 0 {
             return self.closure_in_trial(e, exp, escaping);
         }

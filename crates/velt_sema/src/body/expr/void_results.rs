@@ -34,6 +34,11 @@ impl FnCx<'_, '_> {
         if exp == self.cx.ty.unit && h.ty == self.cx.ty.undefined() {
             return Ok(self.undefined_as_void(h));
         }
+        // So is an element of `[]` (empty_element.rs).
+        let h = match self.empty_element_as(h, exp) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
         if h.ty != self.cx.ty.unit || !self.undefined_result(exp) {
             return Err(h);
         }

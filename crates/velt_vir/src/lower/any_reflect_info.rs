@@ -161,7 +161,13 @@ impl FnLower<'_, '_> {
         let names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
         // In the order the program's literals add the keys in (key_order.rs).
         // A subclass of a std class lists its own fields in declaration order.
+        // An error's own enumerable properties (error_keys.rs).
+        let error = self.cx.error_keys(d);
         let added: Vec<usize> = match self.cx.key_order(d) {
+            _ if error.is_some() => {
+                let keys = error.iter().flatten();
+                keys.map(|&i| i as usize).collect()
+            }
             Some(o) if first == 0 => o.iter().map(|&i| i as usize).collect(),
             _ => (first..names.len()).collect(),
         };
@@ -171,6 +177,10 @@ impl FnLower<'_, '_> {
         let mut out = vec![];
         for i in order.into_iter().map(|k| added[k]) {
             let name = &names[i];
+            if error.is_some() && self.cx.is_error_name(d, i as u32) {
+                out.push(i as u32);
+                continue;
+            }
             if velt_sema::property_order::is_hidden_key(name) {
                 continue;
             }

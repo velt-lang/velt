@@ -29,7 +29,7 @@ impl FnCx<'_, '_> {
         open.fix
     }
 
-    /// The slots only the parameters that the functions of `props` leave out of the methods of
+    /// The slots only the parameters that arrow members of `props` leave out of the methods of
     /// interface `core` name (not those of the parameters they declare or of the result).
     pub(super) fn left_out_method_slots(
         &mut self,
@@ -57,50 +57,34 @@ impl FnCx<'_, '_> {
             })
             .collect();
         for prop in props {
-            let Some((key, takes)) = self.member_takes(prop) else {
+            let ast::ObjectProp::KeyValue(key, value) = prop else {
                 continue;
             };
+            let ast::ExprKind::Arrow { params, .. } = &strip_parens(value).kind else {
+                continue;
+            };
+            if params.iter().any(|p| p.rest) {
+                continue;
+            }
             let Some((_, ps, ret)) = methods.iter().find(|(n, ..)| *n == key.name) else {
                 continue;
             };
-            if takes >= ps.len() {
+            if params.len() >= ps.len() {
                 continue;
             }
             let mut kept = vec![];
-            for t in ps[..takes].iter().chain([ret]) {
+            for t in ps[..params.len()].iter().chain([ret]) {
                 let t = self.cx.subst(*t, &args);
                 crate::types::collect_params(&self.cx.ty, t, &mut kept);
             }
             let mut left = vec![];
-            for t in &ps[takes..] {
+            for t in &ps[params.len()..] {
                 let t = self.cx.subst(*t, &args);
                 crate::types::collect_params(&self.cx.ty, t, &mut left);
             }
             open.fix
                 .extend(left.into_iter().filter(|s| !kept.contains(s)));
         }
-    }
-
-    /// The name of the function that `prop` gives a member (an arrow, or a function named there or
-    /// by a shorthand), and how many parameters it declares. `None` for one with a rest parameter
-    /// and for any other value.
-    fn member_takes<'e>(&mut self, prop: &'e ast::ObjectProp) -> Option<(&'e ast::Ident, usize)> {
-        let (key, value) = match prop {
-            ast::ObjectProp::KeyValue(key, value) => (key, strip_parens(value)),
-            ast::ObjectProp::Shorthand(name) => {
-                return Some((
-                    name,
-                    self.takes_of_named(&super::object_arg_infer::named(name))?,
-                ))
-            }
-            _ => return None,
-        };
-        let takes = match &value.kind {
-            ast::ExprKind::Arrow { params, .. } if !params.iter().any(|p| p.rest) => params.len(),
-            ast::ExprKind::Ident(_) => self.takes_of_named(value)?,
-            _ => return None,
-        };
-        Some((key, takes))
     }
 
     /// Is `value` an arrow (without a rest parameter) that declares fewer parameters than the

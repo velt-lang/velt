@@ -3,8 +3,13 @@
 //! `run<S, R>(o: Options<S, R>)` with `handler(rq: Ctx, input: S): R | Promise<R>` gives
 //! `S = number` and `R = number`. A member arrow whose parameters are all written is checked on
 //! its own (a trial, rolled back), and its type offers candidates as an arrow argument's does, and
-//! so does the type of a function named there (`{ handler: load }`, `{ handler }`); the literal is
-//! then checked against the interface at those arguments.
+//! so does the type of a function named there (`{ handler: load }`, `{ handler }`, `{ handler:
+//! api.load }`); the literal is then checked against the interface at those arguments.
+//!
+//! What those leave open and an arrow without written parameter types needs comes from the values of
+//! the other fields (`{ input: BookSchema, handler: ({ input }) => … }`), and then the result of
+//! that arrow is a candidate too. Any other open slot is left to the check of the literal: a
+//! field's value may be narrower than what the slot has to be.
 //!
 //! An arrow may declare fewer parameters than the method (`handler: async (): Promise<T[]> =>
 //! …`, sigx's `serverFn({ handler })`, #5216): its written parameters and result are candidates,
@@ -16,6 +21,9 @@ use velt_syntax::ast;
 
 use crate::body::FnCx;
 use crate::hir::{TyId, TyKind};
+
+/// A method of the interface: its name, the types of its parameters, and its result.
+type Method = (String, Vec<TyId>, TyId);
 
 impl FnCx<'_, '_> {
     /// Candidates for `slots` from object literal `arg` where `pat` (an interface over the call's
@@ -40,7 +48,7 @@ impl FnCx<'_, '_> {
         let Some(info) = self.cx.iface(d) else {
             return;
         };
-        let methods: Vec<(String, Vec<TyId>, TyId)> = (info.methods.iter())
+        let methods: Vec<Method> = (info.methods.iter())
             .filter(|m| m.generics.names.is_empty() && !m.is_getter)
             .map(|m| {
                 (
@@ -55,7 +63,6 @@ impl FnCx<'_, '_> {
             .collect();
         let mut sargs = args.clone();
         sargs.push(self.cx.ty.error);
-        self.infer_from_field_values(props, &fields, &sargs, slots);
         for prop in props {
             let shorthand;
             let (key, value) = match prop {
@@ -83,8 +90,8 @@ impl FnCx<'_, '_> {
                     let bare = params.is_empty() && written_ret.is_none();
                     (Some(params.len()), bare)
                 }
-                // A named function's type is its own.
-                ast::ExprKind::Ident(_) => (None, false),
+                // The type of a function named there is its own.
+                ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } => (None, false),
                 _ => continue,
             };
             let Some((_, ps, ret)) = methods.iter().find(|(n, ..)| *n == key.name) else {
@@ -140,21 +147,53 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        self.infer_from_field_values(props, (&fields, &methods), &sargs, (slots, context));
         self.infer_from_contextual_results(props, &methods, &sargs, slots);
     }
 
     /// Candidates from the values the literal gives fields (`input: BookSchema` for `input?:
-    /// Schema<unknown, S>`), but functions, whose parameters may be typed by what is found here.
+    /// Schema<unknown, S>`) for the slots that nothing else gives and that the parameters of an
+    /// arrow of the literal take their types from; not from functions, which may be such arrows.
     fn infer_from_field_values(
         &mut self,
         props: &[ast::ObjectProp],
-        fields: &[(String, TyId)],
+        (fields, methods): (&[(String, TyId)], &[Method]),
         sargs: &[TyId],
-        slots: &mut [Option<TyId>],
+        (slots, context): (&mut [Option<TyId>], &[Option<TyId>]),
     ) {
+        let mut needed = vec![];
         for prop in props {
             let ast::ObjectProp::KeyValue(key, value) = prop else {
                 continue;
+            };
+            if !super::arrow_defaults::context_sensitive(value) {
+                continue;
+            }
+            for (_, params, _) in methods.iter().filter(|(n, ..)| *n == key.name) {
+                for p in params {
+                    let p = self.cx.subst(*p, sargs);
+                    crate::types::collect_params(&self.cx.ty, p, &mut needed);
+                }
+            }
+        }
+        let open = |k: &u32| {
+            let none = |all: &[Option<TyId>]| all.get(*k as usize).is_some_and(Option::is_none);
+            none(slots) && none(context)
+        };
+        needed.retain(open);
+        if needed.is_empty() {
+            return;
+        }
+        let mut found = slots.to_vec();
+        for prop in props {
+            let shorthand;
+            let (key, value) = match prop {
+                ast::ObjectProp::KeyValue(key, value) => (key, value),
+                ast::ObjectProp::Shorthand(name) => {
+                    shorthand = named(name);
+                    (name, &shorthand)
+                }
+                _ => continue,
             };
             let Some((_, t)) = fields.iter().find(|(n, _)| *n == key.name) else {
                 continue;
@@ -171,15 +210,21 @@ impl FnCx<'_, '_> {
             // `input: 5` types `S` as the argument `5` would; a literal is left to the check.
             if !matches!(
                 value.kind,
-                ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } | ast::ExprKind::Call { .. }
+                ast::ExprKind::Ident(_)
+                    | ast::ExprKind::Member { .. }
+                    | ast::ExprKind::Call { .. }
+                    | ast::ExprKind::New { .. }
             ) {
                 continue;
             }
             let Some(have) = self.remembered_type(value) else {
                 continue;
             };
-            self.cx.match_ty(want, have, slots);
-            self.match_fields(want, have, slots);
+            self.cx.match_ty(want, have, &mut found);
+            self.match_fields(want, have, &mut found);
+        }
+        for k in needed {
+            slots[k as usize] = found[k as usize];
         }
     }
 
@@ -189,7 +234,7 @@ impl FnCx<'_, '_> {
     fn infer_from_contextual_results(
         &mut self,
         props: &[ast::ObjectProp],
-        methods: &[(String, Vec<TyId>, TyId)],
+        methods: &[Method],
         sargs: &[TyId],
         slots: &mut [Option<TyId>],
     ) {
