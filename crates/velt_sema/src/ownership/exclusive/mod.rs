@@ -517,7 +517,9 @@ impl Checker<'_, '_> {
             if let Some(caps) = changed::share_changed_captures(&mut tried, kept, object) {
                 if first_conflict(&tried, &skip).is_none() {
                     for (c, outer) in caps {
-                        let inside = kept && by_reference(outer);
+                        // The closure may call the interface value's own methods, which change it
+                        // (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517).
+                        let inside = kept || !by_reference(outer);
                         changed_shares.push((c, outer, Some(d.clone()), inside, true));
                     }
                     uses = tried;
