@@ -84,6 +84,12 @@ impl FnCx<'_, '_> {
         let fault_defs = (frozen && !called_any).then(|| self.frozen_fault_defs());
         // A conversion out of `any` that may fail raises its `TypeError` the same way (#4712).
         let faulted = frozen || self.f.cast_faults != casts;
+        // So does a function it calls (`throws::raising`, #5594).
+        let faulted = faulted
+            || catch.is_some() && {
+                let srcs = self.f.tries.last().cloned().unwrap_or_default();
+                self.cx.srcs_raise(&srcs)
+            };
         let plain = |cx: &mut Self| {
             let left = super::plain_try::plain_try(
                 &b,

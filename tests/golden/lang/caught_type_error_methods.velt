@@ -1,0 +1,128 @@
+// check: no leaks
+// A `TypeError` raised in a method, getter, setter, static method, constructor or generic function
+// a `try` calls goes to its `catch`, and frees what the functions in between hold (#5594).
+function text(e: unknown): string {
+  return `${(e as Error).name}: ${(e as Error).message}`;
+}
+
+class Shape {
+  size = 0;
+  static make(z: any): Shape {
+    const s = new Shape();
+    s.size = z.deep.er;
+    return s;
+  }
+  set from(z: any) {
+    this.size = z.k;
+  }
+  get twice(): number {
+    return this.size * 2;
+  }
+  up(z: any): number {
+    this.from = z;
+    return this.twice;
+  }
+}
+
+function methods(z: any): string {
+  try {
+    return `${new Shape().up(z)} ${Shape.make(z).size}`;
+  } catch (e) {
+    return text(e);
+  }
+}
+
+class Base {
+  v: number;
+  w: string = "w".repeat(3);
+  constructor(z: any) {
+    this.v = z.q;
+  }
+}
+class Derived extends Base {
+  s: string;
+  constructor(z: any) {
+    super(z);
+    this.s = this.w + this.v;
+  }
+}
+function made(z: any): string {
+  return new Derived(z).s;
+}
+function constructed(z: any): string {
+  try {
+    return made(z);
+  } catch (e) {
+    return text(e);
+  }
+}
+
+class Box<T> {
+  items: T[] = [];
+  add(t: T): number {
+    this.items.push(t);
+    return this.items.length;
+  }
+  get first(): T {
+    return this.items[0];
+  }
+}
+function at(z: any): number {
+  return z.v.w;
+}
+function through<T>(b: Box<T>, z: any): string {
+  const held = new Box<string>();
+  held.add("x" + b.items.length);
+  const n = at(z);
+  return held.first + n;
+}
+function generic(z: any): string {
+  const parts: string[] = ["start"];
+  try {
+    const b = new Box<number>();
+    b.add(4);
+    parts.push(through(b, z));
+    const s = new Box<string>();
+    s.add("a" + parts.length);
+    s.add("b" + parts.length);
+    parts.push(through(s, z.next));
+  } catch (e) {
+    parts.push(text(e));
+  }
+  return parts.join(", ");
+}
+
+// In an async function's `try`, and in a closure's.
+async function later(z: any): Promise<string> {
+  const k = "k" + parts();
+  try {
+    await null;
+    const n = at(z);
+    await null;
+    return k + n;
+  } catch (e) {
+    await null;
+    return text(e);
+  }
+}
+function parts(): number {
+  return 1;
+}
+const closure = (z: any): string => {
+  try {
+    return "c" + at(z);
+  } catch (e) {
+    return text(e);
+  }
+};
+
+async function main(): Promise<void> {
+  console.log(methods({ k: 2, deep: { er: 7 } }), "|", methods({ k: 2 }), "|", methods(null));
+  console.log(constructed({ q: 3 }), "|", constructed(null));
+  console.log(generic({ v: { w: 5 }, next: { v: { w: 6 } } }));
+  console.log(generic({ v: { w: 5 }, next: { v: null } }));
+  console.log(generic({ v: { w: 5 } }), "|", generic(undefined));
+  console.log(await later({ v: { w: 1 } }), await later({ v: null }));
+  console.log(closure({ v: { w: 1 } }), closure(null));
+}
+main();

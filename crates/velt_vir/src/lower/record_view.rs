@@ -714,14 +714,14 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(r)));
         self.goto(made);
         self.switch_to(made);
-        if self.cast_error_caught() && self.cx.view_record_value(ty).is_some() {
+        if self.views_checked() && self.cx.view_record_value(ty).is_some() {
             self.record_view_checked(out, p, ty);
         }
         self.goto(done);
     }
 
     /// After the typed view at `view` (of the view type `ty`, which took the `any` at `p`) is made
-    /// by a conversion whose `TypeError` a `catch` takes (`cast_error_caught`): the source's values
+    /// by a conversion whose `TypeError` a `catch` takes (`views_checked`): the source's values
     /// converted once (`recordViewCheck`), and the first that is not a value its conversion's
     /// `TypeError` (#5294), where a read's came from std's view code, past that `catch`.
     fn record_view_checked(&mut self, view: &Place, p: &Place, ty: TyId) {

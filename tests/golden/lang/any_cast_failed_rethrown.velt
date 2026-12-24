@@ -1,8 +1,7 @@
 // A failed conversion out of `any` whose `catch` rethrows (#4712): the `catch` takes the cast's
-// `TypeError`, as Node's takes the error of a member read, and thrown again it is still none of the
-// function's errors (`logged` throws nothing by its type). The `catch` of a caller doesn't take it
-// yet (#5594), so the program ends there with Node's report. TypeScript erases the cast, and the
-// read of `v` gives `undefined`: no Node twin.
+// `TypeError`, as Node's takes the error of a member read, and thrown again it goes to the `catch`
+// of the caller (#5594), though it is none of the function's errors (`logged` throws nothing by its
+// type). TypeScript erases the cast, and the read of `v` gives `undefined`: no Node twin.
 class Box<T> {
   constructor(public v: T) {}
 }

@@ -113,6 +113,7 @@ questions! {
         anon_shapes: Vec<(String, TyId, bool, bool)> => DefId,
         union_shapes: Vec<TyId> => DefId,
         fn_shapes: Span => FnShape,
+        raisers: DefId => TyId,
         type_ops: TyId => TyId,
         upcasts: DefId => Vec<DefId>,
         upcast_impls: u32 => Vec<u32>,

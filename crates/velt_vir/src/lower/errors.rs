@@ -59,10 +59,12 @@ impl FnLower<'_, '_> {
         // that leaves it out: `any_call_report`): an error of a class the type holds goes on
         // as one (the callee's own `throw`, in a union with the `any`), any other is reported
         // as uncaught, as in a program whose calls through `any` throw nothing.
-        // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`).
-        let leaves_any = (self.cx.hir.any_calls_throw() || self.cx.hir.proxy_field_errors())
-            && self.cx.hir.any_impl().is_some()
-            && from == self.cx.any_ty();
+        // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`), and what
+        // `JSON.stringify` threw in the instance a `catch` takes a `TypeError` of (any_not_fn.rs).
+        let leaves_any =
+            (self.cx.hir.any_calls_throw() || self.cx.hir.proxy_field_errors() || self.raising)
+                && self.cx.hir.any_impl().is_some()
+                && from == self.cx.any_ty();
         let (err, from) = match leaves_any {
             true => match self.throws.map(|t| (t, self.takes_error(t, from))) {
                 Some((_, true)) => (err, from),
@@ -214,14 +216,7 @@ impl FnLower<'_, '_> {
     /// Does the innermost `catch` here, or the function's error type where there is none, take
     /// an error of type `e`?
     fn thrown_taken(&mut self, e: TyId) -> bool {
-        let scopes = self.scopes.iter().enumerate().rev();
-        let mut inside = scopes.filter(|(i, _)| !self.left_by_edge(*i));
-        let to = inside.find_map(|(_, s)| match &s.kind {
-            ScopeKind::Try { ty, .. } => Some(Some(*ty)),
-            ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
-            _ => None,
-        });
-        let to = to.unwrap_or(self.throws);
+        let to = self.catch_around().unwrap_or(self.throws);
         to.is_some_and(|to| self.takes_error(to, e))
     }
 

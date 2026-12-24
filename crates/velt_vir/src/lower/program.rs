@@ -95,6 +95,7 @@ impl<'h> Cx<'h> {
             cycle_table: None,
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
+            raising_instance: false,
             assigned_fields: None,
             key_orders: None,
             fn_writes: None,
@@ -705,6 +706,7 @@ pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>
         | Work::Read(w)
         | Work::ReadOwn(w)
         | Work::ByMode(w)
+        | Work::Raising(w)
         | Work::Deferred(w) => work_target(w),
         Work::Fn(d, a)
         | Work::Thunk(_, d, a)
@@ -735,6 +737,7 @@ pub(super) fn work_def(work: &Work) -> Option<DefId> {
         | Work::Read(w)
         | Work::ReadOwn(w)
         | Work::ByMode(w)
+        | Work::Raising(w)
         | Work::Deferred(w) => work_def(w),
         Work::Fn(d, _)
         | Work::Thunk(_, d, _)

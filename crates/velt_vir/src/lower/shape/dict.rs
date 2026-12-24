@@ -141,6 +141,7 @@ impl Cx<'_> {
             | Work::Read(b)
             | Work::ReadOwn(b)
             | Work::ByMode(b)
+            | Work::Raising(b)
             | Work::Deferred(b) => {
                 **b = self.subst_work(b, map);
             }

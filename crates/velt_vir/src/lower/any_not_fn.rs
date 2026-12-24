@@ -5,8 +5,14 @@
 //! `TypeError` already (its type is `Error`, `TypeError`, a union with one, or `unknown` /
 //! `any`, from what the rest of the `try` body throws). Anywhere else (no such `catch` around
 //! the call in its function, a `finally` block, glue, the standard library) it stops the
-//! process with the same message: the error never leaves the function, but where the function's own
-//! error type takes that of a write a proxy's trap refuses (`leaves_with_faults`).
+//! process with the same message, but where the function's own error type takes that of a write a
+//! proxy's trap refuses (`leaves_with_faults`).
+//!
+//! Any other error leaves a function only in the instance of it called where a `catch` takes one
+//! (`Work::Raising`, #5594): a second one, whose error type holds a `TypeError` too, for the
+//! functions that may raise one themselves or in a function they call (`Program::raisers`). Every
+//! other call of the function calls the instance that stops the process, whose code and error type
+//! know nothing of this.
 
 use velt_common::Span;
 use velt_sema::hir::{self, TyId, TyKind};
@@ -14,6 +20,15 @@ use velt_sema::hir::{self, TyId, TyKind};
 use super::any_member::ST_CLASS_CALL;
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
+
+impl super::Cx<'_> {
+    /// What the instance of `d<targs>` throws that throws the `TypeError`s of Velt's own checks.
+    pub(super) fn raising_throws(&mut self, d: hir::DefId, targs: &[TyId]) -> Option<TyId> {
+        let t = self.hir.raisers().get(&d).copied();
+        let t = t.map(|e| self.subst(e, targs));
+        self.error_ty(t)
+    }
+}
 
 impl FnLower<'_, '_> {
     /// `TypeError: <text> is not a function`, thrown or stopping (module docs). Ends the block.
@@ -182,19 +197,34 @@ impl FnLower<'_, '_> {
         if self.dead() || !(self.user_body || self.cast_routes) {
             return None;
         }
+        let to = match self.catch_around() {
+            Some(to) => to?,
+            // Out of the function, to a caller that takes it.
+            None if self.raising => self.throws?,
+            None => self.leaves_with_faults().filter(|_| self.refusing)?,
+        };
+        let (d, te) = self.type_error_def()?;
+        self.takes_error(to, te).then_some((d, te))
+    }
+
+    /// The type of the innermost `catch` around the code being lowered: `Some(None)` for one that
+    /// takes nothing or where an error stops the program, `None` where there is none.
+    pub(super) fn catch_around(&self) -> Option<Option<TyId>> {
         // A `finally` block is lowered on each edge out of its `try`, with the scopes the edge
         // leaves still in place: they don't enclose its code (`left_by_edge`).
         let scopes = self.scopes.iter().enumerate().rev();
         let mut inside = scopes.filter(|(i, _)| !self.left_by_edge(*i));
-        let to = inside.find_map(|(_, s)| match &s.kind {
+        inside.find_map(|(_, s)| match &s.kind {
             ScopeKind::Try { ty, .. } => Some(Some(*ty)),
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,
-        });
-        let leaves = || self.leaves_with_faults().filter(|_| self.refusing);
-        let to = to.unwrap_or_else(leaves)?;
-        let (d, te) = self.type_error_def()?;
-        self.takes_error(to, te).then_some((d, te))
+        })
+    }
+
+    /// Does a direct call of `def` here call its instance that throws the `TypeError`s of Velt's
+    /// own checks (`Program::raisers`, #5594)? Where a `catch` takes one.
+    pub(super) fn calls_raising(&mut self, def: hir::DefId) -> bool {
+        self.user_body && self.cx.hir.raisers().contains_key(&def) && self.routes_type_error()
     }
 
     /// The error type of this function, where the `TypeError` of a write or a `delete` a proxy's

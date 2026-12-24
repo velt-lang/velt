@@ -705,6 +705,10 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     if asked_proxy && cx.units_stage == crate::units::Stage::Std {
         cx.unit_sums.proxy_bodies.insert(def);
     }
+    let faults = frame.any_calls + frame.any_reads + frame.frozen_faults + frame.cast_faults;
+    if faults > 0 && !cx.scopes[cx.fn_info(def).module].is_std {
+        cx.fault_fns.insert(def);
+    }
     let info = cx.fn_info_mut(def);
     info.local_kinds = frame.kinds;
     info.soft_moves = frame.soft_moves;

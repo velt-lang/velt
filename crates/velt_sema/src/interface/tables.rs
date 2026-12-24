@@ -45,6 +45,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         generator_throw,        // "flags"
         nothing_slots,          // "flags"
         any_calls_throw,        // "flags"
+        raisers: _,             // Per function (`Hashing::function`).
         proxy_field_errors,     // "flags"
         any_generators,         // "flags"
         closes_delegates,       // "flags"

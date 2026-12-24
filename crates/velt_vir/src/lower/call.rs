@@ -126,6 +126,7 @@ impl FnLower<'_, '_> {
         let (ret, throws) = self.cx.call_sig(f);
         let lent = self.frozen_shares_lent(args, &modes);
         let args = lent.as_deref().unwrap_or(args);
+        let raising = self.calls_raising(def);
         // Frozen counted arguments and counted tables go to an instance that never counts them.
         let tables = self.table_mask(f, &modes, args, pre.len());
         let frozen = self.frozen_mask(&modes, args, pre.len()) | tables;
@@ -144,6 +145,10 @@ impl FnLower<'_, '_> {
                 let fns = self.known_fns_of(&modes, args, pre.len());
                 Work::Frozen(def, targs.clone(), mask, at, fns)
             }
+        };
+        let work = match raising {
+            true => Work::Raising(Box::new(work)),
+            false => work,
         };
         // A method of what a `read` callback captured (the caller's `push`, `set`, `add`), or a
         // function changing it, runs by the counts outside read mode, freeing after the reads
@@ -212,8 +217,13 @@ impl FnLower<'_, '_> {
         self.args_to_caller = to_caller;
         self.frozen_args = outer;
         let ret = self.cx.subst(ret, &targs);
-        let throws = throws.map(|e| self.cx.subst(e, &targs));
-        let throws = self.cx.error_ty(throws);
+        let throws = match raising {
+            true => self.cx.raising_throws(def, &targs),
+            false => {
+                let throws = throws.map(|e| self.cx.subst(e, &targs));
+                self.cx.error_ty(throws)
+            }
+        };
         let view_sort = self.view_sort_branch(def, &targs, &argv);
         let refusable = self.refusable_set(def, &modes, args, &argv);
         let routed = match refusable {

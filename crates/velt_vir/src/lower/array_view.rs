@@ -245,7 +245,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         let v = self.array_view_new(p, ty);
-        if self.cast_error_caught() {
+        if self.views_checked() {
             self.array_view_checked(&v, p, ty);
         }
         self.assign(out.clone(), Rvalue::Use(v));
@@ -254,7 +254,7 @@ impl FnLower<'_, '_> {
     }
 
     /// After the view `v` (a box of the view type `ty`, which took the `any` at `p`) is made by
-    /// a conversion whose `TypeError` a `catch` takes (any_errors.rs `cast_error_caught`): its
+    /// a conversion whose `TypeError` a `catch` takes (any_errors.rs `views_checked`): its
     /// elements converted now (`arrayViewCheck`), and the first that is not an element its
     /// conversion's `TypeError` (#5294). Converted when a read reached it, an element's
     /// `TypeError` came from std's view code, which stops the program, past that `catch`.

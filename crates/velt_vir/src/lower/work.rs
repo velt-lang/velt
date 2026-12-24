@@ -48,6 +48,10 @@ pub(super) enum Work {
     /// taken, every callback and every poll is one; a plain `Work` is code only ever called
     /// directly from code outside read mode, which counts lock-set objects inline.
     Checked(Box<Work>),
+    /// The function instance `Work` (`Fn`, `Tracked` or `Frozen`) whose error type holds a
+    /// `TypeError` of Velt's own checks as well, thrown out of it (any_not_fn.rs): what a call
+    /// calls where a `catch` takes one.
+    Raising(Box<Work>),
     /// `Work` reached only by direct calls from a `read` callback literal: it always runs in read
     /// mode, so it counts lock-set objects by read mode's rules without asking.
     Read(Box<Work>),

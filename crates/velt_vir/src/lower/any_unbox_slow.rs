@@ -166,9 +166,11 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        let f = self
-            .cx
-            .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
+        let glue = match self.views_checked() {
+            true => Glue::AnyUnboxTry,
+            false => Glue::AnyUnboxTryLazy,
+        };
+        let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
         let memo = match self.any_memo {

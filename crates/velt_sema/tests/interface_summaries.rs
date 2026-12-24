@@ -177,10 +177,16 @@ fn reading_a_member_of_an_any_changes_the_dynamic_tables() {
     // The `any` tables' member slots call every live class's methods by name, so std methods
     // only a call reached before are checked now (lazy_std `live_methods.rs`, #3580). None of
     // them makes a type the program didn't have: `Date`, whose texts do, isn't live in a program
-    // that makes none (#4204).
+    // that makes none (#4204). `x` may be `null` there: `f` and its caller have an instance that
+    // throws (#5594).
     assert_eq!(
         changes(&before, &after),
-        vec![Change::Fact("reached std"), Change::Fact("dynamic members")]
+        vec![
+            Change::Fact("reached std"),
+            Change::Fact("dynamic members"),
+            changed_fn("f"),
+            changed_fn("main")
+        ]
     );
 }
 
@@ -387,4 +393,20 @@ fn the_first_any_in_a_body_adds_an_implementation() {
         found.contains(&Change::Fact("implementations")),
         "{found:?}"
     );
+}
+
+#[test]
+fn an_error_of_velts_own_checks_is_part_of_the_interface_of_the_function_and_its_callers() {
+    // A member of an `any` may be read of `null`: `f` and `g`, which calls it, have an instance
+    // whose `TypeError` a `catch` takes (#5594). Nothing else of the program changes.
+    let program = |body: &str| {
+        format!(
+            "function f(z: any, n: number): number {{ {body} }}
+             function g(z: any): number {{ return f(z, 1) + 1; }}
+             function h(z: any): number {{ return z.p; }}
+             function main() {{ console.log(g({{ q: 2 }}), h({{ p: 1 }})); }}"
+        )
+    };
+    let found = changes(&program("return n;"), &program("return z.p;"));
+    assert_eq!(found, vec![changed_fn("f"), changed_fn("g")]);
 }
