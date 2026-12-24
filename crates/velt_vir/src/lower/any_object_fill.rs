@@ -128,7 +128,7 @@ impl FnLower<'_, '_> {
                 // The function itself, checked as the call signature's type.
                 let f = self.share_value(Operand::Copy(p.clone()), any);
                 self.assign(tmp.clone(), Rvalue::Use(f));
-                ops.push(self.any_unbox(&tmp, any, fty));
+                ops.push(self.any_unbox_member(&tmp, fty));
                 continue;
             }
             // Read from an object of a known type without a box (any_known_source.rs).
@@ -162,7 +162,7 @@ impl FnLower<'_, '_> {
                 None => self.any_get_str(&data, &desc, ka, ta),
             }
             if !optional {
-                let mut v = self.any_unbox(&tmp, any, fty);
+                let mut v = self.any_unbox_member(&tmp, fty);
                 if let Some((val, read)) = read {
                     self.assign(val.clone(), Rvalue::Use(v));
                     self.goto(read);
@@ -203,13 +203,13 @@ impl FnLower<'_, '_> {
             let v = match self.cx.cell_field(ty, i as u32) {
                 // Held out of line: a new cell holding the value.
                 Some((cell, value)) => {
-                    let inner = self.any_unbox(&tmp, any, value);
+                    let inner = self.any_unbox_member(&tmp, value);
                     let obj = self.alloc_object_raw(cell);
                     let fp = self.field_place(&obj, cell, 0);
                     self.store(fp, inner);
                     Operand::Copy(obj)
                 }
-                None => self.any_unbox(&tmp, any, fty),
+                None => self.any_unbox_member(&tmp, fty),
             };
             self.assign(val.clone(), Rvalue::Use(v));
             self.assign(

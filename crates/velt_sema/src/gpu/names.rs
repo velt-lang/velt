@@ -1,11 +1,13 @@
-//! What things are called in a printed text. A function or constant is its name in Velt and a tag:
+//! What things are called in a printed text. A function, struct or constant is its name in Velt and a tag:
 //! a hash of its text and of all the text it uses (docs/internals/design/gpu.md "Names"). So one
 //! function has one name and text in every program, whatever else is in it, and two that differ
 //! never meet, which lets a library put several texts into one.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::ir::{self, Array, Buffer, Expr, Func, FuncId, Item, Place, Program, StmtKind};
+use super::ir::{
+    self, Array, Buffer, Expr, Func, FuncId, Item, Place, Program, StmtKind, Struct, StructId, Ty,
+};
 use super::target::{Names, Target, Text};
 use crate::hir::DefId;
 
@@ -20,11 +22,35 @@ const TAG_LEN: usize = 6;
 pub(crate) struct ProgramNames {
     items: FxHashMap<Item, String>,
     roots: FxHashMap<DefId, (FuncId, Vec<String>)>,
+    /// The fields of each struct.
+    fields: Vec<Vec<String>>,
+    /// The number of elements of each constant.
+    tables: Vec<usize>,
+}
+
+fn field(fields: &[Vec<String>], s: StructId, k: u32) -> String {
+    (fields.get(s.0)).map_or(String::new(), |f| f[k as usize].clone())
+}
+
+/// What velt/gpu's vectors and matrices need has one text in every program, and a name without a tag.
+fn vector_item(i: Item) -> Option<String> {
+    let of = |ty| match ty {
+        Ty::Vec(n) => Some((format!("vec{n}f"), format!("{n}"))),
+        Ty::Ints(n) => Some((format!("vec{n}i"), format!("{n}i"))),
+        Ty::Mat(n) => Some((format!("mat{n}f"), format!("{n}x{n}"))),
+        _ => None,
+    };
+    match i {
+        Item::Memory(t) => of(t).map(|(name, _)| format!("velt_{name}")),
+        Item::Load(t) => of(t).map(|(_, size)| format!("velt_load{size}")),
+        Item::Store(t) => of(t).map(|(_, size)| format!("velt_store{size}")),
+        _ => None,
+    }
 }
 
 impl Names for ProgramNames {
     fn item(&self, i: Item) -> String {
-        self.items.get(&i).cloned().unwrap_or_default()
+        (self.items.get(&i).cloned().or_else(|| vector_item(i))).unwrap_or_default()
     }
 
     fn buffer(&self, b: Buffer) -> String {
@@ -34,17 +60,42 @@ impl Names for ProgramNames {
         let param = params.get(b.param as usize).map_or("", String::as_str);
         format!("{}_{param}", self.item(Item::Func(*f)))
     }
+
+    fn table(&self, c: ir::ConstId) -> Option<usize> {
+        self.tables.get(c.0).copied()
+    }
+
+    fn field(&self, s: StructId, k: u32) -> String {
+        field(&self.fields, s, k)
+    }
 }
 
 /// The names without tags, for the texts the tags are made of.
 struct Plain<'p> {
     program: &'p Program,
     roots: &'p FxHashMap<DefId, (FuncId, Vec<String>)>,
+    fields: &'p [Vec<String>],
 }
 
 impl Names for Plain<'_> {
     fn item(&self, i: Item) -> String {
+        if let Some(name) = vector_item(i) {
+            return name;
+        }
+        if let Item::Memory(Ty::Struct(s))
+        | Item::Load(Ty::Struct(s))
+        | Item::Store(Ty::Struct(s)) = i
+        {
+            let name = self.item(Item::Struct(s));
+            return match i {
+                Item::Load(_) => format!("load_{name}"),
+                Item::Store(_) => format!("store_{name}"),
+                _ => format!("{name}_numbers"),
+            };
+        }
         word(match i {
+            Item::Memory(_) | Item::Load(_) | Item::Store(_) => unreachable!("ICE: named above"),
+            Item::Struct(s) => &self.program.structs[s.0].name,
             Item::Const(c) => &self.program.consts[c.0].name,
             Item::Func(f) => &self.program.funcs[f.0].name,
         })
@@ -58,6 +109,14 @@ impl Names for Plain<'_> {
                 format!("{}.{param}", self.item(Item::Func(*f)))
             })
     }
+
+    fn table(&self, c: ir::ConstId) -> Option<usize> {
+        Some(self.program.consts[c.0].len())
+    }
+
+    fn field(&self, s: StructId, k: u32) -> String {
+        field(self.fields, s, k)
+    }
 }
 
 /// Names everything `roots` reach: each a marked function, its checked form and the names of its
@@ -70,13 +129,23 @@ pub(crate) fn name_all(
     let roots: FxHashMap<DefId, (FuncId, Vec<String>)> = (roots.iter())
         .map(|(d, f, params)| (*d, (*f, params.iter().map(|p| word(p)).collect())))
         .collect();
+    let fields: Vec<Vec<String>> = (program.structs.iter())
+        .map(|s| field_names(s, target))
+        .collect();
     let plain = Plain {
         program,
         roots: &roots,
+        fields: &fields,
     };
+    let structs = (0..program.structs.len()).flat_map(|s| {
+        let t = Ty::Struct(StructId(s));
+        let numbers = [Item::Memory(t), Item::Load(t), Item::Store(t)];
+        let numbers = numbers.into_iter().filter(move |_| program.has_numbers(t));
+        std::iter::once(Item::Struct(StructId(s))).chain(numbers)
+    });
     let consts = (0..program.consts.len()).map(|c| Item::Const(ir::ConstId(c)));
     let funcs = (0..program.funcs.len()).map(|f| Item::Func(FuncId(f)));
-    let items: Vec<Item> = consts.chain(funcs).collect();
+    let items: Vec<Item> = structs.chain(consts).chain(funcs).collect();
     let mut hashes = Hashes::default();
     for &i in &items {
         hashes.add(program, target, i, &plain);
@@ -106,7 +175,12 @@ pub(crate) fn name_all(
             items.insert(*i, tagged);
         }
         if !meet || len >= 2 * TAG_LEN {
-            return ProgramNames { items, roots };
+            return ProgramNames {
+                items,
+                roots,
+                fields,
+                tables: program.consts.iter().map(|c| c.len()).collect(),
+            };
         }
         len += 1;
     }
@@ -120,19 +194,18 @@ struct Hashes {
 }
 
 impl Hashes {
-    /// Adds `i`, after all it uses: a function is checked, and so numbered, after those it calls.
+    /// Adds `i`, after all it uses: a function is checked, and so numbered, after those it calls,
+    /// and a struct after those it holds.
     fn add(&mut self, program: &Program, target: &dyn Target, i: Item, plain: &Plain) {
         let text = print(program, target, i, plain).text;
         let mut h = hash(text.as_bytes(), FNV_START);
         let mut root = None;
-        if let Item::Func(f) = i {
-            let uses = uses(&program.funcs[f.0]);
-            root = uses.buffer.map(|b| b.root);
-            for u in uses.items {
-                if let Some((of, r)) = self.done.get(&u) {
-                    h = hash(&of.to_le_bytes(), h);
-                    root = root.or(*r);
-                }
+        let uses = uses(program, i);
+        root = root.or(uses.buffer.map(|b| b.root));
+        for u in uses.items {
+            if let Some((of, r)) = self.done.get(&u) {
+                h = hash(&of.to_le_bytes(), h);
+                root = root.or(*r);
             }
         }
         self.done.insert(i, (h, root));
@@ -160,11 +233,16 @@ fn tag(h: u64, len: usize) -> String {
 /// Prints item `i` with `names`.
 pub(crate) fn print(program: &Program, target: &dyn Target, i: Item, names: &dyn Names) -> Text {
     match i {
-        Item::Const(c) => target.constant(&program.consts[c.0], &names.item(i)),
+        Item::Memory(_) | Item::Load(_) | Item::Store(_) => target.memory(i, program, names),
+        Item::Struct(s) => {
+            let s = &program.structs[s.0];
+            target.structure(s, &names.item(i), &field_names(s, target), names)
+        }
+        Item::Const(c) => target.constant(&program.consts[c.0], &names.item(i), names),
         Item::Func(f) => {
             let f = &program.funcs[f.0];
             let vars = var_names(f, target);
-            target.function(f, &names.item(i), &vars, names)
+            target.function(f, &names.item(i), &vars, names, &program.atomic)
         }
     }
 }
@@ -175,43 +253,125 @@ pub(crate) fn used(program: &Program, i: Item) -> Vec<Item> {
         if !seen.insert(i) {
             return;
         }
-        if let Item::Func(f) = i {
-            for u in uses(&program.funcs[f.0]).items {
-                walk(program, u, seen, out);
-            }
+        for u in uses(program, i).items {
+            walk(program, u, seen, out);
         }
         out.push(i);
     }
-    let mut out = vec![];
-    walk(program, i, &mut FxHashSet::default(), &mut out);
+    let (mut seen, mut out) = (FxHashSet::default(), vec![]);
+    walk(program, i, &mut seen, &mut out);
+    out
+}
+
+/// What `i`, a marked function, uses, and the structs in its buffers, which their declarations name.
+pub(crate) fn used_by_root(program: &Program, i: Item, buffers: &[Buffer]) -> Vec<Item> {
+    let types = buffers.iter().filter_map(|b| program.buffers.get(b));
+    let mut out: Vec<Item> = vec![];
+    for t in types {
+        match t {
+            t if program.in_buffer(*t) => out.extend(used(program, Item::Memory(*t))),
+            Ty::Struct(s) => out.extend(used(program, Item::Struct(*s))),
+            _ => {}
+        }
+    }
+    out.extend(used(program, i));
+    let mut seen = FxHashSet::default();
+    out.retain(|i| seen.insert(*i));
     out
 }
 
 /// The buffers `i`, or a function it uses, writes.
 pub(crate) fn written(program: &Program, i: Item) -> FxHashSet<Buffer> {
     (used(program, i).into_iter())
-        .filter_map(|u| match u {
-            Item::Func(f) => Some(uses(&program.funcs[f.0]).written),
-            Item::Const(_) => None,
-        })
-        .flatten()
+        .flat_map(|u| uses(program, u).written)
+        .collect()
+}
+
+/// The buffers whose length `i`, or a function it uses, asks for.
+pub(crate) fn measured(program: &Program, i: Item) -> FxHashSet<Buffer> {
+    (used(program, i).into_iter())
+        .flat_map(|u| uses(program, u).measured)
         .collect()
 }
 
 #[derive(Default)]
-struct Uses {
+struct Uses<'p> {
+    program: Option<&'p Program>,
     /// In the order they are first named.
     items: Vec<Item>,
     written: Vec<Buffer>,
+    measured: Vec<Buffer>,
     buffer: Option<Buffer>,
 }
 
-impl ir::Visit for Uses {
+impl Uses<'_> {
+    fn buffer(&mut self, b: Buffer) {
+        self.buffer = Some(b);
+        if let Some(t) = self.program.and_then(|p| p.buffers.get(&b)) {
+            self.lying(*t, self.program.is_some_and(|p| p.in_buffer(*t)));
+        }
+    }
+
+    /// A `t` in memory, as its `numbers` or as it is.
+    fn lying(&mut self, t: Ty, numbers: bool) {
+        match numbers {
+            true => self.items.push(Item::Memory(t)),
+            false => self.ty(t),
+        }
+    }
+
+    /// What the numbers of a `t` are declared with or, for the function `of` that makes them or
+    /// takes them, need.
+    fn numbers(&mut self, t: Ty, of: Option<fn(Ty) -> Item>) {
+        if of.is_some() {
+            self.items.push(Item::Memory(t));
+            self.ty(t);
+        }
+        match t {
+            Ty::Mat(n) => self.items.push(of.unwrap_or(Item::Memory)(Ty::Vec(n))),
+            Ty::Struct(s) => {
+                let Some(p) = self.program else { return };
+                let s = &p.structs[s.0];
+                for ((_, t), numbers) in s.fields.iter().zip(&s.numbers) {
+                    match of {
+                        None => self.lying(*t, p.has_numbers(*t)),
+                        // One that is numbers in both is passed on.
+                        Some(of) if p.has_numbers(*t) && !numbers => self.items.push(of(*t)),
+                        Some(_) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn ty(&mut self, t: Ty) {
+        if let Ty::Struct(s) = t {
+            self.items.push(Item::Struct(s));
+        }
+    }
+}
+
+impl ir::Visit for Uses<'_> {
     fn expr(&mut self, e: &Expr) {
         match e {
+            Expr::Make(s, _) => self.items.push(Item::Struct(*s)),
+            Expr::Held(t, _) => self.items.push(Item::Memory(*t)),
+            Expr::Load(n, _) => self.items.push(Item::Load(*n)),
+            Expr::Store(n, _) => self.items.push(Item::Store(*n)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
             Expr::Call(f, _) => self.items.push(Item::Func(*f)),
-            Expr::Elem(Array::Buffer(b), _) | Expr::Len(b) => self.buffer = Some(*b),
+            Expr::AtomicAdd(b, _) => {
+                self.written.push(*b);
+                self.buffer(*b);
+            }
+            Expr::Len(b) => {
+                self.measured.push(*b);
+                self.buffer(*b);
+            }
+            Expr::Elem(Array::Buffer(b), _) | Expr::Texture(_, b, ..) => {
+                self.buffer(*b);
+            }
             _ => {}
         }
     }
@@ -219,23 +379,53 @@ impl ir::Visit for Uses {
     fn stmt(&mut self, s: &ir::Stmt) {
         match &s.kind {
             StmtKind::Call(f, _) => self.items.push(Item::Func(*f)),
+            StmtKind::StoreTexel(b, ..) => {
+                self.written.push(*b);
+                self.buffer(*b);
+            }
             StmtKind::Assign(Place::Elem(b, _), ..) => {
                 self.written.push(*b);
-                self.buffer = Some(*b);
+                self.buffer(*b);
             }
             _ => {}
         }
     }
 }
 
-fn uses(f: &Func) -> Uses {
-    let mut u = Uses::default();
-    ir::visit_stmts(&f.body, &mut u);
+fn uses(program: &Program, i: Item) -> Uses<'_> {
+    let mut u = Uses {
+        program: Some(program),
+        ..Uses::default()
+    };
+    match i {
+        Item::Const(c) => {
+            let c = &program.consts[c.0];
+            u.ty(c.ty);
+            c.made.iter().for_each(|e| ir::visit_expr(e, &mut u));
+        }
+        Item::Memory(t) => u.numbers(t, None),
+        Item::Load(t) => u.numbers(t, Some(Item::Load)),
+        Item::Store(t) => u.numbers(t, Some(Item::Store)),
+        Item::Struct(s) => {
+            let s = &program.structs[s.0];
+            (s.fields.iter().zip(&s.numbers)).for_each(|((_, t), numbers)| u.lying(*t, *numbers));
+        }
+        Item::Func(f) => {
+            let f = &program.funcs[f.0];
+            (f.vars.iter().map(|v| v.ty).chain(f.ret)).for_each(|t| u.ty(t));
+            ir::visit_stmts(&f.body, &mut u);
+        }
+    }
     u
 }
 
 /// `name` in ASCII letters, digits and `_`, as every language takes it.
 fn word(name: &str) -> String {
+    // An operator or an iterator: `[Symbol.add]`.
+    let name = (name
+        .strip_prefix("[Symbol.")
+        .and_then(|n| n.strip_suffix(']')))
+    .unwrap_or(name);
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
         match c {
@@ -283,6 +473,25 @@ pub(crate) fn var_names(f: &Func, target: &dyn Target) -> Vec<String> {
     out
 }
 
+/// The names of the fields of `s`, no two the same.
+fn field_names(s: &Struct, target: &dyn Target) -> Vec<String> {
+    let mut taken: FxHashSet<String> = FxHashSet::default();
+    let mut out = vec![];
+    for (name, _) in &s.fields {
+        let mut base = word(name);
+        if target.reserved(&base) {
+            base.push('_');
+        }
+        let name = std::iter::once(base.clone())
+            .chain((1..).map(|n| format!("{base}_{n}")))
+            .find(|n| !taken.contains(n))
+            .expect("ICE: there are more numbers than fields");
+        taken.insert(name.clone());
+        out.push(name);
+    }
+    out
+}
+
 /// What the parameter `name` is called in the head of a function that assigns it: no language of a
 /// graphics card lets it be assigned itself.
 pub(crate) fn param_symbol(name: &str) -> String {
@@ -301,6 +510,7 @@ mod tests {
         assert_eq!(word("_"), "v__");
         assert_eq!(word("gpu_block"), "v_gpu_block");
         assert_eq!(word("velt_x"), "v_velt_x");
+        assert_eq!(word("[Symbol.add]"), "add");
     }
 
     #[test]

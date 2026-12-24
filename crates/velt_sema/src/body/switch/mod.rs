@@ -28,7 +28,7 @@ use self::cases::{Scrut, ScrutKind};
 use self::select::Sel;
 use super::narrow::Fact;
 use super::{FnCx, LocalKind};
-use crate::hir::{self, ExprKind as H, PatKind as P, StmtKind as S};
+use crate::hir::{self, ExprKind as H, LocalId, PatKind as P, StmtKind as S, TyId};
 
 /// A checked case: what it selects (`None`: `default`) and its body.
 struct Case {
@@ -51,13 +51,15 @@ impl FnCx<'_, '_> {
         let plain = self.switch_string_operand(disc);
         let disc = plain.as_ref().unwrap_or(disc);
         let mut stmts = vec![];
-        let s = self.scrutinee(disc, &mut stmts);
+        let has_default = cases.iter().any(|c| c.test.is_none());
+        self.index_reads.switch = (cases.iter().filter_map(|c| c.test.as_ref()))
+            .any(super::expr::str_index_uses::tells_missing);
+        let s = self.scrutinee_as_is(disc, has_default, &mut stmts);
         let mut sels: Vec<(Option<Sel>, Span)> = cases
             .iter()
             .map(|c| (c.test.as_ref().map(|t| self.case_sel(&s, t)), c.span))
             .collect();
         self.undefined_box_cases(&s, cases, &mut sels);
-        let has_default = cases.iter().any(|c| c.test.is_none());
         let missing = Self::uncovered(&s, &sels);
         let complete = has_default || (!s.slots.is_empty() && missing.is_empty());
         self.enter_loop(label, true);
@@ -102,7 +104,10 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         let last = cases.len().saturating_sub(1);
         let mut incoming: Option<Vec<usize>> = None;
-        let name = s.local.map(|l| self.f.locals[l.0 as usize].name.clone());
+        let name = s.local.map(|l| match self.token_global_name(l) {
+            Some(n) => n.to_string(),
+            None => self.f.locals[l.0 as usize].name.clone(),
+        });
         // The state where the previous body fell through into this one.
         let mut fell: Option<super::locals::NarrowState> = None;
         // Where the run of cases this one shares its body with starts (`case A: case B: …`), when
@@ -138,8 +143,12 @@ impl FnCx<'_, '_> {
             if entered {
                 self.typeof_case_view(s, c.test.as_ref());
             }
+            if let Some(f) = self.unknown_case_fact(s, &cases[..=i], &out) {
+                self.narrow(&f);
+            }
             if let Some(start) = run {
                 self.enum_case_facts(disc, &cases[start..=i]);
+                self.chain_case_facts(disc, &cases[start..=i]);
             }
             let mut stmts = vec![];
             self.stmts_into(&c.body, &mut stmts);
@@ -152,7 +161,8 @@ impl FnCx<'_, '_> {
             };
             let falls = !crate::flow::block_diverges(&body, &self.cx.ty);
             // A body that reassigns the value falls into the next one with any member.
-            let reassigns = name.as_deref().is_some_and(|n| assigns(&c.body, n));
+            let reassigns = name.as_deref().is_some_and(|n| assigns(&c.body, n))
+                || self.assigns_path(s.local, &c.body);
             incoming = match (falls, reassigns) {
                 (false, _) => None,
                 (true, false) => Some(reach),
@@ -225,10 +235,49 @@ impl FnCx<'_, '_> {
         let Some(vs) = self.allowed_members(l) else {
             return;
         };
+        let ty = self.narrowable_ty(l);
         let u = self.cx.ty.core(ty).unwrap_or(ty);
         if let Some(f) = self.typeof_view(l, u, &vs, tag) {
             self.narrow(&f);
         }
+    }
+
+    /// `case "a":` on a variable `x` of type `unknown`, or `case "string":` on `typeof x`, the last
+    /// of `cases`: in its body `x` reads as that value, or as one of the type the tag names; as one
+    /// of those of the cases without a body before it, too. Nothing when one is no value of a
+    /// primitive type, is `default`, or a body before (`done`) falls into it.
+    fn unknown_case_fact(
+        &mut self,
+        s: &Scrut,
+        cases: &[ast::SwitchCase],
+        done: &[Case],
+    ) -> Option<Fact> {
+        let l = s.local?;
+        if self.cx.dynamic(self.local_ty(l)) != Some(crate::any::Dynamic::Unknown) {
+            return None;
+        }
+        let of = |f: &mut Self, c: &ast::SwitchCase| {
+            let test = c.test.as_ref()?;
+            match s.kind {
+                ScrutKind::Plain => f.eq_value_type(test),
+                ScrutKind::TypeOf => f.typeof_value_type(test),
+                _ => None,
+            }
+        };
+        let mut t = of(self, cases.last()?)?;
+        for (c, before) in cases.iter().zip(done).rev() {
+            if !before.falls {
+                break;
+            }
+            if !c.body.is_empty() {
+                return None;
+            }
+            let u = of(self, c)?;
+            if t != u {
+                t = self.unknown_values_join(l, t, u)?;
+            }
+        }
+        Some(Fact::Class(l, t))
     }
 
     /// Narrowing of the scrutinee local in a body reached by the values of `reach` (slots).
@@ -240,15 +289,17 @@ impl FnCx<'_, '_> {
             return vec![];
         }
         let mut facts = vec![];
-        let local_ty = self.local_ty(l);
+        let local_ty = self.narrowable_ty(l);
         let inner = self.cx.ty.core(local_ty).unwrap_or(local_ty);
         if inner != local_ty && reach.iter().all(|&k| s.slots[k].member.is_some()) {
             facts.push(Fact::NonNull(l));
         }
         if self.cx.union_def(inner).is_some() {
-            let scrut = self.cx.ty.core(s.expr.ty).unwrap_or(s.expr.ty);
-            if self.cx.union_def(scrut).is_some() {
+            if self.cx.union_def(s.of).is_some() {
                 let vs: Vec<u32> = (reach.iter()).filter_map(|&k| s.slots[k].variant).collect();
+                let Some(vs) = self.members_in(s.of, inner, vs) else {
+                    return facts;
+                };
                 let view = self.enum_view(l, inner, &vs);
                 facts.push(Fact::Members(l, vs));
                 facts.extend(view);
@@ -260,6 +311,29 @@ impl FnCx<'_, '_> {
             // reaching the body is that member.
         }
         facts
+    }
+
+    /// The members `vs` of union `from` as members of union `to`: a field path that a test left
+    /// some members of reads as the union of those. `None` when one is none of `to`.
+    fn members_in(&mut self, from: TyId, to: TyId, vs: Vec<u32>) -> Option<Vec<u32>> {
+        if from == to {
+            return Some(vs);
+        }
+        let (from, to) = (self.cx.union_members(from)?, self.cx.union_members(to)?);
+        let at = |v: u32| to.iter().position(|m| *m == from[v as usize]);
+        vs.into_iter().map(|v| at(v).map(|i| i as u32)).collect()
+    }
+
+    /// Does `body` assign the switched `l`, the token of a field path, or a prefix of it?
+    fn assigns_path(&mut self, l: Option<LocalId>, body: &[ast::Stmt]) -> bool {
+        let Some((l, root)) = l.and_then(|l| Some((l, self.token_path(l)?.0))) else {
+            return false;
+        };
+        let name = match self.token_global_name(root) {
+            Some(n) => n.to_string(),
+            None => self.f.locals[root.0 as usize].name.clone(),
+        };
+        assigns(body, &name) || (body.iter()).any(|st| self.tokens_written_in(st).contains(&l))
     }
 
     /// The dispatch statements (see the module docs).

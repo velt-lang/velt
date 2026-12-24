@@ -17,7 +17,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_sema::hir::{self, AdtKind, DefId, Nothing, TyId, TyKind};
+use velt_sema::hir::{self, set_flags, AdtKind, DefId, Nothing, TyId, TyKind};
 
 use super::scalar_ty::scalar_ty;
 use super::{ice, Cx};
@@ -115,16 +115,19 @@ impl<'h> Cx<'h> {
     /// (velt_sema `anon.rs`), but instantiating a generic body happens here. The type of a shape
     /// is sema's concrete def of it when there is one, else the first one seen. A concrete def
     /// is one of the forms too: its fields may name a generic instance that has a concrete def
-    /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). The forms have the same
-    /// layout; this keeps them one type, so values flow between them unconverted.
+    /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). One layout: one type.
     pub(super) fn canon(&mut self, t: TyId) -> TyId {
+        super::record::answer("canon", t, || self.find_canon(t))
+    }
+
+    fn find_canon(&mut self, t: TyId) -> TyId {
         if let Some(c) = self.anon.memo.get(t) {
             return c;
         }
         if self.is_ph(t) {
             return t;
         }
-        let c = |cx: &mut Self, x: TyId| cx.canon(x);
+        let c = |cx: &mut Self, x: TyId| cx.find_canon(x);
         let k = match self.kind(t) {
             TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|&a| c(self, a)).collect()),
             TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|&a| c(self, a)).collect()),
@@ -135,7 +138,7 @@ impl<'h> Cx<'h> {
                     op
                 } else {
                     let r = self.reduce_op(op);
-                    self.canon(r)
+                    self.find_canon(r)
                 };
                 self.anon.memo.insert(t, out);
                 return out;
@@ -145,7 +148,10 @@ impl<'h> Cx<'h> {
             TyKind::Tuple(es) => TyKind::Tuple(es.iter().map(|&a| c(self, a)).collect()),
             TyKind::Option(e, n) => TyKind::Option(c(self, e), n),
             TyKind::Result(a, b) => TyKind::Result(c(self, a), c(self, b)),
-            TyKind::Promise(v, e) => TyKind::Promise(c(self, v), c(self, e)),
+            TyKind::Promise(v, e) => {
+                let (v, e) = (c(self, v), c(self, e));
+                self.promise_type(v, e)
+            }
             TyKind::Shared(e) => TyKind::Shared(c(self, e)),
             TyKind::Ptr(e) => TyKind::Ptr(c(self, e)),
             TyKind::FnPtr {
@@ -185,7 +191,7 @@ impl<'h> Cx<'h> {
                     .into_iter()
                     .map(|(n, ft, opt, presence)| {
                         let ft = self.subst_raw(ft, &args);
-                        (n, self.canon(ft), opt, presence)
+                        (n, self.find_canon(ft), opt, presence)
                     })
                     .collect();
                 out = match self.concrete_anon(&key) {
@@ -256,36 +262,11 @@ impl<'h> Cx<'h> {
         self.hir.anon_shapes().get(key).copied()
     }
 
-    /// Does `t` mention a type parameter?
-    pub(super) fn mentions_params(&self, t: TyId) -> bool {
-        match self.types.kind(t) {
-            TyKind::Param(_) => true,
-            TyKind::Adt(_, ts) | TyKind::Dyn(_, ts) | TyKind::Tuple(ts) | TyKind::Op(_, ts) => {
-                ts.iter().any(|x| self.mentions_params(*x))
-            }
-            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => self.mentions_params(*e),
-            TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
-                self.mentions_params(*a) || self.mentions_params(*b)
-            }
-            TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                ..
-            } => {
-                params.iter().any(|x| self.mentions_params(*x))
-                    || self.mentions_params(*ret)
-                    || self.mentions_params(*throws)
-            }
-            _ => false,
-        }
-    }
-
     /// The type deferred type `op` (concrete arguments) reduces to: sema's entry for it
     /// (`hir::Program::type_ops`), looked up as written or with canonical arguments. Sema
     /// reduces every one an instantiation reaches, except for a generic function value at other
     /// type arguments than its function's: an error, never a guessed layout.
-    fn reduce_op(&mut self, op: TyId) -> TyId {
+    pub(super) fn reduce_op(&mut self, op: TyId) -> TyId {
         if let Some(&r) = self.hir.type_ops().get(&op) {
             return r;
         }
@@ -317,56 +298,6 @@ impl<'h> Cx<'h> {
                 self.intern(TyKind::Unit)
             }
         }
-    }
-
-    /// [`subst`](Self::subst) without canonicalizing.
-    pub(super) fn subst_raw(&mut self, t: TyId, targs: &[TyId]) -> TyId {
-        if targs.is_empty() {
-            return t;
-        }
-        // A placeholder (shape/) is a type argument, not a parameter: it stays.
-        if self.is_ph(t) {
-            return t;
-        }
-        let s = |cx: &mut Self, x: TyId| cx.subst_raw(x, targs);
-        let k = match self.kind(t) {
-            TyKind::Param(n) => {
-                return *targs
-                    .get(n as usize)
-                    .unwrap_or_else(|| ice(format_args!("type parameter #{n} has no argument")))
-            }
-            TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|&a| s(self, a)).collect()),
-            TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|&a| s(self, a)).collect()),
-            TyKind::Op(o, args) => {
-                let op = TyKind::Op(o, args.iter().map(|&a| s(self, a)).collect());
-                let op = self.intern(op);
-                if self.mentions_params(op) {
-                    return op;
-                }
-                return self.reduce_op(op);
-            }
-            TyKind::Array(e) => TyKind::Array(s(self, e)),
-            TyKind::Map(k, v) => TyKind::Map(s(self, k), s(self, v)),
-            TyKind::Tuple(es) => TyKind::Tuple(es.iter().map(|&a| s(self, a)).collect()),
-            TyKind::Option(e, n) => TyKind::Option(s(self, e), n),
-            TyKind::Result(a, b) => TyKind::Result(s(self, a), s(self, b)),
-            TyKind::Promise(v, e) => TyKind::Promise(s(self, v), s(self, e)),
-            TyKind::Shared(e) => TyKind::Shared(s(self, e)),
-            TyKind::Ptr(e) => TyKind::Ptr(s(self, e)),
-            TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                rest,
-            } => TyKind::FnPtr {
-                params: params.iter().map(|&a| s(self, a)).collect(),
-                ret: s(self, ret),
-                throws: s(self, throws),
-                rest,
-            },
-            _ => return t,
-        };
-        self.intern(k)
     }
 
     /// VIR type of a concrete HIR type. `Unit` and `Never` map to `Ty::Unit` (no value), and
@@ -509,6 +440,33 @@ impl<'h> Cx<'h> {
         Some(stored + rank)
     }
 
+    /// The VIR field index of the flag every store of field `i` of a `t` sets: the presence flag of an
+    /// optional field, or the flag of a class's field that a constructor may find unassigned
+    /// (velt_sema `set_flags`).
+    pub(super) fn written_slot(&mut self, t: TyId, i: u32) -> Option<u32> {
+        self.presence_slot(t, i).or_else(|| self.set_slot(t, i))
+    }
+
+    /// The VIR field index of the flag beside field `i` of the class `t` (velt_sema `set_flags`).
+    pub(super) fn set_slot(&mut self, t: TyId, i: u32) -> Option<u32> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return None;
+        };
+        let hir = self.hir;
+        let hir::Def::Adt(a) = hir.def(d) else {
+            return None;
+        };
+        if a.kind != AdtKind::Class {
+            return None;
+        }
+        // Few classes have a flag at all.
+        let flags = || (a.fields.iter().enumerate()).filter(|(_, f)| set_flags::is_flag(&f.name));
+        flags().next()?;
+        let name = set_flags::flag_name(&a.fields.get(i as usize)?.name);
+        let k = flags().find(|(_, f)| f.name == name)?.0;
+        Some(self.vir_field(t, k as u32))
+    }
+
     /// The VIR field index of the key order word of a struct / object value of `t`, when its
     /// type's key order is each object's own (`key_order.rs`): after the presence flags; a class
     /// object's, after its header (class_order.rs).
@@ -595,12 +553,6 @@ impl<'h> Cx<'h> {
             return (!empty).then_some(t);
         }
         Some(t)
-    }
-
-    /// What calling `f<targs>` (a sync function) throws, if anything.
-    pub(super) fn fn_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = f.throws.map(|e| self.subst(e, targs));
-        self.error_ty(t)
     }
 
     pub(super) fn is_unit(&mut self, t: TyId) -> bool {

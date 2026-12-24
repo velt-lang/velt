@@ -112,7 +112,7 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
         let mut throws = vec![];
         let default = match &ast_field.default {
             Some(e) => {
-                let init = (e, f.ty, f.span);
+                let init = (e, f.ty, f.span, ast_field.name.span);
                 let h;
                 (h, throws) = field_init(cx, d, module, format!("{qual}.{}", f.name), init);
                 Some(h)
@@ -133,44 +133,30 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
         field.default = default;
         field.default_throws = throws;
     }
-    // An inherited field given an initializer here (an error class's `name = "AppError"`).
-    let redefined = cx.adt(d).expect("ICE: adt").redefined.clone();
-    for (k, r) in redefined.iter().enumerate() {
-        let Some(e) = decl
-            .fields
-            .iter()
-            .find(|af| !af.is_static && af.name.name == r.name)
-            .and_then(|af| af.default.as_ref())
-        else {
-            continue;
-        };
-        let inherited = &cx.adt(d).expect("ICE: adt").fields[r.field];
-        let init = (e, inherited.ty, inherited.span);
-        let (h, throws) = field_init(cx, d, module, format!("{qual}.{}", r.name), init);
-        let r = &mut cx.adt_mut(d).redefined[k];
-        r.init = Some(h);
-        r.throws = throws;
-    }
+    super::redefined_inits::check(cx, d, decl, module, &qual);
     cx.display_params = saved;
 }
 
-/// The initializer `e` of a field of class `d`, of type `ty` written at `at`, and what it throws.
+/// The initializer `e` of a field of class `d` named at `own`, of type `ty` written at `at`, and
+/// what it throws.
 /// Stored into the field as an assignment is: a promise's or a function's error type there takes
 /// what the initializer brings.
-fn field_init(
+pub(super) fn field_init(
     cx: &mut Ctx,
     d: DefId,
     module: usize,
     fn_name: String,
-    (e, ty, at): (&ast::Expr, TyId, velt_common::Span),
+    (e, ty, at, own): (&ast::Expr, TyId, velt_common::Span, velt_common::Span),
 ) -> (hir::Expr, Vec<crate::defs::ThrowSrc>) {
     let names = cx.display_params.clone();
     let mut fcx = detached(cx, module, &names);
     fcx.owner = Some(d);
     fcx.fn_name = fn_name;
     let site = fcx.cx.decl_site(at, ty);
-    let h = fcx.stored_into(site, |fx| fx.expr_coerce(e, ty, Want::Move));
-    (h, std::mem::take(&mut fcx.f.uncaught))
+    let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
+    let throws = std::mem::take(&mut fcx.f.uncaught);
+    super::detached_closures::make_apart(cx, &mut h, names.len());
+    (h, throws)
 }
 
 /// Check a module-level constant (on first use or in declaration order).
@@ -245,6 +231,8 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     fcx.fn_name = qual;
     fcx.owner = owner;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&d).cloned().unwrap_or_default();
+    fcx.late_returns_of(d);
+    fcx.key_body_of(d);
     // Where its type is written, for the sites in it (`throws::promise_sites`).
     let written = ann.or(init_expr.and_then(crate::throws::written_init_type));
     if let (Some(w), DefInfo::Global(g)) = (written, &fcx.cx.info[d.0 as usize]) {
@@ -275,6 +263,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         }
         (Some(e), None) => {
             self_typed::self_typed(&mut fcx, d, e);
+            fcx.note_key_use(e, super::expr::KeyUse::Inferred);
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
@@ -305,18 +294,22 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         }
     };
     let any_found = std::mem::take(&mut fcx.any_uses.found);
+    fcx.late_returns_done(d);
     cx.fn_value_depth = depth;
-    // Checked again with the uses of an `any` it found that take another type (`any_fallback`).
+    // Checked again with the uses of an `any` it found that take another type (`any_fallback`),
+    // and the `catch`es of its closures that take an error (`late_returns`).
     if !any_found.is_empty() {
         cx.any_uses_found.insert(d, any_found);
-        let failed = mark.own_errors(cx);
-        if super::any_fallback::decide(cx, d, failed) {
-            mark.rollback(cx);
-            cx.display_params = saved;
-            cx.literal_hosts.in_constants -= 1;
-            set_global_state(cx, d, BodyState::Unchecked);
-            return ensure_global(cx, d);
-        }
+    }
+    let failed = mark.own_errors(cx);
+    let any_uses = super::any_fallback::decide(cx, d, failed);
+    let keys = super::expr::key_reads_decide(cx, d, failed);
+    if super::late_returns::decide(cx, d, failed) || any_uses || keys {
+        mark.rollback(cx);
+        cx.display_params = saved;
+        cx.literal_hosts.in_constants -= 1;
+        set_global_state(cx, d, BodyState::Unchecked);
+        return ensure_global(cx, d);
     }
     let ty = ann.or(init.as_ref().map(|i| i.ty)).unwrap_or(cx.ty.error);
     // Kept as well when a function value in the initializer reads the constant.
@@ -395,18 +388,28 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     super::once_errors::global_done(cx, d, mark.lens().diags());
 }
 
-/// Module state cannot hold a promise itself: it is initialized before `main` runs, outside
-/// async code, where a promise does not start until something awaits it (in Node it starts at
-/// once). A class, an array or a `Map` in module state may hold promises that tasks put there:
-/// each read is another holder of the shared promise (#212), and the tasks that use module
-/// state run one at a time.
+/// Module state cannot start as a promise: it is initialized before `main` runs, outside async
+/// code, where a promise does not start until something awaits it (in Node it starts at once). A
+/// variable that starts as `undefined` or `null` may hold one that a task puts there (`p ??=
+/// open()`), as a class, an array or a `Map` in module state may: each read is another holder of
+/// the shared promise (#212), and the tasks that use module state run one at a time.
 pub(crate) fn promise_in_state(
     cx: &mut Ctx,
     d: DefId,
     ty: crate::hir::TyId,
     span: velt_common::Span,
 ) {
-    if !holds_promise_by_value(cx, ty, 0) {
+    let init = match &cx.info[d.0 as usize] {
+        DefInfo::Global(g) => g.src.init,
+        _ => None,
+    };
+    let empty = init.is_none_or(|e| {
+        matches!(
+            e.kind,
+            ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined)
+        )
+    });
+    if empty || !holds_promise_by_value(cx, ty, 0) {
         return;
     }
     cx.state_refused.push(d);
@@ -414,11 +417,11 @@ pub(crate) fn promise_in_state(
     let shown = cx.display(ty);
     cx.error(
         velt_common::Diagnostic::error(
-            format!("module-level `{name}` holds a promise (`{shown}`): module state cannot hold one"),
+            format!("module-level `{name}` holds a promise (`{shown}`): module state cannot start as one"),
             span,
         )
         .with_note("module state is initialized before `main` runs, outside async code, where a promise would not start until something awaits it")
-        .with_note("start the work in `main` (`const p = work();`) and pass the promise, or its result, where it is needed"),
+        .with_note("let it start empty (`let p: Promise<T> | undefined`) and start the work where it is needed (`p ??= work()`), or start it in `main` and pass the promise, or its result, on"),
     );
 }
 
@@ -489,14 +492,23 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         let literals = pass < LITERAL_PASSES && literal_locals::decide(cx, def);
         // And the uses of an `any` that take the type it remembers (`any_fallback`).
         let failed = mark.own_errors(cx);
-        if !super::any_fallback::decide(cx, def, failed) && !literals {
+        // And the `catch`es a later `return` lets take an error (`late_returns`).
+        let late = super::late_returns::decide(cx, def, failed);
+        let late = super::expr::key_reads_decide(cx, def, failed) || late;
+        if !super::any_fallback::decide(cx, def, failed) && !literals && !late {
             break;
         }
         mark.rollback_own(cx);
-        if inferred && !recursive {
+        // A `catch` that takes an error may give the result another type (`late_returns`), which
+        // a call of the function in its own body has too.
+        let result = inferred && (late || !recursive);
+        if result {
             cx.fn_info_mut(def).ret_source = RetSource::Body;
         }
         fndef = check_body(cx, def, src);
+        if result && recursive && recursion::needs_second_pass(cx, def, &mark) {
+            fndef = check_body(cx, def, src);
+        }
     }
     literal_locals::finish(cx, def, mark.lens().diags());
     if copy_of.is_some() {
@@ -629,6 +641,8 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let mut fcx = FnCx::new(cx, f.module, env, frame);
     fcx.literal.decided = decided;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&def).cloned().unwrap_or_default();
+    fcx.late_returns_of(def);
+    fcx.key_body_of(def);
     fcx.bounds = f.generics.bounds.clone();
     fcx.constraints = f.generics.constraints.clone();
     fcx.fn_name = f.name.clone();
@@ -688,7 +702,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     fcx.wrap_adopted(&mut block);
     fcx.drop_unread_wholes(&fcx.f.typed_cases, &mut block);
+    fcx.cx.drop_same_widenings(&mut block);
     super::stored_all::inline_stored_joins(fcx.cx, f.is_async, &mut block);
+    super::tuple_cast_reads::copy_where_read(fcx.cx, &mut block);
     // The body lives through lowering: no room beyond its statements (#5249).
     block.stmts.shrink_to_fit();
     fcx.rec_frame_scopes();
@@ -696,6 +712,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.note_refused_facts(diags_before);
     let frame = std::mem::replace(&mut fcx.f, Frame::new(f.kind, None));
     let any_found = std::mem::take(&mut fcx.any_uses.found);
+    fcx.late_returns_done(def);
     let found = fcx.literal_take();
     let asked_proxy = fcx.asked_proxy.get();
     cx.literal_found.insert(def, found);

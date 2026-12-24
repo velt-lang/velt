@@ -184,8 +184,11 @@ impl FnCx<'_, '_> {
         let lhs_as_is = concat && lc && !rc && self.text_operand(rhs);
         let rhs_as_is = concat && rc && !lc && self.text_operand(lhs);
         let marks = (self.as_is_spans.len(), self.payload_spans.len());
-        self.mark_value(lhs, lhs_as_is);
-        self.mark_value(rhs, rhs_as_is);
+        for (e, as_is) in [(lhs, lhs_as_is), (rhs, rhs_as_is)] {
+            if !self.narrowed_literals(e) {
+                self.mark_value(e, as_is);
+            }
+        }
         let r = self.operands_hinted(lhs, rhs, hint, Want::Borrow, numbers);
         self.as_is_spans.truncate(marks.0);
         self.payload_spans.truncate(marks.1);
@@ -207,6 +210,11 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.literal_cast_compare(op, lhs, rhs, exp, span) {
                 return h;
             }
+            let (l, r) = (self.sentinel(lhs), self.sentinel(rhs));
+            if l.is_some() || r.is_some() {
+                let (l, r) = (l.unwrap_or(lhs), r.unwrap_or(rhs));
+                return self.binary(op, l, r, exp, want, span);
+            }
             // So does `x === (n as Level)` of a number `n`.
             let (l, r) = (self.number_as_enum(lhs), self.number_as_enum(rhs));
             if l.is_some() || r.is_some() {
@@ -218,7 +226,11 @@ impl FnCx<'_, '_> {
         let (strict, written) = (op.is_strict(), op);
         let op = op.loose();
         match op {
-            B::And | B::Or => return self.logical(op, lhs, rhs, exp, want, span),
+            B::And => {
+                return self
+                    .with_shown_there(lhs, rhs, |s| s.logical(op, lhs, rhs, exp, want, span));
+            }
+            B::Or => return self.logical(op, lhs, rhs, exp, want, span),
             B::In => {
                 if let Some(h) = self.browser_global_in(lhs, rhs, span) {
                     return h;
@@ -230,7 +242,7 @@ impl FnCx<'_, '_> {
                     _ => self.key_in(lhs, rhs, span),
                 };
             }
-            B::Nullish => return self.nullish(lhs, rhs, exp, span),
+            B::Nullish => return self.nullish(lhs, rhs, exp, want, span),
             B::Eq | B::NotEq if is_null(rhs) || is_null(lhs) => {
                 let (other, word) = match nothing_word(rhs) {
                     Some(w) => (lhs, w),
@@ -265,20 +277,17 @@ impl FnCx<'_, '_> {
             (self.hint(exp)).filter(|t| self.cx.ty.is_numeric(*t) || Some(*t) == str_)
         };
         // `==` compares what each side holds, also a narrowed one a call cleared.
-        let as_is = self.as_is_spans.len();
-        if matches!(op, B::Eq | B::NotEq) && self.has_breakable_narrowing() {
-            self.mark_value(lhs, true);
-            self.mark_value(rhs, true);
-        }
+        let marks = self.mark_operands(matches!(op, B::Eq | B::NotEq), lhs, rhs);
         let lit_eq = matches!(op, B::Eq | B::NotEq)
             .then(|| {
                 (self.unique_symbol_eq(lhs, rhs, op == B::NotEq, span))
+                    .or_else(|| self.asserted_eq(lhs, rhs, op == B::NotEq, span))
                     .or_else(|| self.literal_eq(lhs, rhs, op == B::NotEq, span))
             })
             .flatten();
         let operands = match lit_eq {
             Some(LitEq::Done(h)) => {
-                self.as_is_spans.truncate(as_is);
+                self.unmark_operands(marks);
                 return h;
             }
             Some(LitEq::Operands(l, r)) => (l, r),
@@ -297,7 +306,7 @@ impl FnCx<'_, '_> {
                 self.erased_operands(l, r)
             }
         };
-        self.as_is_spans.truncate(as_is);
+        self.unmark_operands(marks);
         let (l, r) = operands;
         // An operand narrowed to no member stops there.
         let (l, r) = match self.never_operands(l, r) {
@@ -348,6 +357,12 @@ impl FnCx<'_, '_> {
         let (l, r) = match op {
             // `kind + 1` is text.
             B::Add => (self.enum_as_text(l), self.enum_as_text(r)),
+            B::Lt | B::LtEq | B::Gt | B::GtEq => {
+                match self.text_or_number_ordering(op, l, r, span) {
+                    Ok(h) => return h,
+                    Err(lr) => *lr,
+                }
+            }
             _ => (l, r),
         };
         // A class, struct, vector or type parameter: its operator method (`operators.rs`).
@@ -453,6 +468,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         if op == B::Add && t == self.cx.ty.str_ {
+            let (l, r) = (self.missing_text(l), self.missing_text(r));
             return self.concat(l, r, span);
         }
         if matches!(op, B::Eq | B::NotEq) && !self.primitive_eq(t) {
@@ -465,6 +481,10 @@ impl FnCx<'_, '_> {
         if op == B::Div {
             return self.divide(l, r, t, span);
         }
+        let (l, r) = match self.missing_order(op, l, r, span) {
+            Ok(h) => return h,
+            Err(lr) => *lr,
+        };
         let ty = if is_comparison(op) {
             self.cx.ty.bool_
         } else {

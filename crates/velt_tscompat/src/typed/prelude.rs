@@ -25,6 +25,7 @@ pub(crate) const TS_GLOBALS: &[&str] = &[
     "AsyncIterator",
     "Date",
     "Error",
+    "ErrorOptions",
     "EvalError",
     "Generator",
     "Infinity",
@@ -288,6 +289,7 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
             "includes",
             "indexOf",
             "join",
+            "keys",
             "lastIndexOf",
             "map",
             "reduce",
@@ -301,6 +303,7 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
             "toSorted",
             "toSpliced",
             "toString",
+            "values",
             "with",
             // Builtins.
             "length",
@@ -382,7 +385,8 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
             "valueOf",
         ],
     ),
-    ("Error", &["message", "name", "stack", "toString"]),
+    ("Error", &["cause", "message", "name", "stack", "toString"]),
+    ("ErrorOptions", &["cause"]),
     ("JSON", &["parse", "stringify"]),
     (
         "Map",

@@ -4,6 +4,8 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use crate::body::chain_eq_facts::without_optional;
+use crate::body::narrow::Fact;
 use crate::body::places::{place_root, set_place_mode};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, UseMode};
@@ -18,13 +20,26 @@ impl FnCx<'_, '_> {
         f: impl FnOnce(&mut Self, hir::Expr) -> hir::Expr,
     ) -> hir::Expr {
         let nothing = std::mem::take(&mut self.chain_nothing);
+        let missing = std::mem::take(&mut self.index_reads.chain);
         if let Some((inner, prop)) = self.nothing_link_parts(object, nothing) {
             return self.nothing_link(inner, prop, span, f);
         }
-        let s = self.link_object(object, nothing, |s| {
-            s.test_operand(object, None, Want::Borrow)
-        });
+        let s = self.link_object(object, nothing, |s| s.chain_operand_of(object, missing));
+        let s = match missing {
+            true => self.missing_option(s),
+            false => s,
+        };
         self.optional_chain_rest(s, Some(object), nothing, span, f)
+    }
+
+    /// The object of a chain, as it is. A copy of a tested element (`moved_elements`) is what the
+    /// test left, checked, where the chain's reader takes no `undefined` (`takes`): TypeScript
+    /// gives the chain no `undefined` there.
+    pub(super) fn chain_operand_of(&mut self, object: &ast::Expr, takes: bool) -> hir::Expr {
+        if !takes && self.names_element_copy(object) && self.narrowed_copy(object) {
+            return self.payload_expr(object, None, Want::Borrow);
+        }
+        self.test_operand(object, None, Want::Borrow)
     }
 
     /// `optional_chain` once its object is checked (`s`; `object` its syntax, when it has one).
@@ -80,7 +95,25 @@ impl FnCx<'_, '_> {
             m => m,
         };
         let v = self.mk(H::Local(l, use_mode), payload, span);
+        // What tests found of the members `object` may hold, the binding may.
+        if let Some((held, value)) = object.and_then(|o| self.checked_link(o, l, payload, span)) {
+            let bound = mode;
+            let mode = self.use_mode(value.ty, Want::Borrow);
+            let v = self.mk(H::Local(held, mode), value.ty, span);
+            self.index_reads.open = Some(span);
+            let r = f(self, v);
+            let r = self.link_block(held, value, r);
+            return self.chain_match(s, l, bound, payload, r, span);
+        }
+        let live = object.and_then(|o| self.chain_members(o, payload));
+        self.push_scope();
+        let v = match live {
+            Some(live) => self.as_live(v, l, live),
+            None => v,
+        };
+        self.index_reads.open = Some(span);
         let mut r = f(self, v);
+        self.pop_scope();
         // A binding that borrows the object (a place) does not own the payload: the rest reads
         // through it without moving out of it, so a consumer shares what it reads
         // (`const s = rec?.state` moved the string out of `rec`, which released it again).
@@ -88,6 +121,106 @@ impl FnCx<'_, '_> {
             set_place_mode(&mut r, UseMode::Borrow);
         }
         self.chain_match(s, l, mode, payload, r, span)
+    }
+
+    /// `rest`, what comes after `object?.`: `object` has a value there, for the arguments and
+    /// indexes that read it again (`s?.slice(0, s.length - 1)`), if there are any (`reads`).
+    pub(super) fn past_link(
+        &mut self,
+        object: &ast::Expr,
+        reads: bool,
+        rest: impl FnOnce(&mut Self) -> hir::Expr,
+    ) -> hir::Expr {
+        if !reads {
+            return rest(self);
+        }
+        self.push_scope();
+        let mut facts = self.chain_facts(object);
+        facts.extend(self.truthy_facts(&without_optional(object)));
+        facts.iter().for_each(|f| self.narrow(f));
+        let r = rest(self);
+        self.pop_scope();
+        r
+    }
+
+    /// The members of the union `payload` that `object`, a local of the type
+    /// `payload | undefined`, is narrowed to (`typeof x === "number" ? x : x?.name`): some.
+    pub(super) fn chain_members(&mut self, object: &ast::Expr, payload: TyId) -> Option<Vec<u32>> {
+        self.cx.union_def(payload)?;
+        let local = self.named_local(object)?;
+        let live = self.allowed_members(local)?;
+        (!live.is_empty()).then_some(live)
+    }
+
+    /// `chain_members` of a module variable or a field: a call since the test may have set it to
+    /// another member, so the value that `l` (of type `payload`) binds is checked, as `g.name` is
+    /// (`global_narrow`), and kept in the local that comes with it.
+    pub(super) fn checked_link(
+        &mut self,
+        object: &ast::Expr,
+        l: hir::LocalId,
+        payload: TyId,
+        span: Span,
+    ) -> Option<(hir::LocalId, hir::Expr)> {
+        self.cx.union_def(payload)?;
+        if self.named_local(object).is_some() {
+            return None;
+        }
+        let token = match self.known_token(object) {
+            Some(t) => t,
+            None => self.existing_global_token(object)?,
+        };
+        let mode = self.use_mode(payload, Want::Borrow);
+        let read = self.mk(H::Local(l, mode), payload, span);
+        let value = self.checked_left(token, read, &path_text(object))?;
+        let held = self.new_local(
+            "<chain>",
+            value.ty,
+            false,
+            span,
+            crate::body::LocalKind::Temp,
+        );
+        Some((held, value))
+    }
+
+    /// `rest`, what a chain makes of the `value` that `held` keeps for it (`checked_link`).
+    pub(super) fn link_block(
+        &mut self,
+        held: hir::LocalId,
+        value: hir::Expr,
+        rest: hir::Expr,
+    ) -> hir::Expr {
+        // `g?.name[9]`, which the block would hide from `chain_match`.
+        let rest = self.missing_option(rest);
+        let rest = match self.cx.is_copy(rest.ty) {
+            true => rest,
+            false => self.share_if_place(rest),
+        };
+        let (ty, span) = (rest.ty, rest.span);
+        self.block_with(vec![(held, value)], rest, ty, span)
+    }
+
+    /// `v`, the local `l` of a union type, which holds one of the members `live`: as the member
+    /// when it is the only one.
+    fn as_live(&mut self, v: hir::Expr, l: hir::LocalId, live: Vec<u32>) -> hir::Expr {
+        let only = match live.as_slice() {
+            // A view is none of the members (`crate::union_views`).
+            [only] if self.cx.union_view(v.ty).is_none() => Some(*only),
+            _ => None,
+        };
+        self.narrow(&Fact::Members(l, live));
+        let members = self.cx.union_members(v.ty).unwrap_or_default();
+        let Some((variant, m)) = only.and_then(|k| Some((k, *members.get(k as usize)?))) else {
+            return v;
+        };
+        let span = v.span;
+        let mode = self.use_mode(m, Want::Borrow);
+        let kind = H::UnwrapVariant {
+            expr: Box::new(v),
+            variant,
+            mode,
+        };
+        self.mk(kind, m, span)
     }
 
     /// The object `inner` and member `prop` of a link `object` (`f?.inner` in `f?.inner?.v`) that
@@ -146,6 +279,40 @@ impl FnCx<'_, '_> {
         self.nothing_chain_match(s, (l, mode), r, span)
     }
 
+    /// The guard on the present arm of a match on `sty` (payload `payload` bound to `l`), and
+    /// the pattern of the other arm. An option of a type parameter that allows `undefined`
+    /// (`x?: T`), or a union with one (`T | Mod<T> | undefined`): at `T = X | null` or
+    /// `T = unknown` the present value may be a nothing, which `??` and `?.` take as one, as
+    /// in JavaScript. The payload is tested at run time (`Intrinsic::IsNullish`). So is that of
+    /// a `T | null` in the program's own code, for the `undefined` of a `T = void`.
+    pub(super) fn present_guard(
+        &mut self,
+        sty: TyId,
+        l: hir::LocalId,
+        payload: TyId,
+        span: Span,
+    ) -> (Option<hir::Expr>, hir::Pat) {
+        let generic = self.param_payload(sty)
+            && (self.param_union(sty)
+                || self.void_is_nothing()
+                || (self.cx.ty.nothing_of(sty)).is_some_and(|n| n.has_undefined()));
+        if !generic {
+            return (None, self.nothing_pat(sty, span));
+        }
+        let b = self.cx.ty.bool_;
+        let bound = self.mk(H::Local(l, UseMode::Borrow), payload, span);
+        let test = self.intrinsic(hir::Intrinsic::IsNullish, vec![bound], b, span);
+        let guard = self.negated(test, true, span);
+        (Some(guard), self.pat(P::Wildcard, sty, span))
+    }
+
+    /// Does `== null`, `??` or `?.` on a `T | null` here take a `void` in it (`T = void`) as the
+    /// `undefined` it is? Not in std, whose `T | null` says whether there is a value
+    /// (`Channel<void>.receive()`).
+    pub(super) fn void_is_nothing(&self) -> bool {
+        !self.cx.scopes[self.module].is_std
+    }
+
     /// `match (s) { l => r (wrapped as `T | undefined`), nothing => undefined }`: the short-circuit of
     /// an optional chain whose rest `r` was checked on the payload bound to `l`.
     pub(super) fn chain_match(
@@ -157,9 +324,17 @@ impl FnCx<'_, '_> {
         r: hir::Expr,
         span: Span,
     ) -> hir::Expr {
+        // A rest that never returns (`hook?.()` of a `() => never`): the chain gives `undefined`
+        // where it stops.
+        if r.ty == self.cx.ty.never {
+            let unit = self.cx.ty.unit;
+            return self.link_match(s, (l, mode, payload), r, unit, span);
+        }
         if self.cx.ty.is_bottom(r.ty) {
             return r;
         }
+        // `a?.name[9]`: the chain may give `undefined` anyway.
+        let r = self.missing_option(r);
         // The short-circuit gives `undefined`, on a `T | null` object too, as in JavaScript
         // (issue #930).
         let nothing = Nothing::Undefined;
@@ -175,6 +350,18 @@ impl FnCx<'_, '_> {
             let t = self.cx.ty.option_of(r.ty, nothing);
             (t, self.mk(H::WrapSome(Box::new(r)), t, span))
         };
+        self.link_match(s, (l, mode, payload), body, ty, span)
+    }
+
+    /// `body` (of type `ty`) where `s` holds the value that `l` binds, else `undefined`.
+    fn link_match(
+        &mut self,
+        s: hir::Expr,
+        (l, mode, payload): (hir::LocalId, UseMode, TyId),
+        body: hir::Expr,
+        ty: TyId,
+        span: Span,
+    ) -> hir::Expr {
         let none_body = if ty == self.cx.ty.unit {
             self.unit_expr(span)
         } else {
@@ -200,6 +387,20 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, ty, span)
+    }
+}
+
+/// `g` or `a.b.c` as written, for a message.
+fn path_text(e: &ast::Expr) -> String {
+    match &e.kind {
+        ast::ExprKind::Ident(id) => id.name.clone(),
+        ast::ExprKind::This => "this".to_string(),
+        ast::ExprKind::Paren(x) | ast::ExprKind::NonNull(x) => path_text(x),
+        ast::ExprKind::Member { object, prop, .. } => {
+            format!("{}.{}", path_text(object), prop.name)
+        }
+        ast::ExprKind::Index { object, .. } => format!("{}[…]", path_text(object)),
+        _ => "the value".to_string(),
     }
 }
 

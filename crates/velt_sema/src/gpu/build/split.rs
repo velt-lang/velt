@@ -20,21 +20,42 @@ pub(super) struct Split {
     /// The number of the run, a parameter.
     pub run: VarId,
     /// The loop variable of the program and, when it is an `i32`, the variable made of the run.
-    local: LocalId,
-    var: VarId,
+    pub local: LocalId,
+    pub var: VarId,
     /// Of a type no graphics card has: `let i = 0`.
     pub wide: bool,
     /// The variables before this one are declared outside the loop.
-    outside: usize,
+    pub outside: usize,
     pub name: String,
     /// The parameter that gives the number of runs.
     pub count: u32,
+    /// The loop around it, over the rows of a texture's pixels ([`super::pixels`]).
+    pub row: Option<Row>,
+    /// The one around that, over the layers of an array of textures.
+    pub layer: Option<Row>,
+}
+
+impl Split {
+    /// The loops around it.
+    fn around(&self) -> impl Iterator<Item = &Row> {
+        self.row.iter().chain(&self.layer)
+    }
+}
+
+/// A loop over the rows or the layers, as [`Split`] has the one over the columns.
+#[derive(Clone, Debug)]
+pub(super) struct Row {
+    pub run: VarId,
+    pub local: LocalId,
+    pub var: VarId,
+    pub wide: bool,
+    pub name: String,
 }
 
 const FORM: &str = "the loop the runs are made of is written `for (let i = 0; i < xs.length; i++)`, or with `i < n` for a parameter `n`";
 
 /// Is `s` a loop, or a block with one?
-fn has_loop(s: &hir::Stmt, locals: &[hir::LocalDef]) -> bool {
+pub(super) fn has_loop(s: &hir::Stmt, locals: &[hir::LocalDef]) -> bool {
     match &s.kind {
         S::While { label, body, .. } => match (label, body.stmts.split_last()) {
             (Some(l), Some((last, dispatch))) => !super::stmt::is_switch(l, last, dispatch, locals),
@@ -47,16 +68,16 @@ fn has_loop(s: &hir::Stmt, locals: &[hir::LocalDef]) -> bool {
 }
 
 /// The parts of `for (let i = …, n = …; cond; step) body`.
-struct For<'h> {
-    lets: &'h [hir::Stmt],
-    label: Option<&'h String>,
-    cond: &'h hir::Expr,
-    body: &'h hir::Block,
+pub(super) struct For<'h> {
+    pub lets: &'h [hir::Stmt],
+    pub label: Option<&'h String>,
+    pub cond: &'h hir::Expr,
+    pub body: &'h hir::Block,
     /// The variable the step adds 1 to.
-    local: LocalId,
+    pub local: LocalId,
 }
 
-fn for_parts<'h>(cx: &Ctx, s: &'h hir::Stmt) -> Option<For<'h>> {
+pub(super) fn for_parts<'h>(cx: &Ctx, s: &'h hir::Stmt) -> Option<For<'h>> {
     let S::Block(b) = &s.kind else {
         return None;
     };
@@ -97,12 +118,12 @@ fn is_number(cx: &Ctx, e: &hir::Expr, want: i128) -> bool {
     }
 }
 
-fn is_local(cx: &Ctx, e: &hir::Expr, l: LocalId) -> bool {
+pub(super) fn is_local(cx: &Ctx, e: &hir::Expr, l: LocalId) -> bool {
     matches!(&bare(cx, e).kind, H::Local(x, _) if *x == l)
 }
 
 /// The variable `step` adds 1 to and does nothing else.
-fn counted(cx: &Ctx, step: &hir::Expr) -> Option<LocalId> {
+pub(super) fn counted(cx: &Ctx, step: &hir::Expr) -> Option<LocalId> {
     let of = |place: &hir::Expr| match &place.kind {
         H::Local(l, _) => Some(*l),
         _ => None,
@@ -147,7 +168,7 @@ impl Builder<'_, '_> {
         };
         !(self.cx.gpu.indices.iter()).any(|(d, _)| *d == root.def)
             && matches!(self.cx.ty.kind(def.ret), TyKind::Unit)
-            && def.params.iter().any(|p| self.is_array(p.ty))
+            && (def.params.iter().any(|p| self.is_array(p.ty)) || self.writes_texture(def))
             && (def.body.block.stmts.iter()).any(|s| has_loop(s, &def.body.locals))
     }
 
@@ -187,9 +208,9 @@ impl Builder<'_, '_> {
         done.map(|()| made)
     }
 
-    fn before_loop(&mut self, s: &hir::Stmt) -> R<()> {
+    pub(super) fn before_loop(&mut self, s: &hir::Stmt) -> R<()> {
         match &s.kind {
-            S::Let { .. } | S::LetPat { .. } => self.stmt(s),
+            S::Let { .. } | S::LetPat { .. } => self.repeated(s),
             _ => Err(
                 self.refuse_with("does more than declare variables before its loop", s.span, |d| {
                     d.with_note("each run would do it again: do it in the loop, or where the function is called")
@@ -198,7 +219,23 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn after_loop(&mut self, s: &hir::Stmt) -> R<()> {
+    /// A declaration outside the loop that is split: each run evaluates it again, so it may write to
+    /// nothing, itself or in a function it calls.
+    pub(super) fn repeated(&mut self, s: &hir::Stmt) -> R<()> {
+        let before = std::mem::take(&mut self.f.writes);
+        let done = self.stmt(s);
+        let writes = std::mem::replace(&mut self.f.writes, before);
+        self.f.writes |= writes;
+        done?;
+        if !writes {
+            return Ok(());
+        }
+        Err(self.refuse_with("writes to an array or a texture before its loop", s.span, |d| {
+            d.with_note("each run would do it again: do it in the loop, or where the function is called")
+        }))
+    }
+
+    pub(super) fn after_loop(&mut self, s: &hir::Stmt) -> R<()> {
         if matches!(s.kind, S::Return(None)) {
             return Ok(());
         }
@@ -233,7 +270,7 @@ impl Builder<'_, '_> {
                     local,
                     init: Some(init),
                 } if *local == f.local => found = Some(self.run_variable(*local, init, run)?),
-                S::Let { .. } | S::LetPat { .. } => self.stmt(l)?,
+                S::Let { .. } | S::LetPat { .. } => self.repeated(l)?,
                 _ => return Err(self.other_loop(l.span)),
             }
         }
@@ -248,6 +285,8 @@ impl Builder<'_, '_> {
             outside: self.f.vars.len(),
             name,
             count: 0,
+            row: None,
+            layer: None,
         });
         let count = self.count(def, &f)?;
         if let Some(s) = &mut self.f.split {
@@ -256,8 +295,8 @@ impl Builder<'_, '_> {
         self.f.targets.push(Target {
             label: f.label.cloned(),
             is_loop: true,
-            broken: false,
             split: true,
+            ..Target::default()
         });
         let body = self.block(f.body);
         self.f.targets.pop();
@@ -266,7 +305,12 @@ impl Builder<'_, '_> {
     }
 
     /// Declares the loop variable: the run's number, which an `i32` is made of.
-    fn run_variable(&mut self, l: LocalId, init: &hir::Expr, run: VarId) -> R<(VarId, bool)> {
+    pub(super) fn run_variable(
+        &mut self,
+        l: LocalId,
+        init: &hir::Expr,
+        run: VarId,
+    ) -> R<(VarId, bool)> {
         let local = self.f.locals[l.0 as usize].clone();
         self.f.slots.insert(l, Slot::Bad);
         let is_run = keeps_whole(self.cx, local.ty);
@@ -337,7 +381,7 @@ impl Builder<'_, '_> {
                     let run = self.f.split.as_ref().map_or(0, |s| s.run.0);
                     if v.0 < run {
                         let values = (0u32..).zip(&def.params);
-                        let mut values = values.filter(|(_, p)| !self.is_array(p.ty));
+                        let mut values = values.filter(|(_, p)| !self.is_bound(p.ty));
                         if let Some((k, _)) = values.nth(v.0) {
                             return Ok(k);
                         }
@@ -357,17 +401,20 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// Is `l` the variable of the loop that is split, of a type no graphics card has?
-    pub(super) fn is_wide_run(&self, l: LocalId) -> bool {
-        (self.f.split.as_ref()).is_some_and(|s| s.wide && s.local == l)
+    /// The number of the run `l` is, as the variable of the loop that is split, of a type no graphics
+    /// card has.
+    pub(super) fn wide_run_var(&self, l: LocalId) -> Option<VarId> {
+        let s = self.f.split.as_ref()?;
+        let row = s.around().find(|r| r.wide && r.local == l);
+        (row.map(|r| r.run)).or_else(|| (s.wide && s.local == l).then_some(s.run))
     }
 
     /// `i` or `i + 1` for such a variable: a whole number from 0, which a `u32` holds as well, as no
     /// array has 2^31 elements there.
     pub(super) fn wide_run(&mut self, e: &hir::Expr) -> Option<Val> {
         let of = |s: &Self, e: &hir::Expr| match &bare(s.cx, e).kind {
-            H::Local(l, _) if s.is_wide_run(*l) => s.f.split.as_ref().map(|s| Val {
-                e: Expr::Var(s.run),
+            H::Local(l, _) => s.wide_var(*l).filter(|_| s.is_exact(*l)).map(|v| Val {
+                e: Expr::Var(v),
                 ty: Ty::U32,
                 known: None,
             }),
@@ -411,8 +458,10 @@ impl Builder<'_, '_> {
         let Some(s) = self.f.split.as_ref().filter(|s| v.0 < s.outside) else {
             return Ok(());
         };
-        if v == s.var || v == s.run {
-            let does = format!("changes `{}`, which counts its runs", s.name);
+        let row = s.around().find(|r| v == r.var || v == r.run);
+        if v == s.var || v == s.run || row.is_some() {
+            let name = row.map_or(&s.name, |r| &r.name);
+            let does = format!("changes `{name}`, which counts its runs");
             return Err(self.refuse_with(&does, span, |d| {
                 d.with_note("use `continue` to leave out a turn, or another variable")
             }));
@@ -433,33 +482,41 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// Is the loop variable, of a type no graphics card has, part of `e`?
-    pub(super) fn uses_wide_run(&self, e: &hir::Expr) -> bool {
-        struct Uses(LocalId, bool);
-        impl crate::visit_ref::Visit for Uses {
-            fn local(&mut self, l: LocalId) {
-                self.1 |= self.0 == l;
+    /// The variable of a loop, of a type no graphics card has, that `e` calculates with: `i` in
+    /// `xs[i] * 2` only says which element.
+    fn wide_used(&self, e: &hir::Expr) -> Option<LocalId> {
+        let mut indices: Vec<Span> = vec![];
+        crate::visit_ref::exprs_in(e, &mut |e| {
+            if let H::Index { index, .. } = &e.kind {
+                crate::visit_ref::exprs_in(index, &mut |i| indices.push(i.span));
             }
-        }
-        let Some(s) = self.f.split.as_ref().filter(|s| s.wide) else {
-            return false;
-        };
-        let mut uses = Uses(s.local, false);
-        crate::visit_ref::expr(e, &mut uses);
-        uses.1
+        });
+        let mut used = None;
+        crate::visit_ref::exprs_in(e, &mut |e| match &e.kind {
+            H::Local(l, _) if used.is_none() && !indices.contains(&e.span) => {
+                used = self.wide_var(*l).map(|_| *l);
+            }
+            _ => {}
+        });
+        used
+    }
+
+    pub(super) fn uses_wide_run(&self, e: &hir::Expr) -> bool {
+        self.wide_used(e).is_some()
     }
 
     /// The error for `e`, which calculates with it: what to write instead.
     pub(super) fn wide_run_used(&mut self, e: &hir::Expr) -> Reported {
-        let Some((name, l)) = self.f.split.as_ref().map(|s| (s.name.clone(), s.local)) else {
+        let Some(l) = self.wide_used(e) else {
             return Reported;
         };
-        let ty = self.cx.display(self.f.locals[l.0 as usize].ty);
+        let local = &self.f.locals[l.0 as usize];
+        let (name, ty) = (local.name.clone(), self.cx.display(local.ty));
         let does = format!("uses `{name}` as the `{ty}` it is");
-        self.refuse_with(&does, e.span, |d| {
-            d.with_note(format!(
-                "write `{name} as f32` or `{name} as u32` here, or `let {name}: u32 = 0` in the loop"
-            ))
-        })
+        let note = match self.f.places.contains_key(&l) {
+            true => format!("write `const {name}: u32 = …`, and `: u32` where the loops' variables are declared"),
+            false => format!("write `{name} as f32` or `{name} as u32` here, or `let {name}: u32 = 0` in the loop"),
+        };
+        self.refuse_with(&does, e.span, |d| d.with_note(note))
     }
 }

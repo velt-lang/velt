@@ -95,6 +95,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         counted_objects,
         assigned_objects,
         unset_fields,
+        kept_closures,
         freezable,
         disposed_explicitly,
         changes_held,
@@ -144,11 +145,14 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         c_callbacks,
         key_orders,
         literal_orders,
+        arrow_defaults,
         fn_wrappers,
         added_keys,
         extra_keys,
         extra_sources,
+        any_rejecting,
         source_members,
+        symbol_members,
     } = p;
     let n = types.len() as u32;
     let kinds: Vec<_> = (0..n).map(|t| types.kind(hir::TyId(t))).collect();
@@ -162,6 +166,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("counted_objects", one(counted_objects)),
         ("assigned_objects", set(assigned_objects)),
         ("unset_fields", set(unset_fields)),
+        ("kept_closures", set(kept_closures)),
         ("freezable", set(freezable)),
         ("disposed_explicitly", set(disposed_explicitly)),
         ("changes_held", set(changes_held)),
@@ -208,11 +213,14 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("c_callbacks", one(c_callbacks)),
         ("key_orders", one(key_orders)),
         ("literal_orders", one(literal_orders)),
+        ("arrow_defaults", one(arrow_defaults)),
         ("fn_wrappers", set(fn_wrappers)),
         ("added_keys", one(added_keys)),
         ("extra_keys", one(extra_keys)),
         ("extra_sources", one(extra_sources)),
+        ("any_rejecting", one(any_rejecting)),
         ("source_members", one(source_members)),
+        ("symbol_members", one(symbol_members)),
     ]
 }
 
@@ -248,9 +256,14 @@ fn build(
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
+    let mut any_call_names = any_call_names;
+    any_call_names.extend(body::lazy_std::own_json_used(&cx));
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
+    let any_rejecting = (std::mem::take(&mut cx.fn_sites.rejecting).into_iter())
+        .map(|t| cx.erase_type(t))
+        .collect();
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
@@ -258,6 +271,10 @@ fn build(
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],
+    };
+    let symbol_members = match cx.objects.record_fills {
+        true => cx.symbol_members().to_vec(),
+        false => vec![],
     };
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
@@ -267,6 +284,7 @@ fn build(
         _ => None,
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
+    let kept_closures = crate::ownership::kept_closures(&cx);
     let ctx::Ctx {
         ty,
         defs,
@@ -309,6 +327,7 @@ fn build(
         counted_objects,
         assigned_objects: assigned_objects.into_iter().collect(),
         unset_fields: unset_fields.into_iter().collect(),
+        kept_closures,
         freezable: objects.freezable.iter().copied().collect(),
         disposed_explicitly: disposed_explicitly.into_iter().collect(),
         changes_held: changes_held.into_iter().collect(),
@@ -365,11 +384,19 @@ fn build(
         },
         extra_keys,
         extra_sources,
+        any_rejecting,
         source_members,
+        symbol_members,
         added_keys: {
             let mut k = cx.added_hidden.clone();
             k.sort_unstable();
             k
+        },
+        arrow_defaults: {
+            let mut l = std::mem::take(&mut cx.arrow_defaults);
+            l.sort_unstable_by_key(|(s, i, _)| (s.file.0, s.lo, s.hi, *i));
+            l.dedup_by_key(|(s, i, _)| (*s, *i));
+            l
         },
         literal_orders: {
             let mut l = std::mem::take(&mut cx.literal_orders);

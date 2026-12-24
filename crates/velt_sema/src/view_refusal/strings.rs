@@ -8,6 +8,7 @@
 //! - it is a variable's first value, every use of which reads a member;
 //! - it is the argument of a function called by name, whose parameter is used so.
 //!
+//! And only at a type whose other members, all optional, are none a string has (`at`, `trim`, `0`).
 //! Anywhere else the conversion stops the program with a `TypeError`, as one of a number does. So does
 //! any at a type whose values the program spreads (`{ ...v }`, `const { ...r } = v`): the copy is made
 //! of reads, but a string's has its characters.
@@ -21,8 +22,9 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::hir::{
     Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, Stmt, StmtKind,
-    TyId,
+    TyId, TyKind,
 };
+use crate::js_protos::{OBJECT_PROTO, STRING_PROTO};
 use crate::visit_ref::{self as visit, Visit};
 
 /// What one body does with the values of its variables, and where it converts strings.
@@ -42,6 +44,12 @@ struct Body<'c, 'a> {
     sites: Vec<Span>,
 }
 
+/// Has a string, besides its `length`, a member `name`: a method, one of every object's, or a
+/// character?
+fn string_has(name: &str) -> bool {
+    STRING_PROTO.contains(&name) || OBJECT_PROTO.contains(&name) || name.parse::<u32>().is_ok()
+}
+
 impl Body<'_, '_> {
     /// The value converted, when `e` is a conversion of a dynamic value to a type with a `length`.
     fn conversion(&self, e: &Expr) -> Option<Span> {
@@ -51,6 +59,13 @@ impl Body<'_, '_> {
         let to = matches!(callee, Callee::Intrinsic(Intrinsic::AnyTo));
         let cx = self.cx.filter(|_| to)?;
         let t = cx.list_view_type(e.ty)?;
+        // Another member the type names must be one no string has: `undefined`, as Node reads it.
+        let TyKind::Adt(d, _) = cx.ty.kind(t) else {
+            return None;
+        };
+        if cx.adt(*d)?.fields.iter().any(|f| string_has(&f.name)) {
+            return None;
+        }
         // A copy of its members is made of reads: `{ ...v }` of a string has its characters.
         let copied = |&s: &TyId| cx.ty.opt_payload(s).unwrap_or(s) == t;
         if cx.object_impls.views.spreads.iter().any(copied) {

@@ -38,7 +38,8 @@ import * as fa from "velt/net/fd_accept";
 import * as fs from "velt/net/fd_socket";
 import { IoError } from "velt/io/error";
 import { ioError } from "velt/native/error";
-import { isAborted, waitFuture } from "velt/task/signal_core";
+import { isAborted } from "velt/task/signal_core";
+import { waitFuture } from "velt/task/signal_wait";
 import * as bd from "velt/lang/hooks/sched_budget";
 import * as tb from "velt/lang/hooks/sched_io_table";
 import * as wt from "velt/lang/hooks/sched_io_wait";
@@ -210,6 +211,12 @@ export async function tcpDrained(s: u64, max: u64): Promise<IoStatus> {
   return stdUsed("reactorTls") && isTls(s)
     ? await tlsOps.drained(s, max)
     : await fw.drained(s, max);
+}
+
+export async function tcpDrainedWithin(s: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  return stdUsed("reactorTls") && isTls(s)
+    ? await tlsOps.drainedWithin(s, max, ms)
+    : await fw.drainedWithin(s, max, ms);
 }
 
 // `tcpReadableWithin` of TLS stream `s`: readable when a `tryRead` would find something.

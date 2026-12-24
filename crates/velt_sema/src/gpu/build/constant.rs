@@ -31,7 +31,10 @@ impl Value {
             (Value::F64(x), Ty::I32) => Some(Lit::I32(x as i32)),
             (Value::F64(x), Ty::U32) => Some(Lit::U32(x as u32)),
             (Value::F64(x), Ty::F32) => Some(Lit::F32(x as f32)),
-            (_, Ty::Bool) => None,
+            (
+                _,
+                Ty::Bool | Ty::Vec(_) | Ty::Ints(_) | Ty::Bools(_) | Ty::Mat(_) | Ty::Struct(_),
+            ) => None,
         }
     }
 
@@ -123,6 +126,65 @@ impl Builder<'_, '_> {
                 }
                 _ => None,
             },
+            H::Field { base, index, .. } => {
+                let member = self.member(base, *index)?;
+                self.value(&member)
+            }
+            H::Variant { def, variant, .. } => self.enum_number(*def, *variant),
+            _ => None,
+        }
+    }
+
+    /// Field `index` of `base`, a constant of the module that is an object or a struct written out,
+    /// or a field of one. Not of an object the program does more with than read its fields: it may
+    /// change, and the module keeps it for that (`crate::kept_consts`).
+    fn member(&self, base: &hir::Expr, index: u32) -> Option<hir::Expr> {
+        let object = match &base.kind {
+            H::Global(d) => match self.cx.info.get(d.0 as usize) {
+                Some(DefInfo::Global(g)) if !g.mutable => {
+                    let fixed = !g.stored || self.cx.declared_struct(g.ty);
+                    g.init.clone().filter(|_| fixed)?
+                }
+                _ => return None,
+            },
+            H::Field { base, index, .. } => self.member(base, *index)?,
+            _ => return None,
+        };
+        match object.kind {
+            H::AdtLit {
+                fields,
+                spread: None,
+                ..
+            } => fields.into_iter().nth(index as usize),
+            _ => None,
+        }
+    }
+
+    /// The number of a member of an enum of numbers.
+    fn enum_number(&self, def: DefId, variant: u32) -> Option<Value> {
+        let v = self.cx.enum_info(def)?.variants.get(variant as usize)?;
+        let number = v.str_value.is_none() && v.payload.is_empty();
+        number.then_some(Value::Wide(v.discriminant.into()))
+    }
+
+    /// The constant of the module `e` is a field of, an object written out that the program may
+    /// change, and where it is declared.
+    pub(super) fn changing_constant(&self, e: &hir::Expr) -> Option<(String, Span)> {
+        match &e.kind {
+            H::Field { base, .. } => self.changing_constant(base),
+            H::Global(d) => match self.cx.info.get(d.0 as usize) {
+                Some(DefInfo::Global(g)) if !g.mutable && g.stored => {
+                    let written = matches!(
+                        g.init,
+                        Some(hir::Expr {
+                            kind: H::AdtLit { .. },
+                            ..
+                        })
+                    );
+                    written.then(|| (g.name.clone(), g.span))
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -169,6 +231,8 @@ impl Builder<'_, '_> {
         };
         let (name, ty, mutable) = (g.name.clone(), g.ty, g.mutable);
         let (init, at) = (g.init.clone(), g.span);
+        // The program may change its elements, or did more with it than read them (`crate::kept_consts`).
+        let changes = g.stored && !self.cx.ty.is_readonly_array(ty);
         if mutable {
             let does = format!("reads `{name}`, a `let` of its module");
             return Err(self.refuse(&does, span));
@@ -180,6 +244,13 @@ impl Builder<'_, '_> {
             TyKind::Array(e) => Some(*e),
             _ => None,
         };
+        if elem.is_some() && changes {
+            let does = format!("reads `{name}`, an array that may change");
+            return Err(self.refuse_with(&does, span, |d| {
+                d.with_label(at, "it isn't `readonly`, so the program may write to it")
+                    .with_note("the graphics card has the elements that are written out here: declare it `readonly T[]`, or pass the array as a parameter")
+            }));
+        }
         let Some(plain) = self.plain_ty(elem.unwrap_or(ty)) else {
             return Err(self.other_constant(&name, elem.unwrap_or(ty), span, at));
         };
@@ -201,8 +272,15 @@ impl Builder<'_, '_> {
             };
             return Err(self.refuse(&does, span));
         }
-        let mut values = Vec::with_capacity(elems.len());
+        let (mut values, mut made) = (vec![], vec![]);
         for e in &elems {
+            if plain.has_fields() {
+                match self.written_out(e, 0)? {
+                    Some(v) => made.push(self.held(v.e)),
+                    None => return Err(self.not_written_out(&name, e.span)),
+                }
+                continue;
+            }
             let Some(v) = self.value(e).and_then(|v| v.to(plain)) else {
                 return Err(self.not_written_out(&name, span));
             };
@@ -213,16 +291,17 @@ impl Builder<'_, '_> {
             name,
             ty: plain,
             values,
+            made,
             table: elem.is_some(),
             span: at,
         });
         Ok(ConstId(self.program.consts.len() - 1))
     }
 
-    fn not_written_out(&mut self, name: &str, span: Span) -> Reported {
+    pub(super) fn not_written_out(&mut self, name: &str, span: Span) -> Reported {
         let does = format!("reads `{name}`, whose value isn't written out");
         self.refuse_with(&does, span, |d| {
-            d.with_note("a constant it reads is a number, a `bool` or an array of them, of literals and other constants")
+            d.with_note("a constant it reads is a number, a `bool`, a struct, a vector or an array of these, of literals and other constants")
         })
     }
 

@@ -12,17 +12,28 @@
 import { PropertyDescriptor, Proxy, ProxyHandler, Reflect, symbolKeyName } from "velt/lang/proxy";
 import {
   anyDeleteMember,
+  anyDeletePlain,
   anyEntries,
   anyHasOwn,
   anyValues,
   keySpellsSymbol,
   restAny,
-  restTaken,
   spreadAny,
 } from "velt/lang/hooks/any_object";
-import { deleteOrThrow } from "velt/lang/hooks/proxy_delete";
-import { arrayIndex } from "velt/lang/hooks/record";
-import { noteStdUse } from "velt/lang/intrinsics";
+import { askSymbol, sourceOf } from "velt/lang/hooks/extra_source";
+import { arrayIndexKey, deleteOrThrow, proxySetRefused } from "velt/lang/hooks/proxy_delete";
+import { proxyKey } from "velt/lang/proxy/keys";
+import {
+  proxyEntries,
+  proxyRest,
+  proxyValues,
+  restWithSymbols,
+  spreadNamed,
+  spreadProxy,
+  spreadRecordSymbols,
+  spreadSource,
+} from "velt/lang/hooks/proxy_spread_any";
+import { anyTrySet, noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
 import {
   PROXY_DELETE,
   PROXY_GET,
@@ -35,72 +46,78 @@ import {
   PROXY_OWN_KEYS,
   PROXY_SELF,
   PROXY_SET,
-} from "velt/lang/hooks/keys";
-import {
-  RECORD_SET,
+  RECORD_SET_SYM,
   RECORD_SYM_DELETE,
   RECORD_SYM_GET,
   RECORD_SYM_HAS,
   RECORD_SYM_SET,
 } from "velt/lang/hooks/keys";
 
-/** `{ ...o }` of an `any` `o` into `r`: a proxy's enumerable own entries, else `spreadAny`. */
+/**
+ * `{ ...o }` of an `any` `o` into `r`: a proxy's enumerable own entries, else `spreadAny`, and the
+ * symbol keys of a record. Those of another object are members, which the compiler asks for
+ * (`spreadAnySym`). `o` is not narrowed: that would box the `Proxy` again (`proxyEntries`).
+ */
 export function spreadAnyProxy(r: Record<string, any>, o: any): void {
-  const recv: any = o;
-  if (o instanceof Proxy) {
-    for (const [k, v] of proxyEntries(o, recv, null)) {
-      r[RECORD_SET](k, v);
-    }
-    return;
+  let proxy = o instanceof Proxy;
+  if (stdUsed("proxy") && proxy) {
+    return spreadProxy(r, share(o), share(o), null);
   }
   spreadAny(r, o);
+  if (o instanceof Record) {
+    spreadRecordSymbols(r, o as any, null);
+  }
+}
+
+/** The part of `{ ...o }` into `r` that is the symbol keys of the record `o` was converted from. */
+export function spreadAnySource(r: Record<string, any>, o: any): void {
+  if (stdUsed("extraSource")) {
+    spreadSource(r, o, o, null);
+  }
+}
+
+/**
+ * The part of `{ ...o }` of an `any` `o` into `r` that is the symbol constant `key`, which names the
+ * member `name` of some object type of the program: a field of `o`, or a key it keeps; of a proxy, a
+ * field of its target.
+ */
+export function spreadAnySym(r: Record<string, any>, o: any, name: string, key: symbol): void {
+  spreadNamed(r, o, name, key);
 }
 
 /** `const { a, ...rest } = o` of an `any` `o`: a proxy's other enumerable own entries, else `restAny`. */
 export function restAnyProxy(o: any, taken: any): any {
   const recv: any = o;
-  if (o instanceof Proxy) {
-    const r: Record<string, any> = {};
-    for (const [k, v] of proxyEntries(o, recv, taken)) {
-      r[RECORD_SET](k, v);
-    }
-    return r;
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return proxyRest(recv, taken);
   }
-  return restAny(o, taken);
+  return restWithSymbols(restAny(o, taken), recv, taken);
+}
+
+/** `spreadAnySym` into `rest`, the object of a rest pattern. */
+export function restAnySym(rest: any, o: any, name: string, key: symbol): void {
+  if (rest instanceof Record) {
+    spreadNamed(rest as Record<string, any>, o, name, key);
+  }
 }
 
 /** `Object.hasOwn(o, k)` of an `any` `o`: a proxy's `getOwnPropertyDescriptor` trap. */
 export function anyHasOwnProxy(o: any, key: string | symbol): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_HAS_OWN](key);
   }
-  if (arrayIndexKey(o, key)) {
+  if (stdUsed("proxy") && arrayIndexKey(o, key)) {
     // An element, which may be a hole an array method on a proxy made (velt/lang/proxy/array).
     return Reflect.getOwnPropertyDescriptor(o, key) !== undefined;
   }
   return anyHasOwn(o, key);
 }
 
-/** Is `o` an array and `key` the string or number of an index? */
-export function arrayIndexKey(o: any, key: any): boolean {
-  if (!Array.isArray(o)) {
-    return false;
-  }
-  if (typeof key === "number") {
-    return (arrayIndex(`${key as number}`) as number) >= 0;
-  }
-  return typeof key === "string" && (arrayIndex(key as string) as number) >= 0;
-}
-
 /** `Object.values(o)` of an `any` `o`. */
 export function anyValuesProxy(o: any): any[] {
   const recv: any = o;
-  if (o instanceof Proxy) {
-    const out: any[] = [];
-    for (const [_, v] of proxyEntries(o, recv, null)) {
-      out.push(v);
-    }
-    return out;
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return proxyValues(o, recv);
   }
   return anyValues(o);
 }
@@ -108,30 +125,10 @@ export function anyValuesProxy(o: any): any[] {
 /** `Object.entries(o)` of an `any` `o`. */
 export function anyEntriesProxy(o: any): [string, any][] {
   const recv: any = o;
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return proxyEntries(o, recv, null);
   }
   return anyEntries(o);
-}
-
-/**
- * The enumerable own entries of the proxy `p`, in Node's order: its keys, then for each string
- * key (but those a rest pattern took, `taken`) its property and, when that is enumerable, its
- * value. `recv` is `p` as the `any` it came in: boxing the `Proxy` again would count as the
- * program making one (velt_vir `note_proxy_new`), and every object type it converts an `any` to
- * would hold proxies (#4809).
- */
-function proxyEntries(p: Proxy, recv: any, taken: any): [string, any][] {
-  const out: [string, any][] = [];
-  for (const k of p[PROXY_OWN_KEYS]()) {
-    if (typeof k === "string" && (taken === null || !restTaken(taken, k))) {
-      const d = p[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
-      if (d !== undefined && d.enumerable === true) {
-        out.push([k, p[PROXY_GET](k, recv)]);
-      }
-    }
-  }
-  return out;
 }
 
 /**
@@ -141,7 +138,7 @@ function proxyEntries(p: Proxy, recv: any, taken: any): [string, any][] {
  */
 export function brandGetterRead(o: any, key: string): any {
   noteStdUse("brandGetter");
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_GET_GETTER](key);
   }
   return o[key];
@@ -150,13 +147,14 @@ export function brandGetterRead(o: any, key: string): any {
 /** `o[KEY]` of an `any` `o` with a symbol constant `KEY` naming the member `name`. */
 export function anyGetSym(o: any, name: string, key: symbol): any {
   const recv: any = o;
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_GET](key, recv);
   }
   if (o instanceof Record) {
     // A record's symbol table (std/lang/record/reflect.velt).
     return o[RECORD_SYM_GET](key);
   }
+  askSymbol(key);
   return o[name];
 }
 
@@ -189,11 +187,11 @@ export function anySetKeyOrThrow(o: any, k: any, v: any): void {
     anySetSymOrThrow(o, symbolKeyName(s), s, v);
     return;
   }
-  if (typeof k === "string" && o instanceof Proxy) {
+  if (stdUsed("proxy") && typeof k === "string" && o instanceof Proxy) {
     const key = k as string;
     const recv: any = o;
     if (!o[PROXY_SET](key, v, recv)) {
-      throw new TypeError(`'set' on proxy: trap returned falsish for property '${key}'`);
+      throw new TypeError(proxySetRefused(o, k));
     }
     return;
   }
@@ -216,15 +214,18 @@ export function anyDeleteKey(o: any, k: any): boolean {
     const s = k as symbol;
     return anyDeleteSym(o, symbolKeyName(s), s);
   }
-  return Reflect.deleteProperty(o, k);
+  if (stdUsed("proxy")) {
+    return Reflect.deleteProperty(o, k);
+  }
+  return anyDeletePlain(o, proxyKey(k));
 }
 
 /** `o[KEY] = v` of an `any` `o` with a symbol constant `KEY` naming the member `name`. */
 export function anySetSym(o: any, name: string, key: symbol, v: any): void {
   const recv: any = o;
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     if (!o[PROXY_SET](key, v, recv)) {
-      panic(`TypeError: 'set' on proxy: trap returned falsish for property '${String(key)}'`);
+      panic(`TypeError: ${proxySetRefused(o, key)}`);
     }
     return;
   }
@@ -232,6 +233,7 @@ export function anySetSym(o: any, name: string, key: symbol, v: any): void {
     o[RECORD_SYM_SET](key, v);
     return;
   }
+  askSymbol(key);
   o[name] = v;
 }
 
@@ -241,40 +243,48 @@ export function anySetSym(o: any, name: string, key: symbol, v: any): void {
  */
 export function anySetSymOrThrow(o: any, name: string, key: symbol, v: any): void {
   const recv: any = o;
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     if (!o[PROXY_SET](key, v, recv)) {
-      throw new TypeError(`'set' on proxy: trap returned falsish for property '${String(key)}'`);
+      throw new TypeError(proxySetRefused(o, key));
     }
     return;
   }
-  anySetSym(o, name, key, v);
+  if (o instanceof Record) {
+    o[RECORD_SYM_SET](key, v);
+    return;
+  }
+  if (!anyTrySet<bool, string>(o, name, v)) {
+    throw new TypeError(anyTrySet<string, string>(o, name, undefined));
+  }
 }
 
 /** `KEY in o` of an `any` `o` with a symbol constant `KEY` naming the member `name`. */
 export function anyHasSym(o: any, name: string, key: symbol): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_HAS](key);
   }
   if (o instanceof Record) {
     return o[RECORD_SYM_HAS](key) as boolean;
   }
+  askSymbol(key);
   return name in o;
 }
 
 /** `delete o[KEY]` of an `any` `o` with a symbol constant `KEY` (strict code). */
 export function anyDeleteSym(o: any, name: string, key: symbol): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_DELETE](key);
   }
   if (o instanceof Record) {
     return o[RECORD_SYM_DELETE](key) as boolean;
   }
+  askSymbol(key);
   return anyDeleteMember(o, name);
 }
 
 /** `anyDeleteSym` where a `catch` takes a `TypeError` (see `anyDeleteProxyOrThrow`). */
 export function anyDeleteSymOrThrow(o: any, name: string, key: symbol): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     deleteOrThrow(o, key);
     return true;
   }
@@ -283,10 +293,18 @@ export function anyDeleteSymOrThrow(o: any, name: string, key: symbol): boolean 
 
 /** `Object.hasOwn(o, KEY)` of an `any` `o` with a symbol constant `KEY`. */
 export function anyHasOwnSym(o: any, name: string, key: symbol): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_HAS_OWN](key);
   }
-  return anyHasOwn(o, key);
+  if (anyHasOwn(o, key)) {
+    return true;
+  }
+  // One an object converted from a record keeps in its source.
+  if (!stdUsed("extraSource") || typeof o !== "object" || sourceOf(o) === undefined) {
+    return false;
+  }
+  askSymbol(key);
+  return name in o;
 }
 
 /**
@@ -335,6 +353,7 @@ export function proxyNewAny(target: any, handler: any): any {
           handler.defineProperty(t, k, d) ? true : false
         : undefined,
   };
+  noteStdUse("proxy");
   return new Proxy(target, h);
 }
 
@@ -371,7 +390,7 @@ export class HasOwnPropertyProxy {
  * object it views once in an `any`: its own keys.
  */
 export function proxyKeysOf(o: any): string[] {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_KEYS]();
   }
   return Object.keys(o);
@@ -382,7 +401,7 @@ export function proxyKeysOf(o: any): string[] {
  * so the call reads the member from `o` again, and a proxy's `get` trap would run twice.
  */
 export function proxyCallCheck(o: any): void {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     panic(
       "TypeError: calling a method read through a proxy with another `this` is not supported yet (#823)",
     );
@@ -391,7 +410,7 @@ export function proxyCallCheck(o: any): void {
 
 /** `Array.isArray(o)` of an `any` `o` in a program that has loaded `Proxy`: a proxy of an array is one. */
 export function anyIsArrayProxy(o: any): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_IS_ARRAY]();
   }
   return Array.isArray(o);
@@ -402,7 +421,7 @@ export function anyIsArrayProxy(o: any): boolean {
  * trap; of a view, the object it views.
  */
 export function proxyHas(o: any, k: string): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_HAS](k);
   }
   return k in o;
@@ -413,7 +432,7 @@ export function proxyHas(o: any, k: string): boolean {
  * its `getOwnPropertyDescriptor` trap for `k`.
  */
 export function proxyHasOwnOf(o: any, k: string): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_HAS_OWN](k);
   }
   // A view: the object it views.
@@ -425,7 +444,7 @@ export function proxyHasOwnOf(o: any, k: string): boolean {
  * is only borrowed (a returned parameter would be taken over, making its type counted).
  */
 export function proxyAny(o: any): any {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_SELF]();
   }
   // A view: the object it views.
@@ -437,7 +456,7 @@ export function proxyAny(o: any): any {
  * (`anyForInHas`): a proxy's string keys from its `ownKeys` trap, else `Object.keys(o)`.
  */
 export function anyForInKeys(o: any): string[] {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     const out: string[] = [];
     for (const k of o[PROXY_OWN_KEYS]()) {
       if (typeof k === "string") {
@@ -454,7 +473,7 @@ export function anyForInKeys(o: any): string[] {
  * trap finds it enumerable; a plain value's keys were listed when the loop began.
  */
 export function anyForInHas(o: any, k: string): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     const d = o[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
     return d !== undefined && d.enumerable === true;
   }

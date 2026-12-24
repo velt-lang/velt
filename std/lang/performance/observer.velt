@@ -8,8 +8,11 @@ import { CodedTypeError } from "./errors";
 import { entries } from "./timeline";
 import { DOMException } from "velt/lang/dom_exception";
 
-/** What an observer is called with: the entries gathered, and the observer. */
-export type PerformanceObserverCallback = (entries: PerformanceObserverEntryList, observer: PerformanceObserver) => void;
+/**
+ * What an observer is called with: the entries gathered, and the observer. An error it throws is
+ * uncaught and ends the process, as in Node.
+ */
+export type PerformanceObserverCallback = (entries: PerformanceObserverEntryList, observer: PerformanceObserver) => void throws unknown;
 
 /**
  * What `observe` takes: one entry type (`type`, with `buffered` to start with the entries

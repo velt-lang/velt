@@ -258,11 +258,15 @@ impl FnCx<'_, '_> {
         let named = self.outer[j].fn_consts.get(&prev).cloned();
         let value = self.outer[j].fn_values.get(&prev).copied();
         let method = self.outer[j].method_values.contains(&prev);
+        // (A closure may run after what a variable is assigned later.)
+        let index_read = self.outer[j].index_reads.get(&prev) == Some(&u32::MAX);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
         // capture it too.
         let marks = self.outer[j].local_marks.get(&prev).copied();
         // A trusted local (`record_present`) is one in the closures that capture it too.
         let trusted = self.outer[j].trusted_locals.get(&prev).copied();
+        let key_read = self.outer[j].key_locals.get(&prev).cloned();
+        let key_const = self.outer[j].key_consts.get(&prev).cloned();
         let late = super::expr::catch_any::late_in(&self.outer[j], prev);
         for idx in j + 1..self.outer.len() {
             let f = &mut self.outer[idx];
@@ -280,11 +284,20 @@ impl FnCx<'_, '_> {
             if method {
                 f.method_values.insert(prev);
             }
+            if index_read {
+                f.index_reads.insert(prev, u32::MAX);
+            }
             if let Some(m) = marks {
                 f.local_marks.insert(prev, m);
             }
             if let Some(v) = trusted {
                 f.trusted_locals.insert(prev, v);
+            }
+            if let Some(r) = &key_read {
+                f.key_locals.insert(prev, r.clone());
+            }
+            if let Some(t) = &key_const {
+                f.key_consts.insert(prev, t.clone());
             }
             if late {
                 f.unset_lets.insert(prev);
@@ -315,48 +328,23 @@ impl FnCx<'_, '_> {
         if method {
             self.f.method_values.insert(inner);
         }
+        if index_read {
+            self.f.index_reads.insert(inner, u32::MAX);
+        }
         if let Some(m) = marks {
             self.f.local_marks.insert(inner, m);
         }
         if let Some(v) = trusted {
             self.f.trusted_locals.insert(inner, v);
         }
+        if let Some(r) = key_read {
+            self.f.key_locals.insert(inner, r);
+        }
+        if let Some(t) = key_const {
+            self.f.key_consts.insert(inner, t);
+        }
         self.late_lookup(Some(declared.0), declared.1, inner, name, span);
         Some(inner)
-    }
-
-    /// Does a closure assign local `l` of enclosing frame `outer[j]` (or the variable it
-    /// captures)?
-    fn assigned_by_closure_in(&self, j: usize, l: LocalId) -> bool {
-        let mut l = l;
-        for f in self.outer[..=j].iter().rev() {
-            match f.captures.iter().find(|c| c.inner == l) {
-                Some(c) => l = c.outer,
-                None => {
-                    let name = &f.locals[l.0 as usize].name;
-                    return f.closure_assigned.contains_key(name);
-                }
-            }
-        }
-        false
-    }
-
-    /// Does the function declaring local `l` of enclosing frame `outer[j]` (or the variable it
-    /// captures) assign it after source offset `at` (`Frame::assign_ends`)? A closure created
-    /// at `at` may run after that assignment, so the narrowing where it is created may not
-    /// hold when it runs (TS keeps it only when nothing assigns the variable later).
-    fn assigned_after(&self, j: usize, l: LocalId, at: u32) -> bool {
-        let mut l = l;
-        for f in self.outer[..=j].iter().rev() {
-            match f.captures.iter().find(|c| c.inner == l) {
-                Some(c) => l = c.outer,
-                None => {
-                    let name = &f.locals[l.0 as usize].name;
-                    return f.assign_ends.get(name).is_some_and(|end| *end > at);
-                }
-            }
-        }
-        false
     }
 
     /// Lookup without creating captures (for "is this name a local?" questions).
@@ -493,6 +481,9 @@ impl FnCx<'_, '_> {
             return;
         }
         self.f.moved_elements.remove(&fact.local());
+        if let Some(&at) = self.f.token_tests.get(&fact.local()) {
+            self.innermost_scope().tested_at.push((fact.local(), at));
+        }
         match fact {
             Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
             Fact::Excludes(l, crate::hir::Nothing::Both) => {
@@ -572,7 +563,8 @@ impl FnCx<'_, '_> {
             .flat_map(|s| s.members.iter().map(|(l, _)| *l))
             .collect();
         locals.into_iter().any(|l| {
-            let nullable = self.cx.ty.opt_payload(self.local_ty(l)).is_some();
+            let nullable = self.cx.ty.opt_payload(self.local_ty(l)).is_some()
+                || self.f.nullable_paths.contains(&l);
             self.allowed_members(l).is_some_and(|vs| vs.is_empty())
                 && (!nullable || self.is_narrowed(l))
         })

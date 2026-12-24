@@ -1,0 +1,11 @@
+// An object in an array is converted by the read that reaches it (#5849).
+class O {
+  p: { n: i32 } = { n: 0 };
+  q: { n: i32 }[] = [];
+  d: { a: { b: i32 } | null; k?: u8 } = { a: null };
+}
+const o = new O();
+const a: any = o;
+a.q = [{ n: 1 }, { n: 2.5 }];
+console.log(o.q.length, o.q[0].n);
+console.log(o.q[1].n);

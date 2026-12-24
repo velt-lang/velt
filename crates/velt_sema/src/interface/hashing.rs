@@ -199,8 +199,14 @@ impl<'p> Hashing<'p> {
         )
             .hash(&mut s);
         // `outer` and `inner` are locals of the enclosing function's body and of this one.
-        for hir::Capture { mode, share, .. } in captures {
-            (mode, share).hash(&mut s);
+        for hir::Capture {
+            mode,
+            share,
+            counted,
+            ..
+        } in captures
+        {
+            (mode, share, counted).hash(&mut s);
         }
         let fresh = p.fresh_closures.get(&d).map(|c| match *c {
             hir::FreshClosure::New(t) => (0u8, self.ty(t), 0),
@@ -223,10 +229,15 @@ impl<'p> Hashing<'p> {
         });
         wraps.hash(&mut s);
         p.lock_free_callbacks.contains(&d).hash(&mut s);
+        p.kept_closures.contains(&d).hash(&mut s);
         p.cpu_targets.get(&d).hash(&mut s);
         let shape = p.fn_shapes.get(span);
         let shape = shape.map(|sh| (&sh.name, sh.length, self.opt_name(sh.wraps)));
         shape.hash(&mut s);
+        let defaults = (p.arrow_defaults.iter()).filter(|(at, ..)| at == span);
+        for (_, i, e) in defaults {
+            (i, self.name(*e)).hash(&mut s);
+        }
         s.finish()
     }
 

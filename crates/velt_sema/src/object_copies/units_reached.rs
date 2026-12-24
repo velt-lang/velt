@@ -2,7 +2,8 @@
 //! recorded in all of std's bodies (`units::Summaries::copies`), while a whole-program check has
 //! those of the std bodies it checked: the code the program reaches. A write in a std body no
 //! program code reaches made the app's check report a copy the whole-program check doesn't, or
-//! name that write instead of the program's own. So the app's check drops the copies and record
+//! name that write instead of the program's own; a field write through `any` in one kept a copy the
+//! whole-program check makes a view. So the app's check drops the copies and
 //! writes std's check recorded inside the bodies the units walk doesn't reach
 //! ([`drop_unreached`]); what std recorded outside a body (an initializer, a default value)
 //! stays. Whether `json`'s check looks at values is asked of the same copies
@@ -71,32 +72,47 @@ pub(super) fn drop_unreached(cx: &mut Ctx, c: &mut Copies) {
     };
     let keep = |s: Span| r.keeps(s);
     let n = |k: usize| r.std_len(cx, k);
-    // The copies (each an error at std's code) and the record writes (each named as the write a
-    // copy misses). Not the looks and field writes: the walk doesn't follow every hook a
-    // whole-program check reaches (formatting `any` values, which prints what a program converts
+    // The copies (each an error at std's code), and the field and record writes (each named as the
+    // write a copy misses, and one of a field a copy lacks keeps it no view:
+    // `view_spreads::copies_seen_through_views`). Not the looks: the walk doesn't follow every hook
+    // a whole-program check reaches (formatting `any` values, which prints what a program converts
     // to one), and those are about the program's values, at its own code.
     let kept: Vec<bool> = (c.copies.iter().enumerate())
         .map(|(i, x)| i >= n(0) || keep(x.span))
         .collect();
     retain_reached(&mut c.copies, n(0), |x| keep(x.span));
     renumber_copies(c, &kept);
+    retain_reached(&mut c.writes, n(1), |x| keep(x.span));
     retain_reached(&mut c.record_writes, n(5), |x| keep(x.1));
 }
 
-/// Does the program make an object copy or freeze an object (whether `json`'s check looks at
+/// Does the program make an object copy, freeze an object or cast one to a view that names fewer
+/// fields than it has (`super::view_spreads`; whether `json`'s check looks at
 /// values)? In the app's stage of a check by units, std's count where the program reaches them,
 /// as [`drop_unreached`] keeps them: the copy in a std body no program code reaches (`EventInit`
 /// in `CustomEvent`'s options) had every program's generic code looked at, and a getter literal
 /// cast to `Box<T>` at `T = void` reported as a `void` field the whole-program check never makes.
 pub(crate) fn copies_or_freezes(cx: &mut Ctx) -> bool {
+    // A literal that lost a field (`left_out`; none of std's is noted).
+    if !cx.object_copies.left_out.made.is_empty() {
+        return true;
+    }
     let r = reached(cx);
     let c = &cx.object_copies;
-    let Some(r) = r else {
-        return !c.copies.is_empty() || !c.frozen.is_empty();
+    // What std recorded where the program doesn't reach is not the program's.
+    let mine = |k: usize, i: usize, s: Span| {
+        (r.as_ref()).is_none_or(|r| i >= r.std_len(cx, k) || r.keeps(s))
     };
-    let n = |k: usize| r.std_len(cx, k);
-    (c.copies.iter().enumerate()).any(|(i, x)| i >= n(0) || r.keeps(x.span))
-        || (c.frozen.iter().enumerate()).any(|(i, x)| i >= n(7) || r.keeps(x.span))
+    if (c.copies.iter().enumerate()).any(|(i, x)| mine(0, i, x.span))
+        || (c.frozen.iter().enumerate()).any(|(i, x)| mine(7, i, x.span))
+    {
+        return true;
+    }
+    let casts: Vec<super::ViewCast> = (c.view_casts.iter().enumerate())
+        .filter(|(i, v)| mine(6, *i, v.span))
+        .map(|(_, v)| v.clone())
+        .collect();
+    casts.iter().any(|v| super::view_spreads::loses(cx, v))
 }
 
 /// In the app's stage of a check by units, or once std's bodies are checked in a check of both

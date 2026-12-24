@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x37";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x5a";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -42,6 +42,8 @@ macro_rules! unit_fields {
         pub(crate) fn clear_memos(cx: &mut Ctx) {
             $(cx.$m = Default::default();)*
             cx.iface_writes.forget_names();
+            // The keys `defineProperty` hides: the program's brands are not std's.
+            cx.objects.hidden = None;
         }
 
         /// Encode the saved fields of `cx`, with the bytes each took.
@@ -119,9 +121,13 @@ unit_fields! {
         field_inference,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
-        never_call_memo,
+        never_call_memo, open_unions,
         missing_hooks,
-        kept_demand,
+        // The syntax of defaults, which a unit's functions don't keep.
+        generic_defaults, defaults_open, adding,
+        kept_demand, write_refusals,
+        // Made after the bodies of every check of a program (`any_defaults::arrows`).
+        arrow_defaults,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
         unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
@@ -146,27 +152,32 @@ unit_fields! {
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, value_of_classes, to_primitive_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, value_of_classes, to_primitive_classes,
+        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins, without_readonly,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
+        written_literals,
+        // The program's constants are not known while std is checked.
+        symbol_members,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
-        bad_key_sites, fn_key_tests, any_to_fn, closure_constraints, adapter_uses, in_blanket, impl_scope,
+        bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
         narrowed_fields, narrowed_methods, query_locals, checking_unused_aliases, shaping,
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
-        fn_value_depth, types_shown,
+        fn_value_depth, types_shown, cast_range,
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
-        unless_converts, converted_results,
-        in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
+        unless_converts, converted_results, converted_params,
+        in_shared, texts_written, crossing_callbacks, value_installs, matching_context, match_walk,
+        checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
-        literal_found, number_joins, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
+        literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
         jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
+        shared_shapes,
     ],
 }
 
@@ -210,6 +221,12 @@ mod fresh {
     impl<T> Fresh for Option<T> {
         fn shape(&self) -> String {
             format!("some: {}", self.is_some())
+        }
+    }
+
+    impl Fresh for crate::infer::MatchWalk {
+        fn shape(&self) -> String {
+            self.known.shape()
         }
     }
 

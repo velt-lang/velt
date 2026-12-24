@@ -1,6 +1,7 @@
 // A string held as `any` at a type with its `length`, where the program does more with the result
 // than read members of it: a new object would answer `typeof`, `===`, `JSON.stringify`, a write or a
-// spread as no string does, so the conversion stops with a TypeError (#5410).
+// spread as no string does, so the conversion stops with a TypeError (#5410). So it does at a type
+// with a member a string has too (`trim`), which the new object would lack.
 type Len = { length: number };
 
 const s: any = "hello";
@@ -88,6 +89,37 @@ function spread(): string {
   }
 }
 
+type Trim = { length: number; trim?: () => string };
+type First = { length: number; "0"?: string; big?: number };
+
+function method(): string {
+  try {
+    const v = s as Trim;
+    return String(v.length);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function character(): string {
+  try {
+    return String((s as First).length);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+type Sized = { length: number; count?: number; name?: string };
+
+function other(): string {
+  try {
+    const v = s as Sized;
+    return `${v.length} ${v.count} ${v.name ?? "none"}`;
+  } catch (e) {
+    return String(e);
+  }
+}
+
 function read(): string {
   try {
     const v = s as Len;
@@ -105,4 +137,7 @@ console.log(element());
 console.log(passed());
 console.log(held());
 console.log(spread());
+console.log(method());
+console.log(character());
+console.log(other());
 console.log(read());

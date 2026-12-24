@@ -11,8 +11,8 @@ use super::element_value::ElementWrite;
 use super::ops::hir_binop;
 use super::{assign_checks::assigned_literal, assign_paths::is_plain_path};
 use crate::body::places::set_place_mode;
-use crate::body::{FnCx, LocalKind, Want};
-use crate::hir::{self, BinOp, ExprKind as H, TyId, UseMode};
+use crate::body::{FnCx, Want};
+use crate::hir::{self, BinOp, ExprKind as H, TyId};
 
 /// What an assignment writes to.
 pub(super) enum AssignTarget {
@@ -117,6 +117,7 @@ impl FnCx<'_, '_> {
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
+                let obj = self.record_present_index(obj, index, !self.f.update_target);
                 if self.indexes_through(obj.ty, index) {
                     return Some(AssignTarget::Indexer(obj));
                 }
@@ -229,7 +230,8 @@ impl FnCx<'_, '_> {
             Some(lit) => self.expr(lit, exp, Want::Move),
             None => {
                 let v = self.payload_expr(target, None, Want::Borrow);
-                self.nullish_assigned_read(op, &a, v, span)
+                self.note_index_assigned(op, &a, &v);
+                self.nullish_assigned_read(op, &a, v, value, span)
             }
         };
         let ty = v.ty;
@@ -264,6 +266,7 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
+        self.note_target_use(target);
         if let Some(h) = self.write_never_param(op.is_none(), target, value) {
             return (h, false);
         }
@@ -409,8 +412,7 @@ impl FnCx<'_, '_> {
                 return (e, as_value);
             }
             Some(AssignTarget::Record(obj)) => {
-                let (object, key) = super::record::record_parts(target);
-                self.record_assign(obj, object, key, op, target, value, span)
+                return self.record_assign_as(obj, op, target, value, as_value, span);
             }
             Some(AssignTarget::Dynamic(obj, vty)) => {
                 return self.dynamic_assign(obj, op, target, value, as_value, vty, span);
@@ -507,6 +509,12 @@ impl FnCx<'_, '_> {
             // `s += n`: the number is appended as `String(n)` writes it (#740), a narrowed value
             // as it is (`checked_copies`); `n` typed as in `s + n` (`concat_side`, #4506).
             let v = self.as_is_concat_side(value);
+            // (A `c = s[i]` past the end is `undefined` in the text, `str_index.rs`.)
+            stmts.extend(self.missing_set(&place));
+            let v = match self.append_missing(&place, v, span) {
+                Ok(h) => return self.with_temps(stmts, h),
+                Err(v) => v,
+            };
             // `s += a` with an `any` `a` appends `String(a)`, as `s + a` does (not a checked
             // conversion to `string`).
             let v = match self.any_to_source(v) {
@@ -630,6 +638,10 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> hir::Expr {
+        self.note_target_use(target);
+        if let Some(h) = self.trusted_update(op, prefix, target, as_value, span) {
+            return h;
+        }
         let (h, temps) = self.with_asserted(true, span, |cx| {
             cx.target_scope(|cx| cx.update_here(op, prefix, target, as_value, span))
         });
@@ -759,42 +771,5 @@ impl FnCx<'_, '_> {
         }
         let value = self.update_value(ca, read, prefix, span);
         self.with_temps_value(stmts, value)
-    }
-
-    /// `++x` as a value: `{ x += 1; x }`; `x++`: `{ let tmp = x; x += 1; tmp }`.
-    pub(super) fn update_value(
-        &mut self,
-        ca: hir::Expr,
-        read: hir::Expr,
-        prefix: bool,
-        span: Span,
-    ) -> hir::Expr {
-        let lty = read.ty;
-        let ca_stmt = hir::Stmt {
-            kind: hir::StmtKind::Expr(ca),
-            span,
-        };
-        let (stmts, value) = if prefix {
-            (vec![ca_stmt], read)
-        } else {
-            let tmp = self.new_local("<postfix>", lty, false, span, LocalKind::Temp);
-            let let_tmp = hir::Stmt {
-                kind: hir::StmtKind::Let {
-                    local: tmp,
-                    init: Some(read),
-                },
-                span,
-            };
-            (
-                vec![let_tmp, ca_stmt],
-                self.mk(H::Local(tmp, UseMode::Copy), lty, span),
-            )
-        };
-        let block = hir::Block {
-            stmts,
-            value: Some(Box::new(value)),
-            span,
-        };
-        self.mk(H::Block(block), lty, span)
     }
 }
