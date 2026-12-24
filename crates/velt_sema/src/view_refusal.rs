@@ -27,8 +27,9 @@
 //! Any other field of another type would be converted at each read, so a write into it would
 //! go to a value nothing else holds.
 //!
-//! **An array** (or a tuple) is viewed at a type whose fields it has, which is `length` alone (`xs as { length:
-//! number }`): beside it only optional fields, which no write names ([`lists`]).
+//! **An array** (or a tuple) is viewed at a type whose fields it has, which is `length` alone (`xs
+//! as { length: number }`): beside it only optional fields, which no write names ([`lists`]). So
+//! is one in a field of the object viewed.
 //!
 //! **The writes.** A write to a field of the same type works as in a program without views. A
 //! write to one of the others must store a value of the object's own field's type
@@ -376,6 +377,10 @@ impl Ctx<'_> {
                 true => Fit::Checked(None),
                 false => Fit::Read,
             });
+        }
+        // An array at a type that has its `length`: a view of it in turn.
+        if self.is_list(h) && self.list_view_type(w).is_some() {
+            return Some(Fit::Checked(Some((h, w))));
         }
         let h = match self.view_object(h) || self.view_class(h) {
             true => h,
