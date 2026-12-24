@@ -131,6 +131,8 @@ pub(crate) struct Assumed {
     pub(crate) made_off: bool,
     /// The literal types arrays keep (`body::kept_literals`), and the types of untyped fields.
     pub(crate) kept_literals: crate::body::kept_literals::Kept,
+    /// The keys written through `any` (`body::open_literals`).
+    pub(crate) open_literals: crate::body::open_literals::Keys,
     pub(crate) field_types: crate::field_inference::Found,
     /// The unions of returned object literals known from the start (`crate::body::literal_unions`).
     pub(crate) literal_unions: Vec<String>,
@@ -769,7 +771,7 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
+        frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, kept_literals, open_literals, literal_unions, field_types,
         constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
     }
 }

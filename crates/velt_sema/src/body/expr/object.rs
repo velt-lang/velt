@@ -390,6 +390,9 @@ impl FnCx<'_, '_> {
                 return self.record_literal(d, error, error, props, span);
             }
         }
+        if let Some(h) = self.open_literal(props, exp, span) {
+            return h;
+        }
         if super::spread::has_spread(props) {
             if let Some((d, v)) = self.spread_string_record(props) {
                 // `{ ...r, z: 1 }` of a `Record<string, V>`: TypeScript's type has a string

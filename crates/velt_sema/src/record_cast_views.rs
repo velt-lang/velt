@@ -408,12 +408,10 @@ impl Ctx<'_> {
     /// Notes those of `Views::records` as looked at (`Views::looked`) that a copy of the record may
     /// differ from: the program may write to the record after it cast it, itself or through `any`.
     pub(crate) fn note_written_records(&mut self, record_writes: &[(TyId, Span)], dynamic: bool) {
-        if self.object_impls.views.records.is_empty() {
-            return;
-        }
         let own = |at: &Span| !self.modules.iter().any(|m| m.is_std && m.file == at.file);
         let at: Vec<Span> = record_writes.iter().map(|w| w.1).filter(own).collect();
-        if at.is_empty() && !dynamic {
+        self.object_impls.views.record_written = !at.is_empty();
+        if self.object_impls.views.records.is_empty() || at.is_empty() && !dynamic {
             return;
         }
         let found = self.find_record_casts();
@@ -457,7 +455,7 @@ impl Ctx<'_> {
     }
 
     /// Are the values of a field of type `t` primitives, also of a union of them?
-    fn plain_field(&mut self, t: TyId) -> bool {
+    pub(crate) fn plain_field(&mut self, t: TyId) -> bool {
         let core = self.ty.opt_payload(t).unwrap_or(t);
         let members = self.union_members(core).unwrap_or_else(|| vec![core]);
         members.into_iter().all(|m| plain(self, m))

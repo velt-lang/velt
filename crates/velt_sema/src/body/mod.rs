@@ -104,6 +104,7 @@ pub(crate) mod literal_locals;
 mod local_kind;
 mod lock_copy;
 mod loop_facts;
+pub(crate) mod open_literals;
 use loop_facts::LoopCx;
 pub(crate) mod number_reads;
 mod type_guards;

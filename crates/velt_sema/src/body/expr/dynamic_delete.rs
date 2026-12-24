@@ -5,6 +5,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use crate::body::open_literals::Change;
 use crate::body::FnCx;
 use crate::hir;
 use crate::hook_calls::{self as hooks, ty, HookTy};
@@ -32,9 +33,13 @@ impl FnCx<'_, '_> {
         };
         self.note_dyn_members();
         // A delete through `any` writes whatever object the value holds (`crate::object_copies`).
-        match key {
-            super::record::RecordKey::Name(p) => self.note_dynamic_write(&p.name, span),
-            _ => self.note_dynamic_write("", span),
+        let name = match key {
+            super::record::RecordKey::Name(p) => p.name.as_str(),
+            _ => "",
+        };
+        self.note_dynamic_change(name, span);
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.note_open_change(Change::Delete(name));
         }
         let k = match key {
             super::record::RecordKey::Name(p) => lit(p.name.clone(), p.span),

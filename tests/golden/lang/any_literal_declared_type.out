@@ -1,0 +1,10 @@
+5 { id: 5, name: 'n' } true
+{ id: 1 } big
+{ id: 3, name: 'c' }
+10 n 10
+0
+[ { id: 1, seen: true }, { id: 7 } ]
+2
+7
+9
+5 true

@@ -290,7 +290,7 @@ impl FnCx<'_, '_> {
         self.mk(H::Cast(Box::new(new)), held, span)
     }
 
-    fn asserted_block(
+    pub(super) fn asserted_block(
         &mut self,
         stmts: Vec<hir::Stmt>,
         value: Option<hir::Expr>,

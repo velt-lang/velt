@@ -53,7 +53,7 @@ impl FnCx<'_, '_> {
 
     /// An object literal where `Record<K, V>` (`d`) is expected (`K` or `V` may be unknown:
     /// the error type).
-    pub(super) fn record_literal(
+    pub(in crate::body) fn record_literal(
         &mut self,
         d: DefId,
         k: TyId,

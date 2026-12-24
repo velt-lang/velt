@@ -684,7 +684,13 @@ impl FnCx<'_, '_> {
                 let rmw = Rmw::Update(op, prefix);
                 return match self.asserted_record_rmw(obj, target, rmw, as_value, span) {
                     Ok(h) => h,
-                    Err(obj) => self.record_update(obj, op, target, as_value, span),
+                    Err(obj) => {
+                        let rmw = DynRmw::Update(op, prefix);
+                        match self.any_record_rmw(obj, target, rmw, as_value, span) {
+                            Ok(h) => h,
+                            Err(obj) => self.record_update(obj, op, target, as_value, span),
+                        }
+                    }
                 };
             }
             Some(AssignTarget::Indexer(obj)) => {

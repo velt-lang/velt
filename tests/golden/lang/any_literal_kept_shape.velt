@@ -1,0 +1,12 @@
+// check: no leaks
+// A literal that may reach a type a record is no view of (an interface with methods, a function
+// called through `any`, an object within an object that is copied) keeps its fixed shape, though the
+// program adds a property to another. Node twin: any_literal_kept_shape.mjs.
+type P = { id: number };
+function bump(p: P) { p.id++; } class K { put(p: P) { p.id += 10; } }
+const open: any = {}; open.w = 1;
+const m: any = { id: 1 }; const f: any = bump; f(m); const k: any = new K(); k.put(m); console.log(m.id, open);
+type T = { inner: { v: number } }; const o: any = { inner: { v: 1 } }; const t = o as T; t.inner.v = 5; console.log(o.inner.v);
+const g = m as unknown; const list: P[] = [m]; list[0].id = 0; console.log(m.id); const mp = new Map<string, P>(); mp.set("a", m); mp.get("a")!.id = 77; console.log(m.id);
+interface Shape { area(): number; } const s: any = { area: () => 4 }; console.log((s as Shape).area());
+const u: P | string = m; if (typeof u !== "string") u.id = 3; console.log(m.id);

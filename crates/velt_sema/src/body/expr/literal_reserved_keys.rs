@@ -8,7 +8,7 @@ use crate::body::FnCx;
 impl FnCx<'_, '_> {
     /// Reports a `__proto__: v` entry of an object literal, which in JavaScript sets the prototype
     /// rather than a property (also in a `Record`); true if there is one.
-    pub(super) fn proto_key(&mut self, props: &[ast::ObjectProp]) -> bool {
+    pub(in crate::body) fn proto_key(&mut self, props: &[ast::ObjectProp]) -> bool {
         let mut found = false;
         for p in props {
             if let ast::ObjectProp::KeyValue(k, _) = p {

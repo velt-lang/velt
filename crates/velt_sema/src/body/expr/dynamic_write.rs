@@ -8,6 +8,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::any::Dynamic;
+use crate::body::open_literals::Change;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, Intrinsic, Lit, UseMode};
@@ -487,6 +488,9 @@ impl FnCx<'_, '_> {
         if let H::Lit(Lit::Str(name)) = &k.kind {
             let name = name.clone();
             self.note_dynamic_write(&name, index.span);
+        } else if self.cx.dynamic(k.ty).is_none() && self.cx.ty.is_numeric(kt) {
+            self.cx.note_open_change(Change::Number);
+            self.note_dynamic_change("", index.span);
         } else {
             // A key known only at run time may name any field.
             self.note_dynamic_write("", index.span);
@@ -525,6 +529,14 @@ impl FnCx<'_, '_> {
     /// A write through `any` to field `name` (empty: a key known only at run time, which may
     /// be any field) of whatever object it holds, for the copies of `crate::object_copies`.
     pub(super) fn note_dynamic_write(&mut self, name: &str, span: Span) {
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.note_open_change(Change::Write(name));
+        }
+        self.note_dynamic_change(name, span);
+    }
+
+    /// [`Self::note_dynamic_write`] for `crate::object_copies` alone, also of a delete.
+    pub(super) fn note_dynamic_change(&mut self, name: &str, span: Span) {
         // The standard library's own writes (`Reflect.set`, a proxy's forwarding) count where
         // the program's code reaches them (`proxy.rs`).
         if self.cx.scopes[self.module].is_std {

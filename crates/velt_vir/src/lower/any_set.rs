@@ -562,7 +562,7 @@ impl FnLower<'_, '_> {
         let TyKind::Array(elem) = self.cx.kind(ty) else {
             // A number key names a field or a kept key of an object (any_index_key.rs), or none of
             // a fixed shape; other values come later.
-            let st = if self.plain_adt(ty).is_some() && self.prelude_record(ty).is_none() {
+            let st = if self.plain_adt(ty).is_some() {
                 self.any_index_as_key(Glue::AnySet, (data, i, v), ty);
                 let vp = self.any_value_place(data, ty);
                 let frozen = self.frozen_test(&vp, ty);

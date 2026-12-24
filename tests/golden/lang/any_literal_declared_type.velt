@@ -1,0 +1,30 @@
+// check: no leaks
+// A literal of type `any` that takes new properties and is given a declared type, with a cast or
+// without one (`f(x)`, `const p: P = x`), is one object: a write through either is seen by both.
+// Node twin: any_literal_declared_type.mjs.
+type P = { id: number; name?: string };
+type Id = { id: number };
+function bump(p: Id): void { p.id++; }
+function build(id: number): P { const o: any = {}; o.id = id; if (id > 1) o.name = "big"; return o; }
+function added(): void {
+  const out: any = {}; out.id = 1; out.name = "n";
+  const p: P = out; p.id = 5;
+  console.log(out.id, p, p === out);
+  console.log(build(1), build(2).name);
+  const b = build(3); b.name = "c"; console.log(b);
+  const g = out as { id: number; name: string }; g.id = 9; bump(out);
+  console.log(out.id, g.name, p.id);
+  const list: Id[] = [out]; list[0].id = 0; console.log(out.id);
+  const rows: any[] = [{ id: 1 }, { id: 2 }]; rows[0].seen = true;
+  (rows as Id[])[1].id = 7; console.log(rows);
+}
+class Box { p: Id = { id: 0 }; }
+function passed(): void {
+  const m: any = { id: 1 }; m.x = 2; bump(m); console.log(m.id);
+  const f: Id = m; f.id = 7; console.log(m.id);
+  function ret(): Id { return m; }
+  ret().id = 9; console.log(m.id);
+  const s = new Box(); s.p = m; s.p.id = 5; console.log(m.id, s.p === m);
+}
+added();
+passed();

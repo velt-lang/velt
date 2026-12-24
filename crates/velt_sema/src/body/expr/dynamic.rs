@@ -536,6 +536,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         self.note_cast_fault();
+        self.note_open_target(exp);
         // A union on the way that no test tells apart, where every value would throw
         // (any_nested_unions.rs).
         self.note_nested_unions(exp, span);
@@ -602,6 +603,7 @@ impl FnCx<'_, '_> {
         let h = self.share_if_place(h);
         let h = self.any_to_kept(h, exp, span);
         self.note_list_view(&h);
+        self.note_implicit_view(&h);
         h
     }
 

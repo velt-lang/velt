@@ -109,9 +109,12 @@ impl Ctx<'_> {
         let views = &self.object_impls.views;
         let mut out = views.members.clone();
         out.extend(views.records.iter().filter(|t| !views.members.contains(t)));
-        let mut wide = Holders::default();
-        for t in views.targets.clone() {
-            if !out.contains(&t) && self.view_object(t) && self.has_wide_field(t, &mut wide) {
+        let (mut wide, open) = (Holders::default(), self.open_literals_wanted());
+        for t in self.object_impls.views.targets.clone() {
+            if !out.contains(&t)
+                && self.view_object(t)
+                && (open || self.has_wide_field(t, &mut wide))
+            {
                 out.push(t);
             }
         }

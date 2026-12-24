@@ -91,6 +91,12 @@ pub(crate) struct Views {
     /// for these.
     pub built: bool,
     pub stopped: Vec<Span>,
+    /// The program's own code writes to a record.
+    pub record_written: bool,
+    /// The object types dynamic values are converted to without a cast (`f(x)`, `const p: P =
+    /// x`), in a program whose object literals of type `any` may be records: a view of a record
+    /// (`crate::body::open_literals`), a copy of any other object (`crate::extra_keys`).
+    pub implicit: Vec<TyId>,
 }
 
 impl Views {
@@ -114,6 +120,7 @@ impl Views {
         !self.targets.is_empty()
             || !self.members.is_empty()
             || !self.elements.is_empty()
+            || !self.implicit.is_empty()
             || !self.pairs.is_empty()
             || !self.casts.is_empty()
             || self.generic
@@ -121,7 +128,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads, records, lost, late, built, stopped }
+    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads, records, lost, late, built, stopped, record_written, implicit }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -297,6 +304,29 @@ impl FnCx<'_, '_> {
     /// be made ([`Views::casts`]).
     pub(crate) fn note_view_cast(&mut self, h: &hir::Expr) {
         self.note_view_cast_in(h, false);
+    }
+
+    /// `h`, what a dynamic value written without a cast was converted to ([`Views::implicit`]).
+    pub(super) fn note_implicit_view(&mut self, h: &hir::Expr) {
+        let H::Call { args, .. } = &h.kind else {
+            return;
+        };
+        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        let at = args.first().map_or(Span::DUMMY, |a| a.span);
+        if !self.cx.open_literals_made()
+            || !self.cx.view_object(core)
+            || self.cx.scopes[self.module].is_std
+            || at == Span::DUMMY
+        {
+            return;
+        }
+        let views = &mut self.cx.object_impls.views;
+        if !views.implicit.contains(&core) {
+            views.implicit.push(core);
+        }
+        if !views.casts.contains(&at) {
+            views.casts.push(at);
+        }
     }
 
     /// [`Self::note_view_cast`], `member`: of a member of the union the cast is to, each converted

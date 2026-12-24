@@ -17,6 +17,7 @@ impl Ctx<'_> {
         let mut sources = self.object_impls.sources.clone();
         sources.extend(self.object_impls.views.classes.iter().copied());
         sources.extend(self.noted_subclasses());
+        sources.extend(self.open_literal_type());
         let literal = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::Dyn(..));
         if sources
             .iter()

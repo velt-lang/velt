@@ -180,6 +180,7 @@ impl Ctx<'_> {
         }
         pairs.extend(self.list_pairs(&casts, &sites));
         pairs.extend(self.record_casts());
+        pairs.extend(self.open_literal_pairs());
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| self.view_record(s).is_some() || !self.declared_by_std(s));
         if pairs.is_empty() {

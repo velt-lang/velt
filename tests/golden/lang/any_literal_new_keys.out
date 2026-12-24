@@ -1,0 +1,21 @@
+{ a: 1, b: 'x' } [ 'a', 'b' ] {"a":1,"b":"x"} true undefined
+{ a: 6, b: 3 } 9
+{ b: 3 } false 1
+{ x: 1, y: { z: 2, w: 3 }, 'v v': 4 } { z: 2, w: 3 }
+x 1
+y { z: 2, w: 3 }
+v v 4
+{ x: 1, y: { z: 2, w: 3 }, 'v v': 4, n: null, extra: undefined } 5
+{ a: 1, k: [ 1, 2 ] }
+{ p: 1, q: { deep: true } } [ { k: 'p', v: 1 }, { k: 'q', v: { deep: true } } ]
+[ { k: 'p', v: 1, seen: true }, { k: 'q', v: { deep: true } } ]
+8 n [ 'id', 'name', 'f' ]
+{ '0': 'zero', '1': 'one', '1.5': null } [ '0', '1', '1.5' ] one undefined true
+{ '1': NaN, '1.5': null }
+{ h: 4, e: 1, l: 2, o: 1, zz: 5 } [object Object] [object Object]
+{"a":{"b":{"c":1}}}
+true [ 'a', 'k' ] 1
+2 { a: { b: { c: 1 } } }
+2 object
+3
+Cannot set properties of undefined (setting 'r')

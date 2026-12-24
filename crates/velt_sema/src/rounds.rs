@@ -107,6 +107,7 @@ pub(crate) fn run<'m>(
                 (cx, entry) = new_cx("round: no views", held, &seeds, false, &views);
                 continue;
             }
+            let errors = error_count(&cx) > 0;
             if grown_views.is_some() || grown_seeds.is_some() {
                 if let Some(g) = grown_views {
                     view_rounds += 1;
@@ -127,6 +128,14 @@ pub(crate) fn run<'m>(
                 // checked (`crate::freezable`): their writes are checked against the mark.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
+            } else if body::open_literals::grown(
+                &mut cx,
+                &mut assumed.borrow_mut().open_literals,
+                errors,
+            ) {
+                // Object literals of type `any` that the program adds keys to.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: open literals", held, &seeds, last, &views);
             } else if crate::object_copies::record_views::grown(
                 &mut cx,
                 &mut assumed.borrow_mut().record_views,
@@ -331,6 +340,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     left_out::assume(cx, &a.left_out);
     crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
     body::kept_literals::assume(cx, &a.kept_literals);
+    body::open_literals::assume(cx, &a.open_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
     crate::field_inference::assume(cx, &a.field_types);
 }
