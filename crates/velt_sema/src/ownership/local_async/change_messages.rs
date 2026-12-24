@@ -1,0 +1,148 @@
+//! The message for a change a crossing callback makes to what it captured ([`super::changes`]),
+//! with the place written as the program wrote it.
+
+use velt_common::{Diagnostic, Span};
+
+use crate::ctx::Ctx;
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, StmtKind as S, TyId, TyKind};
+
+use super::changes::{in_library, qualified_name};
+use super::labels::share_fix;
+use super::record::any_writer;
+use super::Crossing;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn report(
+    cx: &mut Ctx,
+    what: &str,
+    name: &str,
+    ty: TyId,
+    at: Span,
+    (place, via, site): (&str, Option<&str>, Option<&super::keyed::Site>),
+    x: &Crossing,
+) {
+    // `place` starts with the capture when it is written through it directly (`c.count`), and
+    // with `…` when it is reached through a value computed from it (`….visits`).
+    let direct = place == name || place.starts_with(&format!("{name}."));
+    let last = place
+        .rsplit_once('.')
+        .map(|(_, f)| f)
+        .filter(|f| !f.is_empty());
+    let field = match (last, direct) {
+        (Some(f), true) => format!("`{f}` of captured `{name}`"),
+        (Some(f), false) => format!("`{f}` of a value reached from captured `{name}`"),
+        (None, true) => format!("captured `{name}`"),
+        (None, false) => format!("a value reached from captured `{name}`"),
+    };
+    let through = match via {
+        Some(v) if direct => format!(" (`{v}` changes `{place}`)"),
+        Some(v) => format!(" (through `{v}`)"),
+        None => String::new(),
+    };
+    let fix = share_fix(cx, name, ty);
+    // A field of a new value fed by key: name the value and where it was stored, not a field
+    // the captured value does not have (#2081).
+    let msg = match site {
+        // Each worker runs its own copy of an installed value (#5224, E3).
+        _ if x.installed => {
+            format!("this {what} changes {field}{through}, but each worker runs its own copy of it")
+        }
+        Some(s) => format!(
+            "this {what} changes `{place}`, which may be a value reached from captured `{name}`: {} stores one there by key, so it must stay on the task that created it",
+            s.text
+        ),
+        None => format!(
+            "this {what} changes {field}{through}, so it must stay on the task that created it"
+        ),
+    };
+    let mut d = Diagnostic::error(msg, at).with_label(x.at, x.label.clone());
+    if let Some(made) = x.made_dyn {
+        d = d.with_label(made, "made a dynamic value here");
+    }
+    if let Some(s) = site {
+        d = d.with_label(s.span, format!("stored here: {}", s.text));
+    }
+    let d = match x.installed {
+        true => d.with_note(format!(
+            "a change one worker makes would not be seen on the others: {fix}"
+        )),
+        false => d.with_note(format!(
+            "each call runs on another thread with its own copy of `{name}`, so the change would be lost: {fix}"
+        )),
+    };
+    cx.error(d);
+}
+
+/// The call of `d` (`name`; `method`: of a method on `base`) given `base`, as the program wrote it.
+pub(super) fn written_call(cx: &Ctx, d: DefId, (name, method): (&str, bool), base: &str) -> String {
+    // A method named by a symbol of the compiler's is called for an operator: the record's
+    // `delete r[k]`, `r[k] = v`.
+    let symbol = name.split_once("Symbol(").map(|(_, s)| s);
+    match symbol {
+        Some(s) if method && s.contains("Delete") => return format!("delete {base}[…]"),
+        Some(s) if method && s.contains("Set") => return format!("{base}[…] = …"),
+        _ if method => return format!("{base}.{name}(…)"),
+        _ => {}
+    }
+    if !in_library(cx, d) {
+        return format!("{name}(…)");
+    }
+    match any_writer(name) {
+        Some("delete") => format!("delete {base}.…"),
+        Some("=") => format!("{base}[…] = …"),
+        Some(call) => format!("{call}(…)"),
+        // A library's static method with its class: `Reflect.set(…)`.
+        None => format!("{}(…)", qualified_name(cx, d).unwrap_or(name.to_string())),
+    }
+}
+
+/// Place `e` as written (`c.count`; `…` for a part computed by a call), for the message.
+pub(super) fn text(cx: &Ctx, names: &[String], e: &Expr) -> String {
+    match &e.kind {
+        // A local of the compiler's (`<chain@…>` of an optional chain) is not written.
+        E::Local(l, _) => match names.get(l.0 as usize) {
+            Some(n) if !n.starts_with('<') => n.clone(),
+            _ => "…".to_string(),
+        },
+        E::Field { base, index, .. } => {
+            format!(
+                "{}.{}",
+                text(cx, names, base),
+                field_name(cx, base.ty, *index)
+            )
+        }
+        E::Index { base, .. } => format!("{}[…]", text(cx, names, base)),
+        E::UnwrapSome(base, _) | E::Downcast(base) | E::UnwrapVariant { expr: base, .. } => {
+            text(cx, names, base)
+        }
+        E::ToDyn { expr, .. } => text(cx, names, expr),
+        // A call whose value is a module-level variable (E1, `worker_roots`): `getStore()`.
+        E::Block(b) if b.value.is_some() => match b.stmts.first().map(|s| &s.kind) {
+            Some(S::Expr(Expr {
+                kind:
+                    E::Call {
+                        callee: Callee::Def(d, _),
+                        ..
+                    },
+                ..
+            })) => match super::changes::callee_name(cx, *d) {
+                Some((name, _)) => format!("{name}()"),
+                None => "…".to_string(),
+            },
+            _ => "…".to_string(),
+        },
+        _ => "…".to_string(),
+    }
+}
+
+fn field_name(cx: &Ctx, t: TyId, index: u32) -> String {
+    match cx.ty.kind(t) {
+        TyKind::Adt(d, _) => match cx.info.get(d.0 as usize) {
+            Some(crate::defs::DefInfo::Adt(a)) => (a.fields.get(index as usize))
+                .map(|f| f.name.clone())
+                .unwrap_or_default(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}

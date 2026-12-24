@@ -4,10 +4,6 @@ gpu_structs_refused.velt:95:9: error: cannot assign to `x`: struct fields are re
 gpu_structs_refused.velt:118:5: error: cannot assign to `x`: struct fields are readonly
   = note: a struct value never changes: replace it with a new one (`p = { ...p, x: v }`), or make the type a class
 
-gpu_structs_refused.velt:163:11: error: `gpuCode` can't describe `given`, which returns a struct
-  gpu_structs_refused.velt:138:10: declared here
-  = note: a helper it calls can: here, write the struct to an array the function takes
-
 gpu_structs_refused.velt:46:20: error: `structs` makes an object: this can't run on the graphics card
   = note: its field `name` is a string
   = note: `structs` is marked `@gpu`
@@ -98,9 +94,9 @@ gpu_structs_refused.velt:133:12: error: `tuples` calls `two`, whose result is a 
   = note: write a `struct` for the numbers: a function can return one
   = note: `tuples` is marked `@gpu`
 
-gpu_structs_refused.velt:149:24: error: `gpuCode` can't describe `shine`, which takes a `Lamp`, whose field `switch.on` is a `bool`
+gpu_structs_refused.velt:144:24: error: `gpuCode` can't describe `shine`, which takes a `Lamp`, whose field `switch.on` is a `bool`
   = note: a `bool` is a byte in Velt's memory and has no place in a uniform block there: make it a `u32`, with 0 and 1, or a parameter of its own
 
-gpu_structs_refused.velt:158:16: error: `weigh` has a parameter that is of type `Weights`: this can't run on the graphics card
+gpu_structs_refused.velt:153:16: error: `weigh` has a parameter that is of type `Weights`: this can't run on the graphics card
   = note: its field `all` is an array
   = note: `weigh` is marked `@gpu`

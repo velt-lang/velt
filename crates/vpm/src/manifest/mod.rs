@@ -40,15 +40,22 @@ mod dependency;
 pub mod ide;
 pub mod legacy;
 mod lint;
+mod names;
 pub mod read;
 pub mod schema;
 pub use allow_native::{AllowNative, AllowedFrom};
 pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR, MAX_POOL_THREADS};
 
 pub use lint::{LintConfig, LintLevel};
+pub use names::{
+    file_name, is_root, is_valid_dependency_name, is_valid_package_name, is_valid_scope_part,
+    is_valid_segment, is_windows_device_name, last_segment, official_package, prefixes, root_of,
+    split_scoped, MAX_NAME, OFFICIAL_PACKAGES, RESERVED_NAMES,
+};
 pub(crate) mod write;
 
-pub(crate) use dependency::{check_dependency, check_dependency_name};
+pub(crate) use dependency::check_dependency;
+pub(crate) use names::{check_dependency_name, check_name};
 
 /// File name of the manifest at a package root.
 pub const MANIFEST_FILE: &str = "package.velt";
@@ -75,6 +82,10 @@ pub struct Manifest {
     /// [`crate::locations::DEFAULT_REGISTRY`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<String>,
+    /// `registries`: the registry of every package under a root, by root (the root package's
+    /// apply; [`crate::Locations::for_name`]).
+    #[serde(skip)]
+    pub registries: BTreeMap<String, String>,
     /// `name`, `version` and `entry` (`[package]` in `velt.toml`).
     pub package: Package,
     /// `velt`: the toolchain versions that build the package, a [`velt_toolchain::Requirement`]
@@ -135,6 +146,22 @@ pub struct Manifest {
     /// `build`: how the package's program is built. Only the root package's applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildConfig>,
+    /// `workers`: where the state of the package's own modules lives once a value is installed
+    /// on the workers (#5224). Only the root package's applies.
+    #[serde(skip)]
+    pub workers: Option<WorkersConfig>,
+}
+
+/// The `workers` object: module paths relative to the package root (`/`-separated, as
+/// written), and dependency names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkersConfig {
+    /// `process`: modules whose state the whole process shares (behind the module lock).
+    pub process: Vec<String>,
+    /// `perWorker`: modules whose state each worker keeps a copy of.
+    pub per_worker: Vec<String>,
+    /// `checked`: dependencies whose module state is checked as the package's own.
+    pub checked: Vec<String>,
 }
 
 /// The `build` object.
@@ -280,7 +307,16 @@ impl Manifest {
         }
         let src = String::from_utf8(bytes)
             .map_err(|_| format!("{}: the manifest is not valid UTF-8", shown.display()))?;
-        Manifest::read(FileId(0), &src).map_err(|d| render(shown, &src, &d))
+        let manifest = Manifest::read(FileId(0), &src).map_err(|d| render(shown, &src, &d))?;
+        // `workers` names files of the package: each must be one (#5224).
+        if manifest.workers.is_some() {
+            let root = path.parent().unwrap_or(Path::new(""));
+            let missing = read::missing_workers_files(FileId(0), &src, root);
+            if !missing.is_empty() {
+                return Err(render(shown, &src, &missing));
+            }
+        }
+        Ok(manifest)
     }
 
     /// Read the manifest of the package rooted at `dir`. A directory with only a `velt.toml` gets
@@ -413,25 +449,6 @@ fn check_keyword(word: &str) -> Result<(), String> {
     }
 }
 
-pub(crate) fn check_name(name: &str) -> Result<(), String> {
-    if name.starts_with('@') {
-        return check_scoped_name(name, "package name");
-    }
-    if RESERVED_NAMES.contains(&name) {
-        return Err(reserved(name));
-    }
-    if is_windows_device_name(name) {
-        return Err(device_name(name));
-    }
-    if is_valid_package_name(name) {
-        Ok(())
-    } else {
-        Err(format!(
-            "invalid package name `{name}` (use lowercase letters and digits, starting with a letter, with single `-` or `_` between words: not doubled, mixed or at the end)"
-        ))
-    }
-}
-
 /// The message names the value, not the field: callers prefix it.
 fn check_version(version: &str) -> Result<(), String> {
     semver::Version::parse(version)
@@ -533,91 +550,6 @@ pub fn is_define_name(name: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-}
-
-/// A scoped name's scope and name (`@sigx/reactivity` → (`sigx`, `reactivity`)), as npm writes
-/// them; `None` for an unscoped name.
-pub fn split_scoped(name: &str) -> Option<(&str, &str)> {
-    name.strip_prefix('@')?.split_once('/')
-}
-
-/// Whether `name` may name a package in `package.velt` (`name` and `dependencies`): a valid
-/// [package name](is_valid_package_name), or a scoped one, `@scope/name`, whose two parts are
-/// lowercase words like a package name's.
-pub fn is_valid_dependency_name(name: &str) -> bool {
-    match split_scoped(name) {
-        Some((scope, rest)) => is_valid_scope_part(scope) && is_valid_scope_part(rest),
-        None => is_valid_package_name(name),
-    }
-}
-
-/// One part of a scoped name: lowercase letters and digits starting with one, words joined by
-/// single `-` or `_`, not a Windows device name (each part is a directory in `node_modules`).
-pub fn is_valid_scope_part(part: &str) -> bool {
-    let mut chars = part.chars();
-    !is_windows_device_name(part)
-        && name_separators_ok(part)
-        && matches!(chars.next(), Some('a'..='z' | '0'..='9'))
-        && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
-}
-
-/// The message names the value, not the field: callers prefix it.
-fn check_scoped_name(name: &str, what: &str) -> Result<(), String> {
-    if is_valid_dependency_name(name) {
-        Ok(())
-    } else {
-        Err(format!(
-            "invalid scoped {what} `{name}` (`@scope/name`, each part lowercase letters and digits with single `-` or `_` between words)"
-        ))
-    }
-}
-
-/// Whether `name` is a valid package name: lowercase letters and digits starting with a letter,
-/// words joined by single `-` or `_` (never doubled, mixed or at the end), not reserved and not a
-/// Windows device name (a package is a directory named after it).
-pub fn is_valid_package_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    !RESERVED_NAMES.contains(&name)
-        && !is_windows_device_name(name)
-        && name_separators_ok(name)
-        && matches!(chars.next(), Some('a'..='z'))
-        && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
-}
-
-/// Names no package may have: a package's modules are named after it (`std/x`), and `velt` (and
-/// `std`, its former name) is the standard library's namespace (`velt/fs`).
-pub const RESERVED_NAMES: &[&str] = &["std", "velt"];
-
-/// Whether `name` is a device name on Windows (`con`, `prn`, `aux`, `nul`, `com0`–`com9`,
-/// `lpt0`–`lpt9`, in any case): a file or directory of that name can't be created there, so a
-/// package or registry user may not have it.
-pub fn is_windows_device_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    match lower.as_bytes() {
-        b"con" | b"prn" | b"aux" | b"nul" => true,
-        [b'c', b'o', b'm', d] | [b'l', b'p', b't', d] => d.is_ascii_digit(),
-        _ => false,
-    }
-}
-
-fn device_name(name: &str) -> String {
-    format!("the package name `{name}` is a device name on Windows (`con`, `nul`, `com1`, …)")
-}
-
-/// `-` and `_` separate words, one at a time and never at the end: `my--pkg`, `my__pkg`, `my-_pkg`
-/// and `pkg-` are refused, so that a name's export prefix (`velt_<name>__`) is never the start of
-/// another's. `-` and `_` count as the same character where names must be unique.
-fn name_separators_ok(name: &str) -> bool {
-    let sep = |c: char| c == '-' || c == '_';
-    !name.ends_with(sep)
-        && !name
-            .as_bytes()
-            .windows(2)
-            .any(|w| sep(w[0] as char) && sep(w[1] as char))
-}
-
-fn reserved(name: &str) -> String {
-    format!("the package name `{name}` is reserved for the standard library")
 }
 
 /// The root directory of the nearest package enclosing `start` (a file or directory): the first
